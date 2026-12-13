@@ -40,6 +40,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
+	"github.com/opengent7/opengent/server/internal/eval"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	apphttp "github.com/opengent7/opengent/server/internal/http"
 	"github.com/opengent7/opengent/server/internal/http/handler"
@@ -197,6 +198,7 @@ type Server struct {
 	ModelProviders        *service.ModelProviderService
 	RuntimeRollouts       *service.RuntimeRolloutService
 	RuntimeVerifications  *service.RuntimeVerificationService
+	Evals                 *eval.Service
 	Registry              *service.RegistryService
 	retryRuntimeBootstrap func(context.Context)
 }
@@ -230,6 +232,11 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 					logger.WarnContext(ctx, "prune model usage", "error", err)
 				} else if n > 0 {
 					logger.DebugContext(ctx, "pruned model usage", "count", n)
+				}
+				if n, err := eval.PruneExpiredPayloads(ctx, db, clock.Real{}.Now()); err != nil {
+					logger.WarnContext(ctx, "prune expired eval trial payloads", "error", err)
+				} else if n > 0 {
+					logger.DebugContext(ctx, "pruned expired eval trial payloads", "count", n)
 				}
 				if n, err := service.PruneEgressBlocks(ctx, db, clock.Real{}.Now()); err != nil {
 					logger.WarnContext(ctx, "prune egress blocks", "error", err)
@@ -662,6 +669,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		providerPluginRuntime = gwClient
 	}
 	providerPlugins := service.NewModelGatewayProviderPluginService(db, rec, box, modelGateway, providerPluginRuntime, cfg.ModelGateway.PluginCatalogURL)
+	evals := eval.NewService(eval.Options{
+		Store:    db,
+		Audit:    rec,
+		Box:      box,
+		Targets:  evalTargetLookup{db: db},
+		Quotas:   evalQuotaChecker{db: db},
+		Verifier: evalVerifyExecutor{db: db, controller: lc.Controller},
+		Now:      clk.Now,
+	})
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue, snapshots),
@@ -703,6 +719,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ProviderPlugins:      providerPlugins,
 		ModelGatewayPolicies: service.NewModelGatewayPolicyService(db, rec, clk),
 		ModelVirtualKeys:     service.NewModelVirtualKeyService(db, rec, clk, cfg.ModelGateway.Enabled, cfg.ModelGateway.PublicURL),
+		Evals:                evals,
 		Alerts:               alerts,
 		OTLPExporters:        otlpExporters,
 		Platform: service.NewPlatformService(db, rec, service.DeploymentInfo{
@@ -825,7 +842,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
 }
 
 func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.ConnectionTestClient, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {

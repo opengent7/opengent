@@ -495,6 +495,38 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed notification: %v", err)
 	}
 
+	evSuite := create("suite", "/eval/suites", map[string]any{
+		"project_id": w.p1, "name": "matrix-eval-suite", "description": "authz matrix eval fixture",
+		"seed_kind": "git_ref", "seed_ref": "https://example.com/repo.git@v1", "seed_digest": "sha256:matrixseed0001",
+	}, w.adminA, hA)
+	evRun := create("run", "/eval/suites/"+evSuite+"/runs", map[string]any{
+		"verdict_mode": "advisory",
+		"arms":         []any{map[string]any{"arm_key": "control", "route_group_id": rg, "max_concurrency": 1}},
+	}, w.adminA, hA)
+	evTrial := create("trial", "/eval/runs/"+evRun+"/trials", map[string]any{
+		"arm": map[string]any{"arm_key": "control", "route_group_id": rg, "max_concurrency": 1}, "target_id": target,
+	}, w.adminA, hA)
+	evFixture := ids.New(ids.EvalRecordedFixture)
+	f.real["fixture"] = evFixture
+	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA, UserID: adminA}, func(q *sqlc.Queries) error {
+		_, err := q.CreateEvalRecordedFixture(ctx, sqlc.CreateEvalRecordedFixtureParams{
+			ID:                 evFixture,
+			TenantID:           w.tenantA,
+			SuiteID:            evSuite,
+			SourceTrialID:      evTrial,
+			SourceKind:         "eval_trial",
+			Name:               "matrix-fixture",
+			SecretScanStatus:   "clean",
+			SecretScanFindings: []byte(`[]`),
+			FixtureDigest:      "sha256:matrixfixture0001",
+			EncryptedFixture:   []byte(`enc`),
+			CreatedBy:          adminA,
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("seed eval fixture: %v", err)
+	}
+
 	f.targetB = createTargetOfType(t, w.tenantB, "docker")
 	f.instanceB = ids.New(ids.Instance)
 	memberB := mustUserID(t, c, w.memberB)
@@ -909,6 +941,13 @@ func TestAuthzMatrix(t *testing.T) {
 		{name: "listAuditLogs resource_id", method: http.MethodGet, path: func(id string) string { return "/audit-logs?resource_id=" + id }, key: "instance", token: f.adminB, allow2xx: true},
 		{name: "getUsageReport project_id", method: http.MethodGet, path: func(id string) string { return "/usage/report?group_by=project&project_id=" + id }, key: "project", token: f.adminB, allow2xx: true},
 		{name: "listLlmUsageRequests project_id", method: http.MethodGet, path: func(id string) string { return "/usage/llm/requests?project_id=" + id }, key: "project", token: f.adminB, allow2xx: true},
+		{
+			name: "createEvalSuite project_id", method: http.MethodPost, path: same("/eval/suites"), key: "project", token: f.adminB,
+			body: func(id string) any {
+				return map[string]any{"project_id": id, "name": "x-eval", "seed_kind": "git_ref", "seed_ref": "https://example.com/repo.git@v1", "seed_digest": "sha256:x"}
+			},
+		},
+		{name: "listEvalSuites project_id", method: http.MethodGet, path: func(id string) string { return "/eval/suites?project_id=" + id }, key: "project", token: f.adminB, allow2xx: true},
 		{name: "listEgressBlocks project_id", method: http.MethodGet, path: func(id string) string { return "/egress-blocks?project_id=" + id }, key: "project", token: f.adminB, allow2xx: true},
 	}
 	for _, p := range probes {
@@ -951,6 +990,8 @@ func TestAuthzMatrix(t *testing.T) {
 		{"/service-accounts/" + f.real["service_account"], w.adminA},
 		{"/model-providers/" + f.real["model_provider"], w.adminA},
 		{"/break-glass-grants/" + f.real["grant"], w.adminA},
+		{"/eval/suites/" + f.real["suite"], w.adminA},
+		{"/eval/runs/" + f.real["run"], w.adminA},
 		{"/instances/" + f.real["instance"] + "/snapshots/" + f.real["snapshot"], w.memberA},
 		{"/operations/" + f.real["operation"], w.memberA},
 	} {

@@ -236,6 +236,11 @@ class CreateDesktopReleaseRequestPlatform(_StrEnum):
     LINUX = "linux"
 
 
+class CreateEvalSuiteRequestSeedKind(_StrEnum):
+    GIT_REF = "git_ref"
+    FORK_SNAPSHOT_RO = "fork_snapshot_ro"
+
+
 class CreateGatewayMcpServerRequestScope(_StrEnum):
     TENANT = "tenant"
     PROJECT = "project"
@@ -692,6 +697,28 @@ class ErrorCode(_StrEnum):
     PROVIDER_PLUGIN_NOT_ALLOWED = "PROVIDER_PLUGIN_NOT_ALLOWED"
     EPHEMERAL_ACTION_NOT_ALLOWED = "EPHEMERAL_ACTION_NOT_ALLOWED"
     DATA_CLEANUP_REQUIRED = "DATA_CLEANUP_REQUIRED"
+
+
+class EvalRecordedFixtureSecretScanStatus(_StrEnum):
+    PENDING = "pending"
+    CLEAN = "clean"
+    BLOCKED = "blocked"
+
+
+class EvalRunVerdictMode(_StrEnum):
+    ADVISORY = "advisory"
+    ENFORCED = "enforced"
+
+
+class EvalSuiteSeedKind(_StrEnum):
+    GIT_REF = "git_ref"
+    FORK_SNAPSHOT_RO = "fork_snapshot_ro"
+
+
+class EvalVerifyRecipeEgressProfile(_StrEnum):
+    VALUE_0 = ""
+    DEFAULT = "default"
+    HERMETIC = "hermetic"
 
 
 class ExportLlmUsageReportGroupBy(_StrEnum):
@@ -2885,6 +2912,11 @@ class SnapshotType(_StrEnum):
     SCHEDULED = "scheduled"
 
 
+class StartEvalRunRequestVerdictMode(_StrEnum):
+    ADVISORY = "advisory"
+    ENFORCED = "enforced"
+
+
 class StartProviderPluginOAuthResponseMethod(_StrEnum):
     CODE = "code"
     AUTO = "auto"
@@ -3992,6 +4024,14 @@ class CheckSandboxDriverRequest(_ExtraModel[Any]):
 
 
 @define
+class ClaimEvalTrialRequest(_ExtraModel[Any]):
+    target_id: str
+    arm: EvalArmSpec
+    instance_id: Unset | str = UNSET
+    eval_approval_id: Unset | str = UNSET
+
+
+@define
 class ClusterInfo(_ExtraModel[Any]):
     version: Unset | str = UNSET
     nodes_truncated: Unset | bool = UNSET
@@ -4033,6 +4073,13 @@ class ClusterStorageClass(_ExtraModel[Any]):
     provisioner: str
     is_default: bool
     allow_expansion: bool
+
+
+@define
+class CompleteEvalTrialRequest(_ExtraModel[Any]):
+    mutation: Unset | EvalMutationSummary = UNSET
+    contract: Unset | EvalContractCheckSummary = UNSET
+    infra_error: Unset | str = UNSET
 
 
 @define
@@ -4108,6 +4155,24 @@ class CreateDesktopReleaseRequest(_ExtraModel[Any]):
     files: list[DesktopReleaseFile]
     sha256: str
     staging_percentage: Unset | int = UNSET
+
+
+@define
+class CreateEvalRecordedFixtureRequest(_ExtraModel[Any]):
+    source_trial_id: str
+    name: str
+    source_kind: Unset | str = UNSET
+
+
+@define
+class CreateEvalSuiteRequest(_ExtraModel[Any]):
+    project_id: str
+    name: str
+    description: Unset | str = UNSET
+    seed_kind: Unset | CreateEvalSuiteRequestSeedKind = UNSET
+    seed_ref: Unset | str = UNSET
+    seed_digest: Unset | str = UNSET
+    verify_recipe: Unset | EvalVerifyRecipe = UNSET
 
 
 @define
@@ -5015,6 +5080,231 @@ class ErrorBodyError(_ExtraModel[Any]):
 @define
 class ErrorBodyErrorDetails(_ExtraModel[Any]):
     pass
+
+
+@define
+class EvalArmComparison(_ExtraModel[Any]):
+    arm_key: str
+    route_group_id: str
+    trials_total: int
+    trials_passed: int
+    trials_failed: int
+    trials_blocked: int
+    trials_infra_error: int
+    pass_rate: float
+    total_tokens: int
+    total_failovers: int
+    avg_latency_ms: int
+    total_cost_amount: str
+    agent_version: Unset | str = UNSET
+
+
+@define
+class EvalArmSpec(_ExtraModel[Any]):
+    arm_key: str
+    route_group_id: str
+    requested_model: Unset | str = UNSET
+    agent_version: Unset | str = UNSET
+    plugin_id: Unset | str = UNSET
+    eval_approval_id: Unset | str = UNSET
+    max_concurrency: Unset | int = UNSET
+    shadow_duplicate: Unset | bool = UNSET
+
+
+@define
+class EvalContractCheckSummary(_ExtraModel[Any]):
+    checks_total: int
+    checks_passed: int
+    checks_failed: int
+
+
+@define
+class EvalGraderResults(_ExtraModel[Any]):
+    passed: bool
+    verify: Unset | EvalVerifyResult = UNSET
+    mutation: Unset | EvalMutationSummary = UNSET
+    contract: Unset | EvalContractCheckSummary = UNSET
+    failure_reason: Unset | str = UNSET
+
+
+@define
+class EvalLedgerSummary(_ExtraModel[Any]):
+    request_count: int
+    attempt_count: int
+    failover_count: int
+    error_count: int
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    reasoning_tokens: int
+    total_latency_ms: int
+    total_cost_amount: str
+
+
+@define
+class EvalMutationSummary(_ExtraModel[Any]):
+    mutants_total: int
+    mutants_killed: int
+    skipped: Unset | bool = UNSET
+
+
+@define
+class EvalRecordedFixture(_ExtraModel[Any]):
+    id: str
+    tenant_id: str
+    suite_id: str
+    source_trial_id: str
+    source_kind: str
+    name: str
+    secret_scan_status: EvalRecordedFixtureSecretScanStatus
+    secret_scan_findings: list[EvalSecretScanFinding]
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    approved_by: Unset | str = UNSET
+    approved_at: Unset | datetime.datetime | None = UNSET
+    fixture_digest: Unset | str = UNSET
+
+
+@define
+class EvalRecordedFixtureList(_ExtraModel[Any]):
+    items: list[EvalRecordedFixture]
+
+
+@define
+class EvalRun(_ExtraModel[Any]):
+    id: str
+    tenant_id: str
+    suite_id: str
+    run_kind: str
+    verdict_mode: EvalRunVerdictMode
+    status: str
+    arms: list[EvalArmSpec]
+    summary: EvalRunSummary
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    started_at: Unset | datetime.datetime | None = UNSET
+    finished_at: Unset | datetime.datetime | None = UNSET
+
+
+@define
+class EvalRunDetail(_ExtraModel[Any]):
+    run: EvalRun
+    trials: list[EvalTrial]
+
+
+@define
+class EvalRunList(_ExtraModel[Any]):
+    items: list[EvalRun]
+
+
+@define
+class EvalRunSummary(_ExtraModel[Any]):
+    verdict_mode: str
+    shadow_traffic_denied: bool
+    fleet_scaling_status: str
+    arms: list[EvalArmComparison]
+
+
+@define
+class EvalSecretScanFinding(_ExtraModel[Any]):
+    rule: str
+    turn_index: int
+    field: str
+
+
+@define
+class EvalSuite(_ExtraModel[Any]):
+    id: str
+    tenant_id: str
+    project_id: str
+    name: str
+    description: str
+    seed_kind: EvalSuiteSeedKind
+    seed_ref: str
+    seed_digest: str
+    verify_recipe: EvalVerifyRecipe
+    capture_enabled: bool
+    capture_epoch: int
+    created_by: str
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+
+
+@define
+class EvalSuiteList(_ExtraModel[Any]):
+    items: list[EvalSuite]
+
+
+@define
+class EvalTrial(_ExtraModel[Any]):
+    id: str
+    tenant_id: str
+    run_id: str
+    suite_id: str
+    run_kind: str
+    arm_key: str
+    target_id: str
+    route_group_id: str
+    agent_version: str
+    max_concurrency: int
+    status: str
+    grader_results: EvalGraderResults
+    ledger_summary: EvalLedgerSummary
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    instance_id: Unset | str = UNSET
+    eval_approval_id: Unset | str = UNSET
+    eval_approval_digest: Unset | str = UNSET
+    block_reason: Unset | str = UNSET
+    started_at: Unset | datetime.datetime | None = UNSET
+    finished_at: Unset | datetime.datetime | None = UNSET
+
+
+@define
+class EvalTrialPayload(_ExtraModel[Any]):
+    id: str
+    trial_id: str
+    request_id: str
+    request_body: str
+    response_body: str
+    truncated: bool
+    occurred_at: datetime.datetime
+    expires_at: datetime.datetime
+    judge_rationale: Unset | str = UNSET
+    judge_score: Unset | float | None = UNSET
+
+
+@define
+class EvalTrialPayloadList(_ExtraModel[Any]):
+    items: list[EvalTrialPayload]
+
+
+@define
+class EvalVerifyRecipe(_ExtraModel[Any]):
+    recipe_id: Unset | str = UNSET
+    workdir: Unset | str = UNSET
+    command: Unset | list[str] = UNSET
+    timeout_seconds: Unset | int = UNSET
+    max_memory_mb: Unset | int = UNSET
+    egress_profile: Unset | EvalVerifyRecipeEgressProfile = UNSET
+
+
+@define
+class EvalVerifyResult(_ExtraModel[Any]):
+    recipe_id: str
+    recipe_digest: str
+    exit_code: int
+    duration_ms: int
+    passed_count: int
+    failed_count: int
+    skipped_count: int
+    egress_profile: str
+    log_path: str
+    timed_out: Unset | bool = UNSET
+    log_truncated: Unset | bool = UNSET
 
 
 @define
@@ -9011,6 +9301,17 @@ class SetEgressPresetBody(_ExtraModel[Any]):
 
 
 @define
+class SetEvalSuiteCaptureRequest(_ExtraModel[Any]):
+    capture_enabled: bool
+
+
+@define
+class SetEvalSuiteCaptureResponse(_ExtraModel[Any]):
+    suite: EvalSuite
+    purged_payload_rows: int
+
+
+@define
 class SetInstanceAgentVersionsRequest(_ExtraModel[Any]):
     agent_versions: InstanceAgentVersions
 
@@ -9232,6 +9533,12 @@ class Snapshot(_ExtraModel[Any]):
 class SnapshotList(_ExtraModel[Any]):
     items: list[Snapshot]
     next_page_token: Unset | str = UNSET
+
+
+@define
+class StartEvalRunRequest(_ExtraModel[Any]):
+    arms: list[EvalArmSpec]
+    verdict_mode: Unset | StartEvalRunRequestVerdictMode = UNSET
 
 
 @define
@@ -10180,11 +10487,13 @@ __all__ = [
     "ChangePasswordRequest",
     "ChangeTenantPlanBody",
     "CheckSandboxDriverRequest",
+    "ClaimEvalTrialRequest",
     "ClusterInfo",
     "ClusterNode",
     "ClusterNodeLabels",
     "ClusterRuntimeClass",
     "ClusterStorageClass",
+    "CompleteEvalTrialRequest",
     "ConnectResponse",
     "CreateAgentPluginRequest",
     "CreateAgentPluginRequestAgent",
@@ -10197,6 +10506,9 @@ __all__ = [
     "CreateCustomImageRevisionRequest",
     "CreateDesktopReleaseRequest",
     "CreateDesktopReleaseRequestPlatform",
+    "CreateEvalRecordedFixtureRequest",
+    "CreateEvalSuiteRequest",
+    "CreateEvalSuiteRequestSeedKind",
     "CreateGatewayMcpServerRequest",
     "CreateGatewayMcpServerRequestScope",
     "CreateInstanceRequest",
@@ -10349,6 +10661,30 @@ __all__ = [
     "ErrorBodyError",
     "ErrorBodyErrorDetails",
     "ErrorCode",
+    "EvalArmComparison",
+    "EvalArmSpec",
+    "EvalContractCheckSummary",
+    "EvalGraderResults",
+    "EvalLedgerSummary",
+    "EvalMutationSummary",
+    "EvalRecordedFixture",
+    "EvalRecordedFixtureList",
+    "EvalRecordedFixtureSecretScanStatus",
+    "EvalRun",
+    "EvalRunDetail",
+    "EvalRunList",
+    "EvalRunSummary",
+    "EvalRunVerdictMode",
+    "EvalSecretScanFinding",
+    "EvalSuite",
+    "EvalSuiteList",
+    "EvalSuiteSeedKind",
+    "EvalTrial",
+    "EvalTrialPayload",
+    "EvalTrialPayloadList",
+    "EvalVerifyRecipe",
+    "EvalVerifyRecipeEgressProfile",
+    "EvalVerifyResult",
     "EvaluateModelGatewayPoliciesRequest",
     "EvaluateModelGatewayPoliciesResponse",
     "ExportLlmUsageReportGroupBy",
@@ -11060,6 +11396,8 @@ __all__ = [
     "SetCapabilityAssignmentRequestMode",
     "SetEgressPresetBody",
     "SetEgressPresetPreset",
+    "SetEvalSuiteCaptureRequest",
+    "SetEvalSuiteCaptureResponse",
     "SetInstanceAgentVersionsRequest",
     "SetInstanceCapabilitiesRequest",
     "SetInstanceCapabilitiesRequestItemsItem",
@@ -11097,6 +11435,8 @@ __all__ = [
     "SnapshotList",
     "SnapshotStatus",
     "SnapshotType",
+    "StartEvalRunRequest",
+    "StartEvalRunRequestVerdictMode",
     "StartProviderPluginOAuthRequest",
     "StartProviderPluginOAuthRequestInputs",
     "StartProviderPluginOAuthResponse",

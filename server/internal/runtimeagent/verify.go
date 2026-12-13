@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -25,9 +26,24 @@ func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
 	if req.TimeoutSeconds <= 0 {
 		timeout = 5*time.Minute + 15*time.Second
 	}
+	var extraEnv map[string]string
+	if strings.HasPrefix(req.RecipeID, "gate-b-") {
+		extraEnv = map[string]string{}
+		if a.cfg.RuntimeAddr != "" {
+			extraEnv["OPENGENT_T3_ADDR"] = a.cfg.RuntimeAddr
+		}
+		if base := a.modelBaseURL(); base != "" {
+			if id := a.identity.Load(); id != nil {
+				if ph, perr := id.Placeholder(); perr == nil && ph != "" {
+					extraEnv["OPENGENT_MODEL_GATEWAY_URL"] = base
+					extraEnv["OPENGENT_MODEL_GATEWAY_TOKEN"] = ph
+				}
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpRunVerify, Verify: &req})
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpRunVerify, Verify: &req, Env: extraEnv})
 	if err != nil || resp == nil || !resp.OK || resp.Verify == nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "run_verify failed"})
 		return

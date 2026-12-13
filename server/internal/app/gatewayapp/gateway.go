@@ -24,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/cache"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/egress"
+	"github.com/opengent7/opengent/server/internal/eval"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
@@ -560,6 +561,11 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			AllowedPrivateCIDRs: allowedPrivateCIDRs,
 			AllowedPrivateHosts: allowedPrivateHosts,
 		}
+		evalSvc := eval.NewService(eval.Options{
+			Store: db,
+			Box:   box,
+			Now:   clk.Now,
+		})
 		proxy.ModelGateway = &gateway.ModelGateway{
 			Limits:            wire.Limits{Body: mg.MaxRequestBytes, ReadTimeout: mg.RequestReadTimeout},
 			Routes:            creds,
@@ -581,12 +587,41 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			Continuations: creds, ContinuationTTL: mg.ContinuationTTL,
 			RevisionFencer:         creds,
 			EphemeralLeases:        service.NewDBEphemeralLeaseResolver(db),
+			EvalPayloads:           gatewayEvalPayloadSink{svc: evalSvc},
 			ProbeClient:            egress.NewGuardedClientWithOptions(nil, nil, transientProbeOpts),
 			SavedNativeProbeClient: egress.NewGuardedClientWithOptions(nil, nil, savedProbeOpts),
 		}
 		logger.Info("model gateway enabled on the credential proxy")
 	}
 	return proxy, nil
+}
+
+type gatewayEvalPayloadSink struct {
+	svc *eval.Service
+}
+
+func (s gatewayEvalPayloadSink) RecordEvalTrialPayload(ctx context.Context, ev gateway.EvalTrialPayloadEvent) (bool, error) {
+	if s.svc == nil {
+		return false, nil
+	}
+	return s.svc.RecordEvalTrialPayload(ctx, eval.RecordEvalPayloadInput{
+		TenantID:   ev.TenantID,
+		SuiteID:    ev.SuiteID,
+		RunID:      ev.RunID,
+		TrialID:    ev.TrialID,
+		RequestID:  ev.RequestID,
+		CallerKind: ev.CallerKind,
+		Snapshot: eval.CaptureEpochSnapshot{
+			PlatformBodyCaptureEpoch:   ev.PlatformBodyCaptureEpoch,
+			TenantEvalBodyCaptureEpoch: ev.TenantEvalBodyCaptureEpoch,
+			SuiteCaptureEpoch:          ev.SuiteCaptureEpoch,
+			MaxBytes:                   ev.MaxBytes,
+			RetentionDays:              ev.RetentionDays,
+		},
+		RequestBody:  ev.RequestBody,
+		ResponseBody: ev.ResponseBody,
+		OccurredAt:   ev.OccurredAt,
+	})
 }
 
 func attachGatewayTelemetryAndAlerts(

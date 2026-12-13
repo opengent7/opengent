@@ -58,6 +58,8 @@ tags:
     description: 租户级模型网关声明式策略规则与干跑模拟（D-127）
   - name: model-virtual-keys
     description: 模型网关虚拟 Key（实例外调用方的模型 API Key，P1）
+  - name: agent-eval
+    description: 租户级 AgentEval 套件、评测运行、试炼、正文采集与租户私有录制夹具（D-144 M3/M4）
   - name: instance-classes
     description: 实例规格
   - name: quotas
@@ -21007,6 +21009,699 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /eval/suites:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: listEvalSuites
+      summary: 列出租户 AgentEval 套件
+      tags: [agent-eval]
+      parameters:
+        - name: project_id
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 评测套件列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalSuiteList"
+              example:
+                items:
+                  - id: evs_01j9example0000000000000001
+                    tenant_id: tnt_01j9example0000000000000001
+                    project_id: prj_01j9example0000000000000001
+                    name: auth-regression
+                    description: Auth regression eval suite
+                    seed_kind: git_ref
+                    seed_ref: https://github.com/example/repo@main
+                    seed_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                    verify_recipe:
+                      recipe_id: verify-unit
+                      command: ["go", "test", "./..."]
+                      egress_profile: hermetic
+                    capture_enabled: false
+                    capture_epoch: 0
+                    created_by: usr_01j9example0000000000000001
+                    created_at: "2026-12-13T00:00:00Z"
+                    updated_at: "2026-12-13T00:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createEvalSuite
+      summary: 创建租户 AgentEval 套件（默认关闭正文采集）
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEvalSuiteRequest"
+            example:
+              project_id: prj_01j9example0000000000000001
+              name: auth-regression
+              description: Auth regression eval suite
+              seed_kind: git_ref
+              seed_ref: https://github.com/example/repo@main
+              seed_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+              verify_recipe:
+                recipe_id: verify-unit
+                command: ["go", "test", "./..."]
+                egress_profile: hermetic
+      responses:
+        "201":
+          description: 创建的评测套件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalSuite"
+              example:
+                id: evs_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                project_id: prj_01j9example0000000000000001
+                name: auth-regression
+                description: Auth regression eval suite
+                seed_kind: git_ref
+                seed_ref: https://github.com/example/repo@main
+                seed_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                verify_recipe:
+                  recipe_id: verify-unit
+                  command: ["go", "test", "./..."]
+                  egress_profile: hermetic
+                capture_enabled: false
+                capture_epoch: 0
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/suites/{suite}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: suite
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: getEvalSuite
+      summary: 获取单个 AgentEval 套件详情
+      tags: [agent-eval]
+      responses:
+        "200":
+          description: 评测套件详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalSuite"
+              example:
+                id: evs_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                project_id: prj_01j9example0000000000000001
+                name: auth-regression
+                description: Auth regression eval suite
+                seed_kind: git_ref
+                seed_ref: https://github.com/example/repo@main
+                seed_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                verify_recipe:
+                  recipe_id: verify-unit
+                  command: ["go", "test", "./..."]
+                  egress_profile: hermetic
+                capture_enabled: false
+                capture_epoch: 0
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/suites/{suite}/capture:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: suite
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    put:
+      operationId: setEvalSuiteCapture
+      summary: 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetEvalSuiteCaptureRequest"
+            example:
+              capture_enabled: false
+      responses:
+        "200":
+          description: 更新后的套件与清库行数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetEvalSuiteCaptureResponse"
+              example:
+                suite:
+                  id: evs_01j9example0000000000000001
+                  tenant_id: tnt_01j9example0000000000000001
+                  project_id: prj_01j9example0000000000000001
+                  name: auth-regression
+                  description: Auth regression eval suite
+                  seed_kind: git_ref
+                  seed_ref: https://github.com/example/repo@main
+                  seed_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                  verify_recipe:
+                    recipe_id: verify-unit
+                    command: ["go", "test", "./..."]
+                    egress_profile: hermetic
+                  capture_enabled: false
+                  capture_epoch: 1
+                  created_by: usr_01j9example0000000000000001
+                  created_at: "2026-12-13T00:00:00Z"
+                  updated_at: "2026-12-13T00:00:00Z"
+                purged_payload_rows: 0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /eval/suites/{suite}/runs:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: suite
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: listEvalRuns
+      summary: 列出 Eval 套件下的评测运行记录
+      tags: [agent-eval]
+      responses:
+        "200":
+          description: 评测运行列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRunList"
+              example:
+                items:
+                  - id: evr_01j9example0000000000000001
+                    tenant_id: tnt_01j9example0000000000000001
+                    suite_id: evs_01j9example0000000000000001
+                    run_kind: agent_eval
+                    verdict_mode: advisory
+                    status: running
+                    arms:
+                      - arm_key: control
+                        route_group_id: mrg_01j9example0000000000000001
+                    summary:
+                      verdict_mode: advisory
+                      shadow_traffic_denied: true
+                      fleet_scaling_status: not_run_pending_prd_18_2
+                      arms: []
+                    created_by: usr_01j9example0000000000000001
+                    created_at: "2026-12-13T00:00:00Z"
+                    updated_at: "2026-12-13T00:00:00Z"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: startEvalRun
+      summary: 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartEvalRunRequest"
+            example:
+              verdict_mode: advisory
+              arms:
+                - arm_key: control
+                  route_group_id: mrg_01j9example0000000000000001
+      responses:
+        "201":
+          description: 已创建的评测运行
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRun"
+              example:
+                id: evr_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                run_kind: agent_eval
+                verdict_mode: advisory
+                status: running
+                arms:
+                  - arm_key: control
+                    route_group_id: mrg_01j9example0000000000000001
+                summary:
+                  verdict_mode: advisory
+                  shadow_traffic_denied: true
+                  fleet_scaling_status: not_run_pending_prd_18_2
+                  arms: []
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/runs/{run}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: getEvalRun
+      summary: 获取 Eval 运行详情与试炼列表
+      tags: [agent-eval]
+      responses:
+        "200":
+          description: 评测运行与试炼详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRunDetail"
+              example:
+                run:
+                  id: evr_01j9example0000000000000001
+                  tenant_id: tnt_01j9example0000000000000001
+                  suite_id: evs_01j9example0000000000000001
+                  run_kind: agent_eval
+                  verdict_mode: advisory
+                  status: running
+                  arms:
+                    - arm_key: control
+                      route_group_id: mrg_01j9example0000000000000001
+                  summary:
+                    verdict_mode: advisory
+                    shadow_traffic_denied: true
+                    fleet_scaling_status: not_run_pending_prd_18_2
+                    arms: []
+                  created_by: usr_01j9example0000000000000001
+                  created_at: "2026-12-13T00:00:00Z"
+                  updated_at: "2026-12-13T00:00:00Z"
+                trials: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/runs/{run}:finish:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: finishEvalRun
+      summary: 汇总 Trial 级 A/B 结果并结束评测运行
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已完成的评测运行
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRun"
+              example:
+                id: evr_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                run_kind: agent_eval
+                verdict_mode: advisory
+                status: completed
+                arms:
+                  - arm_key: control
+                    route_group_id: mrg_01j9example0000000000000001
+                summary:
+                  verdict_mode: advisory
+                  shadow_traffic_denied: true
+                  fleet_scaling_status: not_run_pending_prd_18_2
+                  arms: []
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/runs/{run}/trials:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: claimEvalTrial
+      summary: 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验 #31 审批与每路由并发）
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClaimEvalTrialRequest"
+            example:
+              target_id: tgt_01j9example0000000000000001
+              arm:
+                arm_key: control
+                route_group_id: mrg_01j9example0000000000000001
+      responses:
+        "201":
+          description: 已认领的试炼
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalTrial"
+              example:
+                id: evt_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                run_id: evr_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                run_kind: agent_eval
+                arm_key: control
+                target_id: tgt_01j9example0000000000000001
+                route_group_id: mrg_01j9example0000000000000001
+                agent_version: ""
+                max_concurrency: 1
+                status: running
+                grader_results:
+                  passed: false
+                ledger_summary:
+                  request_count: 0
+                  attempt_count: 0
+                  failover_count: 0
+                  error_count: 0
+                  input_tokens: 0
+                  output_tokens: 0
+                  cache_read_tokens: 0
+                  cache_write_tokens: 0
+                  reasoning_tokens: 0
+                  total_latency_ms: 0
+                  total_cost_amount: "0"
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+
+  /eval/trials/{trial}:complete:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: trial
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: completeEvalTrial
+      summary: 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteEvalTrialRequest"
+            example:
+              infra_error: ""
+      responses:
+        "200":
+          description: 完成后的试炼记录
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalTrial"
+              example:
+                id: evt_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                run_id: evr_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                run_kind: agent_eval
+                arm_key: control
+                target_id: tgt_01j9example0000000000000001
+                route_group_id: mrg_01j9example0000000000000001
+                agent_version: ""
+                max_concurrency: 1
+                status: passed
+                grader_results:
+                  passed: true
+                ledger_summary:
+                  request_count: 1
+                  attempt_count: 1
+                  failover_count: 0
+                  error_count: 0
+                  input_tokens: 100
+                  output_tokens: 50
+                  cache_read_tokens: 0
+                  cache_write_tokens: 0
+                  reasoning_tokens: 0
+                  total_latency_ms: 120
+                  total_cost_amount: "0.001"
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/trials/{trial}/payloads:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: trial
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: listEvalTrialPayloads
+      summary: 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
+      tags: [agent-eval]
+      responses:
+        "200":
+          description: 解密后的试炼正文预览列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalTrialPayloadList"
+              example:
+                items: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /eval/suites/{suite}/fixtures:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: suite
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    get:
+      operationId: listEvalRecordedFixtures
+      summary: 列出租户私有录制夹具
+      tags: [agent-eval]
+      responses:
+        "200":
+          description: 租户私有录制夹具列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRecordedFixtureList"
+              example:
+                items: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: createEvalRecordedFixture
+      summary: 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateEvalRecordedFixtureRequest"
+            example:
+              source_trial_id: evt_01j9example0000000000000001
+              source_kind: eval_trial
+              name: baseline-replay
+      responses:
+        "201":
+          description: 创建的录制夹具候选
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRecordedFixture"
+              example:
+                id: evf_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                source_trial_id: evt_01j9example0000000000000001
+                source_kind: eval_trial
+                name: baseline-replay
+                secret_scan_status: clean
+                secret_scan_findings: []
+                fixture_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /eval/fixtures/{fixture}:approve:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: fixture
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+    post:
+      operationId: approveEvalRecordedFixture
+      summary: 人工审批通过秘密扫描的租户私有录制夹具（D-144 M4）
+      tags: [agent-eval]
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: 已批准的录制夹具
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvalRecordedFixture"
+              example:
+                id: evf_01j9example0000000000000001
+                tenant_id: tnt_01j9example0000000000000001
+                suite_id: evs_01j9example0000000000000001
+                source_trial_id: evt_01j9example0000000000000001
+                source_kind: eval_trial
+                name: baseline-replay
+                secret_scan_status: clean
+                secret_scan_findings: []
+                approved_by: usr_01j9example0000000000000001
+                approved_at: "2026-12-13T00:00:00Z"
+                fixture_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+                created_by: usr_01j9example0000000000000001
+                created_at: "2026-12-13T00:00:00Z"
+                updated_at: "2026-12-13T00:00:00Z"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -36584,3 +37279,584 @@ components:
           type: integer
         fail_closed_virtual_keys_count:
           type: integer
+    EvalVerifyRecipe:
+      type: object
+      properties:
+        recipe_id:
+          type: string
+        workdir:
+          type: string
+        command:
+          type: array
+          items:
+            type: string
+        timeout_seconds:
+          type: integer
+        max_memory_mb:
+          type: integer
+        egress_profile:
+          type: string
+          enum: ["", default, hermetic]
+    EvalSuite:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - project_id
+        - name
+        - description
+        - seed_kind
+        - seed_ref
+        - seed_digest
+        - verify_recipe
+        - capture_enabled
+        - capture_epoch
+        - created_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        project_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        seed_kind:
+          type: string
+          enum: [git_ref, fork_snapshot_ro]
+        seed_ref:
+          type: string
+        seed_digest:
+          type: string
+        verify_recipe:
+          $ref: "#/components/schemas/EvalVerifyRecipe"
+        capture_enabled:
+          type: boolean
+        capture_epoch:
+          type: integer
+          format: int64
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EvalSuiteList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalSuite"
+    CreateEvalSuiteRequest:
+      type: object
+      required: [project_id, name]
+      properties:
+        project_id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        seed_kind:
+          type: string
+          enum: [git_ref, fork_snapshot_ro]
+        seed_ref:
+          type: string
+        seed_digest:
+          type: string
+        verify_recipe:
+          $ref: "#/components/schemas/EvalVerifyRecipe"
+    SetEvalSuiteCaptureRequest:
+      type: object
+      required: [capture_enabled]
+      properties:
+        capture_enabled:
+          type: boolean
+    SetEvalSuiteCaptureResponse:
+      type: object
+      required: [suite, purged_payload_rows]
+      properties:
+        suite:
+          $ref: "#/components/schemas/EvalSuite"
+        purged_payload_rows:
+          type: integer
+          format: int64
+    EvalArmSpec:
+      type: object
+      required: [arm_key, route_group_id]
+      properties:
+        arm_key:
+          type: string
+        route_group_id:
+          type: string
+        requested_model:
+          type: string
+        agent_version:
+          type: string
+        plugin_id:
+          type: string
+        eval_approval_id:
+          type: string
+        max_concurrency:
+          type: integer
+          format: int32
+        shadow_duplicate:
+          type: boolean
+    EvalArmComparison:
+      type: object
+      required:
+        - arm_key
+        - route_group_id
+        - trials_total
+        - trials_passed
+        - trials_failed
+        - trials_blocked
+        - trials_infra_error
+        - pass_rate
+        - total_tokens
+        - total_failovers
+        - avg_latency_ms
+        - total_cost_amount
+      properties:
+        arm_key:
+          type: string
+        route_group_id:
+          type: string
+        agent_version:
+          type: string
+        trials_total:
+          type: integer
+        trials_passed:
+          type: integer
+        trials_failed:
+          type: integer
+        trials_blocked:
+          type: integer
+        trials_infra_error:
+          type: integer
+        pass_rate:
+          type: number
+          format: double
+        total_tokens:
+          type: integer
+          format: int64
+        total_failovers:
+          type: integer
+          format: int64
+        avg_latency_ms:
+          type: integer
+          format: int64
+        total_cost_amount:
+          type: string
+    EvalRunSummary:
+      type: object
+      required: [verdict_mode, shadow_traffic_denied, fleet_scaling_status, arms]
+      properties:
+        verdict_mode:
+          type: string
+        shadow_traffic_denied:
+          type: boolean
+        fleet_scaling_status:
+          type: string
+        arms:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalArmComparison"
+    EvalRun:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - suite_id
+        - run_kind
+        - verdict_mode
+        - status
+        - arms
+        - summary
+        - created_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        suite_id:
+          type: string
+        run_kind:
+          type: string
+        verdict_mode:
+          type: string
+          enum: [advisory, enforced]
+        status:
+          type: string
+        arms:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalArmSpec"
+        summary:
+          $ref: "#/components/schemas/EvalRunSummary"
+        created_by:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EvalRunList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalRun"
+    StartEvalRunRequest:
+      type: object
+      required: [arms]
+      properties:
+        verdict_mode:
+          type: string
+          enum: [advisory, enforced]
+        arms:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalArmSpec"
+    EvalMutationSummary:
+      type: object
+      required: [mutants_total, mutants_killed]
+      properties:
+        mutants_total:
+          type: integer
+        mutants_killed:
+          type: integer
+        skipped:
+          type: boolean
+    EvalContractCheckSummary:
+      type: object
+      required: [checks_total, checks_passed, checks_failed]
+      properties:
+        checks_total:
+          type: integer
+        checks_passed:
+          type: integer
+        checks_failed:
+          type: integer
+    EvalVerifyResult:
+      type: object
+      required: [recipe_id, recipe_digest, exit_code, duration_ms, passed_count, failed_count, skipped_count, egress_profile, log_path]
+      properties:
+        recipe_id:
+          type: string
+        recipe_digest:
+          type: string
+        exit_code:
+          type: integer
+        duration_ms:
+          type: integer
+          format: int64
+        passed_count:
+          type: integer
+        failed_count:
+          type: integer
+        skipped_count:
+          type: integer
+        timed_out:
+          type: boolean
+        egress_profile:
+          type: string
+        log_path:
+          type: string
+        log_truncated:
+          type: boolean
+    EvalGraderResults:
+      type: object
+      required: [passed]
+      properties:
+        passed:
+          type: boolean
+        verify:
+          $ref: "#/components/schemas/EvalVerifyResult"
+        mutation:
+          $ref: "#/components/schemas/EvalMutationSummary"
+        contract:
+          $ref: "#/components/schemas/EvalContractCheckSummary"
+        failure_reason:
+          type: string
+    EvalLedgerSummary:
+      type: object
+      required:
+        - request_count
+        - attempt_count
+        - failover_count
+        - error_count
+        - input_tokens
+        - output_tokens
+        - cache_read_tokens
+        - cache_write_tokens
+        - reasoning_tokens
+        - total_latency_ms
+        - total_cost_amount
+      properties:
+        request_count:
+          type: integer
+          format: int64
+        attempt_count:
+          type: integer
+          format: int64
+        failover_count:
+          type: integer
+          format: int64
+        error_count:
+          type: integer
+          format: int64
+        input_tokens:
+          type: integer
+          format: int64
+        output_tokens:
+          type: integer
+          format: int64
+        cache_read_tokens:
+          type: integer
+          format: int64
+        cache_write_tokens:
+          type: integer
+          format: int64
+        reasoning_tokens:
+          type: integer
+          format: int64
+        total_latency_ms:
+          type: integer
+          format: int64
+        total_cost_amount:
+          type: string
+    EvalTrial:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - run_id
+        - suite_id
+        - run_kind
+        - arm_key
+        - target_id
+        - route_group_id
+        - agent_version
+        - max_concurrency
+        - status
+        - grader_results
+        - ledger_summary
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        run_id:
+          type: string
+        suite_id:
+          type: string
+        run_kind:
+          type: string
+        arm_key:
+          type: string
+        target_id:
+          type: string
+        route_group_id:
+          type: string
+        agent_version:
+          type: string
+        instance_id:
+          type: string
+        eval_approval_id:
+          type: string
+        eval_approval_digest:
+          type: string
+        max_concurrency:
+          type: integer
+          format: int32
+        status:
+          type: string
+        block_reason:
+          type: string
+        grader_results:
+          $ref: "#/components/schemas/EvalGraderResults"
+        ledger_summary:
+          $ref: "#/components/schemas/EvalLedgerSummary"
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EvalRunDetail:
+      type: object
+      required: [run, trials]
+      properties:
+        run:
+          $ref: "#/components/schemas/EvalRun"
+        trials:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalTrial"
+    ClaimEvalTrialRequest:
+      type: object
+      required: [target_id, arm]
+      properties:
+        target_id:
+          type: string
+        instance_id:
+          type: string
+        eval_approval_id:
+          type: string
+        arm:
+          $ref: "#/components/schemas/EvalArmSpec"
+    CompleteEvalTrialRequest:
+      type: object
+      properties:
+        mutation:
+          $ref: "#/components/schemas/EvalMutationSummary"
+        contract:
+          $ref: "#/components/schemas/EvalContractCheckSummary"
+        infra_error:
+          type: string
+    EvalTrialPayload:
+      type: object
+      required: [id, trial_id, request_id, request_body, response_body, truncated, occurred_at, expires_at]
+      properties:
+        id:
+          type: string
+        trial_id:
+          type: string
+        request_id:
+          type: string
+        request_body:
+          type: string
+        response_body:
+          type: string
+        judge_rationale:
+          type: string
+        judge_score:
+          type: number
+          format: double
+          nullable: true
+        truncated:
+          type: boolean
+        occurred_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+    EvalTrialPayloadList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalTrialPayload"
+    EvalSecretScanFinding:
+      type: object
+      required: [rule, turn_index, field]
+      properties:
+        rule:
+          type: string
+        turn_index:
+          type: integer
+        field:
+          type: string
+    EvalRecordedFixture:
+      type: object
+      required:
+        - id
+        - tenant_id
+        - suite_id
+        - source_trial_id
+        - source_kind
+        - name
+        - secret_scan_status
+        - secret_scan_findings
+        - created_by
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+        tenant_id:
+          type: string
+        suite_id:
+          type: string
+        source_trial_id:
+          type: string
+        source_kind:
+          type: string
+        name:
+          type: string
+        secret_scan_status:
+          type: string
+          enum: [pending, clean, blocked]
+        secret_scan_findings:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalSecretScanFinding"
+        approved_by:
+          type: string
+        approved_at:
+          type: string
+          format: date-time
+          nullable: true
+        fixture_digest:
+          type: string
+        created_by:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EvalRecordedFixtureList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EvalRecordedFixture"
+    CreateEvalRecordedFixtureRequest:
+      type: object
+      required: [source_trial_id, name]
+      properties:
+        source_trial_id:
+          type: string
+        source_kind:
+          type: string
+        name:
+          type: string

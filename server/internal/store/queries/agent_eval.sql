@@ -60,6 +60,14 @@ SELECT id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_d
 FROM eval_suites
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: ListEvalSuites :many
+SELECT id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, capture_epoch, created_by, created_at, updated_at
+FROM eval_suites
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND (sqlc.arg('project_id')::text = '' OR project_id = sqlc.arg('project_id'))
+ORDER BY created_at DESC, id DESC
+LIMIT 200;
+
 -- name: SetEvalSuiteCaptureEnabled :one
 UPDATE eval_suites
 SET capture_enabled = sqlc.arg('capture_enabled'),
@@ -75,6 +83,18 @@ INSERT INTO eval_runs (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 RETURNING id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at;
+
+-- name: GetEvalRun :one
+SELECT id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at
+FROM eval_runs
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: ListEvalRunsBySuite :many
+SELECT id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at
+FROM eval_runs
+WHERE tenant_id = $1 AND suite_id = $2
+ORDER BY created_at DESC, id DESC
+LIMIT 200;
 
 -- name: FinishEvalRun :one
 UPDATE eval_runs

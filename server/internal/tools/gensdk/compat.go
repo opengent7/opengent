@@ -108,6 +108,20 @@ var extendedOperationPrefixes = []string{
 	"PreviewDeleteInstances",
 	"PreviewDeleteModelGatewayProvider",
 	"PreviewDeleteModelRouteGroup",
+	"ListEvalSuites",
+	"CreateEvalSuite",
+	"GetEvalSuite",
+	"SetEvalSuiteCapture",
+	"ListEvalRuns",
+	"StartEvalRun",
+	"GetEvalRun",
+	"FinishEvalRun",
+	"ClaimEvalTrial",
+	"CompleteEvalTrial",
+	"ListEvalTrialPayloads",
+	"ListEvalRecordedFixtures",
+	"CreateEvalRecordedFixture",
+	"ApproveEvalRecordedFixture",
 }
 
 func isExtendedRawMethod(name string) bool {

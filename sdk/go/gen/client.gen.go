@@ -804,6 +804,24 @@ func (e CreateDesktopReleaseRequestPlatform) Valid() bool {
 	}
 }
 
+// Defines values for CreateEvalSuiteRequestSeedKind.
+const (
+	CreateEvalSuiteRequestSeedKindForkSnapshotRo CreateEvalSuiteRequestSeedKind = "fork_snapshot_ro"
+	CreateEvalSuiteRequestSeedKindGitRef         CreateEvalSuiteRequestSeedKind = "git_ref"
+)
+
+// Valid indicates whether the value is a known member of the CreateEvalSuiteRequestSeedKind enum.
+func (e CreateEvalSuiteRequestSeedKind) Valid() bool {
+	switch e {
+	case CreateEvalSuiteRequestSeedKindForkSnapshotRo:
+		return true
+	case CreateEvalSuiteRequestSeedKindGitRef:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateGatewayMcpServerRequestScope.
 const (
 	CreateGatewayMcpServerRequestScopeProject CreateGatewayMcpServerRequestScope = "project"
@@ -2292,6 +2310,84 @@ func (e EgressTranslationLossCode) Valid() bool {
 	case WildcardIncludesApex:
 		return true
 	case WildcardUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalRecordedFixtureSecretScanStatus.
+const (
+	EvalRecordedFixtureSecretScanStatusBlocked EvalRecordedFixtureSecretScanStatus = "blocked"
+	EvalRecordedFixtureSecretScanStatusClean   EvalRecordedFixtureSecretScanStatus = "clean"
+	EvalRecordedFixtureSecretScanStatusPending EvalRecordedFixtureSecretScanStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the EvalRecordedFixtureSecretScanStatus enum.
+func (e EvalRecordedFixtureSecretScanStatus) Valid() bool {
+	switch e {
+	case EvalRecordedFixtureSecretScanStatusBlocked:
+		return true
+	case EvalRecordedFixtureSecretScanStatusClean:
+		return true
+	case EvalRecordedFixtureSecretScanStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalRunVerdictMode.
+const (
+	EvalRunVerdictModeAdvisory EvalRunVerdictMode = "advisory"
+	EvalRunVerdictModeEnforced EvalRunVerdictMode = "enforced"
+)
+
+// Valid indicates whether the value is a known member of the EvalRunVerdictMode enum.
+func (e EvalRunVerdictMode) Valid() bool {
+	switch e {
+	case EvalRunVerdictModeAdvisory:
+		return true
+	case EvalRunVerdictModeEnforced:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalSuiteSeedKind.
+const (
+	EvalSuiteSeedKindForkSnapshotRo EvalSuiteSeedKind = "fork_snapshot_ro"
+	EvalSuiteSeedKindGitRef         EvalSuiteSeedKind = "git_ref"
+)
+
+// Valid indicates whether the value is a known member of the EvalSuiteSeedKind enum.
+func (e EvalSuiteSeedKind) Valid() bool {
+	switch e {
+	case EvalSuiteSeedKindForkSnapshotRo:
+		return true
+	case EvalSuiteSeedKindGitRef:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalVerifyRecipeEgressProfile.
+const (
+	EvalVerifyRecipeEgressProfileDefault  EvalVerifyRecipeEgressProfile = "default"
+	EvalVerifyRecipeEgressProfileEmpty    EvalVerifyRecipeEgressProfile = ""
+	EvalVerifyRecipeEgressProfileHermetic EvalVerifyRecipeEgressProfile = "hermetic"
+)
+
+// Valid indicates whether the value is a known member of the EvalVerifyRecipeEgressProfile enum.
+func (e EvalVerifyRecipeEgressProfile) Valid() bool {
+	switch e {
+	case EvalVerifyRecipeEgressProfileDefault:
+		return true
+	case EvalVerifyRecipeEgressProfileEmpty:
+		return true
+	case EvalVerifyRecipeEgressProfileHermetic:
 		return true
 	default:
 		return false
@@ -9189,6 +9285,24 @@ func (e SnapshotType) Valid() bool {
 	}
 }
 
+// Defines values for StartEvalRunRequestVerdictMode.
+const (
+	StartEvalRunRequestVerdictModeAdvisory StartEvalRunRequestVerdictMode = "advisory"
+	StartEvalRunRequestVerdictModeEnforced StartEvalRunRequestVerdictMode = "enforced"
+)
+
+// Valid indicates whether the value is a known member of the StartEvalRunRequestVerdictMode enum.
+func (e StartEvalRunRequestVerdictMode) Valid() bool {
+	switch e {
+	case StartEvalRunRequestVerdictModeAdvisory:
+		return true
+	case StartEvalRunRequestVerdictModeEnforced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StartProviderPluginOAuthResponseMethod.
 const (
 	StartProviderPluginOAuthResponseMethodAuto StartProviderPluginOAuthResponseMethod = "auto"
@@ -13017,6 +13131,14 @@ type CheckSandboxDriverRequest struct {
 	Sandbox SandboxTargetInput `json:"sandbox"`
 }
 
+// ClaimEvalTrialRequest defines model for ClaimEvalTrialRequest.
+type ClaimEvalTrialRequest struct {
+	Arm            EvalArmSpec `json:"arm"`
+	EvalApprovalId *string     `json:"eval_approval_id,omitempty"`
+	InstanceId     *string     `json:"instance_id,omitempty"`
+	TargetId       string      `json:"target_id"`
+}
+
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 type ClusterInfo struct {
 	// NodeCount 集群总节点数（含因上限未列入 nodes 的节点）。
@@ -13068,6 +13190,13 @@ type ClusterStorageClass struct {
 	IsDefault      bool   `json:"is_default"`
 	Name           string `json:"name"`
 	Provisioner    string `json:"provisioner"`
+}
+
+// CompleteEvalTrialRequest defines model for CompleteEvalTrialRequest.
+type CompleteEvalTrialRequest struct {
+	Contract   *EvalContractCheckSummary `json:"contract,omitempty"`
+	InfraError *string                   `json:"infra_error,omitempty"`
+	Mutation   *EvalMutationSummary      `json:"mutation,omitempty"`
 }
 
 // ConnectResponse defines model for ConnectResponse.
@@ -13186,6 +13315,27 @@ type CreateDesktopReleaseRequest struct {
 
 // CreateDesktopReleaseRequestPlatform defines model for CreateDesktopReleaseRequest.Platform.
 type CreateDesktopReleaseRequestPlatform string
+
+// CreateEvalRecordedFixtureRequest defines model for CreateEvalRecordedFixtureRequest.
+type CreateEvalRecordedFixtureRequest struct {
+	Name          string  `json:"name"`
+	SourceKind    *string `json:"source_kind,omitempty"`
+	SourceTrialId string  `json:"source_trial_id"`
+}
+
+// CreateEvalSuiteRequest defines model for CreateEvalSuiteRequest.
+type CreateEvalSuiteRequest struct {
+	Description  *string                         `json:"description,omitempty"`
+	Name         string                          `json:"name"`
+	ProjectId    string                          `json:"project_id"`
+	SeedDigest   *string                         `json:"seed_digest,omitempty"`
+	SeedKind     *CreateEvalSuiteRequestSeedKind `json:"seed_kind,omitempty"`
+	SeedRef      *string                         `json:"seed_ref,omitempty"`
+	VerifyRecipe *EvalVerifyRecipe               `json:"verify_recipe,omitempty"`
+}
+
+// CreateEvalSuiteRequestSeedKind defines model for CreateEvalSuiteRequest.SeedKind.
+type CreateEvalSuiteRequestSeedKind string
 
 // CreateGatewayMcpServerRequest defines model for CreateGatewayMcpServerRequest.
 type CreateGatewayMcpServerRequest struct {
@@ -14669,6 +14819,243 @@ type ErrorBody struct {
 		Message   string                  `json:"message"`
 		RequestId *string                 `json:"request_id,omitempty"`
 	} `json:"error"`
+}
+
+// EvalArmComparison defines model for EvalArmComparison.
+type EvalArmComparison struct {
+	AgentVersion     *string `json:"agent_version,omitempty"`
+	ArmKey           string  `json:"arm_key"`
+	AvgLatencyMs     int64   `json:"avg_latency_ms"`
+	PassRate         float64 `json:"pass_rate"`
+	RouteGroupId     string  `json:"route_group_id"`
+	TotalCostAmount  string  `json:"total_cost_amount"`
+	TotalFailovers   int64   `json:"total_failovers"`
+	TotalTokens      int64   `json:"total_tokens"`
+	TrialsBlocked    int     `json:"trials_blocked"`
+	TrialsFailed     int     `json:"trials_failed"`
+	TrialsInfraError int     `json:"trials_infra_error"`
+	TrialsPassed     int     `json:"trials_passed"`
+	TrialsTotal      int     `json:"trials_total"`
+}
+
+// EvalArmSpec defines model for EvalArmSpec.
+type EvalArmSpec struct {
+	AgentVersion    *string `json:"agent_version,omitempty"`
+	ArmKey          string  `json:"arm_key"`
+	EvalApprovalId  *string `json:"eval_approval_id,omitempty"`
+	MaxConcurrency  *int32  `json:"max_concurrency,omitempty"`
+	PluginId        *string `json:"plugin_id,omitempty"`
+	RequestedModel  *string `json:"requested_model,omitempty"`
+	RouteGroupId    string  `json:"route_group_id"`
+	ShadowDuplicate *bool   `json:"shadow_duplicate,omitempty"`
+}
+
+// EvalContractCheckSummary defines model for EvalContractCheckSummary.
+type EvalContractCheckSummary struct {
+	ChecksFailed int `json:"checks_failed"`
+	ChecksPassed int `json:"checks_passed"`
+	ChecksTotal  int `json:"checks_total"`
+}
+
+// EvalGraderResults defines model for EvalGraderResults.
+type EvalGraderResults struct {
+	Contract      *EvalContractCheckSummary `json:"contract,omitempty"`
+	FailureReason *string                   `json:"failure_reason,omitempty"`
+	Mutation      *EvalMutationSummary      `json:"mutation,omitempty"`
+	Passed        bool                      `json:"passed"`
+	Verify        *EvalVerifyResult         `json:"verify,omitempty"`
+}
+
+// EvalLedgerSummary defines model for EvalLedgerSummary.
+type EvalLedgerSummary struct {
+	AttemptCount     int64  `json:"attempt_count"`
+	CacheReadTokens  int64  `json:"cache_read_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	ErrorCount       int64  `json:"error_count"`
+	FailoverCount    int64  `json:"failover_count"`
+	InputTokens      int64  `json:"input_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	ReasoningTokens  int64  `json:"reasoning_tokens"`
+	RequestCount     int64  `json:"request_count"`
+	TotalCostAmount  string `json:"total_cost_amount"`
+	TotalLatencyMs   int64  `json:"total_latency_ms"`
+}
+
+// EvalMutationSummary defines model for EvalMutationSummary.
+type EvalMutationSummary struct {
+	MutantsKilled int   `json:"mutants_killed"`
+	MutantsTotal  int   `json:"mutants_total"`
+	Skipped       *bool `json:"skipped,omitempty"`
+}
+
+// EvalRecordedFixture defines model for EvalRecordedFixture.
+type EvalRecordedFixture struct {
+	ApprovedAt         *time.Time                          `json:"approved_at,omitempty"`
+	ApprovedBy         *string                             `json:"approved_by,omitempty"`
+	CreatedAt          time.Time                           `json:"created_at"`
+	CreatedBy          string                              `json:"created_by"`
+	FixtureDigest      *string                             `json:"fixture_digest,omitempty"`
+	Id                 string                              `json:"id"`
+	Name               string                              `json:"name"`
+	SecretScanFindings []EvalSecretScanFinding             `json:"secret_scan_findings"`
+	SecretScanStatus   EvalRecordedFixtureSecretScanStatus `json:"secret_scan_status"`
+	SourceKind         string                              `json:"source_kind"`
+	SourceTrialId      string                              `json:"source_trial_id"`
+	SuiteId            string                              `json:"suite_id"`
+	TenantId           string                              `json:"tenant_id"`
+	UpdatedAt          time.Time                           `json:"updated_at"`
+}
+
+// EvalRecordedFixtureSecretScanStatus defines model for EvalRecordedFixture.SecretScanStatus.
+type EvalRecordedFixtureSecretScanStatus string
+
+// EvalRecordedFixtureList defines model for EvalRecordedFixtureList.
+type EvalRecordedFixtureList struct {
+	Items []EvalRecordedFixture `json:"items"`
+}
+
+// EvalRun defines model for EvalRun.
+type EvalRun struct {
+	Arms        []EvalArmSpec      `json:"arms"`
+	CreatedAt   time.Time          `json:"created_at"`
+	CreatedBy   string             `json:"created_by"`
+	FinishedAt  *time.Time         `json:"finished_at,omitempty"`
+	Id          string             `json:"id"`
+	RunKind     string             `json:"run_kind"`
+	StartedAt   *time.Time         `json:"started_at,omitempty"`
+	Status      string             `json:"status"`
+	SuiteId     string             `json:"suite_id"`
+	Summary     EvalRunSummary     `json:"summary"`
+	TenantId    string             `json:"tenant_id"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+	VerdictMode EvalRunVerdictMode `json:"verdict_mode"`
+}
+
+// EvalRunVerdictMode defines model for EvalRun.VerdictMode.
+type EvalRunVerdictMode string
+
+// EvalRunDetail defines model for EvalRunDetail.
+type EvalRunDetail struct {
+	Run    EvalRun     `json:"run"`
+	Trials []EvalTrial `json:"trials"`
+}
+
+// EvalRunList defines model for EvalRunList.
+type EvalRunList struct {
+	Items []EvalRun `json:"items"`
+}
+
+// EvalRunSummary defines model for EvalRunSummary.
+type EvalRunSummary struct {
+	Arms                []EvalArmComparison `json:"arms"`
+	FleetScalingStatus  string              `json:"fleet_scaling_status"`
+	ShadowTrafficDenied bool                `json:"shadow_traffic_denied"`
+	VerdictMode         string              `json:"verdict_mode"`
+}
+
+// EvalSecretScanFinding defines model for EvalSecretScanFinding.
+type EvalSecretScanFinding struct {
+	Field     string `json:"field"`
+	Rule      string `json:"rule"`
+	TurnIndex int    `json:"turn_index"`
+}
+
+// EvalSuite defines model for EvalSuite.
+type EvalSuite struct {
+	CaptureEnabled bool              `json:"capture_enabled"`
+	CaptureEpoch   int64             `json:"capture_epoch"`
+	CreatedAt      time.Time         `json:"created_at"`
+	CreatedBy      string            `json:"created_by"`
+	Description    string            `json:"description"`
+	Id             string            `json:"id"`
+	Name           string            `json:"name"`
+	ProjectId      string            `json:"project_id"`
+	SeedDigest     string            `json:"seed_digest"`
+	SeedKind       EvalSuiteSeedKind `json:"seed_kind"`
+	SeedRef        string            `json:"seed_ref"`
+	TenantId       string            `json:"tenant_id"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	VerifyRecipe   EvalVerifyRecipe  `json:"verify_recipe"`
+}
+
+// EvalSuiteSeedKind defines model for EvalSuite.SeedKind.
+type EvalSuiteSeedKind string
+
+// EvalSuiteList defines model for EvalSuiteList.
+type EvalSuiteList struct {
+	Items []EvalSuite `json:"items"`
+}
+
+// EvalTrial defines model for EvalTrial.
+type EvalTrial struct {
+	AgentVersion       string            `json:"agent_version"`
+	ArmKey             string            `json:"arm_key"`
+	BlockReason        *string           `json:"block_reason,omitempty"`
+	CreatedAt          time.Time         `json:"created_at"`
+	EvalApprovalDigest *string           `json:"eval_approval_digest,omitempty"`
+	EvalApprovalId     *string           `json:"eval_approval_id,omitempty"`
+	FinishedAt         *time.Time        `json:"finished_at,omitempty"`
+	GraderResults      EvalGraderResults `json:"grader_results"`
+	Id                 string            `json:"id"`
+	InstanceId         *string           `json:"instance_id,omitempty"`
+	LedgerSummary      EvalLedgerSummary `json:"ledger_summary"`
+	MaxConcurrency     int32             `json:"max_concurrency"`
+	RouteGroupId       string            `json:"route_group_id"`
+	RunId              string            `json:"run_id"`
+	RunKind            string            `json:"run_kind"`
+	StartedAt          *time.Time        `json:"started_at,omitempty"`
+	Status             string            `json:"status"`
+	SuiteId            string            `json:"suite_id"`
+	TargetId           string            `json:"target_id"`
+	TenantId           string            `json:"tenant_id"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+}
+
+// EvalTrialPayload defines model for EvalTrialPayload.
+type EvalTrialPayload struct {
+	ExpiresAt      time.Time `json:"expires_at"`
+	Id             string    `json:"id"`
+	JudgeRationale *string   `json:"judge_rationale,omitempty"`
+	JudgeScore     *float64  `json:"judge_score,omitempty"`
+	OccurredAt     time.Time `json:"occurred_at"`
+	RequestBody    string    `json:"request_body"`
+	RequestId      string    `json:"request_id"`
+	ResponseBody   string    `json:"response_body"`
+	TrialId        string    `json:"trial_id"`
+	Truncated      bool      `json:"truncated"`
+}
+
+// EvalTrialPayloadList defines model for EvalTrialPayloadList.
+type EvalTrialPayloadList struct {
+	Items []EvalTrialPayload `json:"items"`
+}
+
+// EvalVerifyRecipe defines model for EvalVerifyRecipe.
+type EvalVerifyRecipe struct {
+	Command        *[]string                      `json:"command,omitempty"`
+	EgressProfile  *EvalVerifyRecipeEgressProfile `json:"egress_profile,omitempty"`
+	MaxMemoryMb    *int                           `json:"max_memory_mb,omitempty"`
+	RecipeId       *string                        `json:"recipe_id,omitempty"`
+	TimeoutSeconds *int                           `json:"timeout_seconds,omitempty"`
+	Workdir        *string                        `json:"workdir,omitempty"`
+}
+
+// EvalVerifyRecipeEgressProfile defines model for EvalVerifyRecipe.EgressProfile.
+type EvalVerifyRecipeEgressProfile string
+
+// EvalVerifyResult defines model for EvalVerifyResult.
+type EvalVerifyResult struct {
+	DurationMs    int64  `json:"duration_ms"`
+	EgressProfile string `json:"egress_profile"`
+	ExitCode      int    `json:"exit_code"`
+	FailedCount   int    `json:"failed_count"`
+	LogPath       string `json:"log_path"`
+	LogTruncated  *bool  `json:"log_truncated,omitempty"`
+	PassedCount   int    `json:"passed_count"`
+	RecipeDigest  string `json:"recipe_digest"`
+	RecipeId      string `json:"recipe_id"`
+	SkippedCount  int    `json:"skipped_count"`
+	TimedOut      *bool  `json:"timed_out,omitempty"`
 }
 
 // EvaluateModelGatewayPoliciesRequest defines model for EvaluateModelGatewayPoliciesRequest.
@@ -21084,6 +21471,17 @@ type SetCapabilityAssignmentRequest struct {
 // SetCapabilityAssignmentRequestMode defines model for SetCapabilityAssignmentRequest.Mode.
 type SetCapabilityAssignmentRequestMode string
 
+// SetEvalSuiteCaptureRequest defines model for SetEvalSuiteCaptureRequest.
+type SetEvalSuiteCaptureRequest struct {
+	CaptureEnabled bool `json:"capture_enabled"`
+}
+
+// SetEvalSuiteCaptureResponse defines model for SetEvalSuiteCaptureResponse.
+type SetEvalSuiteCaptureResponse struct {
+	PurgedPayloadRows int64     `json:"purged_payload_rows"`
+	Suite             EvalSuite `json:"suite"`
+}
+
 // SetInstanceAgentVersionsRequest defines model for SetInstanceAgentVersionsRequest.
 type SetInstanceAgentVersionsRequest struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
@@ -21390,6 +21788,15 @@ type SnapshotList struct {
 	Items         []Snapshot `json:"items"`
 	NextPageToken *string    `json:"next_page_token,omitempty"`
 }
+
+// StartEvalRunRequest defines model for StartEvalRunRequest.
+type StartEvalRunRequest struct {
+	Arms        []EvalArmSpec                   `json:"arms"`
+	VerdictMode *StartEvalRunRequestVerdictMode `json:"verdict_mode,omitempty"`
+}
+
+// StartEvalRunRequestVerdictMode defines model for StartEvalRunRequest.VerdictMode.
+type StartEvalRunRequestVerdictMode string
 
 // StartProviderPluginOAuthRequest defines model for StartProviderPluginOAuthRequest.
 type StartProviderPluginOAuthRequest struct {
@@ -23919,6 +24326,116 @@ type CreateEgressRuleParams struct {
 
 // DeleteEgressRuleParams defines parameters for DeleteEgressRule.
 type DeleteEgressRuleParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ApproveEvalRecordedFixtureParams defines parameters for ApproveEvalRecordedFixture.
+type ApproveEvalRecordedFixtureParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetEvalRunParams defines parameters for GetEvalRun.
+type GetEvalRunParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ClaimEvalTrialParams defines parameters for ClaimEvalTrial.
+type ClaimEvalTrialParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// FinishEvalRunParams defines parameters for FinishEvalRun.
+type FinishEvalRunParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalSuitesParams defines parameters for ListEvalSuites.
+type ListEvalSuitesParams struct {
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateEvalSuiteParams defines parameters for CreateEvalSuite.
+type CreateEvalSuiteParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetEvalSuiteParams defines parameters for GetEvalSuite.
+type GetEvalSuiteParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SetEvalSuiteCaptureParams defines parameters for SetEvalSuiteCapture.
+type SetEvalSuiteCaptureParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalRecordedFixturesParams defines parameters for ListEvalRecordedFixtures.
+type ListEvalRecordedFixturesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateEvalRecordedFixtureParams defines parameters for CreateEvalRecordedFixture.
+type CreateEvalRecordedFixtureParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalRunsParams defines parameters for ListEvalRuns.
+type ListEvalRunsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// StartEvalRunParams defines parameters for StartEvalRun.
+type StartEvalRunParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalTrialPayloadsParams defines parameters for ListEvalTrialPayloads.
+type ListEvalTrialPayloadsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CompleteEvalTrialParams defines parameters for CompleteEvalTrial.
+type CompleteEvalTrialParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27180,6 +27697,24 @@ type RejectEgressRuleRequestJSONRequestBody = EgressRuleRejection
 
 // CreateEgressRuleJSONRequestBody defines body for CreateEgressRule for application/json ContentType.
 type CreateEgressRuleJSONRequestBody = EgressRuleInput
+
+// ClaimEvalTrialJSONRequestBody defines body for ClaimEvalTrial for application/json ContentType.
+type ClaimEvalTrialJSONRequestBody = ClaimEvalTrialRequest
+
+// CreateEvalSuiteJSONRequestBody defines body for CreateEvalSuite for application/json ContentType.
+type CreateEvalSuiteJSONRequestBody = CreateEvalSuiteRequest
+
+// SetEvalSuiteCaptureJSONRequestBody defines body for SetEvalSuiteCapture for application/json ContentType.
+type SetEvalSuiteCaptureJSONRequestBody = SetEvalSuiteCaptureRequest
+
+// CreateEvalRecordedFixtureJSONRequestBody defines body for CreateEvalRecordedFixture for application/json ContentType.
+type CreateEvalRecordedFixtureJSONRequestBody = CreateEvalRecordedFixtureRequest
+
+// StartEvalRunJSONRequestBody defines body for StartEvalRun for application/json ContentType.
+type StartEvalRunJSONRequestBody = StartEvalRunRequest
+
+// CompleteEvalTrialJSONRequestBody defines body for CompleteEvalTrial for application/json ContentType.
+type CompleteEvalTrialJSONRequestBody = CompleteEvalTrialRequest
 
 // CreateInstanceClassJSONRequestBody defines body for CreateInstanceClass for application/json ContentType.
 type CreateInstanceClassJSONRequestBody = InstanceClassInput
@@ -35720,6 +36255,330 @@ func (c *Client) CreateEgressRule(ctx context.Context, params *CreateEgressRuleP
 // Corresponds with DELETE /egress-rules/{rule} (the `DeleteEgressRule` operationId).
 func (c *Client) DeleteEgressRule(ctx context.Context, rule string, params *DeleteEgressRuleParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDeleteEgressRuleRequest(c.Server, rule, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveEvalRecordedFixture 人工审批通过秘密扫描的租户私有录制夹具（D-144 M4）
+//
+// Corresponds with POST /eval/fixtures/{fixture}:approve (the `ApproveEvalRecordedFixture` operationId).
+func (c *Client) ApproveEvalRecordedFixture(ctx context.Context, fixture string, params *ApproveEvalRecordedFixtureParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveEvalRecordedFixtureRequest(c.Server, fixture, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetEvalRun 获取 Eval 运行详情与试炼列表
+//
+// Corresponds with GET /eval/runs/{run} (the `GetEvalRun` operationId).
+func (c *Client) GetEvalRun(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetEvalRunRequest(c.Server, run, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClaimEvalTrialWithBody 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /eval/runs/{run}/trials (the `ClaimEvalTrial` operationId).
+func (c *Client) ClaimEvalTrialWithBody(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClaimEvalTrialRequestWithBody(c.Server, run, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClaimEvalTrial 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /eval/runs/{run}/trials (the `ClaimEvalTrial` operationId).
+func (c *Client) ClaimEvalTrial(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClaimEvalTrialRequest(c.Server, run, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishEvalRun 汇总 Trial 级 A/B 结果并结束评测运行
+//
+// Corresponds with POST /eval/runs/{run}:finish (the `FinishEvalRun` operationId).
+func (c *Client) FinishEvalRun(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishEvalRunRequest(c.Server, run, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListEvalSuites 列出租户 AgentEval 套件
+//
+// Corresponds with GET /eval/suites (the `ListEvalSuites` operationId).
+func (c *Client) ListEvalSuites(ctx context.Context, params *ListEvalSuitesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEvalSuitesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEvalSuiteWithBody 创建租户 AgentEval 套件（默认关闭正文采集）
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /eval/suites (the `CreateEvalSuite` operationId).
+func (c *Client) CreateEvalSuiteWithBody(ctx context.Context, params *CreateEvalSuiteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEvalSuiteRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEvalSuite 创建租户 AgentEval 套件（默认关闭正文采集）
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /eval/suites (the `CreateEvalSuite` operationId).
+func (c *Client) CreateEvalSuite(ctx context.Context, params *CreateEvalSuiteParams, body CreateEvalSuiteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEvalSuiteRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetEvalSuite 获取单个 AgentEval 套件详情
+//
+// Corresponds with GET /eval/suites/{suite} (the `GetEvalSuite` operationId).
+func (c *Client) GetEvalSuite(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetEvalSuiteRequest(c.Server, suite, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetEvalSuiteCaptureWithBody 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /eval/suites/{suite}/capture (the `SetEvalSuiteCapture` operationId).
+func (c *Client) SetEvalSuiteCaptureWithBody(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetEvalSuiteCaptureRequestWithBody(c.Server, suite, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetEvalSuiteCapture 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /eval/suites/{suite}/capture (the `SetEvalSuiteCapture` operationId).
+func (c *Client) SetEvalSuiteCapture(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetEvalSuiteCaptureRequest(c.Server, suite, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListEvalRecordedFixtures 列出租户私有录制夹具
+//
+// Corresponds with GET /eval/suites/{suite}/fixtures (the `ListEvalRecordedFixtures` operationId).
+func (c *Client) ListEvalRecordedFixtures(ctx context.Context, suite string, params *ListEvalRecordedFixturesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEvalRecordedFixturesRequest(c.Server, suite, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEvalRecordedFixtureWithBody 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /eval/suites/{suite}/fixtures (the `CreateEvalRecordedFixture` operationId).
+func (c *Client) CreateEvalRecordedFixtureWithBody(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEvalRecordedFixtureRequestWithBody(c.Server, suite, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateEvalRecordedFixture 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /eval/suites/{suite}/fixtures (the `CreateEvalRecordedFixture` operationId).
+func (c *Client) CreateEvalRecordedFixture(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateEvalRecordedFixtureRequest(c.Server, suite, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListEvalRuns 列出 Eval 套件下的评测运行记录
+//
+// Corresponds with GET /eval/suites/{suite}/runs (the `ListEvalRuns` operationId).
+func (c *Client) ListEvalRuns(ctx context.Context, suite string, params *ListEvalRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEvalRunsRequest(c.Server, suite, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StartEvalRunWithBody 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /eval/suites/{suite}/runs (the `StartEvalRun` operationId).
+func (c *Client) StartEvalRunWithBody(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStartEvalRunRequestWithBody(c.Server, suite, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StartEvalRun 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /eval/suites/{suite}/runs (the `StartEvalRun` operationId).
+func (c *Client) StartEvalRun(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStartEvalRunRequest(c.Server, suite, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListEvalTrialPayloads 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
+//
+// Corresponds with GET /eval/trials/{trial}/payloads (the `ListEvalTrialPayloads` operationId).
+func (c *Client) ListEvalTrialPayloads(ctx context.Context, trial string, params *ListEvalTrialPayloadsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEvalTrialPayloadsRequest(c.Server, trial, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteEvalTrialWithBody 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /eval/trials/{trial}:complete (the `CompleteEvalTrial` operationId).
+func (c *Client) CompleteEvalTrialWithBody(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteEvalTrialRequestWithBody(c.Server, trial, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteEvalTrial 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /eval/trials/{trial}:complete (the `CompleteEvalTrial` operationId).
+func (c *Client) CompleteEvalTrial(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteEvalTrialRequest(c.Server, trial, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -51995,6 +52854,843 @@ func NewDeleteEgressRuleRequest(server string, rule string, params *DeleteEgress
 	if err != nil {
 		return nil, err
 	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewApproveEvalRecordedFixtureRequest constructs an http.Request for the ApproveEvalRecordedFixture method
+func NewApproveEvalRecordedFixtureRequest(server string, fixture string, params *ApproveEvalRecordedFixtureParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "fixture", fixture, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/fixtures/%s:approve", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetEvalRunRequest constructs an http.Request for the GetEvalRun method
+func NewGetEvalRunRequest(server string, run string, params *GetEvalRunParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/runs/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewClaimEvalTrialRequest calls the generic ClaimEvalTrial builder with application/json body
+func NewClaimEvalTrialRequest(server string, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewClaimEvalTrialRequestWithBody(server, run, params, "application/json", bodyReader)
+}
+
+// NewClaimEvalTrialRequestWithBody constructs an http.Request for the ClaimEvalTrial method, with any body, and a specified content type
+func NewClaimEvalTrialRequestWithBody(server string, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/runs/%s/trials", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewFinishEvalRunRequest constructs an http.Request for the FinishEvalRun method
+func NewFinishEvalRunRequest(server string, run string, params *FinishEvalRunParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "run", run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/runs/%s:finish", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListEvalSuitesRequest constructs an http.Request for the ListEvalSuites method
+func NewListEvalSuitesRequest(server string, params *ListEvalSuitesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.ProjectId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project_id", *params.ProjectId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateEvalSuiteRequest calls the generic CreateEvalSuite builder with application/json body
+func NewCreateEvalSuiteRequest(server string, params *CreateEvalSuiteParams, body CreateEvalSuiteJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateEvalSuiteRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCreateEvalSuiteRequestWithBody constructs an http.Request for the CreateEvalSuite method, with any body, and a specified content type
+func NewCreateEvalSuiteRequestWithBody(server string, params *CreateEvalSuiteParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetEvalSuiteRequest constructs an http.Request for the GetEvalSuite method
+func NewGetEvalSuiteRequest(server string, suite string, params *GetEvalSuiteParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suite", suite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewSetEvalSuiteCaptureRequest calls the generic SetEvalSuiteCapture builder with application/json body
+func NewSetEvalSuiteCaptureRequest(server string, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetEvalSuiteCaptureRequestWithBody(server, suite, params, "application/json", bodyReader)
+}
+
+// NewSetEvalSuiteCaptureRequestWithBody constructs an http.Request for the SetEvalSuiteCapture method, with any body, and a specified content type
+func NewSetEvalSuiteCaptureRequestWithBody(server string, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suite", suite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites/%s/capture", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListEvalRecordedFixturesRequest constructs an http.Request for the ListEvalRecordedFixtures method
+func NewListEvalRecordedFixturesRequest(server string, suite string, params *ListEvalRecordedFixturesParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suite", suite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites/%s/fixtures", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCreateEvalRecordedFixtureRequest calls the generic CreateEvalRecordedFixture builder with application/json body
+func NewCreateEvalRecordedFixtureRequest(server string, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateEvalRecordedFixtureRequestWithBody(server, suite, params, "application/json", bodyReader)
+}
+
+// NewCreateEvalRecordedFixtureRequestWithBody constructs an http.Request for the CreateEvalRecordedFixture method, with any body, and a specified content type
+func NewCreateEvalRecordedFixtureRequestWithBody(server string, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suite", suite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites/%s/fixtures", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListEvalRunsRequest constructs an http.Request for the ListEvalRuns method
+func NewListEvalRunsRequest(server string, suite string, params *ListEvalRunsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suite", suite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites/%s/runs", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewStartEvalRunRequest calls the generic StartEvalRun builder with application/json body
+func NewStartEvalRunRequest(server string, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewStartEvalRunRequestWithBody(server, suite, params, "application/json", bodyReader)
+}
+
+// NewStartEvalRunRequestWithBody constructs an http.Request for the StartEvalRun method, with any body, and a specified content type
+func NewStartEvalRunRequestWithBody(server string, suite string, params *StartEvalRunParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "suite", suite, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/suites/%s/runs", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+		var headerParam1 string
+
+		headerParam1, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListEvalTrialPayloadsRequest constructs an http.Request for the ListEvalTrialPayloads method
+func NewListEvalTrialPayloadsRequest(server string, trial string, params *ListEvalTrialPayloadsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "trial", trial, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/trials/%s/payloads", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewCompleteEvalTrialRequest calls the generic CompleteEvalTrial builder with application/json body
+func NewCompleteEvalTrialRequest(server string, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCompleteEvalTrialRequestWithBody(server, trial, params, "application/json", bodyReader)
+}
+
+// NewCompleteEvalTrialRequestWithBody constructs an http.Request for the CompleteEvalTrial method, with any body, and a specified content type
+func NewCompleteEvalTrialRequestWithBody(server string, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "trial", trial, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/eval/trials/%s:complete", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	if params != nil {
 
@@ -87931,6 +89627,965 @@ func (r DeleteEgressRuleResp) ContentType() string {
 	return ""
 }
 
+type ApproveEvalRecordedFixtureResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalRecordedFixture
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveEvalRecordedFixtureResp) GetJSON200() *EvalRecordedFixture {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ApproveEvalRecordedFixtureResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ApproveEvalRecordedFixtureResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApproveEvalRecordedFixtureResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApproveEvalRecordedFixtureResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApproveEvalRecordedFixtureResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveEvalRecordedFixtureResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveEvalRecordedFixtureResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveEvalRecordedFixtureResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveEvalRecordedFixtureResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetEvalRunResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalRunDetail
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetEvalRunResp) GetJSON200() *EvalRunDetail {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetEvalRunResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetEvalRunResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetEvalRunResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetEvalRunResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetEvalRunResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetEvalRunResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetEvalRunResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ClaimEvalTrialResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EvalTrial
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON201() *EvalTrial {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ClaimEvalTrialResp) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetBody returns the raw response body bytes
+func (r ClaimEvalTrialResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ClaimEvalTrialResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ClaimEvalTrialResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ClaimEvalTrialResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishEvalRunResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalRun
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FinishEvalRunResp) GetJSON200() *EvalRun {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r FinishEvalRunResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r FinishEvalRunResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r FinishEvalRunResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r FinishEvalRunResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishEvalRunResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishEvalRunResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishEvalRunResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishEvalRunResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListEvalSuitesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalSuiteList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListEvalSuitesResp) GetJSON200() *EvalSuiteList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListEvalSuitesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListEvalSuitesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r ListEvalSuitesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListEvalSuitesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListEvalSuitesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListEvalSuitesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateEvalSuiteResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EvalSuite
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateEvalSuiteResp) GetJSON201() *EvalSuite {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateEvalSuiteResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateEvalSuiteResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateEvalSuiteResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateEvalSuiteResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateEvalSuiteResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateEvalSuiteResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateEvalSuiteResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateEvalSuiteResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetEvalSuiteResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalSuite
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetEvalSuiteResp) GetJSON200() *EvalSuite {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetEvalSuiteResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetEvalSuiteResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetEvalSuiteResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetEvalSuiteResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetEvalSuiteResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetEvalSuiteResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetEvalSuiteResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetEvalSuiteResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetEvalSuiteCaptureResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SetEvalSuiteCaptureResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetEvalSuiteCaptureResp) GetJSON200() *SetEvalSuiteCaptureResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetEvalSuiteCaptureResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r SetEvalSuiteCaptureResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetEvalSuiteCaptureResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetEvalSuiteCaptureResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetEvalSuiteCaptureResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r SetEvalSuiteCaptureResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetEvalSuiteCaptureResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetEvalSuiteCaptureResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetEvalSuiteCaptureResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListEvalRecordedFixturesResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalRecordedFixtureList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListEvalRecordedFixturesResp) GetJSON200() *EvalRecordedFixtureList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListEvalRecordedFixturesResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListEvalRecordedFixturesResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListEvalRecordedFixturesResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListEvalRecordedFixturesResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListEvalRecordedFixturesResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListEvalRecordedFixturesResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListEvalRecordedFixturesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateEvalRecordedFixtureResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EvalRecordedFixture
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateEvalRecordedFixtureResp) GetJSON201() *EvalRecordedFixture {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateEvalRecordedFixtureResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CreateEvalRecordedFixtureResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CreateEvalRecordedFixtureResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateEvalRecordedFixtureResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateEvalRecordedFixtureResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateEvalRecordedFixtureResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateEvalRecordedFixtureResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateEvalRecordedFixtureResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateEvalRecordedFixtureResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListEvalRunsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalRunList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListEvalRunsResp) GetJSON200() *EvalRunList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListEvalRunsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListEvalRunsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListEvalRunsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListEvalRunsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListEvalRunsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListEvalRunsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListEvalRunsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type StartEvalRunResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *EvalRun
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r StartEvalRunResp) GetJSON201() *EvalRun {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r StartEvalRunResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r StartEvalRunResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r StartEvalRunResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r StartEvalRunResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r StartEvalRunResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StartEvalRunResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StartEvalRunResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StartEvalRunResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListEvalTrialPayloadsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalTrialPayloadList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListEvalTrialPayloadsResp) GetJSON200() *EvalTrialPayloadList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListEvalTrialPayloadsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListEvalTrialPayloadsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListEvalTrialPayloadsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListEvalTrialPayloadsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListEvalTrialPayloadsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListEvalTrialPayloadsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListEvalTrialPayloadsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CompleteEvalTrialResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *EvalTrial
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CompleteEvalTrialResp) GetJSON200() *EvalTrial {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CompleteEvalTrialResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CompleteEvalTrialResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CompleteEvalTrialResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CompleteEvalTrialResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r CompleteEvalTrialResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CompleteEvalTrialResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CompleteEvalTrialResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CompleteEvalTrialResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // StreamEventsResp200Headers the declared response headers of an HTTP 200 response for StreamEvents
 type StreamEventsResp200Headers struct {
 	CacheControl    *string
@@ -116256,6 +118911,266 @@ func (c *ClientWithResponses) DeleteEgressRuleWithResponse(ctx context.Context, 
 	return ParseDeleteEgressRuleResp(rsp)
 }
 
+// ApproveEvalRecordedFixtureWithResponse 人工审批通过秘密扫描的租户私有录制夹具（D-144 M4）
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/fixtures/{fixture}:approve (the `ApproveEvalRecordedFixture` operationId).
+func (c *ClientWithResponses) ApproveEvalRecordedFixtureWithResponse(ctx context.Context, fixture string, params *ApproveEvalRecordedFixtureParams, reqEditors ...RequestEditorFn) (*ApproveEvalRecordedFixtureResp, error) {
+	rsp, err := c.ApproveEvalRecordedFixture(ctx, fixture, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveEvalRecordedFixtureResp(rsp)
+}
+
+// GetEvalRunWithResponse 获取 Eval 运行详情与试炼列表
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/runs/{run} (the `GetEvalRun` operationId).
+func (c *ClientWithResponses) GetEvalRunWithResponse(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*GetEvalRunResp, error) {
+	rsp, err := c.GetEvalRun(ctx, run, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetEvalRunResp(rsp)
+}
+
+// ClaimEvalTrialWithBodyWithResponse 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/runs/{run}/trials (the `ClaimEvalTrial` operationId).
+func (c *ClientWithResponses) ClaimEvalTrialWithBodyWithResponse(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimEvalTrialResp, error) {
+	rsp, err := c.ClaimEvalTrialWithBody(ctx, run, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClaimEvalTrialResp(rsp)
+}
+
+// ClaimEvalTrialWithResponse 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/runs/{run}/trials (the `ClaimEvalTrial` operationId).
+func (c *ClientWithResponses) ClaimEvalTrialWithResponse(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimEvalTrialResp, error) {
+	rsp, err := c.ClaimEvalTrial(ctx, run, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClaimEvalTrialResp(rsp)
+}
+
+// FinishEvalRunWithResponse 汇总 Trial 级 A/B 结果并结束评测运行
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/runs/{run}:finish (the `FinishEvalRun` operationId).
+func (c *ClientWithResponses) FinishEvalRunWithResponse(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*FinishEvalRunResp, error) {
+	rsp, err := c.FinishEvalRun(ctx, run, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishEvalRunResp(rsp)
+}
+
+// ListEvalSuitesWithResponse 列出租户 AgentEval 套件
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/suites (the `ListEvalSuites` operationId).
+func (c *ClientWithResponses) ListEvalSuitesWithResponse(ctx context.Context, params *ListEvalSuitesParams, reqEditors ...RequestEditorFn) (*ListEvalSuitesResp, error) {
+	rsp, err := c.ListEvalSuites(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListEvalSuitesResp(rsp)
+}
+
+// CreateEvalSuiteWithBodyWithResponse 创建租户 AgentEval 套件（默认关闭正文采集）
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/suites (the `CreateEvalSuite` operationId).
+func (c *ClientWithResponses) CreateEvalSuiteWithBodyWithResponse(ctx context.Context, params *CreateEvalSuiteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEvalSuiteResp, error) {
+	rsp, err := c.CreateEvalSuiteWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEvalSuiteResp(rsp)
+}
+
+// CreateEvalSuiteWithResponse 创建租户 AgentEval 套件（默认关闭正文采集）
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/suites (the `CreateEvalSuite` operationId).
+func (c *ClientWithResponses) CreateEvalSuiteWithResponse(ctx context.Context, params *CreateEvalSuiteParams, body CreateEvalSuiteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEvalSuiteResp, error) {
+	rsp, err := c.CreateEvalSuite(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEvalSuiteResp(rsp)
+}
+
+// GetEvalSuiteWithResponse 获取单个 AgentEval 套件详情
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/suites/{suite} (the `GetEvalSuite` operationId).
+func (c *ClientWithResponses) GetEvalSuiteWithResponse(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*GetEvalSuiteResp, error) {
+	rsp, err := c.GetEvalSuite(ctx, suite, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetEvalSuiteResp(rsp)
+}
+
+// SetEvalSuiteCaptureWithBodyWithResponse 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /eval/suites/{suite}/capture (the `SetEvalSuiteCapture` operationId).
+func (c *ClientWithResponses) SetEvalSuiteCaptureWithBodyWithResponse(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetEvalSuiteCaptureResp, error) {
+	rsp, err := c.SetEvalSuiteCaptureWithBody(ctx, suite, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetEvalSuiteCaptureResp(rsp)
+}
+
+// SetEvalSuiteCaptureWithResponse 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /eval/suites/{suite}/capture (the `SetEvalSuiteCapture` operationId).
+func (c *ClientWithResponses) SetEvalSuiteCaptureWithResponse(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*SetEvalSuiteCaptureResp, error) {
+	rsp, err := c.SetEvalSuiteCapture(ctx, suite, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetEvalSuiteCaptureResp(rsp)
+}
+
+// ListEvalRecordedFixturesWithResponse 列出租户私有录制夹具
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/suites/{suite}/fixtures (the `ListEvalRecordedFixtures` operationId).
+func (c *ClientWithResponses) ListEvalRecordedFixturesWithResponse(ctx context.Context, suite string, params *ListEvalRecordedFixturesParams, reqEditors ...RequestEditorFn) (*ListEvalRecordedFixturesResp, error) {
+	rsp, err := c.ListEvalRecordedFixtures(ctx, suite, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListEvalRecordedFixturesResp(rsp)
+}
+
+// CreateEvalRecordedFixtureWithBodyWithResponse 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/suites/{suite}/fixtures (the `CreateEvalRecordedFixture` operationId).
+func (c *ClientWithResponses) CreateEvalRecordedFixtureWithBodyWithResponse(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEvalRecordedFixtureResp, error) {
+	rsp, err := c.CreateEvalRecordedFixtureWithBody(ctx, suite, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEvalRecordedFixtureResp(rsp)
+}
+
+// CreateEvalRecordedFixtureWithResponse 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/suites/{suite}/fixtures (the `CreateEvalRecordedFixture` operationId).
+func (c *ClientWithResponses) CreateEvalRecordedFixtureWithResponse(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEvalRecordedFixtureResp, error) {
+	rsp, err := c.CreateEvalRecordedFixture(ctx, suite, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateEvalRecordedFixtureResp(rsp)
+}
+
+// ListEvalRunsWithResponse 列出 Eval 套件下的评测运行记录
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/suites/{suite}/runs (the `ListEvalRuns` operationId).
+func (c *ClientWithResponses) ListEvalRunsWithResponse(ctx context.Context, suite string, params *ListEvalRunsParams, reqEditors ...RequestEditorFn) (*ListEvalRunsResp, error) {
+	rsp, err := c.ListEvalRuns(ctx, suite, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListEvalRunsResp(rsp)
+}
+
+// StartEvalRunWithBodyWithResponse 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/suites/{suite}/runs (the `StartEvalRun` operationId).
+func (c *ClientWithResponses) StartEvalRunWithBodyWithResponse(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartEvalRunResp, error) {
+	rsp, err := c.StartEvalRunWithBody(ctx, suite, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStartEvalRunResp(rsp)
+}
+
+// StartEvalRunWithResponse 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/suites/{suite}/runs (the `StartEvalRun` operationId).
+func (c *ClientWithResponses) StartEvalRunWithResponse(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*StartEvalRunResp, error) {
+	rsp, err := c.StartEvalRun(ctx, suite, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStartEvalRunResp(rsp)
+}
+
+// ListEvalTrialPayloadsWithResponse 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /eval/trials/{trial}/payloads (the `ListEvalTrialPayloads` operationId).
+func (c *ClientWithResponses) ListEvalTrialPayloadsWithResponse(ctx context.Context, trial string, params *ListEvalTrialPayloadsParams, reqEditors ...RequestEditorFn) (*ListEvalTrialPayloadsResp, error) {
+	rsp, err := c.ListEvalTrialPayloads(ctx, trial, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListEvalTrialPayloadsResp(rsp)
+}
+
+// CompleteEvalTrialWithBodyWithResponse 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/trials/{trial}:complete (the `CompleteEvalTrial` operationId).
+func (c *ClientWithResponses) CompleteEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error) {
+	rsp, err := c.CompleteEvalTrialWithBody(ctx, trial, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteEvalTrialResp(rsp)
+}
+
+// CompleteEvalTrialWithResponse 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /eval/trials/{trial}:complete (the `CompleteEvalTrial` operationId).
+func (c *ClientWithResponses) CompleteEvalTrialWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error) {
+	rsp, err := c.CompleteEvalTrial(ctx, trial, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteEvalTrialResp(rsp)
+}
+
 // StreamEventsWithResponse 实例事件流（SSE）
 //
 // Server-Sent Events：当前租户中调用者可见实例的变化（需求文档 §6.4、§7.4）。`scope=mine`（默认）只推送自己的实例；
@@ -130047,6 +132962,755 @@ func ParseDeleteEgressRuleResp(rsp *http.Response) (*DeleteEgressRuleResp, error
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveEvalRecordedFixtureResp parses an HTTP response from a ApproveEvalRecordedFixtureWithResponse call
+func ParseApproveEvalRecordedFixtureResp(rsp *http.Response) (*ApproveEvalRecordedFixtureResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveEvalRecordedFixtureResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalRecordedFixture
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetEvalRunResp parses an HTTP response from a GetEvalRunWithResponse call
+func ParseGetEvalRunResp(rsp *http.Response) (*GetEvalRunResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetEvalRunResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalRunDetail
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseClaimEvalTrialResp parses an HTTP response from a ClaimEvalTrialWithResponse call
+func ParseClaimEvalTrialResp(rsp *http.Response) (*ClaimEvalTrialResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ClaimEvalTrialResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EvalTrial
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishEvalRunResp parses an HTTP response from a FinishEvalRunWithResponse call
+func ParseFinishEvalRunResp(rsp *http.Response) (*FinishEvalRunResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishEvalRunResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalRun
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListEvalSuitesResp parses an HTTP response from a ListEvalSuitesWithResponse call
+func ParseListEvalSuitesResp(rsp *http.Response) (*ListEvalSuitesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListEvalSuitesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalSuiteList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateEvalSuiteResp parses an HTTP response from a CreateEvalSuiteWithResponse call
+func ParseCreateEvalSuiteResp(rsp *http.Response) (*CreateEvalSuiteResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateEvalSuiteResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EvalSuite
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetEvalSuiteResp parses an HTTP response from a GetEvalSuiteWithResponse call
+func ParseGetEvalSuiteResp(rsp *http.Response) (*GetEvalSuiteResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetEvalSuiteResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalSuite
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetEvalSuiteCaptureResp parses an HTTP response from a SetEvalSuiteCaptureWithResponse call
+func ParseSetEvalSuiteCaptureResp(rsp *http.Response) (*SetEvalSuiteCaptureResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetEvalSuiteCaptureResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SetEvalSuiteCaptureResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListEvalRecordedFixturesResp parses an HTTP response from a ListEvalRecordedFixturesWithResponse call
+func ParseListEvalRecordedFixturesResp(rsp *http.Response) (*ListEvalRecordedFixturesResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListEvalRecordedFixturesResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalRecordedFixtureList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateEvalRecordedFixtureResp parses an HTTP response from a CreateEvalRecordedFixtureWithResponse call
+func ParseCreateEvalRecordedFixtureResp(rsp *http.Response) (*CreateEvalRecordedFixtureResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateEvalRecordedFixtureResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EvalRecordedFixture
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListEvalRunsResp parses an HTTP response from a ListEvalRunsWithResponse call
+func ParseListEvalRunsResp(rsp *http.Response) (*ListEvalRunsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListEvalRunsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalRunList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStartEvalRunResp parses an HTTP response from a StartEvalRunWithResponse call
+func ParseStartEvalRunResp(rsp *http.Response) (*StartEvalRunResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StartEvalRunResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest EvalRun
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListEvalTrialPayloadsResp parses an HTTP response from a ListEvalTrialPayloadsWithResponse call
+func ParseListEvalTrialPayloadsResp(rsp *http.Response) (*ListEvalTrialPayloadsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListEvalTrialPayloadsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalTrialPayloadList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCompleteEvalTrialResp parses an HTTP response from a CompleteEvalTrialWithResponse call
+func ParseCompleteEvalTrialResp(rsp *http.Response) (*CompleteEvalTrialResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CompleteEvalTrialResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest EvalTrial
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	}
 

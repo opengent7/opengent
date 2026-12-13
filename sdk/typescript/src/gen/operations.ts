@@ -1,6 +1,58 @@
 // 由 scripts/gen-operations.mjs 根据 server/api/openapi.yaml 生成，不要手改。
 
 export const operations = {
+  agentEval: {
+    approveEvalRecordedFixture: {
+      method: "post",
+      path: "/eval/fixtures/{fixture}:approve",
+      operationId: "approveEvalRecordedFixture",
+    },
+    claimEvalTrial: {
+      method: "post",
+      path: "/eval/runs/{run}/trials",
+      operationId: "claimEvalTrial",
+    },
+    completeEvalTrial: {
+      method: "post",
+      path: "/eval/trials/{trial}:complete",
+      operationId: "completeEvalTrial",
+    },
+    createEvalRecordedFixture: {
+      method: "post",
+      path: "/eval/suites/{suite}/fixtures",
+      operationId: "createEvalRecordedFixture",
+    },
+    createEvalSuite: { method: "post", path: "/eval/suites", operationId: "createEvalSuite" },
+    finishEvalRun: {
+      method: "post",
+      path: "/eval/runs/{run}:finish",
+      operationId: "finishEvalRun",
+    },
+    getEvalRun: { method: "get", path: "/eval/runs/{run}", operationId: "getEvalRun" },
+    getEvalSuite: { method: "get", path: "/eval/suites/{suite}", operationId: "getEvalSuite" },
+    listEvalRecordedFixtures: {
+      method: "get",
+      path: "/eval/suites/{suite}/fixtures",
+      operationId: "listEvalRecordedFixtures",
+    },
+    listEvalRuns: { method: "get", path: "/eval/suites/{suite}/runs", operationId: "listEvalRuns" },
+    listEvalSuites: { method: "get", path: "/eval/suites", operationId: "listEvalSuites" },
+    listEvalTrialPayloads: {
+      method: "get",
+      path: "/eval/trials/{trial}/payloads",
+      operationId: "listEvalTrialPayloads",
+    },
+    setEvalSuiteCapture: {
+      method: "put",
+      path: "/eval/suites/{suite}/capture",
+      operationId: "setEvalSuiteCapture",
+    },
+    startEvalRun: {
+      method: "post",
+      path: "/eval/suites/{suite}/runs",
+      operationId: "startEvalRun",
+    },
+  },
   agentPlugins: {
     allowEgress: {
       method: "post",

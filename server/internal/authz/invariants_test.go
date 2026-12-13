@@ -51,6 +51,7 @@ var allTenantActions = []TenantAction{
 	ModelUsageRead,
 	CustomImageManage,
 	CustomImageApprove,
+	EvalManage,
 	TenantChangeStatus,
 	TenantCancelDeletion,
 	TenantSetPlan,

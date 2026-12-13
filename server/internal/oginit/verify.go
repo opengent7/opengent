@@ -62,6 +62,18 @@ type VerifyRunner interface {
 	RunVerify(ctx context.Context, req VerifyRequest) (*VerifyResult, error)
 }
 
+// VerifyRunnerWithEnv extends VerifyRunner with allowlisted internal loopback routing env
+// (e.g., T3 address and loopback model proxy URL/placeholder) for platform Gate B recipes.
+type VerifyRunnerWithEnv interface {
+	RunVerifyWithEnv(ctx context.Context, req VerifyRequest, extraEnv map[string]string) (*VerifyResult, error)
+}
+
+var allowedVerifyExtraEnv = map[string]bool{
+	"OPENGENT_T3_ADDR":             true,
+	"OPENGENT_MODEL_GATEWAY_URL":   true,
+	"OPENGENT_MODEL_GATEWAY_TOKEN": true,
+}
+
 var recipeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // CanonicalVerifyDigest returns the deterministic SHA-256 digest of a verification recipe.
@@ -146,6 +158,12 @@ func RenderPrePRGateEnv(cfg PrePRGateConfig) map[string]string {
 // RunVerify executes a declarative verification recipe inside the instance workspace as the
 // agent user, keeping raw output strictly in an instance-local log file and returning metadata only.
 func (a *AgentExec) RunVerify(ctx context.Context, req VerifyRequest) (*VerifyResult, error) {
+	return a.RunVerifyWithEnv(ctx, req, nil)
+}
+
+// RunVerifyWithEnv executes a declarative verification recipe with allowlisted internal
+// loopback routing variables (never logged or echoed in VerifyResult).
+func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, extraEnv map[string]string) (*VerifyResult, error) {
 	if err := ValidateVerifyRequest(req); err != nil {
 		return nil, err
 	}
@@ -184,6 +202,11 @@ func (a *AgentExec) RunVerify(ctx context.Context, req VerifyRequest) (*VerifyRe
 	cmd.Dir = workdir
 	env := a.baseEnv()
 	env = append(env, "OPENGENT_VERIFY_RECIPE_ID="+req.RecipeID, "OPENGENT_EGRESS_PROFILE="+profile)
+	for k, v := range extraEnv {
+		if allowedVerifyExtraEnv[k] && v != "" && !strings.ContainsRune(v, 0) {
+			env = append(env, k+"="+v)
+		}
+	}
 	if profile == EgressProfileHermetic {
 		// D-144 R4: Temporary hermetic egress blocks all outbound HTTP(S) proxy traffic fail-closed.
 		env = append(env,

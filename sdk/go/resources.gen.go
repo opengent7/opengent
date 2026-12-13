@@ -10,6 +10,7 @@ import (
 
 // resources 是按 OpenAPI tag 分组的资源命名空间，嵌入 Client。
 type resources struct {
+	AgentEval            *AgentEvalResource
 	AgentPlugins         *AgentPluginsResource
 	Agents               *AgentsResource
 	AuditLogs            *AuditLogsResource
@@ -58,6 +59,7 @@ type resources struct {
 
 func newResources(c *Client) resources {
 	return resources{
+		AgentEval:            &AgentEvalResource{c: c},
 		AgentPlugins:         &AgentPluginsResource{c: c},
 		Agents:               &AgentsResource{c: c},
 		AuditLogs:            &AuditLogsResource{c: c},
@@ -103,6 +105,79 @@ func newResources(c *Client) resources {
 		Tenants:              &TenantsResource{c: c},
 		Usage:                &UsageResource{c: c},
 	}
+}
+
+// AgentEvalResource 是 AgentEval 命名空间的接口。
+type AgentEvalResource struct{ c *Client }
+
+// ApproveEvalRecordedFixture 调用 approveEvalRecordedFixture（POST /eval/fixtures/{fixture}:approve）。
+func (r *AgentEvalResource) ApproveEvalRecordedFixture(ctx context.Context, fixture string, reqEditors ...gen.RequestEditorFn) (*gen.EvalRecordedFixture, error) {
+	return doJSON[gen.EvalRecordedFixture](r.c.raw.ApproveEvalRecordedFixture(ctx, fixture, nil, reqEditors...))
+}
+
+// ClaimEvalTrial 调用 claimEvalTrial（POST /eval/runs/{run}/trials）。
+func (r *AgentEvalResource) ClaimEvalTrial(ctx context.Context, run string, body gen.ClaimEvalTrialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvalTrial, error) {
+	return doJSON[gen.EvalTrial](r.c.raw.ClaimEvalTrial(ctx, run, nil, body, reqEditors...))
+}
+
+// CompleteEvalTrial 调用 completeEvalTrial（POST /eval/trials/{trial}:complete）。
+func (r *AgentEvalResource) CompleteEvalTrial(ctx context.Context, trial string, body gen.CompleteEvalTrialJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvalTrial, error) {
+	return doJSON[gen.EvalTrial](r.c.raw.CompleteEvalTrial(ctx, trial, nil, body, reqEditors...))
+}
+
+// CreateEvalRecordedFixture 调用 createEvalRecordedFixture（POST /eval/suites/{suite}/fixtures）。
+func (r *AgentEvalResource) CreateEvalRecordedFixture(ctx context.Context, suite string, body gen.CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvalRecordedFixture, error) {
+	return doJSON[gen.EvalRecordedFixture](r.c.raw.CreateEvalRecordedFixture(ctx, suite, nil, body, reqEditors...))
+}
+
+// CreateEvalSuite 调用 createEvalSuite（POST /eval/suites）。
+func (r *AgentEvalResource) CreateEvalSuite(ctx context.Context, body gen.CreateEvalSuiteJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvalSuite, error) {
+	return doJSON[gen.EvalSuite](r.c.raw.CreateEvalSuite(ctx, nil, body, reqEditors...))
+}
+
+// FinishEvalRun 调用 finishEvalRun（POST /eval/runs/{run}:finish）。
+func (r *AgentEvalResource) FinishEvalRun(ctx context.Context, run string, reqEditors ...gen.RequestEditorFn) (*gen.EvalRun, error) {
+	return doJSON[gen.EvalRun](r.c.raw.FinishEvalRun(ctx, run, nil, reqEditors...))
+}
+
+// GetEvalRun 调用 getEvalRun（GET /eval/runs/{run}）。
+func (r *AgentEvalResource) GetEvalRun(ctx context.Context, run string, reqEditors ...gen.RequestEditorFn) (*gen.EvalRunDetail, error) {
+	return doJSON[gen.EvalRunDetail](r.c.raw.GetEvalRun(ctx, run, nil, reqEditors...))
+}
+
+// GetEvalSuite 调用 getEvalSuite（GET /eval/suites/{suite}）。
+func (r *AgentEvalResource) GetEvalSuite(ctx context.Context, suite string, reqEditors ...gen.RequestEditorFn) (*gen.EvalSuite, error) {
+	return doJSON[gen.EvalSuite](r.c.raw.GetEvalSuite(ctx, suite, nil, reqEditors...))
+}
+
+// ListEvalRecordedFixtures 调用 listEvalRecordedFixtures（GET /eval/suites/{suite}/fixtures）。
+func (r *AgentEvalResource) ListEvalRecordedFixtures(ctx context.Context, suite string, reqEditors ...gen.RequestEditorFn) (*gen.EvalRecordedFixtureList, error) {
+	return doJSON[gen.EvalRecordedFixtureList](r.c.raw.ListEvalRecordedFixtures(ctx, suite, nil, reqEditors...))
+}
+
+// ListEvalRuns 调用 listEvalRuns（GET /eval/suites/{suite}/runs）。
+func (r *AgentEvalResource) ListEvalRuns(ctx context.Context, suite string, reqEditors ...gen.RequestEditorFn) (*gen.EvalRunList, error) {
+	return doJSON[gen.EvalRunList](r.c.raw.ListEvalRuns(ctx, suite, nil, reqEditors...))
+}
+
+// ListEvalSuites 调用 listEvalSuites（GET /eval/suites）。
+func (r *AgentEvalResource) ListEvalSuites(ctx context.Context, params *gen.ListEvalSuitesParams, reqEditors ...gen.RequestEditorFn) (*gen.EvalSuiteList, error) {
+	return doJSON[gen.EvalSuiteList](r.c.raw.ListEvalSuites(ctx, params, reqEditors...))
+}
+
+// ListEvalTrialPayloads 调用 listEvalTrialPayloads（GET /eval/trials/{trial}/payloads）。
+func (r *AgentEvalResource) ListEvalTrialPayloads(ctx context.Context, trial string, reqEditors ...gen.RequestEditorFn) (*gen.EvalTrialPayloadList, error) {
+	return doJSON[gen.EvalTrialPayloadList](r.c.raw.ListEvalTrialPayloads(ctx, trial, nil, reqEditors...))
+}
+
+// SetEvalSuiteCapture 调用 setEvalSuiteCapture（PUT /eval/suites/{suite}/capture）。
+func (r *AgentEvalResource) SetEvalSuiteCapture(ctx context.Context, suite string, body gen.SetEvalSuiteCaptureJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SetEvalSuiteCaptureResponse, error) {
+	return doJSON[gen.SetEvalSuiteCaptureResponse](r.c.raw.SetEvalSuiteCapture(ctx, suite, nil, body, reqEditors...))
+}
+
+// StartEvalRun 调用 startEvalRun（POST /eval/suites/{suite}/runs）。
+func (r *AgentEvalResource) StartEvalRun(ctx context.Context, suite string, body gen.StartEvalRunJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.EvalRun, error) {
+	return doJSON[gen.EvalRun](r.c.raw.StartEvalRun(ctx, suite, nil, body, reqEditors...))
 }
 
 // AgentPluginsResource 是 AgentPlugins 命名空间的接口。
@@ -2669,6 +2744,7 @@ var operationTable = map[string]struct {
 	"approveBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:approve", true},
 	"approveCustomImageRevision":               {"POST", "/custom-images/{custom_image}/revisions/{revision}:approve", true},
 	"approveEgressRuleRequest":                 {"POST", "/egress-rule-requests/{egress_request}:approve", true},
+	"approveEvalRecordedFixture":               {"POST", "/eval/fixtures/{fixture}:approve", true},
 	"approveModelGatewayProviderPluginEval":    {"POST", "/model-gateway/provider-plugins/{plugin}:approve-eval", true},
 	"approveProviderRequest":                   {"POST", "/provider-requests/{provider_request}:approve", true},
 	"approveRelayCertRenewal":                  {"POST", "/platform/relay-cert-renewals/{renewal}:approve", true},
@@ -2689,6 +2765,8 @@ var operationTable = map[string]struct {
 	"checkK8sCredential":                       {"POST", "/k8s-credential:check", true},
 	"checkModelGatewayProviderManagement":      {"POST", "/model-gateway/providers/{provider}:check-management", true},
 	"checkSandboxDriver":                       {"POST", "/sandbox-drivers:check", true},
+	"claimEvalTrial":                           {"POST", "/eval/runs/{run}/trials", true},
+	"completeEvalTrial":                        {"POST", "/eval/trials/{trial}:complete", true},
 	"completeMcpOAuthCallback":                 {"GET", "/mcp-oauth/callback", false},
 	"connectBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                          {"POST", "/instances/{instance}:connect", false},
@@ -2703,6 +2781,8 @@ var operationTable = map[string]struct {
 	"createDesktopRelease":                     {"POST", "/desktop-releases", true},
 	"createEgressRule":                         {"POST", "/egress-rules", true},
 	"createEgressRuleRequest":                  {"POST", "/egress-rule-requests", true},
+	"createEvalRecordedFixture":                {"POST", "/eval/suites/{suite}/fixtures", true},
+	"createEvalSuite":                          {"POST", "/eval/suites", true},
 	"createGatewayMcpServer":                   {"POST", "/mcp-proxy/servers", true},
 	"createGatewayTicket":                      {"POST", "/instances/{instance}/gateway-tickets", false},
 	"createInstance":                           {"POST", "/instances", true},
@@ -2788,6 +2868,7 @@ var operationTable = map[string]struct {
 	"exportUsageReport":                        {"GET", "/usage/report/export", false},
 	"fetchAgentArtifacts":                      {"POST", "/agents/{agent}/versions/{version}:fetch", true},
 	"fetchModelGatewayUpstreamModels":          {"POST", "/model-gateway/providers:fetch-models", false},
+	"finishEvalRun":                            {"POST", "/eval/runs/{run}:finish", true},
 	"finishModelGatewayProviderPluginOAuth":    {"POST", "/model-gateway/provider-plugins/{plugin}/oauth/finish", false},
 	"getAgent":                                 {"GET", "/agents/{agent}", false},
 	"getAgentPackageSettings":                  {"GET", "/platform/agent-package-settings", false},
@@ -2804,6 +2885,8 @@ var operationTable = map[string]struct {
 	"getDailyUsage":                            {"GET", "/usage/daily", false},
 	"getDesktopReleasePolicy":                  {"GET", "/desktop-releases/policy", false},
 	"getEffectiveLifecyclePolicy":              {"GET", "/lifecycle-policies:effective", false},
+	"getEvalRun":                               {"GET", "/eval/runs/{run}", false},
+	"getEvalSuite":                             {"GET", "/eval/suites/{suite}", false},
 	"getHealth":                                {"GET", "/healthz", false},
 	"getImageBuildSettings":                    {"GET", "/platform/image-build-settings", false},
 	"getInstance":                              {"GET", "/instances/{instance}", false},
@@ -2905,6 +2988,10 @@ var operationTable = map[string]struct {
 	"listEgressPresets":                        {"GET", "/egress-presets", false},
 	"listEgressRuleRequests":                   {"GET", "/egress-rule-requests", false},
 	"listEgressRules":                          {"GET", "/egress-rules", false},
+	"listEvalRecordedFixtures":                 {"GET", "/eval/suites/{suite}/fixtures", false},
+	"listEvalRuns":                             {"GET", "/eval/suites/{suite}/runs", false},
+	"listEvalSuites":                           {"GET", "/eval/suites", false},
+	"listEvalTrialPayloads":                    {"GET", "/eval/trials/{trial}/payloads", false},
 	"listInstanceCapabilities":                 {"GET", "/instances/{instance}/capabilities", false},
 	"listInstanceClasses":                      {"GET", "/instance-classes", false},
 	"listInstanceEvents":                       {"GET", "/instances/{instance}/events", false},
@@ -3033,6 +3120,7 @@ var operationTable = map[string]struct {
 	"setCapabilityAssignment":                  {"PUT", "/capability-assignments", true},
 	"setDefaultRuntime":                        {"POST", "/runtimes/{runtime_version}:set-default", true},
 	"setEgressPreset":                          {"PUT", "/egress-presets/{preset}", true},
+	"setEvalSuiteCapture":                      {"PUT", "/eval/suites/{suite}/capture", true},
 	"setInstanceAgentVersions":                 {"PUT", "/instances/{instance}/agent-versions", true},
 	"setInstanceCapabilities":                  {"PATCH", "/instances/{instance}/capabilities", true},
 	"setInstanceSecretBindings":                {"PUT", "/instances/{instance}/secret-bindings", true},
@@ -3052,6 +3140,7 @@ var operationTable = map[string]struct {
 	"signup":                                   {"POST", "/auth/signup", false},
 	"simulateModelGatewayRouting":              {"POST", "/model-gateway/routing:simulate", true},
 	"snapshotInstance":                         {"POST", "/instances/{instance}:snapshot", true},
+	"startEvalRun":                             {"POST", "/eval/suites/{suite}/runs", true},
 	"startInstance":                            {"POST", "/instances/{instance}:start", true},
 	"startModelGatewayProviderPluginOAuth":     {"POST", "/model-gateway/provider-plugins/{plugin}/oauth/start", true},
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},

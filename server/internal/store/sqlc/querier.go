@@ -407,6 +407,7 @@ type Querier interface {
 	GetEnvironmentIDRolloutState(ctx context.Context) (GetEnvironmentIDRolloutStateRow, error)
 	GetEphemeralLeaseByInstance(ctx context.Context, arg GetEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
 	GetEvalRecordedFixture(ctx context.Context, arg GetEvalRecordedFixtureParams) (EvalRecordedFixture, error)
+	GetEvalRun(ctx context.Context, arg GetEvalRunParams) (EvalRun, error)
 	GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (EvalSuite, error)
 	GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (EvalTrial, error)
 	GetEvalTrialByInstance(ctx context.Context, arg GetEvalTrialByInstanceParams) (EvalTrial, error)
@@ -717,6 +718,8 @@ type Querier interface {
 	// scope: platform 巡检到期的 active 租约与未确认清除的 deleting 租约。
 	ListEphemeralLeasesDueForCleanup(ctx context.Context, arg ListEphemeralLeasesDueForCleanupParams) ([]EphemeralInstanceLease, error)
 	ListEvalRecordedFixturesBySuite(ctx context.Context, arg ListEvalRecordedFixturesBySuiteParams) ([]EvalRecordedFixture, error)
+	ListEvalRunsBySuite(ctx context.Context, arg ListEvalRunsBySuiteParams) ([]EvalRun, error)
+	ListEvalSuites(ctx context.Context, arg ListEvalSuitesParams) ([]EvalSuite, error)
 	ListEvalTrialPayloadsByTrial(ctx context.Context, arg ListEvalTrialPayloadsByTrialParams) ([]EvalTrialPayload, error)
 	ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByRunParams) ([]EvalTrial, error)
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)

@@ -102,6 +102,30 @@ type ModelAlertEmitter interface {
 	EmitAlert(ctx context.Context, tenantID string, payload notify.AlertPayload)
 }
 
+// EvalTrialPayloadEvent carries scrubbed request/response previews and all 3 D-142/D-144
+// capture epochs pinned at request start for an mTLS ephemeral agent_eval instance.
+type EvalTrialPayloadEvent struct {
+	TenantID                   string
+	SuiteID                    string
+	RunID                      string
+	TrialID                    string
+	RequestID                  string
+	CallerKind                 string
+	RequestBody                string
+	ResponseBody               string
+	PlatformBodyCaptureEpoch   int64
+	TenantEvalBodyCaptureEpoch int64
+	SuiteCaptureEpoch          int64
+	MaxBytes                   int
+	RetentionDays              int
+	OccurredAt                 time.Time
+}
+
+// EvalPayloadSink persists envelope-encrypted Eval trial payloads under D-142/D-144 epoch fencing.
+type EvalPayloadSink interface {
+	RecordEvalTrialPayload(ctx context.Context, ev EvalTrialPayloadEvent) (bool, error)
+}
+
 type ModelGateway struct {
 	Limits                 wire.Limits
 	Routes                 ModelRouteResolver
@@ -131,6 +155,8 @@ type ModelGateway struct {
 	SavedNativeProbeClient *http.Client
 	// D-144: server-side ephemeral lease resolver for RV replay locking and Eval trial attribution.
 	EphemeralLeases EphemeralLeaseResolver
+	// D-144 M4: envelope-encrypted Eval trial body capture sink (independent of model_gateway_body_capture).
+	EvalPayloads EvalPayloadSink
 	// 仅供测试放行 httptest 回环地址，生产永不启用。
 	AllowLoopbackProbe            bool
 	InstanceID                    string
@@ -840,8 +866,17 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		dispatchOpts.FirstTokenTimeout = 0
 		dispatchOpts.Patience = 0
 	}
+	evalCaptureActive := g.EvalPayloads != nil &&
+		mc.callerKind() == domain.LLMCallerInstance &&
+		ephLease != nil &&
+		ephLease.OwnerKind == domain.EphemeralOwnerAgentEval &&
+		ephLease.TrialID != "" &&
+		ephLease.SuiteID != "" &&
+		rt.D129.EvalBodyCapture &&
+		ephLease.CaptureEnabled
+
 	var respCapture *boundedBodyCapture
-	if rt.D129.BodyCapture {
+	if rt.D129.BodyCapture || evalCaptureActive {
 		// Reserve a 4096-byte lookahead beyond BodyCaptureMaxBytes so ScrubPreview can redact secrets straddling the truncation boundary.
 		respCapture = &boundedBodyCapture{limit: rt.D129.BodyCaptureMaxBytes + 4096}
 		defer func() { clear(respCapture.buf) }()
@@ -1058,6 +1093,32 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		rec.gateway.Payload = pl
+	}
+	if evalCaptureActive {
+		reqPreview, _ := native.ScrubPreview(reqBody, rt.D129.BodyCaptureMaxBytes)
+		var respPreview string
+		if respCapture != nil {
+			respPreview, _ = native.ScrubPreview(respCapture.buf, rt.D129.BodyCaptureMaxBytes)
+		}
+		if _, cerr := g.EvalPayloads.RecordEvalTrialPayload(r.Context(), EvalTrialPayloadEvent{
+			TenantID:                   caller.TenantID,
+			SuiteID:                    ephLease.SuiteID,
+			RunID:                      ephLease.RunID,
+			TrialID:                    ephLease.TrialID,
+			RequestID:                  rec.gateway.RequestID,
+			CallerKind:                 mc.callerKind(),
+			RequestBody:                reqPreview,
+			ResponseBody:               respPreview,
+			PlatformBodyCaptureEpoch:   rt.D129.PlatformBodyCaptureEpoch,
+			TenantEvalBodyCaptureEpoch: rt.D129.TenantEvalBodyCaptureEpoch,
+			SuiteCaptureEpoch:          ephLease.EvalCaptureEpoch,
+			MaxBytes:                   rt.D129.BodyCaptureMaxBytes,
+			RetentionDays:              rt.D129.BodyCaptureRetentionDays,
+			OccurredAt:                 p.now().UTC(),
+		}); cerr != nil {
+			p.Logger.WarnContext(r.Context(), "persist eval trial payload failed",
+				"tenant_id", caller.TenantID, "trial_id", ephLease.TrialID, "request_id", rec.gateway.RequestID, "error", cerr)
+		}
 	}
 	if out.Err == nil {
 		if totalTokens := int64(last.Usage.Input + last.Usage.Output + last.Usage.CacheRead + last.Usage.CacheWrite); totalTokens > 0 {

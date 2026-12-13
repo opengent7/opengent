@@ -431,6 +431,38 @@ func (q *Queries) GetActivePluginEvalApproval(ctx context.Context, arg GetActive
 	return i, err
 }
 
+const getEvalRun = `-- name: GetEvalRun :one
+SELECT id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at
+FROM eval_runs
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetEvalRunParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetEvalRun(ctx context.Context, arg GetEvalRunParams) (EvalRun, error) {
+	row := q.db.QueryRow(ctx, getEvalRun, arg.TenantID, arg.ID)
+	var i EvalRun
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.SuiteID,
+		&i.RunKind,
+		&i.VerdictMode,
+		&i.Status,
+		&i.Arms,
+		&i.Summary,
+		&i.CreatedBy,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getEvalSuite = `-- name: GetEvalSuite :one
 SELECT id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, capture_epoch, created_by, created_at, updated_at
 FROM eval_suites
@@ -579,6 +611,102 @@ func (q *Queries) GetPluginEvalApprovalByID(ctx context.Context, arg GetPluginEv
 		&i.RevokeReason,
 	)
 	return i, err
+}
+
+const listEvalRunsBySuite = `-- name: ListEvalRunsBySuite :many
+SELECT id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at
+FROM eval_runs
+WHERE tenant_id = $1 AND suite_id = $2
+ORDER BY created_at DESC, id DESC
+LIMIT 200
+`
+
+type ListEvalRunsBySuiteParams struct {
+	TenantID string
+	SuiteID  string
+}
+
+func (q *Queries) ListEvalRunsBySuite(ctx context.Context, arg ListEvalRunsBySuiteParams) ([]EvalRun, error) {
+	rows, err := q.db.Query(ctx, listEvalRunsBySuite, arg.TenantID, arg.SuiteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EvalRun{}
+	for rows.Next() {
+		var i EvalRun
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.SuiteID,
+			&i.RunKind,
+			&i.VerdictMode,
+			&i.Status,
+			&i.Arms,
+			&i.Summary,
+			&i.CreatedBy,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEvalSuites = `-- name: ListEvalSuites :many
+SELECT id, tenant_id, project_id, name, description, seed_kind, seed_ref, seed_digest, verify_recipe, capture_enabled, capture_epoch, created_by, created_at, updated_at
+FROM eval_suites
+WHERE tenant_id = $1
+  AND ($2::text = '' OR project_id = $2)
+ORDER BY created_at DESC, id DESC
+LIMIT 200
+`
+
+type ListEvalSuitesParams struct {
+	TenantID  string
+	ProjectID string
+}
+
+func (q *Queries) ListEvalSuites(ctx context.Context, arg ListEvalSuitesParams) ([]EvalSuite, error) {
+	rows, err := q.db.Query(ctx, listEvalSuites, arg.TenantID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EvalSuite{}
+	for rows.Next() {
+		var i EvalSuite
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.Name,
+			&i.Description,
+			&i.SeedKind,
+			&i.SeedRef,
+			&i.SeedDigest,
+			&i.VerifyRecipe,
+			&i.CaptureEnabled,
+			&i.CaptureEpoch,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listEvalTrialsByRun = `-- name: ListEvalTrialsByRun :many

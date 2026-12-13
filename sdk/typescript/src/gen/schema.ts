@@ -9746,6 +9746,249 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/eval/suites": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /** 列出租户 AgentEval 套件 */
+    get: operations["listEvalSuites"];
+    put?: never;
+    /** 创建租户 AgentEval 套件（默认关闭正文采集） */
+    post: operations["createEvalSuite"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/suites/{suite}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    /** 获取单个 AgentEval 套件详情 */
+    get: operations["getEvalSuite"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/suites/{suite}/capture": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    /** 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4） */
+    put: operations["setEvalSuiteCapture"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/suites/{suite}/runs": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    /** 列出 Eval 套件下的评测运行记录 */
+    get: operations["listEvalRuns"];
+    put?: never;
+    /** 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量） */
+    post: operations["startEvalRun"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/runs/{run}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    /** 获取 Eval 运行详情与试炼列表 */
+    get: operations["getEvalRun"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/runs/{run}:finish": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 汇总 Trial 级 A/B 结果并结束评测运行 */
+    post: operations["finishEvalRun"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/runs/{run}/trials": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验 */
+    post: operations["claimEvalTrial"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/trials/{trial}:complete": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本 */
+    post: operations["completeEvalTrial"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/trials/{trial}/payloads": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    /** 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计） */
+    get: operations["listEvalTrialPayloads"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/suites/{suite}/fixtures": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    /** 列出租户私有录制夹具 */
+    get: operations["listEvalRecordedFixtures"];
+    put?: never;
+    /** 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话） */
+    post: operations["createEvalRecordedFixture"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/eval/fixtures/{fixture}:approve": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        fixture: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** 人工审批通过秘密扫描的租户私有录制夹具（D-144 M4） */
+    post: operations["approveEvalRecordedFixture"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -19474,6 +19717,268 @@ export interface components {
       affected_policies: components["schemas"]["DeletePreviewPolicyImpact"][];
       affected_virtual_keys_count: number;
       fail_closed_virtual_keys_count: number;
+    };
+    EvalVerifyRecipe: {
+      recipe_id?: string;
+      workdir?: string;
+      command?: string[];
+      timeout_seconds?: number;
+      max_memory_mb?: number;
+      /** @enum {string} */
+      egress_profile?: "" | "default" | "hermetic";
+    };
+    EvalSuite: {
+      id: string;
+      tenant_id: string;
+      project_id: string;
+      name: string;
+      description: string;
+      /** @enum {string} */
+      seed_kind: "git_ref" | "fork_snapshot_ro";
+      seed_ref: string;
+      seed_digest: string;
+      verify_recipe: components["schemas"]["EvalVerifyRecipe"];
+      capture_enabled: boolean;
+      /** Format: int64 */
+      capture_epoch: number;
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    EvalSuiteList: {
+      items: components["schemas"]["EvalSuite"][];
+    };
+    CreateEvalSuiteRequest: {
+      project_id: string;
+      name: string;
+      description?: string;
+      /** @enum {string} */
+      seed_kind?: "git_ref" | "fork_snapshot_ro";
+      seed_ref?: string;
+      seed_digest?: string;
+      verify_recipe?: components["schemas"]["EvalVerifyRecipe"];
+    };
+    SetEvalSuiteCaptureRequest: {
+      capture_enabled: boolean;
+    };
+    SetEvalSuiteCaptureResponse: {
+      suite: components["schemas"]["EvalSuite"];
+      /** Format: int64 */
+      purged_payload_rows: number;
+    };
+    EvalArmSpec: {
+      arm_key: string;
+      route_group_id: string;
+      requested_model?: string;
+      agent_version?: string;
+      plugin_id?: string;
+      eval_approval_id?: string;
+      /** Format: int32 */
+      max_concurrency?: number;
+      shadow_duplicate?: boolean;
+    };
+    EvalArmComparison: {
+      arm_key: string;
+      route_group_id: string;
+      agent_version?: string;
+      trials_total: number;
+      trials_passed: number;
+      trials_failed: number;
+      trials_blocked: number;
+      trials_infra_error: number;
+      /** Format: double */
+      pass_rate: number;
+      /** Format: int64 */
+      total_tokens: number;
+      /** Format: int64 */
+      total_failovers: number;
+      /** Format: int64 */
+      avg_latency_ms: number;
+      total_cost_amount: string;
+    };
+    EvalRunSummary: {
+      verdict_mode: string;
+      shadow_traffic_denied: boolean;
+      fleet_scaling_status: string;
+      arms: components["schemas"]["EvalArmComparison"][];
+    };
+    EvalRun: {
+      id: string;
+      tenant_id: string;
+      suite_id: string;
+      run_kind: string;
+      /** @enum {string} */
+      verdict_mode: "advisory" | "enforced";
+      status: string;
+      arms: components["schemas"]["EvalArmSpec"][];
+      summary: components["schemas"]["EvalRunSummary"];
+      created_by: string;
+      /** Format: date-time */
+      started_at?: string | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    EvalRunList: {
+      items: components["schemas"]["EvalRun"][];
+    };
+    StartEvalRunRequest: {
+      /** @enum {string} */
+      verdict_mode?: "advisory" | "enforced";
+      arms: components["schemas"]["EvalArmSpec"][];
+    };
+    EvalMutationSummary: {
+      mutants_total: number;
+      mutants_killed: number;
+      skipped?: boolean;
+    };
+    EvalContractCheckSummary: {
+      checks_total: number;
+      checks_passed: number;
+      checks_failed: number;
+    };
+    EvalVerifyResult: {
+      recipe_id: string;
+      recipe_digest: string;
+      exit_code: number;
+      /** Format: int64 */
+      duration_ms: number;
+      passed_count: number;
+      failed_count: number;
+      skipped_count: number;
+      timed_out?: boolean;
+      egress_profile: string;
+      log_path: string;
+      log_truncated?: boolean;
+    };
+    EvalGraderResults: {
+      passed: boolean;
+      verify?: components["schemas"]["EvalVerifyResult"];
+      mutation?: components["schemas"]["EvalMutationSummary"];
+      contract?: components["schemas"]["EvalContractCheckSummary"];
+      failure_reason?: string;
+    };
+    EvalLedgerSummary: {
+      /** Format: int64 */
+      request_count: number;
+      /** Format: int64 */
+      attempt_count: number;
+      /** Format: int64 */
+      failover_count: number;
+      /** Format: int64 */
+      error_count: number;
+      /** Format: int64 */
+      input_tokens: number;
+      /** Format: int64 */
+      output_tokens: number;
+      /** Format: int64 */
+      cache_read_tokens: number;
+      /** Format: int64 */
+      cache_write_tokens: number;
+      /** Format: int64 */
+      reasoning_tokens: number;
+      /** Format: int64 */
+      total_latency_ms: number;
+      total_cost_amount: string;
+    };
+    EvalTrial: {
+      id: string;
+      tenant_id: string;
+      run_id: string;
+      suite_id: string;
+      run_kind: string;
+      arm_key: string;
+      target_id: string;
+      route_group_id: string;
+      agent_version: string;
+      instance_id?: string;
+      eval_approval_id?: string;
+      eval_approval_digest?: string;
+      /** Format: int32 */
+      max_concurrency: number;
+      status: string;
+      block_reason?: string;
+      grader_results: components["schemas"]["EvalGraderResults"];
+      ledger_summary: components["schemas"]["EvalLedgerSummary"];
+      /** Format: date-time */
+      started_at?: string | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    EvalRunDetail: {
+      run: components["schemas"]["EvalRun"];
+      trials: components["schemas"]["EvalTrial"][];
+    };
+    ClaimEvalTrialRequest: {
+      target_id: string;
+      instance_id?: string;
+      eval_approval_id?: string;
+      arm: components["schemas"]["EvalArmSpec"];
+    };
+    CompleteEvalTrialRequest: {
+      mutation?: components["schemas"]["EvalMutationSummary"];
+      contract?: components["schemas"]["EvalContractCheckSummary"];
+      infra_error?: string;
+    };
+    EvalTrialPayload: {
+      id: string;
+      trial_id: string;
+      request_id: string;
+      request_body: string;
+      response_body: string;
+      judge_rationale?: string;
+      /** Format: double */
+      judge_score?: number | null;
+      truncated: boolean;
+      /** Format: date-time */
+      occurred_at: string;
+      /** Format: date-time */
+      expires_at: string;
+    };
+    EvalTrialPayloadList: {
+      items: components["schemas"]["EvalTrialPayload"][];
+    };
+    EvalSecretScanFinding: {
+      rule: string;
+      turn_index: number;
+      field: string;
+    };
+    EvalRecordedFixture: {
+      id: string;
+      tenant_id: string;
+      suite_id: string;
+      source_trial_id: string;
+      source_kind: string;
+      name: string;
+      /** @enum {string} */
+      secret_scan_status: "pending" | "clean" | "blocked";
+      secret_scan_findings: components["schemas"]["EvalSecretScanFinding"][];
+      approved_by?: string;
+      /** Format: date-time */
+      approved_at?: string | null;
+      fixture_digest?: string;
+      created_by: string;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    EvalRecordedFixtureList: {
+      items: components["schemas"]["EvalRecordedFixture"][];
+    };
+    CreateEvalRecordedFixtureRequest: {
+      source_trial_id: string;
+      source_kind?: string;
+      name: string;
     };
   };
   responses: {
@@ -43162,6 +43667,833 @@ export interface operations {
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
+    };
+  };
+  listEvalSuites: {
+    parameters: {
+      query?: {
+        project_id?: string;
+      };
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 评测套件列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "evs_01j9example0000000000000001",
+           *           "tenant_id": "tnt_01j9example0000000000000001",
+           *           "project_id": "prj_01j9example0000000000000001",
+           *           "name": "auth-regression",
+           *           "description": "Auth regression eval suite",
+           *           "seed_kind": "git_ref",
+           *           "seed_ref": "https://github.com/example/repo@main",
+           *           "seed_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *           "verify_recipe": {
+           *             "recipe_id": "verify-unit",
+           *             "command": [
+           *               "go",
+           *               "test",
+           *               "./..."
+           *             ],
+           *             "egress_profile": "hermetic"
+           *           },
+           *           "capture_enabled": false,
+           *           "capture_epoch": 0,
+           *           "created_by": "usr_01j9example0000000000000001",
+           *           "created_at": "2026-12-13T00:00:00Z",
+           *           "updated_at": "2026-12-13T00:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["EvalSuiteList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  createEvalSuite: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "project_id": "prj_01j9example0000000000000001",
+         *       "name": "auth-regression",
+         *       "description": "Auth regression eval suite",
+         *       "seed_kind": "git_ref",
+         *       "seed_ref": "https://github.com/example/repo@main",
+         *       "seed_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+         *       "verify_recipe": {
+         *         "recipe_id": "verify-unit",
+         *         "command": [
+         *           "go",
+         *           "test",
+         *           "./..."
+         *         ],
+         *         "egress_profile": "hermetic"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["CreateEvalSuiteRequest"];
+      };
+    };
+    responses: {
+      /** @description 创建的评测套件 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evs_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "project_id": "prj_01j9example0000000000000001",
+           *       "name": "auth-regression",
+           *       "description": "Auth regression eval suite",
+           *       "seed_kind": "git_ref",
+           *       "seed_ref": "https://github.com/example/repo@main",
+           *       "seed_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *       "verify_recipe": {
+           *         "recipe_id": "verify-unit",
+           *         "command": [
+           *           "go",
+           *           "test",
+           *           "./..."
+           *         ],
+           *         "egress_profile": "hermetic"
+           *       },
+           *       "capture_enabled": false,
+           *       "capture_epoch": 0,
+           *       "created_by": "usr_01j9example0000000000000001",
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalSuite"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getEvalSuite: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 评测套件详情 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evs_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "project_id": "prj_01j9example0000000000000001",
+           *       "name": "auth-regression",
+           *       "description": "Auth regression eval suite",
+           *       "seed_kind": "git_ref",
+           *       "seed_ref": "https://github.com/example/repo@main",
+           *       "seed_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *       "verify_recipe": {
+           *         "recipe_id": "verify-unit",
+           *         "command": [
+           *           "go",
+           *           "test",
+           *           "./..."
+           *         ],
+           *         "egress_profile": "hermetic"
+           *       },
+           *       "capture_enabled": false,
+           *       "capture_epoch": 0,
+           *       "created_by": "usr_01j9example0000000000000001",
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalSuite"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  setEvalSuiteCapture: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "capture_enabled": false
+         *     }
+         */
+        "application/json": components["schemas"]["SetEvalSuiteCaptureRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的套件与清库行数 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "suite": {
+           *         "id": "evs_01j9example0000000000000001",
+           *         "tenant_id": "tnt_01j9example0000000000000001",
+           *         "project_id": "prj_01j9example0000000000000001",
+           *         "name": "auth-regression",
+           *         "description": "Auth regression eval suite",
+           *         "seed_kind": "git_ref",
+           *         "seed_ref": "https://github.com/example/repo@main",
+           *         "seed_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *         "verify_recipe": {
+           *           "recipe_id": "verify-unit",
+           *           "command": [
+           *             "go",
+           *             "test",
+           *             "./..."
+           *           ],
+           *           "egress_profile": "hermetic"
+           *         },
+           *         "capture_enabled": false,
+           *         "capture_epoch": 1,
+           *         "created_by": "usr_01j9example0000000000000001",
+           *         "created_at": "2026-12-13T00:00:00Z",
+           *         "updated_at": "2026-12-13T00:00:00Z"
+           *       },
+           *       "purged_payload_rows": 0
+           *     }
+           */
+          "application/json": components["schemas"]["SetEvalSuiteCaptureResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  listEvalRuns: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 评测运行列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "evr_01j9example0000000000000001",
+           *           "tenant_id": "tnt_01j9example0000000000000001",
+           *           "suite_id": "evs_01j9example0000000000000001",
+           *           "run_kind": "agent_eval",
+           *           "verdict_mode": "advisory",
+           *           "status": "running",
+           *           "arms": [
+           *             {
+           *               "arm_key": "control",
+           *               "route_group_id": "mrg_01j9example0000000000000001"
+           *             }
+           *           ],
+           *           "summary": {
+           *             "verdict_mode": "advisory",
+           *             "shadow_traffic_denied": true,
+           *             "fleet_scaling_status": "not_run_pending_prd_18_2",
+           *             "arms": []
+           *           },
+           *           "created_by": "usr_01j9example0000000000000001",
+           *           "created_at": "2026-12-13T00:00:00Z",
+           *           "updated_at": "2026-12-13T00:00:00Z"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRunList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  startEvalRun: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "verdict_mode": "advisory",
+         *       "arms": [
+         *         {
+         *           "arm_key": "control",
+         *           "route_group_id": "mrg_01j9example0000000000000001"
+         *         }
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["StartEvalRunRequest"];
+      };
+    };
+    responses: {
+      /** @description 已创建的评测运行 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evr_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "run_kind": "agent_eval",
+           *       "verdict_mode": "advisory",
+           *       "status": "running",
+           *       "arms": [
+           *         {
+           *           "arm_key": "control",
+           *           "route_group_id": "mrg_01j9example0000000000000001"
+           *         }
+           *       ],
+           *       "summary": {
+           *         "verdict_mode": "advisory",
+           *         "shadow_traffic_denied": true,
+           *         "fleet_scaling_status": "not_run_pending_prd_18_2",
+           *         "arms": []
+           *       },
+           *       "created_by": "usr_01j9example0000000000000001",
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRun"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  getEvalRun: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 评测运行与试炼详情 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "run": {
+           *         "id": "evr_01j9example0000000000000001",
+           *         "tenant_id": "tnt_01j9example0000000000000001",
+           *         "suite_id": "evs_01j9example0000000000000001",
+           *         "run_kind": "agent_eval",
+           *         "verdict_mode": "advisory",
+           *         "status": "running",
+           *         "arms": [
+           *           {
+           *             "arm_key": "control",
+           *             "route_group_id": "mrg_01j9example0000000000000001"
+           *           }
+           *         ],
+           *         "summary": {
+           *           "verdict_mode": "advisory",
+           *           "shadow_traffic_denied": true,
+           *           "fleet_scaling_status": "not_run_pending_prd_18_2",
+           *           "arms": []
+           *         },
+           *         "created_by": "usr_01j9example0000000000000001",
+           *         "created_at": "2026-12-13T00:00:00Z",
+           *         "updated_at": "2026-12-13T00:00:00Z"
+           *       },
+           *       "trials": []
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRunDetail"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  finishEvalRun: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已完成的评测运行 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evr_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "run_kind": "agent_eval",
+           *       "verdict_mode": "advisory",
+           *       "status": "completed",
+           *       "arms": [
+           *         {
+           *           "arm_key": "control",
+           *           "route_group_id": "mrg_01j9example0000000000000001"
+           *         }
+           *       ],
+           *       "summary": {
+           *         "verdict_mode": "advisory",
+           *         "shadow_traffic_denied": true,
+           *         "fleet_scaling_status": "not_run_pending_prd_18_2",
+           *         "arms": []
+           *       },
+           *       "created_by": "usr_01j9example0000000000000001",
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRun"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  claimEvalTrial: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "target_id": "tgt_01j9example0000000000000001",
+         *       "arm": {
+         *         "arm_key": "control",
+         *         "route_group_id": "mrg_01j9example0000000000000001"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["ClaimEvalTrialRequest"];
+      };
+    };
+    responses: {
+      /** @description 已认领的试炼 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evt_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "run_id": "evr_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "run_kind": "agent_eval",
+           *       "arm_key": "control",
+           *       "target_id": "tgt_01j9example0000000000000001",
+           *       "route_group_id": "mrg_01j9example0000000000000001",
+           *       "agent_version": "",
+           *       "max_concurrency": 1,
+           *       "status": "running",
+           *       "grader_results": {
+           *         "passed": false
+           *       },
+           *       "ledger_summary": {
+           *         "request_count": 0,
+           *         "attempt_count": 0,
+           *         "failover_count": 0,
+           *         "error_count": 0,
+           *         "input_tokens": 0,
+           *         "output_tokens": 0,
+           *         "cache_read_tokens": 0,
+           *         "cache_write_tokens": 0,
+           *         "reasoning_tokens": 0,
+           *         "total_latency_ms": 0,
+           *         "total_cost_amount": "0"
+           *       },
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalTrial"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      422: components["responses"]["Error"];
+    };
+  };
+  completeEvalTrial: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "infra_error": ""
+         *     }
+         */
+        "application/json": components["schemas"]["CompleteEvalTrialRequest"];
+      };
+    };
+    responses: {
+      /** @description 完成后的试炼记录 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evt_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "run_id": "evr_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "run_kind": "agent_eval",
+           *       "arm_key": "control",
+           *       "target_id": "tgt_01j9example0000000000000001",
+           *       "route_group_id": "mrg_01j9example0000000000000001",
+           *       "agent_version": "",
+           *       "max_concurrency": 1,
+           *       "status": "passed",
+           *       "grader_results": {
+           *         "passed": true
+           *       },
+           *       "ledger_summary": {
+           *         "request_count": 1,
+           *         "attempt_count": 1,
+           *         "failover_count": 0,
+           *         "error_count": 0,
+           *         "input_tokens": 100,
+           *         "output_tokens": 50,
+           *         "cache_read_tokens": 0,
+           *         "cache_write_tokens": 0,
+           *         "reasoning_tokens": 0,
+           *         "total_latency_ms": 120,
+           *         "total_cost_amount": "0.001"
+           *       },
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalTrial"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listEvalTrialPayloads: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        trial: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 解密后的试炼正文预览列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": components["schemas"]["EvalTrialPayloadList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  listEvalRecordedFixtures: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户私有录制夹具列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRecordedFixtureList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  createEvalRecordedFixture: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        suite: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "source_trial_id": "evt_01j9example0000000000000001",
+         *       "source_kind": "eval_trial",
+         *       "name": "baseline-replay"
+         *     }
+         */
+        "application/json": components["schemas"]["CreateEvalRecordedFixtureRequest"];
+      };
+    };
+    responses: {
+      /** @description 创建的录制夹具候选 */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evf_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "source_trial_id": "evt_01j9example0000000000000001",
+           *       "source_kind": "eval_trial",
+           *       "name": "baseline-replay",
+           *       "secret_scan_status": "clean",
+           *       "secret_scan_findings": [],
+           *       "fixture_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *       "created_by": "usr_01j9example0000000000000001",
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRecordedFixture"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  approveEvalRecordedFixture: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        fixture: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已批准的录制夹具 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "evf_01j9example0000000000000001",
+           *       "tenant_id": "tnt_01j9example0000000000000001",
+           *       "suite_id": "evs_01j9example0000000000000001",
+           *       "source_trial_id": "evt_01j9example0000000000000001",
+           *       "source_kind": "eval_trial",
+           *       "name": "baseline-replay",
+           *       "secret_scan_status": "clean",
+           *       "secret_scan_findings": [],
+           *       "approved_by": "usr_01j9example0000000000000001",
+           *       "approved_at": "2026-12-13T00:00:00Z",
+           *       "fixture_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+           *       "created_by": "usr_01j9example0000000000000001",
+           *       "created_at": "2026-12-13T00:00:00Z",
+           *       "updated_at": "2026-12-13T00:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["EvalRecordedFixture"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
 }

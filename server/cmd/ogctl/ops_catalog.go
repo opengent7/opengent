@@ -123,6 +123,7 @@ var domainDescriptions = map[opsPlane]map[string]string{
 		"model-gateway-policies": "Model gateway declarative policy rules and dry-run evaluation",
 		"model-route-groups":     "Model route groups, revisions, health, cooldowns, and publishing",
 		"model-virtual-keys":     "Model gateway virtual keys (tenant governance and caller keys)",
+		"agent-eval":             "AgentEval suites, 3-level capture gates, A/B runs, trials, decrypted payloads, and recorded fixtures",
 		"service-accounts":       "Tenant service accounts and API keys (writes require interactive session)",
 		"break-glass":            "Break-glass grants (writes/connect require interactive session) and instance shares",
 		"settings":               "Tenant branding, security/image policies, SSO/OIDC, and verified domains",
@@ -490,6 +491,8 @@ func classifyOp(opID, tag string, bind tenantBinding) []opPlacement {
 		return []opPlacement{{plane: planeTenant, domain: "model-route-groups"}}
 	case "model-virtual-keys":
 		return []opPlacement{{plane: planeTenant, domain: "model-virtual-keys"}}
+	case "agent-eval":
+		return []opPlacement{{plane: planeTenant, domain: "agent-eval"}}
 	case "service-accounts":
 		return []opPlacement{{plane: planeTenant, domain: "service-accounts"}}
 	case "break-glass":

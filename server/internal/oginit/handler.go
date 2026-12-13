@@ -433,11 +433,25 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateVerifyRequest(*req.Verify); err != nil {
 			return fail(err)
 		}
-		vr, ok := s.Agent.(VerifyRunner)
-		if !ok {
-			return fail(errors.New("run_verify is not supported by this runtime agent"))
+		var (
+			res *VerifyResult
+			err error
+		)
+		if len(req.Env) > 0 {
+			if vre, ok := s.Agent.(VerifyRunnerWithEnv); ok {
+				res, err = vre.RunVerifyWithEnv(ctx, *req.Verify, req.Env)
+			} else if vr, ok := s.Agent.(VerifyRunner); ok {
+				res, err = vr.RunVerify(ctx, *req.Verify)
+			} else {
+				return fail(errors.New("run_verify is not supported by this runtime agent"))
+			}
+		} else {
+			vr, ok := s.Agent.(VerifyRunner)
+			if !ok {
+				return fail(errors.New("run_verify is not supported by this runtime agent"))
+			}
+			res, err = vr.RunVerify(ctx, *req.Verify)
 		}
-		res, err := vr.RunVerify(ctx, *req.Verify)
 		if err != nil {
 			return fail(err)
 		}

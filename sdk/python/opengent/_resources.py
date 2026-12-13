@@ -43,6 +43,8 @@ from ._models import (
     ChangePasswordRequest,
     ChangeTenantPlanBody,
     CheckSandboxDriverRequest,
+    ClaimEvalTrialRequest,
+    CompleteEvalTrialRequest,
     ConnectResponse,
     CreateAgentPluginRequest,
     CreateAgentVersionRequest,
@@ -54,6 +56,8 @@ from ._models import (
     CreatedApiToken,
     CreateDesktopReleaseRequest,
     CreatedModelVirtualKey,
+    CreateEvalRecordedFixtureRequest,
+    CreateEvalSuiteRequest,
     CreateGatewayMcpServerRequest,
     CreateInstanceRequest,
     CreateInstanceShareRequest,
@@ -115,6 +119,15 @@ from ._models import (
     EgressRuleRequestInput,
     EgressRuleRequestList,
     EgressTranslation,
+    EvalRecordedFixture,
+    EvalRecordedFixtureList,
+    EvalRun,
+    EvalRunDetail,
+    EvalRunList,
+    EvalSuite,
+    EvalSuiteList,
+    EvalTrial,
+    EvalTrialPayloadList,
     EvaluateModelGatewayPoliciesRequest,
     EvaluateModelGatewayPoliciesResponse,
     FetchAgentArtifactsRequest,
@@ -364,6 +377,8 @@ from ._models import (
     SetCapabilityAssignmentRequest,
     SetEgressPresetBody,
     SetEgressPresetPreset,
+    SetEvalSuiteCaptureRequest,
+    SetEvalSuiteCaptureResponse,
     SetInstanceAgentVersionsRequest,
     SetInstanceCapabilitiesRequest,
     SetSecretBindingsRequest,
@@ -386,6 +401,7 @@ from ._models import (
     SSOConfigInput,
     SSORoute,
     SSOTestResult,
+    StartEvalRunRequest,
     StartProviderPluginOAuthRequest,
     StartProviderPluginOAuthResponse,
     Subagent,
@@ -469,6 +485,7 @@ class _Resources:
     """OpenAPI tag resource namespaces inherited by Client."""
 
     def __init__(self) -> None:
+        self.agent_eval = AgentEvalResource(self)  # type: ignore[arg-type]
         self.agent_plugins = AgentPluginsResource(self)  # type: ignore[arg-type]
         self.agents = AgentsResource(self)  # type: ignore[arg-type]
         self.audit_logs = AuditLogsResource(self)  # type: ignore[arg-type]
@@ -513,6 +530,108 @@ class _Resources:
         self.targets = TargetsResource(self)  # type: ignore[arg-type]
         self.tenants = TenantsResource(self)  # type: ignore[arg-type]
         self.usage = UsageResource(self)  # type: ignore[arg-type]
+
+
+class AgentEvalResource:
+    """agentEval namespace."""
+
+    def __init__(self, c: Client) -> None:
+        self._c = c
+
+    def approve_eval_recorded_fixture(
+        self, fixture: str, *, idempotency_key: Unset | str = UNSET
+    ) -> EvalRecordedFixture:
+        """approveEvalRecordedFixture (POST /eval/fixtures/{fixture}:approve)."""
+        return self._c._call(
+            "POST",
+            f"/eval/fixtures/{_q(fixture)}:approve",
+            EvalRecordedFixture,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def claim_eval_trial(
+        self, run: str, *, body: ClaimEvalTrialRequest, idempotency_key: Unset | str = UNSET
+    ) -> EvalTrial:
+        """claimEvalTrial (POST /eval/runs/{run}/trials)."""
+        return self._c._call(
+            "POST", f"/eval/runs/{_q(run)}/trials", EvalTrial, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def complete_eval_trial(
+        self, trial: str, *, body: Unset | CompleteEvalTrialRequest = UNSET, idempotency_key: Unset | str = UNSET
+    ) -> EvalTrial:
+        """completeEvalTrial (POST /eval/trials/{trial}:complete)."""
+        return self._c._call(
+            "POST",
+            f"/eval/trials/{_q(trial)}:complete",
+            EvalTrial,
+            headers={"Idempotency-Key": idempotency_key},
+            body=CompleteEvalTrialRequest() if isinstance(body, Unset) else body,
+        )
+
+    def create_eval_recorded_fixture(
+        self, suite: str, *, body: CreateEvalRecordedFixtureRequest, idempotency_key: Unset | str = UNSET
+    ) -> EvalRecordedFixture:
+        """createEvalRecordedFixture (POST /eval/suites/{suite}/fixtures)."""
+        return self._c._call(
+            "POST",
+            f"/eval/suites/{_q(suite)}/fixtures",
+            EvalRecordedFixture,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def create_eval_suite(self, *, body: CreateEvalSuiteRequest, idempotency_key: Unset | str = UNSET) -> EvalSuite:
+        """createEvalSuite (POST /eval/suites)."""
+        return self._c._call("POST", "/eval/suites", EvalSuite, headers={"Idempotency-Key": idempotency_key}, body=body)
+
+    def finish_eval_run(self, run: str, *, idempotency_key: Unset | str = UNSET) -> EvalRun:
+        """finishEvalRun (POST /eval/runs/{run}:finish)."""
+        return self._c._call(
+            "POST", f"/eval/runs/{_q(run)}:finish", EvalRun, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    def get_eval_run(self, run: str) -> EvalRunDetail:
+        """getEvalRun (GET /eval/runs/{run})."""
+        return self._c._call("GET", f"/eval/runs/{_q(run)}", EvalRunDetail)
+
+    def get_eval_suite(self, suite: str) -> EvalSuite:
+        """getEvalSuite (GET /eval/suites/{suite})."""
+        return self._c._call("GET", f"/eval/suites/{_q(suite)}", EvalSuite)
+
+    def list_eval_recorded_fixtures(self, suite: str) -> EvalRecordedFixtureList:
+        """listEvalRecordedFixtures (GET /eval/suites/{suite}/fixtures)."""
+        return self._c._call("GET", f"/eval/suites/{_q(suite)}/fixtures", EvalRecordedFixtureList)
+
+    def list_eval_runs(self, suite: str) -> EvalRunList:
+        """listEvalRuns (GET /eval/suites/{suite}/runs)."""
+        return self._c._call("GET", f"/eval/suites/{_q(suite)}/runs", EvalRunList)
+
+    def list_eval_suites(self, *, project_id: Unset | str = UNSET) -> EvalSuiteList:
+        """listEvalSuites (GET /eval/suites)."""
+        return self._c._call("GET", "/eval/suites", EvalSuiteList, params={"project_id": project_id})
+
+    def list_eval_trial_payloads(self, trial: str) -> EvalTrialPayloadList:
+        """listEvalTrialPayloads (GET /eval/trials/{trial}/payloads)."""
+        return self._c._call("GET", f"/eval/trials/{_q(trial)}/payloads", EvalTrialPayloadList)
+
+    def set_eval_suite_capture(
+        self, suite: str, *, body: SetEvalSuiteCaptureRequest, idempotency_key: Unset | str = UNSET
+    ) -> SetEvalSuiteCaptureResponse:
+        """setEvalSuiteCapture (PUT /eval/suites/{suite}/capture)."""
+        return self._c._call(
+            "PUT",
+            f"/eval/suites/{_q(suite)}/capture",
+            SetEvalSuiteCaptureResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def start_eval_run(self, suite: str, *, body: StartEvalRunRequest, idempotency_key: Unset | str = UNSET) -> EvalRun:
+        """startEvalRun (POST /eval/suites/{suite}/runs)."""
+        return self._c._call(
+            "POST", f"/eval/suites/{_q(suite)}/runs", EvalRun, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
 
 
 class AgentPluginsResource:
@@ -4823,6 +4942,7 @@ class _AsyncResources:
     """OpenAPI tag resource namespaces inherited by AsyncClient."""
 
     def __init__(self) -> None:
+        self.agent_eval = AsyncAgentEvalResource(self)  # type: ignore[arg-type]
         self.agent_plugins = AsyncAgentPluginsResource(self)  # type: ignore[arg-type]
         self.agents = AsyncAgentsResource(self)  # type: ignore[arg-type]
         self.audit_logs = AsyncAuditLogsResource(self)  # type: ignore[arg-type]
@@ -4867,6 +4987,114 @@ class _AsyncResources:
         self.targets = AsyncTargetsResource(self)  # type: ignore[arg-type]
         self.tenants = AsyncTenantsResource(self)  # type: ignore[arg-type]
         self.usage = AsyncUsageResource(self)  # type: ignore[arg-type]
+
+
+class AsyncAgentEvalResource:
+    """agentEval namespace."""
+
+    def __init__(self, c: AsyncClient) -> None:
+        self._c = c
+
+    async def approve_eval_recorded_fixture(
+        self, fixture: str, *, idempotency_key: Unset | str = UNSET
+    ) -> EvalRecordedFixture:
+        """approveEvalRecordedFixture (POST /eval/fixtures/{fixture}:approve)."""
+        return await self._c._call(
+            "POST",
+            f"/eval/fixtures/{_q(fixture)}:approve",
+            EvalRecordedFixture,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def claim_eval_trial(
+        self, run: str, *, body: ClaimEvalTrialRequest, idempotency_key: Unset | str = UNSET
+    ) -> EvalTrial:
+        """claimEvalTrial (POST /eval/runs/{run}/trials)."""
+        return await self._c._call(
+            "POST", f"/eval/runs/{_q(run)}/trials", EvalTrial, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def complete_eval_trial(
+        self, trial: str, *, body: Unset | CompleteEvalTrialRequest = UNSET, idempotency_key: Unset | str = UNSET
+    ) -> EvalTrial:
+        """completeEvalTrial (POST /eval/trials/{trial}:complete)."""
+        return await self._c._call(
+            "POST",
+            f"/eval/trials/{_q(trial)}:complete",
+            EvalTrial,
+            headers={"Idempotency-Key": idempotency_key},
+            body=CompleteEvalTrialRequest() if isinstance(body, Unset) else body,
+        )
+
+    async def create_eval_recorded_fixture(
+        self, suite: str, *, body: CreateEvalRecordedFixtureRequest, idempotency_key: Unset | str = UNSET
+    ) -> EvalRecordedFixture:
+        """createEvalRecordedFixture (POST /eval/suites/{suite}/fixtures)."""
+        return await self._c._call(
+            "POST",
+            f"/eval/suites/{_q(suite)}/fixtures",
+            EvalRecordedFixture,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def create_eval_suite(
+        self, *, body: CreateEvalSuiteRequest, idempotency_key: Unset | str = UNSET
+    ) -> EvalSuite:
+        """createEvalSuite (POST /eval/suites)."""
+        return await self._c._call(
+            "POST", "/eval/suites", EvalSuite, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def finish_eval_run(self, run: str, *, idempotency_key: Unset | str = UNSET) -> EvalRun:
+        """finishEvalRun (POST /eval/runs/{run}:finish)."""
+        return await self._c._call(
+            "POST", f"/eval/runs/{_q(run)}:finish", EvalRun, headers={"Idempotency-Key": idempotency_key}
+        )
+
+    async def get_eval_run(self, run: str) -> EvalRunDetail:
+        """getEvalRun (GET /eval/runs/{run})."""
+        return await self._c._call("GET", f"/eval/runs/{_q(run)}", EvalRunDetail)
+
+    async def get_eval_suite(self, suite: str) -> EvalSuite:
+        """getEvalSuite (GET /eval/suites/{suite})."""
+        return await self._c._call("GET", f"/eval/suites/{_q(suite)}", EvalSuite)
+
+    async def list_eval_recorded_fixtures(self, suite: str) -> EvalRecordedFixtureList:
+        """listEvalRecordedFixtures (GET /eval/suites/{suite}/fixtures)."""
+        return await self._c._call("GET", f"/eval/suites/{_q(suite)}/fixtures", EvalRecordedFixtureList)
+
+    async def list_eval_runs(self, suite: str) -> EvalRunList:
+        """listEvalRuns (GET /eval/suites/{suite}/runs)."""
+        return await self._c._call("GET", f"/eval/suites/{_q(suite)}/runs", EvalRunList)
+
+    async def list_eval_suites(self, *, project_id: Unset | str = UNSET) -> EvalSuiteList:
+        """listEvalSuites (GET /eval/suites)."""
+        return await self._c._call("GET", "/eval/suites", EvalSuiteList, params={"project_id": project_id})
+
+    async def list_eval_trial_payloads(self, trial: str) -> EvalTrialPayloadList:
+        """listEvalTrialPayloads (GET /eval/trials/{trial}/payloads)."""
+        return await self._c._call("GET", f"/eval/trials/{_q(trial)}/payloads", EvalTrialPayloadList)
+
+    async def set_eval_suite_capture(
+        self, suite: str, *, body: SetEvalSuiteCaptureRequest, idempotency_key: Unset | str = UNSET
+    ) -> SetEvalSuiteCaptureResponse:
+        """setEvalSuiteCapture (PUT /eval/suites/{suite}/capture)."""
+        return await self._c._call(
+            "PUT",
+            f"/eval/suites/{_q(suite)}/capture",
+            SetEvalSuiteCaptureResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def start_eval_run(
+        self, suite: str, *, body: StartEvalRunRequest, idempotency_key: Unset | str = UNSET
+    ) -> EvalRun:
+        """startEvalRun (POST /eval/suites/{suite}/runs)."""
+        return await self._c._call(
+            "POST", f"/eval/suites/{_q(suite)}/runs", EvalRun, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
 
 
 class AsyncAgentPluginsResource:
@@ -9745,4 +9973,18 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateTenantOtlpExporter": ("PATCH", "/telemetry/otlp-exporters/{exporter}"),
     "deleteTenantOtlpExporter": ("DELETE", "/telemetry/otlp-exporters/{exporter}"),
     "testTenantOtlpExporter": ("POST", "/telemetry/otlp-exporters/{exporter}:test"),
+    "listEvalSuites": ("GET", "/eval/suites"),
+    "createEvalSuite": ("POST", "/eval/suites"),
+    "getEvalSuite": ("GET", "/eval/suites/{suite}"),
+    "setEvalSuiteCapture": ("PUT", "/eval/suites/{suite}/capture"),
+    "listEvalRuns": ("GET", "/eval/suites/{suite}/runs"),
+    "startEvalRun": ("POST", "/eval/suites/{suite}/runs"),
+    "getEvalRun": ("GET", "/eval/runs/{run}"),
+    "finishEvalRun": ("POST", "/eval/runs/{run}:finish"),
+    "claimEvalTrial": ("POST", "/eval/runs/{run}/trials"),
+    "completeEvalTrial": ("POST", "/eval/trials/{trial}:complete"),
+    "listEvalTrialPayloads": ("GET", "/eval/trials/{trial}/payloads"),
+    "listEvalRecordedFixtures": ("GET", "/eval/suites/{suite}/fixtures"),
+    "createEvalRecordedFixture": ("POST", "/eval/suites/{suite}/fixtures"),
+    "approveEvalRecordedFixture": ("POST", "/eval/fixtures/{fixture}:approve"),
 }

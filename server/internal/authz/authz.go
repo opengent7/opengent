@@ -61,6 +61,7 @@ const (
 	ModelUsageRead           TenantAction = "model_usage.read"
 	CustomImageManage        TenantAction = "custom_image.manage"
 	CustomImageApprove       TenantAction = "custom_image.approve"
+	EvalManage               TenantAction = "eval.manage"
 	TenantChangeStatus       TenantAction = "tenant.change_status"
 	TenantCancelDeletion     TenantAction = "tenant.cancel_deletion"
 	TenantSetPlan            TenantAction = "tenant.set_plan"
@@ -98,6 +99,7 @@ var tenantRules = map[TenantAction]map[string]bool{
 	RouteGroupManage:         {TenantAdmin: true},
 	ModelVirtualKeyManage:    {TenantAdmin: true},
 	ModelUsageRead:           {TenantAdmin: true, Auditor: true},
+	EvalManage:               {TenantAdmin: true},
 	CustomImageManage:        {TenantAdmin: true},
 	CustomImageApprove:       {TenantAdmin: true},
 }

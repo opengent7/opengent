@@ -103,6 +103,12 @@ func (s *Service) CreateSuite(ctx context.Context, in CreateSuiteInput) (Suite, 
 	var out Suite
 	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: in.TenantID, ID: in.ProjectID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("project")
+			}
+			return err
+		}
 		row, err := q.CreateEvalSuite(ctx, sqlc.CreateEvalSuiteParams{
 			ID:             ids.New(ids.EvalSuite),
 			TenantID:       in.TenantID,
@@ -322,6 +328,9 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		trow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("eval trial")
+			}
 			return err
 		}
 		srow, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: trow.SuiteID})
@@ -445,6 +454,12 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 	var out Run
 	scope := store.Scope{TenantID: tenantID, UserID: actorID}
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: tenantID, ID: runID}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("eval run")
+			}
+			return err
+		}
 		trialRows, err := q.ListEvalTrialsByRun(ctx, sqlc.ListEvalTrialsByRunParams{
 			TenantID: tenantID,
 			RunID:    runID,

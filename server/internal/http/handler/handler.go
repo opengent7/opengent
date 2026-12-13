@@ -11,6 +11,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/eval"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -157,6 +158,7 @@ type API struct {
 	ProviderPlugins      *service.ModelGatewayProviderPluginService
 	ModelGatewayPolicies *service.ModelGatewayPolicyService
 	ModelVirtualKeys     *service.ModelVirtualKeyService
+	Evals                *eval.Service
 	Secrets              *service.SecretService
 	Snapshots            *service.SnapshotService
 	Capabilities         *service.CapabilityService

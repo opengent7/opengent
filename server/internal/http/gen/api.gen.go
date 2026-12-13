@@ -806,6 +806,24 @@ func (e CreateDesktopReleaseRequestPlatform) Valid() bool {
 	}
 }
 
+// Defines values for CreateEvalSuiteRequestSeedKind.
+const (
+	CreateEvalSuiteRequestSeedKindForkSnapshotRo CreateEvalSuiteRequestSeedKind = "fork_snapshot_ro"
+	CreateEvalSuiteRequestSeedKindGitRef         CreateEvalSuiteRequestSeedKind = "git_ref"
+)
+
+// Valid indicates whether the value is a known member of the CreateEvalSuiteRequestSeedKind enum.
+func (e CreateEvalSuiteRequestSeedKind) Valid() bool {
+	switch e {
+	case CreateEvalSuiteRequestSeedKindForkSnapshotRo:
+		return true
+	case CreateEvalSuiteRequestSeedKindGitRef:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateGatewayMcpServerRequestScope.
 const (
 	CreateGatewayMcpServerRequestScopeProject CreateGatewayMcpServerRequestScope = "project"
@@ -2294,6 +2312,84 @@ func (e EgressTranslationLossCode) Valid() bool {
 	case WildcardIncludesApex:
 		return true
 	case WildcardUnsupported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalRecordedFixtureSecretScanStatus.
+const (
+	EvalRecordedFixtureSecretScanStatusBlocked EvalRecordedFixtureSecretScanStatus = "blocked"
+	EvalRecordedFixtureSecretScanStatusClean   EvalRecordedFixtureSecretScanStatus = "clean"
+	EvalRecordedFixtureSecretScanStatusPending EvalRecordedFixtureSecretScanStatus = "pending"
+)
+
+// Valid indicates whether the value is a known member of the EvalRecordedFixtureSecretScanStatus enum.
+func (e EvalRecordedFixtureSecretScanStatus) Valid() bool {
+	switch e {
+	case EvalRecordedFixtureSecretScanStatusBlocked:
+		return true
+	case EvalRecordedFixtureSecretScanStatusClean:
+		return true
+	case EvalRecordedFixtureSecretScanStatusPending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalRunVerdictMode.
+const (
+	EvalRunVerdictModeAdvisory EvalRunVerdictMode = "advisory"
+	EvalRunVerdictModeEnforced EvalRunVerdictMode = "enforced"
+)
+
+// Valid indicates whether the value is a known member of the EvalRunVerdictMode enum.
+func (e EvalRunVerdictMode) Valid() bool {
+	switch e {
+	case EvalRunVerdictModeAdvisory:
+		return true
+	case EvalRunVerdictModeEnforced:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalSuiteSeedKind.
+const (
+	EvalSuiteSeedKindForkSnapshotRo EvalSuiteSeedKind = "fork_snapshot_ro"
+	EvalSuiteSeedKindGitRef         EvalSuiteSeedKind = "git_ref"
+)
+
+// Valid indicates whether the value is a known member of the EvalSuiteSeedKind enum.
+func (e EvalSuiteSeedKind) Valid() bool {
+	switch e {
+	case EvalSuiteSeedKindForkSnapshotRo:
+		return true
+	case EvalSuiteSeedKindGitRef:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvalVerifyRecipeEgressProfile.
+const (
+	EvalVerifyRecipeEgressProfileDefault  EvalVerifyRecipeEgressProfile = "default"
+	EvalVerifyRecipeEgressProfileEmpty    EvalVerifyRecipeEgressProfile = ""
+	EvalVerifyRecipeEgressProfileHermetic EvalVerifyRecipeEgressProfile = "hermetic"
+)
+
+// Valid indicates whether the value is a known member of the EvalVerifyRecipeEgressProfile enum.
+func (e EvalVerifyRecipeEgressProfile) Valid() bool {
+	switch e {
+	case EvalVerifyRecipeEgressProfileDefault:
+		return true
+	case EvalVerifyRecipeEgressProfileEmpty:
+		return true
+	case EvalVerifyRecipeEgressProfileHermetic:
 		return true
 	default:
 		return false
@@ -9191,6 +9287,24 @@ func (e SnapshotType) Valid() bool {
 	}
 }
 
+// Defines values for StartEvalRunRequestVerdictMode.
+const (
+	StartEvalRunRequestVerdictModeAdvisory StartEvalRunRequestVerdictMode = "advisory"
+	StartEvalRunRequestVerdictModeEnforced StartEvalRunRequestVerdictMode = "enforced"
+)
+
+// Valid indicates whether the value is a known member of the StartEvalRunRequestVerdictMode enum.
+func (e StartEvalRunRequestVerdictMode) Valid() bool {
+	switch e {
+	case StartEvalRunRequestVerdictModeAdvisory:
+		return true
+	case StartEvalRunRequestVerdictModeEnforced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StartProviderPluginOAuthResponseMethod.
 const (
 	StartProviderPluginOAuthResponseMethodAuto StartProviderPluginOAuthResponseMethod = "auto"
@@ -13019,6 +13133,14 @@ type CheckSandboxDriverRequest struct {
 	Sandbox SandboxTargetInput `json:"sandbox"`
 }
 
+// ClaimEvalTrialRequest defines model for ClaimEvalTrialRequest.
+type ClaimEvalTrialRequest struct {
+	Arm            EvalArmSpec `json:"arm"`
+	EvalApprovalId *string     `json:"eval_approval_id,omitempty"`
+	InstanceId     *string     `json:"instance_id,omitempty"`
+	TargetId       string      `json:"target_id"`
+}
+
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 type ClusterInfo struct {
 	// NodeCount 集群总节点数（含因上限未列入 nodes 的节点）。
@@ -13070,6 +13192,13 @@ type ClusterStorageClass struct {
 	IsDefault      bool   `json:"is_default"`
 	Name           string `json:"name"`
 	Provisioner    string `json:"provisioner"`
+}
+
+// CompleteEvalTrialRequest defines model for CompleteEvalTrialRequest.
+type CompleteEvalTrialRequest struct {
+	Contract   *EvalContractCheckSummary `json:"contract,omitempty"`
+	InfraError *string                   `json:"infra_error,omitempty"`
+	Mutation   *EvalMutationSummary      `json:"mutation,omitempty"`
 }
 
 // ConnectResponse defines model for ConnectResponse.
@@ -13188,6 +13317,27 @@ type CreateDesktopReleaseRequest struct {
 
 // CreateDesktopReleaseRequestPlatform defines model for CreateDesktopReleaseRequest.Platform.
 type CreateDesktopReleaseRequestPlatform string
+
+// CreateEvalRecordedFixtureRequest defines model for CreateEvalRecordedFixtureRequest.
+type CreateEvalRecordedFixtureRequest struct {
+	Name          string  `json:"name"`
+	SourceKind    *string `json:"source_kind,omitempty"`
+	SourceTrialId string  `json:"source_trial_id"`
+}
+
+// CreateEvalSuiteRequest defines model for CreateEvalSuiteRequest.
+type CreateEvalSuiteRequest struct {
+	Description  *string                         `json:"description,omitempty"`
+	Name         string                          `json:"name"`
+	ProjectId    string                          `json:"project_id"`
+	SeedDigest   *string                         `json:"seed_digest,omitempty"`
+	SeedKind     *CreateEvalSuiteRequestSeedKind `json:"seed_kind,omitempty"`
+	SeedRef      *string                         `json:"seed_ref,omitempty"`
+	VerifyRecipe *EvalVerifyRecipe               `json:"verify_recipe,omitempty"`
+}
+
+// CreateEvalSuiteRequestSeedKind defines model for CreateEvalSuiteRequest.SeedKind.
+type CreateEvalSuiteRequestSeedKind string
 
 // CreateGatewayMcpServerRequest defines model for CreateGatewayMcpServerRequest.
 type CreateGatewayMcpServerRequest struct {
@@ -14662,6 +14812,243 @@ type EgressTranslationLoss struct {
 
 // EgressTranslationLossCode defines model for EgressTranslationLoss.Code.
 type EgressTranslationLossCode string
+
+// EvalArmComparison defines model for EvalArmComparison.
+type EvalArmComparison struct {
+	AgentVersion     *string `json:"agent_version,omitempty"`
+	ArmKey           string  `json:"arm_key"`
+	AvgLatencyMs     int64   `json:"avg_latency_ms"`
+	PassRate         float64 `json:"pass_rate"`
+	RouteGroupId     string  `json:"route_group_id"`
+	TotalCostAmount  string  `json:"total_cost_amount"`
+	TotalFailovers   int64   `json:"total_failovers"`
+	TotalTokens      int64   `json:"total_tokens"`
+	TrialsBlocked    int     `json:"trials_blocked"`
+	TrialsFailed     int     `json:"trials_failed"`
+	TrialsInfraError int     `json:"trials_infra_error"`
+	TrialsPassed     int     `json:"trials_passed"`
+	TrialsTotal      int     `json:"trials_total"`
+}
+
+// EvalArmSpec defines model for EvalArmSpec.
+type EvalArmSpec struct {
+	AgentVersion    *string `json:"agent_version,omitempty"`
+	ArmKey          string  `json:"arm_key"`
+	EvalApprovalId  *string `json:"eval_approval_id,omitempty"`
+	MaxConcurrency  *int32  `json:"max_concurrency,omitempty"`
+	PluginId        *string `json:"plugin_id,omitempty"`
+	RequestedModel  *string `json:"requested_model,omitempty"`
+	RouteGroupId    string  `json:"route_group_id"`
+	ShadowDuplicate *bool   `json:"shadow_duplicate,omitempty"`
+}
+
+// EvalContractCheckSummary defines model for EvalContractCheckSummary.
+type EvalContractCheckSummary struct {
+	ChecksFailed int `json:"checks_failed"`
+	ChecksPassed int `json:"checks_passed"`
+	ChecksTotal  int `json:"checks_total"`
+}
+
+// EvalGraderResults defines model for EvalGraderResults.
+type EvalGraderResults struct {
+	Contract      *EvalContractCheckSummary `json:"contract,omitempty"`
+	FailureReason *string                   `json:"failure_reason,omitempty"`
+	Mutation      *EvalMutationSummary      `json:"mutation,omitempty"`
+	Passed        bool                      `json:"passed"`
+	Verify        *EvalVerifyResult         `json:"verify,omitempty"`
+}
+
+// EvalLedgerSummary defines model for EvalLedgerSummary.
+type EvalLedgerSummary struct {
+	AttemptCount     int64  `json:"attempt_count"`
+	CacheReadTokens  int64  `json:"cache_read_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	ErrorCount       int64  `json:"error_count"`
+	FailoverCount    int64  `json:"failover_count"`
+	InputTokens      int64  `json:"input_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	ReasoningTokens  int64  `json:"reasoning_tokens"`
+	RequestCount     int64  `json:"request_count"`
+	TotalCostAmount  string `json:"total_cost_amount"`
+	TotalLatencyMs   int64  `json:"total_latency_ms"`
+}
+
+// EvalMutationSummary defines model for EvalMutationSummary.
+type EvalMutationSummary struct {
+	MutantsKilled int   `json:"mutants_killed"`
+	MutantsTotal  int   `json:"mutants_total"`
+	Skipped       *bool `json:"skipped,omitempty"`
+}
+
+// EvalRecordedFixture defines model for EvalRecordedFixture.
+type EvalRecordedFixture struct {
+	ApprovedAt         *time.Time                          `json:"approved_at,omitempty"`
+	ApprovedBy         *string                             `json:"approved_by,omitempty"`
+	CreatedAt          time.Time                           `json:"created_at"`
+	CreatedBy          string                              `json:"created_by"`
+	FixtureDigest      *string                             `json:"fixture_digest,omitempty"`
+	Id                 string                              `json:"id"`
+	Name               string                              `json:"name"`
+	SecretScanFindings []EvalSecretScanFinding             `json:"secret_scan_findings"`
+	SecretScanStatus   EvalRecordedFixtureSecretScanStatus `json:"secret_scan_status"`
+	SourceKind         string                              `json:"source_kind"`
+	SourceTrialId      string                              `json:"source_trial_id"`
+	SuiteId            string                              `json:"suite_id"`
+	TenantId           string                              `json:"tenant_id"`
+	UpdatedAt          time.Time                           `json:"updated_at"`
+}
+
+// EvalRecordedFixtureSecretScanStatus defines model for EvalRecordedFixture.SecretScanStatus.
+type EvalRecordedFixtureSecretScanStatus string
+
+// EvalRecordedFixtureList defines model for EvalRecordedFixtureList.
+type EvalRecordedFixtureList struct {
+	Items []EvalRecordedFixture `json:"items"`
+}
+
+// EvalRun defines model for EvalRun.
+type EvalRun struct {
+	Arms        []EvalArmSpec      `json:"arms"`
+	CreatedAt   time.Time          `json:"created_at"`
+	CreatedBy   string             `json:"created_by"`
+	FinishedAt  *time.Time         `json:"finished_at,omitempty"`
+	Id          string             `json:"id"`
+	RunKind     string             `json:"run_kind"`
+	StartedAt   *time.Time         `json:"started_at,omitempty"`
+	Status      string             `json:"status"`
+	SuiteId     string             `json:"suite_id"`
+	Summary     EvalRunSummary     `json:"summary"`
+	TenantId    string             `json:"tenant_id"`
+	UpdatedAt   time.Time          `json:"updated_at"`
+	VerdictMode EvalRunVerdictMode `json:"verdict_mode"`
+}
+
+// EvalRunVerdictMode defines model for EvalRun.VerdictMode.
+type EvalRunVerdictMode string
+
+// EvalRunDetail defines model for EvalRunDetail.
+type EvalRunDetail struct {
+	Run    EvalRun     `json:"run"`
+	Trials []EvalTrial `json:"trials"`
+}
+
+// EvalRunList defines model for EvalRunList.
+type EvalRunList struct {
+	Items []EvalRun `json:"items"`
+}
+
+// EvalRunSummary defines model for EvalRunSummary.
+type EvalRunSummary struct {
+	Arms                []EvalArmComparison `json:"arms"`
+	FleetScalingStatus  string              `json:"fleet_scaling_status"`
+	ShadowTrafficDenied bool                `json:"shadow_traffic_denied"`
+	VerdictMode         string              `json:"verdict_mode"`
+}
+
+// EvalSecretScanFinding defines model for EvalSecretScanFinding.
+type EvalSecretScanFinding struct {
+	Field     string `json:"field"`
+	Rule      string `json:"rule"`
+	TurnIndex int    `json:"turn_index"`
+}
+
+// EvalSuite defines model for EvalSuite.
+type EvalSuite struct {
+	CaptureEnabled bool              `json:"capture_enabled"`
+	CaptureEpoch   int64             `json:"capture_epoch"`
+	CreatedAt      time.Time         `json:"created_at"`
+	CreatedBy      string            `json:"created_by"`
+	Description    string            `json:"description"`
+	Id             string            `json:"id"`
+	Name           string            `json:"name"`
+	ProjectId      string            `json:"project_id"`
+	SeedDigest     string            `json:"seed_digest"`
+	SeedKind       EvalSuiteSeedKind `json:"seed_kind"`
+	SeedRef        string            `json:"seed_ref"`
+	TenantId       string            `json:"tenant_id"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+	VerifyRecipe   EvalVerifyRecipe  `json:"verify_recipe"`
+}
+
+// EvalSuiteSeedKind defines model for EvalSuite.SeedKind.
+type EvalSuiteSeedKind string
+
+// EvalSuiteList defines model for EvalSuiteList.
+type EvalSuiteList struct {
+	Items []EvalSuite `json:"items"`
+}
+
+// EvalTrial defines model for EvalTrial.
+type EvalTrial struct {
+	AgentVersion       string            `json:"agent_version"`
+	ArmKey             string            `json:"arm_key"`
+	BlockReason        *string           `json:"block_reason,omitempty"`
+	CreatedAt          time.Time         `json:"created_at"`
+	EvalApprovalDigest *string           `json:"eval_approval_digest,omitempty"`
+	EvalApprovalId     *string           `json:"eval_approval_id,omitempty"`
+	FinishedAt         *time.Time        `json:"finished_at,omitempty"`
+	GraderResults      EvalGraderResults `json:"grader_results"`
+	Id                 string            `json:"id"`
+	InstanceId         *string           `json:"instance_id,omitempty"`
+	LedgerSummary      EvalLedgerSummary `json:"ledger_summary"`
+	MaxConcurrency     int32             `json:"max_concurrency"`
+	RouteGroupId       string            `json:"route_group_id"`
+	RunId              string            `json:"run_id"`
+	RunKind            string            `json:"run_kind"`
+	StartedAt          *time.Time        `json:"started_at,omitempty"`
+	Status             string            `json:"status"`
+	SuiteId            string            `json:"suite_id"`
+	TargetId           string            `json:"target_id"`
+	TenantId           string            `json:"tenant_id"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+}
+
+// EvalTrialPayload defines model for EvalTrialPayload.
+type EvalTrialPayload struct {
+	ExpiresAt      time.Time `json:"expires_at"`
+	Id             string    `json:"id"`
+	JudgeRationale *string   `json:"judge_rationale,omitempty"`
+	JudgeScore     *float64  `json:"judge_score,omitempty"`
+	OccurredAt     time.Time `json:"occurred_at"`
+	RequestBody    string    `json:"request_body"`
+	RequestId      string    `json:"request_id"`
+	ResponseBody   string    `json:"response_body"`
+	TrialId        string    `json:"trial_id"`
+	Truncated      bool      `json:"truncated"`
+}
+
+// EvalTrialPayloadList defines model for EvalTrialPayloadList.
+type EvalTrialPayloadList struct {
+	Items []EvalTrialPayload `json:"items"`
+}
+
+// EvalVerifyRecipe defines model for EvalVerifyRecipe.
+type EvalVerifyRecipe struct {
+	Command        *[]string                      `json:"command,omitempty"`
+	EgressProfile  *EvalVerifyRecipeEgressProfile `json:"egress_profile,omitempty"`
+	MaxMemoryMb    *int                           `json:"max_memory_mb,omitempty"`
+	RecipeId       *string                        `json:"recipe_id,omitempty"`
+	TimeoutSeconds *int                           `json:"timeout_seconds,omitempty"`
+	Workdir        *string                        `json:"workdir,omitempty"`
+}
+
+// EvalVerifyRecipeEgressProfile defines model for EvalVerifyRecipe.EgressProfile.
+type EvalVerifyRecipeEgressProfile string
+
+// EvalVerifyResult defines model for EvalVerifyResult.
+type EvalVerifyResult struct {
+	DurationMs    int64  `json:"duration_ms"`
+	EgressProfile string `json:"egress_profile"`
+	ExitCode      int    `json:"exit_code"`
+	FailedCount   int    `json:"failed_count"`
+	LogPath       string `json:"log_path"`
+	LogTruncated  *bool  `json:"log_truncated,omitempty"`
+	PassedCount   int    `json:"passed_count"`
+	RecipeDigest  string `json:"recipe_digest"`
+	RecipeId      string `json:"recipe_id"`
+	SkippedCount  int    `json:"skipped_count"`
+	TimedOut      *bool  `json:"timed_out,omitempty"`
+}
 
 // EvaluateModelGatewayPoliciesRequest defines model for EvaluateModelGatewayPoliciesRequest.
 type EvaluateModelGatewayPoliciesRequest struct {
@@ -21076,6 +21463,17 @@ type SetCapabilityAssignmentRequest struct {
 // SetCapabilityAssignmentRequestMode defines model for SetCapabilityAssignmentRequest.Mode.
 type SetCapabilityAssignmentRequestMode string
 
+// SetEvalSuiteCaptureRequest defines model for SetEvalSuiteCaptureRequest.
+type SetEvalSuiteCaptureRequest struct {
+	CaptureEnabled bool `json:"capture_enabled"`
+}
+
+// SetEvalSuiteCaptureResponse defines model for SetEvalSuiteCaptureResponse.
+type SetEvalSuiteCaptureResponse struct {
+	PurgedPayloadRows int64     `json:"purged_payload_rows"`
+	Suite             EvalSuite `json:"suite"`
+}
+
 // SetInstanceAgentVersionsRequest defines model for SetInstanceAgentVersionsRequest.
 type SetInstanceAgentVersionsRequest struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
@@ -21382,6 +21780,15 @@ type SnapshotList struct {
 	Items         []Snapshot `json:"items"`
 	NextPageToken *string    `json:"next_page_token,omitempty"`
 }
+
+// StartEvalRunRequest defines model for StartEvalRunRequest.
+type StartEvalRunRequest struct {
+	Arms        []EvalArmSpec                   `json:"arms"`
+	VerdictMode *StartEvalRunRequestVerdictMode `json:"verdict_mode,omitempty"`
+}
+
+// StartEvalRunRequestVerdictMode defines model for StartEvalRunRequest.VerdictMode.
+type StartEvalRunRequestVerdictMode string
 
 // StartProviderPluginOAuthRequest defines model for StartProviderPluginOAuthRequest.
 type StartProviderPluginOAuthRequest struct {
@@ -23911,6 +24318,116 @@ type DeleteEgressRuleParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ApproveEvalRecordedFixtureParams defines parameters for ApproveEvalRecordedFixture.
+type ApproveEvalRecordedFixtureParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetEvalRunParams defines parameters for GetEvalRun.
+type GetEvalRunParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// FinishEvalRunParams defines parameters for FinishEvalRun.
+type FinishEvalRunParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ClaimEvalTrialParams defines parameters for ClaimEvalTrial.
+type ClaimEvalTrialParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalSuitesParams defines parameters for ListEvalSuites.
+type ListEvalSuitesParams struct {
+	ProjectId *string `form:"project_id,omitempty" json:"project_id,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateEvalSuiteParams defines parameters for CreateEvalSuite.
+type CreateEvalSuiteParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetEvalSuiteParams defines parameters for GetEvalSuite.
+type GetEvalSuiteParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// SetEvalSuiteCaptureParams defines parameters for SetEvalSuiteCapture.
+type SetEvalSuiteCaptureParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalRecordedFixturesParams defines parameters for ListEvalRecordedFixtures.
+type ListEvalRecordedFixturesParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CreateEvalRecordedFixtureParams defines parameters for CreateEvalRecordedFixture.
+type CreateEvalRecordedFixtureParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalRunsParams defines parameters for ListEvalRuns.
+type ListEvalRunsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// StartEvalRunParams defines parameters for StartEvalRun.
+type StartEvalRunParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CompleteEvalTrialParams defines parameters for CompleteEvalTrial.
+type CompleteEvalTrialParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// ListEvalTrialPayloadsParams defines parameters for ListEvalTrialPayloads.
+type ListEvalTrialPayloadsParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -27170,6 +27687,24 @@ type RejectEgressRuleRequestJSONRequestBody = EgressRuleRejection
 // CreateEgressRuleJSONRequestBody defines body for CreateEgressRule for application/json ContentType.
 type CreateEgressRuleJSONRequestBody = EgressRuleInput
 
+// ClaimEvalTrialJSONRequestBody defines body for ClaimEvalTrial for application/json ContentType.
+type ClaimEvalTrialJSONRequestBody = ClaimEvalTrialRequest
+
+// CreateEvalSuiteJSONRequestBody defines body for CreateEvalSuite for application/json ContentType.
+type CreateEvalSuiteJSONRequestBody = CreateEvalSuiteRequest
+
+// SetEvalSuiteCaptureJSONRequestBody defines body for SetEvalSuiteCapture for application/json ContentType.
+type SetEvalSuiteCaptureJSONRequestBody = SetEvalSuiteCaptureRequest
+
+// CreateEvalRecordedFixtureJSONRequestBody defines body for CreateEvalRecordedFixture for application/json ContentType.
+type CreateEvalRecordedFixtureJSONRequestBody = CreateEvalRecordedFixtureRequest
+
+// StartEvalRunJSONRequestBody defines body for StartEvalRun for application/json ContentType.
+type StartEvalRunJSONRequestBody = StartEvalRunRequest
+
+// CompleteEvalTrialJSONRequestBody defines body for CompleteEvalTrial for application/json ContentType.
+type CompleteEvalTrialJSONRequestBody = CompleteEvalTrialRequest
+
 // CreateInstanceClassJSONRequestBody defines body for CreateInstanceClass for application/json ContentType.
 type CreateInstanceClassJSONRequestBody = InstanceClassInput
 
@@ -27883,6 +28418,48 @@ type ServerInterface interface {
 	// DeleteEgressRule 删除出站规则
 	// (DELETE /egress-rules/{rule})
 	DeleteEgressRule(c *gin.Context, rule string, params DeleteEgressRuleParams)
+	// ApproveEvalRecordedFixture 人工审批通过秘密扫描的租户私有录制夹具（D-144 M4）
+	// (POST /eval/fixtures/{fixture}/_actions/approve)
+	ApproveEvalRecordedFixture(c *gin.Context, fixture string, params ApproveEvalRecordedFixtureParams)
+	// GetEvalRun 获取 Eval 运行详情与试炼列表
+	// (GET /eval/runs/{run})
+	GetEvalRun(c *gin.Context, run string, params GetEvalRunParams)
+	// FinishEvalRun 汇总 Trial 级 A/B 结果并结束评测运行
+	// (POST /eval/runs/{run}/_actions/finish)
+	FinishEvalRun(c *gin.Context, run string, params FinishEvalRunParams)
+	// ClaimEvalTrial 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+	// (POST /eval/runs/{run}/trials)
+	ClaimEvalTrial(c *gin.Context, run string, params ClaimEvalTrialParams)
+	// ListEvalSuites 列出租户 AgentEval 套件
+	// (GET /eval/suites)
+	ListEvalSuites(c *gin.Context, params ListEvalSuitesParams)
+	// CreateEvalSuite 创建租户 AgentEval 套件（默认关闭正文采集）
+	// (POST /eval/suites)
+	CreateEvalSuite(c *gin.Context, params CreateEvalSuiteParams)
+	// GetEvalSuite 获取单个 AgentEval 套件详情
+	// (GET /eval/suites/{suite})
+	GetEvalSuite(c *gin.Context, suite string, params GetEvalSuiteParams)
+	// SetEvalSuiteCapture 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+	// (PUT /eval/suites/{suite}/capture)
+	SetEvalSuiteCapture(c *gin.Context, suite string, params SetEvalSuiteCaptureParams)
+	// ListEvalRecordedFixtures 列出租户私有录制夹具
+	// (GET /eval/suites/{suite}/fixtures)
+	ListEvalRecordedFixtures(c *gin.Context, suite string, params ListEvalRecordedFixturesParams)
+	// CreateEvalRecordedFixture 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+	// (POST /eval/suites/{suite}/fixtures)
+	CreateEvalRecordedFixture(c *gin.Context, suite string, params CreateEvalRecordedFixtureParams)
+	// ListEvalRuns 列出 Eval 套件下的评测运行记录
+	// (GET /eval/suites/{suite}/runs)
+	ListEvalRuns(c *gin.Context, suite string, params ListEvalRunsParams)
+	// StartEvalRun 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+	// (POST /eval/suites/{suite}/runs)
+	StartEvalRun(c *gin.Context, suite string, params StartEvalRunParams)
+	// CompleteEvalTrial 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+	// (POST /eval/trials/{trial}/_actions/complete)
+	CompleteEvalTrial(c *gin.Context, trial string, params CompleteEvalTrialParams)
+	// ListEvalTrialPayloads 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
+	// (GET /eval/trials/{trial}/payloads)
+	ListEvalTrialPayloads(c *gin.Context, trial string, params ListEvalTrialPayloadsParams)
 	// StreamEvents 实例事件流（SSE）
 	// (GET /events/stream)
 	StreamEvents(c *gin.Context, params StreamEventsParams)
@@ -34104,6 +34681,876 @@ func (siw *ServerInterfaceWrapper) DeleteEgressRule(c *gin.Context) {
 	}
 
 	siw.Handler.DeleteEgressRule(c, rule, params)
+}
+
+// ApproveEvalRecordedFixture operation middleware
+func (siw *ServerInterfaceWrapper) ApproveEvalRecordedFixture(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "fixture" -------------
+	var fixture string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "fixture", c.Param("fixture"), &fixture, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter fixture: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveEvalRecordedFixtureParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ApproveEvalRecordedFixture(c, fixture, params)
+}
+
+// GetEvalRun operation middleware
+func (siw *ServerInterfaceWrapper) GetEvalRun(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "run" -------------
+	var run string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "run", c.Param("run"), &run, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter run: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetEvalRunParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetEvalRun(c, run, params)
+}
+
+// FinishEvalRun operation middleware
+func (siw *ServerInterfaceWrapper) FinishEvalRun(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "run" -------------
+	var run string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "run", c.Param("run"), &run, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter run: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishEvalRunParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.FinishEvalRun(c, run, params)
+}
+
+// ClaimEvalTrial operation middleware
+func (siw *ServerInterfaceWrapper) ClaimEvalTrial(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "run" -------------
+	var run string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "run", c.Param("run"), &run, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter run: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ClaimEvalTrialParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ClaimEvalTrial(c, run, params)
+}
+
+// ListEvalSuites operation middleware
+func (siw *ServerInterfaceWrapper) ListEvalSuites(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListEvalSuitesParams
+
+	// ------------- Optional query parameter "project_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "project_id", c.Request.URL.Query(), &params.ProjectId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter project_id: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListEvalSuites(c, params)
+}
+
+// CreateEvalSuite operation middleware
+func (siw *ServerInterfaceWrapper) CreateEvalSuite(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateEvalSuiteParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateEvalSuite(c, params)
+}
+
+// GetEvalSuite operation middleware
+func (siw *ServerInterfaceWrapper) GetEvalSuite(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "suite" -------------
+	var suite string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suite", c.Param("suite"), &suite, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter suite: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetEvalSuiteParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetEvalSuite(c, suite, params)
+}
+
+// SetEvalSuiteCapture operation middleware
+func (siw *ServerInterfaceWrapper) SetEvalSuiteCapture(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "suite" -------------
+	var suite string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suite", c.Param("suite"), &suite, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter suite: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SetEvalSuiteCaptureParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SetEvalSuiteCapture(c, suite, params)
+}
+
+// ListEvalRecordedFixtures operation middleware
+func (siw *ServerInterfaceWrapper) ListEvalRecordedFixtures(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "suite" -------------
+	var suite string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suite", c.Param("suite"), &suite, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter suite: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListEvalRecordedFixturesParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListEvalRecordedFixtures(c, suite, params)
+}
+
+// CreateEvalRecordedFixture operation middleware
+func (siw *ServerInterfaceWrapper) CreateEvalRecordedFixture(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "suite" -------------
+	var suite string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suite", c.Param("suite"), &suite, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter suite: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateEvalRecordedFixtureParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CreateEvalRecordedFixture(c, suite, params)
+}
+
+// ListEvalRuns operation middleware
+func (siw *ServerInterfaceWrapper) ListEvalRuns(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "suite" -------------
+	var suite string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suite", c.Param("suite"), &suite, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter suite: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListEvalRunsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListEvalRuns(c, suite, params)
+}
+
+// StartEvalRun operation middleware
+func (siw *ServerInterfaceWrapper) StartEvalRun(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "suite" -------------
+	var suite string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "suite", c.Param("suite"), &suite, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter suite: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartEvalRunParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.StartEvalRun(c, suite, params)
+}
+
+// CompleteEvalTrial operation middleware
+func (siw *ServerInterfaceWrapper) CompleteEvalTrial(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "trial" -------------
+	var trial string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "trial", c.Param("trial"), &trial, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter trial: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteEvalTrialParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CompleteEvalTrial(c, trial, params)
+}
+
+// ListEvalTrialPayloads operation middleware
+func (siw *ServerInterfaceWrapper) ListEvalTrialPayloads(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "trial" -------------
+	var trial string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "trial", c.Param("trial"), &trial, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter trial: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListEvalTrialPayloadsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListEvalTrialPayloads(c, trial, params)
 }
 
 // StreamEvents operation middleware
@@ -56566,6 +58013,20 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/telemetry/otlp-exporters/:exporter", wrapper.GetTenantOtlpExporter)
 	router.PATCH(options.BaseURL+"/telemetry/otlp-exporters/:exporter", wrapper.UpdateTenantOtlpExporter)
 	router.POST(options.BaseURL+"/telemetry/otlp-exporters/:exporter/_actions/test", wrapper.TestTenantOtlpExporter)
+	router.GET(options.BaseURL+"/eval/suites", wrapper.ListEvalSuites)
+	router.POST(options.BaseURL+"/eval/suites", wrapper.CreateEvalSuite)
+	router.GET(options.BaseURL+"/eval/suites/:suite", wrapper.GetEvalSuite)
+	router.PUT(options.BaseURL+"/eval/suites/:suite/capture", wrapper.SetEvalSuiteCapture)
+	router.GET(options.BaseURL+"/eval/suites/:suite/runs", wrapper.ListEvalRuns)
+	router.POST(options.BaseURL+"/eval/suites/:suite/runs", wrapper.StartEvalRun)
+	router.GET(options.BaseURL+"/eval/runs/:run", wrapper.GetEvalRun)
+	router.POST(options.BaseURL+"/eval/runs/:run/_actions/finish", wrapper.FinishEvalRun)
+	router.POST(options.BaseURL+"/eval/runs/:run/trials", wrapper.ClaimEvalTrial)
+	router.POST(options.BaseURL+"/eval/trials/:trial/_actions/complete", wrapper.CompleteEvalTrial)
+	router.GET(options.BaseURL+"/eval/trials/:trial/payloads", wrapper.ListEvalTrialPayloads)
+	router.GET(options.BaseURL+"/eval/suites/:suite/fixtures", wrapper.ListEvalRecordedFixtures)
+	router.POST(options.BaseURL+"/eval/suites/:suite/fixtures", wrapper.CreateEvalRecordedFixture)
+	router.POST(options.BaseURL+"/eval/fixtures/:fixture/_actions/approve", wrapper.ApproveEvalRecordedFixture)
 }
 
 type InstanceOperationJSONResponse InstanceOperation
@@ -58777,6 +60238,332 @@ type DeleteEgressRule204Response struct {
 func (response DeleteEgressRule204Response) VisitDeleteEgressRuleResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type ApproveEvalRecordedFixtureRequestObject struct {
+	Fixture string `json:"fixture"`
+	Params  ApproveEvalRecordedFixtureParams
+}
+
+type ApproveEvalRecordedFixtureResponseObject interface {
+	VisitApproveEvalRecordedFixtureResponse(w http.ResponseWriter) error
+}
+
+type ApproveEvalRecordedFixture200JSONResponse EvalRecordedFixture
+
+func (response ApproveEvalRecordedFixture200JSONResponse) VisitApproveEvalRecordedFixtureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvalRunRequestObject struct {
+	Run    string `json:"run"`
+	Params GetEvalRunParams
+}
+
+type GetEvalRunResponseObject interface {
+	VisitGetEvalRunResponse(w http.ResponseWriter) error
+}
+
+type GetEvalRun200JSONResponse EvalRunDetail
+
+func (response GetEvalRun200JSONResponse) VisitGetEvalRunResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishEvalRunRequestObject struct {
+	Run    string `json:"run"`
+	Params FinishEvalRunParams
+}
+
+type FinishEvalRunResponseObject interface {
+	VisitFinishEvalRunResponse(w http.ResponseWriter) error
+}
+
+type FinishEvalRun200JSONResponse EvalRun
+
+func (response FinishEvalRun200JSONResponse) VisitFinishEvalRunResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimEvalTrialRequestObject struct {
+	Run    string `json:"run"`
+	Params ClaimEvalTrialParams
+	Body   *ClaimEvalTrialJSONRequestBody
+}
+
+type ClaimEvalTrialResponseObject interface {
+	VisitClaimEvalTrialResponse(w http.ResponseWriter) error
+}
+
+type ClaimEvalTrial201JSONResponse EvalTrial
+
+func (response ClaimEvalTrial201JSONResponse) VisitClaimEvalTrialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEvalSuitesRequestObject struct {
+	Params ListEvalSuitesParams
+}
+
+type ListEvalSuitesResponseObject interface {
+	VisitListEvalSuitesResponse(w http.ResponseWriter) error
+}
+
+type ListEvalSuites200JSONResponse EvalSuiteList
+
+func (response ListEvalSuites200JSONResponse) VisitListEvalSuitesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEvalSuiteRequestObject struct {
+	Params CreateEvalSuiteParams
+	Body   *CreateEvalSuiteJSONRequestBody
+}
+
+type CreateEvalSuiteResponseObject interface {
+	VisitCreateEvalSuiteResponse(w http.ResponseWriter) error
+}
+
+type CreateEvalSuite201JSONResponse EvalSuite
+
+func (response CreateEvalSuite201JSONResponse) VisitCreateEvalSuiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetEvalSuiteRequestObject struct {
+	Suite  string `json:"suite"`
+	Params GetEvalSuiteParams
+}
+
+type GetEvalSuiteResponseObject interface {
+	VisitGetEvalSuiteResponse(w http.ResponseWriter) error
+}
+
+type GetEvalSuite200JSONResponse EvalSuite
+
+func (response GetEvalSuite200JSONResponse) VisitGetEvalSuiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetEvalSuiteCaptureRequestObject struct {
+	Suite  string `json:"suite"`
+	Params SetEvalSuiteCaptureParams
+	Body   *SetEvalSuiteCaptureJSONRequestBody
+}
+
+type SetEvalSuiteCaptureResponseObject interface {
+	VisitSetEvalSuiteCaptureResponse(w http.ResponseWriter) error
+}
+
+type SetEvalSuiteCapture200JSONResponse SetEvalSuiteCaptureResponse
+
+func (response SetEvalSuiteCapture200JSONResponse) VisitSetEvalSuiteCaptureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEvalRecordedFixturesRequestObject struct {
+	Suite  string `json:"suite"`
+	Params ListEvalRecordedFixturesParams
+}
+
+type ListEvalRecordedFixturesResponseObject interface {
+	VisitListEvalRecordedFixturesResponse(w http.ResponseWriter) error
+}
+
+type ListEvalRecordedFixtures200JSONResponse EvalRecordedFixtureList
+
+func (response ListEvalRecordedFixtures200JSONResponse) VisitListEvalRecordedFixturesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateEvalRecordedFixtureRequestObject struct {
+	Suite  string `json:"suite"`
+	Params CreateEvalRecordedFixtureParams
+	Body   *CreateEvalRecordedFixtureJSONRequestBody
+}
+
+type CreateEvalRecordedFixtureResponseObject interface {
+	VisitCreateEvalRecordedFixtureResponse(w http.ResponseWriter) error
+}
+
+type CreateEvalRecordedFixture201JSONResponse EvalRecordedFixture
+
+func (response CreateEvalRecordedFixture201JSONResponse) VisitCreateEvalRecordedFixtureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEvalRunsRequestObject struct {
+	Suite  string `json:"suite"`
+	Params ListEvalRunsParams
+}
+
+type ListEvalRunsResponseObject interface {
+	VisitListEvalRunsResponse(w http.ResponseWriter) error
+}
+
+type ListEvalRuns200JSONResponse EvalRunList
+
+func (response ListEvalRuns200JSONResponse) VisitListEvalRunsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartEvalRunRequestObject struct {
+	Suite  string `json:"suite"`
+	Params StartEvalRunParams
+	Body   *StartEvalRunJSONRequestBody
+}
+
+type StartEvalRunResponseObject interface {
+	VisitStartEvalRunResponse(w http.ResponseWriter) error
+}
+
+type StartEvalRun201JSONResponse EvalRun
+
+func (response StartEvalRun201JSONResponse) VisitStartEvalRunResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteEvalTrialRequestObject struct {
+	Trial  string `json:"trial"`
+	Params CompleteEvalTrialParams
+	Body   *CompleteEvalTrialJSONRequestBody
+}
+
+type CompleteEvalTrialResponseObject interface {
+	VisitCompleteEvalTrialResponse(w http.ResponseWriter) error
+}
+
+type CompleteEvalTrial200JSONResponse EvalTrial
+
+func (response CompleteEvalTrial200JSONResponse) VisitCompleteEvalTrialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListEvalTrialPayloadsRequestObject struct {
+	Trial  string `json:"trial"`
+	Params ListEvalTrialPayloadsParams
+}
+
+type ListEvalTrialPayloadsResponseObject interface {
+	VisitListEvalTrialPayloadsResponse(w http.ResponseWriter) error
+}
+
+type ListEvalTrialPayloads200JSONResponse EvalTrialPayloadList
+
+func (response ListEvalTrialPayloads200JSONResponse) VisitListEvalTrialPayloadsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type StreamEventsRequestObject struct {
@@ -67824,6 +69611,48 @@ type StrictServerInterface interface {
 	// DeleteEgressRule 删除出站规则
 	// (DELETE /egress-rules/{rule})
 	DeleteEgressRule(ctx context.Context, request DeleteEgressRuleRequestObject) (DeleteEgressRuleResponseObject, error)
+	// ApproveEvalRecordedFixture 人工审批通过秘密扫描的租户私有录制夹具（D-144 M4）
+	// (POST /eval/fixtures/{fixture}/_actions/approve)
+	ApproveEvalRecordedFixture(ctx context.Context, request ApproveEvalRecordedFixtureRequestObject) (ApproveEvalRecordedFixtureResponseObject, error)
+	// GetEvalRun 获取 Eval 运行详情与试炼列表
+	// (GET /eval/runs/{run})
+	GetEvalRun(ctx context.Context, request GetEvalRunRequestObject) (GetEvalRunResponseObject, error)
+	// FinishEvalRun 汇总 Trial 级 A/B 结果并结束评测运行
+	// (POST /eval/runs/{run}/_actions/finish)
+	FinishEvalRun(ctx context.Context, request FinishEvalRunRequestObject) (FinishEvalRunResponseObject, error)
+	// ClaimEvalTrial 认领单次 AgentEval 试炼（仅使用既有租户目标与配额，校验
+	// (POST /eval/runs/{run}/trials)
+	ClaimEvalTrial(ctx context.Context, request ClaimEvalTrialRequestObject) (ClaimEvalTrialResponseObject, error)
+	// ListEvalSuites 列出租户 AgentEval 套件
+	// (GET /eval/suites)
+	ListEvalSuites(ctx context.Context, request ListEvalSuitesRequestObject) (ListEvalSuitesResponseObject, error)
+	// CreateEvalSuite 创建租户 AgentEval 套件（默认关闭正文采集）
+	// (POST /eval/suites)
+	CreateEvalSuite(ctx context.Context, request CreateEvalSuiteRequestObject) (CreateEvalSuiteResponseObject, error)
+	// GetEvalSuite 获取单个 AgentEval 套件详情
+	// (GET /eval/suites/{suite})
+	GetEvalSuite(ctx context.Context, request GetEvalSuiteRequestObject) (GetEvalSuiteResponseObject, error)
+	// SetEvalSuiteCapture 切换 Eval 套件第三级正文采集开关（关闭时同事务清库并递增 epoch，D-144 M4）
+	// (PUT /eval/suites/{suite}/capture)
+	SetEvalSuiteCapture(ctx context.Context, request SetEvalSuiteCaptureRequestObject) (SetEvalSuiteCaptureResponseObject, error)
+	// ListEvalRecordedFixtures 列出租户私有录制夹具
+	// (GET /eval/suites/{suite}/fixtures)
+	ListEvalRecordedFixtures(ctx context.Context, request ListEvalRecordedFixturesRequestObject) (ListEvalRecordedFixturesResponseObject, error)
+	// CreateEvalRecordedFixture 从 Eval 试炼创建租户私有录制夹具候选（强制秘密扫描与摘要钉死，禁止成员交互会话）
+	// (POST /eval/suites/{suite}/fixtures)
+	CreateEvalRecordedFixture(ctx context.Context, request CreateEvalRecordedFixtureRequestObject) (CreateEvalRecordedFixtureResponseObject, error)
+	// ListEvalRuns 列出 Eval 套件下的评测运行记录
+	// (GET /eval/suites/{suite}/runs)
+	ListEvalRuns(ctx context.Context, request ListEvalRunsRequestObject) (ListEvalRunsResponseObject, error)
+	// StartEvalRun 启动租户 AgentEval 运行（仅 Trial 级 A/B，禁止 /m/ shadow 流量）
+	// (POST /eval/suites/{suite}/runs)
+	StartEvalRun(ctx context.Context, request StartEvalRunRequestObject) (StartEvalRunResponseObject, error)
+	// CompleteEvalTrial 完成单次 AgentEval 试炼并聚合 L2/L3/L5 确定性裁决与实例级账本
+	// (POST /eval/trials/{trial}/_actions/complete)
+	CompleteEvalTrial(ctx context.Context, request CompleteEvalTrialRequestObject) (CompleteEvalTrialResponseObject, error)
+	// ListEvalTrialPayloads 读取已加密采集的 Eval 试炼正文与评语（三级开关任一关闭即返 404，强制审计）
+	// (GET /eval/trials/{trial}/payloads)
+	ListEvalTrialPayloads(ctx context.Context, request ListEvalTrialPayloadsRequestObject) (ListEvalTrialPayloadsResponseObject, error)
 	// StreamEvents 实例事件流（SSE）
 	// (GET /events/stream)
 	StreamEvents(ctx context.Context, request StreamEventsRequestObject) (StreamEventsResponseObject, error)
@@ -71734,6 +73563,427 @@ func (sh *strictHandler) DeleteEgressRule(ctx *gin.Context, rule string, params 
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(DeleteEgressRuleResponseObject); ok {
 		if err := validResponse.VisitDeleteEgressRuleResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveEvalRecordedFixture operation middleware
+func (sh *strictHandler) ApproveEvalRecordedFixture(ctx *gin.Context, fixture string, params ApproveEvalRecordedFixtureParams) {
+	var request ApproveEvalRecordedFixtureRequestObject
+
+	request.Fixture = fixture
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveEvalRecordedFixture(ctx, request.(ApproveEvalRecordedFixtureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveEvalRecordedFixture")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ApproveEvalRecordedFixtureResponseObject); ok {
+		if err := validResponse.VisitApproveEvalRecordedFixtureResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetEvalRun operation middleware
+func (sh *strictHandler) GetEvalRun(ctx *gin.Context, run string, params GetEvalRunParams) {
+	var request GetEvalRunRequestObject
+
+	request.Run = run
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetEvalRun(ctx, request.(GetEvalRunRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEvalRun")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetEvalRunResponseObject); ok {
+		if err := validResponse.VisitGetEvalRunResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishEvalRun operation middleware
+func (sh *strictHandler) FinishEvalRun(ctx *gin.Context, run string, params FinishEvalRunParams) {
+	var request FinishEvalRunRequestObject
+
+	request.Run = run
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishEvalRun(ctx, request.(FinishEvalRunRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishEvalRun")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(FinishEvalRunResponseObject); ok {
+		if err := validResponse.VisitFinishEvalRunResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClaimEvalTrial operation middleware
+func (sh *strictHandler) ClaimEvalTrial(ctx *gin.Context, run string, params ClaimEvalTrialParams) {
+	var request ClaimEvalTrialRequestObject
+
+	request.Run = run
+	request.Params = params
+
+	var body ClaimEvalTrialJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ClaimEvalTrial(ctx, request.(ClaimEvalTrialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClaimEvalTrial")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ClaimEvalTrialResponseObject); ok {
+		if err := validResponse.VisitClaimEvalTrialResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEvalSuites operation middleware
+func (sh *strictHandler) ListEvalSuites(ctx *gin.Context, params ListEvalSuitesParams) {
+	var request ListEvalSuitesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListEvalSuites(ctx, request.(ListEvalSuitesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEvalSuites")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListEvalSuitesResponseObject); ok {
+		if err := validResponse.VisitListEvalSuitesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateEvalSuite operation middleware
+func (sh *strictHandler) CreateEvalSuite(ctx *gin.Context, params CreateEvalSuiteParams) {
+	var request CreateEvalSuiteRequestObject
+
+	request.Params = params
+
+	var body CreateEvalSuiteJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateEvalSuite(ctx, request.(CreateEvalSuiteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateEvalSuite")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateEvalSuiteResponseObject); ok {
+		if err := validResponse.VisitCreateEvalSuiteResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetEvalSuite operation middleware
+func (sh *strictHandler) GetEvalSuite(ctx *gin.Context, suite string, params GetEvalSuiteParams) {
+	var request GetEvalSuiteRequestObject
+
+	request.Suite = suite
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetEvalSuite(ctx, request.(GetEvalSuiteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetEvalSuite")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetEvalSuiteResponseObject); ok {
+		if err := validResponse.VisitGetEvalSuiteResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetEvalSuiteCapture operation middleware
+func (sh *strictHandler) SetEvalSuiteCapture(ctx *gin.Context, suite string, params SetEvalSuiteCaptureParams) {
+	var request SetEvalSuiteCaptureRequestObject
+
+	request.Suite = suite
+	request.Params = params
+
+	var body SetEvalSuiteCaptureJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SetEvalSuiteCapture(ctx, request.(SetEvalSuiteCaptureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetEvalSuiteCapture")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SetEvalSuiteCaptureResponseObject); ok {
+		if err := validResponse.VisitSetEvalSuiteCaptureResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEvalRecordedFixtures operation middleware
+func (sh *strictHandler) ListEvalRecordedFixtures(ctx *gin.Context, suite string, params ListEvalRecordedFixturesParams) {
+	var request ListEvalRecordedFixturesRequestObject
+
+	request.Suite = suite
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListEvalRecordedFixtures(ctx, request.(ListEvalRecordedFixturesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEvalRecordedFixtures")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListEvalRecordedFixturesResponseObject); ok {
+		if err := validResponse.VisitListEvalRecordedFixturesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateEvalRecordedFixture operation middleware
+func (sh *strictHandler) CreateEvalRecordedFixture(ctx *gin.Context, suite string, params CreateEvalRecordedFixtureParams) {
+	var request CreateEvalRecordedFixtureRequestObject
+
+	request.Suite = suite
+	request.Params = params
+
+	var body CreateEvalRecordedFixtureJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateEvalRecordedFixture(ctx, request.(CreateEvalRecordedFixtureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateEvalRecordedFixture")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CreateEvalRecordedFixtureResponseObject); ok {
+		if err := validResponse.VisitCreateEvalRecordedFixtureResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEvalRuns operation middleware
+func (sh *strictHandler) ListEvalRuns(ctx *gin.Context, suite string, params ListEvalRunsParams) {
+	var request ListEvalRunsRequestObject
+
+	request.Suite = suite
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListEvalRuns(ctx, request.(ListEvalRunsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEvalRuns")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListEvalRunsResponseObject); ok {
+		if err := validResponse.VisitListEvalRunsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartEvalRun operation middleware
+func (sh *strictHandler) StartEvalRun(ctx *gin.Context, suite string, params StartEvalRunParams) {
+	var request StartEvalRunRequestObject
+
+	request.Suite = suite
+	request.Params = params
+
+	var body StartEvalRunJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.StartEvalRun(ctx, request.(StartEvalRunRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartEvalRun")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(StartEvalRunResponseObject); ok {
+		if err := validResponse.VisitStartEvalRunResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CompleteEvalTrial operation middleware
+func (sh *strictHandler) CompleteEvalTrial(ctx *gin.Context, trial string, params CompleteEvalTrialParams) {
+	var request CompleteEvalTrialRequestObject
+
+	request.Trial = trial
+	request.Params = params
+
+	var body CompleteEvalTrialJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CompleteEvalTrial(ctx, request.(CompleteEvalTrialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteEvalTrial")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CompleteEvalTrialResponseObject); ok {
+		if err := validResponse.VisitCompleteEvalTrialResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListEvalTrialPayloads operation middleware
+func (sh *strictHandler) ListEvalTrialPayloads(ctx *gin.Context, trial string, params ListEvalTrialPayloadsParams) {
+	var request ListEvalTrialPayloadsRequestObject
+
+	request.Trial = trial
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListEvalTrialPayloads(ctx, request.(ListEvalTrialPayloadsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListEvalTrialPayloads")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListEvalTrialPayloadsResponseObject); ok {
+		if err := validResponse.VisitListEvalTrialPayloadsResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

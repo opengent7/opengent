@@ -15,6 +15,7 @@ type ClientInterfaceExtended interface {
 	ClientInterface
 	AddModelGatewayProviderPluginAPIKey(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, body AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	AddModelGatewayProviderPluginAPIKeyWithBody(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ApproveEvalRecordedFixture(ctx context.Context, fixture string, params *ApproveEvalRecordedFixtureParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ApproveModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ApproveModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ApproveProviderRequest(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, body ApproveProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -28,9 +29,17 @@ type ClientInterfaceExtended interface {
 	CheckK8sCredentialWithBody(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CheckSandboxDriver(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CheckSandboxDriverWithBody(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ClaimEvalTrial(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ClaimEvalTrialWithBody(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompleteEvalTrial(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompleteEvalTrialWithBody(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateAlertChannel(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateAlertChannelWithBody(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateEvalRecordedFixture(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateEvalRecordedFixtureWithBody(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateEvalSuite(ctx context.Context, params *CreateEvalSuiteParams, body CreateEvalSuiteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CreateEvalSuiteWithBody(ctx context.Context, params *CreateEvalSuiteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateGatewayMcpServer(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateGatewayMcpServerWithBody(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateInstruction(ctx context.Context, params *CreateInstructionParams, body CreateInstructionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -57,9 +66,12 @@ type ClientInterfaceExtended interface {
 	DiscoverMcpServerOAuth(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	EvaluateModelGatewayPolicies(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	EvaluateModelGatewayPoliciesWithBody(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	FinishEvalRun(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	FinishModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, body FinishModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	FinishModelGatewayProviderPluginOAuthWithBody(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetAlertChannel(ctx context.Context, channel string, params *GetAlertChannelParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetEvalRun(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetEvalSuite(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetInstruction(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetLlmUsageRequestPayload(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -79,6 +91,10 @@ type ClientInterfaceExtended interface {
 	ListAlertChannels(ctx context.Context, params *ListAlertChannelsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListAlertDeliveries(ctx context.Context, params *ListAlertDeliveriesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListCapabilityMarketplace(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListEvalRecordedFixtures(ctx context.Context, suite string, params *ListEvalRecordedFixturesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListEvalRuns(ctx context.Context, suite string, params *ListEvalRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListEvalSuites(ctx context.Context, params *ListEvalSuitesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListEvalTrialPayloads(ctx context.Context, trial string, params *ListEvalTrialPayloadsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListInstructions(ctx context.Context, params *ListInstructionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListLlmUsageRequestAttempts(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListMcpProxyRequests(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -108,8 +124,12 @@ type ClientInterfaceExtended interface {
 	RevokeMcpServerOAuthToken(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SetEvalSuiteCapture(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SetEvalSuiteCaptureWithBody(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SimulateModelGatewayRoutingWithBody(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	StartEvalRun(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	StartEvalRunWithBody(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuthWithBody(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SyncModelGatewayProviderPlugin(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -154,6 +174,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	ClientWithResponsesInterface
 	AddModelGatewayProviderPluginAPIKeyWithBodyWithResponse(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddModelGatewayProviderPluginAPIKeyResp, error)
 	AddModelGatewayProviderPluginAPIKeyWithResponse(ctx context.Context, plugin string, params *AddModelGatewayProviderPluginAPIKeyParams, body AddModelGatewayProviderPluginAPIKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*AddModelGatewayProviderPluginAPIKeyResp, error)
+	ApproveEvalRecordedFixtureWithResponse(ctx context.Context, fixture string, params *ApproveEvalRecordedFixtureParams, reqEditors ...RequestEditorFn) (*ApproveEvalRecordedFixtureResp, error)
 	ApproveModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
 	ApproveModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *ApproveModelGatewayProviderPluginEvalParams, body ApproveModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*ApproveModelGatewayProviderPluginEvalResp, error)
 	ApproveProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *ApproveProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveProviderRequestResp, error)
@@ -167,9 +188,17 @@ type ClientWithResponsesInterfaceExtended interface {
 	CheckK8sCredentialWithResponse(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error)
 	CheckSandboxDriverWithBodyWithResponse(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error)
 	CheckSandboxDriverWithResponse(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error)
+	ClaimEvalTrialWithBodyWithResponse(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimEvalTrialResp, error)
+	ClaimEvalTrialWithResponse(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimEvalTrialResp, error)
+	CompleteEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error)
+	CompleteEvalTrialWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error)
 	CompleteMcpOAuthCallbackWithResponse(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*CompleteMcpOAuthCallbackResp, error)
 	CreateAlertChannelWithBodyWithResponse(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
 	CreateAlertChannelWithResponse(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
+	CreateEvalRecordedFixtureWithBodyWithResponse(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEvalRecordedFixtureResp, error)
+	CreateEvalRecordedFixtureWithResponse(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEvalRecordedFixtureResp, error)
+	CreateEvalSuiteWithBodyWithResponse(ctx context.Context, params *CreateEvalSuiteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEvalSuiteResp, error)
+	CreateEvalSuiteWithResponse(ctx context.Context, params *CreateEvalSuiteParams, body CreateEvalSuiteJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateEvalSuiteResp, error)
 	CreateGatewayMcpServerWithBodyWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
 	CreateGatewayMcpServerWithResponse(ctx context.Context, params *CreateGatewayMcpServerParams, body CreateGatewayMcpServerJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateGatewayMcpServerResp, error)
 	CreateInstructionWithBodyWithResponse(ctx context.Context, params *CreateInstructionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateInstructionResp, error)
@@ -196,9 +225,12 @@ type ClientWithResponsesInterfaceExtended interface {
 	DiscoverMcpServerOAuthWithResponse(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*DiscoverMcpServerOAuthResp, error)
 	EvaluateModelGatewayPoliciesWithBodyWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
 	EvaluateModelGatewayPoliciesWithResponse(ctx context.Context, params *EvaluateModelGatewayPoliciesParams, body EvaluateModelGatewayPoliciesJSONRequestBody, reqEditors ...RequestEditorFn) (*EvaluateModelGatewayPoliciesResp, error)
+	FinishEvalRunWithResponse(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*FinishEvalRunResp, error)
 	FinishModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FinishModelGatewayProviderPluginOAuthResp, error)
 	FinishModelGatewayProviderPluginOAuthWithResponse(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, body FinishModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*FinishModelGatewayProviderPluginOAuthResp, error)
 	GetAlertChannelWithResponse(ctx context.Context, channel string, params *GetAlertChannelParams, reqEditors ...RequestEditorFn) (*GetAlertChannelResp, error)
+	GetEvalRunWithResponse(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*GetEvalRunResp, error)
+	GetEvalSuiteWithResponse(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*GetEvalSuiteResp, error)
 	GetInstructionWithResponse(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*GetInstructionResp, error)
 	GetK8sRbacManifestWithResponse(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*GetK8sRbacManifestResp, error)
 	GetLlmUsageRequestPayloadWithResponse(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*GetLlmUsageRequestPayloadResp, error)
@@ -218,6 +250,10 @@ type ClientWithResponsesInterfaceExtended interface {
 	ListAlertChannelsWithResponse(ctx context.Context, params *ListAlertChannelsParams, reqEditors ...RequestEditorFn) (*ListAlertChannelsResp, error)
 	ListAlertDeliveriesWithResponse(ctx context.Context, params *ListAlertDeliveriesParams, reqEditors ...RequestEditorFn) (*ListAlertDeliveriesResp, error)
 	ListCapabilityMarketplaceWithResponse(ctx context.Context, params *ListCapabilityMarketplaceParams, reqEditors ...RequestEditorFn) (*ListCapabilityMarketplaceResp, error)
+	ListEvalRecordedFixturesWithResponse(ctx context.Context, suite string, params *ListEvalRecordedFixturesParams, reqEditors ...RequestEditorFn) (*ListEvalRecordedFixturesResp, error)
+	ListEvalRunsWithResponse(ctx context.Context, suite string, params *ListEvalRunsParams, reqEditors ...RequestEditorFn) (*ListEvalRunsResp, error)
+	ListEvalSuitesWithResponse(ctx context.Context, params *ListEvalSuitesParams, reqEditors ...RequestEditorFn) (*ListEvalSuitesResp, error)
+	ListEvalTrialPayloadsWithResponse(ctx context.Context, trial string, params *ListEvalTrialPayloadsParams, reqEditors ...RequestEditorFn) (*ListEvalTrialPayloadsResp, error)
 	ListInstructionsWithResponse(ctx context.Context, params *ListInstructionsParams, reqEditors ...RequestEditorFn) (*ListInstructionsResp, error)
 	ListLlmUsageRequestAttemptsWithResponse(ctx context.Context, requestId string, params *ListLlmUsageRequestAttemptsParams, reqEditors ...RequestEditorFn) (*ListLlmUsageRequestAttemptsResp, error)
 	ListMcpProxyRequestsWithResponse(ctx context.Context, params *ListMcpProxyRequestsParams, reqEditors ...RequestEditorFn) (*ListMcpProxyRequestsResp, error)
@@ -247,8 +283,12 @@ type ClientWithResponsesInterfaceExtended interface {
 	RevokeMcpServerOAuthTokenWithResponse(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*RevokeMcpServerOAuthTokenResp, error)
 	RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
 	RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
+	SetEvalSuiteCaptureWithBodyWithResponse(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetEvalSuiteCaptureResp, error)
+	SetEvalSuiteCaptureWithResponse(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*SetEvalSuiteCaptureResp, error)
 	SimulateModelGatewayRoutingWithBodyWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
 	SimulateModelGatewayRoutingWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
+	StartEvalRunWithBodyWithResponse(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartEvalRunResp, error)
+	StartEvalRunWithResponse(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*StartEvalRunResp, error)
 	StartModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
 	StartModelGatewayProviderPluginOAuthWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
 	SyncModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderPluginResp, error)
@@ -303,6 +343,15 @@ func (c *ClientWithResponses) AddModelGatewayProviderPluginAPIKeyWithBody(ctx co
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.AddModelGatewayProviderPluginAPIKeyWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+}
+
+// ApproveEvalRecordedFixture delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ApproveEvalRecordedFixture(ctx context.Context, fixture string, params *ApproveEvalRecordedFixtureParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ApproveEvalRecordedFixture(ctx, fixture, params, reqEditors...)
 }
 
 // ApproveModelGatewayProviderPluginEval delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -422,6 +471,42 @@ func (c *ClientWithResponses) CheckSandboxDriverWithBody(ctx context.Context, pa
 	return ext.CheckSandboxDriverWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
+// ClaimEvalTrial delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ClaimEvalTrial(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ClaimEvalTrial(ctx, run, params, body, reqEditors...)
+}
+
+// ClaimEvalTrialWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ClaimEvalTrialWithBody(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ClaimEvalTrialWithBody(ctx, run, params, contentType, body, reqEditors...)
+}
+
+// CompleteEvalTrial delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CompleteEvalTrial(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CompleteEvalTrial(ctx, trial, params, body, reqEditors...)
+}
+
+// CompleteEvalTrialWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CompleteEvalTrialWithBody(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CompleteEvalTrialWithBody(ctx, trial, params, contentType, body, reqEditors...)
+}
+
 // CompleteMcpOAuthCallback delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -447,6 +532,42 @@ func (c *ClientWithResponses) CreateAlertChannelWithBody(ctx context.Context, pa
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.CreateAlertChannelWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// CreateEvalRecordedFixture delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CreateEvalRecordedFixture(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CreateEvalRecordedFixture(ctx, suite, params, body, reqEditors...)
+}
+
+// CreateEvalRecordedFixtureWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CreateEvalRecordedFixtureWithBody(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CreateEvalRecordedFixtureWithBody(ctx, suite, params, contentType, body, reqEditors...)
+}
+
+// CreateEvalSuite delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CreateEvalSuite(ctx context.Context, params *CreateEvalSuiteParams, body CreateEvalSuiteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CreateEvalSuite(ctx, params, body, reqEditors...)
+}
+
+// CreateEvalSuiteWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CreateEvalSuiteWithBody(ctx context.Context, params *CreateEvalSuiteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CreateEvalSuiteWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // CreateGatewayMcpServer delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -683,6 +804,15 @@ func (c *ClientWithResponses) EvaluateModelGatewayPoliciesWithBody(ctx context.C
 	return ext.EvaluateModelGatewayPoliciesWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
+// FinishEvalRun delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) FinishEvalRun(ctx context.Context, run string, params *FinishEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.FinishEvalRun(ctx, run, params, reqEditors...)
+}
+
 // FinishModelGatewayProviderPluginOAuth delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) FinishModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *FinishModelGatewayProviderPluginOAuthParams, body FinishModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -708,6 +838,24 @@ func (c *ClientWithResponses) GetAlertChannel(ctx context.Context, channel strin
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.GetAlertChannel(ctx, channel, params, reqEditors...)
+}
+
+// GetEvalRun delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetEvalRun(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetEvalRun(ctx, run, params, reqEditors...)
+}
+
+// GetEvalSuite delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetEvalSuite(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetEvalSuite(ctx, suite, params, reqEditors...)
 }
 
 // GetInstruction delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -879,6 +1027,42 @@ func (c *ClientWithResponses) ListCapabilityMarketplace(ctx context.Context, par
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.ListCapabilityMarketplace(ctx, params, reqEditors...)
+}
+
+// ListEvalRecordedFixtures delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListEvalRecordedFixtures(ctx context.Context, suite string, params *ListEvalRecordedFixturesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListEvalRecordedFixtures(ctx, suite, params, reqEditors...)
+}
+
+// ListEvalRuns delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListEvalRuns(ctx context.Context, suite string, params *ListEvalRunsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListEvalRuns(ctx, suite, params, reqEditors...)
+}
+
+// ListEvalSuites delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListEvalSuites(ctx context.Context, params *ListEvalSuitesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListEvalSuites(ctx, params, reqEditors...)
+}
+
+// ListEvalTrialPayloads delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListEvalTrialPayloads(ctx context.Context, trial string, params *ListEvalTrialPayloadsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListEvalTrialPayloads(ctx, trial, params, reqEditors...)
 }
 
 // ListInstructions delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1142,6 +1326,24 @@ func (c *ClientWithResponses) RevokeModelGatewayProviderPluginEvalWithBody(ctx c
 	return ext.RevokeModelGatewayProviderPluginEvalWithBody(ctx, plugin, params, contentType, body, reqEditors...)
 }
 
+// SetEvalSuiteCapture delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) SetEvalSuiteCapture(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.SetEvalSuiteCapture(ctx, suite, params, body, reqEditors...)
+}
+
+// SetEvalSuiteCaptureWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) SetEvalSuiteCaptureWithBody(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.SetEvalSuiteCaptureWithBody(ctx, suite, params, contentType, body, reqEditors...)
+}
+
 // SimulateModelGatewayRouting delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1158,6 +1360,24 @@ func (c *ClientWithResponses) SimulateModelGatewayRoutingWithBody(ctx context.Co
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.SimulateModelGatewayRoutingWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
+// StartEvalRun delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) StartEvalRun(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.StartEvalRun(ctx, suite, params, body, reqEditors...)
+}
+
+// StartEvalRunWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) StartEvalRunWithBody(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.StartEvalRunWithBody(ctx, suite, params, contentType, body, reqEditors...)
 }
 
 // StartModelGatewayProviderPluginOAuth delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

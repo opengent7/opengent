@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +27,9 @@ const (
 	defaultEphemeralMaxAttempts = 5
 	DefaultEphemeralMaxLifetime = 2 * time.Hour
 	MaxAllowedEphemeralLifetime = 24 * time.Hour
+
+	defaultDurableLeaseCacheTTL = 5 * time.Minute
+	defaultDurableLeaseCacheMax = 10000
 )
 
 // EphemeralInstanceInput is the internal constructor input used strictly by
@@ -344,18 +349,188 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 	return updated, errs.Wrap(errs.CodeDataCleanupRequired, "ephemeral cleanup could not be verified; quota retained", cause)
 }
 
+type durableLeaseKey struct {
+	tenantID   string
+	instanceID string
+}
+
+// EphemeralLeaseCacheStats exposes observability counters for DBEphemeralLeaseResolver.
+type EphemeralLeaseCacheStats struct {
+	DurableHits          uint64
+	DurableMisses        uint64
+	EphemeralLiveLookups uint64
+	Evictions            uint64
+	CachedDurableEntries int
+}
+
 // DBEphemeralLeaseResolver implements gateway.EphemeralLeaseResolver backed by PostgreSQL RLS-enforced
 // ephemeral_instance_leases + eval_trials + plugin_eval_approvals (D-144 M2/M3/M4).
+//
+// Caching invariant:
+//   - ONLY immutable durable negative results (pgx.ErrNoRows, i.e., data_class='durable', enforced immutable
+//     by the prevent_agent_instance_data_class_update DB trigger) are cached in a bounded TTL map, eliminating
+//     per-request DB queries for steady-state durable /m/ traffic (0 allocs on hit).
+//   - Ephemeral bindings (runtime_verification & agent_eval) are NEVER cached so #31 approval revocation,
+//     D-142/D-144 capture toggles/epochs, and replay session fixture pinning take effect immediately with
+//     zero stale window.
+//   - Transient DB errors are NEVER cached (Gateway fails closed).
 type DBEphemeralLeaseResolver struct {
-	store Store
+	store      Store
+	lookupFn   func(ctx context.Context, tenantID, instanceID string) (*gateway.EphemeralLeaseBinding, error)
+	nowFn      func() time.Time
+	durableTTL time.Duration
+	durableMax int
+
+	mu      sync.RWMutex
+	durable map[durableLeaseKey]time.Time
+
+	hits          atomic.Uint64
+	misses        atomic.Uint64
+	ephemeralLive atomic.Uint64
+	evictions     atomic.Uint64
 }
 
 func NewDBEphemeralLeaseResolver(st Store) *DBEphemeralLeaseResolver {
-	return &DBEphemeralLeaseResolver{store: st}
+	r := &DBEphemeralLeaseResolver{
+		store:      st,
+		nowFn:      time.Now,
+		durableTTL: defaultDurableLeaseCacheTTL,
+		durableMax: defaultDurableLeaseCacheMax,
+		durable:    make(map[durableLeaseKey]time.Time),
+	}
+	if st != nil {
+		r.lookupFn = r.lookupDB
+	}
+	return r
+}
+
+// WithDurableCache configures the immutable-durable negative cache TTL and entry cap.
+// Setting ttl <= 0 or maxEntries <= 0 disables caching (every request queries PostgreSQL).
+func (r *DBEphemeralLeaseResolver) WithDurableCache(ttl time.Duration, maxEntries int) *DBEphemeralLeaseResolver {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.durableTTL = ttl
+	r.durableMax = maxEntries
+	if ttl <= 0 || maxEntries <= 0 {
+		r.durable = nil
+	} else if r.durable == nil {
+		r.durable = make(map[durableLeaseKey]time.Time)
+	}
+	return r
+}
+
+// WithClock overrides the clock used for TTL calculations (intended for deterministic tests).
+func (r *DBEphemeralLeaseResolver) WithClock(now func() time.Time) *DBEphemeralLeaseResolver {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if now == nil {
+		r.nowFn = time.Now
+	} else {
+		r.nowFn = now
+	}
+	return r
+}
+
+// CacheStats returns a snapshot of cache counters and live entry count.
+func (r *DBEphemeralLeaseResolver) CacheStats() EphemeralLeaseCacheStats {
+	r.mu.RLock()
+	entries := len(r.durable)
+	r.mu.RUnlock()
+	return EphemeralLeaseCacheStats{
+		DurableHits:          r.hits.Load(),
+		DurableMisses:        r.misses.Load(),
+		EphemeralLiveLookups: r.ephemeralLive.Load(),
+		Evictions:            r.evictions.Load(),
+		CachedDurableEntries: entries,
+	}
 }
 
 func (r *DBEphemeralLeaseResolver) ResolveEphemeralLease(ctx context.Context, tenantID, instanceID string) (*gateway.EphemeralLeaseBinding, error) {
-	if r == nil || r.store == nil || tenantID == "" || instanceID == "" {
+	if r == nil || r.lookupFn == nil || tenantID == "" || instanceID == "" {
+		return nil, nil
+	}
+	key := durableLeaseKey{tenantID: tenantID, instanceID: instanceID}
+	now := r.clockNow()
+	if r.hitDurableCache(key, now) {
+		r.hits.Add(1)
+		return nil, nil
+	}
+
+	b, err := r.lookupFn(ctx, tenantID, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		r.misses.Add(1)
+		r.putDurableCache(key, r.clockNow())
+		return nil, nil
+	}
+	// Never cache ephemeral leases: #31 revocation, D-142/D-144 capture toggles, and RV fixture pins
+	// must be observed immediately on every /m/ request.
+	r.ephemeralLive.Add(1)
+	r.deleteDurableCache(key)
+	return b, nil
+}
+
+func (r *DBEphemeralLeaseResolver) clockNow() time.Time {
+	r.mu.RLock()
+	fn := r.nowFn
+	r.mu.RUnlock()
+	if fn == nil {
+		return time.Now()
+	}
+	return fn()
+}
+
+func (r *DBEphemeralLeaseResolver) hitDurableCache(key durableLeaseKey, now time.Time) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.durableTTL <= 0 || r.durableMax <= 0 || len(r.durable) == 0 {
+		return false
+	}
+	exp, ok := r.durable[key]
+	return ok && now.Before(exp)
+}
+
+func (r *DBEphemeralLeaseResolver) putDurableCache(key durableLeaseKey, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.durableTTL <= 0 || r.durableMax <= 0 {
+		return
+	}
+	if r.durable == nil {
+		r.durable = make(map[durableLeaseKey]time.Time)
+	}
+	if _, exists := r.durable[key]; !exists && len(r.durable) >= r.durableMax {
+		for k, exp := range r.durable {
+			if !now.Before(exp) {
+				delete(r.durable, k)
+				r.evictions.Add(1)
+			}
+		}
+		if len(r.durable) >= r.durableMax {
+			drop := max(1, r.durableMax/10)
+			for k := range r.durable {
+				delete(r.durable, k)
+				r.evictions.Add(1)
+				drop--
+				if drop == 0 {
+					break
+				}
+			}
+		}
+	}
+	r.durable[key] = now.Add(r.durableTTL)
+}
+
+func (r *DBEphemeralLeaseResolver) deleteDurableCache(key durableLeaseKey) {
+	r.mu.Lock()
+	delete(r.durable, key)
+	r.mu.Unlock()
+}
+
+func (r *DBEphemeralLeaseResolver) lookupDB(ctx context.Context, tenantID, instanceID string) (*gateway.EphemeralLeaseBinding, error) {
+	if r.store == nil {
 		return nil, nil
 	}
 	var out *gateway.EphemeralLeaseBinding
