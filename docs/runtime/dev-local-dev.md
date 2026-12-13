@@ -1,8 +1,8 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-12-12（基线 main@978e594c；统一工具链说明、补全 make gen/lint/pr-prep/ogctl、清理已删除的 shadcn skill 引用并关联 server/README.md）
-> 关联代码：Makefile、scripts/go-fuzz.sh、server/go.mod、server/README.md、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
+> 最后核对：2026-12-13（基线 main@4e64e9b4；新增 make harness-fast/inventory/changed/int 入口说明并关联 scripts/harness-audit.mjs）
+> 关联代码：Makefile、scripts/go-fuzz.sh、scripts/harness-audit.mjs、server/go.mod、server/README.md、admin-web/、deploy/compose/、server/test/、server/internal/config/config.go
 
 ## 工具链
 
@@ -22,6 +22,9 @@
 | --- | --- |
 | `make gen` | `oapi-codegen` + `sqlc` + `buf` + `controller-gen`（K8s CRD）+ 模型网关插件摘要 + `server/internal/config/REFERENCE.md` + TypeScript / Python SDK 生成（CI 检查生成后无 diff） |
 | `make lint` | `golangci-lint` + `admin-web` 类型检查 / `vp lint` / 格式检查 / i18n 键一致性 + 文档链接与抬头检查（`scripts/check-doc-links.mjs`）+ `actionlint` |
+| `make harness-fast` | 离线秒级验证门禁（`scripts/harness-audit.mjs --mode fast`：文档链接、Skill 符号链接、`conventions`/`domain`/`doccontract`/`proptest`、`migrations.sum` 不可变与 Gateway 凭据剥离对等；可选 `BASE=<ref>` 叠加 git 迁移 diff 检查） |
+| `make harness-changed` / `make harness-inventory` | 按当前变更路由到受影响双轨不变量与内循环命令（`BASE=<ref>`），或输出 Code/Product 双轨客观事实盘点（详见 `.agents/skills/opengent-harness/SKILL.md`） |
+| `make harness-int PROFILE=...` | 按风险 Profile（`security` / `provider` / `recovery` / `runtime`）跑白名单集成测试并解析 `go test -json` 防零匹配假绿（`DRY_RUN=1` 仅预览；明确区分 Fake 与真实环境） |
 | `make test` | 单元测试（`server` + `sdk/go` + `sdk/python` + `admin-web` Vitest + `dependency-security`） |
 | `make test-race` | Go 单元测试加竞态检测（`go test -race`，server 与 sdk/go；CI 的 `go-race` 任务） |
 | `make fuzz` | 逐个运行 server 的 Fuzz 目标，每个 `FUZZTIME`（默认 20s）；失败输入写入该包的 `testdata/fuzz/`，随修复一起提交 |

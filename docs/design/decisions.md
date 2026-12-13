@@ -1,8 +1,8 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 e86fa68e；新增 D-143 模块化 Runtime CLI 拆层与按需变体基座合成）
-> 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile
+> 最后核对：2026-12-13（基线提交 4e64e9b4；新增 D-144 验证体系与 Eval 产品架构定案，涵盖 PRD §18.2 #31 双层租户批准与 5 项产品契约）
+> 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile、scripts/harness-audit.mjs
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
 
@@ -13,8 +13,38 @@
 | 文档与同步治理 | D-140（常规 T3 同步退出 ADR/PRD）、D-101 / D-142（统一版本号与正式标签重编） |
 | 生命周期与访问 | D-141（被动访问不唤醒返回 409）、D-029 / PRD v1.55（默认零宽限删除）、D-118（实例环境 ID） |
 | 模型网关与隐私 | D-057（凭据代换）、D-076 / D-078 / D-085 / D-122 / D-123 / D-124a / D-125a / D-127 / D-129 / D-133 / D-134 / D-136 / D-137 / D-142 |
-| Runtime 与能力中心 | D-126（远程 MCP Gateway 代理）、D-131（镜像自描述、CLI 预装与统一 `ManagedPolicy`）、D-143（`COPY --link` CLI 拆层与按需变体基座合成）、D-133（Instructions/Subagents）、D-134（`skill_scan_high_action`） |
+| Runtime 与能力中心 | D-126（远程 MCP Gateway 代理）、D-131（镜像自描述、CLI 预装与统一 `ManagedPolicy`）、D-143（`COPY --link` CLI 拆层与按需变体基座合成）、D-144（三裁决面分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户审批）、D-133（Instructions/Subagents）、D-134（`skill_scan_high_action`） |
 | 执行目标与部署 | D-046 / D-128（统一 Provider 与 6 沙箱驱动）、D-081（自定义镜像）、D-087（桌面自签名）、D-114（Compute Fleet 边界）、D-119（PG 18） |
+
+## D-144 7 层验证体系与 Agent Eval 产品边界：三裁决分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户批准契约（2026-12-13，有效；部分修订 D-068 / D-070 / D-142，补充 D-058 / D-129）
+
+- 背景：在将 7 层可靠性方法论落地到 OpenGent 代码库并反向指导 Runtime / Sandbox / Eval 产品演进过程中（见 `docs/design/plan-verification-harness.md`），暴露出 6 项必须先拍板、禁止在代码 PR 中隐式决定的架构与合规边界：PRD §18.2 `#28–#31` 的适用边界、一次性验证/评测实例与 D-068 数据保护的冲突、Fork 跨实例快照与 D-058 加密模型的关系、PRD §9.4 Gate B 扩展与 D-070 的兼容口径、Eval 正文采集/录制与 D-129/D-142 的边界，以及 Gateway `/m/` 影子流量取舍。产品负责人已于 2026-12-13 拍板 `#28–#30` 按推荐约束执行、`#31` 租户管理员批准的社区订阅插件允许使用，并授权三方架构评审（Gemini 4 Neon × Antigravity Opus 5.5 × Codex GPT-6.3-Astra）收敛其余 5 项终局决策。
+- 决策：
+  1. **三裁决面硬分离与 PRD §18.2 `#28–#30` 边界**：
+     - 共享隔离、配额、清理与审计底层，但严格分离 **`RuntimeVerification`**（确定性发布验证）、**`ProviderConformance`**（区分 Fake 替身与真实 Docker/K8s/云沙箱验收）与 **`AgentEval`**（随机任务质量/成本/延迟评测，默认建议态）。通过 `server/.golangci.yml` `depguard` 禁止发布/灰度路径导入 `internal/eval`，并禁止 `internal/eval` 导入 Compute Fleet 资源编排或自动回收包。
+     - 维持 `#28`、`#29`、`#30` 为未决项：桌面本地验证内循环保持独立于平台服务；Eval MVP 仅使用现有租户执行目标与配额，在 `#29`/`#30` 确认前**严禁**在 Fleet 托管机触发自动扩缩容或自动删盘。
+  2. **PRD §18.2 `#31`（社区订阅认证插件）双层准入与 Eval 租户批准契约（部分修订 D-142；不放开 D-099）**：
+     - **架构治理结论（区分于各上游供应商法务条款）**：D-099（自有网关原生 ChatGPT/D-096 组织共享订阅暂缓）保持不变；本条仅针对 D-142 列名的 6 个社区订阅认证插件。通配符（`*`、`@scope/*`、`github:owner/*`）在任何配置下**永不**匹配该 6 个插件。
+     - **安装与 `/m/` 层**：新增平台总闸门 `allow_tenant_subscription_plugin_approval`（默认 `false`）。默认关闭时完全沿用 D-142（仅平台管理员精确白名单 `provider_plugin_allowed_specs` 放行）；平台显式开启委托开关后，租户管理员可提交精确固定版本与摘要的 `subscription_plugin_approvals[] = {spec@version, integrity, tos_ack_actor, approved_at}`（须含上游条款与合规责任确认并写审计）。**迁移兼容**：所有新增放行与全部租户委托批准强制要求 `spec@version` + `integrity` 摘要锁定；既有 D-142 平台精确包名裸条目可设显式过渡宽限并输出升级提示，不静默破坏存量配置。关闭任一开关或撤销批准时，在同一数据库事务内禁用受影响路由、物理清除该插件信封加密 OAuth 凭据、同步失效该 `(plugin_id, integrity_digest)` 下的全部活跃 Eval 批准，并审计计数。
+     - **Eval 使用层**：采用只追加表 `plugin_eval_approvals(id, tenant_id, plugin_id, spec, version, integrity_digest, approved_by, approved_at, revoked_at)` 与显式 `:approve-eval` / `:revoke-eval` 操作；每次试炼在认领时固定 `(eval_approval_id, integrity_digest)`，Gateway 每次请求实时重验活跃态与 digest 一致性（撤销或滚动升级导致 digest 变化时试炼立即以 `blocked` 终止，绝不静默继续）。社区订阅插件在 Eval 中默认单路由并发为 `1`，严禁进入平台跨租户评测矩阵；`RuntimeVerification` 通过三重机制结构性排除（DB 约束 `run_kind='runtime_verification' ⇒ eval_approval_id IS NULL`、Gateway 对 `owner_kind=runtime_verification` 实例证书仅解析至 `replay` 插件、`depguard` 禁引）。
+  3. **`data_class=ephemeral` 与崩溃安全回收（部分修订 D-068 / D-070）**：
+     - 在 `agent_instances` 新增创建期不可变列 `data_class text NOT NULL DEFAULT 'durable' CHECK (data_class IN ('durable','ephemeral'))`，并新建 `ephemeral_instance_leases` 表（启用 `ENABLE/FORCE ROW LEVEL SECURITY`，包含 `(tenant_id, instance_id)` 复合外键 `ON DELETE RESTRICT`、`owner_kind IN ('runtime_verification','agent_eval')`、`owner_ref_id`、`provider_handle`、`expires_at <= max_lifetime`、`delete_requested_at`、`purge_verified_at`）。通过 `BEFORE UPDATE` 触发器锁死 `agent_instances.data_class` 以及租约 `owner_kind` / `owner_ref_id` 永不可改，严禁 `durable ↔ ephemeral` 互转。
+     - `ephemeral` 实例仅由控制面内部构造器创建（公开 Create Instance API 不暴露该字段），禁止 `instance_recoveries` 与重建（`Failed` 直接终结试炼为 `infra_error`）、禁止手动/定时快照（返回 `409`）、禁止归档与转移、默认不出现在普通成员实例列表，但仍遵守 `owner_id` 成员私有与 Break-glass 审计红线。`RuntimeVerification` 验证实例迁入 `ephemeral`；`durable` 实例 100% 维持 D-068 原契约不变。
+     - **防提前 `purged` 崩溃安全协议**：销毁前先在数据库持久化意图（`deleting` + `provider_handle` + `delete_requested_at`），再调用 Provider 删除；数据库强制 `CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)`，仅当后续巡检同时取得 `Get(provider_handle) == NotFound` 且目标侧 `opengent.storage=ephemeral-v1` 卷查询为空时才置 `purge_verified_at` 并原子转入 `purged` 释放配额。OpenSandbox 上 `ephemeral` 沙箱使用 `deleteOnSandboxTermination=true` + `opengent.storage=ephemeral-v1` 标签并做删后核验；超过重试上限或无法确认卷清除时转入 `cleanup_required` / `DATA_CLEANUP_REQUIRED` 并保留配额计数，绝不假报释放。
+  4. **Fork 快照模型保持 D-058 实例级加密不变（补充 D-058）**：
+     - 拒绝跨实例共享加密 pack 文件与跨实例去重；新增复合外键/不变量保证 `snapshots` 与 `snapshot_packs` 归属同一实例。
+     - 鉴于现有 `PinRecovery` 与 `startRestoreV2` 仅支持同实例恢复，Fork MVP 引入显式一次性、带 TTL、经审计的 `restore` 作用域密钥授权（绑定 `tenant_id`、`owner_id`、`source_snapshot_id`、`dest_instance_id`、`operation_id`、`expires_at`），仅限同租户且同所有者，期间将源快照钉死防删除/GC 直至恢复完成或终态取消；父实例密钥永不落库至子实例，子实例首次 v2 快照生成独立 `snapshot_key` 与独立 pack 引用。Eval 试炼默认使用仓库 `git ref@sha` 种子（或只读恢复种子且不回写子快照）。
+  5. **Gate B 四态覆盖、DB 持久化 Replay 计数器与统一门控评估器（部分修订 D-070）**：
+     - 验证报告改用四态覆盖模型 `coverage.{selfcheck, gate_b} ∈ {passed, failed, not_run, blocked}`（与 Harness 语义一致，`not_run` / `blocked` 永不等同通过），并强绑定 Runtime digest、D-143 变体、各 CLI 版本、T3 版本、夹具 digest 与执行环境。
+     - Gate B 由 Model Gateway 经摘要锁定的 `replay` 夹具插件驱动（仅绑定验证项目，租户不可选用），服务人工编写的合成协议夹具、零上游凭据、实例侧禁访问模型宿主出站、未匹配请求 fail-closed 返回 `502`（按规范请求摘要 + 序号匹配，完全相同的重试计为 `duplicate` 放行）。Replay 元数据状态与计数器按 `(verification_run_id, instance_cert_id)` 落库（不存正文，跨 T3 与 Gateway 重启均可续验），夹具显式包含 `restart_t3` 步骤并断言 `t3_restarts_observed >= required`、`unmatched == 0`、`fallback_attempts == 0`、`consumed == fixture.steps` 且 `eval_trial_payloads` / `llm_request_payloads` 零写入。
+     - 引入单一 `required-gate` 评估器统一服务自动晋升（`maybeAutoPromoteRuntime`）、手动设为默认（`catalog.go`）与发布计划创建；默认晋升模式维持 `manual`，`promotion_requires` 初始默认为 `["selfcheck"]` 保持历史报告与现有 CLI skip 语义完全向后兼容，切至 `["selfcheck", "gate_b"]` 须经显式配置变更并满足连续稳定通过退出门槛。
+  6. **Eval 正文采集三层门控与 mTLS 独占归因（补充 D-129 / D-142）**：
+     - Eval 正文留存与 LLM-as-judge 评判遵循三层合取：`platform.allow_body_capture && tenant.eval_body_capture && eval_suite.capture_enabled`（独立于成员交互流量的 `model_gateway_body_capture`，默认全关）。
+     - Gateway 仅通过经验证的 **mTLS 实例证书**（`instance_id → data_class=ephemeral → active trial lease`）识别试炼归属，主动剥离客户端任何 `X-OpenGent-Trial*` 头，并**明确排除 `ModelKeyEntry` 虚拟 Key `/m/` 入口**参与 Eval 归因或 Replay；`/p/` 保持无正文解析流式转发不变。
+     - 捕获内容（含 LLM-as-judge 评语）落入独立 `FORCE RLS` 表 `eval_trial_payloads`（TTL ≤ `body_capture_retention_days`，凭据永不记录），并将 D-142 的 **epoch fencing 与同事务物理清库**扩展至全部三层 Eval 采集开关（任一层关闭立即阻断迟到异步写入并清库审计）。`owner_kind=runtime_verification` 强制硬关正文采集。MVP **明确拒绝录制成员交互式会话**；Eval 录制转为夹具须经密钥扫描、人工审批与摘要锁定，仅限租户私有，永不进入平台 `RuntimeVerification`。
+  7. **正式否决 `/m/` 影子流量（Shadow / Mirror Traffic）**：
+     - 拒绝在 `/m/` 路径做请求镜像复制（避免双倍计费与账本失真、有副作用工具调用重放、未经授权的正文跨供应商暴露及订阅条款冲突）；多模型/多版本差分对比统一采用 **Trial 级 A/B**（每试炼绑定独立路由组、版本与账本上下文）。
+- 影响：同步更新 `docs/design/prd-opengent.md`（v1.58）、`docs/design/plan-verification-harness.md`（升级为 `进行中` 的分期推进计划）、`docs/README.md` 与 `.agents/skills/opengent-harness/`；运行时开关表 `docs/runtime/spec-opt-in-switches.md` 与 `server/internal/doccontract` 随各期代码 PR 同步落地（设计先行、运行时文档跟随代码）。
 
 ## D-143 Runtime 模块化 CLI 拆层（`COPY --link`）与按需变体基座合成（2026-12-12，有效；补充修订 D-131 / D-081）
 
@@ -27,7 +57,7 @@
 - 放弃：租户构建机内 `COPY --from` / 现场 `npm install`；为 Provider 制品建立独立于 `runtime_versions` 的版本与 `auto_rebuild` 生命周期；对计量/Trivy 按层 digest 开特例；官方预发布 $2^N$ 种组合。
 - 影响：修改 `runtime/Dockerfile`、`runtime/bin/*`、`runtime/scripts/write-runtime-manifest.py`、`scripts/build-runtime-multiarch.sh`、`server/internal/{domain,oginit,runtimeagent,registry,service,store}`、`server/api/openapi.yaml`、`admin-web` 自定义镜像编辑器与 `docs/runtime/ops-image-build.md`。
 
-## D-142 Magpie 订阅插件准入冻结、D-129 开关关闭同步清库与正式标签版本一致契约（2026-12-12，有效；部分修订 D-095 / D-100 / D-129 / D-134）
+## D-142 Magpie 订阅插件准入冻结、D-129 开关关闭同步清库与正式标签版本一致契约（2026-12-12，有效；部分修订 D-095 / D-100 / D-129 / D-134；部分修订，见 D-144）
 
 - 背景：全仓文档与代码交叉审计暴露三项安全、合规与发布一致性缺口：
   1. `server/internal/modelgateway/magpieplugin/catalog.go` 的离线回退目录硬编码了 6 个社区订阅认证插件（`opencode-copilot-auth`、`opencode-cursor-auth`、`opencode-kiro-auth`、`opencode-qoder-auth`、`opencode-trae-auth`、`opencode-factory-auth`），与 D-095（订阅供应商逐个开放）、D-099（组织共享订阅暂缓）及 D-100 存在产品授权缺口；
@@ -731,7 +761,7 @@
   - development 模式未配置 `signing_key` 时，每次重启控制面都会出现同样的情况。
   - 按标签吊销受控访问会话仍经 og-init 执行。
 
-## D-070 Runtime 验证先采用平台运行的环境自检（2026-10-19，有效）
+## D-070 Runtime 验证先采用平台运行的环境自检（2026-10-19，部分修订，见 D-144）
 
 - 背景：M5 V3 按本次实施范围采用 PRD §9.4 门禁 B 的缩减版；Agent CLI 随 Runtime 镜像交付。
 - 决策：超级管理员配置验证项目与成员，平台用候选 Runtime 创建正常受配额约束的实例，经 og-init 以 agent 用户运行固定自检，保存报告并发起实例清理。设为默认与创建发布计划要求最新报告通过；紧急绕过必须给出原因并审计。
@@ -745,7 +775,7 @@
   - 第 10 项：保留模式 B 的自动修复行为。凭据健康且平台持续调和时，隧道组件被手动缩容为 0 后，由后续约 30 秒的调和周期恢复。认可原清单采用模式 A 的断开恢复结果及网络中断场景说明作为本次验收说明；模式 B 的缩容记录体现自愈，不另记为持续网络中断测试已执行。
 - 范围：本确认针对既有 E2 验收与自愈行为，不替代第 12 项关于实际检查点回滚 / CLI resume 的待确认事项，也不将 D-068 后续数据保护改动追认为已通过历史 E2。归档计划保持只读。
 
-## D-068 故障恢复保留数据卷，恢复来源跨操作持续保护（2026-10-19，有效）
+## D-068 故障恢复保留数据卷，恢复来源跨操作持续保护（2026-10-19，部分修订，见 D-144）
 
 - 背景：OpenSandbox 的 `deleteOnSandboxTermination=true` 使 Failed 沙箱替换时连带删除家目录与 Workspace；重建前快照也会先启动该沙箱，因此“先快照”本身不能保证安全。恢复失败后再次重建还可能把部分恢复卷做成新快照，原恢复操作结束后来源又可能被删除或 GC。产品明确要求：任意次数的失败、重试和重建都不得损坏已持久化的数据，最终必须能够正常恢复。
 - 决策：
@@ -843,7 +873,7 @@
   - 节点型实例的证书续期放在同一端点（`POST /v1/certificate`），不另开接口；证书被取代后旧证书在代换端点立即失效，客户端按证书切换连接池。
 - 放弃：Gateway 经控制面内部接口取 Key（多一跳且没有安全收益）；按实例发来的认证头决定写法（Claude Code 会把 Anthropic 官方地址的请求写成 Bearer）；事件驱动的 Key 缓存（实现复杂，收益很小）。
 
-## D-058 快照格式 v2：在打包流上按内容切块、按实例去重、pack 文件直传（2026-10-17，有效；部分取代 D-055 的加密与分段格式）
+## D-058 快照格式 v2：在打包流上按内容切块、按实例去重、pack 文件直传（2026-10-17，有效；部分取代 D-055 的加密与分段格式；补充，见 D-144）
 
 - 背景：S3 落地的格式 v1（D-055）每次把 `/home/agent` 与 `/workspace` 整体打包、加密、分段上传，每份快照一个随机数据密钥。Workspace 变大后，手动快照、重建前快照与沙箱目标上频繁的快照都会越来越慢，存储随快照份数线性增长。产品负责人 2026-10-17 确认把切块格式写入 M2。
 - 决策：

@@ -1,0 +1,191 @@
+# 7 层验证体系与双循环产品推进计划（D-144：Code Track × Runtime / Sandbox / Eval）
+
+> 状态：进行中
+> 最后核对：2026-12-13（基线提交 4e64e9b4；D-144 拍板 #28–#31 与 5 项产品契约，升级为 M0–M5 + 并行 Track C 可执行推进计划）
+> 关联代码：`scripts/harness-audit.mjs`、`.agents/skills/opengent-harness/`、`server/internal/pkg/proptest/`、`server/internal/store/`、`server/internal/gateway/`、`server/internal/service/`、`server/internal/oginit/`、`server/internal/provider/sandbox/`、`server/internal/modelgateway/`、`server/test/`、`server/.golangci.yml`、`Makefile`
+
+## 1. 目标与已锁定决策摘要（D-144 / PRD v1.58）
+
+本推进计划落地 [D-144](decisions.md) 与 [prd-opengent.md](prd-opengent.md)（v1.58）拍板的双循环架构：
+- **Code Track（Track C，持续并行）**：用 7 层下推棘轮（L7 → L1–L6）收紧 OpenGent 自身代码库形态、静态守卫、测试有效性与跨组件故障模型。
+- **Product Track（M0 → M5，分期推进）**：将验证原语反向沉淀为 OpenGent 的 **Runtime（`run_verify` + Replay Gate B）**、**Sandbox（`ephemeral` + Fork + `provider/faulty`）** 与 **Agent Eval** 产品能力。
+
+| 决策项 | D-144 终局结论 | 核心硬约束 / 不可绕过机制 |
+| --- | --- | --- |
+| **三裁决面分离** | `RuntimeVerification` ≠ `ProviderConformance` ≠ `AgentEval` | `depguard` 禁止发布/灰度路径导入 `internal/eval`；Fake 替身不得冒充真实云验收 |
+| **PRD §18.2 `#28–#30`** | 保持未决，按推荐约束落地 | 本地验证独立于平台；Eval 仅用现有租户目标与配额，严禁 Fleet 自动扩缩容/删盘（新增 `depguard` + 调度测试） |
+| **PRD §18.2 `#31`** | **允许租户管理员批准使用**（架构治理结项，不放开 D-099） | 禁通配符；新增 `allow_tenant_subscription_plugin_approval`（默认关）+ 强制 `spec@version` + `integrity` 摘要锁定 + `plugin_eval_approvals` 只追加表（默认并发 1、变更/撤销即阻断、结构性排除出 `RuntimeVerification`）；法务条款责任由批准方承担 |
+| **(a) `data_class=ephemeral`** | 采纳（部分修订 D-068 / D-070） | `agent_instances.data_class` + `ephemeral_instance_leases`（`FORCE RLS` + `BEFORE UPDATE` 不可变触发器）；先写 `deleting` 意图再删 Provider，`CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)` 防崩溃提前释放；OpenSandbox 用 `deleteOnSandboxTermination=true` + `ephemeral-v1` + 删后核验 |
+| **(b) Fork vs D-058** | **保持 D-058 不变**（拒绝跨实例共享 pack） | 复合 FK 保证 snapshot/pack 同实例；新增一次性、带 TTL、经审计的 `restore` 密钥授权（绑定租户/所有者/源快照/目标实例/操作），期间钉死源快照防 GC，父密钥永不落库至子实例；Eval 默认用 `git ref@sha` |
+| **(c) Gate B vs D-070** | 四态覆盖 + DB 持久化 Replay 计数器 + 统一门控评估器 | `coverage.{selfcheck, gate_b} ∈ {passed, failed, not_run, blocked}`；Replay 仅服务摘要锁定合成夹具、零上游凭据、禁外呼、支持跨 T3/Gateway 重启验证 `restart_t3`；统一评估器覆盖自动晋升、手动设默认与灰度，默认维持 `manual` 与 `promotion_requires=["selfcheck"]` |
+| **(d) Eval 正文采集与录制** | 三层合取门控 + mTLS 独占归因（补充 D-129 / D-142） | `platform.allow_body_capture && tenant.eval_body_capture && eval_suite.capture_enabled`；仅从 mTLS 实例证书 → 租约识别试炼，剥离 `X-OpenGent-Trial*`，**排除 `ModelKeyEntry` 虚拟 Key**；独立表 `eval_trial_payloads` 接入 D-142 epoch fencing 与同事务清库；MVP 拒绝录制成员交互会话 |
+| **(e) Gateway 影子流量** | **正式否决** | 禁止 `/m/` 请求镜像复制；多模型/多版本对比统一走 Trial 级 A/B |
+
+日常开发执行入口见仓库绑定 Skill：[opengent-harness/SKILL.md](../../.agents/skills/opengent-harness/SKILL.md)。
+
+---
+
+## 2. 依赖拓扑（DAG）
+
+```mermaid
+flowchart TD
+  M0["M0 决策锁盘与底座（已完成）<br/>D-144 + PRD v1.58 + Harness CLI + 5 项守卫"]
+  TC["Track C 代码库持续加固（与 M1–M4 并行）<br/>variantretry / 审计精确断言 / 跨组件模型 / 死代码"]
+
+  M1A["M1-T1：#31 租户审批双层准入<br/>平台委托开关 + 摘要锁定 + 撤销清库"]
+  M1B["M1-T2：ephemeral 生命周期与 Fork 授权<br/>data_class + leases + 崩溃安全清理 + 跨实例恢复授权"]
+  M1C["M1-T3：验证原语底座<br/>og-init run_verify + Gateway replay 插件 + provider/faulty"]
+
+  M2["M2：确定性 Gate B 与统一门控评估器<br/>四态覆盖 + DB Replay 计数器 + 真实 Docker/K8s 验收"]
+  M3["M3：AgentEval MVP（元数据评分 + Trial A/B）<br/>internal/eval + plugin_eval_approvals + 确定性 Grader"]
+  M4["M4：Eval 三层正文采集、LLM-as-judge 与录制流水线<br/>eval_trial_payloads + epoch fencing + 人工脱敏入库"]
+  M5["M5：周期深度巡检与文档收口归档<br/>周级 Fuzz/Mutation + 沉淀 runtime/ 文档 + 归档"]
+
+  M0 --> TC
+  M0 --> M1A
+  M0 --> M1B
+  M0 --> M1C
+  M1B --> M2
+  M1C --> M2
+  M1A --> M3
+  M1B --> M3
+  M1C --> M3
+  M3 --> M4
+  M2 --> M5
+  M4 --> M5
+```
+
+---
+
+## 3. 分阶段详细推进计划
+
+### M0 · 决策定案与可执行底座（已完成）
+
+- **已落地交付**：
+  1. [D-144](decisions.md)（并修订 D-068 / D-070 / D-142 与补充 D-058 抬头）、[prd-opengent.md](prd-opengent.md)（v1.58，§18.2 `#31` 结项、`#28–#30` 固化边界）、本推进计划（状态 `进行中`）与 [docs/README.md](../README.md) 索引同步。
+  2. 零依赖跨栈执行器 [harness-audit.mjs](../../scripts/harness-audit.mjs) + 自测 [harness-audit.test.mjs](../../scripts/harness-audit.test.mjs)、`Makefile` 入口（`harness-fast` / `harness-inventory` / `harness-changed` / `harness-int`）、CI `scripts-test` 接线。
+  3. 仓库绑定 Skill [opengent-harness/SKILL.md](../../.agents/skills/opengent-harness/SKILL.md) 及 `.claude/skills/opengent-harness` 符号链接、`AGENTS.md` 1 行指针。
+  4. 5 项首批机械守卫：`proptest` `defer` 诊断与 `PROPTEST_SEED`/`PROPTEST_ITER` 复现、`migrations.sum` + `TestMigrationsImmutable`、`TestMain` `-test.list` 零 PG 启动、Gateway 实例/预览凭据剥离对等测试、`depguard` `runtime-verification-no-eval`。
+- **验收 DoD**：`node --test scripts/harness-audit.test.mjs`、`cd server && go test . ./internal/doccontract ./internal/pkg/proptest ./internal/store ./internal/gateway`、`golangci-lint` 全部通过；文档链接检查在对齐 `t3code` 基线后全绿。
+
+---
+
+### Track C · Code Track 代码库持续演进（与 M1–M4 并行推进，小步 PR）
+
+| PR 切片 | 改动范围 | 验收与 DoD |
+| --- | --- | --- |
+| **C1 · `variantretry` 深模块试点** | 从 `server/internal/service/custom_image_build.go` 提取 `server/internal/service/variantretry/`，以互斥结果枚举替代 `(recorded, cancelled bool)`；后续顺延归一化 `instance.go` `Force` 与 `model_route_health.go` 六元组 | 现有 `custom_image_build_test.go` 3 个并发/故障回归全绿 + 新包 `go test -race` 100% 通过 |
+| **C2 · 审计精确断言与 Gateway 清理收敛** | 基于嵌入 OpenAPI 操作清单建立审计分类表，在 `server/test/` 对高敏感写入/读操作断言精确 `action`/`resource`/`actor` 与角色矩阵；抽取 `gateway/instance.go` 与 `gateway/preview.go` 共享凭据剥离函数 | `make harness-int PROFILE=security` 全绿；`/p/` 流式无缓冲测试保持通过 |
+| **C3 · 跨组件故障边界模型（复制 `crashFS` 范式）** | ① Lifecycle Drain → Stop fencing 模型（结合 `provider/faulty`）；② Tunnel 会话交接模型；③ Model Gateway 尝试账本差分模型（未登记不外呼、首字节后禁重试、终态不重复结算） | 单包 `go test -race` ≤ 10s；覆盖 5 问准入门槛（见 Skill `layers-and-ratchet.md`） |
+| **C4 · 死代码增量清道夫** | 固定版本 Go `deadcode`（排除生成代码/公开 SDK/动态驱动）+ `admin-web` `knip`（显式配置 TanStack Router / `routeTree.gen.ts` / Vitest / Playwright / `@opengent/sdk`），先诊断清误报再阻断新增 | 无误报清单沉淀至 CI 周期任务，不阻塞日常内循环 |
+
+---
+
+### M1 · 三条并行基础设施轨道（无跨轨道阻塞）
+
+#### M1-T1：`#31` 社区订阅插件双层准入（安装与 `/m/` 层）
+- **核心交付**：
+  1. **Schema & Domain**：
+     - 平台配置新增 `allow_tenant_subscription_plugin_approval`（默认 `false`）；租户配置/表新增 `subscription_plugin_approvals`（`spec@version`、`integrity`、`tos_ack_actor`、`approved_at`）。
+     - 收紧 `server/internal/domain/magpie_provider_plugin.go`：`MagpiePluginSpecAllowed` 保持通配符永不匹配 6 个社区订阅插件；新增放行与全部租户委托批准强制要求精确 `spec@version` + `integrity` 摘要；既有平台裸包名条目保留显式过渡宽限并输出升级提示。
+  2. **Service / OpenAPI / UI / 撤销清库**：
+     - 同步更新 `server/api/openapi.yaml` → `make gen` → 三套 SDK → `admin-web` 平台总闸门与租户审批表单（含上游条款与合规责任显式确认文案）。
+     - 平台关闭委托开关或租户撤销批准时，在同一数据库事务内禁用受影响路由、物理清除该插件信封加密 OAuth 凭据，并审计清除计数。
+  3. **文档契约同步**：同 PR 更新 [spec-opt-in-switches.md](../runtime/spec-opt-in-switches.md) 开关总表与第 1.1 条款，以及 `server/internal/doccontract`。
+- **验收 DoD**：
+  - `proptest`：通配符在任意组合下永不匹配 6 插件；`allow_tenant_subscription_plugin_approval=false` 时租户批准严格无效。
+  - 真实 PG 集成测试：撤销/关开关同事务禁路由 + 清 OAuth 凭据 + 写审计。
+  - `make gen` 零 diff、`cd server && go test ./internal/doccontract` 通过、Admin Web Playwright E2E 通过。
+
+#### M1-T2：`data_class=ephemeral` 崩溃安全生命周期 + D-058 Fork 一次性恢复授权
+- **核心交付**：
+  1. **追加迁移（附 `migrations.sum` 新行）**：
+     - `agent_instances` 新增 `data_class text NOT NULL DEFAULT 'durable' CHECK (data_class IN ('durable','ephemeral'))`。
+     - 新建 `ephemeral_instance_leases`（`ENABLE/FORCE ROW LEVEL SECURITY`，`(tenant_id, instance_id)` 复合 FK `ON DELETE RESTRICT`，`owner_kind IN ('runtime_verification','agent_eval')`、`owner_ref_id`、`provider_handle`、`expires_at`、`delete_requested_at`、`purge_verified_at`，及 `CHECK (state <> 'purged' OR purge_verified_at IS NOT NULL)`）。
+     - `BEFORE UPDATE` 触发器锁死 `agent_instances.data_class` 以及租约 `owner_kind` / `owner_ref_id` 不可变。
+     - 复合外键/不变量确保 `snapshots` 与 `snapshot_packs` 归属同一实例（补充 D-058）。
+  2. **Provider 与清理协议**：
+     - `server/internal/provider/provider.go` 扩展 `Capabilities`：`Ephemeral`、`Fork`、`WarmPool`、`EgressProfiles` 并配套 `providertest` 用例。
+     - OpenSandbox 上 `ephemeral` 实例使用 `deleteOnSandboxTermination=true` + 标签 `opengent.storage=ephemeral-v1`；销毁必须先落库意图（`deleting` + `provider_handle` + `delete_requested_at`）再调 Provider 删除，仅当巡检确认 `Get(provider_handle) == NotFound` 且 `ephemeral-v1` 列表为空后置 `purge_verified_at` 转 `purged`；超限或无法确认则入 `cleanup_required` / `DATA_CLEANUP_REQUIRED` 并保留配额。
+     - 公开 Create Instance API 不暴露 `data_class`；`ephemeral` 禁止手动/定时快照（409）、禁止 `instance_recoveries`/重建/归档/转移、默认不出现在普通成员列表，但维持 `owner_id` 与 Break-glass 隔离。
+  3. **Fork 一次性恢复授权（不破 D-058）**：
+     - 新增同租户且同所有者的 `restore` 作用域一次性密钥授权表/令牌（绑定 `tenant_id`、`owner_id`、`source_snapshot_id`、`dest_instance_id`、`operation_id`、`expires_at`），执行期间钉死源快照防删除/GC，父密钥永不写入子实例，子实例独立签发 `snapshot_key`。
+- **验收 DoD**：
+  - 故障注入测试：在 Provider `Delete` 返回与 DB 提交之间中断进程，重启后验证行停留在 `deleting` 且仅在巡检取得 Absence 实证后转入 `purged`。
+  - 跨实例 Fork 测试：验证源快照被钉死防 GC、子实例绝不写入父 `snapshot_packs`、跨所有者/跨租户恢复被拒绝。
+  - RLS 覆盖集成测试、`make harness-int PROFILE=provider`（显式标注 Fake vs Real Docker）与 `PROFILE=recovery` 全绿。
+
+#### M1-T3：验证原语底座（`run_verify` + Gateway `replay` 插件 + `provider/faulty`）
+- **核心交付**：
+  1. **`og-init` 声明式验证原语 `run_verify`（R2）与临时 Hermetic 出站（R4）**：`init.sock` 新增受超时与资源约束的 `run_verify` 操作，以 `agent` 身份执行仓库声明配方，仅向控制面回传元数据（退出码、耗时、用例数、配方 digest），原始日志留在实例卷内；新增对应 `runtime_versions.features` 能力位与临时 `hermetic` 出站配置。
+  2. **Model Gateway 确定性 `replay` 插件（R7）**：新建 `server/internal/modelgateway/replay/` 并接入摘要校验插件目录；仅服务人工编写、digest 锁定的多协议合成夹具，按规范请求摘要 + 序号匹配（完全相同重试计为 `duplicate` 放行，其余失配 fail-closed 返回 `502`，零上游凭据、严禁回退真实模型）；元数据状态按 `(verification_run_id, instance_cert_id)` 落库，跨 T3 与 Gateway 重启可续验；仅允许绑定平台验证项目，租户不可选用。
+  3. **`provider/faulty` 故障注入包装器**：实现 `lifecycle.Provider` 包装，支持假时钟 + 丢包/重复/乱序注入 `Ensure`/`Stop`/`Delete` 与 `node_result`，直测 stop-fence、drain-holder 与 `attempt_gate` 不变量。
+  4. **低基数运行时不变量指标（R5）与可选 Pre-PR 包装（R3）**：暴露纯元数据指标 `opengent_invariant_violation_total{name}`；预留 `/opt/opengent/bin` 租户可选 Pre-PR 门禁开关（默认关闭）。
+- **验收 DoD**：`replay` 插件单测与属性测试（全消费、重复重试、失配 502、重启续验、零正文落库）；`provider/faulty` 跑通生命周期 fencing 模型检查；`make harness-fast` 全绿。
+
+---
+
+### M2 · 确定性 Gate B 与统一门控评估器（依赖 M1-T2、M1-T3）
+
+- **核心交付**：
+  1. **迁移 `RuntimeVerification` 至 `ephemeral`**：验证实例使用 `data_class=ephemeral` + `owner_kind=runtime_verification` 租约，Gateway 对该 `owner_kind` 强制仅解析至 `replay` 插件且硬关所有正文采集，实例侧出站禁止访问模型供应商宿主。
+  2. **完整 PRD §9.4 Gate B 脚本化场景（R6）**：基于 `replay` 夹具在真实 Runtime 实例中驱动 T3 RPC 完整回路——建线程、流式输出、读写文件、权限确认、切换权限模式、取消回合、**显式 `restart_t3` 步骤与重启后恢复线程**、Checkpoint 回滚；覆盖该 D-143 变体声明的每一个内置 CLI。
+  3. **四态覆盖报告与统一 `required-gate` 评估器**：
+     - 报告记录 `coverage.{selfcheck, gate_b} ∈ {passed, failed, not_run, blocked}`，绑定 Runtime digest、D-143 变体、各 CLI 版本、T3 版本、夹具 digest、执行环境及 `t3_restarts_observed >= required`、`unmatched == 0`、`fallback_attempts == 0`、`consumed == fixture.steps` 与零正文表行断言。
+     - 在 `server/internal/service/runtime_verification.go` 与 `catalog.go` 统一接入单一 `required-gate` 评估器（服务自动晋升、手动设默认与灰度发布）；默认晋升模式维持 `manual`，`promotion_requires` 默认为 `["selfcheck"]` 以兼容历史 D-070 报告与既有 CLI skip 语义；切至 `["selfcheck", "gate_b"]` 须人工显式变更配置，且退出门槛为 **M2 矩阵（Docker + K8s，`full` + `base` 变体）连续稳定通过至少 5 次**。
+- **验收 DoD**：
+  - `make harness-int PROFILE=runtime` 全绿；
+  - 真实 Docker 与真实 K8s 集群上 `full` 与 `base` 两种变体均产生可复核的 `gate_b=passed` 证据（不以 Mock 替代真实 Runtime 验收）；
+  - 断言 `eval_trial_payloads` 与 `llm_request_payloads` 在 Gate B 全程写入行数为 `0`。
+
+---
+
+### M3 · AgentEval MVP：元数据评分、Trial A/B 与 `#31` Eval 审批（依赖 M1-T1、M1-T2、M1-T3）
+
+- **核心交付**：
+  1. **独立包与静态隔离**：新建 `server/internal/eval/`（数据表 `eval_suites`、`eval_runs`、`eval_trials` 全部启用 `FORCE RLS`）；在 `server/.golangci.yml` 新增 `depguard` 规则**禁止 `internal/eval` 导入任何 Compute Fleet 供给/回收包**（与已有 `runtime-verification-no-eval` 形成双向硬隔离）。
+  2. **`#31` Eval 专用审批表与实时校验**：
+     - 新建只追加表 `plugin_eval_approvals(id, tenant_id, plugin_id, spec, version, integrity_digest, approved_by, approved_at, revoked_at)` 与 `:approve-eval` / `:revoke-eval` OpenAPI 端点。
+     - 试炼认领时固定 `(eval_approval_id, integrity_digest)`，Gateway 每次请求实时复验有效性与 digest；撤销或滚动升级变更 digest 时试炼立即以 `blocked`（`approval_revoked` / `digest_changed`）终止；撤销插件准入时同事务失效活跃 Eval 批准；默认单路由并发限制为 `1`；DB 约束确保 `run_kind='runtime_verification' ⇒ eval_approval_id IS NULL`。
+  3. **确定性 Grader + Trial 级 A/B（零正文采集、Advisory 默认态）**：
+     - 试炼种子默认使用 `git ref@sha`（可选只读 Fork 快照且不回写子快照）；使用现有租户执行目标与配额（调度器单测强制证明不触发 Fleet 扩缩容/删盘）。
+     - 沙箱内运行 L2/L3/L6 确定性 Grader（`run_verify`、diff 级 mutation、契约检查），控制面汇总 L5 `/m/` 账本元数据（token、尝试数、失败切换、成本、延迟）；通过 Trial 级 A/B 对比路由组/模型/Agent 版本，严禁 `/m/` 影子流量。
+     - `AgentEval` 结果默认为 Advisory（建议态），支持经现有 GenAI-semconv OTLP Exporter 输出元数据。
+- **验收 DoD**：
+  - `make gen`、`make lint`、`make test`、RLS 覆盖集成测试通过；
+  - 负向集成测试：`#31` 撤销/digest 漂移立即阻断试炼、虚拟 Key（`ModelKeyEntry`）无法伪造试炼归因、Eval 无法调用 Fleet 供给/删盘；
+  - `make harness-int PROFILE=security` 全绿；Fleet 账务与自动回收显式标注 `NOT RUN`（待 PRD §18.2 `#29`/`#30` 定案）。
+
+---
+
+### M4 · Eval 三层正文采集、LLM-as-judge 与录制流水线（依赖 M3）
+
+- **核心交付**：
+  1. **三层合取开关与 mTLS 独占归因**：
+     - 租户 `SecurityPolicy` 新增 `eval_body_capture`（默认 `false`），`eval_suites` 新增 `capture_enabled`（默认 `false`）；生效条件严格为 `platform.allow_body_capture && tenant.eval_body_capture && eval_suite.capture_enabled`（独立于 `model_gateway_body_capture`）。
+     - Gateway 仅通过 mTLS 实例证书 → `ephemeral` 租约识别 `trial_id`，主动剥离客户端任何 `X-OpenGent-Trial*` 头，明确排除 `ModelKeyEntry` 虚拟 Key `/m/` 入口；`/p/` 继续无正文解析流式转发。
+  2. **加密留存、D-142 Epoch Fencing 与同事务清库**：
+     - 新建 `FORCE RLS` 表 `eval_trial_payloads`（含 LLM-as-judge 评语，TTL ≤ `body_capture_retention_days`，凭据/密钥零明文）。
+     - 将 D-142 的 **epoch fencing 与同事务物理清库**扩展至平台 `allow_body_capture`、租户 `eval_body_capture` 与 Suite `capture_enabled` 全部三层开关，防止迟到异步写入复活已清除数据，并记录清除计数审计日志。
+  3. **租户私有录制 → Replay 夹具流水线**：
+     - 仅允许从开启三层采集的 Eval 试炼记录生成候选夹具（**MVP 明确拒绝录制成员交互式会话**），须经密钥/敏感词扫描 + 人工审批 + 摘要锁定方可使用，且严格租户私有、永不进入平台 `RuntimeVerification`。
+  4. **文档契约同步**：同 PR 更新 [spec-opt-in-switches.md](../runtime/spec-opt-in-switches.md) 与 `server/internal/doccontract`。
+- **验收 DoD**：
+  - 集成测试验证任一开关关闭立即同事务清库 + 迟到写入被 epoch fencing 拦截 + 跨租户零泄漏 + 伪造 `X-OpenGent-Trial*` 头与虚拟 Key 请求均被拒绝归因 + 合成密钥标记在日志/表/OTLP 全链路零明文出现。
+
+---
+
+### M5 · 周期深度巡检与生命周期收口（依赖 M2，与 M3/M4 尾声并行）
+
+- **核心交付**：
+  1. 启用隔离周期巡检工作流（每周运行 `make harness-fast`、`make harness-inventory`、16 目标限时 `make fuzz`、高危规则定向 Mutation 10–20 变体、死代码增量报告与 CI 分片耗时复核；详见 Skill `cadence.md`）。
+  2. 将 `.agents/skills/opengent-harness` 通过 OpenGent 能力中心以租户 Skill 自举下发，走通 `skill_scan_high_action` 安全扫描与多驱动适配验收。
+  3. **文档收口**：按 [docs/README.md](../README.md) §五将稳定工程手册沉淀入 `docs/runtime/dev-local-dev.md`（或 `dev-harness.md`），将落地产品架构沉淀入 [arch-capabilities.md](../runtime/arch-capabilities.md)、[arch-model-gateway.md](../runtime/arch-model-gateway.md)、[arch-provider.md](../runtime/arch-provider.md)、[spec-snapshots.md](../runtime/spec-snapshots.md) 与 [spec-opt-in-switches.md](../runtime/spec-opt-in-switches.md)，并将本推进计划归档至 `docs/archive/` 标为 `已完成`。
+
+---
+
+## 4. 风险与剩余未决边界（持续跟踪）
+
+1. **PRD §18.2 `#28`、`#29`、`#30` 未决前不得越界**：Compute Fleet 云主机账务、自动扩容与自动删盘在本计划 M0–M5 全程标记为 `NOT RUN`，绝不以租户目标验收替代 Fleet 验收。
+2. **`#31` 各供应商法务/条款风险**：D-144 仅解决平台/租户技术治理与隔离边界；每个社区订阅插件的上游服务条款与合规责任由显式批准该插件的管理员逐供应商承担。
+3. **重型检查绝不污染内循环**：Fuzz、Mutation、死代码全量扫描与真实云沙箱验收仅在隔离周期 runner 或发布前执行；`make harness-fast` 保持离线秒级与零假绿口径。

@@ -6,7 +6,7 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VERSION) \
            -X github.com/opengent7/opengent/server/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-migrate factory-report factory-schedule-plan runtime-image runtime-image-push runtime-image-multiarch
+.PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-migrate factory-report factory-schedule-plan harness-fast harness-inventory harness-changed harness-int runtime-image runtime-image-push runtime-image-multiarch
 
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
@@ -221,6 +221,19 @@ factory-report: ## 汇总 V2 账本的滚动窗口指标与自动改进门控（
 
 factory-schedule-plan: ## 比对 .factory/automations 与本地定时任务定义，输出无漂移同步计划（可传 FACTORY_ARGS="--current /path/to/tasks.json"）
 	@cd $(SERVER_DIR) && go run ./internal/tools/factoryctl schedule-plan --repo .. $(FACTORY_ARGS_FLAG)
+
+PROFILE ?= security
+harness-fast: ## 离线快速验证门禁（文档、Skill 符号链接、Go 核心守卫、migrations.sum 不可变与 Gateway 凭据对等；可选 BASE=<ref>）
+	node scripts/harness-audit.mjs --mode fast $(if $(BASE),--base "$(BASE)") $(if $(filter 1,$(JSON)),--json)
+
+harness-inventory: ## 输出 Code Track（L1–L6）与 Product Track（Runtime/Sandbox/Eval）双轨客观事实盘点（JSON=1 输出 JSON）
+	node scripts/harness-audit.mjs --mode inventory $(if $(filter 1,$(JSON)),--json)
+
+harness-changed: ## 按当前变更路由到受影响双轨不变量与建议内循环命令（可选 BASE=<ref> 一并做迁移 git diff 不可变检查）
+	node scripts/harness-audit.mjs --mode changed $(if $(BASE),--base "$(BASE)") $(if $(filter 1,$(JSON)),--json)
+
+harness-int: ## 按风险 Profile 运行白名单集成测试并校验 go test -json 终态（PROFILE=security|provider|recovery|runtime，DRY_RUN=1 预览）
+	node scripts/harness-audit.mjs --mode int --profile "$(PROFILE)" $(if $(filter 1,$(DRY_RUN)),--dry-run) $(if $(filter 1,$(JSON)),--json)
 
 PR_PREP_ARGS ?=
 pr-prep: ## 提交 PR 前一键快速准备：按改动范围跳过无关镜像构建，仅在 t3code 变更且远端缺失制品时单次构建推送 t3code:<rev>

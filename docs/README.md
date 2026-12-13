@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；落地 D-140–D-142 文档治理：新增 `dev-` 前缀、新建 `spec-opt-in-switches.md` 与 `arch-capabilities.md`、归档 3 篇历史设计文档并补齐 §九路径变更记录）
+> 最后核对：2026-12-13（基线提交 4e64e9b4；同步 D-144 决案、PRD v1.58 与 plan-verification-harness.md 升级为进行中推进计划）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -105,9 +105,10 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.57）；§8.9 为项目托管云主机与 K8s 实例扩缩容规划，§18.2 记录未决问题 #28–#31 |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.58）；§8.9 为项目托管云主机与 K8s 实例扩缩容规划，§18.2 记录未决问题 #28–#30（#31 治理边界经 D-144 结项） |
 | [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合的需求与方案：实例即云端环境、"选 Agent 即开始"、Provider 热生效与休眠缓存只读体验（步骤 4/5/15 与被动 409 已合入） |
 | [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 草稿（暂缓，D-099） | 模型网关的 ChatGPT 订阅账户（D-096）：设备码登录、令牌加密保存与刷新、Codex 后端推理、额度窗口与条款风险（与 PRD §18.2 #31 联动评估） |
+| [plan-verification-harness.md](design/plan-verification-harness.md) | 进行中 | 7 层验证体系与双循环产品推进计划（D-144，M0–M5 + Track C）：三裁决分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户审批落地路线 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加；顶部附核心有效决策速查表） |
