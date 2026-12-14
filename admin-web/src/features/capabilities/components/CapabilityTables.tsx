@@ -21,6 +21,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { DataTable } from "~/components/DataTable";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -73,12 +74,6 @@ type McpTableProps = CapabilityTableProps & {
   onClearPrefill?: () => void;
 };
 type PluginsTableProps = { tenant: string };
-
-const STATUS_VARIANT = {
-  active: "secondary",
-  disabled: "outline",
-  blocked: "destructive",
-} as const;
 
 function agentsColumn<T extends { applicable_agents: string[] }>(
   t: (k: string, defaultValue?: string) => string,
@@ -218,11 +213,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
     {
       id: "status",
       header: t("capabilities:fields.status"),
-      cell: ({ row }) => (
-        <Badge variant={STATUS_VARIANT[row.original.status]}>
-          {t(`capabilities:statuses.${row.original.status}`)}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge kind="capability" status={row.original.status} />,
     },
     {
       id: "actions",
@@ -531,11 +522,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
     {
       id: "status",
       header: t("capabilities:fields.status"),
-      cell: ({ row }) => (
-        <Badge variant={STATUS_VARIANT[row.original.status]}>
-          {t(`capabilities:statuses.${row.original.status}`)}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge kind="capability" status={row.original.status} />,
     },
     {
       id: "actions",
@@ -816,11 +803,7 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
     {
       id: "status",
       header: t("capabilities:fields.status"),
-      cell: ({ row }) => (
-        <Badge variant={STATUS_VARIANT[row.original.status]}>
-          {t(`capabilities:statuses.${row.original.status}`)}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge kind="capability" status={row.original.status} />,
     },
     {
       id: "actions",
@@ -1004,11 +987,7 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
     {
       id: "status",
       header: t("capabilities:fields.status"),
-      cell: ({ row }) => (
-        <Badge variant={STATUS_VARIANT[row.original.status]}>
-          {t(`capabilities:statuses.${row.original.status}`)}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge kind="capability" status={row.original.status} />,
     },
     {
       id: "actions",
@@ -1145,11 +1124,7 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
     {
       id: "status",
       header: t("capabilities:fields.status"),
-      cell: ({ row }) => (
-        <Badge variant={STATUS_VARIANT[row.original.status]}>
-          {t(`capabilities:statuses.${row.original.status}`)}
-        </Badge>
-      ),
+      cell: ({ row }) => <StatusBadge kind="capability" status={row.original.status} />,
     },
     {
       id: "actions",

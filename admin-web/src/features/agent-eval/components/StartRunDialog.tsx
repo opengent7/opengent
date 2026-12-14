@@ -1,9 +1,11 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -14,10 +16,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
-import { toast } from "~/components/ui/toast";
 import {
   EVAL_VERDICT_MODES,
   type EvalArmSpec,
@@ -25,8 +26,14 @@ import {
   type EvalRunVerdictMode,
   evalKeys,
 } from "~/features/agent-eval/api";
+import { tenantAgentsQuery } from "~/features/agents/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { allRouteGroupsQuery } from "~/features/model-gateway/api";
+import { allRouteGroupsQuery, providerPluginsQuery } from "~/features/model-gateway/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+
+const APPROVAL_NONE = "__none__";
+const APPROVAL_MANUAL = "__manual__";
 
 type ArmDraft = {
   id: number;
@@ -36,6 +43,7 @@ type ArmDraft = {
   agent_version: string;
   max_concurrency: string;
   eval_approval_id: string;
+  manual_approval: boolean;
 };
 
 type StartRunDialogProps = {
@@ -54,25 +62,84 @@ function makeArm(id: number, key: string): ArmDraft {
     agent_version: "",
     max_concurrency: "1",
     eval_approval_id: "",
+    manual_approval: false,
   };
 }
 
 export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRunDialogProps) {
   const { t } = useTranslation(["agentEval", "common", "status"]);
-  const queryClient = useQueryClient();
+  const listId = useId();
   const routeGroupsQuery = useQuery(allRouteGroupsQuery(tenant));
+  const tenantAgents = useQuery({ ...tenantAgentsQuery(tenant), retry: false });
+  const providerPlugins = useQuery({ ...providerPluginsQuery(tenant), retry: false });
   const routeGroups = routeGroupsQuery.data ?? [];
   const sortedRouteGroups = [
     ...routeGroups.filter((rg) => rg.status === "published"),
     ...routeGroups.filter((rg) => rg.status !== "published"),
   ];
+  const modelSuggestions = [
+    ...new Set(sortedRouteGroups.map((rg) => rg.model_slug).filter(Boolean)),
+  ];
+  const agentVersionSuggestions = [
+    ...new Set(
+      (tenantAgents.data?.items ?? [])
+        .filter((a) => a.enabled)
+        .flatMap((a) => {
+          const out: string[] = [];
+          if (a.effective_version) out.push(`${a.agent_key}=${a.effective_version}`);
+          if (a.pinned_version && a.pinned_version !== a.effective_version) {
+            out.push(`${a.agent_key}=${a.pinned_version}`);
+          }
+          return out;
+        }),
+    ),
+  ];
+  const activeApprovals = (providerPlugins.data?.items ?? []).flatMap((p) =>
+    p.active_eval_approval
+      ? [
+          {
+            id: p.active_eval_approval.id,
+            label: `${p.display_name || p.provider_id || p.spec} (${p.active_eval_approval.id})`,
+          },
+        ]
+      : [],
+  );
 
   const [verdictMode, setVerdictMode] = useState<EvalRunVerdictMode>("advisory");
   const [nextId, setNextId] = useState(3);
   const [arms, setArms] = useState<ArmDraft[]>([makeArm(1, "control"), makeArm(2, "candidate")]);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [submitError, setSubmitError] = useState<unknown>(null);
-  const [submitting, setSubmitting] = useState(false);
+
+  const start = useApiMutation({
+    toastError: false,
+    mutationFn: (payloadArms: EvalArmSpec[]) =>
+      api.agentEval.startEvalRun({
+        path: { suite: suiteId },
+        headers: { "X-OpenGent-Tenant": tenant },
+        body: {
+          verdict_mode: verdictMode,
+          arms: payloadArms,
+        },
+      }),
+    invalidate: [evalKeys.runs(tenant, suiteId)],
+    success: t("agentEval:startRun.started"),
+    onSuccess: (run) => onCreated(run),
+  });
+
+  const dirty =
+    verdictMode !== "advisory" ||
+    arms.length !== 2 ||
+    arms[0]?.arm_key !== "control" ||
+    arms[1]?.arm_key !== "candidate" ||
+    arms.some(
+      (a) =>
+        a.route_group_id !== "" ||
+        a.requested_model !== "" ||
+        a.agent_version !== "" ||
+        a.max_concurrency !== "1" ||
+        a.eval_approval_id !== "",
+    );
+  const guard = useDirtyGuard({ dirty, blocked: start.isPending, onClose });
 
   const updateArm = (armId: number, patch: Partial<ArmDraft>) => {
     setArms((prev) => prev.map((a) => (a.id === armId ? { ...a, ...patch } : a)));
@@ -87,7 +154,7 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
     setArms((prev) => (prev.length > 1 ? prev.filter((a) => a.id !== armId) : prev));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     for (const arm of arms) {
       if (!arm.arm_key.trim()) {
@@ -113,36 +180,18 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
       };
     });
 
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      const run = await api.agentEval.startEvalRun({
-        path: { suite: suiteId },
-        headers: { "X-OpenGent-Tenant": tenant },
-        body: {
-          verdict_mode: verdictMode,
-          arms: payloadArms,
-        },
-      });
-      await queryClient.invalidateQueries({ queryKey: evalKeys.runs(tenant, suiteId) });
-      toast.add({ type: "success", title: t("agentEval:startRun.started") });
-      onCreated(run);
-    } catch (err) {
-      setSubmitError(err);
-    } finally {
-      setSubmitting(false);
-    }
+    start.mutate(payloadArms);
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("agentEval:startRun.title")}</DialogTitle>
           <DialogDescription>{t("agentEval:startRun.description")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          {submitError ? <ErrorAlert error={submitError} /> : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {start.error ? <ErrorAlert error={start.error} /> : null}
           {validationError ? <FieldError>{validationError}</FieldError> : null}
 
           <Field>
@@ -218,10 +267,11 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
                       />
                     </Field>
                   </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field>
                       <FieldLabel>{t("agentEval:startRun.requestedModel")}</FieldLabel>
                       <Input
+                        list={modelSuggestions.length > 0 ? `${listId}-models` : undefined}
                         value={arm.requested_model}
                         onChange={(e) => updateArm(arm.id, { requested_model: e.target.value })}
                         placeholder={t("agentEval:startRun.requestedModelPlaceholder")}
@@ -230,6 +280,7 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
                     <Field>
                       <FieldLabel>{t("agentEval:startRun.agentVersion")}</FieldLabel>
                       <Input
+                        list={agentVersionSuggestions.length > 0 ? `${listId}-agents` : undefined}
                         value={arm.agent_version}
                         onChange={(e) => updateArm(arm.id, { agent_version: e.target.value })}
                         placeholder={t("agentEval:startRun.agentVersionPlaceholder")}
@@ -247,11 +298,58 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
                     </Field>
                     <Field>
                       <FieldLabel>{t("agentEval:startRun.evalApprovalId")}</FieldLabel>
-                      <Input
-                        value={arm.eval_approval_id}
-                        onChange={(e) => updateArm(arm.id, { eval_approval_id: e.target.value })}
-                        placeholder={t("agentEval:startRun.evalApprovalPlaceholder")}
+                      <OptionSelect
+                        label={`${t("agentEval:startRun.evalApprovalId")} #${idx + 1}`}
+                        value={
+                          arm.manual_approval
+                            ? APPROVAL_MANUAL
+                            : arm.eval_approval_id
+                              ? activeApprovals.some((a) => a.id === arm.eval_approval_id)
+                                ? arm.eval_approval_id
+                                : APPROVAL_MANUAL
+                              : APPROVAL_NONE
+                        }
+                        options={[
+                          { value: APPROVAL_NONE, label: t("agentEval:startRun.evalApprovalNone") },
+                          ...activeApprovals.map((a) => ({ value: a.id, label: a.label })),
+                          {
+                            value: APPROVAL_MANUAL,
+                            label: t("agentEval:startRun.evalApprovalManual"),
+                          },
+                        ]}
+                        onChange={(v) => {
+                          if (v === APPROVAL_NONE) {
+                            updateArm(arm.id, { eval_approval_id: "", manual_approval: false });
+                          } else if (v === APPROVAL_MANUAL) {
+                            updateArm(arm.id, { manual_approval: true });
+                          } else {
+                            updateArm(arm.id, { eval_approval_id: v, manual_approval: false });
+                          }
+                        }}
                       />
+                      {arm.manual_approval ||
+                      (arm.eval_approval_id !== "" &&
+                        !activeApprovals.some((a) => a.id === arm.eval_approval_id)) ? (
+                        <Input
+                          className="mt-1.5 font-mono text-xs"
+                          value={arm.eval_approval_id}
+                          onChange={(e) => updateArm(arm.id, { eval_approval_id: e.target.value })}
+                          placeholder={t("agentEval:startRun.evalApprovalPlaceholder")}
+                        />
+                      ) : activeApprovals.length === 0 ? (
+                        <FieldDescription className="text-xs">
+                          {t("agentEval:startRun.evalApprovalEmptyHint")}{" "}
+                          <Link
+                            to="/t/$tenantSlug/config/model-gateway"
+                            params={{ tenantSlug: tenant }}
+                            search={{ drawer: "magpie-plugins" }}
+                            className="font-medium text-primary underline underline-offset-3"
+                            onClick={onClose}
+                          >
+                            {t("agentEval:startRun.evalApprovalManageLink")}
+                          </Link>
+                        </FieldDescription>
+                      ) : null}
                     </Field>
                   </div>
                 </FieldGroup>
@@ -259,17 +357,38 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
             ))}
           </div>
 
+          {modelSuggestions.length > 0 ? (
+            <datalist id={`${listId}-models`}>
+              {modelSuggestions.map((slug) => (
+                <option key={slug} value={slug} />
+              ))}
+            </datalist>
+          ) : null}
+          {agentVersionSuggestions.length > 0 ? (
+            <datalist id={`${listId}-agents`}>
+              {agentVersionSuggestions.map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+          ) : null}
+
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={guard.requestClose}
+              disabled={start.isPending}
+            >
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" disabled={start.isPending}>
+              {start.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("agentEval:startRun.submit")}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

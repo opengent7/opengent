@@ -76,12 +76,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
             />
             <Label htmlFor="build-log-autoscroll">{t("logs.autoScroll")}</Label>
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={log.phase !== "ended" || text === ""}
-            onClick={download}
-          >
+          <Button variant="outline" size="sm" disabled={text === ""} onClick={download}>
             <DownloadIcon data-icon="inline-start" />
             {t("logs.download")}
           </Button>

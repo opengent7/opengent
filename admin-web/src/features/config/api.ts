@@ -18,10 +18,16 @@ export const configKeys = {
 
 const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
 
-export const instanceClassesQuery = (tenant: string) =>
+export const instanceClassesQuery = (tenant: string, projectId?: string) =>
   queryOptions({
-    queryKey: configKeys.classes(tenant),
-    queryFn: () => api.instanceClasses.list({ headers: tenantHeaders(tenant) }),
+    queryKey: projectId
+      ? ([...configKeys.classes(tenant), projectId] as const)
+      : configKeys.classes(tenant),
+    queryFn: () =>
+      api.instanceClasses.list({
+        query: projectId ? { project_id: projectId } : undefined,
+        headers: tenantHeaders(tenant),
+      }),
   });
 
 export const lifecyclePoliciesQuery = (tenant: string) =>

@@ -20,6 +20,7 @@ import {
 } from "~/components/ui/dropdown-menu";
 import { configKeys, instanceClassesQuery } from "~/features/config/api";
 import { InstanceClassDialog } from "~/features/config/components/InstanceClassDialog";
+import { useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber } from "~/lib/format";
@@ -29,6 +30,7 @@ type InstanceClassesPageProps = { tenant: string };
 
 export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const { t } = useTranslation(["config", "nav", "common", "machines"]);
+  const currentTenant = useCurrentTenant();
   const query = useQuery(instanceClassesQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [editing, setEditing] = useState<InstanceClass | "new" | null>(null);
@@ -46,7 +48,12 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
           memory_bytes: c.memory_bytes,
           disk_bytes: c.disk_bytes,
           sandbox_level: c.sandbox_level,
-          allowed_target_types: c.allowed_target_types as ("docker" | "kubernetes" | "ssh")[],
+          allowed_target_types: c.allowed_target_types as (
+            | "docker"
+            | "kubernetes"
+            | "ssh"
+            | "sandbox"
+          )[],
           allowed_project_ids: [],
           default: true,
         },
@@ -200,6 +207,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
         <InstanceClassDialog
           tenant={tenant}
           initial={editing === "new" ? null : editing}
+          minSandboxLevel={currentTenant?.security_policy.min_sandbox_level}
           onClose={() => setEditing(null)}
         />
       ) : null}

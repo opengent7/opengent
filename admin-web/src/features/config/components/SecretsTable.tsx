@@ -37,7 +37,7 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const needle = searchText.trim().toLowerCase();
   const remove = useApiMutation({
     mutationFn: (s: Secret) => api.secrets.delete({ path: { secret: s.id } }),
-    invalidate: [configKeys.secrets(tenant)],
+    invalidate: [configKeys.secrets(tenant), configKeys.providers(tenant)],
     success: t("config:secrets.deleted"),
   });
   // 指定 project_id 时接口返回该项目可用的全部密钥（含租户级），这里只列本作用域的。

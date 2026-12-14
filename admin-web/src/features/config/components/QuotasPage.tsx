@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { FolderKanbanIcon, UsersIcon } from "lucide-react";
+import { FolderKanbanIcon, RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -18,6 +18,12 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import {
@@ -43,6 +49,7 @@ import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { membersPageQuery } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 type Usage = components["schemas"]["QuotaUsage"];
 type TenantScopedProps = { tenant: string };
@@ -163,11 +170,18 @@ function usageColumns(
 
 function ProjectQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
+  const [qText, setQText] = useState("");
+  const needle = qText.trim().toLowerCase();
   const projects = useQuery(tenantProjectsQuery(tenant));
   const active = (projects.data ?? []).filter((p) => p.status === "active");
-  const quotas = useQueries({ queries: active.map((p) => projectQuotaQuery(tenant, p.id)) });
+  const visible = needle
+    ? active.filter(
+        (p) => p.name.toLowerCase().includes(needle) || p.slug.toLowerCase().includes(needle),
+      )
+    : active;
+  const quotas = useQueries({ queries: visible.map((p) => projectQuotaQuery(tenant, p.id)) });
   const [editing, setEditing] = useState<Row | null>(null);
-  const rows: Row[] = active.map((p, i) => ({
+  const rows: Row[] = visible.map((p, i) => ({
     id: p.id,
     name: p.name,
     limits: quotas[i]?.data?.limits,
@@ -197,7 +211,51 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
           isPending={projects.isPending}
           error={projects.error ?? quotas.find((q) => q.error)?.error}
           getRowId={(r) => r.id}
-          empty={{ icon: FolderKanbanIcon, title: t("config:quotas.noProjects") }}
+          toolbar={
+            <>
+              <InputGroup className="w-64">
+                <InputGroupInput
+                  placeholder={t("config:quotas.searchProjects")}
+                  aria-label={t("config:quotas.searchProjects")}
+                  value={qText}
+                  onChange={(e) => setQText(e.target.value)}
+                />
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                {qText ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      size="icon-xs"
+                      aria-label={t("common:actions.clear")}
+                      onClick={() => setQText("")}
+                    >
+                      <XIcon />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                ) : null}
+              </InputGroup>
+              {needle ? (
+                <Button variant="ghost" size="sm" onClick={() => setQText("")}>
+                  <RotateCcwIcon data-icon="inline-start" />
+                  {t("common:actions.resetFilters")}
+                </Button>
+              ) : null}
+            </>
+          }
+          empty={
+            needle
+              ? {
+                  icon: SearchIcon,
+                  title: t("common:table.noMatch"),
+                  action: (
+                    <Button variant="outline" size="sm" onClick={() => setQText("")}>
+                      {t("common:actions.resetFilters")}
+                    </Button>
+                  ),
+                }
+              : { icon: FolderKanbanIcon, title: t("config:quotas.noProjects") }
+          }
         />
       </CardContent>
       {editing ? (
@@ -224,14 +282,16 @@ function ProjectQuotas({ tenant }: TenantScopedProps) {
 function MemberQuotas({ tenant }: TenantScopedProps) {
   const { t } = useTranslation(["config", "common"]);
   const [cursor, setCursor] = useState<string | undefined>();
+  const [qText, setQText] = useState("");
+  const q = useDebouncedValue(qText.trim(), 250) || undefined;
   const tenantQuota = useQuery(tenantQuotaQuery(tenant));
-  const members = useQuery(membersPageQuery(tenant, cursor));
+  const members = useQuery(membersPageQuery(tenant, cursor, q));
   const pagination = useCursorPage(
     cursor,
     setCursor,
     members.data?.next_page_token,
     members.isPlaceholderData,
-    { list: "member_quotas", tenant },
+    { list: "member_quotas", tenant, q: q ?? "" },
   );
   const active = (members.data?.items ?? []).filter((m) => m.status === "active");
   const quotas = useQueries({ queries: active.map((m) => memberQuotaQuery(tenant, m.user_id)) });
@@ -260,6 +320,11 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
       setEditing(rows.find((x) => x.id === r.id) ?? null),
     ),
   ];
+  const filtered = Boolean(qText.trim() || q);
+  const reset = () => {
+    setQText("");
+    setCursor(undefined);
+  };
   return (
     <Card>
       <CardHeader>
@@ -270,10 +335,58 @@ function MemberQuotas({ tenant }: TenantScopedProps) {
           columns={columns}
           data={members.data ? rows : undefined}
           isPending={members.isPending}
-          error={members.error ?? quotas.find((q) => q.error)?.error}
+          isRefreshing={members.isFetching && !members.isPending}
+          error={members.error ?? quotas.find((item) => item.error)?.error}
           getRowId={(r) => r.id}
           pagination={pagination}
-          empty={{ icon: UsersIcon, title: t("config:quotas.noMembers") }}
+          toolbar={
+            <>
+              <InputGroup className="w-64">
+                <InputGroupInput
+                  placeholder={t("config:quotas.searchMembers")}
+                  aria-label={t("config:quotas.searchMembers")}
+                  value={qText}
+                  onChange={(e) => {
+                    setQText(e.target.value);
+                    setCursor(undefined);
+                  }}
+                />
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                {qText ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      size="icon-xs"
+                      aria-label={t("common:actions.clear")}
+                      onClick={reset}
+                    >
+                      <XIcon />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                ) : null}
+              </InputGroup>
+              {filtered ? (
+                <Button variant="ghost" size="sm" onClick={reset}>
+                  <RotateCcwIcon data-icon="inline-start" />
+                  {t("common:actions.resetFilters")}
+                </Button>
+              ) : null}
+            </>
+          }
+          empty={
+            filtered
+              ? {
+                  icon: SearchIcon,
+                  title: t("common:table.noMatch"),
+                  action: (
+                    <Button variant="outline" size="sm" onClick={reset}>
+                      {t("common:actions.resetFilters")}
+                    </Button>
+                  ),
+                }
+              : { icon: UsersIcon, title: t("config:quotas.noMembers") }
+          }
         />
       </CardContent>
       {editing ? (

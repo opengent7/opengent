@@ -126,6 +126,13 @@ it("counts only ready targets matching the selected allowed_target_types for non
     items: [
       { id: "tgt_k8s", name: "K8s", type: "kubernetes", status: "ready" },
       { id: "tgt_sb", name: "SB", type: "sandbox", status: "ready" },
+      {
+        id: "tgt_docker_kata",
+        name: "Docker Kata",
+        type: "docker",
+        status: "ready",
+        min_sandbox_level: "kata",
+      },
     ],
   } as never);
   vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
@@ -166,4 +173,26 @@ it("displays server error inline inside the dialog when saving fails", async () 
   await user.click(dialog.getByRole("button", { name: "保存" }));
 
   expect(await dialog.findByText(/req_icl_409/)).toBeVisible();
+});
+
+it("enforces tenant minSandboxLevel by disabling weaker sandbox levels and SSH", async () => {
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassDialog
+        tenant="acme"
+        initial={null}
+        minSandboxLevel="gvisor"
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByRole("button", { name: "standard" })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: "gvisor" })).toHaveAttribute("aria-pressed", "true");
+  expect(dialog.getByRole("checkbox", { name: "SSH" })).toHaveAttribute("aria-disabled", "true");
 });

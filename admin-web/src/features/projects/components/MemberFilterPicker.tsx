@@ -3,7 +3,11 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
-import { tenantMemberSearchQuery, useMemberNames } from "~/features/projects/api";
+import {
+  projectMemberSearchQuery,
+  tenantMemberSearchQuery,
+  useMemberNames,
+} from "~/features/projects/api";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { cn } from "~/lib/utils";
 
@@ -11,6 +15,7 @@ const ALL = "__all__";
 
 type MemberFilterPickerProps = {
   tenant: string;
+  projectId?: string;
   label: string;
   allLabel: string;
   value?: string;
@@ -22,6 +27,7 @@ type MemberFilterPickerProps = {
 
 export function MemberFilterPicker({
   tenant,
+  projectId,
   label,
   allLabel,
   value,
@@ -33,11 +39,17 @@ export function MemberFilterPicker({
   const { t } = useTranslation("common");
   const [search, setSearch] = useState("");
   const q = useDebouncedValue(search.trim());
-  const results = useQuery({
+  const tenantResults = useQuery({
     ...tenantMemberSearchQuery(tenant, q),
-    enabled: Boolean(tenant),
+    enabled: Boolean(tenant) && !projectId,
     placeholderData: keepPreviousData,
   });
+  const projectResults = useQuery({
+    ...projectMemberSearchQuery(tenant, projectId ?? "", q),
+    enabled: Boolean(tenant) && Boolean(projectId),
+    placeholderData: keepPreviousData,
+  });
+  const results = projectId ? projectResults : tenantResults;
   const extra = extraOptions.find((o) => o.value === value);
   const names = useMemberNames(tenant, extra ? [] : [value]);
   const options: SearchPickerOption[] = [

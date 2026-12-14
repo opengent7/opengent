@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -28,7 +29,8 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
-import { configKeys } from "~/features/config/api";
+import { configKeys, secretsQuery } from "~/features/config/api";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -53,7 +55,16 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
   );
   const [name, setName] = useState(initial?.name ?? "");
   const [baseURL, setBaseURL] = useState(initial?.base_url ?? "");
+  const [keySource, setKeySource] = useState<"inline" | "secret">("inline");
   const [apiKey, setApiKey] = useState("");
+  const [secretId, setSecretId] = useState(initial?.secret_id ?? "");
+  const secrets = useQuery({
+    ...secretsQuery(tenant, { scope: "tenant" }),
+    retry: false,
+  });
+  const apiKeySecrets = (secrets.data?.items ?? []).filter(
+    (s) => s.scope === "tenant" && s.type === "api_key",
+  );
   const [models, setModels] = useState<Model[]>(initial?.models ?? [{ slug: "", name: "" }]);
   const [projects, setProjects] = useState<string[]>(initial?.allowed_project_ids ?? []);
   const [scopeValid, setScopeValid] = useState(true);
@@ -65,12 +76,10 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     .filter((m) => m.slug.trim() !== "")
     .map((m) => ({ slug: m.slug.trim(), name: m.name?.trim() || undefined }));
   const urlValid = baseURL === "" || /^https?:\/\/\S+$/.test(baseURL);
+  const credentialValid =
+    keySource === "secret" ? secretId !== "" : initial !== null || apiKey !== "";
   const valid =
-    name.trim() !== "" &&
-    urlValid &&
-    cleaned.length > 0 &&
-    (initial !== null || apiKey !== "") &&
-    scopeValid;
+    name.trim() !== "" && urlValid && cleaned.length > 0 && credentialValid && scopeValid;
   const save = useApiMutation({
     mutationFn: () => {
       const body = {
@@ -78,7 +87,9 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
         base_url: initial ? baseURL : baseURL || undefined,
         models: cleaned,
         allowed_project_ids: projects,
-        api_key: apiKey || undefined,
+        ...(keySource === "secret"
+          ? { secret_id: secretId || undefined }
+          : { api_key: apiKey || undefined }),
         credential_mode: mode,
       };
       return initial
@@ -101,7 +112,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     type !== initialType ||
     name !== (initial?.name ?? "") ||
     baseURL !== (initial?.base_url ?? "") ||
-    apiKey !== "" ||
+    (keySource === "inline" ? apiKey !== "" : secretId !== (initial?.secret_id ?? "")) ||
     mode !== (initial?.credential_mode ?? "substitute") ||
     JSON.stringify(models) !== JSON.stringify(initial?.models ?? [{ slug: "", name: "" }]) ||
     JSON.stringify(projects) !== JSON.stringify(initial?.allowed_project_ids ?? []);
@@ -180,24 +191,68 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
               />
             </Field>
             <Field>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="provider-key">
-                  {t("config:providers.fields.apiKey")}
-                </FieldLabel>
-                <HelpTip content={t("config:providers.apiKeyHelp")} />
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="provider-key">
+                    {t("config:providers.fields.apiKey")}
+                  </FieldLabel>
+                  <HelpTip content={t("config:providers.apiKeyHelp")} />
+                </div>
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  aria-label={t("config:providers.keySource.label")}
+                  value={[keySource]}
+                  onValueChange={(v) => {
+                    const next = v[0];
+                    if (next === "inline" || next === "secret") setKeySource(next);
+                  }}
+                >
+                  <ToggleGroupItem value="inline">
+                    {t("config:providers.keySource.inline")}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="secret">
+                    {t("config:providers.keySource.secret")}
+                  </ToggleGroupItem>
+                </ToggleGroup>
               </div>
-              <Input
-                id="provider-key"
-                type="password"
-                autoComplete="off"
-                placeholder={
-                  initial
-                    ? t("config:secrets.keepValue", { last4: initial.api_key_last4 })
-                    : undefined
-                }
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
+              {keySource === "inline" ? (
+                <Input
+                  id="provider-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={
+                    initial
+                      ? t("config:secrets.keepValue", { last4: initial.api_key_last4 })
+                      : undefined
+                  }
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                />
+              ) : apiKeySecrets.length > 0 ? (
+                <OptionSelect
+                  label={t("config:providers.keySource.selectLabel")}
+                  value={secretId || undefined}
+                  placeholder={t("config:providers.keySource.selectPlaceholder")}
+                  options={apiKeySecrets.map((s) => ({
+                    value: s.id,
+                    label: s.last4 ? `${s.name} (****${s.last4})` : s.name,
+                  }))}
+                  onChange={setSecretId}
+                />
+              ) : (
+                <FieldDescription>
+                  {t("config:providers.keySource.empty")}{" "}
+                  <Link
+                    to="/t/$tenantSlug/config/secrets"
+                    params={{ tenantSlug: tenant }}
+                    className="font-medium text-primary underline underline-offset-3"
+                    onClick={onClose}
+                  >
+                    {t("config:providers.keySource.goSecrets")}
+                  </Link>
+                </FieldDescription>
+              )}
             </Field>
             <Field>
               <div className="flex items-center gap-1.5">

@@ -18,6 +18,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { PageHeader } from "~/components/PageHeader";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -52,8 +53,10 @@ import {
 import { EgressRuleDialog } from "~/features/config/components/EgressRuleDialog";
 import { EgressRulesTable } from "~/features/config/components/EgressRulesTable";
 import { classifyTarget } from "~/features/config/egress";
+import { instancesQuery } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
@@ -228,18 +231,47 @@ function Presets({ tenant }: PresetsProps) {
 function Blocks({ tenant, search, set }: BlocksProps) {
   const { t } = useTranslation(["config", "common"]);
   const { localDateTimeToRFC3339 } = useTimeZoneFormats();
-  const [allowBlock, setAllowBlock] = useState<{ target: string; ports?: string } | null>(null);
-  const instanceFilter = useSyncedDebouncedFilter(search.instance, (v) =>
-    set({ instance: v, cursor: undefined }),
-  );
+  const [allowBlock, setAllowBlock] = useState<{
+    target: string;
+    ports?: string;
+    projectId?: string;
+  } | null>(null);
+  const [instanceSearch, setInstanceSearch] = useState("");
+  const debouncedInstanceSearch = useDebouncedValue(instanceSearch.trim(), 250);
+  const instances = useQuery(instancesQuery(tenant, { q: debouncedInstanceSearch || undefined }));
+  const instanceItems = instances.data?.items ?? [];
+  const instanceById = new Map(instanceItems.map((inst) => [inst.id, inst]));
+  const ALL_INSTANCES = "__all__";
+  const instanceNeedle = instanceSearch.trim();
+  const instanceOptions: SearchPickerOption[] = [
+    ...(!instanceNeedle ? [{ value: ALL_INSTANCES, label: t("config:egress.allInstances") }] : []),
+    ...instanceItems.map((inst) => ({
+      value: inst.id,
+      label: `${inst.name} (${inst.id})`,
+    })),
+  ];
+  if (
+    instanceNeedle &&
+    !instanceOptions.some((o) => o.value.toLowerCase() === instanceNeedle.toLowerCase())
+  ) {
+    instanceOptions.push({ value: instanceNeedle, label: instanceNeedle });
+  }
+  const selectedInstanceOption: SearchPickerOption | null = search.instance
+    ? {
+        value: search.instance,
+        label: instanceById.get(search.instance)
+          ? `${instanceById.get(search.instance)!.name} (${search.instance})`
+          : search.instance,
+      }
+    : null;
   const hostFilter = useSyncedDebouncedFilter(search.host, (v) =>
     set({ host: v, cursor: undefined }),
   );
   const hasFilters = Boolean(
-    instanceFilter.text.trim() || hostFilter.text.trim() || search.since || search.until,
+    search.instance || hostFilter.text.trim() || search.since || search.until,
   );
   const resetFilters = () => {
-    instanceFilter.clear();
+    setInstanceSearch("");
     hostFilter.clear();
     set({
       instance: undefined,
@@ -326,6 +358,7 @@ function Blocks({ tenant, search, set }: BlocksProps) {
               setAllowBlock({
                 target,
                 ports: row.original.port > 0 ? String(row.original.port) : undefined,
+                projectId: row.original.project_id || undefined,
               })
             }
           >
@@ -349,26 +382,29 @@ function Blocks({ tenant, search, set }: BlocksProps) {
         pagination={pagination}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-56">
-              <InputGroupInput
-                className="font-mono"
-                placeholder={t("config:egress.searchInstance")}
-                aria-label={t("config:egress.searchInstance")}
-                value={instanceFilter.text}
-                onChange={(e) => instanceFilter.onChange(e.target.value)}
+            <div className="w-56">
+              <SearchPicker
+                label={t("config:egress.fields.instance")}
+                placeholder={t("config:egress.allInstances")}
+                searchPlaceholder={t("config:egress.searchInstance")}
+                value={selectedInstanceOption}
+                options={instanceOptions}
+                search={instanceSearch}
+                onSearchChange={setInstanceSearch}
+                onChange={(o) => {
+                  setInstanceSearch("");
+                  set({
+                    instance: o.value === ALL_INSTANCES ? undefined : o.value,
+                    cursor: undefined,
+                  });
+                }}
+                loading={instances.isFetching}
+                error={instances.error}
+                onRetry={() => void instances.refetch()}
+                truncated={Boolean(instances.data?.next_page_token)}
+                emptyText={t("config:egress.instanceEmpty")}
               />
-              {instanceFilter.text ? (
-                <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label={t("common:actions.clear")}
-                    onClick={instanceFilter.clear}
-                  >
-                    <XIcon />
-                  </InputGroupButton>
-                </InputGroupAddon>
-              ) : null}
-            </InputGroup>
+            </div>
             <InputGroup className="w-56">
               <InputGroupInput
                 placeholder={t("config:egress.searchHost")}
@@ -434,6 +470,7 @@ function Blocks({ tenant, search, set }: BlocksProps) {
       {allowBlock ? (
         <EgressRuleDialog
           tenant={tenant}
+          initialProjectId={allowBlock.projectId}
           initialTarget={allowBlock.target}
           initialPorts={allowBlock.ports}
           onClose={() => setAllowBlock(null)}

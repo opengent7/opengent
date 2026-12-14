@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { InboxIcon, TriangleAlertIcon } from "lucide-react";
+import { InboxIcon, RotateCcwIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,8 +9,9 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FilterSelect } from "~/components/FilterSelect";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -55,27 +56,50 @@ type EgressRequestsTableProps = {
 };
 
 export function EgressRequestsTable(props: EgressRequestsTableProps) {
-  const scopeKey = `${props.tenant}\u0000${props.projectId ?? ""}\u0000${props.status}`;
-  return <EgressRequestsTableContent key={scopeKey} {...props} />;
+  return <EgressRequestsScope key={`${props.tenant}\u0000${props.projectId ?? ""}`} {...props} />;
 }
+
+function EgressRequestsScope(props: EgressRequestsTableProps) {
+  const [selectedProjectId, setSelectedProjectId] = useState<string | undefined>(undefined);
+  const effectiveProjectId = props.projectId ?? selectedProjectId;
+  const scopeKey = `${props.tenant}\u0000${effectiveProjectId ?? ""}\u0000${props.status}`;
+  return (
+    <EgressRequestsTableContent
+      key={scopeKey}
+      {...props}
+      selectedProjectId={selectedProjectId}
+      onSelectedProjectIdChange={setSelectedProjectId}
+    />
+  );
+}
+
+type EgressRequestsTableContentProps = EgressRequestsTableProps & {
+  selectedProjectId?: string;
+  onSelectedProjectIdChange: (projectId?: string) => void;
+};
 
 function EgressRequestsTableContent({
   tenant,
   status,
   onStatusChange,
   projectId,
+  selectedProjectId,
+  onSelectedProjectIdChange,
   canDecide,
-}: EgressRequestsTableProps) {
+}: EgressRequestsTableContentProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
-  const query = useQuery(egressRequestsQuery(tenant, { status, project_id: projectId }, cursor));
+  const effectiveProjectId = projectId ?? selectedProjectId;
+  const query = useQuery(
+    egressRequestsQuery(tenant, { status, project_id: effectiveProjectId }, cursor),
+  );
   const pagination = useCursorPage(
     cursor,
     setCursor,
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "egress_requests", tenant, status, projectId },
+    { list: "egress_requests", tenant, status, projectId: effectiveProjectId },
   );
   const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useMemberNames(
@@ -165,9 +189,7 @@ function EgressRequestsTableContent({
           ) : null
         ) : (
           <div className="flex flex-col">
-            <Badge variant={row.original.status === "approved" ? "secondary" : "destructive"}>
-              {t(`config:egress.statuses.${row.original.status}`)}
-            </Badge>
+            <StatusBadge kind="approvalRequest" status={row.original.status} className="w-fit" />
             {row.original.decision_reason ? (
               <span className="text-muted-foreground">{row.original.decision_reason}</span>
             ) : null}
@@ -186,21 +208,59 @@ function EgressRequestsTableContent({
         getRowId={(r) => r.id}
         pagination={pagination}
         toolbar={
-          <ToggleGroup
-            variant="outline"
-            size="sm"
-            aria-label={t("config:egress.fields.status")}
-            value={[status]}
-            onValueChange={(v) => v[0] && onStatusChange(v[0] as RequestStatus)}
-          >
-            {(["pending", "approved", "rejected"] as const).map((s) => (
-              <ToggleGroupItem key={s} value={s}>
-                {t(`config:egress.statuses.${s}`)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <div className="flex flex-wrap items-center gap-2">
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("config:egress.fields.status")}
+              value={[status]}
+              onValueChange={(v) => v[0] && onStatusChange(v[0] as RequestStatus)}
+            >
+              {(["pending", "approved", "rejected"] as const).map((s) => (
+                <ToggleGroupItem key={s} value={s}>
+                  {t(`config:egress.statuses.${s}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {!projectId && (projects.data?.length ?? 0) > 0 ? (
+              <FilterSelect
+                label={t("config:egress.fields.scope")}
+                allLabel={t("config:egress.allProjects")}
+                value={selectedProjectId}
+                options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+                onChange={(v) => onSelectedProjectIdChange(v)}
+              />
+            ) : null}
+            {!projectId && selectedProjectId ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onSelectedProjectIdChange(undefined)}
+              >
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </div>
         }
-        empty={{ icon: InboxIcon, title: t(`config:egress.noRequests.${status}`) }}
+        empty={
+          !projectId && selectedProjectId
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onSelectedProjectIdChange(undefined)}
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: InboxIcon, title: t(`config:egress.noRequests.${status}`) }
+        }
       />
       {deciding ? (
         <DecisionDialog
@@ -217,15 +277,41 @@ function EgressRequestsTableContent({
 
 function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDialogProps) {
   const { t } = useTranslation(["config", "common"]);
+  const { timeZone, localDateTimeToRFC3339, rfc3339ToLocalDateTime } = useTimeZoneFormats();
   const original = req.domain || req.cidr;
+  const initialExpires = rfc3339ToLocalDateTime(req.expires_at);
   const [target, setTarget] = useState(original);
   const [portsText, setPortsText] = useState(req.ports.join(", "));
+  const [expires, setExpires] = useState(initialExpires);
   const [toTenant, setToTenant] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<unknown>(null);
   const kindOf = classifyTarget(target);
   const ports = parsePorts(portsText);
-  const valid = kind === "reject" ? reason.trim() !== "" : kindOf !== null && ports !== null;
+  const expiresUnchanged = expires === initialExpires;
+  const expiresAt = expiresUnchanged ? req.expires_at : localDateTimeToRFC3339(expires);
+  const invalidExpires = !expiresUnchanged && expires !== "" && expiresAt === undefined;
+  const reqExpiresMs = req.expires_at ? Date.parse(req.expires_at) : Number.NaN;
+  const [openedAt] = useState(() => Date.now());
+  const reqExpired = Number.isFinite(reqExpiresMs) && reqExpiresMs <= openedAt;
+  const expiresMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+  const expandsExpires =
+    !expiresUnchanged &&
+    Number.isFinite(reqExpiresMs) &&
+    (!expiresAt || (Number.isFinite(expiresMs) && expiresMs > reqExpiresMs));
+  const expiresInPast =
+    !expiresUnchanged && !expandsExpires && Number.isFinite(expiresMs) && expiresMs <= openedAt;
+  const expiresError = invalidExpires
+    ? t("config:egress.invalidDateTime")
+    : expandsExpires
+      ? t("config:egress.expiresExpandError")
+      : expiresInPast
+        ? t("config:egress.expiresPastError")
+        : null;
+  const valid =
+    kind === "reject"
+      ? reason.trim() !== ""
+      : kindOf !== null && ports !== null && !reqExpired && expiresError === null;
   const decide = useApiMutation({
     mutationFn: () =>
       kind === "reject"
@@ -239,6 +325,7 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
               domain: kindOf === "domain" ? target.trim() : undefined,
               cidr: kindOf === "cidr" ? target.trim() : undefined,
               ports: ports && ports.length > 0 ? ports : undefined,
+              expires_at: expiresAt,
               to_tenant: toTenant,
             },
           }),
@@ -249,7 +336,10 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
   const dirty =
     kind === "reject"
       ? reason.trim() !== ""
-      : target !== original || portsText !== req.ports.join(", ") || toTenant;
+      : target !== original ||
+        portsText !== req.ports.join(", ") ||
+        expires !== initialExpires ||
+        toTenant;
   const guard = useDirtyGuard({ dirty, blocked: decide.isPending, onClose });
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
@@ -267,6 +357,12 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
           <p className="rounded-md bg-muted p-2 text-xs">{req.reason}</p>
           {kind === "approve" ? (
             <>
+              {reqExpired ? (
+                <Alert variant="destructive">
+                  <TriangleAlertIcon />
+                  <AlertDescription>{t("config:egress.requestExpiredWarning")}</AlertDescription>
+                </Alert>
+              ) : null}
               {req.private ? (
                 <Alert variant="destructive">
                   <TriangleAlertIcon />
@@ -286,16 +382,36 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
                   <FieldError>{t("config:egress.invalidTarget")}</FieldError>
                 ) : null}
               </Field>
-              <Field data-invalid={ports === null}>
-                <FieldLabel htmlFor="approve-ports">{t("config:egress.fields.ports")}</FieldLabel>
-                <Input
-                  id="approve-ports"
-                  placeholder="80, 443"
-                  value={portsText}
-                  onChange={(e) => setPortsText(e.target.value)}
-                />
-                {ports === null ? <FieldError>{t("config:egress.invalidPorts")}</FieldError> : null}
-              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field data-invalid={ports === null}>
+                  <FieldLabel htmlFor="approve-ports">{t("config:egress.fields.ports")}</FieldLabel>
+                  <Input
+                    id="approve-ports"
+                    placeholder="80, 443"
+                    value={portsText}
+                    onChange={(e) => setPortsText(e.target.value)}
+                  />
+                  {ports === null ? (
+                    <FieldError>{t("config:egress.invalidPorts")}</FieldError>
+                  ) : null}
+                </Field>
+                <Field data-invalid={expiresError !== null}>
+                  <FieldLabel htmlFor="approve-expires">
+                    {t("config:egress.fields.expires")}
+                  </FieldLabel>
+                  <Input
+                    id="approve-expires"
+                    type="datetime-local"
+                    max={initialExpires || undefined}
+                    value={expires}
+                    onChange={(e) => setExpires(e.target.value)}
+                  />
+                  <FieldDescription>
+                    {t("config:egress.expiresTimeZoneHelp", { timeZone })}
+                  </FieldDescription>
+                  {expiresError ? <FieldError>{expiresError}</FieldError> : null}
+                </Field>
+              </div>
               <Field orientation="horizontal">
                 <Switch id="approve-tenant" checked={toTenant} onCheckedChange={setToTenant} />
                 <FieldLabel htmlFor="approve-tenant">{t("config:egress.toTenant")}</FieldLabel>

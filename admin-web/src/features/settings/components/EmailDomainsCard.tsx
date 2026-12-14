@@ -11,7 +11,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Empty, EmptyHeader, EmptyTitle } from "~/components/ui/empty";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
@@ -50,6 +50,9 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
       setFeedback({ id: row.id, error });
     }
   };
+  const trimmedDomain = domain.trim().toLowerCase();
+  const domainValid = domainSchema.safeParse(trimmedDomain).success;
+  const domainInvalid = trimmedDomain !== "" && !domainValid;
   return (
     <Card>
       <CardHeader>
@@ -57,23 +60,21 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
       </CardHeader>
       <CardContent className="flex flex-col gap-5">
         <FieldGroup>
-          <Field>
+          <Field data-invalid={domainInvalid}>
             <FieldLabel htmlFor="email-domain">{t("settings:domains.domain")}</FieldLabel>
             <div className="flex gap-2">
               <Input
                 id="email-domain"
                 value={domain}
+                aria-invalid={domainInvalid}
                 placeholder={t("settings:domains.placeholder")}
                 onChange={(e) => setDomain(e.target.value)}
               />
               <Button
-                disabled={
-                  !domainSchema.safeParse(domain.trim().toLowerCase()).success ||
-                  mutations.add.isPending
-                }
+                disabled={!domainValid || mutations.add.isPending}
                 onClick={async () => {
                   try {
-                    await mutations.add.mutateAsync(domain.trim().toLowerCase());
+                    await mutations.add.mutateAsync(trimmedDomain);
                     setDomain("");
                   } catch {
                     /* Mutation displays the API error. */
@@ -83,6 +84,7 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
                 {t("common:actions.add")}
               </Button>
             </div>
+            {domainInvalid ? <FieldError>{t("settings:domains.invalid")}</FieldError> : null}
             {mutations.add.error ? <ErrorAlert error={mutations.add.error} /> : null}
           </Field>
         </FieldGroup>

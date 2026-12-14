@@ -15,6 +15,7 @@ export const Route = createFileRoute("/_app/account/llm-usage")({
     to: z.string().optional().catch(undefined),
     granularity: z.enum(LLM_GRANULARITIES).optional().catch(undefined),
     model: z.string().optional().catch(undefined),
+    virtual_key: z.string().optional().catch(undefined),
     status: z.enum(LLM_REQUEST_STATUSES).optional().catch(undefined),
     error_class: z.enum(LLM_ERROR_CLASSES).optional().catch(undefined),
     retried: z.boolean().optional().catch(undefined),

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -14,7 +14,7 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import { Field, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
@@ -39,7 +39,15 @@ function parseNonNegNumber(raw: string, integer: boolean): number | null {
   return integer ? Math.trunc(n) : n;
 }
 
-export function ProjectLlmBudgetCard({ tenant, project }: { tenant: string; project: Project }) {
+export function ProjectLlmBudgetCard({
+  tenant,
+  project,
+  onDirtyChange,
+}: {
+  tenant: string;
+  project: Project;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { t } = useTranslation(["projects", "common"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
   const budgetQuery = useQuery(projectLlmBudgetQuery(tenant, project.id));
@@ -65,6 +73,7 @@ export function ProjectLlmBudgetCard({ tenant, project }: { tenant: string; proj
           projectId={project.id}
           budget={budgetQuery.data}
           canEdit={canEdit}
+          onDirtyChange={onDirtyChange}
         />
       ) : (
         <CardContent className="flex justify-center py-6">
@@ -80,11 +89,13 @@ function ProjectLlmBudgetForm({
   projectId,
   budget,
   canEdit,
+  onDirtyChange,
 }: {
   tenant: string;
   projectId: string;
   budget: ProjectLlmBudget;
   canEdit: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t, i18n } = useTranslation(["projects", "common"]);
   const id = useId();
@@ -103,6 +114,11 @@ function ProjectLlmBudgetForm({
     usdDaily.trim() !== initialDaily ||
     usdMonthly.trim() !== initialMonthly ||
     tokensDaily.trim() !== initialTokens;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const save = useApiMutation({
     mutationFn: () => {
@@ -123,6 +139,16 @@ function ProjectLlmBudgetForm({
     },
     invalidate: [projectKeys.llmBudget(tenant, projectId)],
     success: t("projects:llmBudget.saved"),
+    onSuccess: (updated) => {
+      setUsdDaily(updated.budget_usd_daily !== undefined ? String(updated.budget_usd_daily) : "");
+      setUsdMonthly(
+        updated.budget_usd_monthly !== undefined ? String(updated.budget_usd_monthly) : "",
+      );
+      setTokensDaily(
+        updated.budget_tokens_daily !== undefined ? String(updated.budget_tokens_daily) : "",
+      );
+      setValidationError(null);
+    },
   });
 
   const meters = [
@@ -250,7 +276,7 @@ function ProjectLlmBudgetForm({
             />
           </Field>
         </div>
-        {validationError ? <p className="text-xs text-destructive">{validationError}</p> : null}
+        {validationError ? <FieldError>{validationError}</FieldError> : null}
       </CardContent>
       {canEdit ? (
         <CardFooter className="justify-end border-t pt-4">

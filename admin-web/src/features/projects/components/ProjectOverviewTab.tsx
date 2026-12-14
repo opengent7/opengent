@@ -1,5 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -29,9 +30,19 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Project = components["schemas"]["Project"];
 
-type ProjectOverviewTabProps = { tenant: string; project: Project };
+type ProjectOverviewTabProps = {
+  tenant: string;
+  project: Project;
+  onDirtyChange?: (dirty: boolean) => void;
+  onModelDefaultsDirtyChange?: (dirty: boolean) => void;
+};
 
-export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps) {
+export function ProjectOverviewTab({
+  tenant,
+  project,
+  onDirtyChange,
+  onModelDefaultsDirtyChange,
+}: ProjectOverviewTabProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common"]);
   const canAdmin = useCan("project.create");
@@ -49,8 +60,14 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
     mutationFn: (v: Values) => api.projects.update({ path: { project: project.id }, body: v }),
     invalidate: [projectKeys.list(tenant)],
     success: t("projects:updated"),
+    toastError: false,
   });
   const { errors, isDirty } = form.formState;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,6 +121,7 @@ export function ProjectOverviewTab({ tenant, project }: ProjectOverviewTabProps)
         key={JSON.stringify(project.model_gateway_defaults ?? {})}
         tenant={tenant}
         project={project}
+        onDirtyChange={onModelDefaultsDirtyChange}
       />
       {canAdmin ? (
         <Card className="ring-destructive/40">

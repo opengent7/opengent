@@ -231,6 +231,25 @@ export function PolicySimulatorSheet({
                 onChange={(e) => setModelSlug(e.target.value)}
                 placeholder={t("policies.simulator.modelSlugPlaceholder")}
               />
+              {routeGroups.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("policies.simulator.modelSlugQuickPick")}
+                  </span>
+                  {[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
+                    (slug) => (
+                      <button
+                        key={slug}
+                        type="button"
+                        onClick={() => setModelSlug(slug)}
+                        className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-muted"
+                      >
+                        {slug}
+                      </button>
+                    ),
+                  )}
+                </div>
+              ) : null}
             </div>
 
             {canManage && projects.length > 0 ? (
@@ -308,6 +327,11 @@ export function PolicySimulatorSheet({
                   onChange={(e) => setRouteGroupId(e.target.value)}
                   placeholder={t("policies.simulator.routeGroupIdPlaceholder")}
                 />
+                {!canManage ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {t("policies.simulator.routeGroupReadOnlyHint")}
+                  </p>
+                ) : null}
               </div>
             )}
 

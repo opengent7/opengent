@@ -99,7 +99,7 @@ it("renders the Dockerfile preview while editing and creates a tenant image", as
   expect(preview).toHaveTextContent("FROM base");
 
   await user.type(screen.getByLabelText("名称"), "Java 21");
-  await user.type(screen.getByLabelText("Key"), "java-21");
+  expect(screen.getByLabelText("Key")).toHaveValue("java-21");
   await user.type(screen.getByLabelText("系统包（apt）"), "postgresql-client");
   await user.click(screen.getByRole("button", { name: "添加变量" }));
   await user.type(screen.getByLabelText("第 1 个变量的名称"), "PGCONNECT_TIMEOUT");
@@ -144,6 +144,7 @@ it("blocks invalid input on the client and lists server violations in the previe
   const create = vi.spyOn(api.customImages, "create");
   setup();
   await user.type(screen.getByLabelText("名称"), "Bad");
+  await user.clear(screen.getByLabelText("Key"));
   await user.type(screen.getByLabelText("Key"), "Bad_Key");
   await user.type(screen.getByLabelText("npm 包", { exact: false }), "pnpm");
   await user.click(screen.getByRole("button", { name: "创建" }));
@@ -168,7 +169,7 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
   setup("prj_1");
   expect(screen.getByRole("button", { name: "租户公用" })).toHaveAttribute("aria-disabled", "true");
   await user.type(screen.getByLabelText("名称"), "Web tools");
-  await user.type(screen.getByLabelText("Key"), "web-tools");
+  expect(screen.getByLabelText("Key")).toHaveValue("web-tools");
   await user.click(screen.getByRole("button", { name: "创建" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
@@ -188,7 +189,7 @@ it("creates a spec v2 custom image when selecting specific Runtime providers", a
   setup();
 
   await user.type(screen.getByLabelText("名称"), "Runtime Codex");
-  await user.type(screen.getByLabelText("Key"), "runtime-codex");
+  expect(screen.getByLabelText("Key")).toHaveValue("runtime-codex");
   await user.click(screen.getByRole("button", { name: "自定义勾选" }));
   await user.click(screen.getByRole("button", { name: "清空（0 Provider 最小底座）" }));
   await user.click(screen.getByRole("checkbox", { name: /Codex/ }));

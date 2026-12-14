@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,6 +6,31 @@ import enAudit from "~/i18n/locales/en-US/audit.json";
 import zhAudit from "~/i18n/locales/zh-CN/audit.json";
 
 const SPEC_PATH = path.resolve(import.meta.dirname, "../../../../server/api/openapi.yaml");
+const SERVER_INTERNAL_DIR = path.resolve(import.meta.dirname, "../../../../server/internal");
+
+function collectGoAuditLiterals(dir: string): { actions: Set<string>; resourceTypes: Set<string> } {
+  const actions = new Set<string>();
+  const resourceTypes = new Set<string>();
+  const walk = (cur: string) => {
+    for (const entry of readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+      } else if (entry.name.endsWith(".go") && !entry.name.endsWith("_test.go")) {
+        const text = readFileSync(full, "utf8");
+        for (const match of text.matchAll(/audit\.Entry\{[\s\S]*?\}/g)) {
+          const block = match[0];
+          const action = block.match(/Action:\s*"([^"]+)"/)?.[1];
+          if (action) actions.add(action);
+          const resourceType = block.match(/ResourceType:\s*"([^"]+)"/)?.[1];
+          if (resourceType) resourceTypes.add(resourceType);
+        }
+      }
+    }
+  };
+  walk(dir);
+  return { actions, resourceTypes };
+}
 
 function parseOpenApiWriteOps(specText: string): { opIds: string[]; tags: Set<string> } {
   const lines = specText.split("\n");
@@ -155,5 +180,19 @@ describe("audit i18n label completeness", () => {
     const missingEn = resourceTypes.filter((rt) => !enTypes[rt]);
     expect(missingZh).toEqual([]);
     expect(missingEn).toEqual([]);
+  });
+
+  it("defines labels for every literal audit.Entry Action and ResourceType in server/internal", () => {
+    const { actions, resourceTypes } = collectGoAuditLiterals(SERVER_INTERNAL_DIR);
+    expect(actions.size).toBeGreaterThan(50);
+    expect(resourceTypes.size).toBeGreaterThan(20);
+    const zhActions = zhAudit.actions as Record<string, string>;
+    const enActions = enAudit.actions as Record<string, string>;
+    const zhTypes = zhAudit.resourceTypes as Record<string, string>;
+    const enTypes = enAudit.resourceTypes as Record<string, string>;
+    expect([...actions].filter((id) => !zhActions[id])).toEqual([]);
+    expect([...actions].filter((id) => !enActions[id])).toEqual([]);
+    expect([...resourceTypes].filter((rt) => !zhTypes[rt])).toEqual([]);
+    expect([...resourceTypes].filter((rt) => !enTypes[rt])).toEqual([]);
   });
 });

@@ -8,6 +8,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -117,7 +118,28 @@ export function MyModelKeysPage({ tenant: tenantParam, cursor }: MyModelKeysPage
         </Alert>
       ) : null}
       <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen={false} />
+      {policy && policy.enabled && policy.gateway_available ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {policy.issuers ? (
+            <Badge variant="outline">
+              {t(`modelKeys:policySummary.issuers.${policy.issuers}`)}
+            </Badge>
+          ) : null}
+          {policy.member_limit !== undefined ? (
+            <Badge variant="outline">
+              {t("modelKeys:policySummary.memberLimit", { limit: policy.member_limit })}
+            </Badge>
+          ) : null}
+          <Badge variant="outline">
+            {t("modelKeys:policySummary.defaultTtl", {
+              days: policy.default_ttl_days,
+              max: policy.max_ttl_days,
+            })}
+          </Badge>
+        </div>
+      ) : null}
       <ModelKeysTable
+        accountTenant={tenant}
         data={tenant ? query.data?.items : []}
         isPending={tenant !== undefined && query.isPending}
         error={query.error}

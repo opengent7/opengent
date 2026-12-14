@@ -186,3 +186,33 @@ it("offers a retry when the list fails to load", async () => {
   expect(await screen.findByRole("button", { name: "ci-bot" })).toBeVisible();
   expect(list).toHaveBeenCalledTimes(2);
 });
+
+it("syncs status and search filters via onSearchChange when URL-controlled", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.serviceAccounts, "list").mockResolvedValue({
+    items: [
+      account({ id: "sa_1", name: "ci-bot", status: "active" }),
+      account({ id: "sa_2", name: "old-bot", status: "disabled" }),
+    ],
+  });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: PROJECTS });
+  const onSearchChange = vi.fn();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ServiceAccountsPage
+        tenant="acme"
+        search={{ status: "disabled" }}
+        onSearchChange={onSearchChange}
+      />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "old-bot" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "ci-bot" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "重置筛选" }));
+  expect(onSearchChange).toHaveBeenCalledWith({ status: undefined });
+});

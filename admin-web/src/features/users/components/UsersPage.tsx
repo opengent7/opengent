@@ -5,6 +5,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import {
   MailIcon,
   MoreHorizontalIcon,
+  RotateCcwIcon,
   SearchIcon,
   UserPlusIcon,
   UsersIcon,
@@ -324,16 +325,26 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
 }
 
 function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
-  const { t } = useTranslation(["users", "common"]);
+  const { t } = useTranslation(["users", "status", "common"]);
   const query = useQuery(invitationsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [revoking, setRevoking] = useState<Invitation | null>(null);
+  const [searchText, setSearchText] = useState("");
   const revoke = useApiMutation({
     mutationFn: (id: string) => api.members.revokeInvitation({ path: { tenant, invitation: id } }),
     invalidate: [userKeys.invitations(tenant)],
     success: t("users:revoke.done"),
   });
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const needle = searchText.trim().toLowerCase();
+  const hasFilters = Boolean(needle);
+  const filteredInvitations = query.data?.items.filter((inv) => {
+    if (!needle) return true;
+    return inv.email.toLowerCase().includes(needle);
+  });
+  const resetFilters = () => {
+    setSearchText("");
+  };
 
   const columns: ColumnDef<Invitation>[] = [
     {
@@ -389,16 +400,61 @@ function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
     <>
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={filteredInvitations}
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
-        empty={{
-          icon: MailIcon,
-          title: t("users:empty.invitations"),
-          action: <Button onClick={onInvite}>{t("users:invite.open")}</Button>,
-        }}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2">
+            <InputGroup className="w-60">
+              <InputGroupInput
+                placeholder={t("users:searchInvitations")}
+                aria-label={t("users:searchInvitations")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            {hasFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </div>
+        }
+        empty={
+          hasFilters
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: MailIcon,
+                title: t("users:empty.invitations"),
+                action: <Button onClick={onInvite}>{t("users:invite.open")}</Button>,
+              }
+        }
       />
       <ConfirmDialog
         open={revoking !== null}

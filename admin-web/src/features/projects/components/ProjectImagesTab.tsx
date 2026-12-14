@@ -3,7 +3,7 @@ import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ContainerIcon, InfoIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -41,11 +41,15 @@ import { projectKeys } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Project = components["schemas"]["Project"];
-type ProjectImagesTabProps = { tenant: string; project: Project };
+type ProjectImagesTabProps = {
+  tenant: string;
+  project: Project;
+  onDirtyChange?: (dirty: boolean) => void;
+};
 
 export const NO_DEFAULT = "__none__";
 
-export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
+export function ProjectImagesTab({ tenant, project, onDirtyChange }: ProjectImagesTabProps) {
   const { t } = useTranslation(["customImages", "projects"]);
   const query = useQuery(projectImagesQuery(tenant, project.id));
   const canEdit = useCan("project.manage", { projectId: project.id });
@@ -74,6 +78,7 @@ export function ProjectImagesTab({ tenant, project }: ProjectImagesTabProps) {
             project={project}
             list={query.data}
             canEdit={canEdit}
+            onDirtyChange={onDirtyChange}
           />
         )}
       </Card>
@@ -88,9 +93,16 @@ type DefaultImageFormProps = {
   project: Project;
   list: ProjectImageList;
   canEdit: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
-function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormProps) {
+function DefaultImageForm({
+  tenant,
+  project,
+  list,
+  canEdit,
+  onDirtyChange,
+}: DefaultImageFormProps) {
   const { t } = useTranslation(["customImages", "common", "projects"]);
   const savedDefault = list.project_default_custom_image_id ?? NO_DEFAULT;
   const savedChoice = list.member_image_choice;
@@ -121,6 +133,10 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
       : []),
   ];
   const dirty = defaultId !== savedDefault || choice !== savedChoice || standard !== savedStandard;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const save = useApiMutation({
     // 只提交改动的字段：配置的默认镜像已不可选时，只改"成员可选"不会因为原默认镜像被拒绝。
     mutationFn: () =>
@@ -194,7 +210,7 @@ function DefaultImageForm({ tenant, project, list, canEdit }: DefaultImageFormPr
             <Switch
               id="project-standard-image-choice"
               checked={standard}
-              disabled={!canEdit}
+              disabled={!canEdit || !choice}
               onCheckedChange={setStandard}
             />
             {choice ? (

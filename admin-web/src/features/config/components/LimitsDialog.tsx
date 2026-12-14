@@ -69,7 +69,7 @@ export function LimitsDialog({
             {t("common:actions.cancel")}
           </Button>
           <Button
-            disabled={!quotaValid(value, keys) || m.isPending}
+            disabled={!dirty || !quotaValid(value, keys) || m.isPending}
             onClick={() => m.mutate(value)}
           >
             {m.isPending ? <Spinner data-icon="inline-start" /> : null}

@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { StatusBadge } from "~/components/StatusBadge";
 import { useSecondTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -43,7 +44,6 @@ import {
   type RouteAccountHealth,
   type RouteCooldown,
   type RouteGroup,
-  type RouteMemberHealth,
   routeGroupHealthQuery,
 } from "~/features/model-gateway/api";
 import {
@@ -77,36 +77,6 @@ function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
   return String(tokens);
-}
-
-function memberStatusBadgeClass(status: RouteMemberHealth["status"]): string {
-  switch (status) {
-    case "healthy":
-      return "border-success/30 bg-success/10 text-success-foreground";
-    case "degraded":
-      return "border-warning/30 bg-warning/10 text-warning-foreground";
-    case "cooling":
-    case "no_accounts":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
-    case "disabled":
-    case "unknown":
-      return "border-border bg-muted text-muted-foreground";
-  }
-}
-
-function accountStatusBadgeClass(status: RouteAccountHealth["status"]): string {
-  switch (status) {
-    case "healthy":
-      return "border-success/30 bg-success/10 text-success-foreground";
-    case "degraded":
-    case "busy":
-      return "border-warning/30 bg-warning/10 text-warning-foreground";
-    case "cooling":
-      return "border-destructive/30 bg-destructive/10 text-destructive";
-    case "disabled":
-    case "unknown":
-      return "border-border bg-muted text-muted-foreground";
-  }
 }
 
 function accountHasResettableState(ac: RouteAccountHealth): boolean {
@@ -438,12 +408,11 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                       w={member.weight}
                     </Badge>
                   ) : null}
-                  <Badge
-                    variant="outline"
-                    className={cn("text-xs", memberStatusBadgeClass(member.status))}
-                  >
-                    {t(`modelGateway:routeHealth.memberStatus.${member.status}`)}
-                  </Badge>
+                  <StatusBadge
+                    kind="routeMemberHealth"
+                    status={member.status}
+                    className="text-xs"
+                  />
                   {member.drain_active ? (
                     <Badge
                       variant="outline"
@@ -640,9 +609,7 @@ function AccountHealthRow({
         </div>
       </TableCell>
       <TableCell className="align-top">
-        <Badge variant="outline" className={cn("text-xs", accountStatusBadgeClass(ac.status))}>
-          {t(`routeHealth.accountStatus.${ac.status}`)}
-        </Badge>
+        <StatusBadge kind="routeAccountHealth" status={ac.status} className="text-xs" />
       </TableCell>
       <TableCell className="align-top">
         <div className="flex flex-col gap-1">

@@ -38,6 +38,7 @@ import {
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import { ProjectCheckboxList } from "~/features/projects/components/ProjectCheckboxList";
 import { serviceAccountKeys } from "~/features/service-accounts/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -195,33 +196,14 @@ export function ServiceAccountDialog({
                     control={form.control}
                     name="project_ids"
                     render={({ field }) => (
-                      <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
-                        {selectableProjects.map((project) => (
-                          <Field key={project.id} orientation="horizontal">
-                            <Checkbox
-                              id={`sa-project-${project.id}`}
-                              checked={field.value.includes(project.id)}
-                              aria-invalid={Boolean(errors.project_ids)}
-                              onCheckedChange={(checked) =>
-                                field.onChange(
-                                  checked
-                                    ? [...field.value, project.id]
-                                    : field.value.filter((id) => id !== project.id),
-                                )
-                              }
-                            />
-                            <FieldLabel
-                              htmlFor={`sa-project-${project.id}`}
-                              className="font-normal"
-                            >
-                              {project.name}
-                            </FieldLabel>
-                          </Field>
-                        ))}
-                        {selectableProjects.length === 0 ? (
-                          <FieldDescription>{t("serviceAccounts:noProjects")}</FieldDescription>
-                        ) : null}
-                      </div>
+                      <ProjectCheckboxList
+                        projects={selectableProjects}
+                        value={field.value}
+                        onChange={field.onChange}
+                        idPrefix="sa-project"
+                        invalid={Boolean(errors.project_ids)}
+                        emptyText={t("serviceAccounts:noProjects")}
+                      />
                     )}
                   />
                 )}

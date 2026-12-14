@@ -85,7 +85,7 @@ test.describe("configuration", () => {
     await page.getByRole("button", { name: "添加供应商" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("名称").fill("Anthropic");
-    await dialog.getByLabel("API Key").fill("sk-ant-secret-9876");
+    await dialog.getByLabel("API Key", { exact: true }).fill("sk-ant-secret-9876");
     await dialog.getByLabel("模型 1 的标识").fill("claude-sonnet-5-5");
     await expect(dialog.getByRole("button", { name: "代换（推荐）" })).toHaveAttribute(
       "aria-pressed",
@@ -181,7 +181,12 @@ test.describe("configuration", () => {
 
     await page.getByRole("tab", { name: "拦截记录" }).click();
     await expect(page.getByText("域名不在白名单", { exact: true })).toBeVisible();
-    await page.getByLabel("按实例 ID 搜索").fill("ins_bob-dev");
+    await page.getByRole("combobox", { name: "实例" }).click();
+    await page.getByPlaceholder("搜索实例名称或输入 ID…").fill("ins_bob-dev");
+    await page
+      .getByRole("option", { name: /ins_bob-dev/ })
+      .first()
+      .click();
     await page.getByLabel("开始时间").fill("2026-10-01T00:00");
     await page.getByLabel("结束时间").fill("2026-10-31T00:00");
     await expect(page).toHaveURL(/instance=ins_bob-dev/);

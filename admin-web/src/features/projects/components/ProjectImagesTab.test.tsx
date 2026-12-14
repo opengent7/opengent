@@ -179,15 +179,18 @@ it("only sends the standard image choice when it changes", async () => {
   );
 });
 
-it("explains that the standard image choice needs member choice", async () => {
+it("explains that the standard image choice needs member choice and disables it until enabled", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.projects, "listImages").mockResolvedValue(
     list({ member_image_choice: false, standard_image_choice: true }),
   );
   setup({ ...PROJECT, member_image_choice: false, standard_image_choice: true });
   expect(await screen.findByText(/需要同时允许成员选择镜像才生效/)).toBeVisible();
+  const standard = screen.getByRole("switch", { name: "允许成员选择平台标准镜像" });
+  expect(standard).toHaveAttribute("aria-disabled", "true");
   await user.click(screen.getByRole("switch", { name: "允许成员选择镜像" }));
   expect(screen.queryByText(/需要同时允许成员选择镜像才生效/)).not.toBeInTheDocument();
+  expect(standard).not.toHaveAttribute("aria-disabled", "true");
 });
 
 it("clears the default and explains why an image cannot be chosen", async () => {

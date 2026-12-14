@@ -41,6 +41,7 @@ import {
 } from "~/features/custom-images/schema";
 import { useImageReadOnly, useImageScopes } from "~/features/custom-images/useImageAccess";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
+import { suggestSlug } from "~/features/projects/slug";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -98,7 +99,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
     },
   });
   const { errors } = form.formState;
-  const { isDirty } = useFormState({ control: form.control });
+  const { isDirty, dirtyFields } = useFormState({ control: form.control });
   // 未保存草稿保护：站内跳转弹确认，刷新 / 关闭标签页交给浏览器原生提示；保存成功跳转带 ignoreBlocker 绕过。
   const blocker = useBlocker({
     shouldBlockFn: () => isDirty,
@@ -235,7 +236,15 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                     <Input
                       id="cim-name"
                       aria-invalid={Boolean(errors.name)}
-                      {...form.register("name")}
+                      {...form.register("name", {
+                        onChange: (e: { target: { value: string } }) => {
+                          if (!dirtyFields.key) {
+                            form.setValue("key", suggestSlug(e.target.value), {
+                              shouldValidate: Boolean(errors.key),
+                            });
+                          }
+                        },
+                      })}
                     />
                     <FieldError errors={[errors.name]} />
                   </Field>

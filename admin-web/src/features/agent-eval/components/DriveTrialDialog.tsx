@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -18,7 +18,6 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
 import {
   type DriveEvalTrialRequest,
   EVAL_AGENT_DRIVERS,
@@ -28,22 +27,31 @@ import {
   parseCommandArgs,
 } from "~/features/agent-eval/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type TaskMode = "none" | "prompt" | "recipe";
 
 type DriveTrialDialogProps = {
   tenant: string;
+  suiteId?: string;
   runId: string;
   trial: EvalTrial;
   onClose: () => void;
 };
 
-export function DriveTrialDialog({ tenant, runId, trial, onClose }: DriveTrialDialogProps) {
+export function DriveTrialDialog({
+  tenant,
+  suiteId,
+  runId,
+  trial,
+  onClose,
+}: DriveTrialDialogProps) {
   const { t } = useTranslation(["agentEval", "common"]);
   const id = useId();
-  const queryClient = useQueryClient();
+  const initialAsync = trial.instance_state !== "running";
 
-  const [asyncMode, setAsyncMode] = useState(trial.instance_state !== "running");
+  const [asyncMode, setAsyncMode] = useState(initialAsync);
   const [taskMode, setTaskMode] = useState<TaskMode>("prompt");
   const [agentDriver, setAgentDriver] = useState<EvalAgentDriver>("coding_agent_loop");
   const [maxTurns, setMaxTurns] = useState("8");
@@ -51,10 +59,36 @@ export function DriveTrialDialog({ tenant, runId, trial, onClose }: DriveTrialDi
   const [taskRecipeCmd, setTaskRecipeCmd] = useState("");
   const [autoComplete, setAutoComplete] = useState(true);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitError, setSubmitError] = useState<unknown>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const drive = useApiMutation({
+    toastError: false,
+    mutationFn: (body: DriveEvalTrialRequest) =>
+      api.agentEval.driveEvalTrial({
+        path: { trial: trial.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+        body,
+      }),
+    invalidate: [
+      evalKeys.run(tenant, runId),
+      evalKeys.trial(tenant, trial.id),
+      ...(suiteId ? [evalKeys.runs(tenant, suiteId)] : []),
+    ],
+    success: (_, body) =>
+      body.async ? t("agentEval:driveTrial.queuedToast") : t("agentEval:driveTrial.drivenToast"),
+    onSuccess: onClose,
+  });
+
+  const dirty =
+    asyncMode !== initialAsync ||
+    taskMode !== "prompt" ||
+    agentDriver !== "coding_agent_loop" ||
+    maxTurns !== "8" ||
+    taskPrompt !== "" ||
+    taskRecipeCmd !== "" ||
+    !autoComplete;
+  const guard = useDirtyGuard({ dirty, blocked: drive.isPending, onClose });
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
     let parsedTurns: number | undefined;
@@ -96,41 +130,18 @@ export function DriveTrialDialog({ tenant, runId, trial, onClose }: DriveTrialDi
         : {}),
     };
 
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await api.agentEval.driveEvalTrial({
-        path: { trial: trial.id },
-        headers: { "X-OpenGent-Tenant": tenant },
-        body,
-      });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: evalKeys.run(tenant, runId) }),
-        queryClient.invalidateQueries({ queryKey: evalKeys.trial(tenant, trial.id) }),
-      ]);
-      toast.add({
-        type: "success",
-        title: asyncMode
-          ? t("agentEval:driveTrial.queuedToast")
-          : t("agentEval:driveTrial.drivenToast"),
-      });
-      onClose();
-    } catch (err) {
-      setSubmitError(err);
-    } finally {
-      setSubmitting(false);
-    }
+    drive.mutate(body);
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("agentEval:driveTrial.title", { id: trial.id })}</DialogTitle>
           <DialogDescription>{t("agentEval:driveTrial.description")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          {submitError ? <ErrorAlert error={submitError} /> : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {drive.error ? <ErrorAlert error={drive.error} /> : null}
 
           <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3">
             <div className="flex flex-col gap-1">
@@ -247,11 +258,16 @@ export function DriveTrialDialog({ tenant, runId, trial, onClose }: DriveTrialDi
           </FieldGroup>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={guard.requestClose}
+              disabled={drive.isPending}
+            >
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" disabled={drive.isPending}>
+              {drive.isPending ? <Spinner data-icon="inline-start" /> : null}
               {asyncMode
                 ? t("agentEval:driveTrial.submitAsync")
                 : t("agentEval:driveTrial.submitSync")}
@@ -259,6 +275,7 @@ export function DriveTrialDialog({ tenant, runId, trial, onClose }: DriveTrialDi
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

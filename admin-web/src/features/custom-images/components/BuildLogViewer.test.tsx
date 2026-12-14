@@ -93,6 +93,7 @@ it("follows a running build over SSE, reconnects from the last seq and stops at 
   render(<BuildLogViewer tenant="acme" buildId="cib_1" />);
 
   expect(await screen.findByText("实时")).toBeVisible();
+  expect(screen.getByRole("button", { name: "下载" })).toBeEnabled();
   expect(get).toHaveBeenLastCalledWith(
     "/custom-image-builds/{build}/logs",
     expect.objectContaining({

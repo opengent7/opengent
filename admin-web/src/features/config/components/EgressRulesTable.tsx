@@ -1,15 +1,29 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { NetworkIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  NetworkIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { configKeys, egressRulesQuery } from "~/features/config/api";
 import { EgressRuleDialog } from "~/features/config/components/EgressRuleDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -19,6 +33,15 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Rule = components["schemas"]["EgressRule"];
 type EgressRulesTableProps = { tenant: string; projectId?: string };
 
+const RULE_ACTIONS: readonly Rule["action"][] = ["allow", "deny"];
+const RULE_SOURCES: readonly Rule["source"][] = [
+  "manual",
+  "request",
+  "capability",
+  "provider_preset",
+];
+const TENANT_SCOPE = "__tenant__";
+
 export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
@@ -26,6 +49,10 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Rule | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [actionFilter, setActionFilter] = useState<Rule["action"] | undefined>();
+  const [sourceFilter, setSourceFilter] = useState<Rule["source"] | undefined>();
+  const [scopeFilter, setScopeFilter] = useState<string | undefined>();
   const remove = useApiMutation({
     mutationFn: (r: Rule) => api.egress.deleteRule({ path: { rule: r.id } }),
     invalidate: [configKeys.egress(tenant)],
@@ -33,6 +60,28 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
   });
   const projectName = (id?: string) =>
     id ? (projects.data?.find((p) => p.id === id)?.name ?? id) : t("config:egress.tenantScope");
+  const needle = searchText.trim().toLowerCase();
+  const hasFilters = Boolean(needle || actionFilter || sourceFilter || scopeFilter);
+  const filteredRules = query.data?.items.filter((r) => {
+    if (actionFilter && r.action !== actionFilter) return false;
+    if (sourceFilter && r.source !== sourceFilter) return false;
+    if (!projectId && scopeFilter) {
+      if (scopeFilter === TENANT_SCOPE && r.project_id) return false;
+      if (scopeFilter !== TENANT_SCOPE && r.project_id !== scopeFilter) return false;
+    }
+    if (!needle) return true;
+    const hay = [r.domain, r.cidr, r.ports.join(","), r.description, projectName(r.project_id)]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
+  const resetFilters = () => {
+    setSearchText("");
+    setActionFilter(undefined);
+    setSourceFilter(undefined);
+    setScopeFilter(undefined);
+  };
   const columns: ColumnDef<Rule>[] = [
     {
       id: "target",
@@ -121,22 +170,96 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
     <>
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={filteredRules}
         isPending={query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(r) => r.id}
         toolbar={
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <PlusIcon data-icon="inline-start" />
-            {t("config:egress.addRule")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("config:egress.addRule")}
+            </Button>
+            <InputGroup className="w-56">
+              <InputGroupInput
+                aria-label={t("config:egress.searchRules")}
+                placeholder={t("config:egress.searchRules")}
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
+              </InputGroupAddon>
+              {searchText ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    aria-label={t("common:actions.clear")}
+                    onClick={() => setSearchText("")}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <FilterSelect
+              label={t("config:egress.fields.action")}
+              allLabel={t("config:egress.allActions")}
+              value={actionFilter}
+              options={RULE_ACTIONS.map((a) => ({
+                value: a,
+                label: t(`config:egress.actions.${a}`),
+              }))}
+              onChange={(v) => setActionFilter(v as Rule["action"] | undefined)}
+            />
+            <FilterSelect
+              label={t("config:egress.fields.source")}
+              allLabel={t("config:egress.allSources")}
+              value={sourceFilter}
+              options={RULE_SOURCES.map((s) => ({
+                value: s,
+                label: t(`config:egress.sources.${s}`),
+              }))}
+              onChange={(v) => setSourceFilter(v as Rule["source"] | undefined)}
+            />
+            {!projectId ? (
+              <FilterSelect
+                label={t("config:egress.fields.scope")}
+                allLabel={t("config:egress.allScopes")}
+                value={scopeFilter}
+                options={[
+                  { value: TENANT_SCOPE, label: t("config:egress.tenantScope") },
+                  ...(projects.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+                ]}
+                onChange={setScopeFilter}
+              />
+            ) : null}
+            {hasFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </div>
         }
-        empty={{
-          icon: NetworkIcon,
-          title: t("config:egress.noRules"),
-          description: t("config:egress.noRulesDescription"),
-        }}
+        empty={
+          hasFilters
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: NetworkIcon,
+                title: t("config:egress.noRules"),
+                description: t("config:egress.noRulesDescription"),
+              }
+        }
       />
       {adding ? (
         <EgressRuleDialog tenant={tenant} projectId={projectId} onClose={() => setAdding(false)} />

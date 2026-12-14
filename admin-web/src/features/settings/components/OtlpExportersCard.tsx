@@ -83,16 +83,19 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
   const [deleting, setDeleting] = useState<OtlpExporter | null>(null);
   const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
 
+  const tenantHeaders = { "X-OpenGent-Tenant": tenant };
+
   const remove = useApiMutation({
     mutationFn: (exp: OtlpExporter) =>
-      api.tenants.deleteOtlpExporter({ path: { exporter: exp.id } }),
+      api.tenants.deleteOtlpExporter({ path: { exporter: exp.id }, headers: tenantHeaders }),
     invalidate: [settingsKeys.otlpExporters(tenant)],
     success: t("settings:otlp.deleted"),
     onSuccess: () => setDeleting(null),
   });
 
   const probe = useMutation({
-    mutationFn: (exp: OtlpExporter) => api.tenants.testOtlpExporter({ path: { exporter: exp.id } }),
+    mutationFn: (exp: OtlpExporter) =>
+      api.tenants.testOtlpExporter({ path: { exporter: exp.id }, headers: tenantHeaders }),
     onMutate: (exp) =>
       setTestingIds((prev) => {
         const next = new Set(prev);
@@ -316,9 +319,11 @@ function OtlpExporterDialog({
   const save = useApiMutation({
     mutationFn: () => {
       const headersPayload = clearHeaders ? {} : parsedHeaders.headers;
+      const tenantHeaders = { "X-OpenGent-Tenant": tenant };
       if (initial) {
         return api.tenants.updateOtlpExporter({
           path: { exporter: initial.id },
+          headers: tenantHeaders,
           body: {
             name: name.trim(),
             endpoint: endpoint.trim(),
@@ -331,6 +336,7 @@ function OtlpExporterDialog({
         });
       }
       return api.tenants.createOtlpExporter({
+        headers: tenantHeaders,
         body: {
           name: name.trim(),
           endpoint: endpoint.trim(),
@@ -344,6 +350,7 @@ function OtlpExporterDialog({
     },
     invalidate: [settingsKeys.otlpExporters(tenant)],
     success: initial ? t("settings:otlp.updated") : t("settings:otlp.created"),
+    toastError: false,
     onSuccess: onClose,
   });
 

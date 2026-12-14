@@ -97,6 +97,20 @@ it("requires a project for project roles and sends the selected projects", async
   expect(onSaved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "sa_new" }));
 });
 
+it("filters projects without submitting the form when Enter is pressed in the search box", async () => {
+  const user = userEvent.setup();
+  const { create } = setup();
+
+  await user.type(screen.getByLabelText("名称"), "deploy-bot");
+  await user.click(screen.getByRole("combobox", { name: "角色" }));
+  await user.click(await screen.findByRole("option", { name: "项目管理员" }));
+  const search = await screen.findByRole("textbox", { name: "搜索项目…" });
+  await user.type(search, "api{Enter}");
+  expect(screen.getByRole("checkbox", { name: "API" })).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "Web" })).not.toBeInTheDocument();
+  expect(create).not.toHaveBeenCalled();
+});
+
 it("drops the project list when an account becomes a tenant administrator", async () => {
   const user = userEvent.setup();
   const existing = account({

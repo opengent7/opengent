@@ -1,13 +1,15 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ReceiptIcon } from "lucide-react";
+import { ReceiptIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import {
@@ -19,6 +21,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import type { TenantAccess } from "~/features/access/permissions";
+import { allGatewayProvidersQuery } from "~/features/model-gateway/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { llmBackendCostsQuery } from "~/features/usage/api";
 import { formatCurrency, formatRequestTime } from "~/features/usage/format";
@@ -56,19 +59,34 @@ export function LlmBackendCostsView({
   search,
   onSearch,
 }: LlmBackendCostsViewProps) {
-  const { t, i18n } = useTranslation("llmUsage");
+  const { t, i18n } = useTranslation(["llmUsage", "common"]);
   const locale = i18n.language;
   const range = backendCostRange(from, to);
   const tenant = useQuery(tenantQuery(access.tenant.slug));
   const recording = tenant.data?.security_policy.record_backend_cost === true;
-  const costs = useQuery(llmBackendCostsQuery(access.tenant.id, range, search.bc_cursor));
+  const providersQuery = useQuery({
+    ...allGatewayProvidersQuery(access.tenant.slug),
+    retry: false,
+  });
+  const costFilters = {
+    ...range,
+    ...(search.bc_provider ? { provider_id: search.bc_provider } : {}),
+  };
+  const costs = useQuery(llmBackendCostsQuery(access.tenant.id, costFilters, search.bc_cursor));
   const pagination = useCursorPage(
     search.bc_cursor,
     (cursor) => onSearch({ ...search, view: "llm", llm_view: "backend_costs", bc_cursor: cursor }),
     costs.data?.next_page_token,
     costs.isPlaceholderData,
-    { list: "llm_backend_costs", tenant: access.tenant.id, ...range },
+    { list: "llm_backend_costs", tenant: access.tenant.id, ...costFilters },
   );
+  const providerOptions = Array.from(
+    new Map([
+      ...(search.bc_provider ? [[search.bc_provider, search.bc_provider] as const] : []),
+      ...(providersQuery.data ?? []).map((p) => [p.id, p.name] as const),
+      ...(costs.data?.totals ?? []).map((row) => [row.provider_id, row.provider_name] as const),
+    ]).entries(),
+  ).map(([value, label]) => ({ value, label }));
   const dash = "—";
   const amount = (value: string | undefined, unit: Unit) => {
     if (value === undefined) return dash;
@@ -244,11 +262,75 @@ export function LlmBackendCostsView({
         error={costs.error}
         onRetry={() => void costs.refetch()}
         getRowId={(row) => `${row.provider_id}-${row.backend_request_id}`}
-        empty={{
-          icon: ReceiptIcon,
-          title: t("backendCosts.empty"),
-          description: recording ? t("backendCosts.emptyDescription") : t("backendCosts.off"),
-        }}
+        toolbar={
+          providerOptions.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <FilterSelect
+                label={t("backendCosts.columns.provider")}
+                allLabel={t("backendCosts.allProviders")}
+                value={search.bc_provider}
+                options={providerOptions}
+                onChange={(bc_provider) =>
+                  onSearch({
+                    ...search,
+                    view: "llm",
+                    llm_view: "backend_costs",
+                    bc_provider,
+                    bc_cursor: undefined,
+                  })
+                }
+              />
+              {search.bc_provider ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    onSearch({
+                      ...search,
+                      view: "llm",
+                      llm_view: "backend_costs",
+                      bc_provider: undefined,
+                      bc_cursor: undefined,
+                    })
+                  }
+                >
+                  <RotateCcwIcon data-icon="inline-start" />
+                  {t("common:actions.resetFilters")}
+                </Button>
+              ) : null}
+            </div>
+          ) : undefined
+        }
+        empty={
+          search.bc_provider
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      onSearch({
+                        ...search,
+                        view: "llm",
+                        llm_view: "backend_costs",
+                        bc_provider: undefined,
+                        bc_cursor: undefined,
+                      })
+                    }
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                icon: ReceiptIcon,
+                title: t("backendCosts.empty"),
+                description: recording ? t("backendCosts.emptyDescription") : t("backendCosts.off"),
+              }
+        }
         pagination={pagination}
       />
     </div>

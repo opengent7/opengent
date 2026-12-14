@@ -9,6 +9,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -145,17 +146,7 @@ function AgentCard({
       header: t("fields.status"),
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
-          <Badge
-            variant={
-              row.original.status === "blocked"
-                ? "destructive"
-                : row.original.status === "published"
-                  ? "default"
-                  : "secondary"
-            }
-          >
-            {t(`statuses.${row.original.status}`)}
-          </Badge>
+          <StatusBadge kind="agentVersion" status={row.original.status} className="w-fit" />
           {row.original.blocked_reason ? (
             <span className="text-muted-foreground">{row.original.blocked_reason}</span>
           ) : null}
@@ -263,6 +254,7 @@ function AgentCard({
           tenant={tenant}
           agent={agent}
           setting={setting}
+          versions={versions}
         />
       ) : null}
       {acp && setting ? <TenantAgentHintAlert setting={setting} /> : null}
@@ -287,14 +279,25 @@ function TenantVersionPolicyPanel({
   tenant,
   agent,
   setting,
+  versions,
 }: {
   tenant: string;
   agent: Agent;
   setting: TenantAgent;
+  versions?: Version[];
 }) {
   const { t } = useTranslation("agents");
   const [range, setRange] = useState(setting.version_range ?? "");
   const [confirmUpgrade, setConfirmUpgrade] = useState(false);
+  const rangeSuggestions = [
+    ...new Set(
+      (versions ?? [])
+        .filter((v) => v.status === "published")
+        .slice(0, 8)
+        .flatMap((v) => [`>=${v.version}`, `^${v.version}`]),
+    ),
+  ];
+  const rangeListId = `tenant-range-suggestions-${agent.key}`;
 
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
@@ -328,6 +331,7 @@ function TenantVersionPolicyPanel({
           <div className="flex items-center gap-2">
             <Input
               id={`tenant-range-${agent.key}`}
+              list={rangeSuggestions.length > 0 ? rangeListId : undefined}
               className="font-mono"
               placeholder={t("tenant.versionRangePlaceholder")}
               maxLength={128}
@@ -335,6 +339,13 @@ function TenantVersionPolicyPanel({
               value={range}
               onChange={(e) => setRange(e.target.value)}
             />
+            {rangeSuggestions.length > 0 ? (
+              <datalist id={rangeListId}>
+                {rangeSuggestions.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            ) : null}
             <Button
               size="sm"
               variant="outline"

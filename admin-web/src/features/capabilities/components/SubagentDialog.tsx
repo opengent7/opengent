@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
-import { useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -22,6 +23,7 @@ import { capKeys } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -47,6 +49,19 @@ function parseToolsText(raw: string): string[] {
 
 export function SubagentDialog({ tenant, projectId, initial, onClose }: SubagentDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const modelListId = useId();
+  const routeGroups = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    retry: false,
+  });
+  const modelSuggestions = [
+    ...new Set(
+      (routeGroups.data ?? [])
+        .filter((rg) => rg.status === "published")
+        .map((rg) => rg.model_slug)
+        .filter(Boolean),
+    ),
+  ];
   const scope = projectId ? "project" : "tenant";
   const nameRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLInputElement>(null);
@@ -158,10 +173,18 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
                 <Input
                   id="subagent-model"
                   className="font-mono"
+                  list={modelSuggestions.length > 0 ? modelListId : undefined}
                   placeholder={t("capabilities:subagent.modelPlaceholder")}
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                 />
+                {modelSuggestions.length > 0 ? (
+                  <datalist id={modelListId}>
+                    {modelSuggestions.map((slug) => (
+                      <option key={slug} value={slug} />
+                    ))}
+                  </datalist>
+                ) : null}
               </Field>
               <Field>
                 <FieldLabel>{t("capabilities:subagent.effort")}</FieldLabel>

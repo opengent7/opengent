@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -17,11 +17,13 @@ import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
-import { toast } from "~/components/ui/toast";
 import { type CompleteEvalTrialRequest, type EvalTrial, evalKeys } from "~/features/agent-eval/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type CompleteTrialDialogProps = {
   tenant: string;
+  suiteId?: string;
   runId: string;
   trial: EvalTrial;
   onClose: () => void;
@@ -34,10 +36,15 @@ function parseIntOpt(raw: string): number | undefined {
   return Number.isFinite(n) && n >= 0 ? n : undefined;
 }
 
-export function CompleteTrialDialog({ tenant, runId, trial, onClose }: CompleteTrialDialogProps) {
+export function CompleteTrialDialog({
+  tenant,
+  suiteId,
+  runId,
+  trial,
+  onClose,
+}: CompleteTrialDialogProps) {
   const { t } = useTranslation(["agentEval", "common"]);
   const id = useId();
-  const queryClient = useQueryClient();
 
   const [infraError, setInfraError] = useState("");
   const [mutantsTotal, setMutantsTotal] = useState("");
@@ -46,10 +53,35 @@ export function CompleteTrialDialog({ tenant, runId, trial, onClose }: CompleteT
   const [checksTotal, setChecksTotal] = useState("");
   const [checksPassed, setChecksPassed] = useState("");
   const [checksFailed, setChecksFailed] = useState("");
-  const [submitError, setSubmitError] = useState<unknown>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const complete = useApiMutation({
+    toastError: false,
+    mutationFn: (body: CompleteEvalTrialRequest) =>
+      api.agentEval.completeEvalTrial({
+        path: { trial: trial.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+        body,
+      }),
+    invalidate: [
+      evalKeys.run(tenant, runId),
+      evalKeys.trial(tenant, trial.id),
+      ...(suiteId ? [evalKeys.runs(tenant, suiteId)] : []),
+    ],
+    success: t("agentEval:completeTrial.completedToast"),
+    onSuccess: onClose,
+  });
+
+  const dirty =
+    infraError !== "" ||
+    mutantsTotal !== "" ||
+    mutantsKilled !== "" ||
+    mutationSkipped ||
+    checksTotal !== "" ||
+    checksPassed !== "" ||
+    checksFailed !== "";
+  const guard = useDirtyGuard({ dirty, blocked: complete.isPending, onClose });
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const body: CompleteEvalTrialRequest = {};
     if (infraError.trim()) body.infra_error = infraError.trim();
@@ -75,36 +107,18 @@ export function CompleteTrialDialog({ tenant, runId, trial, onClose }: CompleteT
       };
     }
 
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await api.agentEval.completeEvalTrial({
-        path: { trial: trial.id },
-        headers: { "X-OpenGent-Tenant": tenant },
-        body,
-      });
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: evalKeys.run(tenant, runId) }),
-        queryClient.invalidateQueries({ queryKey: evalKeys.trial(tenant, trial.id) }),
-      ]);
-      toast.add({ type: "success", title: t("agentEval:completeTrial.completedToast") });
-      onClose();
-    } catch (err) {
-      setSubmitError(err);
-    } finally {
-      setSubmitting(false);
-    }
+    complete.mutate(body);
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("agentEval:completeTrial.title", { id: trial.id })}</DialogTitle>
           <DialogDescription>{t("agentEval:completeTrial.description")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          {submitError ? <ErrorAlert error={submitError} /> : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {complete.error ? <ErrorAlert error={complete.error} /> : null}
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor={`${id}-infra`}>
@@ -208,16 +222,22 @@ export function CompleteTrialDialog({ tenant, runId, trial, onClose }: CompleteT
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={guard.requestClose}
+              disabled={complete.isPending}
+            >
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" disabled={complete.isPending}>
+              {complete.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("agentEval:completeTrial.submit")}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

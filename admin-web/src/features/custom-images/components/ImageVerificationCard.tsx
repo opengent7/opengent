@@ -41,7 +41,10 @@ export function ImageVerificationCard({
   const fixedProject = image.scope === "project" ? image.project_id : undefined;
   const projectId = fixedProject ?? value.project_id;
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const classes = useQuery(instanceClassesQuery(tenant));
+  const classes = useQuery({
+    ...instanceClassesQuery(tenant, projectId || undefined),
+    enabled: Boolean(projectId) || !readOnly,
+  });
   const projectOptions = (projects.data ?? [])
     .filter(
       (p) =>

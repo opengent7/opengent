@@ -30,6 +30,7 @@ import { meKeys } from "~/features/auth/api";
 import { useCancelTenantDeletion, useDeleteTenant } from "~/features/settings/api";
 import { deleteTenantSchema, deletionRemainingDays } from "~/features/settings/schema";
 import { tenantKeys } from "~/features/tenants/api";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type TenantDangerCardProps = { tenant: components["schemas"]["Tenant"] };
@@ -125,8 +126,13 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
     await router.navigate({ to: "/", replace: true });
     await router.invalidate();
   });
+  const guard = useDirtyGuard({
+    dirty: form.formState.isDirty,
+    blocked: remove.isPending,
+    onClose,
+  });
   return (
-    <Dialog open onOpenChange={(open) => !open && !remove.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("settings:danger.delete")}</DialogTitle>
@@ -149,7 +155,12 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
             </Field>
             {remove.error ? <ErrorAlert error={remove.error} /> : null}
             <DialogFooter>
-              <Button type="button" variant="outline" disabled={remove.isPending} onClick={onClose}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={remove.isPending}
+                onClick={guard.requestClose}
+              >
                 {t("common:actions.cancel")}
               </Button>
               <Button
@@ -164,6 +175,7 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
           </FieldGroup>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

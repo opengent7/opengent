@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -30,9 +30,11 @@ type DefaultModels = components["schemas"]["ModelGatewayDefaultModels"];
 export function ProjectModelDefaultsCard({
   tenant,
   project,
+  onDirtyChange,
 }: {
   tenant: string;
   project: Project;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useTranslation(["projects", "modelGateway", "common"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
@@ -54,6 +56,11 @@ export function ProjectModelDefaultsCard({
     claudeCode.trim() !== (saved.claude_code ?? "") ||
     codex.trim() !== (saved.codex ?? "") ||
     acp.trim() !== (saved.acp ?? "");
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const save = useApiMutation({
     mutationFn: () => {

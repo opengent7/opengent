@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { errorMessage } from "~/api/errors";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -254,7 +254,7 @@ function InlineSecretCreator({
   const [envName, setEnvName] = useState(suggested.envName);
   const [prefix, setPrefix] = useState(split.prefix);
   const [rawValue, setRawValue] = useState(isEnvPlaceholder(initialValue) ? "" : split.rawSecret);
-  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
 
   const envReserved = isReservedEnvName(envName);
   const valid =
@@ -276,7 +276,7 @@ function InlineSecretCreator({
           description: "",
         },
       }),
-    onMutate: () => setErrMsg(null),
+    onMutate: () => setErr(null),
     onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: configKeys.secrets(tenant) });
       toast.add({
@@ -285,13 +285,13 @@ function InlineSecretCreator({
       });
       onCreated({ id: created.id, name: created.name }, prefix);
     },
-    onError: (err) => setErrMsg(errorMessage(err)),
+    onError: (e) => setErr(e),
   });
 
   return (
     <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 text-xs">
       <div className="font-medium">{t("capabilities:mcp.inlineSecretTitle")}</div>
-      {errMsg ? <p className="text-destructive">{errMsg}</p> : null}
+      {err ? <ErrorAlert error={err} /> : null}
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
           <label className="text-[11px] text-muted-foreground">

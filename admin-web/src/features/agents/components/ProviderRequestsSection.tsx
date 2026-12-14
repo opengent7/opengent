@@ -1,13 +1,15 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { InboxIcon } from "lucide-react";
+import { InboxIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FilterSelect } from "~/components/FilterSelect";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -45,7 +47,6 @@ import { tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatRelative } from "~/lib/format";
-import { cn } from "~/lib/utils";
 
 type ProviderEnableRequest = components["schemas"]["ProviderEnableRequest"];
 type ApproveProviderEnableRequest = components["schemas"]["ApproveProviderEnableRequest"];
@@ -66,8 +67,13 @@ function providerCode(req: Pick<ProviderEnableRequest, "driver" | "acp_key">): s
 }
 
 export function ProviderRequestsSection({ tenant }: ProviderRequestsSectionProps) {
+  return <ProviderRequestsScope key={tenant} tenant={tenant} />;
+}
+
+function ProviderRequestsScope({ tenant }: ProviderRequestsSectionProps) {
   const { t } = useTranslation("agents");
   const [status, setStatus] = useState<ProviderRequestStatusFilter>("pending");
+  const [projectId, setProjectId] = useState<string | undefined>(undefined);
 
   return (
     <Card data-testid="provider-requests-section">
@@ -77,10 +83,12 @@ export function ProviderRequestsSection({ tenant }: ProviderRequestsSectionProps
       </CardHeader>
       <CardContent>
         <ProviderRequestsTableContent
-          key={`${tenant}\u0000${status}`}
+          key={`${tenant}\u0000${projectId ?? ""}\u0000${status}`}
           tenant={tenant}
           status={status}
+          projectId={projectId}
           onStatusChange={setStatus}
+          onProjectIdChange={setProjectId}
         />
       </CardContent>
     </Card>
@@ -90,31 +98,34 @@ export function ProviderRequestsSection({ tenant }: ProviderRequestsSectionProps
 type ProviderRequestsTableContentProps = {
   tenant: string;
   status: ProviderRequestStatusFilter;
+  projectId?: string;
   onStatusChange: (status: ProviderRequestStatusFilter) => void;
+  onProjectIdChange: (projectId?: string) => void;
 };
 
 function ProviderRequestsTableContent({
   tenant,
   status,
+  projectId,
   onStatusChange,
+  onProjectIdChange,
 }: ProviderRequestsTableContentProps) {
   const { t } = useTranslation(["agents", "common"]);
   const [cursor, setCursor] = useState<string | undefined>(undefined);
   const queryStatus = status === "all" ? undefined : status;
-  const query = useQuery(providerRequestsQuery(tenant, queryStatus, { cursor }));
+  const query = useQuery(
+    providerRequestsQuery(tenant, queryStatus, { project_id: projectId, cursor }),
+  );
   const items = query.data?.items ?? [];
   const pagination = useCursorPage(
     cursor,
     setCursor,
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "provider_requests", tenant, status },
+    { list: "provider_requests", tenant, status, projectId },
   );
   const providers = useQuery(tenantProvidersQuery(tenant));
-  const projects = useQuery({
-    ...tenantProjectsQuery(tenant),
-    enabled: items.length > 0,
-  });
+  const projects = useQuery(tenantProjectsQuery(tenant));
   const members = useMemberNames(
     tenant,
     items.map((r) => r.requested_by),
@@ -186,17 +197,9 @@ function ProviderRequestsTableContent({
       header: t("agents:providerRequests.fields.decision"),
       cell: ({ row }) => {
         const req = row.original;
-        const badgeClass =
-          req.status === "approved"
-            ? "bg-success/10 text-success-foreground"
-            : req.status === "rejected"
-              ? "bg-error/10 text-error-foreground"
-              : "bg-warning/10 text-warning-foreground";
         return (
           <div className="flex flex-col gap-1">
-            <Badge variant="ghost" className={cn("w-fit", badgeClass)}>
-              {t(`agents:providerRequests.statuses.${req.status}`)}
-            </Badge>
+            <StatusBadge kind="approvalRequest" status={req.status} className="w-fit" />
             {req.decision_reason ? (
               <span className="text-xs text-muted-foreground">{req.decision_reason}</span>
             ) : null}
@@ -240,23 +243,53 @@ function ProviderRequestsTableContent({
         getRowId={(r) => r.id}
         pagination={pagination}
         toolbar={
-          <ToggleGroup
-            variant="outline"
-            size="sm"
-            aria-label={t("agents:providerRequests.fields.status")}
-            value={[status]}
-            onValueChange={(v) => {
-              if (v[0]) onStatusChange(v[0] as ProviderRequestStatusFilter);
-            }}
-          >
-            {STATUS_FILTERS.map((s) => (
-              <ToggleGroupItem key={s} value={s}>
-                {t(`agents:providerRequests.statuses.${s}`)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <div className="flex flex-wrap items-center gap-2">
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("agents:providerRequests.fields.status")}
+              value={[status]}
+              onValueChange={(v) => {
+                if (v[0]) onStatusChange(v[0] as ProviderRequestStatusFilter);
+              }}
+            >
+              {STATUS_FILTERS.map((s) => (
+                <ToggleGroupItem key={s} value={s}>
+                  {t(`agents:providerRequests.statuses.${s}`)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {(projects.data?.length ?? 0) > 0 ? (
+              <FilterSelect
+                label={t("agents:providerRequests.fields.projectFilter")}
+                allLabel={t("agents:providerRequests.fields.allProjects")}
+                value={projectId}
+                options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+                onChange={(v) => onProjectIdChange(v)}
+              />
+            ) : null}
+            {projectId ? (
+              <Button variant="ghost" size="sm" onClick={() => onProjectIdChange(undefined)}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </div>
         }
-        empty={{ icon: InboxIcon, title: t(`agents:providerRequests.empty.${status}`) }}
+        empty={
+          projectId
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={() => onProjectIdChange(undefined)}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: InboxIcon, title: t(`agents:providerRequests.empty.${status}`) }
+        }
       />
 
       {approving ? (

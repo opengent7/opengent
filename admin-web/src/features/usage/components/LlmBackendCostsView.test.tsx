@@ -86,6 +86,9 @@ function setup(who: TenantAccess, recordBackendCost = true, search = SEARCH) {
     },
   } as never);
   const list = vi.spyOn(api.llmUsage, "listBackendCosts").mockResolvedValue(LIST as never);
+  vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({
+    items: [{ id: "mgw_1", name: "sub2api" }],
+  } as never);
   const getOverview = vi.spyOn(api.llmUsage, "getOverview").mockResolvedValue({
     from: today,
     to: today,
@@ -161,4 +164,11 @@ it("clips the page range to the 30-day retention of backend costs", () => {
     from: "2026-09-10",
     to: "2026-09-10",
   });
+});
+
+it("keeps the friendly provider name in the filter trigger when bc_provider is selected", async () => {
+  setup(access("tenant_admin"), true, { ...SEARCH, bc_provider: "mgw_1" });
+  const filterBtn = await screen.findByRole("combobox", { name: "连接" });
+  await waitFor(() => expect(filterBtn).toHaveTextContent("sub2api"));
+  expect(filterBtn).not.toHaveTextContent("mgw_1");
 });

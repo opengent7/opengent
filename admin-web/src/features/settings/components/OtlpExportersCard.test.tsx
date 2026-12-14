@@ -1,0 +1,127 @@
+import type { components } from "@opengent/sdk";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api, setCurrentTenant } from "~/api/client";
+import { settingsKeys } from "~/features/settings/api";
+import { OtlpExportersCard } from "~/features/settings/components/OtlpExportersCard";
+import { i18n } from "~/i18n";
+import { renderWithQueryClient } from "~/test/render";
+
+type OtlpExporter = components["schemas"]["TenantOtlpExporter"];
+
+const EXPORTER_A: OtlpExporter = {
+  id: "otlp_a",
+  name: "Tenant A Collector",
+  endpoint: "https://otlp-a.example.com/v1",
+  protocol: "http/json",
+  enabled: true,
+  export_traces: true,
+  export_metrics: true,
+  include_bodies: false,
+  header_names: [],
+  created_by: "usr_1",
+  created_at: "2026-10-20T08:00:00Z",
+  updated_at: "2026-10-20T08:00:00Z",
+};
+
+const EXPORTER_B: OtlpExporter = {
+  ...EXPORTER_A,
+  id: "otlp_b",
+  name: "Tenant B Collector",
+  endpoint: "https://otlp-b.example.com/v1",
+};
+
+afterEach(() => {
+  setCurrentTenant(undefined);
+  vi.restoreAllMocks();
+});
+
+describe("OtlpExportersCard", () => {
+  it("binds explicit tenant headers across fast A->B switching, delayed A response, and mutations", async () => {
+    let resolveTenantA!: (v: { items: OtlpExporter[] }) => void;
+    let signalA: AbortSignal | undefined;
+    setCurrentTenant("tenant-a");
+
+    const listExporters = vi.spyOn(api.tenants, "listOtlpExporters").mockImplementation((args) => {
+      if (args?.headers?.["X-OpenGent-Tenant"] === "tenant-a") {
+        signalA = args?.signal;
+        return new Promise((resolve) => {
+          resolveTenantA = resolve;
+        });
+      }
+      return Promise.resolve({ items: [EXPORTER_B] });
+    });
+    const probe = vi
+      .spyOn(api.tenants, "testOtlpExporter")
+      .mockResolvedValue({ ok: true, latency_ms: 15, status_code: 200 });
+    const remove = vi.spyOn(api.tenants, "deleteOtlpExporter").mockResolvedValue(undefined);
+    const update = vi.spyOn(api.tenants, "updateOtlpExporter").mockResolvedValue(EXPORTER_B);
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_b",
+      slug: "tenant-b",
+      name: "Tenant B",
+      status: "active",
+      security_policy: {},
+    } as never);
+
+    const user = userEvent.setup();
+    const { rerender, queryClient } = renderWithQueryClient(
+      <OtlpExportersCard tenant="tenant-a" />,
+    );
+
+    rerender(<OtlpExportersCard tenant="tenant-b" />);
+    expect(await screen.findByText("Tenant B Collector")).toBeVisible();
+    expect(signalA?.aborted).toBe(true);
+
+    resolveTenantA({ items: [EXPORTER_A] });
+    await Promise.resolve();
+    expect(queryClient.getQueryData(settingsKeys.otlpExporters("tenant-b"))).toEqual({
+      items: [EXPORTER_B],
+    });
+    expect(screen.getByText("Tenant B Collector")).toBeVisible();
+    expect(screen.queryByText("Tenant A Collector")).toBeNull();
+    expect(listExporters).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-a" } }),
+    );
+    expect(listExporters).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
+    );
+
+    setCurrentTenant("tenant-stale");
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:otlp.test") }));
+    await waitFor(() => {
+      expect(probe).toHaveBeenCalledWith({
+        path: { exporter: "otlp_b" },
+        headers: { "X-OpenGent-Tenant": "tenant-b" },
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
+    const nameInput = await screen.findByLabelText(i18n.t("settings:otlp.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "Tenant B Updated");
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { exporter: "otlp_b" },
+          headers: { "X-OpenGent-Tenant": "tenant-b" },
+        }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.delete") }));
+    const confirmDeleteButtons = screen.getAllByRole("button", {
+      name: i18n.t("common:actions.delete"),
+    });
+    await user.click(confirmDeleteButtons.at(-1)!);
+    await waitFor(() => {
+      expect(remove).toHaveBeenCalledWith({
+        path: { exporter: "otlp_b" },
+        headers: { "X-OpenGent-Tenant": "tenant-b" },
+      });
+    });
+  });
+});

@@ -1,11 +1,13 @@
-import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { RefreshCwIcon, RotateCcwIcon, SearchIcon, ShieldCheckIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Badge } from "~/components/ui/badge";
+import { FilterSelect } from "~/components/FilterSelect";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import {
   InputGroup,
@@ -25,24 +27,20 @@ import {
 } from "~/components/ui/table";
 import { useCan } from "~/features/access/useCan";
 import { type AuditSearch, mcpProxyAuditQuery } from "~/features/audit/api";
-import type { McpProxyStatusFilter } from "~/features/capabilities/api";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { mcpQuery, type McpProxyStatusFilter } from "~/features/capabilities/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
-type ProxyReq = components["schemas"]["McpProxyRequest"];
-
 const ALL_STATUS = "__all__";
-
-const PROXY_STATUS_VARIANT: Record<ProxyReq["status"], "secondary" | "outline" | "destructive"> = {
-  ok: "secondary",
-  denied: "destructive",
-  upstream_error: "outline",
-  failed: "destructive",
-  aborted: "outline",
-};
+const MCP_PROXY_STATUSES: readonly McpProxyStatusFilter[] = [
+  "ok",
+  "denied",
+  "upstream_error",
+  "failed",
+  "aborted",
+];
 
 type McpProxyAuditPanelProps = {
   tenant: string;
@@ -54,6 +52,7 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
   const { t } = useTranslation(["audit", "capabilities", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const canViewInstances = useCan("instances.view");
+  const canViewCapabilities = useCan("capabilities.view");
   const status = search.mcp_status;
   const trimmedServerId = search.mcp_server_id?.trim() || undefined;
   const setMcp = (patch: Partial<AuditSearch>) =>
@@ -61,9 +60,40 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
   const serverFilter = useSyncedDebouncedFilter(search.mcp_server_id, (v) =>
     setMcp({ mcp_server_id: v }),
   );
+  const [serverSearch, setServerSearch] = useState("");
+  const mcpServers = useQuery({
+    ...mcpQuery(tenant),
+    enabled: Boolean(tenant) && canViewCapabilities,
+  });
+  const serverItems = mcpServers.data?.items ?? [];
+  const serverById = new Map(serverItems.map((s) => [s.id, s]));
+  const needle = serverSearch.trim().toLowerCase();
+  const serverOptions: SearchPickerOption[] = [
+    ...(!needle ? [{ value: ALL_STATUS, label: t("audit:mcpProxy.allServers") }] : []),
+    ...serverItems
+      .map((s) => ({ value: s.id, label: `${s.name} (${s.id})` }))
+      .filter(
+        (o) =>
+          !needle ||
+          o.label.toLowerCase().includes(needle) ||
+          o.value.toLowerCase().includes(needle),
+      ),
+  ];
+  if (needle && !serverOptions.some((o) => o.value.toLowerCase() === needle)) {
+    serverOptions.push({ value: serverSearch.trim(), label: serverSearch.trim() });
+  }
+  const selectedServerOption: SearchPickerOption | null = trimmedServerId
+    ? {
+        value: trimmedServerId,
+        label: serverById.get(trimmedServerId)
+          ? `${serverById.get(trimmedServerId)!.name} (${trimmedServerId})`
+          : trimmedServerId,
+      }
+    : null;
   const hasFilters = Boolean(status || serverFilter.text.trim() || trimmedServerId);
   const resetFilters = () => {
     serverFilter.clear();
+    setServerSearch("");
     setMcp({ mcp_status: undefined, mcp_server_id: undefined });
   };
 
@@ -96,47 +126,60 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
       </p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <OptionSelect
-            className="w-40"
+          <FilterSelect
             label={t("capabilities:proxyAudit.statusFilter")}
-            value={status ?? ALL_STATUS}
-            options={[
-              { value: ALL_STATUS, label: t("capabilities:proxyAudit.allStatuses") },
-              { value: "ok", label: t("capabilities:proxyAudit.statuses.ok") },
-              { value: "denied", label: t("capabilities:proxyAudit.statuses.denied") },
-              {
-                value: "upstream_error",
-                label: t("capabilities:proxyAudit.statuses.upstream_error"),
-              },
-              { value: "failed", label: t("capabilities:proxyAudit.statuses.failed") },
-              { value: "aborted", label: t("capabilities:proxyAudit.statuses.aborted") },
-            ]}
-            onChange={(v) =>
-              setMcp({ mcp_status: v === ALL_STATUS ? undefined : (v as McpProxyStatusFilter) })
-            }
+            allLabel={t("capabilities:proxyAudit.allStatuses")}
+            value={status}
+            options={MCP_PROXY_STATUSES.map((s) => ({
+              value: s,
+              label: t(`capabilities:proxyAudit.statuses.${s}`),
+            }))}
+            onChange={(v) => setMcp({ mcp_status: v as McpProxyStatusFilter | undefined })}
           />
-          <InputGroup className="w-56">
-            <InputGroupInput
-              placeholder={t("audit:mcpProxy.mcpServerPlaceholder")}
-              aria-label={t("audit:mcpProxy.serverColumn")}
-              value={serverFilter.text}
-              onChange={(e) => serverFilter.onChange(e.target.value)}
-            />
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            {serverFilter.text ? (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={t("common:actions.clear")}
-                  onClick={serverFilter.clear}
-                >
-                  <XIcon />
-                </InputGroupButton>
+          {canViewCapabilities ? (
+            <div className="w-56">
+              <SearchPicker
+                label={t("audit:mcpProxy.serverColumn")}
+                placeholder={t("audit:mcpProxy.allServers")}
+                searchPlaceholder={t("audit:mcpProxy.mcpServerPlaceholder")}
+                value={selectedServerOption}
+                options={serverOptions}
+                search={serverSearch}
+                onSearchChange={setServerSearch}
+                onChange={(o) => {
+                  setServerSearch("");
+                  setMcp({ mcp_server_id: o.value === ALL_STATUS ? undefined : o.value });
+                }}
+                loading={mcpServers.isFetching}
+                error={mcpServers.error}
+                onRetry={() => void mcpServers.refetch()}
+                emptyText={t("audit:mcpProxy.serverEmpty")}
+              />
+            </div>
+          ) : (
+            <InputGroup className="w-56">
+              <InputGroupInput
+                placeholder={t("audit:mcpProxy.mcpServerPlaceholder")}
+                aria-label={t("audit:mcpProxy.serverColumn")}
+                value={serverFilter.text}
+                onChange={(e) => serverFilter.onChange(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
               </InputGroupAddon>
-            ) : null}
-          </InputGroup>
+              {serverFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={serverFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+          )}
           {hasFilters ? (
             <Button variant="ghost" size="sm" onClick={resetFilters}>
               <RotateCcwIcon data-icon="inline-start" />
@@ -233,9 +276,7 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs">
                         <div className="flex items-center gap-1.5">
-                          <Badge variant={PROXY_STATUS_VARIANT[row.status]}>
-                            {t(`capabilities:proxyAudit.statuses.${row.status}`)}
-                          </Badge>
+                          <StatusBadge kind="mcpProxyCall" status={row.status} />
                           {row.status_code > 0 ? (
                             <span className="font-mono text-muted-foreground tabular-nums">
                               {row.status_code}

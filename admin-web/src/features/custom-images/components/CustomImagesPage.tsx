@@ -302,6 +302,20 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
                 icon: ContainerIcon,
                 title: t("customImages:empty.title"),
                 description: t("customImages:empty.description"),
+                action: canCreate ? (
+                  <Button
+                    nativeButton={false}
+                    render={
+                      <Link
+                        to="/t/$tenantSlug/config/custom-images/new"
+                        params={{ tenantSlug: tenant }}
+                      />
+                    }
+                  >
+                    <PlusIcon data-icon="inline-start" />
+                    {t("customImages:empty.action")}
+                  </Button>
+                ) : undefined,
               }
         }
       />

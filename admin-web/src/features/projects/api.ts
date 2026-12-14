@@ -25,13 +25,17 @@ export const projectQuery = (tenant: string, project: string) =>
     queryFn: () => api.projects.get({ path: { project } }),
   });
 
-export const projectMembersQuery = (tenant: string, project: string, cursor?: string) =>
+export const projectMembersQuery = (tenant: string, project: string, cursor?: string, q?: string) =>
   queryOptions({
-    queryKey: [...projectKeys.members(tenant, project), "page", cursor ?? ""] as const,
+    queryKey: [...projectKeys.members(tenant, project), "page", cursor ?? "", q ?? ""] as const,
     queryFn: () =>
       api.projects.listMembers({
         path: { project },
-        query: { page_size: 50, ...(cursor ? { page_token: cursor } : {}) },
+        query: {
+          page_size: 50,
+          ...(cursor ? { page_token: cursor } : {}),
+          ...(q ? { q } : {}),
+        },
       }),
     placeholderData: keepPreviousData,
   });

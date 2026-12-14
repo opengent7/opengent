@@ -57,6 +57,7 @@ export const usageSearch = z.object({
   llm_error_class: z.enum(LLM_ERROR_CLASSES).optional().catch(undefined),
   llm_retried: z.boolean().optional().catch(undefined),
   req_cursor: z.string().optional().catch(undefined),
+  bc_provider: z.string().optional().catch(undefined),
   bc_cursor: z.string().optional().catch(undefined),
 });
 

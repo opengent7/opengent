@@ -42,18 +42,27 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 type InstanceClass = components["schemas"]["InstanceClass"];
 const GiB = 1024 ** 3;
 const LEVELS = ["standard", "gvisor", "kata"] as const;
+type SandboxLevel = (typeof LEVELS)[number];
+const SANDBOX_RANK: Record<SandboxLevel, number> = { standard: 0, gvisor: 1, kata: 2 };
 const TARGET_TYPES = ["docker", "kubernetes", "ssh", "sandbox"] as const;
 
 type InstanceClassDialogProps = {
   tenant: string;
   initial: InstanceClass | null;
+  minSandboxLevel?: SandboxLevel;
   onClose: () => void;
 };
 
-export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassDialogProps) {
+export function InstanceClassDialog({
+  tenant,
+  initial,
+  minSandboxLevel = "standard",
+  onClose,
+}: InstanceClassDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const [scopeValid, setScopeValid] = useState(true);
   const targets = useQuery(targetsQuery(tenant));
+  const minRank = SANDBOX_RANK[minSandboxLevel];
   const schema = z
     .object({
       key: z.string().regex(SLUG_PATTERN, t("config:classes.validation.key")),
@@ -76,6 +85,10 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
         .min(1, t("config:classes.validation.targetTypes")),
       allowed_project_ids: z.array(z.string()),
       default: z.boolean(),
+    })
+    .refine((v) => SANDBOX_RANK[v.sandbox_level] >= minRank, {
+      path: ["sandbox_level"],
+      message: t("config:classes.validation.belowTenantMin", { level: minSandboxLevel }),
     })
     .refine((v) => !(v.allowed_target_types.includes("docker") && v.sandbox_level === "kata"), {
       path: ["sandbox_level"],
@@ -110,8 +123,8 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
           cpu: 2,
           memory: 4,
           disk: 20,
-          sandbox_level: "standard",
-          allowed_target_types: ["docker"],
+          sandbox_level: minSandboxLevel,
+          allowed_target_types: minSandboxLevel === "kata" ? ["kubernetes"] : ["docker"],
           allowed_project_ids: [],
           default: false,
         },
@@ -141,12 +154,19 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
   const level = useWatch({ control: form.control, name: "sandbox_level" });
   const allowedTargetTypes = useWatch({ control: form.control, name: "allowed_target_types" });
   const sshAllowed = allowedTargetTypes.includes("ssh");
-  const capable = (targets.data?.items ?? []).filter(
-    (x) =>
-      x.status === "ready" &&
-      allowedTargetTypes.includes(x.type as Values["allowed_target_types"][number]) &&
-      (x.type === "kubernetes" || (level === "gvisor" && x.type === "docker")),
-  ).length;
+  const capable = (targets.data?.items ?? []).filter((x) => {
+    if (
+      x.status !== "ready" ||
+      !allowedTargetTypes.includes(x.type as Values["allowed_target_types"][number])
+    ) {
+      return false;
+    }
+    const targetMinRank = SANDBOX_RANK[x.min_sandbox_level ?? "standard"];
+    const effectiveRank = Math.max(SANDBOX_RANK[level], targetMinRank);
+    if (x.type === "kubernetes") return true;
+    if (x.type === "docker") return effectiveRank <= SANDBOX_RANK.gvisor;
+    return effectiveRank === SANDBOX_RANK.standard;
+  }).length;
   const { errors, isDirty } = form.formState;
   const num = { valueAsNumber: true } as const;
   const guard = useDirtyGuard({ dirty: isDirty, blocked: save.isPending, onClose });
@@ -226,25 +246,33 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                 name="allowed_target_types"
                 render={({ field }) => (
                   <div className="flex gap-4">
-                    {TARGET_TYPES.map((x) => (
-                      <Field key={x} orientation="horizontal" className="w-auto">
-                        <Checkbox
-                          id={`class-type-${x}`}
-                          checked={field.value.includes(x)}
-                          onCheckedChange={(c) => {
-                            if (c && x === "ssh") {
-                              form.setValue("sandbox_level", "standard", { shouldValidate: true });
-                            }
-                            field.onChange(
-                              c ? [...field.value, x] : field.value.filter((y) => y !== x),
-                            );
-                          }}
-                        />
-                        <FieldLabel htmlFor={`class-type-${x}`} className="font-normal">
-                          {t(`config:targetTypes.${x}`)}
-                        </FieldLabel>
-                      </Field>
-                    ))}
+                    {TARGET_TYPES.map((x) => {
+                      const blockedByMin =
+                        (x === "ssh" && minRank > SANDBOX_RANK.standard) ||
+                        (x === "docker" && minRank > SANDBOX_RANK.gvisor);
+                      return (
+                        <Field key={x} orientation="horizontal" className="w-auto">
+                          <Checkbox
+                            id={`class-type-${x}`}
+                            checked={field.value.includes(x)}
+                            disabled={blockedByMin && !field.value.includes(x)}
+                            onCheckedChange={(c) => {
+                              if (c && x === "ssh") {
+                                form.setValue("sandbox_level", "standard", {
+                                  shouldValidate: true,
+                                });
+                              }
+                              field.onChange(
+                                c ? [...field.value, x] : field.value.filter((y) => y !== x),
+                              );
+                            }}
+                          />
+                          <FieldLabel htmlFor={`class-type-${x}`} className="font-normal">
+                            {t(`config:targetTypes.${x}`)}
+                          </FieldLabel>
+                        </Field>
+                      );
+                    })}
                   </div>
                 )}
               />
@@ -268,7 +296,7 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                         key={l}
                         value={l}
                         className="font-mono"
-                        disabled={sshAllowed && l !== "standard"}
+                        disabled={SANDBOX_RANK[l] < minRank || (sshAllowed && l !== "standard")}
                       >
                         {l}
                       </ToggleGroupItem>
@@ -278,6 +306,9 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
               />
               <FieldDescription>
                 {t(sshAllowed ? "config:classes.sshSandboxHelp" : "config:classes.sandboxHelp")}
+                {minSandboxLevel !== "standard"
+                  ? ` ${t("config:classes.tenantMinSandboxHelp", { level: minSandboxLevel })}`
+                  : null}
               </FieldDescription>
               <FieldError errors={[errors.sandbox_level]} />
               {level !== "standard" && targets.isError ? (
@@ -300,6 +331,9 @@ export function InstanceClassDialog({ tenant, initial, onClose }: InstanceClassD
                     {t("config:classes.capableTargets", { count: capable, level })}
                     {level === "gvisor" && allowedTargetTypes.includes("docker")
                       ? ` ${t("config:classes.dockerGvisorHelp")}`
+                      : null}
+                    {allowedTargetTypes.includes("sandbox")
+                      ? ` ${t("config:classes.sandboxOnlyStandardHelp")}`
                       : null}
                   </AlertDescription>
                 </Alert>

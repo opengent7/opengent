@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { InfoIcon, PlusIcon } from "lucide-react";
+import { InfoIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +9,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
@@ -27,29 +28,40 @@ import {
 } from "~/features/model-keys/components/EditModelKeyDialog";
 import { GatewayConnectPanel } from "~/features/model-keys/components/GatewayConnectPanel";
 import { ModelKeysTable } from "~/features/model-keys/components/ModelKeysTable";
+import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
 import { useMe } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
-type TenantModelKeysPageProps = { tenant: string; projectId?: string; cursor?: string };
+type TenantModelKeysPageProps = {
+  tenant: string;
+  projectId?: string;
+  userId?: string;
+  cursor?: string;
+};
 
-export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKeysPageProps) {
+export function TenantModelKeysPage({
+  tenant,
+  projectId,
+  userId,
+  cursor,
+}: TenantModelKeysPageProps) {
   const { t } = useTranslation(["modelKeys", "common", "nav"]);
   const me = useMe();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const setSearch = (s: { project?: string; cursor?: string }) =>
+  const setSearch = (s: { project?: string; user?: string; cursor?: string }) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, ...s }), replace: true });
   const setCursor = (c: string | undefined) => setSearch({ cursor: c });
-  const query = useQuery(tenantModelKeysQuery(tenant, projectId, cursor));
+  const query = useQuery(tenantModelKeysQuery(tenant, projectId, cursor, userId));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const pagination = useCursorPage(
     cursor,
     setCursor,
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "tenant_model_keys", tenant, projectId },
+    { list: "tenant_model_keys", tenant, projectId, userId },
   );
   const [creatingMine, setCreatingMine] = useState(false);
   const [editing, setEditing] = useState<ModelVirtualKey | null>(null);
@@ -100,6 +112,26 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
         </Alert>
       ) : null}
       <GatewayConnectPanel endpoints={policy?.endpoints} defaultOpen={false} />
+      {policy && policy.enabled && policy.gateway_available ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          {policy.issuers ? (
+            <Badge variant="outline">
+              {t(`modelKeys:policySummary.issuers.${policy.issuers}`)}
+            </Badge>
+          ) : null}
+          {policy.member_limit !== undefined ? (
+            <Badge variant="outline">
+              {t("modelKeys:policySummary.memberLimit", { limit: policy.member_limit })}
+            </Badge>
+          ) : null}
+          <Badge variant="outline">
+            {t("modelKeys:policySummary.defaultTtl", {
+              days: policy.default_ttl_days,
+              max: policy.max_ttl_days,
+            })}
+          </Badge>
+        </div>
+      ) : null}
       <ModelKeysTable
         tenant={tenant}
         showMember
@@ -111,23 +143,62 @@ export function TenantModelKeysPage({ tenant, projectId, cursor }: TenantModelKe
         onEdit={setEditing}
         onRevoke={setRevoking}
         toolbar={
-          <FilterSelect
-            label={t("modelKeys:fields.project")}
-            allLabel={t("modelKeys:allProjects")}
-            value={projectId}
-            options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-            onChange={(v) => setSearch({ project: v, cursor: undefined })}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterSelect
+              label={t("modelKeys:fields.project")}
+              allLabel={t("modelKeys:allProjects")}
+              value={projectId}
+              options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+              onChange={(v) => setSearch({ project: v, cursor: undefined })}
+            />
+            <MemberFilterPicker
+              tenant={tenant}
+              label={t("modelKeys:fields.member")}
+              allLabel={t("modelKeys:allMembers")}
+              value={userId}
+              onChange={(v) => setSearch({ user: v, cursor: undefined })}
+            />
+            {projectId || userId ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  setSearch({ project: undefined, user: undefined, cursor: undefined })
+                }
+              >
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
+          </div>
         }
-        empty={{
-          title: t("modelKeys:empty.tenantTitle"),
-          description: t("modelKeys:empty.tenantDescription"),
-          action: canIssueMine ? (
-            <Button size="sm" onClick={() => setCreatingMine(true)}>
-              {t("modelKeys:issueMine")}
-            </Button>
-          ) : undefined,
-        }}
+        empty={
+          projectId || userId
+            ? {
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setSearch({ project: undefined, user: undefined, cursor: undefined })
+                    }
+                  >
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : {
+                title: t("modelKeys:empty.tenantTitle"),
+                description: t("modelKeys:empty.tenantDescription"),
+                action: canIssueMine ? (
+                  <Button size="sm" onClick={() => setCreatingMine(true)}>
+                    {t("modelKeys:issueMine")}
+                  </Button>
+                ) : undefined,
+              }
+        }
       />
       {creatingMine && policy ? (
         <CreateModelKeyDialog

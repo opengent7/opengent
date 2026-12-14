@@ -10,10 +10,10 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -38,6 +38,7 @@ import {
 } from "~/components/ui/select";
 import { Spinner } from "~/components/ui/spinner";
 import { projectKeys } from "~/features/projects/api";
+import { ProjectCheckboxList } from "~/features/projects/components/ProjectCheckboxList";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -103,6 +104,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("users:invite.title")}</DialogTitle>
+          <DialogDescription>{t("users:invite.description")}</DialogDescription>
         </DialogHeader>
         {deliveryFailed ? (
           <div className="flex flex-col gap-3">
@@ -175,31 +177,23 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
               ) : activeProjects.length > 0 ? (
                 <FieldSet>
                   <FieldLegend variant="label">{t("users:invite.projects")}</FieldLegend>
-                  <FieldDescription>{t("users:invite.projectsHelp")}</FieldDescription>
+                  <FieldDescription>
+                    {role === "tenant_admin"
+                      ? t("users:invite.projectsHelpAdmin")
+                      : role === "auditor"
+                        ? t("users:invite.projectsHelpAuditor")
+                        : t("users:invite.projectsHelp")}
+                  </FieldDescription>
                   <Controller
                     control={form.control}
                     name="project_ids"
                     render={({ field }) => (
-                      <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
-                        {activeProjects.map((p) => (
-                          <Field key={p.id} orientation="horizontal">
-                            <Checkbox
-                              id={`invite-project-${p.id}`}
-                              checked={field.value.includes(p.id)}
-                              onCheckedChange={(checked) =>
-                                field.onChange(
-                                  checked
-                                    ? [...field.value, p.id]
-                                    : field.value.filter((x) => x !== p.id),
-                                )
-                              }
-                            />
-                            <FieldLabel htmlFor={`invite-project-${p.id}`} className="font-normal">
-                              {p.name}
-                            </FieldLabel>
-                          </Field>
-                        ))}
-                      </div>
+                      <ProjectCheckboxList
+                        projects={activeProjects}
+                        value={field.value}
+                        onChange={field.onChange}
+                        idPrefix="invite-project"
+                      />
                     )}
                   />
                 </FieldSet>

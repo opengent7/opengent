@@ -23,8 +23,8 @@ export const modelKeyKeys = {
   mineInstances: (tenant: string, projectId: string) =>
     [...meKeys.all, "model-key-instances", tenant, projectId] as const,
   tenantAll: (tenant: string) => [...tenantKeys.all(tenant), "model-virtual-keys"] as const,
-  tenant: (tenant: string, projectId?: string, cursor?: string) =>
-    [...modelKeyKeys.tenantAll(tenant), projectId ?? "", cursor ?? ""] as const,
+  tenant: (tenant: string, projectId?: string, cursor?: string, userId?: string) =>
+    [...modelKeyKeys.tenantAll(tenant), projectId ?? "", userId ?? "", cursor ?? ""] as const,
 };
 
 export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) =>
@@ -60,12 +60,22 @@ export const myProjectInstancesQuery = (tenant: string, projectId: string) =>
     staleTime: 30_000,
   });
 
-export const tenantModelKeysQuery = (tenant: string, projectId?: string, cursor?: string) =>
+export const tenantModelKeysQuery = (
+  tenant: string,
+  projectId?: string,
+  cursor?: string,
+  userId?: string,
+) =>
   queryOptions({
-    queryKey: modelKeyKeys.tenant(tenant, projectId, cursor),
+    queryKey: modelKeyKeys.tenant(tenant, projectId, cursor, userId),
     queryFn: () =>
       api.modelVirtualKeys.list({
-        query: { page_size: PAGE_SIZE, page_token: cursor, project_id: projectId },
+        query: {
+          page_size: PAGE_SIZE,
+          page_token: cursor,
+          project_id: projectId,
+          user_id: userId,
+        },
         headers: { "X-OpenGent-Tenant": tenant },
       }),
     placeholderData: keepPreviousData,

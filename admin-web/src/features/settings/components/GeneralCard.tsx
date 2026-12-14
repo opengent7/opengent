@@ -3,8 +3,16 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { SearchPicker } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -27,7 +35,17 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
   const [name, setName] = useState(tenant.name);
   const [locale, setLocale] = useState<string>(tenant.default_locale);
   const [zone, setZone] = useState(tenant.default_timezone);
+  const [zoneSearch, setZoneSearch] = useState("");
   const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
+  const zoneNeedle = zoneSearch.trim().toLowerCase();
+  const filteredZoneOptions = zoneNeedle
+    ? timeZoneOptions.filter(
+        (o) =>
+          o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
+      )
+    : timeZoneOptions;
+  const selectedZoneOption =
+    timeZoneOptions.find((o) => o.value === zone) ?? (zone ? { value: zone, label: zone } : null);
   const dirty =
     name !== tenant.name || locale !== tenant.default_locale || zone !== tenant.default_timezone;
   const save = useApiMutation({
@@ -48,6 +66,7 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:general.title")}</CardTitle>
+        <CardDescription>{t("settings:general.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>
@@ -77,11 +96,19 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
             </Field>
             <Field>
               <FieldLabel>{t("settings:general.timezone")}</FieldLabel>
-              <OptionSelect
+              <SearchPicker
                 label={t("settings:general.timezone")}
-                value={zone}
-                options={timeZoneOptions}
-                onChange={setZone}
+                placeholder={t("settings:general.timezone")}
+                searchPlaceholder={t("common:search.placeholderTimeZone")}
+                value={selectedZoneOption}
+                options={filteredZoneOptions}
+                search={zoneSearch}
+                onSearchChange={setZoneSearch}
+                onChange={(o) => {
+                  setZoneSearch("");
+                  setZone(o.value);
+                }}
+                emptyText={t("common:search.noTimeZones")}
               />
             </Field>
           </div>

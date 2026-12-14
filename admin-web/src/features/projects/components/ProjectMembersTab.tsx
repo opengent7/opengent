@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { UserPlusIcon, UsersIcon } from "lucide-react";
+import { RotateCcwIcon, SearchIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +9,12 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { Button } from "~/components/ui/button";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import {
   Select,
   SelectContent,
@@ -21,6 +27,7 @@ import { AddProjectMemberDialog } from "~/features/projects/components/AddProjec
 import { projectKeys, projectMembersQuery } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Project = components["schemas"]["Project"];
@@ -31,16 +38,25 @@ type Role = (typeof PROJECT_ROLES)[number];
 type ProjectMembersTabProps = { tenant: string; project: Project };
 
 export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
+  return <ProjectMembersTabInner key={project.id} tenant={tenant} project={project} />;
+}
+
+function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common", "shell"]);
+  const [q, setQ] = useState<string | undefined>();
   const [cursor, setCursor] = useState<string>();
-  const query = useQuery(projectMembersQuery(tenant, project.id, cursor));
+  const qFilter = useSyncedDebouncedFilter(q, (next) => {
+    setQ(next);
+    setCursor(undefined);
+  });
+  const query = useQuery(projectMembersQuery(tenant, project.id, cursor, q));
   const pagination = useCursorPage(
     cursor,
     setCursor,
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "project_members", tenant, projectId: project.id },
+    { list: "project_members", tenant, projectId: project.id, q: q ?? "" },
   );
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
@@ -129,23 +145,69 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
   ];
 
   const existing = new Set((query.data?.items ?? []).map((m) => m.user_id));
+  const hasFilter = Boolean(q);
   return (
     <>
       <DataTable
         columns={columns}
         data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(m) => m.user_id}
         pagination={pagination}
         toolbar={
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <UserPlusIcon data-icon="inline-start" />
-            {t("projects:members.add")}
-          </Button>
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <InputGroup className="w-60">
+                <InputGroupInput
+                  aria-label={t("projects:members.searchPlaceholder")}
+                  placeholder={t("projects:members.searchPlaceholder")}
+                  value={qFilter.text}
+                  onChange={(e) => qFilter.onChange(e.target.value)}
+                />
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                {qFilter.text ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      aria-label={t("common:actions.clear")}
+                      onClick={qFilter.clear}
+                    >
+                      <XIcon />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                ) : null}
+              </InputGroup>
+              {hasFilter ? (
+                <Button variant="ghost" size="sm" onClick={qFilter.clear}>
+                  <RotateCcwIcon data-icon="inline-start" />
+                  {t("common:actions.resetFilters")}
+                </Button>
+              ) : null}
+            </div>
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <UserPlusIcon data-icon="inline-start" />
+              {t("projects:members.add")}
+            </Button>
+          </div>
         }
-        empty={{ icon: UsersIcon, title: t("projects:members.empty") }}
+        empty={
+          hasFilter
+            ? {
+                icon: SearchIcon,
+                title: t("common:table.noMatch"),
+                description: t("common:table.noMatchDescription"),
+                action: (
+                  <Button variant="outline" size="sm" onClick={qFilter.clear}>
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ),
+              }
+            : { icon: UsersIcon, title: t("projects:members.empty") }
+        }
       />
       <AddProjectMemberDialog
         tenant={tenant}

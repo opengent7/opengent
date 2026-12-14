@@ -32,7 +32,11 @@ export function useProjectActions(tenant: string, opts: { afterDelete?: "list" }
     success: t("delete.done"),
     onSuccess: () =>
       opts.afterDelete === "list"
-        ? navigate({ to: "/t/$tenantSlug/projects", params: { tenantSlug: tenant } })
+        ? navigate({
+            to: "/t/$tenantSlug/projects",
+            params: { tenantSlug: tenant },
+            ignoreBlocker: true,
+          })
         : undefined,
   });
 

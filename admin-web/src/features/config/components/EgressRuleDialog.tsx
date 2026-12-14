@@ -33,6 +33,7 @@ const TENANT = "__tenant__";
 type EgressRuleDialogProps = {
   tenant: string;
   projectId?: string;
+  initialProjectId?: string;
   initialTarget?: string;
   initialPorts?: string;
   onClose: () => void;
@@ -41,6 +42,7 @@ type EgressRuleDialogProps = {
 export function EgressRuleDialog({
   tenant,
   projectId,
+  initialProjectId,
   initialTarget,
   initialPorts,
   onClose,
@@ -48,7 +50,8 @@ export function EgressRuleDialog({
   const { t } = useTranslation(["config", "common"]);
   const canManageTenantEgress = useCan("config.view");
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const [scope, setScope] = useState(projectId ?? TENANT);
+  const initialScope = projectId ?? initialProjectId ?? TENANT;
+  const [scope, setScope] = useState(initialScope);
   const [target, setTarget] = useState(initialTarget ?? "");
   const [portsText, setPortsText] = useState(initialPorts ?? "");
   const [action, setAction] = useState<"allow" | "deny">("allow");
@@ -78,12 +81,21 @@ export function EgressRuleDialog({
     success: t("config:egress.ruleCreated"),
     onSuccess: onClose,
   });
+  const activeProjects = (projects.data ?? []).filter((p) => p.status === "active");
   const scopes = [
     { value: TENANT, label: t("config:egress.tenantScope") },
-    ...(projects.data ?? []).map((p) => ({ value: p.id, label: p.name })),
+    ...activeProjects.map((p) => ({ value: p.id, label: p.name })),
+    ...(initialScope !== TENANT && !activeProjects.some((p) => p.id === initialScope)
+      ? [
+          {
+            value: initialScope,
+            label: projects.data?.find((p) => p.id === initialScope)?.name ?? initialScope,
+          },
+        ]
+      : []),
   ];
   const dirty =
-    scope !== (projectId ?? TENANT) ||
+    scope !== initialScope ||
     target !== (initialTarget ?? "") ||
     portsText !== (initialPorts ?? "") ||
     action !== "allow" ||

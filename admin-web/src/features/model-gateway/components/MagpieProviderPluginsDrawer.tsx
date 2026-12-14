@@ -8,6 +8,8 @@ import {
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  ShieldCheckIcon,
+  ShieldOffIcon,
   SparklesIcon,
   StarIcon,
   Trash2Icon,
@@ -18,11 +20,21 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Checkbox } from "~/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "~/components/ui/dialog";
 import {
   Empty,
   EmptyDescription,
@@ -30,6 +42,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
+import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
   InputGroup,
@@ -125,6 +138,10 @@ function MagpieProviderPluginsPanel({
   const debouncedCatalogSearch = useDebouncedValue(catalogSearch.trim());
   const [signInPlugin, setSignInPlugin] = useState<ProviderPlugin | null>(null);
   const [uninstalling, setUninstalling] = useState<ProviderPlugin | null>(null);
+  const [approvingEval, setApprovingEval] = useState<ProviderPlugin | null>(null);
+  const [evalTosAck, setEvalTosAck] = useState(false);
+  const [revokingEval, setRevokingEval] = useState<ProviderPlugin | null>(null);
+  const [revokeReason, setRevokeReason] = useState("");
 
   const installedQuery = useQuery(providerPluginsQuery(tenant));
   const catalogQuery = useQuery({
@@ -224,6 +241,38 @@ function MagpieProviderPluginsPanel({
       t("modelGateway:magpiePlugins.installed.uninstalled", {
         name: plugin.display_name || plugin.provider_id || plugin.spec,
       }),
+  });
+
+  const approveEvalMutation = useApiMutation({
+    mutationFn: (plugin: ProviderPlugin) =>
+      api.modelGatewayPlugins.approveModelGatewayProviderPluginEval({
+        path: { plugin: plugin.id },
+        body: { tos_ack: true },
+      }),
+    invalidate: [modelGatewayKeys.providerPlugins(tenant)],
+    success: (appr) => t("modelGateway:magpiePlugins.evalApproval.approvedToast", { id: appr.id }),
+    onSuccess: () => {
+      setApprovingEval(null);
+      setEvalTosAck(false);
+    },
+  });
+
+  const revokeEvalMutation = useApiMutation({
+    mutationFn: ({ plugin, reason }: { plugin: ProviderPlugin; reason: string }) =>
+      api.modelGatewayPlugins.revokeModelGatewayProviderPluginEval({
+        path: { plugin: plugin.id },
+        body: reason.trim() ? { reason: reason.trim() } : {},
+      }),
+    invalidate: [modelGatewayKeys.providerPlugins(tenant)],
+    success: (res) =>
+      t("modelGateway:magpiePlugins.evalApproval.revokedToast", {
+        approvals: res.revoked_approvals,
+        trials: res.blocked_trials,
+      }),
+    onSuccess: () => {
+      setRevokingEval(null);
+      setRevokeReason("");
+    },
   });
 
   const pickLang = (fallback: string, map?: Record<string, string>) => {
@@ -437,6 +486,38 @@ function MagpieProviderPluginsPanel({
                       </div>
                     ) : null}
 
+                    {plugin.active_eval_approval ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Badge variant="secondary">
+                            <ShieldCheckIcon data-icon="inline-start" />
+                            {t("modelGateway:magpiePlugins.evalApproval.approvedBadge")}
+                          </Badge>
+                          <span className="truncate font-mono">
+                            {plugin.active_eval_approval.id}
+                          </span>
+                          <CopyButton
+                            value={plugin.active_eval_approval.id}
+                            label={plugin.active_eval_approval.id}
+                          />
+                        </div>
+                        {canManage ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => {
+                              setRevokeReason("");
+                              setRevokingEval(plugin);
+                            }}
+                          >
+                            <ShieldOffIcon data-icon="inline-start" />
+                            {t("modelGateway:magpiePlugins.evalApproval.revoke")}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
                     {canManage ? (
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <Button
@@ -486,6 +567,21 @@ function MagpieProviderPluginsPanel({
                           )}
                           {t("modelGateway:magpiePlugins.installed.sync")}
                         </Button>
+                        {!plugin.active_eval_approval ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!d129Effective || disabled || !plugin.package_digest}
+                            onClick={() => {
+                              setEvalTosAck(false);
+                              setApprovingEval(plugin);
+                            }}
+                          >
+                            <ShieldCheckIcon data-icon="inline-start" />
+                            {t("modelGateway:magpiePlugins.evalApproval.approve")}
+                          </Button>
+                        ) : null}
                       </div>
                     ) : null}
                   </CardContent>
@@ -654,6 +750,146 @@ function MagpieProviderPluginsPanel({
         plugin={signInPlugin}
         onClose={() => setSignInPlugin(null)}
       />
+
+      <Dialog
+        open={approvingEval !== null}
+        onOpenChange={(open) => {
+          if (!open && !approveEvalMutation.isPending) {
+            setApprovingEval(null);
+            setEvalTosAck(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("modelGateway:magpiePlugins.evalApproval.approveTitle", {
+                name:
+                  approvingEval?.display_name ||
+                  approvingEval?.provider_id ||
+                  approvingEval?.spec ||
+                  "",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("modelGateway:magpiePlugins.evalApproval.approveDescription")}
+            </DialogDescription>
+          </DialogHeader>
+          {approvingEval ? (
+            <div className="flex flex-col gap-3 text-xs">
+              {approveEvalMutation.error ? <ErrorAlert error={approveEvalMutation.error} /> : null}
+              <div className="rounded-md border bg-muted/30 p-3 font-mono">
+                <div className="truncate">{approvingEval.spec}</div>
+                {approvingEval.resolved_version ? (
+                  <div className="text-muted-foreground">v{approvingEval.resolved_version}</div>
+                ) : null}
+                <div className="truncate text-muted-foreground">{approvingEval.package_digest}</div>
+              </div>
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="magpie-eval-tos-ack"
+                  checked={evalTosAck}
+                  onCheckedChange={(checked) => setEvalTosAck(Boolean(checked))}
+                />
+                <FieldLabel htmlFor="magpie-eval-tos-ack" className="text-xs font-normal">
+                  {t("modelGateway:magpiePlugins.evalApproval.tosAck")}
+                </FieldLabel>
+              </Field>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={approveEvalMutation.isPending}
+              onClick={() => {
+                setApprovingEval(null);
+                setEvalTosAck(false);
+              }}
+            >
+              {t("common:actions.cancel")}
+            </Button>
+            <Button
+              type="button"
+              disabled={!evalTosAck || approveEvalMutation.isPending || !approvingEval}
+              onClick={() => {
+                if (approvingEval) approveEvalMutation.mutate(approvingEval);
+              }}
+            >
+              {approveEvalMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("modelGateway:magpiePlugins.evalApproval.approveConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={revokingEval !== null}
+        onOpenChange={(open) => {
+          if (!open && !revokeEvalMutation.isPending) {
+            setRevokingEval(null);
+            setRevokeReason("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("modelGateway:magpiePlugins.evalApproval.revokeTitle", {
+                name:
+                  revokingEval?.display_name ||
+                  revokingEval?.provider_id ||
+                  revokingEval?.spec ||
+                  "",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {t("modelGateway:magpiePlugins.evalApproval.revokeDescription")}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            {revokeEvalMutation.error ? <ErrorAlert error={revokeEvalMutation.error} /> : null}
+            <Field>
+              <FieldLabel htmlFor="magpie-eval-revoke-reason">
+                {t("modelGateway:magpiePlugins.evalApproval.revokeReason")}
+              </FieldLabel>
+              <Input
+                id="magpie-eval-revoke-reason"
+                value={revokeReason}
+                maxLength={256}
+                placeholder={t("modelGateway:magpiePlugins.evalApproval.revokeReasonPlaceholder")}
+                onChange={(e) => setRevokeReason(e.target.value)}
+              />
+            </Field>
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={revokeEvalMutation.isPending}
+              onClick={() => {
+                setRevokingEval(null);
+                setRevokeReason("");
+              }}
+            >
+              {t("common:actions.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={revokeEvalMutation.isPending || !revokingEval}
+              onClick={() => {
+                if (revokingEval) {
+                  revokeEvalMutation.mutate({ plugin: revokingEval, reason: revokeReason });
+                }
+              }}
+            >
+              {revokeEvalMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {t("modelGateway:magpiePlugins.evalApproval.revokeConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={uninstalling !== null}

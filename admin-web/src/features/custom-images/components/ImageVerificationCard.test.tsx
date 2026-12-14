@@ -46,7 +46,7 @@ describe("ImageVerificationCard", () => {
     vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
     vi.spyOn(api.projects, "listMembers").mockResolvedValue({ items: [] } as never);
     vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
-    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+    const listClasses = vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
       items: [
         {
           id: "icl_1",
@@ -69,6 +69,10 @@ describe("ImageVerificationCard", () => {
       name: i18n.t("customImages:verification.instanceClass"),
     });
     await waitFor(() => expect(classSelect).toBeEnabled());
+    expect(listClasses).toHaveBeenCalledWith({
+      query: { project_id: "prj_1" },
+      headers: { "X-OpenGent-Tenant": "acme" },
+    });
 
     await user.click(classSelect);
     await user.click(await screen.findByRole("option", { name: "Large (large-4c8g)" }));

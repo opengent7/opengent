@@ -84,4 +84,100 @@ describe("MagpieProviderPluginsDrawerButton", () => {
     expect(screen.queryByRole("link", { name: /Unsafe JS Plugin/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Plain HTTP Plugin/ })).not.toBeInTheDocument();
   });
+
+  it("supports approving and revoking #31 Magpie plugin AgentEval approvals", async () => {
+    const user = userEvent.setup();
+    const basePlugin = {
+      id: "mpp_1",
+      tenant_id: "tnt_acme",
+      spec: "@magpie-community/opencode-copilot-auth@0.2.0",
+      package_name: "@magpie-community/opencode-copilot-auth",
+      resolved_version: "0.2.0",
+      package_digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      provider_id: "github-copilot",
+      display_name: "GitHub Copilot",
+      website: "",
+      default_npm: "",
+      default_api_url: "",
+      status: "ready" as const,
+      last_error: "",
+      auth_methods: [],
+      plugin_options_schema: [],
+      plugin_options: {},
+      discovered_models: [],
+      capabilities: {},
+      installed_at: "2026-12-10T00:00:00Z",
+      updated_at: "2026-12-10T00:00:00Z",
+    };
+    const approval = {
+      id: "pea_01j9example0000000000000001",
+      tenant_id: "tnt_acme",
+      plugin_id: "mpp_1",
+      spec: basePlugin.spec,
+      version: "0.2.0",
+      integrity_digest: basePlugin.package_digest,
+      tos_ack_actor: "usr_1",
+      approved_by: "usr_1",
+      approved_at: "2026-12-10T01:00:00Z",
+      revoked_by: "",
+      revoke_reason: "",
+    };
+    const listSpy = vi
+      .spyOn(api.modelGatewayPlugins, "listModelGatewayProviderPlugins")
+      .mockResolvedValueOnce({
+        items: [basePlugin],
+        d129_platform_enabled: true,
+        d129_tenant_enabled: true,
+        d129_effective: true,
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...basePlugin, active_eval_approval: approval }],
+        d129_platform_enabled: true,
+        d129_tenant_enabled: true,
+        d129_effective: true,
+      })
+      .mockResolvedValueOnce({
+        items: [basePlugin],
+        d129_platform_enabled: true,
+        d129_tenant_enabled: true,
+        d129_effective: true,
+      });
+    const approveSpy = vi
+      .spyOn(api.modelGatewayPlugins, "approveModelGatewayProviderPluginEval")
+      .mockResolvedValue(approval);
+    const revokeSpy = vi
+      .spyOn(api.modelGatewayPlugins, "revokeModelGatewayProviderPluginEval")
+      .mockResolvedValue({ revoked_approvals: 1, blocked_trials: 0 });
+
+    renderWithQueryClient(<MagpieProviderPluginsDrawerButton tenant="acme" />);
+
+    await user.click(screen.getByRole("button", { name: "Magpie 插件供应商" }));
+    await user.click(await screen.findByRole("button", { name: "批准用于 AgentEval" }));
+
+    const confirmApprove = screen.getByRole("button", { name: "确认批准" });
+    expect(confirmApprove).toBeDisabled();
+    await user.click(screen.getByRole("checkbox"));
+    expect(confirmApprove).toBeEnabled();
+    await user.click(confirmApprove);
+
+    await waitFor(() =>
+      expect(approveSpy).toHaveBeenCalledWith({
+        path: { plugin: "mpp_1" },
+        body: { tos_ack: true },
+      }),
+    );
+
+    expect(await screen.findByText("pea_01j9example0000000000000001")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "撤销 Eval 审批" }));
+    await user.type(screen.getByLabelText("撤销原因（可选）"), "policy change");
+    await user.click(screen.getByRole("button", { name: "确认撤销" }));
+
+    await waitFor(() =>
+      expect(revokeSpy).toHaveBeenCalledWith({
+        path: { plugin: "mpp_1" },
+        body: { reason: "policy change" },
+      }),
+    );
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3));
+  });
 });

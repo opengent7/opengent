@@ -432,6 +432,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
       {claiming ? (
         <ClaimTrialDialog
           tenant={tenant}
+          suiteId={run.suite_id}
           runId={run.id}
           projectId={suiteQuery.data?.project_id}
           arms={run.arms}
@@ -442,6 +443,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
       {drivingTrial ? (
         <DriveTrialDialog
           tenant={tenant}
+          suiteId={run.suite_id}
           runId={run.id}
           trial={drivingTrial}
           onClose={() => setDrivingTrial(null)}
@@ -451,6 +453,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
       {completingTrial ? (
         <CompleteTrialDialog
           tenant={tenant}
+          suiteId={run.suite_id}
           runId={run.id}
           trial={completingTrial}
           onClose={() => setCompletingTrial(null)}

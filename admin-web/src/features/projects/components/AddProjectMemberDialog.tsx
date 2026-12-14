@@ -118,6 +118,10 @@ export function AddProjectMemberDialog({
     : existingInProject.isError
       ? existingInProject.error
       : null;
+  const retryQuery = () => {
+    if (members.isError) void members.refetch();
+    if (existingInProject.isError) void existingInProject.refetch();
+  };
   const roleItems = PROJECT_ROLES.map((r) => ({ value: r, label: t(`shell:roles.${r}`) }));
 
   return (
@@ -140,10 +144,12 @@ export function AddProjectMemberDialog({
               onSearchChange={setSearch}
               onChange={setUser}
               loading={pickerLoading}
+              error={queryError}
+              onRetry={retryQuery}
               truncated={Boolean(members.data?.next_page_token)}
               emptyText={t("projects:members.noCandidates")}
             />
-            {queryError ? <ErrorAlert error={queryError} /> : null}
+            {queryError ? <ErrorAlert error={queryError} onRetry={retryQuery} /> : null}
           </Field>
           <Field>
             <FieldLabel htmlFor="add-member-role">{t("projects:members.role")}</FieldLabel>

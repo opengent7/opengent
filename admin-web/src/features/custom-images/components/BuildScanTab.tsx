@@ -41,6 +41,7 @@ import {
 import { PolicySummary } from "~/features/custom-images/components/PolicySummary";
 import { RescanButton } from "~/features/custom-images/components/RescanButton";
 import { WaiveScanDialog } from "~/features/custom-images/components/WaiveScanDialog";
+import { useMemberNames } from "~/features/projects/api";
 import {
   dbAgeDays,
   dbUpdatedAt,
@@ -148,6 +149,7 @@ function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCar
     platformFloor: policy.data?.platform_floor,
   });
   const waiver = report.waiver ?? b.scan_waiver;
+  const members = useMemberNames(tenant, waiver ? [waiver.by] : []);
   return (
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
@@ -182,7 +184,7 @@ function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCar
               <p>{t("customImages:review.reason", { reason: waiver.reason })}</p>
               <p className="text-muted-foreground">
                 {t("customImages:waive.waivedBy", {
-                  by: waiver.by,
+                  by: members.name(waiver.by),
                   at: formatDateTime(waiver.at),
                 })}
               </p>

@@ -71,4 +71,22 @@ describe("ProjectScopePicker", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("projects:scope.all") }));
     await waitFor(() => expect(onValidChange).toHaveBeenLastCalledWith(true));
   });
+
+  it("filters projects by name or slug while preserving checked selections", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_1", name: "Alpha", slug: "alpha-web", status: "active" },
+        { id: "prj_2", name: "Beta", slug: "beta-api", status: "active" },
+      ],
+    } as never);
+    renderPicker(["prj_1"]);
+    const search = await screen.findByPlaceholderText(i18n.t("projects:scope.searchPlaceholder"));
+    await user.type(search, "beta");
+    expect(screen.queryByRole("checkbox", { name: "Alpha" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Beta" }));
+    await user.clear(search);
+    expect(screen.getByRole("checkbox", { name: "Alpha" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Beta" })).toBeChecked();
+  });
 });

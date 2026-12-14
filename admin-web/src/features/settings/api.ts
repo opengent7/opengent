@@ -3,10 +3,12 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { meKeys } from "~/features/auth/api";
+import { configKeys } from "~/features/config/api";
+import { platformKeys } from "~/features/platform/api";
 import { tenantKeys } from "~/features/tenants/api";
 import { downloadFilename, saveDownload } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { configKeys } from "~/features/config/api";
 
 type Tenant = components["schemas"]["Tenant"];
 type Domain = components["schemas"]["TenantDomain"];
@@ -18,8 +20,10 @@ export const settingsKeys = {
   sso: (tenantSlug: string) => [...tenantKeys.all(tenantSlug), "sso"] as const,
   alertChannels: (tenant: string) =>
     [...tenantKeys.all(tenant), "settings", "alert-channels"] as const,
+  alertDeliveriesAll: (tenant: string) =>
+    [...tenantKeys.all(tenant), "settings", "alert-deliveries"] as const,
   alertDeliveries: (tenant: string, channelId?: string) =>
-    [...tenantKeys.all(tenant), "settings", "alert-deliveries", channelId ?? ""] as const,
+    [...settingsKeys.alertDeliveriesAll(tenant), channelId ?? ""] as const,
   otlpExporters: (tenant: string) =>
     [...tenantKeys.all(tenant), "settings", "otlp-exporters"] as const,
 };
@@ -46,22 +50,26 @@ export const availablePlansQuery = (tenantId: string) =>
 export const alertChannelsQuery = (tenant: string) =>
   queryOptions({
     queryKey: settingsKeys.alertChannels(tenant),
-    queryFn: () => api.tenants.listAlertChannels({}),
+    queryFn: ({ signal }) =>
+      api.tenants.listAlertChannels({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
   });
 
 export const alertDeliveriesQuery = (tenant: string, channelId?: string) =>
   queryOptions({
     queryKey: settingsKeys.alertDeliveries(tenant, channelId),
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.tenants.listAlertDeliveries({
+        headers: { "X-OpenGent-Tenant": tenant },
         query: { channel_id: channelId || undefined, limit: 30 },
+        signal,
       }),
   });
 
 export const otlpExportersQuery = (tenant: string) =>
   queryOptions({
     queryKey: settingsKeys.otlpExporters(tenant),
-    queryFn: () => api.tenants.listOtlpExporters({}),
+    queryFn: ({ signal }) =>
+      api.tenants.listOtlpExporters({ headers: { "X-OpenGent-Tenant": tenant }, signal }),
   });
 
 export function useChangeTenantPlan(tenant: Tenant, success: string) {
@@ -101,6 +109,7 @@ export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) 
   return useApiMutation({
     mutationFn: (body: components["schemas"]["DeleteTenantRequest"]) =>
       api.tenants.delete({ path: { tenant: tenant.slug }, body }),
+    toastError: false,
     onSuccess,
   });
 }
@@ -108,8 +117,9 @@ export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) 
 export function useCancelTenantDeletion(tenant: Tenant, success: string) {
   return useApiMutation({
     mutationFn: () => api.tenants.restore({ path: { tenant: tenant.slug } }),
-    invalidate: [tenantKeys.detail(tenant.slug)],
+    invalidate: [tenantKeys.detail(tenant.slug), platformKeys.tenants(), meKeys.me()],
     success,
+    toastError: false,
   });
 }
 

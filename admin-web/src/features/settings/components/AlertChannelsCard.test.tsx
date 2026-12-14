@@ -1,0 +1,170 @@
+import type { components } from "@opengent/sdk";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api, setCurrentTenant } from "~/api/client";
+import { settingsKeys } from "~/features/settings/api";
+import { AlertChannelsCard } from "~/features/settings/components/AlertChannelsCard";
+import { i18n } from "~/i18n";
+import { renderWithQueryClient } from "~/test/render";
+
+type AlertChannel = components["schemas"]["AlertChannel"];
+
+const CHANNELS: AlertChannel[] = [
+  {
+    id: "ac_1",
+    name: "Ops Slack",
+    channel_type: "slack",
+    enabled: true,
+    events: [],
+    url_host: "hooks.slack.com",
+    has_secret: false,
+    header_names: [],
+    recipients: [],
+    created_by: "usr_1",
+    created_at: "2026-10-20T08:00:00Z",
+    updated_at: "2026-10-20T08:00:00Z",
+  },
+  {
+    id: "ac_2",
+    name: "Finance Mail",
+    channel_type: "email",
+    enabled: true,
+    events: [],
+    has_secret: false,
+    header_names: [],
+    recipients: ["billing@example.com"],
+    created_by: "usr_1",
+    created_at: "2026-10-20T08:00:00Z",
+    updated_at: "2026-10-20T08:00:00Z",
+  },
+];
+
+afterEach(() => {
+  setCurrentTenant(undefined);
+  vi.restoreAllMocks();
+});
+
+describe("AlertChannelsCard", () => {
+  it("filters alert channels by search query and type and resets cleanly", async () => {
+    vi.spyOn(api.tenants, "listAlertChannels").mockResolvedValue({ items: CHANNELS });
+    vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: [] });
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
+    expect(await screen.findByText("Ops Slack")).toBeVisible();
+    expect(screen.getByText("Finance Mail")).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("settings:alerts.type") }));
+    await user.click(
+      await screen.findByRole("option", { name: i18n.t("settings:alerts.types.email") }),
+    );
+    expect(screen.queryByText("Ops Slack")).toBeNull();
+    expect(screen.getByText("Finance Mail")).toBeVisible();
+
+    const search = screen.getByRole("textbox", {
+      name: i18n.t("settings:alerts.searchPlaceholder"),
+    });
+    await user.type(search, "nonexistent");
+    expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
+
+    const resets = screen.getAllByRole("button", { name: i18n.t("common:actions.resetFilters") });
+    await user.click(resets.at(-1)!);
+    expect(screen.getByText("Ops Slack")).toBeVisible();
+    expect(screen.getByText("Finance Mail")).toBeVisible();
+  });
+
+  it("isolates tenant headers across fast A->B switching, delayed A response, and mutations", async () => {
+    let resolveTenantA!: (v: { items: AlertChannel[] }) => void;
+    let signalA: AbortSignal | undefined;
+    const tenantAChannel: AlertChannel = { ...CHANNELS[0]!, id: "ac_a", name: "Tenant A Slack" };
+    const tenantBChannel: AlertChannel = { ...CHANNELS[0]!, id: "ac_b", name: "Tenant B Slack" };
+
+    setCurrentTenant("tenant-a");
+    const listChannels = vi.spyOn(api.tenants, "listAlertChannels").mockImplementation((args) => {
+      const tenantHeader = args?.headers?.["X-OpenGent-Tenant"];
+      if (tenantHeader === "tenant-a") {
+        signalA = args?.signal;
+        return new Promise((resolve) => {
+          resolveTenantA = resolve;
+        });
+      }
+      return Promise.resolve({ items: [tenantBChannel] });
+    });
+    const listDeliveries = vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({
+      items: [],
+    });
+    const testChannel = vi
+      .spyOn(api.tenants, "testAlertChannel")
+      .mockResolvedValue({ ok: true, latency_ms: 12, status_code: 200 });
+    const deleteChannel = vi.spyOn(api.tenants, "deleteAlertChannel").mockResolvedValue(undefined);
+    const createChannel = vi
+      .spyOn(api.tenants, "createAlertChannel")
+      .mockResolvedValue(tenantBChannel);
+
+    const user = userEvent.setup();
+    const { rerender, queryClient } = renderWithQueryClient(
+      <AlertChannelsCard tenant="tenant-a" />,
+    );
+
+    // Switch quickly to tenant-b while global currentTenant is still stale ("tenant-a").
+    rerender(<AlertChannelsCard tenant="tenant-b" />);
+    expect(await screen.findByText("Tenant B Slack")).toBeVisible();
+    expect(signalA?.aborted).toBe(true);
+
+    // Even if tenant-a's response settles late, it must never overwrite tenant-b's cache or UI.
+    resolveTenantA({ items: [tenantAChannel] });
+    await Promise.resolve();
+    expect(queryClient.getQueryData(settingsKeys.alertChannels("tenant-b"))).toEqual({
+      items: [tenantBChannel],
+    });
+    expect(screen.getByText("Tenant B Slack")).toBeVisible();
+    expect(screen.queryByText("Tenant A Slack")).toBeNull();
+
+    expect(listChannels).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-a" } }),
+    );
+    expect(listChannels).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
+    );
+    expect(listDeliveries).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
+    );
+
+    // Mutations triggered while global tenant points elsewhere must still target tenant-b.
+    setCurrentTenant("tenant-stale");
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:alerts.test") }));
+    await waitFor(() => {
+      expect(testChannel).toHaveBeenCalledWith({
+        path: { channel: "ac_b" },
+        headers: { "X-OpenGent-Tenant": "tenant-b" },
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: i18n.t("settings:alerts.create") }));
+    await user.type(screen.getByLabelText(i18n.t("settings:alerts.name")), "New Hook");
+    await user.type(
+      screen.getByLabelText(i18n.t("settings:alerts.url")),
+      "https://hooks.example.com/alert",
+    );
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    await waitFor(() => {
+      expect(createChannel).toHaveBeenCalledWith(
+        expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.delete") }));
+    const confirmDeleteButtons = screen.getAllByRole("button", {
+      name: i18n.t("common:actions.delete"),
+    });
+    await user.click(confirmDeleteButtons.at(-1)!);
+    await waitFor(() => {
+      expect(deleteChannel).toHaveBeenCalledWith({
+        path: { channel: "ac_b" },
+        headers: { "X-OpenGent-Tenant": "tenant-b" },
+      });
+    });
+  });
+});

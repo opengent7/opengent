@@ -55,6 +55,7 @@ export function LifecycleForm({
     if (typeof v === "boolean") return v ? t("lifecycle.yes") : t("lifecycle.no");
     if (Array.isArray(v)) return v.join(", ");
     if (key === "idle_timeout_minutes" && v === 0) return t("lifecycle.never");
+    if (key === "snapshot_interval_hours" && v === 0) return t("lifecycle.off");
     return String(v);
   };
 
@@ -115,7 +116,7 @@ export function LifecycleForm({
                     id={id}
                     type="number"
                     aria-label={t(`lifecycle.fields.${f.key}`)}
-                    disabled={f.kind === "idle" && value[f.key] === 0}
+                    disabled={(f.kind === "idle" || f.kind === "off") && value[f.key] === 0}
                     value={Number.isNaN(value[f.key]) ? "" : String(value[f.key])}
                     onChange={(e) =>
                       set(f.key, e.target.value === "" ? Number.NaN : Number(e.target.value))
@@ -130,6 +131,17 @@ export function LifecycleForm({
                       />
                       <FieldLabel htmlFor={`${id}-never`} className="font-normal">
                         {t("lifecycle.never")}
+                      </FieldLabel>
+                    </Field>
+                  ) : f.kind === "off" ? (
+                    <Field orientation="horizontal" className="w-auto shrink-0">
+                      <Switch
+                        id={`${id}-off`}
+                        checked={value[f.key] === 0}
+                        onCheckedChange={(c) => set(f.key, c ? 0 : 24)}
+                      />
+                      <FieldLabel htmlFor={`${id}-off`} className="font-normal">
+                        {t("lifecycle.off")}
                       </FieldLabel>
                     </Field>
                   ) : null}

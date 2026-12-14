@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Checkbox } from "~/components/ui/checkbox";
-import { Field, FieldDescription, FieldError, FieldLabel } from "~/components/ui/field";
+import { FieldError } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { ProjectCheckboxList } from "~/features/projects/components/ProjectCheckboxList";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
 type ProjectScopePickerProps = {
@@ -64,23 +64,15 @@ export function ProjectScopePicker({
       {selected && projects.isPending ? <Skeleton className="h-16" /> : null}
       {selected && projects.isError ? <ErrorAlert error={projects.error} /> : null}
       {selected && projects.isSuccess ? (
-        <div className="flex max-h-40 flex-col gap-2 overflow-y-auto">
-          {options.length === 0 ? <FieldDescription>{t("scope.none")}</FieldDescription> : null}
-          {options.map((p) => (
-            <Field key={p.id} orientation="horizontal">
-              <Checkbox
-                id={`${idPrefix}-${p.id}`}
-                disabled={disabled}
-                checked={value.includes(p.id)}
-                onCheckedChange={(c) =>
-                  onChange(c ? [...value, p.id] : value.filter((x) => x !== p.id))
-                }
-              />
-              <FieldLabel htmlFor={`${idPrefix}-${p.id}`} className="font-normal">
-                {p.name}
-              </FieldLabel>
-            </Field>
-          ))}
+        <div className="flex flex-col gap-2">
+          <ProjectCheckboxList
+            projects={options}
+            value={value}
+            onChange={onChange}
+            idPrefix={idPrefix}
+            disabled={disabled}
+            emptyText={t("scope.none")}
+          />
           {invalid ? <FieldError>{t("scope.pickOne")}</FieldError> : null}
         </div>
       ) : null}

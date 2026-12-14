@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { useReducer, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BackLink } from "~/components/BackLink";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -30,15 +32,52 @@ type ProjectDetailPageProps = {
   instanceFilters: InstanceFilters;
 };
 
+type DirtyAction = { source: string; dirty: boolean } | { reset: true };
+
+function dirtyReducer(state: readonly string[], action: DirtyAction): readonly string[] {
+  if ("reset" in action) return state.length === 0 ? state : [];
+  const exists = state.includes(action.source);
+  if (action.dirty === exists) return state;
+  return action.dirty ? [...state, action.source] : state.filter((x) => x !== action.source);
+}
+
 export function ProjectDetailPage({
   tenant,
   projectId,
   tab,
   instanceFilters,
 }: ProjectDetailPageProps) {
-  const { t } = useTranslation(["projects", "nav"]);
+  const { t } = useTranslation(["projects", "nav", "common"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/projects/$projectId" });
   const query = useQuery(projectQuery(tenant, projectId));
+  const [dirtySources, dispatchDirty] = useReducer(dirtyReducer, []);
+  const hasDirty = dirtySources.length > 0;
+  // 通过 useState 初始化器绑定稳定回调引用：即使在未启用 React Compiler 的测试环境下也不会触发子组件 effect 循环。
+  const [dirtyCallbacks] = useState(() => ({
+    overview: (dirty: boolean) => dispatchDirty({ source: "overview", dirty }),
+    modelDefaults: (dirty: boolean) => dispatchDirty({ source: "modelDefaults", dirty }),
+    budget: (dirty: boolean) => dispatchDirty({ source: "budget", dirty }),
+    modelKeys: (dirty: boolean) => dispatchDirty({ source: "modelKeys", dirty }),
+    lifecycle: (dirty: boolean) => dispatchDirty({ source: "lifecycle", dirty }),
+    images: (dirty: boolean) => dispatchDirty({ source: "images", dirty }),
+  }));
+
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => {
+      if (!hasDirty) return false;
+      const sameProject =
+        current.pathname === next.pathname &&
+        (current.search as { tab?: string }).tab === (next.search as { tab?: string }).tab;
+      return !sameProject;
+    },
+    enableBeforeUnload: hasDirty,
+    withResolver: true,
+  });
+
+  const handleTabChange = (next: ProjectTab) => {
+    if (next === tab) return;
+    void navigate({ search: { tab: next }, replace: true });
+  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -59,10 +98,7 @@ export function ProjectDetailPage({
         )}
       </div>
       {query.data ? (
-        <Tabs
-          value={tab}
-          onValueChange={(v) => void navigate({ search: { tab: v as ProjectTab }, replace: true })}
-        >
+        <Tabs key={projectId} value={tab} onValueChange={(v) => handleTabChange(v as ProjectTab)}>
           <TabsList variant="line">
             {PROJECT_TABS.map((x) => (
               <TabsTrigger key={x} value={x}>
@@ -71,7 +107,12 @@ export function ProjectDetailPage({
             ))}
           </TabsList>
           <TabsContent value="overview" className="pt-4">
-            <ProjectOverviewTab tenant={tenant} project={query.data} />
+            <ProjectOverviewTab
+              tenant={tenant}
+              project={query.data}
+              onDirtyChange={dirtyCallbacks.overview}
+              onModelDefaultsDirtyChange={dirtyCallbacks.modelDefaults}
+            />
           </TabsContent>
           <TabsContent value="members" className="pt-4">
             <ProjectMembersTab tenant={tenant} project={query.data} />
@@ -99,11 +140,16 @@ export function ProjectDetailPage({
           </TabsContent>
           <TabsContent value="quota" className="flex flex-col gap-6 pt-4">
             <ProjectQuotaTab tenant={tenant} project={query.data} />
-            <ProjectLlmBudgetCard tenant={tenant} project={query.data} />
+            <ProjectLlmBudgetCard
+              tenant={tenant}
+              project={query.data}
+              onDirtyChange={dirtyCallbacks.budget}
+            />
             <ProjectModelKeysCard
               key={query.data.model_key_issuers}
               tenant={tenant}
               project={query.data}
+              onDirtyChange={dirtyCallbacks.modelKeys}
             />
           </TabsContent>
           <TabsContent value="capabilities" className="flex flex-col gap-6 pt-4">
@@ -126,17 +172,39 @@ export function ProjectDetailPage({
               <h2 className="text-sm font-medium text-muted-foreground">
                 {t("projects:sections.lifecycle")}
               </h2>
-              <ProjectLifecycleTab tenant={tenant} project={query.data} />
+              <ProjectLifecycleTab
+                tenant={tenant}
+                project={query.data}
+                onDirtyChange={dirtyCallbacks.lifecycle}
+              />
             </section>
             <section className="flex flex-col gap-3">
               <h2 className="text-sm font-medium text-muted-foreground">
                 {t("projects:sections.images")}
               </h2>
-              <ProjectImagesTab tenant={tenant} project={query.data} />
+              <ProjectImagesTab
+                tenant={tenant}
+                project={query.data}
+                onDirtyChange={dirtyCallbacks.images}
+              />
             </section>
           </TabsContent>
         </Tabs>
       ) : null}
+      <ConfirmDialog
+        open={blocker.status === "blocked"}
+        onOpenChange={(open) => {
+          if (!open) blocker.reset?.();
+        }}
+        title={t("common:unsavedChanges.title")}
+        description={t("common:unsavedChanges.description")}
+        confirmLabel={t("common:unsavedChanges.discard")}
+        destructive
+        onConfirm={async () => {
+          dispatchDirty({ reset: true });
+          blocker.proceed?.();
+        }}
+      />
     </div>
   );
 }

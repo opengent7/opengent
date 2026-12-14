@@ -11,6 +11,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Sheet,
@@ -63,7 +64,17 @@ export function ServiceAccountDetail({ tenant, id, onClose }: ServiceAccountDeta
     {
       id: "expiry",
       header: t("serviceAccounts:keys.expiry"),
-      cell: ({ row }) => formatDate(row.original.expires_at),
+      cell: ({ row }) => {
+        const expired = new Date(row.original.expires_at) < new Date();
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums">{formatDate(row.original.expires_at)}</span>
+            {expired ? (
+              <Badge variant="destructive">{t("serviceAccounts:keys.expired")}</Badge>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "lastUsed",

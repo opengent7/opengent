@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -20,7 +20,15 @@ type Project = components["schemas"]["Project"];
 type Issuers = NonNullable<Project["model_key_issuers"]>;
 const ISSUERS = ["inherit", "all_members", "project_admins"] as const satisfies readonly Issuers[];
 
-export function ProjectModelKeysCard({ tenant, project }: { tenant: string; project: Project }) {
+export function ProjectModelKeysCard({
+  tenant,
+  project,
+  onDirtyChange,
+}: {
+  tenant: string;
+  project: Project;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
   const tenantRes = useQuery(tenantQuery(tenant));
@@ -28,6 +36,11 @@ export function ProjectModelKeysCard({ tenant, project }: { tenant: string; proj
   const tenantPolicy = securityPolicy?.model_virtual_key_issuers;
   const saved: Issuers = project.model_key_issuers ?? "inherit";
   const [value, setValue] = useState<Issuers>(saved);
+  const dirty = value !== saved;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const save = useApiMutation({
     mutationFn: () =>
       api.projects.update({ path: { project: project.id }, body: { model_key_issuers: value } }),

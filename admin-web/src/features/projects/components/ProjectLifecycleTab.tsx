@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -18,9 +18,18 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type ProjectLifecycleTabProps = {
   tenant: string;
   project: components["schemas"]["Project"];
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
-export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProps) {
+function sameSettings(a: LifecycleSettings, b: LifecycleSettings): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof LifecycleSettings>;
+  for (const k of keys) {
+    if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+  }
+  return true;
+}
+
+export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectLifecycleTabProps) {
   const { t } = useTranslation(["config", "common"]);
   const admin = useCan("config.view");
   const key = [...configKeys.lifecycle(tenant), "project", project.id];
@@ -30,6 +39,11 @@ export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProp
   });
   const effective = useQuery(effectivePolicyQuery(tenant, { project_id: project.id }));
   const [draft, setDraft] = useState<{ settings: LifecycleSettings; valid: boolean } | null>(null);
+  const dirty = draft !== null && !sameSettings(draft.settings, saved.data?.settings ?? {});
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
   const save = useApiMutation({
     mutationFn: (s: LifecycleSettings) =>
       api.lifecyclePolicies.set({ path: { level: "project", scope_id: project.id }, body: s }),
@@ -67,7 +81,7 @@ export function ProjectLifecycleTab({ tenant, project }: ProjectLifecycleTabProp
       </CardContent>
       <CardFooter className="justify-end">
         <Button
-          disabled={!draft || !draft.valid || save.isPending}
+          disabled={!dirty || !draft?.valid || save.isPending}
           onClick={() => draft && save.mutate(draft.settings)}
         >
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}

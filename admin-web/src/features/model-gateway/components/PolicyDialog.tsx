@@ -550,6 +550,39 @@ export function PolicyDialog({
                 onChange={(e) => setModelSlugsRaw(e.target.value)}
                 placeholder={t("modelGateway:policies.dialog.modelSlugsPlaceholder")}
               />
+              {routeGroups.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("modelGateway:policies.dialog.modelSlugsQuickPick")}
+                  </span>
+                  {[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
+                    (slug) => {
+                      const current = modelSlugsRaw
+                        .split(/[\n,]/)
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const active = current.includes(slug);
+                      return (
+                        <Button
+                          key={slug}
+                          type="button"
+                          size="xs"
+                          variant={active ? "default" : "outline"}
+                          className="font-mono"
+                          onClick={() => {
+                            const next = active
+                              ? current.filter((s) => s !== slug)
+                              : [...current, slug];
+                            setModelSlugsRaw(next.join(", "));
+                          }}
+                        >
+                          {slug}
+                        </Button>
+                      );
+                    },
+                  )}
+                </div>
+              ) : null}
             </div>
 
             {projects.length > 0 || staleProjectIds.length > 0 ? (

@@ -1,13 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -19,7 +20,6 @@ import {
   InputGroupInput,
 } from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useMemberNames } from "~/features/projects/api";
 import { serviceAccountKeys, serviceAccountsQuery } from "~/features/service-accounts/api";
 import { ServiceAccountDialog } from "~/features/service-accounts/components/ServiceAccountDialog";
@@ -27,18 +27,31 @@ import { ServiceAccountDetail } from "~/features/service-accounts/components/Ser
 import { SDKExamples } from "~/features/service-accounts/components/SDKExamples";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
 type Account = components["schemas"]["ServiceAccount"];
+type ServiceAccountStatusFilter = "active" | "disabled";
+export type ServiceAccountsSearch = {
+  account?: string;
+  q?: string;
+  status?: ServiceAccountStatusFilter;
+};
 type ServiceAccountsPageProps = {
   tenant: string;
+  search?: ServiceAccountsSearch;
+  onSearchChange?: (patch: Partial<ServiceAccountsSearch>) => void;
   selectedId?: string;
   onSelectedIdChange?: (id: string | undefined) => void;
 };
 
+const SA_STATUSES: readonly ServiceAccountStatusFilter[] = ["active", "disabled"];
+
 export function ServiceAccountsPage({
   tenant,
+  search,
+  onSearchChange,
   selectedId,
   onSelectedIdChange,
 }: ServiceAccountsPageProps) {
@@ -53,18 +66,37 @@ export function ServiceAccountsPage({
   const members = useMemberNames(tenant, creatorUserIds);
   const [editing, setEditing] = useState<Account | "new" | null>(null);
   const [localSelected, setLocalSelected] = useState<string | null>(null);
-  const selected = onSelectedIdChange ? (selectedId ?? null) : localSelected;
+  const [localQ, setLocalQ] = useState("");
+  const [localStatus, setLocalStatus] = useState<ServiceAccountStatusFilter | undefined>();
+  const urlControlled = Boolean(onSearchChange);
+  const selected = onSearchChange
+    ? (search?.account ?? null)
+    : onSelectedIdChange
+      ? (selectedId ?? null)
+      : localSelected;
   const setSelected = (next: string | null) => {
-    if (onSelectedIdChange) onSelectedIdChange(next ?? undefined);
+    if (onSearchChange) onSearchChange({ account: next ?? undefined });
+    else if (onSelectedIdChange) onSelectedIdChange(next ?? undefined);
     else setLocalSelected(next);
   };
+  const qFilter = useSyncedDebouncedFilter(urlControlled ? search?.q : localQ || undefined, (q) => {
+    if (onSearchChange) onSearchChange({ q });
+    else setLocalQ(q ?? "");
+  });
+  const statusFilter = urlControlled ? search?.status : localStatus;
+  const setStatusFilter = (next: ServiceAccountStatusFilter | undefined) => {
+    if (onSearchChange) onSearchChange({ status: next });
+    else setLocalStatus(next);
+  };
   const [disabling, setDisabling] = useState<Account | null>(null);
-  const [searchText, setSearchText] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const needle = searchText.trim().toLowerCase();
-  const hasFilters = Boolean(needle) || statusFilter !== "all";
+  const needle = qFilter.text.trim().toLowerCase();
+  const hasFilters = Boolean(needle || search?.q || statusFilter);
+  const resetFilters = () => {
+    qFilter.clear();
+    setStatusFilter(undefined);
+  };
   const filteredAccounts = accounts.data?.items.filter((a) => {
-    if (statusFilter !== "all" && a.status !== statusFilter) return false;
+    if (statusFilter && a.status !== statusFilter) return false;
     if (!needle) return true;
     const hay = [a.name, a.id, a.description, a.role, t(`serviceAccounts:roles.${a.role}`)]
       .filter(Boolean)
@@ -192,6 +224,7 @@ export function ServiceAccountsPage({
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("serviceAccounts:title")}
+        description={t("serviceAccounts:description")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <PlusIcon data-icon="inline-start" />
@@ -215,34 +248,36 @@ export function ServiceAccountsPage({
               <InputGroupInput
                 aria-label={t("serviceAccounts:searchPlaceholder")}
                 placeholder={t("serviceAccounts:searchPlaceholder")}
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
+                value={qFilter.text}
+                onChange={(e) => qFilter.onChange(e.target.value)}
               />
               <InputGroupAddon>
                 <SearchIcon />
               </InputGroupAddon>
-              {searchText ? (
+              {qFilter.text ? (
                 <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    aria-label={t("common:actions.clear")}
-                    onClick={() => setSearchText("")}
-                  >
+                  <InputGroupButton aria-label={t("common:actions.clear")} onClick={qFilter.clear}>
                     <XIcon />
                   </InputGroupButton>
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
-            <OptionSelect
+            <FilterSelect
               label={t("serviceAccounts:fields.status")}
+              allLabel={t("serviceAccounts:allStatuses")}
               value={statusFilter}
-              className="w-32"
-              options={[
-                { value: "all", label: t("serviceAccounts:allStatuses") },
-                { value: "active", label: t("serviceAccounts:statuses.active") },
-                { value: "disabled", label: t("serviceAccounts:statuses.disabled") },
-              ]}
-              onChange={setStatusFilter}
+              options={SA_STATUSES.map((s) => ({
+                value: s,
+                label: t(`serviceAccounts:statuses.${s}`),
+              }))}
+              onChange={(v) => setStatusFilter(v as ServiceAccountStatusFilter | undefined)}
             />
+            {hasFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
           </div>
         }
         empty={
@@ -252,14 +287,7 @@ export function ServiceAccountsPage({
                 title: t("common:table.noMatch"),
                 description: t("common:table.noMatchDescription"),
                 action: (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSearchText("");
-                      setStatusFilter("all");
-                    }}
-                  >
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

@@ -59,9 +59,15 @@ export function APITokensPage() {
     {
       id: "expiry",
       header: t("apiTokens:fields.expiresAt"),
-      cell: ({ row }) => (
-        <span className="tabular-nums">{formatDateTime(row.original.expires_at)}</span>
-      ),
+      cell: ({ row }) => {
+        const expired = new Date(row.original.expires_at) < new Date();
+        return (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="tabular-nums">{formatDateTime(row.original.expires_at)}</span>
+            {expired ? <Badge variant="destructive">{t("apiTokens:expired")}</Badge> : null}
+          </div>
+        );
+      },
     },
     {
       id: "lastUsed",
@@ -86,6 +92,7 @@ export function APITokensPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("apiTokens:title")}
+        description={t("apiTokens:description")}
         actions={
           <Button onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />

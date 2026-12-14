@@ -333,6 +333,13 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
               inherited={{ ...PLATFORM_LIFECYCLE_DEFAULTS, ...tenantSettings }}
               onChange={(settings, valid) => setDraft({ settings, valid })}
             />
+            {empty ? (
+              <p className="text-xs text-muted-foreground">
+                {initial
+                  ? t("config:lifecycle.overrideEmptyHint")
+                  : t("config:lifecycle.overrideCreateEmptyHint")}
+              </p>
+            ) : null}
           </FieldGroup>
         </div>
         <DialogFooter>
@@ -435,7 +442,9 @@ function EffectiveCard({ tenant }: TenantScopedProps) {
                             ? v.join(", ")
                             : f.key === "idle_timeout_minutes" && v === 0
                               ? t("config:lifecycle.never")
-                              : String(v)}
+                              : f.key === "snapshot_interval_hours" && v === 0
+                                ? t("config:lifecycle.off")
+                                : String(v)}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">

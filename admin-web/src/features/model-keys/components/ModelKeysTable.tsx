@@ -41,6 +41,7 @@ function BudgetMeter({ used, limit, label }: { used: number; limit: number; labe
 
 type ModelKeysTableProps = {
   tenant?: string;
+  accountTenant?: string;
   data: ModelVirtualKey[] | undefined;
   isPending: boolean;
   error: unknown;
@@ -56,6 +57,7 @@ type ModelKeysTableProps = {
 
 export function ModelKeysTable({
   tenant,
+  accountTenant,
   data,
   isPending,
   error,
@@ -251,6 +253,23 @@ export function ModelKeysTable({
                     view: "llm",
                     llm_view: "requests",
                     llm_virtual_key: row.original.id,
+                  }}
+                />
+              }
+            >
+              {t("modelKeys:viewRequests")}
+            </Button>
+          ) : accountTenant ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/account/llm-usage"
+                  search={{
+                    tenant: accountTenant,
+                    virtual_key: row.original.id,
                   }}
                 />
               }

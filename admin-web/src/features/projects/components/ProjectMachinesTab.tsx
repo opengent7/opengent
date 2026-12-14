@@ -13,6 +13,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,7 +41,7 @@ export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps)
   const { t } = useTranslation(["projects", "machines"]);
   const admin = useCan("machines.view");
   const query = useQuery(targetsQuery(tenant, project.id));
-  const columns = useTargetColumns(tenant);
+  const columns = useTargetColumns(tenant, { linkToDetail: admin });
   const [editing, setEditing] = useState(false);
   return (
     <>
@@ -64,6 +65,12 @@ export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps)
           icon: ServerIcon,
           title: t("projects:machines.empty"),
           description: t("projects:machines.emptyDescription"),
+          action: admin ? (
+            <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+              <SlidersHorizontalIcon data-icon="inline-start" />
+              {t("projects:machines.emptyAction")}
+            </Button>
+          ) : undefined,
         }}
       />
       {admin ? (
@@ -125,6 +132,7 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:machines.assign")}</DialogTitle>
+          <DialogDescription>{t("projects:machines.assignDescription")}</DialogDescription>
         </DialogHeader>
         {save.error ? <ErrorAlert error={save.error} /> : null}
         <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">

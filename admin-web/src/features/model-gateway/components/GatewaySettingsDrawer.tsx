@@ -28,7 +28,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { meKeys } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { modelGatewayKeys } from "~/features/model-gateway/api";
+import { modelGatewayKeys, providerPluginsQuery } from "~/features/model-gateway/api";
 import { modelKeyKeys } from "~/features/model-keys/api";
 import {
   CONTINUATION_MISMATCH_DEFAULT,
@@ -277,6 +277,24 @@ export function GatewaySettingsForm({
   const savedApprovals = policy.subscription_plugin_approvals ?? [];
   const approvalsDirty = JSON.stringify(approvals) !== JSON.stringify(savedApprovals);
   const delegationAllowed = Boolean(platD129?.allow_tenant_subscription_plugin_approval);
+  const installedPluginsQuery = useQuery({
+    ...providerPluginsQuery(tenant),
+    enabled: delegationAllowed,
+    retry: false,
+  });
+  const installedPluginOptions = (installedPluginsQuery.data?.items ?? [])
+    .filter((item) => Boolean(item.spec))
+    .map((item) => {
+      const pinnedSpec =
+        item.package_name && item.resolved_version
+          ? `${item.package_name}@${item.resolved_version}`
+          : item.spec;
+      return {
+        value: item.id,
+        label: item.display_name ? `${item.display_name} (${pinnedSpec})` : pinnedSpec,
+        spec: pinnedSpec,
+      };
+    });
 
   const maxTTLValid = /^\d+$/.test(maxTTL) && Number(maxTTL) >= 1 && Number(maxTTL) <= 365;
   const savedTTL = policy.model_virtual_key_max_ttl_days ?? 90;
@@ -614,6 +632,30 @@ export function GatewaySettingsForm({
               )}
               {delegationAllowed ? (
                 <div className="flex flex-col gap-2 border-t pt-2.5">
+                  {installedPluginOptions.length > 0 ? (
+                    <Field>
+                      <FieldLabel>
+                        {t("gatewaySwitches:d129.subscriptionApprovalsPrefillLabel")}
+                      </FieldLabel>
+                      <OptionSelect
+                        label={t("gatewaySwitches:d129.subscriptionApprovalsPrefillLabel")}
+                        value={undefined}
+                        placeholder={t(
+                          "gatewaySwitches:d129.subscriptionApprovalsPrefillPlaceholder",
+                        )}
+                        options={installedPluginOptions.map((item) => ({
+                          value: item.value,
+                          label: item.label,
+                        }))}
+                        onChange={(pluginId) => {
+                          const found = installedPluginOptions.find((x) => x.value === pluginId);
+                          if (!found) return;
+                          setApprovalSpec(found.spec);
+                          setApprovalDraftError(false);
+                        }}
+                      />
+                    </Field>
+                  ) : null}
                   <Field>
                     <FieldLabel htmlFor="gw-sub-approval-spec">
                       {t("gatewaySwitches:d129.subscriptionApprovalsSpecLabel")}

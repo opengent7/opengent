@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -17,7 +18,6 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
 import {
   type CreateEvalSuiteRequest,
   EVAL_SEED_KINDS,
@@ -26,7 +26,10 @@ import {
   parseCommandArgs,
 } from "~/features/agent-eval/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { instanceSnapshotsQuery, instancesQuery } from "~/features/instances/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type CreateSuiteDialogProps = {
   tenant: string;
@@ -37,25 +40,62 @@ type CreateSuiteDialogProps = {
 export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateSuiteDialogProps) {
   const { t } = useTranslation(["agentEval", "common"]);
   const id = useId();
-  const queryClient = useQueryClient();
   const projects = useQuery(tenantProjectsQuery(tenant));
 
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [seedKind, setSeedKind] = useState<EvalSuiteSeedKind>("git_ref");
+  const [snapshotInstanceId, setSnapshotInstanceId] = useState("");
   const [seedRef, setSeedRef] = useState("");
   const [seedDigest, setSeedDigest] = useState("");
+  const projectInstances = useQuery({
+    ...instancesQuery(tenant, { project: projectId || undefined }),
+    enabled: seedKind === "fork_snapshot_ro" && Boolean(projectId),
+    retry: false,
+  });
+  const instanceSnapshots = useQuery({
+    ...instanceSnapshotsQuery(tenant, snapshotInstanceId),
+    enabled: seedKind === "fork_snapshot_ro" && Boolean(snapshotInstanceId),
+    retry: false,
+  });
+  const availableSnapshots = (instanceSnapshots.data?.items ?? []).filter(
+    (s) => s.status === "available",
+  );
   const [recipeId, setRecipeId] = useState("");
   const [command, setCommand] = useState("");
   const [workdir, setWorkdir] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("180");
   const [egressProfile, setEgressProfile] = useState<"default" | "hermetic">("default");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitError, setSubmitError] = useState<unknown>(null);
-  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const create = useApiMutation({
+    toastError: false,
+    mutationFn: (body: CreateEvalSuiteRequest) =>
+      api.agentEval.createEvalSuite({
+        headers: { "X-OpenGent-Tenant": tenant },
+        body,
+      }),
+    invalidate: [evalKeys.suitesAll(tenant)],
+    success: t("agentEval:createSuite.created"),
+    onSuccess: onClose,
+  });
+
+  const dirty =
+    projectId !== (defaultProjectId ?? "") ||
+    name !== "" ||
+    description !== "" ||
+    seedKind !== "git_ref" ||
+    seedRef !== "" ||
+    seedDigest !== "" ||
+    recipeId !== "" ||
+    command !== "" ||
+    workdir !== "" ||
+    timeoutSec !== "180" ||
+    egressProfile !== "default";
+  const guard = useDirtyGuard({ dirty, blocked: create.isPending, onClose });
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (!projectId) errs.projectId = t("agentEval:validation.projectRequired");
@@ -85,32 +125,18 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
       };
     }
 
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await api.agentEval.createEvalSuite({
-        headers: { "X-OpenGent-Tenant": tenant },
-        body,
-      });
-      await queryClient.invalidateQueries({ queryKey: evalKeys.suitesAll(tenant) });
-      toast.add({ type: "success", title: t("agentEval:createSuite.created") });
-      onClose();
-    } catch (err) {
-      setSubmitError(err);
-    } finally {
-      setSubmitting(false);
-    }
+    create.mutate(body);
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("agentEval:createSuite.title")}</DialogTitle>
           <DialogDescription>{t("agentEval:createSuite.description")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          {submitError ? <ErrorAlert error={submitError} /> : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {create.error ? <ErrorAlert error={create.error} /> : null}
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor={`${id}-project`}>
@@ -121,7 +147,10 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
                 value={projectId || undefined}
                 placeholder={t("agentEval:createSuite.projectPlaceholder")}
                 options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-                onChange={setProjectId}
+                onChange={(next) => {
+                  setProjectId(next);
+                  setSnapshotInstanceId("");
+                }}
               />
               {fieldErrors.projectId ? <FieldError>{fieldErrors.projectId}</FieldError> : null}
             </Field>
@@ -171,6 +200,54 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
                 />
               </Field>
             </div>
+            {seedKind === "fork_snapshot_ro" && projectId ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel>{t("agentEval:createSuite.snapshotInstance")}</FieldLabel>
+                  {(projectInstances.data?.items.length ?? 0) > 0 ? (
+                    <OptionSelect
+                      label={t("agentEval:createSuite.snapshotInstance")}
+                      value={snapshotInstanceId || undefined}
+                      placeholder={t("agentEval:createSuite.snapshotInstancePlaceholder")}
+                      options={(projectInstances.data?.items ?? []).map((inst) => ({
+                        value: inst.id,
+                        label: `${inst.name} (${inst.id})`,
+                      }))}
+                      onChange={(nextInst) => {
+                        setSnapshotInstanceId(nextInst);
+                      }}
+                    />
+                  ) : (
+                    <FieldDescription>
+                      {t("agentEval:createSuite.snapshotInstanceEmpty")}
+                    </FieldDescription>
+                  )}
+                </Field>
+                {snapshotInstanceId ? (
+                  <Field>
+                    <FieldLabel>{t("agentEval:createSuite.snapshotPick")}</FieldLabel>
+                    {availableSnapshots.length > 0 ? (
+                      <OptionSelect
+                        label={t("agentEval:createSuite.snapshotPick")}
+                        value={
+                          availableSnapshots.some((s) => s.id === seedRef) ? seedRef : undefined
+                        }
+                        placeholder={t("agentEval:createSuite.snapshotPickPlaceholder")}
+                        options={availableSnapshots.map((snap) => ({
+                          value: snap.id,
+                          label: `${snap.id} (${snap.type})`,
+                        }))}
+                        onChange={setSeedRef}
+                      />
+                    ) : (
+                      <FieldDescription>
+                        {t("agentEval:createSuite.snapshotPickEmpty")}
+                      </FieldDescription>
+                    )}
+                  </Field>
+                ) : null}
+              </div>
+            ) : null}
             <Field>
               <FieldLabel htmlFor={`${id}-seed-ref`}>
                 {t("agentEval:createSuite.seedRef")}
@@ -256,16 +333,22 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={guard.requestClose}
+              disabled={create.isPending}
+            >
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" disabled={create.isPending}>
+              {create.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("agentEval:createSuite.submit")}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

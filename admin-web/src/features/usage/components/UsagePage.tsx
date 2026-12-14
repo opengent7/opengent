@@ -247,6 +247,9 @@ function ResourceUsagePage({
       <p className="text-xs text-muted-foreground">
         {t("timezone", { tz })}{" "}
         {filters.group_by === "custom_image" ? t("customImageNote") : t("imageNote")}
+        {filters.group_by === "custom_image" && filters.project_id
+          ? ` ${t("customImageProjectFilterNote")}`
+          : ""}
       </p>
       {!valid ? <FieldError id="usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}

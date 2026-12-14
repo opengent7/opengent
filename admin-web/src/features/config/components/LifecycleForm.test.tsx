@@ -76,4 +76,34 @@ describe("LifecycleForm", () => {
     );
     expect(getLatest()).toEqual({ idle_timeout_minutes: 240 });
   });
+
+  it("toggles scheduled snapshot interval off and back on via the explicit switch", async () => {
+    const user = userEvent.setup();
+    const getLatest = renderForm({ snapshot_interval_hours: 12 });
+
+    await user.click(
+      screen.getByRole("checkbox", {
+        name: i18n.t("config:lifecycle.override", {
+          field: i18n.t("config:lifecycle.fields.snapshot_interval_hours"),
+        }),
+      }),
+    );
+    expect(getLatest()).toEqual({ snapshot_interval_hours: 12 });
+
+    const offSwitch = screen.getByRole("switch", {
+      name: i18n.t("config:lifecycle.off"),
+    });
+    expect(offSwitch).not.toBeChecked();
+
+    await user.click(offSwitch);
+    expect(getLatest()).toEqual({ snapshot_interval_hours: 0 });
+    expect(
+      screen.getByRole("spinbutton", {
+        name: i18n.t("config:lifecycle.fields.snapshot_interval_hours"),
+      }),
+    ).toBeDisabled();
+
+    await user.click(offSwitch);
+    expect(getLatest()).toEqual({ snapshot_interval_hours: 24 });
+  });
 });

@@ -224,6 +224,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                 <Link
                   to="/t/$tenantSlug/config/model-gateway"
                   params={{ tenantSlug: tenant }}
+                  search={{ drawer: "settings" }}
                   className="underline underline-offset-4 hover:text-foreground"
                 >
                   {t("agentEval:suiteDetail.openGatewaySettings")}
@@ -394,6 +395,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                       <TableHead>{t("agentEval:suiteDetail.fixtureColumns.name")}</TableHead>
                       <TableHead>{t("agentEval:suiteDetail.fixtureColumns.sourceTrial")}</TableHead>
                       <TableHead>{t("agentEval:suiteDetail.fixtureColumns.digest")}</TableHead>
+                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.secretScan")}</TableHead>
                       <TableHead>{t("agentEval:suiteDetail.fixtureColumns.status")}</TableHead>
                       <TableHead>{t("agentEval:suiteDetail.fixtureColumns.approvedAt")}</TableHead>
                       <TableHead className="text-right">
@@ -410,6 +412,35 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                           {fix.fixture_digest || "—"}
                         </TableCell>
                         <TableCell>
+                          <div className="flex flex-col gap-1">
+                            <Badge
+                              variant={
+                                fix.secret_scan_status === "blocked"
+                                  ? "destructive"
+                                  : fix.secret_scan_status === "clean"
+                                    ? "secondary"
+                                    : "outline"
+                              }
+                              className="w-fit"
+                            >
+                              {t(
+                                `agentEval:suiteDetail.secretScanStatus.${fix.secret_scan_status}`,
+                              )}
+                            </Badge>
+                            {fix.secret_scan_findings.length > 0 ? (
+                              <span
+                                className="max-w-[220px] truncate font-mono text-[11px] text-destructive"
+                                title={fix.secret_scan_findings.join(", ")}
+                              >
+                                {t("agentEval:suiteDetail.secretScanFindings", {
+                                  count: fix.secret_scan_findings.length,
+                                  items: fix.secret_scan_findings.slice(0, 3).join(", "),
+                                })}
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell>
                           <StatusBadge
                             kind="evalFixture"
                             status={fix.approved_at ? "approved" : "pending"}
@@ -424,6 +455,11 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                               size="xs"
                               variant="outline"
                               disabled={fix.secret_scan_status === "blocked"}
+                              title={
+                                fix.secret_scan_status === "blocked"
+                                  ? t("agentEval:suiteDetail.approveBlockedHint")
+                                  : undefined
+                              }
                               onClick={() => setApprovingFixture(fix)}
                             >
                               <CheckCircle2Icon data-icon="inline-start" />

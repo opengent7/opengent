@@ -250,10 +250,22 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
         onRetry={() => void query.refetch()}
         getRowId={(p) => p.id}
         toolbar={
-          <Button size="sm" disabled={used.length >= 2} onClick={() => setEditing("new")}>
-            <PlusIcon data-icon="inline-start" />
-            {t("config:providers.create")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              disabled={used.length >= 2}
+              title={used.length >= 2 ? t("config:providers.singleConnectionLimitHint") : undefined}
+              onClick={() => setEditing("new")}
+            >
+              <PlusIcon data-icon="inline-start" />
+              {t("config:providers.create")}
+            </Button>
+            {used.length >= 2 ? (
+              <span className="text-xs text-muted-foreground">
+                {t("config:providers.singleConnectionLimitHint")}
+              </span>
+            ) : null}
+          </div>
         }
         empty={{
           icon: BotIcon,

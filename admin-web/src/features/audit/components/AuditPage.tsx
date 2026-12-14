@@ -36,9 +36,14 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
 import { type AuditSearch, type AuditTab, auditQuery } from "~/features/audit/api";
-import { auditResourceLink } from "~/features/audit/auditResourceLink";
+import {
+  auditResourceLink,
+  PLATFORM_POOL_TENANT_ID,
+  platformAuditResourceLink,
+} from "~/features/audit/auditResourceLink";
 import { McpProxyAuditPanel } from "~/features/audit/components/McpProxyAuditPanel";
 import {
   auditExportFilename,
@@ -52,6 +57,7 @@ import { useTenantNames } from "~/features/platform/api";
 import { TenantPicker } from "~/features/platform/components/TenantPicker";
 import { useMemberNames } from "~/features/projects/api";
 import { MemberFilterPicker } from "~/features/projects/components/MemberFilterPicker";
+import { serviceAccountsQuery } from "~/features/service-accounts/api";
 import { useCurrentAccess } from "~/features/shell/context";
 import { saveDownload } from "~/features/usage/download";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -70,12 +76,11 @@ type AuditPageProps = {
 };
 
 /** 操作者按 ID 输入：每次查询本身也写审计，不为了显示名称去拉全部用户。 */
-const PLATFORM_POOL_TENANT_ID = "tnt_0000000000000000000000000p";
-
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
   const access = useCurrentAccess();
+  const canViewServiceAccounts = useCan("service_accounts.view");
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const roleLabel = (role?: string) => {
@@ -90,6 +95,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     if (platform) set({ actor });
   });
   const [actionSearch, setActionSearch] = useState("");
+  const [resourceSearch, setResourceSearch] = useState("");
   const query = useQuery({
     ...auditQuery(tenant, search),
     enabled: activeTab === "logs",
@@ -100,7 +106,19 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   );
   const members = useMemberNames(
     tenant ?? "",
-    (query.data?.items ?? []).filter((e) => e.actor_type !== "system").map((e) => e.actor_id),
+    (query.data?.items ?? [])
+      .filter((e) => e.actor_type !== "system" && !e.actor_id.startsWith("sa_"))
+      .map((e) => e.actor_id),
+  );
+  const serviceAccounts = useQuery({
+    ...serviceAccountsQuery(tenant ?? ""),
+    enabled: Boolean(tenant) && activeTab === "logs" && canViewServiceAccounts,
+  });
+  const serviceAccountById = new Map(
+    (serviceAccounts.data?.items ?? []).map((sa) => [sa.id, sa.name]),
+  );
+  const serviceAccountOptions: SearchPickerOption[] = (serviceAccounts.data?.items ?? []).map(
+    (sa) => ({ value: sa.id, label: sa.name }),
   );
   const pagination = useCursorPage(
     search.cursor,
@@ -223,6 +241,9 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   };
   const actorName = (e: Entry) => {
     if (e.actor_type === "system") return t("audit:system");
+    if (e.actor_id.startsWith("sa_")) {
+      return serviceAccountById.get(e.actor_id) ?? e.actor_id;
+    }
     return members.name(e.actor_id);
   };
   const tenantName = (id?: string) => {
@@ -231,10 +252,36 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     return tenants.name(id);
   };
 
+  const resolveResourceLink = (e: Entry) =>
+    platform
+      ? platformAuditResourceLink(
+          e.resource_type,
+          e.resource_id,
+          e.tenant_id,
+          e.tenant_id && e.tenant_id !== PLATFORM_POOL_TENANT_ID
+            ? tenants.tenant(e.tenant_id)?.slug
+            : undefined,
+        )
+      : auditResourceLink(e.resource_type, e.resource_id, tenant, access);
+
   const tenantColumn: ColumnDef<Entry> = {
     id: "tenant",
     header: t("platform:audit.tenant"),
-    cell: ({ row }) => <span>{tenantName(row.original.tenant_id)}</span>,
+    cell: ({ row }) => {
+      const id = row.original.tenant_id;
+      const slug = id && id !== PLATFORM_POOL_TENANT_ID ? tenants.tenant(id)?.slug : undefined;
+      return slug ? (
+        <Link
+          to="/t/$tenantSlug"
+          params={{ tenantSlug: slug }}
+          className="text-primary underline-offset-4 hover:underline"
+        >
+          {tenantName(id)}
+        </Link>
+      ) : (
+        <span>{tenantName(id)}</span>
+      );
+    },
   };
   const columns: ColumnDef<Entry>[] = [
     ...(platform ? [tenantColumn] : []),
@@ -255,8 +302,11 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
         const pendingName =
           Boolean(tenant) &&
           e.actor_type !== "system" &&
-          !members.member(e.actor_id) &&
-          members.query.isPending;
+          (e.actor_id.startsWith("sa_")
+            ? canViewServiceAccounts &&
+              !serviceAccountById.has(e.actor_id) &&
+              serviceAccounts.isPending
+            : !members.member(e.actor_id) && members.query.isPending);
         const displayActor = actorName(e);
         return (
           <div className="flex flex-col">
@@ -295,19 +345,15 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
       id: "resource",
       header: t("audit:fields.resource"),
       cell: ({ row }) => {
-        const target = auditResourceLink(
-          row.original.resource_type,
-          row.original.resource_id,
-          tenant,
-          access,
-        );
+        const target = resolveResourceLink(row.original);
         return (
           <div className="flex flex-col">
             <span>{resourceTypeLabel(row.original.resource_type)}</span>
             {target ? (
               <Link
                 to={target.to as never}
-                params={target.params as never}
+                params={("params" in target ? target.params : undefined) as never}
+                search={("search" in target ? target.search : undefined) as never}
                 className="max-w-40 truncate font-mono text-primary underline-offset-4 hover:underline"
                 title={row.original.resource_id}
               >
@@ -367,13 +413,30 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     ? { value: search.action, label: actionLabel(search.action) }
     : null;
   const knownResourceTypes = Object.keys(bundle?.resourceTypes ?? {});
-  const resourceTypeOptions = [
-    { value: ALL, label: t("audit:allResourceTypes") },
-    ...(search.resource_type && !knownResourceTypes.includes(search.resource_type)
-      ? [{ value: search.resource_type, label: resourceTypeLabel(search.resource_type) }]
-      : []),
-    ...knownResourceTypes.map((key) => ({ value: key, label: resourceTypeLabel(key) })),
+  const resourceQuery = resourceSearch.trim().toLowerCase();
+  const filteredResourceTypeOptions: SearchPickerOption[] = [
+    ...(!resourceQuery ? [{ value: ALL, label: t("audit:allResourceTypes") }] : []),
+    ...knownResourceTypes
+      .map((key) => ({ value: key, label: resourceTypeLabel(key) }))
+      .filter(
+        (o) =>
+          !resourceQuery ||
+          o.label.toLowerCase().includes(resourceQuery) ||
+          o.value.toLowerCase().includes(resourceQuery),
+      ),
   ];
+  if (
+    resourceQuery &&
+    !filteredResourceTypeOptions.some((o) => o.value.toLowerCase() === resourceQuery)
+  ) {
+    filteredResourceTypeOptions.push({
+      value: resourceSearch.trim(),
+      label: resourceSearch.trim(),
+    });
+  }
+  const selectedResourceTypeOption: SearchPickerOption | null = search.resource_type
+    ? { value: search.resource_type, label: resourceTypeLabel(search.resource_type) }
+    : null;
   const filtered = Boolean(
     (platform && actorFilter.text.trim()) ||
     search.actor ||
@@ -445,7 +508,10 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               label={t("audit:fields.actor")}
               allLabel={t("audit:allActors")}
               value={search.actor}
-              extraOptions={[{ value: "system", label: t("audit:system") }]}
+              extraOptions={[
+                { value: "system", label: t("audit:system") },
+                ...serviceAccountOptions,
+              ]}
               onChange={(actor) => set({ actor })}
             />
           )}
@@ -453,6 +519,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
             <SearchPicker
               label={t("audit:fields.action")}
               placeholder={t("audit:actionPlaceholder")}
+              searchPlaceholder={t("audit:actionPlaceholder")}
               value={selectedActionOption}
               options={filteredActionOptions}
               search={actionSearch}
@@ -464,13 +531,22 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               emptyText={t("audit:actionEmpty")}
             />
           </div>
-          <OptionSelect
-            className="w-40"
-            label={t("audit:fields.resourceType")}
-            value={search.resource_type ?? ALL}
-            options={resourceTypeOptions}
-            onChange={(v) => set({ resource_type: v === ALL ? undefined : v })}
-          />
+          <div className="w-44">
+            <SearchPicker
+              label={t("audit:fields.resourceType")}
+              placeholder={t("audit:allResourceTypes")}
+              searchPlaceholder={t("audit:resourceSearchPlaceholder")}
+              value={selectedResourceTypeOption}
+              options={filteredResourceTypeOptions}
+              search={resourceSearch}
+              onSearchChange={setResourceSearch}
+              onChange={(o) => {
+                setResourceSearch("");
+                set({ resource_type: o.value === ALL ? undefined : o.value });
+              }}
+              emptyText={t("audit:resourceEmpty")}
+            />
+          </div>
           <OptionSelect
             className="w-28"
             label={t("audit:fields.result")}
@@ -489,6 +565,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               onClick={() => {
                 actorFilter.clear();
                 setActionSearch("");
+                setResourceSearch("");
                 set({
                   actor: undefined,
                   action: undefined,
@@ -590,7 +667,26 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                 {platform ? (
                   <>
                     <dt className="text-muted-foreground">{t("platform:audit.tenant")}</dt>
-                    <dd>{tenantName(open.tenant_id)}</dd>
+                    <dd>
+                      {(() => {
+                        const slug =
+                          open.tenant_id && open.tenant_id !== PLATFORM_POOL_TENANT_ID
+                            ? tenants.tenant(open.tenant_id)?.slug
+                            : undefined;
+                        return slug ? (
+                          <Link
+                            to="/t/$tenantSlug"
+                            params={{ tenantSlug: slug }}
+                            onClick={() => setOpen(null)}
+                            className="text-primary underline-offset-4 hover:underline"
+                          >
+                            {tenantName(open.tenant_id)}
+                          </Link>
+                        ) : (
+                          tenantName(open.tenant_id)
+                        );
+                      })()}
+                    </dd>
                   </>
                 ) : null}
                 <dt className="text-muted-foreground">{t("audit:fields.actor")}</dt>
@@ -610,18 +706,14 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                   <span>{resourceTypeLabel(open.resource_type)}</span>
                   {open.resource_id
                     ? (() => {
-                        const target = auditResourceLink(
-                          open.resource_type,
-                          open.resource_id,
-                          tenant,
-                          access,
-                        );
+                        const target = resolveResourceLink(open);
                         return (
                           <>
                             {target ? (
                               <Link
                                 to={target.to as never}
-                                params={target.params as never}
+                                params={("params" in target ? target.params : undefined) as never}
+                                search={("search" in target ? target.search : undefined) as never}
                                 onClick={() => setOpen(null)}
                                 className="font-mono text-primary underline-offset-4 hover:underline"
                               >

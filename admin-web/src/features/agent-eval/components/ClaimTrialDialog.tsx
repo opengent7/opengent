@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -18,7 +19,6 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
-import { toast } from "~/components/ui/toast";
 import {
   type ClaimEvalTrialRequest,
   EVAL_AGENT_DRIVERS,
@@ -30,11 +30,18 @@ import {
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { targetsQuery } from "~/features/machines/api";
+import { providerPluginsQuery } from "~/features/model-gateway/api";
+import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+
+const APPROVAL_INHERIT = "__inherit__";
+const APPROVAL_MANUAL = "__manual__";
 
 type TaskMode = "none" | "prompt" | "recipe";
 
 type ClaimTrialDialogProps = {
   tenant: string;
+  suiteId?: string;
   runId: string;
   projectId?: string;
   arms: readonly EvalArmSpec[];
@@ -45,6 +52,7 @@ const DEFAULT_CLASS_SENTINEL = "__default__";
 
 export function ClaimTrialDialog({
   tenant,
+  suiteId,
   runId,
   projectId,
   arms,
@@ -52,7 +60,6 @@ export function ClaimTrialDialog({
 }: ClaimTrialDialogProps) {
   const { t } = useTranslation(["agentEval", "common"]);
   const id = useId();
-  const queryClient = useQueryClient();
 
   const targetsQ = useQuery(targetsQuery(tenant, projectId));
   const classesQ = useQuery(instanceClassesQuery(tenant));
@@ -63,6 +70,18 @@ export function ClaimTrialDialog({
   const [targetId, setTargetId] = useState("");
   const [instanceClass, setInstanceClass] = useState(DEFAULT_CLASS_SENTINEL);
   const [evalApprovalId, setEvalApprovalId] = useState("");
+  const [manualApproval, setManualApproval] = useState(false);
+  const providerPlugins = useQuery({ ...providerPluginsQuery(tenant), retry: false });
+  const activeApprovals = (providerPlugins.data?.items ?? []).flatMap((p) =>
+    p.active_eval_approval
+      ? [
+          {
+            id: p.active_eval_approval.id,
+            label: `${p.display_name || p.provider_id || p.spec} (${p.active_eval_approval.id})`,
+          },
+        ]
+      : [],
+  );
   const [autoDrive, setAutoDrive] = useState(true);
   const [taskMode, setTaskMode] = useState<TaskMode>("prompt");
   const [agentDriver, setAgentDriver] = useState<EvalAgentDriver>("coding_agent_loop");
@@ -72,12 +91,40 @@ export function ClaimTrialDialog({
   const [autoComplete, setAutoComplete] = useState(true);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitError, setSubmitError] = useState<unknown>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const selectedArm = arms.find((a) => a.arm_key === armKey);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const claim = useApiMutation({
+    toastError: false,
+    mutationFn: (body: ClaimEvalTrialRequest) =>
+      api.agentEval.claimEvalTrial({
+        path: { run: runId },
+        headers: { "X-OpenGent-Tenant": tenant },
+        body,
+      }),
+    invalidate: [evalKeys.run(tenant, runId), ...(suiteId ? [evalKeys.runs(tenant, suiteId)] : [])],
+    success: (_, body) =>
+      body.auto_drive
+        ? t("agentEval:claimTrial.claimedAutoDrive")
+        : t("agentEval:claimTrial.claimed"),
+    onSuccess: onClose,
+  });
+
+  const dirty =
+    armKey !== (arms[0]?.arm_key ?? "") ||
+    targetId !== "" ||
+    instanceClass !== DEFAULT_CLASS_SENTINEL ||
+    evalApprovalId !== "" ||
+    !autoDrive ||
+    taskMode !== "prompt" ||
+    agentDriver !== "coding_agent_loop" ||
+    maxTurns !== "8" ||
+    taskPrompt !== "" ||
+    taskRecipeCmd !== "" ||
+    !autoComplete;
+  const guard = useDirtyGuard({ dirty, blocked: claim.isPending, onClose });
+
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errs: Record<string, string> = {};
     if (!selectedArm) errs.armKey = t("agentEval:validation.armRequired");
@@ -132,38 +179,18 @@ export function ClaimTrialDialog({
         : {}),
     };
 
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      await api.agentEval.claimEvalTrial({
-        path: { run: runId },
-        headers: { "X-OpenGent-Tenant": tenant },
-        body,
-      });
-      await queryClient.invalidateQueries({ queryKey: evalKeys.run(tenant, runId) });
-      toast.add({
-        type: "success",
-        title: autoDrive
-          ? t("agentEval:claimTrial.claimedAutoDrive")
-          : t("agentEval:claimTrial.claimed"),
-      });
-      onClose();
-    } catch (err) {
-      setSubmitError(err);
-    } finally {
-      setSubmitting(false);
-    }
+    claim.mutate(body);
   };
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("agentEval:claimTrial.title")}</DialogTitle>
           <DialogDescription>{t("agentEval:claimTrial.description")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-          {submitError ? <ErrorAlert error={submitError} /> : null}
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+          {claim.error ? <ErrorAlert error={claim.error} /> : null}
           <FieldGroup>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field>
@@ -219,12 +246,54 @@ export function ClaimTrialDialog({
                 <FieldLabel htmlFor={`${id}-approval`}>
                   {t("agentEval:claimTrial.evalApprovalId")}
                 </FieldLabel>
-                <Input
-                  id={`${id}-approval`}
-                  value={evalApprovalId}
-                  onChange={(e) => setEvalApprovalId(e.target.value)}
-                  placeholder={selectedArm?.eval_approval_id || "pea_..."}
+                <OptionSelect
+                  label={t("agentEval:claimTrial.evalApprovalId")}
+                  value={
+                    manualApproval
+                      ? APPROVAL_MANUAL
+                      : evalApprovalId
+                        ? activeApprovals.some((a) => a.id === evalApprovalId)
+                          ? evalApprovalId
+                          : APPROVAL_MANUAL
+                        : APPROVAL_INHERIT
+                  }
+                  options={[
+                    {
+                      value: APPROVAL_INHERIT,
+                      label: selectedArm?.eval_approval_id
+                        ? t("agentEval:claimTrial.evalApprovalInheritValue", {
+                            id: selectedArm.eval_approval_id,
+                          })
+                        : t("agentEval:claimTrial.evalApprovalInherit"),
+                    },
+                    ...activeApprovals.map((a) => ({ value: a.id, label: a.label })),
+                    {
+                      value: APPROVAL_MANUAL,
+                      label: t("agentEval:claimTrial.evalApprovalManual"),
+                    },
+                  ]}
+                  onChange={(v) => {
+                    if (v === APPROVAL_INHERIT) {
+                      setEvalApprovalId("");
+                      setManualApproval(false);
+                    } else if (v === APPROVAL_MANUAL) {
+                      setManualApproval(true);
+                    } else {
+                      setEvalApprovalId(v);
+                      setManualApproval(false);
+                    }
+                  }}
                 />
+                {manualApproval ||
+                (evalApprovalId !== "" && !activeApprovals.some((a) => a.id === evalApprovalId)) ? (
+                  <Input
+                    id={`${id}-approval`}
+                    className="mt-1.5 font-mono text-xs"
+                    value={evalApprovalId}
+                    onChange={(e) => setEvalApprovalId(e.target.value)}
+                    placeholder={selectedArm?.eval_approval_id || "pea_..."}
+                  />
+                ) : null}
               </Field>
             </div>
           </FieldGroup>
@@ -348,16 +417,22 @@ export function ClaimTrialDialog({
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={guard.requestClose}
+              disabled={claim.isPending}
+            >
               {t("common:actions.cancel")}
             </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" disabled={claim.isPending}>
+              {claim.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("agentEval:claimTrial.submit")}
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

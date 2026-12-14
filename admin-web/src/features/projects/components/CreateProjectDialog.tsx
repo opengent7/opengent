@@ -47,6 +47,7 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
     mutationFn: (v: Values) => api.projects.create({ body: v }),
     invalidate: [projectKeys.list(tenant)],
     success: t("projects:created"),
+    toastError: false,
     onSuccess: (p) => {
       close(false);
       return navigate({

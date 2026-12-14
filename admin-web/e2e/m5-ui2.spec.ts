@@ -165,7 +165,8 @@ test("runtime verification settings use tenant, project and user selects", async
   await page.getByRole("option", { name: "Web", exact: true }).click();
   await card.getByRole("combobox", { name: "验证所有者" }).click();
   await page.getByRole("option", { name: "Bob Li (bob@example.com)", exact: true }).click();
-  await card.getByLabel("实例规格标识（可选）").fill("standard");
+  await card.getByRole("combobox", { name: "实例规格（可选）" }).click();
+  await page.getByRole("option", { name: "Standard (standard-2c4g)", exact: true }).click();
   await card.getByRole("button", { name: "保存", exact: true }).click();
   await expect
     .poll(() => api.verificationSettings)
@@ -173,7 +174,7 @@ test("runtime verification settings use tenant, project and user selects", async
       tenant_id: "tnt_acme",
       project_id: "prj_web",
       owner_id: "usr_2",
-      instance_class: "standard",
+      instance_class: "standard-2c4g",
     });
 });
 

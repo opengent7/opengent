@@ -4,9 +4,12 @@ import {
   BellIcon,
   PencilIcon,
   PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
   SendIcon,
   ShieldCheckIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +18,7 @@ import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FilterSelect } from "~/components/FilterSelect";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -33,8 +37,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import {
@@ -112,20 +123,63 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const qc = useQueryClient();
   const { formatDateTime } = useTimeZoneFormats();
   const channels = useQuery(alertChannelsQuery(tenant));
-  const deliveries = useQuery(alertDeliveriesQuery(tenant));
   const [editing, setEditing] = useState<AlertChannel | "new" | null>(null);
   const [deleting, setDeleting] = useState<AlertChannel | null>(null);
   const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
+  const [searchText, setSearchText] = useState("");
+  const [typeFilter, setTypeFilter] = useState<AlertChannelType | undefined>();
+  const [deliveryChannelFilter, setDeliveryChannelFilter] = useState<string>("__all__");
+  const items = channels.data?.items ?? [];
+  const needle = searchText.trim().toLowerCase();
+  const hasChannelFilters = Boolean(needle || typeFilter);
+  const filteredChannels = items.filter((ch) => {
+    if (typeFilter && ch.channel_type !== typeFilter) return false;
+    if (!needle) return true;
+    const hay = [
+      ch.name,
+      ch.channel_type,
+      t(`settings:alerts.types.${ch.channel_type}`),
+      ch.url_host ?? "",
+      ch.recipients.join(" "),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
+  const resetChannelFilters = () => {
+    setSearchText("");
+    setTypeFilter(undefined);
+  };
+  const activeDeliveryChannelFilter =
+    deliveryChannelFilter !== "__all__" &&
+    channels.isSuccess &&
+    !items.some((ch) => ch.id === deliveryChannelFilter)
+      ? "__all__"
+      : deliveryChannelFilter;
+  // 按通道筛选走服务端 channel_id 参数：接口按 limit 截断，客户端二次过滤会漏掉安静通道的记录。
+  const deliveries = useQuery(
+    alertDeliveriesQuery(
+      tenant,
+      activeDeliveryChannelFilter === "__all__" ? undefined : activeDeliveryChannelFilter,
+    ),
+  );
+
+  const tenantHeaders = { "X-OpenGent-Tenant": tenant };
 
   const remove = useApiMutation({
-    mutationFn: (ch: AlertChannel) => api.tenants.deleteAlertChannel({ path: { channel: ch.id } }),
-    invalidate: [settingsKeys.alertChannels(tenant), settingsKeys.alertDeliveries(tenant)],
+    mutationFn: (ch: AlertChannel) =>
+      api.tenants.deleteAlertChannel({ path: { channel: ch.id }, headers: tenantHeaders }),
+    invalidate: [settingsKeys.alertChannels(tenant), settingsKeys.alertDeliveriesAll(tenant)],
     success: t("settings:alerts.deleted"),
-    onSuccess: () => setDeleting(null),
+    onSuccess: (_data, ch) => {
+      setDeleting(null);
+      setDeliveryChannelFilter((prev) => (prev === ch.id ? "__all__" : prev));
+    },
   });
 
   const testChannel = useMutation({
-    mutationFn: (ch: AlertChannel) => api.tenants.testAlertChannel({ path: { channel: ch.id } }),
+    mutationFn: (ch: AlertChannel) =>
+      api.tenants.testAlertChannel({ path: { channel: ch.id }, headers: tenantHeaders }),
     onMutate: (ch) =>
       setTestingIds((prev) => {
         const next = new Set(prev);
@@ -133,7 +187,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
         return next;
       }),
     onSuccess: (res, ch) => {
-      void qc.invalidateQueries({ queryKey: settingsKeys.alertDeliveries(tenant) });
+      void qc.invalidateQueries({ queryKey: settingsKeys.alertDeliveriesAll(tenant) });
       if (res.ok) {
         toast.add({
           type: "success",
@@ -160,7 +214,6 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
       }),
   });
 
-  const items = channels.data?.items ?? [];
   const deliveryRows = deliveries.data?.items ?? [];
 
   return (
@@ -192,156 +245,158 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
               <p className="mt-1 text-xs">{t("settings:alerts.emptyDescription")}</p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("settings:alerts.name")}</TableHead>
-                    <TableHead>{t("settings:alerts.type")}</TableHead>
-                    <TableHead>{t("settings:alerts.target")}</TableHead>
-                    <TableHead>{t("settings:alerts.eventsColumn")}</TableHead>
-                    <TableHead className="w-36 text-right">{t("common:table.actions")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((ch) => (
-                    <TableRow key={ch.id}>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">{ch.name}</span>
-                          <Badge variant={ch.enabled ? "secondary" : "outline"}>
-                            {ch.enabled
-                              ? t("settings:alerts.enabled")
-                              : t("settings:alerts.disabled")}
-                          </Badge>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="outline">
-                            {t(`settings:alerts.types.${ch.channel_type}`)}
-                          </Badge>
-                          {ch.has_secret ? (
-                            <Badge variant="secondary" className="gap-1 text-[10px]">
-                              <ShieldCheckIcon className="size-3" />
-                              {t("settings:alerts.signedBadge")}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                      <TableCell className="max-w-52">
-                        <div className="truncate font-mono text-xs text-muted-foreground">
-                          {ch.channel_type === "email"
-                            ? ch.recipients.join(", ")
-                            : (ch.url_host ?? "—")}
-                        </div>
-                        {ch.header_names.length > 0 ? (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {ch.header_names.map((h) => (
-                              <Badge key={h} variant="outline" className="font-mono text-[10px]">
-                                {h}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        {ch.events.length === 0 ? (
-                          <span className="text-xs text-muted-foreground">
-                            {t("settings:alerts.allEvents")}
-                          </span>
-                        ) : (
-                          <div className="flex flex-wrap gap-1">
-                            {ch.events.map((ev) => (
-                              <Badge key={ev} variant="outline" className="text-[10px]">
-                                {t(`settings:alerts.eventNames.${ev}`)}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={t("settings:alerts.test")}
-                            disabled={testingIds.has(ch.id)}
-                            onClick={() => testChannel.mutate(ch)}
-                          >
-                            {testingIds.has(ch.id) ? (
-                              <Spinner />
-                            ) : (
-                              <SendIcon className="size-3.5" />
-                            )}
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={t("common:actions.edit")}
-                            onClick={() => setEditing(ch)}
-                          >
-                            <PencilIcon className="size-3.5" />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={t("common:actions.delete")}
-                            onClick={() => setDeleting(ch)}
-                          >
-                            <Trash2Icon className="size-3.5 text-destructive" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-
-          {deliveryRows.length > 0 ? (
-            <div className="flex flex-col gap-2">
-              <h4 className="text-xs font-medium text-muted-foreground">
-                {t("settings:alerts.deliveriesTitle")}
-              </h4>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <InputGroup className="w-60">
+                  <InputGroupInput
+                    aria-label={t("settings:alerts.searchPlaceholder")}
+                    placeholder={t("settings:alerts.searchPlaceholder")}
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                  />
+                  <InputGroupAddon>
+                    <SearchIcon />
+                  </InputGroupAddon>
+                  {searchText ? (
+                    <InputGroupAddon align="inline-end">
+                      <InputGroupButton
+                        aria-label={t("common:actions.clear")}
+                        onClick={() => setSearchText("")}
+                      >
+                        <XIcon />
+                      </InputGroupButton>
+                    </InputGroupAddon>
+                  ) : null}
+                </InputGroup>
+                <FilterSelect
+                  label={t("settings:alerts.type")}
+                  allLabel={t("settings:alerts.allTypes")}
+                  value={typeFilter}
+                  options={CHANNEL_TYPES.map((ct) => ({
+                    value: ct,
+                    label: t(`settings:alerts.types.${ct}`),
+                  }))}
+                  onChange={(v) => setTypeFilter(v as AlertChannelType | undefined)}
+                />
+                {hasChannelFilters ? (
+                  <Button variant="ghost" size="sm" onClick={resetChannelFilters}>
+                    <RotateCcwIcon data-icon="inline-start" />
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ) : null}
+              </div>
               <div className="overflow-x-auto rounded-md border">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>{t("settings:alerts.columns.time")}</TableHead>
-                      <TableHead>{t("settings:alerts.columns.event")}</TableHead>
-                      <TableHead>{t("settings:alerts.columns.status")}</TableHead>
-                      <TableHead>{t("settings:alerts.columns.code")}</TableHead>
+                      <TableHead>{t("settings:alerts.name")}</TableHead>
+                      <TableHead>{t("settings:alerts.type")}</TableHead>
+                      <TableHead>{t("settings:alerts.target")}</TableHead>
+                      <TableHead>{t("settings:alerts.eventsColumn")}</TableHead>
+                      <TableHead className="w-36 text-right">{t("common:table.actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {deliveryRows.slice(0, 10).map((d) => (
-                      <TableRow key={d.id}>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {formatDateTime(d.created_at)}
+                    {filteredChannels.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="py-6 text-center">
+                          <div className="flex flex-col items-center gap-2 text-xs text-muted-foreground">
+                            <span>{t("common:table.noMatch")}</span>
+                            <Button variant="outline" size="sm" onClick={resetChannelFilters}>
+                              {t("common:actions.resetFilters")}
+                            </Button>
+                          </div>
                         </TableCell>
-                        <TableCell className="text-xs">
-                          {t(`settings:alerts.eventNames.${d.event_type as never}`, {
-                            defaultValue: d.event_type,
-                          })}
+                      </TableRow>
+                    ) : null}
+                    {filteredChannels.map((ch) => (
+                      <TableRow key={ch.id}>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium">{ch.name}</span>
+                            <Badge variant={ch.enabled ? "secondary" : "outline"}>
+                              {ch.enabled
+                                ? t("settings:alerts.enabled")
+                                : t("settings:alerts.disabled")}
+                            </Badge>
+                          </div>
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant={
-                              d.status === "delivered"
-                                ? "secondary"
-                                : d.status === "failed"
-                                  ? "destructive"
-                                  : "outline"
-                            }
-                          >
-                            {t(`settings:alerts.deliveryStatuses.${d.status}`)}
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge variant="outline">
+                              {t(`settings:alerts.types.${ch.channel_type}`)}
+                            </Badge>
+                            {ch.has_secret ? (
+                              <Badge variant="secondary" className="gap-1 text-[10px]">
+                                <ShieldCheckIcon className="size-3" />
+                                {t("settings:alerts.signedBadge")}
+                              </Badge>
+                            ) : null}
+                          </div>
                         </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {d.status_code || "—"} / #{d.attempt_count}
-                          {d.error_class ? ` (${d.error_class})` : ""}
+                        <TableCell className="max-w-52">
+                          <div className="truncate font-mono text-xs text-muted-foreground">
+                            {ch.channel_type === "email"
+                              ? ch.recipients.join(", ")
+                              : (ch.url_host ?? "—")}
+                          </div>
+                          {ch.header_names.length > 0 ? (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {ch.header_names.map((h) => (
+                                <Badge key={h} variant="outline" className="font-mono text-[10px]">
+                                  {h}
+                                </Badge>
+                              ))}
+                            </div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          {ch.events.length === 0 ? (
+                            <span className="text-xs text-muted-foreground">
+                              {t("settings:alerts.allEvents")}
+                            </span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {ch.events.map((ev) => (
+                                <Badge key={ev} variant="outline" className="text-[10px]">
+                                  {t(`settings:alerts.eventNames.${ev}`)}
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={t("settings:alerts.test")}
+                              disabled={testingIds.has(ch.id)}
+                              onClick={() => testChannel.mutate(ch)}
+                            >
+                              {testingIds.has(ch.id) ? (
+                                <Spinner />
+                              ) : (
+                                <SendIcon className="size-3.5" />
+                              )}
+                            </Button>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={t("common:actions.edit")}
+                              onClick={() => setEditing(ch)}
+                            >
+                              <PencilIcon className="size-3.5" />
+                            </Button>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={t("common:actions.delete")}
+                              onClick={() => setDeleting(ch)}
+                            >
+                              <Trash2Icon className="size-3.5 text-destructive" />
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -349,7 +404,104 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                 </Table>
               </div>
             </div>
-          ) : null}
+          )}
+
+          {deliveries.isPending ||
+          deliveries.isError ||
+          deliveryRows.length > 0 ||
+          activeDeliveryChannelFilter !== "__all__"
+            ? (() => {
+                const channelNames = new Map(items.map((ch) => [ch.id, ch.name]));
+                const visibleDeliveries = deliveryRows;
+                return (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-medium text-muted-foreground">
+                        {t("settings:alerts.deliveriesTitle")}
+                      </h4>
+                      {items.length > 1 ? (
+                        <OptionSelect
+                          className="w-44"
+                          label={t("settings:alerts.columns.channel")}
+                          value={activeDeliveryChannelFilter}
+                          options={[
+                            { value: "__all__", label: t("settings:alerts.allChannels") },
+                            ...items.map((ch) => ({ value: ch.id, label: ch.name })),
+                          ]}
+                          onChange={setDeliveryChannelFilter}
+                        />
+                      ) : null}
+                    </div>
+                    {deliveries.isError ? (
+                      <ErrorAlert
+                        error={deliveries.error}
+                        onRetry={() => void deliveries.refetch()}
+                      />
+                    ) : deliveries.isPending ? (
+                      <Skeleton className="h-24" />
+                    ) : (
+                      <div className="overflow-x-auto rounded-md border">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>{t("settings:alerts.columns.time")}</TableHead>
+                              <TableHead>{t("settings:alerts.columns.channel")}</TableHead>
+                              <TableHead>{t("settings:alerts.columns.event")}</TableHead>
+                              <TableHead>{t("settings:alerts.columns.status")}</TableHead>
+                              <TableHead>{t("settings:alerts.columns.code")}</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {visibleDeliveries.length === 0 ? (
+                              <TableRow>
+                                <TableCell
+                                  colSpan={5}
+                                  className="py-4 text-center text-xs text-muted-foreground"
+                                >
+                                  {t("settings:alerts.deliveriesEmpty")}
+                                </TableCell>
+                              </TableRow>
+                            ) : null}
+                            {visibleDeliveries.slice(0, 10).map((d) => (
+                              <TableRow key={d.id}>
+                                <TableCell className="font-mono text-xs text-muted-foreground">
+                                  {formatDateTime(d.created_at)}
+                                </TableCell>
+                                <TableCell className="text-xs font-medium">
+                                  {channelNames.get(d.channel_id) ?? d.channel_id}
+                                </TableCell>
+                                <TableCell className="text-xs">
+                                  {t(`settings:alerts.eventNames.${d.event_type as never}`, {
+                                    defaultValue: d.event_type,
+                                  })}
+                                </TableCell>
+                                <TableCell>
+                                  <Badge
+                                    variant={
+                                      d.status === "delivered"
+                                        ? "secondary"
+                                        : d.status === "failed"
+                                          ? "destructive"
+                                          : "outline"
+                                    }
+                                  >
+                                    {t(`settings:alerts.deliveryStatuses.${d.status}`)}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="font-mono text-xs text-muted-foreground">
+                                  {d.status_code || "—"} / #{d.attempt_count}
+                                  {d.error_class ? ` (${d.error_class})` : ""}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
+            : null}
         </CardContent>
       </Card>
 
@@ -398,6 +550,9 @@ function AlertChannelDialog({
   const [clearHeaders, setClearHeaders] = useState(false);
   const [recipientsText, setRecipientsText] = useState((initial?.recipients ?? []).join(", "));
   const [events, setEvents] = useState<AlertEventType[]>(initial?.events ?? []);
+  const [nameTouched, setNameTouched] = useState(false);
+  const [urlTouched, setUrlTouched] = useState(false);
+  const [recipientsTouched, setRecipientsTouched] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
   const isEmail = channelType === "email";
@@ -410,10 +565,37 @@ function AlertChannelDialog({
   const urlValid = initial
     ? urlTrimmed === "" || /^https:\/\/\S+$/.test(urlTrimmed)
     : /^https:\/\/\S+$/.test(urlTrimmed);
+  const nameInvalid = nameTouched && name.trim().length === 0;
+  const recipientsInvalid = recipientsTouched && parseRecipients(recipientsText).length === 0;
+  const urlInvalid = (urlTrimmed !== "" || urlTouched) && !urlValid;
+  const headersInvalid = parsedHeaders.invalidLines.length > 0;
   const valid =
     name.trim().length > 0 &&
-    parsedHeaders.invalidLines.length === 0 &&
+    !headersInvalid &&
     (isEmail ? parseRecipients(recipientsText).length > 0 : urlValid);
+
+  const handleChannelTypeChange = (next: AlertChannelType) => {
+    setChannelType(next);
+    setUrlTouched(false);
+    setRecipientsTouched(false);
+    if (next === "email") {
+      setUrl("");
+      setSecret("");
+      setClearSecret(false);
+      setHeadersText("");
+      setClearHeaders(false);
+    } else {
+      setRecipientsText("");
+      if (next === "slack") {
+        setSecret("");
+        setClearSecret(false);
+      }
+      if (next !== "webhook") {
+        setHeadersText("");
+        setClearHeaders(false);
+      }
+    }
+  };
 
   const save = useApiMutation({
     mutationFn: () => {
@@ -429,6 +611,7 @@ function AlertChannelDialog({
                 : {}),
             ...(headersPayload !== undefined ? { headers: headersPayload } : {}),
           };
+      const tenantHeaders = { "X-OpenGent-Tenant": tenant };
       if (initial) {
         const hasConfigChange =
           isEmail ||
@@ -438,6 +621,7 @@ function AlertChannelDialog({
           headersPayload !== undefined;
         return api.tenants.updateAlertChannel({
           path: { channel: initial.id },
+          headers: tenantHeaders,
           body: {
             name: name.trim(),
             enabled,
@@ -447,6 +631,7 @@ function AlertChannelDialog({
         });
       }
       return api.tenants.createAlertChannel({
+        headers: tenantHeaders,
         body: {
           name: name.trim(),
           channel_type: channelType,
@@ -458,6 +643,7 @@ function AlertChannelDialog({
     },
     invalidate: [settingsKeys.alertChannels(tenant)],
     success: initial ? t("settings:alerts.updated") : t("settings:alerts.created"),
+    toastError: false,
     onSuccess: onClose,
   });
 
@@ -491,9 +677,16 @@ function AlertChannelDialog({
           <FieldGroup>
             {error ? <ErrorAlert error={error} /> : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field>
+              <Field data-invalid={nameInvalid}>
                 <FieldLabel htmlFor="alert-name">{t("settings:alerts.name")}</FieldLabel>
-                <Input id="alert-name" value={name} onChange={(e) => setName(e.target.value)} />
+                <Input
+                  id="alert-name"
+                  aria-invalid={nameInvalid}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  onBlur={() => setNameTouched(true)}
+                />
+                {nameInvalid ? <FieldError>{t("settings:alerts.nameRequired")}</FieldError> : null}
               </Field>
               <Field>
                 <FieldLabel>{t("settings:alerts.type")}</FieldLabel>
@@ -505,12 +698,12 @@ function AlertChannelDialog({
                     value: ct,
                     label: t(`settings:alerts.types.${ct}`),
                   }))}
-                  onChange={(v) => setChannelType(v as AlertChannelType)}
+                  onChange={(v) => handleChannelTypeChange(v as AlertChannelType)}
                 />
               </Field>
             </div>
             {isEmail ? (
-              <Field>
+              <Field data-invalid={recipientsInvalid}>
                 <FieldLabel htmlFor="alert-recipients">
                   {t("settings:alerts.recipients")}
                 </FieldLabel>
@@ -518,24 +711,31 @@ function AlertChannelDialog({
                   id="alert-recipients"
                   rows={3}
                   className="font-mono text-xs"
+                  aria-invalid={recipientsInvalid}
                   placeholder="ops@example.com, security@example.com"
                   value={recipientsText}
                   onChange={(e) => setRecipientsText(e.target.value)}
+                  onBlur={() => setRecipientsTouched(true)}
                 />
+                {recipientsInvalid ? (
+                  <FieldError>{t("settings:alerts.recipientsRequired")}</FieldError>
+                ) : null}
               </Field>
             ) : (
               <>
-                <Field>
+                <Field data-invalid={urlInvalid}>
                   <FieldLabel htmlFor="alert-url">{t("settings:alerts.url")}</FieldLabel>
                   <Input
                     id="alert-url"
                     className="font-mono"
+                    aria-invalid={urlInvalid}
                     placeholder="https://hooks.example.com/..."
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
+                    onBlur={() => setUrlTouched(true)}
                   />
-                  {urlTrimmed !== "" && !urlValid ? (
-                    <p className="text-xs text-destructive">{t("settings:alerts.urlInvalid")}</p>
+                  {urlInvalid ? (
+                    <FieldError>{t("settings:alerts.urlInvalid")}</FieldError>
                   ) : initial ? (
                     <FieldDescription>{t("settings:alerts.urlKeepHint")}</FieldDescription>
                   ) : null}
@@ -570,7 +770,7 @@ function AlertChannelDialog({
                   </Field>
                 ) : null}
                 {isWebhook ? (
-                  <Field>
+                  <Field data-invalid={headersInvalid}>
                     <FieldLabel htmlFor="alert-headers">{t("settings:alerts.headers")}</FieldLabel>
                     {initial && initial.header_names.length > 0 ? (
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
@@ -586,17 +786,18 @@ function AlertChannelDialog({
                       id="alert-headers"
                       rows={3}
                       className="font-mono text-xs"
+                      aria-invalid={headersInvalid}
                       placeholder="Authorization: Bearer ..."
                       disabled={clearHeaders}
                       value={headersText}
                       onChange={(e) => setHeadersText(e.target.value)}
                     />
-                    {parsedHeaders.invalidLines.length > 0 ? (
-                      <p className="text-xs text-destructive">
+                    {headersInvalid ? (
+                      <FieldError>
                         {t("settings:alerts.headersInvalid", {
                           lines: parsedHeaders.invalidLines.join(", "),
                         })}
-                      </p>
+                      </FieldError>
                     ) : (
                       <FieldDescription>
                         {initial && initial.header_names.length > 0

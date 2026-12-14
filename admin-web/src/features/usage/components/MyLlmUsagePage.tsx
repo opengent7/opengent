@@ -82,6 +82,7 @@ export type MyLlmUsageSearch = {
   to?: string;
   granularity?: LlmGranularity;
   model?: string;
+  virtual_key?: string;
   status?: LlmRequestStatus;
   error_class?: LlmErrorClass;
   retried?: boolean;
@@ -137,6 +138,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
     to,
     tz: timeZone,
     ...(search.model ? { model: search.model } : {}),
+    ...(search.virtual_key ? { virtual_key_id: search.virtual_key } : {}),
     ...(search.status ? { status: search.status } : {}),
     ...(search.error_class ? { error_class: search.error_class } : {}),
     ...(search.retried ? { retried_only: true } : {}),
@@ -411,12 +413,13 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
 
   const modelInput = useSyncedDebouncedFilter(search.model, (model) => setSearch({ model }));
   const hasRequestFilters = Boolean(
-    search.model || search.status || search.error_class || search.retried,
+    search.model || search.virtual_key || search.status || search.error_class || search.retried,
   );
   const resetRequestFilters = () => {
     modelInput.clear();
     setSearch({
       model: undefined,
+      virtual_key: undefined,
       status: undefined,
       error_class: undefined,
       retried: undefined,
@@ -498,10 +501,28 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
         />
         {t("llmUsage:requests.filters.autoRefresh")}
       </Button>
+      {search.virtual_key ? (
+        <Badge variant="secondary" className="gap-1 font-mono text-xs">
+          <span>{t("llmUsage:requests.diagnostics.virtualKey", { id: search.virtual_key })}</span>
+          <button
+            type="button"
+            aria-label={`${t("common:actions.clear")} ${t("llmUsage:requests.diagnostics.virtualKey", { id: search.virtual_key })}`}
+            className="rounded-xs hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={() => setSearch({ virtual_key: undefined })}
+          >
+            <XIcon className="size-3" />
+          </button>
+        </Badge>
+      ) : null}
       {hasRequestFilters ? (
         <Button type="button" variant="ghost" size="sm" onClick={resetRequestFilters}>
           {t("common:actions.resetFilters")}
         </Button>
+      ) : null}
+      {search.virtual_key ? (
+        <p className="w-full text-xs text-muted-foreground">
+          {t("llmUsage:requests.diagnostics.virtualKeyTableOnlyNote")}
+        </p>
       ) : null}
     </div>
   );
@@ -560,7 +581,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
               label={t("llmUsage:filters.tenant")}
               value={tenant}
               options={tenants.map((m) => ({ value: m.slug, label: m.name }))}
-              onChange={(v) => setSearch({ tenant: v })}
+              onChange={(v) => setSearch({ tenant: v, virtual_key: undefined })}
             />
           </Field>
         ) : null}

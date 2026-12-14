@@ -201,6 +201,40 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
                     <span className="truncate font-mono">{grader.verify.log_path}</span>
                   </>
                 ) : null}
+
+                {grader.mutation ? (
+                  <>
+                    <span className="text-muted-foreground">
+                      {t("agentEval:trialSheet.mutationSummary")}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                      <span>
+                        {t("agentEval:trialSheet.mutationCounts", {
+                          killed: grader.mutation.mutants_killed,
+                          total: grader.mutation.mutants_total,
+                        })}
+                      </span>
+                      {grader.mutation.skipped ? (
+                        <Badge variant="outline">{t("agentEval:trialSheet.skipped")}</Badge>
+                      ) : null}
+                    </div>
+                  </>
+                ) : null}
+
+                {grader.contract ? (
+                  <>
+                    <span className="text-muted-foreground">
+                      {t("agentEval:trialSheet.contractSummary")}
+                    </span>
+                    <span className="font-mono">
+                      {t("agentEval:trialSheet.contractCounts", {
+                        passed: grader.contract.checks_passed,
+                        failed: grader.contract.checks_failed,
+                        total: grader.contract.checks_total,
+                      })}
+                    </span>
+                  </>
+                ) : null}
               </div>
             </section>
 

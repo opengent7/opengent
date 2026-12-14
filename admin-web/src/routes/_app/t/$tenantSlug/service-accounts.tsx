@@ -7,6 +7,8 @@ import { ServiceAccountsPage } from "~/features/service-accounts/components/Serv
 export const Route = createFileRoute("/_app/t/$tenantSlug/service-accounts")({
   validateSearch: z.object({
     account: z.string().optional(),
+    q: z.string().optional(),
+    status: z.enum(["active", "disabled"]).optional().catch(undefined),
   }),
   beforeLoad: requireCan("service_accounts.view"),
   component: ServiceAccountsRoute,
@@ -14,14 +16,16 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/service-accounts")({
 
 function ServiceAccountsRoute() {
   const { tenantSlug } = Route.useParams();
-  const { account } = Route.useSearch();
+  const search = Route.useSearch();
   const navigate = Route.useNavigate();
   return (
     <ServiceAccountsPage
       key={tenantSlug}
       tenant={tenantSlug}
-      selectedId={account}
-      onSelectedIdChange={(next) => void navigate({ search: { account: next }, replace: true })}
+      search={search}
+      onSearchChange={(patch) =>
+        void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true })
+      }
     />
   );
 }
