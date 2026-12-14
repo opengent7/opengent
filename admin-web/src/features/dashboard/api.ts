@@ -11,8 +11,9 @@ export const dashboardKeys = {
   instanceStats: (tenant: string) => [...dashboardKeys.all(tenant), "instance-stats"] as const,
   usage: (tenant: string, timeZone: string, days: TrendDays = 7) =>
     [...dashboardKeys.all(tenant), "usage", "daily", timeZone, days] as const,
+  operationsAll: (tenant: string) => [...dashboardKeys.all(tenant), "operations"] as const,
   operations: (tenant: string, actorType?: "user" | "system") =>
-    [...dashboardKeys.all(tenant), "operations", actorType ?? "all"] as const,
+    [...dashboardKeys.operationsAll(tenant), actorType ?? "all"] as const,
   systemStatus: (tenant: string) => [...dashboardKeys.all(tenant), "system-status"] as const,
 };
 

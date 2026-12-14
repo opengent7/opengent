@@ -52,6 +52,7 @@ vi.mock("@opengent/sdk", async (importOriginal) => {
 
 import { dashboardKeys } from "~/features/dashboard/api";
 import { instanceKeys } from "~/features/instances/api";
+import { operationKeys } from "~/features/operations/api";
 import {
   abortActiveOperationPollers,
   invalidateInstanceViews,
@@ -74,8 +75,22 @@ describe("invalidateInstanceViews", () => {
     const detailKey = instanceKeys.detail("acme", "ins_1");
     const logsKey = instanceKeys.logs("acme", "ins_1", 200);
     const dashboardKey = dashboardKeys.instanceStats("acme");
+    const dashboardOpsUserKey = dashboardKeys.operations("acme", "user");
+    const dashboardOpsAllKey = dashboardKeys.operations("acme");
+    const opsListKey = operationKeys.list("acme", {});
+    const opDetailKey = operationKeys.detail("acme", "op_1");
     const usageKey = dashboardKeys.usage("acme", "Asia/Shanghai");
-    for (const key of [listKey, detailKey, logsKey, dashboardKey, usageKey]) {
+    for (const key of [
+      listKey,
+      detailKey,
+      logsKey,
+      dashboardKey,
+      dashboardOpsUserKey,
+      dashboardOpsAllKey,
+      opsListKey,
+      opDetailKey,
+      usageKey,
+    ]) {
       queryClient.setQueryData(key, {});
     }
 
@@ -85,6 +100,10 @@ describe("invalidateInstanceViews", () => {
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(logsKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(dashboardKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(dashboardOpsUserKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(dashboardOpsAllKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(opsListKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(opDetailKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(usageKey)?.isInvalidated).toBe(false);
   });
 });

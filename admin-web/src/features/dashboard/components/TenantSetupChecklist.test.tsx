@@ -54,6 +54,7 @@ function renderChecklist(opts: {
   legacyProviders?: number;
   gatewayProviders?: number;
   publishedRouteGroups?: number;
+  instanceCount?: number;
 }) {
   accessRef.current = tenantAdminAccess;
   vi.spyOn(api.tenants, "get").mockResolvedValue({
@@ -103,7 +104,19 @@ function renderChecklist(opts: {
   const page = createRoute({
     getParentRoute: () => root,
     path: "/",
-    component: () => <TenantSetupChecklist tenant="acme" targets={[TARGET]} />,
+    component: () => (
+      <TenantSetupChecklist tenant="acme" targets={[TARGET]} instanceCount={opts.instanceCount} />
+    ),
+  });
+  const instances = createRoute({
+    getParentRoute: () => root,
+    path: "/t/$tenantSlug/instances",
+    component: () => <div>instances</div>,
+  });
+  const users = createRoute({
+    getParentRoute: () => root,
+    path: "/t/$tenantSlug/users",
+    component: () => <div>users</div>,
   });
   const gateway = createRoute({
     getParentRoute: () => root,
@@ -121,7 +134,7 @@ function renderChecklist(opts: {
     component: () => <div>providers</div>,
   });
   const router = createRouter({
-    routeTree: root.addChildren([page, gateway, routeGroups, providers]),
+    routeTree: root.addChildren([page, instances, users, gateway, routeGroups, providers]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   return render(
@@ -163,5 +176,15 @@ describe("TenantSetupChecklist", () => {
       "href",
       "/t/acme/config/model-providers",
     );
+  });
+
+  it("guides to launching the first instance and inviting members when instanceCount is 0", async () => {
+    renderChecklist({ publishedRouteGroups: 1, instanceCount: 0 });
+    expect(await screen.findByText("启动首个开发实例")).toBeVisible();
+    expect(screen.getByRole("link", { name: "前往实例" })).toHaveAttribute(
+      "href",
+      "/t/acme/instances",
+    );
+    expect(screen.getByRole("link", { name: "邀请成员" })).toHaveAttribute("href", "/t/acme/users");
   });
 });

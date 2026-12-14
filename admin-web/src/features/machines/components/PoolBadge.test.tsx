@@ -162,7 +162,7 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     );
   });
 
-  it("offers node management and settings but no visibility tab", async () => {
+  it("offers node management, grants, and settings without a visibility tab", async () => {
     vi.spyOn(api.targets, "get").mockResolvedValue(POOL);
     const listNodes = vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
     const onTabChange = vi.fn();
@@ -180,7 +180,11 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     expect(screen.queryByRole("button", { name: i18n.t("machines:pool.badge") })).toBeNull();
     expect(screen.queryByText(i18n.t("machines:pool.detailTitle"))).toBeNull();
     const tabs = screen.getAllByRole("tab").map((x) => x.textContent);
-    expect(tabs).toEqual([i18n.t("machines:tabs.nodes"), i18n.t("machines:tabs.settings")]);
+    expect(tabs).toEqual([
+      i18n.t("machines:tabs.nodes"),
+      i18n.t("machines:tabs.grants"),
+      i18n.t("machines:tabs.settings"),
+    ]);
     expect(screen.getByRole("tab", { name: i18n.t("machines:tabs.nodes") })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -191,8 +195,56 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     );
     expect(screen.getByText(i18n.t("nav:items.pool"))).toBeVisible();
 
+    await user.click(screen.getByRole("tab", { name: i18n.t("machines:tabs.grants") }));
+    expect(onTabChange).toHaveBeenCalledWith("grants");
+
     await user.click(screen.getByRole("tab", { name: i18n.t("machines:tabs.settings") }));
     expect(onTabChange).toHaveBeenCalledWith("settings");
+  });
+
+  it("manages grants scoped to the pool target on the grants tab", async () => {
+    vi.spyOn(api.targets, "get").mockResolvedValue(POOL);
+    vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+    vi.spyOn(api.poolGrants, "list").mockResolvedValue({
+      items: [
+        {
+          id: "pg_1",
+          target_id: "tgt_pool",
+          target_name: "pool-gvisor-1",
+          tenant_id: "tnt_acme",
+          tenant_name: "Acme",
+          created_at: "2026-10-20T08:00:00Z",
+        },
+        {
+          id: "pg_other",
+          target_id: "tgt_other",
+          target_name: "other-pool",
+          tenant_id: "tnt_beta",
+          tenant_name: "Beta",
+          created_at: "2026-10-20T08:00:00Z",
+        },
+      ],
+    });
+    const revoke = vi.spyOn(api.poolGrants, "delete").mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    setup(
+      <TargetDetailPage
+        tenant="platform-pool"
+        targetId="tgt_pool"
+        tab="grants"
+        onTabChange={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText("Acme")).toBeVisible();
+    expect(screen.queryByText("Beta")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("platform:pool.grants.revoke") }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: i18n.t("platform:pool.grants.revoke") }),
+    );
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith({ path: { pool_grant: "pg_1" } }));
   });
 
   it("updates the pool sandbox level and returns to the pool page after deleting", async () => {

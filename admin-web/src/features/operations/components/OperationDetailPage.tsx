@@ -1,25 +1,27 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
-import { getSessionEpoch } from "~/features/auth/session";
+import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
+import { getSessionEpoch } from "~/features/auth/session";
 import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
 import { operationKeys, operationQuery } from "~/features/operations/api";
+import { useMemberNames } from "~/features/projects/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Operation = components["schemas"]["Operation"];
@@ -30,31 +32,45 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation("instances");
   const canInstances = useCan("instances.view");
+  const canProjects = useCan("projects.view");
+  const canOperationsList = canInstances || canProjects;
+  const canUsers = useCan("users.view");
   const query = useQuery(operationQuery(tenant, operationId));
   const operation = query.data;
+  const members = useMemberNames(
+    tenant,
+    operation?.actor_type === "user" && canUsers && operation.requested_by
+      ? [operation.requested_by]
+      : [],
+  );
   const instanceLabel = operation?.instance_name || operation?.instance_id || "";
+  const actorLabel = operation
+    ? operation.actor_type === "system"
+      ? t("activity.system")
+      : operation.requested_by
+        ? members.name(operation.requested_by)
+        : operation.actor_type === "user"
+          ? t("operation.actorUser")
+          : null
+    : null;
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
-        {operation ? (
-          <Link
-            to="/t/$tenantSlug/instances/$instanceId"
-            params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
-            className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ChevronLeftIcon className="size-3.5" />
-            {t("operation.backToInstance")}
-          </Link>
-        ) : canInstances ? (
-          <Link
-            to="/t/$tenantSlug/instances"
-            params={{ tenantSlug: tenant }}
-            className="inline-flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <ChevronLeftIcon className="size-3.5" />
-            {t("operation.backToInstances")}
-          </Link>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-4">
+          {operation && !operation.instance_purged ? (
+            <BackLink
+              to="/t/$tenantSlug/instances/$instanceId"
+              params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
+            >
+              {t("operation.backToInstance")}
+            </BackLink>
+          ) : null}
+          {canOperationsList ? (
+            <BackLink to="/t/$tenantSlug/operations" params={{ tenantSlug: tenant }}>
+              {t("operation.backToOperations")}
+            </BackLink>
+          ) : null}
+        </div>
         <PageHeader title={t("operation.title")} />
       </div>
       {query.isPending ? (
@@ -75,18 +91,25 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
             <dl className="grid gap-4 text-sm sm:grid-cols-2">
               <Field label={t("operation.type")}>{t(`operation.types.${operation.type}`)}</Field>
               <Field label={t("operation.instance")}>
-                <span className="inline-flex items-center gap-1.5">
-                  <Link
-                    to="/t/$tenantSlug/instances/$instanceId"
-                    params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
-                    className="font-medium text-primary hover:underline"
-                  >
-                    {instanceLabel}
-                  </Link>
+                <span className="inline-flex flex-wrap items-center gap-1.5">
+                  {operation.instance_purged ? (
+                    <span className="font-medium text-muted-foreground">{instanceLabel}</span>
+                  ) : (
+                    <Link
+                      to="/t/$tenantSlug/instances/$instanceId"
+                      params={{ tenantSlug: tenant, instanceId: operation.instance_id }}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {instanceLabel}
+                    </Link>
+                  )}
                   {operation.instance_name && operation.instance_name !== operation.instance_id ? (
                     <span className="font-mono text-xs text-muted-foreground">
                       ({operation.instance_id})
                     </span>
+                  ) : null}
+                  {operation.instance_purged ? (
+                    <Badge variant="outline">{t("operation.instancePurged")}</Badge>
                   ) : null}
                 </span>
               </Field>
@@ -97,6 +120,31 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
               <Field label={t("operation.finished")}>
                 {operation.finished_at ? formatDateTime(operation.finished_at) : "—"}
               </Field>
+              {operation.phase ? (
+                <Field label={t("operation.phase")}>
+                  <span className="font-mono text-xs">{operation.phase}</span>
+                </Field>
+              ) : null}
+              {actorLabel ? <Field label={t("operation.actor")}>{actorLabel}</Field> : null}
+              {operation.snapshot_id ? (
+                <Field label={t("operation.snapshot")}>
+                  <span className="inline-flex items-center gap-1 font-mono text-xs">
+                    {operation.snapshot_id}
+                    <CopyButton value={operation.snapshot_id} label={operation.snapshot_id} />
+                  </span>
+                </Field>
+              ) : null}
+              {operation.restore_snapshot_id ? (
+                <Field label={t("operation.restoreSnapshot")}>
+                  <span className="inline-flex items-center gap-1 font-mono text-xs">
+                    {operation.restore_snapshot_id}
+                    <CopyButton
+                      value={operation.restore_snapshot_id}
+                      label={operation.restore_snapshot_id}
+                    />
+                  </span>
+                </Field>
+              ) : null}
               {operation.waiting_reason ? (
                 <Field label={t("operation.waiting.label")}>
                   <span>
@@ -134,7 +182,11 @@ function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
   const queryClient = useQueryClient();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const cancel = useMutation({
-    mutationFn: () => api.instances.cancelOperation({ path: { operation: operation.id } }),
+    mutationFn: () =>
+      api.instances.cancelOperation({
+        path: { operation: operation.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
     onMutate: () => getSessionEpoch(),
     onSuccess: (op, _vars, epoch) => {
       if (getSessionEpoch() !== epoch) return;

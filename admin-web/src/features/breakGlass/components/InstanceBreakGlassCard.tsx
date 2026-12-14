@@ -13,6 +13,7 @@ import { toast } from "~/components/ui/toast";
 import { can, isTenantAdmin } from "~/features/access/permissions";
 import {
   type BreakGlassGrant,
+  openBreakGlassSession,
   useBreakGlassAction,
   useBreakGlassGrants,
 } from "~/features/breakGlass/api";
@@ -56,11 +57,7 @@ export function InstanceBreakGlassCard({
   const date = (value?: string) => (value ? formatDateTime(value) : t("notAvailable"));
 
   // User web (outside /admin) connects directly with the grant, avoiding a wasted pairing credential.
-  const openSession = (grant: BreakGlassGrant) => {
-    const url = new URL(`/break-glass/${encodeURIComponent(grant.id)}`, window.location.origin);
-    url.searchParams.set("tenant", tenantId);
-    window.open(url.href, "_blank", "noopener,noreferrer");
-  };
+  const openSession = (grant: BreakGlassGrant) => openBreakGlassSession(tenantId, grant.id);
 
   const columns: ColumnDef<BreakGlassGrant>[] = [
     {

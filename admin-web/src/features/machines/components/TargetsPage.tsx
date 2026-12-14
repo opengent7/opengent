@@ -258,7 +258,11 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
   );
 }
 
-export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
+export function useTargetColumns(
+  tenant: string,
+  options?: { linkToDetail?: boolean },
+): ColumnDef<Target>[] {
+  const linkToDetail = options?.linkToDetail ?? true;
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation("machines");
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -269,13 +273,17 @@ export function useTargetColumns(tenant: string): ColumnDef<Target>[] {
       header: t("fields.name"),
       cell: ({ row }) => (
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            to="/t/$tenantSlug/targets/$targetId"
-            params={{ tenantSlug: tenant, targetId: row.original.id }}
-            className="font-medium hover:underline"
-          >
-            {row.original.name}
-          </Link>
+          {linkToDetail ? (
+            <Link
+              to="/t/$tenantSlug/targets/$targetId"
+              params={{ tenantSlug: tenant, targetId: row.original.id }}
+              className="font-medium hover:underline"
+            >
+              {row.original.name}
+            </Link>
+          ) : (
+            <span className="font-medium">{row.original.name}</span>
+          )}
           {isReadOnlyPool(row.original, tenant) ? <PoolBadge /> : null}
         </div>
       ),

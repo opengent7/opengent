@@ -200,10 +200,11 @@ export function useInstanceActionUI(tenant: string, tenantId = tenant) {
     const { inst } = pending;
     dialog = (
       <UpgradeInstanceDialog
+        tenant={tenant}
         tenantId={tenantId}
         instance={inst}
         onClose={close}
-        onConfirm={(runtimeVersionId) => run("upgrade", inst, { runtimeVersionId })}
+        onConfirm={(choice) => run("upgrade", inst, choice)}
       />
     );
   } else if (pending?.action === "archive") {

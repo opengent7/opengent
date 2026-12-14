@@ -8,6 +8,22 @@ import { tenantKeys } from "~/features/tenants/api";
 export type BreakGlassGrant = components["schemas"]["BreakGlassGrant"];
 export type BreakGlassRequest = components["schemas"]["CreateBreakGlassGrantRequest"];
 
+/** Build the User Web (outside /admin) read-only session URL for an active grant. */
+export function breakGlassSessionUrl(
+  tenantId: string,
+  grantId: string,
+  origin = window.location.origin,
+): string {
+  const url = new URL(`/break-glass/${encodeURIComponent(grantId)}`, origin);
+  url.searchParams.set("tenant", tenantId);
+  return url.href;
+}
+
+/** Open the User Web read-only session in a new tab without consuming the one-time pairing credential here. */
+export function openBreakGlassSession(tenantId: string, grantId: string): void {
+  window.open(breakGlassSessionUrl(tenantId, grantId), "_blank", "noopener,noreferrer");
+}
+
 /** Use the tenant ID in both cache keys and headers, including outside the tenant shell. */
 export const breakGlassKeys = {
   list: (tenantId: string, instanceId: string) =>

@@ -14,10 +14,16 @@ const mocks = vi.hoisted(() => ({
   access: vi.fn(),
 }));
 
-vi.mock("~/features/breakGlass/api", () => ({
-  useBreakGlassGrants: mocks.grants,
-  useBreakGlassAction: mocks.action,
-}));
+vi.mock("~/features/breakGlass/api", async () => {
+  const actual = await vi.importActual<typeof import("~/features/breakGlass/api")>(
+    "~/features/breakGlass/api",
+  );
+  return {
+    ...actual,
+    useBreakGlassGrants: mocks.grants,
+    useBreakGlassAction: mocks.action,
+  };
+});
 vi.mock("~/features/projects/api", () => ({
   useMemberNames: () => ({ member: () => undefined, name: (id?: string) => id ?? "" }),
 }));

@@ -15,9 +15,21 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-vi.mock("~/features/breakGlass/api", () => ({
-  useBreakGlassGrant: mocks.grantQuery,
-  useBreakGlassAction: mocks.action,
+vi.mock("~/features/breakGlass/api", async () => {
+  const actual = await vi.importActual<typeof import("~/features/breakGlass/api")>(
+    "~/features/breakGlass/api",
+  );
+  return {
+    ...actual,
+    useBreakGlassGrant: mocks.grantQuery,
+    useBreakGlassAction: mocks.action,
+  };
+});
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, ...props }: { children?: ReactNode; to?: string }) => (
+    <a href={props.to ?? "/"}>{children}</a>
+  ),
 }));
 
 vi.mock("~/features/auth/components/AuthLayout", () => ({
@@ -42,12 +54,17 @@ const pendingGrant: BreakGlassGrant = {
   created_at: "2099-10-19T12:00:00Z",
 };
 
-function renderPage(userId = "usr_owner", tenantId = "tnt_example") {
+function renderPage(
+  userId = "usr_owner",
+  tenantId = "tnt_example",
+  extra: { canRevokeAsAdmin?: boolean; instanceTenantSlug?: string } = {},
+) {
   return render(
     <BreakGlassApprovalPage
       tenantId={tenantId}
       grantId="bgg_pending"
       currentUser={{ id: userId, name: "Current user" }}
+      {...extra}
     />,
   );
 }
@@ -71,21 +88,21 @@ describe("BreakGlassApprovalPage", () => {
   });
 
   it.each([
-    ["owner", "pending", true, true],
-    ["owner", "active", false, true],
-    ["owner", "denied", false, false],
-    ["owner", "expired", false, false],
-    ["owner", "revoked", false, false],
-    ["requester", "pending", false, true],
-    ["requester", "active", false, true],
-    ["requester", "denied", false, false],
-    ["requester", "expired", false, false],
-    ["requester", "revoked", false, false],
-    ["unrelated", "pending", false, false],
-    ["unrelated", "active", false, false],
+    ["owner", "pending", true, true, false],
+    ["owner", "active", false, true, false],
+    ["owner", "denied", false, false, false],
+    ["owner", "expired", false, false, false],
+    ["owner", "revoked", false, false, false],
+    ["requester", "pending", false, true, false],
+    ["requester", "active", false, true, true],
+    ["requester", "denied", false, false, false],
+    ["requester", "expired", false, false, false],
+    ["requester", "revoked", false, false, false],
+    ["unrelated", "pending", false, false, false],
+    ["unrelated", "active", false, false, false],
   ] as const)(
     "shows appropriate actions for %s viewing a %s grant",
-    (role, status, canDecide, canRevoke) => {
+    (role, status, canDecide, canRevoke, canConnect) => {
       mocks.grantQuery.mockReturnValue({
         data: { ...pendingGrant, status },
         isPending: false,
@@ -98,8 +115,45 @@ describe("BreakGlassApprovalPage", () => {
       expect(Boolean(screen.queryByRole("button", { name: "批准" }))).toBe(canDecide);
       expect(Boolean(screen.queryByRole("button", { name: "拒绝" }))).toBe(canDecide);
       expect(Boolean(screen.queryByRole("button", { name: "撤销" }))).toBe(canRevoke);
+      expect(Boolean(screen.queryByRole("button", { name: "打开只读会话" }))).toBe(canConnect);
     },
   );
+
+  it("lets an active grant requester open the read-only session from the approval page", async () => {
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
+    mocks.grantQuery.mockReturnValue({
+      data: { ...pendingGrant, status: "active" },
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      refetch: mocks.refetch,
+    });
+    const user = userEvent.setup();
+    renderPage("usr_requester", "tnt_example", { instanceTenantSlug: "acme" });
+
+    expect(screen.getByRole("link", { name: pendingGrant.instance_id })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "打开只读会话" }));
+    expect(openSpy).toHaveBeenCalledWith(
+      `${window.location.origin}/break-glass/bgg_pending?tenant=tnt_example`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+    openSpy.mockRestore();
+  });
+
+  it("lets a tenant or super admin revoke an active grant from the approval page", () => {
+    mocks.grantQuery.mockReturnValue({
+      data: { ...pendingGrant, status: "active" },
+      isPending: false,
+      isError: false,
+      isSuccess: true,
+      refetch: mocks.refetch,
+    });
+    renderPage("usr_admin", "tnt_example", { canRevokeAsAdmin: true });
+
+    expect(screen.getByRole("button", { name: "撤销" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "打开只读会话" })).not.toBeInTheDocument();
+  });
 
   it.each([
     ["批准", "approve"],

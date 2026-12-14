@@ -27,6 +27,7 @@ import { can, isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
 import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
 import { effectivePolicyQuery } from "~/features/config/api";
+import { pendingImageId, projectImagesQuery } from "~/features/custom-images/api";
 import {
   InstanceImage,
   InstanceImageAlert,
@@ -133,6 +134,13 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     }),
     enabled: canQueryEffectiveGrace,
   });
+  const canQueryUpgradeImages =
+    loadedInst !== undefined && canRun(loadedInst.state, "upgrade", loadedAdmin, loadedTenantAdmin);
+  const projectImages = useQuery({
+    ...projectImagesQuery(tenant, loadedInst?.project_id ?? ""),
+    enabled: canQueryUpgradeImages,
+    retry: false,
+  });
   const canRename =
     loadedInst !== undefined &&
     canRenameInstanceState(loadedInst.state) &&
@@ -183,16 +191,18 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const target = targets.data?.items.find((x) => x.id === inst.target_id);
   const project = projects.data?.find((p) => p.id === inst.project_id);
   const publishedRuntimes = runtimes.data?.items.filter((rt) => rt.status === "published") ?? [];
-  const upgradeTarget =
-    publishedRuntimes.find((rt) => rt.is_default) ??
-    publishedRuntimes.find((rt) => rt.id !== inst.runtime_version_id);
+  const hasOtherRuntime = publishedRuntimes.some(
+    (rt) => rt.id !== inst.runtime_version_id && rt.id !== inst.pending_runtime_version_id,
+  );
+  const pendingImg = pendingImageId(inst);
+  const effectiveImageId = pendingImg !== undefined ? pendingImg : (inst.custom_image_id ?? null);
+  const hasImageSwitch =
+    effectiveImageId !== null ||
+    (projectImages.data?.items.some((img) => img.id !== effectiveImageId) ?? false);
   const inlineActions = INLINE_LIFECYCLE_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin));
   const primaryAction = inlineActions.find((a) => PRIMARY_CTA_ACTIONS.has(a));
   const canUpgrade =
-    canRun(s, "upgrade", admin, tenantAdmin) &&
-    Boolean(upgradeTarget) &&
-    upgradeTarget?.id !== inst.runtime_version_id &&
-    upgradeTarget?.id !== inst.pending_runtime_version_id;
+    canRun(s, "upgrade", admin, tenantAdmin) && (hasOtherRuntime || hasImageSwitch);
   const adminOverflowActions: InstanceAction[] = [
     ...OVERFLOW_ADMIN_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin)),
     ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) =>
@@ -525,6 +535,8 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         key={`snapshots:${inst.id}`}
         tenant={tenant}
         instance={inst}
+        isAdmin={admin}
+        canManage={admin || me.user.id === inst.owner_id}
         onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
       />
       <InstanceActivityCard key={`activity:${inst.id}`} tenant={tenant} instance={inst} />

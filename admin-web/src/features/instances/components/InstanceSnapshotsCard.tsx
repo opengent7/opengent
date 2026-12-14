@@ -41,12 +41,16 @@ type InstanceSnapshotsCardProps = {
   tenant: string;
   instance: Instance;
   onRebuildFrom: (snapshot: Snapshot) => void;
+  isAdmin?: boolean;
+  canManage?: boolean;
 };
 
 export function InstanceSnapshotsCard({
   tenant,
   instance,
   onRebuildFrom,
+  isAdmin = true,
+  canManage = true,
 }: InstanceSnapshotsCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -83,7 +87,7 @@ export function InstanceSnapshotsCard({
       </p>
     );
   } else {
-    const rebuildable = canRun(instance.state, "rebuild");
+    const rebuildable = canManage && canRun(instance.state, "rebuild", isAdmin);
     body = (
       <Table>
         <TableHeader>
@@ -98,7 +102,7 @@ export function InstanceSnapshotsCard({
         <TableBody>
           {query.data.items.map((snap) => {
             const canRebuild = rebuildable && snap.status === "available";
-            const canDelete = !["pending", "uploading"].includes(snap.status);
+            const canDelete = canManage && !["pending", "uploading"].includes(snap.status);
             return (
               <TableRow key={snap.id}>
                 <TableCell className="tabular-nums">{formatDateTime(snap.created_at)}</TableCell>

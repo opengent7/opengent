@@ -87,7 +87,7 @@ export function InstancesTable({
     tenant,
     (query.data?.items ?? []).map((i) => i.owner_id),
   );
-  const targets = useQuery(targetsQuery(tenant));
+  const targets = useQuery(targetsQuery(tenant, fixedProject));
   const ui = useInstanceActionUI(tenant);
   const runBulkAction = useBulkInstanceAction(tenant);
   const [bulkPending, setBulkPending] = useState<{
@@ -444,6 +444,7 @@ export function InstancesTable({
         </DropdownMenu>
         <MemberFilterPicker
           tenant={tenant}
+          projectId={fixedProject}
           label={t("instances:fields.owner")}
           allLabel={t("instances:filters.allOwners")}
           value={filters.owner}

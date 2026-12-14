@@ -71,6 +71,7 @@ import { Route as AppTTenantSlugConfigSecretsRouteImport } from './routes/_app/t
 import { Route as AppTTenantSlugEvalIndexRouteImport } from './routes/_app/t/$tenantSlug/eval/index'
 import { Route as AppTTenantSlugInstancesIndexRouteImport } from './routes/_app/t/$tenantSlug/instances/index'
 import { Route as AppTTenantSlugInstancesInstanceIdRouteImport } from './routes/_app/t/$tenantSlug/instances/$instanceId'
+import { Route as AppTTenantSlugOperationsIndexRouteImport } from './routes/_app/t/$tenantSlug/operations/index'
 import { Route as AppTTenantSlugOperationsOperationIdRouteImport } from './routes/_app/t/$tenantSlug/operations/$operationId'
 import { Route as AppTTenantSlugProjectsIndexRouteImport } from './routes/_app/t/$tenantSlug/projects/index'
 import { Route as AppTTenantSlugProjectsProjectIdRouteImport } from './routes/_app/t/$tenantSlug/projects/$projectId'
@@ -416,6 +417,12 @@ const AppTTenantSlugInstancesInstanceIdRoute =
     path: '/$instanceId',
     getParentRoute: () => AppTTenantSlugInstancesRoute,
   } as any)
+const AppTTenantSlugOperationsIndexRoute =
+  AppTTenantSlugOperationsIndexRouteImport.update({
+    id: '/operations/',
+    path: '/operations/',
+    getParentRoute: () => AppTTenantSlugRoute,
+  } as any)
 const AppTTenantSlugOperationsOperationIdRoute =
   AppTTenantSlugOperationsOperationIdRouteImport.update({
     id: '/operations/$operationId',
@@ -572,6 +579,7 @@ export interface FileRoutesByFullPath {
   '/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
   '/t/$tenantSlug/eval/': typeof AppTTenantSlugEvalIndexRoute
   '/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
+  '/t/$tenantSlug/operations/': typeof AppTTenantSlugOperationsIndexRoute
   '/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
   '/t/$tenantSlug/targets/': typeof AppTTenantSlugTargetsIndexRoute
   '/t/$tenantSlug/config/custom-images/$imageId': typeof AppTTenantSlugConfigCustomImagesImageIdRoute
@@ -641,6 +649,7 @@ export interface FileRoutesByTo {
   '/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
   '/t/$tenantSlug/eval': typeof AppTTenantSlugEvalIndexRoute
   '/t/$tenantSlug/instances': typeof AppTTenantSlugInstancesIndexRoute
+  '/t/$tenantSlug/operations': typeof AppTTenantSlugOperationsIndexRoute
   '/t/$tenantSlug/projects': typeof AppTTenantSlugProjectsIndexRoute
   '/t/$tenantSlug/targets': typeof AppTTenantSlugTargetsIndexRoute
   '/t/$tenantSlug/config/custom-images/$imageId': typeof AppTTenantSlugConfigCustomImagesImageIdRoute
@@ -721,6 +730,7 @@ export interface FileRoutesById {
   '/_app/t/$tenantSlug/targets/$targetId': typeof AppTTenantSlugTargetsTargetIdRoute
   '/_app/t/$tenantSlug/eval/': typeof AppTTenantSlugEvalIndexRoute
   '/_app/t/$tenantSlug/instances/': typeof AppTTenantSlugInstancesIndexRoute
+  '/_app/t/$tenantSlug/operations/': typeof AppTTenantSlugOperationsIndexRoute
   '/_app/t/$tenantSlug/projects/': typeof AppTTenantSlugProjectsIndexRoute
   '/_app/t/$tenantSlug/targets/': typeof AppTTenantSlugTargetsIndexRoute
   '/_app/t/$tenantSlug/config/custom-images/$imageId': typeof AppTTenantSlugConfigCustomImagesImageIdRoute
@@ -801,6 +811,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/targets/$targetId'
     | '/t/$tenantSlug/eval/'
     | '/t/$tenantSlug/instances/'
+    | '/t/$tenantSlug/operations/'
     | '/t/$tenantSlug/projects/'
     | '/t/$tenantSlug/targets/'
     | '/t/$tenantSlug/config/custom-images/$imageId'
@@ -870,6 +881,7 @@ export interface FileRouteTypes {
     | '/t/$tenantSlug/targets/$targetId'
     | '/t/$tenantSlug/eval'
     | '/t/$tenantSlug/instances'
+    | '/t/$tenantSlug/operations'
     | '/t/$tenantSlug/projects'
     | '/t/$tenantSlug/targets'
     | '/t/$tenantSlug/config/custom-images/$imageId'
@@ -949,6 +961,7 @@ export interface FileRouteTypes {
     | '/_app/t/$tenantSlug/targets/$targetId'
     | '/_app/t/$tenantSlug/eval/'
     | '/_app/t/$tenantSlug/instances/'
+    | '/_app/t/$tenantSlug/operations/'
     | '/_app/t/$tenantSlug/projects/'
     | '/_app/t/$tenantSlug/targets/'
     | '/_app/t/$tenantSlug/config/custom-images/$imageId'
@@ -1412,6 +1425,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppTTenantSlugInstancesInstanceIdRouteImport
       parentRoute: typeof AppTTenantSlugInstancesRoute
     }
+    '/_app/t/$tenantSlug/operations/': {
+      id: '/_app/t/$tenantSlug/operations/'
+      path: '/operations'
+      fullPath: '/t/$tenantSlug/operations/'
+      preLoaderRoute: typeof AppTTenantSlugOperationsIndexRouteImport
+      parentRoute: typeof AppTTenantSlugRoute
+    }
     '/_app/t/$tenantSlug/operations/$operationId': {
       id: '/_app/t/$tenantSlug/operations/$operationId'
       path: '/operations/$operationId'
@@ -1706,6 +1726,7 @@ interface AppTTenantSlugRouteChildren {
   AppTTenantSlugConfigSecretsRoute: typeof AppTTenantSlugConfigSecretsRoute
   AppTTenantSlugOperationsOperationIdRoute: typeof AppTTenantSlugOperationsOperationIdRoute
   AppTTenantSlugProjectsProjectIdRoute: typeof AppTTenantSlugProjectsProjectIdRoute
+  AppTTenantSlugOperationsIndexRoute: typeof AppTTenantSlugOperationsIndexRoute
   AppTTenantSlugProjectsIndexRoute: typeof AppTTenantSlugProjectsIndexRoute
 }
 
@@ -1749,6 +1770,7 @@ const AppTTenantSlugRouteChildren: AppTTenantSlugRouteChildren = {
   AppTTenantSlugOperationsOperationIdRoute:
     AppTTenantSlugOperationsOperationIdRoute,
   AppTTenantSlugProjectsProjectIdRoute: AppTTenantSlugProjectsProjectIdRoute,
+  AppTTenantSlugOperationsIndexRoute: AppTTenantSlugOperationsIndexRoute,
   AppTTenantSlugProjectsIndexRoute: AppTTenantSlugProjectsIndexRoute,
 }
 

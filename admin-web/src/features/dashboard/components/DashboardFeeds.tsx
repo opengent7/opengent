@@ -89,7 +89,7 @@ function FeedCard({ title, more, loading, error, empty, children }: FeedCardProp
 }
 
 type MoreLinkProps = {
-  to: "/t/$tenantSlug/instances" | "/t/$tenantSlug/capabilities" | "/t/$tenantSlug/audit";
+  to: "/t/$tenantSlug/operations" | "/t/$tenantSlug/capabilities" | "/t/$tenantSlug/audit";
   tenant: string;
   children: ReactNode;
 };
@@ -146,7 +146,7 @@ function RecentTasks({ tenant }: FeedsProps) {
               {t("dashboard:feeds.taskScope.all")}
             </ToggleGroupItem>
           </ToggleGroup>
-          <MoreLink to="/t/$tenantSlug/instances" tenant={tenant}>
+          <MoreLink to="/t/$tenantSlug/operations" tenant={tenant}>
             {t("dashboard:feeds.viewAll")}
           </MoreLink>
         </div>

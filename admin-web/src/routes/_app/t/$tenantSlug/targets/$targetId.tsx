@@ -19,7 +19,11 @@ function TargetRoute() {
       tenant={tenantSlug}
       targetId={targetId}
       tab={tab}
-      onTabChange={(next) => void navigate({ search: { tab: next }, replace: true })}
+      onTabChange={(next) => {
+        if (next === "nodes" || next === "access" || next === "settings") {
+          void navigate({ search: { tab: next }, replace: true });
+        }
+      }}
     />
   );
 }

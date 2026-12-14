@@ -244,7 +244,11 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     <div className="flex flex-col gap-5">
       <PageHeader title={t("nav:items.dashboard")} />
       {error ? <ErrorAlert error={error} /> : null}
-      <TenantSetupChecklist tenant={tenant} targets={targets.data?.items} />
+      <TenantSetupChecklist
+        tenant={tenant}
+        targets={targets.data?.items}
+        instanceCount={instances.data?.total}
+      />
       <div
         className={cn(
           "grid gap-px overflow-hidden rounded-xl bg-border ring-1 ring-border sm:grid-cols-2",

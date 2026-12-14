@@ -1,13 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CpuIcon, MoreHorizontalIcon, SearchIcon, XIcon } from "lucide-react";
+import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -43,6 +44,9 @@ type NodesTableProps = {
   toolbar?: React.ReactNode;
 };
 
+const NODE_STATUS_FILTERS = ["ready", "not_ready", "pending", "cordoned", "draining"] as const;
+type NodeStatusFilter = (typeof NODE_STATUS_FILTERS)[number];
+
 export function NodesTable({
   tenant,
   nodes,
@@ -54,20 +58,47 @@ export function NodesTable({
   empty,
   toolbar,
 }: NodesTableProps) {
-  const { t } = useTranslation(["machines", "common"]);
+  const { t } = useTranslation(["machines", "status", "common"]);
   const [searchText, setSearchText] = useState("");
+  const [statusFilter, setStatusFilter] = useState<NodeStatusFilter | undefined>();
+  const [targetFilter, setTargetFilter] = useState<string | undefined>();
   const needle = searchText.trim().toLowerCase();
+  const targetOptions = showTarget
+    ? Array.from(
+        new Map(
+          (nodes ?? [])
+            .filter((n): n is Node & { target: { id: string; name: string } } => Boolean(n.target))
+            .map((n) => [n.target.id, n.target.name] as const),
+        ).entries(),
+      ).map(([value, label]) => ({ value, label }))
+    : [];
+  const hasFilters = Boolean(needle || statusFilter || targetFilter);
   const filteredNodes = nodes
-    ? needle
-      ? nodes.filter((n) =>
-          [n.hostname, n.id, n.target?.name, n.status, n.os, n.arch, n.agent_version]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase()
-            .includes(needle),
-        )
-      : nodes
+    ? nodes.filter((n) => {
+        if (statusFilter === "cordoned" && !n.cordoned) return false;
+        if (statusFilter === "draining" && !n.draining) return false;
+        if (
+          statusFilter &&
+          statusFilter !== "cordoned" &&
+          statusFilter !== "draining" &&
+          n.status !== statusFilter
+        ) {
+          return false;
+        }
+        if (showTarget && targetFilter && n.target?.id !== targetFilter) return false;
+        if (!needle) return true;
+        return [n.hostname, n.id, n.target?.name, n.status, n.os, n.arch, n.agent_version]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase()
+          .includes(needle);
+      })
     : undefined;
+  const resetFilters = () => {
+    setSearchText("");
+    setStatusFilter(undefined);
+    setTargetFilter(undefined);
+  };
   const [confirming, setConfirming] = useState<{
     node: Node;
     action: "cordon" | "drain" | "remove";
@@ -301,17 +332,42 @@ export function NodesTable({
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
+            <FilterSelect
+              label={t("machines:fields.status")}
+              allLabel={t("machines:allStatuses")}
+              value={statusFilter}
+              options={NODE_STATUS_FILTERS.map((s) => ({
+                value: s,
+                label: t(`status:node.${s}`),
+              }))}
+              onChange={(v) => setStatusFilter(v as NodeStatusFilter | undefined)}
+            />
+            {showTarget && targetOptions.length > 0 ? (
+              <FilterSelect
+                label={t("machines:node.target")}
+                allLabel={t("machines:allTargets")}
+                value={targetFilter}
+                options={targetOptions}
+                onChange={setTargetFilter}
+              />
+            ) : null}
+            {hasFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
+            ) : null}
             {toolbar}
           </div>
         }
         empty={
-          needle
+          hasFilters
             ? {
                 icon: SearchIcon,
                 title: t("common:table.noMatch"),
                 description: t("common:table.noMatchDescription"),
                 action: (
-                  <Button variant="outline" size="sm" onClick={() => setSearchText("")}>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

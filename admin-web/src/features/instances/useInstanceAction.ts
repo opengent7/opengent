@@ -10,10 +10,12 @@ import { toast } from "~/components/ui/toast";
 import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys } from "~/features/instances/api";
+import { operationKeys } from "~/features/operations/api";
 
 type Target = { id: string; name: string };
 export type RunOptions = {
   runtimeVersionId?: string;
+  customImageId?: string | null;
   hours?: number;
   snapshotId?: string;
   targetId?: string;
@@ -69,6 +71,8 @@ export async function invalidateInstanceViews(
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: instanceKeys.all(tenant) }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) }),
+    queryClient.invalidateQueries({ queryKey: dashboardKeys.operationsAll(tenant) }),
+    queryClient.invalidateQueries({ queryKey: operationKeys.lists(tenant) }),
   ]);
 }
 
@@ -86,7 +90,10 @@ async function callInstanceAction(
       return api.instances.upgrade({
         path,
         headers,
-        body: { runtime_version_id: opts.runtimeVersionId },
+        body: {
+          ...(opts.runtimeVersionId ? { runtime_version_id: opts.runtimeVersionId } : {}),
+          ...(opts.customImageId !== undefined ? { custom_image_id: opts.customImageId } : {}),
+        },
       });
     case "pin":
       return api.instances.pin({ path, headers: tenantHeader });

@@ -47,6 +47,7 @@ export function RenameInstanceDialog({ tenant, instance, onClose }: RenameInstan
       }),
     invalidate: [instanceKeys.all(tenant)],
     success: (next) => t("instances:actions.rename.done", { name: next.name }),
+    toastError: false,
     onSuccess: onClose,
   });
 

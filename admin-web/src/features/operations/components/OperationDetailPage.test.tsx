@@ -11,10 +11,13 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
+import { api, setCurrentTenant } from "~/api/client";
 import { OperationDetailPage } from "~/features/operations/components/OperationDetailPage";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  setCurrentTenant(undefined);
+  vi.restoreAllMocks();
+});
 
 type Operation = components["schemas"]["Operation"];
 
@@ -64,17 +67,21 @@ it("shows why the operation waits and cancels it", async () => {
   expect(await screen.findByText(/等待容量：没有放得下实例的节点/)).toBeVisible();
   expect(screen.getByText(waiting.waiting_message ?? "")).toBeVisible();
   expect(screen.getByRole("link", { name: "返回实例详情" })).toBeVisible();
+  setCurrentTenant("other-tenant");
   await user.click(screen.getByRole("button", { name: "取消等待" }));
   const confirmDialog = await screen.findByRole("alertdialog");
   const confirmButtons = screen.getAllByRole("button", { name: "取消等待" });
   expect(confirmDialog).toBeVisible();
   await user.click(confirmButtons.at(-1)!);
-  expect(cancel).toHaveBeenCalledWith({ path: { operation: "op_1" } });
+  expect(cancel).toHaveBeenCalledWith({
+    path: { operation: "op_1" },
+    headers: { "X-OpenGent-Tenant": "acme" },
+  });
   expect(await screen.findByText("正在取消…")).toBeVisible();
   expect(screen.queryByRole("button", { name: "取消等待" })).toBeNull();
 });
 
-it("offers no cancel for an operation that is not waiting", async () => {
+it("offers no cancel for an operation that is not waiting and displays phase, actor and snapshots", async () => {
   const {
     waiting_reason: _r,
     waiting_message: _m,
@@ -82,9 +89,39 @@ it("offers no cancel for an operation that is not waiting", async () => {
     cancellable: _c,
     ...plain
   } = waiting;
-  vi.spyOn(api.instances, "getOperation").mockResolvedValue(plain);
+  vi.spyOn(api.instances, "getOperation").mockResolvedValue({
+    ...plain,
+    phase: "await_ready",
+    actor_type: "system",
+    snapshot_id: "snp_before",
+    restore_snapshot_id: "snp_restore",
+  });
   setup();
   expect(await screen.findByText("op_1")).toBeVisible();
+  expect(screen.getByText("await_ready")).toBeVisible();
+  expect(screen.getByText("系统")).toBeVisible();
+  expect(screen.getByText("snp_before")).toBeVisible();
+  expect(screen.getByText("snp_restore")).toBeVisible();
   expect(screen.queryByRole("button", { name: "取消等待" })).toBeNull();
   expect(screen.queryByText("等待")).toBeNull();
+});
+
+it("hides the instance link and marks the instance as purged when instance_purged is true", async () => {
+  vi.spyOn(api.instances, "getOperation").mockResolvedValue({
+    ...waiting,
+    type: "delete",
+    status: "succeeded",
+    instance_name: "purged-box",
+    instance_purged: true,
+    cancellable: false,
+    waiting_reason: undefined,
+    waiting_message: undefined,
+    waiting_since: undefined,
+  });
+  setup();
+  expect(await screen.findByText("purged-box")).toBeVisible();
+  expect(screen.getByText("(ins_1)")).toBeVisible();
+  expect(screen.getByText("实例已清除")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "返回实例详情" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "purged-box" })).toBeNull();
 });

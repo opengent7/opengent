@@ -325,7 +325,11 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
               </span>
               <span>{formatDateTime(tpl.updated_at)}</span>
             </div>
-            {tpl.error ? <p className="break-all text-destructive">{tpl.error}</p> : null}
+            {tpl.error ? (
+              <p role="alert" className="break-all text-destructive">
+                {tpl.error}
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>

@@ -15,12 +15,15 @@ type Target = components["schemas"]["Target"];
 type TenantSetupChecklistProps = {
   tenant: string;
   targets: readonly Target[] | undefined;
+  instanceCount?: number;
 };
 
 type SetupRoute =
   | "/t/$tenantSlug/targets"
   | "/t/$tenantSlug/config/instance-classes"
   | "/t/$tenantSlug/projects"
+  | "/t/$tenantSlug/instances"
+  | "/t/$tenantSlug/users"
   | "/t/$tenantSlug/config/model-gateway"
   | "/t/$tenantSlug/config/route-groups"
   | "/t/$tenantSlug/config/model-providers";
@@ -34,10 +37,15 @@ type CheckItem = {
   to: SetupRoute;
 };
 
-export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistProps) {
+export function TenantSetupChecklist({
+  tenant,
+  targets,
+  instanceCount,
+}: TenantSetupChecklistProps) {
   const { t } = useTranslation("dashboard");
   const canConfig = useCan("config.view");
   const canGateway = useCan("model_gateway.manage");
+  const canUsers = useCan("users.view");
   const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: canConfig });
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
   const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: canConfig });
@@ -144,6 +152,18 @@ export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistPr
           ? "/t/$tenantSlug/config/model-gateway"
           : "/t/$tenantSlug/config/model-providers",
     },
+    ...(instanceCount !== undefined
+      ? [
+          {
+            key: "instance",
+            done: instanceCount > 0,
+            title: t("setup.instanceTitle"),
+            description: t("setup.instanceDescription"),
+            actionLabel: t("setup.instanceAction"),
+            to: "/t/$tenantSlug/instances" as const,
+          },
+        ]
+      : []),
   ];
 
   const completed = items.filter((i) => i.done).length;
@@ -194,6 +214,19 @@ export function TenantSetupChecklist({ tenant, targets }: TenantSetupChecklistPr
             </li>
           ))}
         </ul>
+        {canUsers ? (
+          <div className="mt-3 flex items-center justify-between border-t pt-2.5 text-xs text-muted-foreground">
+            <span>{t("setup.inviteMembersHint")}</span>
+            <Link
+              to="/t/$tenantSlug/users"
+              params={{ tenantSlug: tenant }}
+              className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
+            >
+              {t("setup.inviteMembersAction")}
+              <ArrowRightIcon className="size-3" />
+            </Link>
+          </div>
+        ) : null}
       </CardContent>
     </Card>
   );
