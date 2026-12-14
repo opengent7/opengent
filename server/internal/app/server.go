@@ -595,14 +595,18 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	instances.SetAgentPackageDelivery(agentPackages)
 	agentPackages.SetPresignTTL(cfg.Agents.ArtifactPresignTTL)
 	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
+	npmBuilder := &agentartifact.NPMBuilder{
+		Registry:     acpAgents.Registry(),
+		TarballHosts: cfg.Agents.NPMTarballHosts,
+		HTTP:         &http.Client{Transport: egress.GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}, nil)},
+	}
+	agentVersionSync := service.NewAgentVersionSyncer(db, rec, clk, npmBuilder, logger.With("component", "agent-version-sync"))
+	catalog.SetUpstreamSyncer(agentVersionSync)
+	lc.Controller.SetAgentVersionSyncSweeper(agentVersionSync)
 	if artifactObjects != nil {
 		catalog.SetArtifactStorage(artifactObjects, lc.Queue.EnqueueAgentArtifactSweepNow)
 		lc.Controller.SetAgentArtifactSweeper(service.NewAgentArtifactFetcher(db, rec, clk, artifactObjects,
-			&agentartifact.NPMBuilder{
-				Registry:     acpAgents.Registry(),
-				TarballHosts: cfg.Agents.NPMTarballHosts,
-				HTTP:         &http.Client{Transport: egress.GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}, nil)},
-			}, logger.With("component", "agent-artifacts")))
+			npmBuilder, logger.With("component", "agent-artifacts")))
 		lc.Controller.SetAgentArtifactCollector(service.NewAgentArtifactGC(db, rec, clk, artifactGC, logger.With("component", "agent-artifact-gc")))
 	}
 	onRuntimePublished := func(ctx context.Context, rv sqlc.RuntimeVersion) {

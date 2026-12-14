@@ -20,6 +20,8 @@ type AgentView struct {
 	EnvRequirements  []string
 	AuthMethods      []string
 	EnabledByDefault bool
+	NPMPackage       string
+	VersionPolicy    domain.AgentVersionPolicy
 	ACP              *domain.ACPSpec
 }
 
@@ -27,6 +29,12 @@ func newAgentView(a sqlc.AgentDefinition) AgentView {
 	v := AgentView{
 		ID: a.ID, Key: a.Key, Kind: a.Kind, DisplayName: a.DisplayName, T3Provider: a.T3Provider,
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
+		NPMPackage: agentNPMPackageOf(a),
+	}
+	if policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy); err == nil {
+		v.VersionPolicy = policy
+	} else {
+		v.VersionPolicy = domain.DefaultAgentVersionPolicy()
 	}
 	if spec, err := ACPSpecOf(a); err == nil {
 		v.ACP = spec
@@ -39,17 +47,19 @@ func newAgentViews(rows []sqlc.AgentDefinition) []AgentView {
 }
 
 type AgentVersionView struct {
-	ID                string
-	AgentKey          string
-	Version           string
-	Status            string
-	Channel           string
-	CompatibleRuntime string
-	BlockedReason     string
-	Packages          domain.AgentPackages
-	ReleasedAt        *time.Time
-	CreatedAt         time.Time
-	Artifacts         []AgentArtifactView
+	ID                  string
+	AgentKey            string
+	Version             string
+	Status              string
+	Channel             string
+	CompatibleRuntime   string
+	BlockedReason       string
+	Packages            domain.AgentPackages
+	ReleasedAt          *time.Time
+	UpstreamPublishedAt *time.Time
+	SemverValid         bool
+	CreatedAt           time.Time
+	Artifacts           []AgentArtifactView
 }
 
 type AgentArtifactView struct {
@@ -71,7 +81,8 @@ func newAgentVersionView(v sqlc.AgentVersion, agentKey string, artifacts []sqlc.
 	out := &AgentVersionView{
 		ID: v.ID, AgentKey: agentKey, Version: v.Version, Status: v.Status, Channel: v.Channel.String,
 		CompatibleRuntime: v.CompatibleRuntime, BlockedReason: v.BlockedReason, Packages: pkgs,
-		ReleasedAt: utcTimePtr(v.ReleasedAt), CreatedAt: v.CreatedAt.Time.UTC(),
+		ReleasedAt: utcTimePtr(v.ReleasedAt), UpstreamPublishedAt: utcTimePtr(v.UpstreamPublishedAt),
+		SemverValid: domain.IsAgentSemver(v.Version), CreatedAt: v.CreatedAt.Time.UTC(),
 	}
 	if len(artifacts) > 0 {
 		out.Artifacts = make([]AgentArtifactView, 0, len(artifacts))

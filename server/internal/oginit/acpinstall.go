@@ -44,13 +44,19 @@ const acpReceipt = "receipt.json"
 const maxACPDownload = 1 << 30
 
 type ACPInstall struct {
-	Key       string     `json:"key"`
-	Version   string     `json:"version"`
-	Bin       string     `json:"bin,omitempty"`
-	NPM       string     `json:"npm,omitempty"`
-	Integrity string     `json:"integrity,omitempty"`
-	Registry  string     `json:"registry,omitempty"`
-	Binary    *ACPBinary `json:"binary,omitempty"`
+	Key              string           `json:"key"`
+	Version          string           `json:"version"`
+	Bin              string           `json:"bin,omitempty"`
+	NPM              string           `json:"npm,omitempty"`
+	Integrity        string           `json:"integrity,omitempty"`
+	PlatformPackages []ACPPlatformNPM `json:"platform_packages,omitempty"`
+	Registry         string           `json:"registry,omitempty"`
+	Binary           *ACPBinary       `json:"binary,omitempty"`
+}
+
+type ACPPlatformNPM struct {
+	NPM       string `json:"npm"`
+	Integrity string `json:"integrity"`
 }
 
 type ACPBinary struct {
@@ -106,7 +112,21 @@ func ValidateACPInstalls(in []ACPInstall) error {
 			if !httpsURL(a.Registry) {
 				return fmt.Errorf("acp agent %s: registry must be an https URL", a.Key)
 			}
+			if len(a.PlatformPackages) > 8 {
+				return fmt.Errorf("acp agent %s: too many platform packages", a.Key)
+			}
+			for _, pp := range a.PlatformPackages {
+				if !acpNPMPattern.MatchString(pp.NPM) {
+					return fmt.Errorf("acp agent %s: invalid platform npm package %q", a.Key, pp.NPM)
+				}
+				if !acpIntegrityPattern.MatchString(pp.Integrity) {
+					return fmt.Errorf("acp agent %s: platform package %s integrity must be sha512-<base64>", a.Key, pp.NPM)
+				}
+			}
 			continue
+		}
+		if len(a.PlatformPackages) > 0 {
+			return fmt.Errorf("acp agent %s: platform_packages is only allowed for npm packages", a.Key)
 		}
 		if !httpsURL(a.Binary.URL) {
 			return fmt.Errorf("acp agent %s: binary url must be an https URL", a.Key)
@@ -143,17 +163,26 @@ type ACPInstaller struct {
 }
 
 type acpReceiptFile struct {
-	Version string `json:"version"`
-	Source  string `json:"source"`
-	Digest  string `json:"digest"`
-	Entry   string `json:"entry"`
+	Version         string   `json:"version"`
+	Source          string   `json:"source"`
+	Digest          string   `json:"digest"`
+	PlatformDigests []string `json:"platform_digests,omitempty"`
+	Entry           string   `json:"entry"`
 }
 
 func receiptFor(in ACPInstall) acpReceiptFile {
 	if in.Binary != nil {
 		return acpReceiptFile{Version: in.Version, Source: in.Binary.URL, Digest: "sha256-" + in.Binary.SHA256}
 	}
-	return acpReceiptFile{Version: in.Version, Source: "npm:" + in.NPM, Digest: in.Integrity}
+	r := acpReceiptFile{Version: in.Version, Source: "npm:" + in.NPM, Digest: in.Integrity}
+	if len(in.PlatformPackages) > 0 {
+		r.PlatformDigests = make([]string, 0, len(in.PlatformPackages))
+		for _, pp := range in.PlatformPackages {
+			r.PlatformDigests = append(r.PlatformDigests, pp.NPM+"="+pp.Integrity)
+		}
+		slices.Sort(r.PlatformDigests)
+	}
+	return r
 }
 
 func (i *ACPInstaller) InstallAll(ctx context.Context, in []ACPInstall) []ACPInstallResult {
@@ -235,7 +264,7 @@ func installedMatches(verDir string, want acpReceiptFile) bool {
 		return false
 	}
 	var got acpReceiptFile
-	if json.Unmarshal(b, &got) != nil || got.Version != want.Version || got.Source != want.Source || got.Digest != want.Digest {
+	if json.Unmarshal(b, &got) != nil || got.Version != want.Version || got.Source != want.Source || got.Digest != want.Digest || !slices.Equal(got.PlatformDigests, want.PlatformDigests) {
 		return false
 	}
 	st, err := os.Stat(filepath.Join(verDir, acpEntry))
@@ -356,23 +385,54 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 	if err := os.Mkdir(pack, 0o700); err != nil {
 		return "", err
 	}
-	if err := i.run(ctx, tmp, "npm", "pack", in.NPM, "--registry", in.Registry, "--pack-destination", pack,
-		"--cache", cache, "--ignore-scripts", "--loglevel=error"); err != nil {
-		return "", err
+	packAndVerify := func(subDir, spec, wantIntegrity, label string) (string, error) {
+		dest := pack
+		if subDir != "" {
+			dest = filepath.Join(pack, subDir)
+			if err := os.Mkdir(dest, 0o700); err != nil {
+				return "", err
+			}
+		}
+		if err := i.run(ctx, tmp, "npm", "pack", spec, "--registry", in.Registry, "--pack-destination", dest,
+			"--cache", cache, "--ignore-scripts", "--loglevel=error"); err != nil {
+			return "", err
+		}
+		tarballs, err := filepath.Glob(filepath.Join(dest, "*.tgz"))
+		if err != nil || len(tarballs) != 1 {
+			return "", fmt.Errorf("npm pack %s produced %d tarballs", label, len(tarballs))
+		}
+		got, err := fileDigest(tarballs[0], sha512.New(), maxACPDownload)
+		if err != nil {
+			return "", err
+		}
+		if integrity := "sha512-" + base64.StdEncoding.EncodeToString(got); integrity != wantIntegrity {
+			return "", fmt.Errorf("%s integrity mismatch: the registry served %s", label, integrity)
+		}
+		return tarballs[0], nil
 	}
-	tarballs, err := filepath.Glob(filepath.Join(pack, "*.tgz"))
-	if err != nil || len(tarballs) != 1 {
-		return "", fmt.Errorf("npm pack produced %d tarballs", len(tarballs))
-	}
-	got, err := fileDigest(tarballs[0], sha512.New(), maxACPDownload)
+
+	mainTarball, err := packAndVerify("", in.NPM, in.Integrity, "package")
 	if err != nil {
 		return "", err
 	}
-	if integrity := "sha512-" + base64.StdEncoding.EncodeToString(got); integrity != in.Integrity {
-		return "", fmt.Errorf("integrity mismatch: the registry served %s", integrity)
+	installArgs := []string{
+		"install", "--prefix", stage, "--registry", in.Registry, "--cache", cache,
+		"--ignore-scripts", "--no-audit", "--no-fund", "--no-save", "--omit=dev", "--loglevel=error",
 	}
-	if err := i.run(ctx, tmp, "npm", "install", "--prefix", stage, "--registry", in.Registry, "--cache", cache,
-		"--ignore-scripts", "--no-audit", "--no-fund", "--no-save", "--omit=dev", "--loglevel=error", tarballs[0]); err != nil {
+	installTarballs := []string{mainTarball}
+	if len(in.PlatformPackages) > 0 {
+		// 逐个校验平台原生可选依赖的 sha512，并以 --omit=optional 阻止 npm 自行拉取未校验的远端可选包（D-146 §7）。
+		for idx, pp := range in.PlatformPackages {
+			platTarball, err := packAndVerify(fmt.Sprintf("plat-%d", idx), pp.NPM, pp.Integrity, "platform package "+pp.NPM)
+			if err != nil {
+				return "", err
+			}
+			installTarballs = append(installTarballs, platTarball)
+		}
+		installArgs = append(installArgs, "--omit=optional")
+	}
+	installArgs = append(installArgs, installTarballs...)
+	if err := i.run(ctx, tmp, "npm", installArgs...); err != nil {
 		return "", err
 	}
 	name := in.NPM[:strings.LastIndex(in.NPM, "@")]

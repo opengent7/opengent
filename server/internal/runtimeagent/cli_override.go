@@ -71,6 +71,9 @@ func cliOverrideInstallOf(ov adapter.CLIOverride) (oginit.ACPInstall, error) {
 	switch p := ov.Package; {
 	case p.NPM != "":
 		in.NPM, in.Integrity, in.Registry = p.NPM, p.Integrity, p.Registry
+		for _, pp := range p.PlatformPackages[binaryPlatform()] {
+			in.PlatformPackages = append(in.PlatformPackages, oginit.ACPPlatformNPM{NPM: pp.NPM, Integrity: pp.Integrity})
+		}
 	case len(p.Binary) > 0:
 		b, ok := p.Binary[binaryPlatform()]
 		if !ok {

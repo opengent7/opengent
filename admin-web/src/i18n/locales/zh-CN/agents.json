@@ -20,7 +20,7 @@
     "testing": "测试中",
     "verified": "已验证",
     "published": "已发布",
-    "deprecated": "已弃用",
+    "deprecated": "已下线",
     "blocked": "已拉黑"
   },
   "channels": {
@@ -42,7 +42,32 @@
     },
     "channel": "通道",
     "followChannel": "跟随通道",
-    "builtinHint": "平台的 Agent CLI 来源为“制品”时，实例使用 {version}（固定的版本被拉黑时改用通道的推荐版本）；否则使用 Runtime 镜像中预装的版本。"
+    "builtinHint": "平台的 Agent CLI 交付模式为“托管交付”或“制品”时，实例按版本范围解析使用 {version}（固定的版本被拉黑或下线时重新解析）；为“镜像预装”时使用 Runtime 镜像内预装版本。",
+    "versionRange": "租户版本范围（SemVer）",
+    "versionRangePlaceholder": ">=2.1.300 <2.2.0",
+    "versionRangeHelp": "在平台范围内进一步收窄；输入 =x.y.z 可固定精确版本，留空则跟随平台范围。",
+    "saveRange": "保存范围",
+    "clearRange": "清除范围",
+    "upgradePolicy": "实例升级策略",
+    "upgradePolicies": {
+      "keep": "保留老实例版本（默认）",
+      "follow_latest": "每次启动自动跟进最大版本"
+    },
+    "platformRange": "平台范围：{range}",
+    "platformRangeUnrestricted": "不限",
+    "imageVersion": "默认 Runtime 镜像预装：{version}",
+    "upgradeInstances": "批量升级老实例",
+    "upgradeInstancesTitle": "批量升级 {name} 实例版本？",
+    "upgradeInstancesDescription": "将清除本租户所有保留了 {name} 版本的实例记录，使其在下次启动、唤醒或重启时解析到当前范围内的最大版本号（不会中断正在运行的会话）。",
+    "upgradeInstancesDone": "已安排 {count} 台实例在下次启动时升级 {name}",
+    "upgradeInstancesNone": "当前没有需要升级的存量实例",
+    "sources": {
+      "version": "托管版本",
+      "image": "镜像预装",
+      "override": "紧急覆盖",
+      "fallback_image": "无匹配·回退镜像",
+      "none": "无可用版本"
+    }
   },
   "providers": {
     "title": "AI Provider 与模型策略",

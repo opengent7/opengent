@@ -52,6 +52,7 @@ class AgentKind(_StrEnum):
 class AgentPackageSettingsCliSource(_StrEnum):
     IMAGE = "image"
     PACKAGE = "package"
+    MANAGED = "managed"
 
 
 class AgentPackageSettingsIneffectiveReason(_StrEnum):
@@ -81,9 +82,41 @@ class AgentPluginStatus(_StrEnum):
     BLOCKED = "blocked"
 
 
+class AgentTenantResolutionPreviewChannel(_StrEnum):
+    STABLE = "stable"
+    BETA = "beta"
+
+
+class AgentTenantResolutionPreviewSource(_StrEnum):
+    VERSION = "version"
+    IMAGE = "image"
+    OVERRIDE = "override"
+    FALLBACK_IMAGE = "fallback_image"
+    NONE = "none"
+
+
+class AgentTenantResolutionPreviewUpgradePolicy(_StrEnum):
+    KEEP = "keep"
+    FOLLOW_LATEST = "follow_latest"
+
+
 class AgentVersionChannel(_StrEnum):
     STABLE = "stable"
     BETA = "beta"
+
+
+class AgentVersionPolicyAutoPublish(_StrEnum):
+    OFF = "off"
+    BETA = "beta"
+    STABLE = "stable"
+
+
+class AgentVersionResolutionOutcomeSource(_StrEnum):
+    VERSION = "version"
+    IMAGE = "image"
+    OVERRIDE = "override"
+    FALLBACK_IMAGE = "fallback_image"
+    NONE = "none"
 
 
 class AgentVersionStatus(_StrEnum):
@@ -2442,6 +2475,11 @@ class PlatformUserTenantRole(_StrEnum):
     AUDITOR = "auditor"
 
 
+class PreviewAgentVersionResolutionChannel(_StrEnum):
+    STABLE = "stable"
+    BETA = "beta"
+
+
 class ProbeSkillSourceMetaType(_StrEnum):
     GIT = "git"
     ZIP = "zip"
@@ -3081,6 +3119,14 @@ class TenantAgentChannel(_StrEnum):
     BETA = "beta"
 
 
+class TenantAgentEffectiveSource(_StrEnum):
+    VERSION = "version"
+    IMAGE = "image"
+    OVERRIDE = "override"
+    FALLBACK_IMAGE = "fallback_image"
+    NONE = "none"
+
+
 class TenantAgentKind(_StrEnum):
     BUILTIN = "builtin"
     ACP = "acp"
@@ -3090,6 +3136,7 @@ class TenantAgentPackagePolicyCliSource(_StrEnum):
     INHERIT = "inherit"
     IMAGE = "image"
     PACKAGE = "package"
+    MANAGED = "managed"
 
 
 class TenantAgentPackagePolicyCompatibleFallback(_StrEnum):
@@ -3101,11 +3148,18 @@ class TenantAgentPackagePolicyCompatibleFallback(_StrEnum):
 class TenantAgentPackagePolicyEffectiveCliSource(_StrEnum):
     IMAGE = "image"
     PACKAGE = "package"
+    MANAGED = "managed"
 
 
 class TenantAgentPackagePolicyPlatformCliSource(_StrEnum):
     IMAGE = "image"
     PACKAGE = "package"
+    MANAGED = "managed"
+
+
+class TenantAgentUpgradePolicy(_StrEnum):
+    KEEP = "keep"
+    FOLLOW_LATEST = "follow_latest"
 
 
 class TenantDefaultLocale(_StrEnum):
@@ -3539,6 +3593,7 @@ class UpdateTenantAgentPackagePolicyRequestCliSource(_StrEnum):
     INHERIT = "inherit"
     IMAGE = "image"
     PACKAGE = "package"
+    MANAGED = "managed"
 
 
 class UpdateTenantAgentPackagePolicyRequestCompatibleFallback(_StrEnum):
@@ -3550,6 +3605,11 @@ class UpdateTenantAgentPackagePolicyRequestCompatibleFallback(_StrEnum):
 class UpdateTenantAgentRequestChannel(_StrEnum):
     STABLE = "stable"
     BETA = "beta"
+
+
+class UpdateTenantAgentRequestUpgradePolicy(_StrEnum):
+    KEEP = "keep"
+    FOLLOW_LATEST = "follow_latest"
 
 
 class UpdateTenantProviderRequestRouteProtocolOverride(_StrEnum):
@@ -3666,6 +3726,8 @@ class AgentDefinition(_ExtraModel[Any]):
     auth_methods: list[str]
     enabled_by_default: bool
     acp: Unset | AgentACPSpec = UNSET
+    npm_package: Unset | str = UNSET
+    version_policy: Unset | AgentVersionPolicy = UNSET
 
 
 @define
@@ -3687,11 +3749,23 @@ class AgentPackageSettings(_ExtraModel[Any]):
 class AgentPackages(_ExtraModel[Any]):
     npm: Unset | str = UNSET
     integrity: Unset | str = UNSET
+    platform_packages: Unset | AgentPackagesPlatformPackages = UNSET
     binary: Unset | AgentPackagesBinary = UNSET
 
 
 @define
 class AgentPackagesBinary(_ExtraModel[AgentBinaryPackage]):
+    pass
+
+
+@define
+class AgentPlatformNpmPackage(_ExtraModel[Any]):
+    npm: str
+    integrity: str
+
+
+@define
+class AgentPackagesPlatformPackages(_ExtraModel[list[AgentPlatformNpmPackage]]):
     pass
 
 
@@ -3738,6 +3812,30 @@ class AgentPluginVersionList(_ExtraModel[Any]):
 
 
 @define
+class AgentTenantResolutionPreview(_ExtraModel[Any]):
+    tenant_id: str
+    tenant_slug: str
+    tenant_name: str
+    channel: AgentTenantResolutionPreviewChannel
+    version_range: str
+    upgrade_policy: AgentTenantResolutionPreviewUpgradePolicy
+    source: AgentTenantResolutionPreviewSource
+    pinned_version: Unset | str = UNSET
+    resolved_version: Unset | str = UNSET
+    warning: Unset | str = UNSET
+
+
+@define
+class AgentUpstreamSyncResult(_ExtraModel[Any]):
+    agent_key: str
+    npm_package: str
+    discovered: list[str]
+    published: list[str]
+    skipped_count: int
+    checked_at: datetime.datetime
+
+
+@define
 class AgentVersion(_ExtraModel[Any]):
     id: str
     agent_key: str
@@ -3749,7 +3847,37 @@ class AgentVersion(_ExtraModel[Any]):
     packages: Unset | AgentPackages = UNSET
     channel: Unset | AgentVersionChannel = UNSET
     released_at: Unset | datetime.datetime = UNSET
+    upstream_published_at: Unset | datetime.datetime = UNSET
+    semver_valid: Unset | bool = UNSET
     artifacts: Unset | list[AgentArtifact] = UNSET
+
+
+@define
+class AgentVersionPolicy(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"range_": "range"}
+    range_: Unset | str = UNSET
+    auto_discover: Unset | bool = UNSET
+    auto_publish: Unset | AgentVersionPolicyAutoPublish = UNSET
+    cooldown_hours: Unset | int = UNSET
+
+
+@define
+class AgentVersionResolutionOutcome(_ExtraModel[Any]):
+    source: AgentVersionResolutionOutcomeSource
+    version: Unset | str = UNSET
+    warning: Unset | str = UNSET
+
+
+@define
+class AgentVersionResolutionPreview(_ExtraModel[Any]):
+    agent_key: str
+    runtime_version: str
+    platform_range: str
+    default_stable: AgentVersionResolutionOutcome
+    default_beta: AgentVersionResolutionOutcome
+    tenants: list[AgentTenantResolutionPreview]
+    image_version: Unset | str = UNSET
+    override_version: Unset | str = UNSET
 
 
 @define
@@ -4270,6 +4398,12 @@ class CreateInstanceRequest(_ExtraModel[Any]):
     use_standard_image: Unset | bool = UNSET
     secret_ids: Unset | list[str] = UNSET
     agent_versions: Unset | InstanceAgentVersions = UNSET
+    resolved_agent_versions: Unset | CreateInstanceRequestResolvedAgentVersions = UNSET
+
+
+@define
+class CreateInstanceRequestResolvedAgentVersions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -5657,6 +5791,7 @@ class Instance(_ExtraModel[Any]):
     egress_warning: Unset | InstanceEgressWarning = UNSET
     rebuild_warning: Unset | InstanceRebuildWarning = UNSET
     agent_versions: Unset | InstanceAgentVersions = UNSET
+    resolved_agent_versions: Unset | InstanceResolvedAgentVersions = UNSET
     delete_after: Unset | datetime.datetime = UNSET
     keep_awake_until: Unset | datetime.datetime = UNSET
     last_active_at: Unset | datetime.datetime = UNSET
@@ -5697,6 +5832,9 @@ class InstanceAgentVersionOptions(_ExtraModel[Any]):
     selected_version: str
     default_version: str
     versions: list[InstanceAgentVersionOption]
+    resolved_version: Unset | str = UNSET
+    latest_version: Unset | str = UNSET
+    upgrade_available: Unset | bool = UNSET
 
 
 @define
@@ -5850,6 +5988,11 @@ class InstanceRebuildWarning(_ExtraModel[Any]):
     snapshot_id: Unset | str = UNSET
     snapshot_completed_at: Unset | datetime.datetime = UNSET
     operation_id: Unset | str = UNSET
+
+
+@define
+class InstanceResolvedAgentVersions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -9441,6 +9584,12 @@ class SetEvalSuiteCaptureResponse(_ExtraModel[Any]):
 @define
 class SetInstanceAgentVersionsRequest(_ExtraModel[Any]):
     agent_versions: InstanceAgentVersions
+    resolved_agent_versions: Unset | SetInstanceAgentVersionsRequestResolvedAgentVersions = UNSET
+
+
+@define
+class SetInstanceAgentVersionsRequestResolvedAgentVersions(_ExtraModel[str]):
+    pass
 
 
 @define
@@ -9847,6 +9996,11 @@ class TenantAgent(_ExtraModel[Any]):
     pinned_version: Unset | str = UNSET
     channel: Unset | TenantAgentChannel = UNSET
     effective_version: Unset | str = UNSET
+    effective_source: Unset | TenantAgentEffectiveSource = UNSET
+    version_range: Unset | str = UNSET
+    upgrade_policy: Unset | TenantAgentUpgradePolicy = UNSET
+    platform_range: Unset | str = UNSET
+    image_version: Unset | str = UNSET
     required_provider_type: Unset | str = UNSET
     updated_at: Unset | datetime.datetime = UNSET
 
@@ -10126,6 +10280,7 @@ class UpdateAgentPluginRequest(_ExtraModel[Any]):
 class UpdateAgentRequest(_ExtraModel[Any]):
     display_name: Unset | str = UNSET
     enabled_by_default: Unset | bool = UNSET
+    version_policy: Unset | AgentVersionPolicy = UNSET
 
 
 @define
@@ -10448,6 +10603,8 @@ class UpdateTenantAgentRequest(_ExtraModel[Any]):
     enabled: Unset | bool = UNSET
     pinned_version: Unset | str = UNSET
     channel: Unset | UpdateTenantAgentRequestChannel = UNSET
+    version_range: Unset | str = UNSET
+    upgrade_policy: Unset | UpdateTenantAgentRequestUpgradePolicy = UNSET
 
 
 @define
@@ -10481,6 +10638,11 @@ class UpdateTenantProviderRequest(_ExtraModel[Any]):
 
 
 @define
+class UpgradeInstanceAgentVersionsRequest(_ExtraModel[Any]):
+    agent_keys: Unset | list[str] = UNSET
+
+
+@define
 class UpgradeInstanceRequest(_ExtraModel[Any]):
     runtime_version_id: Unset | str = UNSET
     custom_image_id: Unset | str | None = UNSET
@@ -10491,6 +10653,12 @@ class UpgradeInstanceResponse(_ExtraModel[Any]):
     instance: Instance
     operation: Unset | Operation = UNSET
     waiting_image: Unset | bool = UNSET
+
+
+@define
+class UpgradeTenantAgentInstancesResult(_ExtraModel[Any]):
+    agent_key: str
+    affected_instances: int
 
 
 @define
@@ -10577,6 +10745,8 @@ __all__ = [
     "AgentPackageSettingsStartWait",
     "AgentPackages",
     "AgentPackagesBinary",
+    "AgentPackagesPlatformPackages",
+    "AgentPlatformNpmPackage",
     "AgentPlugin",
     "AgentPluginAgent",
     "AgentPluginList",
@@ -10584,8 +10754,18 @@ __all__ = [
     "AgentPluginStatus",
     "AgentPluginVersion",
     "AgentPluginVersionList",
+    "AgentTenantResolutionPreview",
+    "AgentTenantResolutionPreviewChannel",
+    "AgentTenantResolutionPreviewSource",
+    "AgentTenantResolutionPreviewUpgradePolicy",
+    "AgentUpstreamSyncResult",
     "AgentVersion",
     "AgentVersionChannel",
+    "AgentVersionPolicy",
+    "AgentVersionPolicyAutoPublish",
+    "AgentVersionResolutionOutcome",
+    "AgentVersionResolutionOutcomeSource",
+    "AgentVersionResolutionPreview",
     "AgentVersionStatus",
     "AlertChannel",
     "AlertChannelConfigInput",
@@ -10672,6 +10852,7 @@ __all__ = [
     "CreateGatewayMcpServerRequest",
     "CreateGatewayMcpServerRequestScope",
     "CreateInstanceRequest",
+    "CreateInstanceRequestResolvedAgentVersions",
     "CreateInstanceShareRequest",
     "CreateInstructionRequest",
     "CreateInstructionRequestMode",
@@ -10937,6 +11118,7 @@ __all__ = [
     "InstanceOperation",
     "InstanceRebuildWarning",
     "InstanceRebuildWarningCode",
+    "InstanceResolvedAgentVersions",
     "InstanceResources",
     "InstanceSandbox",
     "InstanceSandboxUpgrade",
@@ -11390,6 +11572,7 @@ __all__ = [
     "PluginSecretRef",
     "PoolGrant",
     "PoolGrantList",
+    "PreviewAgentVersionResolutionChannel",
     "PreviewDeleteInstancesRequest",
     "ProbeSkillCandidate",
     "ProbeSkillSourceMeta",
@@ -11567,6 +11750,7 @@ __all__ = [
     "SetEvalSuiteCaptureRequest",
     "SetEvalSuiteCaptureResponse",
     "SetInstanceAgentVersionsRequest",
+    "SetInstanceAgentVersionsRequestResolvedAgentVersions",
     "SetInstanceCapabilitiesRequest",
     "SetInstanceCapabilitiesRequestItemsItem",
     "SetSecretBindingsRequest",
@@ -11641,12 +11825,14 @@ __all__ = [
     "Tenant",
     "TenantAgent",
     "TenantAgentChannel",
+    "TenantAgentEffectiveSource",
     "TenantAgentKind",
     "TenantAgentPackagePolicy",
     "TenantAgentPackagePolicyCliSource",
     "TenantAgentPackagePolicyCompatibleFallback",
     "TenantAgentPackagePolicyEffectiveCliSource",
     "TenantAgentPackagePolicyPlatformCliSource",
+    "TenantAgentUpgradePolicy",
     "TenantDefaultLocale",
     "TenantDomain",
     "TenantDomainStatus",
@@ -11778,13 +11964,16 @@ __all__ = [
     "UpdateTenantAgentPackagePolicyRequestCompatibleFallback",
     "UpdateTenantAgentRequest",
     "UpdateTenantAgentRequestChannel",
+    "UpdateTenantAgentRequestUpgradePolicy",
     "UpdateTenantDomainBody",
     "UpdateTenantOtlpExporterRequest",
     "UpdateTenantOtlpExporterRequestHeaders",
     "UpdateTenantProviderRequest",
     "UpdateTenantProviderRequestRouteProtocolOverride",
+    "UpgradeInstanceAgentVersionsRequest",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",
+    "UpgradeTenantAgentInstancesResult",
     "UsageMetrics",
     "UsageReport",
     "UsageReportGroupBy",

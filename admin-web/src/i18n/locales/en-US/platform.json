@@ -209,30 +209,108 @@
     "verify": "Mark as verified",
     "publishStable": "Publish to stable",
     "publishBeta": "Publish to beta",
-    "deprecate": "Deprecate",
+    "deprecate": "Take offline",
+    "republish": "Republish",
+    "nonSemverBadge": "Non-SemVer",
+    "upstreamPublished": "Upstream published",
+    "cliSource": {
+      "title": "Built-in Agent CLI delivery mode",
+      "description": "Choose whether the Agent catalog version table controls built-in CLIs (Claude Code, Codex, OpenCode, Pi, Antigravity) on instances.",
+      "mode": "Delivery mode",
+      "modes": {
+        "image": "Runtime image preinstalled (default)",
+        "managed": "Managed by version range (Channel C, all targets)",
+        "package": "Legacy package mount (deprecated, Docker / SSH only)"
+      },
+      "help": {
+        "image": "Instances always use the CLIs preinstalled in the Runtime image; built-in catalog versions do not take effect.",
+        "managed": "Instances resolve the highest SemVer version inside platform/tenant ranges and install via Channel C with sha512 verification (skips install when matching the image CLI). Works across Docker, SSH, K8s, and all sandboxes.",
+        "package": "Legacy object-storage package mode (deprecated in D-131). Switch to Runtime image or Managed delivery."
+      },
+      "saved": "Agent CLI delivery mode saved; takes effect on next instance start"
+    },
+    "policy": {
+      "title": "Version range & upstream auto-sync",
+      "description": "Configure the platform SemVer constraint (also bounds auto-sync) and per-Agent upstream discovery/auto-publish policy.",
+      "range": "Platform version range (SemVer)",
+      "rangePlaceholder": ">=2.1.300 <3.0.0",
+      "rangeHelp": "Supports >=, <, !=, ^, ~, ||. Leave blank for unrestricted; raising the lower bound forces older instances to upgrade on next start.",
+      "autoDiscover": "Auto-discover upstream versions",
+      "autoDiscoverHelp": "Checks the configured npm registry every 6 hours and registers matching versions along with linux-x64 / linux-arm64 platform dependency sha512 digests.",
+      "autoDiscoverUnsupported": "This agent has no npm package source (e.g. binary-only distribution); register versions manually.",
+      "autoPublish": "Auto-publish channel",
+      "autoPublishModes": {
+        "off": "Off (manual publish)",
+        "beta": "Auto-publish to beta",
+        "stable": "Auto-publish to stable"
+      },
+      "autoPublishHelp": "Automatically verifies and publishes eligible versions after the cooldown period; offline or blocked versions are never republished.",
+      "cooldownHours": "Cooldown (hours)",
+      "cooldownHoursHelp": "Minimum age since upstream publish before auto-publishing (default 48h, range 0–720).",
+      "save": "Save policy",
+      "saved": "Version policy saved for {name}",
+      "syncNow": "Sync upstream now",
+      "synced": "Sync complete: {discovered} discovered, {published} auto-published",
+      "syncNone": "Up to date: no new matching versions found upstream",
+      "syncUnsupported": "Only available for npm-sourced agents"
+    },
+    "preview": {
+      "title": "Version resolution preview",
+      "description": "Live preview of which version defaults and active tenants resolve to against the default Runtime.",
+      "defaultStable": "Default (stable)",
+      "defaultBeta": "Default (beta)",
+      "overrideActive": "An emergency CLI override ({version}) is active and takes precedence over catalog resolution.",
+      "tenantsTitle": "Active tenant resolution",
+      "noTenants": "No active tenants yet.",
+      "tenant": "Tenant",
+      "channel": "Channel",
+      "range": "Tenant range",
+      "upgradePolicy": "Upgrade policy",
+      "resolved": "Resolved version",
+      "sources": {
+        "version": "Managed",
+        "image": "Image CLI",
+        "override": "Override",
+        "fallback_image": "Fallback image",
+        "none": "None"
+      },
+      "warnings": {
+        "no_compatible_version": "Empty intersection — no version satisfies all constraints"
+      }
+    },
+    "overrides": {
+      "title": "Emergency CLI overrides (highest priority)",
+      "description": "Reserved for CVE or urgent hotfixes; overrides catalog version resolution until blocked or deleted."
+    },
+    "validation": {
+      "semver": "Version must be valid SemVer (e.g. 2.1.340 or 2.2.0-beta.1)"
+    },
     "block": "Block",
     "blockTitle": "Block version {version}",
-    "blockDescription": "A blocked version can no longer be selected, and instances using it are asked to upgrade. Tenant admins will see the reason",
+    "blockDescription": "Blocking is irreversible and immediately prevents all instances from using this version. Enter a reason shown to tenant admins.",
     "done": {
       "verify": "Marked as verified",
       "stable": "Published to stable",
       "beta": "Published to beta",
-      "deprecate": "Deprecated",
+      "deprecate": "Version {version} taken offline",
       "block": "Version {version} blocked"
     },
     "confirm": {
       "stableTitle": "Publish {name} {version} to stable?",
-      "stableDescription": "All tenants tracking the stable channel will receive this version.",
+      "stableDescription": "New instances tracking stable will select the highest SemVer version within their allowed range.",
       "betaTitle": "Publish {name} {version} to beta?",
-      "betaDescription": "Tenants tracking the beta channel will receive this version.",
-      "deprecateTitle": "Deprecate {name} {version}?",
-      "deprecateDescription": "New instances will no longer pick this version by default. Running instances are unaffected."
+      "betaDescription": "Tenants tracking the beta channel will see this version.",
+      "deprecateTitle": "Take {name} {version} offline?",
+      "deprecateDescription": "This version immediately exits the candidate set. Tenants and instances on it will re-resolve to another valid version on next start. You can republish it later to restore."
     },
     "acpInfo": "ACP registry {registry} · model provider {provider} · auth method {auth}",
     "acpTenantEnable": "Enabled per tenant by tenant admins",
     "addAcpVersionDescription": "ACP agent versions must pin their packages; instances install them by package and digest. New versions start unverified and can be published to a channel once verified",
     "packages": {
       "distribution": "Distribution",
+      "optionalToggle": "Attach Channel C package (for managed version delivery)",
+      "optionalToggleHelp": "Pin the npm spec and sha512 integrity (or binary URL and sha256) so instances in managed mode can install this version.",
+      "platformCount": "{count} platform integrity pins",
       "npm": "npm package",
       "binary": "Binary",
       "npmSpec": "npm spec",
@@ -286,7 +364,9 @@
     },
     "cliOverrides": {
       "title": "Runtime CLI overrides",
-      "description": "Register emergency or long-tail CLI overrides for all target types. The latest published override per driver is distributed to instances.",
+      "description": "Register emergency or long-tail CLI overrides for all target types. The highest SemVer published override per driver is distributed to instances.",
+      "readOnlyBanner": "CLI override management has moved into each agent's tab under Agent Catalog. This tab remains a read-only overview.",
+      "manageInCatalog": "Manage in Agent Catalog",
       "add": "Add CLI override",
       "addTitle": "Add CLI override",
       "added": "Published CLI override {driver} {version}",

@@ -352,6 +352,14 @@ func (AgentArtifactGCArgs) Kind() string { return "agent_artifact_gc" }
 
 func (AgentArtifactGCArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
 
+const AgentVersionSyncInterval = 6 * time.Hour
+
+type AgentVersionSyncArgs struct{}
+
+func (AgentVersionSyncArgs) Kind() string { return "agent_version_sync" }
+
+func (AgentVersionSyncArgs) InsertOpts() river.InsertOpts { return ImageGCArgs{}.InsertOpts() }
+
 const CapabilitySyncInterval = 15 * time.Minute
 
 // 幂等推送不去重，确保执行期间的新变更不被丢弃。
@@ -780,6 +788,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &agentArtifactSweepWorker{c: c})
 	river.AddWorker(ws, &backendCostSweepWorker{c: c})
 	river.AddWorker(ws, &agentArtifactGCWorker{c: c})
+	river.AddWorker(ws, &agentVersionSyncWorker{c: c})
 	river.AddWorker(ws, &environmentProbeWorker{c: c})
 	river.AddWorker(ws, &environmentBackfillWorker{c: c})
 	river.AddWorker(ws, &alertDeliverWorker{c: c})
@@ -900,6 +909,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(AgentArtifactGCInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return AgentArtifactGCArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(AgentVersionSyncInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return AgentVersionSyncArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EnvironmentBackfillInterval),
@@ -1326,6 +1339,22 @@ func (w *agentArtifactSweepWorker) Work(ctx context.Context, _ *river.Job[AgentA
 
 func (w *agentArtifactSweepWorker) Timeout(*river.Job[AgentArtifactSweepArgs]) time.Duration {
 	return time.Hour
+}
+
+type agentVersionSyncWorker struct {
+	river.WorkerDefaults[AgentVersionSyncArgs]
+	c *Controller
+}
+
+func (w *agentVersionSyncWorker) Work(ctx context.Context, _ *river.Job[AgentVersionSyncArgs]) error {
+	if w.c.agentVersionSync == nil {
+		return nil
+	}
+	return w.c.agentVersionSync.SweepAgentVersions(ctx)
+}
+
+func (w *agentVersionSyncWorker) Timeout(*river.Job[AgentVersionSyncArgs]) time.Duration {
+	return 15 * time.Minute
 }
 
 type imageBuildSweepWorker struct {

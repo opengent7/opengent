@@ -441,7 +441,7 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
           <RuntimeRolloutsSection versions={query.data?.items ?? []} />
         </TabsContent>
         <TabsContent value="cli-overrides" className="pt-4">
-          <RuntimeCliOverridesSection />
+          <RuntimeCliOverridesSection readOnly />
         </TabsContent>
         <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
           <RuntimeRegistrationSettingsCard />

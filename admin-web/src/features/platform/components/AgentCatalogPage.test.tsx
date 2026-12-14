@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,6 +10,7 @@ import { renderWithQueryClient } from "~/test/render";
 
 type Agent = components["schemas"]["AgentDefinition"];
 type Runtime = components["schemas"]["RuntimeVersion"];
+type Preview = components["schemas"]["AgentVersionResolutionPreview"];
 
 const CLAUDE: Agent = {
   id: "agt_claude",
@@ -18,6 +19,13 @@ const CLAUDE: Agent = {
   display_name: "Claude Code",
   t3_provider: "claudeAgent",
   executable: "claude",
+  npm_package: "@anthropic-ai/claude-code",
+  version_policy: {
+    range: ">=2.1.300 <3.0.0",
+    auto_discover: true,
+    auto_publish: "beta",
+    cooldown_hours: 48,
+  },
   env_requirements: [],
   auth_methods: ["api_key"],
   enabled_by_default: true,
@@ -35,6 +43,7 @@ const QWEN: Agent = {
     model_provider_type: "openai",
     wrapper: "qwen",
   },
+  npm_package: "@qwen-code/qwen-code",
   display_name: "Qwen Code",
   t3_provider: "acpRegistry",
   executable: "qwen",
@@ -60,21 +69,50 @@ const DEFAULT_RUNTIME: Runtime = {
   created_at: "2026-12-08T08:00:00Z",
 };
 
+const DEFAULT_PREVIEW: Preview = {
+  agent_key: "claude-code",
+  runtime_version: "v0.1.15",
+  image_version: "2.1.300",
+  platform_range: ">=2.1.300 <3.0.0",
+  default_stable: { version: "2.1.340", source: "version" },
+  default_beta: { version: "2.1.350-beta.1", source: "version" },
+  tenants: [
+    {
+      tenant_id: "tnt_acme",
+      tenant_slug: "acme",
+      tenant_name: "Acme",
+      channel: "stable",
+      version_range: ">=2.1.300 <2.1.340",
+      upgrade_policy: "keep",
+      resolved_version: "2.1.300",
+      source: "image",
+    },
+  ],
+};
+
 afterEach(() => vi.restoreAllMocks());
 
 function mockCatalog(overrides?: {
   runtimes?: Runtime[];
+  cliSource?: components["schemas"]["AgentPackageSettings"]["cli_source"];
   claudeVersions?: components["schemas"]["AgentVersion"][];
+  preview?: Preview;
 }) {
   vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
   vi.spyOn(api.runtimes, "list").mockResolvedValue({
     items: overrides?.runtimes ?? [DEFAULT_RUNTIME],
   });
-  vi.spyOn(api.platform, "getProviderPolicy").mockResolvedValue({
-    allow_personal_provider_login: false,
-    allowed_personal_login_drivers: [],
+  vi.spyOn(api.platform, "getAgentPackageSettings").mockResolvedValue({
+    cli_source: overrides?.cliSource ?? "image",
+    auto_fetch_on_publish: false,
+    start_wait: "bounded",
+    start_wait_seconds: 180,
+    fail_on_noncompliant_image: false,
   });
-  vi.spyOn(api.providers, "listDefinitions").mockResolvedValue({ items: [] });
+  vi.spyOn(api.platform, "listRuntimeCliOverrides").mockResolvedValue({ items: [] });
+  vi.spyOn(api.agents, "previewVersionResolution").mockResolvedValue(
+    overrides?.preview ?? DEFAULT_PREVIEW,
+  );
   vi.spyOn(api.agents, "listVersions").mockImplementation((async (opts: {
     path: { agent: string };
   }) => ({
@@ -83,33 +121,109 @@ function mockCatalog(overrides?: {
 }
 
 describe("AgentCatalogPage", () => {
-  it("removes the dead enabled_by_default switch, shows default Runtime preinstalled CLI versions, and collapses legacy tables", async () => {
+  it("renders per-Agent tabs, delivery mode switch, version policy, live preview, and switches tabs", async () => {
     mockCatalog();
+    const onSelectAgent = vi.fn();
     const user = userEvent.setup();
-    renderWithQueryClient(<AgentCatalogPage />);
+    renderWithQueryClient(<AgentCatalogPage onSelectAgent={onSelectAgent} />);
 
+    // Default tab is the first agent (Claude Code)
+    expect(await screen.findByTestId("agent-tab-claude-code")).toBeVisible();
     expect(
-      await screen.findByText(
+      screen.getByText(
         i18n.t("platform:agents.preinstalledFromDefault", {
           runtime: "v0.1.15",
           version: "2.1.300",
         }),
       ),
     ).toBeVisible();
-    // Dead enabled_by_default switch and deprecated Channel B card are absent; D-129 platform switch now lives in Platform Settings > Security.
-    expect(screen.queryByTestId("platform-provider-policy-card")).toBeNull();
-    expect(screen.queryByTestId("agent-package-settings-card")).toBeNull();
-    expect(screen.queryAllByRole("switch")).toHaveLength(0);
-    // ACP agent (qwen-code) keeps its Add version button visible; builtin (claude-code) collapses its empty legacy table.
-    expect(
-      screen.getAllByRole("button", { name: i18n.t("platform:agents.addVersion") }),
-    ).toHaveLength(1);
+    // Live resolution preview displays resolved versions and tenant breakdown
+    expect(await screen.findByText("2.1.340")).toBeVisible();
+    expect(screen.getByText("Acme")).toBeVisible();
+
+    // Switch to Qwen Code tab
+    await user.click(screen.getByRole("tab", { name: /Qwen Code/ }));
+    expect(onSelectAgent).toHaveBeenCalledWith("qwen-code");
+    expect(await screen.findByTestId("agent-tab-qwen-code")).toBeVisible();
+  });
+
+  it("saves version policy and triggers manual upstream sync", async () => {
+    mockCatalog();
+    const updateAgent = vi.spyOn(api.agents, "update").mockResolvedValue(CLAUDE);
+    const syncSpy = vi.spyOn(api.agents, "syncUpstreamVersions").mockResolvedValue({
+      agent_key: "claude-code",
+      npm_package: "@anthropic-ai/claude-code",
+      discovered: ["2.1.345"],
+      published: [],
+      skipped_count: 10,
+      checked_at: "2026-12-14T10:00:00Z",
+    });
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    const policyCard = await screen.findByTestId("agent-policy-claude-code");
+    const rangeInput = within(policyCard).getByLabelText(i18n.t("platform:agents.policy.range"));
+    await user.clear(rangeInput);
+    await user.type(rangeInput, ">=2.1.310 <3.0.0");
 
     await user.click(
-      screen.getByRole("button", { name: i18n.t("platform:agents.legacyVersionsToggle") }),
+      within(policyCard).getByRole("button", { name: i18n.t("platform:agents.policy.save") }),
     );
+    await waitFor(() =>
+      expect(updateAgent).toHaveBeenCalledWith({
+        path: { agent: "claude-code" },
+        body: {
+          version_policy: {
+            range: ">=2.1.310 <3.0.0",
+            auto_discover: true,
+            auto_publish: "beta",
+            cooldown_hours: 48,
+          },
+        },
+      }),
+    );
+
+    await user.click(
+      within(policyCard).getByRole("button", { name: i18n.t("platform:agents.policy.syncNow") }),
+    );
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledWith({ path: { agent: "claude-code" } }));
+  });
+
+  it("switches CLI delivery mode to managed and validates SemVer in AddVersionDialog", async () => {
+    mockCatalog({ cliSource: "image" });
+    const updateSettings = vi.spyOn(api.platform, "updateAgentPackageSettings").mockResolvedValue({
+      cli_source: "managed",
+      auto_fetch_on_publish: false,
+      start_wait: "bounded",
+      start_wait_seconds: 180,
+      fail_on_noncompliant_image: false,
+    });
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    const deliveryCard = await screen.findByTestId("agent-cli-delivery-card");
+    const modeSelect = await within(deliveryCard).findByRole("combobox", {
+      name: i18n.t("platform:agents.cliSource.mode"),
+    });
+    await user.click(modeSelect);
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("platform:agents.cliSource.modes.managed"),
+      }),
+    );
+    await waitFor(() =>
+      expect(updateSettings).toHaveBeenCalledWith({
+        body: expect.objectContaining({ cli_source: "managed", auto_fetch_on_publish: false }),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: i18n.t("platform:agents.addVersion") }));
+    const dialog = await screen.findByRole("dialog");
+    const verInput = within(dialog).getByLabelText(i18n.t("agents:fields.version"));
+    await user.type(verInput, "nightly");
+    expect(within(dialog).getByText(i18n.t("platform:agents.validation.semver"))).toBeVisible();
     expect(
-      screen.getAllByRole("button", { name: i18n.t("platform:agents.addVersion") }),
-    ).toHaveLength(2);
+      within(dialog).getByRole("button", { name: i18n.t("common:actions.add") }),
+    ).toBeDisabled();
   });
 });

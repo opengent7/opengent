@@ -166,13 +166,13 @@ func TestNewRuntimeRolloutViewConvertsTimes(t *testing.T) {
 
 func TestTenantAgentViewUpdatedAt(t *testing.T) {
 	a := sqlc.AgentDefinition{ID: "agt_1", Key: "claude-code", Kind: domain.AgentKindBuiltin}
-	v, err := tenantAgentView(a, sqlc.TenantAgent{}, false, nil, nil)
+	v, err := tenantAgentView(a, sqlc.TenantAgent{}, false, nil, nil, runtimeVersionContext{}, "")
 	require.NoError(t, err)
 	assert.Nil(t, v.UpdatedAt)
 	assert.Equal(t, "claude-code", v.Agent.Key)
 
 	updated := catalogViewTime(3)
-	v, err = tenantAgentView(a, sqlc.TenantAgent{Enabled: true, Channel: "beta", UpdatedAt: updated}, true, nil, nil)
+	v, err = tenantAgentView(a, sqlc.TenantAgent{Enabled: true, Channel: "beta", UpdatedAt: updated}, true, nil, nil, runtimeVersionContext{}, "")
 	require.NoError(t, err)
 	assertUTC(t, updated, v.UpdatedAt)
 	assert.Equal(t, "beta", v.Channel)

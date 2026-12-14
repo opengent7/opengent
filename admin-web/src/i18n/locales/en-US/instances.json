@@ -276,6 +276,20 @@
       "file": "File"
     }
   },
+  "agentVersions": {
+    "title": "Agent CLI versions",
+    "description": "Shows each agent version retained by this instance and the latest compatible version allowed by policy. Upgrades take effect on next start, wake, or restart.",
+    "resolved": "Retained",
+    "latest": "Latest available",
+    "upgradeAvailable": "Upgrade available",
+    "upToDate": "Up to date",
+    "notStarted": "Resolves on first start",
+    "upgradeOne": "Upgrade",
+    "upgradeAll": "Upgrade all",
+    "upgraded": "Scheduled Agent version upgrade on next start",
+    "upgradedOne": "Scheduled {name} upgrade on next start",
+    "empty": "No managed agent version information available."
+  },
   "desired": {
     "hibernated": "Hibernated",
     "running": "Running",

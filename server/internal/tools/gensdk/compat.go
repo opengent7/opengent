@@ -129,6 +129,10 @@ var extendedOperationPrefixes = []string{
 	"CancelModelGatewayDeviceSignin",
 	"CompleteModelGatewayDeviceSigninCallback",
 	"RefreshModelGatewayAccountUsage",
+	"PreviewAgentVersionResolution",
+	"SyncAgentUpstreamVersions",
+	"UpgradeTenantAgentInstances",
+	"UpgradeInstanceAgentVersions",
 }
 
 func isExtendedRawMethod(name string) bool {

@@ -146,3 +146,14 @@ export const instanceSecretBindingsQuery = (tenant: string, id: string) =>
         signal,
       }),
   });
+
+export const instanceAgentVersionsQuery = (tenant: string, id: string) =>
+  queryOptions({
+    queryKey: [...instanceKeys.detail(tenant, id), "agent-versions"] as const,
+    queryFn: ({ signal }) =>
+      api.instances.getAgentVersions({
+        path: { instance: id },
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
+  });

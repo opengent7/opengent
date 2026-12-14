@@ -26,12 +26,77 @@ func (a *API) GetAgent(ctx context.Context, req gen.GetAgentRequestObject) (gen.
 
 func (a *API) UpdateAgent(ctx context.Context, req gen.UpdateAgentRequestObject) (gen.UpdateAgentResponseObject, error) {
 	ag, err := requireBody(req.Body, func(b *gen.UpdateAgentRequest) (service.AgentView, error) {
-		return a.Catalog.UpdateAgent(ctx, req.Agent, service.AgentUpdate{DisplayName: b.DisplayName, EnabledByDefault: b.EnabledByDefault})
+		var vp *domain.AgentVersionPolicyUpdate
+		if b.VersionPolicy != nil {
+			vp = &domain.AgentVersionPolicyUpdate{
+				Range:         b.VersionPolicy.Range,
+				AutoDiscover:  b.VersionPolicy.AutoDiscover,
+				AutoPublish:   strPtr(b.VersionPolicy.AutoPublish),
+				CooldownHours: b.VersionPolicy.CooldownHours,
+			}
+		}
+		return a.Catalog.UpdateAgent(ctx, req.Agent, service.AgentUpdate{
+			DisplayName:      b.DisplayName,
+			EnabledByDefault: b.EnabledByDefault,
+			VersionPolicy:    vp,
+		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.UpdateAgent200JSONResponse(agentDTO(ag)), nil
+}
+
+func (a *API) PreviewAgentVersionResolution(ctx context.Context, req gen.PreviewAgentVersionResolutionRequestObject) (gen.PreviewAgentVersionResolutionResponseObject, error) {
+	p, err := a.Catalog.PreviewAgentVersionResolution(ctx, req.Agent, req.Params.Range, deref(strPtr(req.Params.Channel)))
+	if err != nil {
+		return nil, err
+	}
+	outcomeDTO := func(o service.AgentVersionResolutionOutcome) gen.AgentVersionResolutionOutcome {
+		return gen.AgentVersionResolutionOutcome{
+			Version: optStr(o.Version),
+			Source:  gen.AgentVersionResolutionOutcomeSource(o.Source),
+			Warning: optStr(o.Warning),
+		}
+	}
+	return gen.PreviewAgentVersionResolution200JSONResponse{
+		AgentKey:        p.AgentKey,
+		RuntimeVersion:  p.RuntimeVersion,
+		ImageVersion:    optStr(p.ImageVersion),
+		PlatformRange:   p.PlatformRange,
+		OverrideVersion: optStr(p.OverrideVersion),
+		DefaultStable:   outcomeDTO(p.DefaultStable),
+		DefaultBeta:     outcomeDTO(p.DefaultBeta),
+		Tenants: mapSlice(p.Tenants, func(t service.AgentTenantResolutionPreview) gen.AgentTenantResolutionPreview {
+			return gen.AgentTenantResolutionPreview{
+				TenantId:        t.TenantID,
+				TenantSlug:      t.TenantSlug,
+				TenantName:      t.TenantName,
+				Channel:         gen.AgentTenantResolutionPreviewChannel(t.Channel),
+				VersionRange:    t.VersionRange,
+				PinnedVersion:   optStr(t.PinnedVersion),
+				UpgradePolicy:   gen.AgentTenantResolutionPreviewUpgradePolicy(t.UpgradePolicy),
+				ResolvedVersion: optStr(t.ResolvedVersion),
+				Source:          gen.AgentTenantResolutionPreviewSource(t.Source),
+				Warning:         optStr(t.Warning),
+			}
+		}),
+	}, nil
+}
+
+func (a *API) SyncAgentUpstreamVersions(ctx context.Context, req gen.SyncAgentUpstreamVersionsRequestObject) (gen.SyncAgentUpstreamVersionsResponseObject, error) {
+	res, err := a.Catalog.SyncAgentUpstreamVersions(ctx, req.Agent)
+	if err != nil {
+		return nil, err
+	}
+	return gen.SyncAgentUpstreamVersions200JSONResponse{
+		AgentKey:     res.AgentKey,
+		NpmPackage:   res.NPMPackage,
+		Discovered:   res.Discovered,
+		Published:    res.Published,
+		SkippedCount: res.SkippedCount,
+		CheckedAt:    res.CheckedAt,
+	}, nil
 }
 
 func (a *API) ListAgentVersions(ctx context.Context, req gen.ListAgentVersionsRequestObject) (gen.ListAgentVersionsResponseObject, error) {
@@ -66,12 +131,24 @@ func (a *API) UpdateTenantAgent(ctx context.Context, req gen.UpdateTenantAgentRe
 	v, err := requireBody(req.Body, func(b *gen.UpdateTenantAgentRequest) (service.TenantAgentView, error) {
 		return a.Catalog.UpdateTenantAgent(ctx, req.Agent, service.TenantAgentUpdate{
 			Enabled: b.Enabled, PinnedVersion: b.PinnedVersion, Channel: strPtr(b.Channel),
+			VersionRange: b.VersionRange, UpgradePolicy: strPtr(b.UpgradePolicy),
 		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.UpdateTenantAgent200JSONResponse(tenantAgentDTO(v)), nil
+}
+
+func (a *API) UpgradeTenantAgentInstances(ctx context.Context, req gen.UpgradeTenantAgentInstancesRequestObject) (gen.UpgradeTenantAgentInstancesResponseObject, error) {
+	res, err := a.Catalog.UpgradeTenantAgentInstances(ctx, req.Agent)
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpgradeTenantAgentInstances200JSONResponse{
+		AgentKey:          res.AgentKey,
+		AffectedInstances: res.AffectedInstances,
+	}, nil
 }
 
 func (a *API) VerifyAgentVersion(ctx context.Context, req gen.VerifyAgentVersionRequestObject) (gen.VerifyAgentVersionResponseObject, error) {
@@ -253,9 +330,17 @@ func (a *API) changeRuntime(ctx context.Context, ref, op, reason string, force .
 }
 
 func agentDTO(a service.AgentView) gen.AgentDefinition {
+	vp := a.VersionPolicy
 	out := gen.AgentDefinition{
 		Id: a.ID, Key: a.Key, Kind: gen.AgentDefinitionKind(a.Kind), DisplayName: a.DisplayName, T3Provider: a.T3Provider,
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
+		NpmPackage: optStr(a.NPMPackage),
+		VersionPolicy: &gen.AgentVersionPolicy{
+			Range:         &vp.Range,
+			AutoDiscover:  &vp.AutoDiscover,
+			AutoPublish:   ptr(gen.AgentVersionPolicyAutoPublish(vp.AutoPublish)),
+			CooldownHours: &vp.CooldownHours,
+		},
 	}
 	if spec := a.ACP; spec != nil {
 		out.Acp = &gen.AgentACPSpec{
@@ -270,6 +355,11 @@ func tenantAgentDTO(v service.TenantAgentView) gen.TenantAgent {
 	return gen.TenantAgent{
 		AgentKey: v.Agent.Key, Kind: gen.TenantAgentKind(v.Agent.Kind), DisplayName: v.Agent.DisplayName, Enabled: v.Enabled,
 		PinnedVersion: optStr(v.PinnedVersion), EffectiveVersion: optStr(v.EffectiveVersion),
+		EffectiveSource:      optEnum[gen.TenantAgentEffectiveSource](v.EffectiveSource),
+		VersionRange:         optStr(v.VersionRange),
+		UpgradePolicy:        optEnum[gen.TenantAgentUpgradePolicy](v.UpgradePolicy),
+		PlatformRange:        optStr(v.PlatformRange),
+		ImageVersion:         optStr(v.ImageVersion),
 		RequiredProviderType: optStr(v.RequiredProviderType), ProviderAvailable: v.ProviderAvailable,
 		Channel: optEnum[gen.TenantAgentChannel](v.Channel), UpdatedAt: v.UpdatedAt,
 	}
@@ -313,6 +403,17 @@ func packagesFromDTO(in *gen.AgentPackages) domain.AgentPackages {
 		return domain.AgentPackages{}
 	}
 	out := domain.AgentPackages{NPM: deref(in.Npm), Integrity: deref(in.Integrity)}
+	if in.PlatformPackages != nil && len(*in.PlatformPackages) > 0 {
+		out.PlatformPackages = make(map[string][]domain.PlatformNPMPackage, len(*in.PlatformPackages))
+		for platform, list := range *in.PlatformPackages {
+			for _, item := range list {
+				out.PlatformPackages[platform] = append(out.PlatformPackages[platform], domain.PlatformNPMPackage{
+					NPM:       item.Npm,
+					Integrity: item.Integrity,
+				})
+			}
+		}
+	}
 	if in.Binary != nil && len(*in.Binary) > 0 {
 		out.Binary = make(map[string]domain.BinaryPackage, len(*in.Binary))
 		for platform, b := range *in.Binary {
@@ -327,6 +428,18 @@ func packagesDTO(p domain.AgentPackages) *gen.AgentPackages {
 		return nil
 	}
 	out := &gen.AgentPackages{Npm: optStr(p.NPM), Integrity: optStr(p.Integrity)}
+	if len(p.PlatformPackages) > 0 {
+		pp := make(map[string][]gen.AgentPlatformNpmPackage, len(p.PlatformPackages))
+		for platform, list := range p.PlatformPackages {
+			for _, item := range list {
+				pp[platform] = append(pp[platform], gen.AgentPlatformNpmPackage{
+					Npm:       item.NPM,
+					Integrity: item.Integrity,
+				})
+			}
+		}
+		out.PlatformPackages = &pp
+	}
 	if len(p.Binary) > 0 {
 		bin := make(map[string]gen.AgentBinaryPackage, len(p.Binary))
 		for platform, b := range p.Binary {
@@ -342,6 +455,7 @@ func agentVersionDTO(v service.AgentVersionView) gen.AgentVersion {
 		Id: v.ID, AgentKey: v.AgentKey, Version: v.Version, Status: gen.AgentVersionStatus(v.Status),
 		CompatibleRuntime: v.CompatibleRuntime, BlockedReason: v.BlockedReason, CreatedAt: v.CreatedAt,
 		Packages: packagesDTO(v.Packages), ReleasedAt: v.ReleasedAt,
+		UpstreamPublishedAt: v.UpstreamPublishedAt, SemverValid: &v.SemverValid,
 		Channel: optEnum[gen.AgentVersionChannel](v.Channel), Artifacts: optSlice(mapSlice(v.Artifacts, agentArtifactDTO)),
 	}
 }

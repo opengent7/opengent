@@ -95,10 +95,16 @@ type CLIOverride struct {
 }
 
 type ACPPackage struct {
-	NPM       string                       `json:"npm,omitempty"`
-	Integrity string                       `json:"integrity,omitempty"`
-	Registry  string                       `json:"registry,omitempty"`
-	Binary    map[string]ACPBinaryArtifact `json:"binary,omitempty"`
+	NPM              string                       `json:"npm,omitempty"`
+	Integrity        string                       `json:"integrity,omitempty"`
+	PlatformPackages map[string][]ACPPlatformNPM  `json:"platform_packages,omitempty"`
+	Registry         string                       `json:"registry,omitempty"`
+	Binary           map[string]ACPBinaryArtifact `json:"binary,omitempty"`
+}
+
+type ACPPlatformNPM struct {
+	NPM       string `json:"npm"`
+	Integrity string `json:"integrity"`
 }
 
 type ACPBinaryArtifact struct {

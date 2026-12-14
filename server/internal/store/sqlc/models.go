@@ -100,6 +100,7 @@ type AgentDefinition struct {
 	UpdatedAt        pgtype.Timestamptz
 	Kind             string
 	Acp              []byte
+	VersionPolicy    []byte
 }
 
 type AgentInstance struct {
@@ -172,6 +173,7 @@ type AgentInstance struct {
 	RuntimeRunOpID                pgtype.Text
 	LastEnsureOpID                pgtype.Text
 	DataClass                     string
+	ResolvedAgentVersions         []byte
 }
 
 type AgentPlugin struct {
@@ -208,18 +210,19 @@ type AgentPluginVersion struct {
 }
 
 type AgentVersion struct {
-	ID                string
-	AgentID           string
-	Version           string
-	Status            string
-	Channel           pgtype.Text
-	Packages          []byte
-	CompatibleRuntime string
-	Verification      []byte
-	ReleasedAt        pgtype.Timestamptz
-	BlockedReason     string
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
+	ID                  string
+	AgentID             string
+	Version             string
+	Status              string
+	Channel             pgtype.Text
+	Packages            []byte
+	CompatibleRuntime   string
+	Verification        []byte
+	ReleasedAt          pgtype.Timestamptz
+	BlockedReason       string
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	UpstreamPublishedAt pgtype.Timestamptz
 }
 
 type AlertChannel struct {
@@ -2213,6 +2216,8 @@ type TenantAgent struct {
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 	Channel         string
+	VersionRange    string
+	UpgradePolicy   string
 }
 
 type TenantDomain struct {

@@ -20,7 +20,7 @@
     "testing": "Testing",
     "verified": "Verified",
     "published": "Published",
-    "deprecated": "Deprecated",
+    "deprecated": "Offline",
     "blocked": "Blocked"
   },
   "channels": {
@@ -42,7 +42,32 @@
     },
     "channel": "Channel",
     "followChannel": "Follow the channel",
-    "builtinHint": "When the platform's Agent CLI source is \"packages\", instances use {version} (a blocked pinned version falls back to the channel's recommended version); otherwise they use the version preinstalled in the Runtime image."
+    "builtinHint": "When the platform's Agent CLI delivery mode is \"managed\" or \"packages\", instances resolve to {version} within allowed ranges (blocked or offline pins re-resolve); otherwise they use the version preinstalled in the Runtime image.",
+    "versionRange": "Tenant version range (SemVer)",
+    "versionRangePlaceholder": ">=2.1.300 <2.2.0",
+    "versionRangeHelp": "Narrows the platform range; enter =x.y.z to pin an exact version, or leave blank to follow the platform range.",
+    "saveRange": "Save range",
+    "clearRange": "Clear range",
+    "upgradePolicy": "Instance upgrade policy",
+    "upgradePolicies": {
+      "keep": "Keep existing instance version (default)",
+      "follow_latest": "Follow latest version on each start"
+    },
+    "platformRange": "Platform range: {range}",
+    "platformRangeUnrestricted": "Unrestricted",
+    "imageVersion": "Default Runtime image CLI: {version}",
+    "upgradeInstances": "Upgrade existing instances",
+    "upgradeInstancesTitle": "Upgrade existing instances for {name}?",
+    "upgradeInstancesDescription": "Clears retained {name} versions for instances in this tenant so they resolve to the highest compatible version on next start, wake, or restart (running sessions are not interrupted).",
+    "upgradeInstancesDone": "{count, plural, one {Scheduled # instance} other {Scheduled # instances}} to upgrade {name} on next start",
+    "upgradeInstancesNone": "No existing instances have retained versions to upgrade",
+    "sources": {
+      "version": "Managed",
+      "image": "Image CLI",
+      "override": "Override",
+      "fallback_image": "Fallback image",
+      "none": "None"
+    }
   },
   "providers": {
     "title": "AI Providers & Model Policy",

@@ -276,6 +276,20 @@
       "file": "文件"
     }
   },
+  "agentVersions": {
+    "title": "Agent CLI 版本",
+    "description": "展示该实例保留的 Agent 版本与当前策略范围内的最大可用版本。点击升级后将在下次启动、唤醒或重启时生效。",
+    "resolved": "当前保留",
+    "latest": "最新可用",
+    "upgradeAvailable": "可升级",
+    "upToDate": "已是最新",
+    "notStarted": "首次启动时解析",
+    "upgradeOne": "升级",
+    "upgradeAll": "全部升级",
+    "upgraded": "已安排在下次启动时升级 Agent 版本",
+    "upgradedOne": "已安排在下次启动时升级 {name}",
+    "empty": "暂无可管理的 Agent 版本信息。"
+  },
   "desired": {
     "hibernated": "休眠",
     "running": "运行",

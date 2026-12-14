@@ -1810,6 +1810,57 @@ export interface paths {
     patch: operations["updateAgent"];
     trace?: never;
   };
+  "/agents/{agent}/resolution-preview": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 预览 Agent 版本解析结果
+     * @description 超级管理员只读预览（D-146）。基于当前默认 Runtime 的预装版本、已发布版本与紧急 CLI 覆盖，预览默认通道与各活跃租户
+     *     最终会解析到的版本。可通过查询参数 `range` / `channel` 实时试算尚未保存的平台版本范围。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    get: operations["previewAgentVersionResolution"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/agents/{agent}:sync-upstream": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 立即从上游同步 Agent 版本
+     * @description 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 查询该 Agent 的上游版本元数据，登记落在平台版本范围内、
+     *     合法 semver、未在 npm 标记 deprecated 且具 sha512 `dist.integrity` 的新版本（同时记录 `linux-x64` / `linux-arm64`
+     *     平台 `optionalDependencies` 的 sha512 摘要）；若配置了 `auto_publish` 且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。
+     *     仅支持 npm 来源的 Agent（纯二进制驱动请手工登记）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+     */
+    post: operations["syncAgentUpstreamVersions"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/agents/{agent}/versions": {
     parameters: {
       query?: never;
@@ -1822,15 +1873,16 @@ export interface paths {
     };
     /**
      * Agent 版本列表
-     * @description 所有已登录用户可读，按创建时间倒序。错误码：`NOT_FOUND`。
+     * @description 所有已登录用户可读，按 semver 版本号倒序排列（历史非 semver 记录排在末尾）。错误码：`NOT_FOUND`。
      */
     get: operations["listAgentVersions"];
     put?: never;
     /**
      * 手动添加版本
-     * @description 超级管理员，新版本状态为 `discovered`。内置 Agent 的 CLI 预装在 Runtime 镜像里，这里只登记版本，不接受 `packages`；
-     *     ACP Agent（`kind=acp`）的版本必须用 `packages` 固定制品（npm 规格与 `dist.integrity`，或 binary 下载地址与 sha256），
-     *     之后沿用 verify → publish → block 流程。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含制品校验失败）、`CONFLICT`。
+     * @description 超级管理员，新版本状态为 `discovered`（D-146）。新登记的版本号必须是合法 semver。
+     *     内置 Agent 在 `cli_source=managed` 模式下可附带 `packages`（npm 规格与 `dist.integrity`，可选平台原生依赖 sha512，或 binary 下载地址与 sha256），
+     *     省略时仅登记版本号；ACP Agent（`kind=acp`）必须固定 `packages`。之后沿用 verify → publish → deprecate（下线）/ block 流程。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`（含 semver 或制品校验失败）、`CONFLICT`。
      */
     post: operations["createAgentVersion"];
     delete?: never;
@@ -1901,8 +1953,9 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * 弃用版本
-     * @description 超级管理员。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
+     * 下线（弃用）版本
+     * @description 超级管理员（D-146）。将已发布的版本下线：该版本立即退出候选集合，固定或停留在该版本上的租户与实例在下次启动时自动重新解析；
+     *     可随时重新调用 `publishAgentVersion` 恢复。错误码：`PERMISSION_DENIED`（非超级管理员）、`NOT_FOUND`、`INVALID_STATE`（当前状态不允许）。
      */
     post: operations["deprecateAgentVersion"];
     delete?: never;
@@ -2213,6 +2266,34 @@ export interface paths {
      *     Agent、ACP Agent 选择通道、版本未发布）。
      */
     patch: operations["updateTenantAgent"];
+    trace?: never;
+  };
+  "/tenant-agents/{agent}:upgrade-instances": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 批量升级租户实例的 Agent 版本
+     * @description 租户管理员，写审计（D-146）。清除本租户所有持久实例中该 Agent 的已保留版本记录（`resolved_agent_versions`），
+     *     使这些实例在下次启动、唤醒或重启时按当前有效范围重新解析至最大可用版本号。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户或 Agent）。
+     */
+    post: operations["upgradeTenantAgentInstances"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   "/agent-package-policy": {
@@ -4495,6 +4576,33 @@ export interface paths {
      */
     put: operations["setInstanceAgentVersions"];
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/instances/{instance}/agent-versions:upgrade": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 将实例保留的 Agent 版本升级到最新
+     * @description 所有者、所在项目的项目管理员或租户管理员，写审计（D-146）。清除该实例已保留的 Agent 版本记录（`resolved_agent_versions`），
+     *     指定 `agent_keys` 时仅清除对应 Agent，省略或为空时清除全部 Agent；实例在下次启动、唤醒或重启时按当前有效版本范围重新解析至最大版本号。
+     *     错误码：`INVALID_ARGUMENT`、`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（删除中或已清除）。
+     */
+    post: operations["upgradeInstanceAgentVersions"];
     delete?: never;
     options?: never;
     head?: never;
@@ -11575,6 +11683,77 @@ export interface components {
        * @description 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
        */
       enabled_by_default: boolean;
+      /** @description 该 Agent 对应的上游 npm 包名（来自内置来源或 ACP 规格）；非 npm 分发时省略 */
+      readonly npm_package?: string;
+      version_policy?: components["schemas"]["AgentVersionPolicy"];
+    };
+    /** @description 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。 */
+    AgentVersionPolicy: {
+      /** @description 平台级 semver 版本范围约束（如 `>=2.1.300 <3.0.0`），同时限定上游自动发现与发布的范围；留空表示不限 */
+      range?: string;
+      /** @description 是否定期从上游 npm registry 自动发现并登记范围内的新版本（默认 false） */
+      auto_discover?: boolean;
+      /**
+       * @description 满足冷却期后自动发布新版本的目标通道（默认 off）
+       * @enum {string}
+       */
+      auto_publish?: "off" | "beta" | "stable";
+      /** @description 自动发布前的上游冷却时长（小时，默认 48） */
+      cooldown_hours?: number;
+    };
+    AgentVersionResolutionOutcome: {
+      /** @description 解析出的版本号；无可用版本时省略 */
+      version?: string;
+      /**
+       * @description 版本来源：`version`（目录已发布版本）、`image`（Runtime 镜像预装）、`override`（通道 C 紧急覆盖）、`fallback_image`（无匹配回退镜像）、`none`（无可用版本）
+       * @enum {string}
+       */
+      source: "version" | "image" | "override" | "fallback_image" | "none";
+      /** @description 解析告警原因（如 `no_compatible_version`） */
+      warning?: string;
+    };
+    AgentTenantResolutionPreview: {
+      tenant_id: string;
+      tenant_slug: string;
+      tenant_name: string;
+      /** @enum {string} */
+      channel: "stable" | "beta";
+      version_range: string;
+      pinned_version?: string;
+      /** @enum {string} */
+      upgrade_policy: "keep" | "follow_latest";
+      resolved_version?: string;
+      /** @enum {string} */
+      source: "version" | "image" | "override" | "fallback_image" | "none";
+      warning?: string;
+    };
+    AgentVersionResolutionPreview: {
+      agent_key: string;
+      runtime_version: string;
+      image_version?: string;
+      platform_range: string;
+      override_version?: string;
+      default_stable: components["schemas"]["AgentVersionResolutionOutcome"];
+      default_beta: components["schemas"]["AgentVersionResolutionOutcome"];
+      tenants: components["schemas"]["AgentTenantResolutionPreview"][];
+    };
+    AgentUpstreamSyncResult: {
+      agent_key: string;
+      npm_package: string;
+      discovered: string[];
+      published: string[];
+      skipped_count: number;
+      /** Format: date-time */
+      checked_at: string;
+    };
+    UpgradeTenantAgentInstancesResult: {
+      agent_key: string;
+      /** Format: int64 */
+      affected_instances: number;
+    };
+    UpgradeInstanceAgentVersionsRequest: {
+      /** @description 指定要升级的 Agent key 列表；省略或为空表示升级实例的全部 Agent 版本 */
+      agent_keys?: string[];
     };
     UpdateAgentRequest: {
       display_name?: string;
@@ -11583,6 +11762,7 @@ export interface components {
        * @description 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
        */
       enabled_by_default?: boolean;
+      version_policy?: components["schemas"]["AgentVersionPolicy"];
     };
     /** @description ACP 条目的启动与认证约定（只读，由平台预置）。只在 `kind=acp` 时出现。 */
     AgentACPSpec: {
@@ -11620,19 +11800,30 @@ export interface components {
       wrapper: string;
     };
     /**
-     * @description ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
-     *     npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
-     *     binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+     * @description 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
+     *     npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
+     *     可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
+     *     binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
      */
     AgentPackages: {
       /** @example @qwen-code/qwen-code@0.5.0 */
       npm?: string;
       /** @example sha512-AAAA…== */
       integrity?: string;
+      /** @description 按平台（`linux-x64` / `linux-arm64`）记录的 npm 原生可选依赖摘要列表 */
+      platform_packages?: {
+        [key: string]: components["schemas"]["AgentPlatformNpmPackage"][];
+      };
       /** @description 键为 `linux-x64` 或 `linux-arm64` */
       binary?: {
         [key: string]: components["schemas"]["AgentBinaryPackage"];
       };
+    };
+    AgentPlatformNpmPackage: {
+      /** @example @anthropic-ai/claude-code-linux-x64@2.1.340 */
+      npm: string;
+      /** @example sha512-AAAA…== */
+      integrity: string;
     };
     AgentBinaryPackage: {
       /** @description https 下载地址 */
@@ -11656,11 +11847,24 @@ export interface components {
        * @enum {string}
        */
       channel?: "stable" | "beta";
-      /**
-       * @description 实际使用的版本；省略表示当前没有可用版本。ACP Agent：没有已发布的 stable 版本，或固定的版本已被拉黑。内置 Agent：只在平台的
-       *     Agent CLI 来源为 `package` 时使用（否则使用 Runtime 镜像预装的 CLI）；固定的版本被拉黑时退回通道推荐版本
-       */
+      /** @description 实际使用的版本；省略表示当前没有可用版本（D-146 按平台范围、租户范围与通道过滤后的最大 semver 版本，内置 Agent 含默认 Runtime 镜像预装版本）。 */
       effective_version?: string;
+      /**
+       * @description 实际版本来源（只读）
+       * @enum {string}
+       */
+      readonly effective_source?: "version" | "image" | "override" | "fallback_image" | "none";
+      /** @description 租户级 semver 版本范围（在平台范围内进一步收窄；写 `=x.y.z` 即固定版本；留空跟随平台范围） */
+      version_range?: string;
+      /**
+       * @description 实例版本升级策略：`keep`（默认，老实例保留首次解析版本并支持手动升级）或 `follow_latest`（每次启动取最大版本）
+       * @enum {string}
+       */
+      upgrade_policy?: "keep" | "follow_latest";
+      /** @description 平台级版本范围约束（只读） */
+      readonly platform_range?: string;
+      /** @description 当前默认 Runtime 镜像预装的 CLI 版本（只读） */
+      readonly image_version?: string;
       /** @description ACP Agent 所需的模型供应商类型 */
       required_provider_type?: string;
       /** @description 租户是否已配置可供该 Agent 使用的模型来源（开启 `instance_model_gateway` 时检查已发布的对应协议模型路由组，关闭时检查单连接模型供应商；内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现 */
@@ -11671,13 +11875,20 @@ export interface components {
     /** @description 省略的字段不修改。 */
     UpdateTenantAgentRequest: {
       enabled?: boolean;
-      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随通道） */
+      /** @description 固定到已发布的版本；空字符串表示取消固定（跟随范围/通道） */
       pinned_version?: string;
       /**
-       * @description 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+       * @description 内置 Agent 跟随的通道；ACP Agent 不接受
        * @enum {string}
        */
       channel?: "stable" | "beta";
+      /** @description 租户级 semver 版本范围（如 `~2.1` 或 `=2.1.320`）；空字符串表示清除 */
+      version_range?: string;
+      /**
+       * @description 实例版本升级策略：`keep`（保留）或 `follow_latest`（每次启动跟最新）
+       * @enum {string}
+       */
+      upgrade_policy?: "keep" | "follow_latest";
     };
     AgentVersion: {
       id: string;
@@ -11692,6 +11903,13 @@ export interface components {
       compatible_runtime: string;
       /** Format: date-time */
       released_at?: string;
+      /**
+       * Format: date-time
+       * @description 上游 npm registry 报告的发布时间（用于计算自动发布冷却期）
+       */
+      upstream_published_at?: string;
+      /** @description 版本号是否为合法 semver；false 表示历史非 semver 记录，不参与范围解析 */
+      readonly semver_valid?: boolean;
       blocked_reason: string;
       /** Format: date-time */
       created_at: string;
@@ -11722,10 +11940,10 @@ export interface components {
     };
     AgentPackageSettings: {
       /**
-       * @description Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+       * @description Agent CLI 来源：`image` 使用 Runtime 镜像预装的 CLI（默认）；`managed` 按 D-146 版本范围解析并经通道 C 启动期安装（全执行目标通用）；`package` 旧版对象存储挂载制品（已废弃）
        * @enum {string}
        */
-      cli_source: "image" | "package";
+      cli_source: "image" | "package" | "managed";
       /** @description 发布版本时，还没有就绪制品的平台自动拉取 */
       auto_fetch_on_publish: boolean;
       /** @description 设置是否实际生效（只在响应中出现）；false 表示开关为 package 却不起作用，原因见 ineffective_reason */
@@ -11767,10 +11985,10 @@ export interface components {
     /** @description 租户的 Agent 制品策略（待确认第 243、249、250 项）。只读字段只在响应中出现。 */
     TenantAgentPackagePolicy: {
       /**
-       * @description 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / package 只在平台允许覆盖时生效
+       * @description 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / managed / package 只在平台允许覆盖时生效
        * @enum {string}
        */
-      cli_source: "inherit" | "image" | "package";
+      cli_source: "inherit" | "image" | "package" | "managed";
       /** @description 成员可以为自己的实例选择已发布的版本（默认 false） */
       member_version_choice: boolean;
       /**
@@ -11779,14 +11997,14 @@ export interface components {
        */
       compatible_fallback: "inherit" | "enabled" | "disabled";
       /** @enum {string} */
-      readonly platform_cli_source: "image" | "package";
+      readonly platform_cli_source: "image" | "package" | "managed";
       /** @description 平台是否允许租户覆盖 Agent CLI 来源 */
       readonly tenant_override_allowed: boolean;
       /**
        * @description 本租户实例实际使用的 Agent CLI 来源
        * @enum {string}
        */
-      readonly effective_cli_source: "image" | "package";
+      readonly effective_cli_source: "image" | "package" | "managed";
       readonly effective_compatible_fallback: boolean;
       /** @description false 表示实际来源为 package 却不起作用（部署没有配置对象存储），实例使用镜像中的 CLI */
       readonly effective?: boolean;
@@ -11794,13 +12012,17 @@ export interface components {
     /** @description 省略的字段不修改。 */
     UpdateTenantAgentPackagePolicyRequest: {
       /** @enum {string} */
-      cli_source?: "inherit" | "image" | "package";
+      cli_source?: "inherit" | "image" | "package" | "managed";
       member_version_choice?: boolean;
       /** @enum {string} */
       compatible_fallback?: "inherit" | "enabled" | "disabled";
     };
     SetInstanceAgentVersionsRequest: {
       agent_versions: components["schemas"]["InstanceAgentVersions"];
+      /** @description 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号） */
+      readonly resolved_agent_versions?: {
+        [key: string]: string;
+      };
     };
     /** @description 实例可选的 Agent 版本（第 249、321 项，`getInstanceAgentVersions`）。 */
     InstanceAgentVersionChoice: {
@@ -11824,10 +12046,16 @@ export interface components {
       agent_key: string;
       /** @example Claude Code */
       display_name: string;
-      /** @description 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被弃用、拉黑或不再兼容） */
+      /** @description 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被下线、拉黑或不再兼容） */
       selected_version: string;
-      /** @description 不选择时使用的版本（租户的固定版本或通道推荐版本，按租户的不兼容回退设置）；没有可用的发布版本时为空 */
+      /** @description 不选择时使用的版本（按有效范围解析的最大版本）；没有可用的发布版本时为空 */
       default_version: string;
+      /** @description 实例当前已保留的 Agent 版本（`resolved_agent_versions`）；首次启动前为空 */
+      resolved_version?: string;
+      /** @description 当前有效范围内可升级到的最大版本号 */
+      latest_version?: string;
+      /** @description 实例当前保留的版本是否低于范围内最新可用版本 */
+      upgrade_available?: boolean;
       versions: components["schemas"]["InstanceAgentVersionOption"][];
     };
     InstanceAgentVersionOption: {
@@ -11836,10 +12064,10 @@ export interface components {
       channel: "stable" | "beta";
       /** Format: date-time */
       released_at?: string;
-      /** @description 是否已有就绪的制品；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable` */
+      /** @description 是否已有就绪的制品或通道 C 安装包；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable` */
       ready: boolean;
     };
-    /** @description 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。 */
+    /** @description 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。 */
     InstanceAgentVersions: {
       [key: string]: string;
     };
@@ -13051,6 +13279,10 @@ export interface components {
       egress_warning?: components["schemas"]["InstanceEgressWarning"];
       rebuild_warning?: components["schemas"]["InstanceRebuildWarning"];
       agent_versions?: components["schemas"]["InstanceAgentVersions"];
+      /** @description 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号） */
+      readonly resolved_agent_versions?: {
+        [key: string]: string;
+      };
       /** @description 最近一次失败的原因码，例如 `NO_CAPACITY`、`NODE_UNAVAILABLE`、`RUNTIME_NOT_READY`、`IMAGE_PREPARE_FAILED`（沙箱平台准备镜像失败） */
       status_reason: string;
       status_message: string;
@@ -13391,6 +13623,10 @@ export interface components {
       /** @description 绑定的密钥（规则同 `setInstanceSecretBindings`） */
       secret_ids?: string[];
       agent_versions?: components["schemas"]["InstanceAgentVersions"];
+      /** @description 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号） */
+      readonly resolved_agent_versions?: {
+        [key: string]: string;
+      };
     };
     /**
      * @description 组件或检查项状态：正常、降级、未启用（或未接入）、未知
@@ -24512,7 +24748,14 @@ export interface operations {
            *       "auth_methods": [
            *         "api_key"
            *       ],
-           *       "enabled_by_default": true
+           *       "enabled_by_default": true,
+           *       "npm_package": "@anthropic-ai/claude-code",
+           *       "version_policy": {
+           *         "range": ">=2.1.300 <3.0.0",
+           *         "auto_discover": false,
+           *         "auto_publish": "off",
+           *         "cooldown_hours": 48
+           *       }
            *     }
            */
           "application/json": components["schemas"]["AgentDefinition"];
@@ -24523,6 +24766,110 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  previewAgentVersionResolution: {
+    parameters: {
+      query?: {
+        /** @description 试算的平台版本范围（留空使用已保存的策略；传空字符串清除） */
+        range?: string;
+        /** @description 可选过滤预览通道 */
+        channel?: "stable" | "beta";
+      };
+      header?: never;
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 解析预览结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "agent_key": "claude-code",
+           *       "runtime_version": "v0.1.16",
+           *       "image_version": "2.1.300",
+           *       "platform_range": ">=2.1.300 <3.0.0",
+           *       "default_stable": {
+           *         "version": "2.1.300",
+           *         "source": "image"
+           *       },
+           *       "default_beta": {
+           *         "version": "2.1.300",
+           *         "source": "image"
+           *       },
+           *       "tenants": [
+           *         {
+           *           "tenant_id": "tnt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *           "tenant_slug": "acme",
+           *           "tenant_name": "Acme",
+           *           "channel": "stable",
+           *           "version_range": "",
+           *           "upgrade_policy": "keep",
+           *           "resolved_version": "2.1.300",
+           *           "source": "image"
+           *         }
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["AgentVersionResolutionPreview"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  syncAgentUpstreamVersions: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 同步结果 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "agent_key": "claude-code",
+           *       "npm_package": "@anthropic-ai/claude-code",
+           *       "discovered": [
+           *         "2.1.340"
+           *       ],
+           *       "published": [],
+           *       "skipped_count": 12,
+           *       "checked_at": "2026-12-14T08:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["AgentUpstreamSyncResult"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   listAgentVersions: {
@@ -25461,6 +25808,44 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  upgradeTenantAgentInstances: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description Agent 的 key（如 claude-code）或 ID */
+        agent: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 批量升级已标记 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "agent_key": "claude-code",
+           *       "affected_instances": 3
+           *     }
+           */
+          "application/json": components["schemas"]["UpgradeTenantAgentInstancesResult"];
+        };
+      };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
@@ -30129,6 +30514,49 @@ export interface operations {
     };
     responses: {
       /** @description 修改后的实例 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Instance"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  upgradeInstanceAgentVersions: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "agent_keys": [
+         *         "claude-code"
+         *       ]
+         *     }
+         */
+        "application/json": components["schemas"]["UpgradeInstanceAgentVersionsRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的实例 */
       200: {
         headers: {
           [name: string]: unknown;

@@ -33,14 +33,21 @@ type BinaryPackage struct {
 	Command string `json:"command"`
 }
 
+// PlatformNPMPackage 记录与平台绑定的原生可选依赖包及其 sha512 摘要（D-146 §7）。
+type PlatformNPMPackage struct {
+	NPM       string `json:"npm"`
+	Integrity string `json:"integrity"`
+}
+
 type AgentPackages struct {
-	NPM       string                   `json:"npm,omitempty"`
-	Integrity string                   `json:"integrity,omitempty"`
-	Binary    map[string]BinaryPackage `json:"binary,omitempty"`
+	NPM              string                          `json:"npm,omitempty"`
+	Integrity        string                          `json:"integrity,omitempty"`
+	PlatformPackages map[string][]PlatformNPMPackage `json:"platform_packages,omitempty"`
+	Binary           map[string]BinaryPackage        `json:"binary,omitempty"`
 }
 
 func (p AgentPackages) Empty() bool {
-	return p.NPM == "" && p.Integrity == "" && len(p.Binary) == 0
+	return p.NPM == "" && p.Integrity == "" && len(p.PlatformPackages) == 0 && len(p.Binary) == 0
 }
 
 var BinaryPlatforms = []string{"linux-x64", "linux-arm64"}
@@ -55,6 +62,7 @@ var (
 	ErrInvalidBinaryURL          = errors.New("binary url must be an absolute https URL")
 	ErrInvalidSHA256             = errors.New("sha256 must be 64 lowercase hex characters")
 	ErrInvalidBinaryCommand      = errors.New("command must be a relative path inside the archive")
+	ErrInvalidPlatformPackage    = errors.New("platform_packages must map linux-x64 or linux-arm64 to valid <package>@<version> entries with sha512 integrity")
 	ErrPinnedVersionNotPublished = errors.New("only a published version can be pinned")
 	ErrACPEnabledByDefault       = errors.New("ACP agents are enabled per tenant and cannot be enabled by default")
 )
@@ -66,17 +74,23 @@ var (
 )
 
 // npm 须精确匹配包名与版本号，拒绝范围与标签以保证可复现。
+// 内置 Agent 在 D-146 下允许可选附带 packages（用于 cli_source=managed 通道 C 交付）；ACP Agent 必填。
 func NormalizeAgentPackages(kind string, spec *ACPSpec, version string, in AgentPackages) (AgentPackages, error) {
-	if kind != AgentKindACP {
-		if !in.Empty() {
-			return AgentPackages{}, ErrPackagesNotAllowed
+	npmPkg := ""
+	if spec != nil {
+		npmPkg = spec.NPMPackage
+	}
+	return NormalizeAgentPackagesForSource(kind, npmPkg, version, in)
+}
+
+func NormalizeAgentPackagesForSource(kind, expectedNPMPkg, version string, in AgentPackages) (AgentPackages, error) {
+	if in.Empty() {
+		if kind == AgentKindACP {
+			return AgentPackages{}, ErrPackagesRequired
 		}
 		return AgentPackages{}, nil
 	}
-	if in.Empty() {
-		return AgentPackages{}, ErrPackagesRequired
-	}
-	hasNPM := in.NPM != "" || in.Integrity != ""
+	hasNPM := in.NPM != "" || in.Integrity != "" || len(in.PlatformPackages) > 0
 	if hasNPM == (len(in.Binary) > 0) {
 		return AgentPackages{}, ErrPackagesAmbiguous
 	}
@@ -86,14 +100,46 @@ func NormalizeAgentPackages(kind string, spec *ACPSpec, version string, in Agent
 		if at <= 0 || npm[at+1:] != version || !npmNamePattern.MatchString(npm[:at]) {
 			return AgentPackages{}, ErrInvalidNPMSpec
 		}
-		if spec != nil && spec.NPMPackage != "" && npm[:at] != spec.NPMPackage {
+		if expectedNPMPkg != "" && npm[:at] != expectedNPMPkg {
 			return AgentPackages{}, ErrInvalidNPMSpec
 		}
 		integrity := strings.TrimSpace(in.Integrity)
 		if !integrityPattern.MatchString(integrity) {
 			return AgentPackages{}, ErrInvalidIntegrity
 		}
-		return AgentPackages{NPM: npm, Integrity: integrity}, nil
+		out := AgentPackages{NPM: npm, Integrity: integrity}
+		if len(in.PlatformPackages) > 0 {
+			ppOut := make(map[string][]PlatformNPMPackage, len(in.PlatformPackages))
+			for platform, items := range in.PlatformPackages {
+				if !slices.Contains(BinaryPlatforms, platform) {
+					return AgentPackages{}, fmt.Errorf("%w: %q", ErrInvalidPlatformPackage, platform)
+				}
+				if len(items) == 0 {
+					continue
+				}
+				if len(items) > 8 {
+					return AgentPackages{}, ErrInvalidPlatformPackage
+				}
+				normItems := make([]PlatformNPMPackage, 0, len(items))
+				for _, item := range items {
+					specStr := strings.TrimSpace(item.NPM)
+					pAt := strings.LastIndex(specStr, "@")
+					if pAt <= 0 || !npmNamePattern.MatchString(specStr[:pAt]) || ValidateVersion(specStr[pAt+1:]) != nil {
+						return AgentPackages{}, ErrInvalidPlatformPackage
+					}
+					pInt := strings.TrimSpace(item.Integrity)
+					if !integrityPattern.MatchString(pInt) {
+						return AgentPackages{}, ErrInvalidPlatformPackage
+					}
+					normItems = append(normItems, PlatformNPMPackage{NPM: specStr, Integrity: pInt})
+				}
+				ppOut[platform] = normItems
+			}
+			if len(ppOut) > 0 {
+				out.PlatformPackages = ppOut
+			}
+		}
+		return out, nil
 	}
 	out := AgentPackages{Binary: map[string]BinaryPackage{}}
 	for platform, b := range in.Binary {
@@ -132,12 +178,12 @@ type AgentVersionRef struct {
 	Channel string
 }
 
-// 要求 versions 按创建时间倒序；固定版本被拉黑返回空串，不自动降级。
+// 按 semver 版本号取最大已发布版本（D-146）；已下线（deprecated）与拉黑（blocked）版本退出候选，不再保留固定。
 func EffectiveAgentVersion(versions []AgentVersionRef, pinnedID string) string {
 	if pinnedID != "" {
 		for _, v := range versions {
 			if v.ID == pinnedID {
-				if v.Status == AgentVersionPublished || v.Status == AgentVersionDeprecated {
+				if v.Status == AgentVersionPublished {
 					return v.Version
 				}
 				return ""
@@ -145,12 +191,16 @@ func EffectiveAgentVersion(versions []AgentVersionRef, pinnedID string) string {
 		}
 		return ""
 	}
+	var best string
 	for _, v := range versions {
-		if v.Status == AgentVersionPublished && v.Channel == "stable" {
-			return v.Version
+		if v.Status != AgentVersionPublished || v.Channel != "stable" {
+			continue
+		}
+		if best == "" || CompareAgentVersionStringsDesc(v.Version, best) < 0 {
+			best = v.Version
 		}
 	}
-	return ""
+	return best
 }
 
 func TenantAgentEnabled(kind string, configured, enabled bool) bool {

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,10 +18,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -76,6 +80,7 @@ func (s *CatalogService) ListRuntimeCLIOverrides(ctx context.Context) ([]Runtime
 		if err != nil {
 			return fmt.Errorf("list runtime cli overrides: %w", err)
 		}
+		sortCLIOverridesBySemverDesc(rows)
 		out = make([]RuntimeCLIOverrideView, 0, len(rows))
 		for _, r := range rows {
 			v, err := cliOverrideView(r)
@@ -205,14 +210,73 @@ func NewCLIOverrideDelivery(s Store, registry string, logger *slog.Logger) *CLIO
 	return &CLIOverrideDelivery{store: s, registry: registry, logger: logger}
 }
 
+func sortCLIOverridesBySemverDesc(rows []sqlc.RuntimeCliOverride) {
+	slices.SortStableFunc(rows, func(a, b sqlc.RuntimeCliOverride) int {
+		if a.Driver != b.Driver {
+			return strings.Compare(a.Driver, b.Driver)
+		}
+		if c := domain.CompareAgentVersionStringsDesc(a.Version, b.Version); c != 0 {
+			return c
+		}
+		if !a.CreatedAt.Time.Equal(b.CreatedAt.Time) {
+			if b.CreatedAt.Time.After(a.CreatedAt.Time) {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+}
+
+func activeOverrideVersionByKey(rows []sqlc.RuntimeCliOverride) map[string]string {
+	sorted := slices.Clone(rows)
+	sortCLIOverridesBySemverDesc(sorted)
+	seen := map[string]bool{}
+	out := map[string]string{}
+	for _, r := range sorted {
+		if seen[r.Driver] {
+			continue
+		}
+		seen[r.Driver] = true
+		if r.Status != domain.CLIOverrideStatusPublished {
+			continue
+		}
+		if spec, ok := domain.LookupCLIOverrideSpec(r.Driver); ok {
+			out[spec.Key] = r.Version
+		}
+	}
+	return out
+}
+
+func adapterACPPackageFromDomain(pkgs domain.AgentPackages, registry string) adapter.ACPPackage {
+	if pkgs.NPM != "" {
+		out := adapter.ACPPackage{NPM: pkgs.NPM, Integrity: pkgs.Integrity, Registry: registry}
+		if len(pkgs.PlatformPackages) > 0 {
+			out.PlatformPackages = make(map[string][]adapter.ACPPlatformNPM, len(pkgs.PlatformPackages))
+			for platform, list := range pkgs.PlatformPackages {
+				for _, pp := range list {
+					out.PlatformPackages[platform] = append(out.PlatformPackages[platform], adapter.ACPPlatformNPM{
+						NPM:       pp.NPM,
+						Integrity: pp.Integrity,
+					})
+				}
+			}
+		}
+		return out
+	}
+	out := adapter.ACPPackage{Binary: make(map[string]adapter.ACPBinaryArtifact, len(pkgs.Binary))}
+	for platform, b := range pkgs.Binary {
+		out.Binary[platform] = adapter.ACPBinaryArtifact{URL: b.URL, SHA256: b.SHA256, Command: b.Command}
+	}
+	return out
+}
+
 func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.CLIOverride, error) {
 	rows, err := d.store.Queries().ListRuntimeCLIOverrides(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list cli overrides for %s: %w", inst.ID, err)
 	}
-	if len(rows) == 0 {
-		return nil, nil
-	}
+	sortCLIOverridesBySemverDesc(rows)
 	var allowedDrivers map[string]bool
 	if cfg.DriverPolicyEnforced {
 		allowedDrivers = make(map[string]bool, len(cfg.DriverPolicies)+len(cfg.PersonalLoginDrivers))
@@ -224,10 +288,11 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 		}
 	}
 	seenDriver := map[string]bool{}
+	overriddenDriver := map[string]bool{}
 	var out []adapter.CLIOverride
 	for _, r := range rows {
-		// ListRuntimeCLIOverrides 按 driver ASC, created_at DESC, id DESC 排序：每个 driver 以最新一条为准；
-		// 若最新记录已被拉黑，则不再静默回退到更早的旧覆盖版本，而是回退至 Runtime 镜像预装 CLI（D-131 Y4）。
+		// 按 driver ASC, semver DESC, created_at DESC 排序：每个 driver 以最高版本为准（D-146）；
+		// 若最高版本记录已被拉黑，则不再静默回退到更早的旧覆盖版本，而是回退至托管解析或镜像 CLI（D-131 Y4）。
 		if seenDriver[r.Driver] {
 			continue
 		}
@@ -249,21 +314,209 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 			}
 			continue
 		}
-		ov := adapter.CLIOverride{
+		overriddenDriver[spec.Driver] = true
+		out = append(out, adapter.CLIOverride{
 			Driver:  spec.Driver,
 			Key:     spec.Key,
 			Version: r.Version,
 			Bin:     spec.Bin,
+			Package: adapterACPPackageFromDomain(pkgs, d.registry),
+		})
+	}
+	if inst.TenantID == "" {
+		return out, nil
+	}
+	managed, err := d.managedOverridesForConfig(ctx, inst, allowedDrivers, overriddenDriver)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, managed...), nil
+}
+
+// managedOverridesForConfig 在 effective cli_source == managed 时按 D-146 范围规则解析内置 Agent 版本，
+// 保留旧实例版本并在变更/空集/缺少包时发出告警，命中的非镜像版本经通道 C 下发。
+func (d *CLIOverrideDelivery) managedOverridesForConfig(
+	ctx context.Context,
+	inst sqlc.AgentInstance,
+	allowedDrivers map[string]bool,
+	overriddenDriver map[string]bool,
+) ([]adapter.CLIOverride, error) {
+	var out []adapter.CLIOverride
+	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		settings, tenantPolicy, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
+		if err != nil {
+			return err
 		}
-		if pkgs.NPM != "" {
-			ov.Package = adapter.ACPPackage{NPM: pkgs.NPM, Integrity: pkgs.Integrity, Registry: d.registry}
-		} else {
-			ov.Package.Binary = make(map[string]adapter.ACPBinaryArtifact, len(pkgs.Binary))
-			for platform, b := range pkgs.Binary {
-				ov.Package.Binary[platform] = adapter.ACPBinaryArtifact{URL: b.URL, SHA256: b.SHA256, Command: b.Command}
+		if domain.EffectiveAgentCLISource(settings, tenantPolicy) != domain.AgentCLISourceManaged {
+			return nil
+		}
+		var rtCtx runtimeVersionContext
+		if inst.RuntimeVersionID != "" {
+			rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err == nil {
+				rtCtx = runtimeVersionContextFromRow(rv)
 			}
 		}
-		out = append(out, ov)
+		agents, err := q.ListAgentDefinitions(ctx)
+		if err != nil {
+			return err
+		}
+		taRows, err := q.ListTenantAgents(ctx, inst.TenantID)
+		if err != nil {
+			return err
+		}
+		byAgent := make(map[string]sqlc.TenantAgent, len(taRows))
+		for _, r := range taRows {
+			byAgent[r.AgentID] = r
+		}
+		allVersions, err := q.ListAllAgentVersions(ctx)
+		if err != nil {
+			return err
+		}
+		verByID := make(map[string]sqlc.AgentVersion, len(allVersions))
+		for _, v := range allVersions {
+			verByID[v.ID] = v
+		}
+
+		// 读取实例最新的 resolved_agent_versions，避免覆盖同期写入的 ACP Agent 记录。
+		persistedInst, getErr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		hasPersisted := getErr == nil
+		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
+			return getErr
+		}
+		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+		if hasPersisted {
+			prevResolved = domain.ParseMemberAgentVersions(persistedInst.ResolvedAgentVersions)
+		}
+		nextResolved := maps.Clone(prevResolved)
+		member := map[string]string{}
+		if tenantPolicy.MemberVersionChoice {
+			rawMember := inst.AgentVersions
+			if hasPersisted {
+				rawMember = persistedInst.AgentVersions
+			}
+			member = domain.ParseMemberAgentVersions(rawMember)
+		}
+
+		for _, a := range agents {
+			if a.Kind != domain.AgentKindBuiltin {
+				continue
+			}
+			spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
+			if !ok {
+				continue
+			}
+			if allowedDrivers != nil && !allowedDrivers[spec.Driver] {
+				continue
+			}
+			if overriddenDriver[spec.Driver] {
+				continue
+			}
+			policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+			if err != nil {
+				policy = domain.DefaultAgentVersionPolicy()
+			}
+			row, configured := byAgent[a.ID]
+			channel, versionRange, pinnedID, upgradePolicy := "stable", "", "", domain.TenantAgentUpgradeKeep
+			if configured {
+				if row.Channel != "" {
+					channel = row.Channel
+				}
+				versionRange = row.VersionRange
+				if row.PinnedVersionID.Valid {
+					pinnedID = row.PinnedVersionID.String
+				}
+				upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
+			}
+			agentVers := versionsForAgent(allVersions, a.ID)
+			imageVer := rtCtx.installedCLIs[a.Key]
+			recordedVer := prevResolved[a.Key]
+
+			res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
+				Candidates:        buildAgentCandidates(agentVers, imageVer),
+				PlatformRange:     policy.Range,
+				TenantRange:       versionRange,
+				PinnedVersionID:   pinnedID,
+				Channel:           channel,
+				RuntimeVersion:    rtCtx.version,
+				RuntimeConstraint: rtCtx.constraints[a.Key],
+				UpgradePolicy:     upgradePolicy,
+				RecordedVersion:   recordedVer,
+				MemberVersion:     member[a.Key],
+			})
+			if res.RecordedInvalid && hasPersisted {
+				if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
+					"code":             lifecycle.WarningAgentVersionChanged,
+					"agent":            a.Key,
+					"previous_version": recordedVer,
+					"version":          res.Candidate.Version,
+					"reason":           res.Warning,
+				}); err != nil {
+					return err
+				}
+			}
+			if res.Source == domain.VersionSourceFallbackImage || res.Source == domain.VersionSourceNone {
+				if hasPersisted {
+					if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
+						"code":   lifecycle.WarningAgentPackageUnavailable,
+						"agent":  a.Key,
+						"reason": res.Warning,
+					}); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if res.Candidate.Version != "" {
+				nextResolved[a.Key] = res.Candidate.Version
+			}
+			if res.Source != domain.VersionSourceVersion {
+				// 命中镜像预装 CLI 时免安装。
+				continue
+			}
+			verRow, ok := verByID[res.Candidate.ID]
+			if !ok {
+				continue
+			}
+			pkgs, err := PackagesOf(verRow)
+			if err != nil || pkgs.Empty() {
+				if hasPersisted {
+					if err := lifecycle.EmitInstanceWarning(ctx, q, persistedInst, map[string]any{
+						"code":    lifecycle.WarningAgentPackageUnavailable,
+						"agent":   a.Key,
+						"version": verRow.Version,
+						"reason":  domain.AgentPackageNotFetched,
+					}); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			out = append(out, adapter.CLIOverride{
+				Driver:  spec.Driver,
+				Key:     spec.Key,
+				Version: verRow.Version,
+				Bin:     spec.Bin,
+				Package: adapterACPPackageFromDomain(pkgs, d.registry),
+			})
+		}
+
+		if hasPersisted && !maps.Equal(prevResolved, nextResolved) {
+			if _, err := q.SetInstanceResolvedAgentVersions(ctx, sqlc.SetInstanceResolvedAgentVersionsParams{
+				TenantID:              inst.TenantID,
+				ID:                    inst.ID,
+				ResolvedAgentVersions: memberAgentVersionsJSON(nextResolved),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("managed cli overrides for %s: %w", inst.ID, err)
 	}
 	return out, nil
 }

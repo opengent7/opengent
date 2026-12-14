@@ -18,7 +18,9 @@ from ._models import (
     AgentPluginList,
     AgentPluginVersion,
     AgentPluginVersionList,
+    AgentUpstreamSyncResult,
     AgentVersion,
+    AgentVersionResolutionPreview,
     AlertChannel,
     AlertChannelList,
     AlertChannelTestResult,
@@ -315,6 +317,7 @@ from ._models import (
     PluginEvalApproval,
     PoolGrant,
     PoolGrantList,
+    PreviewAgentVersionResolutionChannel,
     PreviewDeleteInstancesRequest,
     ProbeSkillSourceRequest,
     ProbeSkillSourceResponse,
@@ -469,8 +472,10 @@ from ._models import (
     UpdateTenantDomainBody,
     UpdateTenantOtlpExporterRequest,
     UpdateTenantProviderRequest,
+    UpgradeInstanceAgentVersionsRequest,
     UpgradeInstanceRequest,
     UpgradeInstanceResponse,
+    UpgradeTenantAgentInstancesResult,
     UsageReport,
     VerifySignupBody,
     WaiveCustomImageBuildScanRequest,
@@ -820,6 +825,17 @@ class AgentsResource:
         """listAgentVersions (GET /agents/{agent}/versions)."""
         return self._c._call("GET", f"/agents/{_q(agent)}/versions", ListAgentVersionsResponse200)
 
+    def preview_version_resolution(
+        self, agent: str, *, range_: Unset | str = UNSET, channel: Unset | PreviewAgentVersionResolutionChannel = UNSET
+    ) -> AgentVersionResolutionPreview:
+        """previewAgentVersionResolution (GET /agents/{agent}/resolution-preview)."""
+        return self._c._call(
+            "GET",
+            f"/agents/{_q(agent)}/resolution-preview",
+            AgentVersionResolutionPreview,
+            params={"range": range_, "channel": channel},
+        )
+
     def publish_version(
         self, agent: str, version: str, *, body: PublishAgentVersionRequest, idempotency_key: Unset | str = UNSET
     ) -> AgentVersion:
@@ -830,6 +846,15 @@ class AgentsResource:
             AgentVersion,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    def sync_upstream_versions(self, agent: str, *, idempotency_key: Unset | str = UNSET) -> AgentUpstreamSyncResult:
+        """syncAgentUpstreamVersions (POST /agents/{agent}:sync-upstream)."""
+        return self._c._call(
+            "POST",
+            f"/agents/{_q(agent)}:sync-upstream",
+            AgentUpstreamSyncResult,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     def update(self, agent: str, *, body: UpdateAgentRequest, idempotency_key: Unset | str = UNSET) -> AgentDefinition:
@@ -856,6 +881,17 @@ class AgentsResource:
             TenantAgentPackagePolicy,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    def upgrade_tenant_instances(
+        self, agent: str, *, idempotency_key: Unset | str = UNSET
+    ) -> UpgradeTenantAgentInstancesResult:
+        """upgradeTenantAgentInstances (POST /tenant-agents/{agent}:upgrade-instances)."""
+        return self._c._call(
+            "POST",
+            f"/tenant-agents/{_q(agent)}:upgrade-instances",
+            UpgradeTenantAgentInstancesResult,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     def verify_version(self, agent: str, version: str, *, idempotency_key: Unset | str = UNSET) -> AgentVersion:
@@ -1952,6 +1988,22 @@ class InstancesResource:
             UpgradeInstanceResponse,
             headers={"Idempotency-Key": idempotency_key},
             body=UpgradeInstanceRequest() if isinstance(body, Unset) else body,
+        )
+
+    def upgrade_agent_versions(
+        self,
+        instance: str,
+        *,
+        body: Unset | UpgradeInstanceAgentVersionsRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> Instance:
+        """upgradeInstanceAgentVersions (POST /instances/{instance}/agent-versions:upgrade)."""
+        return self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}/agent-versions:upgrade",
+            Instance,
+            headers={"Idempotency-Key": idempotency_key},
+            body=UpgradeInstanceAgentVersionsRequest() if isinstance(body, Unset) else body,
         )
 
     def wake(self, instance: str, *, idempotency_key: Unset | str = UNSET) -> InstanceOperation:
@@ -5351,6 +5403,17 @@ class AsyncAgentsResource:
         """listAgentVersions (GET /agents/{agent}/versions)."""
         return await self._c._call("GET", f"/agents/{_q(agent)}/versions", ListAgentVersionsResponse200)
 
+    async def preview_version_resolution(
+        self, agent: str, *, range_: Unset | str = UNSET, channel: Unset | PreviewAgentVersionResolutionChannel = UNSET
+    ) -> AgentVersionResolutionPreview:
+        """previewAgentVersionResolution (GET /agents/{agent}/resolution-preview)."""
+        return await self._c._call(
+            "GET",
+            f"/agents/{_q(agent)}/resolution-preview",
+            AgentVersionResolutionPreview,
+            params={"range": range_, "channel": channel},
+        )
+
     async def publish_version(
         self, agent: str, version: str, *, body: PublishAgentVersionRequest, idempotency_key: Unset | str = UNSET
     ) -> AgentVersion:
@@ -5361,6 +5424,17 @@ class AsyncAgentsResource:
             AgentVersion,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    async def sync_upstream_versions(
+        self, agent: str, *, idempotency_key: Unset | str = UNSET
+    ) -> AgentUpstreamSyncResult:
+        """syncAgentUpstreamVersions (POST /agents/{agent}:sync-upstream)."""
+        return await self._c._call(
+            "POST",
+            f"/agents/{_q(agent)}:sync-upstream",
+            AgentUpstreamSyncResult,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     async def update(
@@ -5389,6 +5463,17 @@ class AsyncAgentsResource:
             TenantAgentPackagePolicy,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    async def upgrade_tenant_instances(
+        self, agent: str, *, idempotency_key: Unset | str = UNSET
+    ) -> UpgradeTenantAgentInstancesResult:
+        """upgradeTenantAgentInstances (POST /tenant-agents/{agent}:upgrade-instances)."""
+        return await self._c._call(
+            "POST",
+            f"/tenant-agents/{_q(agent)}:upgrade-instances",
+            UpgradeTenantAgentInstancesResult,
+            headers={"Idempotency-Key": idempotency_key},
         )
 
     async def verify_version(self, agent: str, version: str, *, idempotency_key: Unset | str = UNSET) -> AgentVersion:
@@ -6505,6 +6590,22 @@ class AsyncInstancesResource:
             UpgradeInstanceResponse,
             headers={"Idempotency-Key": idempotency_key},
             body=UpgradeInstanceRequest() if isinstance(body, Unset) else body,
+        )
+
+    async def upgrade_agent_versions(
+        self,
+        instance: str,
+        *,
+        body: Unset | UpgradeInstanceAgentVersionsRequest = UNSET,
+        idempotency_key: Unset | str = UNSET,
+    ) -> Instance:
+        """upgradeInstanceAgentVersions (POST /instances/{instance}/agent-versions:upgrade)."""
+        return await self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}/agent-versions:upgrade",
+            Instance,
+            headers={"Idempotency-Key": idempotency_key},
+            body=UpgradeInstanceAgentVersionsRequest() if isinstance(body, Unset) else body,
         )
 
     async def wake(self, instance: str, *, idempotency_key: Unset | str = UNSET) -> InstanceOperation:
@@ -9725,6 +9826,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listAgents": ("GET", "/agents"),
     "getAgent": ("GET", "/agents/{agent}"),
     "updateAgent": ("PATCH", "/agents/{agent}"),
+    "previewAgentVersionResolution": ("GET", "/agents/{agent}/resolution-preview"),
+    "syncAgentUpstreamVersions": ("POST", "/agents/{agent}:sync-upstream"),
     "listAgentVersions": ("GET", "/agents/{agent}/versions"),
     "createAgentVersion": ("POST", "/agents/{agent}/versions"),
     "verifyAgentVersion": ("POST", "/agents/{agent}/versions/{version}:verify"),
@@ -9742,6 +9845,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "rejectProviderRequest": ("POST", "/provider-requests/{provider_request}:reject"),
     "listTenantAgents": ("GET", "/tenant-agents"),
     "updateTenantAgent": ("PATCH", "/tenant-agents/{agent}"),
+    "upgradeTenantAgentInstances": ("POST", "/tenant-agents/{agent}:upgrade-instances"),
     "getTenantAgentPackagePolicy": ("GET", "/agent-package-policy"),
     "updateTenantAgentPackagePolicy": ("PATCH", "/agent-package-policy"),
     "listPoolGrants": ("GET", "/pool-grants"),
@@ -9842,6 +9946,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "listInstanceOperations": ("GET", "/instances/{instance}/operations"),
     "getInstanceAgentVersions": ("GET", "/instances/{instance}/agent-versions"),
     "setInstanceAgentVersions": ("PUT", "/instances/{instance}/agent-versions"),
+    "upgradeInstanceAgentVersions": ("POST", "/instances/{instance}/agent-versions:upgrade"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "listOperations": ("GET", "/operations"),

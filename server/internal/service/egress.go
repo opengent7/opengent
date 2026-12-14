@@ -340,11 +340,12 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 			}
 		}
 	}
-	// 通道 C 通用应急 CLI 覆盖的下载域名并入 agent_packages 预设，确保 K8s 与沙箱默认拒绝出站时也能正常拉取（D-131 Y1）。
+	// 通道 C 通用应急 CLI 覆盖与 D-146 托管版本的下载域名并入 agent_packages 预设，确保 K8s 与沙箱默认拒绝出站时也能正常拉取。
 	overrides, err := q.ListRuntimeCLIOverrides(ctx)
 	if err != nil {
 		return err
 	}
+	sortCLIOverridesBySemverDesc(overrides)
 	seenDriver := map[string]bool{}
 	for _, ov := range overrides {
 		if seenDriver[ov.Driver] {
@@ -361,6 +362,26 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 		for _, d := range domain.AgentPackageDomains(pkgs, registry) {
 			if !slices.Contains(v.Domains, d) {
 				v.Domains = append(v.Domains, d)
+			}
+		}
+	}
+	// 当租户实际 CLI 来源为 managed 时，将已发布托管版本使用的 npm 源或 binary 域名并入预设。
+	if settings, tenantPolicy, err := loadAgentPackagePolicies(ctx, q, tenantID); err == nil &&
+		domain.EffectiveAgentCLISource(settings, tenantPolicy) == domain.AgentCLISourceManaged {
+		if allVersions, err := q.ListAllAgentVersions(ctx); err == nil {
+			for _, ver := range allVersions {
+				if ver.Status != domain.AgentVersionPublished {
+					continue
+				}
+				pkgs, err := PackagesOf(ver)
+				if err != nil || pkgs.Empty() {
+					continue
+				}
+				for _, d := range domain.AgentPackageDomains(pkgs, registry) {
+					if !slices.Contains(v.Domains, d) {
+						v.Domains = append(v.Domains, d)
+					}
+				}
 			}
 		}
 	}

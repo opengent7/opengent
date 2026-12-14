@@ -111,8 +111,11 @@ func TestMemberAgentVersions(t *testing.T) {
 	if err != nil || len(got) != 1 || got["claude-code"] != "2.1.300" {
 		t.Fatalf("normalize: %v %v", got, err)
 	}
-	if _, err := NormalizeMemberAgentVersions(map[string]string{"opencode": "1.0.0"}); !errors.Is(err, ErrMemberAgentVersionAgent) {
+	if _, err := NormalizeMemberAgentVersions(map[string]string{"cursor": "1.0.0"}); !errors.Is(err, ErrMemberAgentVersionAgent) {
 		t.Fatalf("agent: %v", err)
+	}
+	if okMap, err := NormalizeMemberAgentVersions(map[string]string{"opencode": "2.4.6"}); err != nil || okMap["opencode"] != "2.4.6" {
+		t.Fatalf("opencode allowed in D-146: %v %v", okMap, err)
 	}
 	if _, err := NormalizeMemberAgentVersions(map[string]string{"codex": "../x"}); !errors.Is(err, ErrMemberAgentVersionInvalid) {
 		t.Fatalf("version: %v", err)
@@ -136,7 +139,7 @@ func TestMemberAgentVersions(t *testing.T) {
 	}{
 		{"no choice follows channel", "", "", "stable", "v2"},
 		{"member choice wins over pin", "0.9.0", "v2", "stable", "v0"},
-		{"deprecated choice still usable", "1.0.0", "", "stable", "v1"},
+		{"deprecated choice falls back to channel", "1.0.0", "", "stable", "v2"},
 		{"blocked choice falls back to pin", "4.0.0", "v0", "stable", "v0"},
 		{"unknown choice falls back to channel", "9.9.9", "", "beta", "v3"},
 	} {

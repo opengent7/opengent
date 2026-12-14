@@ -152,6 +152,7 @@ func (e AgentKind) Valid() bool {
 // Defines values for AgentPackageSettingsCliSource.
 const (
 	AgentPackageSettingsCliSourceImage   AgentPackageSettingsCliSource = "image"
+	AgentPackageSettingsCliSourceManaged AgentPackageSettingsCliSource = "managed"
 	AgentPackageSettingsCliSourcePackage AgentPackageSettingsCliSource = "package"
 )
 
@@ -159,6 +160,8 @@ const (
 func (e AgentPackageSettingsCliSource) Valid() bool {
 	switch e {
 	case AgentPackageSettingsCliSourceImage:
+		return true
+	case AgentPackageSettingsCliSourceManaged:
 		return true
 	case AgentPackageSettingsCliSourcePackage:
 		return true
@@ -263,6 +266,69 @@ func (e AgentPluginStatus) Valid() bool {
 	}
 }
 
+// Defines values for AgentTenantResolutionPreviewChannel.
+const (
+	AgentTenantResolutionPreviewChannelBeta   AgentTenantResolutionPreviewChannel = "beta"
+	AgentTenantResolutionPreviewChannelStable AgentTenantResolutionPreviewChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the AgentTenantResolutionPreviewChannel enum.
+func (e AgentTenantResolutionPreviewChannel) Valid() bool {
+	switch e {
+	case AgentTenantResolutionPreviewChannelBeta:
+		return true
+	case AgentTenantResolutionPreviewChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentTenantResolutionPreviewSource.
+const (
+	AgentTenantResolutionPreviewSourceFallbackImage AgentTenantResolutionPreviewSource = "fallback_image"
+	AgentTenantResolutionPreviewSourceImage         AgentTenantResolutionPreviewSource = "image"
+	AgentTenantResolutionPreviewSourceNone          AgentTenantResolutionPreviewSource = "none"
+	AgentTenantResolutionPreviewSourceOverride      AgentTenantResolutionPreviewSource = "override"
+	AgentTenantResolutionPreviewSourceVersion       AgentTenantResolutionPreviewSource = "version"
+)
+
+// Valid indicates whether the value is a known member of the AgentTenantResolutionPreviewSource enum.
+func (e AgentTenantResolutionPreviewSource) Valid() bool {
+	switch e {
+	case AgentTenantResolutionPreviewSourceFallbackImage:
+		return true
+	case AgentTenantResolutionPreviewSourceImage:
+		return true
+	case AgentTenantResolutionPreviewSourceNone:
+		return true
+	case AgentTenantResolutionPreviewSourceOverride:
+		return true
+	case AgentTenantResolutionPreviewSourceVersion:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentTenantResolutionPreviewUpgradePolicy.
+const (
+	AgentTenantResolutionPreviewUpgradePolicyFollowLatest AgentTenantResolutionPreviewUpgradePolicy = "follow_latest"
+	AgentTenantResolutionPreviewUpgradePolicyKeep         AgentTenantResolutionPreviewUpgradePolicy = "keep"
+)
+
+// Valid indicates whether the value is a known member of the AgentTenantResolutionPreviewUpgradePolicy enum.
+func (e AgentTenantResolutionPreviewUpgradePolicy) Valid() bool {
+	switch e {
+	case AgentTenantResolutionPreviewUpgradePolicyFollowLatest:
+		return true
+	case AgentTenantResolutionPreviewUpgradePolicyKeep:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentVersionChannel.
 const (
 	AgentVersionChannelBeta   AgentVersionChannel = "beta"
@@ -305,6 +371,54 @@ func (e AgentVersionStatus) Valid() bool {
 	case AgentVersionStatusTesting:
 		return true
 	case AgentVersionStatusVerified:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentVersionPolicyAutoPublish.
+const (
+	AgentVersionPolicyAutoPublishBeta   AgentVersionPolicyAutoPublish = "beta"
+	AgentVersionPolicyAutoPublishOff    AgentVersionPolicyAutoPublish = "off"
+	AgentVersionPolicyAutoPublishStable AgentVersionPolicyAutoPublish = "stable"
+)
+
+// Valid indicates whether the value is a known member of the AgentVersionPolicyAutoPublish enum.
+func (e AgentVersionPolicyAutoPublish) Valid() bool {
+	switch e {
+	case AgentVersionPolicyAutoPublishBeta:
+		return true
+	case AgentVersionPolicyAutoPublishOff:
+		return true
+	case AgentVersionPolicyAutoPublishStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentVersionResolutionOutcomeSource.
+const (
+	AgentVersionResolutionOutcomeSourceFallbackImage AgentVersionResolutionOutcomeSource = "fallback_image"
+	AgentVersionResolutionOutcomeSourceImage         AgentVersionResolutionOutcomeSource = "image"
+	AgentVersionResolutionOutcomeSourceNone          AgentVersionResolutionOutcomeSource = "none"
+	AgentVersionResolutionOutcomeSourceOverride      AgentVersionResolutionOutcomeSource = "override"
+	AgentVersionResolutionOutcomeSourceVersion       AgentVersionResolutionOutcomeSource = "version"
+)
+
+// Valid indicates whether the value is a known member of the AgentVersionResolutionOutcomeSource enum.
+func (e AgentVersionResolutionOutcomeSource) Valid() bool {
+	switch e {
+	case AgentVersionResolutionOutcomeSourceFallbackImage:
+		return true
+	case AgentVersionResolutionOutcomeSourceImage:
+		return true
+	case AgentVersionResolutionOutcomeSourceNone:
+		return true
+	case AgentVersionResolutionOutcomeSourceOverride:
+		return true
+	case AgentVersionResolutionOutcomeSourceVersion:
 		return true
 	default:
 		return false
@@ -7102,16 +7216,16 @@ func (e ModelRouteMemberInputReasoningEffort) Valid() bool {
 
 // Defines values for ModelRouteSinkMode.
 const (
-	Keep ModelRouteSinkMode = "keep"
-	Sink ModelRouteSinkMode = "sink"
+	ModelRouteSinkModeKeep ModelRouteSinkMode = "keep"
+	ModelRouteSinkModeSink ModelRouteSinkMode = "sink"
 )
 
 // Valid indicates whether the value is a known member of the ModelRouteSinkMode enum.
 func (e ModelRouteSinkMode) Valid() bool {
 	switch e {
-	case Keep:
+	case ModelRouteSinkModeKeep:
 		return true
-	case Sink:
+	case ModelRouteSinkModeSink:
 		return true
 	default:
 		return false
@@ -9875,6 +9989,33 @@ func (e TenantAgentChannel) Valid() bool {
 	}
 }
 
+// Defines values for TenantAgentEffectiveSource.
+const (
+	TenantAgentEffectiveSourceFallbackImage TenantAgentEffectiveSource = "fallback_image"
+	TenantAgentEffectiveSourceImage         TenantAgentEffectiveSource = "image"
+	TenantAgentEffectiveSourceNone          TenantAgentEffectiveSource = "none"
+	TenantAgentEffectiveSourceOverride      TenantAgentEffectiveSource = "override"
+	TenantAgentEffectiveSourceVersion       TenantAgentEffectiveSource = "version"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentEffectiveSource enum.
+func (e TenantAgentEffectiveSource) Valid() bool {
+	switch e {
+	case TenantAgentEffectiveSourceFallbackImage:
+		return true
+	case TenantAgentEffectiveSourceImage:
+		return true
+	case TenantAgentEffectiveSourceNone:
+		return true
+	case TenantAgentEffectiveSourceOverride:
+		return true
+	case TenantAgentEffectiveSourceVersion:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantAgentKind.
 const (
 	TenantAgentKindAcp     TenantAgentKind = "acp"
@@ -9893,10 +10034,29 @@ func (e TenantAgentKind) Valid() bool {
 	}
 }
 
+// Defines values for TenantAgentUpgradePolicy.
+const (
+	TenantAgentUpgradePolicyFollowLatest TenantAgentUpgradePolicy = "follow_latest"
+	TenantAgentUpgradePolicyKeep         TenantAgentUpgradePolicy = "keep"
+)
+
+// Valid indicates whether the value is a known member of the TenantAgentUpgradePolicy enum.
+func (e TenantAgentUpgradePolicy) Valid() bool {
+	switch e {
+	case TenantAgentUpgradePolicyFollowLatest:
+		return true
+	case TenantAgentUpgradePolicyKeep:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TenantAgentPackagePolicyCliSource.
 const (
 	TenantAgentPackagePolicyCliSourceImage   TenantAgentPackagePolicyCliSource = "image"
 	TenantAgentPackagePolicyCliSourceInherit TenantAgentPackagePolicyCliSource = "inherit"
+	TenantAgentPackagePolicyCliSourceManaged TenantAgentPackagePolicyCliSource = "managed"
 	TenantAgentPackagePolicyCliSourcePackage TenantAgentPackagePolicyCliSource = "package"
 )
 
@@ -9906,6 +10066,8 @@ func (e TenantAgentPackagePolicyCliSource) Valid() bool {
 	case TenantAgentPackagePolicyCliSourceImage:
 		return true
 	case TenantAgentPackagePolicyCliSourceInherit:
+		return true
+	case TenantAgentPackagePolicyCliSourceManaged:
 		return true
 	case TenantAgentPackagePolicyCliSourcePackage:
 		return true
@@ -9938,6 +10100,7 @@ func (e TenantAgentPackagePolicyCompatibleFallback) Valid() bool {
 // Defines values for TenantAgentPackagePolicyEffectiveCliSource.
 const (
 	TenantAgentPackagePolicyEffectiveCliSourceImage   TenantAgentPackagePolicyEffectiveCliSource = "image"
+	TenantAgentPackagePolicyEffectiveCliSourceManaged TenantAgentPackagePolicyEffectiveCliSource = "managed"
 	TenantAgentPackagePolicyEffectiveCliSourcePackage TenantAgentPackagePolicyEffectiveCliSource = "package"
 )
 
@@ -9945,6 +10108,8 @@ const (
 func (e TenantAgentPackagePolicyEffectiveCliSource) Valid() bool {
 	switch e {
 	case TenantAgentPackagePolicyEffectiveCliSourceImage:
+		return true
+	case TenantAgentPackagePolicyEffectiveCliSourceManaged:
 		return true
 	case TenantAgentPackagePolicyEffectiveCliSourcePackage:
 		return true
@@ -9956,6 +10121,7 @@ func (e TenantAgentPackagePolicyEffectiveCliSource) Valid() bool {
 // Defines values for TenantAgentPackagePolicyPlatformCliSource.
 const (
 	TenantAgentPackagePolicyPlatformCliSourceImage   TenantAgentPackagePolicyPlatformCliSource = "image"
+	TenantAgentPackagePolicyPlatformCliSourceManaged TenantAgentPackagePolicyPlatformCliSource = "managed"
 	TenantAgentPackagePolicyPlatformCliSourcePackage TenantAgentPackagePolicyPlatformCliSource = "package"
 )
 
@@ -9963,6 +10129,8 @@ const (
 func (e TenantAgentPackagePolicyPlatformCliSource) Valid() bool {
 	switch e {
 	case TenantAgentPackagePolicyPlatformCliSourceImage:
+		return true
+	case TenantAgentPackagePolicyPlatformCliSourceManaged:
 		return true
 	case TenantAgentPackagePolicyPlatformCliSourcePackage:
 		return true
@@ -11442,6 +11610,7 @@ func (e UpdateTargetRequestRole) Valid() bool {
 const (
 	UpdateTenantAgentPackagePolicyRequestCliSourceImage   UpdateTenantAgentPackagePolicyRequestCliSource = "image"
 	UpdateTenantAgentPackagePolicyRequestCliSourceInherit UpdateTenantAgentPackagePolicyRequestCliSource = "inherit"
+	UpdateTenantAgentPackagePolicyRequestCliSourceManaged UpdateTenantAgentPackagePolicyRequestCliSource = "managed"
 	UpdateTenantAgentPackagePolicyRequestCliSourcePackage UpdateTenantAgentPackagePolicyRequestCliSource = "package"
 )
 
@@ -11451,6 +11620,8 @@ func (e UpdateTenantAgentPackagePolicyRequestCliSource) Valid() bool {
 	case UpdateTenantAgentPackagePolicyRequestCliSourceImage:
 		return true
 	case UpdateTenantAgentPackagePolicyRequestCliSourceInherit:
+		return true
+	case UpdateTenantAgentPackagePolicyRequestCliSourceManaged:
 		return true
 	case UpdateTenantAgentPackagePolicyRequestCliSourcePackage:
 		return true
@@ -11492,6 +11663,24 @@ func (e UpdateTenantAgentRequestChannel) Valid() bool {
 	case UpdateTenantAgentRequestChannelBeta:
 		return true
 	case UpdateTenantAgentRequestChannelStable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateTenantAgentRequestUpgradePolicy.
+const (
+	UpdateTenantAgentRequestUpgradePolicyFollowLatest UpdateTenantAgentRequestUpgradePolicy = "follow_latest"
+	UpdateTenantAgentRequestUpgradePolicyKeep         UpdateTenantAgentRequestUpgradePolicy = "keep"
+)
+
+// Valid indicates whether the value is a known member of the UpdateTenantAgentRequestUpgradePolicy enum.
+func (e UpdateTenantAgentRequestUpgradePolicy) Valid() bool {
+	switch e {
+	case UpdateTenantAgentRequestUpgradePolicyFollowLatest:
+		return true
+	case UpdateTenantAgentRequestUpgradePolicyKeep:
 		return true
 	default:
 		return false
@@ -11735,6 +11924,24 @@ func (e LlmUsageStatus) Valid() bool {
 	case LlmUsageStatusFailed:
 		return true
 	case LlmUsageStatusSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PreviewAgentVersionResolutionParamsChannel.
+const (
+	PreviewAgentVersionResolutionParamsChannelBeta   PreviewAgentVersionResolutionParamsChannel = "beta"
+	PreviewAgentVersionResolutionParamsChannelStable PreviewAgentVersionResolutionParamsChannel = "stable"
+)
+
+// Valid indicates whether the value is a known member of the PreviewAgentVersionResolutionParamsChannel enum.
+func (e PreviewAgentVersionResolutionParamsChannel) Valid() bool {
+	switch e {
+	case PreviewAgentVersionResolutionParamsChannelBeta:
+		return true
+	case PreviewAgentVersionResolutionParamsChannelStable:
 		return true
 	default:
 		return false
@@ -12723,8 +12930,14 @@ type AgentDefinition struct {
 	// 条目由平台预置，版本必须固定制品，租户启用后才会下发。
 	Kind AgentDefinitionKind `json:"kind"`
 
+	// NpmPackage 该 Agent 对应的上游 npm 包名（来自内置来源或 ACP 规格）；非 npm 分发时省略
+	NpmPackage *string `json:"npm_package,omitempty"`
+
 	// T3Provider 对应的 T3 Provider（claude、codex、cursor、opencode 等；ACP 条目为 acpRegistry）
 	T3Provider string `json:"t3_provider"`
+
+	// VersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
+	VersionPolicy *AgentVersionPolicy `json:"version_policy,omitempty"`
 }
 
 // AgentDefinitionKind `builtin` 是 T3 原生 Provider（预装在 Runtime 镜像中）；`acp` 是经审核的 ACP Agent（M6，D-074），
@@ -12742,7 +12955,7 @@ type AgentPackageSettings struct {
 	// AutoFetchOnPublish 发布版本时，还没有就绪制品的平台自动拉取
 	AutoFetchOnPublish bool `json:"auto_fetch_on_publish"`
 
-	// CliSource Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+	// CliSource Agent CLI 来源：`image` 使用 Runtime 镜像预装的 CLI（默认）；`managed` 按 D-146 版本范围解析并经通道 C 启动期安装（全执行目标通用）；`package` 旧版对象存储挂载制品（已废弃）
 	CliSource AgentPackageSettingsCliSource `json:"cli_source"`
 
 	// CompatibleFallback 解析出的版本与实例的 Runtime 不兼容时，选用通道中满足约束的最新发布版本（第 250 项，默认 false：使用镜像中的 CLI 并告警）。
@@ -12775,7 +12988,7 @@ type AgentPackageSettings struct {
 	StartWaitSeconds *int `json:"start_wait_seconds,omitempty"`
 }
 
-// AgentPackageSettingsCliSource Agent CLI 来源：image 使用 Runtime 镜像预装的 CLI（默认）；package 按版本挂载制品，失败时退回镜像 CLI
+// AgentPackageSettingsCliSource Agent CLI 来源：`image` 使用 Runtime 镜像预装的 CLI（默认）；`managed` 按 D-146 版本范围解析并经通道 C 启动期安装（全执行目标通用）；`package` 旧版对象存储挂载制品（已废弃）
 type AgentPackageSettingsCliSource string
 
 // AgentPackageSettingsIneffectiveReason 不生效的原因（只在 effective 为 false 时出现）；object_storage_not_configured 表示部署没有配置对象存储
@@ -12786,14 +12999,24 @@ type AgentPackageSettingsIneffectiveReason string
 // never 从不等待，只挂载已缓存的制品，下载在后台进行、下次启动生效。修改时省略表示不修改
 type AgentPackageSettingsStartWait string
 
-// AgentPackages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
-// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
-// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+// AgentPackages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
+// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
+// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
+// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 type AgentPackages struct {
 	// Binary 键为 `linux-x64` 或 `linux-arm64`
 	Binary    *map[string]AgentBinaryPackage `json:"binary,omitempty"`
 	Integrity *string                        `json:"integrity,omitempty"`
 	Npm       *string                        `json:"npm,omitempty"`
+
+	// PlatformPackages 按平台（`linux-x64` / `linux-arm64`）记录的 npm 原生可选依赖摘要列表
+	PlatformPackages *map[string][]AgentPlatformNpmPackage `json:"platform_packages,omitempty"`
+}
+
+// AgentPlatformNpmPackage defines model for AgentPlatformNpmPackage.
+type AgentPlatformNpmPackage struct {
+	Integrity string `json:"integrity"`
+	Npm       string `json:"npm"`
 }
 
 // AgentPlugin defines model for AgentPlugin.
@@ -12853,6 +13076,39 @@ type AgentPluginVersionList struct {
 	Items []AgentPluginVersion `json:"items"`
 }
 
+// AgentTenantResolutionPreview defines model for AgentTenantResolutionPreview.
+type AgentTenantResolutionPreview struct {
+	Channel         AgentTenantResolutionPreviewChannel       `json:"channel"`
+	PinnedVersion   *string                                   `json:"pinned_version,omitempty"`
+	ResolvedVersion *string                                   `json:"resolved_version,omitempty"`
+	Source          AgentTenantResolutionPreviewSource        `json:"source"`
+	TenantId        string                                    `json:"tenant_id"`
+	TenantName      string                                    `json:"tenant_name"`
+	TenantSlug      string                                    `json:"tenant_slug"`
+	UpgradePolicy   AgentTenantResolutionPreviewUpgradePolicy `json:"upgrade_policy"`
+	VersionRange    string                                    `json:"version_range"`
+	Warning         *string                                   `json:"warning,omitempty"`
+}
+
+// AgentTenantResolutionPreviewChannel defines model for AgentTenantResolutionPreview.Channel.
+type AgentTenantResolutionPreviewChannel string
+
+// AgentTenantResolutionPreviewSource defines model for AgentTenantResolutionPreview.Source.
+type AgentTenantResolutionPreviewSource string
+
+// AgentTenantResolutionPreviewUpgradePolicy defines model for AgentTenantResolutionPreview.UpgradePolicy.
+type AgentTenantResolutionPreviewUpgradePolicy string
+
+// AgentUpstreamSyncResult defines model for AgentUpstreamSyncResult.
+type AgentUpstreamSyncResult struct {
+	AgentKey     string    `json:"agent_key"`
+	CheckedAt    time.Time `json:"checked_at"`
+	Discovered   []string  `json:"discovered"`
+	NpmPackage   string    `json:"npm_package"`
+	Published    []string  `json:"published"`
+	SkippedCount int       `json:"skipped_count"`
+}
+
 // AgentVersion defines model for AgentVersion.
 type AgentVersion struct {
 	AgentKey string `json:"agent_key"`
@@ -12867,13 +13123,20 @@ type AgentVersion struct {
 	CreatedAt         time.Time `json:"created_at"`
 	Id                string    `json:"id"`
 
-	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
-	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
-	Packages   *AgentPackages     `json:"packages,omitempty"`
-	ReleasedAt *time.Time         `json:"released_at,omitempty"`
-	Status     AgentVersionStatus `json:"status"`
-	Version    string             `json:"version"`
+	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
+	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	Packages   *AgentPackages `json:"packages,omitempty"`
+	ReleasedAt *time.Time     `json:"released_at,omitempty"`
+
+	// SemverValid 版本号是否为合法 semver；false 表示历史非 semver 记录，不参与范围解析
+	SemverValid *bool              `json:"semver_valid,omitempty"`
+	Status      AgentVersionStatus `json:"status"`
+
+	// UpstreamPublishedAt 上游 npm registry 报告的发布时间（用于计算自动发布冷却期）
+	UpstreamPublishedAt *time.Time `json:"upstream_published_at,omitempty"`
+	Version             string     `json:"version"`
 }
 
 // AgentVersionChannel defines model for AgentVersion.Channel.
@@ -12881,6 +13144,51 @@ type AgentVersionChannel string
 
 // AgentVersionStatus defines model for AgentVersion.Status.
 type AgentVersionStatus string
+
+// AgentVersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
+type AgentVersionPolicy struct {
+	// AutoDiscover 是否定期从上游 npm registry 自动发现并登记范围内的新版本（默认 false）
+	AutoDiscover *bool `json:"auto_discover,omitempty"`
+
+	// AutoPublish 满足冷却期后自动发布新版本的目标通道（默认 off）
+	AutoPublish *AgentVersionPolicyAutoPublish `json:"auto_publish,omitempty"`
+
+	// CooldownHours 自动发布前的上游冷却时长（小时，默认 48）
+	CooldownHours *int `json:"cooldown_hours,omitempty"`
+
+	// Range 平台级 semver 版本范围约束（如 `>=2.1.300 <3.0.0`），同时限定上游自动发现与发布的范围；留空表示不限
+	Range *string `json:"range,omitempty"`
+}
+
+// AgentVersionPolicyAutoPublish 满足冷却期后自动发布新版本的目标通道（默认 off）
+type AgentVersionPolicyAutoPublish string
+
+// AgentVersionResolutionOutcome defines model for AgentVersionResolutionOutcome.
+type AgentVersionResolutionOutcome struct {
+	// Source 版本来源：`version`（目录已发布版本）、`image`（Runtime 镜像预装）、`override`（通道 C 紧急覆盖）、`fallback_image`（无匹配回退镜像）、`none`（无可用版本）
+	Source AgentVersionResolutionOutcomeSource `json:"source"`
+
+	// Version 解析出的版本号；无可用版本时省略
+	Version *string `json:"version,omitempty"`
+
+	// Warning 解析告警原因（如 `no_compatible_version`）
+	Warning *string `json:"warning,omitempty"`
+}
+
+// AgentVersionResolutionOutcomeSource 版本来源：`version`（目录已发布版本）、`image`（Runtime 镜像预装）、`override`（通道 C 紧急覆盖）、`fallback_image`（无匹配回退镜像）、`none`（无可用版本）
+type AgentVersionResolutionOutcomeSource string
+
+// AgentVersionResolutionPreview defines model for AgentVersionResolutionPreview.
+type AgentVersionResolutionPreview struct {
+	AgentKey        string                         `json:"agent_key"`
+	DefaultBeta     AgentVersionResolutionOutcome  `json:"default_beta"`
+	DefaultStable   AgentVersionResolutionOutcome  `json:"default_stable"`
+	ImageVersion    *string                        `json:"image_version,omitempty"`
+	OverrideVersion *string                        `json:"override_version,omitempty"`
+	PlatformRange   string                         `json:"platform_range"`
+	RuntimeVersion  string                         `json:"runtime_version"`
+	Tenants         []AgentTenantResolutionPreview `json:"tenants"`
+}
 
 // AlertChannel defines model for AlertChannel.
 type AlertChannel struct {
@@ -13447,9 +13755,10 @@ type CreateAgentPluginRequestAgent string
 type CreateAgentVersionRequest struct {
 	CompatibleRuntime *string `json:"compatible_runtime,omitempty"`
 
-	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
-	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
+	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages *AgentPackages `json:"packages,omitempty"`
 	Version  string         `json:"version"`
 }
@@ -13572,7 +13881,7 @@ type CreateGatewayMcpServerRequestScope string
 
 // CreateInstanceRequest defines model for CreateInstanceRequest.
 type CreateInstanceRequest struct {
-	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
 
 	// CustomImageId 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
@@ -13587,6 +13896,9 @@ type CreateInstanceRequest struct {
 	// 以用户身份调用时只能省略或填本人。
 	OwnerId   *string `json:"owner_id,omitempty"`
 	ProjectId string  `json:"project_id"`
+
+	// ResolvedAgentVersions 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号）
+	ResolvedAgentVersions *map[string]string `json:"resolved_agent_versions,omitempty"`
 
 	// SecretIds 绑定的密钥（规则同 `setInstanceSecretBindings`）
 	SecretIds *[]string `json:"secret_ids,omitempty"`
@@ -14000,9 +14312,10 @@ type CreateProviderFromMagpiePluginRequest struct {
 type CreateRuntimeCliOverrideRequest struct {
 	Driver CreateRuntimeCliOverrideRequestDriver `json:"driver"`
 
-	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
-	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
+	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages AgentPackages `json:"packages"`
 	Version  string        `json:"version"`
 }
@@ -15619,7 +15932,7 @@ type InstallModelGatewayProviderPluginRequest struct {
 
 // Instance defines model for Instance.
 type Instance struct {
-	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
 
 	// ArchiveExpiresAt 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
@@ -15716,8 +16029,11 @@ type Instance struct {
 	RebuildWarning *InstanceRebuildWarning `json:"rebuild_warning,omitempty"`
 
 	// ReclaimAt 按生效策略预计长期未用回收的时间（只对休眠或停止、未钉住的实例给出）。回收前的提醒晚发时实际回收会推迟（D-064）
-	ReclaimAt *time.Time        `json:"reclaim_at,omitempty"`
-	Resources InstanceResources `json:"resources"`
+	ReclaimAt *time.Time `json:"reclaim_at,omitempty"`
+
+	// ResolvedAgentVersions 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号）
+	ResolvedAgentVersions *map[string]string `json:"resolved_agent_versions,omitempty"`
+	Resources             InstanceResources  `json:"resources"`
 
 	// Revision 同一实例每次持久写入递增的单调版本号，客户端用于丢弃乱序的旧快照与旧事件；滚动升级期间旧版服务端可能省略。
 	Revision         *int64 `json:"revision,omitempty"`
@@ -15783,7 +16099,7 @@ type InstanceAgentVersionChoiceNotAppliedReason string
 type InstanceAgentVersionOption struct {
 	Channel InstanceAgentVersionOptionChannel `json:"channel"`
 
-	// Ready 是否已有就绪的制品；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable`
+	// Ready 是否已有就绪的制品或通道 C 安装包；没有时实例启动会使用镜像中的 CLI 并发出实例警告 `agent_package_unavailable`
 	Ready      bool       `json:"ready"`
 	ReleasedAt *time.Time `json:"released_at,omitempty"`
 	Version    string     `json:"version"`
@@ -15796,16 +16112,25 @@ type InstanceAgentVersionOptionChannel string
 type InstanceAgentVersionOptions struct {
 	AgentKey string `json:"agent_key"`
 
-	// DefaultVersion 不选择时使用的版本（租户的固定版本或通道推荐版本，按租户的不兼容回退设置）；没有可用的发布版本时为空
+	// DefaultVersion 不选择时使用的版本（按有效范围解析的最大版本）；没有可用的发布版本时为空
 	DefaultVersion string `json:"default_version"`
 	DisplayName    string `json:"display_name"`
 
-	// SelectedVersion 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被弃用、拉黑或不再兼容）
-	SelectedVersion string                       `json:"selected_version"`
-	Versions        []InstanceAgentVersionOption `json:"versions"`
+	// LatestVersion 当前有效范围内可升级到的最大版本号
+	LatestVersion *string `json:"latest_version,omitempty"`
+
+	// ResolvedVersion 实例当前已保留的 Agent 版本（`resolved_agent_versions`）；首次启动前为空
+	ResolvedVersion *string `json:"resolved_version,omitempty"`
+
+	// SelectedVersion 成员当前的选择（`agent_versions`）；没有选择时为空。可能已不在 `versions` 中（之后被下线、拉黑或不再兼容）
+	SelectedVersion string `json:"selected_version"`
+
+	// UpgradeAvailable 实例当前保留的版本是否低于范围内最新可用版本
+	UpgradeAvailable *bool                        `json:"upgrade_available,omitempty"`
+	Versions         []InstanceAgentVersionOption `json:"versions"`
 }
 
-// InstanceAgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+// InstanceAgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 type InstanceAgentVersions map[string]string
 
 // InstanceCapability defines model for InstanceCapability.
@@ -20979,9 +21304,10 @@ type RuntimeCliOverride struct {
 	// Key 包装脚本与 ~/.opengent/cli/<key> 目录名（如 claude-code / codex / opencode / pi / antigravity）
 	Key string `json:"key"`
 
-	// Packages ACP 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1）。
-	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。内置 Agent 不接受制品。
+	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
+	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
+	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
+	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages  AgentPackages            `json:"packages"`
 	Status    RuntimeCliOverrideStatus `json:"status"`
 	UpdatedAt time.Time                `json:"updated_at"`
@@ -21833,8 +22159,11 @@ type SetEvalSuiteCaptureResponse struct {
 
 // SetInstanceAgentVersionsRequest defines model for SetInstanceAgentVersionsRequest.
 type SetInstanceAgentVersionsRequest struct {
-	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项）：键是 Agent 的 key（`claude-code`、`codex`），值是已发布的版本号；空字符串表示不选择。
+	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions InstanceAgentVersions `json:"agent_versions"`
+
+	// ResolvedAgentVersions 实例首次启动解析并保留的各 Agent 版本（D-146，键为 Agent key，值为版本号）
+	ResolvedAgentVersions *map[string]string `json:"resolved_agent_versions,omitempty"`
 }
 
 // SetInstanceCapabilitiesRequest defines model for SetInstanceCapabilitiesRequest.
@@ -22429,14 +22758,22 @@ type TenantAgent struct {
 	Channel     *TenantAgentChannel `json:"channel,omitempty"`
 	DisplayName string              `json:"display_name"`
 
-	// EffectiveVersion 实际使用的版本；省略表示当前没有可用版本。ACP Agent：没有已发布的 stable 版本，或固定的版本已被拉黑。内置 Agent：只在平台的
-	// Agent CLI 来源为 `package` 时使用（否则使用 Runtime 镜像预装的 CLI）；固定的版本被拉黑时退回通道推荐版本
-	EffectiveVersion *string         `json:"effective_version,omitempty"`
-	Enabled          bool            `json:"enabled"`
-	Kind             TenantAgentKind `json:"kind"`
+	// EffectiveSource 实际版本来源（只读）
+	EffectiveSource *TenantAgentEffectiveSource `json:"effective_source,omitempty"`
+
+	// EffectiveVersion 实际使用的版本；省略表示当前没有可用版本（D-146 按平台范围、租户范围与通道过滤后的最大 semver 版本，内置 Agent 含默认 Runtime 镜像预装版本）。
+	EffectiveVersion *string `json:"effective_version,omitempty"`
+	Enabled          bool    `json:"enabled"`
+
+	// ImageVersion 当前默认 Runtime 镜像预装的 CLI 版本（只读）
+	ImageVersion *string         `json:"image_version,omitempty"`
+	Kind         TenantAgentKind `json:"kind"`
 
 	// PinnedVersion 固定的版本号；省略表示跟随通道（内置 Agent 为 `channel`，ACP Agent 为 stable）的最新发布版本
 	PinnedVersion *string `json:"pinned_version,omitempty"`
+
+	// PlatformRange 平台级版本范围约束（只读）
+	PlatformRange *string `json:"platform_range,omitempty"`
 
 	// ProviderAvailable 租户是否已配置可供该 Agent 使用的模型来源（开启 `instance_model_gateway` 时检查已发布的对应协议模型路由组，关闭时检查单连接模型供应商；内置 Agent 恒为 true）；为 false 时启用后实例中也不会出现
 	ProviderAvailable bool `json:"provider_available"`
@@ -22444,17 +22781,29 @@ type TenantAgent struct {
 	// RequiredProviderType ACP Agent 所需的模型供应商类型
 	RequiredProviderType *string    `json:"required_provider_type,omitempty"`
 	UpdatedAt            *time.Time `json:"updated_at,omitempty"`
+
+	// UpgradePolicy 实例版本升级策略：`keep`（默认，老实例保留首次解析版本并支持手动升级）或 `follow_latest`（每次启动取最大版本）
+	UpgradePolicy *TenantAgentUpgradePolicy `json:"upgrade_policy,omitempty"`
+
+	// VersionRange 租户级 semver 版本范围（在平台范围内进一步收窄；写 `=x.y.z` 即固定版本；留空跟随平台范围）
+	VersionRange *string `json:"version_range,omitempty"`
 }
 
 // TenantAgentChannel 内置 Agent 没有固定版本时跟随的通道（默认 stable；beta 通道没有发布版本时取 stable）。ACP Agent 总是 stable
 type TenantAgentChannel string
 
+// TenantAgentEffectiveSource 实际版本来源（只读）
+type TenantAgentEffectiveSource string
+
 // TenantAgentKind defines model for TenantAgent.Kind.
 type TenantAgentKind string
 
+// TenantAgentUpgradePolicy 实例版本升级策略：`keep`（默认，老实例保留首次解析版本并支持手动升级）或 `follow_latest`（每次启动取最大版本）
+type TenantAgentUpgradePolicy string
+
 // TenantAgentPackagePolicy 租户的 Agent 制品策略（待确认第 243、249、250 项）。只读字段只在响应中出现。
 type TenantAgentPackagePolicy struct {
-	// CliSource 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / package 只在平台允许覆盖时生效
+	// CliSource 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / managed / package 只在平台允许覆盖时生效
 	CliSource TenantAgentPackagePolicyCliSource `json:"cli_source"`
 
 	// CompatibleFallback 版本不兼容时是否选用通道中兼容的最新版本；inherit（默认）跟随平台
@@ -22475,7 +22824,7 @@ type TenantAgentPackagePolicy struct {
 	TenantOverrideAllowed *bool `json:"tenant_override_allowed,omitempty"`
 }
 
-// TenantAgentPackagePolicyCliSource 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / package 只在平台允许覆盖时生效
+// TenantAgentPackagePolicyCliSource 覆盖平台的 Agent CLI 来源；inherit（默认）跟随平台，image / managed / package 只在平台允许覆盖时生效
 type TenantAgentPackagePolicyCliSource string
 
 // TenantAgentPackagePolicyCompatibleFallback 版本不兼容时是否选用通道中兼容的最新版本；inherit（默认）跟随平台
@@ -23141,6 +23490,9 @@ type UpdateAgentRequest struct {
 	// EnabledByDefault 已弃用（D-131）：内置 Agent 随 Runtime 镜像提供，ACP Agent 始终由租户按需启用；保留此字段仅为 API 兼容。
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	EnabledByDefault *bool `json:"enabled_by_default,omitempty"`
+
+	// VersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
+	VersionPolicy *AgentVersionPolicy `json:"version_policy,omitempty"`
 }
 
 // UpdateAlertChannelRequest defines model for UpdateAlertChannelRequest.
@@ -23780,16 +24132,25 @@ type UpdateTenantAgentPackagePolicyRequestCompatibleFallback string
 
 // UpdateTenantAgentRequest 省略的字段不修改。
 type UpdateTenantAgentRequest struct {
-	// Channel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+	// Channel 内置 Agent 跟随的通道；ACP Agent 不接受
 	Channel *UpdateTenantAgentRequestChannel `json:"channel,omitempty"`
 	Enabled *bool                            `json:"enabled,omitempty"`
 
-	// PinnedVersion 固定到已发布的版本；空字符串表示取消固定（跟随通道）
+	// PinnedVersion 固定到已发布的版本；空字符串表示取消固定（跟随范围/通道）
 	PinnedVersion *string `json:"pinned_version,omitempty"`
+
+	// UpgradePolicy 实例版本升级策略：`keep`（保留）或 `follow_latest`（每次启动跟最新）
+	UpgradePolicy *UpdateTenantAgentRequestUpgradePolicy `json:"upgrade_policy,omitempty"`
+
+	// VersionRange 租户级 semver 版本范围（如 `~2.1` 或 `=2.1.320`）；空字符串表示清除
+	VersionRange *string `json:"version_range,omitempty"`
 }
 
-// UpdateTenantAgentRequestChannel 内置 Agent 没有固定版本时跟随的通道；ACP Agent 不接受
+// UpdateTenantAgentRequestChannel 内置 Agent 跟随的通道；ACP Agent 不接受
 type UpdateTenantAgentRequestChannel string
+
+// UpdateTenantAgentRequestUpgradePolicy 实例版本升级策略：`keep`（保留）或 `follow_latest`（每次启动跟最新）
+type UpdateTenantAgentRequestUpgradePolicy string
 
 // UpdateTenantOtlpExporterRequest defines model for UpdateTenantOtlpExporterRequest.
 type UpdateTenantOtlpExporterRequest struct {
@@ -23818,6 +24179,12 @@ type UpdateTenantProviderRequest struct {
 // UpdateTenantProviderRequestRouteProtocolOverride 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
 type UpdateTenantProviderRequestRouteProtocolOverride string
 
+// UpgradeInstanceAgentVersionsRequest defines model for UpgradeInstanceAgentVersionsRequest.
+type UpgradeInstanceAgentVersionsRequest struct {
+	// AgentKeys 指定要升级的 Agent key 列表；省略或为空表示升级实例的全部 Agent 版本
+	AgentKeys *[]string `json:"agent_keys,omitempty"`
+}
+
 // UpgradeInstanceRequest defines model for UpgradeInstanceRequest.
 type UpgradeInstanceRequest struct {
 	// CustomImageId 换镜像（自定义镜像 CI5）：自定义镜像 ID，null 表示换回平台标准镜像，省略表示不换。与 Runtime 版本一起记为待生效，
@@ -23835,6 +24202,12 @@ type UpgradeInstanceResponse struct {
 
 	// WaitingImage 镜像在目标版本上的构建尚未就绪，变更已记为待生效（租户策略 `upgrade_when_image_not_ready=wait`）
 	WaitingImage *bool `json:"waiting_image,omitempty"`
+}
+
+// UpgradeTenantAgentInstancesResult defines model for UpgradeTenantAgentInstancesResult.
+type UpgradeTenantAgentInstancesResult struct {
+	AffectedInstances int64  `json:"affected_instances"`
+	AgentKey          string `json:"agent_key"`
 }
 
 // UsageMetrics defines model for UsageMetrics.
@@ -24130,6 +24503,24 @@ type UpdateAgentParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
+
+// SyncAgentUpstreamVersionsParams defines parameters for SyncAgentUpstreamVersions.
+type SyncAgentUpstreamVersionsParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// PreviewAgentVersionResolutionParams defines parameters for PreviewAgentVersionResolution.
+type PreviewAgentVersionResolutionParams struct {
+	// Range 试算的平台版本范围（留空使用已保存的策略；传空字符串清除）
+	Range *string `form:"range,omitempty" json:"range,omitempty"`
+
+	// Channel 可选过滤预览通道
+	Channel *PreviewAgentVersionResolutionParamsChannel `form:"channel,omitempty" json:"channel,omitempty"`
+}
+
+// PreviewAgentVersionResolutionParamsChannel defines parameters for PreviewAgentVersionResolution.
+type PreviewAgentVersionResolutionParamsChannel string
 
 // CreateAgentVersionParams defines parameters for CreateAgentVersion.
 type CreateAgentVersionParams struct {
@@ -25175,6 +25566,15 @@ type GetInstanceAgentVersionsParams struct {
 
 // SetInstanceAgentVersionsParams defines parameters for SetInstanceAgentVersions.
 type SetInstanceAgentVersionsParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpgradeInstanceAgentVersionsParams defines parameters for UpgradeInstanceAgentVersions.
+type UpgradeInstanceAgentVersionsParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27598,6 +27998,15 @@ type UpdateTenantAgentParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// UpgradeTenantAgentInstancesParams defines parameters for UpgradeTenantAgentInstances.
+type UpgradeTenantAgentInstancesParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // ListTenantDomainsParams defines parameters for ListTenantDomains.
 type ListTenantDomainsParams struct {
 	PageSize *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
@@ -28220,6 +28629,9 @@ type UpgradeInstanceJSONRequestBody = UpgradeInstanceRequest
 // Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type SetInstanceAgentVersionsJSONRequestBody = SetInstanceAgentVersionsRequest
 
+// UpgradeInstanceAgentVersionsJSONRequestBody defines body for UpgradeInstanceAgentVersions for application/json ContentType.
+type UpgradeInstanceAgentVersionsJSONRequestBody = UpgradeInstanceAgentVersionsRequest
+
 // CreateBreakGlassGrantJSONRequestBody defines body for CreateBreakGlassGrant for application/json ContentType.
 type CreateBreakGlassGrantJSONRequestBody = CreateBreakGlassGrantRequest
 
@@ -28666,6 +29078,12 @@ type ServerInterface interface {
 	// UpdateAgent 修改 Agent 定义
 	// (PATCH /agents/{agent})
 	UpdateAgent(c *gin.Context, agent string, params UpdateAgentParams)
+	// SyncAgentUpstreamVersions 立即从上游同步 Agent 版本
+	// (POST /agents/{agent}/_actions/sync-upstream)
+	SyncAgentUpstreamVersions(c *gin.Context, agent string, params SyncAgentUpstreamVersionsParams)
+	// PreviewAgentVersionResolution 预览 Agent 版本解析结果
+	// (GET /agents/{agent}/resolution-preview)
+	PreviewAgentVersionResolution(c *gin.Context, agent string, params PreviewAgentVersionResolutionParams)
 	// ListAgentVersions Agent 版本列表
 	// (GET /agents/{agent}/versions)
 	ListAgentVersions(c *gin.Context, agent string)
@@ -28675,7 +29093,7 @@ type ServerInterface interface {
 	// BlockAgentVersion 拉黑版本
 	// (POST /agents/{agent}/versions/{version}/_actions/block)
 	BlockAgentVersion(c *gin.Context, agent string, version string, params BlockAgentVersionParams)
-	// DeprecateAgentVersion 弃用版本
+	// DeprecateAgentVersion 下线（弃用）版本
 	// (POST /agents/{agent}/versions/{version}/_actions/deprecate)
 	DeprecateAgentVersion(c *gin.Context, agent string, version string, params DeprecateAgentVersionParams)
 	// FetchAgentArtifacts 拉取制品
@@ -29055,6 +29473,9 @@ type ServerInterface interface {
 	//
 	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(c *gin.Context, instance InstancePath, params SetInstanceAgentVersionsParams)
+	// UpgradeInstanceAgentVersions 将实例保留的 Agent 版本升级到最新
+	// (POST /instances/{instance}/agent-versions/_actions/upgrade)
+	UpgradeInstanceAgentVersions(c *gin.Context, instance InstancePath, params UpgradeInstanceAgentVersionsParams)
 	// CreateBreakGlassGrant 申请受控访问
 	// (POST /instances/{instance}/break-glass-grants)
 	CreateBreakGlassGrant(c *gin.Context, instance InstancePath, params CreateBreakGlassGrantParams)
@@ -29977,6 +30398,9 @@ type ServerInterface interface {
 	// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
 	// (PATCH /tenant-agents/{agent})
 	UpdateTenantAgent(c *gin.Context, agent string, params UpdateTenantAgentParams)
+	// UpgradeTenantAgentInstances 批量升级租户实例的 Agent 版本
+	// (POST /tenant-agents/{agent}/_actions/upgrade-instances)
+	UpgradeTenantAgentInstances(c *gin.Context, agent string, params UpgradeTenantAgentInstancesParams)
 	// ListTenantDomains 列出租户邮箱域名
 	// (GET /tenant-domains)
 	ListTenantDomains(c *gin.Context, params ListTenantDomainsParams)
@@ -30957,6 +31381,99 @@ func (siw *ServerInterfaceWrapper) UpdateAgent(c *gin.Context) {
 	}
 
 	siw.Handler.UpdateAgent(c, agent, params)
+}
+
+// SyncAgentUpstreamVersions operation middleware
+func (siw *ServerInterfaceWrapper) SyncAgentUpstreamVersions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SyncAgentUpstreamVersionsParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.SyncAgentUpstreamVersions(c, agent, params)
+}
+
+// PreviewAgentVersionResolution operation middleware
+func (siw *ServerInterfaceWrapper) PreviewAgentVersionResolution(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewAgentVersionResolutionParams
+
+	// ------------- Optional query parameter "range" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "range", c.Request.URL.Query(), &params.Range, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter range: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "channel" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "channel", c.Request.URL.Query(), &params.Channel, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter channel: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PreviewAgentVersionResolution(c, agent, params)
 }
 
 // ListAgentVersions operation middleware
@@ -38499,6 +39016,77 @@ func (siw *ServerInterfaceWrapper) SetInstanceAgentVersions(c *gin.Context) {
 	}
 
 	siw.Handler.SetInstanceAgentVersions(c, instance, params)
+}
+
+// UpgradeInstanceAgentVersions operation middleware
+func (siw *ServerInterfaceWrapper) UpgradeInstanceAgentVersions(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "instance" -------------
+	var instance InstancePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "instance", c.Param("instance"), &instance, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter instance: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpgradeInstanceAgentVersionsParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpgradeInstanceAgentVersions(c, instance, params)
 }
 
 // CreateBreakGlassGrant operation middleware
@@ -55851,6 +56439,77 @@ func (siw *ServerInterfaceWrapper) UpdateTenantAgent(c *gin.Context) {
 	siw.Handler.UpdateTenantAgent(c, agent, params)
 }
 
+// UpgradeTenantAgentInstances operation middleware
+func (siw *ServerInterfaceWrapper) UpgradeTenantAgentInstances(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "agent" -------------
+	var agent string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "agent", c.Param("agent"), &agent, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter agent: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpgradeTenantAgentInstancesParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpgradeTenantAgentInstances(c, agent, params)
+}
+
 // ListTenantDomains operation middleware
 func (siw *ServerInterfaceWrapper) ListTenantDomains(c *gin.Context) {
 
@@ -58590,6 +59249,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/agents", wrapper.ListAgents)
 	router.GET(options.BaseURL+"/agents/:agent", wrapper.GetAgent)
 	router.PATCH(options.BaseURL+"/agents/:agent", wrapper.UpdateAgent)
+	router.GET(options.BaseURL+"/agents/:agent/resolution-preview", wrapper.PreviewAgentVersionResolution)
+	router.POST(options.BaseURL+"/agents/:agent/_actions/sync-upstream", wrapper.SyncAgentUpstreamVersions)
 	router.GET(options.BaseURL+"/agents/:agent/versions", wrapper.ListAgentVersions)
 	router.POST(options.BaseURL+"/agents/:agent/versions", wrapper.CreateAgentVersion)
 	router.POST(options.BaseURL+"/agents/:agent/versions/:version/_actions/verify", wrapper.VerifyAgentVersion)
@@ -58607,6 +59268,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/provider-requests/:provider_request/_actions/reject", wrapper.RejectProviderRequest)
 	router.GET(options.BaseURL+"/tenant-agents", wrapper.ListTenantAgents)
 	router.PATCH(options.BaseURL+"/tenant-agents/:agent", wrapper.UpdateTenantAgent)
+	router.POST(options.BaseURL+"/tenant-agents/:agent/_actions/upgrade-instances", wrapper.UpgradeTenantAgentInstances)
 	router.GET(options.BaseURL+"/agent-package-policy", wrapper.GetTenantAgentPackagePolicy)
 	router.PATCH(options.BaseURL+"/agent-package-policy", wrapper.UpdateTenantAgentPackagePolicy)
 	router.GET(options.BaseURL+"/pool-grants", wrapper.ListPoolGrants)
@@ -58707,6 +59369,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/instances/:instance/operations", wrapper.ListInstanceOperations)
 	router.GET(options.BaseURL+"/instances/:instance/agent-versions", wrapper.GetInstanceAgentVersions)
 	router.PUT(options.BaseURL+"/instances/:instance/agent-versions", wrapper.SetInstanceAgentVersions)
+	router.POST(options.BaseURL+"/instances/:instance/agent-versions/_actions/upgrade", wrapper.UpgradeInstanceAgentVersions)
 	router.POST(options.BaseURL+"/instances/:instance/gateway-tickets", wrapper.CreateGatewayTicket)
 	router.POST(options.BaseURL+"/instances/:instance/previews", wrapper.OpenInstancePreview)
 	router.GET(options.BaseURL+"/operations", wrapper.ListOperations)
@@ -59330,6 +59993,52 @@ type UpdateAgentResponseObject interface {
 type UpdateAgent200JSONResponse AgentDefinition
 
 func (response UpdateAgent200JSONResponse) VisitUpdateAgentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SyncAgentUpstreamVersionsRequestObject struct {
+	Agent  string `json:"agent"`
+	Params SyncAgentUpstreamVersionsParams
+}
+
+type SyncAgentUpstreamVersionsResponseObject interface {
+	VisitSyncAgentUpstreamVersionsResponse(w http.ResponseWriter) error
+}
+
+type SyncAgentUpstreamVersions200JSONResponse AgentUpstreamSyncResult
+
+func (response SyncAgentUpstreamVersions200JSONResponse) VisitSyncAgentUpstreamVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewAgentVersionResolutionRequestObject struct {
+	Agent  string `json:"agent"`
+	Params PreviewAgentVersionResolutionParams
+}
+
+type PreviewAgentVersionResolutionResponseObject interface {
+	VisitPreviewAgentVersionResolutionResponse(w http.ResponseWriter) error
+}
+
+type PreviewAgentVersionResolution200JSONResponse AgentVersionResolutionPreview
+
+func (response PreviewAgentVersionResolution200JSONResponse) VisitPreviewAgentVersionResolutionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -62429,6 +63138,30 @@ type SetInstanceAgentVersionsResponseObject interface {
 type SetInstanceAgentVersions200JSONResponse Instance
 
 func (response SetInstanceAgentVersions200JSONResponse) VisitSetInstanceAgentVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpgradeInstanceAgentVersionsRequestObject struct {
+	Instance InstancePath `json:"instance"`
+	Params   UpgradeInstanceAgentVersionsParams
+	Body     *UpgradeInstanceAgentVersionsJSONRequestBody
+}
+
+type UpgradeInstanceAgentVersionsResponseObject interface {
+	VisitUpgradeInstanceAgentVersionsResponse(w http.ResponseWriter) error
+}
+
+type UpgradeInstanceAgentVersions200JSONResponse Instance
+
+func (response UpgradeInstanceAgentVersions200JSONResponse) VisitUpgradeInstanceAgentVersionsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -69365,6 +70098,29 @@ func (response UpdateTenantAgent200JSONResponse) VisitUpdateTenantAgentResponse(
 	return err
 }
 
+type UpgradeTenantAgentInstancesRequestObject struct {
+	Agent  string `json:"agent"`
+	Params UpgradeTenantAgentInstancesParams
+}
+
+type UpgradeTenantAgentInstancesResponseObject interface {
+	VisitUpgradeTenantAgentInstancesResponse(w http.ResponseWriter) error
+}
+
+type UpgradeTenantAgentInstances200JSONResponse UpgradeTenantAgentInstancesResult
+
+func (response UpgradeTenantAgentInstances200JSONResponse) VisitUpgradeTenantAgentInstancesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTenantDomainsRequestObject struct {
 	Params ListTenantDomainsParams
 }
@@ -70510,6 +71266,12 @@ type StrictServerInterface interface {
 	// UpdateAgent 修改 Agent 定义
 	// (PATCH /agents/{agent})
 	UpdateAgent(ctx context.Context, request UpdateAgentRequestObject) (UpdateAgentResponseObject, error)
+	// SyncAgentUpstreamVersions 立即从上游同步 Agent 版本
+	// (POST /agents/{agent}/_actions/sync-upstream)
+	SyncAgentUpstreamVersions(ctx context.Context, request SyncAgentUpstreamVersionsRequestObject) (SyncAgentUpstreamVersionsResponseObject, error)
+	// PreviewAgentVersionResolution 预览 Agent 版本解析结果
+	// (GET /agents/{agent}/resolution-preview)
+	PreviewAgentVersionResolution(ctx context.Context, request PreviewAgentVersionResolutionRequestObject) (PreviewAgentVersionResolutionResponseObject, error)
 	// ListAgentVersions Agent 版本列表
 	// (GET /agents/{agent}/versions)
 	ListAgentVersions(ctx context.Context, request ListAgentVersionsRequestObject) (ListAgentVersionsResponseObject, error)
@@ -70519,7 +71281,7 @@ type StrictServerInterface interface {
 	// BlockAgentVersion 拉黑版本
 	// (POST /agents/{agent}/versions/{version}/_actions/block)
 	BlockAgentVersion(ctx context.Context, request BlockAgentVersionRequestObject) (BlockAgentVersionResponseObject, error)
-	// DeprecateAgentVersion 弃用版本
+	// DeprecateAgentVersion 下线（弃用）版本
 	// (POST /agents/{agent}/versions/{version}/_actions/deprecate)
 	DeprecateAgentVersion(ctx context.Context, request DeprecateAgentVersionRequestObject) (DeprecateAgentVersionResponseObject, error)
 	// FetchAgentArtifacts 拉取制品
@@ -70899,6 +71661,9 @@ type StrictServerInterface interface {
 	//
 	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	SetInstanceAgentVersions(ctx context.Context, request SetInstanceAgentVersionsRequestObject) (SetInstanceAgentVersionsResponseObject, error)
+	// UpgradeInstanceAgentVersions 将实例保留的 Agent 版本升级到最新
+	// (POST /instances/{instance}/agent-versions/_actions/upgrade)
+	UpgradeInstanceAgentVersions(ctx context.Context, request UpgradeInstanceAgentVersionsRequestObject) (UpgradeInstanceAgentVersionsResponseObject, error)
 	// CreateBreakGlassGrant 申请受控访问
 	// (POST /instances/{instance}/break-glass-grants)
 	CreateBreakGlassGrant(ctx context.Context, request CreateBreakGlassGrantRequestObject) (CreateBreakGlassGrantResponseObject, error)
@@ -71821,6 +72586,9 @@ type StrictServerInterface interface {
 	// UpdateTenantAgent 启用 / 停用 ACP Agent 或固定版本
 	// (PATCH /tenant-agents/{agent})
 	UpdateTenantAgent(ctx context.Context, request UpdateTenantAgentRequestObject) (UpdateTenantAgentResponseObject, error)
+	// UpgradeTenantAgentInstances 批量升级租户实例的 Agent 版本
+	// (POST /tenant-agents/{agent}/_actions/upgrade-instances)
+	UpgradeTenantAgentInstances(ctx context.Context, request UpgradeTenantAgentInstancesRequestObject) (UpgradeTenantAgentInstancesResponseObject, error)
 	// ListTenantDomains 列出租户邮箱域名
 	// (GET /tenant-domains)
 	ListTenantDomains(ctx context.Context, request ListTenantDomainsRequestObject) (ListTenantDomainsResponseObject, error)
@@ -72467,6 +73235,60 @@ func (sh *strictHandler) UpdateAgent(ctx *gin.Context, agent string, params Upda
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(UpdateAgentResponseObject); ok {
 		if err := validResponse.VisitUpdateAgentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SyncAgentUpstreamVersions operation middleware
+func (sh *strictHandler) SyncAgentUpstreamVersions(ctx *gin.Context, agent string, params SyncAgentUpstreamVersionsParams) {
+	var request SyncAgentUpstreamVersionsRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.SyncAgentUpstreamVersions(ctx, request.(SyncAgentUpstreamVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SyncAgentUpstreamVersions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(SyncAgentUpstreamVersionsResponseObject); ok {
+		if err := validResponse.VisitSyncAgentUpstreamVersionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewAgentVersionResolution operation middleware
+func (sh *strictHandler) PreviewAgentVersionResolution(ctx *gin.Context, agent string, params PreviewAgentVersionResolutionParams) {
+	var request PreviewAgentVersionResolutionRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewAgentVersionResolution(ctx, request.(PreviewAgentVersionResolutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewAgentVersionResolution")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PreviewAgentVersionResolutionResponseObject); ok {
+		if err := validResponse.VisitPreviewAgentVersionResolutionResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -76238,6 +77060,43 @@ func (sh *strictHandler) SetInstanceAgentVersions(ctx *gin.Context, instance Ins
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(SetInstanceAgentVersionsResponseObject); ok {
 		if err := validResponse.VisitSetInstanceAgentVersionsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpgradeInstanceAgentVersions operation middleware
+func (sh *strictHandler) UpgradeInstanceAgentVersions(ctx *gin.Context, instance InstancePath, params UpgradeInstanceAgentVersionsParams) {
+	var request UpgradeInstanceAgentVersionsRequestObject
+
+	request.Instance = instance
+	request.Params = params
+
+	var body UpgradeInstanceAgentVersionsJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpgradeInstanceAgentVersions(ctx, request.(UpgradeInstanceAgentVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpgradeInstanceAgentVersions")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpgradeInstanceAgentVersionsResponseObject); ok {
+		if err := validResponse.VisitUpgradeInstanceAgentVersionsResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -85187,6 +86046,33 @@ func (sh *strictHandler) UpdateTenantAgent(ctx *gin.Context, agent string, param
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(UpdateTenantAgentResponseObject); ok {
 		if err := validResponse.VisitUpdateTenantAgentResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpgradeTenantAgentInstances operation middleware
+func (sh *strictHandler) UpgradeTenantAgentInstances(ctx *gin.Context, agent string, params UpgradeTenantAgentInstancesParams) {
+	var request UpgradeTenantAgentInstancesRequestObject
+
+	request.Agent = agent
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpgradeTenantAgentInstances(ctx, request.(UpgradeTenantAgentInstancesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpgradeTenantAgentInstances")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpgradeTenantAgentInstancesResponseObject); ok {
+		if err := validResponse.VisitUpgradeTenantAgentInstancesResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

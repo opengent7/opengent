@@ -43,7 +43,7 @@ func TestBuiltinAgentVersion(t *testing.T) {
 		{"beta latest", vs, "", "beta", "2.5.0"},
 		{"beta falls back to stable", stableOnly, "", "beta", "2.3.0"},
 		{"pinned published", vs, "v1", "beta", "2.1.0"},
-		{"pinned deprecated", vs, "v2", "stable", "2.2.0"},
+		{"pinned deprecated falls back to channel", vs, "v2", "stable", "2.3.0"},
 		{"pinned blocked falls back to channel", vs, "v4", "stable", "2.3.0"},
 		{"pinned unknown falls back", vs, "gone", "beta", "2.5.0"},
 		{"pinned unpublished falls back", vs, "v6", "stable", "2.3.0"},

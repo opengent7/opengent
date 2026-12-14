@@ -339,4 +339,61 @@ describe("AgentsPage (tenant)", () => {
       await screen.findByText(i18n.t("agents:tenant.hints.pinnedBlocked", { version: "0.4.0" })),
     ).toBeVisible();
   });
+
+  it("updates tenant version range, upgrade policy, and batch upgrades existing instances", async () => {
+    mockApi({ platform_range: ">=0.5.0", upgrade_policy: "keep", effective_source: "version" });
+    const update = vi.spyOn(api.agents, "updateTenant").mockResolvedValue({
+      agent_key: "qwen-code",
+      kind: "acp",
+      display_name: "Qwen Code",
+      enabled: false,
+      provider_available: true,
+      version_range: ">=0.5.0 <1.0.0",
+      upgrade_policy: "follow_latest",
+    });
+    const upgradeAll = vi.spyOn(api.agents, "upgradeTenantInstances").mockResolvedValue({
+      agent_key: "qwen-code",
+      affected_instances: 3,
+    });
+    setup();
+    const user = await openVersions("Qwen Code");
+    const drawer = await screen.findByTestId("agent-versions-qwen-code");
+
+    const rangeInput = within(drawer).getByLabelText(i18n.t("agents:tenant.versionRange"));
+    await user.type(rangeInput, ">=0.5.0 <1.0.0");
+    await user.click(
+      within(drawer).getByRole("button", { name: i18n.t("agents:tenant.saveRange") }),
+    );
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        path: { agent: "qwen-code" },
+        body: { version_range: ">=0.5.0 <1.0.0" },
+      }),
+    );
+
+    const policySelect = within(drawer).getByRole("combobox", {
+      name: i18n.t("agents:tenant.upgradePolicy"),
+    });
+    await user.click(policySelect);
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("agents:tenant.upgradePolicies.follow_latest"),
+      }),
+    );
+    await waitFor(() =>
+      expect(update).toHaveBeenLastCalledWith({
+        path: { agent: "qwen-code" },
+        body: { upgrade_policy: "follow_latest" },
+      }),
+    );
+
+    await user.click(
+      within(drawer).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
+    );
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(
+      within(confirm).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
+    );
+    await waitFor(() => expect(upgradeAll).toHaveBeenCalledWith({ path: { agent: "qwen-code" } }));
+  });
 });

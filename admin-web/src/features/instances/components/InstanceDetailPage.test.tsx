@@ -38,6 +38,9 @@ vi.mock("~/features/shell/context", () => ({
   }),
 }));
 
+vi.mock("~/features/instances/components/InstanceAgentVersionsCard", () => ({
+  InstanceAgentVersionsCard: () => null,
+}));
 vi.mock("~/features/instances/components/InstanceCapabilitiesCard", () => ({
   InstanceCapabilitiesCard: () => null,
 }));

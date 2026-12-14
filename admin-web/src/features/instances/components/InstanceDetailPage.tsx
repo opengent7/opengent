@@ -36,6 +36,7 @@ import {
 import { canRenameInstanceState, canRun, type InstanceAction } from "~/features/instances/actions";
 import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
+import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
 import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
 import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
@@ -503,6 +504,12 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </CardContent>
         </Card>
       </div>
+      <InstanceAgentVersionsCard
+        key={`agent-versions:${inst.id}`}
+        tenant={tenant}
+        instance={inst}
+        canManage={admin || me.user.id === inst.owner_id}
+      />
       <InstanceCapabilitiesCard
         tenant={tenant}
         instance={inst}

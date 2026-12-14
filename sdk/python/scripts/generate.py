@@ -461,10 +461,16 @@ def collect_operations(spec: dict[str, Any]) -> list[OpInfo]:
 def _toposort_models(models: dict[str, ModelDef]) -> list[ModelDef]:
     """Order models alphabetically, placing any typed _ExtraModel base value class before its consumer."""
     ordered = sorted(models.keys())
-    deps: dict[str, str] = {}
+    deps: dict[str, list[str]] = {}
     for name, m in models.items():
-        if m.extra_type and m.extra_type in models and m.extra_type != name:
-            deps[name] = m.extra_type
+        if m.extra_type:
+            refs = [
+                tok
+                for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", m.extra_type)
+                if tok in models and tok != name
+            ]
+            if refs:
+                deps[name] = refs
     result: list[str] = []
     visited: set[str] = set()
 
@@ -472,8 +478,7 @@ def _toposort_models(models: dict[str, ModelDef]) -> list[ModelDef]:
         if n in visited:
             return
         visited.add(n)
-        dep = deps.get(n)
-        if dep:
+        for dep in deps.get(n, ()):
             visit(dep)
         result.append(n)
 

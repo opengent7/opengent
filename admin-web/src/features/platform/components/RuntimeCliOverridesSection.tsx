@@ -1,7 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MoreHorizontalIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ArrowRightIcon, InfoIcon, MoreHorizontalIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,6 +10,7 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -38,14 +40,35 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Override = components["schemas"]["RuntimeCliOverride"];
 type CreateOverride = components["schemas"]["CreateRuntimeCliOverrideRequest"];
-type Driver = CreateOverride["driver"];
+export type CliOverrideDriver = CreateOverride["driver"];
 type AgentPackages = components["schemas"]["AgentPackages"];
 
-const DRIVERS: readonly Driver[] = ["claudeAgent", "codex", "opencode", "pi", "antigravity"];
+const DRIVERS: readonly CliOverrideDriver[] = [
+  "claudeAgent",
+  "codex",
+  "opencode",
+  "pi",
+  "antigravity",
+];
 const BINARY_PLATFORMS = ["linux-x64", "linux-arm64"] as const;
 const SHA256_RE = /^[a-f0-9]{64}$/;
+const SEMVER_RE = /^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
-export function RuntimeCliOverridesSection() {
+export type RuntimeCliOverridesSectionProps = {
+  filterDriver?: CliOverrideDriver;
+  readOnly?: boolean;
+  title?: string;
+  description?: string;
+  invalidateKeys?: readonly (readonly unknown[])[];
+};
+
+export function RuntimeCliOverridesSection({
+  filterDriver,
+  readOnly = false,
+  title,
+  description,
+  invalidateKeys = [],
+}: RuntimeCliOverridesSectionProps = {}) {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(runtimeCliOverridesQuery());
@@ -53,13 +76,15 @@ export function RuntimeCliOverridesSection() {
   const [blocking, setBlocking] = useState<Override | null>(null);
   const [deleting, setDeleting] = useState<Override | null>(null);
 
+  const invalidate = [platformKeys.cliOverrides(), ...invalidateKeys];
+
   const block = useApiMutation({
     mutationFn: (v: { item: Override; reason: string }) =>
       api.platform.blockRuntimeCliOverride({
         path: { override: v.item.id },
         body: { reason: v.reason },
       }),
-    invalidate: [platformKeys.cliOverrides()],
+    invalidate,
     success: (_, v) =>
       t("platform:runtimes.cliOverrides.blocked", {
         driver: v.item.driver,
@@ -70,7 +95,7 @@ export function RuntimeCliOverridesSection() {
   const remove = useApiMutation({
     mutationFn: (item: Override) =>
       api.platform.deleteRuntimeCliOverride({ path: { override: item.id } }),
-    invalidate: [platformKeys.cliOverrides()],
+    invalidate,
     success: (_, item) =>
       t("platform:runtimes.cliOverrides.deleted", {
         driver: item.driver,
@@ -78,19 +103,39 @@ export function RuntimeCliOverridesSection() {
       }),
   });
 
+  const filteredItems = query.data?.items
+    ? filterDriver
+      ? query.data.items.filter((item) => item.driver === filterDriver)
+      : query.data.items
+    : undefined;
+
   const columns: ColumnDef<Override>[] = [
-    {
-      id: "driver",
-      header: t("platform:runtimes.cliOverrides.driver"),
-      cell: ({ row }) => (
-        <div className="flex flex-col">
-          <span className="font-mono font-medium">{row.original.driver}</span>
-          <span className="font-mono text-xs text-muted-foreground">
-            {row.original.key} / {row.original.bin}
-          </span>
-        </div>
-      ),
-    },
+    ...(filterDriver
+      ? []
+      : [
+          {
+            id: "driver",
+            header: t("platform:runtimes.cliOverrides.driver"),
+            cell: ({ row }) => (
+              <div className="flex flex-col">
+                {readOnly ? (
+                  <Link
+                    to="/platform/agents"
+                    search={{ agent: row.original.key }}
+                    className="font-mono font-medium hover:underline"
+                  >
+                    {row.original.driver}
+                  </Link>
+                ) : (
+                  <span className="font-mono font-medium">{row.original.driver}</span>
+                )}
+                <span className="font-mono text-xs text-muted-foreground">
+                  {row.original.key} / {row.original.bin}
+                </span>
+              </div>
+            ),
+          } satisfies ColumnDef<Override>,
+        ]),
     {
       id: "version",
       header: t("platform:runtimes.cliOverrides.version"),
@@ -142,66 +187,93 @@ export function RuntimeCliOverridesSection() {
         </span>
       ),
     },
-    {
-      id: "actions",
-      header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-10" },
-      cell: ({ row }) => {
-        const item = row.original;
-        return (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={block.isPending || remove.isPending}
-                  aria-label={t("platform:actionsFor", { name: `${item.driver} ${item.version}` })}
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-40">
-              {item.status === "published" ? (
-                <>
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem onClick={() => setBlocking(item)}>
-                      {t("platform:runtimes.cliOverrides.block")}
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                </>
-              ) : null}
-              <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" onClick={() => setDeleting(item)}>
-                  {t("platform:runtimes.cliOverrides.delete")}
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        );
-      },
-    },
+    ...(readOnly
+      ? []
+      : [
+          {
+            id: "actions",
+            header: () => <span className="sr-only">{t("common:table.actions")}</span>,
+            meta: { className: "w-10" },
+            cell: ({ row }) => {
+              const item = row.original;
+              return (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={block.isPending || remove.isPending}
+                        aria-label={t("platform:actionsFor", {
+                          name: `${item.driver} ${item.version}`,
+                        })}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-40">
+                    {item.status === "published" ? (
+                      <>
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem onClick={() => setBlocking(item)}>
+                            {t("platform:runtimes.cliOverrides.block")}
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                        <DropdownMenuSeparator />
+                      </>
+                    ) : null}
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem variant="destructive" onClick={() => setDeleting(item)}>
+                        {t("platform:runtimes.cliOverrides.delete")}
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              );
+            },
+          } satisfies ColumnDef<Override>,
+        ]),
   ];
 
   return (
     <div className="flex flex-col gap-4">
+      {readOnly ? (
+        <Alert>
+          <InfoIcon />
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>{t("platform:runtimes.cliOverrides.readOnlyBanner")}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              nativeButton={false}
+              render={<Link to="/platform/agents" />}
+            >
+              {t("platform:runtimes.cliOverrides.manageInCatalog")}
+              <ArrowRightIcon data-icon="inline-end" />
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-base font-semibold">{t("platform:runtimes.cliOverrides.title")}</h2>
+          <h2 className="text-base font-semibold">
+            {title ?? t("platform:runtimes.cliOverrides.title")}
+          </h2>
           <p className="text-xs text-muted-foreground">
-            {t("platform:runtimes.cliOverrides.description")}
+            {description ?? t("platform:runtimes.cliOverrides.description")}
           </p>
         </div>
-        <Button size="sm" onClick={() => setAdding(true)}>
-          <PlusIcon data-icon="inline-start" />
-          {t("platform:runtimes.cliOverrides.add")}
-        </Button>
+        {readOnly ? null : (
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <PlusIcon data-icon="inline-start" />
+            {t("platform:runtimes.cliOverrides.add")}
+          </Button>
+        )}
       </div>
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={filteredItems}
         isPending={query.isPending}
         isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
@@ -213,7 +285,13 @@ export function RuntimeCliOverridesSection() {
           description: t("platform:runtimes.cliOverrides.emptyDescription"),
         }}
       />
-      {adding ? <AddCliOverrideDialog onClose={() => setAdding(false)} /> : null}
+      {adding && !readOnly ? (
+        <AddCliOverrideDialog
+          lockedDriver={filterDriver}
+          invalidateKeys={invalidate}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
       {blocking ? (
         <ReasonDialog
           title={t("platform:runtimes.cliOverrides.blockTitle", {
@@ -247,9 +325,17 @@ export function RuntimeCliOverridesSection() {
 
 type BinaryRow = { url: string; sha256: string; command: string };
 
-function AddCliOverrideDialog({ onClose }: { onClose: () => void }) {
+function AddCliOverrideDialog({
+  lockedDriver,
+  invalidateKeys,
+  onClose,
+}: {
+  lockedDriver?: CliOverrideDriver;
+  invalidateKeys: readonly (readonly unknown[])[];
+  onClose: () => void;
+}) {
   const { t } = useTranslation(["platform", "common"]);
-  const [driver, setDriver] = useState<Driver>("claudeAgent");
+  const [driver, setDriver] = useState<CliOverrideDriver>(lockedDriver ?? "claudeAgent");
   const [version, setVersion] = useState("");
   const [dist, setDist] = useState<"npm" | "binary">("npm");
   const [npm, setNpm] = useState("");
@@ -265,7 +351,7 @@ function AddCliOverrideDialog({ onClose }: { onClose: () => void }) {
     val: string,
   ) => setBinary((prev) => ({ ...prev, [platform]: { ...prev[platform], [field]: val.trim() } }));
 
-  const validVersion = version.length > 0 && version.length <= 64;
+  const validVersion = version.length > 0 && version.length <= 64 && SEMVER_RE.test(version);
   const binaryEntries = BINARY_PLATFORMS.map((p) => [p, binary[p]] as const).filter(
     ([, row]) => row.url !== "" || row.sha256 !== "" || row.command !== "",
   );
@@ -299,7 +385,7 @@ function AddCliOverrideDialog({ onClose }: { onClose: () => void }) {
       api.platform.createRuntimeCliOverride({
         body: { driver, version, packages: buildPackages() },
       }),
-    invalidate: [platformKeys.cliOverrides()],
+    invalidate: [...invalidateKeys],
     success: () => t("platform:runtimes.cliOverrides.added", { driver, version }),
     onSuccess: onClose,
   });
@@ -327,8 +413,9 @@ function AddCliOverrideDialog({ onClose }: { onClose: () => void }) {
               <OptionSelect
                 label={t("platform:runtimes.cliOverrides.driver")}
                 value={driver}
+                disabled={Boolean(lockedDriver)}
                 options={DRIVERS.map((d) => ({ value: d, label: d }))}
-                onChange={(v) => setDriver(v as Driver)}
+                onChange={(v) => setDriver(v as CliOverrideDriver)}
               />
             </Field>
             <Field data-invalid={version !== "" && !validVersion}>
@@ -343,6 +430,9 @@ function AddCliOverrideDialog({ onClose }: { onClose: () => void }) {
                 value={version}
                 onChange={(e) => setVersion(e.target.value.trim())}
               />
+              {version !== "" && !validVersion ? (
+                <FieldDescription>{t("platform:agents.validation.semver")}</FieldDescription>
+              ) : null}
             </Field>
           </div>
           <Field>

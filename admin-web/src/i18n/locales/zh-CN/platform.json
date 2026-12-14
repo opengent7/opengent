@@ -209,30 +209,108 @@
     "verify": "标记为已验证",
     "publishStable": "发布到稳定通道",
     "publishBeta": "发布到 Beta 通道",
-    "deprecate": "弃用",
+    "deprecate": "下线",
+    "republish": "重新发布",
+    "nonSemverBadge": "非 SemVer",
+    "upstreamPublished": "上游发布",
+    "cliSource": {
+      "title": "内置 Agent CLI 交付模式",
+      "description": "控制内置 Agent（Claude Code、Codex、OpenCode、Pi、Antigravity）的版本表是否对实例生效。",
+      "mode": "交付模式",
+      "modes": {
+        "image": "Runtime 镜像预装（默认）",
+        "managed": "按版本范围托管交付（通道 C，全目标通用）",
+        "package": "旧版制品挂载（已废弃，仅 Docker / SSH）"
+      },
+      "help": {
+        "image": "实例一律使用 Runtime 镜像内预装的 CLI；内置 Agent 版本表仅记账不生效。",
+        "managed": "实例启动时按平台/租户 semver 范围解析最大可用版本，经通道 C 校验 sha512 安装到持久卷（命中镜像版本时免安装），支持 Docker / SSH / K8s 与全部沙箱。",
+        "package": "旧版对象存储制品模式（D-131 已废弃）。建议切换为“Runtime 镜像预装”或“按版本范围托管交付”。"
+      },
+      "saved": "Agent CLI 交付模式已保存，实例下次启动时生效"
+    },
+    "policy": {
+      "title": "版本范围与上游自动同步",
+      "description": "配置平台级 semver 约束（同时限定自动同步范围）与按 Agent 的上游自动发现/自动发布策略。",
+      "range": "平台版本范围（SemVer）",
+      "rangePlaceholder": ">=2.1.300 <3.0.0",
+      "rangeHelp": "支持 >=、<、!=、^、~、||。留空表示不限；提高下限可令低于下限的老实例在下次启动时强制升级。",
+      "autoDiscover": "自动发现上游新版本",
+      "autoDiscoverHelp": "每 6 小时从配置的 npm 源检查并登记范围内的新版本（同时记录 linux-x64 / linux-arm64 平台依赖 sha512 摘要）。",
+      "autoDiscoverUnsupported": "该 Agent 未配置 npm 包来源（如纯二进制分发），请手工登记版本。",
+      "autoPublish": "自动发布通道",
+      "autoPublishModes": {
+        "off": "关闭（人工发布）",
+        "beta": "自动发布到 Beta 通道",
+        "stable": "自动发布到稳定通道"
+      },
+      "autoPublishHelp": "满足冷却期后自动验证并发布新版本；已下线或已拉黑的版本不会重复发布。",
+      "cooldownHours": "冷却时长（小时）",
+      "cooldownHoursHelp": "上游发布超过该时长后才允许自动发布（默认 48 小时，范围 0–720）。",
+      "save": "保存策略",
+      "saved": "{name} 的版本策略已保存",
+      "syncNow": "立即同步上游",
+      "synced": "同步完成：新发现 {discovered} 个，自动发布 {published} 个",
+      "syncNone": "已是最新：未发现范围内的新版本",
+      "syncUnsupported": "仅支持 npm 来源的 Agent"
+    },
+    "preview": {
+      "title": "版本解析预览",
+      "description": "基于当前默认 Runtime 与已发布版本，实时预览默认通道与各活跃租户将解析到的版本。",
+      "defaultStable": "默认（stable）",
+      "defaultBeta": "默认（beta）",
+      "overrideActive": "当前存在紧急 CLI 覆盖（{version}），优先级高于目录版本解析。",
+      "tenantsTitle": "活跃租户解析结果",
+      "noTenants": "暂无活跃租户。",
+      "tenant": "租户",
+      "channel": "通道",
+      "range": "租户范围",
+      "upgradePolicy": "升级策略",
+      "resolved": "解析版本",
+      "sources": {
+        "version": "托管版本",
+        "image": "镜像预装",
+        "override": "紧急覆盖",
+        "fallback_image": "无匹配·回退镜像",
+        "none": "无可用版本"
+      },
+      "warnings": {
+        "no_compatible_version": "范围交集为空，无满足约束的版本"
+      }
+    },
+    "overrides": {
+      "title": "紧急 CLI 覆盖（最高优先级）",
+      "description": "仅用于 CVE 或紧急热修，优先级高于上方版本范围解析；拉黑或删除后自动回退。"
+    },
+    "validation": {
+      "semver": "版本号必须为合法 SemVer（例如 2.1.340 或 2.2.0-beta.1）"
+    },
     "block": "拉黑",
     "blockTitle": "拉黑版本 {version}",
-    "blockDescription": "拉黑后该版本不能再被选择，使用它的实例会提示升级。请填写原因，它会显示给租户管理员",
+    "blockDescription": "拉黑后该版本不可恢复且立即禁止使用，所有实例强制切换。请填写原因，它会显示给租户管理员",
     "done": {
       "verify": "已标记为已验证",
       "stable": "已发布到稳定通道",
       "beta": "已发布到 Beta 通道",
-      "deprecate": "已弃用",
+      "deprecate": "版本 {version} 已下线",
       "block": "版本 {version} 已拉黑"
     },
     "confirm": {
       "stableTitle": "将 {name} {version} 发布到稳定通道？",
-      "stableDescription": "所有订阅稳定通道的租户都将获取该版本。",
+      "stableDescription": "符合版本范围且订阅稳定通道的新实例将优先取最大版本号。",
       "betaTitle": "将 {name} {version} 发布到 Beta 通道？",
-      "betaDescription": "订阅 Beta 通道的租户将获取该版本。",
-      "deprecateTitle": "弃用 {name} {version}？",
-      "deprecateDescription": "弃用后不再推荐新实例安装此版本，已有实例不受影响。"
+      "betaDescription": "订阅 Beta 通道的租户将可见该版本。",
+      "deprecateTitle": "下线 {name} {version}？",
+      "deprecateDescription": "下线后该版本立即退出候选集合，固定或停留在该版本上的租户与实例在下次启动时将重新解析到其他可用版本；后续可随时重新发布恢复。"
     },
     "acpInfo": "ACP 注册表 {registry} · 模型供应商 {provider} · 认证方式 {auth}",
     "acpTenantEnable": "由租户管理员按租户启用",
     "addAcpVersionDescription": "ACP Agent 的版本必须固定制品，实例按制品与摘要安装。新版本处于待验证状态，验证通过后才能发布到通道",
     "packages": {
       "distribution": "分发方式",
+      "optionalToggle": "附带通道 C 安装包（用于按版本范围托管交付）",
+      "optionalToggleHelp": "勾选后填写 npm 规格与 sha512 integrity（或二进制地址与 sha256），实例即可在 managed 模式下自动安装该版本。",
+      "platformCount": "含 {count} 个平台依赖摘要",
       "npm": "npm 包",
       "binary": "二进制",
       "npmSpec": "npm 规格",
@@ -286,7 +364,9 @@
     },
     "cliOverrides": {
       "title": "通用 CLI 覆盖版本",
-      "description": "登记应急或长尾 CLI 覆盖版本（适用于所有执行目标）。同一驱动将自动下发最新一条已发布记录。",
+      "description": "登记应急或长尾 CLI 覆盖版本（适用于所有执行目标）。同一驱动按 SemVer 版本号优先下发最高已发布版本。",
+      "readOnlyBanner": "CLI 覆盖管理已整合至「Agent 目录」各 Agent 标签页，此处保留只读总览。",
+      "manageInCatalog": "前往 Agent 目录管理",
       "add": "添加 CLI 覆盖",
       "addTitle": "添加 CLI 覆盖版本",
       "added": "已发布 {driver} {version} CLI 覆盖",

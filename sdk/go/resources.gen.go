@@ -300,9 +300,19 @@ func (r *AgentsResource) ListVersions(ctx context.Context, agent string, reqEdit
 	return doJSONFor(out, resp, err)
 }
 
+// PreviewVersionResolution 调用 previewAgentVersionResolution（GET /agents/{agent}/resolution-preview）。
+func (r *AgentsResource) PreviewVersionResolution(ctx context.Context, agent string, params *gen.PreviewAgentVersionResolutionParams, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersionResolutionPreview, error) {
+	return doJSON[gen.AgentVersionResolutionPreview](r.c.raw.PreviewAgentVersionResolution(ctx, agent, params, reqEditors...))
+}
+
 // PublishVersion 调用 publishAgentVersion（POST /agents/{agent}/versions/{version}:publish）。
 func (r *AgentsResource) PublishVersion(ctx context.Context, agent string, version string, body gen.PublishAgentVersionJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentVersion, error) {
 	return doJSON[gen.AgentVersion](r.c.raw.PublishAgentVersion(ctx, agent, version, nil, body, reqEditors...))
+}
+
+// SyncUpstreamVersions 调用 syncAgentUpstreamVersions（POST /agents/{agent}:sync-upstream）。
+func (r *AgentsResource) SyncUpstreamVersions(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (*gen.AgentUpstreamSyncResult, error) {
+	return doJSON[gen.AgentUpstreamSyncResult](r.c.raw.SyncAgentUpstreamVersions(ctx, agent, nil, reqEditors...))
 }
 
 // Update 调用 updateAgent（PATCH /agents/{agent}）。
@@ -318,6 +328,11 @@ func (r *AgentsResource) UpdateTenant(ctx context.Context, agent string, body ge
 // UpdateTenantPackagePolicy 调用 updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。
 func (r *AgentsResource) UpdateTenantPackagePolicy(ctx context.Context, body gen.UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
 	return doJSON[gen.TenantAgentPackagePolicy](r.c.raw.UpdateTenantAgentPackagePolicy(ctx, nil, body, reqEditors...))
+}
+
+// UpgradeTenantInstances 调用 upgradeTenantAgentInstances（POST /tenant-agents/{agent}:upgrade-instances）。
+func (r *AgentsResource) UpgradeTenantInstances(ctx context.Context, agent string, reqEditors ...gen.RequestEditorFn) (*gen.UpgradeTenantAgentInstancesResult, error) {
+	return doJSON[gen.UpgradeTenantAgentInstancesResult](r.c.raw.UpgradeTenantAgentInstances(ctx, agent, nil, reqEditors...))
 }
 
 // VerifyVersion 调用 verifyAgentVersion（POST /agents/{agent}/versions/{version}:verify）。
@@ -926,6 +941,11 @@ func (r *InstancesResource) Update(ctx context.Context, instance gen.InstancePat
 // Upgrade 调用 upgradeInstance（POST /instances/{instance}:upgrade）。
 func (r *InstancesResource) Upgrade(ctx context.Context, instance gen.InstancePath, body gen.UpgradeInstanceJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.UpgradeInstanceResponse, error) {
 	return doJSON[gen.UpgradeInstanceResponse](r.c.raw.UpgradeInstance(ctx, instance, nil, body, reqEditors...))
+}
+
+// UpgradeAgentVersions 调用 upgradeInstanceAgentVersions（POST /instances/{instance}/agent-versions:upgrade）。
+func (r *InstancesResource) UpgradeAgentVersions(ctx context.Context, instance gen.InstancePath, body gen.UpgradeInstanceAgentVersionsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.Instance, error) {
+	return doJSON[gen.Instance](r.c.raw.UpgradeInstanceAgentVersions(ctx, instance, nil, body, reqEditors...))
 }
 
 // Wake 调用 wakeInstance（POST /instances/{instance}:wake）。
@@ -3114,6 +3134,7 @@ var operationTable = map[string]struct {
 	"openInstancePreview":                      {"POST", "/instances/{instance}/previews", false},
 	"pauseRuntimeRollout":                      {"POST", "/runtime-rollouts/{rollout}:pause", true},
 	"pinInstance":                              {"POST", "/instances/{instance}:pin", true},
+	"previewAgentVersionResolution":            {"GET", "/agents/{agent}/resolution-preview", false},
 	"previewDeleteInstances":                   {"POST", "/instances:delete-preview", true},
 	"previewDeleteModelGatewayProvider":        {"GET", "/model-gateway/providers/{provider}/delete-preview", false},
 	"previewDeleteModelRouteGroup":             {"GET", "/model-route-groups/{route_group}/delete-preview", false},
@@ -3188,6 +3209,7 @@ var operationTable = map[string]struct {
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                             {"GET", "/events/stream", false},
 	"suspendTenant":                            {"POST", "/tenants/{tenant}:suspend", true},
+	"syncAgentUpstreamVersions":                {"POST", "/agents/{agent}:sync-upstream", true},
 	"syncModelGatewayProviderBackendCosts":     {"POST", "/model-gateway/providers/{provider}:sync-backend-costs", true},
 	"syncModelGatewayProviderModels":           {"POST", "/model-gateway/providers/{provider}:sync-models", true},
 	"syncModelGatewayProviderPlugin":           {"POST", "/model-gateway/provider-plugins/{plugin}:sync", true},
@@ -3253,6 +3275,8 @@ var operationTable = map[string]struct {
 	"updateTenantOtlpExporter":                 {"PATCH", "/telemetry/otlp-exporters/{exporter}", true},
 	"updateTenantProvider":                     {"PATCH", "/tenant-providers/{driver}", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},
+	"upgradeInstanceAgentVersions":             {"POST", "/instances/{instance}/agent-versions:upgrade", true},
+	"upgradeTenantAgentInstances":              {"POST", "/tenant-agents/{agent}:upgrade-instances", true},
 	"uploadAgentArtifact":                      {"PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}", true},
 	"verifyAgentVersion":                       {"POST", "/agents/{agent}/versions/{version}:verify", true},
 	"verifyOIDCEmail":                          {"POST", "/auth/oidc:verify", false},

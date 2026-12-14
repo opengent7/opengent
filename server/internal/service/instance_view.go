@@ -25,6 +25,7 @@ type InstanceView struct {
 	RuntimeVersionID             string
 	PendingRuntimeVersionID      string
 	AgentVersions                map[string]string
+	ResolvedAgentVersions        map[string]string
 	CustomImageID                string
 	CustomImageBuildID           string
 	PendingImage                 *domain.PendingImage
@@ -79,8 +80,9 @@ func newInstanceView(i sqlc.AgentInstance) InstanceView {
 		State: i.State, DesiredState: i.DesiredState, InstanceClass: i.InstanceClass,
 		CPUMillis: i.CpuMillis, MemoryBytes: i.MemoryBytes, DiskBytes: i.DiskBytes,
 		RuntimeVersionID: i.RuntimeVersionID, PendingRuntimeVersionID: i.PendingRuntimeVersionID.String,
-		AgentVersions: domain.ParseMemberAgentVersions(i.AgentVersions),
-		CustomImageID: i.CustomImageID.String, CustomImageBuildID: i.CustomImageBuildID.String,
+		AgentVersions:         domain.ParseMemberAgentVersions(i.AgentVersions),
+		ResolvedAgentVersions: domain.ParseMemberAgentVersions(i.ResolvedAgentVersions),
+		CustomImageID:         i.CustomImageID.String, CustomImageBuildID: i.CustomImageBuildID.String,
 		TargetID: i.TargetID.String, NodeID: i.NodeID.String, Pinned: i.Pinned,
 		StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
 		KeepAwakeUntil: utcTimePtr(i.KeepAwakeUntil), LastActiveAt: utcTimePtr(i.LastActiveAt),

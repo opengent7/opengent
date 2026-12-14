@@ -60,6 +60,15 @@ func LookupCLIOverrideSpec(driver string) (CLIOverrideSpec, bool) {
 	return spec, ok
 }
 
+func LookupCLIOverrideSpecByKey(key string) (CLIOverrideSpec, bool) {
+	for _, spec := range cliOverrideSpecs {
+		if spec.Key == key {
+			return spec, true
+		}
+	}
+	return CLIOverrideSpec{}, false
+}
+
 // NormalizeCLIOverride 校验通道 C 通用 CLI 覆盖包的驱动、版本与供应链完整性（npm sha512 或 binary sha256）。
 func NormalizeCLIOverride(driver, version string, in AgentPackages) (CLIOverrideSpec, AgentPackages, error) {
 	spec, ok := LookupCLIOverrideSpec(driver)

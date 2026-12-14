@@ -104,11 +104,27 @@ test.describe("platform area", () => {
       .toEqual({ reason: "CVE-2026-0001" });
   });
 
-  test("agent catalog: add, verify and publish a version", async ({ page }) => {
+  test("agent catalog: tabs, version policy, sync, add, verify and publish a version", async ({
+    page,
+  }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./platform/agents");
+    await expect(page.getByRole("tab", { name: "Claude Code" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Codex" })).toBeVisible();
+
+    await page.getByLabel("平台版本范围（SemVer）").fill(">=2.1.40 <3.0.0");
+    await page.getByRole("button", { name: "保存策略" }).click();
+    await expect
+      .poll(() => state.writes.find((w) => w.key === "PATCH /agents/claude-code")?.body)
+      .toMatchObject({ version_policy: { range: ">=2.1.40 <3.0.0" } });
+
+    await page.getByRole("button", { name: "立即同步上游" }).click();
+    await expect
+      .poll(() => state.writes.some((w) => w.key === "POST /agents/claude-code:sync-upstream"))
+      .toBe(true);
+
     await page.getByRole("button", { name: "添加版本" }).click();
-    await page.getByRole("dialog").getByLabel("版本").fill("2.2.0");
+    await page.getByRole("dialog").getByLabel("版本", { exact: true }).fill("2.2.0");
     await page.getByRole("dialog").getByRole("button", { name: "添加" }).click();
     await expect(page.getByText("版本 2.2.0 已添加")).toBeVisible();
 
@@ -129,6 +145,9 @@ test.describe("platform area", () => {
             ?.body,
       )
       .toEqual({ channel: "beta" });
+
+    await page.getByRole("tab", { name: "Codex" }).click();
+    await expect(page).toHaveURL(/agent=codex/);
   });
 
   test("all projects search and tenant filter go through the URL", async ({ page }) => {

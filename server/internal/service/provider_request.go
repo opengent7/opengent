@@ -588,10 +588,14 @@ func enableTenantProviderInTx(ctx context.Context, q *sqlc.Queries, tenantID, us
 		curTA, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: acpAgent.ID})
 		channel := "stable"
 		pinned := curTA.PinnedVersionID
+		versionRange := ""
+		upgradePolicy := domain.TenantAgentUpgradeKeep
 		if taErr == nil {
 			if curTA.Channel != "" {
 				channel = curTA.Channel
 			}
+			versionRange = curTA.VersionRange
+			upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(curTA.UpgradePolicy)
 		} else if !errors.Is(taErr, pgx.ErrNoRows) {
 			return taErr
 		}
@@ -602,6 +606,8 @@ func enableTenantProviderInTx(ctx context.Context, q *sqlc.Queries, tenantID, us
 			PinnedVersionID: pinned,
 			UpdatedBy:       text(userID),
 			Channel:         channel,
+			VersionRange:    versionRange,
+			UpgradePolicy:   upgradePolicy,
 		}); err != nil {
 			return err
 		}

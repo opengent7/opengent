@@ -27,7 +27,7 @@ type TenantAgentPackagePolicy struct {
 }
 
 var (
-	ErrInvalidTenantAgentCLISource        = errors.New("cli_source must be inherit, image or package")
+	ErrInvalidTenantAgentCLISource        = errors.New("cli_source must be inherit, image, managed or package")
 	ErrInvalidTenantCompatibleFallback    = errors.New("compatible_fallback must be inherit, enabled or disabled")
 	ErrTenantAgentCLISourceNotOverridable = errors.New("the platform does not allow tenants to override the Agent CLI source")
 )
@@ -54,7 +54,7 @@ func (p TenantAgentPackagePolicy) withDefaults() TenantAgentPackagePolicy {
 }
 
 func (p TenantAgentPackagePolicy) Validate() error {
-	if !slices.Contains([]string{TenantAgentCLISourceInherit, AgentCLISourceImage, AgentCLISourcePackage}, p.CLISource) {
+	if !slices.Contains([]string{TenantAgentCLISourceInherit, AgentCLISourceImage, AgentCLISourceManaged, AgentCLISourcePackage}, p.CLISource) {
 		return ErrInvalidTenantAgentCLISource
 	}
 	if !slices.Contains([]string{TenantCompatibleFallbackInherit, TenantCompatibleFallbackEnabled, TenantCompatibleFallbackDisabled}, p.CompatibleFallback) {
@@ -103,7 +103,7 @@ func (p TenantAgentPackagePolicy) CheckChange(prev TenantAgentPackagePolicy, pla
 }
 
 func EffectiveAgentCLISource(platform AgentPackageSettings, tenant TenantAgentPackagePolicy) string {
-	if platform.AllowTenantOverride && (tenant.CLISource == AgentCLISourceImage || tenant.CLISource == AgentCLISourcePackage) {
+	if platform.AllowTenantOverride && (tenant.CLISource == AgentCLISourceImage || tenant.CLISource == AgentCLISourceManaged || tenant.CLISource == AgentCLISourcePackage) {
 		return tenant.CLISource
 	}
 	return platform.CLISource
@@ -122,15 +122,17 @@ func EffectiveCompatibleFallback(platform AgentPackageSettings, tenant TenantAge
 var memberAgentVersionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$`)
 
 var (
-	ErrMemberAgentVersionAgent   = errors.New("only claude-code and codex accept a member version choice")
+	ErrMemberAgentVersionAgent   = errors.New("this agent does not accept a member version choice")
 	ErrMemberAgentVersionInvalid = errors.New("version must be a version number of at most 64 characters")
 	ErrMemberVersionChoiceOff    = errors.New("the tenant does not let members choose agent versions")
 )
 
+var ManagedBuiltinAgentKeys = []string{"claude-code", "codex", "opencode", "pi", "antigravity"}
+
 func NormalizeMemberAgentVersions(in map[string]string) (map[string]string, error) {
 	out := map[string]string{}
 	for k, v := range in {
-		if !slices.Contains(AgentPackageAgents, k) {
+		if !slices.Contains(ManagedBuiltinAgentKeys, k) {
 			return nil, fmt.Errorf("%w: %q", ErrMemberAgentVersionAgent, k)
 		}
 		v = strings.TrimSpace(v)
@@ -159,7 +161,7 @@ func ParseMemberAgentVersions(raw []byte) map[string]string {
 }
 
 func MemberAgentVersionUsable(status string) bool {
-	return status == AgentVersionPublished || status == AgentVersionDeprecated
+	return status == AgentVersionPublished
 }
 
 func ResolveBuiltinAgentVersion(versions []AgentVersionRef, memberVersion, pinnedID, channel string) AgentVersionRef {
@@ -173,15 +175,20 @@ func ResolveBuiltinAgentVersion(versions []AgentVersionRef, memberVersion, pinne
 	return BuiltinAgentVersion(versions, pinnedID, channel)
 }
 
-// 要求 versions 按创建时间倒序；beta 无兼容发布时回退 stable。
+// 按 semver 版本号取通道中兼容的最大已发布版本（D-146）；beta 无兼容发布时回退 stable。
 func CompatibleChannelVersion(versions []AgentVersionRef, channel string, compatible func(AgentVersionRef) bool) AgentVersionRef {
 	pick := func(ch string) (AgentVersionRef, bool) {
+		var best AgentVersionRef
+		found := false
 		for _, v := range versions {
-			if v.Status == AgentVersionPublished && v.Channel == ch && compatible(v) {
-				return v, true
+			if v.Status != AgentVersionPublished || v.Channel != ch || !compatible(v) {
+				continue
+			}
+			if !found || CompareAgentVersionStringsDesc(v.Version, best.Version) < 0 {
+				best, found = v, true
 			}
 		}
-		return AgentVersionRef{}, false
+		return best, found
 	}
 	if channel == "beta" {
 		if v, ok := pick("beta"); ok {
@@ -207,8 +214,12 @@ const (
 	MemberVersionNotAppliedTarget  = "target_unsupported"
 )
 
-// 判断顺序须与 AgentPackageDelivery.resolve 一致；空串表示生效。
+// 判断顺序须与 AgentPackageDelivery / CLIOverrideDelivery 一致；空串表示生效。
+// cli_source=managed 经通道 C 安装，适用于全部执行目标与 Runtime。
 func MemberVersionNotApplied(cliSource string, objectStorage bool, runtimeFeatures []string, targetType string) string {
+	if cliSource == AgentCLISourceManaged {
+		return ""
+	}
 	switch {
 	case cliSource != AgentCLISourcePackage || !objectStorage:
 		return MemberVersionNotAppliedImage

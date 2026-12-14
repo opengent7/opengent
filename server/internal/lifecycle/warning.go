@@ -19,6 +19,7 @@ const (
 	WarningACPInstallFailed          = "acp_install_failed"
 	WarningNoModelRoute              = "no_model_route"
 	WarningAgentPackageUnavailable   = "agent_package_unavailable"
+	WarningAgentVersionChanged       = "agent_version_changed"
 	WarningModelRestartRequired      = "model_restart_required"
 	WarningCapabilityRestartRequired = "capability_restart_required"
 	WarningMCPGatewayUnsupported     = "mcp_gateway_unsupported"

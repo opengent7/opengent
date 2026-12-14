@@ -22,7 +22,7 @@ func TestNormalizeAgentPackages(t *testing.T) {
 		want error
 	}{
 		{"builtin without packages", AgentKindBuiltin, nil, AgentPackages{}, nil},
-		{"builtin with packages", AgentKindBuiltin, nil, AgentPackages{NPM: "@anthropic-ai/claude-code@0.5.0", Integrity: integrity}, ErrPackagesNotAllowed},
+		{"builtin with packages", AgentKindBuiltin, nil, AgentPackages{NPM: "@anthropic-ai/claude-code@0.5.0", Integrity: integrity}, nil},
 		{"acp missing packages", AgentKindACP, spec, AgentPackages{}, ErrPackagesRequired},
 		{"acp npm ok", AgentKindACP, spec, AgentPackages{NPM: "@qwen-code/qwen-code@0.5.0", Integrity: integrity}, nil},
 		{"acp npm unscoped ok without spec package", AgentKindACP, &ACPSpec{}, AgentPackages{NPM: "some-agent@0.5.0", Integrity: integrity}, nil},
@@ -83,7 +83,7 @@ func TestEffectiveAgentVersion(t *testing.T) {
 		{"latest stable", "", "0.2.0", vs},
 		{"pinned beta", "v3", "0.3.0", vs},
 		{"pinned older stable", "v1", "0.1.0", vs},
-		{"pinned then deprecated keeps working", "vd", "0.0.8", vs},
+		{"pinned then deprecated exits candidates", "vd", "", vs},
 		{"pinned then blocked", "v0", "", vs},
 		{"pinned unknown", "nope", "", vs},
 		{"no stable", "", "", vs[:2]},

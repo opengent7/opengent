@@ -709,6 +709,30 @@ UPDATE agent_instances SET agent_versions = sqlc.arg('agent_versions'), updated_
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetInstanceResolvedAgentVersions :one
+UPDATE agent_instances SET resolved_agent_versions = sqlc.arg('resolved_agent_versions'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ClearInstanceResolvedAgentVersions :one
+UPDATE agent_instances
+SET resolved_agent_versions = CASE
+        WHEN coalesce(cardinality(sqlc.arg('keys')::text[]), 0) = 0 THEN '{}'::jsonb
+        ELSE resolved_agent_versions - sqlc.arg('keys')::text[]
+    END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND state <> 'purged'
+RETURNING *;
+
+-- name: ClearTenantResolvedAgentVersion :execrows
+UPDATE agent_instances
+SET resolved_agent_versions = resolved_agent_versions - sqlc.arg('agent_key')::text,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND data_class = 'durable'
+  AND state NOT IN ('deleting', 'reclaiming', 'archived', 'purged')
+  AND (resolved_agent_versions ->> sqlc.arg('agent_key')::text) IS NOT NULL;
+
 -- name: RecordWakeSample :exec
 -- 仅记录创建时已写入同 target_id 的唤醒样本：旧版本操作未记录容量等待，不纳入样本。
 UPDATE operations

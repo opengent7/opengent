@@ -214,7 +214,7 @@ func (q *Queries) GetAgentPackageSettings(ctx context.Context) ([]byte, error) {
 }
 
 const getAgentVersionByID = `-- name: GetAgentVersionByID :one
-SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at FROM agent_versions WHERE id = $1
+SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at FROM agent_versions WHERE id = $1
 `
 
 func (q *Queries) GetAgentVersionByID(ctx context.Context, id string) (AgentVersion, error) {
@@ -233,6 +233,7 @@ func (q *Queries) GetAgentVersionByID(ctx context.Context, id string) (AgentVers
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UpstreamPublishedAt,
 	)
 	return i, err
 }

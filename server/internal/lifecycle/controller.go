@@ -193,6 +193,7 @@ type Controller struct {
 	imageBuild               ImageBuildSweeper
 	agentArtifacts           AgentArtifactSweeper
 	agentArtifactGC          AgentArtifactCollector
+	agentVersionSync         AgentVersionSyncSweeper
 	agentPackages            func(context.Context, sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions)
 	registryAuth             func(context.Context, sqlc.AgentInstance) (*provider.RegistryAuth, error)
 	caps                     CapabilitySource
@@ -259,6 +260,12 @@ type AgentArtifactCollector interface {
 }
 
 func (c *Controller) SetAgentArtifactCollector(g AgentArtifactCollector) { c.agentArtifactGC = g }
+
+type AgentVersionSyncSweeper interface {
+	SweepAgentVersions(ctx context.Context) error
+}
+
+func (c *Controller) SetAgentVersionSyncSweeper(s AgentVersionSyncSweeper) { c.agentVersionSync = s }
 
 func (c *Controller) SetImageBuildSweeper(s ImageBuildSweeper) { c.imageBuild = s }
 

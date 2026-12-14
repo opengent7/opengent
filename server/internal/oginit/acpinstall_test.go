@@ -446,3 +446,80 @@ func TestACPInstallRunReportsNPMErrorCodeOnly(t *testing.T) {
 	require.Equal(t, "npm pack: exit status 1 (npm error code ETIMEDOUT)", err.Error())
 	require.NotContains(t, err.Error(), "s3cret")
 }
+
+func TestACPInstallVerifiesPlatformPackagesSHA512(t *testing.T) {
+	mainBytes := []byte("main-tarball-payload")
+	platBytes := []byte("platform-binary-payload")
+	mainSum := sha512.Sum512(mainBytes)
+	platSum := sha512.Sum512(platBytes)
+	mainIntegrity := "sha512-" + base64.StdEncoding.EncodeToString(mainSum[:])
+	platIntegrity := "sha512-" + base64.StdEncoding.EncodeToString(platSum[:])
+
+	var capturedInstallArgs []string
+	run := func(_ context.Context, _ string, name string, args ...string) error {
+		if name != "npm" {
+			return errors.New("unexpected command " + name)
+		}
+		switch args[0] {
+		case "pack":
+			spec := args[1]
+			dest := argAfter(args, "--pack-destination")
+			if strings.Contains(spec, "linux-x64") {
+				return os.WriteFile(filepath.Join(dest, "plat.tgz"), platBytes, 0o600)
+			}
+			return os.WriteFile(filepath.Join(dest, "main.tgz"), mainBytes, 0o600)
+		case "install":
+			capturedInstallArgs = append([]string{}, args...)
+			prefix := argAfter(args, "--prefix")
+			pkgDir := filepath.Join(prefix, "node_modules", "@anthropic-ai", "claude-code")
+			if err := os.MkdirAll(pkgDir, 0o700); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte(`{"bin":{"claude":"cli.js"}}`), 0o600); err != nil {
+				return err
+			}
+			binDir := filepath.Join(prefix, "node_modules", ".bin")
+			if err := os.MkdirAll(binDir, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(binDir, "claude"), []byte("#!/bin/sh\n"), 0o700) //nolint:gosec // 测试脚本
+		}
+		return nil
+	}
+
+	root := t.TempDir()
+	installer := &ACPInstaller{Root: root, Run: run}
+	in := ACPInstall{
+		Key:       "claude-code",
+		Version:   "2.1.340",
+		Bin:       "claude",
+		NPM:       "@anthropic-ai/claude-code@2.1.340",
+		Integrity: mainIntegrity,
+		Registry:  "https://registry.npmjs.org/",
+		PlatformPackages: []ACPPlatformNPM{
+			{NPM: "@anthropic-ai/claude-code-linux-x64@2.1.340", Integrity: platIntegrity},
+		},
+	}
+	cached, err := installer.Install(context.Background(), in)
+	require.NoError(t, err)
+	require.False(t, cached)
+	require.Contains(t, capturedInstallArgs, "--omit=optional")
+	require.True(t, strings.HasSuffix(capturedInstallArgs[len(capturedInstallArgs)-1], "plat.tgz"))
+
+	// Second call with identical platform digest uses cache.
+	cached, err = installer.Install(context.Background(), in)
+	require.NoError(t, err)
+	require.True(t, cached)
+
+	// Tampered platform digest fails BEFORE npm install executes.
+	capturedInstallArgs = nil
+	badIn := in
+	badSum := sha512.Sum512([]byte("wrong-bytes"))
+	badIn.PlatformPackages = []ACPPlatformNPM{
+		{NPM: "@anthropic-ai/claude-code-linux-x64@2.1.340", Integrity: "sha512-" + base64.StdEncoding.EncodeToString(badSum[:])},
+	}
+	_, err = installer.Install(context.Background(), badIn)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "integrity mismatch")
+	require.Empty(t, capturedInstallArgs, "npm install must not execute when platform package sha512 mismatches")
+}

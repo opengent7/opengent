@@ -3,10 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   BotIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
+  InfoIcon,
   MoreHorizontalIcon,
   PlusIcon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +17,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -45,6 +47,8 @@ import {
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   BINARY_PLATFORMS,
   type BinaryPlatform,
@@ -55,13 +59,20 @@ import {
 } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
+  agentPackageSettingsQuery,
+  agentResolutionPreviewQuery,
   agentsQuery,
   agentVersionsQuery,
   catalogKeys,
+  platformKeys,
   runtimesQuery,
 } from "~/features/platform/api";
 import { ArtifactList } from "~/features/platform/components/ArtifactList";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
+import {
+  type CliOverrideDriver,
+  RuntimeCliOverridesSection,
+} from "~/features/platform/components/RuntimeCliOverridesSection";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -70,42 +81,171 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Agent = components["schemas"]["AgentDefinition"];
 type Version = components["schemas"]["AgentVersion"];
 type Runtime = components["schemas"]["RuntimeVersion"];
-type AgentCardProps = {
-  agent: Agent;
-  defaultRuntime?: Runtime;
-};
-type AddVersionDialogProps = { agent: Agent; onClose: () => void };
+type CliSource = components["schemas"]["AgentPackageSettings"]["cli_source"];
+type AutoPublishMode = NonNullable<components["schemas"]["AgentVersionPolicy"]["auto_publish"]>;
+type ResolutionOutcome = components["schemas"]["AgentVersionResolutionOutcome"];
+type TenantPreview = components["schemas"]["AgentTenantResolutionPreview"];
+
+const SEMVER_RE = /^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
 const CAN = {
   verify: ["discovered", "testing"],
   publish: ["verified", "deprecated", "published"],
   deprecate: ["published"],
 } as const;
 
-export function AgentCatalogPage() {
-  const { t } = useTranslation(["platform", "nav"]);
+const AGENT_KEY_TO_DRIVER: Record<string, CliOverrideDriver> = {
+  "claude-code": "claudeAgent",
+  codex: "codex",
+  opencode: "opencode",
+  pi: "pi",
+  antigravity: "antigravity",
+};
+
+export type AgentCatalogPageProps = {
+  selectedAgent?: string;
+  onSelectAgent?: (agentKey: string) => void;
+};
+
+export function AgentCatalogPage({ selectedAgent, onSelectAgent }: AgentCatalogPageProps = {}) {
+  const { t } = useTranslation(["platform", "agents", "nav"]);
   const agents = useQuery(agentsQuery());
   const runtimes = useQuery(runtimesQuery());
+  const packageSettings = useQuery(agentPackageSettingsQuery());
+  const [localAgent, setLocalAgent] = useState<string | undefined>(selectedAgent);
+
   const defaultRuntime = (runtimes.data?.items ?? []).find((r) => r.is_default);
+  const items = (agents.data?.items ?? []) as Agent[];
+  const requested = selectedAgent ?? localAgent;
+  const activeKey =
+    (requested && items.some((a) => a.key === requested) ? requested : items[0]?.key) ?? "";
+
+  const handleTabChange = (next: string) => {
+    setLocalAgent(next);
+    onSelectAgent?.(next);
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.agentCatalog")} />
+      <AgentCliDeliveryCard
+        settings={packageSettings.data}
+        isPending={packageSettings.isPending}
+        error={packageSettings.error}
+        onRetry={() => void packageSettings.refetch()}
+      />
       {agents.isPending ? (
-        <Skeleton className="h-48" />
+        <Skeleton className="h-64" />
       ) : agents.isError ? (
         <ErrorAlert error={agents.error} onRetry={() => void agents.refetch()} />
+      ) : items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("agents:empty")}</p>
       ) : (
-        (agents.data.items as Agent[]).map((a) => (
-          <AgentCard key={a.key} agent={a} defaultRuntime={defaultRuntime} />
-        ))
+        <Tabs value={activeKey} onValueChange={(v) => handleTabChange(String(v))}>
+          <TabsList variant="line">
+            {items.map((a) => (
+              <TabsTrigger key={a.key} value={a.key}>
+                <span>{a.display_name}</span>
+                {a.kind === "acp" ? (
+                  <Badge variant="outline" className="text-[10px]">
+                    {t("agents:kinds.acp")}
+                  </Badge>
+                ) : null}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {items.map((a) => (
+            <TabsContent key={a.key} value={a.key} className="flex flex-col gap-6 pt-4">
+              <AgentTabPanel
+                key={a.key}
+                agent={a}
+                defaultRuntime={defaultRuntime}
+                cliSource={packageSettings.data?.cli_source ?? "image"}
+              />
+            </TabsContent>
+          ))}
+        </Tabs>
       )}
     </div>
   );
 }
 
-function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
+function AgentCliDeliveryCard({
+  settings,
+  isPending,
+  error,
+  onRetry,
+}: {
+  settings?: components["schemas"]["AgentPackageSettings"];
+  isPending: boolean;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation(["platform"]);
+  const update = useApiMutation({
+    mutationFn: (cli_source: CliSource) =>
+      api.platform.updateAgentPackageSettings({
+        body: {
+          ...settings,
+          cli_source,
+          auto_fetch_on_publish: settings?.auto_fetch_on_publish ?? false,
+        },
+      }),
+    invalidate: [platformKeys.agentPackageSettings(), catalogKeys.agents()],
+    success: t("platform:agents.cliSource.saved"),
+  });
+  const mode: CliSource = settings?.cli_source ?? "image";
+
+  return (
+    <Card data-testid="agent-cli-delivery-card">
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <CardTitle>{t("platform:agents.cliSource.title")}</CardTitle>
+          <CardDescription>{t("platform:agents.cliSource.description")}</CardDescription>
+        </div>
+        {isPending ? (
+          <Skeleton className="h-9 w-72" />
+        ) : error ? null : (
+          <OptionSelect
+            label={t("platform:agents.cliSource.mode")}
+            className="w-full sm:w-80"
+            value={mode}
+            disabled={update.isPending}
+            options={[
+              { value: "image", label: t("platform:agents.cliSource.modes.image") },
+              { value: "managed", label: t("platform:agents.cliSource.modes.managed") },
+              { value: "package", label: t("platform:agents.cliSource.modes.package") },
+            ]}
+            onChange={(v) => update.mutate(v as CliSource)}
+          />
+        )}
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        {error ? (
+          <ErrorAlert error={error} onRetry={onRetry} />
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            {t(`platform:agents.cliSource.help.${mode}`)}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function AgentTabPanel({
+  agent,
+  defaultRuntime,
+  cliSource,
+}: {
+  agent: Agent;
+  defaultRuntime?: Runtime;
+  cliSource: CliSource;
+}) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
+  const [draftRange, setDraftRange] = useState(agent.version_policy?.range ?? "");
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Version | null>(null);
   const [uploading, setUploading] = useState<Version | null>(null);
@@ -113,8 +253,9 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
     version: Version;
     op: "stable" | "beta" | "deprecate";
   } | null>(null);
-  const [showLegacy, setShowLegacy] = useState(false);
-  const invalidate = [catalogKeys.versions(agent.key)];
+
+  const invalidate = [catalogKeys.versions(agent.key), catalogKeys.resolutionPreviewAll(agent.key)];
+
   const fetchArtifacts = useApiMutation({
     mutationFn: (v: { version: Version; force: boolean }) =>
       api.agents.fetchArtifacts({
@@ -124,6 +265,7 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
     invalidate,
     success: (_, v) => t("platform:agents.artifacts.fetched", { version: v.version.version }),
   });
+
   const op = useApiMutation({
     mutationFn: (v: { version: Version; op: "verify" | "deprecate" | "stable" | "beta" }) => {
       const path = { agent: agent.key, version: v.version.version };
@@ -134,6 +276,7 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
     invalidate,
     success: (_, v) => t(`platform:agents.done.${v.op}`, { version: v.version.version }),
   });
+
   const block = useApiMutation({
     mutationFn: (v: { version: Version; reason: string }) =>
       api.agents.blockVersion({
@@ -143,40 +286,59 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
     invalidate,
     success: (_, v) => t("platform:agents.done.block", { version: v.version.version }),
   });
+
   const acp = agent.kind === "acp";
   const preinstalledVersion = defaultRuntime?.installed_clis?.[agent.key];
   const versionItems = versions.data?.items as Version[] | undefined;
-  const hasLegacyVersions = (versionItems?.length ?? 0) > 0;
-  const showTable = acp || hasLegacyVersions || showLegacy || versions.isError;
+  const hasAnyArtifacts = (versionItems ?? []).some((v) => (v.artifacts?.length ?? 0) > 0);
+  const showArtifactsCol = !acp && (cliSource === "package" || hasAnyArtifacts);
+  const overrideDriver = AGENT_KEY_TO_DRIVER[agent.key];
 
   const columns: ColumnDef<Version>[] = [
     {
       id: "version",
       header: t("agents:fields.version"),
-      cell: ({ row }) => <span className="font-mono font-medium">{row.original.version}</span>,
+      cell: ({ row }) => (
+        <div className="flex items-center gap-1.5">
+          <span className="font-mono font-medium">{row.original.version}</span>
+          {row.original.semver_valid === false ? (
+            <Badge variant="outline" className="text-[10px]">
+              {t("platform:agents.nonSemverBadge")}
+            </Badge>
+          ) : null}
+        </div>
+      ),
     },
-    ...(acp
-      ? [
-          {
-            id: "packages",
-            header: t("agents:fields.packages"),
-            cell: ({ row }) => (
-              <span className="font-mono text-muted-foreground">
-                {describePackages(row.original.packages) ?? "—"}
+    {
+      id: "packages",
+      header: t("agents:fields.packages"),
+      cell: ({ row }) => {
+        const desc = describePackages(row.original.packages);
+        const platformCount = Object.values(row.original.packages?.platform_packages ?? {}).reduce(
+          (sum, list) => sum + list.length,
+          0,
+        );
+        return (
+          <div className="flex flex-col gap-0.5">
+            <span className="font-mono text-xs text-muted-foreground">{desc ?? "—"}</span>
+            {platformCount > 0 ? (
+              <span className="text-[11px] text-muted-foreground">
+                {t("platform:agents.packages.platformCount", { count: platformCount })}
               </span>
-            ),
-          } satisfies ColumnDef<Version>,
-        ]
-      : []),
-    ...(acp
-      ? []
-      : [
+            ) : null}
+          </div>
+        );
+      },
+    },
+    ...(showArtifactsCol
+      ? [
           {
             id: "artifacts",
             header: t("platform:agents.artifacts.title"),
             cell: ({ row }) => <ArtifactList artifacts={row.original.artifacts} />,
           } satisfies ColumnDef<Version>,
-        ]),
+        ]
+      : []),
     {
       id: "status",
       header: t("agents:fields.status"),
@@ -194,7 +356,7 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
             {t(`agents:statuses.${row.original.status}`)}
           </Badge>
           {row.original.blocked_reason ? (
-            <span className="text-muted-foreground">{row.original.blocked_reason}</span>
+            <span className="text-xs text-muted-foreground">{row.original.blocked_reason}</span>
           ) : null}
         </div>
       ),
@@ -209,7 +371,7 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
       id: "runtime",
       header: t("agents:fields.runtime"),
       cell: ({ row }) => (
-        <span className="font-mono text-muted-foreground">
+        <span className="font-mono text-xs text-muted-foreground">
           {row.original.compatible_runtime || "—"}
         </span>
       ),
@@ -218,7 +380,15 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
       id: "created",
       header: t("platform:agents.created"),
       cell: ({ row }) => (
-        <span className="text-muted-foreground">{formatDate(row.original.created_at)}</span>
+        <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+          <span>{formatDate(row.original.created_at)}</span>
+          {row.original.upstream_published_at ? (
+            <span className="text-[11px]">
+              {t("platform:agents.upstreamPublished")}:{" "}
+              {formatDate(row.original.upstream_published_at)}
+            </span>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -258,13 +428,17 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
                       disabled={op.isPending}
                       onClick={() => setConfirming({ version: v, op: "stable" })}
                     >
-                      {t("platform:agents.publishStable")}
+                      {s === "deprecated"
+                        ? `${t("platform:agents.republish")} (stable)`
+                        : t("platform:agents.publishStable")}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={op.isPending}
                       onClick={() => setConfirming({ version: v, op: "beta" })}
                     >
-                      {t("platform:agents.publishBeta")}
+                      {s === "deprecated"
+                        ? `${t("platform:agents.republish")} (beta)`
+                        : t("platform:agents.publishBeta")}
                     </DropdownMenuItem>
                   </>
                 ) : null}
@@ -277,7 +451,7 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
                   </DropdownMenuItem>
                 ) : null}
               </DropdownMenuGroup>
-              {!acp && s !== "blocked" ? (
+              {!acp && cliSource === "package" && s !== "blocked" ? (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
@@ -315,108 +489,111 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
       },
     },
   ];
+
+  const policyKey = JSON.stringify(agent.version_policy ?? {});
+
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <CardTitle className="flex items-center gap-2">
-            {agent.display_name}
-            <span className="font-mono text-xs font-normal text-muted-foreground">{agent.key}</span>
-            {acp ? (
-              <Badge variant="outline">{t("agents:kinds.acp")}</Badge>
-            ) : (
-              <Badge variant="secondary">{t("platform:agents.preinstalledBadge")}</Badge>
-            )}
-          </CardTitle>
-          <CardDescription>
-            {agent.acp
-              ? t("platform:agents.acpInfo", {
-                  registry: agent.acp.registry_id,
-                  provider: agent.acp.model_provider_type,
-                  auth: agent.acp.auth_method_id,
-                })
-              : t("platform:agents.executable", { executable: agent.executable })}
-          </CardDescription>
-        </div>
-        {acp ? (
-          <span className="text-xs text-muted-foreground">
-            {t("platform:agents.acpTenantEnable")}
-          </span>
-        ) : preinstalledVersion ? (
-          <Badge variant="outline" className="font-mono">
-            {preinstalledVersion}
-          </Badge>
-        ) : null}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {!acp ? (
-          <p className="text-xs text-muted-foreground">
-            {defaultRuntime
-              ? preinstalledVersion
-                ? t("platform:agents.preinstalledFromDefault", {
-                    runtime: defaultRuntime.version,
-                    version: preinstalledVersion,
+    <div className="flex flex-col gap-6" data-testid={`agent-tab-${agent.key}`}>
+      <Card>
+        <CardHeader className="flex flex-row items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <CardTitle className="flex flex-wrap items-center gap-2">
+              {agent.display_name}
+              <span className="font-mono text-xs font-normal text-muted-foreground">
+                {agent.key}
+              </span>
+              {acp ? (
+                <Badge variant="outline">{t("agents:kinds.acp")}</Badge>
+              ) : (
+                <Badge variant="secondary">{t("platform:agents.preinstalledBadge")}</Badge>
+              )}
+              {agent.npm_package ? (
+                <Badge variant="outline" className="font-mono text-xs font-normal">
+                  {agent.npm_package}
+                </Badge>
+              ) : null}
+            </CardTitle>
+            <CardDescription>
+              {agent.acp
+                ? t("platform:agents.acpInfo", {
+                    registry: agent.acp.registry_id,
+                    provider: agent.acp.model_provider_type,
+                    auth: agent.acp.auth_method_id,
                   })
-                : t("platform:agents.preinstalledUnknownFromDefault", {
-                    runtime: defaultRuntime.version,
-                  })
-              : t("platform:agents.preinstalledNoDefault")}
-          </p>
-        ) : null}
-        {showTable ? (
-          <>
-            {!acp && !hasLegacyVersions ? (
-              <div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="-ml-2 h-8 text-xs text-muted-foreground"
-                  aria-expanded={true}
-                  onClick={() => setShowLegacy(false)}
-                >
-                  <ChevronDownIcon data-icon="inline-start" />
-                  {t("platform:agents.legacyVersionsToggle")}
-                </Button>
-              </div>
-            ) : null}
-            <DataTable
-              columns={columns}
-              data={versionItems}
-              isPending={versions.isPending}
-              error={versions.error}
-              onRetry={() => void versions.refetch()}
-              getRowId={(v) => v.id}
-              toolbar={
-                <Button size="sm" onClick={() => setAdding(true)}>
-                  <PlusIcon data-icon="inline-start" />
-                  {t("platform:agents.addVersion")}
-                </Button>
-              }
-              empty={{ icon: BotIcon, title: t("agents:noVersions") }}
-            />
-          </>
-        ) : (
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-muted-foreground">
-              {t("platform:agents.legacyVersionsHelp")}
-            </p>
-            <div>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="-ml-2 h-8 text-xs text-muted-foreground"
-                aria-expanded={false}
-                onClick={() => setShowLegacy(true)}
-              >
-                <ChevronRightIcon data-icon="inline-start" />
-                {t("platform:agents.legacyVersionsToggle")}
-              </Button>
-            </div>
+                : t("platform:agents.executable", { executable: agent.executable })}
+            </CardDescription>
           </div>
-        )}
-      </CardContent>
+          {acp ? (
+            <span className="text-xs text-muted-foreground">
+              {t("platform:agents.acpTenantEnable")}
+            </span>
+          ) : preinstalledVersion ? (
+            <Badge variant="outline" className="font-mono">
+              {preinstalledVersion}
+            </Badge>
+          ) : null}
+        </CardHeader>
+        {!acp ? (
+          <CardContent>
+            <p className="text-xs text-muted-foreground">
+              {defaultRuntime
+                ? preinstalledVersion
+                  ? t("platform:agents.preinstalledFromDefault", {
+                      runtime: defaultRuntime.version,
+                      version: preinstalledVersion,
+                    })
+                  : t("platform:agents.preinstalledUnknownFromDefault", {
+                      runtime: defaultRuntime.version,
+                    })
+                : t("platform:agents.preinstalledNoDefault")}
+            </p>
+          </CardContent>
+        ) : null}
+      </Card>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <AgentVersionPolicyCard
+          key={policyKey}
+          agent={agent}
+          draftRange={draftRange}
+          onDraftRangeChange={setDraftRange}
+        />
+        <AgentResolutionPreviewCard agent={agent} draftRange={draftRange} />
+      </div>
+
+      <Card>
+        <CardContent className="pt-6">
+          <DataTable
+            columns={columns}
+            data={versionItems}
+            isPending={versions.isPending}
+            error={versions.error}
+            onRetry={() => void versions.refetch()}
+            getRowId={(v) => v.id}
+            toolbar={
+              <Button size="sm" onClick={() => setAdding(true)}>
+                <PlusIcon data-icon="inline-start" />
+                {t("platform:agents.addVersion")}
+              </Button>
+            }
+            empty={{ icon: BotIcon, title: t("agents:noVersions") }}
+          />
+        </CardContent>
+      </Card>
+
+      {overrideDriver ? (
+        <Card>
+          <CardContent className="pt-6">
+            <RuntimeCliOverridesSection
+              filterDriver={overrideDriver}
+              title={t("platform:agents.overrides.title")}
+              description={t("platform:agents.overrides.description")}
+              invalidateKeys={[catalogKeys.resolutionPreviewAll(agent.key)]}
+            />
+          </CardContent>
+        </Card>
+      ) : null}
+
       {confirming ? (
         <ConfirmDialog
           open
@@ -437,7 +614,13 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
           onConfirm={() => op.mutateAsync(confirming)}
         />
       ) : null}
-      {adding ? <AddVersionDialog agent={agent} onClose={() => setAdding(false)} /> : null}
+      {adding ? (
+        <AddVersionDialog
+          agent={agent}
+          defaultAttachPackages={cliSource === "managed"}
+          onClose={() => setAdding(false)}
+        />
+      ) : null}
       {uploading ? (
         <UploadArtifactDialog
           agentKey={agent.key}
@@ -456,19 +639,321 @@ function AgentCard({ agent, defaultRuntime }: AgentCardProps) {
           onClose={() => setBlocking(null)}
         />
       ) : null}
+    </div>
+  );
+}
+
+function AgentVersionPolicyCard({
+  agent,
+  draftRange,
+  onDraftRangeChange,
+}: {
+  agent: Agent;
+  draftRange: string;
+  onDraftRangeChange: (next: string) => void;
+}) {
+  const { t } = useTranslation(["platform"]);
+  const hasNpm = Boolean(agent.npm_package);
+  const initial = agent.version_policy;
+  const [autoDiscover, setAutoDiscover] = useState(Boolean(initial?.auto_discover));
+  const [autoPublish, setAutoPublish] = useState<AutoPublishMode>(initial?.auto_publish ?? "off");
+  const [cooldownRaw, setCooldownRaw] = useState(String(initial?.cooldown_hours ?? 48));
+
+  const parsedCooldown = Number(cooldownRaw);
+  const cooldownValid =
+    cooldownRaw.trim() !== "" &&
+    Number.isInteger(parsedCooldown) &&
+    parsedCooldown >= 0 &&
+    parsedCooldown <= 720;
+
+  const savePolicy = useApiMutation({
+    mutationFn: () =>
+      api.agents.update({
+        path: { agent: agent.key },
+        body: {
+          version_policy: {
+            range: draftRange.trim(),
+            auto_discover: hasNpm ? autoDiscover : false,
+            auto_publish: hasNpm ? autoPublish : "off",
+            cooldown_hours: cooldownValid ? parsedCooldown : 48,
+          },
+        },
+      }),
+    invalidate: [catalogKeys.agents(), catalogKeys.resolutionPreviewAll(agent.key)],
+    success: t("platform:agents.policy.saved", { name: agent.display_name }),
+  });
+
+  const syncNow = useApiMutation({
+    mutationFn: () => api.agents.syncUpstreamVersions({ path: { agent: agent.key } }),
+    invalidate: [catalogKeys.versions(agent.key), catalogKeys.resolutionPreviewAll(agent.key)],
+    success: (res) =>
+      res.discovered.length === 0 && res.published.length === 0
+        ? t("platform:agents.policy.syncNone")
+        : t("platform:agents.policy.synced", {
+            discovered: res.discovered.length,
+            published: res.published.length,
+          }),
+  });
+
+  return (
+    <Card data-testid={`agent-policy-${agent.key}`}>
+      <CardHeader>
+        <CardTitle>{t("platform:agents.policy.title")}</CardTitle>
+        <CardDescription>{t("platform:agents.policy.description")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {savePolicy.error ? <ErrorAlert error={savePolicy.error} /> : null}
+        {syncNow.error ? <ErrorAlert error={syncNow.error} /> : null}
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor={`agent-range-${agent.key}`}>
+              {t("platform:agents.policy.range")}
+            </FieldLabel>
+            <Input
+              id={`agent-range-${agent.key}`}
+              className="font-mono"
+              placeholder={t("platform:agents.policy.rangePlaceholder")}
+              maxLength={128}
+              value={draftRange}
+              onChange={(e) => onDraftRangeChange(e.target.value)}
+            />
+            <FieldDescription>{t("platform:agents.policy.rangeHelp")}</FieldDescription>
+          </Field>
+
+          <Field orientation="horizontal">
+            <Switch
+              id={`agent-auto-discover-${agent.key}`}
+              checked={hasNpm && autoDiscover}
+              disabled={!hasNpm || savePolicy.isPending}
+              onCheckedChange={(checked) => setAutoDiscover(checked === true)}
+            />
+            <FieldContent>
+              <FieldLabel htmlFor={`agent-auto-discover-${agent.key}`}>
+                {t("platform:agents.policy.autoDiscover")}
+              </FieldLabel>
+              <FieldDescription>
+                {hasNpm
+                  ? t("platform:agents.policy.autoDiscoverHelp")
+                  : t("platform:agents.policy.autoDiscoverUnsupported")}
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field>
+              <FieldLabel>{t("platform:agents.policy.autoPublish")}</FieldLabel>
+              <OptionSelect
+                label={t("platform:agents.policy.autoPublish")}
+                value={hasNpm ? autoPublish : "off"}
+                disabled={!hasNpm || savePolicy.isPending}
+                options={[
+                  { value: "off", label: t("platform:agents.policy.autoPublishModes.off") },
+                  { value: "beta", label: t("platform:agents.policy.autoPublishModes.beta") },
+                  { value: "stable", label: t("platform:agents.policy.autoPublishModes.stable") },
+                ]}
+                onChange={(v) => setAutoPublish(v as AutoPublishMode)}
+              />
+              <FieldDescription>{t("platform:agents.policy.autoPublishHelp")}</FieldDescription>
+            </Field>
+            <Field data-invalid={!cooldownValid}>
+              <FieldLabel htmlFor={`agent-cooldown-${agent.key}`}>
+                {t("platform:agents.policy.cooldownHours")}
+              </FieldLabel>
+              <Input
+                id={`agent-cooldown-${agent.key}`}
+                type="number"
+                min={0}
+                max={720}
+                className="font-mono"
+                disabled={!hasNpm || autoPublish === "off" || savePolicy.isPending}
+                value={cooldownRaw}
+                onChange={(e) => setCooldownRaw(e.target.value)}
+              />
+              <FieldDescription>{t("platform:agents.policy.cooldownHoursHelp")}</FieldDescription>
+            </Field>
+          </div>
+        </FieldGroup>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={!cooldownValid || savePolicy.isPending}
+            onClick={() => savePolicy.mutate()}
+          >
+            {savePolicy.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {t("platform:agents.policy.save")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!hasNpm || syncNow.isPending}
+            title={!hasNpm ? t("platform:agents.policy.syncUnsupported") : undefined}
+            onClick={() => syncNow.mutate()}
+          >
+            {syncNow.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon data-icon="inline-start" />
+            )}
+            {t("platform:agents.policy.syncNow")}
+          </Button>
+        </div>
+      </CardContent>
     </Card>
+  );
+}
+
+function AgentResolutionPreviewCard({ agent, draftRange }: { agent: Agent; draftRange: string }) {
+  const { t } = useTranslation(["platform", "agents"]);
+  const trimmed = draftRange.trim();
+  const preview = useQuery(agentResolutionPreviewQuery(agent.key, trimmed));
+  const data = preview.data;
+
+  const tenantColumns: ColumnDef<TenantPreview>[] = [
+    {
+      id: "tenant",
+      header: t("platform:agents.preview.tenant"),
+      cell: ({ row }) => (
+        <div className="flex flex-col">
+          <span className="font-medium">{row.original.tenant_name}</span>
+          <span className="font-mono text-xs text-muted-foreground">
+            {row.original.tenant_slug}
+          </span>
+        </div>
+      ),
+    },
+    {
+      id: "channel",
+      header: t("platform:agents.preview.channel"),
+      cell: ({ row }) => t(`agents:channels.${row.original.channel}`),
+    },
+    {
+      id: "range",
+      header: t("platform:agents.preview.range"),
+      cell: ({ row }) => (
+        <span className="font-mono text-xs text-muted-foreground">
+          {row.original.version_range || row.original.pinned_version || "—"}
+        </span>
+      ),
+    },
+    {
+      id: "resolved",
+      header: t("platform:agents.preview.resolved"),
+      cell: ({ row }) => (
+        <OutcomeBadge
+          outcome={{
+            version: row.original.resolved_version,
+            source: row.original.source,
+            warning: row.original.warning,
+          }}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <Card data-testid={`agent-preview-${agent.key}`}>
+      <CardHeader>
+        <CardTitle>{t("platform:agents.preview.title")}</CardTitle>
+        <CardDescription>{t("platform:agents.preview.description")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        {preview.isPending ? (
+          <Skeleton className="h-32" />
+        ) : preview.isError ? (
+          <ErrorAlert error={preview.error} onRetry={() => void preview.refetch()} />
+        ) : data ? (
+          <>
+            {data.override_version ? (
+              <Alert>
+                <TriangleAlertIcon />
+                <AlertDescription>
+                  {t("platform:agents.preview.overrideActive", { version: data.override_version })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5 rounded-md border p-3">
+                <span className="text-xs text-muted-foreground">
+                  {t("platform:agents.preview.defaultStable")}
+                </span>
+                <OutcomeBadge outcome={data.default_stable} />
+              </div>
+              <div className="flex flex-col gap-1.5 rounded-md border p-3">
+                <span className="text-xs text-muted-foreground">
+                  {t("platform:agents.preview.defaultBeta")}
+                </span>
+                <OutcomeBadge outcome={data.default_beta} />
+              </div>
+            </div>
+            <div className="flex flex-col gap-2">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                {t("platform:agents.preview.tenantsTitle")}
+              </h3>
+              {data.tenants.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  {t("platform:agents.preview.noTenants")}
+                </p>
+              ) : (
+                <DataTable
+                  columns={tenantColumns}
+                  data={data.tenants}
+                  isPending={false}
+                  error={null}
+                  getRowId={(r) => r.tenant_id}
+                  empty={{ icon: BotIcon, title: t("platform:agents.preview.noTenants") }}
+                />
+              )}
+            </div>
+          </>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+function OutcomeBadge({ outcome }: { outcome: ResolutionOutcome }) {
+  const { t } = useTranslation(["platform"]);
+  const variant =
+    outcome.source === "none" || outcome.source === "fallback_image"
+      ? "destructive"
+      : outcome.source === "override"
+        ? "default"
+        : "secondary";
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-mono text-sm font-medium">{outcome.version ?? "—"}</span>
+        <Badge variant={variant}>{t(`platform:agents.preview.sources.${outcome.source}`)}</Badge>
+      </div>
+      {outcome.warning === "no_compatible_version" ? (
+        <span className="inline-flex items-center gap-1 text-xs text-destructive">
+          <InfoIcon className="size-3" />
+          {t("platform:agents.preview.warnings.no_compatible_version")}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
 const EMPTY_ROW: BinaryRow = { url: "", sha256: "", command: "" };
 
-function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
+function AddVersionDialog({
+  agent,
+  defaultAttachPackages,
+  onClose,
+}: {
+  agent: Agent;
+  defaultAttachPackages: boolean;
+  onClose: () => void;
+}) {
   const { t } = useTranslation(["platform", "agents", "common"]);
   const acp = agent.kind === "acp";
-  const npmPackage = agent.acp?.npm_package;
+  const npmPackage = agent.acp?.npm_package ?? agent.npm_package;
   const [version, setVersion] = useState("");
   const [runtime, setRuntime] = useState("");
   const [publishStable, setPublishStable] = useState(false);
+  const [attachPackages, setAttachPackages] = useState(acp || defaultAttachPackages);
   const [dist, setDist] = useState<PackagesForm["kind"]>(npmPackage ? "npm" : "binary");
   const [npm, setNpm] = useState("");
   const [integrity, setIntegrity] = useState("");
@@ -476,9 +961,11 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
     "linux-x64": EMPTY_ROW,
     "linux-arm64": EMPTY_ROW,
   });
-  const validVersion = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(version);
+
+  const validVersion = version.length > 0 && version.length <= 64 && SEMVER_RE.test(version);
   const npmSpec = npm || (npmPackage && version ? `${npmPackage}@${version}` : "");
-  const packages = acp
+  const includePackages = acp || attachPackages;
+  const packages = includePackages
     ? buildPackages(
         dist === "npm" ? { kind: "npm", npm: npmSpec, integrity } : { kind: "binary", binary },
         version,
@@ -488,6 +975,7 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
   const valid = validVersion && (packages === undefined || packages.ok);
   const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, value: string) =>
     setBinary((b) => ({ ...b, [platform]: { ...b[platform], [field]: value.trim() } }));
+
   const add = useApiMutation({
     mutationFn: async () => {
       const created = await api.agents.createVersion({
@@ -507,13 +995,14 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
       }
       return created;
     },
-    invalidate: [catalogKeys.versions(agent.key)],
+    invalidate: [catalogKeys.versions(agent.key), catalogKeys.resolutionPreviewAll(agent.key)],
     success:
       !acp && publishStable
         ? t("platform:agents.addedAndPublished", { version })
         : t("platform:agents.added", { version }),
     onSuccess: onClose,
   });
+
   const dirty =
     version !== "" ||
     runtime !== "" ||
@@ -523,11 +1012,12 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
       (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
     );
   const guard = useDirtyGuard({ dirty, blocked: add.isPending, onClose });
+
   return (
     <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent
         className={
-          acp
+          includePackages
             ? "max-h-[85vh] overflow-y-auto sm:max-w-xl"
             : "max-h-[85vh] overflow-y-auto sm:max-w-md"
         }
@@ -544,10 +1034,13 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
             <Input
               id="agent-version"
               className="font-mono"
-              placeholder="2.1.40"
+              placeholder="2.1.340"
               value={version}
               onChange={(e) => setVersion(e.target.value.trim())}
             />
+            {version !== "" && !validVersion ? (
+              <FieldDescription>{t("platform:agents.validation.semver")}</FieldDescription>
+            ) : null}
           </Field>
           <Field>
             <FieldLabel htmlFor="agent-runtime">{t("agents:fields.runtime")}</FieldLabel>
@@ -561,21 +1054,38 @@ function AddVersionDialog({ agent, onClose }: AddVersionDialogProps) {
             <FieldDescription>{t("platform:agents.runtimeHelp")}</FieldDescription>
           </Field>
           {acp ? null : (
-            <Field orientation="horizontal">
-              <Checkbox
-                id="agent-publish-stable"
-                checked={publishStable}
-                onCheckedChange={(checked) => setPublishStable(checked === true)}
-              />
-              <FieldContent>
-                <FieldLabel htmlFor="agent-publish-stable">
-                  {t("platform:agents.publishStableNow")}
-                </FieldLabel>
-                <FieldDescription>{t("platform:agents.publishStableNowHelp")}</FieldDescription>
-              </FieldContent>
-            </Field>
+            <>
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="agent-publish-stable"
+                  checked={publishStable}
+                  onCheckedChange={(checked) => setPublishStable(checked === true)}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-publish-stable">
+                    {t("platform:agents.publishStableNow")}
+                  </FieldLabel>
+                  <FieldDescription>{t("platform:agents.publishStableNowHelp")}</FieldDescription>
+                </FieldContent>
+              </Field>
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="agent-attach-packages"
+                  checked={attachPackages}
+                  onCheckedChange={(checked) => setAttachPackages(checked === true)}
+                />
+                <FieldContent>
+                  <FieldLabel htmlFor="agent-attach-packages">
+                    {t("platform:agents.packages.optionalToggle")}
+                  </FieldLabel>
+                  <FieldDescription>
+                    {t("platform:agents.packages.optionalToggleHelp")}
+                  </FieldDescription>
+                </FieldContent>
+              </Field>
+            </>
           )}
-          {acp ? (
+          {includePackages ? (
             <>
               <Field>
                 <FieldLabel>{t("platform:agents.packages.distribution")}</FieldLabel>

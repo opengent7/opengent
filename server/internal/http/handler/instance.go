@@ -40,6 +40,7 @@ type InstanceService interface {
 	KeepAwake(ctx context.Context, instanceID string, d time.Duration, idempotencyKey string) (*service.InstanceOp, error)
 	SetPinned(ctx context.Context, instanceID string, pinned bool) (service.InstanceView, error)
 	SetAgentVersions(ctx context.Context, instanceID string, in map[string]string) (service.InstanceView, error)
+	UpgradeAgentVersions(ctx context.Context, instanceID string, agentKeys []string) (service.InstanceView, error)
 	AgentVersionChoice(ctx context.Context, instanceID string) (service.AgentVersionChoice, error)
 	Rename(ctx context.Context, instanceID, name string) (service.InstanceView, error)
 	PreviewDelete(ctx context.Context, instanceIDs []string, force bool) (*service.InstanceDeletePreview, error)
@@ -356,6 +357,13 @@ func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Insta
 	if len(i.AgentVersions) > 0 {
 		out.AgentVersions = ptr(gen.InstanceAgentVersions(i.AgentVersions))
 	}
+	if len(i.ResolvedAgentVersions) > 0 {
+		resolved := make(map[string]string, len(i.ResolvedAgentVersions))
+		for k, v := range i.ResolvedAgentVersions {
+			resolved[k] = v
+		}
+		out.ResolvedAgentVersions = &resolved
+	}
 	if p := i.PendingImage; p != nil {
 		raw, _ := json.Marshal(p.CustomImageID)
 		out.PendingImage = &gen.PendingInstanceImage{CustomImageId: raw, WhenIdle: optBool(p.WhenIdle)}
@@ -501,6 +509,20 @@ func (a *API) SetInstanceAgentVersions(ctx context.Context, req gen.SetInstanceA
 	return gen.SetInstanceAgentVersions200JSONResponse(inst), nil
 }
 
+func (a *API) UpgradeInstanceAgentVersions(ctx context.Context, req gen.UpgradeInstanceAgentVersionsRequestObject) (gen.UpgradeInstanceAgentVersionsResponseObject, error) {
+	inst, err := a.gatedInstance(ctx, func() (service.InstanceView, error) {
+		var keys []string
+		if req.Body != nil && req.Body.AgentKeys != nil {
+			keys = *req.Body.AgentKeys
+		}
+		return a.Instances.UpgradeAgentVersions(ctx, req.Instance, keys)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.UpgradeInstanceAgentVersions200JSONResponse(inst), nil
+}
+
 func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceAgentVersionsRequestObject) (gen.GetInstanceAgentVersionsResponseObject, error) {
 	c, err := a.Instances.AgentVersionChoice(ctx, req.Instance)
 	if err != nil {
@@ -512,6 +534,7 @@ func (a *API) GetInstanceAgentVersions(ctx context.Context, req gen.GetInstanceA
 		Agents: mapSlice(c.Agents, func(ag service.AgentVersionChoiceAgent) gen.InstanceAgentVersionOptions {
 			return gen.InstanceAgentVersionOptions{
 				AgentKey: ag.Key, DisplayName: ag.DisplayName, SelectedVersion: ag.Selected, DefaultVersion: ag.Default,
+				ResolvedVersion: optStr(ag.Resolved), LatestVersion: optStr(ag.Latest), UpgradeAvailable: &ag.UpgradeAvailable,
 				Versions: mapSlice(ag.Versions, func(v service.AgentVersionChoiceOption) gen.InstanceAgentVersionOption {
 					ch := v.Channel
 					if ch == "" {

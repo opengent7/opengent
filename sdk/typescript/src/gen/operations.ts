@@ -125,10 +125,20 @@ export const operations = {
       path: "/agents/{agent}/versions",
       operationId: "listAgentVersions",
     },
+    previewVersionResolution: {
+      method: "get",
+      path: "/agents/{agent}/resolution-preview",
+      operationId: "previewAgentVersionResolution",
+    },
     publishVersion: {
       method: "post",
       path: "/agents/{agent}/versions/{version}:publish",
       operationId: "publishAgentVersion",
+    },
+    syncUpstreamVersions: {
+      method: "post",
+      path: "/agents/{agent}:sync-upstream",
+      operationId: "syncAgentUpstreamVersions",
     },
     update: { method: "patch", path: "/agents/{agent}", operationId: "updateAgent" },
     updateTenant: {
@@ -140,6 +150,11 @@ export const operations = {
       method: "patch",
       path: "/agent-package-policy",
       operationId: "updateTenantAgentPackagePolicy",
+    },
+    upgradeTenantInstances: {
+      method: "post",
+      path: "/tenant-agents/{agent}:upgrade-instances",
+      operationId: "upgradeTenantAgentInstances",
     },
     uploadArtifact: {
       method: "put",
@@ -565,6 +580,11 @@ export const operations = {
       method: "post",
       path: "/instances/{instance}:upgrade",
       operationId: "upgradeInstance",
+    },
+    upgradeAgentVersions: {
+      method: "post",
+      path: "/instances/{instance}/agent-versions:upgrade",
+      operationId: "upgradeInstanceAgentVersions",
     },
     wake: { method: "post", path: "/instances/{instance}:wake", operationId: "wakeInstance" },
   },

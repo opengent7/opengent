@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,6 +25,11 @@ type TenantAgentView struct {
 	PinnedVersion        string
 	Channel              string
 	EffectiveVersion     string
+	EffectiveSource      string
+	VersionRange         string
+	UpgradePolicy        string
+	PlatformRange        string
+	ImageVersion         string
 	RequiredProviderType string
 	ProviderAvailable    bool
 	UpdatedAt            *time.Time
@@ -33,6 +39,13 @@ type TenantAgentUpdate struct {
 	Enabled       *bool
 	PinnedVersion *string
 	Channel       *string
+	VersionRange  *string
+	UpgradePolicy *string
+}
+
+type UpgradeTenantAgentInstancesResult struct {
+	AgentKey          string
+	AffectedInstances int64
 }
 
 func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentView, error) {
@@ -54,6 +67,10 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 		if err != nil {
 			return err
 		}
+		rtCtx := loadDefaultRuntimeVersionContext(ctx, q)
+		overrides, _ := q.ListRuntimeCLIOverrides(ctx)
+		activeOverrideByKey := activeOverrideVersionByKey(overrides)
+
 		byAgent := map[string]sqlc.TenantAgent{}
 		for _, r := range rows {
 			byAgent[r.AgentID] = r
@@ -61,7 +78,7 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 		out = make([]TenantAgentView, 0, len(agents))
 		for _, a := range agents {
 			row, configured := byAgent[a.ID]
-			v, err := tenantAgentView(a, row, configured, agentVersionRefs(versions, a.ID), types)
+			v, err := tenantAgentView(a, row, configured, versionsForAgent(versions, a.ID), types, rtCtx, activeOverrideByKey[a.Key])
 			if err != nil {
 				return err
 			}
@@ -90,6 +107,16 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			}
 			return invalidArgument(field, err)
 		}
+		if in.VersionRange != nil {
+			if err := domain.ValidateVersionRange(*in.VersionRange); err != nil {
+				return invalidArgument("version_range", err)
+			}
+		}
+		if in.UpgradePolicy != nil {
+			if err := domain.ValidateTenantAgentUpgradePolicy(strings.TrimSpace(*in.UpgradePolicy)); err != nil {
+				return invalidArgument("upgrade_policy", err)
+			}
+		}
 		// 先锁租户行再读取：tenant_agents 记录可能尚不存在而无法加行锁，避免并发局部更新互相覆盖。
 		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
 			return err
@@ -99,9 +126,13 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		enabled, pinned, channel := cur.Enabled, cur.PinnedVersionID, cur.Channel
+		enabled, pinned, channel, versionRange, upgradePolicy := cur.Enabled, cur.PinnedVersionID, cur.Channel, cur.VersionRange, cur.UpgradePolicy
 		if !configured {
 			channel = "stable"
+			upgradePolicy = domain.TenantAgentUpgradeKeep
+		}
+		if upgradePolicy == "" {
+			upgradePolicy = domain.TenantAgentUpgradeKeep
 		}
 		if in.Enabled != nil {
 			enabled = *in.Enabled
@@ -113,6 +144,18 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 		if in.Channel != nil {
 			channel = *in.Channel
 			params["channel"] = channel
+		}
+		if in.VersionRange != nil {
+			versionRange = strings.TrimSpace(*in.VersionRange)
+			params["version_range"] = versionRange
+			// 显式设置 version_range 时清空旧版 pinned_version 避免歧义。
+			if versionRange != "" && in.PinnedVersion == nil {
+				pinned = pgtype.Text{}
+			}
+		}
+		if in.UpgradePolicy != nil {
+			upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(strings.TrimSpace(*in.UpgradePolicy))
+			params["upgrade_policy"] = upgradePolicy
 		}
 		if in.PinnedVersion != nil {
 			ver := strings.TrimSpace(*in.PinnedVersion)
@@ -129,11 +172,18 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 				pinned = text(v.ID)
 			}
 		}
-		if !configured && in.Enabled == nil && in.PinnedVersion == nil && in.Channel == nil {
+		if !configured && in.Enabled == nil && in.PinnedVersion == nil && in.Channel == nil && in.VersionRange == nil && in.UpgradePolicy == nil {
 			return s.loadTenantAgent(ctx, q, tenantID, a, &out)
 		}
 		if _, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{
-			TenantID: tenantID, AgentID: a.ID, Enabled: enabled, PinnedVersionID: pinned, UpdatedBy: text(userID), Channel: channel,
+			TenantID:        tenantID,
+			AgentID:         a.ID,
+			Enabled:         enabled,
+			PinnedVersionID: pinned,
+			UpdatedBy:       text(userID),
+			Channel:         channel,
+			VersionRange:    versionRange,
+			UpgradePolicy:   upgradePolicy,
 		}); err != nil {
 			return err
 		}
@@ -146,6 +196,32 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{Action: "updateTenantAgent", ResourceType: "tenant_agent", ResourceID: a.ID, Params: params})
+	})
+	return out, err
+}
+
+// UpgradeTenantAgentInstances 批量清除本租户所有持久实例对指定 Agent 的已保留版本记录，下次启动时升级到最新可用版本（D-146 §4）。
+func (s *CatalogService) UpgradeTenantAgentInstances(ctx context.Context, ref string) (UpgradeTenantAgentInstancesResult, error) {
+	var out UpgradeTenantAgentInstancesResult
+	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		a, err := agentByRef(ctx, q, ref)
+		if err != nil {
+			return err
+		}
+		affected, err := q.ClearTenantResolvedAgentVersion(ctx, sqlc.ClearTenantResolvedAgentVersionParams{
+			TenantID: tenantID,
+			AgentKey: a.Key,
+		})
+		if err != nil {
+			return err
+		}
+		out = UpgradeTenantAgentInstancesResult{AgentKey: a.Key, AffectedInstances: affected}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action:       "upgradeTenantAgentInstances",
+			ResourceType: "tenant_agent",
+			ResourceID:   a.ID,
+			Params:       map[string]any{"agent": a.Key, "affected_instances": affected},
+		})
 	})
 	return out, err
 }
@@ -164,7 +240,10 @@ func (s *CatalogService) loadTenantAgent(ctx context.Context, q *sqlc.Queries, t
 	if err != nil {
 		return err
 	}
-	*out, err = tenantAgentView(a, row, configured, agentVersionRefs(versions, a.ID), types)
+	rtCtx := loadDefaultRuntimeVersionContext(ctx, q)
+	overrides, _ := q.ListRuntimeCLIOverrides(ctx)
+	activeOverrideByKey := activeOverrideVersionByKey(overrides)
+	*out, err = tenantAgentView(a, row, configured, versions, types, rtCtx, activeOverrideByKey[a.Key])
 	return err
 }
 
@@ -191,11 +270,107 @@ func agentVersionRefs(versions []sqlc.AgentVersion, agentID string) []domain.Age
 	return out
 }
 
-func tenantAgentView(a sqlc.AgentDefinition, row sqlc.TenantAgent, configured bool, versions []domain.AgentVersionRef, providerTypes []string) (TenantAgentView, error) {
-	out := TenantAgentView{
-		Agent: newAgentView(a), Enabled: domain.TenantAgentEnabled(a.Kind, configured, row.Enabled), ProviderAvailable: true, UpdatedAt: utcTimePtr(row.UpdatedAt),
-		Channel: "stable",
+func versionsForAgent(versions []sqlc.AgentVersion, agentID string) []sqlc.AgentVersion {
+	var out []sqlc.AgentVersion
+	for _, v := range versions {
+		if v.AgentID == agentID {
+			out = append(out, v)
+		}
 	}
+	return out
+}
+
+type runtimeVersionContext struct {
+	version       string
+	installedCLIs map[string]string
+	constraints   map[string]string
+}
+
+func loadDefaultRuntimeVersionContext(ctx context.Context, q *sqlc.Queries) runtimeVersionContext {
+	rv, err := q.GetDefaultRuntimeVersion(ctx)
+	if err != nil {
+		return runtimeVersionContext{}
+	}
+	return runtimeVersionContextFromRow(rv)
+}
+
+func runtimeVersionContextFromRow(rv sqlc.RuntimeVersion) runtimeVersionContext {
+	ctx := runtimeVersionContext{
+		version:       rv.Version,
+		installedCLIs: map[string]string{},
+		constraints:   map[string]string{},
+	}
+	if len(rv.InstalledClis) > 0 {
+		_ = json.Unmarshal(rv.InstalledClis, &ctx.installedCLIs)
+	}
+	if len(rv.AgentConstraints) > 0 {
+		_ = json.Unmarshal(rv.AgentConstraints, &ctx.constraints)
+	}
+	return ctx
+}
+
+func buildAgentCandidates(versions []sqlc.AgentVersion, imageVersion string) []domain.AgentVersionCandidate {
+	cands := make([]domain.AgentVersionCandidate, 0, len(versions)+1)
+	for _, v := range versions {
+		pkgs, _ := PackagesOf(v)
+		cands = append(cands, domain.AgentVersionCandidate{
+			ID:                v.ID,
+			Version:           v.Version,
+			Status:            v.Status,
+			Channel:           v.Channel.String,
+			CompatibleRuntime: v.CompatibleRuntime,
+			HasPackages:       !pkgs.Empty(),
+		})
+	}
+	if strings.TrimSpace(imageVersion) != "" {
+		cands = append(cands, domain.AgentVersionCandidate{
+			Version: strings.TrimSpace(imageVersion),
+			IsImage: true,
+		})
+	}
+	return cands
+}
+
+func tenantAgentView(
+	a sqlc.AgentDefinition,
+	row sqlc.TenantAgent,
+	configured bool,
+	versions []sqlc.AgentVersion,
+	providerTypes []string,
+	rtCtx runtimeVersionContext,
+	overrideVersion string,
+) (TenantAgentView, error) {
+	policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+	if err != nil {
+		policy = domain.DefaultAgentVersionPolicy()
+	}
+	imageVer := ""
+	if a.Kind != domain.AgentKindACP {
+		imageVer = rtCtx.installedCLIs[a.Key]
+	}
+	upgradePolicy := domain.TenantAgentUpgradeKeep
+	versionRange := ""
+	channel := "stable"
+	if configured {
+		if row.Channel != "" && a.Kind != domain.AgentKindACP {
+			channel = row.Channel
+		}
+		versionRange = row.VersionRange
+		upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
+	}
+
+	out := TenantAgentView{
+		Agent:             newAgentView(a),
+		Enabled:           domain.TenantAgentEnabled(a.Kind, configured, row.Enabled),
+		ProviderAvailable: true,
+		UpdatedAt:         utcTimePtr(row.UpdatedAt),
+		Channel:           channel,
+		VersionRange:      versionRange,
+		UpgradePolicy:     upgradePolicy,
+		PlatformRange:     policy.Range,
+		ImageVersion:      imageVer,
+	}
+
 	pinnedID := ""
 	if configured && row.PinnedVersionID.Valid {
 		pinnedID = row.PinnedVersionID.String
@@ -205,21 +380,35 @@ func tenantAgentView(a sqlc.AgentDefinition, row sqlc.TenantAgent, configured bo
 			}
 		}
 	}
-	if a.Kind != domain.AgentKindACP {
-		if configured && row.Channel != "" {
-			out.Channel = row.Channel
+
+	if a.Kind == domain.AgentKindACP {
+		spec, err := ACPSpecOf(a)
+		if err != nil {
+			return out, err
 		}
-		out.EffectiveVersion = domain.BuiltinAgentVersion(versions, pinnedID, out.Channel).Version
+		if spec != nil {
+			out.RequiredProviderType = spec.ModelProviderType
+			out.ProviderAvailable = slices.Contains(providerTypes, spec.ModelProviderType)
+		}
+	}
+
+	if a.Kind != domain.AgentKindACP && overrideVersion != "" {
+		out.EffectiveVersion = overrideVersion
+		out.EffectiveSource = domain.VersionSourceOverride
 		return out, nil
 	}
-	spec, err := ACPSpecOf(a)
-	if err != nil {
-		return out, err
-	}
-	if spec != nil {
-		out.RequiredProviderType = spec.ModelProviderType
-		out.ProviderAvailable = slices.Contains(providerTypes, spec.ModelProviderType)
-	}
-	out.EffectiveVersion = domain.EffectiveAgentVersion(versions, pinnedID)
+
+	res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
+		Candidates:        buildAgentCandidates(versions, imageVer),
+		PlatformRange:     policy.Range,
+		TenantRange:       versionRange,
+		PinnedVersionID:   pinnedID,
+		Channel:           channel,
+		RuntimeVersion:    rtCtx.version,
+		RuntimeConstraint: rtCtx.constraints[a.Key],
+		UpgradePolicy:     domain.TenantAgentUpgradeFollowLatest,
+	})
+	out.EffectiveVersion = res.Candidate.Version
+	out.EffectiveSource = res.Source
 	return out, nil
 }

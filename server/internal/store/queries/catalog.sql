@@ -8,6 +8,7 @@ SELECT * FROM agent_definitions WHERE id = $1 OR key = $1;
 UPDATE agent_definitions
 SET display_name = coalesce(sqlc.narg('display_name'), display_name),
     enabled_by_default = coalesce(sqlc.narg('enabled_by_default'), enabled_by_default),
+    version_policy = coalesce(sqlc.narg('version_policy'), version_policy),
     updated_at = now()
 WHERE id = sqlc.arg('id')
 RETURNING *;
@@ -19,8 +20,8 @@ SELECT * FROM agent_versions WHERE agent_id = $1 ORDER BY created_at DESC, id DE
 SELECT * FROM agent_versions WHERE agent_id = $1 AND version = $2 FOR UPDATE;
 
 -- name: CreateAgentVersion :one
-INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages, upstream_published_at)
+VALUES ($1, $2, $3, $4, $5, sqlc.narg('upstream_published_at'))
 RETURNING *;
 
 -- name: UpdateAgentVersionStatus :one
@@ -109,12 +110,31 @@ SELECT * FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id;
 SELECT * FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE;
 
 -- name: UpsertTenantAgent :one
-INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by, channel)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by, channel, version_range, upgrade_policy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (tenant_id, agent_id) DO UPDATE
 SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id, channel = EXCLUDED.channel,
+    version_range = EXCLUDED.version_range, upgrade_policy = EXCLUDED.upgrade_policy,
     updated_by = EXCLUDED.updated_by, updated_at = now()
 RETURNING *;
+
+-- name: ListTenantAgentConfigsForPreview :many
+-- scope: platform 跨租户只读预览指定 Agent 的版本解析结果（超级管理员）。
+SELECT t.id AS tenant_id,
+       t.slug AS tenant_slug,
+       t.name AS tenant_name,
+       t.agent_package_policy AS tenant_package_policy,
+       coalesce(ta.enabled, false)::boolean AS configured_enabled,
+       (ta.agent_id IS NOT NULL)::boolean AS configured,
+       coalesce(ta.channel, 'stable')::text AS channel,
+       ta.pinned_version_id,
+       coalesce(ta.version_range, '')::text AS version_range,
+       coalesce(ta.upgrade_policy, 'keep')::text AS upgrade_policy
+FROM tenants t
+LEFT JOIN tenant_agents ta ON ta.tenant_id = t.id AND ta.agent_id = sqlc.arg('agent_id')
+WHERE NOT t.system AND t.status = 'active'
+ORDER BY t.slug
+LIMIT sqlc.arg('page_limit');
 
 -- name: ListTenantModelProviderTypes :many
 SELECT DISTINCT type FROM model_providers WHERE tenant_id = $1 ORDER BY type;

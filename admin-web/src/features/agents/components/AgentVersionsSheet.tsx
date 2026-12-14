@@ -1,14 +1,19 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BotIcon, TriangleAlertIcon } from "lucide-react";
+import { ArrowUpCircleIcon, BotIcon, TriangleAlertIcon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
 import {
   Sheet,
   SheetContent,
@@ -17,6 +22,7 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import {
   agentVersionsQuery,
   agentsQuery,
@@ -32,6 +38,8 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Version = components["schemas"]["AgentVersion"];
 type Agent = components["schemas"]["AgentDefinition"];
 type TenantAgent = components["schemas"]["TenantAgent"];
+type UpgradePolicy = NonNullable<TenantAgent["upgrade_policy"]>;
+
 type AgentCardProps = {
   tenant: string;
   agent: Agent;
@@ -59,7 +67,7 @@ type AgentVersionsSheetProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** Provider 行上的「版本」抽屉：通道 / 固定版本 / 版本列表。 */
+/** Provider 行上的「版本」抽屉：通道 / 版本范围 / 固定版本 / 升级策略 / 版本列表。 */
 export function AgentVersionsSheet({
   tenant,
   agentKey,
@@ -125,6 +133,7 @@ function AgentCard({
   const acp = agent.kind === "acp";
   const recommended = (ch: "stable" | "beta") =>
     versions?.find((v) => v.status === "published" && v.channel === ch)?.version;
+  const hasPackages = acp || (versions ?? []).some((v) => Boolean(describePackages(v.packages)));
   const columns: ColumnDef<Version>[] = [
     {
       id: "version",
@@ -158,25 +167,32 @@ function AgentCard({
       header: t("fields.channel"),
       cell: ({ row }) => (row.original.channel ? t(`channels.${row.original.channel}`) : "—"),
     },
-    acp
-      ? {
-          id: "packages",
-          header: t("fields.packages"),
-          cell: ({ row }) => (
-            <span className="font-mono text-muted-foreground">
-              {describePackages(row.original.packages) ?? "—"}
-            </span>
-          ),
-        }
-      : {
-          id: "runtime",
-          header: t("fields.runtime"),
-          cell: ({ row }) => (
-            <span className="font-mono text-muted-foreground">
-              {row.original.compatible_runtime || "—"}
-            </span>
-          ),
-        },
+    ...(hasPackages
+      ? [
+          {
+            id: "packages",
+            header: t("fields.packages"),
+            cell: ({ row }) => (
+              <span className="font-mono text-muted-foreground">
+                {describePackages(row.original.packages) ?? "—"}
+              </span>
+            ),
+          } satisfies ColumnDef<Version>,
+        ]
+      : []),
+    ...(acp
+      ? []
+      : [
+          {
+            id: "runtime",
+            header: t("fields.runtime"),
+            cell: ({ row }) => (
+              <span className="font-mono text-muted-foreground">
+                {row.original.compatible_runtime || "—"}
+              </span>
+            ),
+          } satisfies ColumnDef<Version>,
+        ]),
     {
       id: "released",
       header: t("fields.released"),
@@ -191,9 +207,12 @@ function AgentCard({
     <div className="flex flex-col gap-4" data-testid={`agent-versions-${agent.key}`}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2 font-medium">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
             {agent.display_name}
             {acp ? <Badge variant="outline">{t("kinds.acp")}</Badge> : null}
+            {setting?.effective_source ? (
+              <Badge variant="secondary">{t(`tenant.sources.${setting.effective_source}`)}</Badge>
+            ) : null}
           </div>
           <p className="text-sm text-muted-foreground">
             {acp && setting
@@ -203,6 +222,20 @@ function AgentCard({
                   beta: recommended("beta") ?? "—",
                 })}
           </p>
+          {setting ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span>
+                {t("tenant.platformRange", {
+                  range: setting.platform_range || t("tenant.platformRangeUnrestricted"),
+                })}
+              </span>
+              {setting.image_version ? (
+                <span className="font-mono">
+                  {t("tenant.imageVersion", { version: setting.image_version })}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
         {settingPending ? (
           <Skeleton className="h-8 w-64" />
@@ -224,6 +257,14 @@ function AgentCard({
           )
         ) : null}
       </div>
+      {setting ? (
+        <TenantVersionPolicyPanel
+          key={`${agent.key}:${setting.version_range ?? ""}:${setting.upgrade_policy ?? "keep"}`}
+          tenant={tenant}
+          agent={agent}
+          setting={setting}
+        />
+      ) : null}
       {acp && setting ? <TenantAgentHintAlert setting={setting} /> : null}
       {!acp && setting ? (
         <p className="text-xs text-muted-foreground">
@@ -237,6 +278,128 @@ function AgentCard({
         error={error}
         getRowId={(v) => v.id}
         empty={{ icon: BotIcon, title: t("noVersions") }}
+      />
+    </div>
+  );
+}
+
+function TenantVersionPolicyPanel({
+  tenant,
+  agent,
+  setting,
+}: {
+  tenant: string;
+  agent: Agent;
+  setting: TenantAgent;
+}) {
+  const { t } = useTranslation("agents");
+  const [range, setRange] = useState(setting.version_range ?? "");
+  const [confirmUpgrade, setConfirmUpgrade] = useState(false);
+
+  const update = useApiMutation({
+    mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
+      api.agents.updateTenant({ path: { agent: agent.key }, body }),
+    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
+    success: t("tenant.saved"),
+  });
+
+  const upgradeAll = useApiMutation({
+    mutationFn: () => api.agents.upgradeTenantInstances({ path: { agent: agent.key } }),
+    invalidate: [tenantAgentKeys.all(tenant)],
+    success: (res) =>
+      res.affected_instances > 0
+        ? t("tenant.upgradeInstancesDone", {
+            count: res.affected_instances,
+            name: agent.display_name,
+          })
+        : t("tenant.upgradeInstancesNone"),
+  });
+
+  const upgradePolicy: UpgradePolicy = setting.upgrade_policy ?? "keep";
+  const rangeChanged = range.trim() !== (setting.version_range ?? "");
+
+  return (
+    <div className="flex flex-col gap-3 rounded-md border p-3.5">
+      {update.error ? <ErrorAlert error={update.error} /> : null}
+      {upgradeAll.error ? <ErrorAlert error={upgradeAll.error} /> : null}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor={`tenant-range-${agent.key}`}>{t("tenant.versionRange")}</FieldLabel>
+          <div className="flex items-center gap-2">
+            <Input
+              id={`tenant-range-${agent.key}`}
+              className="font-mono"
+              placeholder={t("tenant.versionRangePlaceholder")}
+              maxLength={128}
+              disabled={update.isPending}
+              value={range}
+              onChange={(e) => setRange(e.target.value)}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!rangeChanged || update.isPending}
+              onClick={() => update.mutate({ version_range: range.trim() })}
+            >
+              {t("tenant.saveRange")}
+            </Button>
+            {setting.version_range ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={update.isPending}
+                onClick={() => {
+                  setRange("");
+                  update.mutate({ version_range: "" });
+                }}
+              >
+                {t("tenant.clearRange")}
+              </Button>
+            ) : null}
+          </div>
+          <FieldDescription>{t("tenant.versionRangeHelp")}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel>{t("tenant.upgradePolicy")}</FieldLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            <OptionSelect
+              label={t("tenant.upgradePolicy")}
+              className="min-w-48 flex-1"
+              value={upgradePolicy}
+              disabled={update.isPending}
+              options={[
+                { value: "keep", label: t("tenant.upgradePolicies.keep") },
+                { value: "follow_latest", label: t("tenant.upgradePolicies.follow_latest") },
+              ]}
+              onChange={(v) =>
+                update.mutate({
+                  upgrade_policy: v === "follow_latest" ? "follow_latest" : "keep",
+                })
+              }
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={upgradeAll.isPending}
+              onClick={() => setConfirmUpgrade(true)}
+            >
+              {upgradeAll.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <ArrowUpCircleIcon data-icon="inline-start" />
+              )}
+              {t("tenant.upgradeInstances")}
+            </Button>
+          </div>
+        </Field>
+      </div>
+      <ConfirmDialog
+        open={confirmUpgrade}
+        onOpenChange={setConfirmUpgrade}
+        title={t("tenant.upgradeInstancesTitle", { name: agent.display_name })}
+        description={t("tenant.upgradeInstancesDescription", { name: agent.display_name })}
+        confirmLabel={t("tenant.upgradeInstances")}
+        onConfirm={() => upgradeAll.mutateAsync()}
       />
     </div>
   );
@@ -257,7 +420,7 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
       label: v.channel ? `${v.version} (${t(`channels.${v.channel}`)})` : v.version,
     })),
   ];
-  // 固定的版本被拉黑或弃用后不在可选列表中，仍显示当前值，避免误以为已跟随 stable。
+  // 固定的版本被拉黑或下线后不在可选列表中，仍显示当前值，避免误以为已跟随 stable。
   if (setting.pinned_version && !options.some((o) => o.value === setting.pinned_version)) {
     options.push({ value: setting.pinned_version, label: setting.pinned_version });
   }

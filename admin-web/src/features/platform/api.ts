@@ -27,6 +27,7 @@ export const platformKeys = {
   runtimeRegistrationSettings: () =>
     [...platformKeys.all, "runtime-registration-settings"] as const,
   providerPolicy: () => [...platformKeys.all, "provider-policy"] as const,
+  agentPackageSettings: () => [...platformKeys.all, "agent-package-settings"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
   imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
   imageBuilds: (f: object) => [...platformKeys.all, "image-builds", f] as const,
@@ -39,6 +40,10 @@ export const platformKeys = {
 export const catalogKeys = {
   agents: () => ["catalog", "agents"] as const,
   versions: (agent: string) => ["catalog", "agents", agent, "versions"] as const,
+  resolutionPreviewAll: (agent: string) =>
+    ["catalog", "agents", agent, "resolution-preview"] as const,
+  resolutionPreview: (agent: string, range?: string) =>
+    ["catalog", "agents", agent, "resolution-preview", range ?? ""] as const,
   providers: () => ["catalog", "providers"] as const,
 };
 
@@ -173,6 +178,12 @@ export const platformProviderPolicyQuery = () =>
     queryFn: ({ signal }) => api.platform.getProviderPolicy({ signal }),
   });
 
+export const agentPackageSettingsQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.agentPackageSettings(),
+    queryFn: ({ signal }) => api.platform.getAgentPackageSettings({ signal }),
+  });
+
 export const providerDefinitionsQuery = () =>
   queryOptions({
     queryKey: catalogKeys.providers(),
@@ -265,6 +276,18 @@ export const agentVersionsQuery = (agent: string) =>
     queryFn: ({ signal }) => api.agents.listVersions({ path: { agent }, signal }),
     refetchInterval: (query) =>
       artifactsInProgress(query.state.data?.items as AgentVersion[] | undefined) ? 5_000 : false,
+  });
+
+export const agentResolutionPreviewQuery = (agent: string, range?: string) =>
+  queryOptions({
+    queryKey: catalogKeys.resolutionPreview(agent, range),
+    queryFn: ({ signal }) =>
+      api.agents.previewVersionResolution({
+        path: { agent },
+        query: range !== undefined ? { range } : undefined,
+        signal,
+      }),
+    placeholderData: keepPreviousData,
   });
 
 /** tar.gz 经底层 openapi-fetch 以 application/gzip 原样发送（SDK 方法仅发 JSON）。 */

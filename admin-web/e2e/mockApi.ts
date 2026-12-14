@@ -464,6 +464,8 @@ export type MockState = {
   relayRenewals: S["RelayCertRenewal"][];
   sandboxDriverSettings: S["SandboxDriverSettings"];
   runtimeRegistrationSettings: S["RuntimeRegistrationSettings"];
+  agentPackageSettings: S["AgentPackageSettings"];
+  agents: S["AgentDefinition"][];
 };
 
 export async function mockApi(page: Page, opts: MockOptions): Promise<MockState> {
@@ -668,6 +670,49 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       auto_verify_on_register: true,
       auto_promote: "manual",
     },
+    agentPackageSettings: {
+      cli_source: "image",
+      auto_fetch_on_publish: false,
+      start_wait: "bounded",
+      start_wait_seconds: 180,
+      fail_on_noncompliant_image: false,
+    },
+    agents: [
+      {
+        id: "agt_cc",
+        key: "claude-code",
+        kind: "builtin",
+        display_name: "Claude Code",
+        t3_provider: "claudeAgent",
+        executable: "claude",
+        npm_package: "@anthropic-ai/claude-code",
+        version_policy: {
+          range: "",
+          auto_discover: false,
+          auto_publish: "off",
+          cooldown_hours: 48,
+        },
+        ...emptyArrays("env_requirements auth_methods"),
+        enabled_by_default: true,
+      },
+      {
+        id: "agt_codex",
+        key: "codex",
+        kind: "builtin",
+        display_name: "Codex",
+        t3_provider: "codex",
+        executable: "codex",
+        npm_package: "@openai/codex",
+        version_policy: {
+          range: "",
+          auto_discover: false,
+          auto_publish: "off",
+          cooldown_hours: 48,
+        },
+        ...emptyArrays("env_requirements auth_methods"),
+        enabled_by_default: true,
+      },
+    ] as S["AgentDefinition"][],
     notifications: opts.notifications ?? [],
     sessions: [
       {
@@ -1585,18 +1630,51 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         default_role: b.default_role ?? "",
       });
     },
-    "GET /agents": (c) =>
-      c.list([
-        {
-          id: "agt_cc",
-          key: "claude-code",
-          display_name: "Claude Code",
-          t3_provider: "claudeAgent",
-          executable: "claude",
-          ...emptyArrays("env_requirements auth_methods"),
-          enabled_by_default: true,
+    "GET /agents": (c) => c.list(state.agents),
+    "GET /agents/{key}/versions": (c) =>
+      c.list(c.params[0] === "claude-code" ? state.agentVersions : []),
+    "GET /agents/{key}/resolution-preview": (c) => {
+      const key = c.params[0]!;
+      const agent = state.agents.find((a) => a.key === key);
+      const platformRange = c.q("range") ?? agent?.version_policy?.range ?? "";
+      const stable =
+        key === "claude-code"
+          ? (state.agentVersions.find((v) => v.status === "published" && v.channel === "stable")
+              ?.version as string | undefined)
+          : undefined;
+      return c.ok({
+        agent_key: key,
+        runtime_version: "0.4.0",
+        image_version: key === "claude-code" ? "2.1.40" : "0.162.1",
+        platform_range: platformRange,
+        default_stable: {
+          version: stable ?? (key === "claude-code" ? "2.1.40" : "0.162.1"),
+          source: stable ? "version" : "image",
         },
-      ]),
+        default_beta: {
+          version: stable ?? (key === "claude-code" ? "2.1.40" : "0.162.1"),
+          source: stable ? "version" : "image",
+        },
+        tenants: [],
+      });
+    },
+    "POST /agents/{key}:sync-upstream": (c) => {
+      const key = c.params[0]!;
+      const agent = state.agents.find((a) => a.key === key);
+      c.record(undefined);
+      return c.ok({
+        agent_key: key,
+        npm_package: agent?.npm_package ?? "",
+        discovered: [],
+        published: [],
+        skipped_count: 0,
+        checked_at: NOW,
+      });
+    },
+    "POST /tenant-agents/{key}:upgrade-instances": (c) => {
+      c.record(undefined);
+      return c.ok({ agent_key: c.params[0]!, affected_instances: 0 });
+    },
 
     // Lifecycle, classes, quotas, providers, secrets, egress
     "GET /lifecycle-policies/project/{id}": (c) =>
@@ -2507,7 +2585,13 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       }
       return c.ok(r);
     }),
-    "PATCH /agents/{key}": (c) => c.ok({ key: c.params[0], ...c.body() }),
+    "PATCH /agents/{key}": (c) => {
+      const b = c.body<Partial<S["AgentDefinition"]>>();
+      const found = state.agents.find((a) => a.key === c.params[0]);
+      if (found) Object.assign(found, b);
+      c.record(b);
+      return c.ok(found ?? { key: c.params[0], ...b });
+    },
     "POST /agents/claude-code/versions": createIn(
       state.agentVersions,
       (b) =>
@@ -2611,6 +2695,32 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       id: `drel_${state.desktopReleases.length + 1}`,
       created_at: NOW,
     })),
+    "GET /platform/agent-package-settings": (c) => c.ok(state.agentPackageSettings),
+    "PUT /platform/agent-package-settings": (c) => {
+      const b = c.body<Partial<S["AgentPackageSettings"]>>();
+      Object.assign(state.agentPackageSettings, b);
+      c.record(b);
+      return c.ok(state.agentPackageSettings);
+    },
+    "GET /platform/cli-overrides": (c) => c.list(state.cliOverrides),
+    "POST /platform/cli-overrides": createIn(state.cliOverrides, (b) => ({
+      ...(b as unknown as S["RuntimeCliOverride"]),
+      id: `clo_${state.cliOverrides.length + 1}`,
+      key: String(b.driver ?? "opencode"),
+      bin: String(b.driver ?? "opencode"),
+      status: "published" as const,
+      ...STAMPS,
+    })),
+    "POST /platform/cli-overrides/{id}:block": itemOf(() => state.cliOverrides)((r, c) =>
+      c.ok(
+        Object.assign(r, {
+          status: "blocked",
+          blocked_reason: String(c.body<{ reason?: string }>().reason ?? ""),
+          updated_at: NOW,
+        }),
+      ),
+    ),
+    "DELETE /platform/cli-overrides/{id}": removeById(state, "cliOverrides", true, true),
     "GET /platform/runtime-cli-overrides": (c) => c.list(state.cliOverrides),
     "POST /platform/runtime-cli-overrides": createIn(state.cliOverrides, (b) => ({
       ...(b as unknown as S["RuntimeCliOverride"]),
@@ -2633,6 +2743,19 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "PATCH /instances/{id}": onInst((i, c) => {
       const b = c.body<{ name: string }>();
       return c.ok(Object.assign(i, { name: b.name }));
+    }),
+    "GET /instances/{id}/agent-versions": onInst((_i, c) =>
+      c.ok({
+        member_choice_enabled: false,
+        applies: false,
+        not_applied_reason: "cli_source_image",
+        runtime_version: "0.4.0",
+        agents: [],
+      }),
+    ),
+    "POST /instances/{id}/agent-versions:upgrade": onInst((i, c) => {
+      c.record(c.body());
+      return c.ok(Object.assign(i, { resolved_agent_versions: {} }));
     }),
     "POST /instances/{id}/sessions:revoke": onInst((i, c) => {
       c.record(undefined);

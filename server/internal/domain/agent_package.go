@@ -12,8 +12,10 @@ import (
 
 const (
 	AgentCLISourceImage = "image"
-	// 按版本挂载制品，任一步失败均回退镜像 CLI。
+	// 按版本挂载制品，任一步失败均回退镜像 CLI（旧版通道 B，已废弃）。
 	AgentCLISourcePackage = "package"
+	// 按 D-146 版本范围解析并经通道 C 启动期安装（全执行目标通用）。
+	AgentCLISourceManaged = "managed"
 )
 
 type AgentPackageSettings struct {
@@ -46,7 +48,7 @@ var (
 	ErrInvalidAgentPackageStartWaitSeconds = fmt.Errorf("start_wait_seconds must be between %d and %d", MinAgentPackageStartWaitSeconds, MaxAgentPackageStartWaitSeconds)
 )
 
-var ErrInvalidAgentCLISource = errors.New("cli_source must be image or package")
+var ErrInvalidAgentCLISource = errors.New("cli_source must be image, managed or package")
 
 func ParseAgentPackageSettings(raw []byte) (AgentPackageSettings, error) {
 	var s AgentPackageSettings
@@ -72,7 +74,7 @@ func (s AgentPackageSettings) withDefaults() AgentPackageSettings {
 }
 
 func (s AgentPackageSettings) Validate() error {
-	if s.CLISource != AgentCLISourceImage && s.CLISource != AgentCLISourcePackage {
+	if s.CLISource != AgentCLISourceImage && s.CLISource != AgentCLISourcePackage && s.CLISource != AgentCLISourceManaged {
 		return ErrInvalidAgentCLISource
 	}
 	if !slices.Contains([]string{AgentPackageStartWaitBounded, AgentPackageStartWaitAlways, AgentPackageStartWaitNever}, s.StartWait) {
@@ -120,6 +122,8 @@ func (u AgentPackageSettingsUpdate) Apply(prev AgentPackageSettings) AgentPackag
 
 func (s AgentPackageSettings) PackageMode() bool { return s.CLISource == AgentCLISourcePackage }
 
+func (s AgentPackageSettings) ManagedMode() bool { return s.CLISource == AgentCLISourceManaged }
+
 var ErrAgentPackagesNeedObjectStorage = errors.New("agent packages need object storage, which is not configured in this deployment")
 
 const AgentPackagesIneffectiveNoObjectStorage = "object_storage_not_configured"
@@ -164,22 +168,27 @@ func AgentPackageSkipWarns(reason string, tenantPinned bool) bool {
 	return reason != AgentPackageNoVersion || tenantPinned
 }
 
-// 要求 versions 按创建时间倒序；固定版本不可用时回退通道（beta 无发布则回退 stable）。
+// 按 semver 版本号取最大已发布版本（D-146）；已下线（deprecated）与拉黑（blocked）版本退出候选。
 func BuiltinAgentVersion(versions []AgentVersionRef, pinnedID, channel string) AgentVersionRef {
 	if pinnedID != "" {
 		for _, v := range versions {
-			if v.ID == pinnedID && (v.Status == AgentVersionPublished || v.Status == AgentVersionDeprecated) {
+			if v.ID == pinnedID && v.Status == AgentVersionPublished {
 				return v
 			}
 		}
 	}
 	pick := func(ch string) (AgentVersionRef, bool) {
+		var best AgentVersionRef
+		found := false
 		for _, v := range versions {
-			if v.Status == AgentVersionPublished && v.Channel == ch {
-				return v, true
+			if v.Status != AgentVersionPublished || v.Channel != ch {
+				continue
+			}
+			if !found || CompareAgentVersionStringsDesc(v.Version, best.Version) < 0 {
+				best, found = v, true
 			}
 		}
-		return AgentVersionRef{}, false
+		return best, found
 	}
 	if channel == "beta" {
 		if v, ok := pick("beta"); ok {

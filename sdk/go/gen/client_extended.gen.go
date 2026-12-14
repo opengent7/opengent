@@ -117,6 +117,7 @@ type ClientInterfaceExtended interface {
 	ListTenantOtlpExporters(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListTenantProviders(ctx context.Context, params *ListTenantProvidersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	LookupModelGatewayCatalogMetadata(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewAgentVersionResolution(ctx context.Context, agent string, params *PreviewAgentVersionResolutionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteInstances(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteInstancesWithBody(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -142,6 +143,7 @@ type ClientInterfaceExtended interface {
 	StartModelGatewayDeviceSigninWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuthWithBody(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	SyncAgentUpstreamVersions(ctx context.Context, agent string, params *SyncAgentUpstreamVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SyncModelGatewayProviderPlugin(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	TestAlertChannel(ctx context.Context, channel string, params *TestAlertChannelParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	TestMcpServer(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -176,6 +178,9 @@ type ClientInterfaceExtended interface {
 	UpdateTenantOtlpExporterWithBody(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateTenantProvider(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, body UpdateTenantProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateTenantProviderWithBody(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpgradeInstanceAgentVersions(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, body UpgradeInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpgradeInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpgradeTenantAgentInstances(ctx context.Context, agent string, params *UpgradeTenantAgentInstancesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // ClientWithResponsesInterfaceExtended extends ClientWithResponsesInterface with operations added after the published baseline,
@@ -286,6 +291,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	ListTenantOtlpExportersWithResponse(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*ListTenantOtlpExportersResp, error)
 	ListTenantProvidersWithResponse(ctx context.Context, params *ListTenantProvidersParams, reqEditors ...RequestEditorFn) (*ListTenantProvidersResp, error)
 	LookupModelGatewayCatalogMetadataWithResponse(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*LookupModelGatewayCatalogMetadataResp, error)
+	PreviewAgentVersionResolutionWithResponse(ctx context.Context, agent string, params *PreviewAgentVersionResolutionParams, reqEditors ...RequestEditorFn) (*PreviewAgentVersionResolutionResp, error)
 	PreviewDeleteInstancesWithBodyWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
 	PreviewDeleteInstancesWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
 	PreviewDeleteModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelGatewayProviderResp, error)
@@ -311,6 +317,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	StartModelGatewayDeviceSigninWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, body StartModelGatewayDeviceSigninJSONRequestBody, reqEditors ...RequestEditorFn) (*StartModelGatewayDeviceSigninResp, error)
 	StartModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
 	StartModelGatewayProviderPluginOAuthWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
+	SyncAgentUpstreamVersionsWithResponse(ctx context.Context, agent string, params *SyncAgentUpstreamVersionsParams, reqEditors ...RequestEditorFn) (*SyncAgentUpstreamVersionsResp, error)
 	SyncModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderPluginResp, error)
 	TestAlertChannelWithResponse(ctx context.Context, channel string, params *TestAlertChannelParams, reqEditors ...RequestEditorFn) (*TestAlertChannelResp, error)
 	TestMcpServerWithResponse(ctx context.Context, mcpServer string, params *TestMcpServerParams, reqEditors ...RequestEditorFn) (*TestMcpServerResp, error)
@@ -345,6 +352,9 @@ type ClientWithResponsesInterfaceExtended interface {
 	UpdateTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, body UpdateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantOtlpExporterResp, error)
 	UpdateTenantProviderWithBodyWithResponse(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantProviderResp, error)
 	UpdateTenantProviderWithResponse(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, body UpdateTenantProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantProviderResp, error)
+	UpgradeInstanceAgentVersionsWithBodyWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpgradeInstanceAgentVersionsResp, error)
+	UpgradeInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, body UpgradeInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpgradeInstanceAgentVersionsResp, error)
+	UpgradeTenantAgentInstancesWithResponse(ctx context.Context, agent string, params *UpgradeTenantAgentInstancesParams, reqEditors ...RequestEditorFn) (*UpgradeTenantAgentInstancesResp, error)
 }
 
 // AddModelGatewayProviderPluginAPIKey delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1283,6 +1293,15 @@ func (c *ClientWithResponses) LookupModelGatewayCatalogMetadata(ctx context.Cont
 	return ext.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...)
 }
 
+// PreviewAgentVersionResolution delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewAgentVersionResolution(ctx context.Context, agent string, params *PreviewAgentVersionResolutionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewAgentVersionResolution(ctx, agent, params, reqEditors...)
+}
+
 // PreviewDeleteInstances delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) PreviewDeleteInstances(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1506,6 +1525,15 @@ func (c *ClientWithResponses) StartModelGatewayProviderPluginOAuthWithBody(ctx c
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.StartModelGatewayProviderPluginOAuthWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+}
+
+// SyncAgentUpstreamVersions delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) SyncAgentUpstreamVersions(ctx context.Context, agent string, params *SyncAgentUpstreamVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.SyncAgentUpstreamVersions(ctx, agent, params, reqEditors...)
 }
 
 // SyncModelGatewayProviderPlugin delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1812,6 +1840,33 @@ func (c *ClientWithResponses) UpdateTenantProviderWithBody(ctx context.Context, 
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.UpdateTenantProviderWithBody(ctx, driver, params, contentType, body, reqEditors...)
+}
+
+// UpgradeInstanceAgentVersions delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpgradeInstanceAgentVersions(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, body UpgradeInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpgradeInstanceAgentVersions(ctx, instance, params, body, reqEditors...)
+}
+
+// UpgradeInstanceAgentVersionsWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpgradeInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpgradeInstanceAgentVersionsWithBody(ctx, instance, params, contentType, body, reqEditors...)
+}
+
+// UpgradeTenantAgentInstances delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpgradeTenantAgentInstances(ctx context.Context, agent string, params *UpgradeTenantAgentInstancesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpgradeTenantAgentInstances(ctx, agent, params, reqEditors...)
 }
 
 var (

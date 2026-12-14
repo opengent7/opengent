@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -25,6 +24,8 @@ type AgentVersionChoice struct {
 type AgentVersionChoiceAgent struct {
 	Key, DisplayName  string
 	Selected, Default string
+	Resolved, Latest  string
+	UpgradeAvailable  bool
 	Versions          []AgentVersionChoiceOption
 }
 
@@ -64,34 +65,33 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 	if err != nil {
 		return AgentVersionChoice{}, err
 	}
-	out := AgentVersionChoice{MemberVersionChoice: tenant.MemberVersionChoice}
+	effectiveSource := domain.EffectiveAgentCLISource(settings, tenant)
+	out := AgentVersionChoice{MemberVersionChoice: tenant.MemberVersionChoice, Agents: []AgentVersionChoiceAgent{}}
 	rvID := inst.RuntimeVersionID
 	if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != "" {
 		rvID = inst.PendingRuntimeVersionID.String
 	}
 	var rv sqlc.RuntimeVersion
+	var rtCtx runtimeVersionContext
 	switch rv, err = q.GetRuntimeVersionByID(ctx, rvID); {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return out, err
 	default:
 		out.RuntimeVersion = rv.Version
+		rtCtx = runtimeVersionContextFromRow(rv)
 	}
 	objects, targetType := false, ""
 	if d != nil {
 		objects = d.objects != nil
 		targetType = d.targetType(ctx, inst)
 	}
-	out.NotApplied = domain.MemberVersionNotApplied(domain.EffectiveAgentCLISource(settings, tenant), objects, rv.Features, targetType)
-	if !tenant.MemberVersionChoice {
+	out.NotApplied = domain.MemberVersionNotApplied(effectiveSource, objects, rv.Features, targetType)
+	resolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+	if !tenant.MemberVersionChoice && effectiveSource != domain.AgentCLISourceManaged && len(resolved) == 0 {
 		return out, nil
 	}
-	constraints := map[string]string{}
-	if len(rv.AgentConstraints) > 0 {
-		if err := json.Unmarshal(rv.AgentConstraints, &constraints); err != nil {
-			return out, fmt.Errorf("decode agent constraints of %s: %w", rv.Version, err)
-		}
-	}
+
 	agents, err := q.ListAgentDefinitions(ctx)
 	if err != nil {
 		return out, err
@@ -112,23 +112,32 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 	for _, v := range versions {
 		byID[v.ID] = v
 	}
-	fallback := domain.EffectiveCompatibleFallback(settings, tenant)
 	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
+	managed := effectiveSource == domain.AgentCLISourceManaged
+
 	type agentOptions struct {
-		agent   sqlc.AgentDefinition
-		def     string
-		options []domain.AgentVersionRef
+		agent            sqlc.AgentDefinition
+		def              string
+		resolvedVer      string
+		latestVer        string
+		upgradeAvailable bool
+		options          []domain.AgentVersionRef
 	}
 	var picked []agentOptions
 	var ids []string
 	for _, a := range agents {
-		if a.Kind != domain.AgentKindBuiltin || !slices.Contains(domain.AgentPackageAgents, a.Key) {
+		if a.Kind != domain.AgentKindBuiltin {
 			continue
 		}
-		compatible := func(v domain.AgentVersionRef) bool {
-			return rv.Version != "" && domain.AgentVersionCompatible(v.Version, byID[v.ID].CompatibleRuntime, rv.Version, constraints[a.Key])
+		if managed {
+			if _, ok := domain.LookupCLIOverrideSpecByKey(a.Key); !ok {
+				continue
+			}
+		} else if !slices.Contains(domain.AgentPackageAgents, a.Key) {
+			continue
 		}
-		pinned, channel := "", "stable"
+		policy, _ := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+		pinned, channel, versionRange, upgradePolicy := "", "stable", "", domain.TenantAgentUpgradeKeep
 		if row, ok := byAgent[a.ID]; ok {
 			if row.PinnedVersionID.Valid {
 				pinned = row.PinnedVersionID.String
@@ -136,22 +145,51 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 			if row.Channel != "" {
 				channel = row.Channel
 			}
+			versionRange = row.VersionRange
+			upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
+		}
+		agentVers := versionsForAgent(versions, a.ID)
+		imageVer := rtCtx.installedCLIs[a.Key]
+		res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
+			Candidates:        buildAgentCandidates(agentVers, imageVer),
+			PlatformRange:     policy.Range,
+			TenantRange:       versionRange,
+			PinnedVersionID:   pinned,
+			Channel:           channel,
+			RuntimeVersion:    rtCtx.version,
+			RuntimeConstraint: rtCtx.constraints[a.Key],
+			UpgradePolicy:     upgradePolicy,
+			RecordedVersion:   resolved[a.Key],
+		})
+		compatible := func(v domain.AgentVersionRef) bool {
+			if rv.Version != "" && !domain.AgentVersionCompatible(v.Version, byID[v.ID].CompatibleRuntime, rv.Version, rtCtx.constraints[a.Key]) {
+				return false
+			}
+			single := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
+				Candidates:    []domain.AgentVersionCandidate{{ID: v.ID, Version: v.Version, Status: v.Status, Channel: "stable"}},
+				PlatformRange: policy.Range,
+				TenantRange:   versionRange,
+				Channel:       "beta",
+			})
+			return single.Candidate.ID != ""
 		}
 		refs := agentVersionRefs(versions, a.ID)
-		def := domain.ResolveBuiltinAgentVersion(refs, "", pinned, channel)
-		if def.ID != "" && fallback && !compatible(def) {
-			if alt := domain.CompatibleChannelVersion(refs, channel, compatible); alt.ID != "" {
-				def = alt
-			}
-		}
+		domain.SortBySemverDesc(refs, func(r domain.AgentVersionRef) string { return r.Version }, nil)
 		options := domain.MemberAgentVersionOptions(refs, compatible)
 		for _, v := range options {
 			ids = append(ids, v.ID)
 		}
-		picked = append(picked, agentOptions{agent: a, def: def.Version, options: options})
+		picked = append(picked, agentOptions{
+			agent:            a,
+			def:              res.Candidate.Version,
+			resolvedVer:      resolved[a.Key],
+			latestVer:        res.LatestVersion,
+			upgradeAvailable: res.UpgradeAvailable,
+			options:          options,
+		})
 	}
 	ready := map[string]bool{}
-	if len(ids) > 0 {
+	if !managed && len(ids) > 0 {
 		arts, err := q.ListReadyAgentArtifacts(ctx, ids)
 		if err != nil {
 			return out, err
@@ -160,15 +198,21 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 			ready[it.AgentVersionID] = true
 		}
 	}
-	out.Agents = []AgentVersionChoiceAgent{}
 	for _, p := range picked {
 		ag := AgentVersionChoiceAgent{
-			Key: p.agent.Key, DisplayName: p.agent.DisplayName, Selected: member[p.agent.Key], Default: p.def,
+			Key: p.agent.Key, DisplayName: p.agent.DisplayName,
+			Selected: member[p.agent.Key], Default: p.def,
+			Resolved: p.resolvedVer, Latest: p.latestVer, UpgradeAvailable: p.upgradeAvailable,
 			Versions: []AgentVersionChoiceOption{},
 		}
 		for _, v := range p.options {
+			isReady := ready[v.ID]
+			if managed {
+				pkgs, _ := PackagesOf(byID[v.ID])
+				isReady = !pkgs.Empty() || v.Version == rtCtx.installedCLIs[p.agent.Key]
+			}
 			ag.Versions = append(ag.Versions, AgentVersionChoiceOption{
-				Version: v.Version, Channel: v.Channel, ReleasedAt: utcTimePtr(byID[v.ID].ReleasedAt), Ready: ready[v.ID],
+				Version: v.Version, Channel: v.Channel, ReleasedAt: utcTimePtr(byID[v.ID].ReleasedAt), Ready: isReady,
 			})
 		}
 		out.Agents = append(out.Agents, ag)

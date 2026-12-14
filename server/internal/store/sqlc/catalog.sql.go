@@ -69,17 +69,18 @@ func (q *Queries) ClearDefaultRuntimeVersion(ctx context.Context) error {
 }
 
 const createAgentVersion = `-- name: CreateAgentVersion :one
-INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages, upstream_published_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at
 `
 
 type CreateAgentVersionParams struct {
-	ID                string
-	AgentID           string
-	Version           string
-	CompatibleRuntime string
-	Packages          []byte
+	ID                  string
+	AgentID             string
+	Version             string
+	CompatibleRuntime   string
+	Packages            []byte
+	UpstreamPublishedAt pgtype.Timestamptz
 }
 
 func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error) {
@@ -89,6 +90,7 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 		arg.Version,
 		arg.CompatibleRuntime,
 		arg.Packages,
+		arg.UpstreamPublishedAt,
 	)
 	var i AgentVersion
 	err := row.Scan(
@@ -104,6 +106,7 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UpstreamPublishedAt,
 	)
 	return i, err
 }
@@ -165,7 +168,7 @@ func (q *Queries) CreateRuntimeVersion(ctx context.Context, arg CreateRuntimeVer
 }
 
 const getAgentDefinition = `-- name: GetAgentDefinition :one
-SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp FROM agent_definitions WHERE id = $1 OR key = $1
+SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp, version_policy FROM agent_definitions WHERE id = $1 OR key = $1
 `
 
 func (q *Queries) GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error) {
@@ -186,12 +189,13 @@ func (q *Queries) GetAgentDefinition(ctx context.Context, id string) (AgentDefin
 		&i.UpdatedAt,
 		&i.Kind,
 		&i.Acp,
+		&i.VersionPolicy,
 	)
 	return i, err
 }
 
 const getAgentVersion = `-- name: GetAgentVersion :one
-SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at FROM agent_versions WHERE agent_id = $1 AND version = $2 FOR UPDATE
+SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at FROM agent_versions WHERE agent_id = $1 AND version = $2 FOR UPDATE
 `
 
 type GetAgentVersionParams struct {
@@ -215,6 +219,7 @@ func (q *Queries) GetAgentVersion(ctx context.Context, arg GetAgentVersionParams
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UpstreamPublishedAt,
 	)
 	return i, err
 }
@@ -342,7 +347,7 @@ func (q *Queries) GetRuntimeVersionVariant(ctx context.Context, arg GetRuntimeVe
 }
 
 const getTenantAgent = `-- name: GetTenantAgent :one
-SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE
+SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel, version_range, upgrade_policy FROM tenant_agents WHERE tenant_id = $1 AND agent_id = $2 FOR UPDATE
 `
 
 type GetTenantAgentParams struct {
@@ -362,12 +367,14 @@ func (q *Queries) GetTenantAgent(ctx context.Context, arg GetTenantAgentParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Channel,
+		&i.VersionRange,
+		&i.UpgradePolicy,
 	)
 	return i, err
 }
 
 const listAgentDefinitions = `-- name: ListAgentDefinitions :many
-SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp FROM agent_definitions ORDER BY key
+SELECT id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp, version_policy FROM agent_definitions ORDER BY key
 `
 
 func (q *Queries) ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, error) {
@@ -394,6 +401,7 @@ func (q *Queries) ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, 
 			&i.UpdatedAt,
 			&i.Kind,
 			&i.Acp,
+			&i.VersionPolicy,
 		); err != nil {
 			return nil, err
 		}
@@ -406,7 +414,7 @@ func (q *Queries) ListAgentDefinitions(ctx context.Context) ([]AgentDefinition, 
 }
 
 const listAgentVersions = `-- name: ListAgentVersions :many
-SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at FROM agent_versions WHERE agent_id = $1 ORDER BY created_at DESC, id DESC
+SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at FROM agent_versions WHERE agent_id = $1 ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListAgentVersions(ctx context.Context, agentID string) ([]AgentVersion, error) {
@@ -431,6 +439,7 @@ func (q *Queries) ListAgentVersions(ctx context.Context, agentID string) ([]Agen
 			&i.BlockedReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.UpstreamPublishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -443,7 +452,7 @@ func (q *Queries) ListAgentVersions(ctx context.Context, agentID string) ([]Agen
 }
 
 const listAllAgentVersions = `-- name: ListAllAgentVersions :many
-SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at FROM agent_versions ORDER BY created_at DESC, id DESC
+SELECT id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at FROM agent_versions ORDER BY created_at DESC, id DESC
 `
 
 func (q *Queries) ListAllAgentVersions(ctx context.Context) ([]AgentVersion, error) {
@@ -468,6 +477,7 @@ func (q *Queries) ListAllAgentVersions(ctx context.Context) ([]AgentVersion, err
 			&i.BlockedReason,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.UpstreamPublishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -555,8 +565,76 @@ func (q *Queries) ListRuntimeVersions(ctx context.Context) ([]RuntimeVersion, er
 	return items, nil
 }
 
+const listTenantAgentConfigsForPreview = `-- name: ListTenantAgentConfigsForPreview :many
+SELECT t.id AS tenant_id,
+       t.slug AS tenant_slug,
+       t.name AS tenant_name,
+       t.agent_package_policy AS tenant_package_policy,
+       coalesce(ta.enabled, false)::boolean AS configured_enabled,
+       (ta.agent_id IS NOT NULL)::boolean AS configured,
+       coalesce(ta.channel, 'stable')::text AS channel,
+       ta.pinned_version_id,
+       coalesce(ta.version_range, '')::text AS version_range,
+       coalesce(ta.upgrade_policy, 'keep')::text AS upgrade_policy
+FROM tenants t
+LEFT JOIN tenant_agents ta ON ta.tenant_id = t.id AND ta.agent_id = $1
+WHERE NOT t.system AND t.status = 'active'
+ORDER BY t.slug
+LIMIT $2
+`
+
+type ListTenantAgentConfigsForPreviewParams struct {
+	AgentID   string
+	PageLimit int32
+}
+
+type ListTenantAgentConfigsForPreviewRow struct {
+	TenantID            string
+	TenantSlug          string
+	TenantName          string
+	TenantPackagePolicy []byte
+	ConfiguredEnabled   bool
+	Configured          bool
+	Channel             string
+	PinnedVersionID     pgtype.Text
+	VersionRange        string
+	UpgradePolicy       string
+}
+
+// scope: platform 跨租户只读预览指定 Agent 的版本解析结果（超级管理员）。
+func (q *Queries) ListTenantAgentConfigsForPreview(ctx context.Context, arg ListTenantAgentConfigsForPreviewParams) ([]ListTenantAgentConfigsForPreviewRow, error) {
+	rows, err := q.db.Query(ctx, listTenantAgentConfigsForPreview, arg.AgentID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTenantAgentConfigsForPreviewRow{}
+	for rows.Next() {
+		var i ListTenantAgentConfigsForPreviewRow
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.TenantSlug,
+			&i.TenantName,
+			&i.TenantPackagePolicy,
+			&i.ConfiguredEnabled,
+			&i.Configured,
+			&i.Channel,
+			&i.PinnedVersionID,
+			&i.VersionRange,
+			&i.UpgradePolicy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantAgents = `-- name: ListTenantAgents :many
-SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id
+SELECT tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel, version_range, upgrade_policy FROM tenant_agents WHERE tenant_id = $1 ORDER BY agent_id
 `
 
 func (q *Queries) ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error) {
@@ -577,6 +655,8 @@ func (q *Queries) ListTenantAgents(ctx context.Context, tenantID string) ([]Tena
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.Channel,
+			&i.VersionRange,
+			&i.UpgradePolicy,
 		); err != nil {
 			return nil, err
 		}
@@ -654,19 +734,26 @@ const updateAgentDefinition = `-- name: UpdateAgentDefinition :one
 UPDATE agent_definitions
 SET display_name = coalesce($1, display_name),
     enabled_by_default = coalesce($2, enabled_by_default),
+    version_policy = coalesce($3, version_policy),
     updated_at = now()
-WHERE id = $3
-RETURNING id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp
+WHERE id = $4
+RETURNING id, key, display_name, t3_provider, source, install_template, executable, env_requirements, auth_methods, enabled_by_default, created_at, updated_at, kind, acp, version_policy
 `
 
 type UpdateAgentDefinitionParams struct {
 	DisplayName      pgtype.Text
 	EnabledByDefault pgtype.Bool
+	VersionPolicy    []byte
 	ID               string
 }
 
 func (q *Queries) UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error) {
-	row := q.db.QueryRow(ctx, updateAgentDefinition, arg.DisplayName, arg.EnabledByDefault, arg.ID)
+	row := q.db.QueryRow(ctx, updateAgentDefinition,
+		arg.DisplayName,
+		arg.EnabledByDefault,
+		arg.VersionPolicy,
+		arg.ID,
+	)
 	var i AgentDefinition
 	err := row.Scan(
 		&i.ID,
@@ -683,6 +770,7 @@ func (q *Queries) UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefi
 		&i.UpdatedAt,
 		&i.Kind,
 		&i.Acp,
+		&i.VersionPolicy,
 	)
 	return i, err
 }
@@ -692,7 +780,7 @@ UPDATE agent_versions
 SET status = $1, channel = $2, blocked_reason = $3,
     released_at = coalesce(released_at, $4), updated_at = now()
 WHERE id = $5
-RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at
+RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at
 `
 
 type UpdateAgentVersionStatusParams struct {
@@ -725,6 +813,7 @@ func (q *Queries) UpdateAgentVersionStatus(ctx context.Context, arg UpdateAgentV
 		&i.BlockedReason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.UpstreamPublishedAt,
 	)
 	return i, err
 }
@@ -807,12 +896,13 @@ func (q *Queries) UpsertRuntimeVersionVariant(ctx context.Context, arg UpsertRun
 }
 
 const upsertTenantAgent = `-- name: UpsertTenantAgent :one
-INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by, channel)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO tenant_agents (tenant_id, agent_id, enabled, pinned_version_id, updated_by, channel, version_range, upgrade_policy)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (tenant_id, agent_id) DO UPDATE
 SET enabled = EXCLUDED.enabled, pinned_version_id = EXCLUDED.pinned_version_id, channel = EXCLUDED.channel,
+    version_range = EXCLUDED.version_range, upgrade_policy = EXCLUDED.upgrade_policy,
     updated_by = EXCLUDED.updated_by, updated_at = now()
-RETURNING tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel
+RETURNING tenant_id, agent_id, enabled, pinned_version_id, updated_by, created_at, updated_at, channel, version_range, upgrade_policy
 `
 
 type UpsertTenantAgentParams struct {
@@ -822,6 +912,8 @@ type UpsertTenantAgentParams struct {
 	PinnedVersionID pgtype.Text
 	UpdatedBy       pgtype.Text
 	Channel         string
+	VersionRange    string
+	UpgradePolicy   string
 }
 
 func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentParams) (TenantAgent, error) {
@@ -832,6 +924,8 @@ func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentPa
 		arg.PinnedVersionID,
 		arg.UpdatedBy,
 		arg.Channel,
+		arg.VersionRange,
+		arg.UpgradePolicy,
 	)
 	var i TenantAgent
 	err := row.Scan(
@@ -843,6 +937,8 @@ func (q *Queries) UpsertTenantAgent(ctx context.Context, arg UpsertTenantAgentPa
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Channel,
+		&i.VersionRange,
+		&i.UpgradePolicy,
 	)
 	return i, err
 }

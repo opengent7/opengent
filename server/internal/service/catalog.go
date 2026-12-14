@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -32,6 +33,7 @@ type CatalogService struct {
 	enqueueArtifacts   func(context.Context) error
 	runtimeInspector   func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)
 	autoVerifier       func(ctx context.Context, runtimeID, actorID string, system bool) (string, error)
+	upstreamSyncer     *AgentVersionSyncer
 }
 
 func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
@@ -71,6 +73,7 @@ func (s *CatalogService) GetAgent(ctx context.Context, ref string) (AgentView, e
 type AgentUpdate struct {
 	DisplayName      *string
 	EnabledByDefault *bool
+	VersionPolicy    *domain.AgentVersionPolicyUpdate
 }
 
 func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUpdate) (AgentView, error) {
@@ -94,6 +97,30 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 		}
 		if a.Kind == domain.AgentKindACP && in.EnabledByDefault != nil && *in.EnabledByDefault {
 			return invalidArgument("enabled_by_default", domain.ErrACPEnabledByDefault)
+		}
+		if in.VersionPolicy != nil {
+			prev, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+			if err != nil {
+				prev = domain.DefaultAgentVersionPolicy()
+			}
+			next := in.VersionPolicy.Apply(prev)
+			if err := next.Validate(); err != nil {
+				field := "version_policy"
+				switch {
+				case errors.Is(err, domain.ErrInvalidVersionRange):
+					field = "version_policy.range"
+				case errors.Is(err, domain.ErrInvalidAutoPublish):
+					field = "version_policy.auto_publish"
+				case errors.Is(err, domain.ErrInvalidCooldownHours):
+					field = "version_policy.cooldown_hours"
+				}
+				return invalidArgument(field, err)
+			}
+			if next.AutoDiscover && agentNPMPackageOf(a) == "" {
+				return invalidArgument("version_policy.auto_discover", errors.New("auto_discover requires an npm package source"))
+			}
+			arg.VersionPolicy = next.JSON()
+			changed["version_policy"] = next
 		}
 		arg.ID = a.ID
 		if out, err = q.UpdateAgentDefinition(ctx, arg); err != nil {
@@ -132,6 +159,7 @@ func (s *CatalogService) ListAgentVersions(ctx context.Context, ref string) ([]A
 		}
 		out = append(out, *v)
 	}
+	domain.SortBySemverDesc(out, func(v AgentVersionView) string { return v.Version }, func(v AgentVersionView) time.Time { return v.CreatedAt })
 	return out, nil
 }
 
@@ -142,12 +170,12 @@ type CreateAgentVersionInput struct {
 }
 
 func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in CreateAgentVersionInput) (*AgentVersionView, error) {
-	version := in.Version
-	if err := domain.ValidateVersion(version); err != nil {
+	version := strings.TrimSpace(in.Version)
+	if err := domain.ValidateAgentSemver(version); err != nil {
 		return nil, invalidArgument("version", err)
 	}
-	if len(in.CompatibleRuntime) > 128 {
-		return nil, invalidArgument("compatible_runtime", errors.New("compatible_runtime is too long"))
+	if err := domain.ValidateCompatibleRuntimeRange(in.CompatibleRuntime); err != nil {
+		return nil, invalidArgument("compatible_runtime", err)
 	}
 	var (
 		created  sqlc.AgentVersion
@@ -158,11 +186,7 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 		if err != nil {
 			return err
 		}
-		spec, err := ACPSpecOf(a)
-		if err != nil {
-			return err
-		}
-		pkgs, err := domain.NormalizeAgentPackages(a.Kind, spec, version, in.Packages)
+		pkgs, err := domain.NormalizeAgentPackagesForSource(a.Kind, agentNPMPackageOf(a), version, in.Packages)
 		if err != nil {
 			return invalidArgument("packages", err)
 		}

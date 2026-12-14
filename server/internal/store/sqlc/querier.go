@@ -82,12 +82,14 @@ type Querier interface {
 	ClearInstanceModelRestartRequired(ctx context.Context, arg ClearInstanceModelRestartRequiredParams) error
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
+	ClearInstanceResolvedAgentVersions(ctx context.Context, arg ClearInstanceResolvedAgentVersionsParams) (AgentInstance, error)
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
 	ClearModelProviderTests(ctx context.Context, tenantID string) error
 	// 清理已彻底清除（purged）实例对即将删除自定义镜像及其构建的外键引用，避免阻断镜像删除；活跃实例的外键保护保持不变。
 	ClearPurgedCustomImageRefs(ctx context.Context, arg ClearPurgedCustomImageRefsParams) error
 	ClearSupersededImageBuildTags(ctx context.Context, arg ClearSupersededImageBuildTagsParams) error
 	ClearTenantLLMRequestPayloadFields(ctx context.Context, arg ClearTenantLLMRequestPayloadFieldsParams) (int64, error)
+	ClearTenantResolvedAgentVersion(ctx context.Context, arg ClearTenantResolvedAgentVersionParams) (int64, error)
 	ClearTenantSubscriptionAccountCredentials(ctx context.Context, tenantID string) (int64, error)
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
 	// 拉取成功：只更新本次领取的记录（租约仍由本任务持有）。
@@ -942,6 +944,8 @@ type Querier interface {
 	ListTargetSandboxInstances(ctx context.Context, arg ListTargetSandboxInstancesParams) ([]AgentInstance, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
+	// scope: platform 跨租户只读预览指定 Agent 的版本解析结果（超级管理员）。
+	ListTenantAgentConfigsForPreview(ctx context.Context, arg ListTenantAgentConfigsForPreviewParams) ([]ListTenantAgentConfigsForPreviewRow, error)
 	ListTenantAgents(ctx context.Context, tenantID string) ([]TenantAgent, error)
 	ListTenantDomains(ctx context.Context, arg ListTenantDomainsParams) ([]TenantDomain, error)
 	ListTenantImageDefaults(ctx context.Context, arg ListTenantImageDefaultsParams) (ListTenantImageDefaultsRow, error)
@@ -1300,6 +1304,7 @@ type Querier interface {
 	SetInstanceRebuildWarning(ctx context.Context, arg SetInstanceRebuildWarningParams) error
 	// 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
 	SetInstanceRecoveryRuntime(ctx context.Context, arg SetInstanceRecoveryRuntimeParams) (AgentInstance, error)
+	SetInstanceResolvedAgentVersions(ctx context.Context, arg SetInstanceResolvedAgentVersionsParams) (AgentInstance, error)
 	SetInstanceSnapshotKey(ctx context.Context, arg SetInstanceSnapshotKeyParams) ([]byte, error)
 	SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error
 	SetLocalLockTimeout(ctx context.Context, setting string) error
