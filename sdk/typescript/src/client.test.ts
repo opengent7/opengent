@@ -1549,4 +1549,27 @@ describe("events", () => {
       }
     }
   });
+
+  it("injects Accept-Language from acceptLanguage option without overriding explicit headers", async () => {
+    let lang = "zh-CN";
+    const seen: (string | null)[] = [];
+    const { fetch } = mockFetch((req) => {
+      seen.push(req.headers.get("Accept-Language"));
+      return json(200, instance);
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok-1",
+      acceptLanguage: () => lang,
+      fetch,
+    });
+    await client.instances.get({ path: { instance: "ins_1" } });
+    lang = "en-US";
+    await client.instances.get({ path: { instance: "ins_1" } });
+    await client.instances.get({
+      path: { instance: "ins_1" },
+      headers: { "Accept-Language": "fr-FR" },
+    });
+    expect(seen).toEqual(["zh-CN", "en-US", "fr-FR"]);
+  });
 });

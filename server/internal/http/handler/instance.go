@@ -561,7 +561,7 @@ func operationDTO(o service.OperationView) gen.Operation {
 		Phase:     optStr(o.Phase),
 		ErrorCode: o.ErrorCode, ErrorMessage: o.ErrorMessage, CreatedAt: o.CreatedAt,
 		StartedAt: o.StartedAt, FinishedAt: o.FinishedAt,
-		ProjectId: optStr(o.ProjectID), InstanceName: optStr(o.InstanceName),
+		ProjectId: optStr(o.ProjectID), InstanceName: optStr(o.InstanceName), InstancePurged: optBool(o.InstancePurged),
 		SnapshotId: optStr(o.SnapshotID), RestoreSnapshotId: optStr(o.RestoreSnapshotID), RequestedBy: optStr(o.RequestedBy),
 		ActorType: optEnum[gen.OperationActorType](o.ActorType), CancelRequestedAt: o.CancelRequestedAt, Cancellable: optBool(o.Cancellable),
 	}

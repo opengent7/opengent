@@ -142,20 +142,7 @@ func (a *API) ApproveModelGatewayProviderPluginEval(ctx context.Context, req gen
 	if err != nil {
 		return nil, err
 	}
-	return gen.ApproveModelGatewayProviderPluginEval201JSONResponse(gen.PluginEvalApproval{
-		Id:              appr.ID,
-		TenantId:        appr.TenantID,
-		PluginId:        appr.PluginID,
-		Spec:            appr.Spec,
-		Version:         appr.Version,
-		IntegrityDigest: appr.IntegrityDigest,
-		TosAckActor:     appr.TosAckActor,
-		ApprovedBy:      appr.ApprovedBy,
-		ApprovedAt:      appr.ApprovedAt,
-		RevokedAt:       optUTC(appr.RevokedAt),
-		RevokedBy:       appr.RevokedBy,
-		RevokeReason:    appr.RevokeReason,
-	}), nil
+	return gen.ApproveModelGatewayProviderPluginEval201JSONResponse(pluginEvalApprovalDTO(appr)), nil
 }
 
 func (a *API) RevokeModelGatewayProviderPluginEval(ctx context.Context, req gen.RevokeModelGatewayProviderPluginEvalRequestObject) (gen.RevokeModelGatewayProviderPluginEvalResponseObject, error) {
@@ -261,10 +248,32 @@ func (a *API) AddModelGatewayProviderPluginAPIKey(ctx context.Context, req gen.A
 	return gen.AddModelGatewayProviderPluginAPIKey201JSONResponse(gatewayAccountDTO(acc)), nil
 }
 
+func pluginEvalApprovalDTO(appr domain.PluginEvalApproval) gen.PluginEvalApproval {
+	return gen.PluginEvalApproval{
+		Id:              appr.ID,
+		TenantId:        appr.TenantID,
+		PluginId:        appr.PluginID,
+		Spec:            appr.Spec,
+		Version:         appr.Version,
+		IntegrityDigest: appr.IntegrityDigest,
+		TosAckActor:     appr.TosAckActor,
+		ApprovedBy:      appr.ApprovedBy,
+		ApprovedAt:      appr.ApprovedAt,
+		RevokedAt:       optUTC(appr.RevokedAt),
+		RevokedBy:       appr.RevokedBy,
+		RevokeReason:    appr.RevokeReason,
+	}
+}
+
 func providerPluginDTO(p domain.MagpieProviderPlugin) gen.ModelGatewayProviderPlugin {
 	opts := make(map[string]bool, len(p.PluginOptions))
 	for k, v := range p.PluginOptions {
 		opts[k] = v
+	}
+	var activeApproval *gen.PluginEvalApproval
+	if p.ActiveEvalApproval != nil {
+		dto := pluginEvalApprovalDTO(*p.ActiveEvalApproval)
+		activeApproval = &dto
 	}
 	return gen.ModelGatewayProviderPlugin{
 		Id:              p.ID,
@@ -364,8 +373,9 @@ func providerPluginDTO(p domain.MagpieProviderPlugin) gen.ModelGatewayProviderPl
 			MaxConcurrency: optPos(p.Capabilities.MaxConcurrency),
 			MaxAccounts:    optPos(p.Capabilities.MaxAccounts),
 		},
-		InstalledAt: p.InstalledAt,
-		SyncedAt:    optUTC(p.SyncedAt),
-		UpdatedAt:   p.UpdatedAt,
+		InstalledAt:        p.InstalledAt,
+		SyncedAt:           optUTC(p.SyncedAt),
+		UpdatedAt:          p.UpdatedAt,
+		ActiveEvalApproval: activeApproval,
 	}
 }

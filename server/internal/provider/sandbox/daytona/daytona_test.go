@@ -437,6 +437,9 @@ func TestCheck(t *testing.T) {
 			assert.True(t, c.Reachable && c.Authorized)
 			assert.False(t, c.OK())
 			assert.True(t, strings.HasPrefix(c.Error, tc.want), c.Error)
+			if tc.want == daytona.ReasonSuspended {
+				assert.NotContains(t, c.Error, "payment required")
+			}
 		})
 	}
 	t.Run("tier unknown is a warning", func(t *testing.T) {

@@ -109,6 +109,135 @@ func TestGetOperationAccessQueryErrors(t *testing.T) {
 	}
 }
 
+type stubScanRow struct {
+	err  error
+	scan func(dest ...any) error
+}
+
+func (r stubScanRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
+	}
+	if r.scan != nil {
+		return r.scan(dest...)
+	}
+	return nil
+}
+
+func TestGetOperationPurgedAndAccessMatrix(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		userID      string
+		tenantRole  string
+		projectRole string
+		projectErr  error
+		instState   domain.InstanceState
+		wantCode    errs.Code
+		wantPurged  bool
+	}{
+		{
+			name:       "tenant_admin sees purged instance operation",
+			userID:     "usr_tadmin",
+			tenantRole: authz.TenantAdmin,
+			instState:  domain.StatePurged,
+			wantPurged: true,
+		},
+		{
+			name:       "tenant_admin sees active instance operation as non-purged",
+			userID:     "usr_tadmin",
+			tenantRole: authz.TenantAdmin,
+			instState:  domain.StateRunning,
+			wantPurged: false,
+		},
+		{
+			name:       "pure auditor cannot read another member operation",
+			userID:     "usr_auditor",
+			tenantRole: authz.Auditor,
+			projectErr: pgx.ErrNoRows,
+			instState:  domain.StatePurged,
+			wantCode:   errs.CodeNotFound,
+		},
+		{
+			name:        "project_member cannot read another member operation",
+			userID:      "usr_other",
+			tenantRole:  authz.Member,
+			projectRole: authz.ProjectMember,
+			instState:   domain.StatePurged,
+			wantCode:    errs.CodeNotFound,
+		},
+		{
+			name:        "project_admin reads purged instance operation in their project",
+			userID:      "usr_padmin",
+			tenantRole:  authz.Member,
+			projectRole: authz.ProjectAdmin,
+			instState:   domain.StatePurged,
+			wantPurged:  true,
+		},
+		{
+			name:        "owner with project_member role reads own purged instance operation",
+			userID:      "usr_owner",
+			tenantRole:  authz.Member,
+			projectRole: authz.ProjectMember,
+			instState:   domain.StatePurged,
+			wantPurged:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(instanceErrorDB{queryRow: func(query string) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetOperation "):
+					return stubScanRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "op_1"
+						*dest[1].(*string) = "tnt_1"
+						*dest[2].(*string) = "prj_1"
+						*dest[3].(*string) = "ins_1"
+						*dest[4].(*string) = "delete"
+						*dest[5].(*string) = "succeeded"
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetInstanceAnyState "):
+					return stubScanRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ins_1"
+						*dest[1].(*string) = "tnt_1"
+						*dest[2].(*string) = "prj_1"
+						*dest[3].(*string) = "usr_owner"
+						*dest[4].(*string) = "deleted-box"
+						*dest[5].(*string) = string(tc.instState)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					if tc.projectErr != nil {
+						return stubScanRow{err: tc.projectErr}
+					}
+					return stubScanRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = tc.projectRole
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected query: %s", query)
+					return nil
+				}
+			}})
+			svc := InstanceService{store: instanceErrorStore{q: q}}
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: tc.userID})
+			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: tc.tenantRole})
+			got, err := svc.GetOperation(ctx, "op_1")
+			if tc.wantCode != "" {
+				if err == nil || errs.From(err).Code != tc.wantCode {
+					t.Fatalf("GetOperation err = %v, want code %s", err, tc.wantCode)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetOperation unexpected err: %v", err)
+			}
+			if got.InstancePurged != tc.wantPurged || got.InstanceName != "deleted-box" {
+				t.Fatalf("GetOperation view = %+v, want InstancePurged=%v InstanceName=deleted-box", got, tc.wantPurged)
+			}
+		})
+	}
+}
+
 func TestIssueGatewayTicketGrantQueryErrors(t *testing.T) {
 	queryErr := errors.New("database unavailable")
 	for _, tc := range []struct {

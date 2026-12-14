@@ -72,8 +72,8 @@ type PlatformService interface {
 	PublicBranding(ctx context.Context) (domain.Branding, string, error)
 	CreateBrandAsset(ctx context.Context, contentType string, data []byte) (*service.BrandAsset, error)
 	UpdatePlan(ctx context.Context, planID string, in service.PlanUpdate) (service.PlanView, error)
-	ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
-	ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*service.PlatformUserPage, error)
+	ListProjects(ctx context.Context, tenantID, status, query string, pageSize int, pageToken string) (*service.PlatformProjectPage, error)
+	ListUsers(ctx context.Context, query, status string, isSuperAdmin *bool, pageSize int, pageToken string) (*service.PlatformUserPage, error)
 	ListImageBuilds(ctx context.Context, f service.PlatformImageBuildFilter, pageSize int, pageToken string) (*service.PlatformImageBuildPage, error)
 	EnterTenantView(ctx context.Context) error
 	ListDesktopReleases(ctx context.Context, channel string, pageSize int, pageToken string) (*service.DesktopReleasePage, error)

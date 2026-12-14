@@ -210,6 +210,8 @@ from ._models import (
     ListPlansResponse200,
     ListPlatformAuditLogsResult,
     ListPlatformImageBuildsStatusItem,
+    ListPlatformProjectsStatus,
+    ListPlatformUsersStatus,
     ListProjectMembersResponse200,
     ListProviderDefinitionsResponse200,
     ListRuntimeCliOverridesResponse200,
@@ -3719,6 +3721,7 @@ class PlatformResource:
         self,
         *,
         tenant_id: Unset | str = UNSET,
+        status: Unset | ListPlatformProjectsStatus = UNSET,
         q: Unset | str = UNSET,
         page_size: Unset | int = 50,
         page_token: Unset | str = UNSET,
@@ -3728,7 +3731,7 @@ class PlatformResource:
             "GET",
             "/platform/projects",
             PlatformProjectList,
-            params={"tenant_id": tenant_id, "q": q, "page_size": page_size, "page_token": page_token},
+            params={"tenant_id": tenant_id, "status": status, "q": q, "page_size": page_size, "page_token": page_token},
         )
 
     def list_relay_cert_renewals(
@@ -3762,14 +3765,26 @@ class PlatformResource:
         )
 
     def list_users(
-        self, *, q: Unset | str = UNSET, page_size: Unset | int = 50, page_token: Unset | str = UNSET
+        self,
+        *,
+        q: Unset | str = UNSET,
+        status: Unset | ListPlatformUsersStatus = UNSET,
+        is_super_admin: Unset | bool = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
     ) -> PlatformUserList:
         """listPlatformUsers (GET /platform/users)."""
         return self._c._call(
             "GET",
             "/platform/users",
             PlatformUserList,
-            params={"q": q, "page_size": page_size, "page_token": page_token},
+            params={
+                "q": q,
+                "status": status,
+                "is_super_admin": is_super_admin,
+                "page_size": page_size,
+                "page_token": page_token,
+            },
         )
 
     def reject_relay_cert_renewal(self, renewal: str, *, idempotency_key: Unset | str = UNSET) -> RelayCertRenewal:
@@ -4851,6 +4866,7 @@ class TenantsResource:
         *,
         q: Unset | str = UNSET,
         status: Unset | ListTenantsStatus = UNSET,
+        plan_id: Unset | str = UNSET,
         id: Unset | list[str] = UNSET,
         include_total: Unset | bool = False,
         page_size: Unset | int = 50,
@@ -4864,6 +4880,7 @@ class TenantsResource:
             params={
                 "q": q,
                 "status": status,
+                "plan_id": plan_id,
                 "id": id,
                 "include_total": include_total,
                 "page_size": page_size,
@@ -8355,6 +8372,7 @@ class AsyncPlatformResource:
         self,
         *,
         tenant_id: Unset | str = UNSET,
+        status: Unset | ListPlatformProjectsStatus = UNSET,
         q: Unset | str = UNSET,
         page_size: Unset | int = 50,
         page_token: Unset | str = UNSET,
@@ -8364,7 +8382,7 @@ class AsyncPlatformResource:
             "GET",
             "/platform/projects",
             PlatformProjectList,
-            params={"tenant_id": tenant_id, "q": q, "page_size": page_size, "page_token": page_token},
+            params={"tenant_id": tenant_id, "status": status, "q": q, "page_size": page_size, "page_token": page_token},
         )
 
     async def list_relay_cert_renewals(
@@ -8398,14 +8416,26 @@ class AsyncPlatformResource:
         )
 
     async def list_users(
-        self, *, q: Unset | str = UNSET, page_size: Unset | int = 50, page_token: Unset | str = UNSET
+        self,
+        *,
+        q: Unset | str = UNSET,
+        status: Unset | ListPlatformUsersStatus = UNSET,
+        is_super_admin: Unset | bool = UNSET,
+        page_size: Unset | int = 50,
+        page_token: Unset | str = UNSET,
     ) -> PlatformUserList:
         """listPlatformUsers (GET /platform/users)."""
         return await self._c._call(
             "GET",
             "/platform/users",
             PlatformUserList,
-            params={"q": q, "page_size": page_size, "page_token": page_token},
+            params={
+                "q": q,
+                "status": status,
+                "is_super_admin": is_super_admin,
+                "page_size": page_size,
+                "page_token": page_token,
+            },
         )
 
     async def reject_relay_cert_renewal(
@@ -9521,6 +9551,7 @@ class AsyncTenantsResource:
         *,
         q: Unset | str = UNSET,
         status: Unset | ListTenantsStatus = UNSET,
+        plan_id: Unset | str = UNSET,
         id: Unset | list[str] = UNSET,
         include_total: Unset | bool = False,
         page_size: Unset | int = 50,
@@ -9534,6 +9565,7 @@ class AsyncTenantsResource:
             params={
                 "q": q,
                 "status": status,
+                "plan_id": plan_id,
                 "id": id,
                 "include_total": include_total,
                 "page_size": page_size,

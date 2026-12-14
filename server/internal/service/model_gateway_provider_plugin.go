@@ -396,9 +396,27 @@ func (s *ModelGatewayProviderPluginService) ListInstalled(ctx context.Context) (
 		if err != nil {
 			return err
 		}
+		approvals, err := q.ListActivePluginEvalApprovalsForTenant(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		activeByKey := make(map[string]domain.PluginEvalApproval, len(approvals))
+		for _, a := range approvals {
+			key := a.PluginID + "\x00" + a.IntegrityDigest
+			if _, exists := activeByKey[key]; !exists {
+				activeByKey[key] = mapPluginEvalApprovalRow(a)
+			}
+		}
 		items = make([]domain.MagpieProviderPlugin, 0, len(rows))
 		for _, r := range rows {
-			items = append(items, mapProviderPluginRow(r))
+			item := mapProviderPluginRow(r)
+			if item.PackageDigest != "" {
+				if appr, ok := activeByKey[item.ID+"\x00"+item.PackageDigest]; ok {
+					cp := appr
+					item.ActiveEvalApproval = &cp
+				}
+			}
+			items = append(items, item)
 		}
 		return nil
 	})
@@ -416,6 +434,18 @@ func (s *ModelGatewayProviderPluginService) GetInstalled(ctx context.Context, id
 			return notFoundOr(err, "model gateway provider plugin")
 		}
 		out = mapProviderPluginRow(row)
+		if row.PackageDigest != "" {
+			if appr, aerr := q.GetActivePluginEvalApproval(ctx, sqlc.GetActivePluginEvalApprovalParams{
+				TenantID:        tenantID,
+				PluginID:        row.ID,
+				IntegrityDigest: row.PackageDigest,
+			}); aerr == nil {
+				mapped := mapPluginEvalApprovalRow(appr)
+				out.ActiveEvalApproval = &mapped
+			} else if !errors.Is(aerr, pgx.ErrNoRows) {
+				return aerr
+			}
+		}
 		return nil
 	})
 	if err != nil {

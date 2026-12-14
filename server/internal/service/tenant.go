@@ -322,6 +322,7 @@ type TenantPage struct {
 type TenantListInput struct {
 	Query        string
 	Status       string
+	PlanID       string
 	IDs          []string
 	IncludeTotal bool
 	PageSize     int
@@ -337,16 +338,16 @@ func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPa
 		return nil, err
 	}
 	page := &TenantPage{}
-	qText, status := optText(likeEscape(in.Query)), optText(in.Status)
+	qText, status, planID := optText(likeEscape(in.Query)), optText(in.Status), optText(in.PlanID)
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
-			Q: qText, Status: status, Ids: in.IDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
+			Q: qText, Status: status, PlanID: planID, Ids: in.IDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
 		}
 		if in.IncludeTotal {
-			total, err := q.CountTenants(ctx, sqlc.CountTenantsParams{Q: qText, Status: status, Ids: in.IDs})
+			total, err := q.CountTenants(ctx, sqlc.CountTenantsParams{Q: qText, Status: status, PlanID: planID, Ids: in.IDs})
 			if err != nil {
 				return err
 			}

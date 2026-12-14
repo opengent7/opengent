@@ -27,6 +27,13 @@ FROM plugin_eval_approvals
 WHERE tenant_id = $1 AND plugin_id = $2
 ORDER BY approved_at DESC, id DESC;
 
+-- name: ListActivePluginEvalApprovalsForTenant :many
+SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
+FROM plugin_eval_approvals
+WHERE tenant_id = $1
+  AND revoked_at IS NULL
+ORDER BY approved_at DESC, id DESC;
+
 -- name: RevokeActivePluginEvalApprovalsForPlugin :many
 UPDATE plugin_eval_approvals
 SET revoked_at = now(),

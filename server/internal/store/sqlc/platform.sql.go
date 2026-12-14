@@ -140,16 +140,18 @@ SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
 FROM projects p
 JOIN tenants t ON t.id = p.tenant_id
 WHERE ($1::text IS NULL OR p.tenant_id = $1)
-  AND ($2::text IS NULL OR p.name ILIKE '%' || $2 || '%' ESCAPE '\'
-       OR p.slug ILIKE '%' || $2 || '%' ESCAPE '\')
-  AND ($3::timestamptz IS NULL
-       OR (p.created_at, p.id) > ($3::timestamptz, $4::text))
+  AND ($2::text IS NULL OR p.status = $2)
+  AND ($3::text IS NULL OR p.name ILIKE '%' || $3 || '%' ESCAPE '\'
+       OR p.slug ILIKE '%' || $3 || '%' ESCAPE '\')
+  AND ($4::timestamptz IS NULL
+       OR (p.created_at, p.id) > ($4::timestamptz, $5::text))
 ORDER BY p.created_at, p.id
-LIMIT $5
+LIMIT $6
 `
 
 type ListPlatformProjectsParams struct {
 	TenantID       pgtype.Text
+	Status         pgtype.Text
 	Q              pgtype.Text
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
@@ -173,6 +175,7 @@ type ListPlatformProjectsRow struct {
 func (q *Queries) ListPlatformProjects(ctx context.Context, arg ListPlatformProjectsParams) ([]ListPlatformProjectsRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformProjects,
 		arg.TenantID,
+		arg.Status,
 		arg.Q,
 		arg.AfterCreatedAt,
 		arg.AfterID,
@@ -266,15 +269,19 @@ SELECT u.id, u.email, u.name, u.status, u.is_super_admin, u.last_login_at, u.cre
                  WHERE m.user_id = u.id), '[]'::jsonb)::jsonb AS tenants
 FROM users u
 WHERE u.kind = 'human'
-  AND ($1::text IS NULL OR u.email ILIKE '%' || $1 || '%' ESCAPE '\'
-       OR u.name ILIKE '%' || $1 || '%' ESCAPE '\')
-  AND ($2::timestamptz IS NULL
-       OR (u.created_at, u.id) > ($2::timestamptz, $3::text))
+  AND ($1::text IS NULL OR u.status = $1)
+  AND ($2::boolean IS NULL OR u.is_super_admin = $2)
+  AND ($3::text IS NULL OR u.email ILIKE '%' || $3 || '%' ESCAPE '\'
+       OR u.name ILIKE '%' || $3 || '%' ESCAPE '\')
+  AND ($4::timestamptz IS NULL
+       OR (u.created_at, u.id) > ($4::timestamptz, $5::text))
 ORDER BY u.created_at, u.id
-LIMIT $4
+LIMIT $6
 `
 
 type ListPlatformUsersParams struct {
+	Status         pgtype.Text
+	IsSuperAdmin   pgtype.Bool
 	Q              pgtype.Text
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
@@ -295,6 +302,8 @@ type ListPlatformUsersRow struct {
 // scope: platform 超级管理员跨租户列出平台用户及其所属租户。
 func (q *Queries) ListPlatformUsers(ctx context.Context, arg ListPlatformUsersParams) ([]ListPlatformUsersRow, error) {
 	rows, err := q.db.Query(ctx, listPlatformUsers,
+		arg.Status,
+		arg.IsSuperAdmin,
 		arg.Q,
 		arg.AfterCreatedAt,
 		arg.AfterID,

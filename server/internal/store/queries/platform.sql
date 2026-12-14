@@ -46,6 +46,7 @@ SELECT p.id, p.tenant_id, p.slug, p.name, p.status, p.created_at,
 FROM projects p
 JOIN tenants t ON t.id = p.tenant_id
 WHERE (sqlc.narg('tenant_id')::text IS NULL OR p.tenant_id = sqlc.narg('tenant_id'))
+  AND (sqlc.narg('status')::text IS NULL OR p.status = sqlc.narg('status'))
   AND (sqlc.narg('q')::text IS NULL OR p.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR p.slug ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
@@ -61,6 +62,8 @@ SELECT u.id, u.email, u.name, u.status, u.is_super_admin, u.last_login_at, u.cre
                  WHERE m.user_id = u.id), '[]'::jsonb)::jsonb AS tenants
 FROM users u
 WHERE u.kind = 'human'
+  AND (sqlc.narg('status')::text IS NULL OR u.status = sqlc.narg('status'))
+  AND (sqlc.narg('is_super_admin')::boolean IS NULL OR u.is_super_admin = sqlc.narg('is_super_admin'))
   AND (sqlc.narg('q')::text IS NULL OR u.email ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR u.name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL

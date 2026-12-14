@@ -85,11 +85,11 @@ func (a *API) GetMyLlmUsage(ctx context.Context, req gen.GetMyLlmUsageRequestObj
 
 func (a *API) GetLlmUsageReport(ctx context.Context, req gen.GetLlmUsageReportRequestObject) (gen.GetLlmUsageReportResponseObject, error) {
 	p := req.Params
-	pageSize := pagination.DefaultPageSize
-	if p.PageSize != nil {
-		pageSize = *p.PageSize
+	pageSize, token := pageParams(p.PageSize, p.PageToken)
+	if pageSize == 0 {
+		pageSize = pagination.DefaultPageSize
 	}
-	r, err := a.LLMUsage.Report(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, &pageSize, p.PageToken), a.Clock.Now())
+	r, err := a.LLMUsage.Report(ctx, llmUsageInput(string(p.GroupBy), "", p.From, p.To, p.Tz, p.ProjectId, &pageSize, optStr(token)), a.Clock.Now())
 	if err != nil {
 		return nil, err
 	}

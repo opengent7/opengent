@@ -537,6 +537,7 @@ type MagpieProviderPlugin struct {
 	InstalledAt         time.Time               `json:"installed_at"`
 	SyncedAt            *time.Time              `json:"synced_at,omitempty"`
 	UpdatedAt           time.Time               `json:"updated_at"`
+	ActiveEvalApproval  *PluginEvalApproval     `json:"active_eval_approval,omitempty"`
 }
 
 type MagpiePluginCatalogEntry struct {

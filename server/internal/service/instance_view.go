@@ -55,6 +55,7 @@ type OperationView struct {
 	ProjectID         string
 	InstanceID        string
 	InstanceName      string
+	InstancePurged    bool
 	Type              string
 	Status            string
 	Phase             string
@@ -150,6 +151,7 @@ func newTenantOperationViews(rows []sqlc.ListTenantOperationsPageRow) []Operatio
 			CancelRequestedAt: r.CancelRequestedAt,
 		})
 		v.InstanceName = r.InstanceName
+		v.InstancePurged = r.InstanceState == string(domain.StatePurged)
 		out = append(out, v)
 	}
 	return out

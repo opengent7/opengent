@@ -51,6 +51,40 @@ func TestAuditResourceType(t *testing.T) {
 		if op.resourceType == "break_glas" || op.resourceType == "instance_classe" {
 			t.Errorf("write operation %s has truncated audit resourceType %q", name, op.resourceType)
 		}
+		if op.resourceType == "custom_image" && (op.resourceParam == "build" || op.resourceParam == "revision") {
+			t.Errorf("write operation %s mixes resourceType custom_image with sub-resource param %q", name, op.resourceParam)
+		}
+		if op.resourceType == "project" && op.resourceParam == "user" {
+			t.Errorf("write operation %s mixes resourceType project with user param", name)
+		}
+	}
+	wantOps := map[string]struct {
+		resourceType  string
+		resourceParam string
+	}{
+		"CancelCustomImageBuild":                {"custom_image_build", "build"},
+		"WaiveCustomImageBuildScan":             {"custom_image_build", "build"},
+		"RescanCustomImageBuild":                {"custom_image_build", "build"},
+		"ApproveCustomImageRevision":            {"custom_image", "custom_image"},
+		"RejectCustomImageRevision":             {"custom_image", "custom_image"},
+		"UpdateProjectMember":                   {"project", "project"},
+		"RemoveProjectMember":                   {"project", "project"},
+		"UpdateModelGatewayProvider":            {"model_gateway_provider", "provider"},
+		"UpdateAlertChannel":                    {"alert_channel", "channel"},
+		"UpdateTenantOtlpExporter":              {"otlp_exporter", "exporter"},
+		"ApproveModelGatewayProviderPluginEval": {"model_gateway_provider_plugin", "plugin"},
+		"InstallModelGatewayProviderPlugin":     {"model_gateway_provider_plugin", ""},
+		"EnableModelGatewayPlugin":              {"model_gateway_plugin", "plugin"},
+		"AllowModelGatewayPlugin":               {"model_gateway_plugin", "plugin"},
+	}
+	for name, want := range wantOps {
+		op, ok := ops[name]
+		if !ok {
+			t.Fatalf("missing OpenAPI operation %q", name)
+		}
+		if op.resourceType != want.resourceType || op.resourceParam != want.resourceParam {
+			t.Errorf("%s = (%q, %q), want (%q, %q)", name, op.resourceType, op.resourceParam, want.resourceType, want.resourceParam)
+		}
 	}
 }
 

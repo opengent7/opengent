@@ -18,6 +18,7 @@ WHERE NOT system
   AND (sqlc.narg('q')::text IS NULL OR name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR slug ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('plan_id')::text IS NULL OR plan_id = sqlc.narg('plan_id'))
   AND (coalesce(cardinality(sqlc.arg('ids')::text[]), 0) = 0 OR id = ANY(sqlc.arg('ids')::text[]))
   AND (sqlc.narg('after_created_at')::timestamptz IS NULL
        OR (created_at, id) > (sqlc.narg('after_created_at')::timestamptz, sqlc.narg('after_id')::text))
@@ -30,6 +31,7 @@ WHERE NOT system
   AND (sqlc.narg('q')::text IS NULL OR name ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\'
        OR slug ILIKE '%' || sqlc.narg('q') || '%' ESCAPE '\')
   AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status'))
+  AND (sqlc.narg('plan_id')::text IS NULL OR plan_id = sqlc.narg('plan_id'))
   AND (coalesce(cardinality(sqlc.arg('ids')::text[]), 0) = 0 OR id = ANY(sqlc.arg('ids')::text[]));
 
 -- name: GetDefaultPlan :one

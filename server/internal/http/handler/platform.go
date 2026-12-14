@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -100,8 +101,15 @@ func (a *API) UpdatePlan(ctx context.Context, req gen.UpdatePlanRequestObject) (
 
 func (a *API) ListPlatformProjects(ctx context.Context, req gen.ListPlatformProjectsRequestObject) (gen.ListPlatformProjectsResponseObject, error) {
 	p := req.Params
+	var status string
+	if p.Status != nil {
+		if !p.Status.Valid() {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid status").WithDetails(map[string]any{"field": "status"})
+		}
+		status = string(*p.Status)
+	}
 	size, token := pageParams(p.PageSize, p.PageToken)
-	page, err := a.Platform.ListProjects(ctx, deref(p.TenantId), deref(p.Q), size, token)
+	page, err := a.Platform.ListProjects(ctx, deref(p.TenantId), status, deref(p.Q), size, token)
 	if err != nil {
 		return nil, err
 	}
@@ -119,8 +127,15 @@ func (a *API) ListPlatformProjects(ctx context.Context, req gen.ListPlatformProj
 
 func (a *API) ListPlatformUsers(ctx context.Context, req gen.ListPlatformUsersRequestObject) (gen.ListPlatformUsersResponseObject, error) {
 	p := req.Params
+	var status string
+	if p.Status != nil {
+		if !p.Status.Valid() {
+			return nil, errs.New(errs.CodeInvalidArgument, "invalid status").WithDetails(map[string]any{"field": "status"})
+		}
+		status = string(*p.Status)
+	}
 	size, token := pageParams(p.PageSize, p.PageToken)
-	page, err := a.Platform.ListUsers(ctx, deref(p.Q), size, token)
+	page, err := a.Platform.ListUsers(ctx, deref(p.Q), status, p.IsSuperAdmin, size, token)
 	if err != nil {
 		return nil, err
 	}

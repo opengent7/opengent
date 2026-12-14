@@ -12518,6 +12518,42 @@ func (e ListPlatformImageBuildsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListPlatformProjectsParamsStatus.
+const (
+	ListPlatformProjectsParamsStatusActive   ListPlatformProjectsParamsStatus = "active"
+	ListPlatformProjectsParamsStatusArchived ListPlatformProjectsParamsStatus = "archived"
+)
+
+// Valid indicates whether the value is a known member of the ListPlatformProjectsParamsStatus enum.
+func (e ListPlatformProjectsParamsStatus) Valid() bool {
+	switch e {
+	case ListPlatformProjectsParamsStatusActive:
+		return true
+	case ListPlatformProjectsParamsStatusArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListPlatformUsersParamsStatus.
+const (
+	ListPlatformUsersParamsStatusActive   ListPlatformUsersParamsStatus = "active"
+	ListPlatformUsersParamsStatusDisabled ListPlatformUsersParamsStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the ListPlatformUsersParamsStatus enum.
+func (e ListPlatformUsersParamsStatus) Valid() bool {
+	switch e {
+	case ListPlatformUsersParamsStatusActive:
+		return true
+	case ListPlatformUsersParamsStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListSecretsParamsScope.
 const (
 	ListSecretsParamsScopeProject ListSecretsParamsScope = "project"
@@ -18734,6 +18770,8 @@ type ModelGatewayProviderList struct {
 
 // ModelGatewayProviderPlugin defines model for ModelGatewayProviderPlugin.
 type ModelGatewayProviderPlugin struct {
+	// ActiveEvalApproval 当前已安装插件与当前摘要匹配的活跃 AgentEval 专项审批记录（未审批、已撤销或摘要已变更时为 null）。
+	ActiveEvalApproval  *PluginEvalApproval                      `json:"active_eval_approval,omitempty"`
 	AuthMethods         []ModelGatewayProviderPluginAuthMethod   `json:"auth_methods"`
 	Capabilities        ModelGatewayProviderPluginCapabilities   `json:"capabilities"`
 	DefaultApiUrl       string                                   `json:"default_api_url"`
@@ -20231,6 +20269,9 @@ type Operation struct {
 
 	// InstanceName 实例名称（`listOperations` 列表返回）
 	InstanceName *string `json:"instance_name,omitempty"`
+
+	// InstancePurged 关联实例是否已彻底清除（`state = purged`）；为 true 时实例详情页不可访问（404）
+	InstancePurged *bool `json:"instance_purged,omitempty"`
 
 	// Phase 当前执行子阶段（如 `schedule`、`ensure`、`await_ensure`、`configure`、`await_ready` 等），未进入子阶段时省略；与事件流 `operation.updated.phase` 一致
 	Phase     *string `json:"phase,omitempty"`
@@ -27063,7 +27104,8 @@ type GetPlatformOverviewParams struct {
 
 // ListPlatformProjectsParams defines parameters for ListPlatformProjects.
 type ListPlatformProjectsParams struct {
-	TenantId *string `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+	TenantId *string                           `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+	Status   *ListPlatformProjectsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 
 	// Q 搜索词（不区分大小写的包含匹配）
 	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
@@ -27072,6 +27114,9 @@ type ListPlatformProjectsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
+
+// ListPlatformProjectsParamsStatus defines parameters for ListPlatformProjects.
+type ListPlatformProjectsParamsStatus string
 
 // UpdatePlatformProviderPolicyParams defines parameters for UpdatePlatformProviderPolicy.
 type UpdatePlatformProviderPolicyParams struct {
@@ -27135,12 +27180,19 @@ type UpdateSecretEnvSettingsParams struct {
 // ListPlatformUsersParams defines parameters for ListPlatformUsers.
 type ListPlatformUsersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
-	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
-	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
+	Q      *SearchQuery                   `form:"q,omitempty" json:"q,omitempty"`
+	Status *ListPlatformUsersParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// IsSuperAdmin 为 true 时仅返回超级管理员，为 false 时仅返回普通用户
+	IsSuperAdmin *bool     `form:"is_super_admin,omitempty" json:"is_super_admin,omitempty"`
+	PageSize     *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
+
+// ListPlatformUsersParamsStatus defines parameters for ListPlatformUsers.
+type ListPlatformUsersParamsStatus string
 
 // ListPoolGrantsParams defines parameters for ListPoolGrants.
 type ListPoolGrantsParams struct {
@@ -28086,6 +28138,9 @@ type ListTenantsParams struct {
 	Q      *SearchQuery             `form:"q,omitempty" json:"q,omitempty"`
 	Status *ListTenantsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 
+	// PlanId 按套餐 ID 筛选
+	PlanId *string `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+
 	// Id 只返回这些租户（可重复，例如 `id=tnt_a&id=tnt_b`）
 	Id *[]string `form:"id,omitempty" json:"id,omitempty"`
 
@@ -28801,8 +28856,6 @@ type ResetModelRouteGroupCooldownJSONRequestBody = ResetModelRouteGroupCooldownR
 type UpdatePlanJSONRequestBody = PlanUpdate
 
 // UpdateAgentPackageSettingsJSONRequestBody defines body for UpdateAgentPackageSettings for application/json ContentType.
-//
-// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateAgentPackageSettingsJSONRequestBody = AgentPackageSettings
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
@@ -29958,13 +30011,9 @@ type ServerInterface interface {
 	UpdatePlan(c *gin.Context, plan string, params UpdatePlanParams)
 	// GetAgentPackageSettings Agent 制品设置
 	// (GET /platform/agent-package-settings)
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(c *gin.Context)
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	// (PUT /platform/agent-package-settings)
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(c *gin.Context, params UpdateAgentPackageSettingsParams)
 	// ListPlatformAuditLogs 跨租户审计日志
 	// (GET /platform/audit-logs)
@@ -49627,6 +49676,14 @@ func (siw *ServerInterfaceWrapper) ListPlatformProjects(c *gin.Context) {
 		return
 	}
 
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", c.Request.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status: %w", err), http.StatusBadRequest)
+		return
+	}
+
 	// ------------- Optional query parameter "q" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", c.Request.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
@@ -50134,6 +50191,22 @@ func (siw *ServerInterfaceWrapper) ListPlatformUsers(c *gin.Context) {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", c.Request.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter q: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", c.Request.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "is_super_admin" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "is_super_admin", c.Request.URL.Query(), &params.IsSuperAdmin, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter is_super_admin: %w", err), http.StatusBadRequest)
 		return
 	}
 
@@ -56980,6 +57053,14 @@ func (siw *ServerInterfaceWrapper) ListTenants(c *gin.Context) {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", c.Request.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter status: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "plan_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "plan_id", c.Request.URL.Query(), &params.PlanId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter plan_id: %w", err), http.StatusBadRequest)
 		return
 	}
 
@@ -72146,13 +72227,9 @@ type StrictServerInterface interface {
 	UpdatePlan(ctx context.Context, request UpdatePlanRequestObject) (UpdatePlanResponseObject, error)
 	// GetAgentPackageSettings Agent 制品设置
 	// (GET /platform/agent-package-settings)
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(ctx context.Context, request GetAgentPackageSettingsRequestObject) (GetAgentPackageSettingsResponseObject, error)
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	// (PUT /platform/agent-package-settings)
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(ctx context.Context, request UpdateAgentPackageSettingsRequestObject) (UpdateAgentPackageSettingsResponseObject, error)
 	// ListPlatformAuditLogs 跨租户审计日志
 	// (GET /platform/audit-logs)

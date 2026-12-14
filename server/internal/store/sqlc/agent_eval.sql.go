@@ -670,6 +670,47 @@ func (q *Queries) GetPluginEvalApprovalByID(ctx context.Context, arg GetPluginEv
 	return i, err
 }
 
+const listActivePluginEvalApprovalsForTenant = `-- name: ListActivePluginEvalApprovalsForTenant :many
+SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
+FROM plugin_eval_approvals
+WHERE tenant_id = $1
+  AND revoked_at IS NULL
+ORDER BY approved_at DESC, id DESC
+`
+
+func (q *Queries) ListActivePluginEvalApprovalsForTenant(ctx context.Context, tenantID string) ([]PluginEvalApproval, error) {
+	rows, err := q.db.Query(ctx, listActivePluginEvalApprovalsForTenant, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PluginEvalApproval{}
+	for rows.Next() {
+		var i PluginEvalApproval
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.PluginID,
+			&i.Spec,
+			&i.Version,
+			&i.IntegrityDigest,
+			&i.TosAckActor,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.RevokedAt,
+			&i.RevokedBy,
+			&i.RevokeReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEvalRunsBySuite = `-- name: ListEvalRunsBySuite :many
 SELECT id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at
 FROM eval_runs

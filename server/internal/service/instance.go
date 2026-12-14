@@ -356,7 +356,10 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 	if err != nil {
 		return OperationView{}, err
 	}
-	var out sqlc.Operation
+	var (
+		out  sqlc.Operation
+		inst sqlc.AgentInstance
+	)
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		op, err := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: sc.TenantID, ID: operationID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -365,24 +368,27 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 		if err != nil {
 			return err
 		}
-		inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: op.InstanceID})
+		foundInst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: op.InstanceID})
 		if err != nil {
 			return err
 		}
-		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+		if _, err := instanceAccess(ctx, q, foundInst, p); err != nil {
 			var denied *errs.Error
 			if errors.As(err, &denied) && denied.Code == errs.CodeNotFound {
 				return errs.NotFound("operation")
 			}
 			return err
 		}
-		out = op
+		out, inst = op, foundInst
 		return nil
 	})
 	if err != nil {
 		return OperationView{}, fmt.Errorf("get operation %s: %w", operationID, err)
 	}
-	return newOperationView(out), nil
+	view := newOperationView(out)
+	view.InstanceName = inst.Name
+	view.InstancePurged = inst.State == string(domain.StatePurged)
+	return view, nil
 }
 
 type CreateInstanceInput struct {

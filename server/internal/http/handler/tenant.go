@@ -43,7 +43,7 @@ func (a *API) ListTenants(ctx context.Context, req gen.ListTenantsRequestObject)
 	}
 	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	in := service.TenantListInput{
-		Query: deref(req.Params.Q), IDs: ids, IncludeTotal: deref(req.Params.IncludeTotal),
+		Query: deref(req.Params.Q), PlanID: deref(req.Params.PlanId), IDs: ids, IncludeTotal: deref(req.Params.IncludeTotal),
 		PageSize: size, PageToken: token,
 	}
 	if st := req.Params.Status; st != nil {

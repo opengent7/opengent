@@ -23,6 +23,8 @@ export type ClientOptions = {
   credentials?: RequestCredentials;
   /** 当前租户（ID 或 slug），注入 X-OpenGent-Tenant；可以是函数（例如从路由读取）。默认读取 OPENGENT_TENANT。 */
   tenant?: string | (() => string | undefined);
+  /** 请求语言（注入 Accept-Language）；可以是函数（例如从应用内 i18n 状态读取）。 */
+  acceptLanguage?: string | (() => string | undefined);
   /** 登录或刷新得到新令牌时回调，用于持久化。 */
   onTokens?: (tokens: Tokens) => void;
   /** 刷新失败（会话已失效）时回调。 */
@@ -234,6 +236,11 @@ export class Session {
     return typeof t === "function" ? t() : t;
   }
 
+  acceptLanguage(): string | undefined {
+    const lang = this.options.acceptLanguage;
+    return typeof lang === "function" ? lang() : lang;
+  }
+
   setTokens(tokens: Tokens): void {
     this.accessToken = tokens.accessToken;
     // 切换或设置新 accessToken 时同步覆盖/清空旧 body refreshToken，防止上一账号的 refreshToken 残留导致反向串号。
@@ -257,6 +264,10 @@ export class Session {
     if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
     const tenant = tenantOverride !== undefined ? (tenantOverride ?? undefined) : this.tenant();
     if (tenant && !headers.has(TENANT_HEADER)) headers.set(TENANT_HEADER, tenant);
+    const acceptLanguage = this.acceptLanguage();
+    if (acceptLanguage && !headers.has("Accept-Language")) {
+      headers.set("Accept-Language", acceptLanguage);
+    }
     // 浏览器禁止设置 User-Agent，改用自定义头标识 SDK。
     headers.set("X-OpenGent-Client", `opengent-sdk-typescript/${SDK_VERSION}`);
     if (typeof (globalThis as { window?: unknown }).window === "undefined") {

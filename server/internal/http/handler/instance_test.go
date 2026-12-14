@@ -180,3 +180,29 @@ func TestSingleInstanceDTOEnrichesWriteResponsesAndDegradesGracefully(t *testing
 		t.Fatalf("degraded response = %+v", degraded)
 	}
 }
+
+func TestOperationDTOInstancePurged(t *testing.T) {
+	purged := operationDTO(service.OperationView{
+		ID: "op_1", InstanceID: "ins_1", InstanceName: "old-box", InstancePurged: true,
+		Type: "delete", Status: "succeeded",
+	})
+	raw, err := json.Marshal(purged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"instance_purged":true`) || !strings.Contains(string(raw), `"instance_name":"old-box"`) {
+		t.Fatalf("purged operation JSON = %s", raw)
+	}
+
+	active := operationDTO(service.OperationView{
+		ID: "op_2", InstanceID: "ins_2", InstanceName: "live-box", InstancePurged: false,
+		Type: "start", Status: "succeeded",
+	})
+	raw, err = json.Marshal(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"instance_purged"`) {
+		t.Fatalf("active operation must omit instance_purged: %s", raw)
+	}
+}

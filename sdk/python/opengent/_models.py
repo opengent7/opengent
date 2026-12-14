@@ -1288,6 +1288,16 @@ class ListPlatformImageBuildsStatusItem(_StrEnum):
     PRUNED = "pruned"
 
 
+class ListPlatformProjectsStatus(_StrEnum):
+    ACTIVE = "active"
+    ARCHIVED = "archived"
+
+
+class ListPlatformUsersStatus(_StrEnum):
+    ACTIVE = "active"
+    DISABLED = "disabled"
+
+
 class ListSecretsScope(_StrEnum):
     TENANT = "tenant"
     PROJECT = "project"
@@ -7450,6 +7460,7 @@ class ModelGatewayProviderPlugin(_ExtraModel[Any]):
     installed_at: datetime.datetime
     updated_at: datetime.datetime
     synced_at: Unset | datetime.datetime | None = UNSET
+    active_eval_approval: Unset | PluginEvalApproval | None = UNSET
 
 
 @define
@@ -8324,6 +8335,7 @@ class Operation(_ExtraModel[Any]):
     created_at: datetime.datetime
     project_id: Unset | str = UNSET
     instance_name: Unset | str = UNSET
+    instance_purged: Unset | bool = UNSET
     phase: Unset | str = UNSET
     snapshot_id: Unset | str = UNSET
     restore_snapshot_id: Unset | str = UNSET
@@ -11184,6 +11196,8 @@ __all__ = [
     "ListPlansResponse200",
     "ListPlatformAuditLogsResult",
     "ListPlatformImageBuildsStatusItem",
+    "ListPlatformProjectsStatus",
+    "ListPlatformUsersStatus",
     "ListProjectMembersResponse200",
     "ListProviderDefinitionsResponse200",
     "ListRuntimeCliOverridesResponse200",

@@ -17,17 +17,24 @@ WHERE NOT system
   AND ($1::text IS NULL OR name ILIKE '%' || $1 || '%' ESCAPE '\'
        OR slug ILIKE '%' || $1 || '%' ESCAPE '\')
   AND ($2::text IS NULL OR status = $2)
-  AND (coalesce(cardinality($3::text[]), 0) = 0 OR id = ANY($3::text[]))
+  AND ($3::text IS NULL OR plan_id = $3)
+  AND (coalesce(cardinality($4::text[]), 0) = 0 OR id = ANY($4::text[]))
 `
 
 type CountTenantsParams struct {
 	Q      pgtype.Text
 	Status pgtype.Text
+	PlanID pgtype.Text
 	Ids    []string
 }
 
 func (q *Queries) CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countTenants, arg.Q, arg.Status, arg.Ids)
+	row := q.db.QueryRow(ctx, countTenants,
+		arg.Q,
+		arg.Status,
+		arg.PlanID,
+		arg.Ids,
+	)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -312,16 +319,18 @@ WHERE NOT system
   AND ($1::text IS NULL OR name ILIKE '%' || $1 || '%' ESCAPE '\'
        OR slug ILIKE '%' || $1 || '%' ESCAPE '\')
   AND ($2::text IS NULL OR status = $2)
-  AND (coalesce(cardinality($3::text[]), 0) = 0 OR id = ANY($3::text[]))
-  AND ($4::timestamptz IS NULL
-       OR (created_at, id) > ($4::timestamptz, $5::text))
+  AND ($3::text IS NULL OR plan_id = $3)
+  AND (coalesce(cardinality($4::text[]), 0) = 0 OR id = ANY($4::text[]))
+  AND ($5::timestamptz IS NULL
+       OR (created_at, id) > ($5::timestamptz, $6::text))
 ORDER BY created_at, id
-LIMIT $6
+LIMIT $7
 `
 
 type ListTenantsParams struct {
 	Q              pgtype.Text
 	Status         pgtype.Text
+	PlanID         pgtype.Text
 	Ids            []string
 	AfterCreatedAt pgtype.Timestamptz
 	AfterID        pgtype.Text
@@ -332,6 +341,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 	rows, err := q.db.Query(ctx, listTenants,
 		arg.Q,
 		arg.Status,
+		arg.PlanID,
 		arg.Ids,
 		arg.AfterCreatedAt,
 		arg.AfterID,

@@ -672,6 +672,7 @@ type Querier interface {
 	ListActiveAuthSessions(ctx context.Context, arg ListActiveAuthSessionsParams) ([]ListActiveAuthSessionsRow, error)
 	ListActiveModelVirtualKeysWithBindings(ctx context.Context, tenantID string) ([]ModelVirtualKey, error)
 	ListActiveModelVirtualKeysWithBindingsForUpdate(ctx context.Context, tenantID string) ([]ModelVirtualKey, error)
+	ListActivePluginEvalApprovalsForTenant(ctx context.Context, tenantID string) ([]PluginEvalApproval, error)
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
 	// scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
 	ListActiveTenantIDs(ctx context.Context) ([]string, error)

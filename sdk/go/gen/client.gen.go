@@ -12516,6 +12516,42 @@ func (e ListPlatformImageBuildsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListPlatformProjectsParamsStatus.
+const (
+	ListPlatformProjectsParamsStatusActive   ListPlatformProjectsParamsStatus = "active"
+	ListPlatformProjectsParamsStatusArchived ListPlatformProjectsParamsStatus = "archived"
+)
+
+// Valid indicates whether the value is a known member of the ListPlatformProjectsParamsStatus enum.
+func (e ListPlatformProjectsParamsStatus) Valid() bool {
+	switch e {
+	case ListPlatformProjectsParamsStatusActive:
+		return true
+	case ListPlatformProjectsParamsStatusArchived:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListPlatformUsersParamsStatus.
+const (
+	ListPlatformUsersParamsStatusActive   ListPlatformUsersParamsStatus = "active"
+	ListPlatformUsersParamsStatusDisabled ListPlatformUsersParamsStatus = "disabled"
+)
+
+// Valid indicates whether the value is a known member of the ListPlatformUsersParamsStatus enum.
+func (e ListPlatformUsersParamsStatus) Valid() bool {
+	switch e {
+	case ListPlatformUsersParamsStatusActive:
+		return true
+	case ListPlatformUsersParamsStatusDisabled:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListSecretsParamsScope.
 const (
 	ListSecretsParamsScopeProject ListSecretsParamsScope = "project"
@@ -18742,6 +18778,8 @@ type ModelGatewayProviderList struct {
 
 // ModelGatewayProviderPlugin defines model for ModelGatewayProviderPlugin.
 type ModelGatewayProviderPlugin struct {
+	// ActiveEvalApproval 当前已安装插件与当前摘要匹配的活跃 AgentEval 专项审批记录（未审批、已撤销或摘要已变更时为 null）。
+	ActiveEvalApproval  *PluginEvalApproval                      `json:"active_eval_approval,omitempty"`
 	AuthMethods         []ModelGatewayProviderPluginAuthMethod   `json:"auth_methods"`
 	Capabilities        ModelGatewayProviderPluginCapabilities   `json:"capabilities"`
 	DefaultApiUrl       string                                   `json:"default_api_url"`
@@ -20239,6 +20277,9 @@ type Operation struct {
 
 	// InstanceName 实例名称（`listOperations` 列表返回）
 	InstanceName *string `json:"instance_name,omitempty"`
+
+	// InstancePurged 关联实例是否已彻底清除（`state = purged`）；为 true 时实例详情页不可访问（404）
+	InstancePurged *bool `json:"instance_purged,omitempty"`
 
 	// Phase 当前执行子阶段（如 `schedule`、`ensure`、`await_ensure`、`configure`、`await_ready` 等），未进入子阶段时省略；与事件流 `operation.updated.phase` 一致
 	Phase     *string `json:"phase,omitempty"`
@@ -27074,7 +27115,8 @@ type GetPlatformOverviewParams struct {
 
 // ListPlatformProjectsParams defines parameters for ListPlatformProjects.
 type ListPlatformProjectsParams struct {
-	TenantId *string `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+	TenantId *string                           `form:"tenant_id,omitempty" json:"tenant_id,omitempty"`
+	Status   *ListPlatformProjectsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 
 	// Q 搜索词（不区分大小写的包含匹配）
 	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
@@ -27083,6 +27125,9 @@ type ListPlatformProjectsParams struct {
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
+
+// ListPlatformProjectsParamsStatus defines parameters for ListPlatformProjects.
+type ListPlatformProjectsParamsStatus string
 
 // UpdatePlatformProviderPolicyParams defines parameters for UpdatePlatformProviderPolicy.
 type UpdatePlatformProviderPolicyParams struct {
@@ -27146,12 +27191,19 @@ type UpdateSecretEnvSettingsParams struct {
 // ListPlatformUsersParams defines parameters for ListPlatformUsers.
 type ListPlatformUsersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
-	Q        *SearchQuery `form:"q,omitempty" json:"q,omitempty"`
-	PageSize *PageSize    `form:"page_size,omitempty" json:"page_size,omitempty"`
+	Q      *SearchQuery                   `form:"q,omitempty" json:"q,omitempty"`
+	Status *ListPlatformUsersParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// IsSuperAdmin 为 true 时仅返回超级管理员，为 false 时仅返回普通用户
+	IsSuperAdmin *bool     `form:"is_super_admin,omitempty" json:"is_super_admin,omitempty"`
+	PageSize     *PageSize `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// PageToken 上一页响应中的 `next_page_token`
 	PageToken *PageToken `form:"page_token,omitempty" json:"page_token,omitempty"`
 }
+
+// ListPlatformUsersParamsStatus defines parameters for ListPlatformUsers.
+type ListPlatformUsersParamsStatus string
 
 // ListPoolGrantsParams defines parameters for ListPoolGrants.
 type ListPoolGrantsParams struct {
@@ -28097,6 +28149,9 @@ type ListTenantsParams struct {
 	Q      *SearchQuery             `form:"q,omitempty" json:"q,omitempty"`
 	Status *ListTenantsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
 
+	// PlanId 按套餐 ID 筛选
+	PlanId *string `form:"plan_id,omitempty" json:"plan_id,omitempty"`
+
 	// Id 只返回这些租户（可重复，例如 `id=tnt_a&id=tnt_b`）
 	Id *[]string `form:"id,omitempty" json:"id,omitempty"`
 
@@ -28812,8 +28867,6 @@ type ResetModelRouteGroupCooldownJSONRequestBody = ResetModelRouteGroupCooldownR
 type UpdatePlanJSONRequestBody = PlanUpdate
 
 // UpdateAgentPackageSettingsJSONRequestBody defines body for UpdateAgentPackageSettings for application/json ContentType.
-//
-// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateAgentPackageSettingsJSONRequestBody = AgentPackageSettings
 
 // CreatePlatformBrandAssetJSONRequestBody defines body for CreatePlatformBrandAsset for application/json ContentType.
@@ -32461,25 +32514,25 @@ type ClientInterface interface {
 	// GetAgentPackageSettings Agent 制品设置
 	//
 	// 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
-	// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+	// `managed`（当前正式能力，D-146）按版本范围解析并经通道 C 在实例启动期安装，全执行目标通用；
+	// `package`（已废弃，仅兼容旧部署，D-131）在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 	// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 	// `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
-	// 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+	// 不阻止启动。`auto_fetch_on_publish`（仅适用于旧版 `package` 通道）：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 	// 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-	// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+	// 其余开关（仅适用于旧版 `package` 通道，待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
 	// Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
 	// 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
 	// 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
 	// 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 	//
 	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
 	//
-	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+	// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -32488,13 +32541,12 @@ type ClientInterface interface {
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettingsWithBody(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// UpdateAgentPackageSettings 修改 Agent 制品设置
 	//
-	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+	// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -32503,8 +32555,6 @@ type ClientInterface interface {
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettings(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListPlatformAuditLogs 跨租户审计日志
@@ -43084,19 +43134,19 @@ func (c *Client) UpdatePlan(ctx context.Context, plan string, params *UpdatePlan
 // GetAgentPackageSettings Agent 制品设置
 //
 // 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
-// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+// `managed`（当前正式能力，D-146）按版本范围解析并经通道 C 在实例启动期安装，全执行目标通用；
+// `package`（已废弃，仅兼容旧部署，D-131）在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 // 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 // `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
-// 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+// 不阻止启动。`auto_fetch_on_publish`（仅适用于旧版 `package` 通道）：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 // 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+// 其余开关（仅适用于旧版 `package` 通道，待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
 // Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
 // 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
 // 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
 // 制品挂载点越出镜像 rootfs）时让实例启动失败。错误码：`PERMISSION_DENIED`。
 //
 // Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
-// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAgentPackageSettingsRequest(c.Server)
 	if err != nil {
@@ -43111,7 +43161,8 @@ func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...Requ
 
 // UpdateAgentPackageSettingsWithBody 修改 Agent 制品设置
 //
-// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 // 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -43120,7 +43171,6 @@ func (c *Client) GetAgentPackageSettings(ctx context.Context, reqEditors ...Requ
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateAgentPackageSettingsRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -43135,7 +43185,8 @@ func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params 
 
 // UpdateAgentPackageSettings 修改 Agent 制品设置
 //
-// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 // 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -43144,7 +43195,6 @@ func (c *Client) UpdateAgentPackageSettingsWithBody(ctx context.Context, params 
 // Takes a body of the `application/json` content type.
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *Client) UpdateAgentPackageSettings(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateAgentPackageSettingsRequest(c.Server, params, body)
 	if err != nil {
@@ -68808,6 +68858,18 @@ func NewListPlatformProjectsRequest(server string, params *ListPlatformProjectsP
 
 		}
 
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Q != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -69557,6 +69619,30 @@ func NewListPlatformUsersRequest(server string, params *ListPlatformUsersParams)
 		if params.Q != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "q", *params.Q, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.IsSuperAdmin != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "is_super_admin", *params.IsSuperAdmin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -76621,6 +76707,18 @@ func NewListTenantsRequest(server string, params *ListTenantsParams) (*http.Requ
 
 		}
 
+		if params.PlanId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "plan_id", *params.PlanId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if params.Id != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "id", *params.Id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
@@ -83064,12 +83162,13 @@ type ClientWithResponsesInterface interface {
 	// GetAgentPackageSettingsWithResponse Agent 制品设置
 	//
 	// 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
-	// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+	// `managed`（当前正式能力，D-146）按版本范围解析并经通道 C 在实例启动期安装，全执行目标通用；
+	// `package`（已废弃，仅兼容旧部署，D-131）在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 	// 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 	// `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
-	// 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+	// 不阻止启动。`auto_fetch_on_publish`（仅适用于旧版 `package` 通道）：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 	// 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-	// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+	// 其余开关（仅适用于旧版 `package` 通道，待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
 	// Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
 	// 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
 	// 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
@@ -83078,13 +83177,12 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetAgentPackageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentPackageSettingsResp, error)
 
 	// UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
 	//
-	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+	// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -83093,13 +83191,12 @@ type ClientWithResponsesInterface interface {
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettingsWithBodyWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error)
 
 	// UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
 	//
-	// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+	// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+	// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 	// 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 	// （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 	// `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -83108,8 +83205,6 @@ type ClientWithResponsesInterface interface {
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-	//
-	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateAgentPackageSettingsWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error)
 
 	// ListPlatformAuditLogsWithResponse 跨租户审计日志
@@ -126612,12 +126707,13 @@ func (c *ClientWithResponses) UpdatePlanWithResponse(ctx context.Context, plan s
 // GetAgentPackageSettingsWithResponse Agent 制品设置
 //
 // 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
-// `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+// `managed`（当前正式能力，D-146）按版本范围解析并经通道 C 在实例启动期安装，全执行目标通用；
+// `package`（已废弃，仅兼容旧部署，D-131）在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
 // 实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
 // `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
-// 不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+// 不阻止启动。`auto_fetch_on_publish`（仅适用于旧版 `package` 通道）：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
 // 却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-// 其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+// 其余开关（仅适用于旧版 `package` 通道，待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
 // Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
 // 不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
 // 对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
@@ -126626,8 +126722,6 @@ func (c *ClientWithResponses) UpdatePlanWithResponse(ctx context.Context, plan s
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /platform/agent-package-settings (the `GetAgentPackageSettings` operationId).
-//
-// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentPackageSettingsResp, error) {
 	rsp, err := c.GetAgentPackageSettings(ctx, reqEditors...)
 	if err != nil {
@@ -126638,7 +126732,8 @@ func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Co
 
 // UpdateAgentPackageSettingsWithBodyWithResponse 修改 Agent 制品设置
 //
-// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 // 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -126647,8 +126742,6 @@ func (c *ClientWithResponses) GetAgentPackageSettingsWithResponse(ctx context.Co
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-//
-// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error) {
 	rsp, err := c.UpdateAgentPackageSettingsWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -126659,7 +126752,8 @@ func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx
 
 // UpdateAgentPackageSettingsWithResponse 修改 Agent 制品设置
 //
-// 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+// 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+// `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
 // 重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
 // （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
 // `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -126668,7 +126762,6 @@ func (c *ClientWithResponses) UpdateAgentPackageSettingsWithBodyWithResponse(ctx
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /platform/agent-package-settings (the `UpdateAgentPackageSettings` operationId).
-// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 func (c *ClientWithResponses) UpdateAgentPackageSettingsWithResponse(ctx context.Context, params *UpdateAgentPackageSettingsParams, body UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateAgentPackageSettingsResp, error) {
 	rsp, err := c.UpdateAgentPackageSettings(ctx, params, body, reqEditors...)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -53,4 +54,66 @@ func TestUpdatePlanMaxProjectsDoesNotWrap(t *testing.T) {
 			}
 		})
 	}
+}
+
+type platformListCapture struct {
+	PlatformService
+	tenantID     string
+	status       string
+	query        string
+	isSuperAdmin *bool
+}
+
+func (s *platformListCapture) ListProjects(_ context.Context, tenantID, status, query string, _ int, _ string) (*service.PlatformProjectPage, error) {
+	s.tenantID, s.status, s.query = tenantID, status, query
+	return &service.PlatformProjectPage{}, nil
+}
+
+func (s *platformListCapture) ListUsers(_ context.Context, query, status string, isSuperAdmin *bool, _ int, _ string) (*service.PlatformUserPage, error) {
+	s.query, s.status, s.isSuperAdmin = query, status, isSuperAdmin
+	return &service.PlatformUserPage{}, nil
+}
+
+func TestPlatformListFilterValidationAndForwarding(t *testing.T) {
+	t.Run("ListPlatformProjects rejects invalid status and forwards valid status", func(t *testing.T) {
+		capture := &platformListCapture{}
+		api := &API{Platform: capture}
+		bad := gen.ListPlatformProjectsParamsStatus("bogus")
+		if _, err := api.ListPlatformProjects(context.Background(), gen.ListPlatformProjectsRequestObject{
+			Params: gen.ListPlatformProjectsParams{Status: &bad},
+		}); errs.From(err).Code != errs.CodeInvalidArgument {
+			t.Fatalf("invalid status error = %v, want INVALID_ARGUMENT", err)
+		}
+		good := gen.ListPlatformProjectsParamsStatusArchived
+		tenantID := "tnt_1"
+		if _, err := api.ListPlatformProjects(context.Background(), gen.ListPlatformProjectsRequestObject{
+			Params: gen.ListPlatformProjectsParams{TenantId: &tenantID, Status: &good},
+		}); err != nil {
+			t.Fatalf("valid status error = %v", err)
+		}
+		if capture.tenantID != "tnt_1" || capture.status != "archived" {
+			t.Fatalf("captured = (%q, %q), want (tnt_1, archived)", capture.tenantID, capture.status)
+		}
+	})
+
+	t.Run("ListPlatformUsers rejects invalid status and forwards status and is_super_admin", func(t *testing.T) {
+		capture := &platformListCapture{}
+		api := &API{Platform: capture}
+		bad := gen.ListPlatformUsersParamsStatus("bogus")
+		if _, err := api.ListPlatformUsers(context.Background(), gen.ListPlatformUsersRequestObject{
+			Params: gen.ListPlatformUsersParams{Status: &bad},
+		}); errs.From(err).Code != errs.CodeInvalidArgument {
+			t.Fatalf("invalid status error = %v, want INVALID_ARGUMENT", err)
+		}
+		good := gen.ListPlatformUsersParamsStatusDisabled
+		isSuper := true
+		if _, err := api.ListPlatformUsers(context.Background(), gen.ListPlatformUsersRequestObject{
+			Params: gen.ListPlatformUsersParams{Status: &good, IsSuperAdmin: &isSuper},
+		}); err != nil {
+			t.Fatalf("valid params error = %v", err)
+		}
+		if capture.status != "disabled" || capture.isSuperAdmin == nil || !*capture.isSuperAdmin {
+			t.Fatalf("captured = (%q, %v), want (disabled, true)", capture.status, capture.isSuperAdmin)
+		}
+	})
 }

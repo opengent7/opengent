@@ -11,12 +11,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability/magpiemarket"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 const (
 	defaultMarketplacePageSize = 24
-	maxMarketplacePageSize     = 100
+	maxMarketplacePageSize     = pagination.MaxPageSize
 )
 
 type ListMarketplaceInput struct {

@@ -279,7 +279,7 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 		return res
 	}
 	if org.Suspended {
-		res.Error = strings.TrimSpace(ReasonSuspended + ": the Daytona organization is suspended " + org.SuspensionReason)
+		res.Error = ReasonSuspended + ": the Daytona organization is suspended"
 		return res
 	}
 	if l := orgLimits(org); l != (provider.ResourceLimits{}) {

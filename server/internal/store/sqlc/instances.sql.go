@@ -2992,7 +2992,7 @@ func (q *Queries) ListTargetNodesArchAndCluster(ctx context.Context, arg ListTar
 }
 
 const listTenantOperationsPage = `-- name: ListTenantOperationsPage :many
-SELECT o.id, o.tenant_id, o.project_id, o.instance_id, o.type, o.status, o.phase, o.phase_started_at, o.actor_type, o.requested_by, o.idempotency_key, o.attempts, o.node_result, o.node_error, o.error_code, o.error_message, o.created_at, o.started_at, o.finished_at, o.updated_at, o.stop_grace_seconds, o.idempotency_fingerprint, o.snapshot_id, o.restore_snapshot_id, o.resume_state, o.rebuild_target_id, o.rebuild_fallback_allowed, o.waiting_reason, o.waiting_message, o.waiting_since, o.cancel_requested_at, o.target_id, o.wake_kind, o.capacity_waited, o.phase_attempts, o.max_dispatched_attempt, o.ensure_dispatched, o.worker_version, o.withdraw_reason, o.withdraw_message, i.name AS instance_name
+SELECT o.id, o.tenant_id, o.project_id, o.instance_id, o.type, o.status, o.phase, o.phase_started_at, o.actor_type, o.requested_by, o.idempotency_key, o.attempts, o.node_result, o.node_error, o.error_code, o.error_message, o.created_at, o.started_at, o.finished_at, o.updated_at, o.stop_grace_seconds, o.idempotency_fingerprint, o.snapshot_id, o.restore_snapshot_id, o.resume_state, o.rebuild_target_id, o.rebuild_fallback_allowed, o.waiting_reason, o.waiting_message, o.waiting_since, o.cancel_requested_at, o.target_id, o.wake_kind, o.capacity_waited, o.phase_attempts, o.max_dispatched_attempt, o.ensure_dispatched, o.worker_version, o.withdraw_reason, o.withdraw_message, i.name AS instance_name, i.state AS instance_state
 FROM operations o
 JOIN agent_instances i ON i.tenant_id = o.tenant_id AND i.id = o.instance_id
 WHERE o.tenant_id = $1
@@ -3059,6 +3059,7 @@ type ListTenantOperationsPageRow struct {
 	WithdrawReason         string
 	WithdrawMessage        string
 	InstanceName           string
+	InstanceState          string
 }
 
 func (q *Queries) ListTenantOperationsPage(ctx context.Context, arg ListTenantOperationsPageParams) ([]ListTenantOperationsPageRow, error) {
@@ -3121,6 +3122,7 @@ func (q *Queries) ListTenantOperationsPage(ctx context.Context, arg ListTenantOp
 			&i.WithdrawReason,
 			&i.WithdrawMessage,
 			&i.InstanceName,
+			&i.InstanceState,
 		); err != nil {
 			return nil, err
 		}

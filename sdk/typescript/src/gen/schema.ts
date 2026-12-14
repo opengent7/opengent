@@ -8766,14 +8766,14 @@ export interface paths {
     };
     /**
      * Agent 制品设置
-     * @deprecated
      * @description 超级管理员（需求文档 §9.7，docs/runtime/arch-platform.md）。`cli_source`：`image`（默认）沿用 Runtime 镜像预装的 Agent CLI；
-     *     `package` 在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
+     *     `managed`（当前正式能力，D-146）按版本范围解析并经通道 C 在实例启动期安装，全执行目标通用；
+     *     `package`（已废弃，仅兼容旧部署，D-131）在实例启动、唤醒、重启时按租户的固定版本或通道解析内置 Agent（Claude Code、Codex）的版本，把就绪的制品只读挂载进
      *     实例（Docker 与 SSH 机器上，且实例的 Runtime 版本声明了 `agent-packages`；Kubernetes 与沙箱平台总是使用镜像中的 CLI）；任何一步不满足都使用镜像中的 CLI 并发出
      *     `instance.warning`（`code=agent_package_unavailable`；这个 Agent 没有任何发布版本且租户没有固定版本时静默使用镜像 CLI，不提示），
-     *     不阻止启动。`auto_fetch_on_publish`：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
+     *     不阻止启动。`auto_fetch_on_publish`（仅适用于旧版 `package` 通道）：发布版本时还没有就绪制品的平台自动拉取。`effective` 为 false 表示开关为 `package`
      *     却不起作用，`ineffective_reason` 给出原因（`object_storage_not_configured`：部署没有配置对象存储，所有实例使用镜像中的 CLI）。
-     *     其余开关（待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
+     *     其余开关（仅适用于旧版 `package` 通道，待确认第 243、248、250–252、262 项，默认值保持原行为）：`allow_tenant_override` 允许租户在 Agent 制品策略中覆盖
      *     Agent CLI 来源；`start_wait` / `start_wait_seconds` 是节点上还没有缓存时启动等待下载的方式；`compatible_fallback` 在版本
      *     不兼容时选用通道中兼容的最新版本（租户可以覆盖）；`gc_unreferenced_objects` 由周期任务删除对象存储中不再被任何制品记录引用的
      *     对象；`fetch_verified_only` 只允许为已验证的版本拉取或上传制品；`fail_on_noncompliant_image` 在镜像结构不合规（SSH 节点上
@@ -8782,8 +8782,8 @@ export interface paths {
     get: operations["getAgentPackageSettings"];
     /**
      * 修改 Agent 制品设置
-     * @deprecated
-     * @description 超级管理员，写审计。`cli_source` 与 `auto_fetch_on_publish` 整体替换；其余开关省略时保持当前值。变更在实例下次启动、唤醒或
+     * @description 超级管理员，写审计。`cli_source` 支持 `image`（默认）、`managed`（当前正式能力，D-146）与旧版兼容值 `package`（已废弃，仅兼容旧部署，D-131）。
+     *     `cli_source` 与 `auto_fetch_on_publish` 整体替换；其余旧版 `package` 通道开关省略时保持当前值。变更在实例下次启动、唤醒或
      *     重启时生效（`gc_unreferenced_objects` 与 `fetch_verified_only` 立即生效）。部署没有配置对象存储时不能把 `cli_source` 改为 `package`
      *     （`OBJECT_STORAGE_NOT_CONFIGURED`，`details.field=cli_source`）；已经是 `package` 时（对象存储是之后去掉的）仍可保存，响应的
      *     `effective` 为 false。请求体中的 `effective` 与 `ineffective_reason` 被忽略。
@@ -13730,6 +13730,8 @@ export interface components {
       instance_id: string;
       /** @description 实例名称（`listOperations` 列表返回） */
       instance_name?: string;
+      /** @description 关联实例是否已彻底清除（`state = purged`）；为 true 时实例详情页不可访问（404） */
+      readonly instance_purged?: boolean;
       /** @enum {string} */
       type:
         | "create"
@@ -16667,6 +16669,8 @@ export interface components {
       synced_at?: string | null;
       /** Format: date-time */
       updated_at: string;
+      /** @description 当前已安装插件与当前摘要匹配的活跃 AgentEval 专项审批记录（未审批、已撤销或摘要已变更时为 null）。 */
+      active_eval_approval?: components["schemas"]["PluginEvalApproval"];
     };
     ApproveModelGatewayProviderPluginEvalRequest: {
       /** @description 必须显式为 true，确认租户管理员承担上游订阅条款与数据治理责任（D-144 */
@@ -22790,6 +22794,8 @@ export interface operations {
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
         status?: "active" | "suspended" | "deleting";
+        /** @description 按套餐 ID 筛选 */
+        plan_id?: string;
         /** @description 只返回这些租户（可重复，例如 `id=tnt_a&id=tnt_b`） */
         id?: string[];
         /** @description 为真时在响应中返回 `total` */
@@ -40503,6 +40509,7 @@ export interface operations {
     parameters: {
       query?: {
         tenant_id?: string;
+        status?: "active" | "archived";
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
         page_size?: components["parameters"]["PageSize"];
@@ -40552,6 +40559,9 @@ export interface operations {
       query?: {
         /** @description 搜索词（不区分大小写的包含匹配） */
         q?: components["parameters"]["SearchQuery"];
+        status?: "active" | "disabled";
+        /** @description 为 true 时仅返回超级管理员，为 false 时仅返回普通用户 */
+        is_super_admin?: boolean;
         page_size?: components["parameters"]["PageSize"];
         /** @description 上一页响应中的 `next_page_token` */
         page_token?: components["parameters"]["PageToken"];

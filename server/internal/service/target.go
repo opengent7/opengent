@@ -587,8 +587,12 @@ func (e *SandboxCheckFailedError) Error() string {
 }
 
 func (e *SandboxCheckFailedError) Unwrap() error {
-	return errs.New(errs.CodeInvalidArgument, e.Error()).
-		WithDetails(map[string]any{"field": e.FieldName(), "check": e.Check})
+	check := e.Check
+	if check.Error != "" {
+		check.Error = "sandbox connection check failed"
+	}
+	return errs.New(errs.CodeInvalidArgument, "sandbox connection check failed").
+		WithDetails(map[string]any{"field": e.FieldName(), "check": check})
 }
 
 type K8sCheckFailedError struct {
@@ -606,8 +610,12 @@ func (e *K8sCheckFailedError) Error() string {
 }
 
 func (e *K8sCheckFailedError) Unwrap() error {
-	return errs.New(errs.CodeInvalidArgument, e.Error()).
-		WithDetails(map[string]any{"field": e.FieldName(), "check": e.Check})
+	check := e.Check
+	if check.Error != "" {
+		check.Error = "kubernetes credential check failed"
+	}
+	return errs.New(errs.CodeInvalidArgument, "kubernetes credential check failed").
+		WithDetails(map[string]any{"field": e.FieldName(), "check": check})
 }
 
 type CreateTargetInput struct {

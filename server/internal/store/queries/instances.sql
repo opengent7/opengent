@@ -691,7 +691,7 @@ ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('page_limit');
 
 -- name: ListTenantOperationsPage :many
-SELECT o.*, i.name AS instance_name
+SELECT o.*, i.name AS instance_name, i.state AS instance_state
 FROM operations o
 JOIN agent_instances i ON i.tenant_id = o.tenant_id AND i.id = o.instance_id
 WHERE o.tenant_id = sqlc.arg('tenant_id')

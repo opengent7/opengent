@@ -2,6 +2,7 @@ package http
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -620,17 +621,66 @@ func objectHasFoldKey(obj []byte, target string) bool {
 	return false
 }
 
+func safeCauseDiagnostic(cause error) string {
+	if cause == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(cause, context.Canceled):
+		return "context.canceled"
+	case errors.Is(cause, context.DeadlineExceeded):
+		return "context.deadline_exceeded"
+	case errors.Is(cause, io.EOF):
+		return "io.eof"
+	case errors.Is(cause, io.ErrUnexpectedEOF):
+		return "io.unexpected_eof"
+	}
+	var sqlErr interface{ SQLState() string }
+	if errors.As(cause, &sqlErr) {
+		if state := sqlErr.SQLState(); state != "" {
+			return "sqlstate:" + state
+		}
+	}
+	root := cause
+	for {
+		inner := errors.Unwrap(root)
+		if inner == nil {
+			break
+		}
+		root = inner
+	}
+	return fmt.Sprintf("%T", root)
+}
+
 func writeLocalizedError(c *gin.Context, logger *slog.Logger, tr *i18n.Translator, e *errs.Error) {
 	status := e.Status()
 	if v, ok := e.Details["retry_after_seconds"].(int); ok && v > 0 {
 		c.Header("Retry-After", strconv.Itoa(v))
 	}
+	reqID := c.GetString("request_id")
 	if status >= http.StatusInternalServerError {
-		logger.ErrorContext(c.Request.Context(), "request failed", "code", e.Code, "error", e.Error())
+		attrs := []any{
+			"code", e.Code,
+			"status", status,
+			"method", c.Request.Method,
+			"path", c.Request.URL.Path,
+		}
+		if reqID != "" {
+			attrs = append(attrs, "request_id", reqID)
+		}
+		if diag := safeCauseDiagnostic(e.Unwrap()); diag != "" {
+			attrs = append(attrs, "cause", diag)
+		}
+		logger.ErrorContext(c.Request.Context(), "request failed", attrs...)
 	}
-	body := e.ToBody(c.GetString("request_id"))
-	if msg, ok := tr.T("error."+string(e.Code), nil, c.GetHeader("Accept-Language")); ok {
+	body := e.ToBody(reqID)
+	lang := c.GetHeader("Accept-Language")
+	if msg, ok := tr.T("error."+string(e.Code), nil, lang); ok {
 		body.Error.Message = msg
+	} else if fallback, ok := tr.T("error."+string(errs.CodeInternal), nil, lang); ok {
+		body.Error.Message = fallback
+	} else {
+		body.Error.Message = "request failed"
 	}
 	c.AbortWithStatusJSON(status, body)
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -57,12 +59,12 @@ func k8sCredentialInputFromDTO(b *gen.K8sCredentialInput) service.K8sCredentialI
 func (a *API) mapTargetCheckError(ctx context.Context, err error) error {
 	var sbErr *service.SandboxCheckFailedError
 	if errors.As(err, &sbErr) {
-		return errs.New(errs.CodeInvalidArgument, sbErr.Error()).
+		return errs.New(errs.CodeInvalidArgument, "sandbox connection check failed").
 			WithDetails(map[string]any{"field": sbErr.FieldName(), "check": sandboxCheckDTO(sbErr.Check)})
 	}
 	var k8sErr *service.K8sCheckFailedError
 	if errors.As(err, &k8sErr) {
-		return errs.New(errs.CodeInvalidArgument, k8sErr.Error()).
+		return errs.New(errs.CodeInvalidArgument, "kubernetes credential check failed").
 			WithDetails(map[string]any{"field": k8sErr.FieldName(), "check": a.k8sCheckDTO(ctx, k8sErr.Check)})
 	}
 	return err
@@ -288,10 +290,57 @@ func targetDTO(v *service.TargetView) (gen.Target, error) {
 	return out, nil
 }
 
+var safeSandboxCheckReasons = map[string]string{
+	"daytona_network_tier":           "daytona_network_tier: the Daytona organization requires Tier 3 or above for platform connectivity",
+	"daytona_api_key_permissions":    "daytona_api_key_permissions: the API key lacks required sandbox permissions",
+	"daytona_organization_suspended": "daytona_organization_suspended: the Daytona organization is suspended",
+	"daytona_region":                 "daytona_region: the requested region is not available to the organization",
+	"daytona_network_tier_unknown":   "daytona_network_tier_unknown: strict account checks require confirming Daytona network tier",
+	"daytona_registry_permission":    "daytona_registry_permission: strict account checks require Daytona registry permission",
+	"vercel_plan_hobby":              "vercel_plan_hobby: Vercel Pro or Enterprise plan is required",
+	"vercel_project_not_found":       "vercel_project_not_found: the configured Vercel project was not found or is inaccessible",
+	"vercel_plan_unknown":            "vercel_plan_unknown: strict account checks require confirming the Vercel team plan",
+}
+
+var safeK8sCheckErrorPattern = regexp.MustCompile(
+	`^(?:invalid kubernetes client configuration|cannot reach the API server(?:: (?:redirects are not allowed|destination address is not allowed|authentication failed|access forbidden|rate limited by cluster|connection timed out|TLS certificate verification failed|API server returned HTTP [45]\d\d))?|permission check failed \([a-z0-9./:-]{1,80}\): (?:redirects are not allowed|destination address is not allowed|authentication failed|access forbidden|rate limited by cluster|connection timed out|TLS certificate verification failed|API server returned HTTP [45]\d\d|request failed))$`,
+)
+
+func sanitizeSandboxCheckError(c provider.SandboxCheck) string {
+	if c.Error == "" {
+		return ""
+	}
+	if code, _, ok := strings.Cut(c.Error, ":"); ok {
+		if msg, known := safeSandboxCheckReasons[code]; known {
+			return msg
+		}
+	}
+	if !c.Reachable {
+		return "cannot reach the sandbox endpoint"
+	}
+	if !c.Authorized {
+		return "sandbox credential was rejected"
+	}
+	return "sandbox connection check failed"
+}
+
+func sanitizeK8sCheckError(c service.K8sCheckResult) string {
+	if c.Error == "" {
+		return ""
+	}
+	if safeK8sCheckErrorPattern.MatchString(c.Error) {
+		return c.Error
+	}
+	if !c.Reachable {
+		return "cannot reach the API server"
+	}
+	return "kubernetes credential check failed"
+}
+
 func sandboxCheckDTO(c provider.SandboxCheck) gen.SandboxCheck {
 	out := gen.SandboxCheck{
 		Ok: c.OK(), Reachable: c.Reachable, Authorized: c.Authorized, CheckedAt: c.CheckedAt,
-		Error: optStr(c.Error), Warnings: optTyped[gen.SandboxCheckWarnings](c.Warnings),
+		Error: optStr(sanitizeSandboxCheckError(c)), Warnings: optTyped[gen.SandboxCheckWarnings](c.Warnings),
 	}
 	if c.Limits != nil {
 		out.Limits = ptr(sandboxLimitsDTO(*c.Limits))
@@ -524,7 +573,7 @@ func (a *API) k8sCheckDTO(ctx context.Context, c service.K8sCheckResult) gen.K8s
 	return gen.K8sCredentialCheck{
 		Ok: c.OK(), Reachable: c.Reachable, Missing: nonNil(c.Missing), StorageClasses: nonNil(c.StorageClasses),
 		RuntimeClasses: nonNil(c.RuntimeClasses), Warnings: a.k8sWarnings(ctx, c.Warnings), CheckedAt: c.CheckedAt.UTC(),
-		Version: optStr(c.Version), Error: optStr(c.Error),
+		Version: optStr(c.Version), Error: optStr(sanitizeK8sCheckError(c)),
 	}
 }
 

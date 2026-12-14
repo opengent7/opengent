@@ -246,7 +246,7 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 
 type PlatformProjectPage = Page[PlatformProjectView]
 
-func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query string, pageSize int, pageToken string) (*PlatformProjectPage, error) {
+func (s *PlatformService) ListProjects(ctx context.Context, tenantID, status, query string, pageSize int, pageToken string) (*PlatformProjectPage, error) {
 	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
@@ -254,7 +254,7 @@ func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query stri
 	var page PlatformProjectPage
 	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListPlatformProjects(ctx, sqlc.ListPlatformProjectsParams{
-			TenantID: optText(tenantID), Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
+			TenantID: optText(tenantID), Status: optText(status), Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
@@ -265,7 +265,7 @@ func (s *PlatformService) ListProjects(ctx context.Context, tenantID, query stri
 		)
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorRole: "super_admin", Action: "listPlatformProjects", ResourceType: "project",
-			Params: map[string]any{"tenant_id": tenantID, "q": query},
+			Params: map[string]any{"tenant_id": tenantID, "status": status, "q": query},
 		})
 	})
 	if err != nil {
@@ -293,7 +293,7 @@ type PlatformUserTenant struct {
 
 type PlatformUserPage = Page[PlatformUser]
 
-func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize int, pageToken string) (*PlatformUserPage, error) {
+func (s *PlatformService) ListUsers(ctx context.Context, query, status string, isSuperAdmin *bool, pageSize int, pageToken string) (*PlatformUserPage, error) {
 	afterAt, afterID, size, err := pageArgs(pageToken, pageSize)
 	if err != nil {
 		return nil, err
@@ -301,7 +301,7 @@ func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize 
 	var page PlatformUserPage
 	err = s.platform(ctx, authz.PlatformListAll, func(q *sqlc.Queries, _ string) error {
 		rows, err := q.ListPlatformUsers(ctx, sqlc.ListPlatformUsersParams{
-			Q: optText(likeEscape(query)), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
+			Q: optText(likeEscape(query)), Status: optText(status), IsSuperAdmin: optBool(isSuperAdmin), AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
 		if err != nil {
 			return err
@@ -313,7 +313,8 @@ func (s *PlatformService) ListUsers(ctx context.Context, query string, pageSize 
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			ActorRole: "super_admin", Action: "listPlatformUsers", ResourceType: "user", Params: map[string]any{"q": query},
+			ActorRole: "super_admin", Action: "listPlatformUsers", ResourceType: "user",
+			Params: map[string]any{"q": query, "status": status, "is_super_admin": isSuperAdmin},
 		})
 	})
 	if err != nil {

@@ -72,6 +72,7 @@ func loadSpecMetadata() (specMetadata, error) {
 					o.resourceParam = p.Value.Name
 				}
 			}
+			o.resourceParam = auditResourceParam(name, o.resourceParam)
 			ops[name] = o
 			if raw, ok := op.Extensions["x-max-body-bytes"]; ok {
 				n, ok := raw.(float64)
@@ -119,6 +120,21 @@ func ginPath(p string) string {
 	}
 }
 
+func auditResourceParam(operationID, fallback string) string {
+	switch operationID {
+	case "ApproveCustomImageRevision", "RejectCustomImageRevision":
+		return "custom_image"
+	case "UpdateProjectMember", "RemoveProjectMember":
+		return "project"
+	case "RevokeServiceAccountKey":
+		return "service_account"
+	case "ApproveAgentPluginVersion":
+		return "plugin"
+	default:
+		return fallback
+	}
+}
+
 func auditResourceType(tag, operationID string) string {
 	switch operationID {
 	case "CreateRuntimeRollout", "ListRuntimeRollouts", "GetRuntimeRollout", "PauseRuntimeRollout", "ResumeRuntimeRollout", "CancelRuntimeRollout", "PromoteRuntimeRollout":
@@ -143,6 +159,23 @@ func auditResourceType(tag, operationID string) string {
 		return "provider_enable_request"
 	case "GetPlatformProviderPolicy", "UpdatePlatformProviderPolicy":
 		return "platform_settings"
+	case "GetCustomImageBuild", "CancelCustomImageBuild", "GetCustomImageBuildScan", "WaiveCustomImageBuildScan", "RescanCustomImageBuild", "GetCustomImageBuildLogs":
+		return "custom_image_build"
+	case "CreateModelGatewayProvider", "GetModelGatewayProvider", "UpdateModelGatewayProvider", "DeleteModelGatewayProvider", "TestModelGatewayProvider", "CheckModelGatewayProviderManagement", "SyncModelGatewayProviderBackendCosts", "SyncModelGatewayProviderModels", "RotateModelGatewayProviderInferenceKey":
+		return "model_gateway_provider"
+	case "CreateModelGatewayAccount", "GetModelGatewayAccount", "UpdateModelGatewayAccount", "DeleteModelGatewayAccount", "CompleteModelGatewayDeviceSigninCallback", "RefreshModelGatewayAccountUsage":
+		return "model_gateway_account"
+	case "StartModelGatewayDeviceSignin", "CancelModelGatewayDeviceSignin":
+		return "model_gateway_subscription_signin"
+	case "CreateModelCatalogEntry", "GetModelCatalogEntry", "UpdateModelCatalogEntry", "DeleteModelCatalogEntry":
+		return "model_catalog_entry"
+	case "ListAlertChannels", "CreateAlertChannel", "GetAlertChannel", "UpdateAlertChannel", "DeleteAlertChannel", "TestAlertChannel", "ListAlertDeliveries":
+		return "alert_channel"
+	case "ListTenantOtlpExporters", "CreateTenantOtlpExporter", "GetTenantOtlpExporter", "UpdateTenantOtlpExporter", "DeleteTenantOtlpExporter", "TestTenantOtlpExporter":
+		return "otlp_exporter"
+	case "ListModelGatewayProviderPluginCatalog", "ListModelGatewayProviderPlugins", "InstallModelGatewayProviderPlugin", "GetModelGatewayProviderPlugin", "UpdateModelGatewayProviderPlugin", "DeleteModelGatewayProviderPlugin", "SyncModelGatewayProviderPlugin", "ApproveModelGatewayProviderPluginEval", "RevokeModelGatewayProviderPluginEval", "CreateProviderFromMagpiePlugin", "StartModelGatewayProviderPluginOAuth", "FinishModelGatewayProviderPluginOAuth", "AddModelGatewayProviderPluginAPIKey":
+		// Magpie 供应商插件与平台级模型网关插件共用 model-gateway-plugins 标签，但服务端成功审计使用不同资源类型。
+		return "model_gateway_provider_plugin"
 	}
 	switch tag {
 	case "egress":

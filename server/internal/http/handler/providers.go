@@ -224,11 +224,12 @@ func (a *API) GetMyProviderConfigs(ctx context.Context, req gen.GetMyProviderCon
 }
 
 func (a *API) ListProviderRequests(ctx context.Context, req gen.ListProviderRequestsRequestObject) (gen.ListProviderRequestsResponseObject, error) {
+	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.ProviderPolicies.ListProviderRequests(ctx, service.ProviderRequestListInput{
 		ProjectID:    deref(req.Params.ProjectId),
 		Status:       enumStr(req.Params.Status),
-		PageSize:     deref(req.Params.PageSize),
-		PageToken:    deref(req.Params.PageToken),
+		PageSize:     size,
+		PageToken:    token,
 		IncludeTotal: deref(req.Params.IncludeTotal),
 	})
 	if err != nil {
