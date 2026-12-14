@@ -52,11 +52,20 @@ scripts/sync-t3code-upstream.sh
 
    镜像的合并 PR 必须用 merge commit 合并，不能 squash 或 rebase：t3code#79 被 squash 后镜像 `main` 不含上游提交，下一轮合并从旧的合并基点重放了数百个提交。合并前用 `git merge-base --is-ancestor <上一轮基线> origin/main` 确认；失败时先 `git merge -s ours <上一轮基线>` 补记祖先（确认树与 `origin/main` 相同），再合并新的上游（D-107）。
 
-   解决冲突后逐文件核对 OpenGent 改动没有丢失：对合并前后都存在、且 OpenGent 改过的上游文件，比较 `grep -ci opengent` 的计数，减少的逐个说明（上游删除了该文件、逻辑移到了别处）或补回。比较对象是**上一轮正确合并之前**的 OpenGent 树，而不只是镜像 `main`：v0.1.5 合并（t3code#66）在上游重构过的文件里丢失过 OpenGent 改动，只和 `main` 比较发现不了（D-094）。反过来也要核对上游改动没有丢失：把上一轮上游基线到本轮上游的新增行，与合并结果比较，缺失较多的文件逐个说明或补回；t3code#90 解决冲突时整体保留 OpenGent 一侧，丢掉了 4 个文件的上游修复，直到下一轮合并才发现（D-113）。安全 overrides 用 `^` 范围写法，被打补丁的包在 overrides 中固定到补丁版本，否则不带锁文件的安装会报 `ERR_PNPM_UNUSED_PATCH`。随后运行 `pnpm typecheck`、`pnpm lint`、`pnpm knip:check`、各包测试以及 Web 的默认构建与 `OPENGENT_REMOTE=1` 构建；失败的测试在纯上游工作树上复跑，区分环境问题和合并回归。运行测试前取消 `OPENGENT_REMOTE`（`env -u OPENGENT_REMOTE …`）：shell 中导出的 `OPENGENT_REMOTE=1` 会让上游测试挂起。上游 `packageManager` 为 pnpm 12，本机的 pnpm 11 会按它自动切换。依赖安装使用 `--registry=https://registry.npmjs.org/`：npmmirror 同步滞后，可能缺少锁文件中的新版本（2026-11-13 缺 `gt@2.27.0`）。根目录的 `pnpm run test`（`vp run -r test`）在第一个失败处停止其余包，需要逐包运行才能看到全部结果（只运行 `apps/*` 与 `packages/*`，`.repos/` 下是上游引入的参考仓库）。上游自 2026-12-01 起使用 General Translation v12（`gt`、`msg` 为标签模板，目录键随之改变）：解决冲突时 OpenGent 文案改写为 `` gt`… ${{ name }}` `` 形式，翻译目录取上游版本后在 `apps/web`、`apps/mobile` 执行 `node node_modules/gt/bin/main.js generate` 与 `vp fmt`，再把 OpenGent 文案按英文原文从合并前的目录补回各语言译文，`node scripts/i18n-check.ts` 应通过。Electron 二进制下载走 GitHub，本机不通时用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 执行 `electron/install.js`，否则 `apps/desktop` 测试会卡在安装。macOS 的 APFS 不区分大小写，`apps/desktop` 中断言 `com.t3tools.T3Code.png` 与 `com.t3tools.t3code.png` 同时存在的两个 Linux 图标用例在本机必然失败，属于环境问题。
+   **冲突解决后的双向完整性与校验清单**：
+
+   - **核对 OpenGent 改动不丢失（D-094）**：对合并前后都存在且 OpenGent 改过的上游文件，比较 `grep -ci opengent` 计数，对比基准为**上一轮正确合并之前**的 OpenGent 树（不只对比 `main`），计数减少的文件须逐个说明或补回。
+   - **核对上游改动不丢失（D-113）**：将上一轮上游基线到本轮上游的新增行与合并结果比对，缺失较多的文件逐个说明或补回（避免整文件采用 OpenGent 一侧而丢掉上游修复）。
+   - **锁文件与安全 overrides**：安全 overrides 用 `^` 范围写法，被打 CVE 补丁的包在 overrides 中固定到补丁版本（防无锁文件安装报 `ERR_PNPM_UNUSED_PATCH`）。安装依赖指定 `--registry=https://registry.npmjs.org/`（npmmirror 存在同步滞后）；上游 `packageManager` 为 pnpm 12，本机 pnpm 11 自动切换。
+   - **General Translation v12 i18n 冲突处理**：OpenGent 文案改写为 `` gt`… ${{ name }}` `` 标签模板；翻译目录取上游版本后在 `apps/web`、`apps/mobile` 运行 `node node_modules/gt/bin/main.js generate` 与 `vp fmt`，再按英文原文从合并前目录补回 OpenGent 各语种译文，确保 `node scripts/i18n-check.ts` 通过。
+   - **全量检查与逐包测试**：测试前务必取消 `OPENGENT_REMOTE`（`env -u OPENGENT_REMOTE …`，否则上游测试挂起）。依次跑 `pnpm check`（或 `typecheck` / `lint`）、`pnpm knip:check`、默认与 `OPENGENT_REMOTE=1` Web 构建，以及**逐包运行** `apps/*` 与 `packages/*` 测试（根 `pnpm run test` 遇首个失败即停，且不要跑 `.repos/` 参考仓）。失败用例在纯上游工作树复跑区分环境问题（如 macOS APFS 大小写不敏感导致的 2 个 Linux 图标用例）；Electron 下载受限时用 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/` 执行 `electron/install.js`。
 
    若当前基线没有 OpenGent 补丁，并且 `git merge-base --is-ancestor <基点> <标签>` 对当前 HEAD、本地 `main` 和 `origin/main` 均成功，可直接 `git switch --detach <标签>`，不需要创建合并提交。任一检查失败时，先审查独有提交并合并，不能跳过本地改动。镜像中必须已有目标标签，确保其他开发者能够获取该 gitlink。
 
-   合并完成后（直接切到标签时也一样），除冲突文件外还须对**无冲突的跨仓边界改动**做一次专项 `git diff <上一轮上游基线>..<本轮目标> -- apps/desktop scripts/build-desktop-artifact.ts apps/server/src/httpCors.ts packages/client-runtime apps/web/src/components/CommandPalette.tsx apps/web/src/state/shell.ts` 审查：核对桌面端自定义协议与 `Origin`（如 `t3code://app`）、浏览器/桌面请求头白名单（`browserApiCorsAllowedHeaders`，须与主仓 `server/internal/gateway/instance.go` 及 `cors_contract_test.go` 一致）、安装包产物校验脚本（`build-desktop-artifact.ts` 的文件数/体积上限是否按 `isOpengentDesktopBuild()` 兼容 `OPENGENT_REMOTE=1` 产物），以及命令面板/侧栏空状态入口在 `OPENGENT_REMOTE=1` 无本地主环境时是否仍闭环。随后在主仓库执行 `make t3code-sdk`，把 `sdk/typescript` 的当前构建产物同步到子模块的 `packages/opengent-sdk/lib`（成员客户端使用这份副本），并在子模块中随合并一起提交；`make t3code-sdk CHECK=1` 应通过。**每次跟随上游更新都要做这一步**（产品负责人 2026-11-18 要求）：副本不会自动跟随 SDK 的修改，曾经在 SDK 修复幂等重试之后仍保留旧行为（opengent#395、t3code#78）。主仓库的 SDK 有成员客户端需要的修改时，不等上游同步也单独执行一次。
+   **无冲突跨仓边界专项审查与 SDK 同步（3a–3d）**：
+
+   - 执行 `git diff <上一轮上游基线>..<本轮目标> -- apps/desktop scripts/build-desktop-artifact.ts apps/server/src/httpCors.ts packages/client-runtime apps/web/src/components/CommandPalette.tsx apps/web/src/state/shell.ts`，核对桌面端自定义协议与 `Origin`（如 `t3code://app`）、CORS 白名单（`browserApiCorsAllowedHeaders` 须与主仓 `server/internal/gateway/instance.go` 及 `cors_contract_test.go` 一致）、安装包产物校验脚本（`isOpengentDesktopBuild()` 兼容 `OPENGENT_REMOTE=1`），以及 `OPENGENT_REMOTE=1` 无本地主环境时的命令面板/侧栏空状态闭环。
+   - 在主仓库执行 `make t3code-sdk` 将 `sdk/typescript` 同步至子模块 `packages/opengent-sdk/lib` 并随合并提交，确保 `make t3code-sdk CHECK=1` 通过（**每次同步必做**，主仓 SDK 有成员端所需改动时亦可独立执行）。
 
 3. 同步修改 `runtime/Dockerfile` 的 `T3_VERSION`，避免源码和实例 Runtime 版本分离。检查 og-init 的启动、配对与会话 CLI，Runtime Agent 的编排协议、活跃度读取和 Provider 设置是否兼容。构建新镜像后运行 `OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run '^TestRealRuntimeImage$' -count=1 ./test/`（在 `server/` 中）。这是 Runtime 冒烟检查；PRD §11.6 的真实实例 Web / Electron 回归仍需单独执行。
 4. 按 PRD §11.6 完成回归后，再合并镜像的 `main` 并推送；主仓库提交 submodule 指针、Runtime 版本和文档，提交后执行 `make check-t3-sync` 确认 `t3code` 工作区干净且已推送、SDK 副本一致、主仓 gitlink 对齐且对应 `opengent/t3code:<rev>` 制品镜像已在仓库可查。只切换工作区不会更新已提交的 gitlink，也不会改变已部署实例。
@@ -71,7 +80,7 @@ scripts/sync-t3code-upstream.sh
 
 ## 同步基线台账（D-140）
 
-常规上游同步以本表与 Git 子模块提交历史作为唯一审计链（仅保留最近 10 次记录，更早历史可查阅 `git log -- t3code` 与 D-009–D-139）：
+常规上游同步以本表与 Git 子模块提交历史作为唯一审计链（仅保留最近 10 次记录，更早历史可查阅 `git log -- t3code` 与 [decisions-archive.md](../archive/decisions-archive.md) 中的 D-035–D-139 历史记录）：
 
 | 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
 | --- | --- | --- | --- |

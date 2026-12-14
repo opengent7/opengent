@@ -97,7 +97,7 @@ PRD §8.1 的 Provider 接口目前只存在于设计中，代码里控制器直
 
 ## 六、M7 复核（2026-10-24）
 
-与 2026-10-17 相比影响方案的变化（方案见 `plan-m7-sandbox-drivers.md`）：
+与 2026-10-17 相比影响方案的变化（方案见 [plan-m7-sandbox-drivers.md](../archive/plan-m7-sandbox-drivers.md)）：
 
 1. **Daytona 自托管不再可行**：`daytonaio/daytona` 已归档，核心开发自 2026-06 转为私有。只评估 Daytona Cloud。
 2. **Daytona 的网络分级是硬门槛**：Tier 1 / 2 组织只能访问平台列出的基础服务，沙箱级放行列表不生效，实例主动隧道连不到 Gateway；需要 Tier 3 及以上。
@@ -106,7 +106,7 @@ PRD §8.1 的 Provider 接口目前只存在于设计中，代码里控制器直
 5. **SPACE 没有公开托管服务**：只能自托管验证；E2B 兼容包装只对 Python SDK 测试过，网络策略字段未公开。
 6. **四个平台都没有写明元数据与私有地址段的默认处理**（E2B 固定拒绝私有段为 M2 实测结论，D-062）：`egress=platform` 下红线必须由我们显式下发并由一致性测试验证。
 
-未能核实（接入时实测）：Vercel 是否默认拦截元数据与私有段、规则条数上限、哪些接口会自动恢复已停止的沙箱、VCR 用 Access Token 推送的方式；Daytona 域名匹配机制、元数据默认处理、og-init 能否以 root 启动、阿里云仓库实际可用性（容器入口与 API Key 权限名已在 M7-3 按 OpenAPI 与开源实现核对，见 `plan-m7-sandbox-drivers.md`"M7-3 实施记录"）；E2B 元数据默认处理与当前单价；SPACE 的空闲判定（M7-2 已核实：ECW 执行网络限制、没有运行时更新、模板不支持私有仓库认证）。
+未能核实（接入时实测）：Vercel 是否默认拦截元数据与私有段、规则条数上限、哪些接口会自动恢复已停止的沙箱、VCR 用 Access Token 推送的方式；Daytona 域名匹配机制、元数据默认处理、og-init 能否以 root 启动、阿里云仓库实际可用性（容器入口与 API Key 权限名已在 M7-3 按 OpenAPI 与开源实现核对，见 [plan-m7-sandbox-drivers.md](../archive/plan-m7-sandbox-drivers.md)"M7-3 实施记录"）；E2B 元数据默认处理与当前单价；SPACE 的空闲判定（M7-2 已核实：ECW 执行网络限制、没有运行时更新、模板不支持私有仓库认证）。
 
 来源（访问日期均为 2026-10-24）：
 

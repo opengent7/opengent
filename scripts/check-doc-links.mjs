@@ -4,9 +4,9 @@
 //   3. 抬头「最后核对」格式（含 YYYY-MM-DD、禁止堆积「此前」、长度 ≤220 字符）。
 //   4. docs/design/ 与 docs/runtime/ 文件名前缀、目录与状态合法性、docs/README.md 索引及状态一致性。
 //   5. docs/archive/ 全量归档索引完整性。
-//   6. docs/design/decisions.md 中 H2 决策编号（D-xxx）全局唯一性。
-//   7. 禁止活跃文档引用未入库笔记（用户待确认下）、已删除章节号（AGENTS.md §N）或已删除 skill（.agents/skills/shadcn）。
-//   8. docs/runtime/ 单前缀超过 8 篇时输出非阻断告警（对齐 docs/README.md 软规则）。
+//   6. docs/design/decisions.md 与 docs/archive/decisions-archive.md 的 H2 决策编号（D-xxx）跨卷全局唯一性、双向修订回链与单条体量软告警。
+//   7. 禁止活跃文档引用未入库笔记（用户待确认下）、已删除章节号（AGENTS.md §N）、已删除 skill（.agents/skills/shadcn）或已迁入 archive/ 的 docs/design/plan-* 旧路径。
+//   8. 软规则非阻断告警：docs/runtime/ 单前缀超过 8 篇、docs/{design,runtime}/ 单行正文超过 1500 字符、decisions.md 单条超过 12 KB。
 //   9. 支持 --require-t3code 强制校验 t3code/ 子模块路径（未传且未检出子模块时自动跳过）。
 // 用法：node scripts/check-doc-links.mjs [--require-t3code]
 import { execFileSync } from "node:child_process";
@@ -243,6 +243,24 @@ for (const file of files) {
   if (file !== "docs/design/decisions.md" && /\bAGENTS\.md §\d/.test(scanText)) {
     problems.push(`${file}: forbidden stale section reference 'AGENTS.md §N' (use section title or docs/runtime/ link)`);
   }
+  // 禁止活跃文档以 docs/design/plan-*.md 反引号路径引用已迁入 docs/archive/ 的方案，并对超长单行正文输出非阻断软告警
+  if (file.startsWith("docs/design/") || file.startsWith("docs/runtime/")) {
+    const scanLines = scanText.split("\n");
+    for (let i = 0; i < scanLines.length; i++) {
+      const line = scanLines[i];
+      for (const pm of line.matchAll(/`(docs\/design\/(plan-[a-z0-9-]+\.md))`/g)) {
+        if (!existsSync(pm[1]) && existsSync(`docs/archive/${pm[2]}`)) {
+          problems.push(`${file}:${i + 1}: stale path '${pm[1]}' (archived at docs/archive/${pm[2]})`);
+        }
+      }
+      const trimmed = line.trimStart();
+      if (!trimmed.startsWith("|") && !trimmed.startsWith("> **目录**") && line.length > 1500) {
+        warnings.push(
+          `WARN: ${file}:${i + 1} is ${line.length} chars (>1500 soft guideline; break into sub-bullets or table for readability)`,
+        );
+      }
+    }
+  }
 
   // 3. 抬头「关联代码」存在性与上限（≤12）校验
   const header = rawText.match(/^> 关联代码：(.*)$/m);
@@ -369,18 +387,75 @@ if (existsSync("docs/archive")) {
   }
 }
 
-// 6. docs/design/decisions.md H2 决策编号全局唯一性校验
-if (existsSync("docs/design/decisions.md")) {
+// 6. docs/design/decisions.md 与 docs/archive/decisions-archive.md 决策编号跨卷唯一性、双向回链与体量软告警
+{
+  const decisionFiles = ["docs/design/decisions.md", "docs/archive/decisions-archive.md"].filter(existsSync);
   const seenDecisions = new Map();
-  const lines = stripFencedCodeBlocks(readFileSync("docs/design/decisions.md", "utf8")).split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const m = lines[i].match(/^##\s+(D-\d{3}[a-z]?)\b/);
-    if (!m) continue;
-    const id = m[1];
-    if (seenDecisions.has(id)) {
-      problems.push(`docs/design/decisions.md: duplicate decision ID ${id} at line ${i + 1} (first seen at line ${seenDecisions.get(id)})`);
-    } else {
-      seenDecisions.set(id, i + 1);
+  const activeDecisions = new Map();
+
+  for (const decFile of decisionFiles) {
+    const lines = stripFencedCodeBlocks(readFileSync(decFile, "utf8")).split("\n");
+    let cur = null;
+    const flushCur = () => {
+      if (!cur || decFile !== "docs/design/decisions.md") return;
+      if (cur.bytes > 12288) {
+        warnings.push(
+          `WARN: ${decFile}: ${cur.id} (line ${cur.line}) is ${(cur.bytes / 1024).toFixed(1)} KB (>12 KB soft guideline; consider moving implementation details to docs/runtime/ or docs/design/plan-*)`,
+        );
+      }
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const m = line.match(/^##\s+(D-\d{3}[a-z]?)\b/);
+      if (m) {
+        flushCur();
+        const id = m[1];
+        if (seenDecisions.has(id)) {
+          const prev = seenDecisions.get(id);
+          problems.push(`${decFile}: duplicate decision ID ${id} at line ${i + 1} (first seen at ${prev.file}:${prev.line})`);
+        } else {
+          seenDecisions.set(id, { file: decFile, line: i + 1 });
+        }
+        cur = { id, line: i + 1, header: line, bytes: Buffer.byteLength(line) + 1 };
+        if (decFile === "docs/design/decisions.md") {
+          activeDecisions.set(id, cur);
+        }
+        continue;
+      }
+      if (/^##\s+/.test(line)) {
+        flushCur();
+        cur = null;
+        continue;
+      }
+      if (cur) {
+        cur.bytes += Buffer.byteLength(line) + 1;
+      }
+    }
+    flushCur();
+  }
+
+  // 双向状态回链校验：较新决策标题声明修订/扩展/废弃较旧活跃决策时，旧决策标题须反向注明新编号
+  for (const [id, info] of activeDecisions.entries()) {
+    const srcNum = parseInt(id.slice(2), 10);
+    const relMatches = [
+      ...info.header.matchAll(
+        /(废弃|取消|取代|替代|部分修订|补充修订|拟部分修订|修订|扩展|补充|细化)[^）)；;，,]*?(D-\d{3}[a-z]?(?:\s*[/、,，]\s*D-\d{3}[a-z]?)*)/g,
+      ),
+    ];
+    for (const rm of relMatches) {
+      for (const idm of rm[2].matchAll(/D-\d{3}[a-z]?/g)) {
+        const dstId = idm[0];
+        const dstNum = parseInt(dstId.slice(2), 10);
+        if (dstId === id || dstNum >= srcNum) continue;
+        const dst = activeDecisions.get(dstId);
+        if (!dst) continue;
+        if (!dst.header.includes(id)) {
+          problems.push(
+            `docs/design/decisions.md: ${id} (line ${info.line}) references ${dstId} in heading, but ${dstId} (line ${dst.line}) heading lacks a backlink to ${id}`,
+          );
+        }
+      }
     }
   }
 }

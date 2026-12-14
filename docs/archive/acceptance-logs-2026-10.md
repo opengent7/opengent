@@ -1,10 +1,10 @@
 # 历史真实验收流水记录（2026-10）
 
 > 状态：已完成
-> 最后核对：2026-12-12（从 `ops-sandbox-target.md` 与 `dev-desktop-release.md` 归档迁入）
-> 关联代码：`docs/runtime/ops-sandbox-target.md`、`docs/runtime/dev-desktop-release.md`
+> 最后核对：2026-12-14（从 `ops-sandbox-target.md`、`dev-desktop-release.md` 与 `arch-model-gateway.md` 归档迁入 2026-10 历史验收流水）
+> 关联代码：`docs/runtime/ops-sandbox-target.md`、`docs/runtime/dev-desktop-release.md`、`docs/runtime/arch-model-gateway.md`
 
-本文归档 2026-10 期间执行过的沙箱平台、公网中继与桌面端跨架构打包的原始验收流水记录，供追溯环境细节与耗时基线；当前有效的部署与排障规范见 [ops-sandbox-target.md](../runtime/ops-sandbox-target.md) 与 [dev-desktop-release.md](../runtime/dev-desktop-release.md)。
+本文归档 2026-10 期间执行过的沙箱平台、公网中继、模型网关外部连接/有状态续接与桌面端跨架构打包的原始验收流水记录，供追溯环境细节与耗时基线；当前有效的部署与排障规范见 [ops-sandbox-target.md](../runtime/ops-sandbox-target.md)、[arch-model-gateway.md](../runtime/arch-model-gateway.md) 与 [dev-desktop-release.md](../runtime/dev-desktop-release.md)。
 
 ---
 
@@ -61,3 +61,29 @@ rebase 前镜像 `1bdb9bcbba888546b47cc39b3c6ad05824d12ee7` 上的构建与检�
 - **安装运行（产品负责人口头确认）**：在构建机上安装并测试，反馈"没有问题"；未留存注册表项、`opengent://` 回调、升级与卸载的逐项输出，这些细项按"未单独验证"对待。
 - **arm64 状态与证据边界**：Windows arm64 按产品负责人 2026-10-26 指示确认成功；因缺 ARM64 Windows 主机，没有构建与真机运行记录。
 - **此前已验证（rebase 前镜像 `1bdb9bcbba`）**：114 项聚焦测试、scripts 类型检查、定向 lint、两架构 electron-builder 配置 schema；P12 → PFX/公共证书导出与权限；Linux NSIS 3.11 协议宏编译探针。
+
+---
+
+## 模型网关外部连接与有状态 Continuation 验收（2026-10-22 / 2026-10-25）
+
+以下验收流水从 `docs/runtime/arch-model-gateway.md` 迁入，作为外部 connector（CLIProxyAPI / New API / Sub2API）与有状态 continuation 契约的历史实测证据。
+
+### 外部后端多渠道 continuation 实测（2026-10-25）
+
+每个后端配置两个渠道/账户指向同一真实 OpenAI 兼容供应商，经只记录渠道与字段是否存在的转发代理观察：
+
+- **CLIProxyAPI v8.0.36**：`openai-compatibility` 上游以 Chat Completions 调用——Responses 请求被转换，`store` 与 `previous_response_id` 不发给上游，回复 ID 为 `chatcmpl-…`（38 字符），继续请求 200 但不含上一轮上下文，两渠道轮询；`codex-api-key` 上游强制 `store: false`。
+- **New API v1.0.0-rc.44**：OpenAI 渠道透传 `store` 与 `previous_response_id`、回复 ID 原样（425 字符），继续可用上下文；但渠道按请求选择，不带 `prompt_cache_key` 时落到另一渠道，默认亲和仅在内存保持 1 小时，绑定渠道停用后改发另一渠道。
+- **Sub2API 0.2.16**：openai 平台 apikey 账户透传 `store` 与 `previous_response_id`，按响应 ID 在 Redis 粘滞 1 小时，但该账户不可调度或粘滞过期时改发分组内其他账户。
+
+结论：多渠道/多账户下改发会触发上游 `previous_response_not_found`，因此外部连接默认不登记 continuation，仅在管理员显式确认 `single_upstream_account=true`（New API / Sub2API）时开放。
+
+### 真实上游 Continuation 验收（2026-10-25）
+
+- `TestModelGatewayRealContinuation`（默认跳过，`OPENGENT_REAL_UPSTREAM_PROVIDERS`）：以真实 OpenAI 兼容供应商（`gpt-6-luna`）为自有连接 A（Responses）、本地假上游为连接 B，经真实控制面 + Gateway `/m/` + PG 调用，**15/15 PASS**（覆盖非流式/流式续接、A→B 发布后旧续接仍走版本 1、停用 A 后 `403 CONTINUATION_REVOKED`、随机/篡改 ID 返回 `400 CONTINUATION_EXPIRED`、客户端读完 `response.completed` 断开）。Gateway 日志与全部 98 张数据库表无正文、响应 ID 原文、占位凭据与 Key。
+- `TestModelGatewayRealExternalContinuation`（默认跳过）：CLIProxyAPI / New API / Sub2API × `conversion=opengent|backend` 验证新请求不登记、继续返回 `400 CONTINUATION_EXPIRED`、历史外部绑定返回 `400 CONTINUATION_UNSUPPORTED`，**30/30 PASS**，日志与 98 张表零正文/原 ID/凭据泄露。
+
+### 外部连接真实上游推理与 Sub2API 冒烟（2026-10-22 / 2026-10-25）
+
+- **2026-10-25 真实上游推理验收**（家用测试机，锁定镜像，真实 Anthropic 与 OpenAI 兼容供应商）：`TestReal<X>UpstreamInference`（三种客户端协议 × 流式/非流式 × 两种 conversion × 两个模型家族）与 Host 级 `TestModelGatewayRealExternalUpstream`（`/m/` → 账本，36 次调用）全部通过；Gateway 日志、数据库与三后端存储中无正文（逐格结果见 [plan-model-gateway-plugins.md](plan-model-gateway-plugins.md) §10）。
+- **2026-10-22 Sub2API 真实冒烟**（Compose profile `sub2api`，锁定镜像，假上游/假 Key，合规确认 v2026.06.10）：`TestRealSub2APISmoke` 三种协议 × 流式/非流式全部通过；`ops_error_logs` 为 0 行，Sub2API stdout/PG/Redis AOF 无提示词与回答正文；上游错误文本出现在 stdout 与 `ops_system_logs`（已列入已知情况）。

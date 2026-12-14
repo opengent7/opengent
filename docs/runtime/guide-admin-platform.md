@@ -1,8 +1,8 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-12-12（基线 main@978e594c；清除重复段落与旧编号，同步 D-129/D-131/D-134/D-142 平台开关、Runtime 自动登记与 ogctl 运维入口）
-> 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
+> 最后核对：2026-12-14（同步 D-146 Agent 多标签页目录、版本范围 + 最大 SemVer 解析、上游自动同步、`cli_source=managed` 与实例版本保留/升级）
+> 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_version_sync.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/agent_version_resolve.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
 
@@ -55,31 +55,23 @@
 
 ## Agent 目录与智能体驱动目录
 
+- **多标签页 Agent 目录（D-146）**：**Agent 目录**（`/admin/platform/agents`）按 Agent 拆分为顶部水平滚动标签页（URL 参数 `?agent=<key>` 同步当前选中的 Agent），将版本范围策略、实时解析预览、版本列表（按 SemVer 降序排列）以及该驱动的紧急 CLI 覆盖整合在同一视图下；**Runtime 版本 → CLI 覆盖** 标签页保留全驱动只读总览并引导回 Agent 目录管理。
+- **内置 Agent CLI 交付模式**（Agent 目录页顶部卡片）：
+  - **Runtime 镜像预装（`image`，默认）**：实例一律使用 Runtime 镜像内预装的 CLI；内置 Agent 版本表仅记账不生效。
+  - **按版本范围托管交付（`managed`，通道 C，全目标通用）**：无需对象存储；实例启动时按平台/租户 SemVer 范围解析最大可用版本号，若解析结果等于镜像预装版本则直接复用镜像 CLI，否则由 `og-init` 经通道 C 校验主包与 `linux-x64` / `linux-arm64` 原生可选依赖的 `sha512` 摘要后 `--ignore-scripts --omit=optional` 安装到持久卷，跨 Docker / SSH / K8s 与全部沙箱平台通用。
+  - **旧版制品挂载（`package`，已废弃）**：仅保留给依赖对象存储的存量 Docker / SSH 节点兼容使用。
+- **版本范围、上游自动同步与下线语义（D-146）**：
+  - **平台版本范围（`version_policy.range`）**：支持标准 SemVer 约束（如 `>=2.1.300 <3.0.0`），同时限定自动同步范围与全平台实例可解析的候选集合；Runtime 镜像预装 CLI 隐式参与候选集合。右侧「版本解析预览」卡片实时计算 `stable` / `beta` 默认值与各活跃租户解析结果（存在紧急 CLI 覆盖时顶部给出最高优先级提示）。
+  - **上游自动发现与自动发布**：对具备 `npm_package` 来源的 Agent，可开启 `auto_discover`（每 6 小时由后台队列巡检 `agents.npm_registry`，也可点「立即同步上游」手动触发）与 `auto_publish`（`off` / `beta` / `stable`，默认 `off`，冷却期默认 `48` 小时、可配 `0..720` 小时）。新建与登记版本均强制合法 SemVer。
+  - **状态流转与可逆下线**：**添加版本**（`discovered`）→ **标记为已验证**（`verified`）→ **发布到稳定 / Beta 通道**（`published`）；发现问题时执行**下线**（`deprecated`，立即退出候选集合，依赖该版本的租户与实例在下次启动时自动重新解析，后续可随时**重新发布**恢复）；确认安全漏洞时执行**拉黑**（`blocked`，不可恢复，原因对租户管理员可见）。已下线或已拉黑版本会被自动同步跳过，绝不重复发布。
+  - **老实例保留与升级**：默认租户 `upgrade_policy=keep`，老实例在首次启动后将解析版本写入 `resolved_agent_versions` 并在后续重启时保留（除非版本被下线/拉黑或被提高的下限排除）；租户管理员可在「智能体 → 版本」抽屉配置租户范围、切换 `keep` / `follow_latest` 或执行「批量升级老实例」，实例详情页也支持按单个或全部 Agent 一键升级（下次启动生效）。
 - **10 驱动智能体目录（D-131）**：平台内置目录涵盖 10 个智能体驱动（7 个在标准 Runtime 镜像默认预装，3 个按需安装；完整清单与默认启用状态见 [arch-capabilities.md](arch-capabilities.md)）。超级管理员可在平台层控制全局个人订阅登录开关（`allow_personal_provider_login`，默认关）与全局禁用列表；租户层默认启用集合由目录基线决定，并可由租户管理员在「智能体资源 → 智能体」中按租户覆盖或审批成员申请。
-- **经审核的 ACP Agent（M6 A1，D-074）：** 目录中标记为"ACP"的条目（如 Qwen Code、Gemini CLI）由平台预置，不能新建；卡片显示 ACP 注册表 id、所需的模型供应商类型与认证方式。ACP 条目默认不自动对新租户开启，由租户管理员按租户启用。
-  - 添加 ACP 版本时必须固定制品：**npm 包**填写 `<包名>@<版本>`（默认取条目的包名加版本号，不接受范围或标签）与 npm registry 的 `dist.integrity`（`sha512-…`）；**二进制**按 `linux-x64` / `linux-arm64` 填写 https 下载地址、必填的 sha256 与压缩包内的命令相对路径。内置 Agent 不接受制品。
-  - 实例启动时由 og-init 按固定的制品安装（npm 先校验 `dist.integrity` 再 `--ignore-scripts` 安装；binary 校验 sha256），不在镜像中预装。只有登记时 `features` 含对应能力的 Runtime 版本会下发该 Agent（镜像带有包装脚本与系统级设置）。
+- **经审核的 ACP Agent（M6 A1，D-074）：** 目录中标记为"ACP"的条目（如 Qwen Code、Gemini CLI）由平台预置，不能新建；标签页显示 ACP 注册表 id、所需的模型供应商类型与认证方式。ACP 条目默认不自动对新租户开启，由租户管理员按租户启用。
+  - 添加 ACP 版本时必须固定制品：**npm 包**填写 `<包名>@<版本>`（默认取条目的包名加版本号，不接受范围或标签）与 npm registry 的 `dist.integrity`（`sha512-…`）；**二进制**按 `linux-x64` / `linux-arm64` 填写 https 下载地址、必填的 sha256 与压缩包内的命令相对路径。内置 Agent 在 `managed` 模式下也支持附带通道 C 安装包（自动同步会自动填充主包与平台依赖摘要）。
+  - 实例启动时由 og-init 按固定的制品安装（npm 先校验主包与平台可选依赖 `dist.integrity` 再 `--ignore-scripts --omit=optional` 安装；binary 校验 sha256），不在镜像中预装。只有登记时 `features` 含对应能力的 Runtime 版本会下发该 Agent（镜像带有包装脚本与系统级设置）。
   - npm 源默认 `https://registry.npmjs.org/`，可用部署配置 `OPENGENT_AGENTS__NPM_REGISTRY`（`agents.npm_registry`，必须是 https）改为内网或国内镜像；租户的出站预设"Agent 制品"按它放行。
   - Gemini CLI 需要 `gemini` 模型供应商类型，未配置前即使租户启用也不会在实例中下发模型。
-- 版本流程：**添加版本**（待验证）→ **标记为已验证** → **发布到稳定 / Beta 渠道**；不再推荐时**弃用**；有安全问题时**拉黑**并填写原因（原因对租户管理员可见）。
-- **制品（Agent Package，PRD §9.3）：** 内置 Agent 的版本行有"制品"列，按平台（`linux-x64`、`linux-arm64`）显示状态（等待拉取、拉取中、可用、失败）、大小与 SHA-256 前缀，失败时显示原因。
-  - **拉取制品**（行菜单）：平台在控制面进程内从 npm 源（部署配置 `OPENGENT_AGENTS__NPM_REGISTRY`，与 ACP 制品相同）下载主包和匹配平台的依赖，逐个校验 `dist.integrity`，不执行安装脚本，打包为 tar.gz 后按 SHA-256 存入对象存储。拉取在后台进行，页面每 5 秒刷新；失败自动重试，3 次后显示"失败"，可再次拉取。**重新拉取全部制品**会覆盖已就绪的平台。只支持 npm 来源的 Agent（Claude Code、Codex、OpenCode）。
-  - **上传制品…**：用于离线环境或没有 npm 来源的 Agent（例如 Cursor）。上传一个 tar.gz（不超过 1 GiB），根目录需要 `opengent-package.json` 清单（`format` 为 1，`agent`、`version`、`platform` 与所选版本和平台一致，`entry` 是入口命令的相对路径）和可执行的入口文件；不能包含绝对路径、`..`、越出目录的链接、硬链接或设备文件。同平台已有的制品会被替换。
-  - 拉黑的版本不能拉取或上传；没有配置对象存储时两项操作都返回"服务不可用"。拉取、上传与后台任务的结果都写审计（`fetchAgentArtifacts`、`uploadAgentArtifact`、`agentArtifactReady` / `agentArtifactFailed`）。
-- **Agent CLI 来源**（Agent 目录页顶部的卡片）：
-  - **Runtime 镜像（预装）**（默认）：实例使用 Runtime 镜像中预装的 Agent CLI，Agent 目录只记录版本。
-  - **制品（按版本挂载）**：实例启动、唤醒、重启时，按租户为每个内置 Agent 选的固定版本或通道（"Agent 版本"页）挂载已就绪的制品。只在 Docker 与 SSH 机器上，并且实例的 Runtime 版本要声明能力"Agent 制品"（`agent-packages`，镜像带有新的包装脚本）。没有发布版本、版本与 Runtime 不兼容（版本的"兼容 Runtime"与 Runtime 的"兼容 Agent 范围"）、制品未拉取、节点下载失败或在"启动时等待下载"的时间内没下载完时，该 Agent 使用镜像中的版本，不影响启动；除"没有发布版本"（平台没有为这个 Agent 发布任何版本、租户也没有固定版本，静默使用镜像版本）外，成员的实例事件中出现提示。Kubernetes 与沙箱平台上的实例总是使用镜像中的版本。
-  - **发布版本时自动拉取制品**（默认关）：发布到通道时，还没有就绪制品的平台自动开始拉取。
-  - **启动时等待下载**：机器上还没有缓存时，"有限等待"（默认，180 秒，可改为 10–1800 秒）超时后本次使用镜像中的版本、下载在后台继续；"一直等到下载完成"让机器上的第一个实例多等几分钟（仍受部署配置 `lifecycle.ensure_timeout`，默认 15 分钟，约束，超出时启动失败）；"从不等待"只挂载已缓存的制品，总是下次启动生效。
-  - **只允许拉取已验证的版本**（默认关）：打开后只有已验证、已发布或已弃用的版本可以拉取或上传制品。
-  - **允许租户覆盖 Agent CLI 来源**（默认关）：打开后租户管理员可以在"Agent 版本"页为本租户选择"Runtime 镜像"或"制品"；关闭后租户的选择保留但不生效。
-  - **不兼容时回退到通道中兼容的版本**（默认关）：版本与实例的 Runtime 不兼容时，改用通道中满足约束的最新发布版本，而不是镜像中的版本加提示。租户可以覆盖。
-  - **镜像结构不合规时启动失败**（默认关）：SSH 机器上，自定义镜像的目录结构让制品挂载点越出镜像（例如 `/opt` 链接到镜像之外）时让启动失败；默认跳过该制品、使用镜像中的版本。Docker 机器不受影响。
-  - **删除对象存储中不再引用的制品**（默认关）：每 6 小时一次的任务删除重新拉取或重新上传后不再被任何版本引用的制品对象；正在上传或拉取、24 小时内写入、不再引用不满 24 小时的对象保留。每次删除写系统审计 `collectAgentArtifactObjects`。
-  - 修改写审计（`updateAgentPackageSettings`），在实例下次启动、唤醒或重启时生效（只拉取已验证的版本、删除不再引用的制品立即生效）。
-  - 部署配置（不在界面中）：制品下载地址的有效期 `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`（默认沿用 `objectstore.presign_ttl`）；拉取时允许的 tarball 主机 `OPENGENT_AGENTS__NPM_TARBALL_HOSTS`（默认不限制）。节点配置：复用缓存前重新校验 `OPENGENT_NODE_AGENT_PACKAGE_REVERIFY=1`（默认关）。见 `arch-platform.md`"Agent 制品"。
-  - 部署没有配置对象存储时不能改为"制品"（保存时提示"部署没有配置对象存储"，`OBJECT_STORAGE_NOT_CONFIGURED`）；已经是"制品"而之后去掉了对象存储时，卡片上方提示"开关没有生效"，所有实例使用镜像中的版本。
-  - 切换前先把要用的版本发布到通道并**拉取制品**（或打开自动拉取）：开关为"制品"时，已发布但没有就绪制品的 Agent 每次启动都会给成员发提示（还没有发布任何版本的 Agent 不提示）。2026-10-25 在 amd64 与 arm64 的 Docker、SSH 机器上都通过了真实验收；配置了对象存储的部署建议改为"制品"。默认值仍是"Runtime 镜像"，因为没有对象存储的部署不能使用制品（见 [arch-platform.md](arch-platform.md)）。机器既有 amd64 又有 arm64 时，Runtime 版本要登记多架构镜像（`make runtime-image` 一次只构建一种架构，多架构用 `make runtime-image-multiarch`，见 [ops-deploy-compose.md](ops-deploy-compose.md)）。
+- **旧版制品（仅 `cli_source=package` 模式兼容使用）：** 切换到旧版 `package` 模式或存在历史制品记录时，内置 Agent 版本表格显示"制品"列并支持**拉取制品**与**上传制品…**；部署没有配置对象存储时不能切换到 `package` 模式（`OBJECT_STORAGE_NOT_CONFIGURED`）。部署配置项（`OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL`、`OPENGENT_AGENTS__NPM_TARBALL_HOSTS`、`OPENGENT_NODE_AGENT_PACKAGE_REVERIFY`）见 [arch-platform.md](arch-platform.md)。
 
 ## 租户删除与恢复（M5 T1）
 

@@ -10,6 +10,8 @@
 
 沙箱平台在错误应答中回显请求里的凭据时，平台在写入校验结果、操作记录与日志之前把它们替换为 `[redacted]`：全部 **6 个已注册驱动**（`opensandbox`、`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`）的 API 错误都去掉目标的 API Key；后台执行的启动另外去掉这次带给平台的引导令牌与平台仓库的拉取凭据。
 
+> **目录**：[管理员开关（D-083）](#管理员开关d-083) · [自定义镜像（M7-8）](#自定义镜像m7-8) · [OpenSandbox（自托管）](#opensandbox自托管) · [E2B（E2B 云、E2B Embed）](#e2be2b-云e2b-embed) · [Daytona Cloud（SaaS）](#daytona-cloudsaas) · [Vercel Sandbox（SaaS）](#vercel-sandboxsaas) · [计划内重启的部署配置（M7-5）](#计划内重启的部署配置m7-5) · [公网中继 opengent-relay（D-080）](#公网中继-opengent-relayd-080) · [真实账号验收边界与运维注意](#真实账号验收边界与运维注意)
+
 ## 管理员开关（D-083）
 
 默认值都是确认时的行为，升级后不变；修改都写审计。语义与存储见 `arch-provider.md`"目标设置与平台提供的驱动"。
@@ -119,7 +121,7 @@ OpenSandbox 服务端的要求（Docker 后端）：
 - 启动：沙箱以 `autoPause` 创建（单次运行到期时暂停而不是销毁），元数据 `opengent.instance` 标记实例。模板的启动命令在构建期执行并随快照保存，看不到创建时的变量，因此平台在创建或恢复后经 envd（沙箱内 49983 端口，经平台的沙箱流量入口）以 root 启动 og-init，已在运行时不重复启动。
 - 沙箱流量入口：E2B 云按官方约定推导（`https://sandbox.<域名>`）；自托管平台必须在目标上填写 `sandbox_url`（E2B Embed 为 client-proxy 的 `http://<主机>:3002`）。
 - 传输安全：E2B Embed 只提供 HTTP。`e2b` 目标的 Endpoint 与沙箱流量地址只允许 https，或私有 / 回环 IP 上的 http（平台 API Key 与 envd 令牌不经公网明文传输）。
-- 出站：`denyOut 0.0.0.0/0`，只按 **IP** 放行本次注入实例的注册服务、Tunnel Hub 与凭据代换端点（按目标的平台入口选择，直连或公网中继；E2B 的出站规则不区分端口）。地址是主机名时，控制面在创建沙箱时把它解析为 IPv4 后放行这些地址，并由启动 og-init 的脚本把"IP 主机名"写入沙箱的 `/etc/hosts`（行尾标记 `# opengent-platform`，已有时不改）；解析不出 IPv4 时不创建沙箱（启动失败，日志写明 `has no IPv4 address`）。**不放行任何域名**：E2B 的 allowOut 只要列出域名，平台就自动放行 `8.8.8.8` 的全部流量（DNS 与 DoH，`denyOut` 去不掉），实例可以借公共解析器把数据编码进查询名外传（M7-1 修复，见 `plan-m7-sandbox-drivers.md`"M7-1 实施记录"第 6 点）。因此沙箱内没有可用的 DNS 服务器，Agent 进程的出站一律经 CONNECT 入口由 Gateway 解析。
+- 出站：`denyOut 0.0.0.0/0`，只按 **IP** 放行本次注入实例的注册服务、Tunnel Hub 与凭据代换端点（按目标的平台入口选择，直连或公网中继；E2B 的出站规则不区分端口）。地址是主机名时，控制面在创建沙箱时把它解析为 IPv4 后放行这些地址，并由启动 og-init 的脚本把"IP 主机名"写入沙箱的 `/etc/hosts`（行尾标记 `# opengent-platform`，已有时不改）；解析不出 IPv4 时不创建沙箱（启动失败，日志写明 `has no IPv4 address`）。**不放行任何域名**：E2B 的 allowOut 只要列出域名，平台就自动放行 `8.8.8.8` 的全部流量（DNS 与 DoH，`denyOut` 去不掉），实例可以借公共解析器把数据编码进查询名外传（M7-1 修复，见 [plan-m7-sandbox-drivers.md](../archive/plan-m7-sandbox-drivers.md)"M7-1 实施记录"第 6 点）。因此沙箱内没有可用的 DNS 服务器，Agent 进程的出站一律经 CONNECT 入口由 Gateway 解析。
   - 平台地址的 IP 在沙箱创建之后变化时，已有沙箱连不上平台，需要重建实例（重建前做快照）；用固定 IP 或稳定的负载均衡地址公布平台。
   - 控制面按自己的 DNS 解析：使用内网 DNS（分离解析）时，`tunnel.*_public_addr` 或中继地址应写成公网 IP，或保证控制面解析到公网地址。
   - 此修复之前创建、平台地址为主机名的 E2B 沙箱仍带域名规则（`8.8.8.8` 仍放行），恢复时不重新下发出站规则。处理方式（D-084，确认事项 106）：
@@ -219,7 +221,7 @@ E2B Embed 的主机要求见其文档（KVM、`/dev/net/tun`、内核 ≥ 6.8：
 
 ## Vercel Sandbox（SaaS）
 
-平台以 Vercel REST API（`https://api.vercel.com`，`Authorization: Bearer <Access Token>`，每个请求带 `?teamId=`）管理沙箱，经沙箱的命令接口（`/v2/sandboxes/sessions/{会话}/cmd`）在沙箱内执行命令。接口事实与来源见 `plan-m7-sandbox-drivers.md`"M7-4 实施记录"。
+平台以 Vercel REST API（`https://api.vercel.com`，`Authorization: Bearer <Access Token>`，每个请求带 `?teamId=`）管理沙箱，经沙箱的命令接口（`/v2/sandboxes/sessions/{会话}/cmd`）在沙箱内执行命令。接口事实与来源见 [plan-m7-sandbox-drivers.md](../archive/plan-m7-sandbox-drivers.md)"M7-4 实施记录"。
 
 ### 接入要求
 

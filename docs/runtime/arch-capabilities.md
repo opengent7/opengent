@@ -38,9 +38,11 @@
 
 ### 1.3 MCP 网关代理、工具发现与 `disabled_tools` 执行边界
 
-1. **Gateway 代理模式（`delivery_mode="gateway"`）**：
-   - 真实远程 MCP 凭据（Bearer Token / API Key / 自定义 Headers）停留在 Gateway 内存，**永不下发至实例沙箱**。
-   - 实例侧仅拿到 Gateway 代理地址（`/mcp/{mcp_server_id}`）与实例短期断言凭证（`OG_GATEWAY_MCP_AUTH`）。
+1. **Gateway 代理模式（`delivery_mode="gateway"`，D-126）**：
+   - 真实远程 MCP 凭据（Bearer Token / API Key / 自定义 Headers）停留在 Gateway 内存，**永不下发至实例沙箱**；未声明 `mcp_gateway` 的旧版 Runtime 自动跳过 `gateway` 条目并发出告警，绝不回退明文直连。
+   - 实例侧仅拿到 Gateway 代理地址（`/mcp/{mcp_server_id}`）与受保护占位凭证（`OG_GATEWAY_MCP_AUTH`），经实例回环代理与 mTLS 证书流式转发至 Gateway 代换监听。
+   - **按次鉴权、SSRF 防护与安全 SSE 改写**：Gateway 每次请求实时校验实例证书/运行态、MCP `active` 状态、项目可见性与密钥可用性，本地限流 `429` 使用独立有界上下文落审计；转发上游使用 `egress.GuardPublicTransport`（禁环境代理、禁重定向、禁私网/回环/云元数据与 DNS 重绑定）；SSE 仅接受无编码 / 单一 `identity` / 单一 `gzip`，仅对 `event: endpoint` 做同源校验并改写为绑定 `(instanceID, mcpID, upstreamOrigin, configVersion, rawEscapedPath, query)` 的 HMAC 端点 `/mcp/{mcp_id}/__ep/{sig}...`，普通 `event: message` 零缓冲直通。
+   - **元数据审计账本（遵守 D-076）**：`mcp_proxy_requests`（`FORCE RLS`，保留 30 天）仅记录归属、传输方式、HTTP 方法、结果分类、状态码、耗时与字节数，绝不保存请求/响应正文、工具参数、URL 或请求头明文。
    - 控制面提供只读探测 `POST /api/v1/tenants/{tenant_id}/mcp-servers/{id}:test`，通过标准 JSON-RPC `initialize` → `notifications/initialized` → `tools/list` 发现工具列表（最多返回 `256` 个工具，单条描述清洗截断至 `240` 字符）。
 2. **`disabled_tools` 的强制与尽力边界**：
    - 每个 MCP Server 最多配置 `256` 个禁用工具名（单名 `1..128` 可打印字符）。

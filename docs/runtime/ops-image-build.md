@@ -13,6 +13,8 @@
 - 控制面在派发构建前通过 `go-containerregistry` 从 `full` 镜像无重压缩合成目标架构的变体基座并推送到平台内置仓库 `<namespace>/platform/runtime-variants`，在 `runtime_version_variants` 表按 `(runtime_version_id, variant_key, platform)` 缓存复用，后续构建直接命中缓存并作为完整平台基座进入构建、校验、Trivy 扫描与配额计量（不占用租户配额，不触发基础层扫描阻断，且与标准版逐字节共享层 digest）。
 - 升级注意：提交 Spec v2（含 `providers`）前须先将 `server`、`gateway`、`node` 与 `operator` 同步升级到支持 Spec v2 的版本，否则旧版构建机重新渲染规范时会因未知字段拒绝。
 
+> **目录**：[前提](#前提) · [登记构建机](#登记构建机) · [一次构建在构建机上做什么](#一次构建在构建机上做什么) · [漏洞库](#漏洞库) · [扫描策略与判定](#扫描策略与判定) · [在线验证（D-070 泛化）](#在线验证d-070-泛化) · [发布](#发布) · [实例使用自定义镜像（CI5）](#实例使用自定义镜像ci5) · [节点侧镜像回收（CI5）](#节点侧镜像回收ci5) · [管理开关](#管理开关) · [存储配额、计量与回收](#存储配额计量与回收) · [K8s / K3s 构建机（CI7a）](#k8s--k3s-构建机ci7a) · [日志、取消与超时](#日志取消与超时) · [排障](#排障)
+
 ## 前提
 
 - 部署配置：`OPENGENT_IMAGE_BUILD__ENABLED=true`，并启用平台内置仓库（`OPENGENT_REGISTRY__ENABLED=true`，见 `ops-deploy-compose.md`"平台内置镜像仓库"）。两者缺一时构建服务视为关闭，`:build` 返回 503 `BUILD_SERVICE_UNAVAILABLE`（只开启构建、没有仓库时控制面启动日志有警告）。

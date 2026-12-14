@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 118fece6；D-144 M0–M5 与真实 3 节点 k3s + Docker 20/20 Gate B 矩阵收口，默认 `promotion_requires` 切至 `["selfcheck", "gate_b"]` 并将 `plan-verification-harness.md` 归档至 `archive/`）
+> 最后核对：2026-12-14（优化 `decisions.md` 与核心运行时文档，分流归档历史同步/废弃决策与 2026-10 模型网关验收流水，修复事实漂移并补齐大文档目录）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -37,7 +37,7 @@ docs/
 | `design/` | `prd-` | 产品需求设计文档 | `prd-opengent.md` |
 | `design/` | `plan-` | 实施方案（某个功能怎么落地、怎么验收） | `plan-client-instance-environment.md` |
 | `design/` | `research-` | 调研与选型（含 PoC 结论） | `research-t3code-poc.md` |
-| `design/` | — | 决策日志，**全仓库只有一个文件** | `decisions.md` |
+| `design/` | — | 决策日志活跃主卷（历史已废弃与旧同步原文分流至 `archive/decisions-archive.md`） | `decisions.md` |
 | `runtime/` | `spec-` | 契约语义：状态机、错误码、权限矩阵、租户隔离、可配置开关 | `spec-opt-in-switches.md` |
 | `runtime/` | `arch-` | 已实现的技术原理、能力矩阵与关键时序 | `arch-capabilities.md` |
 | `runtime/` | `ops-` | 生产部署、执行目标运维、离线包与构建机手册（给运维） | `ops-deploy-helm.md` |
@@ -59,7 +59,7 @@ docs/
 
 | 状态 | 含义 | 适用 |
 | --- | --- | --- |
-| `草稿` | 编写中或评审中，不可依赖；可加括号，如 `草稿（暂缓，D-099）` | `design/` |
+| `草稿` | 编写中或评审中，不可依赖；可加括号，如 `草稿（待评审）` | `design/` |
 | `进行中` | 已评审通过，正在实施 | `design/plan-*` |
 | `有效` | 内容可信：需求是当前基线，运行时文档和代码一致 | `design/prd-*`、`design/research-*`、`design/decisions.md`、`runtime/` |
 | `已完成` | 方案已经落地 | `archive/` |
@@ -86,7 +86,7 @@ flowchart LR
 
 ## 六、决策日志（`design/decisions.md`）
 
-所有架构与产品技术决策写在同一个文件里，**只追加不改写**，按编号倒序排列：
+所有现行有效、部分修订或待确认的架构与产品技术决策记录在 `design/decisions.md`，按编号倒序排列；已完全废弃的决策与 D-140 前的常规 T3 Code 上游同步原文收归只读分卷 `archive/decisions-archive.md`，全部 `D-xxx` 编号跨卷全局唯一、永不复用：
 
 ```markdown
 ## D-003 控制面数据访问使用 sqlc + pgx，不使用 ORM（2026-10-10，有效）
@@ -97,7 +97,9 @@ flowchart LR
 - 影响：……
 ```
 
-推翻或部分修订某个决策时，追加一条新决策，并把旧条目标题里的状态改为 `已废弃，见 D-xxx` 或 `部分修订，见 D-xxx`。`AGENTS.md` 写规则（"用什么"），`decisions.md` 写理由（"为什么"），两边不重复正文。自 D-140 起，常规无架构或跨仓边界变化的 T3 Code 上游基线同步记录在 `runtime/dev-t3code-sync.md` 台账与 gitlink 提交模板中，不再占 `D-xxx` 编号。
+- **双向状态回链**：推翻、部分修订或扩展旧决策时，追加新条目并**同时**更新旧条目标题中的状态（如 `已废弃，见 D-xxx`、`部分修订，见 D-xxx` 或 `扩展见 D-xxx`），避免读者误把旧条款当作现行基线；完全废弃的条目可定期迁入 `archive/decisions-archive.md` 并在主卷文末保留索引行。
+- **职责边界与篇幅纪律**：`AGENTS.md` 写规则（"用什么"），`decisions.md` 写决策与理由（"为什么 / 放弃了什么"），具体实现细则、故障排障与回滚操作沉淀至 `docs/runtime/`，分期实施方案先写 `docs/design/plan-*`；避免在单条 ADR 中堆叠源码级逐轮代码审查流水或超长单行段落（`scripts/check-doc-links.mjs` 对超长单行与超大条目输出非阻断告警）。
+- **同步日志分流**：自 D-140 起，常规无架构或跨仓边界变化的 T3 Code 上游基线同步记录在 `runtime/dev-t3code-sync.md` 台账与 gitlink 提交模板中，不再占 `D-xxx` 编号。
 
 ## 七、文档索引
 
@@ -110,7 +112,7 @@ flowchart LR
 | [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 进行中（G1–G4 已落地，D-145） | 模型网关原生订阅账户（ChatGPT & GitHub Copilot，D-096 / D-145）：双层 D-129 开关、设备码与 PKCE 回调登录、令牌刷新与撤销、额度窗口路由与订阅内计费 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
-| [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加；顶部附核心有效决策速查表） |
+| [decisions.md](design/decisions.md) | 有效 | 技术决策日志活跃主卷（D-001 起按编号倒序，顶部附按域速查与待确认汇总；已废弃及 D-140 前常规 T3 同步原文见 [archive/decisions-archive.md](archive/decisions-archive.md)） |
 
 ### runtime/
 
@@ -150,11 +152,12 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
+| [decisions-archive.md](archive/decisions-archive.md) | 已完成 | 技术决策日志只读历史分卷：收纳从 `design/decisions.md` 分流的 6 条已废弃决策与 20 条 D-140 前常规 T3 Code 基线同步原文（全部 `D-xxx` 编号全局唯一保留） |
 | [plan-verification-harness.md](archive/plan-verification-harness.md) | 已完成 | 7 层验证体系与双循环产品推进计划（D-144，M0–M5 + Track C）：三裁决分离、`data_class=ephemeral`、Replay Gate B（默认 `promotion_requires=["selfcheck", "gate_b"]`，3 节点 k3s + Docker 20/20 PASS）、Eval 异步闭环/Admin Web/三层采集与 `#31` 租户审批（有效内容已沉淀至 `runtime/` 与 `.agents/skills/opengent-harness/`） |
 | [plan-api-and-data-model.md](archive/plan-api-and-data-model.md) | 已完成 | 初版平台 API、Gateway 代理、隧道协议与数据模型设计（从 PRD v1.18 拆出；现行契约见 `openapi.yaml`、`server/proto/` 与迁移 SQL） |
 | [plan-execution-runtime.md](archive/plan-execution-runtime.md) | 已完成 | 初版 Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（有效内容已沉淀至 `runtime/arch-platform.md` / `arch-provider.md` / `arch-capabilities.md`） |
 | [plan-runtime-provider-catalog.md](archive/plan-runtime-provider-catalog.md) | 已完成 | Runtime 镜像自描述自动登记、核心 CLI 分层预装（`opencode` / `pi` / `antigravity`）、通道收敛与统一声明式 T3 Provider 策略（D-131；Phase 0–4 全部收口并沉淀至 `runtime/arch-capabilities.md`） |
-| [acceptance-logs-2026-10.md](archive/acceptance-logs-2026-10.md) | 已完成 | 2026-10 公网中继、沙箱免费账号/出站红线及桌面端 macOS x64 / Windows x64 历史真实验收流水记录（从 `ops-sandbox-target.md` 与 `dev-desktop-release.md` 归档迁入） |
+| [acceptance-logs-2026-10.md](archive/acceptance-logs-2026-10.md) | 已完成 | 2026-10 公网中继、沙箱免费账号/出站红线、模型网关续接/外部后端及桌面端 macOS x64 / Windows x64 历史真实验收流水记录（从 `ops-sandbox-target.md`、`arch-model-gateway.md` 与 `dev-desktop-release.md` 归档迁入） |
 | [prd-opengent-overview.html](archive/prd-opengent-overview.html) | 已废弃 | 早期单文件 HTML 需求概览页（v1.18 历史快照，已归档下线；系统概览见根目录 `README.md` 与 `runtime/arch-platform.md`） |
 | [plan-admin-web-console.md](archive/plan-admin-web-console.md) | 已完成 | Admin Web 控制台布局、租户区 6 组导航与平台/租户双层概览（PRD v1.43） |
 | [plan-m6-p2.md](archive/plan-m6-p2.md) | 已完成 | M6 执行计划：P2 功能设计与验收记录；未做项与保留待办见 D-100 / D-142 |
