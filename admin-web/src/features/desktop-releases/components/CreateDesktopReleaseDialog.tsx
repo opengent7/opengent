@@ -34,6 +34,11 @@ const IDENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SHA256_RE = /^[A-Fa-f0-9]{64}$/;
 const CHANNELS: readonly Channel[] = ["stable", "beta"];
 const PLATFORMS: readonly Platform[] = ["mac", "win", "linux"];
+const ARCHES_BY_PLATFORM: Record<Platform, readonly string[]> = {
+  mac: ["arm64", "x64", "universal"],
+  win: ["x64", "arm64", "ia32"],
+  linux: ["x64", "arm64", "armv7l"],
+};
 
 export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation(["platform", "common"]);
@@ -159,7 +164,17 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
                     value: p,
                     label: t(`platform:desktop.platforms.${p}`),
                   }))}
-                  onChange={(v) => setPlatform(v as Platform)}
+                  onChange={(v) => {
+                    const next = v as Platform;
+                    setPlatform(next);
+                    // 仅当当前架构是上一个平台的预设值、且新平台不支持时才替换；手工填写的值保持不变。
+                    if (
+                      ARCHES_BY_PLATFORM[platform].includes(arch) &&
+                      !ARCHES_BY_PLATFORM[next].includes(arch)
+                    ) {
+                      setArch(ARCHES_BY_PLATFORM[next][0]!);
+                    }
+                  }}
                 />
               </Field>
               <Field data-invalid={submitted && !archValid}>
@@ -167,11 +182,17 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
                 <Input
                   id="dr-arch"
                   className="font-mono"
-                  placeholder="arm64"
+                  list="dr-arch-suggestions"
+                  placeholder={ARCHES_BY_PLATFORM[platform][0]}
                   aria-invalid={submitted && !archValid}
                   value={arch}
                   onChange={(e) => setArch(e.target.value)}
                 />
+                <datalist id="dr-arch-suggestions">
+                  {ARCHES_BY_PLATFORM[platform].map((a) => (
+                    <option key={a} value={a} />
+                  ))}
+                </datalist>
                 {submitted && !archValid ? (
                   <FieldError>{t("platform:desktop.validation.arch")}</FieldError>
                 ) : null}
@@ -182,7 +203,7 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
               <Input
                 id="dr-sha256"
                 className="font-mono text-xs"
-                placeholder="64 hex"
+                placeholder={t("platform:desktop.sha256Placeholder")}
                 aria-invalid={submitted && !sha256Valid}
                 value={sha256}
                 onChange={(e) => setSha256(e.target.value)}

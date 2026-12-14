@@ -1,12 +1,15 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   BotIcon,
   InfoIcon,
   MoreHorizontalIcon,
+  PencilIcon,
   PlusIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
+  SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -16,7 +19,9 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -25,6 +30,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -41,6 +47,7 @@ import {
   Field,
   FieldContent,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
 } from "~/components/ui/field";
@@ -75,6 +82,7 @@ import {
 } from "~/features/platform/components/RuntimeCliOverridesSection";
 import { UploadArtifactDialog } from "~/features/platform/components/UploadArtifactDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -160,6 +168,7 @@ export function AgentCatalogPage({ selectedAgent, onSelectAgent }: AgentCatalogP
                 key={a.key}
                 agent={a}
                 defaultRuntime={defaultRuntime}
+                runtimes={runtimes.data?.items ?? []}
                 cliSource={packageSettings.data?.cli_source ?? "image"}
               />
             </TabsContent>
@@ -186,7 +195,6 @@ function AgentCliDeliveryCard({
     mutationFn: (cli_source: CliSource) =>
       api.platform.updateAgentPackageSettings({
         body: {
-          ...settings,
           cli_source,
           auto_fetch_on_publish: settings?.auto_fetch_on_publish ?? false,
         },
@@ -224,9 +232,23 @@ function AgentCliDeliveryCard({
         {error ? (
           <ErrorAlert error={error} onRetry={onRetry} />
         ) : (
-          <p className="text-xs text-muted-foreground">
-            {t(`platform:agents.cliSource.help.${mode}`)}
-          </p>
+          <>
+            <p className="text-xs text-muted-foreground">
+              {t(`platform:agents.cliSource.help.${mode}`)}
+            </p>
+            {settings?.effective === false ? (
+              <Alert variant="destructive" data-testid="agent-cli-source-ineffective">
+                <TriangleAlertIcon />
+                <AlertDescription>
+                  {settings.ineffective_reason === "object_storage_not_configured"
+                    ? t("platform:agents.cliSource.ineffective.object_storage_not_configured")
+                    : t("platform:agents.cliSource.ineffective.generic", {
+                        reason: settings.ineffective_reason ?? "",
+                      })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+          </>
         )}
       </CardContent>
     </Card>
@@ -236,17 +258,22 @@ function AgentCliDeliveryCard({
 function AgentTabPanel({
   agent,
   defaultRuntime,
+  runtimes,
   cliSource,
 }: {
   agent: Agent;
   defaultRuntime?: Runtime;
+  runtimes: Runtime[];
   cliSource: CliSource;
 }) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "agents", "common"]);
+  const { t } = useTranslation(["platform", "agents", "common", "status"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
   const [draftRange, setDraftRange] = useState(agent.version_policy?.range ?? "");
+  const [statusFilter, setStatusFilter] = useState<Version["status"] | undefined>();
+  const [channelFilter, setChannelFilter] = useState<"stable" | "beta" | undefined>();
   const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [blocking, setBlocking] = useState<Version | null>(null);
   const [uploading, setUploading] = useState<Version | null>(null);
   const [confirming, setConfirming] = useState<{
@@ -344,17 +371,7 @@ function AgentTabPanel({
       header: t("agents:fields.status"),
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
-          <Badge
-            variant={
-              row.original.status === "blocked"
-                ? "destructive"
-                : row.original.status === "published"
-                  ? "default"
-                  : "secondary"
-            }
-          >
-            {t(`agents:statuses.${row.original.status}`)}
-          </Badge>
+          <StatusBadge kind="agentVersion" status={row.original.status} className="w-fit" />
           {row.original.blocked_reason ? (
             <span className="text-xs text-muted-foreground">{row.original.blocked_reason}</span>
           ) : null}
@@ -523,15 +540,21 @@ function AgentTabPanel({
                 : t("platform:agents.executable", { executable: agent.executable })}
             </CardDescription>
           </div>
-          {acp ? (
-            <span className="text-xs text-muted-foreground">
-              {t("platform:agents.acpTenantEnable")}
-            </span>
-          ) : preinstalledVersion ? (
-            <Badge variant="outline" className="font-mono">
-              {preinstalledVersion}
-            </Badge>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {acp ? (
+              <span className="text-xs text-muted-foreground">
+                {t("platform:agents.acpTenantEnable")}
+              </span>
+            ) : preinstalledVersion ? (
+              <Badge variant="outline" className="font-mono">
+                {preinstalledVersion}
+              </Badge>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => setRenaming(true)}>
+              <PencilIcon data-icon="inline-start" />
+              {t("platform:agents.rename.action")}
+            </Button>
+          </div>
         </CardHeader>
         {!acp ? (
           <CardContent>
@@ -565,18 +588,95 @@ function AgentTabPanel({
         <CardContent className="pt-6">
           <DataTable
             columns={columns}
-            data={versionItems}
+            data={
+              versionItems
+                ? versionItems.filter((v) => {
+                    if (statusFilter && v.status !== statusFilter) return false;
+                    if (channelFilter && v.channel !== channelFilter) return false;
+                    return true;
+                  })
+                : undefined
+            }
             isPending={versions.isPending}
             error={versions.error}
             onRetry={() => void versions.refetch()}
             getRowId={(v) => v.id}
             toolbar={
-              <Button size="sm" onClick={() => setAdding(true)}>
-                <PlusIcon data-icon="inline-start" />
-                {t("platform:agents.addVersion")}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterSelect
+                  label={t("agents:fields.status")}
+                  allLabel={t("platform:agents.allStatuses")}
+                  value={statusFilter}
+                  options={(
+                    [
+                      "discovered",
+                      "testing",
+                      "verified",
+                      "published",
+                      "deprecated",
+                      "blocked",
+                    ] as const
+                  ).map((s) => ({ value: s, label: t(`status:agentVersion.${s}`) }))}
+                  onChange={(v) => setStatusFilter(v as Version["status"] | undefined)}
+                />
+                <FilterSelect
+                  label={t("agents:fields.channel")}
+                  allLabel={t("platform:agents.allChannels")}
+                  value={channelFilter}
+                  options={(["stable", "beta"] as const).map((c) => ({
+                    value: c,
+                    label: t(`agents:channels.${c}`),
+                  }))}
+                  onChange={(v) => setChannelFilter(v as "stable" | "beta" | undefined)}
+                />
+                {statusFilter || channelFilter ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setStatusFilter(undefined);
+                      setChannelFilter(undefined);
+                    }}
+                  >
+                    <RotateCcwIcon data-icon="inline-start" />
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ) : null}
+                <Button size="sm" onClick={() => setAdding(true)}>
+                  <PlusIcon data-icon="inline-start" />
+                  {t("platform:agents.addVersion")}
+                </Button>
+              </div>
             }
-            empty={{ icon: BotIcon, title: t("agents:noVersions") }}
+            empty={
+              statusFilter || channelFilter
+                ? {
+                    icon: SearchIcon,
+                    title: t("common:table.noMatch"),
+                    action: (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setStatusFilter(undefined);
+                          setChannelFilter(undefined);
+                        }}
+                      >
+                        {t("common:actions.resetFilters")}
+                      </Button>
+                    ),
+                  }
+                : {
+                    icon: BotIcon,
+                    title: t("agents:noVersions"),
+                    action: (
+                      <Button size="sm" onClick={() => setAdding(true)}>
+                        <PlusIcon data-icon="inline-start" />
+                        {t("platform:agents.emptyAction")}
+                      </Button>
+                    ),
+                  }
+            }
           />
         </CardContent>
       </Card>
@@ -589,6 +689,7 @@ function AgentTabPanel({
               title={t("platform:agents.overrides.title")}
               description={t("platform:agents.overrides.description")}
               invalidateKeys={[catalogKeys.resolutionPreviewAll(agent.key)]}
+              npmPackage={agent.npm_package ?? null}
             />
           </CardContent>
         </Card>
@@ -614,9 +715,13 @@ function AgentTabPanel({
           onConfirm={() => op.mutateAsync(confirming)}
         />
       ) : null}
+      {renaming ? (
+        <EditAgentDisplayNameDialog agent={agent} onClose={() => setRenaming(false)} />
+      ) : null}
       {adding ? (
         <AddVersionDialog
           agent={agent}
+          runtimes={runtimes}
           defaultAttachPackages={cliSource === "managed"}
           onClose={() => setAdding(false)}
         />
@@ -640,6 +745,91 @@ function AgentTabPanel({
         />
       ) : null}
     </div>
+  );
+}
+
+function EditAgentDisplayNameDialog({ agent, onClose }: { agent: Agent; onClose: () => void }) {
+  const { t } = useTranslation(["platform", "common"]);
+  const [name, setName] = useState(agent.display_name);
+  const [touched, setTouched] = useState(false);
+  const trimmed = name.trim();
+  const runeCount = Array.from(trimmed).length;
+  const valid = runeCount >= 1 && runeCount <= 100;
+  const invalid = touched && !valid;
+  const changed = trimmed !== agent.display_name;
+
+  const save = useApiMutation({
+    mutationFn: () =>
+      api.agents.update({
+        path: { agent: agent.key },
+        body: { display_name: trimmed },
+      }),
+    invalidate: [catalogKeys.agents()],
+    success: t("platform:agents.rename.saved", { name: trimmed }),
+    toastError: false,
+    onSuccess: onClose,
+  });
+
+  const guard = useDirtyGuard({
+    dirty: name !== agent.display_name,
+    blocked: save.isPending,
+    onClose,
+  });
+
+  return (
+    <Dialog open onOpenChange={guard.onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("platform:agents.rename.title")}</DialogTitle>
+          <DialogDescription>
+            {t("platform:agents.rename.description", { key: agent.key })}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            setTouched(true);
+            if (valid && changed && !save.isPending) save.mutate(undefined);
+          }}
+        >
+          <FieldGroup>
+            {save.error ? <ErrorAlert error={save.error} /> : null}
+            <Field data-invalid={invalid}>
+              <FieldLabel htmlFor="agent-display-name">
+                {t("platform:agents.rename.label")}
+              </FieldLabel>
+              <Input
+                id="agent-display-name"
+                aria-invalid={invalid}
+                value={name}
+                disabled={save.isPending}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setTouched(true);
+                }}
+                onBlur={() => setTouched(true)}
+              />
+              {invalid ? <FieldError>{t("platform:agents.rename.invalid")}</FieldError> : null}
+            </Field>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={save.isPending}
+                onClick={guard.requestClose}
+              >
+                {t("common:actions.cancel")}
+              </Button>
+              <Button type="submit" disabled={!valid || !changed || save.isPending}>
+                {save.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("common:actions.save")}
+              </Button>
+            </DialogFooter>
+          </FieldGroup>
+        </form>
+      </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
+    </Dialog>
   );
 }
 
@@ -805,7 +995,7 @@ function AgentVersionPolicyCard({
 
 function AgentResolutionPreviewCard({ agent, draftRange }: { agent: Agent; draftRange: string }) {
   const { t } = useTranslation(["platform", "agents"]);
-  const trimmed = draftRange.trim();
+  const trimmed = useDebouncedValue(draftRange.trim(), 300);
   const preview = useQuery(agentResolutionPreviewQuery(agent.key, trimmed));
   const data = preview.data;
 
@@ -940,14 +1130,17 @@ const EMPTY_ROW: BinaryRow = { url: "", sha256: "", command: "" };
 
 function AddVersionDialog({
   agent,
+  runtimes,
   defaultAttachPackages,
   onClose,
 }: {
   agent: Agent;
+  runtimes: Runtime[];
   defaultAttachPackages: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation(["platform", "agents", "common"]);
+  const queryClient = useQueryClient();
   const acp = agent.kind === "acp";
   const npmPackage = agent.acp?.npm_package ?? agent.npm_package;
   const [version, setVersion] = useState("");
@@ -956,14 +1149,20 @@ function AddVersionDialog({
   const [attachPackages, setAttachPackages] = useState(acp || defaultAttachPackages);
   const [dist, setDist] = useState<PackagesForm["kind"]>(npmPackage ? "npm" : "binary");
   const [npm, setNpm] = useState("");
+  const [npmTouched, setNpmTouched] = useState(false);
   const [integrity, setIntegrity] = useState("");
   const [binary, setBinary] = useState<Record<BinaryPlatform, BinaryRow>>({
     "linux-x64": EMPTY_ROW,
     "linux-arm64": EMPTY_ROW,
   });
+  const [stepDone, setStepDone] = useState<{
+    version: string;
+    created: boolean;
+    verified: boolean;
+  } | null>(null);
 
   const validVersion = version.length > 0 && version.length <= 64 && SEMVER_RE.test(version);
-  const npmSpec = npm || (npmPackage && version ? `${npmPackage}@${version}` : "");
+  const npmSpec = npmTouched ? npm : npmPackage && version ? `${npmPackage}@${version}` : npm;
   const includePackages = acp || attachPackages;
   const packages = includePackages
     ? buildPackages(
@@ -972,28 +1171,51 @@ function AddVersionDialog({
         npmPackage,
       )
     : undefined;
+  const hasPackageInput =
+    npmTouched ||
+    integrity !== "" ||
+    BINARY_PLATFORMS.some(
+      (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+    );
   const valid = validVersion && (packages === undefined || packages.ok);
   const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, value: string) =>
     setBinary((b) => ({ ...b, [platform]: { ...b[platform], [field]: value.trim() } }));
 
+  const invalidateVersionViews = () => {
+    void queryClient.invalidateQueries({ queryKey: catalogKeys.versions(agent.key) });
+    void queryClient.invalidateQueries({ queryKey: catalogKeys.resolutionPreviewAll(agent.key) });
+  };
+
   const add = useApiMutation({
     mutationFn: async () => {
-      const created = await api.agents.createVersion({
-        path: { agent: agent.key },
-        body: {
-          version,
-          compatible_runtime: runtime || undefined,
-          packages: packages?.ok ? packages.value : undefined,
-        },
-      });
+      let progress = stepDone?.created ? stepDone : { version, created: false, verified: false };
+      if (!progress.created) {
+        await api.agents.createVersion({
+          path: { agent: agent.key },
+          body: {
+            version: progress.version,
+            compatible_runtime: runtime || undefined,
+            packages: packages?.ok ? packages.value : undefined,
+          },
+        });
+        progress = { ...progress, created: true };
+        setStepDone(progress);
+        invalidateVersionViews();
+      }
       if (!acp && publishStable) {
-        await api.agents.verifyVersion({ path: { agent: agent.key, version } });
+        if (!progress.verified) {
+          await api.agents.verifyVersion({
+            path: { agent: agent.key, version: progress.version },
+          });
+          progress = { ...progress, verified: true };
+          setStepDone(progress);
+          invalidateVersionViews();
+        }
         await api.agents.publishVersion({
-          path: { agent: agent.key, version },
+          path: { agent: agent.key, version: progress.version },
           body: { channel: "stable" },
         });
       }
-      return created;
     },
     invalidate: [catalogKeys.versions(agent.key), catalogKeys.resolutionPreviewAll(agent.key)],
     success:
@@ -1003,14 +1225,22 @@ function AddVersionDialog({
     onSuccess: onClose,
   });
 
+  const runtimeOptions = runtimes
+    .filter((r) => r.status === "published" || r.status === "testing")
+    .map((r) => `>=${r.version.replace(/^v/, "")}`);
+  const runtimeListId = `agent-runtime-list-${agent.key}`;
+
+  const creationLocked = Boolean(stepDone?.created);
+  const fieldsDisabled = creationLocked || add.isPending;
   const dirty =
-    version !== "" ||
-    runtime !== "" ||
-    npm !== "" ||
-    integrity !== "" ||
-    BINARY_PLATFORMS.some(
-      (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
-    );
+    !creationLocked &&
+    (version !== "" ||
+      runtime !== "" ||
+      npm !== "" ||
+      integrity !== "" ||
+      BINARY_PLATFORMS.some(
+        (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+      ));
   const guard = useDirtyGuard({ dirty, blocked: add.isPending, onClose });
 
   return (
@@ -1029,12 +1259,23 @@ function AddVersionDialog({
         </DialogHeader>
         <FieldGroup>
           {add.error ? <ErrorAlert error={add.error} /> : null}
+          {creationLocked ? (
+            <Alert>
+              <InfoIcon />
+              <AlertDescription>
+                {stepDone?.verified
+                  ? t("platform:agents.retryPublishNotice", { version: stepDone.version })
+                  : t("platform:agents.retryVerifyPublishNotice", { version: stepDone?.version })}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <Field data-invalid={version !== "" && !validVersion}>
             <FieldLabel htmlFor="agent-version">{t("agents:fields.version")}</FieldLabel>
             <Input
               id="agent-version"
               className="font-mono"
               placeholder="2.1.340"
+              disabled={fieldsDisabled}
               value={version}
               onChange={(e) => setVersion(e.target.value.trim())}
             />
@@ -1046,11 +1287,20 @@ function AddVersionDialog({
             <FieldLabel htmlFor="agent-runtime">{t("agents:fields.runtime")}</FieldLabel>
             <Input
               id="agent-runtime"
+              list={runtimeOptions.length > 0 ? runtimeListId : undefined}
               className="font-mono"
               placeholder=">=0.3.0"
+              disabled={fieldsDisabled}
               value={runtime}
               onChange={(e) => setRuntime(e.target.value)}
             />
+            {runtimeOptions.length > 0 ? (
+              <datalist id={runtimeListId}>
+                {runtimeOptions.map((opt) => (
+                  <option key={opt} value={opt} />
+                ))}
+              </datalist>
+            ) : null}
             <FieldDescription>{t("platform:agents.runtimeHelp")}</FieldDescription>
           </Field>
           {acp ? null : (
@@ -1058,6 +1308,7 @@ function AddVersionDialog({
               <Field orientation="horizontal">
                 <Checkbox
                   id="agent-publish-stable"
+                  disabled={fieldsDisabled}
                   checked={publishStable}
                   onCheckedChange={(checked) => setPublishStable(checked === true)}
                 />
@@ -1071,6 +1322,7 @@ function AddVersionDialog({
               <Field orientation="horizontal">
                 <Checkbox
                   id="agent-attach-packages"
+                  disabled={fieldsDisabled}
                   checked={attachPackages}
                   onCheckedChange={(checked) => setAttachPackages(checked === true)}
                 />
@@ -1091,6 +1343,7 @@ function AddVersionDialog({
                 <FieldLabel>{t("platform:agents.packages.distribution")}</FieldLabel>
                 <OptionSelect
                   label={t("platform:agents.packages.distribution")}
+                  disabled={fieldsDisabled}
                   value={dist}
                   options={[
                     { value: "npm", label: t("platform:agents.packages.npm") },
@@ -1108,9 +1361,13 @@ function AddVersionDialog({
                     <Input
                       id="agent-npm"
                       className="font-mono"
+                      disabled={fieldsDisabled}
                       placeholder={`${npmPackage ?? "package"}@${version || "x.y.z"}`}
                       value={npmSpec}
-                      onChange={(e) => setNpm(e.target.value.trim())}
+                      onChange={(e) => {
+                        setNpmTouched(true);
+                        setNpm(e.target.value.trim());
+                      }}
                     />
                   </Field>
                   <Field>
@@ -1120,6 +1377,7 @@ function AddVersionDialog({
                     <Input
                       id="agent-integrity"
                       className="font-mono"
+                      disabled={fieldsDisabled}
                       placeholder="sha512-…"
                       value={integrity}
                       onChange={(e) => setIntegrity(e.target.value.trim())}
@@ -1136,6 +1394,7 @@ function AddVersionDialog({
                     <Input
                       id={`agent-bin-${platform}`}
                       className="font-mono"
+                      disabled={fieldsDisabled}
                       placeholder="https://…"
                       aria-label={t("platform:agents.packages.url", { platform })}
                       value={binary[platform].url}
@@ -1143,13 +1402,15 @@ function AddVersionDialog({
                     />
                     <Input
                       className="font-mono"
-                      placeholder="sha256"
+                      disabled={fieldsDisabled}
+                      placeholder={t("platform:agents.packages.sha256Placeholder")}
                       aria-label={t("platform:agents.packages.sha256", { platform })}
                       value={binary[platform].sha256}
                       onChange={(e) => setRow(platform, "sha256", e.target.value)}
                     />
                     <Input
                       className="font-mono"
+                      disabled={fieldsDisabled}
                       placeholder="bin/agent"
                       aria-label={t("platform:agents.packages.command", { platform })}
                       value={binary[platform].command}
@@ -1158,10 +1419,8 @@ function AddVersionDialog({
                   </Field>
                 ))
               )}
-              {packages && !packages.ok && validVersion ? (
-                <p className="text-xs text-muted-foreground">
-                  {t(`platform:agents.packages.errors.${packages.error}`)}
-                </p>
+              {packages && !packages.ok && (validVersion || hasPackageInput) ? (
+                <FieldError>{t(`platform:agents.packages.errors.${packages.error}`)}</FieldError>
               ) : null}
             </>
           ) : null}
@@ -1170,9 +1429,16 @@ function AddVersionDialog({
           <Button variant="outline" disabled={add.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
-          <Button disabled={!valid || add.isPending} onClick={() => add.mutate()}>
+          <Button
+            disabled={(!creationLocked && !valid) || add.isPending}
+            onClick={() => add.mutate()}
+          >
             {add.isPending ? <Spinner data-icon="inline-start" /> : null}
-            {t("common:actions.add")}
+            {creationLocked
+              ? stepDone?.verified
+                ? t("platform:agents.retryPublish")
+                : t("platform:agents.retryVerifyPublish")
+              : t("common:actions.add")}
           </Button>
         </DialogFooter>
       </DialogContent>

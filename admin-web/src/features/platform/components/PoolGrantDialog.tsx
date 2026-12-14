@@ -10,11 +10,12 @@ import { Button } from "~/components/ui/button";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "~/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -35,8 +36,11 @@ type PoolGrantDialogProps = {
 };
 
 export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrantDialogProps) {
-  const { t } = useTranslation(["platform", "common"]);
-  const [targetId, setTargetId] = useState(defaultTargetId ?? targets[0]?.id);
+  const { t } = useTranslation(["platform", "status", "common"]);
+  const [initialTargetId] = useState(
+    () => defaultTargetId ?? targets.find((x) => x.status === "ready")?.id ?? targets[0]?.id,
+  );
+  const [targetId, setTargetId] = useState(initialTargetId);
   const [kind, setKind] = useState<GrantKind>("tenant");
   const [tenantId, setTenantId] = useState<string>();
   const [planId, setPlanId] = useState<string>();
@@ -54,10 +58,13 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
       }),
     invalidate: [platformKeys.poolGrants()],
     success: t("platform:pool.grants.saved"),
+    toastError: false,
     onSuccess: onClose,
   });
+  const targetAvailable = Boolean(targetId && targets.some((x) => x.id === targetId));
+  const targetRemoved = Boolean(targetId && !targetAvailable);
   const loadError = kind === "tenant" ? null : plans.error;
-  const dirty = Boolean(assignee) || targetId !== (defaultTargetId ?? targets[0]?.id);
+  const dirty = Boolean(assignee) || targetId !== initialTargetId;
   const guard = useDirtyGuard({ dirty, blocked: create.isPending, onClose });
 
   return (
@@ -65,18 +72,27 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t("platform:pool.grants.addTitle")}</DialogTitle>
+          <DialogDescription>{t("platform:pool.grants.addDescription")}</DialogDescription>
         </DialogHeader>
         {error ? <ErrorAlert error={error} /> : null}
         {loadError ? <ErrorAlert error={loadError} onRetry={() => void plans.refetch()} /> : null}
         <FieldGroup>
-          <Field>
+          <Field data-invalid={targetRemoved}>
             <FieldLabel>{t("platform:pool.grants.target")}</FieldLabel>
             <OptionSelect
               label={t("platform:pool.grants.target")}
-              value={targetId}
-              options={targets.map((x) => ({ value: x.id, label: x.name }))}
+              value={targetAvailable ? targetId : undefined}
+              placeholder={t("platform:pool.grants.selectTarget")}
+              options={targets.map((x) => ({
+                value: x.id,
+                label:
+                  x.status === "ready" ? x.name : `${x.name} (${t(`status:target.${x.status}`)})`,
+              }))}
               onChange={setTargetId}
             />
+            {targetRemoved ? (
+              <FieldError>{t("platform:pool.grants.targetUnavailable")}</FieldError>
+            ) : null}
           </Field>
           <Field>
             <FieldLabel>{t("platform:pool.grants.kind")}</FieldLabel>
@@ -125,7 +141,7 @@ export function PoolGrantDialog({ targets, defaultTargetId, onClose }: PoolGrant
             {t("common:actions.cancel")}
           </Button>
           <Button
-            disabled={!targetId || !assignee || create.isPending}
+            disabled={!targetAvailable || !assignee || create.isPending}
             onClick={() => {
               setError(null);
               create.mutate(undefined, { onError: setError });

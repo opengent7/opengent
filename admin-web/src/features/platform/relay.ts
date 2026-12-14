@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 
@@ -20,16 +20,27 @@ export const RELAY_CERT_RENEWALS = [
 export const relayKeys = {
   all: ["platform", "relay"] as const,
   settings: () => [...relayKeys.all, "settings"] as const,
-  renewals: () => [...relayKeys.all, "cert-renewals"] as const,
+  renewals: (openOnly?: boolean, cursor?: string) =>
+    openOnly === undefined && cursor === undefined
+      ? ([...relayKeys.all, "cert-renewals"] as const)
+      : ([...relayKeys.all, "cert-renewals", { openOnly, cursor }] as const),
 };
 
 export const relaySettingsQuery = () =>
   queryOptions({ queryKey: relayKeys.settings(), queryFn: () => api.platform.getRelaySettings() });
 
-export const relayRenewalsQuery = () =>
+export const relayRenewalsQuery = (openOnly?: boolean, cursor?: string) =>
   queryOptions({
-    queryKey: relayKeys.renewals(),
-    queryFn: () => api.platform.listRelayCertRenewals({ query: { page_size: 20 } }),
+    queryKey: relayKeys.renewals(openOnly, cursor),
+    queryFn: () =>
+      api.platform.listRelayCertRenewals({
+        query: {
+          page_size: 20,
+          ...(openOnly ? { open_only: true } : {}),
+          ...(cursor ? { page_token: cursor } : {}),
+        },
+      }),
+    placeholderData: keepPreviousData,
   });
 
 export const RENEWAL_EXPIRY_ALERT_MS = 14 * 24 * 60 * 60 * 1000;

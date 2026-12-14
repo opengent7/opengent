@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -18,6 +19,7 @@ import { Input } from "~/components/ui/input";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useRolloutMutations } from "~/features/platform/api";
 import { forceReasonSchema, isVerificationGateError } from "~/features/platform/verification";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Textarea } from "~/components/ui/textarea";
 
@@ -31,11 +33,11 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
   const { t } = useTranslation(["platform", "common"]);
   const mutations = useRolloutMutations();
   const published = versions.filter((rt) => rt.status === "published");
-  const [version, setVersion] = useState(
-    published.find((rt) => rt.is_default)?.id ?? published[0]?.id,
-  );
+  const initialVersion = published.find((rt) => !rt.is_default)?.id ?? published[0]?.id;
+  const initialCanary = rollout ? Math.min(rollout.canary_percent + 10, 100) : 10;
+  const [version, setVersion] = useState(initialVersion);
   const [strategy, setStrategy] = useState<(typeof strategies)[number]>("on_next_start");
-  const [canary, setCanary] = useState(rollout ? Math.min(rollout.canary_percent + 10, 100) : 10);
+  const [canary, setCanary] = useState(initialCanary);
   const [threshold, setThreshold] = useState(20);
   const [gateVersion, setGateVersion] = useState<string>();
   const [reason, setReason] = useState("");
@@ -46,6 +48,15 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
     : published.some((rt) => rt.id === version) &&
       (strategy !== "canary" || (canaryValid && percent.safeParse(threshold).success));
   const mutation = rollout ? mutations.promote : mutations.create;
+  const gateActive = Boolean(!rollout && gateVersion === version && gateVersion);
+  const dirty = rollout
+    ? canary !== initialCanary
+    : version !== initialVersion ||
+      strategy !== "on_next_start" ||
+      canary !== 10 ||
+      threshold !== 20 ||
+      reason !== "";
+  const guard = useDirtyGuard({ dirty, blocked: mutation.isPending, onClose });
   const submit = async (force = false) => {
     if (force && !forceReasonSchema.safeParse(reason).success) return;
     try {
@@ -66,7 +77,7 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
     }
   };
   return (
-    <Dialog open onOpenChange={(open) => !open && !mutation.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
@@ -140,7 +151,7 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
             </>
           ) : null}
           {mutation.error ? <ErrorAlert error={mutation.error} /> : null}
-          {!rollout && gateVersion === version && gateVersion ? (
+          {gateActive ? (
             <>
               <Alert>
                 <AlertDescription>{t("platform:verification.gateHelp")}</AlertDescription>
@@ -160,13 +171,16 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
           ) : null}
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" disabled={mutation.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={mutation.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
-          <Button disabled={!valid || mutation.isPending} onClick={() => void submit()}>
+          <Button
+            disabled={!valid || mutation.isPending || gateActive}
+            onClick={() => void submit()}
+          >
             {t(rollout ? "platform:rollouts.promote" : "platform:rollouts.create")}
           </Button>
-          {!rollout && gateVersion === version && gateVersion ? (
+          {gateActive ? (
             <Button
               variant="destructive"
               disabled={
@@ -179,6 +193,7 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
           ) : null}
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

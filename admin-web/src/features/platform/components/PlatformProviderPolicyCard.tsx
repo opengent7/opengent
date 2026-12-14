@@ -165,7 +165,9 @@ export function PlatformProviderPolicyForm({
                 {t("platform:providerPolicy.driversLabel")}
               </span>
               <p className="text-xs text-muted-foreground">
-                {t("platform:providerPolicy.driversDescription")}
+                {allowPersonalLogin
+                  ? t("platform:providerPolicy.driversDescription")
+                  : t("platform:providerPolicy.driversDisabledHint")}
               </p>
             </div>
 
@@ -189,7 +191,7 @@ export function PlatformProviderPolicyForm({
                       <Checkbox
                         id={id}
                         checked={checked}
-                        disabled={save.isPending}
+                        disabled={!allowPersonalLogin || save.isPending}
                         onCheckedChange={(value) => toggleDriver(def.driver, value === true)}
                       />
                       <FieldContent>

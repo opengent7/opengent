@@ -4,10 +4,19 @@ import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { runtimeVerificationsQuery } from "~/features/platform/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+
+type GateCoverageStatus = "passed" | "failed" | "not_run" | "blocked";
+
+function coverageBadgeVariant(status: GateCoverageStatus): "secondary" | "destructive" | "outline" {
+  if (status === "passed") return "secondary";
+  if (status === "failed" || status === "blocked") return "destructive";
+  return "outline";
+}
 
 type RuntimeVerificationsDialogProps = { version: string; onClose: () => void };
 
@@ -29,8 +38,28 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
               cell: ({ row }) => (
                 <div className="flex flex-col gap-3 py-1 whitespace-normal">
                   <div className="flex flex-col gap-1">
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <StatusBadge kind="verification" status={row.original.status} />
+                      {row.original.report.coverage ? (
+                        <>
+                          <Badge
+                            variant={coverageBadgeVariant(row.original.report.coverage.selfcheck)}
+                          >
+                            {t("platform:verification.coverage.selfcheck")}:{" "}
+                            {t(
+                              `platform:verification.coverage.states.${row.original.report.coverage.selfcheck}`,
+                            )}
+                          </Badge>
+                          <Badge
+                            variant={coverageBadgeVariant(row.original.report.coverage.gate_b)}
+                          >
+                            {t("platform:verification.coverage.gate_b")}:{" "}
+                            {t(
+                              `platform:verification.coverage.states.${row.original.report.coverage.gate_b}`,
+                            )}
+                          </Badge>
+                        </>
+                      ) : null}
                     </div>
                     <p className="text-muted-foreground">
                       {formatDateTime(row.original.created_at)}

@@ -2,18 +2,33 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PlusIcon, ServerIcon, ShareIcon } from "lucide-react";
+import {
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  ServerIcon,
+  ShareIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { POOL_TENANT, targetsQuery } from "~/features/machines/api";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
+import { machineKeys, POOL_TENANT, targetsQuery, tenantHeaders } from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { platformKeys, poolGrantsQuery } from "~/features/platform/api";
 import { PoolGrantDialog } from "~/features/platform/components/PoolGrantDialog";
@@ -23,34 +38,106 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Target = components["schemas"]["Target"];
 type PoolGrant = components["schemas"]["PoolGrant"];
 
+const TARGET_TYPES: readonly Target["type"][] = ["docker", "kubernetes"];
+const TARGET_STATUSES: readonly Target["status"][] = ["ready", "not_ready", "pending"];
+
 export function PoolPage() {
-  const { t } = useTranslation(["platform", "machines", "nav", "common"]);
+  const { t } = useTranslation(["platform", "machines", "nav", "status", "common"]);
   const { formatDate } = useTimeZoneFormats();
   const targets = useQuery(targetsQuery(POOL_TENANT));
   const grants = useQuery(poolGrantsQuery());
   const [wizard, setWizard] = useState(false);
   const [granting, setGranting] = useState<{ targetId?: string } | null>(null);
   const [revoking, setRevoking] = useState<PoolGrant | null>(null);
+  const [deleting, setDeleting] = useState<Target | null>(null);
+  const [searchText, setSearchText] = useState("");
+  const [typeFilter, setTypeFilter] = useState<Target["type"] | undefined>();
+  const [statusFilter, setStatusFilter] = useState<Target["status"] | undefined>();
+  const [roleFilter, setRoleFilter] = useState<"builder" | "instances" | undefined>();
+  const [grantTargetFilter, setGrantTargetFilter] = useState<string | undefined>();
   const revoke = useApiMutation({
     mutationFn: (id: string) => api.poolGrants.delete({ path: { pool_grant: id } }),
     invalidate: [platformKeys.poolGrants()],
     success: t("platform:pool.grants.revoked"),
   });
+  const removeTarget = useApiMutation({
+    mutationFn: (target: Target) =>
+      api.targets.delete({ path: { target: target.id }, headers: tenantHeaders(POOL_TENANT) }),
+    invalidate: [machineKeys.targets(POOL_TENANT), platformKeys.poolGrants()],
+    success: t("machines:deleted"),
+    onSuccess: (_data, target) => {
+      setDeleting(null);
+      setGrantTargetFilter((prev) => (prev === target.id ? undefined : prev));
+    },
+  });
   const machines = targets.data?.items;
   const canGrant = (machines?.length ?? 0) > 0;
+  const needle = searchText.trim().toLowerCase();
+  const hasMachineFilters = Boolean(needle || typeFilter || statusFilter || roleFilter);
+  const filteredMachines = machines?.filter((item) => {
+    if (typeFilter && item.type !== typeFilter) return false;
+    if (statusFilter && item.status !== statusFilter) return false;
+    if (roleFilter === "builder" && item.role !== "builder") return false;
+    if (roleFilter === "instances" && item.role === "builder") return false;
+    if (!needle) return true;
+    const labelStr = Object.entries(item.labels)
+      .map(([k, v]) => `${k}=${String(v)}`)
+      .join(" ");
+    const hay = [
+      item.name,
+      item.id,
+      item.type,
+      t(`machines:types.${item.type}`),
+      item.status,
+      t(`status:target.${item.status}`),
+      item.role,
+      t(`machines:roles.${item.role === "builder" ? "builder" : "instances"}`),
+      labelStr,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(needle);
+  });
+  const resetMachineFilters = () => {
+    setSearchText("");
+    setTypeFilter(undefined);
+    setStatusFilter(undefined);
+    setRoleFilter(undefined);
+  };
+  const allGrants = grants.data?.items;
+  const grantTargetOptions = Array.from(
+    new Map([
+      ...(machines ?? []).map((m) => [m.id, m.name] as const),
+      ...(allGrants ?? []).map((g) => [g.target_id, g.target_name || g.target_id] as const),
+    ]).entries(),
+  ).map(([value, label]) => ({ value, label }));
+  const activeGrantTargetFilter =
+    grantTargetFilter && grantTargetOptions.some((o) => o.value === grantTargetFilter)
+      ? grantTargetFilter
+      : undefined;
+  const filteredGrants =
+    allGrants && activeGrantTargetFilter
+      ? allGrants.filter((g) => g.target_id === activeGrantTargetFilter)
+      : allGrants;
 
   const targetColumns: ColumnDef<Target>[] = [
     {
       id: "name",
       header: t("machines:fields.name"),
       cell: ({ row }) => (
-        <Link
-          to="/platform/pool/$targetId"
-          params={{ targetId: row.original.id }}
-          className="font-medium hover:underline"
-        >
-          {row.original.name}
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/platform/pool/$targetId"
+            params={{ targetId: row.original.id }}
+            className="font-medium hover:underline"
+          >
+            {row.original.name}
+          </Link>
+          {row.original.role === "builder" ? (
+            <Badge variant="outline">{t("machines:builder.roles.builder")}</Badge>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -102,13 +189,25 @@ export function PoolPage() {
       id: "actions",
       header: t("common:table.actions"),
       cell: ({ row }) => (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => setGranting({ targetId: row.original.id })}
-        >
-          {t("platform:pool.grants.add")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setGranting({ targetId: row.original.id })}
+          >
+            {t("platform:pool.grants.add")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={row.original.nodes_total > 0}
+            title={row.original.nodes_total > 0 ? t("machines:delete.hasNodes") : undefined}
+            onClick={() => setDeleting(row.original)}
+          >
+            <Trash2Icon data-icon="inline-start" />
+            {t("common:actions.delete")}
+          </Button>
+        </div>
       ),
     },
   ];
@@ -176,46 +275,184 @@ export function PoolPage() {
         }
       />
       <section className="flex flex-col gap-3" aria-labelledby="pool-machines">
-        <h2 id="pool-machines" className="text-base font-semibold">
-          {t("platform:pool.machines.title")}
-        </h2>
+        <div className="flex flex-col gap-0.5">
+          <h2 id="pool-machines" className="text-base font-semibold">
+            {t("platform:pool.machines.title")}
+          </h2>
+          <p className="text-xs text-muted-foreground">{t("platform:pool.machines.description")}</p>
+        </div>
         <DataTable
           columns={targetColumns}
-          data={machines}
+          data={filteredMachines}
           isPending={targets.isPending}
           error={targets.error}
           onRetry={() => void targets.refetch()}
           getRowId={(x) => x.id}
-          empty={{
-            icon: ServerIcon,
-            title: t("platform:pool.machines.empty"),
-            description: t("platform:pool.machines.emptyDescription"),
-            action: <Button onClick={() => setWizard(true)}>{t("platform:pool.connect")}</Button>,
-          }}
+          toolbar={
+            <div className="flex flex-wrap items-center gap-2">
+              <InputGroup className="w-60">
+                <InputGroupInput
+                  aria-label={t("machines:searchTargetsPlaceholder")}
+                  placeholder={t("machines:searchTargetsPlaceholder")}
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                />
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                {searchText ? (
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      aria-label={t("common:actions.clear")}
+                      onClick={() => setSearchText("")}
+                    >
+                      <XIcon />
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                ) : null}
+              </InputGroup>
+              <FilterSelect
+                label={t("machines:fields.type")}
+                allLabel={t("machines:allTypes")}
+                value={typeFilter}
+                options={TARGET_TYPES.map((type) => ({
+                  value: type,
+                  label: t(`machines:types.${type}`),
+                }))}
+                onChange={(v) => setTypeFilter(v as Target["type"] | undefined)}
+              />
+              <FilterSelect
+                label={t("machines:fields.status")}
+                allLabel={t("machines:allStatuses")}
+                value={statusFilter}
+                options={TARGET_STATUSES.map((s) => ({
+                  value: s,
+                  label: t(`status:target.${s}`),
+                }))}
+                onChange={(v) => setStatusFilter(v as Target["status"] | undefined)}
+              />
+              <FilterSelect
+                label={t("machines:fields.role")}
+                allLabel={t("machines:allRoles")}
+                value={roleFilter}
+                options={[
+                  { value: "instances", label: t("machines:roles.instances") },
+                  { value: "builder", label: t("machines:roles.builder") },
+                ]}
+                onChange={(v) => setRoleFilter(v as "builder" | "instances" | undefined)}
+              />
+              {hasMachineFilters ? (
+                <Button variant="ghost" size="sm" onClick={resetMachineFilters}>
+                  <RotateCcwIcon data-icon="inline-start" />
+                  {t("common:actions.resetFilters")}
+                </Button>
+              ) : null}
+            </div>
+          }
+          empty={
+            hasMachineFilters
+              ? {
+                  icon: SearchIcon,
+                  title: t("common:table.noMatch"),
+                  description: t("common:table.noMatchDescription"),
+                  action: (
+                    <Button variant="outline" size="sm" onClick={resetMachineFilters}>
+                      {t("common:actions.resetFilters")}
+                    </Button>
+                  ),
+                }
+              : {
+                  icon: ServerIcon,
+                  title: t("platform:pool.machines.empty"),
+                  description: t("platform:pool.machines.emptyDescription"),
+                  action: (
+                    <Button onClick={() => setWizard(true)}>
+                      {t("platform:pool.machines.emptyAction")}
+                    </Button>
+                  ),
+                }
+          }
         />
       </section>
       <section className="flex flex-col gap-3" aria-labelledby="pool-grants">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 id="pool-grants" className="text-base font-semibold">
-            {t("platform:pool.grants.title")}
-          </h2>
-          <Button variant="outline" disabled={!canGrant} onClick={() => setGranting({})}>
-            <PlusIcon data-icon="inline-start" />
-            {t("platform:pool.grants.add")}
-          </Button>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex flex-col gap-0.5">
+            <h2 id="pool-grants" className="text-base font-semibold">
+              {t("platform:pool.grants.title")}
+            </h2>
+            <p className="text-xs text-muted-foreground">{t("platform:pool.grants.description")}</p>
+          </div>
+          <div className="flex flex-col items-end gap-1">
+            <Button
+              variant="outline"
+              disabled={!canGrant}
+              title={!canGrant ? t("platform:pool.grants.disabledNoMachines") : undefined}
+              onClick={() => setGranting({})}
+            >
+              <PlusIcon data-icon="inline-start" />
+              {t("platform:pool.grants.add")}
+            </Button>
+            {!canGrant && !targets.isPending && !targets.isError ? (
+              <span className="text-xs text-muted-foreground">
+                {t("platform:pool.grants.disabledNoMachines")}
+              </span>
+            ) : null}
+          </div>
         </div>
         <DataTable
           columns={grantColumns}
-          data={grants.data?.items}
+          data={filteredGrants}
           isPending={grants.isPending}
           error={grants.error}
           onRetry={() => void grants.refetch()}
           getRowId={(x) => x.id}
-          empty={{
-            icon: ShareIcon,
-            title: t("platform:pool.grants.empty"),
-            description: t("platform:pool.grants.emptyDescription"),
-          }}
+          toolbar={
+            grantTargetOptions.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterSelect
+                  label={t("platform:pool.grants.target")}
+                  allLabel={t("platform:pool.grants.allTargets")}
+                  value={activeGrantTargetFilter}
+                  options={grantTargetOptions}
+                  onChange={setGrantTargetFilter}
+                />
+                {activeGrantTargetFilter ? (
+                  <Button variant="ghost" size="sm" onClick={() => setGrantTargetFilter(undefined)}>
+                    <RotateCcwIcon data-icon="inline-start" />
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ) : null}
+              </div>
+            ) : undefined
+          }
+          empty={
+            activeGrantTargetFilter
+              ? {
+                  icon: SearchIcon,
+                  title: t("common:table.noMatch"),
+                  description: t("common:table.noMatchDescription"),
+                  action: (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setGrantTargetFilter(undefined)}
+                    >
+                      {t("common:actions.resetFilters")}
+                    </Button>
+                  ),
+                }
+              : {
+                  icon: ShareIcon,
+                  title: t("platform:pool.grants.empty"),
+                  description: t("platform:pool.grants.emptyDescription"),
+                  action: canGrant ? (
+                    <Button variant="outline" onClick={() => setGranting({})}>
+                      <PlusIcon data-icon="inline-start" />
+                      {t("platform:pool.grants.emptyAction")}
+                    </Button>
+                  ) : undefined,
+                }
+          }
         />
       </section>
       <ConnectTargetWizard tenant={POOL_TENANT} pool open={wizard} onOpenChange={setWizard} />
@@ -224,6 +461,18 @@ export function PoolPage() {
           targets={machines}
           defaultTargetId={granting.targetId}
           onClose={() => setGranting(null)}
+        />
+      ) : null}
+      {deleting ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setDeleting(null)}
+          title={t("machines:delete.confirmTitle")}
+          description={t("platform:pool.machines.deleteDescription", { name: deleting.name })}
+          confirmLabel={t("common:actions.delete")}
+          typeToConfirm={deleting.name}
+          destructive
+          onConfirm={() => removeTarget.mutateAsync(deleting)}
         />
       ) : null}
       {revoking ? (

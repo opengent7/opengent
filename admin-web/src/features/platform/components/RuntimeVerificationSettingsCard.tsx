@@ -1,5 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { TriangleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -7,12 +9,13 @@ import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
-import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import {
   platformKeys,
+  verificationInstanceClassesQuery,
   verificationMembersQuery,
   verificationOwnerQuery,
   verificationProjectsQuery,
@@ -35,6 +38,8 @@ function ownerOption(member: TenantMember | undefined): SearchPickerOption | und
     : undefined;
 }
 
+const DEFAULT_CLASS = "__default__";
+
 type RuntimeVerificationSettingsCardProps = { settings: components["schemas"]["SystemSettings"] };
 
 export function RuntimeVerificationSettingsCard({
@@ -50,6 +55,9 @@ export function RuntimeVerificationSettingsCard({
   const [value, setValue] = useState(initial);
   const tenants = useTenantNames([value.tenant_id]);
   const projects = useQuery(verificationProjectsQuery(value.tenant_id));
+  const instanceClasses = useQuery(
+    verificationInstanceClassesQuery(value.tenant_id, value.project_id || undefined),
+  );
   const [ownerSearch, setOwnerSearch] = useState("");
   const ownerQuery = useDebouncedValue(ownerSearch.trim());
   const members = useQuery({
@@ -65,15 +73,24 @@ export function RuntimeVerificationSettingsCard({
     enabled: needsOwnerResolve,
   });
   const activeProjects = (projects.data ?? []).filter((x) => x.status === "active");
+  const selectedTenant = tenants.tenant(value.tenant_id);
+  const noActiveProjects = Boolean(
+    value.tenant_id && projects.isSuccess && activeProjects.length === 0,
+  );
   const activeMembers = (members.data?.items ?? []).filter((x) => x.status === "active");
+  const classValid = verificationSettingsSchema.shape.instance_class.safeParse(
+    value.instance_class,
+  ).success;
+  const classAllowed =
+    !value.instance_class ||
+    !instanceClasses.isSuccess ||
+    (instanceClasses.data?.items ?? []).some((cls) => cls.key === value.instance_class);
   const valid =
     verificationSettingsSchema.safeParse(value).success &&
     tenants.tenant(value.tenant_id)?.status === "active" &&
     activeProjects.some((x) => x.id === value.project_id) &&
-    Boolean(value.owner_id);
-  const classValid = verificationSettingsSchema.shape.instance_class.safeParse(
-    value.instance_class,
-  ).success;
+    Boolean(value.owner_id) &&
+    classAllowed;
   const dirty = JSON.stringify(value) !== JSON.stringify(initial);
   const save = useApiMutation({
     mutationFn: () =>
@@ -89,7 +106,22 @@ export function RuntimeVerificationSettingsCard({
     success: t("settings:saved"),
   });
   const error =
-    save.error ?? tenants.query.error ?? projects.error ?? members.error ?? resolvedOwner.error;
+    save.error ??
+    tenants.query.error ??
+    projects.error ??
+    members.error ??
+    resolvedOwner.error ??
+    instanceClasses.error;
+  const classOptions = [
+    { value: DEFAULT_CLASS, label: t("platform:verification.defaultClass") },
+    ...(instanceClasses.data?.items ?? []).map((cls) => ({
+      value: cls.key,
+      label: `${cls.name} (${cls.key})`,
+    })),
+  ];
+  if (value.instance_class && !classOptions.some((o) => o.value === value.instance_class)) {
+    classOptions.push({ value: value.instance_class, label: value.instance_class });
+  }
   const displayOwner =
     owner && owner.label === owner.value
       ? (ownerOption(activeMembers.find((x) => x.user_id === owner.value)) ??
@@ -113,7 +145,7 @@ export function RuntimeVerificationSettingsCard({
             value={value.tenant_id || undefined}
             filter={(x) => x.status === "active"}
             onChange={(tenant_id = "") => {
-              setValue({ ...value, tenant_id, project_id: "", owner_id: "" });
+              setValue({ ...value, tenant_id, project_id: "", owner_id: "", instance_class: "" });
               setOwner(null);
             }}
           />
@@ -126,11 +158,29 @@ export function RuntimeVerificationSettingsCard({
             <OptionSelect
               label={t("platform:verification.project")}
               value={value.project_id || undefined}
-              disabled={!value.tenant_id}
+              disabled={!value.tenant_id || noActiveProjects}
               options={activeProjects.map((x) => ({ value: x.id, label: x.name }))}
-              onChange={(project_id) => setValue({ ...value, project_id })}
+              onChange={(project_id) => setValue({ ...value, project_id, instance_class: "" })}
             />
           )}
+          {noActiveProjects ? (
+            <Alert>
+              <TriangleAlertIcon />
+              <AlertTitle>{t("platform:verification.noActiveProjectsTitle")}</AlertTitle>
+              <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                <span>{t("platform:verification.noActiveProjectsDescription")}</span>
+                {selectedTenant?.slug ? (
+                  <Link
+                    to="/t/$tenantSlug/projects"
+                    params={{ tenantSlug: selectedTenant.slug }}
+                    className="font-medium underline underline-offset-4"
+                  >
+                    {t("platform:verification.goTenantProjects")}
+                  </Link>
+                ) : null}
+              </AlertDescription>
+            </Alert>
+          ) : null}
         </Field>
         <Field>
           <div className="flex items-center gap-1.5">
@@ -154,17 +204,29 @@ export function RuntimeVerificationSettingsCard({
             disabled={!value.tenant_id}
           />
         </Field>
-        <Field data-invalid={!classValid}>
-          <FieldLabel htmlFor="verification-class">
-            {t("platform:verification.instanceClass")}
-          </FieldLabel>
-          <Input
-            id="verification-class"
-            value={value.instance_class}
-            aria-invalid={!classValid}
-            onChange={(event) => setValue({ ...value, instance_class: event.target.value })}
-          />
-          {!classValid ? <FieldError>{t("platform:verification.invalidClass")}</FieldError> : null}
+        <Field data-invalid={!classValid || !classAllowed}>
+          <FieldLabel>{t("platform:verification.instanceClass")}</FieldLabel>
+          {value.tenant_id && instanceClasses.isPending ? (
+            <Skeleton
+              className="h-9 w-full"
+              aria-label={t("platform:verification.instanceClass")}
+            />
+          ) : (
+            <OptionSelect
+              label={t("platform:verification.instanceClass")}
+              value={value.instance_class || DEFAULT_CLASS}
+              disabled={!value.tenant_id}
+              options={classOptions}
+              onChange={(next) =>
+                setValue({ ...value, instance_class: next === DEFAULT_CLASS ? "" : next })
+              }
+            />
+          )}
+          {!classValid ? (
+            <FieldError>{t("platform:verification.invalidClass")}</FieldError>
+          ) : !classAllowed ? (
+            <FieldError>{t("platform:verification.incompatibleClass")}</FieldError>
+          ) : null}
         </Field>
       </FieldGroup>
     </SettingsCardForm>

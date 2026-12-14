@@ -261,6 +261,53 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     });
   });
 
+  it("locks creation fields while pending and on retry when manual create+publish fails at publish step", async () => {
+    setup([]);
+    let resolveCreate!: (value: components["schemas"]["RuntimeVersion"]) => void;
+    const create = vi.spyOn(api.runtimes, "create").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const publish = vi
+      .spyOn(api.runtimes, "publish")
+      .mockRejectedValueOnce(new Error("gate failed"))
+      .mockResolvedValueOnce({ ...RUNTIME, version: "0.5.9", status: "published" });
+    const user = userEvent.setup();
+    const dialog = within(await openAddDialog());
+
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.switchToManual") }),
+    );
+    const versionInput = dialog.getByLabelText(i18n.t("platform:runtimes.version"));
+    const imageInput = dialog.getByLabelText(i18n.t("platform:runtimes.image"));
+    await user.type(versionInput, "0.5.9");
+    await user.type(dialog.getByLabelText(i18n.t("platform:runtimes.t3")), "0.0.47");
+    await user.type(imageInput, `registry.example.com/opengent/runtime@sha256:${"e".repeat(64)}`);
+    await user.click(
+      dialog.getByRole("checkbox", { name: i18n.t("platform:runtimes.publishNow") }),
+    );
+    await user.click(dialog.getByRole("button", { name: i18n.t("common:actions.add") }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(versionInput).toBeDisabled();
+    expect(imageInput).toBeDisabled();
+
+    resolveCreate({ ...RUNTIME, version: "0.5.9", status: "testing", is_default: false });
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    expect(versionInput).toBeDisabled();
+    expect(
+      dialog.getByText(i18n.t("platform:runtimes.retryPublishNotice", { version: "0.5.9" })),
+    ).toBeVisible();
+
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:runtimes.retryPublish") }),
+    );
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it("warns, without blocking, when mcp_assertion lacks trusted_issuer in manual mode", async () => {
     setup([]);
     const user = userEvent.setup();

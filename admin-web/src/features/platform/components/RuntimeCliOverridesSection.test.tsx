@@ -47,11 +47,15 @@ describe("RuntimeCliOverridesSection", () => {
 
     expect(await screen.findByText("opencode-ai@2.4.7")).toBeVisible();
 
+    const validIntegrity = `sha512-${"A".repeat(86)}==`;
     await user.click(screen.getByRole("button", { name: "添加 CLI 覆盖" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("版本"), "2.5.0");
     await user.type(within(dialog).getByLabelText("npm 规格"), "@anthropic-ai/claude-code@2.5.0");
-    await user.type(within(dialog).getByLabelText("integrity"), "sha512-deadbeef==");
+    await user.type(within(dialog).getByLabelText("integrity"), "sha512-bad");
+    expect(within(dialog).getByText(/integrity 必须是 sha512/)).toBeVisible();
+    await user.clear(within(dialog).getByLabelText("integrity"));
+    await user.type(within(dialog).getByLabelText("integrity"), validIntegrity);
     await user.click(within(dialog).getByRole("button", { name: "添加" }));
 
     await waitFor(() =>
@@ -61,7 +65,7 @@ describe("RuntimeCliOverridesSection", () => {
           version: "2.5.0",
           packages: {
             npm: "@anthropic-ai/claude-code@2.5.0",
-            integrity: "sha512-deadbeef==",
+            integrity: validIntegrity,
           },
         },
       }),
@@ -149,5 +153,32 @@ describe("RuntimeCliOverridesSection", () => {
     );
     expect(await screen.findByText("@anthropic-ai/claude-code@2.1.340")).toBeVisible();
     expect(screen.queryByText("@opencode/cli@2.4.7")).toBeNull();
+  });
+
+  it("uses the agent's npm package from the API and forces binary when it has none", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.platform, "listRuntimeCliOverrides").mockResolvedValue({ items: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <RuntimeCliOverridesSection filterDriver="codex" npmPackage="@openai/codex" />
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "添加 CLI 覆盖" }));
+    let dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("版本"), "1.0.0");
+    await user.type(within(dialog).getByLabelText("npm 规格"), "@other/pkg@1.0.0");
+    expect(within(dialog).getByText(/npm 规格必须是条目的包名/)).toBeVisible();
+    unmount();
+
+    render(
+      <QueryClientProvider client={client}>
+        <RuntimeCliOverridesSection filterDriver="antigravity" npmPackage={null} />
+      </QueryClientProvider>,
+    );
+    await user.click(await screen.findByRole("button", { name: "添加 CLI 覆盖" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByLabelText("npm 规格")).toBeNull();
+    expect(within(dialog).getByText("该驱动仅支持二进制分发包。")).toBeVisible();
   });
 });

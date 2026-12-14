@@ -3,6 +3,7 @@ import { FileArchiveIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -17,6 +18,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { catalogKeys, uploadAgentArtifact } from "~/features/platform/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { formatBytes } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
@@ -49,8 +51,13 @@ export function UploadArtifactDialog({
     success: t("platform:agents.artifacts.uploaded", { version, platform }),
     onSuccess: onClose,
   });
+  const guard = useDirtyGuard({
+    dirty: file !== null || platform !== "linux-x64",
+    blocked: upload.isPending,
+    onClose,
+  });
   return (
-    <Dialog open onOpenChange={(o) => !o && !upload.isPending && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
@@ -110,7 +117,7 @@ export function UploadArtifactDialog({
           </Field>
         </FieldGroup>
         <DialogFooter>
-          <Button variant="outline" disabled={upload.isPending} onClick={onClose}>
+          <Button variant="outline" disabled={upload.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button
@@ -122,6 +129,7 @@ export function UploadArtifactDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

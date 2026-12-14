@@ -1,13 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
+import { SearchPicker } from "~/components/SearchPicker";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
@@ -20,7 +21,10 @@ import { DesktopReleasesSection } from "~/features/desktop-releases/components/D
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
 import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
 import { PlatformModelGatewayPluginsSection } from "~/features/platform/components/ModelGatewayPluginsPage";
-import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
+import {
+  ModelGatewaySettingsCard,
+  modelGatewaySettingsQuery,
+} from "~/features/platform/components/ModelGatewaySettingsCard";
 import { PlatformProviderPolicyCard } from "~/features/platform/components/PlatformProviderPolicyCard";
 import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
 import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
@@ -42,12 +46,34 @@ type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
 type SystemSettingsPageProps = {
   tab: SystemSettingsTab;
+  hash?: string;
+  scrollKey?: string;
   onTabChange: (tab: SystemSettingsTab) => void;
 };
 
-export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps) {
+export function SystemSettingsPage({ tab, hash, scrollKey, onTabChange }: SystemSettingsPageProps) {
   const { t } = useTranslation(["platform", "nav"]);
   const query = useQuery({ ...systemSettingsQuery(), enabled: tab === "general" });
+  const activeHash = (hash ?? (typeof window !== "undefined" ? window.location.hash : "")).replace(
+    /^#/,
+    "",
+  );
+  const gatewaySettings = useQuery({ ...modelGatewaySettingsQuery(), enabled: tab === "gateway" });
+  const gatewaySettled = !gatewaySettings.isPending;
+  const scrolledTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (tab !== "gateway" || activeHash !== "model-gateway-plugins") {
+      scrolledTokenRef.current = null;
+      return;
+    }
+    if (!gatewaySettled) return;
+    const target = document.getElementById("model-gateway-plugins");
+    if (!target) return;
+    const token = scrollKey ?? `${tab}#${activeHash}`;
+    if (scrolledTokenRef.current === token) return;
+    scrolledTokenRef.current = token;
+    target.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [tab, activeHash, scrollKey, gatewaySettled]);
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -84,7 +110,7 @@ export function SystemSettingsPage({ tab, onTabChange }: SystemSettingsPageProps
         </TabsContent>
         <TabsContent value="gateway" className="flex flex-col gap-6 pt-4">
           <ModelGatewaySettingsCard />
-          <section className="flex flex-col gap-3">
+          <section id="model-gateway-plugins" className="flex scroll-mt-6 flex-col gap-3">
             <div className="flex flex-col gap-0.5">
               <h2 className="text-base font-semibold">
                 {t("nav:items.platformModelGatewayPlugins")}
@@ -137,7 +163,21 @@ function SettingsForm({ settings }: SettingsFormProps) {
   const [branding, setBranding] = useState(settings.branding);
   const [locale, setLocale] = useState<string>(settings.default_locale);
   const [zone, setZone] = useState(settings.default_timezone);
-  const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
+  const [zoneSearch, setZoneSearch] = useState("");
+  const zoneList =
+    settings.default_timezone && !TIME_ZONES.includes(settings.default_timezone)
+      ? [settings.default_timezone, ...TIME_ZONES]
+      : TIME_ZONES;
+  const timeZoneOptions = useTimeZoneOptions(zoneList);
+  const zoneNeedle = zoneSearch.trim().toLowerCase();
+  const filteredZoneOptions = zoneNeedle
+    ? timeZoneOptions.filter(
+        (o) =>
+          o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
+      )
+    : timeZoneOptions;
+  const selectedZoneOption =
+    timeZoneOptions.find((o) => o.value === zone) ?? (zone ? { value: zone, label: zone } : null);
   const dirty =
     JSON.stringify(branding) !== JSON.stringify(settings.branding) ||
     locale !== settings.default_locale ||
@@ -212,11 +252,19 @@ function SettingsForm({ settings }: SettingsFormProps) {
             </Field>
             <Field>
               <FieldLabel>{t("settings:general.timezone")}</FieldLabel>
-              <OptionSelect
+              <SearchPicker
                 label={t("settings:general.timezone")}
-                value={zone}
-                options={timeZoneOptions}
-                onChange={setZone}
+                placeholder={t("settings:general.timezone")}
+                searchPlaceholder={t("common:search.placeholderTimeZone")}
+                value={selectedZoneOption}
+                options={filteredZoneOptions}
+                search={zoneSearch}
+                onSearchChange={setZoneSearch}
+                onChange={(o) => {
+                  setZoneSearch("");
+                  setZone(o.value);
+                }}
+                emptyText={t("common:search.noTimeZones")}
               />
             </Field>
           </div>

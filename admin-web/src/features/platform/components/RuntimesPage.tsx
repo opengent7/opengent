@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   ChevronDownIcon,
@@ -7,6 +7,8 @@ import {
   MoreHorizontalIcon,
   PackageIcon,
   PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -17,6 +19,7 @@ import { AdvancedSection } from "~/components/AdvancedSection";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -131,7 +134,7 @@ type RuntimesPageProps = {
 
 export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "nav", "common"]);
+  const { t } = useTranslation(["platform", "nav", "common", "status"]);
   const [localTab, setLocalTab] = useState<RuntimeTab>("versions");
   const activeTab = tab ?? localTab;
   const setTab = (next: RuntimeTab) => {
@@ -139,6 +142,7 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
     onTabChange?.(next);
   };
   const query = useQuery(runtimesQuery());
+  const [statusFilter, setStatusFilter] = useState<Runtime["status"] | undefined>();
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Runtime | null>(null);
   const [reports, setReports] = useState<Runtime | null>(null);
@@ -202,17 +206,7 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
       header: t("platform:runtimes.status"),
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
-          <Badge
-            variant={
-              row.original.status === "blocked"
-                ? "destructive"
-                : row.original.status === "published"
-                  ? "default"
-                  : "secondary"
-            }
-          >
-            {t(`platform:runtimes.statuses.${row.original.status}`)}
-          </Badge>
+          <StatusBadge kind="runtime" status={row.original.status} className="w-fit" />
           {row.original.blocked_reason ? (
             <span className="text-muted-foreground">{row.original.blocked_reason}</span>
           ) : null}
@@ -408,10 +402,12 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
       <PageHeader
         title={t("nav:items.runtimes")}
         actions={
-          <Button onClick={() => setAdding(true)}>
-            <PlusIcon data-icon="inline-start" />
-            {t("platform:runtimes.add")}
-          </Button>
+          activeTab === "versions" ? (
+            <Button onClick={() => setAdding(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("platform:runtimes.add")}
+            </Button>
+          ) : undefined
         }
       />
       <Tabs value={activeTab} onValueChange={(v) => setTab(v as RuntimeTab)}>
@@ -425,16 +421,66 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
         <TabsContent value="versions" className="pt-4">
           <DataTable
             columns={columns}
-            data={query.data?.items}
+            data={
+              query.data?.items
+                ? statusFilter
+                  ? query.data.items.filter((rt) => rt.status === statusFilter)
+                  : query.data.items
+                : undefined
+            }
             isPending={query.isPending}
             error={query.error}
             onRetry={() => void query.refetch()}
             getRowId={(r) => r.id}
-            empty={{
-              icon: PackageIcon,
-              title: t("platform:runtimes.empty"),
-              description: t("platform:runtimes.emptyDescription"),
-            }}
+            toolbar={
+              <>
+                <FilterSelect
+                  label={t("platform:runtimes.status")}
+                  allLabel={t("platform:runtimes.allStatuses")}
+                  value={statusFilter}
+                  options={(["testing", "published", "deprecated", "blocked"] as const).map(
+                    (s) => ({
+                      value: s,
+                      label: t(`status:runtime.${s}`),
+                    }),
+                  )}
+                  onChange={(v) => setStatusFilter(v as Runtime["status"] | undefined)}
+                />
+                {statusFilter ? (
+                  <Button variant="ghost" size="sm" onClick={() => setStatusFilter(undefined)}>
+                    <RotateCcwIcon data-icon="inline-start" />
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ) : null}
+              </>
+            }
+            empty={
+              statusFilter
+                ? {
+                    icon: SearchIcon,
+                    title: t("common:table.noMatch"),
+                    action: (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setStatusFilter(undefined)}
+                      >
+                        {t("common:actions.resetFilters")}
+                      </Button>
+                    ),
+                  }
+                : {
+                    icon: PackageIcon,
+                    title: t("platform:runtimes.empty"),
+                    description: t("platform:runtimes.emptyDescription"),
+                    action: (
+                      <Button onClick={() => setAdding(true)}>
+                        <PlusIcon data-icon="inline-start" />
+                        {t("platform:runtimes.emptyAction")}
+                      </Button>
+                    ),
+                  }
+            }
           />
         </TabsContent>
         <TabsContent value="rollouts" className="pt-4">
@@ -508,6 +554,7 @@ type AddRuntimeDialogProps = { onClose: () => void };
 
 function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
   const { t } = useTranslation(["platform", "common"]);
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [showOffline, setShowOffline] = useState(false);
   const [image, setImage] = useState("");
@@ -523,6 +570,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
   });
   const [features, setFeatures] = useState<RuntimeFeature[]>([]);
   const [publishNow, setPublishNow] = useState(false);
+  const [createdVersion, setCreatedVersion] = useState<string | null>(null);
 
   const imageOk = IMAGE.test(image);
   const activeVersionOverride = showOffline ? versionOverride : "";
@@ -557,20 +605,27 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
 
   const addManual = useApiMutation({
     mutationFn: async () => {
-      const created = await api.runtimes.create({
-        body: {
-          version: manual.version,
-          image,
-          t3_version: manual.t3_version.trim(),
-          runtime_agent_version: manual.runtime_agent_version || undefined,
-          min_client_version: manual.min_client_version || undefined,
-          features: RUNTIME_FEATURES.filter((f) => features.includes(f)),
-        },
-      });
-      if (publishNow) {
-        await api.runtimes.publish({ path: { runtime_version: created.version } });
+      let versionToPublish = createdVersion;
+      if (!versionToPublish) {
+        const created = await api.runtimes.create({
+          body: {
+            version: manual.version,
+            image,
+            t3_version: manual.t3_version.trim(),
+            runtime_agent_version: manual.runtime_agent_version || undefined,
+            min_client_version: manual.min_client_version || undefined,
+            features: RUNTIME_FEATURES.filter((f) => features.includes(f)),
+          },
+        });
+        versionToPublish = created.version;
+        setCreatedVersion(created.version);
+        // 立即刷新列表缓存：即使后续发布步骤失败，已创建的版本也会即时出现在列表里，重试时不重复创建。
+        void queryClient.invalidateQueries({ queryKey: platformKeys.runtimes() });
       }
-      return created;
+      if (publishNow) {
+        await api.runtimes.publish({ path: { runtime_version: versionToPublish } });
+      }
+      return versionToPublish;
     },
     invalidate: [platformKeys.runtimes()],
     success: publishNow
@@ -579,6 +634,9 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
     onSuccess: onClose,
   });
 
+  const creationLocked = createdVersion !== null;
+  const fieldsDisabled = creationLocked || addManual.isPending;
+
   const manualField = (k: keyof typeof manual, label: string, placeholder?: string) => (
     <Field>
       <FieldLabel htmlFor={`rt-${k}`}>{label}</FieldLabel>
@@ -586,6 +644,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
         id={`rt-${k}`}
         className="font-mono"
         placeholder={placeholder}
+        disabled={fieldsDisabled}
         value={manual[k]}
         onChange={(e) => setManual({ ...manual, [k]: e.target.value.trim() })}
       />
@@ -594,15 +653,16 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
 
   const submitting = mode === "auto" ? registerFromImage.isPending : addManual.isPending;
   const activeError = mode === "auto" ? registerFromImage.error : addManual.error;
-  const canSubmit = mode === "auto" ? autoValid : manualValid;
+  const canSubmit = mode === "auto" ? autoValid : creationLocked || manualValid;
   const dirty =
-    image !== "" ||
-    versionOverride !== "" ||
-    manifestText !== "" ||
-    manual.version !== "" ||
-    manual.t3_version !== "" ||
-    manual.runtime_agent_version !== "" ||
-    manual.min_client_version !== "";
+    !creationLocked &&
+    (image !== "" ||
+      versionOverride !== "" ||
+      manifestText !== "" ||
+      manual.version !== "" ||
+      manual.t3_version !== "" ||
+      manual.runtime_agent_version !== "" ||
+      manual.min_client_version !== "");
   const guard = useDirtyGuard({ dirty, blocked: submitting, onClose });
 
   return (
@@ -623,6 +683,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                 id="rt-image"
                 className="font-mono"
                 placeholder="registry.example.com/opengent/runtime@sha256:…"
+                disabled={fieldsDisabled}
                 value={image}
                 onChange={(e) => setImage(e.target.value.trim())}
               />
@@ -719,12 +780,20 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                 variant="link"
                 size="sm"
                 className="h-auto shrink-0 p-0 text-xs"
-                disabled={submitting}
+                disabled={submitting || creationLocked}
                 onClick={() => setMode("auto")}
               >
                 {t("platform:runtimes.switchToAuto")}
               </Button>
             </div>
+            {creationLocked ? (
+              <Alert>
+                <TriangleAlertIcon />
+                <AlertDescription>
+                  {t("platform:runtimes.retryPublishNotice", { version: createdVersion })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <div className="grid grid-cols-2 gap-3">
               {manualField("version", t("platform:runtimes.version"), "0.4.0")}
               {manualField("t3_version", t("platform:runtimes.t3"), "0.0.46")}
@@ -735,6 +804,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                 id="rt-image"
                 className="font-mono"
                 placeholder="registry.example.com/opengent/runtime@sha256:…"
+                disabled={fieldsDisabled}
                 value={image}
                 onChange={(e) => setImage(e.target.value.trim())}
               />
@@ -756,6 +826,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                   <Field key={feature} orientation="horizontal">
                     <Checkbox
                       id={`rt-feature-${key}`}
+                      disabled={fieldsDisabled}
                       checked={features.includes(feature)}
                       onCheckedChange={(checked) =>
                         setFeatures(
@@ -785,6 +856,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                 <Field orientation="horizontal">
                   <Checkbox
                     id="rt-feature-agent_packages"
+                    disabled={fieldsDisabled}
                     checked={features.includes("agent-packages")}
                     onCheckedChange={(checked) =>
                       setFeatures(
@@ -819,6 +891,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             <Field orientation="horizontal">
               <Checkbox
                 id="rt-publish-now"
+                disabled={fieldsDisabled}
                 checked={publishNow}
                 onCheckedChange={(checked) => setPublishNow(checked === true)}
               />
@@ -840,7 +913,11 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
             onClick={() => (mode === "auto" ? registerFromImage.mutate() : addManual.mutate())}
           >
             {submitting ? <Spinner data-icon="inline-start" /> : null}
-            {mode === "auto" ? t("platform:runtimes.registerFromImage") : t("common:actions.add")}
+            {mode === "auto"
+              ? t("platform:runtimes.registerFromImage")
+              : creationLocked
+                ? t("platform:runtimes.retryPublish")
+                : t("common:actions.add")}
           </Button>
         </DialogFooter>
       </DialogContent>

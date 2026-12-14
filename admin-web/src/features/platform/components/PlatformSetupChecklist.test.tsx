@@ -34,7 +34,7 @@ function renderChecklist(
 }
 
 describe("PlatformSetupChecklist", () => {
-  it("shows missing runtime and localhost env_domain items and hides when all ready", async () => {
+  it("shows missing runtime, localhost env_domain and verification items and hides when all ready", async () => {
     renderChecklist([], {
       public_url: "https://opengent.example.com",
       env_domain: "env.localhost",
@@ -43,6 +43,12 @@ describe("PlatformSetupChecklist", () => {
     expect(await screen.findByText(i18n.t("platform:overview.setup.title"))).toBeInTheDocument();
     expect(screen.getByText(i18n.t("platform:overview.setup.runtimeTitle"))).toBeInTheDocument();
     expect(screen.getByText(i18n.t("platform:overview.setup.envDomainTitle"))).toBeInTheDocument();
+    expect(
+      screen.getByText(i18n.t("platform:overview.setup.verificationTitle")),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: i18n.t("platform:overview.setup.verificationAction") }),
+    ).toHaveAttribute("href", "/platform/runtimes?tab=policy");
 
     cleanup();
 
@@ -51,6 +57,7 @@ describe("PlatformSetupChecklist", () => {
       {
         public_url: "https://opengent.example.com",
         env_domain: "env.opengent.example.com",
+        verification: { tenant_id: "tnt_1", project_id: "prj_1", owner_id: "usr_1" },
       } as never,
     );
     await new Promise((r) => setTimeout(r, 20));

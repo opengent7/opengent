@@ -12,9 +12,23 @@ import {
 import { buildStatusParam, type PlatformImageBuild } from "~/features/platform/imageBuild";
 
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children, params }: { children?: ReactNode; params?: Record<string, string> }) => (
-    <a href={`/t/${params?.tenantSlug}/builds/${params?.buildId}`}>{children}</a>
-  ),
+  Link: ({
+    to,
+    children,
+    params,
+  }: {
+    to?: string;
+    children?: ReactNode;
+    params?: Record<string, string>;
+  }) => {
+    let href = to ?? "/";
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        href = href.replace(`$${k}`, v);
+      }
+    }
+    return <a href={href}>{children}</a>;
+  },
 }));
 
 const NOW = "2026-10-23T08:00:00Z";
@@ -112,7 +126,16 @@ it("lists builds of all tenants with metadata only", async () => {
   expect(row).toHaveTextContent("builder-1");
   expect(within(row).getByRole("link", { name: "cib_1" })).toHaveAttribute(
     "href",
-    "/t/acme/builds/cib_1",
+    "/t/acme/config/custom-images/builds/cib_1",
+  );
+  expect(within(row).getByRole("link", { name: "Acme" })).toHaveAttribute("href", "/t/acme");
+  expect(within(row).getByRole("link", { name: "Java 21" })).toHaveAttribute(
+    "href",
+    "/t/acme/config/custom-images/cim_1",
+  );
+  expect(within(row).getByRole("link", { name: "builder-1" })).toHaveAttribute(
+    "href",
+    "/platform/pool/tgt_b",
   );
   const rejected = screen.getByRole("row", { name: /cib_2/ });
   expect(rejected).toHaveTextContent("IMAGE_SCAN_BLOCKED");

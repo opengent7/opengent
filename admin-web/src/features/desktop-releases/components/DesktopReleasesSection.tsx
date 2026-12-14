@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MonitorDownIcon, PlusIcon } from "lucide-react";
+import { MonitorDownIcon, PlusIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -11,11 +11,19 @@ import { api } from "~/api/client";
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { FilterSelect } from "~/components/FilterSelect";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -33,12 +41,27 @@ type Release = components["schemas"]["DesktopRelease"];
 type Policy = components["schemas"]["DesktopChannelPolicy"];
 type PolicyUpdate = components["schemas"]["DesktopChannelPolicyUpdate"];
 
+const CHANNELS: readonly Release["channel"][] = ["stable", "beta"];
+const PLATFORMS: readonly Release["platform"][] = ["mac", "win", "linux"];
+
 export function DesktopReleasesSection() {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDate } = useTimeZoneFormats();
   const releases = useQuery(desktopReleasesQuery());
   const policies = useQuery(desktopReleasePolicyQuery());
   const [creating, setCreating] = useState(false);
+  const [channelFilter, setChannelFilter] = useState<Release["channel"] | undefined>();
+  const [platformFilter, setPlatformFilter] = useState<Release["platform"] | undefined>();
+  const hasFilters = Boolean(channelFilter || platformFilter);
+  const filteredReleases = releases.data?.filter((row) => {
+    if (channelFilter && row.channel !== channelFilter) return false;
+    if (platformFilter && row.platform !== platformFilter) return false;
+    return true;
+  });
+  const resetFilters = () => {
+    setChannelFilter(undefined);
+    setPlatformFilter(undefined);
+  };
   const columns: ColumnDef<Release>[] = [
     {
       id: "version",
@@ -77,8 +100,11 @@ export function DesktopReleasesSection() {
   return (
     <section className="flex flex-col gap-4" aria-labelledby="desktop-releases-title">
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+          <div className="flex flex-col gap-1">
+            <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
+            <CardDescription>{t("platform:desktop.description")}</CardDescription>
+          </div>
           <Button size="sm" onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />
             {t("platform:desktop.register")}
@@ -87,17 +113,66 @@ export function DesktopReleasesSection() {
         <CardContent>
           <DataTable
             columns={columns}
-            data={releases.data}
+            data={filteredReleases}
             isPending={releases.isPending}
             isRefreshing={releases.isFetching && !releases.isPending}
             error={releases.error}
             onRetry={() => void releases.refetch()}
             getRowId={(row) => row.id}
-            empty={{
-              icon: MonitorDownIcon,
-              title: t("platform:desktop.empty"),
-              description: t("platform:desktop.emptyDescription"),
-            }}
+            toolbar={
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterSelect
+                  label={t("platform:desktop.channel")}
+                  allLabel={t("platform:desktop.allChannels")}
+                  value={channelFilter}
+                  options={CHANNELS.map((c) => ({
+                    value: c,
+                    label: t(`platform:desktop.channels.${c}`),
+                  }))}
+                  onChange={(v) => setChannelFilter(v as Release["channel"] | undefined)}
+                />
+                <FilterSelect
+                  label={t("platform:desktop.platform")}
+                  allLabel={t("platform:desktop.allPlatforms")}
+                  value={platformFilter}
+                  options={PLATFORMS.map((p) => ({
+                    value: p,
+                    label: t(`platform:desktop.platforms.${p}`),
+                  }))}
+                  onChange={(v) => setPlatformFilter(v as Release["platform"] | undefined)}
+                />
+                {hasFilters ? (
+                  <Button variant="ghost" size="sm" onClick={resetFilters}>
+                    <RotateCcwIcon data-icon="inline-start" />
+                    {t("common:actions.resetFilters")}
+                  </Button>
+                ) : null}
+              </div>
+            }
+            empty={
+              hasFilters
+                ? {
+                    icon: SearchIcon,
+                    title: t("common:table.noMatch"),
+                    description: t("common:table.noMatchDescription"),
+                    action: (
+                      <Button variant="outline" size="sm" onClick={resetFilters}>
+                        {t("common:actions.resetFilters")}
+                      </Button>
+                    ),
+                  }
+                : {
+                    icon: MonitorDownIcon,
+                    title: t("platform:desktop.empty"),
+                    description: t("platform:desktop.emptyDescription"),
+                    action: (
+                      <Button size="sm" onClick={() => setCreating(true)}>
+                        <PlusIcon data-icon="inline-start" />
+                        {t("platform:desktop.emptyAction")}
+                      </Button>
+                    ),
+                  }
+            }
           />
         </CardContent>
       </Card>
@@ -125,7 +200,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
   const {
     register,
     handleSubmit,
-    formState: { isDirty },
+    formState: { isDirty, errors },
   } = useForm<PolicyUpdate>({
     resolver: zodResolver(desktopPolicySchema),
     defaultValues: {
@@ -153,31 +228,36 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               channel: t(`platform:desktop.channels.${policy.channel}`),
             })}
           </CardTitle>
+          <CardDescription>{t("platform:desktop.policyDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
             {save.error ? <ErrorAlert error={save.error} /> : null}
-            <Field>
+            <Field data-invalid={Boolean(errors.recommended_version)}>
               <FieldLabel htmlFor={`desktop-${policy.channel}-recommended`}>
                 {t("platform:desktop.recommended")}
               </FieldLabel>
               <Input
                 id={`desktop-${policy.channel}-recommended`}
+                aria-invalid={Boolean(errors.recommended_version)}
                 {...register("recommended_version")}
                 disabled={save.isPending}
                 className="font-mono"
               />
+              <FieldError errors={[errors.recommended_version]} />
             </Field>
-            <Field>
+            <Field data-invalid={Boolean(errors.minimum_version)}>
               <FieldLabel htmlFor={`desktop-${policy.channel}-minimum`}>
                 {t("platform:desktop.minimum")}
               </FieldLabel>
               <Input
                 id={`desktop-${policy.channel}-minimum`}
+                aria-invalid={Boolean(errors.minimum_version)}
                 {...register("minimum_version")}
                 disabled={save.isPending}
                 className="font-mono"
               />
+              <FieldError errors={[errors.minimum_version]} />
             </Field>
             <Field>
               <div className="flex items-center gap-1.5">

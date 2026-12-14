@@ -58,6 +58,7 @@ export function TenantPicker({
       id={id}
       label={label}
       placeholder={allLabel ?? placeholder}
+      searchPlaceholder={t("search.placeholderTenant")}
       value={selected}
       options={options}
       search={search}

@@ -3,7 +3,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
+import { api, ApiError } from "~/api/client";
+import { toast } from "~/components/ui/toast";
 import { AgentCatalogPage } from "~/features/platform/components/AgentCatalogPage";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
@@ -213,7 +214,7 @@ describe("AgentCatalogPage", () => {
     );
     await waitFor(() =>
       expect(updateSettings).toHaveBeenCalledWith({
-        body: expect.objectContaining({ cli_source: "managed", auto_fetch_on_publish: false }),
+        body: { cli_source: "managed", auto_fetch_on_publish: false },
       }),
     );
 
@@ -225,5 +226,140 @@ describe("AgentCatalogPage", () => {
     expect(
       within(dialog).getByRole("button", { name: i18n.t("common:actions.add") }),
     ).toBeDisabled();
+  });
+
+  it("shows warning when CLI delivery mode is ineffective and allows clearing npmSpec in AddVersionDialog", async () => {
+    mockCatalog({ cliSource: "package" });
+    vi.spyOn(api.platform, "getAgentPackageSettings").mockResolvedValue({
+      cli_source: "package",
+      auto_fetch_on_publish: false,
+      effective: false,
+      ineffective_reason: "object_storage_not_configured",
+      start_wait: "bounded",
+      start_wait_seconds: 180,
+      fail_on_noncompliant_image: false,
+    });
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    expect(await screen.findByTestId("agent-cli-source-ineffective")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("platform:agents.addVersion") }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(i18n.t("agents:fields.version")), "2.2.0");
+    await user.click(
+      within(dialog).getByRole("checkbox", {
+        name: i18n.t("platform:agents.packages.optionalToggle"),
+      }),
+    );
+    const npmInput = within(dialog).getByLabelText(i18n.t("platform:agents.packages.npmSpec"));
+    expect(npmInput).toHaveValue("@anthropic-ai/claude-code@2.2.0");
+    await user.clear(npmInput);
+    expect(npmInput).toHaveValue("");
+  });
+
+  it("locks creation fields while pending and on partial-success retry in AddVersionDialog", async () => {
+    mockCatalog({ cliSource: "managed" });
+    let resolveCreate!: (value: components["schemas"]["AgentVersion"]) => void;
+    const createVersion = vi.spyOn(api.agents, "createVersion").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const verifyVersion = vi
+      .spyOn(api.agents, "verifyVersion")
+      .mockRejectedValueOnce(new Error("verify failed"))
+      .mockResolvedValueOnce({} as never);
+    const publishVersion = vi.spyOn(api.agents, "publishVersion").mockResolvedValue({} as never);
+
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("platform:agents.addVersion") }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const verInput = dialog.getByLabelText(i18n.t("agents:fields.version"));
+    const runtimeInput = dialog.getByLabelText(i18n.t("agents:fields.runtime"));
+    const npmInput = dialog.getByLabelText(i18n.t("platform:agents.packages.npmSpec"));
+    const integrityInput = dialog.getByLabelText(i18n.t("platform:agents.packages.integrity"));
+    await user.type(verInput, "2.3.0");
+    await user.type(integrityInput, `sha512-${"a".repeat(86)}==`);
+    await user.click(
+      dialog.getByRole("checkbox", { name: i18n.t("platform:agents.publishStableNow") }),
+    );
+    await user.click(dialog.getByRole("button", { name: i18n.t("common:actions.add") }));
+
+    await waitFor(() => expect(createVersion).toHaveBeenCalledTimes(1));
+    expect(verInput).toBeDisabled();
+    expect(runtimeInput).toBeDisabled();
+    expect(npmInput).toBeDisabled();
+    expect(integrityInput).toBeDisabled();
+
+    resolveCreate({ version: "2.3.0" } as components["schemas"]["AgentVersion"]);
+    await waitFor(() => expect(verifyVersion).toHaveBeenCalledTimes(1));
+    expect(verInput).toBeDisabled();
+    expect(
+      dialog.getByText(i18n.t("platform:agents.retryVerifyPublishNotice", { version: "2.3.0" })),
+    ).toBeVisible();
+
+    await user.click(
+      dialog.getByRole("button", { name: i18n.t("platform:agents.retryVerifyPublish") }),
+    );
+    await waitFor(() => expect(publishVersion).toHaveBeenCalledTimes(1));
+    expect(createVersion).toHaveBeenCalledTimes(1);
+    expect(verifyVersion).toHaveBeenCalledTimes(2);
+  });
+
+  it("edits Agent display_name with Unicode length validation, trimmed payload, and inline-only error", async () => {
+    mockCatalog();
+    const updateAgent = vi
+      .spyOn(api.agents, "update")
+      .mockRejectedValueOnce(new ApiError(409, "CONFLICT", "conflict"))
+      .mockResolvedValueOnce({ ...CLAUDE, display_name: "Claude Code Pro" });
+    const toastSpy = vi.spyOn(toast, "add");
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    const tab = await screen.findByTestId("agent-tab-claude-code");
+    await user.click(
+      within(tab).getByRole("button", { name: i18n.t("platform:agents.rename.action") }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const input = dialog.getByLabelText(i18n.t("platform:agents.rename.label"));
+    const saveBtn = dialog.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(input).toHaveValue("Claude Code");
+    expect(saveBtn).toBeDisabled();
+
+    // Whitespace-only input is rejected.
+    await user.clear(input);
+    await user.type(input, "   ");
+    expect(dialog.getByText(i18n.t("platform:agents.rename.invalid"))).toBeVisible();
+    expect(saveBtn).toBeDisabled();
+
+    // >100 Unicode characters (including surrogate-pair emoji) is rejected.
+    await user.clear(input);
+    await user.type(input, "🚀".repeat(101));
+    expect(dialog.getByText(i18n.t("platform:agents.rename.invalid"))).toBeVisible();
+    expect(saveBtn).toBeDisabled();
+
+    // Valid trimmed input sends only { display_name }. First failure renders inline without error toast.
+    await user.clear(input);
+    await user.type(input, "  Claude Code Pro  ");
+    expect(saveBtn).not.toBeDisabled();
+    await user.click(saveBtn);
+
+    expect(await dialog.findByRole("alert")).toBeVisible();
+    expect(toastSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    expect(updateAgent).toHaveBeenCalledWith({
+      path: { agent: "claude-code" },
+      body: { display_name: "Claude Code Pro" },
+    });
+
+    // Retry succeeds and closes dialog.
+    await user.click(saveBtn);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(updateAgent).toHaveBeenCalledTimes(2);
   });
 });

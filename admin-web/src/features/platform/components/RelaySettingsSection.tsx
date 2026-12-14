@@ -12,9 +12,10 @@ import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import {
@@ -28,6 +29,7 @@ import {
   relaySettingsQuery,
 } from "~/features/platform/relay";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 export function RelaySettingsSection() {
@@ -106,7 +108,16 @@ type RelayRenewalsCardProps = { manual: boolean };
 function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const query = useQuery(relayRenewalsQuery());
+  const [openOnly, setOpenOnly] = useState(false);
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery(relayRenewalsQuery(openOnly || undefined, cursor));
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "relay_cert_renewals", openOnly },
+  );
   const [deciding, setDeciding] = useState<{ renewal: RelayCertRenewal; approve: boolean } | null>(
     null,
   );
@@ -122,7 +133,7 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
   const urgent = (items ?? []).some(
     (r) => r.status === "pending" && expiresSoon(r.current_not_after),
   );
-  if (!manual && (items?.length ?? 0) === 0 && !query.isError) return null;
+  if (!manual && !openOnly && !cursor && (items?.length ?? 0) === 0 && !query.isError) return null;
   const columns: ColumnDef<RelayCertRenewal>[] = [
     {
       id: "relay",
@@ -190,10 +201,11 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("platform:relay.renewalsTitle")}</CardTitle>
+        <CardDescription>{t("platform:relay.renewalsDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {urgent ? (
-          <p className="flex items-center gap-2 text-sm text-destructive">
+          <p className="flex items-center gap-2 text-sm text-destructive" role="alert">
             <TriangleAlertIcon className="size-4" />
             {t("platform:relay.urgent")}
           </p>
@@ -202,10 +214,35 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
           columns={columns}
           data={items}
           isPending={query.isPending}
+          isRefreshing={query.isFetching && query.isPlaceholderData}
           error={query.error}
           onRetry={() => void query.refetch()}
           getRowId={(r) => r.id}
-          empty={{ icon: KeyRoundIcon, title: t("platform:relay.renewalsEmpty") }}
+          pagination={pagination}
+          toolbar={
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              aria-label={t("platform:relay.status")}
+              value={[openOnly ? "open" : "all"]}
+              onValueChange={(v) => {
+                const next = v[0];
+                if (next === "open" || next === "all") {
+                  setOpenOnly(next === "open");
+                  setCursor(undefined);
+                }
+              }}
+            >
+              <ToggleGroupItem value="all">{t("platform:relay.allRenewals")}</ToggleGroupItem>
+              <ToggleGroupItem value="open">{t("platform:relay.openOnly")}</ToggleGroupItem>
+            </ToggleGroup>
+          }
+          empty={{
+            icon: KeyRoundIcon,
+            title: t(
+              openOnly ? "platform:relay.renewalsEmptyOpen" : "platform:relay.renewalsEmpty",
+            ),
+          }}
         />
       </CardContent>
       {deciding ? (

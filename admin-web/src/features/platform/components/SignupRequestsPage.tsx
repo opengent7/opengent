@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { UsersIcon } from "lucide-react";
 import { useState } from "react";
@@ -10,10 +10,10 @@ import type { z } from "zod";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys, signupRequestsQuery } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { signupStatuses, type signupRequestsSearch } from "~/features/platform/verification";
@@ -33,7 +33,7 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
   );
   const pagination = useCursorPage(
     search.cursor,
-    (cursor) => void navigate({ search: { ...search, cursor } }),
+    (cursor) => void navigate({ search: { ...search, cursor }, replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
     { list: "signup_requests", status: search.status === "all" ? undefined : search.status },
@@ -69,7 +69,19 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
       header: t("platform:signupRequests.tenant"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <span>{row.original.tenant_name}</span>
+          {row.original.status === "approved" &&
+          row.original.tenant_id &&
+          row.original.tenant_slug ? (
+            <Link
+              to="/t/$tenantSlug"
+              params={{ tenantSlug: row.original.tenant_slug }}
+              className="font-medium hover:underline"
+            >
+              {row.original.tenant_name}
+            </Link>
+          ) : (
+            <span>{row.original.tenant_name}</span>
+          )}
           <span className="font-mono text-muted-foreground">{row.original.tenant_slug}</span>
         </div>
       ),
@@ -133,7 +145,7 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => void navigate({ search: { status: "all" } })}
+                    onClick={() => void navigate({ search: { status: "all" }, replace: true })}
                   >
                     {t("common:actions.resetFilters")}
                   </Button>
@@ -142,16 +154,19 @@ export function SignupRequestsPage({ search }: SignupRequestsPageProps) {
             : { icon: UsersIcon, title: t("platform:signupRequests.empty") }
         }
         toolbar={
-          <OptionSelect
-            className="w-48"
+          <FilterSelect
             label={t("platform:signupRequests.status")}
-            value={search.status}
-            options={[
-              { value: "all", label: t("platform:signupRequests.all") },
-              ...signupStatuses.map((value) => ({ value, label: t(`status:signup.${value}`) })),
-            ]}
+            allLabel={t("platform:signupRequests.all")}
+            value={search.status === "all" ? undefined : search.status}
+            options={signupStatuses.map((value) => ({
+              value,
+              label: t(`status:signup.${value}`),
+            }))}
             onChange={(status) =>
-              void navigate({ search: { status: status as typeof search.status } })
+              void navigate({
+                search: { status: (status ?? "all") as typeof search.status },
+                replace: true,
+              })
             }
           />
         }

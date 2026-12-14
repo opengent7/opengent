@@ -5,6 +5,7 @@ export const Route = createFileRoute("/_app/platform/model-gateway-plugins")({
     throw redirect({
       to: "/platform/settings",
       search: { tab: "gateway" },
+      hash: "model-gateway-plugins",
       replace: true,
     });
   },

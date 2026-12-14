@@ -10,8 +10,8 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
-import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -28,9 +28,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
+import {
+  BINARY_PLATFORMS,
+  type BinaryPlatform,
+  type BinaryRow,
+  buildPackages,
+} from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { platformKeys, runtimeCliOverridesQuery } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
@@ -41,7 +47,6 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 type Override = components["schemas"]["RuntimeCliOverride"];
 type CreateOverride = components["schemas"]["CreateRuntimeCliOverrideRequest"];
 export type CliOverrideDriver = CreateOverride["driver"];
-type AgentPackages = components["schemas"]["AgentPackages"];
 
 const DRIVERS: readonly CliOverrideDriver[] = [
   "claudeAgent",
@@ -50,8 +55,17 @@ const DRIVERS: readonly CliOverrideDriver[] = [
   "pi",
   "antigravity",
 ];
-const BINARY_PLATFORMS = ["linux-x64", "linux-arm64"] as const;
-const SHA256_RE = /^[a-f0-9]{64}$/;
+const DRIVER_DISPLAY_NAMES: Record<CliOverrideDriver, string> = {
+  claudeAgent: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  pi: "Pi",
+  antigravity: "Antigravity",
+};
+function formatDriverLabel(driver: string): string {
+  const display = DRIVER_DISPLAY_NAMES[driver as CliOverrideDriver];
+  return display ? `${display} (${driver})` : driver;
+}
 const SEMVER_RE = /^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 export type RuntimeCliOverridesSectionProps = {
@@ -60,6 +74,12 @@ export type RuntimeCliOverridesSectionProps = {
   title?: string;
   description?: string;
   invalidateKeys?: readonly (readonly unknown[])[];
+  /**
+   * 该驱动对应 Agent 的上游 npm 包名，取自后端 AgentDefinition.npm_package（与后端 CLI 覆盖规格同源）。
+   * string：校验 npm 规格必须是该包；null：该 Agent 没有 npm 来源，只能登记二进制；
+   * undefined：没有 Agent 上下文，包名交由后端校验。
+   */
+  npmPackage?: string | null;
 };
 
 export function RuntimeCliOverridesSection({
@@ -68,6 +88,7 @@ export function RuntimeCliOverridesSection({
   title,
   description,
   invalidateKeys = [],
+  npmPackage,
 }: RuntimeCliOverridesSectionProps = {}) {
   const { t } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -122,12 +143,12 @@ export function RuntimeCliOverridesSection({
                   <Link
                     to="/platform/agents"
                     search={{ agent: row.original.key }}
-                    className="font-mono font-medium hover:underline"
+                    className="font-medium hover:underline"
                   >
-                    {row.original.driver}
+                    {formatDriverLabel(row.original.driver)}
                   </Link>
                 ) : (
-                  <span className="font-mono font-medium">{row.original.driver}</span>
+                  <span className="font-medium">{formatDriverLabel(row.original.driver)}</span>
                 )}
                 <span className="font-mono text-xs text-muted-foreground">
                   {row.original.key} / {row.original.bin}
@@ -163,9 +184,7 @@ export function RuntimeCliOverridesSection({
       header: t("platform:runtimes.cliOverrides.status"),
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
-          <Badge variant={row.original.status === "published" ? "secondary" : "destructive"}>
-            {t(`platform:runtimes.cliOverrides.statuses.${row.original.status}`)}
-          </Badge>
+          <StatusBadge kind="runtime" status={row.original.status} className="w-fit" />
           {row.original.blocked_reason ? (
             <span
               className="max-w-52 truncate text-xs text-muted-foreground"
@@ -283,11 +302,18 @@ export function RuntimeCliOverridesSection({
           icon: TerminalIcon,
           title: t("platform:runtimes.cliOverrides.empty"),
           description: t("platform:runtimes.cliOverrides.emptyDescription"),
+          action: readOnly ? undefined : (
+            <Button size="sm" onClick={() => setAdding(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("platform:runtimes.cliOverrides.emptyAction")}
+            </Button>
+          ),
         }}
       />
       {adding && !readOnly ? (
         <AddCliOverrideDialog
           lockedDriver={filterDriver}
+          npmPackage={npmPackage}
           invalidateKeys={invalidate}
           onClose={() => setAdding(false)}
         />
@@ -323,68 +349,61 @@ export function RuntimeCliOverridesSection({
   );
 }
 
-type BinaryRow = { url: string; sha256: string; command: string };
-
 function AddCliOverrideDialog({
   lockedDriver,
+  npmPackage: npmPackageProp,
   invalidateKeys,
   onClose,
 }: {
   lockedDriver?: CliOverrideDriver;
+  npmPackage?: string | null;
   invalidateKeys: readonly (readonly unknown[])[];
   onClose: () => void;
 }) {
   const { t } = useTranslation(["platform", "common"]);
-  const [driver, setDriver] = useState<CliOverrideDriver>(lockedDriver ?? "claudeAgent");
+  const initialDriver = lockedDriver ?? "claudeAgent";
+  const [driver, setDriver] = useState<CliOverrideDriver>(initialDriver);
   const [version, setVersion] = useState("");
-  const [dist, setDist] = useState<"npm" | "binary">("npm");
+  const [dist, setDist] = useState<"npm" | "binary">(npmPackageProp === null ? "binary" : "npm");
   const [npm, setNpm] = useState("");
   const [integrity, setIntegrity] = useState("");
-  const [binary, setBinary] = useState<Record<(typeof BINARY_PLATFORMS)[number], BinaryRow>>({
+  const [binary, setBinary] = useState<Record<BinaryPlatform, BinaryRow>>({
     "linux-x64": { url: "", sha256: "", command: "" },
     "linux-arm64": { url: "", sha256: "", command: "" },
   });
 
-  const setRow = (
-    platform: (typeof BINARY_PLATFORMS)[number],
-    field: keyof BinaryRow,
-    val: string,
-  ) => setBinary((prev) => ({ ...prev, [platform]: { ...prev[platform], [field]: val.trim() } }));
+  // 包名只对传入它的锁定驱动生效；其他情况不在前端猜测包名，交由后端 NormalizeCLIOverride 校验。
+  const knownPackage = lockedDriver && driver === lockedDriver ? npmPackageProp : undefined;
+  const binaryOnly = knownPackage === null;
+  const npmPackage = knownPackage ?? undefined;
+  const effectiveDist: "npm" | "binary" = binaryOnly ? "binary" : dist;
+
+  const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, val: string) =>
+    setBinary((prev) => ({ ...prev, [platform]: { ...prev[platform], [field]: val.trim() } }));
 
   const validVersion = version.length > 0 && version.length <= 64 && SEMVER_RE.test(version);
-  const binaryEntries = BINARY_PLATFORMS.map((p) => [p, binary[p]] as const).filter(
-    ([, row]) => row.url !== "" || row.sha256 !== "" || row.command !== "",
+  const pkgResult = buildPackages(
+    effectiveDist === "npm" ? { kind: "npm", npm, integrity } : { kind: "binary", binary },
+    version,
+    npmPackage,
   );
-  const packagesValid =
-    dist === "npm"
-      ? npm !== "" && npm.length <= 214 && /^sha512-\S+$/.test(integrity)
-      : binaryEntries.length > 0 &&
-        binaryEntries.every(
-          ([, row]) =>
-            row.url.startsWith("https://") &&
-            SHA256_RE.test(row.sha256.toLowerCase()) &&
-            row.command !== "" &&
-            !row.command.startsWith("/") &&
-            !row.command.includes(".."),
+  const hasPkgInput =
+    effectiveDist === "npm"
+      ? npm !== "" || integrity !== ""
+      : BINARY_PLATFORMS.some(
+          (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
         );
-
-  const buildPackages = (): AgentPackages =>
-    dist === "npm"
-      ? { npm, integrity }
-      : {
-          binary: Object.fromEntries(
-            binaryEntries.map(([platform, row]) => [
-              platform,
-              { url: row.url, sha256: row.sha256.toLowerCase(), command: row.command },
-            ]),
-          ),
-        };
+  const pkgError = !pkgResult.ok && hasPkgInput ? pkgResult.error : undefined;
 
   const create = useApiMutation({
-    mutationFn: () =>
-      api.platform.createRuntimeCliOverride({
-        body: { driver, version, packages: buildPackages() },
-      }),
+    mutationFn: () => {
+      if (!pkgResult.ok) {
+        return Promise.reject(new Error(t(`platform:agents.packages.errors.${pkgResult.error}`)));
+      }
+      return api.platform.createRuntimeCliOverride({
+        body: { driver, version, packages: pkgResult.value },
+      });
+    },
     invalidate: [...invalidateKeys],
     success: () => t("platform:runtimes.cliOverrides.added", { driver, version }),
     onSuccess: onClose,
@@ -414,7 +433,7 @@ function AddCliOverrideDialog({
                 label={t("platform:runtimes.cliOverrides.driver")}
                 value={driver}
                 disabled={Boolean(lockedDriver)}
-                options={DRIVERS.map((d) => ({ value: d, label: d }))}
+                options={DRIVERS.map((d) => ({ value: d, label: formatDriverLabel(d) }))}
                 onChange={(v) => setDriver(v as CliOverrideDriver)}
               />
             </Field>
@@ -427,11 +446,12 @@ function AddCliOverrideDialog({
                 className="font-mono"
                 placeholder="2.4.7"
                 maxLength={64}
+                aria-invalid={version !== "" && !validVersion}
                 value={version}
                 onChange={(e) => setVersion(e.target.value.trim())}
               />
               {version !== "" && !validVersion ? (
-                <FieldDescription>{t("platform:agents.validation.semver")}</FieldDescription>
+                <FieldError>{t("platform:agents.validation.semver")}</FieldError>
               ) : null}
             </Field>
           </div>
@@ -439,29 +459,39 @@ function AddCliOverrideDialog({
             <FieldLabel>{t("platform:agents.packages.distribution")}</FieldLabel>
             <OptionSelect
               label={t("platform:agents.packages.distribution")}
-              value={dist}
+              value={effectiveDist}
+              disabled={binaryOnly}
               options={[
-                { value: "npm", label: t("platform:agents.packages.npm") },
+                ...(binaryOnly ? [] : [{ value: "npm", label: t("platform:agents.packages.npm") }]),
                 { value: "binary", label: t("platform:agents.packages.binary") },
               ]}
               onChange={(v) => setDist(v === "npm" ? "npm" : "binary")}
             />
+            {binaryOnly ? (
+              <FieldDescription>
+                {t("platform:runtimes.cliOverrides.binaryOnlyHint")}
+              </FieldDescription>
+            ) : null}
           </Field>
-          {dist === "npm" ? (
+          {effectiveDist === "npm" ? (
             <>
-              <Field>
+              <Field data-invalid={pkgError === "npmSpec"}>
                 <FieldLabel htmlFor="cli-override-npm">
                   {t("platform:agents.packages.npmSpec")}
                 </FieldLabel>
                 <Input
                   id="cli-override-npm"
                   className="font-mono"
-                  placeholder="@anthropic-ai/claude-code@2.4.7"
+                  placeholder={`${npmPackage ?? "@scope/cli"}@${version || "2.4.7"}`}
+                  aria-invalid={pkgError === "npmSpec"}
                   value={npm}
                   onChange={(e) => setNpm(e.target.value.trim())}
                 />
+                {pkgError === "npmSpec" ? (
+                  <FieldError>{t("platform:agents.packages.errors.npmSpec")}</FieldError>
+                ) : null}
               </Field>
-              <Field>
+              <Field data-invalid={pkgError === "integrity"}>
                 <FieldLabel htmlFor="cli-override-integrity">
                   {t("platform:agents.packages.integrity")}
                 </FieldLabel>
@@ -469,42 +499,51 @@ function AddCliOverrideDialog({
                   id="cli-override-integrity"
                   className="font-mono"
                   placeholder="sha512-…"
+                  aria-invalid={pkgError === "integrity"}
                   value={integrity}
                   onChange={(e) => setIntegrity(e.target.value.trim())}
                 />
                 <FieldDescription>{t("platform:agents.packages.integrityHelp")}</FieldDescription>
+                {pkgError === "integrity" ? (
+                  <FieldError>{t("platform:agents.packages.errors.integrity")}</FieldError>
+                ) : null}
               </Field>
             </>
           ) : (
-            BINARY_PLATFORMS.map((platform) => (
-              <Field key={platform}>
-                <FieldLabel htmlFor={`cli-override-bin-${platform}`}>{platform}</FieldLabel>
-                <div className="flex flex-col gap-2">
-                  <Input
-                    id={`cli-override-bin-${platform}`}
-                    className="font-mono"
-                    placeholder="https://…"
-                    aria-label={t("platform:agents.packages.url", { platform })}
-                    value={binary[platform].url}
-                    onChange={(e) => setRow(platform, "url", e.target.value)}
-                  />
-                  <Input
-                    className="font-mono"
-                    placeholder="sha256 (64 hex)"
-                    aria-label={t("platform:agents.packages.sha256", { platform })}
-                    value={binary[platform].sha256}
-                    onChange={(e) => setRow(platform, "sha256", e.target.value)}
-                  />
-                  <Input
-                    className="font-mono"
-                    placeholder="bin/cli"
-                    aria-label={t("platform:agents.packages.command", { platform })}
-                    value={binary[platform].command}
-                    onChange={(e) => setRow(platform, "command", e.target.value)}
-                  />
-                </div>
-              </Field>
-            ))
+            <>
+              {BINARY_PLATFORMS.map((platform) => (
+                <Field key={platform}>
+                  <FieldLabel htmlFor={`cli-override-bin-${platform}`}>{platform}</FieldLabel>
+                  <div className="flex flex-col gap-2">
+                    <Input
+                      id={`cli-override-bin-${platform}`}
+                      className="font-mono"
+                      placeholder="https://…"
+                      aria-label={t("platform:agents.packages.url", { platform })}
+                      value={binary[platform].url}
+                      onChange={(e) => setRow(platform, "url", e.target.value)}
+                    />
+                    <Input
+                      className="font-mono"
+                      placeholder={t("platform:agents.packages.sha256Placeholder")}
+                      aria-label={t("platform:agents.packages.sha256", { platform })}
+                      value={binary[platform].sha256}
+                      onChange={(e) => setRow(platform, "sha256", e.target.value)}
+                    />
+                    <Input
+                      className="font-mono"
+                      placeholder="bin/cli"
+                      aria-label={t("platform:agents.packages.command", { platform })}
+                      value={binary[platform].command}
+                      onChange={(e) => setRow(platform, "command", e.target.value)}
+                    />
+                  </div>
+                </Field>
+              ))}
+              {pkgError ? (
+                <FieldError>{t(`platform:agents.packages.errors.${pkgError}`)}</FieldError>
+              ) : null}
+            </>
           )}
         </FieldGroup>
         <DialogFooter>
@@ -512,7 +551,7 @@ function AddCliOverrideDialog({
             {t("common:actions.cancel")}
           </Button>
           <Button
-            disabled={!validVersion || !packagesValid || create.isPending}
+            disabled={!validVersion || !pkgResult.ok || create.isPending}
             onClick={() => create.mutate()}
           >
             {create.isPending ? <Spinner data-icon="inline-start" /> : null}

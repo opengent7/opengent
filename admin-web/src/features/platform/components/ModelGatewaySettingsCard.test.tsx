@@ -85,3 +85,31 @@ it("toggles tenant subscription plugin approval delegation gate", async () => {
     }),
   );
 });
+
+it("requires confirmation before disabling native subscription providers platform-wide", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.platform, "getModelGatewaySettings").mockResolvedValue({
+    ...DEFAULTS,
+    allow_subscription_providers: true,
+  });
+  const save = vi
+    .spyOn(api.platform, "updateModelGatewaySettings")
+    .mockImplementation(async ({ body }) => ({ ...DEFAULTS, ...body }));
+  setup();
+
+  const toggle = await screen.findByRole("switch", {
+    name: "允许租户接入原生订阅账户（ChatGPT / GitHub Copilot）",
+  });
+  expect(toggle).toBeChecked();
+  await user.click(toggle);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(save).not.toHaveBeenCalled();
+  expect(await screen.findByRole("alertdialog")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "确认关闭并清除凭据" }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      body: expect.objectContaining({ allow_subscription_providers: false }),
+    }),
+  );
+});

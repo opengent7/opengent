@@ -3,10 +3,10 @@ import { z } from "zod";
 
 import { POOL_TENANT } from "~/features/machines/api";
 import { TargetDetailPage } from "~/features/machines/components/TargetDetailPage";
-import { TARGET_TABS } from "~/features/machines/search";
+import { POOL_TARGET_TABS } from "~/features/machines/search";
 
 export const Route = createFileRoute("/_app/platform/pool/$targetId")({
-  validateSearch: z.object({ tab: z.enum(TARGET_TABS).catch("nodes").default("nodes") }),
+  validateSearch: z.object({ tab: z.enum(POOL_TARGET_TABS).catch("nodes").default("nodes") }),
   search: { middlewares: [stripSearchParams({ tab: "nodes" as const })] },
   component: PoolTargetRoute,
 });
@@ -20,7 +20,11 @@ function PoolTargetRoute() {
       tenant={POOL_TENANT}
       targetId={targetId}
       tab={tab}
-      onTabChange={(next) => void navigate({ search: { tab: next }, replace: true })}
+      onTabChange={(next) => {
+        if (next === "nodes" || next === "grants" || next === "settings") {
+          void navigate({ search: { tab: next }, replace: true });
+        }
+      }}
     />
   );
 }

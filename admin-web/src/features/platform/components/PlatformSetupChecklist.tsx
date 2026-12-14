@@ -14,13 +14,17 @@ type PlatformSetupChecklistProps = {
   settings: SystemSettings | undefined;
 };
 
+type CheckLink =
+  | { to: "/platform/runtimes"; search?: { tab?: "policy" } }
+  | { to: "/platform/settings"; search?: undefined };
+
 type CheckItem = {
   key: string;
   done: boolean;
   title: string;
   description: string;
   actionLabel: string;
-  to: "/platform/runtimes" | "/platform/settings";
+  link: CheckLink;
 };
 
 export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChecklistProps) {
@@ -29,6 +33,11 @@ export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChec
 
   const hasDefaultRuntime = runtimes.some((r) => r.is_default && r.status === "published");
   const envDomainReady = !envDomainIsLocalOnPublicSite(settings.public_url, settings.env_domain);
+  const verificationReady = Boolean(
+    settings.verification?.tenant_id &&
+    settings.verification?.project_id &&
+    settings.verification?.owner_id,
+  );
 
   const items: CheckItem[] = [
     {
@@ -37,7 +46,7 @@ export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChec
       title: t("overview.setup.runtimeTitle"),
       description: t("overview.setup.runtimeDescription"),
       actionLabel: t("overview.setup.runtimeAction"),
-      to: "/platform/runtimes",
+      link: { to: "/platform/runtimes" },
     },
     {
       key: "envDomain",
@@ -45,7 +54,15 @@ export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChec
       title: t("overview.setup.envDomainTitle"),
       description: t("overview.setup.envDomainDescription"),
       actionLabel: t("overview.setup.envDomainAction"),
-      to: "/platform/settings",
+      link: { to: "/platform/settings" },
+    },
+    {
+      key: "verification",
+      done: verificationReady,
+      title: t("overview.setup.verificationTitle"),
+      description: t("overview.setup.verificationDescription"),
+      actionLabel: t("overview.setup.verificationAction"),
+      link: { to: "/platform/runtimes", search: { tab: "policy" } },
     },
   ];
 
@@ -86,7 +103,8 @@ export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChec
               </div>
               {item.done ? null : (
                 <Link
-                  to={item.to}
+                  to={item.link.to}
+                  search={item.link.search}
                   className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
                 >
                   {item.actionLabel}

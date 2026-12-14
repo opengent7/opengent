@@ -101,6 +101,8 @@ it("shows an empty state and registers a new desktop release", async () => {
   await user.click(screen.getByRole("button", { name: "登记版本" }));
   const dialog = await screen.findByRole("dialog");
   await user.type(within(dialog).getByLabelText("版本"), "1.4.0");
+  await user.clear(within(dialog).getByLabelText("架构"));
+  await user.type(within(dialog).getByLabelText("架构"), "aarch64");
   await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
   await user.type(within(dialog).getByLabelText("文件名"), "OpenGent-1.4.0-arm64.dmg");
   await user.type(within(dialog).getByLabelText("文件大小（字节）"), "204800");
@@ -113,11 +115,41 @@ it("shows an empty state and registers a new desktop release", async () => {
         version: "1.4.0",
         channel: "stable",
         platform: "mac",
-        arch: "arm64",
+        arch: "aarch64",
         sha256: "b".repeat(64),
         staging_percentage: 100,
         files: [{ name: "OpenGent-1.4.0-arm64.dmg", size: 204800, sha512: "AAAA==" }],
       },
     }),
   );
+});
+
+it("blocks invalid policy SemVer and minimum > recommended with inline errors", async () => {
+  vi.spyOn(api.desktopReleases, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({
+    items: [
+      {
+        channel: "stable",
+        recommended_version: "",
+        minimum_version: "",
+        update_url: "/downloads/desktop/stable/",
+      },
+    ],
+  });
+  const update = vi.spyOn(api.desktopReleases, "updatePolicy");
+  const user = userEvent.setup();
+  setup();
+
+  const stable = within(await screen.findByRole("form", { name: "稳定通道更新策略" }));
+  await user.type(stable.getByLabelText("推荐版本"), "v1.0.0");
+  await user.click(stable.getByRole("button", { name: "保存" }));
+  expect(await stable.findByText(/不含 v 前缀/)).toBeVisible();
+  expect(update).not.toHaveBeenCalled();
+
+  await user.clear(stable.getByLabelText("推荐版本"));
+  await user.type(stable.getByLabelText("推荐版本"), "1.0.0");
+  await user.type(stable.getByLabelText("最低版本"), "1.1.0");
+  await user.click(stable.getByRole("button", { name: "保存" }));
+  expect(await stable.findByText("最低版本不能高于推荐版本。")).toBeVisible();
+  expect(update).not.toHaveBeenCalled();
 });

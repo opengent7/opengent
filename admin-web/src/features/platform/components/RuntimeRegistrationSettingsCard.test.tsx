@@ -48,3 +48,50 @@ it("renders defaults and saves updated auto-verify and auto-promote settings", a
     }),
   );
 });
+
+it("toggles Gate B promotion requirement and submits promotion_requires", async () => {
+  const update = vi.spyOn(api.platform, "updateRuntimeRegistrationSettings").mockResolvedValue({
+    auto_verify_on_register: true,
+    auto_promote: "manual",
+    promotion_requires: ["selfcheck"],
+  });
+  const user = userEvent.setup();
+  renderWithQueryClient(
+    <RuntimeRegistrationSettingsForm
+      settings={{
+        auto_verify_on_register: true,
+        auto_promote: "manual",
+        promotion_requires: ["selfcheck", "gate_b"],
+      }}
+    />,
+  );
+
+  const gateB = screen.getByRole("switch", {
+    name: i18n.t("platform:runtimes.registrationSettings.requireGateB"),
+  });
+  expect(gateB).toBeChecked();
+  expect(screen.queryByTestId("runtime-gate-b-downgrade-warning")).toBeNull();
+  await user.click(gateB);
+  expect(screen.getByTestId("runtime-gate-b-downgrade-warning")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+  expect(update).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("alertdialog");
+  const confirmBtn = screen.getByRole("button", {
+    name: i18n.t("platform:runtimes.registrationSettings.confirmDisableGateB"),
+  });
+  expect(confirmBtn).toBeDisabled();
+  await user.type(dialog.querySelector("input") as HTMLInputElement, "gate_b");
+  expect(confirmBtn).toBeEnabled();
+  await user.click(confirmBtn);
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      body: {
+        auto_verify_on_register: true,
+        auto_promote: "manual",
+        promotion_requires: ["selfcheck"],
+      },
+    }),
+  );
+});

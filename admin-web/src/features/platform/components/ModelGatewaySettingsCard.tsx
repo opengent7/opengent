@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
@@ -35,9 +36,10 @@ type D129BoolKey =
   | "allow_tenant_subscription_plugin_approval"
   | "allow_subscription_providers";
 
-const modelGatewaySettingsKey = () => [...platformKeys.all, "model-gateway-settings"] as const;
+export const modelGatewaySettingsKey = () =>
+  [...platformKeys.all, "model-gateway-settings"] as const;
 
-const modelGatewaySettingsQuery = () =>
+export const modelGatewaySettingsQuery = () =>
   queryOptions({
     queryKey: modelGatewaySettingsKey(),
     queryFn: () => api.platform.getModelGatewaySettings(),
@@ -90,6 +92,7 @@ export function ModelGatewaySettingsCard() {
 function SettingsForm({ settings }: { settings: Settings }) {
   const { t } = useTranslation(["gatewaySwitches", "settings"]);
   const [value, setValue] = useState<Settings>(settings);
+  const [confirmDisableSubs, setConfirmDisableSubs] = useState(false);
   const initialSpecs = settings.provider_plugin_allowed_specs ?? [];
   const [allowedSpecsText, setAllowedSpecsText] = useState(initialSpecs.join("\n"));
   const [maxBytesText, setMaxBytesText] = useState(
@@ -98,22 +101,29 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const [retentionDaysText, setRetentionDaysText] = useState(
     String(settings.body_capture_retention_days ?? 7),
   );
+  const bodyCaptureOn = Boolean(value.allow_body_capture);
   const parsedMaxBytes = /^\d+$/.test(maxBytesText.trim())
     ? Number.parseInt(maxBytesText.trim(), 10)
     : Number.NaN;
   const maxBytesValid =
-    Number.isInteger(parsedMaxBytes) && parsedMaxBytes >= 1024 && parsedMaxBytes <= 65536;
+    !bodyCaptureOn ||
+    (Number.isInteger(parsedMaxBytes) && parsedMaxBytes >= 1024 && parsedMaxBytes <= 65536);
   const parsedRetentionDays = /^\d+$/.test(retentionDaysText.trim())
     ? Number.parseInt(retentionDaysText.trim(), 10)
     : Number.NaN;
   const retentionDaysValid =
-    Number.isInteger(parsedRetentionDays) && parsedRetentionDays >= 1 && parsedRetentionDays <= 30;
+    !bodyCaptureOn ||
+    (Number.isInteger(parsedRetentionDays) &&
+      parsedRetentionDays >= 1 &&
+      parsedRetentionDays <= 30);
   const parsedSpecs = parseAllowedSpecs(allowedSpecsText);
   const specsChanged = JSON.stringify(parsedSpecs) !== JSON.stringify(initialSpecs);
   const maxBytesChanged =
-    maxBytesValid && parsedMaxBytes !== (settings.body_capture_max_bytes ?? 16384);
+    bodyCaptureOn && maxBytesValid && parsedMaxBytes !== (settings.body_capture_max_bytes ?? 16384);
   const retentionDaysChanged =
-    retentionDaysValid && parsedRetentionDays !== (settings.body_capture_retention_days ?? 7);
+    bodyCaptureOn &&
+    retentionDaysValid &&
+    parsedRetentionDays !== (settings.body_capture_retention_days ?? 7);
   const nextPayload: Settings = {
     ...value,
     ...(specsChanged ? { provider_plugin_allowed_specs: parsedSpecs } : {}),
@@ -125,70 +135,35 @@ function SettingsForm({ settings }: { settings: Settings }) {
     maxBytesChanged ||
     retentionDaysChanged ||
     JSON.stringify(value) !== JSON.stringify(settings);
+  const disablingSubscriptionProviders =
+    Boolean(settings.allow_subscription_providers) && !value.allow_subscription_providers;
   const save = useApiMutation({
     mutationFn: () => api.platform.updateModelGatewaySettings({ body: nextPayload }),
     invalidate: [modelGatewaySettingsKey(), tenantKeys.root],
     success: t("settings:saved"),
   });
   return (
-    <SettingsCardForm
-      canSave={dirty && maxBytesValid && retentionDaysValid}
-      saving={save.isPending}
-      error={save.error}
-      onSave={() => save.mutate()}
-    >
-      <FieldGroup>
-        {SWITCHES.map((s) => {
-          const id = `mgw-setting-${s.key}`;
-          return (
-            <Field key={s.key} orientation="horizontal">
-              <Switch
-                id={id}
-                checked={value[s.key]}
-                onCheckedChange={(c) => setValue({ ...value, [s.key]: c })}
-              />
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor={id}>
-                  {t(`gatewaySwitches:platformSettings.${s.label}`)}
-                </FieldLabel>
-                <HelpTip content={t(`gatewaySwitches:platformSettings.${s.label}Help`)} />
-              </div>
-            </Field>
-          );
-        })}
-        <Field>
-          <div className="flex items-center gap-1.5">
-            <FieldLabel>{t("gatewaySwitches:platformSettings.effortRounding")}</FieldLabel>
-            <HelpTip content={t("gatewaySwitches:platformSettings.effortRoundingHelp")} />
-          </div>
-          <OptionSelect
-            label={t("gatewaySwitches:platformSettings.effortRounding")}
-            value={value.effort_rounding}
-            options={[
-              { value: "up", label: t("gatewaySwitches:platformSettings.effortUp") },
-              { value: "down", label: t("gatewaySwitches:platformSettings.effortDown") },
-            ]}
-            onChange={(v) => {
-              if (v === "up" || v === "down") setValue({ ...value, effort_rounding: v });
-            }}
-          />
-        </Field>
-        <div className="mt-2 flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-              {t("gatewaySwitches:platformSettings.d129Heading")}
-            </span>
-            <p className="text-xs text-muted-foreground">
-              {t("gatewaySwitches:platformSettings.d129Hint")}
-            </p>
-          </div>
-          {D129_SWITCHES.map((s) => {
-            const id = `mgw-d129-${s.key}`;
+    <>
+      <SettingsCardForm
+        canSave={dirty && maxBytesValid && retentionDaysValid}
+        saving={save.isPending}
+        error={save.error}
+        onSave={() => {
+          if (disablingSubscriptionProviders) {
+            setConfirmDisableSubs(true);
+            return;
+          }
+          save.mutate();
+        }}
+      >
+        <FieldGroup>
+          {SWITCHES.map((s) => {
+            const id = `mgw-setting-${s.key}`;
             return (
               <Field key={s.key} orientation="horizontal">
                 <Switch
                   id={id}
-                  checked={Boolean(value[s.key])}
+                  checked={value[s.key]}
                   onCheckedChange={(c) => setValue({ ...value, [s.key]: c })}
                 />
                 <div className="flex items-center gap-1.5">
@@ -200,88 +175,152 @@ function SettingsForm({ settings }: { settings: Settings }) {
               </Field>
             );
           })}
-          {Boolean(settings.allow_subscription_providers) && !value.allow_subscription_providers ? (
-            <Alert variant="destructive" data-testid="disable-subscription-providers-warning">
-              <AlertDescription className="text-xs">
-                {t("gatewaySwitches:platformSettings.disableSubscriptionProvidersWarning")}
-              </AlertDescription>
-            </Alert>
-          ) : null}
-          <div className="grid gap-3 pt-1 sm:grid-cols-2">
-            <Field data-invalid={!maxBytesValid}>
+          <Field>
+            <div className="flex items-center gap-1.5">
+              <FieldLabel>{t("gatewaySwitches:platformSettings.effortRounding")}</FieldLabel>
+              <HelpTip content={t("gatewaySwitches:platformSettings.effortRoundingHelp")} />
+            </div>
+            <OptionSelect
+              label={t("gatewaySwitches:platformSettings.effortRounding")}
+              value={value.effort_rounding}
+              options={[
+                { value: "up", label: t("gatewaySwitches:platformSettings.effortUp") },
+                { value: "down", label: t("gatewaySwitches:platformSettings.effortDown") },
+              ]}
+              onChange={(v) => {
+                if (v === "up" || v === "down") setValue({ ...value, effort_rounding: v });
+              }}
+            />
+          </Field>
+          <div className="mt-2 flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                {t("gatewaySwitches:platformSettings.d129Heading")}
+              </span>
+              <p className="text-xs text-muted-foreground">
+                {t("gatewaySwitches:platformSettings.d129Hint")}
+              </p>
+            </div>
+            {D129_SWITCHES.map((s) => {
+              const id = `mgw-d129-${s.key}`;
+              return (
+                <Field key={s.key} orientation="horizontal">
+                  <Switch
+                    id={id}
+                    checked={Boolean(value[s.key])}
+                    onCheckedChange={(c) => setValue({ ...value, [s.key]: c })}
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <FieldLabel htmlFor={id}>
+                      {t(`gatewaySwitches:platformSettings.${s.label}`)}
+                    </FieldLabel>
+                    <HelpTip content={t(`gatewaySwitches:platformSettings.${s.label}Help`)} />
+                  </div>
+                </Field>
+              );
+            })}
+            {Boolean(settings.allow_subscription_providers) &&
+            !value.allow_subscription_providers ? (
+              <Alert variant="destructive" data-testid="disable-subscription-providers-warning">
+                <AlertDescription className="text-xs">
+                  {t("gatewaySwitches:platformSettings.disableSubscriptionProvidersWarning")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <div className="grid gap-3 pt-1 sm:grid-cols-2">
+              <Field data-invalid={!maxBytesValid}>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="mgw-d129-max-bytes">
+                    {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytes")}
+                  </FieldLabel>
+                  <HelpTip
+                    content={t("gatewaySwitches:platformSettings.bodyCaptureMaxBytesHelp")}
+                  />
+                </div>
+                <Input
+                  id="mgw-d129-max-bytes"
+                  type="number"
+                  min={1024}
+                  max={65536}
+                  disabled={!value.allow_body_capture}
+                  aria-invalid={!maxBytesValid}
+                  className="tabular-nums"
+                  value={maxBytesText}
+                  onChange={(e) => setMaxBytesText(e.target.value)}
+                />
+                {!maxBytesValid ? (
+                  <FieldError>
+                    {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytesInvalid")}
+                  </FieldError>
+                ) : null}
+              </Field>
+              <Field data-invalid={!retentionDaysValid}>
+                <div className="flex items-center gap-1.5">
+                  <FieldLabel htmlFor="mgw-d129-retention-days">
+                    {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDays")}
+                  </FieldLabel>
+                  <HelpTip
+                    content={t("gatewaySwitches:platformSettings.bodyCaptureRetentionDaysHelp")}
+                  />
+                </div>
+                <Input
+                  id="mgw-d129-retention-days"
+                  type="number"
+                  min={1}
+                  max={30}
+                  disabled={!value.allow_body_capture}
+                  aria-invalid={!retentionDaysValid}
+                  className="tabular-nums"
+                  value={retentionDaysText}
+                  onChange={(e) => setRetentionDaysText(e.target.value)}
+                />
+                {!retentionDaysValid ? (
+                  <FieldError>
+                    {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDaysInvalid")}
+                  </FieldError>
+                ) : null}
+              </Field>
+            </div>
+            {!value.allow_body_capture ? (
+              <p className="text-xs text-muted-foreground">
+                {t("gatewaySwitches:platformSettings.bodyCaptureOffHint")}
+              </p>
+            ) : null}
+            <Field className="pt-1">
               <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="mgw-d129-max-bytes">
-                  {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytes")}
-                </FieldLabel>
-                <HelpTip content={t("gatewaySwitches:platformSettings.bodyCaptureMaxBytesHelp")} />
-              </div>
-              <Input
-                id="mgw-d129-max-bytes"
-                type="number"
-                min={1024}
-                max={65536}
-                aria-invalid={!maxBytesValid}
-                className="tabular-nums"
-                value={maxBytesText}
-                onChange={(e) => setMaxBytesText(e.target.value)}
-              />
-              {!maxBytesValid ? (
-                <FieldError>
-                  {t("gatewaySwitches:platformSettings.bodyCaptureMaxBytesInvalid")}
-                </FieldError>
-              ) : null}
-            </Field>
-            <Field data-invalid={!retentionDaysValid}>
-              <div className="flex items-center gap-1.5">
-                <FieldLabel htmlFor="mgw-d129-retention-days">
-                  {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDays")}
+                <FieldLabel htmlFor="mgw-d129-plugin-allowlist">
+                  {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecs")}
                 </FieldLabel>
                 <HelpTip
-                  content={t("gatewaySwitches:platformSettings.bodyCaptureRetentionDaysHelp")}
+                  content={t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHelp")}
                 />
               </div>
-              <Input
-                id="mgw-d129-retention-days"
-                type="number"
-                min={1}
-                max={30}
-                aria-invalid={!retentionDaysValid}
-                className="tabular-nums"
-                value={retentionDaysText}
-                onChange={(e) => setRetentionDaysText(e.target.value)}
+              <Textarea
+                id="mgw-d129-plugin-allowlist"
+                rows={3}
+                className="font-mono text-xs"
+                placeholder={t(
+                  "gatewaySwitches:platformSettings.providerPluginAllowedSpecsPlaceholder",
+                )}
+                value={allowedSpecsText}
+                onChange={(e) => setAllowedSpecsText(e.target.value)}
               />
-              {!retentionDaysValid ? (
-                <FieldError>
-                  {t("gatewaySwitches:platformSettings.bodyCaptureRetentionDaysInvalid")}
-                </FieldError>
-              ) : null}
+              <FieldDescription>
+                {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHint")}
+              </FieldDescription>
             </Field>
           </div>
-          <Field className="pt-1">
-            <div className="flex items-center gap-1.5">
-              <FieldLabel htmlFor="mgw-d129-plugin-allowlist">
-                {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecs")}
-              </FieldLabel>
-              <HelpTip
-                content={t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHelp")}
-              />
-            </div>
-            <Textarea
-              id="mgw-d129-plugin-allowlist"
-              rows={3}
-              className="font-mono text-xs"
-              placeholder={t(
-                "gatewaySwitches:platformSettings.providerPluginAllowedSpecsPlaceholder",
-              )}
-              value={allowedSpecsText}
-              onChange={(e) => setAllowedSpecsText(e.target.value)}
-            />
-            <FieldDescription>
-              {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHint")}
-            </FieldDescription>
-          </Field>
-        </div>
-      </FieldGroup>
-    </SettingsCardForm>
+        </FieldGroup>
+      </SettingsCardForm>
+      <ConfirmDialog
+        open={confirmDisableSubs}
+        onOpenChange={setConfirmDisableSubs}
+        title={t("gatewaySwitches:platformSettings.disableSubscriptionProvidersTitle")}
+        description={t("gatewaySwitches:platformSettings.disableSubscriptionProvidersWarning")}
+        confirmLabel={t("gatewaySwitches:platformSettings.confirmDisableSubscriptionProviders")}
+        destructive
+        onConfirm={() => save.mutateAsync()}
+      />
+    </>
   );
 }

@@ -28,6 +28,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
+import { Field, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
 import {
   InputGroup,
   InputGroupAddon,
@@ -54,6 +56,7 @@ type TenantStatusFilter = "active" | "suspended" | "deleting";
 export type TenantsSearch = {
   q?: string;
   status?: TenantStatusFilter;
+  plan?: string;
   cursor?: string;
 };
 type TenantsPageProps = { search: TenantsSearch };
@@ -66,27 +69,35 @@ export function TenantsPage({ search }: TenantsPageProps) {
   const setSearch = (patch: Partial<TenantsSearch>) =>
     void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
   const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
-  const query = useQuery(tenantPageQuery(search.cursor, search.q, search.status));
+  const query = useQuery(tenantPageQuery(search.cursor, search.q, search.status, search.plan));
   const plans = useQuery(plansQuery());
   const pagination = useCursorPage(
     search.cursor,
     (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "platform_tenants", q: search.q ?? "", status: search.status ?? "" },
+    {
+      list: "platform_tenants",
+      q: search.q ?? "",
+      status: search.status ?? "",
+      plan: search.plan ?? "",
+    },
   );
   const restore = useRestoreTenant();
   const [restoring, setRestoring] = useState<Tenant | null>(null);
   const [creating, setCreating] = useState(false);
   const [planOf, setPlanOf] = useState<Tenant | null>(null);
   const [suspending, setSuspending] = useState<Tenant | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
   const queryClient = useQueryClient();
   const invalidate = [platformKeys.tenants(), platformKeys.overviewAll(), meKeys.me()];
   const suspend = useApiMutation({
-    mutationFn: (x: Tenant) => api.tenants.suspend({ path: { tenant: x.id }, body: {} }),
+    mutationFn: ({ tenant: x, reason }: { tenant: Tenant; reason?: string }) =>
+      api.tenants.suspend({ path: { tenant: x.id }, body: reason ? { reason } : {} }),
     invalidate,
-    onSuccess: (_, x) => queryClient.invalidateQueries({ queryKey: tenantKeys.detail(x.slug) }),
-    success: (_, x) => t("platform:tenants.suspended", { name: x.name }),
+    onSuccess: (_, { tenant: x }) =>
+      queryClient.invalidateQueries({ queryKey: tenantKeys.detail(x.slug) }),
+    success: (_, { tenant: x }) => t("platform:tenants.suspended", { name: x.name }),
   });
   const resume = useApiMutation({
     mutationFn: (x: Tenant) => api.tenants.resume({ path: { tenant: x.id }, body: {} }),
@@ -213,10 +224,10 @@ export function TenantsPage({ search }: TenantsPageProps) {
       },
     },
   ];
-  const filtered = Boolean(qFilter.text.trim() || search.q || search.status);
+  const filtered = Boolean(qFilter.text.trim() || search.q || search.status || search.plan);
   const resetFilters = () => {
     qFilter.clear();
-    setSearch({ q: undefined, status: undefined });
+    setSearch({ q: undefined, status: undefined, plan: undefined });
   };
   return (
     <div className="flex flex-col gap-6">
@@ -272,6 +283,18 @@ export function TenantsPage({ search }: TenantsPageProps) {
               }))}
               onChange={(s) => setSearch({ status: s as TenantStatusFilter | undefined })}
             />
+            {(plans.data?.items.length ?? 0) > 0 ? (
+              <FilterSelect
+                label={t("platform:tenants.plan")}
+                allLabel={t("platform:tenants.allPlans")}
+                value={search.plan}
+                options={(plans.data?.items ?? []).map((p) => ({
+                  value: p.id,
+                  label: p.name,
+                }))}
+                onChange={(plan) => setSearch({ plan })}
+              />
+            ) : null}
             {filtered ? (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
                 <RotateCcwIcon data-icon="inline-start" />
@@ -291,7 +314,16 @@ export function TenantsPage({ search }: TenantsPageProps) {
                   </Button>
                 ),
               }
-            : { icon: Building2Icon, title: t("platform:tenants.empty") }
+            : {
+                icon: Building2Icon,
+                title: t("platform:tenants.empty"),
+                action: (
+                  <Button onClick={() => setCreating(true)}>
+                    <PlusIcon data-icon="inline-start" />
+                    {t("platform:tenants.emptyAction")}
+                  </Button>
+                ),
+              }
         }
       />
       {creating ? <CreateTenantDialog onClose={() => setCreating(false)} /> : null}
@@ -308,16 +340,40 @@ export function TenantsPage({ search }: TenantsPageProps) {
       ) : null}
       <ConfirmDialog
         open={suspending !== null}
-        onOpenChange={(o) => !o && setSuspending(null)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setSuspending(null);
+            setSuspendReason("");
+          }
+        }}
         title={t("platform:tenants.suspendTitle")}
         description={t("platform:tenants.suspendDescription", { name: suspending?.name ?? "" })}
         confirmLabel={t("platform:tenants.suspend")}
         destructive
         typeToConfirm={suspending?.slug}
         onConfirm={async () => {
-          if (suspending) await suspend.mutateAsync(suspending);
+          if (suspending) {
+            await suspend.mutateAsync({
+              tenant: suspending,
+              reason: suspendReason.trim() || undefined,
+            });
+            setSuspendReason("");
+          }
         }}
-      />
+      >
+        <Field>
+          <FieldLabel htmlFor="suspend-tenant-reason">
+            {t("platform:tenants.suspendReason")}
+          </FieldLabel>
+          <Input
+            id="suspend-tenant-reason"
+            maxLength={500}
+            placeholder={t("platform:tenants.suspendReasonPlaceholder")}
+            value={suspendReason}
+            onChange={(e) => setSuspendReason(e.target.value)}
+          />
+        </Field>
+      </ConfirmDialog>
     </div>
   );
 }

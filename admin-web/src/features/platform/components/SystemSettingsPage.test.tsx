@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -66,6 +66,84 @@ describe("SystemSettingsPage", () => {
 
     expect(await screen.findByTestId("model-gateway-settings")).toBeVisible();
     expect(await screen.findByText(i18n.t("modelGateway:pluginCatalog.empty.title"))).toBeVisible();
+  });
+
+  it("scrolls to model-gateway-plugins once after gateway settings settle and not again after save", async () => {
+    const settingsPayload: components["schemas"]["ModelGatewaySettings"] = {
+      new_tenant_allow_model_virtual_keys: false,
+      personal_tokens_manage_model_keys: false,
+      audit_virtual_key_requests: false,
+      effort_rounding: "up",
+    };
+    let resolveInitial!: (v: components["schemas"]["ModelGatewaySettings"]) => void;
+    let resolveRefetch!: (v: components["schemas"]["ModelGatewaySettings"]) => void;
+    const getSettings = vi
+      .spyOn(api.platform, "getModelGatewaySettings")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInitial = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRefetch = resolve;
+          }),
+      );
+    vi.spyOn(api.platform, "updateModelGatewaySettings").mockResolvedValue({
+      ...settingsPayload,
+      audit_virtual_key_requests: true,
+    });
+    vi.spyOn(api.modelGatewayPlugins, "listPlatform").mockResolvedValue({ items: [] });
+
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+    const user = userEvent.setup();
+
+    renderWithQueryClient(
+      <SystemSettingsPage
+        tab="gateway"
+        hash="model-gateway-plugins"
+        scrollKey="nav-1"
+        onTabChange={() => {}}
+      />,
+    );
+
+    // Must not consume the scroll token while gateway settings are still pending.
+    expect(scrollSpy).not.toHaveBeenCalled();
+
+    resolveInitial(settingsPayload);
+    expect(await screen.findByTestId("model-gateway-settings")).toBeVisible();
+    await waitFor(() => expect(scrollSpy).toHaveBeenCalledTimes(1));
+
+    // Saving gateway settings triggers a refetch but must not scroll again.
+    const auditSwitch = screen.getByRole("switch", {
+      name: i18n.t("gatewaySwitches:platformSettings.auditRequests"),
+    });
+    const personalTokensSwitch = screen.getByRole("switch", {
+      name: i18n.t("gatewaySwitches:platformSettings.personalTokens"),
+    });
+    expect(personalTokensSwitch).not.toBeChecked();
+    await user.click(auditSwitch);
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+    await waitFor(() => expect(api.platform.updateModelGatewaySettings).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(2));
+
+    // Resolve the second fetch with a distinct server-returned flag and wait until it renders.
+    resolveRefetch({
+      ...settingsPayload,
+      audit_virtual_key_requests: true,
+      personal_tokens_manage_model_keys: true,
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", {
+          name: i18n.t("gatewaySwitches:platformSettings.personalTokens"),
+        }),
+      ).toBeChecked(),
+    );
+    expect(scrollSpy).toHaveBeenCalledTimes(1);
   });
 
   it("auto-expands sandbox advanced env settings with a count badge when env vars are allowed", async () => {

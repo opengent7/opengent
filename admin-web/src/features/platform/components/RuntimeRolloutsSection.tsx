@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
-import { Badge } from "~/components/ui/badge";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { rolloutsQuery, useRolloutMutations } from "~/features/platform/api";
 import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
@@ -64,9 +64,7 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
       header: t("platform:rollouts.status"),
       cell: ({ row }) => (
         <div className="flex flex-col gap-1">
-          <Badge variant={row.original.status === "paused" ? "destructive" : "secondary"}>
-            {t(`platform:rollouts.statuses.${row.original.status}`)}
-          </Badge>
+          <StatusBadge kind="runtimeRollout" status={row.original.status} className="w-fit" />
           {row.original.pause_reason ? (
             <span className="text-muted-foreground">
               {t("platform:rollouts.pauseReason", { reason: row.original.pause_reason })}
@@ -125,20 +123,35 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
       },
     },
   ];
+  const hasPublished = versions.some((rt) => rt.status === "published");
+  const hasActiveRollout = Boolean(
+    query.data?.some((r) => r.status === "active" || r.status === "paused"),
+  );
+  const createDisabled = !query.isSuccess || !hasPublished || hasActiveRollout;
+  const createDisabledReason = !hasPublished
+    ? t("platform:rollouts.disabledNoPublished")
+    : hasActiveRollout
+      ? t("platform:rollouts.disabledActiveExists")
+      : undefined;
   return (
     <section className="flex flex-col gap-4" aria-label={t("platform:rollouts.title")}>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-base font-semibold">{t("platform:rollouts.title")}</h2>
-        <Button
-          disabled={
-            !query.isSuccess ||
-            !versions.some((rt) => rt.status === "published") ||
-            query.data.some((r) => r.status === "active" || r.status === "paused")
-          }
-          onClick={() => setCreating(true)}
-        >
-          {t("platform:rollouts.create")}
-        </Button>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="text-base font-semibold">{t("platform:rollouts.title")}</h2>
+          <p className="text-xs text-muted-foreground">{t("platform:rollouts.description")}</p>
+        </div>
+        <div className="flex flex-col items-end gap-1">
+          <Button
+            disabled={createDisabled}
+            title={createDisabledReason}
+            onClick={() => setCreating(true)}
+          >
+            {t("platform:rollouts.create")}
+          </Button>
+          {createDisabledReason && query.isSuccess ? (
+            <span className="text-xs text-muted-foreground">{createDisabledReason}</span>
+          ) : null}
+        </div>
       </div>
       <DataTable
         columns={columns}

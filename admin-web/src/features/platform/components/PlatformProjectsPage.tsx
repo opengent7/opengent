@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -24,22 +25,34 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
 type Project = components["schemas"]["PlatformProject"];
-export type PlatformProjectsSearch = { q?: string; tenant?: string; cursor?: string };
+type PlatformProjectStatusFilter = "active" | "archived";
+export type PlatformProjectsSearch = {
+  q?: string;
+  tenant?: string;
+  status?: PlatformProjectStatusFilter;
+  cursor?: string;
+};
 type PlatformProjectsPageProps = { search: PlatformProjectsSearch };
+const PROJECT_STATUSES: readonly PlatformProjectStatusFilter[] = ["active", "archived"];
 
 export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "nav", "common"]);
+  const { t } = useTranslation(["platform", "nav", "status", "common"]);
   const navigate = useNavigate({ from: "/platform/projects" });
-  const qFilter = useSyncedDebouncedFilter(
-    search.q,
-    (q) => void navigate({ search: { ...search, q, cursor: undefined }, replace: true }),
-  );
+  const setSearch = (patch: Partial<PlatformProjectsSearch>) =>
+    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
+  const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
   const query = useQuery({
     queryKey: platformKeys.projects(search),
     queryFn: () =>
       api.platform.listProjects({
-        query: { q: search.q, tenant_id: search.tenant, page_size: 50, page_token: search.cursor },
+        query: {
+          q: search.q,
+          tenant_id: search.tenant,
+          status: search.status,
+          page_size: 50,
+          page_token: search.cursor,
+        },
       }),
     placeholderData: keepPreviousData,
   });
@@ -48,7 +61,12 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
     (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "platform_projects", q: search.q, tenant: search.tenant },
+    {
+      list: "platform_projects",
+      q: search.q ?? "",
+      tenant: search.tenant ?? "",
+      status: search.status ?? "",
+    },
   );
   const columns: ColumnDef<Project>[] = [
     {
@@ -105,13 +123,10 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
       ),
     },
   ];
-  const filtered = Boolean(qFilter.text.trim() || search.q || search.tenant);
+  const filtered = Boolean(qFilter.text.trim() || search.q || search.tenant || search.status);
   const resetFilters = () => {
     qFilter.clear();
-    void navigate({
-      search: { q: undefined, tenant: undefined, cursor: undefined },
-      replace: true,
-    });
+    setSearch({ q: undefined, tenant: undefined, status: undefined });
   };
   return (
     <div className="flex flex-col gap-6">
@@ -155,11 +170,19 @@ export function PlatformProjectsPage({ search }: PlatformProjectsPageProps) {
                 placeholder={t("platform:allTenants")}
                 allLabel={t("platform:allTenants")}
                 value={search.tenant}
-                onChange={(tenant) =>
-                  void navigate({ search: { ...search, tenant, cursor: undefined }, replace: true })
-                }
+                onChange={(tenant) => setSearch({ tenant })}
               />
             </div>
+            <FilterSelect
+              label={t("platform:projects.status")}
+              allLabel={t("platform:projects.allStatuses")}
+              value={search.status}
+              options={PROJECT_STATUSES.map((s) => ({
+                value: s,
+                label: t(`status:project.${s}`),
+              }))}
+              onChange={(s) => setSearch({ status: s as PlatformProjectStatusFilter | undefined })}
+            />
             {filtered ? (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
                 <RotateCcwIcon data-icon="inline-start" />

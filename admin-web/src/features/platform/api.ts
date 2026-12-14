@@ -14,8 +14,8 @@ export const platformKeys = {
   overview: (tz: string, days: PlatformTrendDays) =>
     [...platformKeys.all, "overview", { tz, days }] as const,
   tenants: () => [...platformKeys.all, "tenants"] as const,
-  tenantPage: (cursor?: string, q?: string, status?: string) =>
-    [...platformKeys.tenants(), "page", cursor ?? "", q ?? "", status ?? ""] as const,
+  tenantPage: (cursor?: string, q?: string, status?: string, planId?: string) =>
+    [...platformKeys.tenants(), "page", cursor ?? "", q ?? "", status ?? "", planId ?? ""] as const,
   suspendedTenants: () => [...platformKeys.tenants(), "suspended"] as const,
   plans: () => [...platformKeys.all, "plans"] as const,
   poolGrants: () => [...platformKeys.all, "pool-grants"] as const,
@@ -51,9 +51,10 @@ export const tenantPageQuery = (
   cursor?: string,
   q?: string,
   status?: "active" | "suspended" | "deleting",
+  planId?: string,
 ) =>
   queryOptions({
-    queryKey: platformKeys.tenantPage(cursor, q, status),
+    queryKey: platformKeys.tenantPage(cursor, q, status, planId),
     queryFn: ({ signal }) =>
       api.tenants.list({
         query: {
@@ -61,6 +62,7 @@ export const tenantPageQuery = (
           page_token: cursor,
           ...(q ? { q } : {}),
           ...(status ? { status } : {}),
+          ...(planId ? { plan_id: planId } : {}),
         },
         signal,
       }),
@@ -254,6 +256,18 @@ export const verificationOwnerQuery = (tenantId: string, userId: string) =>
         signal,
       }),
     enabled: Boolean(tenantId && userId),
+  });
+
+export const verificationInstanceClassesQuery = (tenantId: string, projectId?: string) =>
+  queryOptions({
+    queryKey: [...platformKeys.all, "verification", "instance-classes", tenantId, projectId ?? ""],
+    queryFn: ({ signal }) =>
+      api.instanceClasses.list({
+        query: projectId ? { project_id: projectId } : undefined,
+        headers: { "X-OpenGent-Tenant": tenantId },
+        signal,
+      }),
+    enabled: Boolean(tenantId),
   });
 
 export const agentsQuery = () =>

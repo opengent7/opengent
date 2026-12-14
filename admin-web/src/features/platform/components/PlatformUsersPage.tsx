@@ -2,11 +2,12 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { SearchIcon, UsersIcon, XIcon } from "lucide-react";
+import { RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { DataTable } from "~/components/DataTable";
+import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -24,21 +25,38 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatRelative } from "~/lib/format";
 
 type User = components["schemas"]["PlatformUser"];
-export type PlatformUsersSearch = { q?: string; cursor?: string };
+type PlatformUserStatusFilter = "active" | "disabled";
+type PlatformUserRoleFilter = "super_admin" | "user";
+export type PlatformUsersSearch = {
+  q?: string;
+  status?: PlatformUserStatusFilter;
+  role?: PlatformUserRoleFilter;
+  cursor?: string;
+};
 type PlatformUsersPageProps = { search: PlatformUsersSearch };
+const USER_STATUSES: readonly PlatformUserStatusFilter[] = ["active", "disabled"];
 
 export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation(["platform", "nav", "users", "common"]);
+  const { t } = useTranslation(["platform", "nav", "users", "status", "common"]);
   const navigate = useNavigate({ from: "/platform/users" });
-  const qFilter = useSyncedDebouncedFilter(
-    search.q,
-    (q) => void navigate({ search: { q, cursor: undefined }, replace: true }),
-  );
+  const setSearch = (patch: Partial<PlatformUsersSearch>) =>
+    void navigate({ search: { ...search, cursor: undefined, ...patch }, replace: true });
+  const qFilter = useSyncedDebouncedFilter(search.q, (q) => setSearch({ q }));
+  const isSuperAdmin =
+    search.role === "super_admin" ? true : search.role === "user" ? false : undefined;
   const query = useQuery({
     queryKey: platformKeys.users(search),
     queryFn: () =>
-      api.platform.listUsers({ query: { q: search.q, page_size: 50, page_token: search.cursor } }),
+      api.platform.listUsers({
+        query: {
+          q: search.q,
+          status: search.status,
+          is_super_admin: isSuperAdmin,
+          page_size: 50,
+          page_token: search.cursor,
+        },
+      }),
     placeholderData: keepPreviousData,
   });
   const pagination = useCursorPage(
@@ -46,7 +64,12 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
     (c) => void navigate({ search: { ...search, cursor: c }, replace: true }),
     query.data?.next_page_token,
     query.isPlaceholderData,
-    { list: "platform_users", q: search.q },
+    {
+      list: "platform_users",
+      q: search.q ?? "",
+      status: search.status ?? "",
+      role: search.role ?? "",
+    },
   );
   const columns: ColumnDef<User>[] = [
     {
@@ -115,7 +138,11 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
       ),
     },
   ];
-  const filtered = Boolean(qFilter.text.trim() || search.q);
+  const filtered = Boolean(qFilter.text.trim() || search.q || search.status || search.role);
+  const resetFilters = () => {
+    qFilter.clear();
+    setSearch({ q: undefined, status: undefined, role: undefined });
+  };
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.allUsers")} />
@@ -129,28 +156,56 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
         getRowId={(u) => u.id}
         pagination={pagination}
         toolbar={
-          <InputGroup className="w-64">
-            <InputGroupInput
-              placeholder={t("platform:users.search")}
-              aria-label={t("platform:users.search")}
-              value={qFilter.text}
-              onChange={(e) => qFilter.onChange(e.target.value)}
-            />
-            <InputGroupAddon>
-              <SearchIcon />
-            </InputGroupAddon>
-            {qFilter.text ? (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton
-                  size="icon-xs"
-                  aria-label={t("common:actions.clear")}
-                  onClick={qFilter.clear}
-                >
-                  <XIcon />
-                </InputGroupButton>
+          <>
+            <InputGroup className="w-64">
+              <InputGroupInput
+                placeholder={t("platform:users.search")}
+                aria-label={t("platform:users.search")}
+                value={qFilter.text}
+                onChange={(e) => qFilter.onChange(e.target.value)}
+              />
+              <InputGroupAddon>
+                <SearchIcon />
               </InputGroupAddon>
+              {qFilter.text ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={t("common:actions.clear")}
+                    onClick={qFilter.clear}
+                  >
+                    <XIcon />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+            <FilterSelect
+              label={t("platform:users.status")}
+              allLabel={t("platform:users.allStatuses")}
+              value={search.status}
+              options={USER_STATUSES.map((s) => ({
+                value: s,
+                label: t(`status:member.${s}`),
+              }))}
+              onChange={(s) => setSearch({ status: s as PlatformUserStatusFilter | undefined })}
+            />
+            <FilterSelect
+              label={t("platform:users.role")}
+              allLabel={t("platform:users.allRoles")}
+              value={search.role}
+              options={[
+                { value: "super_admin", label: t("platform:users.superAdmin") },
+                { value: "user", label: t("platform:users.regularUser") },
+              ]}
+              onChange={(r) => setSearch({ role: r as PlatformUserRoleFilter | undefined })}
+            />
+            {filtered ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("common:actions.resetFilters")}
+              </Button>
             ) : null}
-          </InputGroup>
+          </>
         }
         empty={
           filtered
@@ -158,7 +213,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
                 icon: SearchIcon,
                 title: t("platform:users.empty"),
                 action: (
-                  <Button variant="outline" size="sm" onClick={qFilter.clear}>
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
                     {t("common:actions.resetFilters")}
                   </Button>
                 ),

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
@@ -14,6 +15,7 @@ import {
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type ReasonDialogProps = {
   title: string;
@@ -40,8 +42,13 @@ export function ReasonDialog({
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const guard = useDirtyGuard({
+    dirty: reason.trim() !== "",
+    blocked: busy,
+    onClose,
+  });
   return (
-    <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
@@ -59,7 +66,7 @@ export function ReasonDialog({
           />
         </Field>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={onClose}>
+          <Button variant="outline" disabled={busy} onClick={guard.requestClose}>
             {t("actions.cancel")}
           </Button>
           <Button
@@ -87,6 +94,7 @@ export function ReasonDialog({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

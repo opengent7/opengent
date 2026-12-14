@@ -13,6 +13,9 @@ export const PLAN_QUOTA_KEYS = [
   "storage_gib",
   "member_instances",
   "member_running_instances",
+  "custom_images",
+  "image_storage_gib",
+  "image_build_minutes",
 ] as const satisfies (keyof PlanQuotas)[];
 
 export function planQuotasValid(v: PlanQuotas): boolean {

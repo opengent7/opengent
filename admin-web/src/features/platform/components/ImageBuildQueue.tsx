@@ -73,6 +73,7 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
     },
   );
   const builders = (pool.data?.items ?? []).filter((x) => x.role === "builder");
+  const poolTargetIds = new Set((pool.data?.items ?? []).map((x) => x.id));
   const filtered = Boolean(search.status || search.tenant || search.builder);
 
   const columns: ColumnDef<PlatformImageBuild>[] = [
@@ -94,7 +95,13 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
       header: t("platform:imageBuildQueue.tenant"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <span>{row.original.tenant_name}</span>
+          <Link
+            to="/t/$tenantSlug"
+            params={{ tenantSlug: row.original.tenant_slug }}
+            className="font-medium hover:underline"
+          >
+            {row.original.tenant_name}
+          </Link>
           <span className="font-mono text-muted-foreground">{row.original.tenant_slug}</span>
         </div>
       ),
@@ -104,7 +111,16 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
       header: t("platform:imageBuildQueue.image"),
       cell: ({ row }) => (
         <div className="flex flex-col">
-          <span>{row.original.custom_image_name}</span>
+          <Link
+            to="/t/$tenantSlug/config/custom-images/$imageId"
+            params={{
+              tenantSlug: row.original.tenant_slug,
+              imageId: row.original.custom_image_id,
+            }}
+            className="font-medium hover:underline"
+          >
+            {row.original.custom_image_name}
+          </Link>
           <span className="font-mono text-muted-foreground">
             {row.original.custom_image_key} ·{" "}
             {t("customImages:revisionN", { n: row.original.revision })}
@@ -160,11 +176,29 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
       id: "builder",
       header: t("platform:imageBuildQueue.builder"),
       meta: { label: t("platform:imageBuildQueue.builder") },
-      cell: ({ row }) => (
-        <span className="text-muted-foreground">
-          {row.original.builder_target_name || row.original.builder_target_id || "—"}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const id = row.original.builder_target_id;
+        const label = row.original.builder_target_name || id;
+        if (!id || !label) return <span className="text-muted-foreground">—</span>;
+        if (!pool.isSuccess) return <span className="text-muted-foreground">{label}</span>;
+        return poolTargetIds.has(id) ? (
+          <Link
+            to="/platform/pool/$targetId"
+            params={{ targetId: id }}
+            className="text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {label}
+          </Link>
+        ) : (
+          <Link
+            to="/t/$tenantSlug/targets/$targetId"
+            params={{ tenantSlug: row.original.tenant_slug, targetId: id }}
+            className="text-muted-foreground hover:text-foreground hover:underline"
+          >
+            {label}
+          </Link>
+        );
+      },
     },
     {
       id: "duration",
