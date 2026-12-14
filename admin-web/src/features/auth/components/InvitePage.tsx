@@ -182,6 +182,9 @@ function InviteForm({ token, preview, error, onError, onAccepted }: InviteFormPr
           <dd className="font-medium">{formatDateTime(preview.expires_at)}</dd>
         </div>
       </dl>
+      <Alert>
+        <AlertDescription>{t("invite.existingAccountHint")}</AlertDescription>
+      </Alert>
       <form onSubmit={submit} noValidate>
         <FieldGroup>
           {error ? <ErrorAlert error={error} /> : null}

@@ -5,7 +5,9 @@
   },
   "mcpProxy": {
     "serverColumn": "MCP Server",
-    "mcpServerPlaceholder": "按 MCP Server ID 筛选…"
+    "allServers": "全部 MCP Server",
+    "mcpServerPlaceholder": "筛选或输入 MCP Server ID…",
+    "serverEmpty": "没有匹配的 MCP Server"
   },
   "range": "时间范围",
   "ranges": {
@@ -29,6 +31,8 @@
   "actionPlaceholder": "筛选动作…",
   "actionEmpty": "没有匹配的动作",
   "resourcePlaceholder": "资源类型",
+  "resourceSearchPlaceholder": "筛选资源类型…",
+  "resourceEmpty": "没有匹配的资源类型",
   "empty": "这段时间没有审计记录",
   "emptyFiltered": "没有符合筛选条件的记录",
   "results": {
@@ -438,7 +442,14 @@
     "readEvalTrialPayloads": "审计读取评测明文载荷",
     "setEvalSuiteCapture": "变更评测套件明文留存开关",
     "setEvalSuiteCaptureEnabled": "变更评测套件明文留存开关",
-    "startEvalRun": "启动评测运行"
+    "startEvalRun": "启动评测运行",
+    "backfillRuntimeManifestMetadata": "回填 Runtime 清单元数据",
+    "completeModelGatewayDeviceSignin": "完成模型网关设备登录授权",
+    "ephemeralCleanupRequired": "临时实例待清理告警",
+    "issueSnapshotRestoreGrant": "签发快照恢复授权",
+    "markModelGatewayAccountError": "标记模型网关账户异常",
+    "purgeEphemeralInstance": "回收过期临时实例",
+    "reconcileAbandonedEvalTrial": "结算异常中止的评测 Trial"
   },
   "resourceTypes": {
     "instance": "实例",
@@ -482,6 +493,7 @@
     "invitation": "租户邀请",
     "model_catalog_entry": "模型目录条目",
     "model_gateway_account": "模型网关账户",
+    "model_gateway_subscription_signin": "模型网关订阅登录会话",
     "model_gateway_plugin": "模型网关插件",
     "notification": "通知",
     "operation": "生命周期操作",

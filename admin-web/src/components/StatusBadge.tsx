@@ -13,14 +13,19 @@ const TONE_CLASS: Record<Tone, string> = {
   progress: "bg-info/10 text-info-foreground",
 };
 
-type StatusBadgeProps = { kind: StatusKind; status: string; className?: string };
+type StatusBadgeProps = {
+  kind: StatusKind;
+  status: string;
+  className?: string;
+  title?: string;
+};
 
-export function StatusBadge({ kind, status, className }: StatusBadgeProps) {
+export function StatusBadge({ kind, status, className, title }: StatusBadgeProps) {
   const { t, i18n } = useTranslation("status");
   const style = statusStyle(kind, status);
   const key = `status:${kind}.${status}`;
   return (
-    <Badge variant="ghost" className={cn(TONE_CLASS[style.tone], className)}>
+    <Badge variant="ghost" title={title} className={cn(TONE_CLASS[style.tone], className)}>
       <style.icon
         data-icon="inline-start"
         className={cn(style.tone === "progress" && "animate-spin")}

@@ -5,6 +5,7 @@ import {
   CircleDashedIcon,
   CircleMinusIcon,
   CirclePauseIcon,
+  CirclePlayIcon,
   CircleXIcon,
   InfoIcon,
   LoaderCircleIcon,
@@ -284,6 +285,59 @@ export const STATUS_STYLES = {
   evalFixture: {
     pending: { tone: "warning", icon: CircleDashedIcon },
     approved: { tone: "success", icon: CircleCheckIcon },
+  },
+  agentVersion: {
+    discovered: { tone: "neutral", icon: CircleDashedIcon },
+    testing: { tone: "info", icon: CircleDashedIcon },
+    verified: { tone: "info", icon: ShieldCheckIcon },
+    published: { tone: "success", icon: CircleCheckIcon },
+    deprecated: { tone: "warning", icon: CircleMinusIcon },
+    blocked: { tone: "error", icon: CircleXIcon },
+  },
+  agentArtifact: {
+    pending: { tone: "info", icon: CircleDashedIcon },
+    fetching: { tone: "progress", icon: LoaderCircleIcon },
+    ready: { tone: "success", icon: CircleCheckIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+  },
+  runtimeRollout: {
+    active: { tone: "info", icon: CirclePlayIcon },
+    paused: { tone: "warning", icon: CirclePauseIcon },
+    completed: { tone: "success", icon: CircleCheckIcon },
+    cancelled: { tone: "neutral", icon: CircleMinusIcon },
+  },
+  capability: {
+    active: { tone: "success", icon: CircleCheckIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+    blocked: { tone: "error", icon: CircleXIcon },
+  },
+  approvalRequest: {
+    pending: { tone: "warning", icon: CircleDashedIcon },
+    approved: { tone: "success", icon: CircleCheckIcon },
+    rejected: { tone: "error", icon: CircleXIcon },
+  },
+  mcpProxyCall: {
+    ok: { tone: "success", icon: CircleCheckIcon },
+    denied: { tone: "warning", icon: CircleMinusIcon },
+    upstream_error: { tone: "error", icon: CircleAlertIcon },
+    failed: { tone: "error", icon: CircleXIcon },
+    aborted: { tone: "neutral", icon: CirclePauseIcon },
+  },
+  routeMemberHealth: {
+    healthy: { tone: "success", icon: CircleCheckIcon },
+    degraded: { tone: "warning", icon: TriangleAlertIcon },
+    cooling: { tone: "error", icon: CirclePauseIcon },
+    no_accounts: { tone: "error", icon: CircleAlertIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+    unknown: { tone: "neutral", icon: CircleDashedIcon },
+  },
+  routeAccountHealth: {
+    healthy: { tone: "success", icon: CircleCheckIcon },
+    degraded: { tone: "warning", icon: TriangleAlertIcon },
+    cooling: { tone: "error", icon: CirclePauseIcon },
+    busy: { tone: "warning", icon: CircleAlertIcon },
+    disabled: { tone: "neutral", icon: CircleMinusIcon },
+    unknown: { tone: "neutral", icon: CircleDashedIcon },
   },
 } as const satisfies Record<string, Record<string, StatusStyle>>;
 

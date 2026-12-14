@@ -7,6 +7,7 @@ import {
   getCurrentTimeZone,
   initials,
   localDateTimeToRFC3339,
+  rfc3339ToLocalDateTime,
   setCurrentTimeZone,
 } from "~/lib/format";
 
@@ -58,6 +59,23 @@ describe("configured time zone", () => {
     expect(localDateTimeToRFC3339("2026-11-01T01:30", "America/New_York")).toBe(
       "2026-11-01T05:30:00.000Z",
     );
+  });
+
+  it("formats RFC3339 timestamps into datetime-local strings in the given time zone", () => {
+    expect(rfc3339ToLocalDateTime("2026-10-20T01:30:00Z", "Asia/Shanghai")).toBe(
+      "2026-10-20T09:30",
+    );
+    expect(rfc3339ToLocalDateTime("2026-01-01T02:05:00Z", "America/New_York")).toBe(
+      "2025-12-31T21:05",
+    );
+    expect(rfc3339ToLocalDateTime("2026-10-20T01:30:00Z", "UTC")).toBe("2026-10-20T01:30");
+    expect(rfc3339ToLocalDateTime(undefined, "UTC")).toBe("");
+    expect(rfc3339ToLocalDateTime("not-a-date", "UTC")).toBe("");
+    const roundTripped = localDateTimeToRFC3339(
+      rfc3339ToLocalDateTime("2026-10-20T01:30:00Z", "Asia/Shanghai"),
+      "Asia/Shanghai",
+    );
+    expect(roundTripped).toBe("2026-10-20T01:30:00.000Z");
   });
 });
 

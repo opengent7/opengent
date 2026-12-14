@@ -29,6 +29,15 @@
   "unnamed": "未命名",
   "allModels": "全部模型",
   "allProjects": "全部项目",
+  "allMembers": "全部成员",
+  "policySummary": {
+    "memberLimit": "每人上限 {limit} 个 Key",
+    "defaultTtl": "默认有效期 {days} 天（最长 {max} 天）",
+    "issuers": {
+      "all_members": "允许全部成员签发",
+      "project_admins": "仅允许项目管理员签发"
+    }
+  },
   "selectProject": "选择项目",
   "noProjects": "没有可用的项目",
   "projectsLoading": "正在加载项目…",

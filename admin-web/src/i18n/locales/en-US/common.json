@@ -96,7 +96,41 @@
       "providerPlugin": {
         "allowlist": "This plugin spec is not in the platform-approved Magpie provider plugin allowlist. Ask a super admin to allowlist it in Platform Settings → Model Gateway.",
         "platform_disabled": "Platform gate allow_provider_plugins (D-129) is off. Ask a super admin to enable it in Platform Settings → Model Gateway.",
-        "tenant_disabled": "Magpie provider plugins are disabled for this tenant. Enable them in Model Gateway Settings first."
+        "tenant_disabled": "Magpie provider plugins are disabled for this tenant. Enable them in Model Gateway Settings first.",
+        "integrity_mismatch": "The resolved plugin integrity digest does not match any tenant-approved entry. Check the pinned version and SRI digest.",
+        "approval_revoked": "This plugin's Eval approval has been revoked. Approve the plugin again or choose an active approval ID.",
+        "digest_changed": "The installed plugin digest has changed since it was approved for Eval. Re-approve the plugin for Eval."
+      },
+      "rateLimitedRetryAfter": "Too many requests. Try again in {seconds}s.",
+      "accountLockedRetryAfter": "Too many failed attempts. The account is temporarily locked; try again in {seconds}s.",
+      "invalidArgumentField": "Invalid value for \"{field}\". Check your input and try again.",
+      "conflictField": "\"{field}\" conflicts with an existing resource. Choose another value.",
+      "quotaExceededNamedLimit": "Quota limit reached for {quota} (limit: {limit}).",
+      "quotaExceededNamed": "Quota limit reached for {quota}.",
+      "quotaExceededLimit": "Quota limit reached (limit: {limit}).",
+      "quotas": {
+        "instances": "instances",
+        "vcpu": "vCPU",
+        "memory_gib": "memory (GiB)",
+        "disk_gib": "disk (GiB)",
+        "snapshots": "snapshots",
+        "custom_images": "custom images",
+        "image_build_minutes": "monthly image build minutes",
+        "image_storage_gib": "image storage",
+        "model_virtual_keys": "model API keys",
+        "api_tokens": "API tokens",
+        "service_accounts": "service accounts",
+        "service_account_keys": "service account keys",
+        "projects": "projects"
+      },
+      "permissionDenied": {
+        "super_admin_read_only": "Super admins have read-only access inside tenant view and cannot perform this mutation.",
+        "model_virtual_keys_disabled": "Model API keys are disabled for this tenant. Enable them in Model Gateway settings first.",
+        "project_admins_only": "Only tenant admins or project admins can issue model API keys.",
+        "member_image_choice_disabled": "Tenant policy disables member custom image selection. Contact a tenant admin.",
+        "standard_image_choice_disabled": "Tenant policy requires the configured custom image and does not allow falling back to the standard image.",
+        "member_version_choice_disabled": "Tenant policy disables per-instance Agent version overrides. Contact a tenant admin.",
+        "personal_token": "This endpoint does not accept personal API tokens. Use a console session or service account."
       },
       "invalidState": {
         "plugin_disabled": "This provider plugin is disabled. Enable it before proceeding.",
@@ -156,9 +190,13 @@
   },
   "search": {
     "placeholder": "Search by name or email…",
+    "placeholderGeneric": "Search…",
+    "placeholderTenant": "Search by tenant name or slug…",
+    "placeholderTimeZone": "Search by time zone, city, or offset…",
     "refine": "Showing the first 20 results. Keep typing to narrow down.",
     "noMembers": "No matching members",
-    "noTenants": "No matching tenants"
+    "noTenants": "No matching tenants",
+    "noTimeZones": "No matching time zones"
   },
   "status": {
     "loading": "Loading"

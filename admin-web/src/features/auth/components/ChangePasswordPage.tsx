@@ -28,8 +28,8 @@ import { signOutAndRedirect } from "~/features/auth/session";
 
 export const MIN_PASSWORD_LENGTH = 12;
 
-type ChangePasswordPageProps = { forced: boolean };
-type ChangePasswordCardProps = { forced: boolean; inShell?: boolean };
+type ChangePasswordPageProps = { forced: boolean; redirectTo?: string };
+type ChangePasswordCardProps = { forced: boolean; inShell?: boolean; redirectTo?: string };
 
 export function AccountPasswordPage() {
   const { t } = useTranslation("auth");
@@ -41,11 +41,19 @@ export function AccountPasswordPage() {
   );
 }
 
-export function ChangePasswordPage({ forced }: ChangePasswordPageProps) {
-  return <AuthLayout>{() => <ChangePasswordFormCard forced={forced} />}</AuthLayout>;
+export function ChangePasswordPage({ forced, redirectTo = "/" }: ChangePasswordPageProps) {
+  return (
+    <AuthLayout>
+      {() => <ChangePasswordFormCard forced={forced} redirectTo={redirectTo} />}
+    </AuthLayout>
+  );
 }
 
-export function ChangePasswordFormCard({ forced, inShell = false }: ChangePasswordCardProps) {
+export function ChangePasswordFormCard({
+  forced,
+  inShell = false,
+  redirectTo = "/",
+}: ChangePasswordCardProps) {
   const { t } = useTranslation(["auth", "common"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -81,7 +89,7 @@ export function ChangePasswordFormCard({ forced, inShell = false }: ChangePasswo
       if (inShell) {
         form.reset();
       } else {
-        await navigate({ to: "/" });
+        await navigate({ to: redirectTo });
       }
     } catch (err) {
       setError(err);

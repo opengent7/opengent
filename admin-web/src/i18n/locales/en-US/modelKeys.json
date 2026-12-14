@@ -29,6 +29,15 @@
   "unnamed": "Unnamed",
   "allModels": "All models",
   "allProjects": "All projects",
+  "allMembers": "All members",
+  "policySummary": {
+    "memberLimit": "Up to {limit} keys per member",
+    "defaultTtl": "Default TTL {days}d (max {max}d)",
+    "issuers": {
+      "all_members": "All members can issue keys",
+      "project_admins": "Only project admins can issue keys"
+    }
+  },
   "selectProject": "Select a project",
   "noProjects": "No projects available",
   "projectsLoading": "Loading projects…",

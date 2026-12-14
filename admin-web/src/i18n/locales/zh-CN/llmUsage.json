@@ -199,6 +199,7 @@
       "stopReason": "停止原因：{reason}",
       "bytes": "上行 {in} / 下行 {out}",
       "virtualKey": "虚拟 Key {id}",
+      "virtualKeyTableOnlyNote": "当前仅对下方请求明细按此虚拟 Key 筛选；上方汇总卡片与趋势图展示当前时间范围内全部个人请求。",
       "requestId": "请求 ID {id}",
       "tokensLine": "输入 {in} · 输出 {out}",
       "cacheRead": "缓存命中 {tokens}",
@@ -233,6 +234,7 @@
     "emptyTotals": "这段时间没有记录的后端费用。",
     "empty": "没有后端费用记录",
     "emptyDescription": "在外部连接的“对账”标签中同步后端费用后，这里会列出对上的请求。",
+    "allProviders": "全部连接",
     "reversed": "已冲销",
     "quotaPoints": "{amount} 点",
     "units": {

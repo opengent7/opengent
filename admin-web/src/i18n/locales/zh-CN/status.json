@@ -263,5 +263,58 @@
   "evalFixture": {
     "pending": "待审批",
     "approved": "已批准"
+  },
+  "agentVersion": {
+    "discovered": "已发现",
+    "testing": "测试中",
+    "verified": "已验证",
+    "published": "已发布",
+    "deprecated": "已下线",
+    "blocked": "已拉黑"
+  },
+  "agentArtifact": {
+    "pending": "等待拉取",
+    "fetching": "拉取中",
+    "ready": "可用",
+    "failed": "失败"
+  },
+  "runtimeRollout": {
+    "active": "进行中",
+    "paused": "已暂停",
+    "completed": "已完成",
+    "cancelled": "已取消"
+  },
+  "capability": {
+    "active": "启用",
+    "disabled": "已停用",
+    "blocked": "已拉黑"
+  },
+  "approvalRequest": {
+    "pending": "待审批",
+    "approved": "已批准",
+    "rejected": "已拒绝"
+  },
+  "mcpProxyCall": {
+    "ok": "成功",
+    "denied": "已拒绝",
+    "upstream_error": "上游错误",
+    "failed": "失败",
+    "aborted": "已中止"
+  },
+  "routeMemberHealth": {
+    "healthy": "健康",
+    "degraded": "部分降级",
+    "cooling": "冷却中",
+    "disabled": "已停用",
+    "no_accounts": "无可用账户",
+    "unknown": "未知"
+  },
+  "routeAccountHealth": {
+    "healthy": "健康",
+    "degraded": "部分降级",
+    "cooling": "冷却中",
+    "busy": "繁忙",
+    "disabled": "已停用",
+    "unknown": "未知"
   }
 }

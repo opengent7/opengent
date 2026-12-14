@@ -1,6 +1,7 @@
 export const TIME_ZONES: string[] = (() => {
   try {
-    return Intl.supportedValuesOf("timeZone");
+    const zones = Intl.supportedValuesOf("timeZone");
+    return zones.includes("UTC") ? zones : ["UTC", ...zones];
   } catch {
     return ["UTC", "Asia/Shanghai"];
   }

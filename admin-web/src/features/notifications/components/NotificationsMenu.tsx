@@ -1,3 +1,4 @@
+import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { BellIcon, ChevronRightIcon } from "lucide-react";
@@ -13,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/components/ui/popover
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { meKeys, meQuery } from "~/features/auth/api";
 import { notificationsQuery } from "~/features/notifications/api";
 import { resolveNotificationLink } from "~/features/notifications/resolveNotificationLink";
@@ -20,26 +22,58 @@ import { useCurrentTenant } from "~/features/shell/context";
 import { formatRelative } from "~/lib/format";
 import { cn } from "~/lib/utils";
 
+type Notification = components["schemas"]["Notification"];
+
 export function NotificationsMenu() {
   const { t } = useTranslation("shell");
   const queryClient = useQueryClient();
   const currentTenant = useCurrentTenant();
   const me = useQuery(meQuery());
-  const query = useQuery(notificationsQuery());
   const [open, setOpen] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [retainedUnread, setRetainedUnread] = useState<ReadonlyMap<string, Notification>>(
+    () => new Map(),
+  );
+  const query = useQuery(notificationsQuery(unreadOnly));
   const invalidate = () => queryClient.invalidateQueries({ queryKey: meKeys.notifications() });
   const markRead = useMutation({
     mutationFn: (id: string) => api.me.markNotificationRead({ path: { notification: id } }),
     onSuccess: invalidate,
-    onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
+    onError: (err, id) => {
+      setRetainedUnread((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
+      toast.add({ type: "error", title: errorMessage(err) });
+    },
   });
   const markAll = useMutation({
     mutationFn: () => api.me.markAllNotificationsRead(),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      setRetainedUnread(new Map());
+      return invalidate();
+    },
     onError: (err) => toast.add({ type: "error", title: errorMessage(err) }),
   });
   const unread = query.data?.unread_count ?? 0;
+  const serverItems = query.data?.items ?? [];
+  const visibleItems = (() => {
+    if (!unreadOnly || retainedUnread.size === 0) return serverItems;
+    const present = new Set(serverItems.map((item) => item.id));
+    const extras: Notification[] = [];
+    for (const item of retainedUnread.values()) {
+      if (!present.has(item.id)) {
+        extras.push({ ...item, read_at: item.read_at ?? "read" });
+      }
+    }
+    if (extras.length === 0) return serverItems;
+    return [...serverItems, ...extras].sort(
+      (a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+    );
+  })();
   const resolveSlug = (tenantId: string) =>
     me.data?.tenants.find((x) => x.id === tenantId)?.slug ??
     (currentTenant?.id === tenantId ? currentTenant.slug : undefined);
@@ -47,9 +81,20 @@ export function NotificationsMenu() {
     if (me.data?.user.is_super_admin) return true;
     return me.data?.tenants.find((x) => x.id === tenantId)?.role === "tenant_admin";
   };
+  const canViewCustomImages = (tenantId: string) => {
+    if (canManageTenant(tenantId)) return true;
+    const membership = me.data?.tenants.find((x) => x.id === tenantId);
+    return membership?.role === "member" && membership.manages_projects === true;
+  };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setRetainedUnread(new Map());
+      }}
+    >
       <PopoverTrigger
         render={
           <Button
@@ -79,6 +124,29 @@ export function NotificationsMenu() {
             {t("notifications.markAllRead")}
           </Button>
         </div>
+        <div className="flex items-center justify-between border-b px-3 py-1.5">
+          <ToggleGroup
+            variant="outline"
+            size="sm"
+            aria-label={t("notifications.filterLabel")}
+            value={[unreadOnly ? "unread" : "all"]}
+            onValueChange={(v) => {
+              if (v[0] === "all") {
+                setUnreadOnly(false);
+                setRetainedUnread(new Map());
+              } else if (v[0] === "unread") {
+                setUnreadOnly(true);
+              }
+            }}
+          >
+            <ToggleGroupItem value="all" className="h-6 px-2 text-xs">
+              {t("notifications.filterAll")}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="unread" className="h-6 px-2 text-xs">
+              {t("notifications.filterUnread")}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
         {query.isPending ? (
           <div className="flex flex-col gap-2 p-3">
             <Skeleton className="h-10" />
@@ -93,17 +161,22 @@ export function NotificationsMenu() {
               onRetry={() => void query.refetch()}
             />
           </div>
-        ) : query.data.items.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <Empty className="py-8">
             <EmptyHeader>
-              <EmptyDescription>{t("notifications.empty")}</EmptyDescription>
+              <EmptyDescription>
+                {unreadOnly ? t("notifications.emptyUnread") : t("notifications.empty")}
+              </EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
           <ScrollArea className="max-h-96">
             <ul className="flex flex-col">
-              {query.data.items.map((n) => {
-                const dest = resolveNotificationLink(n, resolveSlug, { canManageTenant });
+              {visibleItems.map((n) => {
+                const dest = resolveNotificationLink(n, resolveSlug, {
+                  canManageTenant,
+                  canViewCustomImages,
+                });
                 const isExpanded = expanded.has(n.id);
                 const rowClass = cn(
                   "flex w-full flex-col gap-0.5 border-b px-3 py-2 text-left last:border-b-0 hover:bg-muted",
@@ -152,13 +225,27 @@ export function NotificationsMenu() {
                     ) : (
                       <button
                         type="button"
+                        aria-expanded={isExpanded}
                         className={rowClass}
                         onClick={() => {
-                          if (!n.read_at) markRead.mutate(n.id);
+                          const nextExpanded = !isExpanded;
+                          if (nextExpanded && !n.read_at) {
+                            if (unreadOnly) {
+                              setRetainedUnread((prev) => new Map(prev).set(n.id, n));
+                            }
+                            markRead.mutate(n.id);
+                          } else if (!nextExpanded) {
+                            setRetainedUnread((prev) => {
+                              if (!prev.has(n.id)) return prev;
+                              const next = new Map(prev);
+                              next.delete(n.id);
+                              return next;
+                            });
+                          }
                           setExpanded((prev) => {
                             const next = new Set(prev);
-                            if (next.has(n.id)) next.delete(n.id);
-                            else next.add(n.id);
+                            if (nextExpanded) next.add(n.id);
+                            else next.delete(n.id);
                             return next;
                           });
                         }}

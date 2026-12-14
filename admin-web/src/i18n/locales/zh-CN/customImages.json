@@ -94,6 +94,7 @@
   "empty": {
     "title": "还没有自定义镜像",
     "description": "在平台 Runtime 镜像上追加系统包、语言包与工具，供成员实例使用。",
+    "action": "创建首个自定义镜像",
     "filtered": "没有符合筛选条件的镜像"
   },
   "tabs": {

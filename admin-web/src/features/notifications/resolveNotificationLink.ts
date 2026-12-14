@@ -52,6 +52,8 @@ function dataString(data: Record<string, unknown> | undefined, key: string): str
 export type ResolveNotificationOptions = {
   /** 指定用户在对应租户是否为租户管理员（或超级管理员）；缺省时默认 true 以兼容已有调用。 */
   canManageTenant?: (tenantId: string) => boolean;
+  /** 指定用户是否可查看自定义镜像与构建详情（租户管理员、超管或项目管理员）；缺省时回退到 canManageTenant。 */
+  canViewCustomImages?: (tenantId: string) => boolean;
 };
 
 export function resolveNotificationLink(
@@ -87,22 +89,29 @@ export function resolveNotificationLink(
   const tenantSlug = resolveTenantSlug(n.tenant_id);
   if (!tenantSlug) return null;
   const isAdmin = options?.canManageTenant ? options.canManageTenant(n.tenant_id) : true;
+  const canViewImages = options?.canViewCustomImages
+    ? options.canViewCustomImages(n.tenant_id)
+    : isAdmin;
 
   if (n.type === "custom_image.build_failed" && buildId) {
-    return {
-      to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
-      params: { tenantSlug, buildId },
-    };
+    return canViewImages
+      ? {
+          to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
+          params: { tenantSlug, buildId },
+        }
+      : null;
   }
   if (n.type === "custom_image.unavailable") {
     if (instanceId) {
       return { to: "/t/$tenantSlug/instances/$instanceId", params: { tenantSlug, instanceId } };
     }
     if (imageId) {
-      return {
-        to: "/t/$tenantSlug/config/custom-images/$imageId",
-        params: { tenantSlug, imageId },
-      };
+      return canViewImages
+        ? {
+            to: "/t/$tenantSlug/config/custom-images/$imageId",
+            params: { tenantSlug, imageId },
+          }
+        : null;
     }
   }
   if (
@@ -165,10 +174,12 @@ export function resolveNotificationLink(
     return isAdmin ? { to: "/t/$tenantSlug/settings", params: { tenantSlug } } : null;
   }
   if (buildId) {
-    return {
-      to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
-      params: { tenantSlug, buildId },
-    };
+    return canViewImages
+      ? {
+          to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
+          params: { tenantSlug, buildId },
+        }
+      : null;
   }
   if (instanceId) {
     return { to: "/t/$tenantSlug/instances/$instanceId", params: { tenantSlug, instanceId } };
@@ -179,10 +190,12 @@ export function resolveNotificationLink(
       : null;
   }
   if (imageId) {
-    return {
-      to: "/t/$tenantSlug/config/custom-images/$imageId",
-      params: { tenantSlug, imageId },
-    };
+    return canViewImages
+      ? {
+          to: "/t/$tenantSlug/config/custom-images/$imageId",
+          params: { tenantSlug, imageId },
+        }
+      : null;
   }
   return null;
 }

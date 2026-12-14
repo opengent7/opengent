@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children, to }: { children?: ReactNode; to?: string }) => <a href={to}>{children}</a>,
   useNavigate: () => mocks.navigate,
 }));
 
@@ -78,6 +79,7 @@ describe("SSOVerifyPage", () => {
 
     const submit = screen.getByRole("button", { name: "确认并登录" });
     expect(screen.getByText("验证链接无效或缺少令牌，请重新发起单点登录。")).toBeVisible();
+    expect(screen.getByRole("link", { name: "返回登录" })).toHaveAttribute("href", "/login");
     expect(submit).toBeDisabled();
     await user.click(submit);
     expect(mocks.verifyOIDCEmail).not.toHaveBeenCalled();

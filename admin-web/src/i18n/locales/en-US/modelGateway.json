@@ -1407,22 +1407,6 @@
       "load": "Concurrency / RPM / usage",
       "actions": "Actions"
     },
-    "memberStatus": {
-      "healthy": "Healthy",
-      "degraded": "Degraded",
-      "cooling": "Cooling",
-      "disabled": "Disabled",
-      "no_accounts": "No accounts",
-      "unknown": "Unknown"
-    },
-    "accountStatus": {
-      "healthy": "Healthy",
-      "degraded": "Degraded",
-      "cooling": "Cooling",
-      "busy": "Busy",
-      "disabled": "Disabled",
-      "unknown": "Unknown"
-    },
     "accountKind": {
       "active": "Active",
       "disabled": "Disabled",
@@ -1569,6 +1553,7 @@
       "protocols": "Client protocol",
       "modelSlugs": "Model slugs or prefix patterns (comma or newline separated; trailing * only, e.g. claude-*)",
       "modelSlugsPlaceholder": "claude-*, gpt-4o",
+      "modelSlugsQuickPick": "Existing route group models:",
       "projects": "Limit to projects (empty means all projects)",
       "routeGroups": "Limit to route groups (empty means all route groups)",
       "stream": "Streaming filter",
@@ -1626,11 +1611,13 @@
       "protocol": "Client protocol",
       "modelSlug": "Model slug",
       "modelSlugPlaceholder": "claude-sonnet-4-5",
+      "modelSlugQuickPick": "Existing route group models:",
       "projectId": "Project (optional)",
       "projectIdPlaceholder": "Optional project ID (e.g. prj_...)",
       "projectQuickPick": "Quick fill my projects:",
       "routeGroupId": "Route group (optional)",
       "routeGroupIdPlaceholder": "Optional route group ID (e.g. mrg_...)",
+      "routeGroupReadOnlyHint": "Your role cannot list route groups; when entering a route group ID, match its model slug for full routing simulation, or clear the model slug to evaluate policies only.",
       "anyOption": "Any",
       "stream": "Streaming request",
       "requestBytes": "Request body size (bytes)",
@@ -1878,6 +1865,22 @@
       "pasteCodePlaceholder": "Paste the code shown after signing in",
       "completeOAuth": "Complete & save encrypted account",
       "saved": "Encrypted account {label} saved"
+    },
+    "evalApproval": {
+      "approvedBadge": "Approved for AgentEval",
+      "approve": "Approve for AgentEval",
+      "approveTitle": "Approve {name} for AgentEval?",
+      "approveDescription": "Records an append-only, digest-pinned approval (D-144 #31) for tenant AgentEval runs only. RuntimeVerification stays excluded; if the plugin digest changes after sync, re-approval is required.",
+      "tosAck": "I confirm this tenant accepts upstream Terms of Service (ToS) and compliance responsibility when using this plugin in AgentEval",
+      "approveConfirm": "Approve for Eval",
+      "approvedToast": "Approved for AgentEval (approval ID: {id})",
+      "revoke": "Revoke Eval approval",
+      "revokeTitle": "Revoke AgentEval approval for {name}?",
+      "revokeDescription": "Revoking immediately blocks all queued or running AgentEval trials pinned to this approval in the same transaction.",
+      "revokeReason": "Revocation reason (optional)",
+      "revokeReasonPlaceholder": "e.g. policy update or package upgrade",
+      "revokeConfirm": "Revoke approval",
+      "revokedToast": "Revoked {approvals} approval(s) and blocked {trials} in-flight trial(s)"
     }
   }
 }

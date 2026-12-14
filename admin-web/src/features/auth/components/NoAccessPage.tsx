@@ -1,7 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { BotIcon, KeyIcon, ShieldIcon } from "lucide-react";
+import {
+  BarChart3Icon,
+  BotIcon,
+  KeyIcon,
+  KeyRoundIcon,
+  MonitorSmartphoneIcon,
+  ShieldIcon,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";
@@ -105,6 +112,33 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
                 >
                   <KeyIcon data-icon="inline-start" />
                   {t("shell:userMenu.apiTokens")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  nativeButton={false}
+                  render={<Link to="/account/llm-usage" />}
+                >
+                  <BarChart3Icon data-icon="inline-start" />
+                  {t("shell:userMenu.myLlmUsage")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  nativeButton={false}
+                  render={<Link to="/account/sessions" />}
+                >
+                  <MonitorSmartphoneIcon data-icon="inline-start" />
+                  {t("shell:userMenu.sessions")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  nativeButton={false}
+                  render={<Link to="/account/password" />}
+                >
+                  <KeyRoundIcon data-icon="inline-start" />
+                  {t("shell:userMenu.changePassword")}
                 </Button>
               </div>
             </div>

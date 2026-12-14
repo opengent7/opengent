@@ -58,11 +58,6 @@
   "tenantMode": "租户下发方式",
   "projectMode": "本项目",
   "effectiveMode": "生效",
-  "statuses": {
-    "active": "启用",
-    "disabled": "已停用",
-    "blocked": "已拉黑"
-  },
   "statusChanged": {
     "active": "{name} 已启用",
     "disabled": "{name} 已停用",

@@ -5,6 +5,7 @@
   "rotate": "Rotate",
   "revoked": "Token revoked",
   "neverUsed": "Never used",
+  "expired": "Expired",
   "fields": {
     "name": "Name",
     "token": "Token",

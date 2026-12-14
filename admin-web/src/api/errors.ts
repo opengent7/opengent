@@ -14,10 +14,346 @@ function detailNumber(details: unknown, key: string): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
+// 仅允许明确登记的 OpenAPI/校验字段名与受限数组索引路径参与错误文案插值，防止任意后端字符串透传。
+const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
+  "Idempotency-Key",
+  "Last-Event-ID",
+  "access",
+  "access_mode",
+  "account",
+  "account_label",
+  "accounts",
+  "acknowledge_egress_losses",
+  "acp_key",
+  "actions.inject_system_prompt",
+  "actions.set_reasoning_effort",
+  "actor_type",
+  "admin.email",
+  "admin.name",
+  "after_seq",
+  "agent",
+  "agent_constraints",
+  "agent_driver",
+  "agent_id",
+  "agent_keys",
+  "agent_version",
+  "agent_versions",
+  "allow_dedicated_management",
+  "allowed_personal_login_drivers",
+  "allowed_project_ids",
+  "api_key",
+  "api_server",
+  "applicable_agents",
+  "auth_header",
+  "auth_kind",
+  "auto_promote",
+  "backend_model",
+  "base_api",
+  "base_url",
+  "bindable_t3code_env_names",
+  "bindings",
+  "body",
+  "body_capture_max_bytes",
+  "body_capture_retention_days",
+  "branding",
+  "budget_usd_daily",
+  "budget_usd_monthly",
+  "ca_pem",
+  "callback_url",
+  "caller_kind",
+  "canary_percent",
+  "capture_enabled",
+  "channel",
+  "cidr",
+  "clear_price",
+  "cli_source",
+  "client_id",
+  "client_secret",
+  "code_challenge",
+  "code_challenge_method",
+  "compatible_runtime",
+  "conditions.prompt_regexes",
+  "config",
+  "config.headers",
+  "config.secret",
+  "confirm_slug",
+  "content",
+  "content_routing.decision_model.backend_model",
+  "content_routing.decision_model.protocol",
+  "content_routing.decision_model.provider_id",
+  "continuation_model_mismatch",
+  "credential.api_key",
+  "credential_mode",
+  "custom_image_id",
+  "data",
+  "days",
+  "decision_reason",
+  "dedicated_attestation",
+  "default",
+  "default_locale",
+  "default_quotas",
+  "default_role",
+  "default_timezone",
+  "delivery_mode",
+  "description",
+  "display_name",
+  "domain",
+  "domains",
+  "drain_only",
+  "driver",
+  "effort",
+  "effort_rounding",
+  "egress_mode",
+  "email",
+  "enabled_by_default",
+  "endpoint",
+  "enterprise_host",
+  "env_name",
+  "error_class",
+  "events",
+  "expected_config_version",
+  "expected_sha256",
+  "expected_version",
+  "expires_in_days",
+  "features",
+  "file_name",
+  "flow_kind",
+  "from",
+  "grantee_id",
+  "granularity",
+  "group_by",
+  "groups_claim",
+  "headers",
+  "hidden_drivers",
+  "host",
+  "host_key_fingerprint",
+  "hours",
+  "id",
+  "ide_extension_gallery_url",
+  "ide_extension_marketplace",
+  "ide_terminal_env",
+  "image",
+  "image_build",
+  "include_bodies",
+  "inference_api_key",
+  "insecure_skip_tls_verify",
+  "instance",
+  "instance_class",
+  "instance_id",
+  "instance_ids",
+  "integrity",
+  "issuer",
+  "items",
+  "k8s_credential",
+  "key",
+  "kind",
+  "kubeconfig",
+  "label",
+  "labels",
+  "last_event_id",
+  "level",
+  "limits",
+  "locale",
+  "logo_asset_id",
+  "maintenance_window",
+  "managed_mode",
+  "management_api_key",
+  "management_scope",
+  "manifest",
+  "manual_member_ref",
+  "max_projects",
+  "max_turns",
+  "mcp_stdio_scan_high_action",
+  "mcp_transport",
+  "member_index",
+  "min_client_version",
+  "min_sandbox_level",
+  "mode",
+  "model",
+  "model_gateway_auto_group_min_providers",
+  "model_gateway_auto_group_strategy",
+  "model_gateway_default_models",
+  "model_gateway_defaults",
+  "model_gateway_pii_config",
+  "model_gateway_restart_changes",
+  "model_gateway_unrouted_keys",
+  "model_key_issuers",
+  "model_patterns",
+  "model_virtual_key_max_ttl_days",
+  "model_virtual_key_member_limit",
+  "models",
+  "name",
+  "name_override",
+  "op",
+  "org_id",
+  "overlap_hours",
+  "owner_id",
+  "package",
+  "packages",
+  "page_token",
+  "password",
+  "percent",
+  "personal_login_drivers",
+  "pii_masking_override",
+  "pinned_version",
+  "platform",
+  "platform_entry",
+  "platform_entry_migration",
+  "plugin",
+  "plugin_key",
+  "plugin_options",
+  "policy",
+  "port",
+  "preferences",
+  "price_rate",
+  "private_key",
+  "project_id",
+  "project_ids",
+  "prompt",
+  "protocol",
+  "provider",
+  "provider_id",
+  "provider_plugin_allowed_specs",
+  "quota_overrides",
+  "range",
+  "reason",
+  "rebuild_snapshot_fallback",
+  "reconcile_scope",
+  "redirect_uri",
+  "relay_settings",
+  "release",
+  "remote",
+  "remote.delivery_mode",
+  "remote.headers",
+  "remote.oauth",
+  "remote.oauth.authorization_url",
+  "remote.url",
+  "request_id",
+  "requested_mode",
+  "result",
+  "revision",
+  "role",
+  "role_mappings",
+  "rollout",
+  "route_group_id",
+  "route_group_ids",
+  "route_protocol_override",
+  "rule",
+  "runtime_agent_version",
+  "runtime_version_id",
+  "sandbox",
+  "sandbox.data_processor",
+  "sandbox.driver",
+  "sandbox.endpoint",
+  "sandbox.options",
+  "sandbox.platform_entry_migration",
+  "sandbox.region",
+  "sandbox.sandbox_url",
+  "sandbox.settings",
+  "sandbox_credential",
+  "sandbox_credential.api_key",
+  "sandbox_settings",
+  "sandbox_upgrade_apply",
+  "scan_block_severity",
+  "scope",
+  "scopes",
+  "secret_id",
+  "secret_ids",
+  "secret_refs",
+  "service",
+  "session_id",
+  "session_restart_warning_minutes",
+  "settings",
+  "signin",
+  "single_upstream_account",
+  "skill_scan_high_action",
+  "slug",
+  "source.commit",
+  "source.url",
+  "spec",
+  "start_wait",
+  "start_wait_seconds",
+  "state",
+  "status",
+  "status_code",
+  "stdio",
+  "strategy",
+  "subscription_plugin_approvals",
+  "t3_version",
+  "tail",
+  "target_id",
+  "task_prompt",
+  "tenant_default_status",
+  "tenant_id",
+  "tenant_name",
+  "tenant_slug",
+  "text",
+  "timezone",
+  "token",
+  "token_name",
+  "tools",
+  "tos_accepted",
+  "tos_ack",
+  "ttl_days",
+  "type",
+  "tz",
+  "upgrade_policy",
+  "upstream_provider",
+  "url",
+  "use_standard_image",
+  "user_id",
+  "username",
+  "value",
+  "verification",
+  "verification.owner_id",
+  "verification.project_id",
+  "version",
+  "version_policy.auto_discover",
+  "version_range",
+  "visibility",
+]);
+
+const KNOWN_INDEXED_FIELD_PATTERNS: readonly RegExp[] = [
+  /^members\[\d{1,4}\](?:\.(?:id|provider_id|account_id|backend_model|protocol|weight|priority|enabled))?$/,
+  /^accounts\[\d{1,4}\](?:\.(?:auth_kind|account_label|api_key|weight|priority|enabled))?$/,
+  /^models\[\d{1,4}\](?:\.(?:model_slug|backend_model|backend_route_ref|display_name|protocols|context_tokens))?$/,
+];
+
+const KNOWN_MANAGED_MODEL_ENV_NAMES: ReadonlySet<string> = new Set([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_MODEL",
+  "OPENAI_BASE_URL",
+  "OPENAI_API_KEY",
+]);
+
+const KNOWN_RESERVED_ENV_NAMES: ReadonlySet<string> = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "SHELL",
+  "PWD",
+  "LANG",
+  "TERM",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "NODE_OPTIONS",
+  "T3CODE_CODEX_LAUNCH_ARGS",
+]);
+
+function safeField(details: unknown): string {
+  const field = detailString(details, "field");
+  if (!field) return "";
+  if (KNOWN_ERROR_FIELDS.has(field)) return field;
+  return KNOWN_INDEXED_FIELD_PATTERNS.some((re) => re.test(field)) ? field : "";
+}
+
 export function errorMessage(err: unknown): string {
   if (err instanceof OpenGentApiError) {
     const reason = detailString(err.details, "reason");
-    const field = detailString(err.details, "field");
+    const field = safeField(err.details);
+    const retryAfter = detailNumber(err.details, "retry_after_seconds");
 
     if (err.code === "SKILL_SCAN_BLOCKED") {
       const score = detailNumber(err.details, "score");
@@ -37,6 +373,39 @@ export function errorMessage(err: unknown): string {
       const detailKey = `common:errors.details.providerPlugin.${reason}`;
       if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
     }
+    if (err.code === "RATE_LIMITED" && retryAfter !== undefined && retryAfter > 0) {
+      return i18n.t("common:errors.details.rateLimitedRetryAfter", {
+        seconds: Math.ceil(retryAfter),
+      });
+    }
+    if (err.code === "ACCOUNT_LOCKED" && retryAfter !== undefined && retryAfter > 0) {
+      return i18n.t("common:errors.details.accountLockedRetryAfter", {
+        seconds: Math.ceil(retryAfter),
+      });
+    }
+    if (err.code === "QUOTA_EXCEEDED") {
+      const quotaKey = detailString(err.details, "quota") || detailString(err.details, "resource");
+      const quotaI18nKey = quotaKey ? `common:errors.details.quotas.${quotaKey}` : "";
+      const quotaLabel =
+        quotaI18nKey && i18n.exists(quotaI18nKey) ? String(i18n.t(quotaI18nKey as never)) : "";
+      const limit = detailNumber(err.details, "limit");
+      if (quotaLabel && limit !== undefined) {
+        return i18n.t("common:errors.details.quotaExceededNamedLimit", {
+          quota: quotaLabel,
+          limit,
+        });
+      }
+      if (quotaLabel) {
+        return i18n.t("common:errors.details.quotaExceededNamed", { quota: quotaLabel });
+      }
+      if (limit !== undefined) {
+        return i18n.t("common:errors.details.quotaExceededLimit", { limit });
+      }
+    }
+    if (err.code === "PERMISSION_DENIED" && reason) {
+      const detailKey = `common:errors.details.permissionDenied.${reason}`;
+      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
+    }
     if (err.code === "CONFLICT") {
       if (field === "config.headers" || field === "headers") {
         return i18n.t("common:errors.details.originChangeHeaders");
@@ -44,21 +413,27 @@ export function errorMessage(err: unknown): string {
       if (field === "config.secret") {
         return i18n.t("common:errors.details.originChangeSecret");
       }
+      if (field) {
+        return i18n.t("common:errors.details.conflictField", { field });
+      }
     }
-    if (err.code === "INVALID_ARGUMENT" && reason) {
+    if (err.code === "INVALID_ARGUMENT") {
       if (reason === "metadata") {
         return i18n.t("common:errors.codes.ADDRESS_NOT_ALLOWED");
       }
       const envName = detailString(err.details, "env_name");
       if (reason === "managed_model_env") {
-        return envName
+        return KNOWN_MANAGED_MODEL_ENV_NAMES.has(envName)
           ? i18n.t("common:errors.details.managedModelEnvNamed", { env: envName })
           : i18n.t("common:errors.details.managedModelEnv");
       }
       if (reason === "reserved_env_name") {
-        return envName
+        return KNOWN_RESERVED_ENV_NAMES.has(envName)
           ? i18n.t("common:errors.details.reservedEnvNameNamed", { env: envName })
           : i18n.t("common:errors.details.reservedEnvName");
+      }
+      if (field) {
+        return i18n.t("common:errors.details.invalidArgumentField", { field });
       }
     }
     if (err.code === "INVALID_STATE" && reason) {

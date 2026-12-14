@@ -145,13 +145,8 @@ export function DataTable<T>({
     );
   } else if (error) {
     body = (
-      <div className="flex flex-col items-start gap-3 p-4">
-        <ErrorAlert error={error} title={t("table.loadFailed")} />
-        {onRetry ? (
-          <Button variant="outline" onClick={onRetry}>
-            {t("actions.retry")}
-          </Button>
-        ) : null}
+      <div className="p-4">
+        <ErrorAlert error={error} title={t("table.loadFailed")} onRetry={onRetry} />
       </div>
     );
   } else if (table.getRowModel().rows.length === 0) {

@@ -1,5 +1,7 @@
 import { createClient, OpenGentApiError } from "@opengent/sdk";
 
+import { i18n } from "~/i18n";
+
 let currentTenant: string | undefined;
 let sessionExpiredHandler: (() => void) | undefined;
 
@@ -16,6 +18,7 @@ export const api = createClient({
   baseUrl: window.location.origin,
   credentials: "include",
   tenant: () => currentTenant,
+  acceptLanguage: () => i18n.resolvedLanguage || i18n.language || undefined,
   onSessionExpired: () => sessionExpiredHandler?.(),
 });
 

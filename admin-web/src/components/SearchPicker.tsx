@@ -1,5 +1,5 @@
 import { ChevronsUpDownIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -21,6 +21,7 @@ type SearchPickerProps = {
   id?: string;
   label: string;
   placeholder: string;
+  searchPlaceholder?: string;
   value: SearchPickerOption | null;
   options: SearchPickerOption[];
   search: string;
@@ -38,6 +39,7 @@ export function SearchPicker({
   id,
   label,
   placeholder,
+  searchPlaceholder,
   value,
   options,
   search,
@@ -52,7 +54,9 @@ export function SearchPicker({
 }: SearchPickerProps) {
   const { t } = useTranslation("common");
   const [open, setOpen] = useState(false);
-  const popupId = useId();
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const listboxId = open ? listEl?.id || undefined : undefined;
+  const inputPlaceholder = searchPlaceholder ?? t("search.placeholder");
   return (
     <Popover
       open={open}
@@ -70,7 +74,7 @@ export function SearchPicker({
             role="combobox"
             aria-label={value ? `${label}: ${value.label}` : label}
             aria-expanded={open}
-            aria-controls={popupId}
+            aria-controls={open ? listboxId : undefined}
             disabled={disabled}
             className="w-full justify-between font-normal"
           />
@@ -81,15 +85,20 @@ export function SearchPicker({
         </span>
         <ChevronsUpDownIcon data-icon="inline-end" className="text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent id={popupId} align="start" className="w-(--anchor-width) min-w-64 gap-0 p-0">
+      <PopoverContent align="start" className="w-(--anchor-width) min-w-64 gap-0 p-0">
         <Command shouldFilter={false}>
           <CommandInput
             value={search}
             onValueChange={onSearchChange}
-            placeholder={t("search.placeholder")}
-            aria-label={t("search.placeholder")}
+            placeholder={inputPlaceholder}
+            aria-label={inputPlaceholder}
           />
-          <CommandList>
+          <CommandList ref={setListEl}>
+            {loading && options.length > 0 ? (
+              <div className="flex items-center justify-center py-1.5 text-muted-foreground">
+                <Spinner className="size-3.5" />
+              </div>
+            ) : null}
             {error && !loading ? (
               <div className="p-2">
                 <ErrorAlert error={error} onRetry={onRetry} />

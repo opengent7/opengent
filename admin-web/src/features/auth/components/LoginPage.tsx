@@ -6,6 +6,7 @@ import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
+import { api } from "~/api/client";
 import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -82,7 +83,14 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
     setError(null);
     try {
       const { mustChangePassword } = await signIn(values.email.trim(), values.password);
-      await navigate({ to: mustChangePassword ? "/change-password" : redirectTo });
+      if (mustChangePassword) {
+        await navigate({
+          to: "/change-password",
+          search: redirectTo !== "/" ? { redirect: redirectTo } : {},
+        });
+      } else {
+        await navigate({ to: redirectTo });
+      }
     } catch (err) {
       if (err instanceof Error && err.name === "StaleAuthAttemptError") return;
       setError(err);
@@ -149,30 +157,57 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
 
 function SSOForm({ redirectTo }: LoginFormProps) {
   const { t } = useTranslation("auth");
-  const schema = z.object({ tenant: z.string().trim().min(1, t("validation.slug")) });
+  const [error, setError] = useState<unknown>(null);
+  const [notFound, setNotFound] = useState(false);
+  const schema = z.object({ tenant: z.string().trim().min(1, t("validation.slugOrEmail")) });
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: { tenant: "" },
   });
-  const onSubmit = form.handleSubmit((values) => {
-    window.location.assign(ssoLoginURL(values.tenant, `/admin${redirectTo}`));
+  const onSubmit = form.handleSubmit(async (values) => {
+    setError(null);
+    setNotFound(false);
+    const input = values.tenant.trim();
+    if (input.includes("@")) {
+      try {
+        const route = await api.auth.getSSORoute({ query: { email: input } });
+        window.location.assign(ssoLoginURL(route.tenant_slug, `/admin${redirectTo}`));
+      } catch (err) {
+        if (isApiError(err, "NOT_FOUND")) {
+          setNotFound(true);
+        } else {
+          setError(err);
+        }
+      }
+      return;
+    }
+    window.location.assign(ssoLoginURL(input, `/admin${redirectTo}`));
   });
-  const { errors } = form.formState;
+  const { errors, isSubmitting } = form.formState;
   return (
     <form onSubmit={onSubmit} noValidate>
       <FieldGroup>
+        {notFound ? (
+          <Alert variant="destructive">
+            <AlertDescription>{t("login.sso_email_not_found")}</AlertDescription>
+          </Alert>
+        ) : error ? (
+          <ErrorAlert error={error} />
+        ) : null}
         <Field data-invalid={Boolean(errors.tenant)}>
-          <FieldLabel htmlFor="login-tenant">{t("login.tenant")}</FieldLabel>
+          <FieldLabel htmlFor="login-tenant">{t("login.tenant_or_email")}</FieldLabel>
           <Input
             id="login-tenant"
-            placeholder={t("login.tenant_placeholder")}
+            autoComplete="username"
+            placeholder={t("login.tenant_or_email_placeholder")}
             aria-invalid={Boolean(errors.tenant)}
             {...form.register("tenant")}
           />
           <FieldDescription>{t("login.sso_description")}</FieldDescription>
           <FieldError errors={[errors.tenant]} />
         </Field>
-        <Button type="submit" size="lg" variant="outline">
+        <Button type="submit" size="lg" variant="outline" disabled={isSubmitting}>
+          {isSubmitting ? <Spinner data-icon="inline-start" /> : null}
           {t("login.sso_submit")}
         </Button>
       </FieldGroup>

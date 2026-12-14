@@ -263,5 +263,58 @@
   "evalFixture": {
     "pending": "Pending approval",
     "approved": "Approved"
+  },
+  "agentVersion": {
+    "discovered": "Discovered",
+    "testing": "Testing",
+    "verified": "Verified",
+    "published": "Published",
+    "deprecated": "Offline",
+    "blocked": "Blocked"
+  },
+  "agentArtifact": {
+    "pending": "Queued",
+    "fetching": "Fetching",
+    "ready": "Ready",
+    "failed": "Failed"
+  },
+  "runtimeRollout": {
+    "active": "Active",
+    "paused": "Paused",
+    "completed": "Completed",
+    "cancelled": "Cancelled"
+  },
+  "capability": {
+    "active": "Active",
+    "disabled": "Disabled",
+    "blocked": "Blocked"
+  },
+  "approvalRequest": {
+    "pending": "Pending",
+    "approved": "Approved",
+    "rejected": "Rejected"
+  },
+  "mcpProxyCall": {
+    "ok": "OK",
+    "denied": "Denied",
+    "upstream_error": "Upstream error",
+    "failed": "Failed",
+    "aborted": "Aborted"
+  },
+  "routeMemberHealth": {
+    "healthy": "Healthy",
+    "degraded": "Degraded",
+    "cooling": "Cooling",
+    "disabled": "Disabled",
+    "no_accounts": "No accounts",
+    "unknown": "Unknown"
+  },
+  "routeAccountHealth": {
+    "healthy": "Healthy",
+    "degraded": "Degraded",
+    "cooling": "Cooling",
+    "busy": "Busy",
+    "disabled": "Disabled",
+    "unknown": "Unknown"
   }
 }

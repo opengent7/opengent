@@ -30,8 +30,13 @@ import {
   SidebarRail,
   useSidebar,
 } from "~/components/ui/sidebar";
-import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
-import { publicBrandingQuery } from "~/features/auth/api";
+import {
+  can,
+  isTenantAdmin,
+  membershipHasAdminAccess,
+  type TenantAccess,
+} from "~/features/access/permissions";
+import { meQuery, publicBrandingQuery } from "~/features/auth/api";
 import { useCurrentAccess, useCurrentTenant, useIsPlatformArea } from "~/features/shell/context";
 import { isNavItemActive, PLATFORM_NAV, TENANT_NAV, visibleNav } from "~/features/shell/nav";
 import { usePlatformPendingCounts, useTenantPendingCounts } from "~/features/shell/pending";
@@ -282,27 +287,34 @@ function PlatformNav() {
 
 function AccountNav() {
   const { t } = useTranslation("shell");
+  const me = useQuery({ ...meQuery(), retry: false }).data;
   const { pathname } = useLocation();
   const normalized = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
   const lastConsolePath = useShellStore((s) => s.lastConsolePath);
   const back = parseStoredLocation(lastConsolePath, "/");
+  const hasConsoleAccess =
+    me !== undefined &&
+    (me.user.is_super_admin ||
+      me.tenants.some((m) => m.status === "active" && membershipHasAdminAccess(m)));
   return (
     <>
-      <SidebarGroup>
-        <SidebarGroupContent>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                tooltip={t("sidebar.backToConsole")}
-                render={<Link to={back.to as never} search={back.search as never} />}
-              >
-                <ArrowLeftIcon />
-                <span>{t("sidebar.backToConsole")}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroupContent>
-      </SidebarGroup>
+      {hasConsoleAccess ? (
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  tooltip={t("sidebar.backToConsole")}
+                  render={<Link to={back.to as never} search={back.search as never} />}
+                >
+                  <ArrowLeftIcon />
+                  <span>{t("sidebar.backToConsole")}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      ) : null}
       <SidebarGroup>
         <SidebarGroupLabel>{t("command.account")}</SidebarGroupLabel>
         <SidebarGroupContent>

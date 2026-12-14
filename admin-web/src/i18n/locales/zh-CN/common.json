@@ -96,7 +96,41 @@
       "providerPlugin": {
         "allowlist": "该插件包不在平台审批通过的 Magpie 供应商插件白名单中，请联系超级管理员在「平台设置 → 模型网关」中添加后重试。",
         "platform_disabled": "平台总闸门 allow_provider_plugins（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
-        "tenant_disabled": "本租户未开启 Magpie 供应商插件开关，请先在「模型网关 → 设置」中启用。"
+        "tenant_disabled": "本租户未开启 Magpie 供应商插件开关，请先在「模型网关 → 设置」中启用。",
+        "integrity_mismatch": "插件解析得到的完整性摘要与租户批准记录不一致，请核对版本及 SRI 摘要后重试。",
+        "approval_revoked": "所选插件的 Eval 专项审批已被撤销，请重新审批或更换有效的审批 ID。",
+        "digest_changed": "已安装插件的摘要已变更，不再匹配原 Eval 审批记录，请重新批准该插件用于 Eval。"
+      },
+      "rateLimitedRetryAfter": "请求过于频繁，请在 {seconds} 秒后重试。",
+      "accountLockedRetryAfter": "登录失败次数过多，账号已临时锁定，请在 {seconds} 秒后重试。",
+      "invalidArgumentField": "字段「{field}」的输入不符合要求，请检查后重试。",
+      "conflictField": "字段「{field}」与已有资源冲突，请更换后重试。",
+      "quotaExceededNamedLimit": "已达到「{quota}」配额上限（上限：{limit}）。",
+      "quotaExceededNamed": "已达到「{quota}」配额上限。",
+      "quotaExceededLimit": "已达到配额上限（上限：{limit}）。",
+      "quotas": {
+        "instances": "实例数量",
+        "vcpu": "vCPU",
+        "memory_gib": "内存（GiB）",
+        "disk_gib": "磁盘（GiB）",
+        "snapshots": "快照数量",
+        "custom_images": "自定义镜像数量",
+        "image_build_minutes": "月度镜像构建时长",
+        "image_storage_gib": "镜像存储空间",
+        "model_virtual_keys": "模型 API Key 数量",
+        "api_tokens": "个人 API 令牌数量",
+        "service_accounts": "服务账号数量",
+        "service_account_keys": "服务账号密钥数量",
+        "projects": "项目数量"
+      },
+      "permissionDenied": {
+        "super_admin_read_only": "平台超级管理员进入租户视图时为只读模式，不能执行该变更操作。",
+        "model_virtual_keys_disabled": "本租户尚未开启成员模型 API Key 签发能力，请先在模型网关设置中启用。",
+        "project_admins_only": "仅租户管理员或项目管理员可以签发模型 API Key。",
+        "member_image_choice_disabled": "租户策略禁止成员自选自定义镜像，请联系租户管理员。",
+        "standard_image_choice_disabled": "租户策略要求使用指定的自定义镜像，不允许回退到标准镜像。",
+        "member_version_choice_disabled": "租户策略禁止成员自行覆盖 Agent 版本，请联系租户管理员。",
+        "personal_token": "该接口不支持使用个人 API 令牌访问，请改用控制台会话或服务账号。"
       },
       "invalidState": {
         "plugin_disabled": "该供应商插件当前已停用，请先启用后再操作。",
@@ -156,9 +190,13 @@
   },
   "search": {
     "placeholder": "输入名称或邮箱搜索…",
+    "placeholderGeneric": "输入关键词搜索…",
+    "placeholderTenant": "输入租户名称或标识搜索…",
+    "placeholderTimeZone": "输入时区、城市或偏移量搜索…",
     "refine": "只显示前 20 个结果，继续输入以缩小范围",
     "noMembers": "没有匹配的成员",
-    "noTenants": "没有匹配的租户"
+    "noTenants": "没有匹配的租户",
+    "noTimeZones": "没有匹配的时区"
   },
   "status": {
     "loading": "加载中"

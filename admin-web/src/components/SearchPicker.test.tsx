@@ -50,4 +50,28 @@ describe("SearchPicker", () => {
     await user.click(screen.getByRole("button", { name: /重试|Retry/ }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it("points combobox aria-controls to the open listbox element", async () => {
+    const user = userEvent.setup();
+    render(
+      <SearchPicker
+        label="时区"
+        placeholder="选择时区"
+        value={null}
+        options={[{ value: "UTC", label: "UTC" }]}
+        search=""
+        onSearchChange={() => undefined}
+        onChange={() => undefined}
+        emptyText="无结果"
+      />,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "时区" });
+    expect(trigger).not.toHaveAttribute("aria-controls");
+    await user.click(trigger);
+
+    const listbox = await screen.findByRole("listbox");
+    expect(listbox.id).toBeTruthy();
+    expect(trigger).toHaveAttribute("aria-controls", listbox.id);
+  });
 });

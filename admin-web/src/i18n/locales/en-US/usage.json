@@ -49,5 +49,6 @@
     "platform": "Platform pool"
   },
   "imageNote": "Image build minutes include automatic rebuilds; grouped by instance, image build and storage rows show the image name with the build or image ID as key.",
-  "customImageNote": "Grouping by custom image counts image builds and image storage only, each build under its image; tenant-wide images have no project and are not shown to project admins."
+  "customImageNote": "Grouping by custom image counts image builds and image storage only, each build under its image; tenant-wide images have no project and are not shown to project admins.",
+  "customImageProjectFilterNote": "Project filter active: only images belonging to the selected project are included; tenant-wide images are excluded."
 }

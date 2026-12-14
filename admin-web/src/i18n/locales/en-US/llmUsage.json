@@ -199,6 +199,7 @@
       "stopReason": "Stop: {reason}",
       "bytes": "In {in} / Out {out}",
       "virtualKey": "Virtual key {id}",
+      "virtualKeyTableOnlyNote": "Virtual key filtering applies only to the request list below; the summary cards and trend chart above reflect all of your requests in this date range.",
       "requestId": "Request ID {id}",
       "tokensLine": "In {in} · Out {out}",
       "cacheRead": "Cache read {tokens}",
@@ -233,6 +234,7 @@
     "emptyTotals": "No backend costs were recorded in this period.",
     "empty": "No backend costs",
     "emptyDescription": "Sync backend costs from an external connection's Reconciliation tab to list the matching requests here.",
+    "allProviders": "All connections",
     "reversed": "Reversed",
     "quotaPoints": "{amount} pts",
     "units": {

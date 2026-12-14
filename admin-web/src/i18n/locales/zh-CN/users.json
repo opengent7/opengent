@@ -4,6 +4,7 @@
     "invitations": "待接受的邀请"
   },
   "search": "搜索姓名或邮箱…",
+  "searchInvitations": "搜索受邀邮箱…",
   "fields": {
     "name": "成员",
     "email": "邮箱",
@@ -42,6 +43,8 @@
     "invalidEmail": "请输入有效的邮箱地址",
     "projects": "加入项目",
     "projectsHelp": "以项目成员身份加入所选项目，之后可以在项目中调整角色。",
+    "projectsHelpAdmin": "可选：租户管理员默认已可管理所有项目并创建实例；勾选后该管理员也会出现在对应项目成员列表中（例如接收实例交接）。",
+    "projectsHelpAuditor": "可选：审计员默认已拥有租户审计只读权限；仅需在同时作为项目成员使用实例时勾选。",
     "joined": "已加入租户",
     "invited": "邀请已创建",
     "deliveryFailedTitle": "邀请邮件未发出",

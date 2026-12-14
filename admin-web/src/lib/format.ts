@@ -112,6 +112,20 @@ export function localDateTimeToRFC3339(
   }
 }
 
+export function rfc3339ToLocalDateTime(iso?: string, timeZone = getCurrentTimeZone()): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  try {
+    const resolvedTimeZone = resolveTimeZone(timeZone, getCurrentTimeZone());
+    const p = partsInTimeZone(ts, resolvedTimeZone);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+  } catch {
+    return "";
+  }
+}
+
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 24 * 3600],
   ["month", 30 * 24 * 3600],

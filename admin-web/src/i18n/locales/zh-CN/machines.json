@@ -14,6 +14,13 @@
   "searchTargetsPlaceholder": "按名称、类型、状态或标签搜索…",
   "searchNodesPlaceholder": "按主机名、机器、状态或架构搜索…",
   "allTypes": "全部类型",
+  "allStatuses": "全部状态",
+  "allTargets": "全部机器",
+  "allRoles": "全部角色",
+  "roles": {
+    "instances": "常规计算",
+    "builder": "构建机"
+  },
   "classMismatch": {
     "title": "部分机器类型尚未被任何实例规格允许",
     "description": "当前已接入 {types}，但没有任何实例规格勾选允许该机器类型，创建实例时将无法调度到这里。",
@@ -23,6 +30,7 @@
     "name": "名称",
     "type": "类型",
     "status": "状态",
+    "role": "角色",
     "nodes": "节点",
     "visibility": "可见范围",
     "minSandbox": "最低沙箱等级",
@@ -59,6 +67,7 @@
     "nodes": "节点",
     "sandbox": "沙箱概览与凭据",
     "access": "可见范围",
+    "grants": "分配",
     "settings": "设置"
   },
   "visibility": {

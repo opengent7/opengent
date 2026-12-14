@@ -11,7 +11,10 @@
     "memory_gib": "内存（GiB）",
     "storage_gib": "存储（GiB）",
     "member_instances": "每成员实例数",
-    "member_running_instances": "每成员运行中实例"
+    "member_running_instances": "每成员运行中实例",
+    "custom_images": "自定义镜像数",
+    "image_storage_gib": "镜像存储（GiB）",
+    "image_build_minutes": "每月构建时长（分钟）"
   },
   "overview": {
     "tenants": "租户",
@@ -59,8 +62,11 @@
       "runtimeDescription": "登记并发布一个 Runtime 镜像并设为默认，成员才能创建实例。",
       "runtimeAction": "前往 Runtime 版本",
       "envDomainTitle": "配置公网实例环境域名",
-      "envDomainDescription": "当前控制台已对外开放，但实例环境域名仍为本机地址（localhost），外部客户端将无法连接实例。",
-      "envDomainAction": "查看域名配置"
+      "envDomainDescription": "当前控制台已对外开放，但实例环境域名仍为本机地址（localhost），外部客户端将无法连接实例。需在服务端更新 OPENGENT_ENV_DOMAIN。",
+      "envDomainAction": "查看域名配置",
+      "verificationTitle": "配置 Runtime 自动验证目标",
+      "verificationDescription": "绑定用于验证新 Runtime 版本的租户、活跃项目与所有者后，才可自动执行 selfcheck 与 Gate B 校验。",
+      "verificationAction": "配置验证策略"
     },
     "stateBreakdown": {
       "title": "全平台实例状态分布",
@@ -116,6 +122,7 @@
   "tenants": {
     "search": "搜索租户名称或标识…",
     "allStatuses": "全部状态",
+    "allPlans": "全部套餐",
     "create": "创建租户",
     "createDescription": "创建租户并设置它的第一位租户管理员",
     "created": "租户已创建",
@@ -134,6 +141,7 @@
     "passwordTitle": "初始密码",
     "passwordDescription": "已为 {email} 创建账号。初始密码只显示这一次，请通过安全渠道转交，对方首次登录后需修改",
     "empty": "还没有租户",
+    "emptyAction": "创建首个租户",
     "enterView": "进入租户视图",
     "changePlan": "调整套餐",
     "planTitle": "调整 {name} 的套餐",
@@ -145,6 +153,8 @@
     "suspend": "暂停",
     "suspendTitle": "暂停租户",
     "suspendDescription": "暂停后 {name} 的成员无法登录，运行中的实例会被停止，数据保留。输入租户标识确认",
+    "suspendReason": "暂停原因（可选）",
+    "suspendReasonPlaceholder": "例如：合同到期或合规审查",
     "suspended": "租户 {name} 已暂停",
     "resume": "恢复",
     "resumed": "租户 {name} 已恢复",
@@ -159,6 +169,7 @@
     "members": "成员",
     "instances": "实例",
     "status": "状态",
+    "allStatuses": "全部状态",
     "created": "创建时间",
     "empty": "没有匹配的项目"
   },
@@ -167,7 +178,11 @@
     "user": "用户",
     "tenants": "所属租户",
     "status": "状态",
+    "allStatuses": "全部状态",
+    "role": "角色",
+    "allRoles": "全部角色",
     "superAdmin": "超级管理员",
+    "regularUser": "普通用户",
     "lastLogin": "最近登录",
     "never": "从未登录",
     "created": "创建时间",
@@ -192,6 +207,8 @@
     "executable": "可执行文件 {executable}",
     "updated": "已更新",
     "created": "添加时间",
+    "allStatuses": "全部状态",
+    "allChannels": "全部通道",
     "preinstalledBadge": "镜像预装",
     "preinstalledFromDefault": "当前默认 Runtime（{runtime}）预装版本：{version}",
     "preinstalledUnknownFromDefault": "随默认 Runtime（{runtime}）镜像分发（该镜像未记录预装 CLI 清单）",
@@ -199,12 +216,17 @@
     "legacyVersionsToggle": "高级：旧版制品覆盖版本（仅制品模式使用）",
     "legacyVersionsHelp": "默认模式下实例直接使用 Runtime 镜像预装的 CLI，无需在此手工登记内置 Agent 版本。",
     "addVersion": "添加版本",
+    "emptyAction": "添加首个版本",
     "addVersionTitle": "为 {name} 添加版本",
     "addVersionDescription": "新版本处于待验证状态，验证通过后才能发布到通道",
     "added": "版本 {version} 已添加",
     "addedAndPublished": "版本 {version} 已添加并发布到稳定通道",
     "publishStableNow": "添加后立即验证并发布到稳定通道",
     "publishStableNowHelp": "自动完成「标记为已验证」与「发布到稳定通道」，无需重复点击行菜单。",
+    "retryPublish": "重试发布",
+    "retryVerifyPublish": "重试验证并发布",
+    "retryPublishNotice": "版本 {version} 已创建并验证，上方字段已锁定；继续提交将只重试发布到稳定通道。",
+    "retryVerifyPublishNotice": "版本 {version} 已创建，上方字段已锁定；继续提交将只重试验证与发布步骤。",
     "runtimeHelp": "该版本要求的最低 Runtime 版本",
     "verify": "标记为已验证",
     "publishStable": "发布到稳定通道",
@@ -227,7 +249,19 @@
         "managed": "实例启动时按平台/租户 semver 范围解析最大可用版本，经通道 C 校验 sha512 安装到持久卷（命中镜像版本时免安装），支持 Docker / SSH / K8s 与全部沙箱。",
         "package": "旧版对象存储制品模式（D-131 已废弃）。建议切换为“Runtime 镜像预装”或“按版本范围托管交付”。"
       },
-      "saved": "Agent CLI 交付模式已保存，实例下次启动时生效"
+      "saved": "Agent CLI 交付模式已保存，实例下次启动时生效",
+      "ineffective": {
+        "object_storage_not_configured": "当前配置未生效：平台尚未配置对象存储，实例将回退使用 Runtime 镜像预装的 CLI。",
+        "generic": "当前配置未生效（原因：{reason}），实例将回退使用 Runtime 镜像预装的 CLI。"
+      }
+    },
+    "rename": {
+      "action": "修改显示名称",
+      "title": "修改 Agent 显示名称",
+      "description": "修改 {key} 在平台与租户界面中展示的显示名称，不影响 Agent key 或运行时调用。",
+      "label": "显示名称",
+      "invalid": "请输入 1–100 个字符。",
+      "saved": "已将显示名称更新为 {name}"
     },
     "policy": {
       "title": "版本范围与上游自动同步",
@@ -318,6 +352,7 @@
       "integrityHelp": "npm registry 中该版本的 dist.integrity（sha512-…）",
       "url": "{platform} 下载地址",
       "sha256": "{platform} sha256",
+      "sha256Placeholder": "64 位小写十六进制 SHA-256",
       "command": "{platform} 命令路径",
       "errors": {
         "npmSpec": "npm 规格必须是条目的包名加上本版本号，例如 @qwen-code/qwen-code@0.5.0",
@@ -336,12 +371,6 @@
       "upload": "上传制品…",
       "fetched": "已开始拉取 {version} 的制品",
       "uploaded": "已上传 {version} 的 {platform} 制品",
-      "statuses": {
-        "pending": "等待拉取",
-        "fetching": "拉取中",
-        "ready": "可用",
-        "failed": "失败"
-      },
       "sources": {
         "fetch": "拉取",
         "upload": "上传"
@@ -375,10 +404,6 @@
       "version": "版本",
       "packages": "制品来源",
       "status": "状态",
-      "statuses": {
-        "published": "已发布",
-        "blocked": "已拉黑"
-      },
       "block": "拉黑",
       "blockTitle": "拉黑 CLI 覆盖 {driver} {version}",
       "blockDescription": "拉黑后实例不再下载此版本。请填写原因。",
@@ -388,7 +413,9 @@
       "deleteDescription": "删除后不可恢复，新建或重启实例将回退到上一条已发布版本或镜像内置版本。",
       "deleted": "已删除 {driver} {version}",
       "empty": "暂无 CLI 覆盖版本",
-      "emptyDescription": "需要临时热修或覆盖镜像内置 CLI 时，可在此登记 npm 或二进制包。"
+      "emptyDescription": "需要临时热修或覆盖镜像内置 CLI 时，可在此登记 npm 或二进制包。",
+      "emptyAction": "添加首个覆盖",
+      "binaryOnlyHint": "该驱动仅支持二进制分发包。"
     },
     "add": "添加版本",
     "addDescription": "登记一个已构建的 Runtime 镜像，新版本处于测试状态",
@@ -396,6 +423,8 @@
     "addedAndPublished": "Runtime {version} 已添加并发布",
     "publishNow": "添加后立即发布",
     "publishNowHelp": "登记完成后直接从「测试中」转为「已发布」，减少一次菜单操作。",
+    "retryPublish": "重试发布",
+    "retryPublishNotice": "版本 {version} 已创建，上方字段已锁定；继续提交将只重试发布步骤。",
     "version": "版本",
     "image": "镜像",
     "imageHelp": "必须带摘要，例如 registry.example.com/opengent/runtime@sha256:…",
@@ -404,12 +433,7 @@
     "agentVersion": "Runtime Agent 版本",
     "minClient": "最低客户端版本",
     "status": "状态",
-    "statuses": {
-      "testing": "测试中",
-      "published": "已发布",
-      "deprecated": "已弃用",
-      "blocked": "已拉黑"
-    },
+    "allStatuses": "全部状态",
     "default": "默认",
     "defaultLocked": "默认版本不能弃用或拉黑，请先把其他版本设为默认",
     "publish": "发布",
@@ -420,6 +444,7 @@
     "blockDescription": "拉黑后新实例不能使用该版本，已有实例会提示升级。请填写原因",
     "empty": "还没有 Runtime 版本",
     "emptyDescription": "添加并发布一个版本，再把它设为默认，成员才能创建实例",
+    "emptyAction": "添加首个版本",
     "done": {
       "publish": "已发布",
       "setDefault": "已设为默认版本",
@@ -499,6 +524,11 @@
       "description": "控制从镜像自描述自动登记新 Runtime 版本时的默认验证与晋升行为。",
       "autoVerify": "登记新版本时自动验证",
       "autoVerifyHelp": "通过镜像摘要登记或启动引导新增 Runtime 且已配置验证项目时，自动发起一次验证任务（默认开启）。",
+      "requireGateB": "晋升与发布要求通过 Gate B 闭环校验（D-144）",
+      "requireGateBHelp": "开启时要求 selfcheck 与 gate_b 均通过才允许发布、设默认或自动晋升；关闭后仅要求 selfcheck（用于兼容未内置 og-gate-b-step 的旧镜像）。",
+      "requireGateBDowngradeTitle": "关闭 Gate B 晋升门禁？",
+      "requireGateBDowngradeWarning": "关闭后发布、设默认与自动晋升将不再校验 Gate B（含零正文持久化闭环检查），仅建议在兼容旧镜像时临时使用。保存后立即生效。",
+      "confirmDisableGateB": "确认关闭 Gate B 门禁",
       "autoPromote": "验证通过后的晋升策略",
       "promoteModes": {
         "manual": "人工确认（默认）",
@@ -552,6 +582,7 @@
     "created": "登记日期",
     "empty": "暂无桌面端版本",
     "emptyDescription": "发布安装包与更新清单后，点击「登记版本」录入元数据。",
+    "emptyAction": "登记首个版本",
     "register": "登记版本",
     "registerTitle": "登记桌面端版本",
     "registerDescription": "仅登记版本元数据；请先将 electron-builder 产物与更新清单发布至下载目录。",
@@ -559,6 +590,7 @@
     "platform": "平台",
     "arch": "架构",
     "sha256": "主安装包 SHA-256",
+    "sha256Placeholder": "64 位十六进制 SHA-256",
     "sha256Help": "64 位十六进制 SHA-256 摘要。",
     "stagingHelp": "0–100 的整数，留空默认为 100。",
     "files": "产物文件",
@@ -573,8 +605,11 @@
       "staging": "分批比例需为 0–100 之间的整数。",
       "fileName": "文件名仅允许字母、数字、点、下划线与连字符。",
       "fileSize": "请输入大于 0 的整数字节数。",
-      "fileSha512": "请输入 Base64 编码的 SHA-512。"
+      "fileSha512": "请输入 Base64 编码的 SHA-512。",
+      "policyMinExceedsRec": "最低版本不能高于推荐版本。"
     },
+    "allChannels": "全部通道",
+    "allPlatforms": "全部平台",
     "channels": {
       "stable": "稳定通道",
       "beta": "Beta 通道"
@@ -597,6 +632,8 @@
     "description": "统一安排现有实例的 Runtime 升级；同一时间最多一个进行中或已暂停的计划。",
     "create": "创建发布计划",
     "createHelp": "创建后会将所选版本设为平台默认，新实例立即使用该版本。",
+    "disabledNoPublished": "请先发布至少一个 Runtime 版本再创建发布计划。",
+    "disabledActiveExists": "当前已有进行中或已暂停的发布计划，请先完成或取消该计划。",
     "version": "Runtime 版本",
     "strategy": "策略",
     "strategies": {
@@ -609,12 +646,6 @@
     "threshold": "失败率暂停阈值（%）",
     "canarySummary": "灰度 {percent}%，失败阈值 {threshold}%",
     "status": "状态",
-    "statuses": {
-      "active": "进行中",
-      "paused": "已暂停",
-      "completed": "已完成",
-      "cancelled": "已取消"
-    },
     "pauseReason": "暂停原因：{reason}",
     "counts": {
       "pending": "待升级",
@@ -657,8 +688,10 @@
     "project": "验证项目",
     "owner": "验证所有者",
     "ownerHelp": "所有者必须有权在所选项目创建实例，由服务端校验。",
-    "instanceClass": "实例规格标识（可选）",
+    "instanceClass": "实例规格（可选）",
+    "defaultClass": "使用租户默认规格",
     "invalidClass": "规格标识最长 64 位，以字母或数字开头，仅含字母、数字、点、下划线和连字符。",
+    "incompatibleClass": "当前所选项目不能使用该实例规格，请切换为租户默认规格或该项目的可用规格。",
     "latest": "最新验证",
     "verify": "验证",
     "reports": "验证报告",
@@ -681,9 +714,22 @@
       "home_writable": "家目录可写",
       "runtime_running": "Runtime 运行状态"
     },
+    "coverage": {
+      "selfcheck": "自检",
+      "gate_b": "Gate B",
+      "states": {
+        "passed": "通过",
+        "failed": "失败",
+        "not_run": "未运行",
+        "blocked": "受阻"
+      }
+    },
     "ownerPick": "搜索并选择所有者",
     "tenantPick": "搜索并选择租户",
-    "ownerEmpty": "没有匹配的该租户成员"
+    "ownerEmpty": "没有匹配的该租户成员",
+    "noActiveProjectsTitle": "所选租户暂无活跃项目",
+    "noActiveProjectsDescription": "自动验证需要选择一个活跃项目来创建临时实例。请先为该租户创建或恢复一个项目。",
+    "goTenantProjects": "前往该租户项目"
   },
   "pool": {
     "connect": "接入资源池机器",
@@ -691,7 +737,9 @@
       "title": "资源池机器",
       "description": "在保留系统租户 platform-pool 中接入的机器，只支持 Docker 与 Kubernetes / K3s。",
       "empty": "还没有资源池机器",
-      "emptyDescription": "接入一台 Docker 主机或 K8s 集群，再分配给租户或套餐。"
+      "emptyDescription": "接入一台 Docker 主机或 K8s 集群，再分配给租户或套餐。",
+      "emptyAction": "接入首台资源池机器",
+      "deleteDescription": "删除资源池机器 {name} 将不可恢复，并会同时撤销该机器关联的全部租户与套餐分配。请输入机器名称确认。"
     },
     "grants": {
       "title": "分配",
@@ -714,13 +762,18 @@
       },
       "selectTenant": "选择租户",
       "selectPlan": "选择套餐",
+      "selectTarget": "选择资源池机器",
+      "targetUnavailable": "先前选中的资源池机器已不存在，请重新选择机器。",
       "saved": "已分配",
       "revoke": "撤销",
       "revoked": "分配已撤销",
       "revokeTitle": "撤销资源池分配",
       "revokeDescription": "撤销后 {assignee} 不能再在 {target} 上新建或调度实例；已有实例继续运行，休眠后不能再唤醒到这台机器。",
       "empty": "还没有分配",
-      "emptyDescription": "分配后，租户的机器列表中会出现这台资源池机器（只读）。"
+      "emptyDescription": "分配后，租户的机器列表中会出现这台资源池机器（只读）。",
+      "emptyAction": "新增首条分配",
+      "allTargets": "全部资源池机器",
+      "disabledNoMachines": "请先接入至少一台资源池机器再新增分配。"
     }
   },
   "imageBuild": {
@@ -832,6 +885,9 @@
     "renewalsTitle": "中继证书续期申请",
     "renewalsDescription": "中继每小时重新请求一次。剩余不到 14 天的申请会突出显示；运维还应按指标 opengent_relay_cert_expiry_seconds 配置告警。",
     "renewalsEmpty": "没有续期申请",
+    "renewalsEmptyOpen": "没有未结束的续期申请",
+    "openOnly": "仅看未结束",
+    "allRenewals": "全部记录",
     "urgent": "有中继证书将在 14 天内到期，续期仍待批准。",
     "relayName": "中继",
     "status": "状态",
@@ -871,6 +927,7 @@
     "masterSwitchHelp": "平台级总闸门；关闭时所有租户均按禁用处理。",
     "driversLabel": "允许开启个人订阅登录的驱动白名单",
     "driversDescription": "仅列出支持个人订阅登录的驱动（不包含 ACP 驱动）。租户仅能从此白名单的子集中选择放行。",
+    "driversDisabledHint": "请先开启上方「允许租户开启个人订阅登录」总闸门后，再配置驱动白名单。",
     "driversEmpty": "当前没有支持个人订阅登录的驱动。",
     "egressDomains": "官方预设出站域名（HTTPS 443）：{domains}",
     "noEgressDomains": "无内置出站域名预设",

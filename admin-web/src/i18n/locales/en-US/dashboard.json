@@ -19,7 +19,12 @@
     "modelGatewayAction": "Go to providers",
     "routeGroupOnlyTitle": "Publish at least one route group",
     "routeGroupOnlyDescription": "Upstream providers are configured, but no route group is published yet; instances only see published route groups.",
-    "routeGroupOnlyAction": "Go to routing & policies"
+    "routeGroupOnlyAction": "Go to routing & policies",
+    "instanceTitle": "Launch your first workspace instance",
+    "instanceDescription": "Infrastructure and models are ready. Create an instance from the desktop/T3 Code client or open the instances page.",
+    "instanceAction": "Go to instances",
+    "inviteMembersHint": "Ready to onboard your team?",
+    "inviteMembersAction": "Invite members"
   },
   "metrics": {
     "targets": "Targets",

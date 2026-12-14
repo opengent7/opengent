@@ -5,7 +5,9 @@
   },
   "mcpProxy": {
     "serverColumn": "MCP server",
-    "mcpServerPlaceholder": "Filter by MCP server ID…"
+    "allServers": "All MCP servers",
+    "mcpServerPlaceholder": "Filter or enter MCP server ID…",
+    "serverEmpty": "No matching MCP servers"
   },
   "range": "Time range",
   "ranges": {
@@ -29,6 +31,8 @@
   "actionPlaceholder": "Filter action…",
   "actionEmpty": "No matching actions",
   "resourcePlaceholder": "Resource type",
+  "resourceSearchPlaceholder": "Filter resource type…",
+  "resourceEmpty": "No matching resource types",
   "empty": "No audit records in this period",
   "emptyFiltered": "No records match the filters",
   "results": {
@@ -438,7 +442,14 @@
     "readEvalTrialPayloads": "Inspect Eval trial payloads",
     "setEvalSuiteCapture": "Update Eval suite payload capture",
     "setEvalSuiteCaptureEnabled": "Update Eval suite payload capture",
-    "startEvalRun": "Start Eval run"
+    "startEvalRun": "Start Eval run",
+    "backfillRuntimeManifestMetadata": "Backfill Runtime manifest metadata",
+    "completeModelGatewayDeviceSignin": "Complete model gateway device sign-in",
+    "ephemeralCleanupRequired": "Ephemeral instance requires cleanup",
+    "issueSnapshotRestoreGrant": "Issue snapshot restore grant",
+    "markModelGatewayAccountError": "Mark model gateway account error",
+    "purgeEphemeralInstance": "Purge expired ephemeral instance",
+    "reconcileAbandonedEvalTrial": "Reconcile abandoned Eval trial"
   },
   "resourceTypes": {
     "instance": "Instance",
@@ -482,6 +493,7 @@
     "invitation": "Tenant invitation",
     "model_catalog_entry": "Model catalog entry",
     "model_gateway_account": "Model gateway account",
+    "model_gateway_subscription_signin": "Model gateway subscription sign-in",
     "model_gateway_plugin": "Model gateway plugin",
     "notification": "Notification",
     "operation": "Operation",

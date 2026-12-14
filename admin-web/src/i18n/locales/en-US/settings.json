@@ -182,6 +182,7 @@
     "description": "Add a domain and configure its DNS TXT record to verify ownership before enabling auto join or required SSO.",
     "domain": "Domain",
     "placeholder": "example.com",
+    "invalid": "Enter a valid domain name (e.g. example.com).",
     "empty": "No email domains yet",
     "status": {
       "pending": "Pending verification",
@@ -238,9 +239,12 @@
     "description": "Deliver operational alerts (budget limits, failover exhaustion, provider cooldowns, sync/rotation issues) to Webhook, Slack, Feishu, DingTalk, or Email.",
     "create": "Add channel",
     "edit": "Edit {name}",
+    "searchPlaceholder": "Search by name, host, or recipient…",
+    "allTypes": "All types",
     "empty": "No alert channels configured",
     "emptyDescription": "Add a Webhook, Slack, Feishu, DingTalk, or Email destination to receive operational alerts.",
     "name": "Channel name",
+    "nameRequired": "Enter a channel name.",
     "type": "Channel type",
     "types": {
       "webhook": "Generic Webhook",
@@ -260,6 +264,7 @@
     "headersHelp": "Headers are envelope-encrypted at rest and never echoed back. X-OpenGent-* headers are reserved.",
     "headersInvalid": "Invalid header format or reserved X-OpenGent-* name on line(s): {lines}. Use Name: Value.",
     "recipients": "Email recipients (comma or newline separated)",
+    "recipientsRequired": "Enter at least one recipient email address.",
     "events": "Subscribed events (leave all unchecked for all events)",
     "eventsColumn": "Subscribed events",
     "allEvents": "All events",
@@ -284,6 +289,7 @@
     "deleteTitle": "Delete alert channel?",
     "deleteDescription": "Alert channel {name} and its delivery history will be removed.",
     "deliveriesTitle": "Recent deliveries",
+    "allChannels": "All channels",
     "deliveriesEmpty": "No alert deliveries yet.",
     "deliveryStatuses": {
       "pending": "Pending",
@@ -292,6 +298,7 @@
     },
     "columns": {
       "time": "Time",
+      "channel": "Channel",
       "event": "Event",
       "status": "Status",
       "code": "HTTP / Attempts"

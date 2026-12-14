@@ -15,14 +15,6 @@
     "released": "发布时间",
     "packages": "制品"
   },
-  "statuses": {
-    "discovered": "已发现",
-    "testing": "测试中",
-    "verified": "已验证",
-    "published": "已发布",
-    "deprecated": "已下线",
-    "blocked": "已拉黑"
-  },
   "channels": {
     "stable": "stable",
     "beta": "beta"
@@ -149,6 +141,8 @@
       "provider": "Provider",
       "mode": "申请模式",
       "project": "项目 / 申请人",
+      "projectFilter": "项目",
+      "allProjects": "全部项目",
       "reason": "申请原因",
       "status": "状态",
       "decision": "状态与处理结果"

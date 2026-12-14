@@ -69,6 +69,7 @@
     "dangerDescription": "归档会停止项目中的实例；删除不可撤销。"
   },
   "members": {
+    "searchPlaceholder": "按姓名或邮箱搜索成员…",
     "member": "成员",
     "role": "项目角色",
     "roleFor": "{name} 的项目角色",
@@ -97,13 +98,15 @@
     "onlyProject": "仅指定给本项目，需在机器详情中修改",
     "saved": "已更新可用机器",
     "empty": "本项目没有可用的机器",
-    "emptyDescription": "租户管理员接入机器并设为租户共享或指定给本项目后才能创建实例。"
+    "emptyDescription": "租户管理员接入机器并设为租户共享或指定给本项目后才能创建实例。",
+    "emptyAction": "配置可用机器"
   },
   "scope": {
     "all": "全部项目",
     "selected": "指定项目",
     "none": "还没有项目",
-    "pickOne": "请至少选择一个项目，或切换到「全部项目」"
+    "pickOne": "请至少选择一个项目，或切换到「全部项目」",
+    "searchPlaceholder": "搜索项目…"
   },
   "modelDefaults": {
     "title": "项目默认模型覆盖",

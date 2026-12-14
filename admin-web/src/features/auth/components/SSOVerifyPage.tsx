@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -90,14 +90,22 @@ export function SSOVerifyPage() {
     setError(null);
     try {
       const { mustChangePassword, returnTo } = await verifyOIDCEmail(token);
+      const destination = safeOIDCReturnTo(returnTo);
+      // "/" 是 t3code Web 等站点根应用发起 SSO 时的合法返回地址（OpengentSignIn 传 return_to="/"），
+      // 必须整页跳回站点根，不能当成 /admin 内路由处理。
+      const adminRoutePath =
+        destination === "/admin" || destination.startsWith("/admin/")
+          ? destination.slice("/admin".length) || "/"
+          : undefined;
       if (mustChangePassword) {
-        await navigate({ to: "/change-password" });
+        await navigate({
+          to: "/change-password",
+          search: adminRoutePath && adminRoutePath !== "/" ? { redirect: adminRoutePath } : {},
+        });
         return;
       }
-      const destination = safeOIDCReturnTo(returnTo);
-      if (destination === "/admin" || destination.startsWith("/admin/")) {
-        const routePath = destination.slice("/admin".length) || "/";
-        await navigate({ to: routePath as "/" });
+      if (adminRoutePath !== undefined) {
+        await navigate({ to: adminRoutePath as "/" });
         return;
       }
       window.location.assign(destination);
@@ -149,6 +157,9 @@ export function SSOVerifyPage() {
             >
               {loadingInfo || verifying ? <Spinner data-icon="inline-start" /> : null}
               {t("ssoVerify.confirm")}
+            </Button>
+            <Button variant="link" nativeButton={false} render={<Link to="/login" />}>
+              {t("signup.backToLogin")}
             </Button>
           </CardContent>
         </Card>

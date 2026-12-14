@@ -47,7 +47,11 @@
     "title": "Notifications",
     "open": "Notifications ({count, plural, =0 {none unread} one {# unread} other {# unread}})",
     "markAllRead": "Mark all as read",
+    "filterLabel": "Filter notifications",
+    "filterAll": "All",
+    "filterUnread": "Unread",
     "empty": "No notifications",
+    "emptyUnread": "No unread notifications",
     "error": "Couldn't load notifications"
   },
   "userMenu": {

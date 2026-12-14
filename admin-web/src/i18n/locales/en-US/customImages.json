@@ -94,6 +94,7 @@
   "empty": {
     "title": "No custom images yet",
     "description": "Add system packages, language packages and tools on top of the platform Runtime image for member instances.",
+    "action": "Create first custom image",
     "filtered": "No images match the filters"
   },
   "tabs": {

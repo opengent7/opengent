@@ -165,9 +165,27 @@ describe("AppSidebar pending badges", () => {
     expect(images).not.toHaveBeenCalled();
   });
 
-  it("shows API Token, Model API Key, My LLM Usage, and Change Password links in AccountNav", async () => {
+  it("shows API Token, Model API Key, My LLM Usage, and Change Password links in AccountNav and hides backToConsole for non-admin members", async () => {
     accessRef.current = null;
     vi.spyOn(api.branding, "getPublic").mockResolvedValue({ branding: {} } as never);
+    vi.spyOn(api.me, "get").mockResolvedValue({
+      user: {
+        id: "usr_1",
+        email: "member@acme.com",
+        name: "Member",
+        is_super_admin: false,
+      },
+      tenants: [
+        {
+          id: "tnt_acme",
+          slug: "acme",
+          name: "Acme",
+          status: "active",
+          role: "member",
+          managed_project_ids: [],
+        },
+      ],
+    } as never);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const root = createRootRoute();
     const page = createRoute({
@@ -194,6 +212,7 @@ describe("AppSidebar pending badges", () => {
     expect(screen.getByRole("link", { name: "我的模型用量" })).toBeVisible();
     expect(screen.getByRole("link", { name: "登录设备" })).toBeVisible();
     expect(screen.getByRole("link", { name: "修改密码" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "返回控制台" })).not.toBeInTheDocument();
   });
 
   it("keeps platform Tenant Management linking to /platform/tenants even when signup requests are pending", async () => {

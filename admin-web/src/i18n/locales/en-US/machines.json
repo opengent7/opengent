@@ -14,6 +14,13 @@
   "searchTargetsPlaceholder": "Search by name, type, status, or label…",
   "searchNodesPlaceholder": "Search by hostname, machine, status, or arch…",
   "allTypes": "All types",
+  "allStatuses": "All statuses",
+  "allTargets": "All machines",
+  "allRoles": "All roles",
+  "roles": {
+    "instances": "Compute",
+    "builder": "Builder"
+  },
   "classMismatch": {
     "title": "No instance class allows some connected target types",
     "description": "You have connected {types}, but no instance class allows scheduling to them yet. Instances will fail to schedule until you enable those types.",
@@ -23,6 +30,7 @@
     "name": "Name",
     "type": "Type",
     "status": "Status",
+    "role": "Role",
     "nodes": "Nodes",
     "visibility": "Visibility",
     "minSandbox": "Minimum sandbox",
@@ -59,6 +67,7 @@
     "nodes": "Nodes",
     "sandbox": "Sandbox & credentials",
     "access": "Visibility",
+    "grants": "Grants",
     "settings": "Settings"
   },
   "visibility": {

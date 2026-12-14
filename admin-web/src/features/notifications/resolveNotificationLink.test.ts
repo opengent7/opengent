@@ -150,6 +150,32 @@ describe("resolveNotificationLink", () => {
         nonAdmin,
       ),
     ).toBeNull();
+    expect(
+      resolveNotificationLink(
+        make({
+          tenant_id: "tnt_acme",
+          type: "custom_image.build_failed",
+          data: { build_id: "bld_1", custom_image_id: "img_1" },
+        }),
+        slugs,
+        nonAdmin,
+      ),
+    ).toBeNull();
+    // Project admins with custom_images.view retain access to build & image detail links.
+    expect(
+      resolveNotificationLink(
+        make({
+          tenant_id: "tnt_acme",
+          type: "custom_image.build_failed",
+          data: { build_id: "bld_1", custom_image_id: "img_1" },
+        }),
+        slugs,
+        { canManageTenant: () => false, canViewCustomImages: () => true },
+      ),
+    ).toEqual({
+      to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
+      params: { tenantSlug: "acme", buildId: "bld_1" },
+    });
     // Break-glass approval page remains accessible to instance owners regardless of tenant role.
     expect(
       resolveNotificationLink(

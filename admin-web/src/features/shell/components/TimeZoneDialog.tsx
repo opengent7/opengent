@@ -3,7 +3,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -17,9 +19,9 @@ import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
 import { meKeys } from "~/features/auth/api";
 import { getSessionEpoch } from "~/features/auth/session";
-import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useCurrentTenant, useMe } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { setCurrentTimeZone } from "~/lib/format";
 import { getBrowserTimeZone, TIME_ZONES } from "~/lib/timezones";
@@ -38,6 +40,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const queryClient = useQueryClient();
   const current = me.user.timezone ?? FOLLOW_DEFAULT;
   const [zone, setZone] = useState(current);
+  const [zoneSearch, setZoneSearch] = useState("");
   const browserZone = getBrowserTimeZone();
   const inheritedZone = tenant?.default_timezone ?? browserZone;
   const zoneLabel = useTimeZoneLabel();
@@ -47,6 +50,17 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
   const zones =
     TIME_ZONES.includes(zone) || zone === FOLLOW_DEFAULT ? TIME_ZONES : [zone, ...TIME_ZONES];
   const zoneOptions = useTimeZoneOptions(zones);
+  const allOptions: SearchPickerOption[] = [
+    { value: FOLLOW_DEFAULT, label: inheritLabel },
+    ...zoneOptions,
+  ];
+  const needle = zoneSearch.trim().toLowerCase();
+  const filteredOptions = needle
+    ? allOptions.filter(
+        (o) => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle),
+      )
+    : allOptions;
+  const selectedOption = allOptions.find((o) => o.value === zone) ?? null;
   const save = useApiMutation({
     mutationFn: async () => {
       const epoch = getSessionEpoch();
@@ -62,14 +76,23 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
     },
   });
 
-  const handleOpenChange = (next: boolean) => {
-    if (!next && save.isPending) return;
-    if (!next) save.reset();
-    onOpenChange(next);
+  const closeClean = () => {
+    save.reset();
+    setZone(current);
+    setZoneSearch("");
+    onOpenChange(false);
   };
+  const guard = useDirtyGuard({
+    dirty: zone !== current,
+    blocked: save.isPending,
+    onClose: closeClean,
+  });
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => (next ? onOpenChange(true) : guard.onOpenChange(false))}
+    >
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("shell:timeZone.title")}</DialogTitle>
@@ -78,20 +101,24 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
         {save.error ? <ErrorAlert error={save.error} /> : null}
         <Field>
           <FieldLabel>{t("shell:timeZone.field")}</FieldLabel>
-          <OptionSelect
+          <SearchPicker
             label={t("shell:timeZone.field")}
-            value={zone}
-            options={[{ value: FOLLOW_DEFAULT, label: inheritLabel }, ...zoneOptions]}
-            onChange={setZone}
+            placeholder={inheritLabel}
+            searchPlaceholder={t("common:search.placeholderTimeZone")}
+            value={selectedOption}
+            options={filteredOptions}
+            search={zoneSearch}
+            onSearchChange={setZoneSearch}
+            onChange={(o) => {
+              setZoneSearch("");
+              setZone(o.value);
+            }}
+            emptyText={t("common:search.noTimeZones")}
           />
           <FieldDescription>{t("shell:timeZone.help")}</FieldDescription>
         </Field>
         <DialogFooter>
-          <Button
-            variant="outline"
-            disabled={save.isPending}
-            onClick={() => handleOpenChange(false)}
-          >
+          <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
           </Button>
           <Button disabled={zone === current || save.isPending} onClick={() => save.mutate()}>
@@ -100,6 +127,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
   );
 }

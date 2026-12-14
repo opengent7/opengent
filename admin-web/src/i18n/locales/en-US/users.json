@@ -4,6 +4,7 @@
     "invitations": "Pending invitations"
   },
   "search": "Search name or email…",
+  "searchInvitations": "Search invited email…",
   "fields": {
     "name": "Member",
     "email": "Email",
@@ -42,6 +43,8 @@
     "invalidEmail": "Enter a valid email address",
     "projects": "Add to projects",
     "projectsHelp": "They join the selected projects as project members; you can change their role in the project later.",
+    "projectsHelpAdmin": "Optional: tenant admins already manage and can create instances in all projects; select projects only if they should also appear in those project member lists (for example, to receive transferred instances).",
+    "projectsHelpAuditor": "Optional: auditors already have read-only audit access; only select projects if they also need project membership for instances.",
     "joined": "Added to the tenant",
     "invited": "Invitation created",
     "deliveryFailedTitle": "Invitation e-mail wasn't sent",

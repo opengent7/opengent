@@ -69,6 +69,7 @@
     "dangerDescription": "Archiving stops the project's instances; deletion cannot be undone."
   },
   "members": {
+    "searchPlaceholder": "Search members by name or email…",
     "member": "Member",
     "role": "Project role",
     "roleFor": "Project role of {name}",
@@ -97,13 +98,15 @@
     "onlyProject": "Assigned only to this project; change it on the machine page",
     "saved": "Machines updated",
     "empty": "No machines available to this project",
-    "emptyDescription": "Instances can be created once a tenant admin connects a machine and shares it with the tenant or this project."
+    "emptyDescription": "Instances can be created once a tenant admin connects a machine and shares it with the tenant or this project.",
+    "emptyAction": "Configure available machines"
   },
   "scope": {
     "all": "All projects",
     "selected": "Selected projects",
     "none": "No projects yet",
-    "pickOne": "Select at least one project, or switch to All projects"
+    "pickOne": "Select at least one project, or switch to All projects",
+    "searchPlaceholder": "Search projects…"
   },
   "modelDefaults": {
     "title": "Project default model overrides",

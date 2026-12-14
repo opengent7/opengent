@@ -19,7 +19,12 @@
     "modelGatewayAction": "前往供应商",
     "routeGroupOnlyTitle": "发布至少一个模型路由组",
     "routeGroupOnlyDescription": "已配置上游供应商，但尚未发布任何路由组；实例仅能使用已发布的路由组。",
-    "routeGroupOnlyAction": "前往路由与策略"
+    "routeGroupOnlyAction": "前往路由与策略",
+    "instanceTitle": "启动首个开发实例",
+    "instanceDescription": "基础设施与模型已就绪，可通过桌面端 / T3 Code 或前往实例页面查看与创建实例。",
+    "instanceAction": "前往实例",
+    "inviteMembersHint": "需要让团队成员使用？",
+    "inviteMembersAction": "邀请成员"
   },
   "metrics": {
     "targets": "执行目标",

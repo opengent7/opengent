@@ -182,6 +182,7 @@
     "description": "添加域名并配置 DNS TXT 以验证所有权，再启用自动加入或强制 SSO。",
     "domain": "域名",
     "placeholder": "example.com",
+    "invalid": "请输入有效的域名（例如 example.com）。",
     "empty": "尚未添加邮箱域名",
     "status": {
       "pending": "待验证",
@@ -238,9 +239,12 @@
     "description": "将预算超限、故障切换耗尽、供应商冷却、模型同步停用或密钥轮换失败等运维告警推送至 Webhook、Slack、飞书、钉钉或邮件。",
     "create": "新建告警通道",
     "edit": "编辑 {name}",
+    "searchPlaceholder": "按名称、目标或收件人搜索…",
+    "allTypes": "全部类型",
     "empty": "尚未配置告警通道",
     "emptyDescription": "添加 Webhook、Slack、飞书、钉钉或邮件接收通道以实时接收模型网关与预算告警。",
     "name": "通道名称",
+    "nameRequired": "请输入通道名称。",
     "type": "通道类型",
     "types": {
       "webhook": "通用 Webhook",
@@ -260,6 +264,7 @@
     "headersHelp": "请求头值经信封加密保存且不回显；X-OpenGent-* 为系统保留签名头前缀。",
     "headersInvalid": "第 {lines} 行格式无效或使用了保留的 X-OpenGent-* 前缀，请按 Name: Value 填写。",
     "recipients": "收件人邮箱（逗号或换行分隔）",
+    "recipientsRequired": "请至少填写一个收件人邮箱。",
     "events": "订阅事件（全部不勾选表示订阅全部告警事件）",
     "eventsColumn": "订阅事件",
     "allEvents": "全部事件",
@@ -284,6 +289,7 @@
     "deleteTitle": "删除告警通道？",
     "deleteDescription": "删除通道 {name} 将同时清理其历史投递记录。",
     "deliveriesTitle": "近期投递记录",
+    "allChannels": "全部通道",
     "deliveriesEmpty": "暂无告警投递记录。",
     "deliveryStatuses": {
       "pending": "队列中",
@@ -292,6 +298,7 @@
     },
     "columns": {
       "time": "时间",
+      "channel": "告警通道",
       "event": "事件",
       "status": "状态",
       "code": "状态码 / 重试"

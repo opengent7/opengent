@@ -15,14 +15,6 @@
     "released": "Released",
     "packages": "Packages"
   },
-  "statuses": {
-    "discovered": "Discovered",
-    "testing": "Testing",
-    "verified": "Verified",
-    "published": "Published",
-    "deprecated": "Offline",
-    "blocked": "Blocked"
-  },
   "channels": {
     "stable": "stable",
     "beta": "beta"
@@ -149,6 +141,8 @@
       "provider": "Provider",
       "mode": "Mode",
       "project": "Project / Requester",
+      "projectFilter": "Project",
+      "allProjects": "All projects",
       "reason": "Reason",
       "status": "Status",
       "decision": "Status & decision"

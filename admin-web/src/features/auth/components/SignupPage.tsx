@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -12,7 +13,9 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
+import { signupOptionsQuery } from "~/features/auth/api";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signupErrorKey, signupSchema } from "~/features/auth/signup";
 import { matchLocale } from "~/i18n";
@@ -23,6 +26,7 @@ export function SignupPage() {
 
 function SignupCard() {
   const { t, i18n } = useTranslation("auth");
+  const signupOptions = useQuery(signupOptionsQuery());
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const schema = signupSchema({
@@ -48,6 +52,7 @@ function SignupCard() {
     }
   });
   const key = signupErrorKey(error);
+  const signupDisabled = signupOptions.data?.mode === "disabled";
   return (
     <Card>
       <CardHeader>
@@ -55,7 +60,17 @@ function SignupCard() {
         <CardDescription>{t(sent ? "signup.checkEmail" : "signup.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {sent ? (
+        {signupOptions.isPending ? (
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+            <Skeleton className="h-9 w-full" />
+          </div>
+        ) : signupDisabled ? (
+          <Alert>
+            <AlertDescription>{t("signup.errors.disabled")}</AlertDescription>
+          </Alert>
+        ) : sent ? (
           <Alert>
             <AlertDescription>{t("signup.emailSent")}</AlertDescription>
           </Alert>

@@ -5,6 +5,7 @@
   "rotate": "轮换",
   "revoked": "Token 已吊销",
   "neverUsed": "从未使用",
+  "expired": "已过期",
   "fields": {
     "name": "名称",
     "token": "Token",

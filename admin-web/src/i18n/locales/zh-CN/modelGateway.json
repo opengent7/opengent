@@ -1407,22 +1407,6 @@
       "load": "并发 / RPM / 衰减用量",
       "actions": "操作"
     },
-    "memberStatus": {
-      "healthy": "健康",
-      "degraded": "部分降级",
-      "cooling": "冷却中",
-      "disabled": "已停用",
-      "no_accounts": "无可用账户",
-      "unknown": "未知"
-    },
-    "accountStatus": {
-      "healthy": "健康",
-      "degraded": "部分降级",
-      "cooling": "冷却中",
-      "busy": "繁忙",
-      "disabled": "已停用",
-      "unknown": "未知"
-    },
     "accountKind": {
       "active": "已启用",
       "disabled": "账户停用",
@@ -1569,6 +1553,7 @@
       "protocols": "客户端协议",
       "modelSlugs": "模型名或前缀模式（逗号或换行分隔，仅允许尾部 *，如 claude-*）",
       "modelSlugsPlaceholder": "claude-*, gpt-4o",
+      "modelSlugsQuickPick": "已有路由组模型：",
       "projects": "限定项目（不选表示全部项目）",
       "routeGroups": "限定路由组（不选表示全部路由组）",
       "stream": "流式筛选",
@@ -1626,11 +1611,13 @@
       "protocol": "客户端协议",
       "modelSlug": "模型名（model_slug）",
       "modelSlugPlaceholder": "claude-sonnet-4-5",
+      "modelSlugQuickPick": "已有路由组模型：",
       "projectId": "项目（可选）",
       "projectIdPlaceholder": "留空或输入项目 ID（如 prj_...）",
       "projectQuickPick": "快捷填入我的项目：",
       "routeGroupId": "路由组（可选）",
       "routeGroupIdPlaceholder": "留空或输入路由组 ID（如 mrg_...）",
+      "routeGroupReadOnlyHint": "当前角色无权列出路由组；填入路由组 ID 时，请同时填写其对应的模型标识以模拟完整路由，或清空模型标识仅评估该路由组的策略。",
       "anyOption": "不指定",
       "stream": "流式请求（stream）",
       "requestBytes": "请求体大小（字节）",
@@ -1688,7 +1675,7 @@
       "protection": "推理防护与隐私",
       "d129": "D-129 治理与诊断（按需开启）",
       "runtime": "网关运行与生效方式",
-      "keys": "模型 API Key（虚拟 Key）"
+      "keys": "模型 API Key"
     },
     "piiEnabled": "已启用",
     "piiDisabled": "未启用",
@@ -1878,6 +1865,22 @@
       "pasteCodePlaceholder": "粘贴完成浏览器授权后显示的授权码",
       "completeOAuth": "完成并加密保存账户",
       "saved": "已加密保存账户 {label}"
+    },
+    "evalApproval": {
+      "approvedBadge": "AgentEval 已批准",
+      "approve": "批准用于 AgentEval",
+      "approveTitle": "批准 {name} 用于 AgentEval？",
+      "approveDescription": "将在只追加审批台账中登记当前精确版本与包摘要（D-144 #31）。仅用于租户 AgentEval，不会放开 RuntimeVerification；如插件重新同步导致摘要变更，须重新审批。",
+      "tosAck": "我已评估并确认由本租户承担该插件用于 AgentEval 时的上游条款（ToS）与数据合规责任",
+      "approveConfirm": "确认批准",
+      "approvedToast": "已批准用于 AgentEval（审批 ID：{id}）",
+      "revoke": "撤销 Eval 审批",
+      "revokeTitle": "撤销 {name} 的 AgentEval 审批？",
+      "revokeDescription": "撤销后将立即在同事务阻断所有绑定该审批且仍在排队或运行中的评测 Trial。",
+      "revokeReason": "撤销原因（可选）",
+      "revokeReasonPlaceholder": "例如：上游条款变更或插件已升级",
+      "revokeConfirm": "确认撤销",
+      "revokedToast": "已撤销 {approvals} 条审批，阻断 {trials} 个在途试炼"
     }
   }
 }

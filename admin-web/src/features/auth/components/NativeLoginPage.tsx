@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -87,7 +87,10 @@ export function NativeLoginPage({ request }: { request: NativeLoginRequest }) {
             ) : null}
             {authorize.isError && !mustChange ? <ErrorAlert error={authorize.error} /> : null}
             {mustChange ? (
-              <Button nativeButton={false} render={<a href="/admin/change-password" />}>
+              <Button
+                nativeButton={false}
+                render={<Link to="/change-password" search={{ redirect: here }} />}
+              >
                 {t("auth:nativeLogin.goChangePassword")}
               </Button>
             ) : null}

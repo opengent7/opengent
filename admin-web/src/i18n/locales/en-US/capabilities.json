@@ -58,11 +58,6 @@
   "tenantMode": "Tenant delivery",
   "projectMode": "This project",
   "effectiveMode": "Effective",
-  "statuses": {
-    "active": "Active",
-    "disabled": "Disabled",
-    "blocked": "Blocked"
-  },
   "statusChanged": {
     "active": "{name} enabled",
     "disabled": "{name} disabled",

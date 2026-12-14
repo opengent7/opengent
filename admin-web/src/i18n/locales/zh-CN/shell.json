@@ -47,7 +47,11 @@
     "title": "通知",
     "open": "通知（{count, plural, =0 {无未读} other {# 条未读}}）",
     "markAllRead": "全部标为已读",
+    "filterLabel": "筛选通知",
+    "filterAll": "全部",
+    "filterUnread": "仅未读",
     "empty": "暂无通知",
+    "emptyUnread": "暂无未读通知",
     "error": "通知加载失败"
   },
   "userMenu": {
