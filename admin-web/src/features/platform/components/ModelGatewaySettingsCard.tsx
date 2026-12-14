@@ -141,6 +141,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
     mutationFn: () => api.platform.updateModelGatewaySettings({ body: nextPayload }),
     invalidate: [modelGatewaySettingsKey(), tenantKeys.root],
     success: t("settings:saved"),
+    toastError: false,
   });
   return (
     <>

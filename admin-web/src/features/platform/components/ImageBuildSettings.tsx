@@ -65,6 +65,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
     mutationFn: () => api.platform.updateImageBuildSettings({ body: v }),
     invalidate: [platformKeys.imageBuild()],
     success: t("settings:saved"),
+    toastError: false,
   });
   return (
     <div className="flex flex-col gap-6">

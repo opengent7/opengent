@@ -45,6 +45,7 @@ export function InstanceAgentVersionsCard({
       v.label
         ? t("instances:agentVersions.upgradedOne", { name: v.label })
         : t("instances:agentVersions.upgraded"),
+    toastError: false,
   });
 
   if (instance.state === "purged") return null;

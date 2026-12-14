@@ -52,7 +52,7 @@ export function BuilderCard({ tenant, target, pool }: BuilderCardProps) {
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:builder.saved"),
-    error: builderErrorMessage,
+    toastError: false,
   });
   return (
     <Card>

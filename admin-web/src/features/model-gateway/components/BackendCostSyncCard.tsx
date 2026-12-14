@@ -66,6 +66,7 @@ export function BackendCostSyncCard({ tenant, provider }: BackendCostSyncCardPro
       }),
     invalidate: tenantView.data ? [llmUsageKeys.all(tenantView.data.id)] : [],
     onSuccess: (res) => setResult(res),
+    toastError: false,
   });
 
   return (

@@ -74,6 +74,7 @@ export function TimeZoneDialog({ open, onOpenChange }: TimeZoneDialogProps) {
       setCurrentTimeZone(next.user.timezone, tenant?.default_timezone);
       onOpenChange(false);
     },
+    toastError: false,
   });
 
   const closeClean = () => {

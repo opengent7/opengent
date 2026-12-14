@@ -52,6 +52,7 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
     invalidate: [capKeys.all(tenant), configKeys.egress(tenant)],
     success: t("capabilities:egress.confirmed"),
     onSuccess: onClose,
+    toastError: false,
   });
   return (
     <Dialog open onOpenChange={(o) => !o && !allow.isPending && onClose()}>

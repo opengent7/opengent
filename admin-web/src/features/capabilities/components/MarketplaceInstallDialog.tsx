@@ -132,6 +132,7 @@ export function MarketplaceInstallDialog({
       onClose();
       onInstalled?.(res);
     },
+    toastError: false,
   });
 
   return (

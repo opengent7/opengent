@@ -81,7 +81,7 @@ export function ImageVerificationCard({
       api.customImages.update({ path: { custom_image: image.id }, body: { verification: next } }),
     invalidate: [customImageKeys.detail(tenant, image.id)],
     success: t("customImages:saved"),
-    error: (err) => imageErrorMessage(err, "update"),
+    toastError: false,
   });
   return (
     <Card>

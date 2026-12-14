@@ -161,7 +161,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
       }),
     invalidate: [...detailKeys, modelGatewayKeys.revisions(tenant, g.id)],
     success: (r) => t("modelGateway:publish.done", { n: r.revision.revision_no }),
-    error: (err) => gatewayErrorMessage(err, "publish"),
+    toastError: false,
   });
   const toggle = useApiMutation({
     mutationFn: () =>
@@ -191,7 +191,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
       modelKeyKeys.tenantAll(tenant),
     ],
     success: t("modelGateway:routeGroups.deleted"),
-    error: (err) => gatewayErrorMessage(err, "routeGroupDelete"),
+    toastError: false,
     onSuccess: () =>
       navigate({ to: "/t/$tenantSlug/config/route-groups", params: { tenantSlug: tenant } }),
   });

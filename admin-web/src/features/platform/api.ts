@@ -349,6 +349,7 @@ export function useRolloutMutations() {
     mutationFn: (body: components["schemas"]["CreateRuntimeRolloutRequest"]) =>
       api.runtimes.createRollout({ body }),
     invalidate: [...invalidate, platformKeys.runtimes()],
+    toastError: false,
   });
   const action = useApiMutation({
     mutationFn: (v: { id: string; action: "pause" | "resume" | "cancel" }) => {

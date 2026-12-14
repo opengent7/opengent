@@ -48,6 +48,7 @@ export function SandboxCredentialForm({
       setApiKey("");
       onSaved?.(c);
     },
+    toastError: false,
   });
   return (
     <FieldGroup>

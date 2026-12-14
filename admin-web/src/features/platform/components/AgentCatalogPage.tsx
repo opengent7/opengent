@@ -871,6 +871,7 @@ function AgentVersionPolicyCard({
       }),
     invalidate: [catalogKeys.agents(), catalogKeys.resolutionPreviewAll(agent.key)],
     success: t("platform:agents.policy.saved", { name: agent.display_name }),
+    toastError: false,
   });
 
   const syncNow = useApiMutation({
@@ -883,6 +884,7 @@ function AgentVersionPolicyCard({
             discovered: res.discovered.length,
             published: res.published.length,
           }),
+    toastError: false,
   });
 
   return (
@@ -1223,6 +1225,7 @@ function AddVersionDialog({
         ? t("platform:agents.addedAndPublished", { version })
         : t("platform:agents.added", { version }),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const runtimeOptions = runtimes

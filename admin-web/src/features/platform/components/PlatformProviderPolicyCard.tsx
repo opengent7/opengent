@@ -120,6 +120,7 @@ export function PlatformProviderPolicyForm({
       }),
     invalidate: [platformKeys.providerPolicy(), tenantKeys.root],
     success: t("platform:providerPolicy.saved"),
+    toastError: false,
   });
 
   const toggleDriver = (driver: ProviderDriverKind, checked: boolean) => {

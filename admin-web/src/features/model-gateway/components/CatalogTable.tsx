@@ -102,7 +102,7 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
       vars.affectedCount > 0
         ? t("modelGateway:models.deletedDetached", { count: vars.affectedCount })
         : t("modelGateway:models.deleted"),
-    error: (err) => gatewayErrorMessage(err, "modelDelete"),
+    toastError: false,
   });
   const columns: ColumnDef<CatalogEntry>[] = [
     {

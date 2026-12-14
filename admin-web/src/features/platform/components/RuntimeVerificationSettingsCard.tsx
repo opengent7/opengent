@@ -104,6 +104,7 @@ export function RuntimeVerificationSettingsCard({
       }),
     invalidate: [platformKeys.settings()],
     success: t("settings:saved"),
+    toastError: false,
   });
   const error =
     save.error ??

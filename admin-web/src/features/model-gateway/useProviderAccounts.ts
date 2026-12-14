@@ -384,7 +384,7 @@ export function useProviderAccounts({
         ]
       : [],
     success: t("modelGateway:accounts.deleted"),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
+    toastError: false,
   });
 
   const handleDraftKeyChange = (tempId: string, raw: string) => {

@@ -278,6 +278,7 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
     invalidate: [configKeys.lifecycle(tenant)],
     success: t("config:lifecycle.saved"),
     onSuccess: onClose,
+    toastError: false,
   });
   const options =
     level === "project" ? names.projects : level === "target" ? names.targets : names.classes;

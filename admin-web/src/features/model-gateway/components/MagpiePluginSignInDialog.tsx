@@ -225,6 +225,7 @@ function SignInForm({
       setOAuthState({ session: res, providerId: vars.targetProviderId });
       setOAuthCode("");
     },
+    toastError: false,
   });
 
   const finishOAuth = useApiMutation({
@@ -258,6 +259,7 @@ function SignInForm({
       if (!mountedRef.current || vars.seq !== requestSeqRef.current) return;
       onClose();
     },
+    toastError: false,
   });
 
   const saveApiKey = useApiMutation({
@@ -293,6 +295,7 @@ function SignInForm({
       if (!mountedRef.current || vars.seq !== requestSeqRef.current) return;
       onClose();
     },
+    toastError: false,
   });
 
   const activeError = startOAuth.error ?? finishOAuth.error ?? saveApiKey.error;

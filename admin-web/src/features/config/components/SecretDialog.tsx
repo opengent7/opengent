@@ -107,6 +107,7 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
         : t("config:secrets.updated")
       : t("config:secrets.created"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const allowLegacyApiKey = Boolean(initial?.type === "api_key") || !gatewayEnabled;

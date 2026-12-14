@@ -381,6 +381,7 @@ function SkillCreateDialog({
       onClose();
       onCreated?.(s);
     },
+    toastError: false,
   });
 
   const gitSelectionValidation = validateSelection(

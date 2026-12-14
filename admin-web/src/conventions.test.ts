@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { describe, expect, it } from "vite-plus/test";
 
 import pkg from "../package.json";
@@ -136,5 +137,88 @@ describe("admin-web conventions", () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+
+  it("sets toastError: false on useApiMutation calls whose errors are rendered inline, and never suppresses errors without inline handling", () => {
+    const missingToastSuppression: string[] = [];
+    const orphanedToastSuppression: string[] = [];
+
+    for (const [file, source] of Object.entries(appSources)) {
+      if (!file.endsWith(".tsx") || !source.includes("useApiMutation")) continue;
+      const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isVariableDeclaration(node) &&
+          ts.isIdentifier(node.name) &&
+          node.initializer &&
+          ts.isCallExpression(node.initializer) &&
+          ts.isIdentifier(node.initializer.expression) &&
+          node.initializer.expression.text === "useApiMutation"
+        ) {
+          const varName = node.name.text;
+          const arg = node.initializer.arguments[0];
+          let hasToastErrorFalse = false;
+          let hasOnErrorOption = false;
+          if (arg && ts.isObjectLiteralExpression(arg)) {
+            for (const prop of arg.properties) {
+              if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name)) {
+                if (
+                  prop.name.text === "toastError" &&
+                  prop.initializer.kind === ts.SyntaxKind.FalseKeyword
+                ) {
+                  hasToastErrorFalse = true;
+                }
+                if (prop.name.text === "onError") {
+                  hasOnErrorOption = true;
+                }
+              }
+            }
+          }
+
+          let fn: ts.Node | undefined = node.parent;
+          while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
+          const scopeText = fn ? source.slice(fn.getStart(sf), fn.getEnd()) : source;
+          const code = stripComments(scopeText);
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+
+          const hasInlineComponent =
+            /\b(?:ErrorAlert|SpecErrorAlert|SettingsCardForm)\b|<Alert\b|<ConfirmDialog[\s\S]*?\berror=/.test(
+              code,
+            );
+          const usesMutationError = new RegExp(`\\b${varName}\\.(?:error|isError)\\b`).test(code);
+          const catchesMutateAsync = new RegExp(
+            `\\btry\\s*\\{[\\s\\S]{0,600}\\b${varName}\\.mutateAsync\\b[\\s\\S]{0,600}\\}\\s*catch\\b`,
+          ).test(code);
+          const setsErrorInOnError = new RegExp(
+            `\\b${varName}\\.mutate\\s*\\([^;]{0,300}\\bonError\\s*:\\s*(?:set\\w*Err\\w*|\\([^)]*\\)\\s*=>\\s*\\{?[^}]*set\\w*Err\\w*)`,
+          ).test(code);
+
+          if (
+            !hasToastErrorFalse &&
+            hasInlineComponent &&
+            (usesMutationError || catchesMutateAsync || setsErrorInOnError)
+          ) {
+            missingToastSuppression.push(`${file}:${line} (${varName})`);
+          }
+
+          if (hasToastErrorFalse) {
+            const handlesLocally =
+              hasOnErrorOption ||
+              usesMutationError ||
+              new RegExp(`\\b${varName}\\.mutateAsync\\b`).test(code) ||
+              new RegExp(`\\b${varName}\\.mutate\\s*\\([^;]*\\bonError\\b`).test(code);
+            if (!hasInlineComponent || !handlesLocally) {
+              orphanedToastSuppression.push(`${file}:${line} (${varName})`);
+            }
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    expect(missingToastSuppression).toEqual([]);
+    expect(orphanedToastSuppression).toEqual([]);
   });
 });

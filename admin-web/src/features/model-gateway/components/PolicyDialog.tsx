@@ -225,6 +225,7 @@ export function PolicyDialog({
     success: () =>
       t(isEdit ? "modelGateway:policies.toast.updated" : "modelGateway:policies.toast.created"),
     onSuccess: () => onClose(),
+    toastError: false,
   });
   const closeGuard = useDirtyGuard({
     dirty: draftSignature !== baselineSignature,

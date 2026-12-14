@@ -193,7 +193,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         : result.count > 1
           ? t("modelGateway:providerEditor.bulkKeysAdded", { count: result.count })
           : t("modelGateway:accounts.keySaved", { last4: result.account.credential_last4 }),
-    error: (err) => gatewayErrorMessage(err, "accountSave"),
+    toastError: false,
     onSuccess: () => {
       // 不在内存中保留明文：清空表单再关闭。
       form.reset({

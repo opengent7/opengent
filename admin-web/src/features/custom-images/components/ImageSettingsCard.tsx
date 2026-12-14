@@ -59,7 +59,7 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
       }),
     invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
     success: t("customImages:saved"),
-    error: (err) => imageErrorMessage(err, "update"),
+    toastError: false,
     onSuccess: (img) =>
       form.reset({
         name: img.name,

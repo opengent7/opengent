@@ -40,6 +40,7 @@ export function PlatformEntryMigrationEditor({
       }),
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:sandbox.platformEntryMigrationSaved"),
+    toastError: false,
   });
   return (
     <Field>

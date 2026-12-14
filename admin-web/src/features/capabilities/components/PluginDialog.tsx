@@ -49,6 +49,7 @@ export function PluginDialog({ tenant, initial, onClose, onCreated }: PluginDial
       onClose();
       if (!initial) onCreated?.(p);
     },
+    toastError: false,
   });
   const dirty =
     name !== (initial?.name ?? "") ||

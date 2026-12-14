@@ -255,6 +255,7 @@ function MagpieProviderPluginsPanel({
       setApprovingEval(null);
       setEvalTosAck(false);
     },
+    toastError: false,
   });
 
   const revokeEvalMutation = useApiMutation({
@@ -273,6 +274,7 @@ function MagpieProviderPluginsPanel({
       setRevokingEval(null);
       setRevokeReason("");
     },
+    toastError: false,
   });
 
   const pickLang = (fallback: string, map?: Record<string, string>) => {

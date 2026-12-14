@@ -169,6 +169,7 @@ export function TenantPersonalLoginForm({
     },
     invalidate: invalidateKeys,
     success: t("agents:personalLogin.saved"),
+    toastError: false,
   });
 
   const toggleDriver = (driver: ProviderDriverKind, checked: boolean) => {

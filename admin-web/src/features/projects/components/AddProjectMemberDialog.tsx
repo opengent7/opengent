@@ -68,6 +68,7 @@ export function AddProjectMemberDialog({
     invalidate: [projectKeys.members(tenant, projectId), projectKeys.list(tenant)],
     success: t("projects:members.added_toast"),
     onSuccess: () => close(false),
+    toastError: false,
   });
   function close(next: boolean) {
     if (!next) {

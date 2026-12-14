@@ -407,6 +407,7 @@ function AddCliOverrideDialog({
     invalidate: [...invalidateKeys],
     success: () => t("platform:runtimes.cliOverrides.added", { driver, version }),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const dirty =

@@ -105,6 +105,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     invalidate: [configKeys.providers(tenant), configKeys.secrets(tenant)],
     success: initial ? t("config:providers.updated") : t("config:providers.created"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const initialType = initial?.type ?? TYPES.find((x) => !usedTypes.includes(x)) ?? "anthropic";

@@ -45,6 +45,7 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
     invalidate: [platformKeys.tenants()],
     success: t("platform:tenants.planSaved"),
     onSuccess: onClose,
+    toastError: false,
   });
   const dirty =
     plan !== tenant.plan_id || JSON.stringify(overrides) !== JSON.stringify(tenant.quota_overrides);

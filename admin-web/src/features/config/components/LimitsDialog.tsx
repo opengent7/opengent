@@ -46,6 +46,7 @@ export function LimitsDialog({
     invalidate: [invalidate],
     success: t("config:quotas.saved"),
     onSuccess: onClose,
+    toastError: false,
   });
   const dirty = JSON.stringify(value) !== JSON.stringify(initial);
   const guard = useDirtyGuard({ dirty, blocked: m.isPending, onClose });

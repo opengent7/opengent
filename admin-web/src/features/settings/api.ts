@@ -102,6 +102,7 @@ export function useSaveMaintenanceWindow(tenant: Tenant, success: string) {
       api.tenants.update({ path: { tenant: tenant.slug }, body: { maintenance_window } }),
     invalidate: [tenantKeys.detail(tenant.slug)],
     success,
+    toastError: false,
   });
 }
 
@@ -129,15 +130,18 @@ export function useDomainMutations(tenantId: string) {
   const add = useApiMutation({
     mutationFn: (domain: string) => api.domains.createTenant({ headers, body: { domain } }),
     invalidate,
+    toastError: false,
   });
   const verify = useApiMutation({
     mutationFn: (domain: Domain) => api.domains.verifyTenant({ headers, path: { id: domain.id } }),
     invalidate,
+    toastError: false,
   });
   const update = useApiMutation({
     mutationFn: (v: { domain: Domain; body: { auto_join?: boolean; require_sso?: boolean } }) =>
       api.domains.updateTenant({ headers, path: { id: v.domain.id }, body: v.body }),
     invalidate,
+    toastError: false,
   });
   const remove = useApiMutation({
     mutationFn: (domain: Domain) => api.domains.deleteTenant({ headers, path: { id: domain.id } }),

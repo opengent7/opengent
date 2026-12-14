@@ -57,7 +57,7 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
     mutationFn: () =>
       api.modelGateway.rotateProviderInferenceKey({ path: { provider: provider.id } }),
     success: t("modelGateway:keyRotation.accepted", { name: provider.name }),
-    error: (err) => gatewayErrorMessage(err, "keyRotation"),
+    toastError: false,
     onSuccess: (o) => {
       qc.setQueryData(modelGatewayKeys.operation(tenant, o.id), o);
       setActiveId(o.id);

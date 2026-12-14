@@ -50,6 +50,7 @@ export function UploadArtifactDialog({
     invalidate: [catalogKeys.versions(agentKey)],
     success: t("platform:agents.artifacts.uploaded", { version, platform }),
     onSuccess: onClose,
+    toastError: false,
   });
   const guard = useDirtyGuard({
     dirty: file !== null || platform !== "linux-x64",

@@ -21,7 +21,6 @@ import { SpecErrorAlert } from "~/features/custom-images/components/SpecErrorAle
 import { SpecFields } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
 import { SpecSummary } from "~/features/custom-images/components/SpecSummary";
-import { imageErrorMessage } from "~/features/custom-images/errors";
 import {
   fromSpec,
   type SpecFormValues,
@@ -131,7 +130,7 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
       r.approval_status === "pending"
         ? t("customImages:revisionCreatedPending", { n: r.revision })
         : t("customImages:revisionCreated", { n: r.revision }),
-    error: (err) => imageErrorMessage(err, "revision"),
+    toastError: false,
     onSuccess: () => {
       form.reset(form.getValues());
       onDone();

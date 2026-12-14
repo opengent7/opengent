@@ -382,7 +382,7 @@ export function ExternalConnectorEditor({
       ...(initial ? [modelGatewayKeys.provider(tenant, initial.id)] : []),
     ],
     success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
-    error: (err) => gatewayErrorMessage(err, "providerSave"),
+    toastError: false,
     onSuccess: (result) => {
       onSaved?.(result);
       onClose();

@@ -51,7 +51,7 @@ export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanD
       customImageKeys.builds(tenant, build.custom_image_id),
     ],
     success: t("customImages:waive.done"),
-    error: (err) => imageErrorMessage(err, "waive"),
+    toastError: false,
     onSuccess: onClose,
   });
   const reasonError = form.formState.errors.reason;

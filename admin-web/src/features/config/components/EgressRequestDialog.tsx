@@ -64,6 +64,7 @@ export function EgressRequestDialog({
     invalidate: [configKeys.egress(tenant)],
     success: t("config:egress.requested"),
     onSuccess: onClose,
+    toastError: false,
   });
   const dirty =
     target !== (initialTarget ?? "") ||

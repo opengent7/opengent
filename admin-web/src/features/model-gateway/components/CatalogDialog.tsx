@@ -272,7 +272,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
       modelGatewayKeys.globalHealth(tenant),
     ],
     success: initial ? t("modelGateway:models.updated") : t("modelGateway:models.created"),
-    error: (err) => gatewayErrorMessage(err, "modelSave"),
+    toastError: false,
     onSuccess: onClose,
   });
   const guard = useDirtyGuard({

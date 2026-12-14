@@ -31,7 +31,7 @@ export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsC
       }),
     invalidate: [modelGatewayKeys.routeGroup(tenant, g.id), modelGatewayKeys.routeGroups(tenant)],
     success: t("modelGateway:projects.saved"),
-    error: (err) => gatewayErrorMessage(err, "routeGroupDraft"),
+    toastError: false,
   });
   return (
     <Card>

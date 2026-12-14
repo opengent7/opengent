@@ -72,7 +72,7 @@ export function PublishRevisionDialog({
       }),
     invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
     success: (_img, n) => t("publish.done", { n }),
-    error: (err) => imageErrorMessage(err, "publish"),
+    toastError: false,
   });
   return (
     <ConfirmDialog
@@ -145,7 +145,7 @@ export function DeprecateImageButton({ tenant, image }: DeprecateImageButtonProp
     mutationFn: () => api.customImages.deprecate({ path: { custom_image: image.id } }),
     invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
     success: t("deprecate.done"),
-    error: (err) => imageErrorMessage(err, "deprecate"),
+    toastError: false,
   });
   if (image.status !== "active" || !image.published_revision) return null;
   return (

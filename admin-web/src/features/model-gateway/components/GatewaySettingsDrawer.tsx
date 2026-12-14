@@ -370,6 +370,7 @@ export function GatewaySettingsForm({
       });
       onClose();
     },
+    toastError: false,
   });
 
   useEffect(() => {

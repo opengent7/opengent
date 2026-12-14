@@ -601,6 +601,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
       return t("platform:runtimes.autoRegistered", { version: res.runtime.version });
     },
     onSuccess: onClose,
+    toastError: false,
   });
 
   const addManual = useApiMutation({
@@ -632,6 +633,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
       ? t("platform:runtimes.addedAndPublished", { version: manual.version })
       : t("platform:runtimes.added", { version: manual.version }),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const creationLocked = createdVersion !== null;

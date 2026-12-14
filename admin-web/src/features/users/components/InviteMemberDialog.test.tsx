@@ -116,12 +116,10 @@ it("keeps the form open with its values when the invitation fails", async () => 
 
   await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
-  await waitFor(() =>
-    expect(add).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ type: "error", description: "请求 ID：req_invite" }),
-    ),
-  );
-  expect(add.mock.calls[0]![0].title).not.toBe("Untranslated server error");
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("请求 ID：req_invite");
+  expect(alert).not.toHaveTextContent("Untranslated server error");
+  expect(add).not.toHaveBeenCalled();
   expect(onOpenChange).not.toHaveBeenCalled();
   expect(screen.getByLabelText("邮箱")).toHaveValue("dave@example.com");
   await waitFor(() => expect(screen.getByRole("button", { name: "发送邀请" })).toBeEnabled());

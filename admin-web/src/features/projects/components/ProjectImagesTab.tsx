@@ -155,7 +155,7 @@ function DefaultImageForm({
       customImageKeys.projectImages(tenant, project.id),
     ],
     success: t("customImages:projectImages.saved"),
-    error: defaultImageErrorMessage,
+    toastError: false,
   });
   const source = list.effective_default.source;
   return (

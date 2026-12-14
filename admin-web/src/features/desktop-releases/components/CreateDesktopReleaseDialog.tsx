@@ -95,6 +95,7 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
     invalidate: [desktopReleaseKeys.releases()],
     success: () => t("platform:desktop.registered", { version: version.trim() }),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const dirty =

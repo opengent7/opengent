@@ -213,6 +213,7 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
       api.desktopReleases.updatePolicy({ path: { channel: policy.channel }, body }),
     invalidate: [desktopReleaseKeys.policy()],
     success: t("platform:desktop.saved"),
+    toastError: false,
   });
   return (
     <form

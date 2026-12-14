@@ -54,6 +54,7 @@ export function SkillEditDialog({
     invalidate: [capKeys.all(tenant)],
     success: t("capabilities:skill.updated"),
     onSuccess: () => onClose(),
+    toastError: false,
   });
   const guard = useDirtyGuard({ dirty, blocked: save.isPending, onClose });
 

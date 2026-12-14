@@ -128,6 +128,7 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
       }),
     invalidate: [tenantKeys.detail(tenant)],
     success: t("modelGateway:piiPage.saved"),
+    toastError: false,
   });
 
   const dryRun = useApiMutation({
@@ -139,6 +140,7 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
         },
       }),
     onSuccess: (res) => setTestResult(res),
+    toastError: false,
   });
 
   const addTerm = (kind: "custom_terms" | "allowlist_terms", raw: string, reset: () => void) => {

@@ -127,6 +127,7 @@ export function PolicySimulatorSheet({
       return { kind: "policyOnly", data };
     },
     onSuccess: (res) => setSimView(res),
+    toastError: false,
   });
 
   const handleSubmit = (e: React.FormEvent) => {

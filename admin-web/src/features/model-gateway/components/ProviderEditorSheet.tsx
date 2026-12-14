@@ -940,7 +940,7 @@ function NativeProviderEditor({
         : []),
     ],
     success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
-    error: (err) => gatewayErrorMessage(err, "providerSave"),
+    toastError: false,
     onSuccess: (provider) => {
       void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.providers(tenant) });
       onSaved?.(provider);

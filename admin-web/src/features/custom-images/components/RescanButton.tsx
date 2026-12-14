@@ -23,7 +23,7 @@ export function RescanButton({ tenant, build }: RescanButtonProps) {
     mutationFn: () => api.customImages.rescanBuild({ path: { build: build.id } }),
     invalidate: [customImageKeys.builds(tenant, build.custom_image_id)],
     success: t("rescan.queued"),
-    error: (err) => imageErrorMessage(err, "rescan"),
+    toastError: false,
     onSuccess: (next) =>
       navigate({
         to: "/t/$tenantSlug/config/custom-images/builds/$buildId",

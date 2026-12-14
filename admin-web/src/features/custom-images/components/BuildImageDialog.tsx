@@ -63,7 +63,7 @@ export function BuildImageDialog({
       }),
     invalidate: [customImageKeys.builds(tenant, image.id)],
     success: (b) => t("customImages:build.queued", { n: b.revision }),
-    error: (err) => imageErrorMessage(err, "build"),
+    toastError: false,
     onSuccess: (b) => {
       onQueued?.(b);
       onClose();

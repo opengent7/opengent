@@ -66,6 +66,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
     invalidate: [capKeys.all(tenant), configKeys.egress(tenant)],
     success: t("capabilities:review.approved", { name: plugin.name, version: version.version }),
     onSuccess: onClose,
+    toastError: false,
   });
   const section = (label: string, items: ReactNode[]) => (
     <div className="flex flex-col gap-1">

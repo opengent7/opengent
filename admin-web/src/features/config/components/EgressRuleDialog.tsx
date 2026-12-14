@@ -80,6 +80,7 @@ export function EgressRuleDialog({
     invalidate: [configKeys.egress(tenant)],
     success: t("config:egress.ruleCreated"),
     onSuccess: onClose,
+    toastError: false,
   });
   const activeProjects = (projects.data ?? []).filter((p) => p.status === "active");
   const scopes = [

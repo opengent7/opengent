@@ -46,6 +46,7 @@ export function ProjectModelKeysCard({
       api.projects.update({ path: { project: project.id }, body: { model_key_issuers: value } }),
     invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
     success: t("projects:updated"),
+    toastError: false,
   });
   if (securityPolicy && !securityPolicy.allow_model_virtual_keys && saved === "inherit") {
     return null;

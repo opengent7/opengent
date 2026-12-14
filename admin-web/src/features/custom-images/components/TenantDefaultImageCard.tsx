@@ -118,7 +118,7 @@ function TenantDefaultForm({ tenant, images, onDirtyChange }: TenantDefaultFormP
       }),
     invalidate: [tenantKeys.detail(tenant.slug), customImageKeys.all(tenant.slug)],
     success: t("customImages:tenantDefault.saved"),
-    error: defaultImageErrorMessage,
+    toastError: false,
     onSuccess: () => setCommitted(value),
   });
   return (

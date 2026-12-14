@@ -69,6 +69,7 @@ export function InstanceSecretBindingsCard({
       void queryClient.invalidateQueries({ queryKey: bindingsQueryKey });
     },
     success: t("secretBindings.updated"),
+    toastError: false,
   });
 
   if (!isOwner) return null;

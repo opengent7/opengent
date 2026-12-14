@@ -739,6 +739,7 @@ export function McpDialog({
       onClose();
       onCreated?.(m);
     },
+    toastError: false,
   });
 
   const closeGuard = useDirtyGuard({

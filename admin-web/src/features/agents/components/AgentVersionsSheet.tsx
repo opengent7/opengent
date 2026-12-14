@@ -304,6 +304,7 @@ function TenantVersionPolicyPanel({
       api.agents.updateTenant({ path: { agent: agent.key }, body }),
     invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
     success: t("tenant.saved"),
+    toastError: false,
   });
 
   const upgradeAll = useApiMutation({
@@ -316,6 +317,7 @@ function TenantVersionPolicyPanel({
             name: agent.display_name,
           })
         : t("tenant.upgradeInstancesNone"),
+    toastError: false,
   });
 
   const upgradePolicy: UpgradePolicy = setting.upgrade_policy ?? "keep";

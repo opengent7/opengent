@@ -332,6 +332,7 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
     invalidate: [configKeys.egress(tenant)],
     success: kind === "approve" ? t("config:egress.approved") : t("config:egress.rejected"),
     onSuccess: onClose,
+    toastError: false,
   });
   const dirty =
     kind === "reject"

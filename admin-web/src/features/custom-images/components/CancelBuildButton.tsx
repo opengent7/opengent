@@ -36,7 +36,7 @@ export function CancelBuildButton({
       customImageKeys.builds(tenant, build.custom_image_id),
     ],
     success: (b) => (b.status === "cancelled" ? t("cancel.done") : t("cancel.requested")),
-    error: (err) => imageErrorMessage(err, "cancel"),
+    toastError: false,
   });
   if (!buildInProgress(build.status)) return null;
   return (

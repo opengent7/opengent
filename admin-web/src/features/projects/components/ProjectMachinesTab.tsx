@@ -113,6 +113,7 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
     invalidate: [machineKeys.targets(tenant)],
     success: t("projects:machines.saved"),
     onSuccess: () => close(false),
+    toastError: false,
   });
   function close(next: boolean) {
     if (!next) {

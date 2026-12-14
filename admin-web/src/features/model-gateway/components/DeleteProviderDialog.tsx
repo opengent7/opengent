@@ -145,7 +145,7 @@ function DeleteProviderDialogContent({
         reason: managedKeysReason(k.error_code),
       });
     },
-    error: (err) => gatewayErrorMessage(err, "providerDelete"),
+    toastError: false,
     onSuccess: () => onDeleted?.(),
   });
   const close = () => {

@@ -127,7 +127,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
         slowStarts: res.cleared_slow_starts,
       });
     },
-    error: (err) => gatewayErrorMessage(err, "routeHealth"),
+    toastError: false,
   });
 
   if (query.isPending) {

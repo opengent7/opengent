@@ -118,7 +118,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
     mutationFn: () => api.tenants.setImagePolicy({ path: { tenant }, body: p }),
     invalidate: [customImageKeys.policy(tenant)],
     success: t("settings:saved"),
-    error: (err) => imageErrorMessage(err, "policy"),
+    toastError: false,
     onSuccess: () => setBaseline(JSON.stringify(p)),
   });
   return (

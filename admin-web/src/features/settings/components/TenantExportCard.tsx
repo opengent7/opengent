@@ -18,7 +18,10 @@ export function TenantExportCard({ tenant }: TenantExportCardProps) {
   const { t } = useTranslation("settings");
   const [range, setRange] = useState({ from: "", to: "" });
   const valid = exportRangeSchema.safeParse(range).success;
-  const download = useApiMutation({ mutationFn: () => exportTenantData(tenant, range) });
+  const download = useApiMutation({
+    mutationFn: () => exportTenantData(tenant, range),
+    toastError: false,
+  });
   return (
     <Card>
       <CardHeader>

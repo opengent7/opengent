@@ -386,7 +386,7 @@ export function RouteGroupEditorSheet({
         : initial
           ? t("modelGateway:routeGroups.updated")
           : t("modelGateway:routeGroups.created"),
-    error: (err) => gatewayErrorMessage(err, "publish"),
+    toastError: false,
     onSuccess: (group) => {
       void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) });
       onSaved?.(group);

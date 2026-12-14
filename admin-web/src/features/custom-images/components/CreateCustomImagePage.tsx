@@ -31,7 +31,6 @@ import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageRead
 import { SpecErrorAlert } from "~/features/custom-images/components/SpecErrorAlert";
 import { SpecFields } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
-import { imageErrorMessage } from "~/features/custom-images/errors";
 import {
   EMPTY_SPEC_FORM,
   KEY_RE,
@@ -125,7 +124,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
       }),
     invalidate: [customImageKeys.all(tenant)],
     success: t("customImages:created"),
-    error: (err) => imageErrorMessage(err, "save"),
+    toastError: false,
     onSuccess: (img) =>
       navigate({
         to: "/t/$tenantSlug/config/custom-images/$imageId",

@@ -75,6 +75,7 @@ export function ProjectModelDefaultsCard({
     },
     invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
     success: t("projects:updated"),
+    toastError: false,
   });
 
   const availableSlugs = Array.from(

@@ -149,6 +149,7 @@ export function InstanceClassDialog({
     invalidate: [configKeys.classes(tenant)],
     success: initial ? t("config:classes.updated") : t("config:classes.created"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const level = useWatch({ control: form.control, name: "sandbox_level" });

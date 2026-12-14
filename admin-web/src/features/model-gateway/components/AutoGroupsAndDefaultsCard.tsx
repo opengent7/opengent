@@ -83,6 +83,7 @@ function AutoGroupsAndDefaultsInner({
       }),
     invalidate: [tenantKeys.detail(tenant), modelGatewayKeys.routeGroups(tenant)],
     success: t("modelGateway:defaultModels.saved"),
+    toastError: false,
   });
 
   const reconcile = useApiMutation({
@@ -99,6 +100,7 @@ function AutoGroupsAndDefaultsInner({
         disabled: res.disabled,
         skipped: res.skipped_manual,
       }),
+    toastError: false,
   });
 
   const autoDirty =

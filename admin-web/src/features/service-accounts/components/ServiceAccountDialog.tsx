@@ -119,6 +119,7 @@ export function ServiceAccountDialog({
       onSaved(result);
       onClose();
     },
+    toastError: false,
   });
   const guard = useDirtyGuard({ dirty: isDirty, blocked: save.isPending, onClose });
   return (

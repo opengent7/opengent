@@ -83,6 +83,7 @@ export function InstructionDialog({ tenant, projectId, initial, onClose }: Instr
       ? t("capabilities:instruction.updated")
       : t("capabilities:instruction.created"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const closeGuard = useDirtyGuard({

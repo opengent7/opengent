@@ -50,6 +50,7 @@ export function ProfileDialog({ open, onOpenChange }: ProfileDialogProps) {
       queryClient.setQueryData(meKeys.me(), next);
       onOpenChange(false);
     },
+    toastError: false,
   });
 
   const guard = useDirtyGuard({

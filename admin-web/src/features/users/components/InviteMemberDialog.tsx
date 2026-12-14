@@ -80,6 +80,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
         close(false);
       }
     },
+    toastError: false,
   });
 
   function close(next: boolean) {

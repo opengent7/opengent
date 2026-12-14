@@ -193,7 +193,7 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
     mutationFn: () => api.customImages.delete({ path: { custom_image: image.id } }),
     invalidate: [customImageKeys.lists(tenant)],
     success: t("customImages:deleted"),
-    error: (err) => imageErrorMessage(err, "delete"),
+    toastError: false,
     onSuccess: () =>
       navigate({ to: "/t/$tenantSlug/config/custom-images", params: { tenantSlug: tenant } }),
   });

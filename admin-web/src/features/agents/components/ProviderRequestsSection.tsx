@@ -363,6 +363,7 @@ function ApproveProviderRequestDialog({
     ],
     success: t("agents:providerRequests.approved"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   return (
@@ -537,6 +538,7 @@ function RejectProviderRequestDialog({ tenant, req, providerName, onClose }: Rej
     invalidate: [providerRequestKeys.all(tenant)],
     success: t("agents:providerRequests.rejected"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   return (

@@ -229,6 +229,7 @@ export function K8sCredentialForm({ tenant, targetId, onSaved, onCancel }: K8sCr
       setValue((prev) => ({ ...prev, token: "", kubeconfig: "" }));
       onSaved?.(c);
     },
+    toastError: false,
   });
 
   return (

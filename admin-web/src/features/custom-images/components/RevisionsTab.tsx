@@ -273,7 +273,7 @@ function RejectDialog({ tenant, image, revision, onClose }: RejectDialogProps) {
       }),
     invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
     success: (r) => t("customImages:review.rejected", { n: r.revision }),
-    error: (err) => imageErrorMessage(err, "review"),
+    toastError: false,
     onSuccess: onClose,
   });
   const reasonError = form.formState.errors.reason;

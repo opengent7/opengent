@@ -140,6 +140,7 @@ export function VersionDialog({
       onClose();
       onCreated?.(v);
     },
+    toastError: false,
   });
   const set = (patch: Partial<GitSource>) => setGit({ ...git, ...patch });
   const dirty =

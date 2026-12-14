@@ -145,6 +145,7 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:sandbox.configSaved"),
     onSuccess: onDone,
+    toastError: false,
   });
 
   const errorMessageOverride = (() => {

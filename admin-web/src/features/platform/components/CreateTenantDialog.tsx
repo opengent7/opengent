@@ -76,6 +76,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
       if (r.admin.initial_password) setResult(r);
       else onClose();
     },
+    toastError: false,
   });
   const defaultPlan = plans.data?.items.find((p) => p.is_default);
   const dirty =

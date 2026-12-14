@@ -119,6 +119,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
     invalidate: [capKeys.all(tenant)],
     success: initial ? t("capabilities:subagent.updated") : t("capabilities:subagent.created"),
     onSuccess: onClose,
+    toastError: false,
   });
 
   const closeGuard = useDirtyGuard({
