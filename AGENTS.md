@@ -7,7 +7,7 @@ Multi-tenant remote Coding Agent platform (`server/` Go + Gin + PostgreSQL, `adm
 - `make lint` — Go `golangci-lint`, Admin Web `typecheck` / `vp lint` / `fmt:check` / i18n parity, and doc link/header checks
 - `make test` — Go unit tests (including structure, migration, OpenAPI, RLS, and domain purity guards) and Admin Web Vitest tests
 - `make e2e` — Admin Web Playwright E2E suite (`make test` excludes E2E; run targeted `pnpm -C admin-web exec playwright test e2e/<spec>.spec.ts` when changing `admin-web` routes, navigation, dialogs, or user flows)
-- **Fast inner-loop first**: Run targeted checks (`cd server && go test ./internal/<pkg>/...`, `pnpm -C admin-web exec vitest run <file>`, `pnpm -C admin-web typecheck`) before full `make lint && make test` to avoid repeated full-suite reruns.
+- **Fast inner-loop first**: Run `make harness-preflight BASE=origin/main` as the single diff-scoped preflight for changed Go package lint/tests, OpenAPI/`sdk/go` compatibility, doc links, and Admin Web convention/queryKey/audit/i18n guards before full `make lint && make test`.
 
 ## Non-Enforceable Security & Isolation Red Lines
 - **Secrets & credentials**: Store secrets envelope-encrypted (`internal/secret`); APIs are write-only (`last4` only). Never log, echo, or audit plaintext secrets, tokens, or pairing credentials.
@@ -22,5 +22,5 @@ Multi-tenant remote Coding Agent platform (`server/` Go + Gin + PostgreSQL, `adm
 - **Migrations**: Never edit merged migrations. Destructive schema changes must be two-step and stay forward-compatible with the previous server release.
 - **`t3code/` submodule**: Follow its own `AGENTS.md` and toolchain. Keep local mode independent of platform services, gate platform behavior on `OPENGENT_REMOTE`, keep desktop signing material out of git, and preserve upstream MIT license notices.
 - **Open decisions**: Do not unilaterally resolve open items in `docs/design/prd-opengent.md` §18.2; ask first.
-- **Verification harness & shift-down**: Run `make harness-fast` on non-trivial changes and follow `.agents/skills/opengent-harness/SKILL.md` to push invariants down to layers 1–6 (never auto-refresh baselines or claim skipped/blocked checks passed).
+- **Verification harness & shift-down**: Run `make harness-fast` on non-trivial changes and follow `.agents/skills/opengent-harness/SKILL.md` to push invariants down to layers 1–6. Batch fixes per review round, verify intermediate rounds with `make harness-preflight` instead of repeated full-suite reruns, cap ad-hoc cross-model review ping-pong at <= 2 fix-and-recheck rounds before surfacing remaining trade-offs to the user, and run full `make lint && make test` once at closeout (never auto-refresh baselines or claim skipped/blocked checks passed).
 - **Workspace hygiene**: 开发完成后清理不再需要的临时 worktree 与 `/tmp` 日志，**目标未完成不要删除**。
