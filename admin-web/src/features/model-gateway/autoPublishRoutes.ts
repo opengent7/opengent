@@ -58,6 +58,7 @@ export function providerCoversRouteGroupScope(
  * - 若不存在：原子创建并发布单成员 order 路由组。
  */
 export async function autoPublishRouteGroupsForProvider(
+  tenant: string,
   provider: GatewayProvider,
   targets: readonly AutoPublishModelTarget[],
 ): Promise<AutoPublishSummary> {
@@ -72,8 +73,9 @@ export async function autoPublishRouteGroupsForProvider(
     return summary;
   }
 
+  const headers = { "X-OpenGent-Tenant": tenant };
   const existingGroups = await collect((page_token) =>
-    api.modelRouteGroups.list({ query: { page_size: 50, page_token } }),
+    api.modelRouteGroups.list({ headers, query: { page_size: 50, page_token } }),
   );
   const bySlug = new Map(existingGroups.map((g) => [g.model_slug, g]));
 
@@ -131,6 +133,7 @@ export async function autoPublishRouteGroupsForProvider(
         ];
         // 使用单事务 publish: true，失败时整体回滚不残留脏草稿。
         const updated = await api.modelRouteGroups.update({
+          headers,
           path: { route_group: existing.id },
           body: {
             expected_version: existing.draft_version,
@@ -142,6 +145,7 @@ export async function autoPublishRouteGroupsForProvider(
         summary.updated += 1;
       } else {
         const created = await api.modelRouteGroups.create({
+          headers,
           body: {
             name: (target.displayName?.trim() || slug).slice(0, 100),
             model_slug: slug,

@@ -350,6 +350,7 @@ function ApproveProviderRequestDialog({
         body.decision_reason = decisionReason.trim();
       }
       return api.providers.approveRequest({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider_request: req.id },
         body,
       });
@@ -532,6 +533,7 @@ function RejectProviderRequestDialog({ tenant, req, providerName, onClose }: Rej
   const reject = useApiMutation({
     mutationFn: () =>
       api.providers.rejectRequest({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider_request: req.id },
         body: { reason: reason.trim() },
       }),

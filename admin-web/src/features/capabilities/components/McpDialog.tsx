@@ -622,6 +622,7 @@ export function McpDialog({
             (remoteConfigChanged && (d.remoteMode === "web_search" || d.remoteMode === "oauth")))
         ) {
           return api.mcpServers.updateGateway({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { mcp_server: initial.id },
             body: {
               ...(descriptionChanged ? { description: d.description } : {}),
@@ -638,6 +639,7 @@ export function McpDialog({
           : undefined;
         if (stdioConfigChanged || remoteConfigChanged || disabledToolsChanged) {
           return api.mcpServers.updateConfig({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { mcp_server: initial.id },
             body: {
               expected_config_version: initial.config_version,
@@ -651,6 +653,7 @@ export function McpDialog({
           });
         }
         return api.mcpServers.update({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { mcp_server: initial.id },
           body: {
             ...(descriptionChanged ? { description: d.description } : {}),
@@ -702,6 +705,7 @@ export function McpDialog({
           gatewayRemote = { url: d.url, transport: d.transport, headers: d.headers };
         }
         return api.mcpServers.createGateway({
+          headers: { "X-OpenGent-Tenant": tenant },
           body: {
             scope,
             project_id: projectId,
@@ -719,6 +723,7 @@ export function McpDialog({
           ? { url: d.url, transport: d.transport, headers: d.headers }
           : undefined;
       return api.mcpServers.create({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           scope,
           project_id: projectId,
@@ -1006,6 +1011,7 @@ export function McpDialog({
                 />
               )}
               <McpDisabledToolsField
+                tenant={tenant}
                 initial={initial}
                 disabledToolsText={disabledToolsText}
                 onDisabledToolsTextChange={setDisabledToolsText}

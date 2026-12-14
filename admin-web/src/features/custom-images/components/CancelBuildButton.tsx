@@ -30,7 +30,11 @@ export function CancelBuildButton({
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const cancel = useApiMutation({
-    mutationFn: () => api.customImages.cancelBuild({ path: { build: build.id } }),
+    mutationFn: () =>
+      api.customImages.cancelBuild({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { build: build.id },
+      }),
     invalidate: [
       customImageKeys.build(tenant, build.id),
       customImageKeys.builds(tenant, build.custom_image_id),

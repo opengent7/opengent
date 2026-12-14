@@ -88,7 +88,11 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
   const [draft, setDraft] = useState<{ settings: LifecycleSettings; valid: boolean } | null>(null);
   const save = useApiMutation({
     mutationFn: (s: LifecycleSettings) =>
-      api.lifecyclePolicies.set({ path: { level: "tenant", scope_id: access.tenant.id }, body: s }),
+      api.lifecyclePolicies.set({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { level: "tenant", scope_id: access.tenant.id },
+        body: s,
+      }),
     invalidate: [configKeys.lifecycle(tenant)],
     success: t("config:lifecycle.saved"),
     onSuccess: () => setDraft(null),
@@ -154,7 +158,10 @@ function OverridesCard({ tenant }: TenantScopedProps) {
   const [deleting, setDeleting] = useState<Policy | null>(null);
   const remove = useApiMutation({
     mutationFn: (p: Policy) =>
-      api.lifecyclePolicies.delete({ path: { level: p.level, scope_id: p.scope_id } }),
+      api.lifecyclePolicies.delete({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { level: p.level, scope_id: p.scope_id },
+      }),
     invalidate: [configKeys.lifecycle(tenant)],
     success: t("config:lifecycle.removed"),
   });
@@ -274,7 +281,11 @@ function OverrideDialog({ tenant, initial, tenantSettings, names, onClose }: Ove
   });
   const save = useApiMutation({
     mutationFn: () =>
-      api.lifecyclePolicies.set({ path: { level, scope_id: scope! }, body: draft.settings }),
+      api.lifecyclePolicies.set({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { level, scope_id: scope! },
+        body: draft.settings,
+      }),
     invalidate: [configKeys.lifecycle(tenant)],
     success: t("config:lifecycle.saved"),
     onSuccess: onClose,

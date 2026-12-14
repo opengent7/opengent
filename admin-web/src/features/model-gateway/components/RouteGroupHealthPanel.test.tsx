@@ -158,6 +158,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(alphaRow).getByRole("button", { name: "重置冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -173,6 +174,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -187,6 +189,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(3));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -197,6 +200,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(4));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -315,6 +319,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(row).getByRole("button", { name: "重置冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -329,6 +334,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -388,6 +394,7 @@ describe("RouteGroupHealthPanel", () => {
 
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: expect.objectContaining({
         expected_revision_id: "mrr_2",
@@ -506,6 +513,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(row).getByRole("button", { name: "重置冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(1));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",
@@ -519,6 +527,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置成员冷却" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(2));
     expect(resetCooldown).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_health" },
       body: {
         expected_revision_id: "mrr_2",

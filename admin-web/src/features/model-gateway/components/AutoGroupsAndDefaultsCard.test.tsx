@@ -1,7 +1,10 @@
+import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { toast } from "~/components/ui/toast";
 import { AutoGroupsAndDefaultsCard } from "~/features/model-gateway/components/AutoGroupsAndDefaultsCard";
 import "~/i18n";
 
@@ -125,5 +128,89 @@ describe("AutoGroupsAndDefaultsCard", () => {
         }),
       ),
     );
+  });
+
+  it("clears a prior save error when a subsequent sync fails so the sync error is not shadowed", async () => {
+    const user = userEvent.setup();
+    const addToast = vi.spyOn(toast, "add");
+    setSecurityPolicy.mockRejectedValueOnce(
+      new OpenGentApiError(500, "INTERNAL", "save failed", {}, "req_save_fail"),
+    );
+    reconcileAuto.mockRejectedValueOnce(
+      new OpenGentApiError(500, "INTERNAL", "sync failed", {}, "req_reconcile_fail"),
+    );
+    renderCard();
+    await screen.findByTestId("auto-groups-defaults-card");
+
+    // Modify only a default model so autoDirty stays false and Sync remains enabled.
+    await user.click(screen.getByRole("combobox", { name: /Codex/i }));
+    await user.click(await screen.findByRole("option", { name: "gpt-5.3-codex" }));
+    await user.click(screen.getByRole("button", { name: /保存|Save/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("req_save_fail");
+
+    await user.click(screen.getByRole("button", { name: /立即同步|Sync now/i }));
+
+    await waitFor(() => {
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent("req_reconcile_fail");
+      expect(alert).not.toHaveTextContent("req_save_fail");
+    });
+    expect(addToast).not.toHaveBeenCalled();
+  });
+
+  it("disables sync while save is in flight and disables save while sync is in flight so errors are never dropped", async () => {
+    const user = userEvent.setup();
+    let rejectSave!: (err: unknown) => void;
+    setSecurityPolicy.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectSave = reject;
+        }),
+    );
+    let resolveReconcile!: (val: unknown) => void;
+    reconcileAuto.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveReconcile = resolve;
+        }),
+    );
+
+    renderCard();
+    await screen.findByTestId("auto-groups-defaults-card");
+
+    // Edit only default model so both Save and Sync are enabled before clicking Save.
+    await user.click(screen.getByRole("combobox", { name: /Codex/i }));
+    await user.click(await screen.findByRole("option", { name: "gpt-5.3-codex" }));
+    const saveBtn = screen.getByRole("button", { name: /保存|Save/i });
+    const syncBtn = screen.getByRole("button", { name: /立即同步|Sync now/i });
+    expect(saveBtn).toBeEnabled();
+    expect(syncBtn).toBeEnabled();
+
+    await user.click(saveBtn);
+    await waitFor(() => {
+      expect(saveBtn).toBeDisabled();
+      expect(syncBtn).toBeDisabled();
+    });
+
+    rejectSave(new OpenGentApiError(500, "INTERNAL", "save boom", {}, "req_inflight_save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("req_inflight_save");
+    await waitFor(() => expect(syncBtn).toBeEnabled());
+
+    // Now start Sync and confirm Save becomes disabled while Sync is pending.
+    await user.click(syncBtn);
+    await waitFor(() => {
+      expect(syncBtn).toBeDisabled();
+      expect(saveBtn).toBeDisabled();
+    });
+
+    resolveReconcile({
+      created: 0,
+      updated: 0,
+      disabled: 0,
+      skipped_manual: 0,
+      route_group_ids: [],
+    });
+    await waitFor(() => expect(saveBtn).toBeEnabled());
   });
 });

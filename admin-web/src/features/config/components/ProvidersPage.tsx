@@ -73,7 +73,11 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
   const [editing, setEditing] = useState<Provider | "new" | null>(null);
   const [deleting, setDeleting] = useState<Provider | null>(null);
   const remove = useApiMutation({
-    mutationFn: (p: Provider) => api.modelProviders.delete({ path: { provider: p.id } }),
+    mutationFn: (p: Provider) =>
+      api.modelProviders.delete({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: p.id },
+      }),
     invalidate: [configKeys.providers(tenant)],
     success: t("config:providers.deleted"),
   });
@@ -169,6 +173,7 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       cell: ({ row }) => (
         <div className="flex justify-end gap-1">
           <ProviderTestButton
+            tenant={tenant}
             provider={row.original}
             invalidate={autoTest ? [configKeys.providers(tenant)] : undefined}
           />

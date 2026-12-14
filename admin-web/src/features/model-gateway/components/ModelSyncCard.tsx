@@ -56,6 +56,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
   const reenable = useApiMutation({
     mutationFn: (entry: { id: string; model_slug: string }) =>
       api.modelGateway.updateModelCatalogEntry({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id, model: entry.id },
         body: { enabled: true },
       }),
@@ -82,6 +83,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
       for (const m of targets) {
         try {
           await api.modelGateway.createModelCatalogEntry({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { provider: provider.id },
             body: {
               backend_model: m.id,
@@ -124,7 +126,11 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
     return t(`modelGateway:connectionTest.classes.${result}`);
   };
   const sync = useApiMutation({
-    mutationFn: () => api.modelGateway.syncProviderModels({ path: { provider: provider.id } }),
+    mutationFn: () =>
+      api.modelGateway.syncProviderModels({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: provider.id },
+      }),
     invalidate: [
       modelGatewayKeys.provider(tenant, provider.id),
       modelGatewayKeys.providers(tenant),

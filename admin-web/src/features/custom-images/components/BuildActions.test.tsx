@@ -121,6 +121,7 @@ describe("BuildImageDialog", () => {
     await user.click(within(dialog).getByRole("button", { name: "开始构建" }));
     await waitFor(() =>
       expect(start).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { custom_image: "cim_1" },
         body: { revision: 3, runtime_version_id: "rtv_2" },
       }),
@@ -176,7 +177,12 @@ describe("CancelBuildButton", () => {
     expect(dialog).toHaveTextContent("cib_1");
     expect(cancel).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "取消构建" }));
-    await waitFor(() => expect(cancel).toHaveBeenCalledWith({ path: { build: "cib_1" } }));
+    await waitFor(() =>
+      expect(cancel).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { build: "cib_1" },
+      }),
+    );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   });
 

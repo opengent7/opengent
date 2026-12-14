@@ -187,6 +187,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
             provider.inference_base_url ||
             undefined;
       const res = await api.modelGateway.lookupCatalogMetadata({
+        headers: { "X-OpenGent-Tenant": tenant },
         query: {
           backend_model: model,
           provider_hint: providerHint,
@@ -242,6 +243,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
       };
       if (initial) {
         return api.modelGateway.updateModelCatalogEntry({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { provider: provider.id, model: initial.id },
           // 0 表示未知（清空上下文长度）；price 整体替换，关闭价格时用 clear_price 删除。
           body: {
@@ -254,6 +256,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         });
       }
       return api.modelGateway.createModelCatalogEntry({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id },
         body: {
           ...common,
@@ -318,6 +321,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                 />
                 <FieldError errors={[errors.backend_model]} />
                 <UpstreamModelPicker
+                  tenant={tenant}
                   provider={provider}
                   onPick={(m) => {
                     form.setValue("backend_model", m.id, {

@@ -156,6 +156,7 @@ function MagpieProviderPluginsPanel({
   const installMutation = useApiMutation({
     mutationFn: (spec: string) =>
       api.modelGatewayPlugins.installModelGatewayProviderPlugin({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: { spec: spec.trim() },
       }),
     invalidate: [
@@ -174,7 +175,10 @@ function MagpieProviderPluginsPanel({
 
   const syncMutation = useApiMutation({
     mutationFn: (plugin: ProviderPlugin) =>
-      api.modelGatewayPlugins.syncModelGatewayProviderPlugin({ path: { plugin: plugin.id } }),
+      api.modelGatewayPlugins.syncModelGatewayProviderPlugin({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { plugin: plugin.id },
+      }),
     invalidate: [modelGatewayKeys.providerPlugins(tenant)],
     success: (p) =>
       t("modelGateway:magpiePlugins.installed.synced", {
@@ -193,6 +197,7 @@ function MagpieProviderPluginsPanel({
       pluginOptions?: Record<string, boolean>;
     }) =>
       api.modelGatewayPlugins.updateModelGatewayProviderPlugin({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
         body: {
           ...(enabled !== undefined ? { enabled } : {}),
@@ -209,6 +214,7 @@ function MagpieProviderPluginsPanel({
   const createProviderMutation = useApiMutation({
     mutationFn: (plugin: ProviderPlugin) =>
       api.modelGatewayPlugins.createProviderFromMagpiePlugin({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
         body: {},
       }),
@@ -226,7 +232,10 @@ function MagpieProviderPluginsPanel({
 
   const uninstallMutation = useApiMutation({
     mutationFn: (plugin: ProviderPlugin) =>
-      api.modelGatewayPlugins.deleteModelGatewayProviderPlugin({ path: { plugin: plugin.id } }),
+      api.modelGatewayPlugins.deleteModelGatewayProviderPlugin({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { plugin: plugin.id },
+      }),
     invalidate: [
       modelGatewayKeys.providerPlugins(tenant),
       modelGatewayKeys.providerPluginCatalogAll(tenant),
@@ -246,6 +255,7 @@ function MagpieProviderPluginsPanel({
   const approveEvalMutation = useApiMutation({
     mutationFn: (plugin: ProviderPlugin) =>
       api.modelGatewayPlugins.approveModelGatewayProviderPluginEval({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
         body: { tos_ack: true },
       }),
@@ -261,6 +271,7 @@ function MagpieProviderPluginsPanel({
   const revokeEvalMutation = useApiMutation({
     mutationFn: ({ plugin, reason }: { plugin: ProviderPlugin; reason: string }) =>
       api.modelGatewayPlugins.revokeModelGatewayProviderPluginEval({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
         body: reason.trim() ? { reason: reason.trim() } : {},
       }),

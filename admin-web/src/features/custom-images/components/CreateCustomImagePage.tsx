@@ -111,6 +111,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
   const create = useApiMutation({
     mutationFn: (v: Values) =>
       api.customImages.create({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           key: v.key,
           name: v.name,

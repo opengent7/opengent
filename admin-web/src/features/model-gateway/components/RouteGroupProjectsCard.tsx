@@ -26,6 +26,7 @@ export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsC
   const save = useApiMutation({
     mutationFn: () =>
       api.modelRouteGroups.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: g.id },
         body: { allowed_project_ids: projects, expected_version: g.draft_version },
       }),

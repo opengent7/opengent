@@ -98,6 +98,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   const resetMutation = useApiMutation({
     mutationFn: (body: ResetRouteCooldownRequest) =>
       api.modelRouteGroups.resetCooldown({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: group.id },
         body,
       }),

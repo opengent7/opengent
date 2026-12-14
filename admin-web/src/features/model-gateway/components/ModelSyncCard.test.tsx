@@ -78,7 +78,10 @@ it("shows the last sync and the upstream models missing from the catalog", async
   const user = userEvent.setup();
   const { get, onAdd } = setup();
   expect(await screen.findByTestId("model-sync-last")).toHaveTextContent("成功");
-  expect(get).toHaveBeenCalledWith({ path: { provider: "mgw_native" } });
+  expect(get).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_native" },
+  });
   expect(screen.getByText("定期同步已开启、上游下线自动停用")).toBeInTheDocument();
   const list = screen.getByRole("list", { name: "上游有、目录中没有的模型" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(2);
@@ -112,7 +115,10 @@ it("syncs now and reports what changed", async () => {
   } as never);
   const add = vi.spyOn(toast, "add");
   await user.click(await screen.findByRole("button", { name: "立即同步" }));
-  expect(sync).toHaveBeenCalledWith({ path: { provider: "mgw_native" } });
+  expect(sync).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_native" },
+  });
   await waitFor(() =>
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({

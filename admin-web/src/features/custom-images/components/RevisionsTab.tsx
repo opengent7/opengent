@@ -68,7 +68,10 @@ export function RevisionsTab({
   const rows = query.data?.items.toSorted((a, b) => b.revision - a.revision);
   const approve = useApiMutation({
     mutationFn: (r: CustomImageRevision) =>
-      api.customImages.approveRevision({ path: { custom_image: image.id, revision: r.revision } }),
+      api.customImages.approveRevision({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { custom_image: image.id, revision: r.revision },
+      }),
     invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
     success: (r) => t("customImages:review.approved", { n: r.revision }),
     error: (err) => imageErrorMessage(err, "review"),
@@ -268,6 +271,7 @@ function RejectDialog({ tenant, image, revision, onClose }: RejectDialogProps) {
   const reject = useApiMutation({
     mutationFn: (v: Values) =>
       api.customImages.rejectRevision({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id, revision: revision.revision },
         body: { reason: v.reason },
       }),

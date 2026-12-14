@@ -92,6 +92,7 @@ it("syncs the chosen range and shows the counts", async () => {
   await user.click(await screen.findByRole("button", { name: "同步后端费用" }));
   await waitFor(() =>
     expect(sync).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: "mgw_s2a" },
       body: { from: "2026-10-25", to: "2026-10-25" },
     }),

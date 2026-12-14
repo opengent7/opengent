@@ -94,13 +94,17 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
       };
       return initial
         ? api.modelProviders.update({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { provider: initial.id },
             body: {
               ...body,
               type: type !== initial.type ? type : undefined,
             },
           })
-        : api.modelProviders.create({ body: { ...body, type } });
+        : api.modelProviders.create({
+            headers: { "X-OpenGent-Tenant": tenant },
+            body: { ...body, type },
+          });
     },
     invalidate: [configKeys.providers(tenant), configKeys.secrets(tenant)],
     success: initial ? t("config:providers.updated") : t("config:providers.created"),

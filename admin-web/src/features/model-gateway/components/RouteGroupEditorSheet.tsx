@@ -359,6 +359,7 @@ export function RouteGroupEditorSheet({
 
       if (initial) {
         return api.modelRouteGroups.update({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { route_group: initial.id },
           body: {
             ...commonBody,
@@ -366,7 +367,10 @@ export function RouteGroupEditorSheet({
           },
         });
       }
-      return api.modelRouteGroups.create({ body: commonBody });
+      return api.modelRouteGroups.create({
+        headers: { "X-OpenGent-Tenant": tenant },
+        body: commonBody,
+      });
     },
     invalidate: [
       modelGatewayKeys.routeGroups(tenant),

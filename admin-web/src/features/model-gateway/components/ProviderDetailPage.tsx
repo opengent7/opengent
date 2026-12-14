@@ -97,7 +97,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
           </span>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <ConnectionTestButton provider={p} showResult />
+          <ConnectionTestButton tenant={tenant} provider={p} showResult />
           <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
             {t("common:actions.edit")}
           </Button>

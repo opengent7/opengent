@@ -35,7 +35,11 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
   const key = [...configKeys.lifecycle(tenant), "project", project.id];
   const saved = useQuery({
     queryKey: key,
-    queryFn: () => api.lifecyclePolicies.get({ path: { level: "project", scope_id: project.id } }),
+    queryFn: () =>
+      api.lifecyclePolicies.get({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { level: "project", scope_id: project.id },
+      }),
   });
   const effective = useQuery(effectivePolicyQuery(tenant, { project_id: project.id }));
   const [draft, setDraft] = useState<{ settings: LifecycleSettings; valid: boolean } | null>(null);
@@ -46,7 +50,11 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
   }, [dirty, onDirtyChange]);
   const save = useApiMutation({
     mutationFn: (s: LifecycleSettings) =>
-      api.lifecyclePolicies.set({ path: { level: "project", scope_id: project.id }, body: s }),
+      api.lifecyclePolicies.set({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { level: "project", scope_id: project.id },
+        body: s,
+      }),
     invalidate: [configKeys.lifecycle(tenant)],
     success: t("config:lifecycle.saved"),
     onSuccess: () => setDraft(null),

@@ -36,6 +36,7 @@ type PendingKeyAttempt = {
 };
 
 async function runBulkAccountCreates(opts: {
+  tenant: string;
   providerId: string;
   keys: string[];
   batchAttempts: Map<string, PendingKeyAttempt>;
@@ -53,7 +54,7 @@ async function runBulkAccountCreates(opts: {
       try {
         await api.modelGateway.createAccount({
           path: { provider: opts.providerId },
-          headers: { "Idempotency-Key": attempt.idempotencyKey },
+          headers: { "X-OpenGent-Tenant": opts.tenant, "Idempotency-Key": attempt.idempotencyKey },
           body: {
             auth_kind: "api_key",
             account_label: attempt.label,
@@ -244,6 +245,7 @@ export function useProviderAccounts({
       }
       const batchAttempts = new Map(pendingKeyAttemptsRef.current);
       await runBulkAccountCreates({
+        tenant,
         providerId: initial.id,
         keys,
         batchAttempts,
@@ -292,6 +294,7 @@ export function useProviderAccounts({
   const toggleAccountStatus = useApiMutation({
     mutationFn: (acc: GatewayAccount) =>
       api.modelGateway.updateAccount({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: initial!.id, account: acc.id },
         body: { status: acc.status === "active" ? "disabled" : "active" },
       }),
@@ -308,6 +311,7 @@ export function useProviderAccounts({
   const rotateAccountKey = useApiMutation({
     mutationFn: ({ accountId, apiKey }: { accountId: string; apiKey: string }) =>
       api.modelGateway.updateAccount({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: initial!.id, account: accountId },
         body: { api_key: apiKey },
       }),
@@ -360,6 +364,7 @@ export function useProviderAccounts({
         limits.max_rpm = parsed;
       }
       return api.modelGateway.updateAccount({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: initial!.id, account: accountId },
         body: { account_label: trimmedLabel, limits },
       });
@@ -375,7 +380,10 @@ export function useProviderAccounts({
 
   const deleteAccountMutation = useApiMutation({
     mutationFn: (accountId: string) =>
-      api.modelGateway.deleteAccount({ path: { provider: initial!.id, account: accountId } }),
+      api.modelGateway.deleteAccount({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: initial!.id, account: accountId },
+      }),
     invalidate: initial
       ? [
           modelGatewayKeys.accounts(tenant, initial.id),

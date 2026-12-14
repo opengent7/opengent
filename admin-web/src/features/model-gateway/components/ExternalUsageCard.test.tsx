@@ -158,7 +158,10 @@ it("reads the supported backend figures and labels them as backend reported", as
   expect(within(usage).getByText(/标准费用 0\.75 美元 · 实际扣除 0\.375 美元/)).toBeInTheDocument();
   expect(within(usage).getByText(/后端版本与锁定版本不同/)).toBeInTheDocument();
   expect(await screen.findByText("后端拒绝了凭据；更新凭据前不再读取")).toBeInTheDocument();
-  expect(spies.quota).toHaveBeenCalledWith({ path: { provider: "mgw_s2a" } });
+  expect(spies.quota).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_s2a" },
+  });
   const badges = screen.getByRole("list", { name: "管理能力" });
   expect(within(badges).getAllByRole("listitem")).toHaveLength(9);
   expect(within(badges).getByText("外部账户")).toHaveAttribute(
@@ -293,6 +296,7 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
   await user.click(within(requests).getByRole("button", { name: "筛选" }));
   await waitFor(() =>
     expect(usage).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: "mgw_napi" },
       query: { request_id: "20261025NONE" },
     }),

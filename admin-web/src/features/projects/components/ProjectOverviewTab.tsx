@@ -57,7 +57,12 @@ export function ProjectOverviewTab({
     values: { name: project.name, description: project.description },
   });
   const update = useApiMutation({
-    mutationFn: (v: Values) => api.projects.update({ path: { project: project.id }, body: v }),
+    mutationFn: (v: Values) =>
+      api.projects.update({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { project: project.id },
+        body: v,
+      }),
     invalidate: [projectKeys.list(tenant)],
     success: t("projects:updated"),
     toastError: false,

@@ -40,6 +40,7 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
   const makeDefault = useApiMutation({
     mutationFn: (c: InstanceClass) =>
       api.instanceClasses.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { class: c.id },
         body: {
           key: c.key,
@@ -62,7 +63,11 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
     success: (_, c) => t("config:classes.defaultSet", { name: c.name }),
   });
   const remove = useApiMutation({
-    mutationFn: (c: InstanceClass) => api.instanceClasses.delete({ path: { class: c.id } }),
+    mutationFn: (c: InstanceClass) =>
+      api.instanceClasses.delete({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { class: c.id },
+      }),
     invalidate,
     success: t("config:classes.deleted"),
   });

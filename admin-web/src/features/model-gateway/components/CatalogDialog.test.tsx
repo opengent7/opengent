@@ -152,7 +152,10 @@ it("fills the backend model, display name and context length from an upstream mo
 
   await user.type(dialog.getByLabelText("显示名称"), "我的 Sonnet");
   await user.click(dialog.getByRole("button", { name: "从上游获取" }));
-  expect(list).toHaveBeenCalledWith({ path: { provider: "mgw_native" } });
+  expect(list).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_native" },
+  });
   const models = within(await dialog.findByRole("list", { name: "上游模型" }));
   expect(dialog.getByText("上游有 2 个模型，选择一个填入后端模型")).toBeVisible();
   await user.click(models.getByRole("button", { name: /claude-sonnet-5/ }));

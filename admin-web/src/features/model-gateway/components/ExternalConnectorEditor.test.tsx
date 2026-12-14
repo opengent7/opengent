@@ -90,6 +90,7 @@ it("requires the inference URL and credential for an external connection", async
 
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: {
         plugin_key: "cliproxyapi",
         conversion: "opengent",
@@ -126,6 +127,7 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: EXTERNAL.id },
       body: {
         plugin_key: undefined,
@@ -251,7 +253,12 @@ it("blocks saving when the selected external plugin is disabled and offers one-c
     ] as never,
   });
   await user.click(dialog.getByRole("button", { name: "立即启用该插件" }));
-  await waitFor(() => expect(enable).toHaveBeenCalledWith({ path: { plugin: "mgp_litellm" } }));
+  await waitFor(() =>
+    expect(enable).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { plugin: "mgp_litellm" },
+    }),
+  );
   await waitFor(() => expect(dialog.getByRole("button", { name: "保存" })).toBeEnabled());
 });
 

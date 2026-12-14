@@ -50,6 +50,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
   const approve = useApiMutation({
     mutationFn: async () => {
       await api.agentPlugins.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
         body: {
           secret_refs: Object.entries(refs).map(([env_name, secret_id]) => ({
@@ -59,6 +60,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
         },
       });
       return api.agentPlugins.approveVersion({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id, version: version.id },
         body: { allow_domains: domains },
       });

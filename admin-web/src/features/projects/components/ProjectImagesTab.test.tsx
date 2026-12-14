@@ -132,6 +132,7 @@ it("sets the project default and keeps member choice untouched", async () => {
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { project: "prj_web" },
       body: { default_custom_image_id: "cim_node" },
     }),
@@ -153,6 +154,7 @@ it("only sends member choice when the configured default is no longer selectable
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { project: "prj_web" },
       body: { member_image_choice: false },
     }),
@@ -173,6 +175,7 @@ it("only sends the standard image choice when it changes", async () => {
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { project: "prj_web" },
       body: { standard_image_choice: true },
     }),
@@ -212,6 +215,7 @@ it("clears the default and explains why an image cannot be chosen", async () => 
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { project: "prj_web" },
       body: { default_custom_image_id: null },
     }),

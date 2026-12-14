@@ -11,13 +11,17 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Provider = components["schemas"]["ModelProvider"];
 
-type ProviderTestButtonProps = { provider: Provider; invalidate?: QueryKey[] };
+type ProviderTestButtonProps = { tenant: string; provider: Provider; invalidate?: QueryKey[] };
 
 /** 失败的连通性测试也返回 200（仅含分类与耗时），分类文案与模型网关连接测试共用。 */
-export function ProviderTestButton({ provider, invalidate }: ProviderTestButtonProps) {
+export function ProviderTestButton({ tenant, provider, invalidate }: ProviderTestButtonProps) {
   const { t } = useTranslation(["config", "modelGateway"]);
   const test = useApiMutation({
-    mutationFn: () => api.modelProviders.test({ path: { provider: provider.id } }),
+    mutationFn: () =>
+      api.modelProviders.test({
+        path: { provider: provider.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
     invalidate,
     onSuccess: (r) => {
       toast.add({

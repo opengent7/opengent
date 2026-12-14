@@ -143,8 +143,12 @@ export function InstanceClassDialog({
         default: v.default,
       };
       return initial
-        ? api.instanceClasses.update({ path: { class: initial.id }, body })
-        : api.instanceClasses.create({ body });
+        ? api.instanceClasses.update({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { class: initial.id },
+            body,
+          })
+        : api.instanceClasses.create({ headers: { "X-OpenGent-Tenant": tenant }, body });
     },
     invalidate: [configKeys.classes(tenant)],
     success: initial ? t("config:classes.updated") : t("config:classes.created"),

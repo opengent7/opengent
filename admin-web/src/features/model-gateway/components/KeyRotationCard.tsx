@@ -55,7 +55,10 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
 
   const rotate = useApiMutation({
     mutationFn: () =>
-      api.modelGateway.rotateProviderInferenceKey({ path: { provider: provider.id } }),
+      api.modelGateway.rotateProviderInferenceKey({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: provider.id },
+      }),
     success: t("modelGateway:keyRotation.accepted", { name: provider.name }),
     toastError: false,
     onSuccess: (o) => {

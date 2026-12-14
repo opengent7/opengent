@@ -60,7 +60,10 @@ export function InstanceSnapshotsCard({
 
   const remove = async (snap: Snapshot) => {
     try {
-      await api.snapshots.deleteInstance({ path: { instance: instance.id, snapshot: snap.id } });
+      await api.snapshots.deleteInstance({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { instance: instance.id, snapshot: snap.id },
+      });
       toast.add({ type: "success", title: t("instances:snapshots.delete.done") });
     } catch (err) {
       toast.add({ type: "error", title: errorMessage(err) });

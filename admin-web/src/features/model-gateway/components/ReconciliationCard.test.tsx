@@ -154,6 +154,7 @@ it("reads only when asked and shows the counts and differences", async () => {
   expect(within(counts).getByText("OpenGent 缺失").nextSibling).toHaveTextContent("2");
   expect(within(counts).getByText("未计费的失败尝试").nextSibling).toHaveTextContent("4");
   expect(read).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
     path: { provider: "mgw_napi" },
     query: { from: "2026-10-25", to: "2026-10-25" },
   });

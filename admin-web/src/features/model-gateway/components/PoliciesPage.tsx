@@ -88,7 +88,11 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
 
   const toggleMutation = useApiMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      api.modelGatewayPolicies.update({ path: { policy: id }, body: { enabled } }),
+      api.modelGatewayPolicies.update({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { policy: id },
+        body: { enabled },
+      }),
     invalidate: [modelGatewayKeys.policies(tenant)],
     success: (_, vars) =>
       t(
@@ -99,7 +103,11 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   });
 
   const deleteMutation = useApiMutation({
-    mutationFn: (id: string) => api.modelGatewayPolicies.delete({ path: { policy: id } }),
+    mutationFn: (id: string) =>
+      api.modelGatewayPolicies.delete({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { policy: id },
+      }),
     invalidate: [modelGatewayKeys.policies(tenant)],
     success: () => t("modelGateway:policies.toast.deleted"),
     onSuccess: () => setDeleting(null),
@@ -326,6 +334,7 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
 
       {simOpen ? (
         <PolicySimulatorSheet
+          tenant={tenant}
           canManage={canManage}
           projects={projects}
           routeGroups={routeGroups}

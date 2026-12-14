@@ -107,7 +107,10 @@ it("lists only the masked label, provider and status of each backend account", a
   expect(screen.getByText(/只显示前 500 个/)).toBeInTheDocument();
   expect(screen.getByText(/后端版本 v8\.0\.36/)).toBeInTheDocument();
   expect(screen.getByText(/后端版本与锁定版本不同/)).toBeInTheDocument();
-  expect(read).toHaveBeenCalledWith({ path: { provider: "mgw_cpa" } });
+  expect(read).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_cpa" },
+  });
 });
 
 it("shows the empty state and a failed read's class", async () => {

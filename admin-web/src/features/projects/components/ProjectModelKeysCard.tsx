@@ -43,7 +43,11 @@ export function ProjectModelKeysCard({
   }, [dirty, onDirtyChange]);
   const save = useApiMutation({
     mutationFn: () =>
-      api.projects.update({ path: { project: project.id }, body: { model_key_issuers: value } }),
+      api.projects.update({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { project: project.id },
+        body: { model_key_issuers: value },
+      }),
     invalidate: [projectKeys.detail(tenant, project.id), projectKeys.list(tenant)],
     success: t("projects:updated"),
     toastError: false,

@@ -45,7 +45,11 @@ export function WaiveScanDialog({ tenant, build, blocking, onClose }: WaiveScanD
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { reason: "" } });
   const waive = useApiMutation({
     mutationFn: (v: Values) =>
-      api.customImages.waiveBuildScan({ path: { build: build.id }, body: { reason: v.reason } }),
+      api.customImages.waiveBuildScan({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { build: build.id },
+        body: { reason: v.reason },
+      }),
     invalidate: [
       customImageKeys.build(tenant, build.id),
       customImageKeys.builds(tenant, build.custom_image_id),

@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
+import { api, ApiError } from "~/api/client";
+import { toast } from "~/components/ui/toast";
 import type { TenantAccess } from "~/features/access/permissions";
 import { AgentsPage } from "~/features/agents/components/AgentsPage";
 import { Route as AgentsRoute } from "~/routes/_app/t/$tenantSlug/agents";
@@ -257,6 +258,7 @@ describe("AgentsPage (tenant)", () => {
     await user.click(await screen.findByRole("option", { name: /0\.5\.0/ }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { agent: "qwen-code" },
         body: { pinned_version: "0.5.0" },
       }),
@@ -285,6 +287,7 @@ describe("AgentsPage (tenant)", () => {
     await user.click(codexSwitch);
     await waitFor(() =>
       expect(updateProvider).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "codex" },
         body: { enabled: false },
       }),
@@ -324,6 +327,7 @@ describe("AgentsPage (tenant)", () => {
     await user.click(await screen.findByRole("option", { name: i18n.t("agents:channels.beta") }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { agent: "claude-code" },
         body: { channel: "beta" },
       }),
@@ -366,6 +370,7 @@ describe("AgentsPage (tenant)", () => {
     );
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { agent: "qwen-code" },
         body: { version_range: ">=0.5.0 <1.0.0" },
       }),
@@ -382,6 +387,7 @@ describe("AgentsPage (tenant)", () => {
     );
     await waitFor(() =>
       expect(update).toHaveBeenLastCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { agent: "qwen-code" },
         body: { upgrade_policy: "follow_latest" },
       }),
@@ -394,6 +400,34 @@ describe("AgentsPage (tenant)", () => {
     await user.click(
       within(confirm).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
     );
-    await waitFor(() => expect(upgradeAll).toHaveBeenCalledWith({ path: { agent: "qwen-code" } }));
+    await waitFor(() =>
+      expect(upgradeAll).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { agent: "qwen-code" },
+      }),
+    );
+  });
+
+  it("shows batch upgrade errors inside the open confirm dialog without firing a duplicate toast", async () => {
+    mockApi({ platform_range: ">=0.5.0", upgrade_policy: "keep", effective_source: "version" });
+    vi.spyOn(api.agents, "upgradeTenantInstances").mockRejectedValue(
+      new ApiError(500, "INTERNAL", "upgrade failed", {}, "req_upgrade_fail"),
+    );
+    const addToast = vi.spyOn(toast, "add");
+    setup();
+    const user = await openVersions("Qwen Code");
+    const drawer = await screen.findByTestId("agent-versions-qwen-code");
+
+    await user.click(
+      within(drawer).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
+    );
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(
+      within(confirm).getByRole("button", { name: i18n.t("agents:tenant.upgradeInstances") }),
+    );
+
+    const alert = await within(confirm).findByRole("alert");
+    expect(alert).toHaveTextContent("req_upgrade_fail");
+    expect(addToast).not.toHaveBeenCalled();
   });
 });

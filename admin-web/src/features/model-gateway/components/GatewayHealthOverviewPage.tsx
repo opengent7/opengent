@@ -148,6 +148,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
       health: RouteGroupHealth;
     }) =>
       api.modelRouteGroups.resetCooldown({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: routeGroupId },
         body: {
           ...(health.revision_id ? { expected_revision_id: health.revision_id } : {}),

@@ -117,6 +117,7 @@ it("renders the Dockerfile preview while editing and creates a tenant image", as
   await user.click(screen.getByRole("button", { name: "创建" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: {
         key: "java-21",
         name: "Java 21",
@@ -173,6 +174,7 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
   await user.click(screen.getByRole("button", { name: "创建" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({ project_id: "prj_1", spec: { version: 1 } }),
     }),
   );
@@ -197,6 +199,7 @@ it("creates a spec v2 custom image when selecting specific Runtime providers", a
 
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         key: "runtime-codex",
         spec: { version: 2, providers: ["codex"] },

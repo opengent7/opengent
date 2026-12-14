@@ -153,6 +153,7 @@ describe("ProviderRequestsSection", () => {
 
     expect(await screen.findByText("Need Antigravity CLI for repo reviews")).toBeVisible();
     expect(listRequests).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       query: { status: "pending", page_size: 50 },
     });
 
@@ -177,6 +178,7 @@ describe("ProviderRequestsSection", () => {
     );
     await waitFor(() =>
       expect(listRequests).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         query: { page_size: 50 },
       }),
     );
@@ -227,6 +229,7 @@ describe("ProviderRequestsSection", () => {
 
     await waitFor(() =>
       expect(approve).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { provider_request: "pvq_personal_1" },
         body: {
           apply_egress_preset: true,
@@ -274,6 +277,7 @@ describe("ProviderRequestsSection", () => {
 
     await waitFor(() =>
       expect(approve).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { provider_request: "pvq_personal_1" },
         body: { apply_egress_preset: false },
       }),
@@ -305,6 +309,7 @@ describe("ProviderRequestsSection", () => {
 
     await waitFor(() =>
       expect(approve).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { provider_request: "pvq_acp_1" },
         body: {},
       }),
@@ -342,6 +347,7 @@ describe("ProviderRequestsSection", () => {
     await user.click(submitBtn);
     await waitFor(() =>
       expect(reject).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { provider_request: "pvq_personal_1" },
         body: { reason: "Only gateway providers are allowed" },
       }),

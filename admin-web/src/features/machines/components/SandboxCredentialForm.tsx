@@ -39,6 +39,7 @@ export function SandboxCredentialForm({
   const save = useApiMutation({
     mutationFn: () =>
       api.targets.setSandboxCredential({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { target: targetId },
         body: { api_key: apiKey.trim() },
       }),

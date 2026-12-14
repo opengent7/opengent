@@ -129,6 +129,7 @@ function ProjectLlmBudgetForm({
         throw new Error(t("projects:llmBudget.invalidNumber"));
       }
       return api.projects.updateLlmBudget({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project: projectId },
         body: {
           budget_usd_daily: d,

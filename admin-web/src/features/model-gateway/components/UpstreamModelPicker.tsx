@@ -16,17 +16,21 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatNumber } from "~/lib/format";
 
 type UpstreamModelPickerProps = {
+  tenant: string;
   provider: GatewayProvider;
   onPick: (model: UpstreamModel) => void;
 };
 
-export function UpstreamModelPicker({ provider, onPick }: UpstreamModelPickerProps) {
+export function UpstreamModelPicker({ tenant, provider, onPick }: UpstreamModelPickerProps) {
   const { t } = useTranslation("modelGateway");
   const [result, setResult] = useState<UpstreamModelList | null>(null);
   const [filter, setFilter] = useState("");
   const fetchModels = useApiMutation({
     mutationFn: () =>
-      api.modelGateway.listProviderUpstreamModels({ path: { provider: provider.id } }),
+      api.modelGateway.listProviderUpstreamModels({
+        path: { provider: provider.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
     error: (err) => gatewayErrorMessage(err, "upstreamModels"),
     onSuccess: (r) => {
       setResult(r);

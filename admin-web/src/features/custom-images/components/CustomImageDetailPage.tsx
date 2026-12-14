@@ -190,7 +190,11 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
   const projectName =
     projects.data?.find((p) => p.id === image.project_id)?.name ?? image.project_id ?? "";
   const remove = useApiMutation({
-    mutationFn: () => api.customImages.delete({ path: { custom_image: image.id } }),
+    mutationFn: () =>
+      api.customImages.delete({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { custom_image: image.id },
+      }),
     invalidate: [customImageKeys.lists(tenant)],
     success: t("customImages:deleted"),
     toastError: false,

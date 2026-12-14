@@ -26,7 +26,11 @@ export function ManagementScopeStatus({ tenant, provider: p }: ManagementScopeSt
   const { t } = useTranslation("modelGateway");
   const { formatDateTime } = useTimeZoneFormats();
   const recheck = useApiMutation({
-    mutationFn: () => api.modelGateway.checkProviderManagement({ path: { provider: p.id } }),
+    mutationFn: () =>
+      api.modelGateway.checkProviderManagement({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: p.id },
+      }),
     invalidate: [modelGatewayKeys.provider(tenant, p.id), modelGatewayKeys.providers(tenant)],
     success: t("managementScope.rechecked"),
     error: (err) => gatewayErrorMessage(err, "managementCheck"),

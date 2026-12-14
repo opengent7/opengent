@@ -288,6 +288,7 @@ describe("TenantProvidersSection", () => {
     await user.click(codexSwitch);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "codex" },
         body: { enabled: false },
       }),
@@ -300,6 +301,7 @@ describe("TenantProvidersSection", () => {
     await user.click(qwenSwitch);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "acpRegistry" },
         body: { acp_key: "qwen-code", enabled: true },
       }),
@@ -350,6 +352,7 @@ describe("TenantProvidersSection", () => {
     await user.click(openCodeSwitch);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "opencode" },
         body: { enabled: true },
       }),
@@ -373,6 +376,7 @@ describe("TenantProvidersSection", () => {
     );
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "opencode" },
         body: { route_protocol_override: "chat" },
       }),
@@ -389,6 +393,7 @@ describe("TenantProvidersSection", () => {
     );
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "opencode" },
         body: { route_protocol_override: "" },
       }),
@@ -430,6 +435,7 @@ describe("TenantProvidersSection", () => {
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "claudeAgent" },
         body: { default_model: "claude-sonnet" },
       }),
@@ -441,6 +447,7 @@ describe("TenantProvidersSection", () => {
     await user.click(clearBtn);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "claudeAgent" },
         body: { default_model: "" },
       }),
@@ -464,6 +471,7 @@ describe("TenantProvidersSection", () => {
     );
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "claudeAgent" },
         body: { default_model: "my-custom-slug" },
       }),
@@ -553,6 +561,7 @@ describe("TenantProvidersSection", () => {
     );
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "codex" },
         body: { default_model: "gpt-5.4" },
       }),
@@ -564,6 +573,7 @@ describe("TenantProvidersSection", () => {
     await user.click(clearBtn);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "codex" },
         body: { default_model: "" },
       }),
@@ -651,6 +661,7 @@ describe("TenantProvidersSection", () => {
     await user.click(agySwitch);
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { driver: "antigravity" },
         body: { enabled: true },
       }),

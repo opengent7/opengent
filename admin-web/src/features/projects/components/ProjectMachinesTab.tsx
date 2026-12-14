@@ -99,6 +99,7 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
               ? [...x.project_ids, project.id]
               : x.project_ids.filter((id) => id !== project.id);
             return api.targets.setVisibility({
+              headers: { "X-OpenGent-Tenant": tenant },
               path: { target: x.id },
               body: { mode: "projects", project_ids: ids },
             });

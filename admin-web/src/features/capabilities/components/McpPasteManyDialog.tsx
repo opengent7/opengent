@@ -202,6 +202,7 @@ export function McpPasteManyDialog({
         try {
           if (p.server.kind === "remote" && deliveryMode === "gateway") {
             await api.mcpServers.createGateway({
+              headers: { "X-OpenGent-Tenant": tenant },
               body: {
                 scope,
                 project_id: projectId,
@@ -218,6 +219,7 @@ export function McpPasteManyDialog({
             });
           } else {
             await api.mcpServers.create({
+              headers: { "X-OpenGent-Tenant": tenant },
               body: {
                 scope,
                 project_id: projectId,

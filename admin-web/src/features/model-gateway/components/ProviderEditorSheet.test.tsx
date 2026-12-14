@@ -227,6 +227,7 @@ describe("ProviderEditorSheet", () => {
     await user.click(confirmButtons[confirmButtons.length - 1]!);
     await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
     expect(del.mock.calls[0]![0]).toEqual({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: CREATED_PROVIDER.id, account: "mga_1" },
     });
   });
@@ -822,6 +823,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0]).toEqual({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: CREATED_PROVIDER.id },
       body: expect.objectContaining({
         chat_base_url: "https://new-relay.example.com/v2",
@@ -846,6 +848,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0]).toEqual({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: CREATED_PROVIDER.id },
       body: expect.objectContaining({
         upstream_provider: "openai",

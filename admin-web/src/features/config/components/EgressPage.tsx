@@ -168,7 +168,11 @@ function Presets({ tenant }: PresetsProps) {
   const query = useQuery(egressPresetsQuery(tenant));
   const toggle = useApiMutation({
     mutationFn: (v: { key: string; enabled: boolean }) =>
-      api.egress.setPreset({ path: { preset: v.key as never }, body: { enabled: v.enabled } }),
+      api.egress.setPreset({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { preset: v.key as never },
+        body: { enabled: v.enabled },
+      }),
     invalidate: [configKeys.egress(tenant)],
     success: (_, v) => (v.enabled ? t("egress.presetEnabled") : t("egress.presetDisabled")),
   });

@@ -92,6 +92,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
       const tools = parseToolsText(toolsText);
       return initial
         ? api.subagents.update({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { subagent: initial.id },
             body: {
               description,
@@ -103,6 +104,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
             },
           })
         : api.subagents.create({
+            headers: { "X-OpenGent-Tenant": tenant },
             body: {
               scope,
               project_id: projectId,

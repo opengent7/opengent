@@ -64,6 +64,7 @@ export const mcpProxyAuditQuery = (
     queryKey: auditKeys.mcpProxy(tenant, opts),
     queryFn: () =>
       api.mcpServers.listMcpProxyRequests({
+        headers: { "X-OpenGent-Tenant": tenant },
         query: {
           status: opts?.status,
           mcp_server_id: opts?.mcpServerId,

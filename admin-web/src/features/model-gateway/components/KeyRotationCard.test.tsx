@@ -109,14 +109,20 @@ it("rotates after confirmation, polls the operation and shows the result", async
   expect(await screen.findByTestId("key-rotation-empty")).toHaveTextContent("还没有轮换过");
 
   await confirmRotation(user);
-  expect(rotate).toHaveBeenCalledWith({ path: { provider: "mgw_napi" } });
+  expect(rotate).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { provider: "mgw_napi" },
+  });
   const latest = await screen.findByTestId("key-rotation-latest");
   expect(within(latest).getByText(/排队中|进行中/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "轮换推理 Key" })).toBeDisabled();
 
   await vi.advanceTimersByTimeAsync(2_100);
   await waitFor(() => expect(within(latest).getByText("成功")).toBeInTheDocument());
-  expect(get).toHaveBeenCalledWith({ path: { operation: "mgo_1" } });
+  expect(get).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { operation: "mgo_1" },
+  });
   expect(get.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(latest).toHaveTextContent("新 Key 已生效");
   expect(latest).toHaveTextContent("旧 Key 没能删除");
@@ -164,7 +170,10 @@ it("keeps watching a rotation still running when the page opens", async () => {
     .mockResolvedValue(op({ status: "failed", error_code: "mystery" }) as never);
   renderCard();
   expect(await screen.findByText(/未知原因（mystery）/)).toBeInTheDocument();
-  expect(get).toHaveBeenCalledWith({ path: { operation: "mgo_1" } });
+  expect(get).toHaveBeenCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
+    path: { operation: "mgo_1" },
+  });
 });
 
 it("shows why the capability is unavailable on a 409", async () => {

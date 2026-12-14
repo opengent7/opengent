@@ -61,6 +61,7 @@ export function BackendCostSyncCard({ tenant, provider }: BackendCostSyncCardPro
   const sync = useApiMutation({
     mutationFn: () =>
       api.modelGateway.syncProviderBackendCosts({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id },
         body: { from: range.from, to: range.to },
       }),

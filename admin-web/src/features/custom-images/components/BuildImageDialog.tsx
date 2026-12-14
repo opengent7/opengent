@@ -55,6 +55,7 @@ export function BuildImageDialog({
   const build = useApiMutation({
     mutationFn: () =>
       api.customImages.build({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
         body: {
           ...(rev !== DEFAULT ? { revision: Number(rev) } : {}),

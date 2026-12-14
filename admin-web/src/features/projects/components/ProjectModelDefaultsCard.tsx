@@ -69,6 +69,7 @@ export function ProjectModelDefaultsCard({
       if (codex.trim()) next.codex = codex.trim();
       if (acp.trim()) next.acp = acp.trim();
       return api.projects.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project: project.id },
         body: { model_gateway_defaults: next },
       });

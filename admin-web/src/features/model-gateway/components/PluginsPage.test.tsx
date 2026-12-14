@@ -138,7 +138,10 @@ it("enables a plugin after confirmation and disables it with a destructive confi
   } as never);
   await user.click(within(dialog).getByRole("button", { name: "启用" }));
   await waitFor(() =>
-    expect(enable).toHaveBeenCalledWith({ path: { plugin: "mgp_00000000000000000000000002" } }),
+    expect(enable).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { plugin: "mgp_00000000000000000000000002" },
+    }),
   );
   await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
 
@@ -150,7 +153,10 @@ it("enables a plugin after confirmation and disables it with a destructive confi
   expect(confirm).toHaveTextContent("停用后新请求不再经过 CLIProxyAPI 的连接（2 个连接）");
   await user.click(within(confirm).getByRole("button", { name: "停用" }));
   await waitFor(() =>
-    expect(disable).toHaveBeenCalledWith({ path: { plugin: "mgp_00000000000000000000000002" } }),
+    expect(disable).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { plugin: "mgp_00000000000000000000000002" },
+    }),
   );
 });
 

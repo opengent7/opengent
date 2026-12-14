@@ -40,7 +40,11 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
   const [replacing, setReplacing] = useState(false);
   const sb = target.sandbox;
   const verify = useApiMutation({
-    mutationFn: () => api.targets.verifySandboxCredential({ path: { target: target.id } }),
+    mutationFn: () =>
+      api.targets.verifySandboxCredential({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { target: target.id },
+      }),
     invalidate: [machineKeys.target(tenant, target.id)],
     success: t("machines:sandbox.verified"),
   });

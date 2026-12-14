@@ -50,7 +50,7 @@ function setup(result: () => Promise<unknown>) {
   });
   render(
     <QueryClientProvider client={client}>
-      <ConnectionTestButton provider={CPA} showResult />
+      <ConnectionTestButton tenant="acme" provider={CPA} showResult />
     </QueryClientProvider>,
   );
   return { test, add };
@@ -64,7 +64,10 @@ it("tests the connection and shows a passing result", async () => {
     checked_at: "2026-10-22T08:00:00Z",
   }));
   await user.click(screen.getByRole("button", { name: "测试连接" }));
-  expect(test).toHaveBeenCalledWith({ path: { provider: "mgw_cpa" } });
+  expect(test).toHaveBeenCalledWith({
+    path: { provider: "mgw_cpa" },
+    headers: { "X-OpenGent-Tenant": "acme" },
+  });
   expect(await screen.findByTestId("connection-test-result")).toHaveTextContent(
     "连接正常（182 毫秒）",
   );

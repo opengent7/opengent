@@ -129,6 +129,7 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
     const run = async () => {
       for (;;) {
         const page = await api.customImages.getBuildLogs({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { build: buildId },
           query: { after_seq: after, limit: PAGE_LIMIT },
           signal,

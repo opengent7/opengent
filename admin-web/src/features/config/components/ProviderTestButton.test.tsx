@@ -30,7 +30,7 @@ function setup(result: () => Promise<unknown>) {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <ProviderTestButton provider={provider} />
+      <ProviderTestButton tenant="acme" provider={provider} />
     </QueryClientProvider>,
   );
   return { test, add };
@@ -51,7 +51,10 @@ it("reports a successful test with its latency", async () => {
       description: "耗时 120 毫秒",
     }),
   );
-  expect(test).toHaveBeenCalledWith({ path: { provider: "mdp_1" } });
+  expect(test).toHaveBeenCalledWith({
+    path: { provider: "mdp_1" },
+    headers: { "X-OpenGent-Tenant": "acme" },
+  });
 });
 
 it("explains a failed test by its class", async () => {

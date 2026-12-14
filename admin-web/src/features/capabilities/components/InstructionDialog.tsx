@@ -61,6 +61,7 @@ export function InstructionDialog({ tenant, projectId, initial, onClose }: Instr
     mutationFn: () =>
       initial
         ? api.instructions.update({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { instruction: initial.id },
             body: {
               description,
@@ -69,6 +70,7 @@ export function InstructionDialog({ tenant, projectId, initial, onClose }: Instr
             },
           })
         : api.instructions.create({
+            headers: { "X-OpenGent-Tenant": tenant },
             body: {
               scope,
               project_id: projectId,

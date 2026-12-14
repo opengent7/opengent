@@ -64,6 +64,7 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   const setRole = useApiMutation({
     mutationFn: (v: { user: string; role: Role }) =>
       api.projects.updateMember({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project: project.id, user: v.user },
         body: { role: v.role },
       }),
@@ -72,7 +73,10 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   });
   const remove = useApiMutation({
     mutationFn: (user: string) =>
-      api.projects.removeMember({ path: { project: project.id, user } }),
+      api.projects.removeMember({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { project: project.id, user },
+      }),
     invalidate,
     success: t("projects:members.removed"),
   });

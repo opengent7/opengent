@@ -147,7 +147,10 @@ it("lets a tenant admin approve a pending revision after confirming", async () =
   const dialog = await screen.findByRole("alertdialog");
   await user.click(within(dialog).getByRole("button", { name: "批准" }));
   await waitFor(() =>
-    expect(approve).toHaveBeenCalledWith({ path: { custom_image: "cim_p", revision: 2 } }),
+    expect(approve).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { custom_image: "cim_p", revision: 2 },
+    }),
   );
   await waitFor(() => expect(screen.queryByText("待审批")).not.toBeInTheDocument());
 });
@@ -169,6 +172,7 @@ it("requires a reason to reject", async () => {
   await user.click(within(dialog).getByRole("button", { name: "驳回" }));
   await waitFor(() =>
     expect(reject).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { custom_image: "cim_p", revision: 2 },
       body: { reason: "uses curl | sh" },
     }),
@@ -215,6 +219,7 @@ describe("publishing", () => {
     await user.click(within(dialog).getByRole("button", { name: "发布" }));
     await waitFor(() =>
       expect(publish).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { custom_image: "cim_p" },
         body: { revision: 1 },
       }),
@@ -244,6 +249,7 @@ describe("publishing", () => {
     await user.click(within(dialog).getByRole("button", { name: "发布" }));
     await waitFor(() =>
       expect(publish).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { custom_image: "cim_p" },
         body: { revision: 1, rollout: "on_next_start" },
       }),
@@ -267,6 +273,7 @@ describe("publishing", () => {
     await user.click(within(dialog).getByRole("button", { name: "发布" }));
     await waitFor(() =>
       expect(publish).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { custom_image: "cim_p" },
         body: { revision: 1 },
       }),
@@ -374,7 +381,10 @@ describe("deprecating", () => {
     expect(dialog).toHaveTextContent("已在使用的实例不受影响");
     await user.click(within(dialog).getByRole("button", { name: "弃用" }));
     await waitFor(() =>
-      expect(deprecate).toHaveBeenCalledWith({ path: { custom_image: "cim_p" } }),
+      expect(deprecate).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { custom_image: "cim_p" },
+      }),
     );
   });
 

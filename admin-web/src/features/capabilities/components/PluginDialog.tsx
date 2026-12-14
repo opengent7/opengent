@@ -41,8 +41,15 @@ export function PluginDialog({ tenant, initial, onClose, onCreated }: PluginDial
   const save = useApiMutation({
     mutationFn: () =>
       initial
-        ? api.agentPlugins.update({ path: { plugin: initial.id }, body: { description } })
-        : api.agentPlugins.create({ body: { name, description, agent, mode } }),
+        ? api.agentPlugins.update({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { plugin: initial.id },
+            body: { description },
+          })
+        : api.agentPlugins.create({
+            headers: { "X-OpenGent-Tenant": tenant },
+            body: { name, description, agent, mode },
+          }),
     invalidate: [capKeys.all(tenant)],
     success: initial ? t("capabilities:plugin.updated") : t("capabilities:plugin.created"),
     onSuccess: (p) => {

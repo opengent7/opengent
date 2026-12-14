@@ -308,6 +308,7 @@ export function McpRemoteFields({
                       onDiscoveringOAuthChange(true);
                       try {
                         const res = await api.mcpServers.discoverOAuth({
+                          headers: { "X-OpenGent-Tenant": tenant },
                           path: { mcp_server: initial.id },
                         });
                         if (res.issuer_url) onOauthIssuerUrlChange(res.issuer_url);

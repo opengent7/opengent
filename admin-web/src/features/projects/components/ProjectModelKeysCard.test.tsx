@@ -58,6 +58,7 @@ it("follows the tenant policy by default and saves an override", async () => {
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { project: "prj_web" },
       body: { model_key_issuers: "all_members" },
     }),

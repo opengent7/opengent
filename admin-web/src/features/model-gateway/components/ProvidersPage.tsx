@@ -175,6 +175,7 @@ function ProvidersTable({
   const toggleProvider = useApiMutation({
     mutationFn: ({ provider, active }: { provider: GatewayProvider; active: boolean }) =>
       api.modelGateway.updateProvider({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id },
         body: { status: active ? "active" : "disabled" },
       }),
@@ -479,7 +480,11 @@ type ProviderRowActionsProps = {
 function ProviderRowActions({ tenant, provider, onEdit, onDelete }: ProviderRowActionsProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const test = useApiMutation({
-    mutationFn: () => api.modelGateway.testProvider({ path: { provider: provider.id } }),
+    mutationFn: () =>
+      api.modelGateway.testProvider({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: provider.id },
+      }),
     error: (err) => gatewayErrorMessage(err, "providerTest"),
     onSuccess: (r) => {
       toast.add({

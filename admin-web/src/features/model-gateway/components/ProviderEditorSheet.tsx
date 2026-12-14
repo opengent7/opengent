@@ -446,6 +446,7 @@ function NativeProviderEditor({
         return editing && orig ? "" : undefined;
       };
       return api.modelGateway.detectProtocols({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           provider_id: initial?.id,
           upstream_provider: effectiveCloudProvider || undefined,
@@ -510,6 +511,7 @@ function NativeProviderEditor({
         return editing && orig ? "" : undefined;
       };
       return api.modelGateway.fetchUpstreamModels({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           provider_id: initial?.id,
           upstream_provider: effectiveCloudProvider || undefined,
@@ -781,6 +783,7 @@ function NativeProviderEditor({
         });
 
         const created = await api.modelGateway.createProvider({
+          headers: { "X-OpenGent-Tenant": tenant },
           body: {
             plugin_key: "opengent",
             conversion: "opengent",
@@ -832,6 +835,7 @@ function NativeProviderEditor({
             protocols: m.protocols,
           }));
           await runAutoPublishRoutes({
+            tenant,
             created,
             targets,
             invalidateRouteGroups: () => {
@@ -853,6 +857,7 @@ function NativeProviderEditor({
       const upstreamChanged =
         editUpstreamProvider !== "" && editUpstreamProvider !== (initial.upstream_provider ?? "");
       const updated = await api.modelGateway.updateProvider({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: initial.id },
         body: {
           name: trimmedName,
@@ -1027,7 +1032,7 @@ function NativeProviderEditor({
       try {
         return await api.modelGateway.refreshAccountUsage({
           path: { account: accountId },
-          headers: { "Idempotency-Key": crypto.randomUUID() },
+          headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
         });
       } finally {
         setRefreshingUsageAccountId(null);

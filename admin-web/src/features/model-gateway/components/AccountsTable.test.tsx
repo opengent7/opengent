@@ -94,6 +94,7 @@ it("validates the account form and never shows the API key after saving", async 
 
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: NATIVE.id },
       body: {
         account_label: "主账号",
@@ -122,6 +123,7 @@ it("rotates a key with a write-only input that starts empty", async () => {
   await user.click(dialog.getByRole("button", { name: "轮换 Key" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: NATIVE.id, account: ACCOUNT.id },
       body: { api_key: "sk-new-9999" },
     }),
@@ -167,6 +169,7 @@ it("sets account limits, validates them and shows them in the list", async () =>
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: NATIVE.id },
       body: {
         account_label: "主账号",
@@ -191,6 +194,7 @@ it("edits limits as a whole: an empty field goes back to the platform default", 
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: NATIVE.id, account: ACCOUNT.id },
       body: { account_label: "主账号", status: "active", limits: { max_rpm: 0 } },
     }),

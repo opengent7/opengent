@@ -36,32 +36,64 @@ export function CapabilityMenu({ tenant, kind, item, actions, canBlock }: Capabi
   const setStatus = useApiMutation<Status, unknown>({
     mutationFn: (status: Status): Promise<unknown> => {
       if (kind === "skill")
-        return api.skills.update({ path: { skill: item.id }, body: { status } });
+        return api.skills.update({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { skill: item.id },
+          body: { status },
+        });
       if (kind === "mcp")
-        return api.mcpServers.update({ path: { mcp_server: item.id }, body: { status } });
+        return api.mcpServers.update({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { mcp_server: item.id },
+          body: { status },
+        });
       if (kind === "instruction")
         return api.instructions.update({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { instruction: item.id },
           body: { status: status === "blocked" ? "disabled" : status },
         });
       if (kind === "subagent")
         return api.subagents.update({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { subagent: item.id },
           body: { status: status === "blocked" ? "disabled" : status },
         });
-      return api.agentPlugins.update({ path: { plugin: item.id }, body: { status } });
+      return api.agentPlugins.update({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { plugin: item.id },
+        body: { status },
+      });
     },
     invalidate,
     success: (_, s) => t(`capabilities:statusChanged.${s}`, { name: item.name }),
   });
   const remove = useApiMutation<void, unknown>({
     mutationFn: (): Promise<unknown> => {
-      if (kind === "skill") return api.skills.delete({ path: { skill: item.id } });
-      if (kind === "mcp") return api.mcpServers.delete({ path: { mcp_server: item.id } });
+      if (kind === "skill")
+        return api.skills.delete({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { skill: item.id },
+        });
+      if (kind === "mcp")
+        return api.mcpServers.delete({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { mcp_server: item.id },
+        });
       if (kind === "instruction")
-        return api.instructions.delete({ path: { instruction: item.id } });
-      if (kind === "subagent") return api.subagents.delete({ path: { subagent: item.id } });
-      return api.agentPlugins.delete({ path: { plugin: item.id } });
+        return api.instructions.delete({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { instruction: item.id },
+        });
+      if (kind === "subagent")
+        return api.subagents.delete({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { subagent: item.id },
+        });
+      return api.agentPlugins.delete({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { plugin: item.id },
+      });
     },
     invalidate,
     success: t("capabilities:deleted"),

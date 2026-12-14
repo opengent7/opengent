@@ -163,6 +163,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     await screen.findByText("ins_beta");
     await waitFor(() => expect(router.state.location.searchStr).toContain("mcp_cursor=tok_next"));
     expect(listSpy).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       query: {
         status: undefined,
         mcp_server_id: undefined,
@@ -203,6 +204,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     );
     await screen.findByText("ins_deep");
     expect(listSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       query: {
         status: "denied",
         mcp_server_id: "mcp_linear",
@@ -249,6 +251,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     await screen.findByText("ins_first_page");
     await waitFor(() => expect(router.state.location.searchStr).not.toContain("mcp_cursor="));
     expect(listSpy).toHaveBeenLastCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       query: {
         status: undefined,
         mcp_server_id: undefined,

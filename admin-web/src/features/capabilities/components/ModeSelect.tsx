@@ -24,6 +24,7 @@ export function ModeSelect({ tenant, kind, id, name, value, options, projectId }
   const set = useApiMutation({
     mutationFn: (mode: Mode) =>
       api.capabilities.setAssignment({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: { capability_type: kind, capability_id: id, mode, project_id: projectId },
       }),
     invalidate: [capKeys.all(tenant), instanceKeys.all(tenant)],

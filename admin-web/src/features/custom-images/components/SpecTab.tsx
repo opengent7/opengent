@@ -122,6 +122,7 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
   const save = useApiMutation({
     mutationFn: (v: Values) =>
       api.customImages.createRevision({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
         body: { spec: toSpec(v.spec) },
       }),

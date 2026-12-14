@@ -52,6 +52,7 @@ export function EgressRequestDialog({
   const submit = useApiMutation({
     mutationFn: () =>
       api.egress.createRuleRequest({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           project_id: projectId,
           domain: kind === "domain" ? target.trim() : undefined,

@@ -262,7 +262,10 @@ export function ExternalConnectorEditor({
 
   const enablePluginMutation = useApiMutation({
     mutationFn: (pluginId: string) =>
-      api.modelGatewayPlugins.enable({ path: { plugin: pluginId } }),
+      api.modelGatewayPlugins.enable({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { plugin: pluginId },
+      }),
     invalidate: [modelGatewayKeys.plugins(tenant), modelGatewayKeys.providers(tenant)],
     success: t("modelGateway:pluginCatalog.toast.enabled", {
       name: t(`modelGateway:plugins.${pluginKey}`),
@@ -300,6 +303,7 @@ export function ExternalConnectorEditor({
           | "external_scope_ref";
         const changed = (k: UrlField) => (v[k] !== initial[k] ? v[k] : undefined);
         return api.modelGateway.updateProvider({
+          headers: { "X-OpenGent-Tenant": tenant },
           path: { provider: initial.id },
           body: {
             plugin_key: v.plugin_key !== initial.plugin_key ? v.plugin_key : undefined,
@@ -342,6 +346,7 @@ export function ExternalConnectorEditor({
         });
       }
       return api.modelGateway.createProvider({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           plugin_key: v.plugin_key,
           conversion: v.conversion,

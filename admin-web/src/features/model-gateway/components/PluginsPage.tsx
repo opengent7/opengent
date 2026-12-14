@@ -99,8 +99,14 @@ function PluginCard({ tenant, plugin, onAddConnector, compact }: PluginCardProps
   const toggle = useApiMutation({
     mutationFn: (action: "enable" | "disable") =>
       action === "enable"
-        ? api.modelGatewayPlugins.enable({ path: { plugin: plugin.id } })
-        : api.modelGatewayPlugins.disable({ path: { plugin: plugin.id } }),
+        ? api.modelGatewayPlugins.enable({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { plugin: plugin.id },
+          })
+        : api.modelGatewayPlugins.disable({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { plugin: plugin.id },
+          }),
     invalidate: [modelGatewayKeys.plugins(tenant), modelGatewayKeys.providers(tenant)],
     success: (_, action) =>
       t(action === "enable" ? "pluginCatalog.toast.enabled" : "pluginCatalog.toast.disabled", {

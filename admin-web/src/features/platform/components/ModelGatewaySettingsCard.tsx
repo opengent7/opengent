@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
@@ -148,9 +149,10 @@ function SettingsForm({ settings }: { settings: Settings }) {
       <SettingsCardForm
         canSave={dirty && maxBytesValid && retentionDaysValid}
         saving={save.isPending}
-        error={save.error}
+        error={confirmDisableSubs ? null : save.error}
         onSave={() => {
           if (disablingSubscriptionProviders) {
+            save.reset();
             setConfirmDisableSubs(true);
             return;
           }
@@ -315,9 +317,13 @@ function SettingsForm({ settings }: { settings: Settings }) {
       </SettingsCardForm>
       <ConfirmDialog
         open={confirmDisableSubs}
-        onOpenChange={setConfirmDisableSubs}
+        onOpenChange={(open) => {
+          setConfirmDisableSubs(open);
+          if (!open) save.reset();
+        }}
         title={t("gatewaySwitches:platformSettings.disableSubscriptionProvidersTitle")}
         description={t("gatewaySwitches:platformSettings.disableSubscriptionProvidersWarning")}
+        error={save.error ? <ErrorAlert error={save.error} /> : null}
         confirmLabel={t("gatewaySwitches:platformSettings.confirmDisableSubscriptionProviders")}
         destructive
         onConfirm={() => save.mutateAsync()}

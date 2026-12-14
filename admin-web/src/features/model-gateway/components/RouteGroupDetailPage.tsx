@@ -156,6 +156,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
   const publish = useApiMutation({
     mutationFn: () =>
       api.modelRouteGroups.publish({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: g.id },
         body: { expected_version: g.draft_version },
       }),
@@ -166,6 +167,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
   const toggle = useApiMutation({
     mutationFn: () =>
       api.modelRouteGroups.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: g.id },
         body: {
           status: disabled ? (g.published_revision_id ? "published" : "draft") : "disabled",

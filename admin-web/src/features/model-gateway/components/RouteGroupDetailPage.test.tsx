@@ -183,6 +183,7 @@ it("shows read-only member overview, opens RouteGroupEditorSheet to reorder and 
 
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_1" },
       body: expect.objectContaining({
         expected_version: 3,
@@ -227,6 +228,7 @@ it("shows read-only member overview, opens RouteGroupEditorSheet to reorder and 
     await confirm.findByText("草稿在你打开后已被修改，已重新加载最新草稿。请确认成员后重新发布。"),
   ).toBeVisible();
   expect(publish).toHaveBeenLastCalledWith({
+    headers: { "X-OpenGent-Tenant": "acme" },
     path: { route_group: "mrg_1" },
     body: { expected_version: 4 },
   });

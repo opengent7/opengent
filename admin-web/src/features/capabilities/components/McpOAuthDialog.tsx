@@ -40,7 +40,11 @@ export function McpOAuthDialog({ tenant, mcp, onClose }: McpOAuthDialogProps) {
   const statusQuery = useQuery(mcpOAuthStatusQuery(tenant, mcp.id));
 
   const authorize = useMutation({
-    mutationFn: () => api.mcpServers.authorizeOAuth({ path: { mcp_server: mcp.id } }),
+    mutationFn: () =>
+      api.mcpServers.authorizeOAuth({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { mcp_server: mcp.id },
+      }),
     onSuccess: (res) => {
       const safeUrl = safeHttpsUrl(res.authorization_url);
       if (!safeUrl) {
@@ -55,7 +59,11 @@ export function McpOAuthDialog({ tenant, mcp, onClose }: McpOAuthDialogProps) {
   });
 
   const revoke = useMutation({
-    mutationFn: () => api.mcpServers.revokeOAuthToken({ path: { mcp_server: mcp.id } }),
+    mutationFn: () =>
+      api.mcpServers.revokeOAuthToken({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { mcp_server: mcp.id },
+      }),
     onSuccess: () => {
       toast.add({ type: "success", title: t("capabilities:mcp.oauth.revoked") });
       void qc.invalidateQueries({ queryKey: capKeys.mcpOAuth(tenant, mcp.id) });

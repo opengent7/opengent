@@ -83,6 +83,7 @@ describe("ImageVerificationCard", () => {
 
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { custom_image: "cim_proj" },
         body: { verification: { instance_class: "large-4c8g" } },
       }),

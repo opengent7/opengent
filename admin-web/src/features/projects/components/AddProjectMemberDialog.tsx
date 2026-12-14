@@ -62,6 +62,7 @@ export function AddProjectMemberDialog({
   const add = useApiMutation({
     mutationFn: () =>
       api.projects.addMember({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project: projectId },
         body: { user_id: user!.value, role },
       }),

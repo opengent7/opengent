@@ -11,6 +11,7 @@ import { toast } from "~/components/ui/toast";
 import { type Mcp, parseDisabledTools } from "~/features/capabilities/components/mcpDialogTypes";
 
 export function McpDisabledToolsField({
+  tenant,
   initial,
   disabledToolsText,
   onDisabledToolsTextChange,
@@ -22,6 +23,7 @@ export function McpDisabledToolsField({
   onDiscoveredTruncatedChange,
   onError,
 }: {
+  tenant: string;
   initial: Mcp | null;
   disabledToolsText: string;
   onDisabledToolsTextChange: (v: string) => void;
@@ -52,6 +54,7 @@ export function McpDisabledToolsField({
               try {
                 const res = await api.mcpServers.test({
                   path: { mcp_server: initial.id },
+                  headers: { "X-OpenGent-Tenant": tenant },
                 });
                 if (!res.ok) {
                   const reason = res.error_class

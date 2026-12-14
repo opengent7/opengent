@@ -266,6 +266,7 @@ function InlineSecretCreator({
   const createMut = useMutation({
     mutationFn: () =>
       api.secrets.create({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           scope: projectId ? "project" : "tenant",
           project_id: projectId,

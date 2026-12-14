@@ -89,6 +89,7 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   const remove = useApiMutation({
     mutationFn: (vars: { m: CatalogEntry; affectedCount: number }) =>
       api.modelGateway.deleteModelCatalogEntry({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id, model: vars.m.id },
       }),
     invalidate: [

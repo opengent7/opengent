@@ -20,7 +20,11 @@ export function RescanButton({ tenant, build }: RescanButtonProps) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const rescan = useApiMutation({
-    mutationFn: () => api.customImages.rescanBuild({ path: { build: build.id } }),
+    mutationFn: () =>
+      api.customImages.rescanBuild({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { build: build.id },
+      }),
     invalidate: [customImageKeys.builds(tenant, build.custom_image_id)],
     success: t("rescan.queued"),
     toastError: false,

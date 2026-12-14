@@ -87,7 +87,10 @@ function AutoGroupsAndDefaultsInner({
   });
 
   const reconcile = useApiMutation({
-    mutationFn: () => api.modelRouteGroups.reconcileModelRouteAutoGroups({}),
+    mutationFn: () =>
+      api.modelRouteGroups.reconcileModelRouteAutoGroups({
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
     invalidate: [
       modelGatewayKeys.routeGroups(tenant),
       modelGatewayKeys.routeGroupDetails(tenant),
@@ -127,7 +130,11 @@ function AutoGroupsAndDefaultsInner({
     ];
   };
 
+  const busy = savePolicy.isPending || reconcile.isPending;
+
   const handleSaveAll = () => {
+    if (busy) return;
+    reconcile.reset();
     const nextDefaults: DefaultModels = {};
     if (claudeCode) nextDefaults.claude_code = claudeCode;
     if (codex) nextDefaults.codex = codex;
@@ -194,7 +201,7 @@ function AutoGroupsAndDefaultsInner({
             </>
           ) : null}
           {autoDirty || defaultsDirty ? (
-            <Button size="sm" disabled={savePolicy.isPending} onClick={handleSaveAll}>
+            <Button size="sm" disabled={busy} onClick={handleSaveAll}>
               {savePolicy.isPending ? <Spinner data-icon="inline-start" /> : null}
               {t("common:actions.save")}
             </Button>
@@ -203,8 +210,12 @@ function AutoGroupsAndDefaultsInner({
             <Button
               variant="outline"
               size="sm"
-              disabled={reconcile.isPending || autoDirty}
-              onClick={() => reconcile.mutate()}
+              disabled={busy || autoDirty}
+              onClick={() => {
+                if (busy) return;
+                savePolicy.reset();
+                reconcile.mutate();
+              }}
             >
               {reconcile.isPending ? (
                 <Spinner data-icon="inline-start" />
@@ -218,9 +229,8 @@ function AutoGroupsAndDefaultsInner({
       </div>
 
       <div className="flex flex-col gap-2 border-t pt-3">
-        {savePolicy.error || reconcile.error ? (
-          <ErrorAlert error={savePolicy.error ?? reconcile.error} />
-        ) : null}
+        {savePolicy.error ? <ErrorAlert error={savePolicy.error} /> : null}
+        {reconcile.error ? <ErrorAlert error={reconcile.error} /> : null}
         <div className="flex flex-col gap-0.5">
           <span className="text-xs font-medium text-foreground">
             {t("modelGateway:defaultModels.title")}

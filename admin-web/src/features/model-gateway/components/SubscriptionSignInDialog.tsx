@@ -108,7 +108,7 @@ function SubscriptionSignInBody({
     mutationFn: (requestedFlow: "device_code" | "oauth_pkce") =>
       api.modelGateway.startDeviceSignin({
         path: { provider: provider.id },
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
         body: {
           flow_kind: requestedFlow,
           tos_accepted: true,
@@ -138,6 +138,7 @@ function SubscriptionSignInBody({
     queryKey: modelGatewayKeys.deviceSignin(tenant, signin?.id ?? ""),
     queryFn: () =>
       api.modelGateway.getDeviceSignin({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { signin: signin!.id },
       }),
     enabled: signin !== null && signin.status === "waiting" && signin.flow_kind === "device_code",
@@ -177,7 +178,7 @@ function SubscriptionSignInBody({
     mutationFn: () =>
       api.modelGateway.completeDeviceSigninCallback({
         path: { signin: activeSignin!.id },
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
         body: { callback_url: callbackUrl.trim() },
       }),
     onSuccess: (res) => {
@@ -191,7 +192,7 @@ function SubscriptionSignInBody({
     mutationFn: () =>
       api.modelGateway.cancelDeviceSignin({
         path: { signin: activeSignin!.id },
-        headers: { "Idempotency-Key": crypto.randomUUID() },
+        headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
       }),
     onSuccess: (res) => {
       setSignin(res);

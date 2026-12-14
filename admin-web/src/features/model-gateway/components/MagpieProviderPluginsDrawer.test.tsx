@@ -162,6 +162,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
 
     await waitFor(() =>
       expect(approveSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { plugin: "mpp_1" },
         body: { tos_ack: true },
       }),
@@ -174,6 +175,7 @@ describe("MagpieProviderPluginsDrawerButton", () => {
 
     await waitFor(() =>
       expect(revokeSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { plugin: "mpp_1" },
         body: { reason: "policy change" },
       }),

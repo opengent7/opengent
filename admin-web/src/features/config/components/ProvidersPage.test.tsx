@@ -278,6 +278,7 @@ describe("config/ProvidersPage legacy notices", () => {
     await user.click(dialog.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0]).toEqual({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: OPENAI_PROVIDER.id },
       body: expect.objectContaining({
         type: "anthropic",

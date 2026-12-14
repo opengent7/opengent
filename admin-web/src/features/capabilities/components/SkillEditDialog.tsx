@@ -48,6 +48,7 @@ export function SkillEditDialog({
   const save = useApiMutation({
     mutationFn: () =>
       api.skills.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { skill: initial.id },
         body: { description, applicable_agents: agents },
       }),

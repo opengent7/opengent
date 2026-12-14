@@ -39,6 +39,7 @@ const MAX_MESSAGE_CHARS = 10_000_000;
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 type PolicySimulatorSheetProps = {
+  tenant: string;
   canManage: boolean;
   projects: readonly Project[];
   routeGroups: readonly RouteGroup[];
@@ -51,6 +52,7 @@ type SimulationView =
   | { kind: "policyOnly"; data: EvaluatePoliciesResponse };
 
 export function PolicySimulatorSheet({
+  tenant,
   canManage,
   projects,
   routeGroups,
@@ -89,6 +91,7 @@ export function PolicySimulatorSheet({
     }): Promise<SimulationView> => {
       if (payload.modelSlug) {
         const data = await api.modelGatewayPolicies.simulateModelGatewayRouting({
+          headers: { "X-OpenGent-Tenant": tenant },
           body: {
             caller_kind: callerKind,
             protocol,
@@ -110,6 +113,7 @@ export function PolicySimulatorSheet({
         return { kind: "unified", data };
       }
       const data = await api.modelGatewayPolicies.evaluate({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           caller_kind: callerKind,
           protocol,

@@ -73,7 +73,11 @@ function AutoTestForm({ tenant, settings }: AutoTestFormProps) {
   const { t } = useTranslation(["visibilitySwitches", "common", "settings"]);
   const [on, setOn] = useState(settings.auto_test);
   const save = useApiMutation({
-    mutationFn: () => api.modelProviders.updateSettings({ body: { auto_test: on } }),
+    mutationFn: () =>
+      api.modelProviders.updateSettings({
+        headers: { "X-OpenGent-Tenant": tenant },
+        body: { auto_test: on },
+      }),
     invalidate: [configKeys.providerSettings(tenant), configKeys.providers(tenant)],
     success: t("settings:saved"),
   });

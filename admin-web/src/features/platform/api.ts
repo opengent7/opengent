@@ -367,6 +367,7 @@ export function useRolloutMutations() {
         body: { canary_percent: v.canary_percent },
       }),
     invalidate,
+    toastError: false,
   });
   return { create, action, promote };
 }

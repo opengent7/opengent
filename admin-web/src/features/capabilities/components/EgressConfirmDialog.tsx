@@ -35,8 +35,14 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
     queryKey: capKeys.egress(tenant, kind, id),
     queryFn: () =>
       kind === "mcp"
-        ? api.mcpServers.getEgress({ path: { mcp_server: id } })
-        : api.agentPlugins.getEgress({ path: { plugin: id } }),
+        ? api.mcpServers.getEgress({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { mcp_server: id },
+          })
+        : api.agentPlugins.getEgress({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { plugin: id },
+          }),
   });
   const missing = (query.data?.items ?? [])
     .filter((x) => x.status === "missing")
@@ -47,8 +53,16 @@ export function EgressConfirmDialog({ tenant, kind, id, name, onClose }: EgressC
   const allow = useApiMutation({
     mutationFn: () =>
       kind === "mcp"
-        ? api.mcpServers.allowEgress({ path: { mcp_server: id }, body: { domains: chosen } })
-        : api.agentPlugins.allowEgress({ path: { plugin: id }, body: { domains: chosen } }),
+        ? api.mcpServers.allowEgress({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { mcp_server: id },
+            body: { domains: chosen },
+          })
+        : api.agentPlugins.allowEgress({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { plugin: id },
+            body: { domains: chosen },
+          }),
     invalidate: [capKeys.all(tenant), configKeys.egress(tenant)],
     success: t("capabilities:egress.confirmed"),
     onSuccess: onClose,

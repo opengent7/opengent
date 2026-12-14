@@ -78,7 +78,11 @@ export function ImageVerificationCard({
         (value.project_id !== "" && value.owner_id !== "");
   const save = useApiMutation({
     mutationFn: () =>
-      api.customImages.update({ path: { custom_image: image.id }, body: { verification: next } }),
+      api.customImages.update({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { custom_image: image.id },
+        body: { verification: next },
+      }),
     invalidate: [customImageKeys.detail(tenant, image.id)],
     success: t("customImages:saved"),
     toastError: false,

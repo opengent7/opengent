@@ -1,8 +1,9 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
-import { api } from "~/api/client";
+import { api, ApiError } from "~/api/client";
+import { toast } from "~/components/ui/toast";
 import { ModelGatewaySettingsCard } from "~/features/platform/components/ModelGatewaySettingsCard";
 import { tenantKeys } from "~/features/tenants/api";
 import { renderWithQueryClient } from "~/test/render";
@@ -112,4 +113,30 @@ it("requires confirmation before disabling native subscription providers platfor
       body: expect.objectContaining({ allow_subscription_providers: false }),
     }),
   );
+});
+
+it("shows disabling subscription providers failure inside the open confirm dialog without a duplicate toast", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.platform, "getModelGatewaySettings").mockResolvedValue({
+    ...DEFAULTS,
+    allow_subscription_providers: true,
+  });
+  vi.spyOn(api.platform, "updateModelGatewaySettings").mockRejectedValue(
+    new ApiError(500, "INTERNAL", "boom", {}, "req_disable_subs"),
+  );
+  const addToast = vi.spyOn(toast, "add");
+  setup();
+
+  const toggle = await screen.findByRole("switch", {
+    name: "允许租户接入原生订阅账户（ChatGPT / GitHub Copilot）",
+  });
+  await user.click(toggle);
+  await user.click(screen.getByRole("button", { name: "保存" }));
+
+  const dialog = await screen.findByRole("alertdialog");
+  await user.click(within(dialog).getByRole("button", { name: "确认关闭并清除凭据" }));
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert).toHaveTextContent("req_disable_subs");
+  expect(addToast).not.toHaveBeenCalled();
 });

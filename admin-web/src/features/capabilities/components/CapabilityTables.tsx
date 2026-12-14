@@ -341,7 +341,8 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
   const [scanMcp, setScanMcp] = useState<Mcp | null>(null);
   const [testingIds, setTestingIds] = useState<ReadonlySet<string>>(() => new Set());
   const testConnection = useMutation({
-    mutationFn: (m: Mcp) => api.mcpServers.test({ path: { mcp_server: m.id } }),
+    mutationFn: (m: Mcp) =>
+      api.mcpServers.test({ headers: { "X-OpenGent-Tenant": tenant }, path: { mcp_server: m.id } }),
     onMutate: (m) =>
       setTestingIds((prev) => {
         const next = new Set(prev);

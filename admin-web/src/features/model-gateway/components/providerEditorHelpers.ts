@@ -174,13 +174,18 @@ export function computeVertexSyncedUrls(opts: {
 }
 
 export async function runAutoPublishRoutes(opts: {
+  tenant: string;
   created: GatewayProvider;
   targets: AutoPublishModelTarget[];
   invalidateRouteGroups: () => void;
   t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
 }) {
   try {
-    const summary = await autoPublishRouteGroupsForProvider(opts.created, opts.targets);
+    const summary = await autoPublishRouteGroupsForProvider(
+      opts.tenant,
+      opts.created,
+      opts.targets,
+    );
     opts.invalidateRouteGroups();
     if (summary.created > 0 || summary.updated > 0) {
       toast.add({
@@ -248,6 +253,7 @@ export async function syncProviderCatalogModels(opts: {
         if (m.selected !== m.existingEntry.enabled || protosChanged) {
           catalogAttempted = true;
           await api.modelGateway.updateModelCatalogEntry({
+            headers: { "X-OpenGent-Tenant": opts.tenant },
             path: { provider: opts.providerId, model: m.existingEntry.id },
             body: {
               enabled: m.selected,
@@ -261,6 +267,7 @@ export async function syncProviderCatalogModels(opts: {
         catalogAttempted = true;
         try {
           await api.modelGateway.createModelCatalogEntry({
+            headers: { "X-OpenGent-Tenant": opts.tenant },
             path: { provider: opts.providerId },
             body: {
               backend_model: m.id,
@@ -295,6 +302,7 @@ export async function syncProviderCatalogModels(opts: {
               JSON.stringify([...desiredProtos].sort());
             if (!existing.enabled || !sameProtos) {
               await api.modelGateway.updateModelCatalogEntry({
+                headers: { "X-OpenGent-Tenant": opts.tenant },
                 path: { provider: opts.providerId, model: existing.id },
                 body: {
                   enabled: true,

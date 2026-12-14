@@ -12,12 +12,14 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type ConnectionTestButtonProps = {
+  tenant: string;
   provider: GatewayProvider;
   variant?: "ghost" | "outline";
   showResult?: boolean;
 };
 
 export function ConnectionTestButton({
+  tenant,
   provider,
   variant = "outline",
   showResult = false,
@@ -28,7 +30,11 @@ export function ConnectionTestButton({
   );
   const activeResult = result?.providerId === provider.id ? result.data : null;
   const test = useApiMutation({
-    mutationFn: () => api.modelGateway.testProvider({ path: { provider: provider.id } }),
+    mutationFn: () =>
+      api.modelGateway.testProvider({
+        path: { provider: provider.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+      }),
     error: (err) => gatewayErrorMessage(err, "providerTest"),
     onSuccess: (r) => {
       setResult({ providerId: provider.id, data: r });

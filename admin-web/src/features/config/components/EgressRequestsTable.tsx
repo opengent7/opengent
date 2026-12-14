@@ -316,10 +316,12 @@ function DecisionDialog({ tenant, req, kind, projectName, onClose }: DecisionDia
     mutationFn: () =>
       kind === "reject"
         ? api.egress.rejectRuleRequest({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { egress_request: req.id },
             body: { reason: reason.trim() },
           })
         : api.egress.approveRuleRequest({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { egress_request: req.id },
             body: {
               domain: kindOf === "domain" ? target.trim() : undefined,

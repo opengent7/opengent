@@ -15,7 +15,7 @@ export const tenantAgentKeys = {
 export const tenantAgentsQuery = (tenant: string) =>
   queryOptions({
     queryKey: tenantAgentKeys.all(tenant),
-    queryFn: () => api.agents.listTenant(),
+    queryFn: () => api.agents.listTenant({ headers: { "X-OpenGent-Tenant": tenant } }),
   });
 
 export const tenantProviderKeys = {
@@ -25,7 +25,7 @@ export const tenantProviderKeys = {
 export const tenantProvidersQuery = (tenant: string) =>
   queryOptions({
     queryKey: tenantProviderKeys.all(tenant),
-    queryFn: () => api.providers.listTenant(),
+    queryFn: () => api.providers.listTenant({ headers: { "X-OpenGent-Tenant": tenant } }),
   });
 
 export const providerRequestKeys = {
@@ -50,6 +50,7 @@ export const providerRequestsQuery = (
     queryKey: providerRequestKeys.list(tenant, filter, opts?.cursor),
     queryFn: () =>
       api.providers.listRequests({
+        headers: { "X-OpenGent-Tenant": tenant },
         query: {
           ...filter,
           page_size: 50,
@@ -66,6 +67,7 @@ export const providerRequestsPendingCountQuery = (tenant: string) =>
     queryKey: [...providerRequestKeys.all(tenant), "pending-count"] as const,
     queryFn: () =>
       api.providers.listRequests({
+        headers: { "X-OpenGent-Tenant": tenant },
         query: { status: "pending", page_size: 1, include_total: true },
       }),
     select: (data) => data.total ?? data.items.length,

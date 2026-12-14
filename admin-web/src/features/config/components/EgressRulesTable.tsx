@@ -54,7 +54,8 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
   const [sourceFilter, setSourceFilter] = useState<Rule["source"] | undefined>();
   const [scopeFilter, setScopeFilter] = useState<string | undefined>();
   const remove = useApiMutation({
-    mutationFn: (r: Rule) => api.egress.deleteRule({ path: { rule: r.id } }),
+    mutationFn: (r: Rule) =>
+      api.egress.deleteRule({ headers: { "X-OpenGent-Tenant": tenant }, path: { rule: r.id } }),
     invalidate: [configKeys.egress(tenant)],
     success: t("config:egress.ruleDeleted"),
   });

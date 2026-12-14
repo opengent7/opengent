@@ -75,6 +75,7 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const toggleStatus = useApiMutation({
     mutationFn: ({ account, active }: { account: GatewayAccount; active: boolean }) =>
       api.modelGateway.updateAccount({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { provider: provider.id, account: account.id },
         body: { status: active ? "active" : "disabled" },
       }),
@@ -89,7 +90,10 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   });
   const remove = useApiMutation({
     mutationFn: (a: GatewayAccount) =>
-      api.modelGateway.deleteAccount({ path: { provider: provider.id, account: a.id } }),
+      api.modelGateway.deleteAccount({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: provider.id, account: a.id },
+      }),
     invalidate: [
       modelGatewayKeys.accounts(tenant, provider.id),
       modelGatewayKeys.routeGroups(tenant),
@@ -105,7 +109,7 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
       try {
         return await api.modelGateway.refreshAccountUsage({
           path: { account: a.id },
-          headers: { "Idempotency-Key": crypto.randomUUID() },
+          headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
         });
       } finally {
         setRefreshingAccountId(null);

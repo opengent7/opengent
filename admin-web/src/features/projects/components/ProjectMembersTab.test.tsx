@@ -62,6 +62,7 @@ describe("ProjectMembersTab", () => {
     await user.type(search, "nobody");
     await waitFor(() =>
       expect(listMembers).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { project: "prj_1" },
         query: { page_size: 50, q: "nobody" },
       }),

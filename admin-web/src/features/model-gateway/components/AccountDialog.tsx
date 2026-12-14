@@ -128,6 +128,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         if (serviceTokenMode) {
           return api.modelGateway
             .createAccount({
+              headers: { "X-OpenGent-Tenant": tenant },
               path: { provider: providerId },
               body: {
                 account_label: v.account_label,
@@ -145,6 +146,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
             let last: GatewayAccount | null = null;
             for (let i = 0; i < keys.length; i++) {
               last = await api.modelGateway.createAccount({
+                headers: { "X-OpenGent-Tenant": tenant },
                 path: { provider: providerId },
                 body: {
                   account_label: `${v.account_label} #${i + 1}`.slice(0, 100),
@@ -160,6 +162,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         }
         return api.modelGateway
           .createAccount({
+            headers: { "X-OpenGent-Tenant": tenant },
             path: { provider: providerId },
             body: {
               account_label: v.account_label,
@@ -174,6 +177,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
       const path = { provider: providerId, account: account!.id };
       return api.modelGateway
         .updateAccount({
+          headers: { "X-OpenGent-Tenant": tenant },
           path,
           body:
             mode === "rotate"

@@ -67,6 +67,7 @@ export function PublishRevisionDialog({
   const publish = useApiMutation({
     mutationFn: (n: number) =>
       api.customImages.publish({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
         body: { revision: n, ...(rollout ? { rollout } : {}) },
       }),
@@ -142,7 +143,11 @@ export function DeprecateImageButton({ tenant, image }: DeprecateImageButtonProp
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const deprecate = useApiMutation({
-    mutationFn: () => api.customImages.deprecate({ path: { custom_image: image.id } }),
+    mutationFn: () =>
+      api.customImages.deprecate({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { custom_image: image.id },
+      }),
     invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
     success: t("deprecate.done"),
     toastError: false,

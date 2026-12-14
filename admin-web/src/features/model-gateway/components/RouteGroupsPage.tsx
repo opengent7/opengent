@@ -320,6 +320,7 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
       ) : null}
       {simOpen ? (
         <PolicySimulatorSheet
+          tenant={tenant}
           canManage
           projects={projectsQuery.data ?? []}
           routeGroups={allGroupsQuery.data ?? items}
@@ -372,6 +373,7 @@ function RouteGroupCard({
   const toggleStatus = useApiMutation({
     mutationFn: (enable: boolean) =>
       api.modelRouteGroups.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: g.id },
         body: {
           status: enable ? (g.published_revision_id ? "published" : "draft") : "disabled",
@@ -387,6 +389,7 @@ function RouteGroupCard({
   const quickUpdate = useApiMutation({
     mutationFn: (patch: { strategy?: RouteStrategy; manual_member_ref?: string }) =>
       api.modelRouteGroups.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: g.id },
         body: {
           ...patch,

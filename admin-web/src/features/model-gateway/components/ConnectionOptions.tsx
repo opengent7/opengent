@@ -28,7 +28,11 @@ function useConnectionOptions(tenant: string, provider: GatewayProvider) {
   const qc = useQueryClient();
   return useApiMutation({
     mutationFn: (body: OptionsBody) =>
-      api.modelGateway.updateProvider({ path: { provider: provider.id }, body }),
+      api.modelGateway.updateProvider({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { provider: provider.id },
+        body,
+      }),
     invalidate: [modelGatewayKeys.providers(tenant)],
     success: t("connectionOptions.saved"),
     error: (err) => gatewayErrorMessage(err, "providerSave"),

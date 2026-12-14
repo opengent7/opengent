@@ -153,6 +153,7 @@ function GatewayProviderRow({
   const update = useApiMutation({
     mutationFn: (patch: Omit<UpdateTenantProviderRequest, "acp_key">) =>
       api.providers.updateTenant({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { driver: item.driver },
         body: buildPatchBody(item, patch),
       }),
@@ -509,6 +510,7 @@ function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantP
   const update = useApiMutation({
     mutationFn: (enabled: boolean) =>
       api.providers.updateTenant({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { driver: item.driver },
         body: buildPatchBody(item, { enabled }),
       }),

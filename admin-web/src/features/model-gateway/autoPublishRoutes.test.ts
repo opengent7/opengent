@@ -79,7 +79,7 @@ describe("autoPublishRouteGroupsForProvider", () => {
       draft_version: 4,
     });
 
-    const summary = await autoPublishRouteGroupsForProvider(PROVIDER, [
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
       { backendModel: "deepseek-chat", modelSlug: "deepseek-chat", protocol: "chat" },
       {
         backendModel: "claude-sonnet-5",
@@ -98,6 +98,7 @@ describe("autoPublishRouteGroupsForProvider", () => {
       failed: [],
     });
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { route_group: "mrg_existing" },
       body: {
         expected_version: 2,
@@ -109,6 +110,7 @@ describe("autoPublishRouteGroupsForProvider", () => {
       },
     });
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         name: "Claude Sonnet",
         model_slug: "claude-sonnet",
@@ -140,7 +142,7 @@ describe("autoPublishRouteGroupsForProvider", () => {
     });
     const update = vi.spyOn(api.modelRouteGroups, "update");
 
-    const summary = await autoPublishRouteGroupsForProvider(PROVIDER, [
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
       { backendModel: "dirty-model", modelSlug: "dirty-model", protocol: "chat" },
       { backendModel: "wide-model", modelSlug: "wide-model", protocol: "chat" },
     ]);

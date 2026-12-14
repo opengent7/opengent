@@ -59,6 +59,7 @@ it("forces the standard sandbox when SSH is allowed and submits the SSH target t
 
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: {
         key: "ssh-standard",
         name: "SSH standard",

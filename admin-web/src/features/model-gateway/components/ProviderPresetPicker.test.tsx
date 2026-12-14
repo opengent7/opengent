@@ -216,6 +216,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         name: "Volcengine Ark",
         upstream_provider: "openai_compatible",
@@ -336,6 +337,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
     expect(detectSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         fetch_models: false,
         model: undefined,
@@ -460,6 +462,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         models: [
           expect.objectContaining({
@@ -493,6 +496,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         models: [
           expect.objectContaining({
@@ -620,6 +624,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
     expect(fetchSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         provider_id: CREATED_PROVIDER.id,
         models_url: "",
@@ -805,6 +810,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
     expect(detectSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       body: expect.objectContaining({
         provider_id: CREATED_PROVIDER.id,
         base_api: "chat",
@@ -1424,6 +1430,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
       await waitFor(() => expect(createCatalogSpy).toHaveBeenCalledTimes(1));
       expect(createCatalogSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { provider: providerId },
         body: expect.objectContaining({
           backend_model: "gemini-2.5-pro",

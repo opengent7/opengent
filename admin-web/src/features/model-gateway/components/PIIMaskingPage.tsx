@@ -134,6 +134,7 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
   const dryRun = useApiMutation({
     mutationFn: () =>
       api.modelGatewayPolicies.testModelGatewayPiiMasking({
+        headers: { "X-OpenGent-Tenant": tenant },
         body: {
           text: sampleText,
           config: cfg,

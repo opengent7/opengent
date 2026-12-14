@@ -51,7 +51,7 @@ function setup(result: () => Promise<unknown>) {
   });
   render(
     <QueryClientProvider client={client}>
-      <UpstreamModelPicker provider={CPA} onPick={onPick} />
+      <UpstreamModelPicker tenant="acme" provider={CPA} onPick={onPick} />
     </QueryClientProvider>,
   );
   return { list, add, onPick };

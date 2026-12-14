@@ -172,6 +172,7 @@ describe("PoliciesPage", () => {
 
     await waitFor(() =>
       expect(simSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         body: expect.objectContaining({
           project_id: "prj_01j9example0000000000000001",
           route_group_id: "mrg_01j9example0000000000000002",
@@ -224,6 +225,7 @@ describe("PoliciesPage", () => {
 
     await waitFor(() =>
       expect(updateSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { policy: POLICY.id },
         body: expect.objectContaining({
           conditions: {},
@@ -278,6 +280,7 @@ describe("PoliciesPage", () => {
 
     await waitFor(() =>
       expect(simSpy).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         body: expect.objectContaining({ project_id: "prj_other_0000000000000000000" }),
       }),
     );

@@ -70,6 +70,7 @@ it("shows the reconciliation options with their defaults and saves a change", as
   await user.click(quota);
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: "mgw_napi" },
       body: { reconcile_quota_per_unit: true },
     }),
@@ -106,6 +107,7 @@ it("turns off deleting the original key on the first rotation", async () => {
   await user.click(sw);
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       path: { provider: "mgw_napi" },
       body: { rotation_delete_original_key: false },
     }),

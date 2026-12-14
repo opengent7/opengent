@@ -85,6 +85,7 @@ describe("pending image helpers", () => {
     expect(out.next_page_token).toBe("p2");
     expect(list).toHaveBeenCalledTimes(1);
     expect(list).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
       query: { scope: "tenant", custom_image_id: "cim_java", page_size: 50, page_token: "p1" },
     });
   });

@@ -49,6 +49,7 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
   const save = useApiMutation({
     mutationFn: (v: Values) =>
       api.customImages.update({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
         body: {
           name: v.name,

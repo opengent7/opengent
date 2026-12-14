@@ -242,6 +242,7 @@ describe("waiving", () => {
     await user.click(within(dialog).getByRole("button", { name: "确认豁免" }));
     await waitFor(() =>
       expect(waive).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
         path: { build: "cib_1" },
         body: { reason: "only used at build time" },
       }),
@@ -315,7 +316,12 @@ describe("waiving", () => {
     await user.click(screen.getByRole("button", { name: "重新扫描" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "重新扫描" }));
-    await waitFor(() => expect(rescan).toHaveBeenCalledWith({ path: { build: "cib_1" } }));
+    await waitFor(() =>
+      expect(rescan).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { build: "cib_1" },
+      }),
+    );
     await waitFor(() =>
       expect(mocks.navigate).toHaveBeenCalledWith({
         to: "/t/$tenantSlug/config/custom-images/builds/$buildId",

@@ -16,13 +16,15 @@ export const projectKeys = {
 export const projectLlmBudgetQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: projectKeys.llmBudget(tenant, project),
-    queryFn: () => api.projects.getLlmBudget({ path: { project } }),
+    queryFn: () =>
+      api.projects.getLlmBudget({ headers: { "X-OpenGent-Tenant": tenant }, path: { project } }),
   });
 
 export const projectQuery = (tenant: string, project: string) =>
   queryOptions({
     queryKey: projectKeys.detail(tenant, project),
-    queryFn: () => api.projects.get({ path: { project } }),
+    queryFn: () =>
+      api.projects.get({ headers: { "X-OpenGent-Tenant": tenant }, path: { project } }),
   });
 
 export const projectMembersQuery = (tenant: string, project: string, cursor?: string, q?: string) =>
@@ -30,6 +32,7 @@ export const projectMembersQuery = (tenant: string, project: string, cursor?: st
     queryKey: [...projectKeys.members(tenant, project), "page", cursor ?? "", q ?? ""] as const,
     queryFn: () =>
       api.projects.listMembers({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project },
         query: {
           page_size: 50,
@@ -45,6 +48,7 @@ export const projectMemberSearchQuery = (tenant: string, project: string, q: str
     queryKey: [...projectKeys.members(tenant, project), "search", q] as const,
     queryFn: () =>
       api.projects.listMembers({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project },
         query: { page_size: 20, ...(q ? { q } : {}) },
       }),
@@ -74,6 +78,7 @@ export const projectMembersByIdsQuery = (
     queryKey: [...projectKeys.members(tenant, project), "byId", unique] as const,
     queryFn: () =>
       api.projects.listMembers({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { project },
         query: { user_id: unique, page_size: Math.max(unique.length, 1) },
       }),

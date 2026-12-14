@@ -59,7 +59,13 @@ export function ProjectQuotaTab({ tenant, project }: ProjectQuotaTabProps) {
         <LimitsDialog
           title={t("config:quotas.editProject", { name: project.name })}
           initial={query.data.limits}
-          save={(v) => api.quotas.setProject({ path: { project: project.id }, body: v })}
+          save={(v) =>
+            api.quotas.setProject({
+              headers: { "X-OpenGent-Tenant": tenant },
+              path: { project: project.id },
+              body: v,
+            })
+          }
           invalidate={configKeys.quotas(tenant)}
           onClose={() => setEditing(false)}
           keys={PROJECT_QUOTA_KEYS}

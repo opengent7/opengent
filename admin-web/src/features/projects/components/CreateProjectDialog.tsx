@@ -44,7 +44,8 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
     defaultValues: { name: "", slug: "", description: "" },
   });
   const create = useApiMutation({
-    mutationFn: (v: Values) => api.projects.create({ body: v }),
+    mutationFn: (v: Values) =>
+      api.projects.create({ headers: { "X-OpenGent-Tenant": tenant }, body: v }),
     invalidate: [projectKeys.list(tenant)],
     success: t("projects:created"),
     toastError: false,

@@ -301,14 +301,22 @@ function TenantVersionPolicyPanel({
 
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
-      api.agents.updateTenant({ path: { agent: agent.key }, body }),
+      api.agents.updateTenant({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { agent: agent.key },
+        body,
+      }),
     invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
     success: t("tenant.saved"),
     toastError: false,
   });
 
   const upgradeAll = useApiMutation({
-    mutationFn: () => api.agents.upgradeTenantInstances({ path: { agent: agent.key } }),
+    mutationFn: () =>
+      api.agents.upgradeTenantInstances({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { agent: agent.key },
+      }),
     invalidate: [tenantAgentKeys.all(tenant)],
     success: (res) =>
       res.affected_instances > 0
@@ -326,7 +334,6 @@ function TenantVersionPolicyPanel({
   return (
     <div className="flex flex-col gap-3 rounded-md border p-3.5">
       {update.error ? <ErrorAlert error={update.error} /> : null}
-      {upgradeAll.error ? <ErrorAlert error={upgradeAll.error} /> : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field>
           <FieldLabel htmlFor={`tenant-range-${agent.key}`}>{t("tenant.versionRange")}</FieldLabel>
@@ -394,7 +401,10 @@ function TenantVersionPolicyPanel({
               size="sm"
               variant="outline"
               disabled={upgradeAll.isPending}
-              onClick={() => setConfirmUpgrade(true)}
+              onClick={() => {
+                upgradeAll.reset();
+                setConfirmUpgrade(true);
+              }}
             >
               {upgradeAll.isPending ? (
                 <Spinner data-icon="inline-start" />
@@ -408,9 +418,13 @@ function TenantVersionPolicyPanel({
       </div>
       <ConfirmDialog
         open={confirmUpgrade}
-        onOpenChange={setConfirmUpgrade}
+        onOpenChange={(open) => {
+          setConfirmUpgrade(open);
+          if (!open) upgradeAll.reset();
+        }}
         title={t("tenant.upgradeInstancesTitle", { name: agent.display_name })}
         description={t("tenant.upgradeInstancesDescription", { name: agent.display_name })}
+        error={upgradeAll.error ? <ErrorAlert error={upgradeAll.error} /> : null}
         confirmLabel={t("tenant.upgradeInstances")}
         onConfirm={() => upgradeAll.mutateAsync()}
       />
@@ -422,7 +436,11 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
   const { t } = useTranslation("agents");
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
-      api.agents.updateTenant({ path: { agent: agent.key }, body }),
+      api.agents.updateTenant({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { agent: agent.key },
+        body,
+      }),
     invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
     success: t("tenant.saved"),
   });
@@ -454,7 +472,11 @@ function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentC
   const { t } = useTranslation("agents");
   const update = useApiMutation({
     mutationFn: (body: components["schemas"]["UpdateTenantAgentRequest"]) =>
-      api.agents.updateTenant({ path: { agent: agent.key }, body }),
+      api.agents.updateTenant({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { agent: agent.key },
+        body,
+      }),
     invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
     success: t("tenant.saved"),
   });

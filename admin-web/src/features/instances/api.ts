@@ -30,6 +30,7 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
     queryKey: instanceKeys.list(tenant, f),
     queryFn: ({ signal }) =>
       api.instances.list({
+        headers: { "X-OpenGent-Tenant": tenant },
         query: {
           scope: "tenant",
           page_size: 50,
@@ -50,7 +51,12 @@ export const instanceSnapshotsQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
     queryFn: ({ signal }) =>
-      api.snapshots.listInstance({ path: { instance: id }, query: { page_size: 50 }, signal }),
+      api.snapshots.listInstance({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { instance: id },
+        query: { page_size: 50 },
+        signal,
+      }),
     refetchInterval: (q) =>
       (q.state.data?.items ?? []).some((s) =>
         ["pending", "uploading", "deleting"].includes(s.status),
@@ -62,7 +68,12 @@ export const instanceSnapshotsQuery = (tenant: string, id: string) =>
 export const instanceQuery = (tenant: string, id: string) =>
   queryOptions({
     queryKey: instanceKeys.detail(tenant, id),
-    queryFn: ({ signal }) => api.instances.get({ path: { instance: id }, signal }),
+    queryFn: ({ signal }) =>
+      api.instances.get({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { instance: id },
+        signal,
+      }),
     refetchInterval: (q) => pollWhileTransitional(q.state.data ? [q.state.data.state] : []),
   });
 
@@ -77,6 +88,7 @@ export const instanceOperationsQuery = (tenant: string, id: string, transitional
     queryKey: [...instanceKeys.detail(tenant, id), "operations"] as const,
     queryFn: ({ pageParam, signal }) =>
       api.instances.listOperations({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { instance: id },
         query: { page_size: 20, page_token: pageParam },
         signal,
@@ -93,6 +105,7 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
     queryKey: [...instanceKeys.detail(tenant, id), "events"] as const,
     queryFn: ({ pageParam, signal }) =>
       api.instances.listEvents({
+        headers: { "X-OpenGent-Tenant": tenant },
         path: { instance: id },
         query: {
           type: ["instance.updated", "instance.warning"],

@@ -36,7 +36,8 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
   const [searchText, setSearchText] = useState("");
   const needle = searchText.trim().toLowerCase();
   const remove = useApiMutation({
-    mutationFn: (s: Secret) => api.secrets.delete({ path: { secret: s.id } }),
+    mutationFn: (s: Secret) =>
+      api.secrets.delete({ headers: { "X-OpenGent-Tenant": tenant }, path: { secret: s.id } }),
     invalidate: [configKeys.secrets(tenant), configKeys.providers(tenant)],
     success: t("config:secrets.deleted"),
   });

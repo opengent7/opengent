@@ -67,8 +67,11 @@ export function VersionsSheet({
     queryKey: capKeys.versions(tenant, kind, id),
     queryFn: () =>
       kind === "skill"
-        ? api.skills.listVersions({ path: { skill: id } })
-        : api.agentPlugins.listVersions({ path: { plugin: id } }),
+        ? api.skills.listVersions({ headers: { "X-OpenGent-Tenant": tenant }, path: { skill: id } })
+        : api.agentPlugins.listVersions({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { plugin: id },
+          }),
   });
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>

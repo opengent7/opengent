@@ -100,7 +100,12 @@ it("checks again on request (an unavailable Gateway leaves the result)", async (
   renderStatus({ ...BASE, management_result: "unavailable", management_identity: "" });
   expect(screen.getByText("无法探测")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "重新核对" }));
-  await waitFor(() => expect(check).toHaveBeenCalledWith({ path: { provider: "mgw_napi" } }));
+  await waitFor(() =>
+    expect(check).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { provider: "mgw_napi" },
+    }),
+  );
   await user.click(screen.getByRole("button", { name: "重新核对" }));
   await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
   expect(screen.getByText("无法探测")).toBeVisible();

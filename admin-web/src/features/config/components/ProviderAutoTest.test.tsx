@@ -48,7 +48,12 @@ it("is off by default and turns on remembering results", async () => {
   expect(await screen.findByText(/每 6 小时/)).toBeVisible();
   await user.click(toggle);
   await user.click(screen.getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(save).toHaveBeenCalledWith({ body: { auto_test: true } }));
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: { auto_test: true },
+    }),
+  );
 });
 
 it("shows the error state", async () => {

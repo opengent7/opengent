@@ -219,8 +219,15 @@ export function PolicyDialog({
   const mutation = useApiMutation({
     mutationFn: (payload: CreateGatewayPolicyRequest) =>
       isEdit
-        ? api.modelGatewayPolicies.update({ path: { policy: policy.id }, body: payload })
-        : api.modelGatewayPolicies.create({ body: payload }),
+        ? api.modelGatewayPolicies.update({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { policy: policy.id },
+            body: payload,
+          })
+        : api.modelGatewayPolicies.create({
+            headers: { "X-OpenGent-Tenant": tenant },
+            body: payload,
+          }),
     invalidate: [modelGatewayKeys.policies(tenant)],
     success: () =>
       t(isEdit ? "modelGateway:policies.toast.updated" : "modelGateway:policies.toast.created"),

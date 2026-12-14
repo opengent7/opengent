@@ -17,17 +17,20 @@ export function useProjectActions(tenant: string, opts: { afterDelete?: "list" }
   const [pending, setPending] = useState<Pending>(null);
   const invalidate = [projectKeys.list(tenant)];
   const archive = useApiMutation({
-    mutationFn: (id: string) => api.projects.archive({ path: { project: id } }),
+    mutationFn: (id: string) =>
+      api.projects.archive({ headers: { "X-OpenGent-Tenant": tenant }, path: { project: id } }),
     invalidate,
     success: t("archive.done"),
   });
   const unarchive = useApiMutation({
-    mutationFn: (id: string) => api.projects.unarchive({ path: { project: id } }),
+    mutationFn: (id: string) =>
+      api.projects.unarchive({ headers: { "X-OpenGent-Tenant": tenant }, path: { project: id } }),
     invalidate,
     success: t("unarchive.done"),
   });
   const remove = useApiMutation({
-    mutationFn: (id: string) => api.projects.delete({ path: { project: id } }),
+    mutationFn: (id: string) =>
+      api.projects.delete({ headers: { "X-OpenGent-Tenant": tenant }, path: { project: id } }),
     invalidate,
     success: t("delete.done"),
     onSuccess: () =>
