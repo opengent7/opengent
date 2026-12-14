@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/sse.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sse.go@36f6f507ae873249e3bde3d482147e6a5dc80e01（MIT，见 ../LICENSE.magpie）。
 
 package wire
 
@@ -11,10 +11,32 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
+
+var (
+	sseEventPrefix = []byte("event:")
+	sseDataPrefix  = []byte("data:")
+	sseSpacePrefix = []byte(" ")
+	sseErrorQuoted = []byte(`"error"`)
+	readSSELines   = sync.Pool{New: func() any { b := make([]byte, 64<<10); return &b }}
+)
+
+func internEventName(named *[]string, v []byte) string {
+	for _, n := range *named {
+		if n == string(v) {
+			return n
+		}
+	}
+	n := string(v)
+	if len(*named) < 16 {
+		*named = append(*named, n)
+	}
+	return n
+}
 
 const (
 	maxSSELine   = 32 << 20
@@ -91,22 +113,33 @@ func scanSSELines() bufio.SplitFunc {
 }
 
 func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) error {
+	held := readSSELines.Get().(*[]byte)
+	defer func() {
+		if cap(*held) <= 256<<10 {
+			readSSELines.Put(held)
+		}
+	}()
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), maxSSELine)
+	sc.Buffer((*held)[:0], maxSSELine)
 	sc.Split(scanSSELines())
 	var event string
-	var data strings.Builder
+	var named []string
+	var data []byte
 	var hasData bool
-	var bare strings.Builder
+	var bare []byte
 	var inBare bool
 	flush := func() error {
 		if !hasData {
 			event = ""
 			return nil
 		}
-		err := fn(event, data.String())
+		err := fn(event, string(data))
 		event, hasData = "", false
-		data.Reset()
+		if cap(data) > 256<<10 {
+			data = nil
+		} else {
+			data = data[:0]
+		}
 		if err == nil && alive != nil {
 			alive()
 		}
@@ -116,33 +149,35 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 		if !inBare {
 			return nil
 		}
-		raw := strings.TrimSpace(bare.String())
+		raw := bytes.TrimSpace(bare)
 		inBare = false
-		bare.Reset()
-		if strings.Contains(raw, `"error"`) && json.Valid([]byte(raw)) {
-			err := fn("error", raw)
+		if bytes.Contains(raw, sseErrorQuoted) && json.Valid(raw) {
+			s := string(raw)
+			bare = bare[:0]
+			err := fn("error", s)
 			if err == nil && alive != nil {
 				alive()
 			}
 			return err
 		}
+		bare = bare[:0]
 		return nil
 	}
 	for sc.Scan() {
-		line := sc.Text()
+		line := sc.Bytes()
 		if inBare {
-			if line == "" || strings.HasPrefix(line, "data:") || strings.HasPrefix(line, "event:") || strings.HasPrefix(line, ":") {
+			if len(line) == 0 || bytes.HasPrefix(line, sseDataPrefix) || bytes.HasPrefix(line, sseEventPrefix) || line[0] == ':' {
 				if err := flushBare(); err != nil {
 					return err
 				}
 			} else {
-				if bare.Len()+len(line)+1 > maxBareError {
+				if len(bare)+len(line)+1 > maxBareError {
 					inBare = false
-					bare.Reset()
+					bare = bare[:0]
 				} else {
-					bare.WriteByte('\n')
-					bare.WriteString(line)
-					if json.Valid([]byte(bare.String())) {
+					bare = append(bare, '\n')
+					bare = append(bare, line...)
+					if json.Valid(bare) {
 						if err := flushBare(); err != nil {
 							return err
 						}
@@ -152,37 +187,37 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 			}
 		}
 		switch {
-		case line == "":
+		case len(line) == 0:
 			if err := flush(); err != nil {
 				return err
 			}
-		case strings.HasPrefix(line, ":"):
+		case line[0] == ':':
 			if alive != nil {
 				alive()
 			}
-		case strings.HasPrefix(line, "event:"):
-			event = strings.TrimSpace(line[6:])
-		case strings.HasPrefix(line, "data:"):
-			part := strings.TrimPrefix(line[5:], " ")
+		case bytes.HasPrefix(line, sseEventPrefix):
+			event = internEventName(&named, bytes.TrimSpace(line[6:]))
+		case bytes.HasPrefix(line, sseDataPrefix):
+			part := bytes.TrimPrefix(line[5:], sseSpacePrefix)
 			size := len(part)
 			if hasData {
 				size++
 			}
-			if size > maxSSEEvent-data.Len() {
+			if size > maxSSEEvent-len(data) {
 				return ErrSSEEventTooLarge
 			}
 			if hasData {
-				data.WriteByte('\n')
+				data = append(data, '\n')
 			}
-			data.WriteString(part)
+			data = append(data, part...)
 			hasData = true
 		default:
 			if !hasData {
-				trimmed := strings.TrimSpace(line)
-				if strings.HasPrefix(trimmed, "{") && len(trimmed) <= maxBareError {
-					bare.WriteString(trimmed)
+				trimmed := bytes.TrimSpace(line)
+				if len(trimmed) > 0 && trimmed[0] == '{' && len(trimmed) <= maxBareError {
+					bare = append(bare[:0], trimmed...)
 					inBare = true
-					if json.Valid([]byte(trimmed)) {
+					if json.Valid(trimmed) {
 						if err := flushBare(); err != nil {
 							return err
 						}

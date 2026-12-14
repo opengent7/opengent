@@ -57,7 +57,9 @@
   "cost": {
     "estimated": "Estimated cost (USD)",
     "unpriced": "Unpriced requests",
-    "note": "Costs are internal estimates from model catalog prices in US dollars (USD), not for settlement; unpriced requests have unknown cost. Tokens and costs include upstream attempts replaced by failover (counted on that attempt's connection); requests are not counted twice.",
+    "subscription": "Subscription requests",
+    "subscriptionBadge": "Subscription",
+    "note": "Costs are internal estimates from model catalog prices in US dollars (USD), not for settlement; subscription account requests are tracked separately as included in subscription and excluded from USD budgets; unpriced requests have unknown cost. Tokens and costs include upstream attempts replaced by failover (counted on that attempt's connection); requests are not counted twice.",
     "badge": "Internal estimate"
   },
   "totals": "Model usage totals",

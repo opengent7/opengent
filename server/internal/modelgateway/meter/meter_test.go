@@ -104,7 +104,7 @@ func TestUsageFieldsAreAllowListed(t *testing.T) {
 		}
 	}
 	for f := range reflect.TypeFor[Sniffer]().Fields() {
-		if !slices.Contains([]string{"proto", "sse", "buf", "scan", "skipLF", "data", "over", "u", "prompt", "served", "ended", "failed", "final", "closing", "metered", "firstContent"}, f.Name) {
+		if !slices.Contains([]string{"proto", "sse", "buf", "scan", "skipLF", "data", "end", "over", "u", "prompt", "served", "ended", "failed", "final", "closing", "metered", "firstContent"}, f.Name) {
 			t.Errorf("Sniffer.%s is new: check it keeps only allow-listed values", f.Name)
 		}
 	}
@@ -353,5 +353,19 @@ func TestSniffSettled(t *testing.T) {
 	}
 	if NewSniffer(wire.Responses, "application/json").Settled() {
 		t.Fatal("a JSON body is never Settled")
+	}
+}
+
+func TestSniffLargeResponsesEventOver1MiB(t *testing.T) {
+	pad := strings.Repeat("a", 1500<<10) // 1.5 MiB > legacy 1 MiB cap, < 32 MiB cap
+	stream := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_big\",\"model\":\"gpt-5.4\",\"status\":\"completed\",\"pad\":\"" + pad + "\",\"usage\":{\"input_tokens\":12000,\"output_tokens\":450}}}\n\n"
+	s := NewSniffer(wire.Responses, "text/event-stream")
+	feed(s, []byte(stream), 32<<10)
+	u := s.Usage()
+	if u.Input != 12000 || u.Output != 450 {
+		t.Fatalf("expected usage from >1 MiB SSE event, got %+v", u)
+	}
+	if !s.Whole() || !s.Settled() {
+		t.Fatalf("expected whole=true settled=true, got whole=%v settled=%v", s.Whole(), s.Settled())
 	}
 }

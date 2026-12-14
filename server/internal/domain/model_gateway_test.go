@@ -204,7 +204,10 @@ func TestNormalizeRouteMembers(t *testing.T) {
 			t.Errorf("%s: field %q (%v), want %q", name, got, err, c.field)
 		}
 	}
-	for strategy, ok := range map[string]bool{"order": true, "weighted": true, "smart": false, "": false, "WEIGHTED": false} {
+	for strategy, ok := range map[string]bool{
+		"order": true, "smart": true, "weighted": true, "pace": true, "pace_drain": true, "free_expiring": true,
+		"nonexistent": false, "": false, "WEIGHTED": false,
+	} {
 		if (ValidateRouteStrategy(strategy) == nil) != ok {
 			t.Errorf("strategy %q: want ok=%v", strategy, ok)
 		}
@@ -307,7 +310,7 @@ func TestValidatePublish(t *testing.T) {
 		{"weighted weight too big", RouteGroupDraft, nil, []PublishCandidate{weighted(MaxRouteWeight + 1)}, 0, RouteStrategyWeighted},
 		{"order ignores weights", RouteGroupDraft, nil, []PublishCandidate{weighted(0)}, -2, RouteStrategyOrder},
 		{"weighted no members", RouteGroupDraft, nil, nil, -1, RouteStrategyWeighted},
-		{"unknown strategy", RouteGroupDraft, nil, []PublishCandidate{ok}, -1, "smart"},
+		{"unknown strategy", RouteGroupDraft, nil, []PublishCandidate{ok}, -1, "nonexistent"},
 	}
 	for _, c := range cases {
 		if c.strategy == "" {

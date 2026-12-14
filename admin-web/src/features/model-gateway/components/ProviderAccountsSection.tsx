@@ -2,8 +2,10 @@ import {
   CheckCircle2Icon,
   CircleIcon,
   KeyRoundIcon,
+  LogInIcon,
   PencilIcon,
   PlusIcon,
+  RefreshCwIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
@@ -14,7 +16,12 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Spinner } from "~/components/ui/spinner";
-import { MAX_ACCOUNT_CONCURRENCY, MAX_ACCOUNT_RPM } from "~/features/model-gateway/api";
+import {
+  type GatewayAccount,
+  MAX_ACCOUNT_CONCURRENCY,
+  MAX_ACCOUNT_RPM,
+} from "~/features/model-gateway/api";
+import { SubscriptionQuotaSummary } from "~/features/model-gateway/components/SubscriptionQuotaSummary";
 import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
 import type { ProviderAccountsController } from "~/features/model-gateway/useProviderAccounts";
 
@@ -22,12 +29,20 @@ type ProviderAccountsSectionProps = {
   editing: boolean;
   savePending: boolean;
   accounts: ProviderAccountsController;
+  isSubscriptionProvider?: boolean;
+  onStartDeviceSignIn?: (initialLabel?: string) => void;
+  onRefreshUsage?: (account: GatewayAccount) => void;
+  refreshingAccountId?: string | null;
 };
 
 export function ProviderAccountsSection({
   editing,
   savePending,
   accounts,
+  isSubscriptionProvider = false,
+  onStartDeviceSignIn,
+  onRefreshUsage,
+  refreshingAccountId,
 }: ProviderAccountsSectionProps) {
   const {
     existingAccounts,
@@ -139,15 +154,48 @@ export function ProviderAccountsSection({
                             ? t("modelGateway:providerEditor.accountActive")
                             : t("modelGateway:providerEditor.accountDisabled")}
                         </Badge>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("modelGateway:accounts.rotate")}
-                          onClick={() => onToggleRotate(acc)}
-                        >
-                          <PencilIcon className="size-3.5" />
-                        </Button>
+                        {isSubscriptionProvider ? (
+                          <>
+                            {onRefreshUsage ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={t("modelGateway:accounts.refreshUsage")}
+                                disabled={refreshingAccountId === acc.id}
+                                onClick={() => onRefreshUsage(acc)}
+                              >
+                                {refreshingAccountId === acc.id ? (
+                                  <Spinner className="size-3.5" />
+                                ) : (
+                                  <RefreshCwIcon className="size-3.5" />
+                                )}
+                              </Button>
+                            ) : null}
+                            {(acc.status === "error" || acc.last_error_code) &&
+                            onStartDeviceSignIn ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-7 px-2 text-xs"
+                                onClick={() => onStartDeviceSignIn(acc.account_label)}
+                              >
+                                {t("modelGateway:accounts.reLogin")}
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("modelGateway:accounts.rotate")}
+                            onClick={() => onToggleRotate(acc)}
+                          >
+                            <PencilIcon className="size-3.5" />
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="ghost"
@@ -159,6 +207,12 @@ export function ProviderAccountsSection({
                         </Button>
                       </div>
                     </div>
+
+                    {isSubscriptionProvider ? (
+                      <div className="pl-6">
+                        <SubscriptionQuotaSummary account={acc} compact />
+                      </div>
+                    ) : null}
 
                     {rotatingAccountId === acc.id ? (
                       <div className="flex items-center gap-2 pl-6">
@@ -234,7 +288,17 @@ export function ProviderAccountsSection({
                 );
               })}
 
-              {addingAccount ? (
+              {isSubscriptionProvider ? (
+                <button
+                  type="button"
+                  disabled={savePending}
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-xs text-primary transition-colors hover:bg-muted/40 disabled:pointer-events-none disabled:opacity-50"
+                  onClick={() => onStartDeviceSignIn?.()}
+                >
+                  <LogInIcon className="size-3.5" />
+                  <span>{t("modelGateway:accounts.deviceSignIn")}</span>
+                </button>
+              ) : addingAccount ? (
                 <div className="flex flex-col gap-2 px-3 py-2.5">
                   <div className="flex flex-wrap gap-2">
                     <Input
@@ -316,6 +380,10 @@ export function ProviderAccountsSection({
                 </button>
               )}
             </>
+          ) : isSubscriptionProvider ? (
+            <div className="px-3 py-3 text-xs text-muted-foreground">
+              {t("modelGateway:providerEditor.subscriptionSaveFirstHint")}
+            </div>
           ) : (
             <>
               {draftAccounts.map((acc, idx) => (

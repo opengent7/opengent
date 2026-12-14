@@ -53,6 +53,7 @@ type SecurityPolicyOptions struct {
 	ModelGatewayPolicySystemPrompt                         *bool
 	ModelGatewayPolicyRegex                                *bool
 	ModelGatewayProviderPlugins                            *bool
+	ModelGatewaySubscriptionProviders                      *bool
 	SubscriptionPluginApprovals                            *[]domain.SubscriptionPluginApproval
 	SkillScanHighAction                                    *string
 	MCPStdioScanHighAction                                 *string
@@ -72,6 +73,7 @@ func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context
 		{o.ModelGatewayPolicySystemPrompt, &out.ModelGatewayPolicySystemPrompt},
 		{o.ModelGatewayPolicyRegex, &out.ModelGatewayPolicyRegex},
 		{o.ModelGatewayProviderPlugins, &out.ModelGatewayProviderPlugins},
+		{o.ModelGatewaySubscriptionProviders, &out.ModelGatewaySubscriptionProviders},
 	} {
 		if f.in != nil {
 			*f.dst = *f.in
@@ -128,6 +130,7 @@ func (o SecurityPolicyOptions) applyModelGatewayD129Switches(ctx context.Context
 	params["model_gateway_policy_system_prompt"] = out.ModelGatewayPolicySystemPrompt
 	params["model_gateway_policy_regex"] = out.ModelGatewayPolicyRegex
 	params["model_gateway_provider_plugins"] = out.ModelGatewayProviderPlugins
+	params["model_gateway_subscription_providers"] = out.ModelGatewaySubscriptionProviders
 	params["subscription_plugin_approvals_count"] = len(out.SubscriptionPluginApprovals)
 	return out, plat, nil
 }
@@ -616,6 +619,18 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 				params["disabled_subscription_providers"] = revoked.DisabledProviders
 				params["purged_subscription_oauth_accounts"] = revoked.PurgedOAuthAccounts
 				params["purged_subscription_oauth_secrets"] = revoked.PurgedOAuthSecrets
+			}
+		}
+		if cur.ModelGatewaySubscriptionProviders && !p.ModelGatewaySubscriptionProviders {
+			revoked, err := revokeNativeSubscriptionsTenantTx(ctx, q, tenantID)
+			if err != nil {
+				return err
+			}
+			if revoked.any() {
+				params["disabled_native_subscription_providers"] = revoked.DisabledProviders
+				params["purged_native_subscription_accounts"] = revoked.PurgedAccounts
+				params["purged_native_subscription_secrets"] = revoked.PurgedOAuthSecrets
+				params["cancelled_native_subscription_sign_ins"] = revoked.CancelledSignins
 			}
 		}
 		// 每次策略写入都对账，避免并发 PUT 的旧值比较漏掉变更；离线实例在启动时读取新策略。

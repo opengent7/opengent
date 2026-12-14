@@ -29,11 +29,14 @@ type Member struct {
 	SingleUpstreamAccount    bool
 	Limits                   Limits
 	AccountLimits            map[string]Limits
+	AccountQuotas            map[string]AccountQuota
 	ContextTokens            int64
 	PricePerMillion          float64
 	CacheReadPricePerMillion float64
 	HasPrice                 bool
 	ReasoningEffort          string
+	UseFirst                 bool
+	NoStandIn                bool
 }
 
 func Candidates(members []Member, usable func(Member) bool) []Candidate {
@@ -57,6 +60,7 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 			if l, ok := m.AccountLimits[acct]; ok {
 				lim = l
 			}
+			quota := m.AccountQuotas[acct]
 			out = append(out, Candidate{
 				Member: i, SnapshotIndex: m.SnapshotIndex, HasSnapshotIndex: m.HasSnapshotIndex,
 				ProviderID: m.ProviderID, AccountID: acct, PluginKey: m.PluginKey, Conversion: m.Conversion, Protocol: m.Protocol,
@@ -64,6 +68,7 @@ func Candidates(members []Member, usable func(Member) bool) []Candidate {
 				SingleUpstreamAccount: m.SingleUpstreamAccount, ContextTokens: m.ContextTokens,
 				PricePerMillion: m.PricePerMillion, CacheReadPricePerMillion: m.CacheReadPricePerMillion,
 				HasPrice: m.HasPrice, ReasoningEffort: m.ReasoningEffort,
+				UseFirst: m.UseFirst, NoStandIn: m.NoStandIn, Quota: quota,
 			})
 		}
 	}

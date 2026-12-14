@@ -9,6 +9,8 @@ type DuplicateAdvancedFields = {
   effortRounding: EffortRounding;
   priceRateInput?: string;
   countFree?: boolean;
+  useFirst?: boolean;
+  noStandIn?: boolean;
   modelSync?: boolean;
   autoDisableMissing?: boolean;
   disableOnEmptyList?: boolean;
@@ -42,6 +44,10 @@ export function useProviderAdvancedSettings({
   const [countFree, setCountFree] = useState(
     duplicateFrom?.countFree ?? initial?.count_free ?? false,
   );
+  const [useFirst, setUseFirst] = useState(duplicateFrom?.useFirst ?? initial?.use_first ?? false);
+  const [noStandIn, setNoStandIn] = useState(
+    duplicateFrom?.noStandIn ?? initial?.no_stand_in ?? false,
+  );
   const [modelSync, setModelSync] = useState(
     duplicateFrom?.modelSync ?? initial?.model_sync === "on",
   );
@@ -61,6 +67,8 @@ export function useProviderAdvancedSettings({
     effortRounding,
     priceRateInput,
     countFree,
+    useFirst,
+    noStandIn,
     modelSync,
     autoDisableMissing,
     disableOnEmptyList,
@@ -72,6 +80,8 @@ export function useProviderAdvancedSettings({
     effortRounding !== baseline.effortRounding ||
     Number(priceRateInput.trim() || "1") !== Number(baseline.priceRateInput.trim() || "1") ||
     countFree !== baseline.countFree ||
+    useFirst !== baseline.useFirst ||
+    noStandIn !== baseline.noStandIn ||
     modelSync !== baseline.modelSync ||
     autoDisableMissing !== baseline.autoDisableMissing ||
     disableOnEmptyList !== baseline.disableOnEmptyList ||
@@ -94,6 +104,10 @@ export function useProviderAdvancedSettings({
     onPriceRateInputChange: setPriceRateInput,
     countFree,
     onCountFreeChange: setCountFree,
+    useFirst,
+    onUseFirstChange: setUseFirst,
+    noStandIn,
+    onNoStandInChange: setNoStandIn,
     modelSync,
     onModelSyncChange: setModelSync,
     autoDisableMissing,

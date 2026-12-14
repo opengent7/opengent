@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ClockIcon, KeyRoundIcon, PlusIcon } from "lucide-react";
+import { ClockIcon, KeyRoundIcon, LogInIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,15 +11,19 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
+import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import {
   type GatewayAccount,
   gatewayAccountsQuery,
   type GatewayProvider,
   globalRouteHealthQuery,
+  isSubscriptionUpstreamProvider,
   modelGatewayKeys,
 } from "~/features/model-gateway/api";
 import { AccountDialog } from "~/features/model-gateway/components/AccountDialog";
+import { SubscriptionQuotaSummary } from "~/features/model-gateway/components/SubscriptionQuotaSummary";
+import { SubscriptionSignInDialog } from "~/features/model-gateway/components/SubscriptionSignInDialog";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -30,7 +34,10 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const native = provider.provider_kind === "native";
+  const isSubscription = isSubscriptionUpstreamProvider(provider.upstream_provider);
   const [cursor, setCursor] = useState<string | undefined>();
+  const [signInOpen, setSignInOpen] = useState<{ label?: string } | null>(null);
+  const [refreshingAccountId, setRefreshingAccountId] = useState<string | null>(null);
   const query = useQuery(gatewayAccountsQuery(tenant, provider.id, cursor));
   const healthQuery = useQuery({
     ...globalRouteHealthQuery(tenant),
@@ -92,6 +99,24 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     ],
     success: t("modelGateway:accounts.deleted"),
   });
+  const refreshUsage = useApiMutation({
+    mutationFn: async (a: GatewayAccount) => {
+      setRefreshingAccountId(a.id);
+      try {
+        return await api.modelGateway.refreshAccountUsage({
+          path: { account: a.id },
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+        });
+      } finally {
+        setRefreshingAccountId(null);
+      }
+    },
+    invalidate: [
+      modelGatewayKeys.accounts(tenant, provider.id),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
+    success: t("modelGateway:accounts.usageRefreshed"),
+  });
   const columns: ColumnDef<GatewayAccount>[] = [
     {
       id: "label",
@@ -124,6 +149,16 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
           <span className="text-muted-foreground">—</span>
         ),
     },
+    ...(isSubscription
+      ? [
+          {
+            id: "quota",
+            header: t("modelGateway:accounts.fields.quota"),
+            meta: { label: t("modelGateway:accounts.fields.quota"), className: "min-w-44" },
+            cell: ({ row }) => <SubscriptionQuotaSummary account={row.original} />,
+          } satisfies ColumnDef<GatewayAccount>,
+        ]
+      : []),
     {
       id: "limits",
       header: t("modelGateway:accounts.fields.limits"),
@@ -194,17 +229,44 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
     {
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
-      meta: { className: "w-48 text-right" },
+      meta: { className: "w-56 text-right" },
       cell: ({ row }) =>
         native ? (
           <div className="flex justify-end gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setDialog({ mode: "rotate", account: row.original })}
-            >
-              {t("modelGateway:accounts.rotate")}
-            </Button>
+            {isSubscription ? (
+              <>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={refreshUsage.isPending && refreshingAccountId === row.original.id}
+                  onClick={() => refreshUsage.mutate(row.original)}
+                >
+                  {refreshUsage.isPending && refreshingAccountId === row.original.id ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <RefreshCwIcon className="size-3.5" data-icon="inline-start" />
+                  )}
+                  {t("modelGateway:accounts.refreshUsage")}
+                </Button>
+                {row.original.status === "error" || row.original.last_error_code ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setSignInOpen({ label: row.original.account_label })}
+                  >
+                    {t("modelGateway:accounts.reLogin")}
+                  </Button>
+                ) : null}
+              </>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setDialog({ mode: "rotate", account: row.original })}
+              >
+                {t("modelGateway:accounts.rotate")}
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -231,10 +293,17 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
         pagination={pagination}
         toolbar={
           native ? (
-            <Button size="sm" onClick={() => setDialog({ mode: "create" })}>
-              <PlusIcon data-icon="inline-start" />
-              {t("modelGateway:accounts.create")}
-            </Button>
+            isSubscription ? (
+              <Button size="sm" onClick={() => setSignInOpen({})}>
+                <LogInIcon data-icon="inline-start" />
+                {t("modelGateway:accounts.deviceSignIn")}
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => setDialog({ mode: "create" })}>
+                <PlusIcon data-icon="inline-start" />
+                {t("modelGateway:accounts.create")}
+              </Button>
+            )
           ) : (
             <p className="text-sm text-muted-foreground">
               {t("modelGateway:accounts.externalNote")}
@@ -245,7 +314,9 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
           icon: KeyRoundIcon,
           title: t("modelGateway:accounts.empty"),
           description: native
-            ? t("modelGateway:accounts.emptyDescription")
+            ? isSubscription
+              ? t("modelGateway:accounts.subscriptionEmptyDescription")
+              : t("modelGateway:accounts.emptyDescription")
             : t("modelGateway:accounts.externalNote"),
         }}
       />
@@ -258,13 +329,28 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
           onClose={() => setDialog(null)}
         />
       ) : null}
+      {isSubscription ? (
+        <SubscriptionSignInDialog
+          tenant={tenant}
+          provider={provider}
+          open={signInOpen !== null}
+          onOpenChange={(o) => !o && setSignInOpen(null)}
+          initialLabel={signInOpen?.label ?? ""}
+        />
+      ) : null}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(o) => !o && setDeleting(null)}
         title={t("modelGateway:accounts.deleteTitle")}
-        description={t("modelGateway:accounts.deleteDescription", {
-          name: deleting?.account_label ?? "",
-        })}
+        description={
+          isSubscription
+            ? t("modelGateway:accounts.deleteSubscriptionDescription", {
+                name: deleting?.account_label ?? "",
+              })
+            : t("modelGateway:accounts.deleteDescription", {
+                name: deleting?.account_label ?? "",
+              })
+        }
         confirmLabel={t("common:actions.delete")}
         destructive
         onConfirm={async () => {

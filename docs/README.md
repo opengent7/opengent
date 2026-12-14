@@ -107,7 +107,7 @@ flowchart LR
 | --- | --- | --- |
 | [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.58）；§8.9 为项目托管云主机与 K8s 实例扩缩容规划，§18.2 记录未决问题 #28–#30（#31 治理边界经 D-144 结项） |
 | [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合的需求与方案：实例即云端环境、"选 Agent 即开始"、Provider 热生效与休眠缓存只读体验（步骤 4/5/15 与被动 409 已合入） |
-| [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 草稿（暂缓，D-099） | 模型网关的 ChatGPT 订阅账户（D-096）：设备码登录、令牌加密保存与刷新、Codex 后端推理、额度窗口与条款风险（与 PRD §18.2 #31 联动评估） |
+| [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 进行中（G1–G4 已落地，D-145） | 模型网关原生订阅账户（ChatGPT & GitHub Copilot，D-096 / D-145）：双层 D-129 开关、设备码与 PKCE 回调登录、令牌刷新与撤销、额度窗口路由与订阅内计费 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志（D-001 起，只追加；顶部附核心有效决策速查表） |

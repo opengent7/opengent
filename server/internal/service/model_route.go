@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native/chatgpt"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -25,8 +26,9 @@ import (
 )
 
 var (
-	_ gateway.ModelRouteResolver  = (*CredentialService)(nil)
-	_ gateway.RouteRevisionFencer = (*CredentialService)(nil)
+	_ gateway.ModelRouteResolver     = (*CredentialService)(nil)
+	_ gateway.RouteRevisionFencer    = (*CredentialService)(nil)
+	_ gateway.SubscriptionAccountOps = (*CredentialService)(nil)
 )
 
 // 加 FOR SHARE 锁并校验版本未变后执行纯内存回调 fn（禁止 I/O），版本不符返回 ErrRouteRevisionConflict。
@@ -99,6 +101,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		BaseURLs:      map[string]*url.URL{},
 		ProviderURLs:  map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{},
 		AccountLimits: map[string]domain.AccountLimits{},
+		AccountMeta:   map[string]gateway.AccountRouteMeta{},
 	}
 	var providerIDs []string
 	for _, m := range members {
@@ -203,6 +206,10 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
 			continue
 		}
+		if domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) && !out.D129.SubscriptionProviders {
+			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "subscription_providers_disabled"}
+			continue
+		}
 		var pluginOverride *sqlc.ModelGatewayProviderPlugin
 		if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
 			if !out.D129.ProviderPlugins {
@@ -247,10 +254,31 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		}
 	}
 	byProvider := map[string][]string{}
+	quotasByProvider := map[string]map[string]route.AccountQuota{}
 	for _, a := range accounts {
 		byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
 		if a.MaxConcurrency.Valid || a.MaxRpm.Valid {
 			out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
+		}
+		out.AccountMeta[a.ID] = gateway.AccountRouteMeta{
+			AuthKind:           a.AuthKind,
+			ExternalAccountRef: a.ExternalAccountRef,
+			TokenVersion:       a.TokenVersion,
+			PlanType:           a.PlanType,
+			TokenExpiresAt:     utcTimePtr(a.TokenExpiresAt),
+		}
+		if snap := domain.ParseSubscriptionQuotaSnapshot(a.QuotaSnapshot); snap != nil {
+			if aq, ok := toRouteAccountQuota(snap); ok {
+				if quotasByProvider[a.ProviderID] == nil {
+					quotasByProvider[a.ProviderID] = map[string]route.AccountQuota{}
+				}
+				quotasByProvider[a.ProviderID][a.ID] = aq
+			}
+		} else if p, ok := usable[a.ProviderID]; ok && domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
+			if quotasByProvider[a.ProviderID] == nil {
+				quotasByProvider[a.ProviderID] = map[string]route.AccountQuota{}
+			}
+			quotasByProvider[a.ProviderID][a.ID] = route.AccountQuota{IsSubscription: true, FreeQuota: true}
 		}
 	}
 	catalog := newCatalogIndex(entries)
@@ -274,6 +302,9 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			SnapshotIndex: i, HasSnapshotIndex: true,
 			ProviderID: m.ProviderID, PluginKey: p.PluginKey, Conversion: p.Conversion, Protocol: wire.Protocol(m.Protocol), BackendModel: m.BackendModel,
 			Priority: m.Priority, Weight: m.Weight, Accounts: byProvider[m.ProviderID],
+			AccountQuotas:   quotasByProvider[m.ProviderID],
+			UseFirst:        p.UseFirst,
+			NoStandIn:       p.NoStandIn,
 			EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
 			ContextTokens:   ctxTokens, PricePerMillion: pricePerM, CacheReadPricePerMillion: cacheReadPerM, HasPrice: hasPrice,
 			ReasoningEffort: m.ReasoningEffort,
@@ -519,7 +550,9 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 			c, err := q.GetModelGatewayConnectionCredential(ctx, sqlc.GetModelGatewayConnectionCredentialParams{
 				TenantID: tenantID, ProviderID: providerID,
 			})
-			row = sqlc.GetModelGatewayAccountCredentialRow(c)
+			row.SecretID = c.SecretID
+			row.ValueEnc = c.ValueEnc
+			row.UpdatedAt = c.UpdatedAt
 			return err
 		}
 		var err error
@@ -569,6 +602,14 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 		proto := probeProtocol(p)
 		cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
 		active := p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == ""
+		if domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
+			plat, _ := modelGatewaySettings(ctx, q)
+			secPol, _ := loadSecurityPolicy(ctx, q, tenantID)
+			d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPol.ModelGatewayD129Switches)
+			if !d129.SubscriptionProviders {
+				active = false
+			}
+		}
 		var pluginOverride *sqlc.ModelGatewayProviderPlugin
 		if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
 			plat, _ := modelGatewaySettings(ctx, q)
@@ -630,6 +671,9 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 		}
 		if len(accounts) > 0 {
 			out.AccountID = accounts[0].ID
+			out.ExternalAccountRef = accounts[0].ExternalAccountRef
+			out.TokenVersion = accounts[0].TokenVersion
+			out.PlanType = accounts[0].PlanType
 		}
 		return nil
 	})
@@ -767,4 +811,269 @@ func (s *CredentialService) managementCredential(ctx context.Context, tenantID, 
 	out := gateway.ManagementCredential{BaseURL: base, Credential: modelgateway.Credential{Value: string(key)}, ScopeRef: row.ExternalScopeRef}
 	clear(key)
 	return out, nil
+}
+
+func toRouteAccountQuota(snap *domain.SubscriptionQuotaSnapshot) (route.AccountQuota, bool) {
+	if snap == nil {
+		return route.AccountQuota{}, false
+	}
+	var chosen *domain.SubscriptionQuotaWindow
+	for i := range snap.Windows {
+		w := &snap.Windows[i]
+		if w.Aside || w.Unlimited {
+			continue
+		}
+		if chosen == nil {
+			chosen = w
+			continue
+		}
+		// Prefer budget windows (>= 24h) for smart/pace scoring unless the shorter window is already saturated.
+		if w.UsedPercent >= 100 && chosen.UsedPercent < 100 {
+			chosen = w
+		} else if w.WindowSeconds >= 86400 && chosen.WindowSeconds < 86400 && chosen.UsedPercent < 100 {
+			chosen = w
+		} else if w.UsedPercent > chosen.UsedPercent && (w.WindowSeconds >= 86400) == (chosen.WindowSeconds >= 86400) {
+			chosen = w
+		}
+	}
+	if chosen == nil {
+		return route.AccountQuota{Known: true, HasCredits: snap.HasCredits, IsSubscription: true, FreeQuota: true}, true
+	}
+	var resetsAt time.Time
+	if chosen.ResetsAt != "" {
+		resetsAt, _ = time.Parse(time.RFC3339, chosen.ResetsAt)
+	}
+	return route.AccountQuota{
+		Known:          true,
+		UsedPercent:    chosen.UsedPercent,
+		ResetsAt:       resetsAt,
+		WindowSpan:     time.Duration(chosen.WindowSeconds) * time.Second,
+		HasCredits:     snap.HasCredits || chosen.HasCredits,
+		IsSubscription: true,
+		FreeQuota:      true,
+	}, true
+}
+
+// RefreshChatGPTAccountToken coordinates single-flight multi-replica ChatGPT OAuth refresh via PG advisory lock.
+func (s *CredentialService) RefreshChatGPTAccountToken(
+	ctx context.Context,
+	tenantID, providerID, accountID, staleAccessToken, reason string,
+	refreshFn func(ctx context.Context, prev chatgpt.Credentials, reason string) (chatgpt.Credentials, bool, error),
+) (modelgateway.Credential, gateway.AccountRouteMeta, bool, error) {
+	if tenantID == "" || accountID == "" || refreshFn == nil {
+		return modelgateway.Credential{}, gateway.AccountRouteMeta{}, false, errors.New("missing refresh parameters")
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
+	defer cancel()
+
+	var (
+		outCred modelgateway.Credential
+		outMeta gateway.AccountRouteMeta
+		gone    bool
+	)
+	err := s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := q.LockSubscriptionAccountRefresh(rctx, sqlc.LockSubscriptionAccountRefreshParams{
+			TenantID: tenantID, AccountID: accountID,
+		}); err != nil {
+			return err
+		}
+		row, err := q.GetSubscriptionAccountForUpdate(rctx, sqlc.GetSubscriptionAccountForUpdateParams{
+			TenantID: tenantID, ID: accountID,
+		})
+		if err != nil {
+			return err
+		}
+		if row.Status != domain.AccountStatusActive || !row.SecretID.Valid || row.UpstreamProvider != domain.UpstreamChatGPT {
+			return gateway.ErrCredentialDenied
+		}
+		plain, err := s.box.Open(row.SecretValueEnc, secretPurpose(tenantID, row.SecretID.String))
+		if err != nil {
+			return err
+		}
+		curRaw := string(plain)
+		clear(plain)
+		cur, err := chatgpt.ParseCredentials(curRaw)
+		if err != nil {
+			return err
+		}
+		// Another replica already rotated this token before we acquired the PG advisory lock.
+		if (staleAccessToken != "" && cur.AccessToken != staleAccessToken) ||
+			(staleAccessToken == "" && row.TokenExpiresAt.Valid && row.TokenExpiresAt.Time.After(time.Now().UTC().Add(5*time.Minute))) {
+			outCred = modelgateway.Credential{Value: curRaw}
+			outMeta = gateway.AccountRouteMeta{
+				AuthKind:           row.AuthKind,
+				ExternalAccountRef: row.ExternalAccountRef,
+				TokenVersion:       row.TokenVersion,
+				PlanType:           row.PlanType,
+				TokenExpiresAt:     utcTimePtr(row.TokenExpiresAt),
+			}
+			return nil
+		}
+
+		fresh, permanentGone, rerr := refreshFn(rctx, cur, reason)
+		if rerr != nil {
+			if permanentGone {
+				gone = true
+				_, _ = q.MarkSubscriptionAccountError(rctx, sqlc.MarkSubscriptionAccountErrorParams{
+					TenantID: tenantID, ID: accountID, ErrorCode: "UPSTREAM_ACCOUNT_REVOKED",
+				})
+				if s.audit != nil {
+					_ = s.audit.Record(rctx, q, audit.Entry{
+						TenantID:     tenantID,
+						ActorType:    audit.ActorSystem,
+						ActorID:      "model-gateway",
+						Action:       "markModelGatewayAccountError",
+						ResourceType: "model_gateway_account",
+						ResourceID:   accountID,
+						Params:       map[string]any{"provider_id": providerID, "error_code": "UPSTREAM_ACCOUNT_REVOKED"},
+					})
+				}
+			}
+			return rerr
+		}
+		freshBytes, merr := fresh.MarshalSecretJSON()
+		if merr != nil {
+			return merr
+		}
+		defer clear(freshBytes)
+		sealed, serr := s.box.Seal(freshBytes, secretPurpose(tenantID, row.SecretID.String))
+		if serr != nil {
+			return serr
+		}
+		l4 := subscriptionCredentialLast4(domain.UpstreamChatGPT, string(freshBytes))
+		if _, uerr := q.UpdateSecret(rctx, sqlc.UpdateSecretParams{
+			TenantID: tenantID,
+			ID:       row.SecretID.String,
+			ValueEnc: sealed,
+			Last4:    pgtype.Text{String: l4, Valid: l4 != ""},
+		}); uerr != nil {
+			return uerr
+		}
+		var tokenExp pgtype.Timestamptz
+		if fresh.ExpiresAt != nil && !fresh.ExpiresAt.IsZero() {
+			tokenExp = ts(fresh.ExpiresAt.UTC())
+		}
+		updated, uerr := q.UpdateSubscriptionAccountTokenMeta(rctx, sqlc.UpdateSubscriptionAccountTokenMetaParams{
+			TenantID:           tenantID,
+			ID:                 accountID,
+			PlanType:           fresh.PlanType,
+			ExternalAccountRef: fresh.AccountID,
+			TokenExpiresAt:     tokenExp,
+		})
+		if uerr != nil {
+			return uerr
+		}
+		if s.audit != nil {
+			_ = s.audit.Record(rctx, q, audit.Entry{
+				TenantID:     tenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      "model-gateway",
+				Action:       "refreshModelAccountCredential",
+				ResourceType: "model_gateway_account",
+				ResourceID:   accountID,
+				Params:       map[string]any{"provider_id": providerID, "last4": l4, "reason": reason},
+			})
+		}
+		outCred = modelgateway.Credential{Value: string(freshBytes)}
+		outMeta = gateway.AccountRouteMeta{
+			AuthKind:           updated.AuthKind,
+			ExternalAccountRef: updated.ExternalAccountRef,
+			TokenVersion:       updated.TokenVersion,
+			PlanType:           updated.PlanType,
+			TokenExpiresAt:     utcTimePtr(updated.TokenExpiresAt),
+		}
+		return nil
+	})
+	return outCred, outMeta, gone, err
+}
+
+func (s *CredentialService) MarkSubscriptionAccountRevoked(ctx context.Context, tenantID, providerID, accountID, errorCode string) error {
+	if tenantID == "" || accountID == "" {
+		return nil
+	}
+	if errorCode == "" {
+		errorCode = "UPSTREAM_ACCOUNT_REVOKED"
+	}
+	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+		if _, err := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
+			TenantID: tenantID, ID: accountID, ErrorCode: errorCode,
+		}); err != nil {
+			return err
+		}
+		if s.audit == nil {
+			return nil
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     tenantID,
+			ActorType:    audit.ActorSystem,
+			ActorID:      "model-gateway",
+			Action:       "markModelGatewayAccountError",
+			ResourceType: "model_gateway_account",
+			ResourceID:   accountID,
+			Params:       map[string]any{"provider_id": providerID, "error_code": errorCode},
+		})
+	})
+}
+
+func (s *CredentialService) MergeSubscriptionObservedQuota(
+	ctx context.Context,
+	tenantID, _ string,
+	accountID string,
+	windows []domain.SubscriptionQuotaWindow,
+	creditsActive *bool,
+	observedAt time.Time,
+) error {
+	if tenantID == "" || accountID == "" || len(windows) == 0 {
+		return nil
+	}
+	return s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		row, err := q.GetSubscriptionAccountForUpdate(ctx, sqlc.GetSubscriptionAccountForUpdateParams{
+			TenantID: tenantID, ID: accountID,
+		})
+		if err != nil {
+			return err
+		}
+		snap := domain.ParseSubscriptionQuotaSnapshot(row.QuotaSnapshot)
+		if snap == nil {
+			snap = &domain.SubscriptionQuotaSnapshot{PlanType: row.PlanType}
+		}
+		if creditsActive != nil {
+			snap.HasCredits = *creditsActive
+		}
+		for _, obs := range windows {
+			matched := false
+			for i := range snap.Windows {
+				if snap.Windows[i].WindowSeconds > 0 && snap.Windows[i].WindowSeconds == obs.WindowSeconds {
+					snap.Windows[i].UsedPercent = obs.UsedPercent
+					if obs.ResetsAt != "" {
+						snap.Windows[i].ResetsAt = obs.ResetsAt
+					}
+					if creditsActive != nil {
+						snap.Windows[i].HasCredits = *creditsActive
+					}
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				if creditsActive != nil {
+					obs.HasCredits = *creditsActive
+				}
+				snap.Windows = append(snap.Windows, obs)
+			}
+		}
+		snap.ObservedAt = observedAt.UTC().Format(time.RFC3339)
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			return err
+		}
+		_, err = q.UpdateSubscriptionAccountQuota(ctx, sqlc.UpdateSubscriptionAccountQuotaParams{
+			TenantID:      tenantID,
+			ID:            accountID,
+			QuotaSnapshot: raw,
+			ObservedAt:    ts(observedAt.UTC()),
+			PlanType:      snap.PlanType,
+		})
+		return err
+	})
 }

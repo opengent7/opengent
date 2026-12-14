@@ -239,6 +239,14 @@ other = "This provider plugin is not in the platform allowlist or provider plugi
 other = "Snapshots, transfers, and durable operations are not allowed on ephemeral verification or evaluation instances"
 [error.DATA_CLEANUP_REQUIRED]
 other = "Ephemeral instance cleanup could not be verified on the provider; quota is retained until cleanup succeeds"
+[error.SUBSCRIPTION_PROVIDER_NOT_ALLOWED]
+other = "Native subscription providers are not enabled by the platform or tenant policy"
+[error.DEVICE_SIGNIN_EXPIRED]
+other = "The subscription sign-in session has expired; start a new sign-in"
+[error.DEVICE_SIGNIN_UNAVAILABLE]
+other = "Device-code sign-in is unavailable upstream; try the browser callback URL flow instead"
+[error.UPSTREAM_ACCOUNT_REVOKED]
+other = "The upstream subscription authorization was revoked or expired; sign in again to recover"
 
 [mail.sso_verification.subject]
 other = "Verify your OpenGent single sign-on identity"

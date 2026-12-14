@@ -140,9 +140,15 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 		usage = domain.LLMUsageUnknown
 	}
 	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
-	cost, err := estimateCost(u.Price, usage, domain.LLMTokens{
-		Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheWriteTokens, CacheWrite1h: u.CacheWrite1hTokens,
-	})
+	var cost eventCost
+	var err error
+	if u.IsSubscription {
+		cost = eventCost{LLMCost: domain.LLMCost{Status: domain.LLMCostSubscription}}
+	} else {
+		cost, err = estimateCost(u.Price, usage, domain.LLMTokens{
+			Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheWriteTokens, CacheWrite1h: u.CacheWrite1hTokens,
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -407,10 +413,13 @@ type eventCost struct {
 	amount   pgtype.Numeric
 }
 
-// 价格快照随事件落库（不追溯历史价格）；代换路径不计费。
+// 价格快照随事件落库（不追溯历史价格）；代换路径不计费；原生订阅账户记 cost_status='subscription'。
 func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
 	if e.RouteGroupID == "" {
 		return eventCost{}, nil
+	}
+	if e.IsSubscription {
+		return eventCost{LLMCost: domain.LLMCost{Status: domain.LLMCostSubscription}}, nil
 	}
 	return estimateCost(e.Price, usage, domain.LLMTokens{
 		Input: e.InputTokens, Output: e.OutputTokens, CacheRead: e.CacheReadTokens, CacheWrite: e.CacheWriteTokens, CacheWrite1h: e.CacheWrite1hTokens,

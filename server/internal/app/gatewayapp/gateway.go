@@ -601,6 +601,7 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			Budget:            gateway.NewBudgetGuard(creds, clk),
 			MagpiePlugins:     magpieMgr,
 			CredentialUpdater: creds,
+			SubscriptionOps:   creds,
 			MaxAttempts:       mg.MaxAttempts,
 			AccountLimits:     route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
 			Attempts:          llmUsage,

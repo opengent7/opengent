@@ -10,6 +10,7 @@ import { isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -213,6 +214,7 @@ const D129_FIELD_LABEL_KEYS: Record<string, string> = {
   model_gateway_policy_system_prompt: "gatewaySwitches:d129.policySystemPrompt",
   model_gateway_policy_regex: "gatewaySwitches:d129.policyRegex",
   model_gateway_provider_plugins: "gatewaySwitches:d129.providerPlugins",
+  model_gateway_subscription_providers: "gatewaySwitches:d129.subscriptionProviders",
 };
 
 export function GatewaySettingsForm({
@@ -258,6 +260,7 @@ export function GatewaySettingsForm({
     model_gateway_policy_system_prompt: policy.model_gateway_policy_system_prompt ?? false,
     model_gateway_policy_regex: policy.model_gateway_policy_regex ?? false,
     model_gateway_provider_plugins: policy.model_gateway_provider_plugins ?? false,
+    model_gateway_subscription_providers: policy.model_gateway_subscription_providers ?? false,
     subscription_plugin_approvals: policy.subscription_plugin_approvals ?? [],
   });
   const platD129 = policy.platform_model_gateway_d129;
@@ -298,6 +301,8 @@ export function GatewaySettingsForm({
     p.model_gateway_policy_system_prompt !== (policy.model_gateway_policy_system_prompt ?? false) ||
     p.model_gateway_policy_regex !== (policy.model_gateway_policy_regex ?? false) ||
     p.model_gateway_provider_plugins !== (policy.model_gateway_provider_plugins ?? false) ||
+    p.model_gateway_subscription_providers !==
+      (policy.model_gateway_subscription_providers ?? false) ||
     p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys;
 
   const save = useApiMutation({
@@ -322,6 +327,7 @@ export function GatewaySettingsForm({
         model_gateway_policy_system_prompt: p.model_gateway_policy_system_prompt,
         model_gateway_policy_regex: p.model_gateway_policy_regex,
         model_gateway_provider_plugins: p.model_gateway_provider_plugins,
+        model_gateway_subscription_providers: p.model_gateway_subscription_providers,
         ...(approvalsDirty ? { subscription_plugin_approvals: approvals } : {}),
         ...(p.model_gateway_unrouted_keys !== baseDefaults.model_gateway_unrouted_keys
           ? { model_gateway_unrouted_keys: p.model_gateway_unrouted_keys }
@@ -334,6 +340,7 @@ export function GatewaySettingsForm({
       tenantKeys.detail(tenant),
       modelKeyKeys.tenantAll(tenant),
       modelGatewayKeys.providerPlugins(tenant),
+      modelGatewayKeys.providers(tenant),
     ],
     success: t("settings:saved"),
     onSuccess: async () => {
@@ -514,6 +521,13 @@ export function GatewaySettingsForm({
                   label: t("gatewaySwitches:d129.providerPlugins"),
                   help: t("gatewaySwitches:d129.providerPluginsHelp"),
                 },
+                {
+                  id: "gw-set-d129-subscription-providers",
+                  field: "model_gateway_subscription_providers",
+                  allowed: platD129?.allow_subscription_providers ?? false,
+                  label: t("gatewaySwitches:d129.subscriptionProviders"),
+                  help: t("gatewaySwitches:d129.subscriptionProvidersHelp"),
+                },
               ] as const
             ).map((item) => {
               const checked = Boolean(p[item.field]);
@@ -538,6 +552,14 @@ export function GatewaySettingsForm({
                 </Field>
               );
             })}
+            {Boolean(policy.model_gateway_subscription_providers) &&
+            !p.model_gateway_subscription_providers ? (
+              <Alert variant="destructive" data-testid="tenant-disable-subscription-warning">
+                <AlertDescription className="text-xs">
+                  {t("gatewaySwitches:d129.disableSubscriptionProvidersWarning")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <div
               className="mt-2 rounded-md border bg-muted/20 p-3"
               data-testid="subscription-plugin-approvals"

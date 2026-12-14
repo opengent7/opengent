@@ -146,6 +146,7 @@ SELECT (CASE sqlc.arg('group_by')::text
        (CASE WHEN sqlc.arg('group_by')::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
        coalesce(cost_currency, '')::text AS cost_currency,
        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
+       (cost_status = 'subscription')::boolean AS subscription,
        sum(request_count)::bigint AS request_count, sum(failed_count)::bigint AS failed_count,
        sum(denied_count)::bigint AS denied_count, sum(aborted_count)::bigint AS aborted_count,
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
@@ -156,10 +157,10 @@ SELECT (CASE sqlc.arg('group_by')::text
        sum(cost_amount)::text AS cost_amount, sum(attempt_count)::bigint AS attempt_count
 FROM llm_usage_hourly
 WHERE tenant_id = sqlc.arg('tenant_id') AND period_start >= sqlc.arg('since') AND period_start < sqlc.arg('until')
-  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.narg('project_id'))
+  AND (sqlc.narg('project_id')::text IS NULL OR project_id = sqlc.arg('project_id'))
   AND (sqlc.narg('project_ids')::text[] IS NULL OR project_id = ANY(sqlc.narg('project_ids')::text[]))
   AND (sqlc.narg('user_id')::text IS NULL OR user_id = sqlc.narg('user_id'))
-GROUP BY 1, 2, 3, 4, 5;
+GROUP BY 1, 2, 3, 4, 5, 6;
 
 -- name: ListLLMUsageRequests :many
 SELECT e.event_id, e.occurred_at, e.project_id, e.user_id, e.requested_model, e.served_model,

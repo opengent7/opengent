@@ -72,6 +72,9 @@ type ModelConnectionProbe struct {
 	FetchModelsDisabled bool
 	Protocol            wire.Protocol
 	AccountID           string
+	ExternalAccountRef  string
+	TokenVersion        int64
+	PlanType            string
 	ManagementScope     string
 	// 未经探测确认的申请管理级别，仅 scope.probe 可用。
 	RequestedManagementScope string
@@ -285,12 +288,16 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 		modelsURL, _ = url.Parse(probe.ModelsURL)
 	}
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		lister = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins})
+		lister = native.New(native.Options{
+			Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins,
+			ChatGPTEndpoints: g.ChatGPTEndpoints, CopilotEndpoints: g.CopilotEndpoints,
+		})
 	}
 	models, err := lister.ListModels(ctx, modelgateway.Upstream{
 		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
 		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
+		ExternalAccountRef: probe.ExternalAccountRef, TokenVersion: probe.TokenVersion, PlanType: probe.PlanType,
 	})
 	if err != nil {
 		return done(testErrorClass(ctx, err))
@@ -357,6 +364,7 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 		TenantID: req.TenantID, AccountID: probe.AccountID,
 		BaseURL: probe.BaseURL, PathStyle: probe.PathStyle, ModelsURL: modelsURL, Protocol: probe.Protocol, Credential: cred,
 		UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig,
+		ExternalAccountRef: probe.ExternalAccountRef, TokenVersion: probe.TokenVersion, PlanType: probe.PlanType,
 	}
 	if !probe.External && domain.IsMagpiePluginProvider(probe.UpstreamProvider) {
 		tid, pid, aid := req.TenantID, req.ProviderID, probe.AccountID
@@ -378,7 +386,10 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	}
 	probePlugin := plugin
 	if !probe.External && probe.PluginKey == native.PluginKey {
-		probePlugin = native.New(native.Options{Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins})
+		probePlugin = native.New(native.Options{
+			Client: g.savedNativeProbeClient(), Clock: p.Clock, MagpieHost: g.MagpiePlugins,
+			ChatGPTEndpoints: g.ChatGPTEndpoints, CopilotEndpoints: g.CopilotEndpoints,
+		})
 	}
 	if err := probePlugin.ValidateConnection(ctx, up); err != nil {
 		return done(testErrorClass(ctx, err))

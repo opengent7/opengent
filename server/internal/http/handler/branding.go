@@ -56,6 +56,7 @@ func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecu
 			ModelGatewayPolicySystemPrompt:    b.ModelGatewayPolicySystemPrompt,
 			ModelGatewayPolicyRegex:           b.ModelGatewayPolicyRegex,
 			ModelGatewayProviderPlugins:       b.ModelGatewayProviderPlugins,
+			ModelGatewaySubscriptionProviders: b.ModelGatewaySubscriptionProviders,
 			SubscriptionPluginApprovals:       subscriptionPluginApprovalsFromDTO(b.SubscriptionPluginApprovals),
 			SkillScanHighAction:               strPtr(b.SkillScanHighAction),
 			MCPStdioScanHighAction:            strPtr(b.McpStdioScanHighAction),
@@ -152,6 +153,7 @@ func applySecurityPolicySwitches(p gen.TenantSecurityPolicy, s domain.SecurityPo
 	p.ModelGatewayPolicySystemPrompt = &s.ModelGatewayPolicySystemPrompt
 	p.ModelGatewayPolicyRegex = &s.ModelGatewayPolicyRegex
 	p.ModelGatewayProviderPlugins = &s.ModelGatewayProviderPlugins
+	p.ModelGatewaySubscriptionProviders = &s.ModelGatewaySubscriptionProviders
 	approvals := subscriptionPluginApprovalsDTO(s.SubscriptionPluginApprovals)
 	p.SubscriptionPluginApprovals = &approvals
 	p.SkillScanHighAction = ptr(gen.TenantSecurityPolicySkillScanHighAction(s.EffectiveSkillScanHighAction()))

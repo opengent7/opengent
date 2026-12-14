@@ -1,4 +1,4 @@
-// 来源：yetone/magpie internal/gateway/sniff.go@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie）。
+// 来源：yetone/magpie internal/gateway/sniff.go@36f6f507ae873249e3bde3d482147e6a5dc80e01（MIT，见 ../LICENSE.magpie）。
 // 仅提取白名单元数据，错误事件只置失败标志，不解码 error 内容。
 
 package meter
@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	maxJSONBody    = 8 << 20
-	maxSSEEvent    = 1 << 20
+	maxJSONBody = 8 << 20
+	// Large Codex / Responses turns echo tool schemas in response.completed (>1 MiB); match wire.maxSSEEvent (Magpie 19de138).
+	maxSSEEvent    = 32 << 20
 	maxRetainedBuf = 64 << 10
 )
 
@@ -34,6 +35,7 @@ type Sniffer struct {
 	scan   int
 	skipLF bool
 	data   []byte
+	end    jsonEnd
 	over   bool
 	u      Usage
 	prompt promptCount // Chat 流式多 chunk 重复报 prompt_tokens 时去重
@@ -108,6 +110,7 @@ func (s *Sniffer) Write(b []byte) (int, error) {
 				s.scan = 0
 				s.skipLF = false
 				s.data = nil
+				s.end = jsonEnd{}
 			} else {
 				s.buf = append(s.buf, rem...)
 				s.scan = len(s.buf)
@@ -159,6 +162,7 @@ func (s *Sniffer) Write(b []byte) (int, error) {
 		s.scan = 0
 		s.skipLF = false
 		s.data = nil
+		s.end = jsonEnd{}
 	}
 	return n, nil
 }
@@ -180,7 +184,45 @@ func (s *Sniffer) resetData() {
 	} else {
 		s.data = s.data[:0]
 	}
+	s.end = jsonEnd{}
 }
+
+// jsonEnd tracks incremental JSON bracket nesting across multiline SSE data lines to avoid O(N^2) json.Valid scans (Magpie 19de138).
+type jsonEnd struct {
+	fed      int
+	open     int
+	some     bool
+	str, esc bool
+	bad      bool
+}
+
+func (j *jsonEnd) feed(b []byte) {
+	for _, c := range b {
+		switch {
+		case j.esc:
+			j.esc = false
+		case j.str:
+			switch c {
+			case '\\':
+				j.esc = true
+			case '"':
+				j.str = false
+			}
+		case c == '"':
+			j.str, j.some = true, true
+		case c == '{' || c == '[':
+			j.open++
+			j.some = true
+		case c == '}' || c == ']':
+			j.open--
+			j.some = true
+		case c != ' ' && c != '\t' && c != '\n' && c != '\r':
+			j.some = true
+		}
+	}
+}
+
+func (j *jsonEnd) may() bool { return !j.bad && j.some && !j.str && j.open <= 0 }
 
 func (s *Sniffer) line(line []byte) {
 	if len(line) == 0 {
@@ -221,15 +263,20 @@ func (s *Sniffer) line(line []byte) {
 		}
 		if len(s.data)+len(rest)+1 > maxSSEEvent {
 			s.data = nil
+			s.end = jsonEnd{}
 			return
 		}
 		s.data = append(s.data, '\n')
 		s.data = append(s.data, rest...)
-		// Some relays omit blank separators between JSON data lines; parse complete JSON immediately.
-		trimmed := bytes.TrimSpace(s.data)
-		if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' {
-			if s.parseJSON(trimmed) {
+		// Some relays omit blank separators between JSON data lines; use incremental bracket tracker before full parse.
+		s.end.feed(s.data[s.end.fed:])
+		s.end.fed = len(s.data)
+		if s.end.may() {
+			trimmed := bytes.TrimSpace(s.data)
+			if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' && s.parseJSON(trimmed) {
 				s.resetData()
+			} else {
+				s.end.bad = true
 			}
 		}
 		return

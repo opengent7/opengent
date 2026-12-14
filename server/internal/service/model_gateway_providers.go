@@ -50,6 +50,8 @@ type GatewayProviderInput struct {
 	EffortRounding              *string
 	PriceRate                   *float64
 	CountFree                   *bool
+	UseFirst                    *bool
+	NoStandIn                   *bool
 	ManagementScope             *string
 	DedicatedAttestation        *string
 	ReconcileQuotaPerUnit       *bool
@@ -175,6 +177,8 @@ type providerExtraUpdates struct {
 	effortRounding        *string
 	priceRate             *float64
 	countFree             *bool
+	useFirst              *bool
+	noStandIn             *bool
 	optsChanged           bool
 	curOpts, nextOpts     domain.ConnectionManagementOptions
 	singleUpstreamAccount *bool
@@ -233,6 +237,27 @@ func (s *ModelGatewayService) applyProviderExtras(
 				if freeChanged {
 					changed["count_free"] = nextFree
 				}
+			}
+		}
+	}
+	if u.useFirst != nil || u.noStandIn != nil {
+		nextUseFirst := p.UseFirst
+		if u.useFirst != nil {
+			nextUseFirst = *u.useFirst
+		}
+		nextNoStandIn := p.NoStandIn
+		if u.noStandIn != nil {
+			nextNoStandIn = *u.noStandIn
+		}
+		if nextUseFirst != p.UseFirst || nextNoStandIn != p.NoStandIn {
+			if p, err = q.SetModelGatewayProviderRoutingFlags(ctx, sqlc.SetModelGatewayProviderRoutingFlagsParams{
+				TenantID: tenantID, ID: p.ID, UseFirst: nextUseFirst, NoStandIn: nextNoStandIn,
+			}); err != nil {
+				return p, err
+			}
+			if changed != nil {
+				changed["use_first"] = nextUseFirst
+				changed["no_stand_in"] = nextNoStandIn
 			}
 		}
 	}
@@ -348,6 +373,9 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	if len(in.Accounts) > 0 {
 		if kind != domain.GatewayKindNative {
 			return nil, invalidArgument("accounts", errors.New("inline accounts are only supported for opengent native providers"))
+		}
+		if domain.IsSubscriptionUpstreamProvider(spec.UpstreamProvider) {
+			return nil, invalidArgument("accounts", errors.New("subscription providers must sign in accounts via device-code or OAuth sign-in"))
 		}
 		if len(in.Accounts) > 20 {
 			return nil, invalidArgument("accounts", errors.New("at most 20 accounts can be created at once"))
@@ -475,6 +503,11 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		if err := checkGatewayPlugin(ctx, q, tenantID, spec.PluginKey, s.failedPlugins); err != nil {
 			return err
 		}
+		if domain.IsSubscriptionUpstreamProvider(spec.UpstreamProvider) {
+			if err := requireNativeSubscriptionProvidersD129(ctx, q, tenantID); err != nil {
+				return err
+			}
+		}
 		if domain.IsMagpiePluginProvider(spec.UpstreamProvider) {
 			pp, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
 			if err != nil {
@@ -548,6 +581,7 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			syncChanged: syncOpts != (domain.ModelSyncOptions{}), syncOpts: syncOpts,
 			effortRounding: in.EffortRounding,
 			priceRate:      in.PriceRate, countFree: in.CountFree,
+			useFirst: in.UseFirst, noStandIn: in.NoStandIn,
 			optsChanged: opts != defOpts, curOpts: defOpts, nextOpts: opts,
 			singleUpstreamAccount: in.SingleUpstreamAccount,
 			setScope:              mscope != domain.GatewayManagementScopeNone, mscope: mscope, probeResult: domain.GatewayManagementProbePending,
@@ -681,6 +715,11 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		}
 		nextStatus := cur.Status
 		assign(&nextStatus, in.Status)
+		if domain.IsSubscriptionUpstreamProvider(spec.UpstreamProvider) && (cur.UpstreamProvider != spec.UpstreamProvider || nextStatus != domain.GatewayStatusDisabled) {
+			if err := requireNativeSubscriptionProvidersD129(ctx, q, tenantID); err != nil {
+				return err
+			}
+		}
 		pluginChanged := cur.UpstreamProvider != spec.UpstreamProvider || spec.UpstreamConfig.PluginID != curCloudCfg.PluginID
 		if domain.IsMagpiePluginProvider(spec.UpstreamProvider) && (pluginChanged || nextStatus != domain.GatewayStatusDisabled) {
 			pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: spec.UpstreamConfig.PluginID})
@@ -868,6 +907,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			syncChanged: syncOpts != curOpts, syncOpts: syncOpts,
 			effortRounding: in.EffortRounding,
 			priceRate:      in.PriceRate, countFree: in.CountFree,
+			useFirst: in.UseFirst, noStandIn: in.NoStandIn,
 			optsChanged: options != curOptions, curOpts: curOptions, nextOpts: options,
 			singleUpstreamAccount: nextSingleUpstream,
 			setScope:              reprobe || clearProbe, mscope: mscope, probeResult: probeResult,

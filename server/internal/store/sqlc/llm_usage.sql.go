@@ -581,6 +581,7 @@ SELECT (CASE $1::text
        (CASE WHEN $1::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
        coalesce(cost_currency, '')::text AS cost_currency,
        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
+       (cost_status = 'subscription')::boolean AS subscription,
        sum(request_count)::bigint AS request_count, sum(failed_count)::bigint AS failed_count,
        sum(denied_count)::bigint AS denied_count, sum(aborted_count)::bigint AS aborted_count,
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,
@@ -594,7 +595,7 @@ WHERE tenant_id = $3 AND period_start >= $4 AND period_start < $5
   AND ($6::text IS NULL OR project_id = $6)
   AND ($7::text[] IS NULL OR project_id = ANY($7::text[]))
   AND ($8::text IS NULL OR user_id = $8)
-GROUP BY 1, 2, 3, 4, 5
+GROUP BY 1, 2, 3, 4, 5, 6
 `
 
 type LLMUsageReportParams struct {
@@ -614,6 +615,7 @@ type LLMUsageReportRow struct {
 	ServedModel        string
 	CostCurrency       string
 	Estimated          bool
+	Subscription       bool
 	RequestCount       int64
 	FailedCount        int64
 	DeniedCount        int64
@@ -655,6 +657,7 @@ func (q *Queries) LLMUsageReport(ctx context.Context, arg LLMUsageReportParams) 
 			&i.ServedModel,
 			&i.CostCurrency,
 			&i.Estimated,
+			&i.Subscription,
 			&i.RequestCount,
 			&i.FailedCount,
 			&i.DeniedCount,

@@ -66,6 +66,7 @@ const (
 	PoolGrant            Kind = "pgr"
 	ModelGatewayProvider Kind = "mgw"
 	ModelGatewayAccount  Kind = "mga"
+	ModelGatewaySignin   Kind = "mgs"
 	ModelCatalogEntry    Kind = "mce"
 	ModelRouteGroup      Kind = "mrg"
 	ModelRouteMember     Kind = "mrm"
@@ -110,7 +111,7 @@ var prefixes = map[Kind]bool{
 	AgentVersion: true, RuntimeVersion: true, DesktopRelease: true, SSOProvider: true, RegistrationToken: true, InstanceTunnelToken: true, ModelProvider: true, GatewayTicket: true, InstanceClass: true,
 	BrandAsset: true, LifecyclePolicy: true, EgressRule: true, EgressRequest: true, EgressBlock: true, UsageRecord: true, ModelRequest: true, LLMUsageHourly: true, LLMAttempt: true, LLMBackendCost: true, SkillVersion: true, AgentPlugin: true, AgentPluginVersion: true,
 	SSHInstall: true, APIToken: true, BreakGlassGrant: true, SignupRequest: true, ConnectAssertion: true, RuntimeRollout: true, RuntimeVerification: true, PoolGrant: true,
-	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
+	ModelGatewayProvider: true, ModelGatewayAccount: true, ModelGatewaySignin: true, ModelCatalogEntry: true, ModelRouteGroup: true, ModelRouteMember: true,
 	ModelRouteRevision: true, ModelGatewayPlugin: true, ModelGatewayPolicy: true, ModelGatewayManagedRef: true, ModelVirtualKey: true, ModelVirtualKeyEvent: true, ModelContinuation: true, CustomImage: true, CustomImageBuild: true, RegistryRobotCredential: true,
 	RelayCertRenewal: true, AgentArtifact: true, CLIOverride: true, ProviderRequest: true, EnvironmentRun: true,
 	Instruction: true, Subagent: true, AlertChannel: true, AlertDelivery: true, OTLPExporter: true, ProviderPlugin: true,

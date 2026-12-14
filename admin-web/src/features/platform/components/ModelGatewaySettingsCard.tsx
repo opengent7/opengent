@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { HelpTip } from "~/components/HelpTip";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Switch } from "~/components/ui/switch";
@@ -31,7 +32,8 @@ type D129BoolKey =
   | "allow_policy_system_prompt"
   | "allow_policy_regex"
   | "allow_provider_plugins"
-  | "allow_tenant_subscription_plugin_approval";
+  | "allow_tenant_subscription_plugin_approval"
+  | "allow_subscription_providers";
 
 const modelGatewaySettingsKey = () => [...platformKeys.all, "model-gateway-settings"] as const;
 
@@ -59,6 +61,7 @@ const D129_SWITCHES = [
     key: "allow_tenant_subscription_plugin_approval",
     label: "allowTenantSubscriptionPluginApproval",
   },
+  { key: "allow_subscription_providers", label: "allowSubscriptionProviders" },
 ] as const satisfies readonly { key: D129BoolKey; label: string }[];
 
 function parseAllowedSpecs(raw: string): string[] {
@@ -197,6 +200,13 @@ function SettingsForm({ settings }: { settings: Settings }) {
               </Field>
             );
           })}
+          {Boolean(settings.allow_subscription_providers) && !value.allow_subscription_providers ? (
+            <Alert variant="destructive" data-testid="disable-subscription-providers-warning">
+              <AlertDescription className="text-xs">
+                {t("gatewaySwitches:platformSettings.disableSubscriptionProvidersWarning")}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <div className="grid gap-3 pt-1 sm:grid-cols-2">
             <Field data-invalid={!maxBytesValid}>
               <div className="flex items-center gap-1.5">

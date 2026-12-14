@@ -45,6 +45,7 @@ from ._models import (
     CheckSandboxDriverRequest,
     ClaimEvalTrialRequest,
     CompleteEvalTrialRequest,
+    CompleteModelGatewayDeviceSigninCallbackRequest,
     ConnectResponse,
     CreateAgentPluginRequest,
     CreateAgentVersionRequest,
@@ -247,6 +248,7 @@ from ._models import (
     ModelGatewayBackendCostSync,
     ModelGatewayCatalogMetadataResponse,
     ModelGatewayConnectionTestResult,
+    ModelGatewayDeviceSignin,
     ModelGatewayExternalAccounts,
     ModelGatewayExternalPricing,
     ModelGatewayExternalQuota,
@@ -403,6 +405,7 @@ from ._models import (
     SSORoute,
     SSOTestResult,
     StartEvalRunRequest,
+    StartModelGatewayDeviceSigninRequest,
     StartProviderPluginOAuthRequest,
     StartProviderPluginOAuthResponse,
     Subagent,
@@ -2559,6 +2562,15 @@ class ModelGatewayResource:
     def __init__(self, c: Client) -> None:
         self._c = c
 
+    def cancel_device_signin(self, signin: str, *, idempotency_key: Unset | str = UNSET) -> ModelGatewayDeviceSignin:
+        """cancelModelGatewayDeviceSignin (POST /model-gateway/device-signins/{signin}:cancel)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/device-signins/{_q(signin)}:cancel",
+            ModelGatewayDeviceSignin,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     def check_provider_management(self, provider: str, *, idempotency_key: Unset | str = UNSET) -> ModelGatewayProvider:
         """checkModelGatewayProviderManagement (POST /model-gateway/providers/{provider}:check-management)."""
         return self._c._call(
@@ -2566,6 +2578,22 @@ class ModelGatewayResource:
             f"/model-gateway/providers/{_q(provider)}:check-management",
             ModelGatewayProvider,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def complete_device_signin_callback(
+        self,
+        signin: str,
+        *,
+        body: CompleteModelGatewayDeviceSigninCallbackRequest,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ModelGatewayDeviceSignin:
+        """completeModelGatewayDeviceSigninCallback (POST /model-gateway/device-signins/{signin}:complete-callback)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/device-signins/{_q(signin)}:complete-callback",
+            ModelGatewayDeviceSignin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def create_account(
@@ -2649,6 +2677,10 @@ class ModelGatewayResource:
         return self._c._call(
             "GET", f"/model-gateway/providers/{_q(provider)}/accounts/{_q(account)}", ModelGatewayAccount
         )
+
+    def get_device_signin(self, signin: str) -> ModelGatewayDeviceSignin:
+        """getModelGatewayDeviceSignin (GET /model-gateway/device-signins/{signin})."""
+        return self._c._call("GET", f"/model-gateway/device-signins/{_q(signin)}", ModelGatewayDeviceSignin)
 
     def get_model_catalog_entry(self, provider: str, model: str) -> ModelCatalogEntry:
         """getModelCatalogEntry (GET /model-gateway/providers/{provider}/models/{model})."""
@@ -2795,6 +2827,15 @@ class ModelGatewayResource:
             "GET", f"/model-gateway/providers/{_q(provider)}/delete-preview", ModelGatewayProviderDeletePreview
         )
 
+    def refresh_account_usage(self, account: str, *, idempotency_key: Unset | str = UNSET) -> ModelGatewayAccount:
+        """refreshModelGatewayAccountUsage (POST /model-gateway/accounts/{account}:refresh-usage)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/accounts/{_q(account)}:refresh-usage",
+            ModelGatewayAccount,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     def rotate_provider_inference_key(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayOperation:
@@ -2804,6 +2845,18 @@ class ModelGatewayResource:
             f"/model-gateway/providers/{_q(provider)}:rotate-inference-key",
             ModelGatewayOperation,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def start_device_signin(
+        self, provider: str, *, body: StartModelGatewayDeviceSigninRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayDeviceSignin:
+        """startModelGatewayDeviceSignin (POST /model-gateway/providers/{provider}/accounts:start-device-signin)."""
+        return self._c._call(
+            "POST",
+            f"/model-gateway/providers/{_q(provider)}/accounts:start-device-signin",
+            ModelGatewayDeviceSignin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def sync_provider_backend_costs(
@@ -7072,6 +7125,17 @@ class AsyncModelGatewayResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def cancel_device_signin(
+        self, signin: str, *, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayDeviceSignin:
+        """cancelModelGatewayDeviceSignin (POST /model-gateway/device-signins/{signin}:cancel)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/device-signins/{_q(signin)}:cancel",
+            ModelGatewayDeviceSignin,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     async def check_provider_management(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayProvider:
@@ -7081,6 +7145,22 @@ class AsyncModelGatewayResource:
             f"/model-gateway/providers/{_q(provider)}:check-management",
             ModelGatewayProvider,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def complete_device_signin_callback(
+        self,
+        signin: str,
+        *,
+        body: CompleteModelGatewayDeviceSigninCallbackRequest,
+        idempotency_key: Unset | str = UNSET,
+    ) -> ModelGatewayDeviceSignin:
+        """completeModelGatewayDeviceSigninCallback (POST /model-gateway/device-signins/{signin}:complete-callback)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/device-signins/{_q(signin)}:complete-callback",
+            ModelGatewayDeviceSignin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def create_account(
@@ -7172,6 +7252,10 @@ class AsyncModelGatewayResource:
         return await self._c._call(
             "GET", f"/model-gateway/providers/{_q(provider)}/accounts/{_q(account)}", ModelGatewayAccount
         )
+
+    async def get_device_signin(self, signin: str) -> ModelGatewayDeviceSignin:
+        """getModelGatewayDeviceSignin (GET /model-gateway/device-signins/{signin})."""
+        return await self._c._call("GET", f"/model-gateway/device-signins/{_q(signin)}", ModelGatewayDeviceSignin)
 
     async def get_model_catalog_entry(self, provider: str, model: str) -> ModelCatalogEntry:
         """getModelCatalogEntry (GET /model-gateway/providers/{provider}/models/{model})."""
@@ -7320,6 +7404,15 @@ class AsyncModelGatewayResource:
             "GET", f"/model-gateway/providers/{_q(provider)}/delete-preview", ModelGatewayProviderDeletePreview
         )
 
+    async def refresh_account_usage(self, account: str, *, idempotency_key: Unset | str = UNSET) -> ModelGatewayAccount:
+        """refreshModelGatewayAccountUsage (POST /model-gateway/accounts/{account}:refresh-usage)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/accounts/{_q(account)}:refresh-usage",
+            ModelGatewayAccount,
+            headers={"Idempotency-Key": idempotency_key},
+        )
+
     async def rotate_provider_inference_key(
         self, provider: str, *, idempotency_key: Unset | str = UNSET
     ) -> ModelGatewayOperation:
@@ -7329,6 +7422,18 @@ class AsyncModelGatewayResource:
             f"/model-gateway/providers/{_q(provider)}:rotate-inference-key",
             ModelGatewayOperation,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def start_device_signin(
+        self, provider: str, *, body: StartModelGatewayDeviceSigninRequest, idempotency_key: Unset | str = UNSET
+    ) -> ModelGatewayDeviceSignin:
+        """startModelGatewayDeviceSignin (POST /model-gateway/providers/{provider}/accounts:start-device-signin)."""
+        return await self._c._call(
+            "POST",
+            f"/model-gateway/providers/{_q(provider)}/accounts:start-device-signin",
+            ModelGatewayDeviceSignin,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def sync_provider_backend_costs(
@@ -9778,6 +9883,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getModelGatewayAccount": ("GET", "/model-gateway/providers/{provider}/accounts/{account}"),
     "updateModelGatewayAccount": ("PATCH", "/model-gateway/providers/{provider}/accounts/{account}"),
     "deleteModelGatewayAccount": ("DELETE", "/model-gateway/providers/{provider}/accounts/{account}"),
+    "startModelGatewayDeviceSignin": ("POST", "/model-gateway/providers/{provider}/accounts:start-device-signin"),
+    "getModelGatewayDeviceSignin": ("GET", "/model-gateway/device-signins/{signin}"),
+    "cancelModelGatewayDeviceSignin": ("POST", "/model-gateway/device-signins/{signin}:cancel"),
+    "completeModelGatewayDeviceSigninCallback": ("POST", "/model-gateway/device-signins/{signin}:complete-callback"),
+    "refreshModelGatewayAccountUsage": ("POST", "/model-gateway/accounts/{account}:refresh-usage"),
     "listModelCatalogEntries": ("GET", "/model-gateway/providers/{provider}/models"),
     "createModelCatalogEntry": ("POST", "/model-gateway/providers/{provider}/models"),
     "getModelCatalogEntry": ("GET", "/model-gateway/providers/{provider}/models/{model}"),

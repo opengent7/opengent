@@ -9,6 +9,17 @@ export type UpstreamCloudConfig = components["schemas"]["ModelGatewayUpstreamCon
 export type GatewayPreset = components["schemas"]["ModelGatewayPreset"];
 export type GatewayPresetRegion = components["schemas"]["ModelGatewayPresetRegion"];
 export type GatewayAccount = components["schemas"]["ModelGatewayAccount"];
+export type GatewayDeviceSignin = components["schemas"]["ModelGatewayDeviceSignin"];
+export type StartDeviceSigninRequest =
+  components["schemas"]["StartModelGatewayDeviceSigninRequest"];
+export type SubscriptionQuotaSnapshot = components["schemas"]["SubscriptionQuotaSnapshot"];
+export type SubscriptionQuotaWindow = components["schemas"]["SubscriptionQuotaWindow"];
+
+export function isSubscriptionUpstreamProvider(
+  upstream?: string | null,
+): upstream is "chatgpt" | "copilot" {
+  return upstream === "chatgpt" || upstream === "copilot";
+}
 export type ConnectionTestResult = components["schemas"]["ModelGatewayConnectionTestResult"];
 export type UpstreamModelList = components["schemas"]["ModelGatewayUpstreamModelList"];
 export type UpstreamModel = components["schemas"]["ModelGatewayUpstreamModel"];
@@ -113,6 +124,8 @@ export const UPSTREAM_PROVIDERS = [
   "vertex",
   "azure",
   "magpie_plugin",
+  "chatgpt",
+  "copilot",
 ] as const;
 export const PROTOCOLS = ["chat", "responses", "anthropic", "gemini"] as const;
 export const CORE_ROUTE_STRATEGIES = [
@@ -132,6 +145,10 @@ export const ROUTE_STRATEGIES = [
   "free_cheapest",
   "small_context_first",
   "drain",
+  "smart",
+  "pace",
+  "pace_drain",
+  "free_expiring",
   "manual",
 ] as const satisfies readonly RouteStrategy[];
 export const ADVANCED_ROUTE_STRATEGIES = ROUTE_STRATEGIES.filter(
@@ -229,6 +246,8 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "provider-plugins", "catalog"] as const,
   providerPluginCatalog: (tenant: string, q?: string) =>
     [...modelGatewayKeys.providerPluginCatalogAll(tenant), q ?? ""] as const,
+  deviceSignin: (tenant: string, id: string) =>
+    [...modelGatewayKeys.all(tenant), "device-signin", id] as const,
   policies: (tenant: string) => [...modelGatewayKeys.all(tenant), "policies"] as const,
 };
 

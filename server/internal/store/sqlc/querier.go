@@ -45,7 +45,11 @@ type Querier interface {
 	BlockActiveEvalTrialsForApprovals(ctx context.Context, arg BlockActiveEvalTrialsForApprovalsParams) (int64, error)
 	// scope: platform runtime_cli_overrides is a platform-wide CLI override catalog
 	BlockRuntimeCLIOverride(ctx context.Context, arg BlockRuntimeCLIOverrideParams) (RuntimeCliOverride, error)
+	BumpModelGatewaySubscriptionSigninInterval(ctx context.Context, arg BumpModelGatewaySubscriptionSigninIntervalParams) error
+	BumpModelGatewaySubscriptionSigninMiss(ctx context.Context, arg BumpModelGatewaySubscriptionSigninMissParams) (ModelGatewaySubscriptionSignin, error)
+	CancelModelGatewaySubscriptionSignin(ctx context.Context, arg CancelModelGatewaySubscriptionSigninParams) (ModelGatewaySubscriptionSignin, error)
 	CancelSnapshotRestoreGrant(ctx context.Context, arg CancelSnapshotRestoreGrantParams) error
+	CancelTenantWaitingSubscriptionSignins(ctx context.Context, tenantID string) (int64, error)
 	ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRolloutParams) (RuntimeRollout, error)
 	ClaimAgentArtifact(ctx context.Context, arg ClaimAgentArtifactParams) (AgentArtifact, error)
 	// 在实例行锁事务内原子声明释放持有者所有权（标记 release_requested_at、清除非活跃重启绑定并写入唯一 release_token），
@@ -84,12 +88,14 @@ type Querier interface {
 	ClearPurgedCustomImageRefs(ctx context.Context, arg ClearPurgedCustomImageRefsParams) error
 	ClearSupersededImageBuildTags(ctx context.Context, arg ClearSupersededImageBuildTagsParams) error
 	ClearTenantLLMRequestPayloadFields(ctx context.Context, arg ClearTenantLLMRequestPayloadFieldsParams) (int64, error)
+	ClearTenantSubscriptionAccountCredentials(ctx context.Context, tenantID string) (int64, error)
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
 	// 拉取成功：只更新本次领取的记录（租约仍由本任务持有）。
 	CompleteAgentArtifact(ctx context.Context, arg CompleteAgentArtifactParams) (AgentArtifact, error)
 	CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error)
 	// 只有完成当前受保护来源的恢复后才能解除保护。
 	CompleteInstanceRecovery(ctx context.Context, arg CompleteInstanceRecoveryParams) (int64, error)
+	CompleteModelGatewaySubscriptionSignin(ctx context.Context, arg CompleteModelGatewaySubscriptionSigninParams) (ModelGatewaySubscriptionSignin, error)
 	CompleteSnapshot(ctx context.Context, arg CompleteSnapshotParams) (Snapshot, error)
 	CompleteSnapshotV2(ctx context.Context, arg CompleteSnapshotV2Params) (Snapshot, error)
 	ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTicketParams) (ConsumeGatewayTicketRow, error)
@@ -189,6 +195,7 @@ type Querier interface {
 	CreateModelGatewayPolicy(ctx context.Context, arg CreateModelGatewayPolicyParams) (ModelGatewayPolicy, error)
 	CreateModelGatewayProvider(ctx context.Context, arg CreateModelGatewayProviderParams) (ModelGatewayProvider, error)
 	CreateModelGatewaySecret(ctx context.Context, arg CreateModelGatewaySecretParams) (Secret, error)
+	CreateModelGatewaySubscriptionSignin(ctx context.Context, arg CreateModelGatewaySubscriptionSigninParams) (ModelGatewaySubscriptionSignin, error)
 	// 兼容期双写 api_key_enc，保持与上一版本的回退兼容。
 	CreateModelProvider(ctx context.Context, arg CreateModelProviderParams) (ModelProvider, error)
 	CreateModelRouteGroup(ctx context.Context, arg CreateModelRouteGroupParams) (ModelRouteGroup, error)
@@ -229,6 +236,7 @@ type Querier interface {
 	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error)
 	CreateSnapshotRestoreGrant(ctx context.Context, arg CreateSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) (Subagent, error)
+	CreateSubscriptionGatewayAccount(ctx context.Context, arg CreateSubscriptionGatewayAccountParams) (ModelGatewayAccount, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
@@ -333,6 +341,7 @@ type Querier interface {
 	// 删除外部托管 Key 前先停用连接，防止删除失败时仍携带已删 Key 承接流量。
 	DisableModelGatewayProviderForDeletion(ctx context.Context, arg DisableModelGatewayProviderForDeletionParams) (int64, error)
 	DisableTenantProviderPlugin(ctx context.Context, arg DisableTenantProviderPluginParams) (int64, error)
+	DisableTenantSubscriptionProviders(ctx context.Context, tenantID string) (int64, error)
 	// scope: platform 用量汇总任务确定起点。
 	EarliestUsageEvent(ctx context.Context, fallback pgtype.Timestamptz) (pgtype.Timestamptz, error)
 	// 由应用发出的实例事件（instance.warning 等），与触发器使用同一个函数分配续传位置并广播。
@@ -345,7 +354,10 @@ type Querier interface {
 	ExpireApiTokenAt(ctx context.Context, arg ExpireApiTokenAtParams) (int64, error)
 	// scope: platform 定期把过期的受控访问授权标为过期。
 	ExpireBreakGlassGrants(ctx context.Context, now pgtype.Timestamptz) ([]BreakGlassGrant, error)
+	// scope: platform River 周期清理已过期的等待中登录记录并抹除敏感密文与用户码。
+	ExpireStaleSubscriptionSignins(ctx context.Context, now pgtype.Timestamptz) (int64, error)
 	FailAgentArtifact(ctx context.Context, arg FailAgentArtifactParams) (AgentArtifact, error)
+	FailModelGatewaySubscriptionSignin(ctx context.Context, arg FailModelGatewaySubscriptionSigninParams) (ModelGatewaySubscriptionSignin, error)
 	FailSnapshot(ctx context.Context, arg FailSnapshotParams) error
 	// scope: platform 定期把超时的 SSH 安装标为失败。
 	FailStaleSSHInstalls(ctx context.Context, before pgtype.Timestamptz) error
@@ -353,6 +365,7 @@ type Querier interface {
 	FindFallbackVerificationOwner(ctx context.Context, arg FindFallbackVerificationOwnerParams) (string, error)
 	FindModelCatalogEntry(ctx context.Context, arg FindModelCatalogEntryParams) (ModelCatalogEntry, error)
 	FindModelCatalogEntryForShare(ctx context.Context, arg FindModelCatalogEntryForShareParams) (ModelCatalogEntry, error)
+	FindSubscriptionAccountByExternalRef(ctx context.Context, arg FindSubscriptionAccountByExternalRefParams) (FindSubscriptionAccountByExternalRefRow, error)
 	FinishEvalRun(ctx context.Context, arg FinishEvalRunParams) (EvalRun, error)
 	FinishEvalTrial(ctx context.Context, arg FinishEvalTrialParams) (EvalTrial, error)
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
@@ -462,6 +475,7 @@ type Querier interface {
 	GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogEntryParams) (ModelCatalogEntry, error)
 	GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error)
 	GetModelGatewayAccount(ctx context.Context, arg GetModelGatewayAccountParams) (GetModelGatewayAccountRow, error)
+	GetModelGatewayAccountByID(ctx context.Context, arg GetModelGatewayAccountByIDParams) (GetModelGatewayAccountByIDRow, error)
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
 	// 允许停用状态：供删除连接前清理托管 Key 使用（停用先于清理）。
 	GetModelGatewayCleanupCredential(ctx context.Context, arg GetModelGatewayCleanupCredentialParams) (GetModelGatewayCleanupCredentialRow, error)
@@ -479,6 +493,8 @@ type Querier interface {
 	GetModelGatewayProviderForUpdate(ctx context.Context, arg GetModelGatewayProviderForUpdateParams) (ModelGatewayProvider, error)
 	GetModelGatewaySecretLast4(ctx context.Context, arg GetModelGatewaySecretLast4Params) (string, error)
 	GetModelGatewaySettings(ctx context.Context) ([]byte, error)
+	GetModelGatewaySubscriptionSignin(ctx context.Context, arg GetModelGatewaySubscriptionSigninParams) (ModelGatewaySubscriptionSignin, error)
+	GetModelGatewaySubscriptionSigninForUpdate(ctx context.Context, arg GetModelGatewaySubscriptionSigninForUpdateParams) (ModelGatewaySubscriptionSignin, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
 	GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error)
 	GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroupParams) (ModelRouteGroup, error)
@@ -565,6 +581,7 @@ type Querier interface {
 	GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams) (Snapshot, error)
 	GetSnapshotRestoreGrantByOperation(ctx context.Context, arg GetSnapshotRestoreGrantByOperationParams) (SnapshotRestoreGrant, error)
 	GetSubagent(ctx context.Context, arg GetSubagentParams) (Subagent, error)
+	GetSubscriptionAccountForUpdate(ctx context.Context, arg GetSubscriptionAccountForUpdateParams) (GetSubscriptionAccountForUpdateRow, error)
 	GetTarget(ctx context.Context, arg GetTargetParams) (ExecutionTarget, error)
 	GetTargetK8sCredential(ctx context.Context, arg GetTargetK8sCredentialParams) (TargetK8sCredential, error)
 	// 更换凭据时锁定当前凭据，先校验新凭据再决定是否替换。
@@ -674,6 +691,8 @@ type Querier interface {
 	ListAllModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListAllModelGatewayPoliciesForUpdate(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListAllModelRouteGroups(ctx context.Context, tenantID string) ([]ModelRouteGroup, error)
+	// scope: platform 平台关闭 allow_subscription_providers 时按租户遍历同事务停用并清库。
+	ListAllTenantsWithSubscriptionProviders(ctx context.Context) ([]string, error)
 	ListAuditLogsPage(ctx context.Context, arg ListAuditLogsPageParams) ([]AuditLog, error)
 	// scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
 	// 不排除 deprecated 镜像：弃用镜像仍可能被已有实例使用，需要继续重建。
@@ -700,6 +719,10 @@ type Querier interface {
 	ListDueModelProviderTests(ctx context.Context, arg ListDueModelProviderTestsParams) ([]ListDueModelProviderTestsRow, error)
 	// scope: platform 周期任务扫描到期的模型目录同步连接。
 	ListDueModelSyncProviders(ctx context.Context, arg ListDueModelSyncProvidersParams) ([]ListDueModelSyncProvidersRow, error)
+	// scope: platform River 周期刷新活跃原生订阅账户的额度窗口。
+	ListDueSubscriptionQuotaRefreshes(ctx context.Context, arg ListDueSubscriptionQuotaRefreshesParams) ([]ListDueSubscriptionQuotaRefreshesRow, error)
+	// scope: platform River 周期刷新即将到期的原生订阅 OAuth 令牌。
+	ListDueSubscriptionTokenRefreshes(ctx context.Context, arg ListDueSubscriptionTokenRefreshesParams) ([]ListDueSubscriptionTokenRefreshesRow, error)
 	// scope: platform 清扫任务扫描同一镜像下存在多条不同产物声明同一排查标签的记录，先修复仓库标签再清理旧声明。
 	ListDuplicateImageBuildTagWinners(ctx context.Context, arg ListDuplicateImageBuildTagWinnersParams) ([]ListDuplicateImageBuildTagWinnersRow, error)
 	ListEgressBlocks(ctx context.Context, arg ListEgressBlocksParams) ([]EgressBlock, error)
@@ -933,6 +956,8 @@ type Querier interface {
 	// 模型网关用途的密钥（purpose <> 'general'）只经模型网关接口维护，不出现在这里。
 	ListTenantSecrets(ctx context.Context, arg ListTenantSecretsParams) ([]Secret, error)
 	ListTenantSnapshotIDs(ctx context.Context, tenantID string) ([]string, error)
+	ListTenantSubscriptionOAuthAccountSecrets(ctx context.Context, tenantID string) ([]ListTenantSubscriptionOAuthAccountSecretsRow, error)
+	ListTenantSubscriptionProviderIDs(ctx context.Context, tenantID string) ([]string, error)
 	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
 	ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error)
 	// scope: platform 出站策略同步任务列出经实例主动隧道出站的实例。
@@ -954,6 +979,8 @@ type Querier interface {
 	ListVisibleInstanceEventsAfter(ctx context.Context, arg ListVisibleInstanceEventsAfterParams) ([]InstanceEvent, error)
 	// 唯一的机器可见范围查询：项目可用机器、成员列表/详情和调度器都复用本查询。
 	ListVisibleTargets(ctx context.Context, arg ListVisibleTargetsParams) ([]ExecutionTarget, error)
+	// scope: platform River 后台轮询等待中的设备码登录记录。
+	ListWaitingSubscriptionSignins(ctx context.Context, pageLimit int32) ([]ListWaitingSubscriptionSigninsRow, error)
 	// 每组 (target_id, wake_kind) 沿部分索引取最近 5 条未等容量（capacity_waited 由触发器锁存）的成功唤醒样本（微秒）。
 	ListWakeSamples(ctx context.Context, arg ListWakeSamplesParams) ([]ListWakeSamplesRow, error)
 	// scope: platform 周期任务跨租户扫描待空闲生效的自定义镜像实例。
@@ -1021,6 +1048,7 @@ type Querier interface {
 	// 等待旧版本已经开始的引用写入；下一条 Claim 查询才能看到这些事务提交的引用。
 	LockSnapshotPacksForGC(ctx context.Context, arg LockSnapshotPacksForGCParams) ([]string, error)
 	LockSnapshotRestoreGrantByOperation(ctx context.Context, arg LockSnapshotRestoreGrantByOperationParams) (SnapshotRestoreGrant, error)
+	LockSubscriptionAccountRefresh(ctx context.Context, arg LockSubscriptionAccountRefreshParams) error
 	// 删除目标时锁定目标行，和 target_nodes 的外键检查串行化，避免并发注册后被级联删除。
 	LockTarget(ctx context.Context, arg LockTargetParams) (ExecutionTarget, error)
 	// 同一租户的成员角色 / 状态变更串行化（事务级咨询锁），保证"至少保留一个有效租户管理员"的检查与更新之间
@@ -1085,6 +1113,7 @@ type Querier interface {
 	MarkRegistrationTokenUsed(ctx context.Context, arg MarkRegistrationTokenUsedParams) error
 	MarkRuntimeRolloutUpgrading(ctx context.Context, arg MarkRuntimeRolloutUpgradingParams) error
 	MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error
+	MarkSubscriptionAccountError(ctx context.Context, arg MarkSubscriptionAccountErrorParams) (ModelGatewayAccount, error)
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	// 当前租户在库中已提交的最大事件位置（空表返回 0），用于续传游标失效或超出当前库序列（如恢复旧备份）时重设内部续传位置。
@@ -1284,6 +1313,7 @@ type Querier interface {
 	SetModelGatewayProviderManagementOptions(ctx context.Context, arg SetModelGatewayProviderManagementOptionsParams) (ModelGatewayProvider, error)
 	SetModelGatewayProviderManagementScope(ctx context.Context, arg SetModelGatewayProviderManagementScopeParams) (ModelGatewayProvider, error)
 	SetModelGatewayProviderPricing(ctx context.Context, arg SetModelGatewayProviderPricingParams) (ModelGatewayProvider, error)
+	SetModelGatewayProviderRoutingFlags(ctx context.Context, arg SetModelGatewayProviderRoutingFlagsParams) (ModelGatewayProvider, error)
 	SetModelGatewayProviderSingleUpstreamAccount(ctx context.Context, arg SetModelGatewayProviderSingleUpstreamAccountParams) (ModelGatewayProvider, error)
 	SetModelGatewayProviderSyncOptions(ctx context.Context, arg SetModelGatewayProviderSyncOptionsParams) (ModelGatewayProvider, error)
 	SetModelGatewaySettings(ctx context.Context, modelGateway []byte) ([]byte, error)
@@ -1376,6 +1406,7 @@ type Querier interface {
 	// scope: platform 发布命令 pending：推进未清理实例的 revision 与 updated_at，使回滚前的在途响应或旧副本无法按版本号覆盖回滚后的状态。
 	TouchInstanceEnvironmentRollout(ctx context.Context) error
 	TouchModelGatewayBackendCostsSynced(ctx context.Context, arg TouchModelGatewayBackendCostsSyncedParams) error
+	TouchModelGatewaySubscriptionSignin(ctx context.Context, arg TouchModelGatewaySubscriptionSigninParams) error
 	TouchModelVirtualKey(ctx context.Context, arg TouchModelVirtualKeyParams) error
 	TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRuntimeRolloutInstanceParams) error
 	TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error
@@ -1430,6 +1461,8 @@ type Querier interface {
 	UpdateServiceAccount(ctx context.Context, arg UpdateServiceAccountParams) (ServiceAccount, error)
 	UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill, error)
 	UpdateSubagent(ctx context.Context, arg UpdateSubagentParams) (Subagent, error)
+	UpdateSubscriptionAccountQuota(ctx context.Context, arg UpdateSubscriptionAccountQuotaParams) (ModelGatewayAccount, error)
+	UpdateSubscriptionAccountTokenMeta(ctx context.Context, arg UpdateSubscriptionAccountTokenMetaParams) (ModelGatewayAccount, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
 	UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)

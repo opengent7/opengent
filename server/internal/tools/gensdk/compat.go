@@ -124,6 +124,11 @@ var extendedOperationPrefixes = []string{
 	"ListEvalRecordedFixtures",
 	"CreateEvalRecordedFixture",
 	"ApproveEvalRecordedFixture",
+	"StartModelGatewayDeviceSignin",
+	"GetModelGatewayDeviceSignin",
+	"CancelModelGatewayDeviceSignin",
+	"CompleteModelGatewayDeviceSigninCallback",
+	"RefreshModelGatewayAccountUsage",
 }
 
 func isExtendedRawMethod(name string) bool {

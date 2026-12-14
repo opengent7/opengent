@@ -44,6 +44,7 @@ type ModelGatewaySettingsUpdate struct {
 	AllowPolicySystemPrompt                                                                *bool
 	AllowPolicyRegex                                                                       *bool
 	AllowProviderPlugins                                                                   *bool
+	AllowSubscriptionProviders                                                             *bool
 	AllowTenantSubscriptionPluginApproval                                                  *bool
 	ProviderPluginAllowedSpecs                                                             *[]string
 	BodyCaptureMaxBytes                                                                    *int
@@ -84,6 +85,7 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 			{in.AllowPolicySystemPrompt, &next.AllowPolicySystemPrompt},
 			{in.AllowPolicyRegex, &next.AllowPolicyRegex},
 			{in.AllowProviderPlugins, &next.AllowProviderPlugins},
+			{in.AllowSubscriptionProviders, &next.AllowSubscriptionProviders},
 			{in.AllowTenantSubscriptionPluginApproval, &next.AllowTenantSubscriptionPluginApproval},
 		} {
 			if f.in != nil {
@@ -174,6 +176,18 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 				auditParams["disabled_subscription_providers"] = revoked.DisabledProviders
 				auditParams["purged_subscription_oauth_accounts"] = revoked.PurgedOAuthAccounts
 				auditParams["purged_subscription_oauth_secrets"] = revoked.PurgedOAuthSecrets
+			}
+		}
+		if cur.AllowSubscriptionProviders && !next.AllowSubscriptionProviders {
+			revoked, err := revokeNativeSubscriptionsPlatformTx(ctx, q)
+			if err != nil {
+				return err
+			}
+			if revoked.any() {
+				auditParams["disabled_native_subscription_providers"] = revoked.DisabledProviders
+				auditParams["purged_native_subscription_accounts"] = revoked.PurgedAccounts
+				auditParams["purged_native_subscription_secrets"] = revoked.PurgedOAuthSecrets
+				auditParams["cancelled_native_subscription_sign_ins"] = revoked.CancelledSignins
 			}
 		}
 		return s.audit.Record(ctx, q, audit.Entry{

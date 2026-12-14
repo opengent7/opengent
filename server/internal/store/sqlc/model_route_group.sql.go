@@ -285,12 +285,12 @@ func (q *Queries) GetLocalLockTimeout(ctx context.Context) (string, error) {
 }
 
 const getModelGatewayAccountCredential = `-- name: GetModelGatewayAccountCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.updated_at
+SELECT s.id AS secret_id, s.value_enc, p.updated_at, a.auth_kind, a.external_account_ref, a.token_version, a.token_expires_at, p.upstream_provider
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = $1 AND a.provider_id = $2 AND a.id = $3
-  AND a.status = 'active' AND p.status = 'active' AND s.purpose = 'upstream_credential'
+  AND a.status = 'active' AND p.status = 'active' AND s.purpose IN ('upstream_credential', 'upstream_oauth')
 `
 
 type GetModelGatewayAccountCredentialParams struct {
@@ -300,15 +300,29 @@ type GetModelGatewayAccountCredentialParams struct {
 }
 
 type GetModelGatewayAccountCredentialRow struct {
-	SecretID  string
-	ValueEnc  []byte
-	UpdatedAt pgtype.Timestamptz
+	SecretID           string
+	ValueEnc           []byte
+	UpdatedAt          pgtype.Timestamptz
+	AuthKind           string
+	ExternalAccountRef string
+	TokenVersion       int64
+	TokenExpiresAt     pgtype.Timestamptz
+	UpstreamProvider   string
 }
 
 func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayAccountCredential, arg.TenantID, arg.ProviderID, arg.AccountID)
 	var i GetModelGatewayAccountCredentialRow
-	err := row.Scan(&i.SecretID, &i.ValueEnc, &i.UpdatedAt)
+	err := row.Scan(
+		&i.SecretID,
+		&i.ValueEnc,
+		&i.UpdatedAt,
+		&i.AuthKind,
+		&i.ExternalAccountRef,
+		&i.TokenVersion,
+		&i.TokenExpiresAt,
+		&i.UpstreamProvider,
+	)
 	return i, err
 }
 
@@ -704,7 +718,7 @@ func (q *Queries) ListEnabledCatalogEntriesForAutoGroups(ctx context.Context, te
 }
 
 const listModelRouteAccounts = `-- name: ListModelRouteAccounts :many
-SELECT id, provider_id, max_concurrency, max_rpm
+SELECT id, provider_id, auth_kind, external_account_ref, plan_type, quota_snapshot, token_version, token_expires_at, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = $1 AND provider_id = ANY($2::text[])
   AND status = 'active' AND secret_id IS NOT NULL
@@ -717,10 +731,16 @@ type ListModelRouteAccountsParams struct {
 }
 
 type ListModelRouteAccountsRow struct {
-	ID             string
-	ProviderID     string
-	MaxConcurrency pgtype.Int4
-	MaxRpm         pgtype.Int4
+	ID                 string
+	ProviderID         string
+	AuthKind           string
+	ExternalAccountRef string
+	PlanType           string
+	QuotaSnapshot      []byte
+	TokenVersion       int64
+	TokenExpiresAt     pgtype.Timestamptz
+	MaxConcurrency     pgtype.Int4
+	MaxRpm             pgtype.Int4
 }
 
 func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error) {
@@ -735,6 +755,12 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProviderID,
+			&i.AuthKind,
+			&i.ExternalAccountRef,
+			&i.PlanType,
+			&i.QuotaSnapshot,
+			&i.TokenVersion,
+			&i.TokenExpiresAt,
 			&i.MaxConcurrency,
 			&i.MaxRpm,
 		); err != nil {
@@ -749,7 +775,7 @@ func (q *Queries) ListModelRouteAccounts(ctx context.Context, arg ListModelRoute
 }
 
 const listModelRouteAccountsForHealth = `-- name: ListModelRouteAccountsForHealth :many
-SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
+SELECT id, provider_id, account_label, auth_kind, plan_type, quota_snapshot, token_expires_at, last_error_code, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = $1 AND provider_id = ANY($2::text[])
 ORDER BY provider_id, created_at, id
@@ -764,6 +790,11 @@ type ListModelRouteAccountsForHealthRow struct {
 	ID             string
 	ProviderID     string
 	AccountLabel   string
+	AuthKind       string
+	PlanType       string
+	QuotaSnapshot  []byte
+	TokenExpiresAt pgtype.Timestamptz
+	LastErrorCode  string
 	Status         string
 	HasCredential  bool
 	MaxConcurrency pgtype.Int4
@@ -783,6 +814,11 @@ func (q *Queries) ListModelRouteAccountsForHealth(ctx context.Context, arg ListM
 			&i.ID,
 			&i.ProviderID,
 			&i.AccountLabel,
+			&i.AuthKind,
+			&i.PlanType,
+			&i.QuotaSnapshot,
+			&i.TokenExpiresAt,
+			&i.LastErrorCode,
 			&i.Status,
 			&i.HasCredential,
 			&i.MaxConcurrency,
@@ -959,7 +995,7 @@ func (q *Queries) ListModelRouteMembers(ctx context.Context, arg ListModelRouteM
 const listModelRouteProviders = `-- name: ListModelRouteProviders :many
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.upstream_config,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.gemini_base_url, p.models_url, p.auth_header, p.fetch_models,
-       p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free,
+       p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free, p.use_first, p.no_stand_in,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
@@ -994,6 +1030,8 @@ type ListModelRouteProvidersRow struct {
 	UpdatedAt             pgtype.Timestamptz
 	PriceRate             pgtype.Numeric
 	CountFree             bool
+	UseFirst              bool
+	NoStandIn             bool
 	AllowedProjectIds     []string
 	EffortRounding        string
 	SingleUpstreamAccount bool
@@ -1034,6 +1072,8 @@ func (q *Queries) ListModelRouteProviders(ctx context.Context, arg ListModelRout
 			&i.UpdatedAt,
 			&i.PriceRate,
 			&i.CountFree,
+			&i.UseFirst,
+			&i.NoStandIn,
 			&i.AllowedProjectIds,
 			&i.EffortRounding,
 			&i.SingleUpstreamAccount,

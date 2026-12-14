@@ -774,10 +774,20 @@ export const operations = {
     },
   },
   modelGateway: {
+    cancelDeviceSignin: {
+      method: "post",
+      path: "/model-gateway/device-signins/{signin}:cancel",
+      operationId: "cancelModelGatewayDeviceSignin",
+    },
     checkProviderManagement: {
       method: "post",
       path: "/model-gateway/providers/{provider}:check-management",
       operationId: "checkModelGatewayProviderManagement",
+    },
+    completeDeviceSigninCallback: {
+      method: "post",
+      path: "/model-gateway/device-signins/{signin}:complete-callback",
+      operationId: "completeModelGatewayDeviceSigninCallback",
     },
     createAccount: {
       method: "post",
@@ -823,6 +833,11 @@ export const operations = {
       method: "get",
       path: "/model-gateway/providers/{provider}/accounts/{account}",
       operationId: "getModelGatewayAccount",
+    },
+    getDeviceSignin: {
+      method: "get",
+      path: "/model-gateway/device-signins/{signin}",
+      operationId: "getModelGatewayDeviceSignin",
     },
     getModelCatalogEntry: {
       method: "get",
@@ -919,10 +934,20 @@ export const operations = {
       path: "/model-gateway/providers/{provider}/delete-preview",
       operationId: "previewDeleteModelGatewayProvider",
     },
+    refreshAccountUsage: {
+      method: "post",
+      path: "/model-gateway/accounts/{account}:refresh-usage",
+      operationId: "refreshModelGatewayAccountUsage",
+    },
     rotateProviderInferenceKey: {
       method: "post",
       path: "/model-gateway/providers/{provider}:rotate-inference-key",
       operationId: "rotateModelGatewayProviderInferenceKey",
+    },
+    startDeviceSignin: {
+      method: "post",
+      path: "/model-gateway/providers/{provider}/accounts:start-device-signin",
+      operationId: "startModelGatewayDeviceSignin",
     },
     syncProviderBackendCosts: {
       method: "post",

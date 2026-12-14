@@ -65,6 +65,12 @@ SET price_rate = sqlc.arg('price_rate'), count_free = sqlc.arg('count_free'), up
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
+-- name: SetModelGatewayProviderRoutingFlags :one
+UPDATE model_gateway_providers
+SET use_first = sqlc.arg('use_first'), no_stand_in = sqlc.arg('no_stand_in'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
 -- name: SetModelGatewayProviderManagementScope :one
 UPDATE model_gateway_providers
 SET management_scope = sqlc.arg('management_scope'), management_identity = '', management_result = sqlc.arg('management_result'),

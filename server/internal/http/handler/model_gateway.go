@@ -47,6 +47,11 @@ type ModelGatewayService interface {
 	CreateAccount(ctx context.Context, providerID string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
 	UpdateAccount(ctx context.Context, providerID, id string, in service.GatewayAccountInput) (*service.GatewayAccount, error)
 	DeleteAccount(ctx context.Context, providerID, id string) error
+	StartDeviceSignin(ctx context.Context, providerID string, in service.StartDeviceSigninInput) (*service.GatewaySubscriptionSignin, error)
+	GetDeviceSignin(ctx context.Context, signinID string) (*service.GatewaySubscriptionSignin, error)
+	CancelDeviceSignin(ctx context.Context, signinID string) (*service.GatewaySubscriptionSignin, error)
+	CompleteDeviceSigninCallback(ctx context.Context, signinID, callbackURL string) (*service.GatewaySubscriptionSignin, error)
+	RefreshAccountUsage(ctx context.Context, accountID string) (*service.GatewayAccount, error)
 	ListCatalogEntries(ctx context.Context, providerID string, pageSize int, pageToken string) (*service.Page[service.CatalogEntryView], error)
 	GetCatalogEntry(ctx context.Context, providerID, id string) (service.CatalogEntryView, error)
 	CreateCatalogEntry(ctx context.Context, providerID string, in service.CatalogEntryInput) (service.CatalogEntryView, error)
@@ -154,7 +159,7 @@ func (a *API) CreateModelGatewayProvider(ctx context.Context, req gen.CreateMode
 			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 			ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 			DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
-			PriceRate: b.PriceRate, CountFree: b.CountFree,
+			PriceRate: b.PriceRate, CountFree: b.CountFree, UseFirst: b.UseFirst, NoStandIn: b.NoStandIn,
 			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 			SingleUpstreamAccount: b.SingleUpstreamAccount,
@@ -187,7 +192,7 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 			ExternalScopeRef: b.ExternalScopeRef, Status: strPtr(b.Status), AllowedProjectIDs: b.AllowedProjectIds,
 			ModelSync: strPtr(b.ModelSync), AutoDisableMissing: b.AutoDisableMissing,
 			DisableOnEmptyList: b.DisableOnEmptyList, NotifyEmail: b.NotifyEmail, EffortRounding: strPtr(b.EffortRounding),
-			PriceRate: b.PriceRate, CountFree: b.CountFree,
+			PriceRate: b.PriceRate, CountFree: b.CountFree, UseFirst: b.UseFirst, NoStandIn: b.NoStandIn,
 			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 			SingleUpstreamAccount: b.SingleUpstreamAccount,
@@ -472,6 +477,74 @@ func (a *API) DeleteModelGatewayAccount(ctx context.Context, req gen.DeleteModel
 	return gen.DeleteModelGatewayAccount204Response{}, nil
 }
 
+func (a *API) StartModelGatewayDeviceSignin(ctx context.Context, req gen.StartModelGatewayDeviceSigninRequestObject) (gen.StartModelGatewayDeviceSigninResponseObject, error) {
+	v, err := requireBody(req.Body, func(b *gen.StartModelGatewayDeviceSigninRequest) (*service.GatewaySubscriptionSignin, error) {
+		return a.ModelGateway.StartDeviceSignin(ctx, req.Provider, service.StartDeviceSigninInput{
+			AccountLabel:   deref(b.AccountLabel),
+			FlowKind:       enumStr(b.FlowKind),
+			EnterpriseHost: deref(b.EnterpriseHost),
+			TosAccepted:    b.TosAccepted,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.StartModelGatewayDeviceSignin200JSONResponse(deviceSigninDTO(v)), nil
+}
+
+func (a *API) GetModelGatewayDeviceSignin(ctx context.Context, req gen.GetModelGatewayDeviceSigninRequestObject) (gen.GetModelGatewayDeviceSigninResponseObject, error) {
+	v, err := a.ModelGateway.GetDeviceSignin(ctx, req.Signin)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetModelGatewayDeviceSignin200JSONResponse(deviceSigninDTO(v)), nil
+}
+
+func (a *API) CancelModelGatewayDeviceSignin(ctx context.Context, req gen.CancelModelGatewayDeviceSigninRequestObject) (gen.CancelModelGatewayDeviceSigninResponseObject, error) {
+	v, err := a.ModelGateway.CancelDeviceSignin(ctx, req.Signin)
+	if err != nil {
+		return nil, err
+	}
+	return gen.CancelModelGatewayDeviceSignin200JSONResponse(deviceSigninDTO(v)), nil
+}
+
+func (a *API) CompleteModelGatewayDeviceSigninCallback(ctx context.Context, req gen.CompleteModelGatewayDeviceSigninCallbackRequestObject) (gen.CompleteModelGatewayDeviceSigninCallbackResponseObject, error) {
+	v, err := requireBody(req.Body, func(b *gen.CompleteModelGatewayDeviceSigninCallbackRequest) (*service.GatewaySubscriptionSignin, error) {
+		return a.ModelGateway.CompleteDeviceSigninCallback(ctx, req.Signin, b.CallbackUrl)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.CompleteModelGatewayDeviceSigninCallback200JSONResponse(deviceSigninDTO(v)), nil
+}
+
+func (a *API) RefreshModelGatewayAccountUsage(ctx context.Context, req gen.RefreshModelGatewayAccountUsageRequestObject) (gen.RefreshModelGatewayAccountUsageResponseObject, error) {
+	v, err := a.ModelGateway.RefreshAccountUsage(ctx, req.Account)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RefreshModelGatewayAccountUsage200JSONResponse(gatewayAccountDTO(v)), nil
+}
+
+func deviceSigninDTO(v *service.GatewaySubscriptionSignin) gen.ModelGatewayDeviceSignin {
+	return gen.ModelGatewayDeviceSignin{
+		Id:                  v.ID,
+		ProviderId:          v.ProviderID,
+		UpstreamProvider:    gen.ModelGatewayDeviceSigninUpstreamProvider(v.UpstreamProvider),
+		FlowKind:            gen.ModelGatewayDeviceSigninFlowKind(v.FlowKind),
+		Status:              gen.ModelGatewayDeviceSigninStatus(v.Status),
+		UserCode:            optStr(v.UserCode),
+		VerificationUri:     optStr(v.VerificationURI),
+		AuthorizeUrl:        optStr(v.AuthorizeURL),
+		PollIntervalSeconds: v.PollIntervalSec,
+		AccountId:           optStr(v.AccountID),
+		ErrorCode:           optStr(v.ErrorCode),
+		ExpiresAt:           v.ExpiresAt,
+		CreatedAt:           v.CreatedAt,
+		UpdatedAt:           v.UpdatedAt,
+	}
+}
+
 func (a *API) ListModelCatalogEntries(ctx context.Context, req gen.ListModelCatalogEntriesRequestObject) (gen.ListModelCatalogEntriesResponseObject, error) {
 	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
 	page, err := a.ModelGateway.ListCatalogEntries(ctx, req.Provider, size, token)
@@ -539,6 +612,7 @@ func gatewayProviderDTO(p *service.GatewayProvider) gen.ModelGatewayProvider {
 		DisableOnEmptyList: p.DisableOnEmptyList, NotifyEmail: p.NotifyEmail,
 		LastSyncedAt: p.LastSyncedAt, LastSyncResult: syncResult(p.LastSyncResult),
 		EffortRounding: ptr(gen.ModelGatewayProviderEffortRounding(p.EffortRounding)), PriceRate: ptr(p.PriceRate), CountFree: ptr(p.CountFree),
+		UseFirst: ptr(p.UseFirst), NoStandIn: ptr(p.NoStandIn),
 		ManagementScope:    gen.ModelGatewayManagementScope(p.ManagementScope),
 		ManagementIdentity: p.ManagementIdentity, ManagementResult: probeResult(p.ManagementResult),
 		ManagementCheckedAt: p.ManagementCheckedAt, DedicatedAttestedAt: p.DedicatedAttestedAt, DedicatedAttestedBy: optStr(p.DedicatedAttestedBy),
@@ -630,12 +704,51 @@ func accountLimitsIn(in *gen.ModelGatewayAccountLimits) *domain.AccountLimits {
 }
 
 func gatewayAccountDTO(v *service.GatewayAccount) gen.ModelGatewayAccount {
-	return gen.ModelGatewayAccount{
+	out := gen.ModelGatewayAccount{
 		Id: v.ID, ProviderId: v.ProviderID, AccountLabel: v.AccountLabel, AuthKind: gen.ModelGatewayAccountAuthKind(v.AuthKind),
 		Status: gen.ModelGatewayAccountStatus(v.Status), CredentialLast4: v.CredentialLast4, ExternalAccountRef: v.ExternalAccountRef,
+		PlanType: optStr(v.PlanType), TokenExpiresAt: v.TokenExpiresAt, LastErrorCode: optStr(v.LastErrorCode),
 		Limits:    gen.ModelGatewayAccountLimits{MaxConcurrency: v.Limits.MaxConcurrency, MaxRpm: v.Limits.MaxRPM},
 		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, ObservedAt: v.ObservedAt,
 	}
+	if v.QuotaSnapshot != nil {
+		snap := &gen.SubscriptionQuotaSnapshot{
+			PlanType:   optStr(v.QuotaSnapshot.PlanType),
+			HasCredits: ptr(v.QuotaSnapshot.HasCredits),
+		}
+		if t, err := time.Parse(time.RFC3339, v.QuotaSnapshot.ObservedAt); err == nil {
+			utc := t.UTC()
+			snap.ObservedAt = &utc
+		}
+		if len(v.QuotaSnapshot.Windows) > 0 {
+			wins := make([]gen.SubscriptionQuotaWindow, 0, len(v.QuotaSnapshot.Windows))
+			for _, w := range v.QuotaSnapshot.Windows {
+				gw := gen.SubscriptionQuotaWindow{
+					Name:        w.Name,
+					UsedPercent: w.UsedPercent,
+					Unlimited:   ptr(w.Unlimited),
+					HasCredits:  ptr(w.HasCredits),
+					Aside:       ptr(w.Aside),
+					Remaining:   w.Remaining,
+					Entitlement: w.Entitlement,
+				}
+				if w.WindowSeconds > 0 {
+					ws := w.WindowSeconds
+					gw.WindowSeconds = &ws
+				}
+				if w.ResetsAt != "" {
+					if rt, err := time.Parse(time.RFC3339, w.ResetsAt); err == nil {
+						utc := rt.UTC()
+						gw.ResetsAt = &utc
+					}
+				}
+				wins = append(wins, gw)
+			}
+			snap.Windows = &wins
+		}
+		out.QuotaSnapshot = snap
+	}
+	return out
 }
 
 func catalogEntryDTO(e service.CatalogEntryView) gen.ModelCatalogEntry {

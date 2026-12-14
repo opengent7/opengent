@@ -1,8 +1,10 @@
-# 模型网关的 ChatGPT 订阅账户：实施方案
+# 模型网关原生订阅账户（ChatGPT & GitHub Copilot）：实施方案
 
-> 状态：草稿（暂缓，D-099）
-> 最后核对：2026-12-12（基线提交 978e594c；维持 D-099 暂缓，另见 D-129 个人订阅开关与 D-142 / PRD §18.2 #31 订阅插件合规挂账）
+> 状态：进行中（G1–G4 已落地，G5 待真实账户验收，D-145）
+> 最后核对：2026-12-13（D-145 解冻并扩展至 ChatGPT + GitHub Copilot 原生订阅，对齐 opengent7/magpie@36f6f507ae87）
 > 关联代码：server/internal/modelgateway/、server/internal/gateway/modelgateway.go、server/internal/service/、admin-web/src/features/model-gateway/
+
+> **落地说明（2026-12-13，D-145）**：G1–G4（数据迁移与 RLS、OpenAPI 与多语言 SDK、`native/chatgpt` & `native/copilot` 纯 HTTP 引擎、控制面/River/Gateway 热路径集成、Admin Web 设备码/PKCE 登录与额度窗口界面及单测/Playwright mock E2E）已全部实现并通过；原方案范围按 D-145 扩展为同时支持 **ChatGPT 订阅（设备码 + PKCE 回调兜底）** 与 **GitHub Copilot 订阅（含 `<org>.ghe.com` 企业版）**，受双层 D-129 开关（`allow_subscription_providers` + `model_gateway_subscription_providers`，关闭同事务按 D-142 清库）保护，并同步落地 Magpie `smart` / `pace` / `pace_drain` / `free_expiring` 策略与 `use_first` / `no_stand_in` 调度标志。表名统一为 `model_gateway_subscription_signins`，`UPSTREAM_ACCOUNT_REVOKED` 使用 `409 Conflict`。G5（使用真实 ChatGPT / Copilot 订阅账户端到端实测）待提供真实测试账户后验收。
 
 D-095 让模型网关首版只支持 API Key 供应商，订阅 / OAuth 账户按供应商逐个开放。本文是第一个：租户管理员把 ChatGPT 订阅（Plus / Pro / Business / Enterprise）登记为自有连接下的账户，成员的 Agent 经路由组使用它，上游是 ChatGPT 的 Codex 后端（与 Codex CLI 用 ChatGPT 登录时相同）。需求口径以 PRD §6.5（模型凭据）与已归档的 `plan-model-gateway-plugins.md`（§5.1 账户与 `auth_kind`、§11 第 4 项）为准，工程约定以 `AGENTS.md` 为准。
 

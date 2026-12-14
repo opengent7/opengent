@@ -145,6 +145,9 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		if err := domain.ValidateNewAccount(p.ProviderKind, in.AuthKind); err != nil {
 			return gatewayFieldErr(err)
 		}
+		if domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
+			return invalidArgument("auth_kind", errors.New("subscription providers add accounts via device-code or OAuth sign-in"))
+		}
 		credVal, last4, err := domain.ValidateGatewayCredential(p.UpstreamProvider, in.AuthKind, *in.APIKey)
 		if err != nil {
 			return gatewayFieldErr(err)
@@ -229,6 +232,30 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 }
 
 func (s *ModelGatewayService) DeleteAccount(ctx context.Context, providerID, id string) error {
+	var (
+		revokeTenantID string
+		revokeUpstream string
+		revokeTokenVer int64
+		revokeSecretID string
+	)
+	_ = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
+		if err != nil || !domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
+			return nil
+		}
+		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return nil
+		}
+		revokeTenantID = tenantID
+		revokeUpstream = p.UpstreamProvider
+		revokeTokenVer = cur.row.TokenVersion
+		revokeSecretID = cur.row.SecretID.String
+		return nil
+	})
+	if revokeTenantID != "" {
+		s.bestEffortRevokeAccountToken(ctx, revokeTenantID, revokeUpstream, id, revokeTokenVer, revokeSecretID)
+	}
 	if err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
 		if err != nil {

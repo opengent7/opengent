@@ -478,6 +478,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	instanceTunnels.SetOperationWake(lc.Queue.WakeOperation)
 	modelGateway.WithModelSync(notifier, clk, cfg.ModelGateway.ModelSyncInterval, logger.With("component", "model-sync"))
 	lc.Controller.SetModelSyncSweeper(modelGateway)
+	lc.Controller.SetSubscriptionSweeper(modelGateway)
 	lc.Controller.SetModelProviderTestSweeper(providers.WithAutoTest(cfg.ModelProviders.AutoTestInterval, logger.With("component", "model-provider-test")))
 	modelGateway.WithBackendCostSync(cfg.ModelGateway.BackendCostSyncInterval)
 	lc.Controller.SetBackendCostSweeper(modelGateway)

@@ -25,6 +25,7 @@ type ClientInterfaceExtended interface {
 	BatchImportSkillsWithBody(ctx context.Context, params *BatchImportSkillsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	BlockRuntimeCliOverride(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, body BlockRuntimeCliOverrideJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	BlockRuntimeCliOverrideWithBody(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CancelModelGatewayDeviceSignin(ctx context.Context, signin string, params *CancelModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CheckK8sCredential(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CheckK8sCredentialWithBody(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CheckSandboxDriver(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -34,6 +35,8 @@ type ClientInterfaceExtended interface {
 	CompleteEvalTrial(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteEvalTrialWithBody(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompleteModelGatewayDeviceSigninCallback(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, body CompleteModelGatewayDeviceSigninCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompleteModelGatewayDeviceSigninCallbackWithBody(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateAlertChannel(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateAlertChannelWithBody(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateEvalRecordedFixture(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -79,6 +82,7 @@ type ClientInterfaceExtended interface {
 	GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetLlmUsageRequestPayload(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetMcpServerOAuthStatus(ctx context.Context, mcpServer string, params *GetMcpServerOAuthStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetModelGatewayDeviceSignin(ctx context.Context, signin string, params *GetModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetModelGatewayProviderPlugin(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetMyProviderConfigs(ctx context.Context, params *GetMyProviderConfigsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -120,6 +124,7 @@ type ClientInterfaceExtended interface {
 	ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ProbeSkillSourceWithBody(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ReconcileModelRouteAutoGroups(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RefreshModelGatewayAccountUsage(ctx context.Context, account string, params *RefreshModelGatewayAccountUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RegisterRuntimeFromImage(ctx context.Context, params *RegisterRuntimeFromImageParams, body RegisterRuntimeFromImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RegisterRuntimeFromImageWithBody(ctx context.Context, params *RegisterRuntimeFromImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RejectProviderRequest(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -133,6 +138,8 @@ type ClientInterfaceExtended interface {
 	SimulateModelGatewayRoutingWithBody(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartEvalRun(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartEvalRunWithBody(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	StartModelGatewayDeviceSignin(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, body StartModelGatewayDeviceSigninJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	StartModelGatewayDeviceSigninWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuth(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	StartModelGatewayProviderPluginOAuthWithBody(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SyncModelGatewayProviderPlugin(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -187,6 +194,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	BatchImportSkillsWithResponse(ctx context.Context, params *BatchImportSkillsParams, body BatchImportSkillsJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchImportSkillsResp, error)
 	BlockRuntimeCliOverrideWithBodyWithResponse(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BlockRuntimeCliOverrideResp, error)
 	BlockRuntimeCliOverrideWithResponse(ctx context.Context, override string, params *BlockRuntimeCliOverrideParams, body BlockRuntimeCliOverrideJSONRequestBody, reqEditors ...RequestEditorFn) (*BlockRuntimeCliOverrideResp, error)
+	CancelModelGatewayDeviceSigninWithResponse(ctx context.Context, signin string, params *CancelModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*CancelModelGatewayDeviceSigninResp, error)
 	CheckK8sCredentialWithBodyWithResponse(ctx context.Context, params *CheckK8sCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error)
 	CheckK8sCredentialWithResponse(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckK8sCredentialResp, error)
 	CheckSandboxDriverWithBodyWithResponse(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error)
@@ -196,6 +204,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	CompleteEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error)
 	CompleteEvalTrialWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error)
 	CompleteMcpOAuthCallbackWithResponse(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*CompleteMcpOAuthCallbackResp, error)
+	CompleteModelGatewayDeviceSigninCallbackWithBodyWithResponse(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteModelGatewayDeviceSigninCallbackResp, error)
+	CompleteModelGatewayDeviceSigninCallbackWithResponse(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, body CompleteModelGatewayDeviceSigninCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteModelGatewayDeviceSigninCallbackResp, error)
 	CreateAlertChannelWithBodyWithResponse(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
 	CreateAlertChannelWithResponse(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
 	CreateEvalRecordedFixtureWithBodyWithResponse(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEvalRecordedFixtureResp, error)
@@ -241,6 +251,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	GetK8sRbacManifestWithResponse(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*GetK8sRbacManifestResp, error)
 	GetLlmUsageRequestPayloadWithResponse(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*GetLlmUsageRequestPayloadResp, error)
 	GetMcpServerOAuthStatusWithResponse(ctx context.Context, mcpServer string, params *GetMcpServerOAuthStatusParams, reqEditors ...RequestEditorFn) (*GetMcpServerOAuthStatusResp, error)
+	GetModelGatewayDeviceSigninWithResponse(ctx context.Context, signin string, params *GetModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*GetModelGatewayDeviceSigninResp, error)
 	GetModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*GetModelGatewayPolicyResp, error)
 	GetModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderPluginResp, error)
 	GetMyProviderConfigsWithResponse(ctx context.Context, params *GetMyProviderConfigsParams, reqEditors ...RequestEditorFn) (*GetMyProviderConfigsResp, error)
@@ -282,6 +293,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	ProbeSkillSourceWithBodyWithResponse(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 	ProbeSkillSourceWithResponse(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 	ReconcileModelRouteAutoGroupsWithResponse(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*ReconcileModelRouteAutoGroupsResp, error)
+	RefreshModelGatewayAccountUsageWithResponse(ctx context.Context, account string, params *RefreshModelGatewayAccountUsageParams, reqEditors ...RequestEditorFn) (*RefreshModelGatewayAccountUsageResp, error)
 	RegisterRuntimeFromImageWithBodyWithResponse(ctx context.Context, params *RegisterRuntimeFromImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterRuntimeFromImageResp, error)
 	RegisterRuntimeFromImageWithResponse(ctx context.Context, params *RegisterRuntimeFromImageParams, body RegisterRuntimeFromImageJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterRuntimeFromImageResp, error)
 	RejectProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error)
@@ -295,6 +307,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	SimulateModelGatewayRoutingWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
 	StartEvalRunWithBodyWithResponse(ctx context.Context, suite string, params *StartEvalRunParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartEvalRunResp, error)
 	StartEvalRunWithResponse(ctx context.Context, suite string, params *StartEvalRunParams, body StartEvalRunJSONRequestBody, reqEditors ...RequestEditorFn) (*StartEvalRunResp, error)
+	StartModelGatewayDeviceSigninWithBodyWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartModelGatewayDeviceSigninResp, error)
+	StartModelGatewayDeviceSigninWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, body StartModelGatewayDeviceSigninJSONRequestBody, reqEditors ...RequestEditorFn) (*StartModelGatewayDeviceSigninResp, error)
 	StartModelGatewayProviderPluginOAuthWithBodyWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
 	StartModelGatewayProviderPluginOAuthWithResponse(ctx context.Context, plugin string, params *StartModelGatewayProviderPluginOAuthParams, body StartModelGatewayProviderPluginOAuthJSONRequestBody, reqEditors ...RequestEditorFn) (*StartModelGatewayProviderPluginOAuthResp, error)
 	SyncModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *SyncModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*SyncModelGatewayProviderPluginResp, error)
@@ -441,6 +455,15 @@ func (c *ClientWithResponses) BlockRuntimeCliOverrideWithBody(ctx context.Contex
 	return ext.BlockRuntimeCliOverrideWithBody(ctx, override, params, contentType, body, reqEditors...)
 }
 
+// CancelModelGatewayDeviceSignin delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CancelModelGatewayDeviceSignin(ctx context.Context, signin string, params *CancelModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CancelModelGatewayDeviceSignin(ctx, signin, params, reqEditors...)
+}
+
 // CheckK8sCredential delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) CheckK8sCredential(ctx context.Context, params *CheckK8sCredentialParams, body CheckK8sCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -520,6 +543,24 @@ func (c *ClientWithResponses) CompleteMcpOAuthCallback(ctx context.Context, para
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.CompleteMcpOAuthCallback(ctx, params, reqEditors...)
+}
+
+// CompleteModelGatewayDeviceSigninCallback delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CompleteModelGatewayDeviceSigninCallback(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, body CompleteModelGatewayDeviceSigninCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CompleteModelGatewayDeviceSigninCallback(ctx, signin, params, body, reqEditors...)
+}
+
+// CompleteModelGatewayDeviceSigninCallbackWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CompleteModelGatewayDeviceSigninCallbackWithBody(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CompleteModelGatewayDeviceSigninCallbackWithBody(ctx, signin, params, contentType, body, reqEditors...)
 }
 
 // CreateAlertChannel delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -927,6 +968,15 @@ func (c *ClientWithResponses) GetMcpServerOAuthStatus(ctx context.Context, mcpSe
 	return ext.GetMcpServerOAuthStatus(ctx, mcpServer, params, reqEditors...)
 }
 
+// GetModelGatewayDeviceSignin delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetModelGatewayDeviceSignin(ctx context.Context, signin string, params *GetModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetModelGatewayDeviceSignin(ctx, signin, params, reqEditors...)
+}
+
 // GetModelGatewayPolicy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1296,6 +1346,15 @@ func (c *ClientWithResponses) ReconcileModelRouteAutoGroups(ctx context.Context,
 	return ext.ReconcileModelRouteAutoGroups(ctx, params, reqEditors...)
 }
 
+// RefreshModelGatewayAccountUsage delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) RefreshModelGatewayAccountUsage(ctx context.Context, account string, params *RefreshModelGatewayAccountUsageParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.RefreshModelGatewayAccountUsage(ctx, account, params, reqEditors...)
+}
+
 // RegisterRuntimeFromImage delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) RegisterRuntimeFromImage(ctx context.Context, params *RegisterRuntimeFromImageParams, body RegisterRuntimeFromImageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1411,6 +1470,24 @@ func (c *ClientWithResponses) StartEvalRunWithBody(ctx context.Context, suite st
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.StartEvalRunWithBody(ctx, suite, params, contentType, body, reqEditors...)
+}
+
+// StartModelGatewayDeviceSignin delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) StartModelGatewayDeviceSignin(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, body StartModelGatewayDeviceSigninJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.StartModelGatewayDeviceSignin(ctx, provider, params, body, reqEditors...)
+}
+
+// StartModelGatewayDeviceSigninWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) StartModelGatewayDeviceSigninWithBody(ctx context.Context, provider ModelGatewayProviderPath, params *StartModelGatewayDeviceSigninParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.StartModelGatewayDeviceSigninWithBody(ctx, provider, params, contentType, body, reqEditors...)
 }
 
 // StartModelGatewayProviderPluginOAuth delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

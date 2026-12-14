@@ -1219,6 +1219,8 @@ const (
 	CreateModelGatewayProviderRequestUpstreamProviderAnthropic        CreateModelGatewayProviderRequestUpstreamProvider = "anthropic"
 	CreateModelGatewayProviderRequestUpstreamProviderAzure            CreateModelGatewayProviderRequestUpstreamProvider = "azure"
 	CreateModelGatewayProviderRequestUpstreamProviderBedrock          CreateModelGatewayProviderRequestUpstreamProvider = "bedrock"
+	CreateModelGatewayProviderRequestUpstreamProviderChatgpt          CreateModelGatewayProviderRequestUpstreamProvider = "chatgpt"
+	CreateModelGatewayProviderRequestUpstreamProviderCopilot          CreateModelGatewayProviderRequestUpstreamProvider = "copilot"
 	CreateModelGatewayProviderRequestUpstreamProviderGemini           CreateModelGatewayProviderRequestUpstreamProvider = "gemini"
 	CreateModelGatewayProviderRequestUpstreamProviderMagpiePlugin     CreateModelGatewayProviderRequestUpstreamProvider = "magpie_plugin"
 	CreateModelGatewayProviderRequestUpstreamProviderOpenai           CreateModelGatewayProviderRequestUpstreamProvider = "openai"
@@ -1234,6 +1236,10 @@ func (e CreateModelGatewayProviderRequestUpstreamProvider) Valid() bool {
 	case CreateModelGatewayProviderRequestUpstreamProviderAzure:
 		return true
 	case CreateModelGatewayProviderRequestUpstreamProviderBedrock:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderChatgpt:
+		return true
+	case CreateModelGatewayProviderRequestUpstreamProviderCopilot:
 		return true
 	case CreateModelGatewayProviderRequestUpstreamProviderGemini:
 		return true
@@ -2080,6 +2086,8 @@ const (
 	DetectModelGatewayProtocolsRequestUpstreamProviderAnthropic        DetectModelGatewayProtocolsRequestUpstreamProvider = "anthropic"
 	DetectModelGatewayProtocolsRequestUpstreamProviderAzure            DetectModelGatewayProtocolsRequestUpstreamProvider = "azure"
 	DetectModelGatewayProtocolsRequestUpstreamProviderBedrock          DetectModelGatewayProtocolsRequestUpstreamProvider = "bedrock"
+	DetectModelGatewayProtocolsRequestUpstreamProviderChatgpt          DetectModelGatewayProtocolsRequestUpstreamProvider = "chatgpt"
+	DetectModelGatewayProtocolsRequestUpstreamProviderCopilot          DetectModelGatewayProtocolsRequestUpstreamProvider = "copilot"
 	DetectModelGatewayProtocolsRequestUpstreamProviderEmpty            DetectModelGatewayProtocolsRequestUpstreamProvider = ""
 	DetectModelGatewayProtocolsRequestUpstreamProviderGemini           DetectModelGatewayProtocolsRequestUpstreamProvider = "gemini"
 	DetectModelGatewayProtocolsRequestUpstreamProviderMagpiePlugin     DetectModelGatewayProtocolsRequestUpstreamProvider = "magpie_plugin"
@@ -2096,6 +2104,10 @@ func (e DetectModelGatewayProtocolsRequestUpstreamProvider) Valid() bool {
 	case DetectModelGatewayProtocolsRequestUpstreamProviderAzure:
 		return true
 	case DetectModelGatewayProtocolsRequestUpstreamProviderBedrock:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderChatgpt:
+		return true
+	case DetectModelGatewayProtocolsRequestUpstreamProviderCopilot:
 		return true
 	case DetectModelGatewayProtocolsRequestUpstreamProviderEmpty:
 		return true
@@ -2506,6 +2518,8 @@ const (
 	FetchModelGatewayUpstreamModelsRequestUpstreamProviderAnthropic        FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "anthropic"
 	FetchModelGatewayUpstreamModelsRequestUpstreamProviderAzure            FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "azure"
 	FetchModelGatewayUpstreamModelsRequestUpstreamProviderBedrock          FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "bedrock"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderChatgpt          FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "chatgpt"
+	FetchModelGatewayUpstreamModelsRequestUpstreamProviderCopilot          FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "copilot"
 	FetchModelGatewayUpstreamModelsRequestUpstreamProviderEmpty            FetchModelGatewayUpstreamModelsRequestUpstreamProvider = ""
 	FetchModelGatewayUpstreamModelsRequestUpstreamProviderGemini           FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "gemini"
 	FetchModelGatewayUpstreamModelsRequestUpstreamProviderMagpiePlugin     FetchModelGatewayUpstreamModelsRequestUpstreamProvider = "magpie_plugin"
@@ -2522,6 +2536,10 @@ func (e FetchModelGatewayUpstreamModelsRequestUpstreamProvider) Valid() bool {
 	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderAzure:
 		return true
 	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderBedrock:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderChatgpt:
+		return true
+	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderCopilot:
 		return true
 	case FetchModelGatewayUpstreamModelsRequestUpstreamProviderEmpty:
 		return true
@@ -3641,6 +3659,33 @@ func (e LlmUsageRequestClientProtocol) Valid() bool {
 	}
 }
 
+// Defines values for LlmUsageRequestCostStatus.
+const (
+	LlmUsageRequestCostStatusEstimated    LlmUsageRequestCostStatus = "estimated"
+	LlmUsageRequestCostStatusPriced       LlmUsageRequestCostStatus = "priced"
+	LlmUsageRequestCostStatusQuota        LlmUsageRequestCostStatus = "quota"
+	LlmUsageRequestCostStatusSubscription LlmUsageRequestCostStatus = "subscription"
+	LlmUsageRequestCostStatusUnpriced     LlmUsageRequestCostStatus = "unpriced"
+)
+
+// Valid indicates whether the value is a known member of the LlmUsageRequestCostStatus enum.
+func (e LlmUsageRequestCostStatus) Valid() bool {
+	switch e {
+	case LlmUsageRequestCostStatusEstimated:
+		return true
+	case LlmUsageRequestCostStatusPriced:
+		return true
+	case LlmUsageRequestCostStatusQuota:
+		return true
+	case LlmUsageRequestCostStatusSubscription:
+		return true
+	case LlmUsageRequestCostStatusUnpriced:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LlmUsageRequestErrorClass.
 const (
 	LlmUsageRequestErrorClassBadRequest          LlmUsageRequestErrorClass = "bad_request"
@@ -4616,6 +4661,69 @@ func (e ModelGatewayConnectionTestResultErrorClass) Valid() bool {
 	}
 }
 
+// Defines values for ModelGatewayDeviceSigninFlowKind.
+const (
+	ModelGatewayDeviceSigninFlowKindDeviceCode ModelGatewayDeviceSigninFlowKind = "device_code"
+	ModelGatewayDeviceSigninFlowKindOauthPkce  ModelGatewayDeviceSigninFlowKind = "oauth_pkce"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayDeviceSigninFlowKind enum.
+func (e ModelGatewayDeviceSigninFlowKind) Valid() bool {
+	switch e {
+	case ModelGatewayDeviceSigninFlowKindDeviceCode:
+		return true
+	case ModelGatewayDeviceSigninFlowKindOauthPkce:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayDeviceSigninStatus.
+const (
+	ModelGatewayDeviceSigninStatusCancelled ModelGatewayDeviceSigninStatus = "cancelled"
+	ModelGatewayDeviceSigninStatusCompleted ModelGatewayDeviceSigninStatus = "completed"
+	ModelGatewayDeviceSigninStatusExpired   ModelGatewayDeviceSigninStatus = "expired"
+	ModelGatewayDeviceSigninStatusFailed    ModelGatewayDeviceSigninStatus = "failed"
+	ModelGatewayDeviceSigninStatusWaiting   ModelGatewayDeviceSigninStatus = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayDeviceSigninStatus enum.
+func (e ModelGatewayDeviceSigninStatus) Valid() bool {
+	switch e {
+	case ModelGatewayDeviceSigninStatusCancelled:
+		return true
+	case ModelGatewayDeviceSigninStatusCompleted:
+		return true
+	case ModelGatewayDeviceSigninStatusExpired:
+		return true
+	case ModelGatewayDeviceSigninStatusFailed:
+		return true
+	case ModelGatewayDeviceSigninStatusWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModelGatewayDeviceSigninUpstreamProvider.
+const (
+	ModelGatewayDeviceSigninUpstreamProviderChatgpt ModelGatewayDeviceSigninUpstreamProvider = "chatgpt"
+	ModelGatewayDeviceSigninUpstreamProviderCopilot ModelGatewayDeviceSigninUpstreamProvider = "copilot"
+)
+
+// Valid indicates whether the value is a known member of the ModelGatewayDeviceSigninUpstreamProvider enum.
+func (e ModelGatewayDeviceSigninUpstreamProvider) Valid() bool {
+	switch e {
+	case ModelGatewayDeviceSigninUpstreamProviderChatgpt:
+		return true
+	case ModelGatewayDeviceSigninUpstreamProviderCopilot:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ModelGatewayManagementErrorClass.
 const (
 	ModelGatewayManagementErrorClassAuth                    ModelGatewayManagementErrorClass = "auth"
@@ -5320,14 +5428,17 @@ func (e ModelGatewayPresetBaseApi) Valid() bool {
 
 // Defines values for ModelGatewayPresetCategory.
 const (
-	ModelGatewayPresetCategoryRelay  ModelGatewayPresetCategory = "relay"
-	ModelGatewayPresetCategoryVendor ModelGatewayPresetCategory = "vendor"
+	ModelGatewayPresetCategoryRelay        ModelGatewayPresetCategory = "relay"
+	ModelGatewayPresetCategorySubscription ModelGatewayPresetCategory = "subscription"
+	ModelGatewayPresetCategoryVendor       ModelGatewayPresetCategory = "vendor"
 )
 
 // Valid indicates whether the value is a known member of the ModelGatewayPresetCategory enum.
 func (e ModelGatewayPresetCategory) Valid() bool {
 	switch e {
 	case ModelGatewayPresetCategoryRelay:
+		return true
+	case ModelGatewayPresetCategorySubscription:
 		return true
 	case ModelGatewayPresetCategoryVendor:
 		return true
@@ -5359,6 +5470,8 @@ const (
 	ModelGatewayPresetUpstreamProviderAnthropic        ModelGatewayPresetUpstreamProvider = "anthropic"
 	ModelGatewayPresetUpstreamProviderAzure            ModelGatewayPresetUpstreamProvider = "azure"
 	ModelGatewayPresetUpstreamProviderBedrock          ModelGatewayPresetUpstreamProvider = "bedrock"
+	ModelGatewayPresetUpstreamProviderChatgpt          ModelGatewayPresetUpstreamProvider = "chatgpt"
+	ModelGatewayPresetUpstreamProviderCopilot          ModelGatewayPresetUpstreamProvider = "copilot"
 	ModelGatewayPresetUpstreamProviderGemini           ModelGatewayPresetUpstreamProvider = "gemini"
 	ModelGatewayPresetUpstreamProviderMagpiePlugin     ModelGatewayPresetUpstreamProvider = "magpie_plugin"
 	ModelGatewayPresetUpstreamProviderOpenai           ModelGatewayPresetUpstreamProvider = "openai"
@@ -5374,6 +5487,10 @@ func (e ModelGatewayPresetUpstreamProvider) Valid() bool {
 	case ModelGatewayPresetUpstreamProviderAzure:
 		return true
 	case ModelGatewayPresetUpstreamProviderBedrock:
+		return true
+	case ModelGatewayPresetUpstreamProviderChatgpt:
+		return true
+	case ModelGatewayPresetUpstreamProviderCopilot:
 		return true
 	case ModelGatewayPresetUpstreamProviderGemini:
 		return true
@@ -5620,6 +5737,8 @@ const (
 	ModelGatewayProviderUpstreamProviderAnthropic        ModelGatewayProviderUpstreamProvider = "anthropic"
 	ModelGatewayProviderUpstreamProviderAzure            ModelGatewayProviderUpstreamProvider = "azure"
 	ModelGatewayProviderUpstreamProviderBedrock          ModelGatewayProviderUpstreamProvider = "bedrock"
+	ModelGatewayProviderUpstreamProviderChatgpt          ModelGatewayProviderUpstreamProvider = "chatgpt"
+	ModelGatewayProviderUpstreamProviderCopilot          ModelGatewayProviderUpstreamProvider = "copilot"
 	ModelGatewayProviderUpstreamProviderEmpty            ModelGatewayProviderUpstreamProvider = ""
 	ModelGatewayProviderUpstreamProviderGemini           ModelGatewayProviderUpstreamProvider = "gemini"
 	ModelGatewayProviderUpstreamProviderMagpiePlugin     ModelGatewayProviderUpstreamProvider = "magpie_plugin"
@@ -5636,6 +5755,10 @@ func (e ModelGatewayProviderUpstreamProvider) Valid() bool {
 	case ModelGatewayProviderUpstreamProviderAzure:
 		return true
 	case ModelGatewayProviderUpstreamProviderBedrock:
+		return true
+	case ModelGatewayProviderUpstreamProviderChatgpt:
+		return true
+	case ModelGatewayProviderUpstreamProviderCopilot:
 		return true
 	case ModelGatewayProviderUpstreamProviderEmpty:
 		return true
@@ -7001,12 +7124,16 @@ const (
 	ModelRouteStrategyDrain             ModelRouteStrategy = "drain"
 	ModelRouteStrategyFastest           ModelRouteStrategy = "fastest"
 	ModelRouteStrategyFreeCheapest      ModelRouteStrategy = "free_cheapest"
+	ModelRouteStrategyFreeExpiring      ModelRouteStrategy = "free_expiring"
 	ModelRouteStrategyFreeFirst         ModelRouteStrategy = "free_first"
 	ModelRouteStrategyLeastUsed         ModelRouteStrategy = "least_used"
 	ModelRouteStrategyManual            ModelRouteStrategy = "manual"
 	ModelRouteStrategyOrder             ModelRouteStrategy = "order"
+	ModelRouteStrategyPace              ModelRouteStrategy = "pace"
+	ModelRouteStrategyPaceDrain         ModelRouteStrategy = "pace_drain"
 	ModelRouteStrategyRotate            ModelRouteStrategy = "rotate"
 	ModelRouteStrategySmallContextFirst ModelRouteStrategy = "small_context_first"
+	ModelRouteStrategySmart             ModelRouteStrategy = "smart"
 	ModelRouteStrategyWeighted          ModelRouteStrategy = "weighted"
 )
 
@@ -7021,6 +7148,8 @@ func (e ModelRouteStrategy) Valid() bool {
 		return true
 	case ModelRouteStrategyFreeCheapest:
 		return true
+	case ModelRouteStrategyFreeExpiring:
+		return true
 	case ModelRouteStrategyFreeFirst:
 		return true
 	case ModelRouteStrategyLeastUsed:
@@ -7029,9 +7158,15 @@ func (e ModelRouteStrategy) Valid() bool {
 		return true
 	case ModelRouteStrategyOrder:
 		return true
+	case ModelRouteStrategyPace:
+		return true
+	case ModelRouteStrategyPaceDrain:
+		return true
 	case ModelRouteStrategyRotate:
 		return true
 	case ModelRouteStrategySmallContextFirst:
+		return true
+	case ModelRouteStrategySmart:
 		return true
 	case ModelRouteStrategyWeighted:
 		return true
@@ -9335,6 +9470,24 @@ func (e StartEvalRunRequestVerdictMode) Valid() bool {
 	}
 }
 
+// Defines values for StartModelGatewayDeviceSigninRequestFlowKind.
+const (
+	StartModelGatewayDeviceSigninRequestFlowKindDeviceCode StartModelGatewayDeviceSigninRequestFlowKind = "device_code"
+	StartModelGatewayDeviceSigninRequestFlowKindOauthPkce  StartModelGatewayDeviceSigninRequestFlowKind = "oauth_pkce"
+)
+
+// Valid indicates whether the value is a known member of the StartModelGatewayDeviceSigninRequestFlowKind enum.
+func (e StartModelGatewayDeviceSigninRequestFlowKind) Valid() bool {
+	switch e {
+	case StartModelGatewayDeviceSigninRequestFlowKindDeviceCode:
+		return true
+	case StartModelGatewayDeviceSigninRequestFlowKindOauthPkce:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for StartProviderPluginOAuthResponseMethod.
 const (
 	StartProviderPluginOAuthResponseMethodAuto StartProviderPluginOAuthResponseMethod = "auto"
@@ -10867,6 +11020,8 @@ const (
 	UpdateModelGatewayProviderRequestUpstreamProviderAnthropic        UpdateModelGatewayProviderRequestUpstreamProvider = "anthropic"
 	UpdateModelGatewayProviderRequestUpstreamProviderAzure            UpdateModelGatewayProviderRequestUpstreamProvider = "azure"
 	UpdateModelGatewayProviderRequestUpstreamProviderBedrock          UpdateModelGatewayProviderRequestUpstreamProvider = "bedrock"
+	UpdateModelGatewayProviderRequestUpstreamProviderChatgpt          UpdateModelGatewayProviderRequestUpstreamProvider = "chatgpt"
+	UpdateModelGatewayProviderRequestUpstreamProviderCopilot          UpdateModelGatewayProviderRequestUpstreamProvider = "copilot"
 	UpdateModelGatewayProviderRequestUpstreamProviderGemini           UpdateModelGatewayProviderRequestUpstreamProvider = "gemini"
 	UpdateModelGatewayProviderRequestUpstreamProviderMagpiePlugin     UpdateModelGatewayProviderRequestUpstreamProvider = "magpie_plugin"
 	UpdateModelGatewayProviderRequestUpstreamProviderOpenai           UpdateModelGatewayProviderRequestUpstreamProvider = "openai"
@@ -10882,6 +11037,10 @@ func (e UpdateModelGatewayProviderRequestUpstreamProvider) Valid() bool {
 	case UpdateModelGatewayProviderRequestUpstreamProviderAzure:
 		return true
 	case UpdateModelGatewayProviderRequestUpstreamProviderBedrock:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderChatgpt:
+		return true
+	case UpdateModelGatewayProviderRequestUpstreamProviderCopilot:
 		return true
 	case UpdateModelGatewayProviderRequestUpstreamProviderGemini:
 		return true
@@ -13250,6 +13409,12 @@ type CompleteEvalTrialRequest struct {
 	Mutation   *EvalMutationSummary      `json:"mutation,omitempty"`
 }
 
+// CompleteModelGatewayDeviceSigninCallbackRequest defines model for CompleteModelGatewayDeviceSigninCallbackRequest.
+type CompleteModelGatewayDeviceSigninCallbackRequest struct {
+	// CallbackUrl 浏览器登录完成后的回调 URL（包含 `code` 与 `state` 查询参数）
+	CallbackUrl string `json:"callback_url"`
+}
+
 // ConnectResponse defines model for ConnectResponse.
 type ConnectResponse struct {
 	// EnvironmentUrl 实例地址 `{scheme}://{instanceId}.{env_domain}`
@@ -13632,6 +13797,9 @@ type CreateModelGatewayProviderRequest struct {
 	ModelsUrl *string `json:"models_url,omitempty"`
 	Name      string  `json:"name"`
 
+	// NoStandIn 禁止作为其他未标记供应商的故障替补（默认 false，对齐 Magpie `noStandIn`）
+	NoStandIn *bool `json:"no_stand_in,omitempty"`
+
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool                                      `json:"notify_email,omitempty"`
 	PluginKey   CreateModelGatewayProviderRequestPluginKey `json:"plugin_key"`
@@ -13663,6 +13831,9 @@ type CreateModelGatewayProviderRequest struct {
 
 	// UpstreamProvider 自有类型上游分类；提供按协议独立基址（`chat_base_url` / `responses_base_url` / `anthropic_base_url`）时可省略，由服务端自动推断
 	UpstreamProvider *CreateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
+
+	// UseFirst Smart 路由优先使用该供应商（默认 false，对齐 Magpie `useFirst`）
+	UseFirst *bool `json:"use_first,omitempty"`
 }
 
 // CreateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124a）
@@ -13748,14 +13919,18 @@ type CreateModelRouteGroupRequest struct {
 	// SinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 	SinkMode *ModelRouteSinkMode `json:"sink_mode,omitempty"`
 
-	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -16384,6 +16559,9 @@ type LlmRequestPiiRecord struct {
 type LlmUsageCost struct {
 	Estimated []LlmCostTotal `json:"estimated"`
 
+	// SubscriptionRequestCount 命中原生订阅账户的请求数（归属“订阅内”，不按目录单价估算费用）
+	SubscriptionRequestCount *int64 `json:"subscription_request_count,omitempty"`
+
 	// UnpricedRequestCount 没有估算费用的请求（没有价格、没有报告用量、缺少缓存价格或代换路径），费用未知
 	UnpricedRequestCount int64 `json:"unpriced_request_count"`
 }
@@ -16531,6 +16709,9 @@ type LlmUsageRequest struct {
 	// ClientProtocol 客户端协议；无法判断时省略
 	ClientProtocol *LlmUsageRequestClientProtocol `json:"client_protocol,omitempty"`
 
+	// CostStatus 费用状态（`subscription` 表示订阅内，不估算费用）
+	CostStatus *LlmUsageRequestCostStatus `json:"cost_status,omitempty"`
+
 	// CostUsd 内部估算费用（USD，十进制字符串），不是供应商账单；未计价（没有价格、没有报告用量或代换路径）时省略
 	CostUsd    *string                   `json:"cost_usd,omitempty"`
 	ErrorClass LlmUsageRequestErrorClass `json:"error_class"`
@@ -16626,6 +16807,9 @@ type LlmUsageRequestApp string
 
 // LlmUsageRequestClientProtocol 客户端协议；无法判断时省略
 type LlmUsageRequestClientProtocol string
+
+// LlmUsageRequestCostStatus 费用状态（`subscription` 表示订阅内，不估算费用）
+type LlmUsageRequestCostStatus string
 
 // LlmUsageRequestErrorClass defines model for LlmUsageRequest.ErrorClass.
 type LlmUsageRequestErrorClass string
@@ -16993,19 +17177,31 @@ type ModelGatewayAccount struct {
 	// CredentialLast4 OpenGent 保存的凭据的末 4 位；外部账户投影为空
 	CredentialLast4 string `json:"credential_last4"`
 
-	// ExternalAccountRef 外部平台的账户引用（外部连接的账户投影）
+	// ExternalAccountRef 外部平台的账户引用（外部连接的账户投影，或原生订阅账户的非敏感账户 ID，如 `chatgpt_account_id` / GitHub handle）
 	ExternalAccountRef string `json:"external_account_ref"`
 	Id                 string `json:"id"`
+
+	// LastErrorCode 订阅账户最近一次令牌刷新或鉴权失败的稳定错误码（不含上游原文或凭据），正常时为空
+	LastErrorCode *string `json:"last_error_code,omitempty"`
 
 	// Limits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
 	// `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
 	Limits ModelGatewayAccountLimits `json:"limits"`
 
-	// ObservedAt 最近一次从后端观测到账户状态的时间
-	ObservedAt *time.Time                `json:"observed_at,omitempty"`
-	ProviderId string                    `json:"provider_id"`
-	Status     ModelGatewayAccountStatus `json:"status"`
-	UpdatedAt  time.Time                 `json:"updated_at"`
+	// ObservedAt 最近一次从后端观测到账户状态或额度窗口的时间
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+
+	// PlanType 订阅账户的计划类型（如 `plus` / `pro` / `team` / `enterprise` / `copilot_pro`），非订阅账户为空
+	PlanType   *string `json:"plan_type,omitempty"`
+	ProviderId string  `json:"provider_id"`
+
+	// QuotaSnapshot 原生订阅账户最近一次读取的额度快照。
+	QuotaSnapshot *SubscriptionQuotaSnapshot `json:"quota_snapshot,omitempty"`
+	Status        ModelGatewayAccountStatus  `json:"status"`
+
+	// TokenExpiresAt 订阅账户访问令牌的到期时间（不含令牌原文），非订阅账户省略
+	TokenExpiresAt *time.Time `json:"token_expires_at,omitempty"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // ModelGatewayAccountAuthKind defines model for ModelGatewayAccount.AuthKind.
@@ -17337,6 +17533,7 @@ type ModelGatewayD129Gates struct {
 	AllowPolicyRegex                      bool      `json:"allow_policy_regex"`
 	AllowPolicySystemPrompt               bool      `json:"allow_policy_system_prompt"`
 	AllowProviderPlugins                  bool      `json:"allow_provider_plugins"`
+	AllowSubscriptionProviders            *bool     `json:"allow_subscription_providers,omitempty"`
 	AllowTenantSubscriptionPluginApproval *bool     `json:"allow_tenant_subscription_plugin_approval,omitempty"`
 	AllowUpstreamErrorEcho                bool      `json:"allow_upstream_error_echo"`
 	BodyCaptureMaxBytes                   int       `json:"body_capture_max_bytes"`
@@ -17350,6 +17547,42 @@ type ModelGatewayDefaultModels struct {
 	ClaudeCode *string `json:"claude_code,omitempty"`
 	Codex      *string `json:"codex,omitempty"`
 }
+
+// ModelGatewayDeviceSignin 原生订阅设备码 / PKCE 登录会话状态。
+type ModelGatewayDeviceSignin struct {
+	// AccountId 登录完成后关联创建的账户 ID
+	AccountId *string `json:"account_id,omitempty"`
+
+	// AuthorizeUrl 仅在 `flow_kind = oauth_pkce` 且 `status = waiting` 时返回
+	AuthorizeUrl *string   `json:"authorize_url,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+
+	// ErrorCode 失败或过期时的稳定错误码（如 `DEVICE_SIGNIN_EXPIRED`、`DEVICE_SIGNIN_UNAVAILABLE`）
+	ErrorCode           *string                                  `json:"error_code,omitempty"`
+	ExpiresAt           time.Time                                `json:"expires_at"`
+	FlowKind            ModelGatewayDeviceSigninFlowKind         `json:"flow_kind"`
+	Id                  string                                   `json:"id"`
+	PollIntervalSeconds int32                                    `json:"poll_interval_seconds"`
+	ProviderId          string                                   `json:"provider_id"`
+	Status              ModelGatewayDeviceSigninStatus           `json:"status"`
+	UpdatedAt           time.Time                                `json:"updated_at"`
+	UpstreamProvider    ModelGatewayDeviceSigninUpstreamProvider `json:"upstream_provider"`
+
+	// UserCode 仅在 `status = waiting` 且为 `device_code` 时返回；完成后清空
+	UserCode *string `json:"user_code,omitempty"`
+
+	// VerificationUri 设备码验证页面地址（如 `https://auth.openai.com/codex/device` 或 `https://github.com/login/device`）
+	VerificationUri *string `json:"verification_uri,omitempty"`
+}
+
+// ModelGatewayDeviceSigninFlowKind defines model for ModelGatewayDeviceSignin.FlowKind.
+type ModelGatewayDeviceSigninFlowKind string
+
+// ModelGatewayDeviceSigninStatus defines model for ModelGatewayDeviceSignin.Status.
+type ModelGatewayDeviceSigninStatus string
+
+// ModelGatewayDeviceSigninUpstreamProvider defines model for ModelGatewayDeviceSignin.UpstreamProvider.
+type ModelGatewayDeviceSigninUpstreamProvider string
 
 // ModelGatewayEndpoints 实例外推理入口（`model_gateway.public_url`）的各协议地址，可直接作为客户端的 Base URL
 type ModelGatewayEndpoints struct {
@@ -18023,6 +18256,9 @@ type ModelGatewayProvider struct {
 	ModelsUrl *string `json:"models_url,omitempty"`
 	Name      string  `json:"name"`
 
+	// NoStandIn 禁止作为其他未标记供应商的故障替补（默认 `false`，保护订阅账户免受其他模型失败流量误转发，对齐 Magpie `noStandIn`）
+	NoStandIn *bool `json:"no_stand_in,omitempty"`
+
 	// NotifyEmail 自动停用时另给租户管理员发邮件（默认否；站内通知始终发送）
 	NotifyEmail bool `json:"notify_email"`
 
@@ -18071,6 +18307,9 @@ type ModelGatewayProvider struct {
 
 	// UpstreamProvider 自有类型的上游供应商；外部连接为空
 	UpstreamProvider ModelGatewayProviderUpstreamProvider `json:"upstream_provider"`
+
+	// UseFirst Smart 路由优先使用该供应商（默认 `false`，如优先消耗即将到期的包月/额度包，对齐 Magpie `useFirst`）
+	UseFirst *bool `json:"use_first,omitempty"`
 }
 
 // ModelGatewayProviderAuthHeader 自有类型的认证头选择（D-124a）：空串沿用协议默认单头（Anthropic 用 `x-api-key`，Gemini 用 `x-goog-api-key`，其余用 `Bearer`）；`both` 仅对非官方 Anthropic 中转同时发送两个头
@@ -18490,6 +18729,9 @@ type ModelGatewaySettings struct {
 	// AllowProviderPlugins 平台级 D-129 总闸门：是否允许租户安装与执行 Magpie / OpenCode v1 供应商插件（默认 false）。
 	AllowProviderPlugins *bool `json:"allow_provider_plugins,omitempty"`
 
+	// AllowSubscriptionProviders 平台级总闸门：是否允许租户登记与使用原生订阅上游供应商（ChatGPT / GitHub Copilot，默认 false；关闭时同事务停用并清除 OAuth 凭据）。
+	AllowSubscriptionProviders *bool `json:"allow_subscription_providers,omitempty"`
+
 	// AllowTenantSubscriptionPluginApproval 平台级 D-144 委托总闸门：是否允许租户管理员通过精确版本 + 摘要 + 条款确认自主批准社区订阅认证插件（默认 false；仍严禁通配符）。
 	AllowTenantSubscriptionPluginApproval *bool `json:"allow_tenant_subscription_plugin_approval,omitempty"`
 
@@ -18533,6 +18775,7 @@ type ModelGatewaySettingsUpdate struct {
 	AllowPolicyRegex                      *bool                                     `json:"allow_policy_regex,omitempty"`
 	AllowPolicySystemPrompt               *bool                                     `json:"allow_policy_system_prompt,omitempty"`
 	AllowProviderPlugins                  *bool                                     `json:"allow_provider_plugins,omitempty"`
+	AllowSubscriptionProviders            *bool                                     `json:"allow_subscription_providers,omitempty"`
 	AllowTenantSubscriptionPluginApproval *bool                                     `json:"allow_tenant_subscription_plugin_approval,omitempty"`
 	AllowUpstreamErrorEcho                *bool                                     `json:"allow_upstream_error_echo,omitempty"`
 	AuditVirtualKeyRequests               *bool                                     `json:"audit_virtual_key_requests,omitempty"`
@@ -19089,14 +19332,18 @@ type ModelRouteGroup struct {
 	SinkMode *ModelRouteSinkMode   `json:"sink_mode,omitempty"`
 	Status   ModelRouteGroupStatus `json:"status"`
 
-	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -19134,14 +19381,18 @@ type ModelRouteGroupGlobalHealthItem struct {
 	RouteGroupId string                                      `json:"route_group_id"`
 	Status       ModelRouteGroupGlobalHealthItemStatus       `json:"status"`
 
-	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -19177,14 +19428,18 @@ type ModelRouteGroupHealth struct {
 	RouteGroupId      string                                `json:"route_group_id"`
 	RouteGroupStatus  ModelRouteGroupHealthRouteGroupStatus `json:"route_group_status"`
 
-	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -19322,14 +19577,18 @@ type ModelRouteRevision struct {
 	// SinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 	SinkMode *ModelRouteSinkMode `json:"sink_mode,omitempty"`
 
-	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -19346,14 +19605,18 @@ type ModelRouteRevisionList struct {
 // ModelRouteSinkMode 限流（429）后顺序处理（D-124a）：`sink`（沉底到队列末尾）、`keep`（冷却结束保持原位）；`rotate` / `weighted` / `manual` 下忽略
 type ModelRouteSinkMode string
 
-// ModelRouteStrategy 路由模式（D-124a，与 Magpie 对齐）：
+// ModelRouteStrategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 // - `order`：按顺序依次尝试
+// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 // - `weighted`：按成员权重平滑加权轮转
 // - `rotate`：轮询，每个新回合轮换到下一候选
 // - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 // - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 // - `cheapest`：最便宜优先（按目录价格排序）
 // - `free_first`：免费优先（$0 目录条目优先）
+// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 // - `free_cheapest`：免费优先，再按最便宜
 // - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 // - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -21884,6 +22147,24 @@ type StartEvalRunRequest struct {
 // StartEvalRunRequestVerdictMode defines model for StartEvalRunRequest.VerdictMode.
 type StartEvalRunRequestVerdictMode string
 
+// StartModelGatewayDeviceSigninRequest 发起原生订阅（ChatGPT / GitHub Copilot）设备码或 PKCE OAuth 登录请求。
+type StartModelGatewayDeviceSigninRequest struct {
+	// AccountLabel 可选：自定义账户标签；省略时自动使用登录邮箱/用户名的脱敏形式
+	AccountLabel *string `json:"account_label,omitempty"`
+
+	// EnterpriseHost 可选：GitHub Enterprise Cloud 子域名（仅 Copilot，如 `acme.ghe.com`）；省略表示 `github.com`
+	EnterpriseHost *string `json:"enterprise_host,omitempty"`
+
+	// FlowKind 省略时默认为 `device_code`。登录流程：`device_code`（向设备页输入用户码）或 `oauth_pkce`（ChatGPT 粘贴回调 URL 兜底）
+	FlowKind *StartModelGatewayDeviceSigninRequestFlowKind `json:"flow_kind,omitempty"`
+
+	// TosAccepted 必填且必须为 `true`，表示租户管理员已确认上游订阅服务条款与共享使用合规责任（写入审计）
+	TosAccepted bool `json:"tos_accepted"`
+}
+
+// StartModelGatewayDeviceSigninRequestFlowKind 省略时默认为 `device_code`。登录流程：`device_code`（向设备页输入用户码）或 `oauth_pkce`（ChatGPT 粘贴回调 URL 兜底）
+type StartModelGatewayDeviceSigninRequestFlowKind string
+
 // StartProviderPluginOAuthRequest defines model for StartProviderPluginOAuthRequest.
 type StartProviderPluginOAuthRequest struct {
 	Inputs      *map[string]string `json:"inputs,omitempty"`
@@ -21957,6 +22238,27 @@ type SubscriptionPluginApproval struct {
 
 	// TosAckActor 只读：服务端记录的批准操作者用户 ID。
 	TosAckActor *string `json:"tos_ack_actor,omitempty"`
+}
+
+// SubscriptionQuotaSnapshot 原生订阅账户最近一次读取的额度快照。
+type SubscriptionQuotaSnapshot struct {
+	HasCredits *bool                      `json:"has_credits,omitempty"`
+	ObservedAt *time.Time                 `json:"observed_at,omitempty"`
+	PlanType   *string                    `json:"plan_type,omitempty"`
+	Windows    *[]SubscriptionQuotaWindow `json:"windows,omitempty"`
+}
+
+// SubscriptionQuotaWindow 原生订阅账户的单个滚动额度窗口（例如 ChatGPT 5 小时 / 7 天窗口或 Copilot 月度额度）。
+type SubscriptionQuotaWindow struct {
+	Aside         *bool      `json:"aside,omitempty"`
+	Entitlement   *int64     `json:"entitlement,omitempty"`
+	HasCredits    *bool      `json:"has_credits,omitempty"`
+	Name          string     `json:"name"`
+	Remaining     *int64     `json:"remaining,omitempty"`
+	ResetsAt      *time.Time `json:"resets_at,omitempty"`
+	Unlimited     *bool      `json:"unlimited,omitempty"`
+	UsedPercent   float64    `json:"used_percent"`
+	WindowSeconds *int64     `json:"window_seconds,omitempty"`
 }
 
 // SyncBackendCostsRequest defines model for SyncBackendCostsRequest.
@@ -22540,14 +22842,18 @@ type TenantSecurityPolicy struct {
 	// ModelGatewayAutoGroupMinProviders 自动编组所需的最少供应商数（1–20，默认 2；设为 1 时单供应商模型也可自动建组发布）。省略时保持当前值。
 	ModelGatewayAutoGroupMinProviders *int `json:"model_gateway_auto_group_min_providers,omitempty"`
 
-	// ModelGatewayAutoGroupStrategy 路由模式（D-124a，与 Magpie 对齐）：
+	// ModelGatewayAutoGroupStrategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -22612,6 +22918,10 @@ type TenantSecurityPolicy struct {
 	// 所用模型支持前缀续写、且输入 Token 未超过预算上限时，网关在同一上游账户内自动以已生成文本作前缀发起至多 2 次续写，
 	// 并把所有轮次的 Token 合并计入账本。省略时保持当前值；下一个请求即生效。
 	ModelGatewayStreamContinuation *bool `json:"model_gateway_stream_continuation,omitempty"`
+
+	// ModelGatewaySubscriptionProviders 租户级原生订阅供应商开关（默认 false）。仅当平台总闸门 `allow_subscription_providers` 同时开启时可启用或生效；
+	// 开启后允许租户管理员登记与使用原生订阅上游（ChatGPT / GitHub Copilot），关闭时在同一事务内停用订阅连接并清除加密 OAuth 凭据。省略时保持当前值。
+	ModelGatewaySubscriptionProviders *bool `json:"model_gateway_subscription_providers,omitempty"`
 
 	// ModelGatewayUnroutedKeys `instance_model_gateway` 开启后，没有可用路由组的协议（待确认第 31 项）：`allow_member_keys`（默认）不算平台托管，成员
 	// 仍可绑定该协议的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 等 env 密钥自行使用；`block_all` 把全部模型变量
@@ -23079,6 +23389,9 @@ type UpdateModelGatewayProviderRequest struct {
 	ModelsUrl *string `json:"models_url,omitempty"`
 	Name      *string `json:"name,omitempty"`
 
+	// NoStandIn 禁止作为其他未标记供应商的故障替补（默认 false，对齐 Magpie `noStandIn`）
+	NoStandIn *bool `json:"no_stand_in,omitempty"`
+
 	// NotifyEmail 自动停用时另发邮件给租户管理员（需要 `auto_disable_missing` 为 true 且部署配置了邮件，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	NotifyEmail *bool `json:"notify_email,omitempty"`
 
@@ -23112,6 +23425,9 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// UpstreamProvider 自有类型上游分类；省略时保持不变
 	UpstreamProvider *UpdateModelGatewayProviderRequestUpstreamProvider `json:"upstream_provider,omitempty"`
+
+	// UseFirst Smart 路由优先使用该供应商（默认 false，对齐 Magpie `useFirst`）
+	UseFirst *bool `json:"use_first,omitempty"`
 }
 
 // UpdateModelGatewayProviderRequestAuthHeader 自有类型的认证头模式（D-124a）
@@ -23202,14 +23518,18 @@ type UpdateModelRouteGroupRequest struct {
 	SinkMode *ModelRouteSinkMode                 `json:"sink_mode,omitempty"`
 	Status   *UpdateModelRouteGroupRequestStatus `json:"status,omitempty"`
 
-	// Strategy 路由模式（D-124a，与 Magpie 对齐）：
+	// Strategy 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
 	// - `order`：按顺序依次尝试
+	// - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
 	// - `weighted`：按成员权重平滑加权轮转
 	// - `rotate`：轮询，每个新回合轮换到下一候选
 	// - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+	// - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+	// - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
 	// - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
 	// - `cheapest`：最便宜优先（按目录价格排序）
 	// - `free_first`：免费优先（$0 目录条目优先）
+	// - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
 	// - `free_cheapest`：免费优先，再按最便宜
 	// - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
 	// - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -25429,6 +25749,15 @@ type RevokeMySessionParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// RefreshModelGatewayAccountUsageParams defines parameters for RefreshModelGatewayAccountUsage.
+type RefreshModelGatewayAccountUsageParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
 // LookupModelGatewayCatalogMetadataParams defines parameters for LookupModelGatewayCatalogMetadata.
 type LookupModelGatewayCatalogMetadataParams struct {
 	// BackendModel 上游模型名（如 `claude-sonnet-4-5`、`deepseek/deepseek-r1`）
@@ -25436,6 +25765,30 @@ type LookupModelGatewayCatalogMetadataParams struct {
 
 	// ProviderHint 可选供应商提示（如 `anthropic`、`openai`、`openrouter`、`deepseek`）
 	ProviderHint *string `form:"provider_hint,omitempty" json:"provider_hint,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetModelGatewayDeviceSigninParams defines parameters for GetModelGatewayDeviceSignin.
+type GetModelGatewayDeviceSigninParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CancelModelGatewayDeviceSigninParams defines parameters for CancelModelGatewayDeviceSignin.
+type CancelModelGatewayDeviceSigninParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// CompleteModelGatewayDeviceSigninCallbackParams defines parameters for CompleteModelGatewayDeviceSigninCallback.
+type CompleteModelGatewayDeviceSigninCallbackParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
@@ -25758,6 +26111,15 @@ type ListModelGatewayAccountsParams struct {
 
 // CreateModelGatewayAccountParams defines parameters for CreateModelGatewayAccount.
 type CreateModelGatewayAccountParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// StartModelGatewayDeviceSigninParams defines parameters for StartModelGatewayDeviceSignin.
+type StartModelGatewayDeviceSigninParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
@@ -27927,6 +28289,9 @@ type RotateMyModelKeyJSONRequestBody = RotateModelVirtualKeyRequest
 // ChangeMyPasswordJSONRequestBody defines body for ChangeMyPassword for application/json ContentType.
 type ChangeMyPasswordJSONRequestBody = ChangePasswordRequest
 
+// CompleteModelGatewayDeviceSigninCallbackJSONRequestBody defines body for CompleteModelGatewayDeviceSigninCallback for application/json ContentType.
+type CompleteModelGatewayDeviceSigninCallbackJSONRequestBody = CompleteModelGatewayDeviceSigninCallbackRequest
+
 // TestModelGatewayPiiMaskingJSONRequestBody defines body for TestModelGatewayPiiMasking for application/json ContentType.
 type TestModelGatewayPiiMaskingJSONRequestBody = TestModelGatewayPiiRequest
 
@@ -27980,6 +28345,9 @@ type SyncModelGatewayProviderBackendCostsJSONRequestBody = SyncBackendCostsReque
 
 // CreateModelGatewayAccountJSONRequestBody defines body for CreateModelGatewayAccount for application/json ContentType.
 type CreateModelGatewayAccountJSONRequestBody = CreateModelGatewayAccountRequest
+
+// StartModelGatewayDeviceSigninJSONRequestBody defines body for StartModelGatewayDeviceSignin for application/json ContentType.
+type StartModelGatewayDeviceSigninJSONRequestBody = StartModelGatewayDeviceSigninRequest
 
 // UpdateModelGatewayAccountJSONRequestBody defines body for UpdateModelGatewayAccount for application/json ContentType.
 type UpdateModelGatewayAccountJSONRequestBody = UpdateModelGatewayAccountRequest
@@ -28885,9 +29253,21 @@ type ServerInterface interface {
 	// RevokeMySession 注销登录设备
 	// (DELETE /me/sessions/{session})
 	RevokeMySession(c *gin.Context, session string, params RevokeMySessionParams)
+	// RefreshModelGatewayAccountUsage 立即刷新订阅账户额度窗口
+	// (POST /model-gateway/accounts/{account}/_actions/refresh-usage)
+	RefreshModelGatewayAccountUsage(c *gin.Context, account string, params RefreshModelGatewayAccountUsageParams)
 	// LookupModelGatewayCatalogMetadata 查询离线 models.dev 模型参考元数据与价格
 	// (GET /model-gateway/catalog-metadata)
 	LookupModelGatewayCatalogMetadata(c *gin.Context, params LookupModelGatewayCatalogMetadataParams)
+	// GetModelGatewayDeviceSignin 查询订阅登录会话状态
+	// (GET /model-gateway/device-signins/{signin})
+	GetModelGatewayDeviceSignin(c *gin.Context, signin string, params GetModelGatewayDeviceSigninParams)
+	// CancelModelGatewayDeviceSignin 取消等待中的订阅登录
+	// (POST /model-gateway/device-signins/{signin}/_actions/cancel)
+	CancelModelGatewayDeviceSignin(c *gin.Context, signin string, params CancelModelGatewayDeviceSigninParams)
+	// CompleteModelGatewayDeviceSigninCallback 粘贴回调 URL 完成 PKCE 订阅登录
+	// (POST /model-gateway/device-signins/{signin}/_actions/complete-callback)
+	CompleteModelGatewayDeviceSigninCallback(c *gin.Context, signin string, params CompleteModelGatewayDeviceSigninCallbackParams)
 	// GetModelGatewayOperation 读取模型网关的异步操作
 	// (GET /model-gateway/operations/{operation})
 	GetModelGatewayOperation(c *gin.Context, operation string, params GetModelGatewayOperationParams)
@@ -29005,6 +29385,9 @@ type ServerInterface interface {
 	// CreateModelGatewayAccount 新建账户
 	// (POST /model-gateway/providers/{provider}/accounts)
 	CreateModelGatewayAccount(c *gin.Context, provider ModelGatewayProviderPath, params CreateModelGatewayAccountParams)
+	// StartModelGatewayDeviceSignin 发起原生订阅设备码或 OAuth 登录
+	// (POST /model-gateway/providers/{provider}/accounts/_actions/start-device-signin)
+	StartModelGatewayDeviceSignin(c *gin.Context, provider ModelGatewayProviderPath, params StartModelGatewayDeviceSigninParams)
 	// DeleteModelGatewayAccount 删除账户
 	// (DELETE /model-gateway/providers/{provider}/accounts/{account})
 	DeleteModelGatewayAccount(c *gin.Context, provider ModelGatewayProviderPath, account string, params DeleteModelGatewayAccountParams)
@@ -41993,6 +42376,77 @@ func (siw *ServerInterfaceWrapper) RevokeMySession(c *gin.Context) {
 	siw.Handler.RevokeMySession(c, session, params)
 }
 
+// RefreshModelGatewayAccountUsage operation middleware
+func (siw *ServerInterfaceWrapper) RefreshModelGatewayAccountUsage(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "account" -------------
+	var account string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "account", c.Param("account"), &account, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter account: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RefreshModelGatewayAccountUsageParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RefreshModelGatewayAccountUsage(c, account, params)
+}
+
 // LookupModelGatewayCatalogMetadata operation middleware
 func (siw *ServerInterfaceWrapper) LookupModelGatewayCatalogMetadata(c *gin.Context) {
 
@@ -42050,6 +42504,200 @@ func (siw *ServerInterfaceWrapper) LookupModelGatewayCatalogMetadata(c *gin.Cont
 	}
 
 	siw.Handler.LookupModelGatewayCatalogMetadata(c, params)
+}
+
+// GetModelGatewayDeviceSignin operation middleware
+func (siw *ServerInterfaceWrapper) GetModelGatewayDeviceSignin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "signin" -------------
+	var signin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "signin", c.Param("signin"), &signin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter signin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetModelGatewayDeviceSigninParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetModelGatewayDeviceSignin(c, signin, params)
+}
+
+// CancelModelGatewayDeviceSignin operation middleware
+func (siw *ServerInterfaceWrapper) CancelModelGatewayDeviceSignin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "signin" -------------
+	var signin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "signin", c.Param("signin"), &signin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter signin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelModelGatewayDeviceSigninParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CancelModelGatewayDeviceSignin(c, signin, params)
+}
+
+// CompleteModelGatewayDeviceSigninCallback operation middleware
+func (siw *ServerInterfaceWrapper) CompleteModelGatewayDeviceSigninCallback(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "signin" -------------
+	var signin string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "signin", c.Param("signin"), &signin, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter signin: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteModelGatewayDeviceSigninCallbackParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CompleteModelGatewayDeviceSigninCallback(c, signin, params)
 }
 
 // GetModelGatewayOperation operation middleware
@@ -44462,6 +45110,77 @@ func (siw *ServerInterfaceWrapper) CreateModelGatewayAccount(c *gin.Context) {
 	}
 
 	siw.Handler.CreateModelGatewayAccount(c, provider, params)
+}
+
+// StartModelGatewayDeviceSignin operation middleware
+func (siw *ServerInterfaceWrapper) StartModelGatewayDeviceSignin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "provider" -------------
+	var provider ModelGatewayProviderPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "provider", c.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter provider: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartModelGatewayDeviceSigninParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.StartModelGatewayDeviceSignin(c, provider, params)
 }
 
 // DeleteModelGatewayAccount operation middleware
@@ -58029,6 +58748,11 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.DELETE(options.BaseURL+"/model-gateway/providers/:provider/accounts/:account", wrapper.DeleteModelGatewayAccount)
 	router.GET(options.BaseURL+"/model-gateway/providers/:provider/accounts/:account", wrapper.GetModelGatewayAccount)
 	router.PATCH(options.BaseURL+"/model-gateway/providers/:provider/accounts/:account", wrapper.UpdateModelGatewayAccount)
+	router.POST(options.BaseURL+"/model-gateway/providers/:provider/accounts/_actions/start-device-signin", wrapper.StartModelGatewayDeviceSignin)
+	router.GET(options.BaseURL+"/model-gateway/device-signins/:signin", wrapper.GetModelGatewayDeviceSignin)
+	router.POST(options.BaseURL+"/model-gateway/device-signins/:signin/_actions/cancel", wrapper.CancelModelGatewayDeviceSignin)
+	router.POST(options.BaseURL+"/model-gateway/device-signins/:signin/_actions/complete-callback", wrapper.CompleteModelGatewayDeviceSigninCallback)
+	router.POST(options.BaseURL+"/model-gateway/accounts/:account/_actions/refresh-usage", wrapper.RefreshModelGatewayAccountUsage)
 	router.GET(options.BaseURL+"/model-gateway/providers/:provider/models", wrapper.ListModelCatalogEntries)
 	router.POST(options.BaseURL+"/model-gateway/providers/:provider/models", wrapper.CreateModelCatalogEntry)
 	router.DELETE(options.BaseURL+"/model-gateway/providers/:provider/models/:model", wrapper.DeleteModelCatalogEntry)
@@ -63192,6 +63916,29 @@ func (response RevokeMySession204Response) VisitRevokeMySessionResponse(w http.R
 	return nil
 }
 
+type RefreshModelGatewayAccountUsageRequestObject struct {
+	Account string `json:"account"`
+	Params  RefreshModelGatewayAccountUsageParams
+}
+
+type RefreshModelGatewayAccountUsageResponseObject interface {
+	VisitRefreshModelGatewayAccountUsageResponse(w http.ResponseWriter) error
+}
+
+type RefreshModelGatewayAccountUsage200JSONResponse ModelGatewayAccount
+
+func (response RefreshModelGatewayAccountUsage200JSONResponse) VisitRefreshModelGatewayAccountUsageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type LookupModelGatewayCatalogMetadataRequestObject struct {
 	Params LookupModelGatewayCatalogMetadataParams
 }
@@ -63203,6 +63950,76 @@ type LookupModelGatewayCatalogMetadataResponseObject interface {
 type LookupModelGatewayCatalogMetadata200JSONResponse ModelGatewayCatalogMetadataResponse
 
 func (response LookupModelGatewayCatalogMetadata200JSONResponse) VisitLookupModelGatewayCatalogMetadataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModelGatewayDeviceSigninRequestObject struct {
+	Signin string `json:"signin"`
+	Params GetModelGatewayDeviceSigninParams
+}
+
+type GetModelGatewayDeviceSigninResponseObject interface {
+	VisitGetModelGatewayDeviceSigninResponse(w http.ResponseWriter) error
+}
+
+type GetModelGatewayDeviceSignin200JSONResponse ModelGatewayDeviceSignin
+
+func (response GetModelGatewayDeviceSignin200JSONResponse) VisitGetModelGatewayDeviceSigninResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelModelGatewayDeviceSigninRequestObject struct {
+	Signin string `json:"signin"`
+	Params CancelModelGatewayDeviceSigninParams
+}
+
+type CancelModelGatewayDeviceSigninResponseObject interface {
+	VisitCancelModelGatewayDeviceSigninResponse(w http.ResponseWriter) error
+}
+
+type CancelModelGatewayDeviceSignin200JSONResponse ModelGatewayDeviceSignin
+
+func (response CancelModelGatewayDeviceSignin200JSONResponse) VisitCancelModelGatewayDeviceSigninResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CompleteModelGatewayDeviceSigninCallbackRequestObject struct {
+	Signin string `json:"signin"`
+	Params CompleteModelGatewayDeviceSigninCallbackParams
+	Body   *CompleteModelGatewayDeviceSigninCallbackJSONRequestBody
+}
+
+type CompleteModelGatewayDeviceSigninCallbackResponseObject interface {
+	VisitCompleteModelGatewayDeviceSigninCallbackResponse(w http.ResponseWriter) error
+}
+
+type CompleteModelGatewayDeviceSigninCallback200JSONResponse ModelGatewayDeviceSignin
+
+func (response CompleteModelGatewayDeviceSigninCallback200JSONResponse) VisitCompleteModelGatewayDeviceSigninCallbackResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -64108,6 +64925,30 @@ func (response CreateModelGatewayAccount201JSONResponse) VisitCreateModelGateway
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartModelGatewayDeviceSigninRequestObject struct {
+	Provider ModelGatewayProviderPath `json:"provider"`
+	Params   StartModelGatewayDeviceSigninParams
+	Body     *StartModelGatewayDeviceSigninJSONRequestBody
+}
+
+type StartModelGatewayDeviceSigninResponseObject interface {
+	VisitStartModelGatewayDeviceSigninResponse(w http.ResponseWriter) error
+}
+
+type StartModelGatewayDeviceSignin200JSONResponse ModelGatewayDeviceSignin
+
+func (response StartModelGatewayDeviceSignin200JSONResponse) VisitStartModelGatewayDeviceSigninResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -70256,9 +71097,21 @@ type StrictServerInterface interface {
 	// RevokeMySession 注销登录设备
 	// (DELETE /me/sessions/{session})
 	RevokeMySession(ctx context.Context, request RevokeMySessionRequestObject) (RevokeMySessionResponseObject, error)
+	// RefreshModelGatewayAccountUsage 立即刷新订阅账户额度窗口
+	// (POST /model-gateway/accounts/{account}/_actions/refresh-usage)
+	RefreshModelGatewayAccountUsage(ctx context.Context, request RefreshModelGatewayAccountUsageRequestObject) (RefreshModelGatewayAccountUsageResponseObject, error)
 	// LookupModelGatewayCatalogMetadata 查询离线 models.dev 模型参考元数据与价格
 	// (GET /model-gateway/catalog-metadata)
 	LookupModelGatewayCatalogMetadata(ctx context.Context, request LookupModelGatewayCatalogMetadataRequestObject) (LookupModelGatewayCatalogMetadataResponseObject, error)
+	// GetModelGatewayDeviceSignin 查询订阅登录会话状态
+	// (GET /model-gateway/device-signins/{signin})
+	GetModelGatewayDeviceSignin(ctx context.Context, request GetModelGatewayDeviceSigninRequestObject) (GetModelGatewayDeviceSigninResponseObject, error)
+	// CancelModelGatewayDeviceSignin 取消等待中的订阅登录
+	// (POST /model-gateway/device-signins/{signin}/_actions/cancel)
+	CancelModelGatewayDeviceSignin(ctx context.Context, request CancelModelGatewayDeviceSigninRequestObject) (CancelModelGatewayDeviceSigninResponseObject, error)
+	// CompleteModelGatewayDeviceSigninCallback 粘贴回调 URL 完成 PKCE 订阅登录
+	// (POST /model-gateway/device-signins/{signin}/_actions/complete-callback)
+	CompleteModelGatewayDeviceSigninCallback(ctx context.Context, request CompleteModelGatewayDeviceSigninCallbackRequestObject) (CompleteModelGatewayDeviceSigninCallbackResponseObject, error)
 	// GetModelGatewayOperation 读取模型网关的异步操作
 	// (GET /model-gateway/operations/{operation})
 	GetModelGatewayOperation(ctx context.Context, request GetModelGatewayOperationRequestObject) (GetModelGatewayOperationResponseObject, error)
@@ -70376,6 +71229,9 @@ type StrictServerInterface interface {
 	// CreateModelGatewayAccount 新建账户
 	// (POST /model-gateway/providers/{provider}/accounts)
 	CreateModelGatewayAccount(ctx context.Context, request CreateModelGatewayAccountRequestObject) (CreateModelGatewayAccountResponseObject, error)
+	// StartModelGatewayDeviceSignin 发起原生订阅设备码或 OAuth 登录
+	// (POST /model-gateway/providers/{provider}/accounts/_actions/start-device-signin)
+	StartModelGatewayDeviceSignin(ctx context.Context, request StartModelGatewayDeviceSigninRequestObject) (StartModelGatewayDeviceSigninResponseObject, error)
 	// DeleteModelGatewayAccount 删除账户
 	// (DELETE /model-gateway/providers/{provider}/accounts/{account})
 	DeleteModelGatewayAccount(ctx context.Context, request DeleteModelGatewayAccountRequestObject) (DeleteModelGatewayAccountResponseObject, error)
@@ -77301,6 +78157,33 @@ func (sh *strictHandler) RevokeMySession(ctx *gin.Context, session string, param
 	}
 }
 
+// RefreshModelGatewayAccountUsage operation middleware
+func (sh *strictHandler) RefreshModelGatewayAccountUsage(ctx *gin.Context, account string, params RefreshModelGatewayAccountUsageParams) {
+	var request RefreshModelGatewayAccountUsageRequestObject
+
+	request.Account = account
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RefreshModelGatewayAccountUsage(ctx, request.(RefreshModelGatewayAccountUsageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshModelGatewayAccountUsage")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RefreshModelGatewayAccountUsageResponseObject); ok {
+		if err := validResponse.VisitRefreshModelGatewayAccountUsageResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // LookupModelGatewayCatalogMetadata operation middleware
 func (sh *strictHandler) LookupModelGatewayCatalogMetadata(ctx *gin.Context, params LookupModelGatewayCatalogMetadataParams) {
 	var request LookupModelGatewayCatalogMetadataRequestObject
@@ -77320,6 +78203,94 @@ func (sh *strictHandler) LookupModelGatewayCatalogMetadata(ctx *gin.Context, par
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(LookupModelGatewayCatalogMetadataResponseObject); ok {
 		if err := validResponse.VisitLookupModelGatewayCatalogMetadataResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetModelGatewayDeviceSignin operation middleware
+func (sh *strictHandler) GetModelGatewayDeviceSignin(ctx *gin.Context, signin string, params GetModelGatewayDeviceSigninParams) {
+	var request GetModelGatewayDeviceSigninRequestObject
+
+	request.Signin = signin
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetModelGatewayDeviceSignin(ctx, request.(GetModelGatewayDeviceSigninRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetModelGatewayDeviceSignin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetModelGatewayDeviceSigninResponseObject); ok {
+		if err := validResponse.VisitGetModelGatewayDeviceSigninResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelModelGatewayDeviceSignin operation middleware
+func (sh *strictHandler) CancelModelGatewayDeviceSignin(ctx *gin.Context, signin string, params CancelModelGatewayDeviceSigninParams) {
+	var request CancelModelGatewayDeviceSigninRequestObject
+
+	request.Signin = signin
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelModelGatewayDeviceSignin(ctx, request.(CancelModelGatewayDeviceSigninRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelModelGatewayDeviceSignin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CancelModelGatewayDeviceSigninResponseObject); ok {
+		if err := validResponse.VisitCancelModelGatewayDeviceSigninResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CompleteModelGatewayDeviceSigninCallback operation middleware
+func (sh *strictHandler) CompleteModelGatewayDeviceSigninCallback(ctx *gin.Context, signin string, params CompleteModelGatewayDeviceSigninCallbackParams) {
+	var request CompleteModelGatewayDeviceSigninCallbackRequestObject
+
+	request.Signin = signin
+	request.Params = params
+
+	var body CompleteModelGatewayDeviceSigninCallbackJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CompleteModelGatewayDeviceSigninCallback(ctx, request.(CompleteModelGatewayDeviceSigninCallbackRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteModelGatewayDeviceSigninCallback")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CompleteModelGatewayDeviceSigninCallbackResponseObject); ok {
+		if err := validResponse.VisitCompleteModelGatewayDeviceSigninCallbackResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -78495,6 +79466,40 @@ func (sh *strictHandler) CreateModelGatewayAccount(ctx *gin.Context, provider Mo
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreateModelGatewayAccountResponseObject); ok {
 		if err := validResponse.VisitCreateModelGatewayAccountResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartModelGatewayDeviceSignin operation middleware
+func (sh *strictHandler) StartModelGatewayDeviceSignin(ctx *gin.Context, provider ModelGatewayProviderPath, params StartModelGatewayDeviceSigninParams) {
+	var request StartModelGatewayDeviceSigninRequestObject
+
+	request.Provider = provider
+	request.Params = params
+
+	var body StartModelGatewayDeviceSigninJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.StartModelGatewayDeviceSignin(ctx, request.(StartModelGatewayDeviceSigninRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartModelGatewayDeviceSignin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(StartModelGatewayDeviceSigninResponseObject); ok {
+		if err := validResponse.VisitStartModelGatewayDeviceSigninResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

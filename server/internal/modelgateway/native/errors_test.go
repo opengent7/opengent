@@ -45,3 +45,87 @@ func TestRetryAfterDurationBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyErrorMagpie36f6Alignments(t *testing.T) {
+	cases := []struct {
+		name           string
+		status         int
+		body           string
+		wantClass      modelgateway.ErrorClass
+		wantQuota      bool
+		wantModelScope bool
+	}{
+		{
+			name:      "concurrent limit 429 is rate limit not quota",
+			status:    http.StatusTooManyRequests,
+			body:      `{"error":{"type":"rate_limit_error","message":"Too many concurrent requests, concurrency limit reached"}}`,
+			wantClass: modelgateway.ErrorRateLimited,
+			wantQuota: false,
+		},
+		{
+			name:      "concurrent limit 403 is rate limit not auth or quota",
+			status:    http.StatusForbidden,
+			body:      `{"error":{"message":"Maximum concurrent requests exceeded"}}`,
+			wantClass: modelgateway.ErrorRateLimited,
+			wantQuota: false,
+		},
+		{
+			name:      "high demand is transient overload not quota",
+			status:    http.StatusServiceUnavailable,
+			body:      `{"error":{"message":"We are experiencing high demand right now, please retry"}}`,
+			wantClass: modelgateway.ErrorUpstreamHTTP,
+			wantQuota: false,
+		},
+		{
+			name:      "high demand alongside insufficient balance still counts as quota",
+			status:    http.StatusTooManyRequests,
+			body:      `{"error":{"message":"Insufficient balance during high demand"}}`,
+			wantClass: modelgateway.ErrorRateLimited,
+			wantQuota: true,
+		},
+		{
+			name:      "astron points exhausted is quota",
+			status:    http.StatusTooManyRequests,
+			body:      `{"error":{"message":"Astron points exhausted"}}`,
+			wantClass: modelgateway.ErrorRateLimited,
+			wantQuota: true,
+		},
+		{
+			name:      "copilot 402 is quota exhausted",
+			status:    http.StatusPaymentRequired,
+			body:      `{"error":{"message":"payment required"}}`,
+			wantClass: modelgateway.ErrorRateLimited,
+			wantQuota: true,
+		},
+		{
+			name:      "nvidia safety screening 400 is retryable refusal",
+			status:    http.StatusBadRequest,
+			body:      `{"error":{"message":"Request blocked by content safety screening"}}`,
+			wantClass: modelgateway.ErrorUpstreamHTTP,
+			wantQuota: false,
+		},
+		{
+			name:      "sensetime 100041 is retryable refusal",
+			status:    http.StatusBadRequest,
+			body:      `{"error":{"code":"100041","message":"rejected"}}`,
+			wantClass: modelgateway.ErrorUpstreamHTTP,
+			wantQuota: false,
+		},
+		{
+			name:      "oauth token revoked is auth error",
+			status:    http.StatusUnauthorized,
+			body:      `{"error":{"message":"token_revoked"}}`,
+			wantClass: modelgateway.ErrorAuth,
+			wantQuota: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			class, ms, quota, _ := classifyError(tc.status, []byte(tc.body))
+			if class != tc.wantClass || quota != tc.wantQuota || ms != tc.wantModelScope {
+				t.Fatalf("got class=%s quota=%v modelScoped=%v; want class=%s quota=%v modelScoped=%v",
+					class, quota, ms, tc.wantClass, tc.wantQuota, tc.wantModelScope)
+			}
+		})
+	}
+}

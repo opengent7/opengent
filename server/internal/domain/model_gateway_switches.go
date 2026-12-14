@@ -168,6 +168,7 @@ type ModelGatewaySettings struct {
 	AllowPolicySystemPrompt               bool     `json:"allow_policy_system_prompt"`
 	AllowPolicyRegex                      bool     `json:"allow_policy_regex"`
 	AllowProviderPlugins                  bool     `json:"allow_provider_plugins"`
+	AllowSubscriptionProviders            bool     `json:"allow_subscription_providers"`
 	AllowTenantSubscriptionPluginApproval bool     `json:"allow_tenant_subscription_plugin_approval"`
 	ProviderPluginAllowedSpecs            []string `json:"provider_plugin_allowed_specs,omitempty"`
 	BodyCaptureMaxBytes                   int      `json:"body_capture_max_bytes"`
@@ -244,14 +245,15 @@ func (s ModelGatewaySettings) Validate() error {
 
 // ModelGatewayD129Switches 租户级 D-129 模型网关治理开关（默认全 false，必须与平台总闸门双层开启才生效）。
 type ModelGatewayD129Switches struct {
-	ModelGatewayBodyCapture        bool                         `json:"model_gateway_body_capture"`
-	EvalBodyCapture                bool                         `json:"eval_body_capture"`
-	ModelGatewayPIIAuditRecords    bool                         `json:"model_gateway_pii_audit_records"`
-	ModelGatewayUpstreamErrorEcho  bool                         `json:"model_gateway_upstream_error_echo"`
-	ModelGatewayPolicySystemPrompt bool                         `json:"model_gateway_policy_system_prompt"`
-	ModelGatewayPolicyRegex        bool                         `json:"model_gateway_policy_regex"`
-	ModelGatewayProviderPlugins    bool                         `json:"model_gateway_provider_plugins"`
-	SubscriptionPluginApprovals    []SubscriptionPluginApproval `json:"subscription_plugin_approvals,omitempty"`
+	ModelGatewayBodyCapture           bool                         `json:"model_gateway_body_capture"`
+	EvalBodyCapture                   bool                         `json:"eval_body_capture"`
+	ModelGatewayPIIAuditRecords       bool                         `json:"model_gateway_pii_audit_records"`
+	ModelGatewayUpstreamErrorEcho     bool                         `json:"model_gateway_upstream_error_echo"`
+	ModelGatewayPolicySystemPrompt    bool                         `json:"model_gateway_policy_system_prompt"`
+	ModelGatewayPolicyRegex           bool                         `json:"model_gateway_policy_regex"`
+	ModelGatewayProviderPlugins       bool                         `json:"model_gateway_provider_plugins"`
+	ModelGatewaySubscriptionProviders bool                         `json:"model_gateway_subscription_providers"`
+	SubscriptionPluginApprovals       []SubscriptionPluginApproval `json:"subscription_plugin_approvals,omitempty"`
 	// 内部留存策略代次（每次租户开关由开转关清库时单调递增，D-142 / D-144）。
 	ModelGatewayBodyCaptureEpoch       int64 `json:"model_gateway_body_capture_epoch,omitempty"`
 	EvalBodyCaptureEpoch               int64 `json:"eval_body_capture_epoch,omitempty"`
@@ -268,6 +270,7 @@ type EffectiveModelGatewayD129 struct {
 	PolicySystemPrompt             bool
 	PolicyRegex                    bool
 	ProviderPlugins                bool
+	SubscriptionProviders          bool
 	BodyCaptureMaxBytes            int
 	BodyCaptureRetentionDays       int
 	PlatformBodyCaptureEpoch       int64
@@ -288,6 +291,7 @@ func ComputeEffectiveModelGatewayD129(platform ModelGatewaySettings, tenant Mode
 		PolicySystemPrompt:             platform.AllowPolicySystemPrompt && tenant.ModelGatewayPolicySystemPrompt,
 		PolicyRegex:                    platform.AllowPolicyRegex && tenant.ModelGatewayPolicyRegex,
 		ProviderPlugins:                platform.AllowProviderPlugins && tenant.ModelGatewayProviderPlugins,
+		SubscriptionProviders:          platform.AllowSubscriptionProviders && tenant.ModelGatewaySubscriptionProviders,
 		BodyCaptureMaxBytes:            platform.EffectiveBodyCaptureMaxBytes(),
 		BodyCaptureRetentionDays:       platform.EffectiveBodyCaptureRetentionDays(),
 		PlatformBodyCaptureEpoch:       platform.BodyCaptureEpoch,
@@ -321,6 +325,7 @@ func ValidateTenantModelGatewayD129AgainstPlatform(platform ModelGatewaySettings
 		{"model_gateway_policy_system_prompt", platform.AllowPolicySystemPrompt, prev.ModelGatewayPolicySystemPrompt, next.ModelGatewayPolicySystemPrompt},
 		{"model_gateway_policy_regex", platform.AllowPolicyRegex, prev.ModelGatewayPolicyRegex, next.ModelGatewayPolicyRegex},
 		{"model_gateway_provider_plugins", platform.AllowProviderPlugins, prev.ModelGatewayProviderPlugins, next.ModelGatewayProviderPlugins},
+		{"model_gateway_subscription_providers", platform.AllowSubscriptionProviders, prev.ModelGatewaySubscriptionProviders, next.ModelGatewaySubscriptionProviders},
 	}
 	for _, c := range checks {
 		if c.nextVal && !c.platform && !c.prevVal {

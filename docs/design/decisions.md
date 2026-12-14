@@ -1,7 +1,7 @@
 # 技术决策日志
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 4e64e9b4；新增 D-144 验证体系与 Eval 产品架构定案，涵盖 PRD §18.2 #31 双层租户批准与 5 项产品契约）
+> 最后核对：2026-12-13（新增 D-145 解冻原生订阅账户 ChatGPT / GitHub Copilot 并对齐 Magpie 36f6f507ae87）
 > 关联代码：server/、AGENTS.md、t3code/、runtime/Dockerfile、scripts/harness-audit.mjs
 
 所有技术决策写在本文件中，只追加不改写，最新的在最上面。规则写在 `AGENTS.md`（用什么），本文件记录理由（为什么）。推翻某条决策时追加新条目，并把旧条目标题中的状态改为"已废弃，见 D-xxx"。
@@ -12,9 +12,20 @@
 | --- | --- |
 | 文档与同步治理 | D-140（常规 T3 同步退出 ADR/PRD）、D-101 / D-142（统一版本号与正式标签重编） |
 | 生命周期与访问 | D-141（被动访问不唤醒返回 409）、D-029 / PRD v1.55（默认零宽限删除）、D-118（实例环境 ID） |
-| 模型网关与隐私 | D-057（凭据代换）、D-076 / D-078 / D-085 / D-122 / D-123 / D-124a / D-125a / D-127 / D-129 / D-133 / D-134 / D-136 / D-137 / D-142 |
+| 模型网关与隐私 | D-057（凭据代换）、D-076 / D-078 / D-085 / D-122 / D-123 / D-124a / D-125a / D-127 / D-129 / D-133 / D-134 / D-136 / D-137 / D-142 / D-145 |
 | Runtime 与能力中心 | D-126（远程 MCP Gateway 代理）、D-131（镜像自描述、CLI 预装与统一 `ManagedPolicy`）、D-143（`COPY --link` CLI 拆层与按需变体基座合成）、D-144（三裁决面分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户审批）、D-133（Instructions/Subagents）、D-134（`skill_scan_high_action`） |
 | 执行目标与部署 | D-046 / D-128（统一 Provider 与 6 沙箱驱动）、D-081（自定义镜像）、D-087（桌面自签名）、D-114（Compute Fleet 边界）、D-119（PG 18） |
+
+## D-145 解冻模型网关原生订阅账户（ChatGPT / GitHub Copilot）并对齐 Magpie `36f6f507ae87`（2026-12-13，有效；废弃 D-099，扩展 D-096 / D-129 / D-142）
+
+- 背景：产品负责人要求将 `opengent7/magpie` 同步至最新上游并补齐模型网关原生订阅账户能力（解冻原暂缓方案 `plan-model-gateway-chatgpt.md` / D-099），同时对齐 Magpie 最新供应商预设、路由策略与协议内核修复。
+- 决策：
+  1. **原生 HTTP 订阅双上游（`chatgpt` 与 `copilot`）**：自有内核 `opengent` 新增 `chatgpt`（ChatGPT / Codex 订阅）与 `copilot`（GitHub Copilot 含 `<org>.ghe.com` 企业版）两类纯 HTTP 订阅上游，零外部 CLI 子进程依赖；Magpie 的本机 `claude` 订阅因依赖本机 `claude` CLI 与 MCP bridge 不迁入多租户无头 Gateway，社区 JS 插件继续由 `magpieplugin/` + D-144 沙箱承载。
+  2. **双层 D-129 开关与 D-142 同事务清库**：新增平台总闸门 `allow_subscription_providers`（默认 `false`）与租户开关 `model_gateway_subscription_providers`（默认 `false`），双层同时开启才可创建/登录/路由原生订阅连接。任一层关闭时，在同一数据库事务中停用受影响连接、物理删除全部 `secrets.purpose='upstream_oauth'` 凭据并取消等待中的设备码/PKCE 登录会话，写入审计日志。
+  3. **设备码为主、PKCE 回调兜底与强制条款确认**：统一通过 `model_gateway_subscription_signins`（`FORCE RLS`）与 River 周期轮询管理登录会话；ChatGPT 在上游关闭设备码（`DEVICE_SIGNIN_UNAVAILABLE`）时支持浏览器回调 URL 粘贴兜底。每次发起登录强制要求 `tos_accepted: true` 并记录确认人与时间至审计日志；令牌通过 PG advisory lock 串行刷新，`401` 失效时 `UPSTREAM_ACCOUNT_REVOKED` 返回 `409 Conflict`（不触发管理端 401 登出）并标记 `error` + 告警。
+  4. **独立订阅费用口径与 `RuntimeVerification` 隔离**：原生订阅请求记为 `cost_status = 'subscription'`（`cost_amount = NULL`），跳过 USD 预算扣减，在用量报表与明细中以 `subscription_request_count` / “订阅内”单独呈现，不混入 `unpriced`。`RuntimeVerification` 继续按 D-144 仅解析至 `replay` 插件，结构性排除原生订阅账户。
+  5. **内核、预设与路由策略对齐 `36f6f507ae87`**：对齐 Magpie 最新预设与内核修复，并引入 `smart`、`pace`、`pace_drain`、`free_expiring` 额度感知路由策略与连接级 `use_first` / `no_stand_in` 开关。
+- 影响：更新迁移 `20261213220000_model_gateway_subscriptions_and_magpie_sync.sql`、`server/api/openapi.yaml`、`server/internal/{domain,modelgateway,gateway,service,http,lifecycle}`、`admin-web` 模型网关与用量页面、`docs/design/plan-model-gateway-chatgpt.md`、`docs/runtime/{arch-model-gateway,spec-api-errors,spec-opt-in-switches,spec-usage-metering}.md` 及 `server/internal/modelgateway/UPSTREAM.md`。
 
 ## D-144 7 层验证体系与 Agent Eval 产品边界：三裁决分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户批准契约（2026-12-13，有效；部分修订 D-068 / D-070 / D-142，补充 D-058 / D-129）
 
@@ -500,7 +511,7 @@
   - 成员客户端：T3 原有界面的全量翻译与向上游提交 i18n 提案（`archive/plan-t3code-i18n.md` 方案 3）；移动端与移动推送（C10），等上游稳定后评估，发布需要 Apple / Google 开发者账号。
   - 模型网关：订阅 / OAuth 账户（第一个 ChatGPT 暂缓，D-099）；插件签名（插件随平台镜像发布，D-082）；价格对账（目录估算与供应商账单比对，需要账单）；`archive/plan-model-gateway-plugins.md` §10 中标为 `NOT RUN` 与部分完成的验收格子。
 
-## D-099 模型网关的 ChatGPT 订阅账户暂缓实施（2026-11-06，有效）
+## D-099 模型网关的 ChatGPT 订阅账户暂缓实施（2026-11-06，已废弃，见 D-145）
 
 - 背景：D-096 计划让租户管理员把 ChatGPT 订阅登记到模型网关，经路由组分给成员使用。D-098 之后成员自己的机器走本地模式，T3 Code 原生支持个人 ChatGPT 登录（Codex CLI 的 ChatGPT 登录与 T3 的 managed Codex 账户），平台不需要参与；D-096 只剩"组织共享订阅给平台实例使用"这一个场景，且有订阅条款风险（个人订阅不得多人共用，Business / Enterprise 按席位）。
 - 决策（产品负责人 2026-11-06）：D-096 暂缓，不实施。平台实例的模型仍只来自 API Key 供应商（D-095）；成员要用自己的 ChatGPT 订阅，在本地模式中登录。方案 `plan-model-gateway-chatgpt.md` 保留为草稿，需要时重新评估后再推进。
@@ -519,7 +530,7 @@
 - 决策：`ci` 由 `changes` 任务按改动范围跳过任务（拉取请求；main 全部运行），`ci-ok` 汇总结果，必需检查只设 `ci-ok`——拉取请求不用工作流层的路径过滤，避免被跳过的必需检查一直等待；main 上只改文档的提交不触发。拉取请求只跑最新一次推送（`cancel-in-progress`），main 每个提交单独成组不取消。Go 测试以 `-tags=integration` 一次跑完（单元测试的超集），按实测耗时（`scripts/ci/go-test-durations.txt`）均衡分到 6 台 runner；Vitest 分 3 片，Playwright 用构建任务的产物分 2 片（私有仓库的 runner 只有 2 个 vCPU，两者默认都只开 1 个 worker）。Playwright 不装 apt 依赖（runner 镜像自带 Chrome 的系统库，apt 源多次以约 20 kB/s 卡住十分钟以上）。sqlc、buf、controller-gen、golangci-lint 下载与 `server/go.mod` 同版本的发布二进制（校验 GitHub 记录的 SHA-256），不现场编译。平台镜像与 E2E 的测试 Runtime 镜像的 Go 可执行文件在 runner 上编译后打包（`GO_BINARIES=go-prebuilt`），Dockerfile 中与目标架构无关的阶段在构建机架构上运行，`images` 用一次 `docker buildx bake` 并行构建推送全部组件。新增的 Action：`dorny/paths-filter`、`golangci/golangci-lint-action`、`pnpm/action-setup`。
 - 取舍：拉取请求只改文档时仍会运行 `changes` 与 `ci-ok` 两个十几秒的任务，换取必需检查不卡住。缓存只用 setup 类 Action 自带的（Go 按任务区分 key，pnpm、uv），不缓存 Playwright 浏览器与 Docker 层。
 
-## D-096 模型网关的第一个订阅供应商是 ChatGPT，经 Codex 后端、设备码登录（2026-11-06，暂缓，见 D-099）
+## D-096 模型网关的第一个订阅供应商是 ChatGPT，经 Codex 后端、设备码登录（2026-11-06，有效；扩展见 D-145）
 
 - 背景：D-095 让模型网关首版只支持 API Key 供应商，订阅 / OAuth 账户按供应商逐个开放。参考实现 Magpie 已有 ChatGPT（Codex 后端）的设备码登录、令牌刷新与额度窗口，迁入自有内核时按当时的范围剥离了。
 - 决策（产品负责人 2026-11-06）：第一个开放的订阅供应商是 ChatGPT。租户管理员以设备码登录把 ChatGPT 账户登记到自有连接下（上游 `chatgpt`，`auth_kind = device_code`），令牌信封加密保存、只在 Gateway 内存中使用；推理走 Codex 后端（`chatgpt.com/backend-api/codex/responses`），额度按 5 小时与每周窗口冷却与轮转。方案见 `plan-model-gateway-chatgpt.md`。

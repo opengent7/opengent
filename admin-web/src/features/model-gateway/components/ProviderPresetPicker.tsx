@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   CheckIcon,
   ExternalLinkIcon,
+  LockIcon,
   RefreshCwIcon,
   SearchIcon,
   SparklesIcon,
@@ -24,7 +25,7 @@ import {
 } from "~/features/model-gateway/api";
 import { cn } from "~/lib/utils";
 
-type CategoryFilter = "all" | "vendor" | "relay";
+type CategoryFilter = "all" | "vendor" | "relay" | "subscription";
 
 type ProviderPresetPickerProps = {
   tenant: string;
@@ -33,6 +34,7 @@ type ProviderPresetPickerProps = {
   onSelectPreset: (preset: GatewayPreset, region: GatewayPresetRegion | null) => void;
   onClearPreset: () => void;
   disabled?: boolean;
+  subscriptionAllowed?: boolean;
 };
 
 function safeHttpsUrl(raw?: string): string | undefined {
@@ -48,6 +50,7 @@ export function ProviderPresetPicker({
   onSelectPreset,
   onClearPreset,
   disabled,
+  subscriptionAllowed,
 }: ProviderPresetPickerProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const presetsQuery = useQuery(gatewayPresetsQuery(tenant));
@@ -163,6 +166,9 @@ export function ProviderPresetPicker({
             <ToggleGroupItem value="relay" className="h-7 px-2 text-xs">
               {t("providerPresets.categories.relay")}
             </ToggleGroupItem>
+            <ToggleGroupItem value="subscription" className="h-7 px-2 text-xs">
+              {t("providerPresets.categories.subscription")}
+            </ToggleGroupItem>
           </ToggleGroup>
           <div className="relative w-44">
             <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -209,6 +215,11 @@ export function ProviderPresetPicker({
                 <span className="truncate">{preset.short_name || preset.name}</span>
                 {selected ? (
                   <CheckIcon className="size-3 shrink-0 text-primary" />
+                ) : preset.category === "subscription" && subscriptionAllowed === false ? (
+                  <LockIcon
+                    className="size-3 shrink-0 text-muted-foreground/80"
+                    aria-label={t("providerPresets.subscriptionLockedBadge")}
+                  />
                 ) : preset.regions?.length ? (
                   <span className="shrink-0 text-[10px] text-muted-foreground/80">
                     {preset.regions.length}
@@ -298,6 +309,10 @@ export function ProviderPresetPicker({
                 ))}
               </ToggleGroup>
             </div>
+          ) : null}
+
+          {activePreset.category === "subscription" && subscriptionAllowed === false ? (
+            <p className="text-xs text-warning">{t("providerPresets.subscriptionDisabledHint")}</p>
           ) : null}
 
           {recommendedCount > 0 ? (

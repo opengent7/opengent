@@ -31,6 +31,7 @@ type ModelGatewayService struct {
 	box                 *secret.Box
 	tester              ModelConnectionTester
 	prober              ModelProbeClient
+	subscriptions       SubscriptionTransport
 	probeLimitOnce      sync.Once
 	probeLimiter        ProbeLimiter
 	manager             ModelManagementReader

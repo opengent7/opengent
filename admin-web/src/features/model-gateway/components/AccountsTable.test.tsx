@@ -202,3 +202,46 @@ it("shows default limits when the account sets none", async () => {
   const row = (await screen.findByText("主账号")).closest("tr")!;
   expect(within(row).getByText("默认")).toBeVisible();
 });
+
+it("renders subscription quota windows, refresh usage, and re-login action for chatgpt providers", async () => {
+  const user = userEvent.setup();
+  const subProvider: GatewayProvider = {
+    ...NATIVE,
+    id: "mgw_chatgpt",
+    name: "ChatGPT 订阅",
+    upstream_provider: "chatgpt",
+  };
+  const subAccount: GatewayAccount = {
+    ...ACCOUNT,
+    id: "mga_sub",
+    provider_id: subProvider.id,
+    account_label: "u***@example.com",
+    auth_kind: "oauth_subscription",
+    status: "error",
+    plan_type: "plus",
+    last_error_code: "UPSTREAM_ACCOUNT_REVOKED",
+    quota_snapshot: {
+      plan_type: "plus",
+      windows: [{ name: "5h", used_percent: 42, window_seconds: 18000 }],
+    },
+  };
+  const refreshSpy = vi
+    .spyOn(api.modelGateway, "refreshAccountUsage")
+    .mockResolvedValue({ ...subAccount, status: "active", last_error_code: "" });
+  setup(subProvider, [subAccount]);
+
+  expect(await screen.findByText("plus")).toBeVisible();
+  expect(screen.getByRole("button", { name: "设备码登录" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "添加账户" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "轮换 Key" })).not.toBeInTheDocument();
+  expect(screen.getByText("已用 42%")).toBeVisible();
+  expect(screen.getByText("上游授权已失效，请重新登录")).toBeVisible();
+  expect(screen.getByRole("button", { name: "重新登录" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "刷新额度" }));
+  await waitFor(() =>
+    expect(refreshSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { account: "mga_sub" } }),
+    ),
+  );
+});

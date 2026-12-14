@@ -23,12 +23,16 @@ var (
 	ErrInvalidRouteManagedMode  = errors.New("managed_mode must be manual or auto")
 	autoGroupAllowedStrategies  = []string{
 		RouteStrategyOrder,
+		RouteStrategySmart,
 		RouteStrategyWeighted,
 		RouteStrategyRotate,
 		RouteStrategyLeastUsed,
+		RouteStrategyPace,
+		RouteStrategyPaceDrain,
 		RouteStrategyFastest,
 		RouteStrategyCheapest,
 		RouteStrategyFreeFirst,
+		RouteStrategyFreeExpiring,
 		RouteStrategyFreeCheapest,
 		RouteStrategySmallContextFirst,
 		RouteStrategyDrain,

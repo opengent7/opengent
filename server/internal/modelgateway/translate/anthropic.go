@@ -173,7 +173,7 @@ func parseAnthropic(body []byte) (*Request, error) {
 			r.Parallel = &f
 		}
 	}
-	// between_tools 等同关闭思考；关闭思考时忽略 output_config.effort。
+	// between_tools 等同关闭思考；关闭思考时忽略 output_config.effort；未显式设 thinking 时保留 output_config.effort（Magpie a8158cd）。
 	if th := a.Thinking; th != nil && (th.Type == "disabled" || th.Type == "between_tools") {
 		r.ThinkOff = true
 	} else if th != nil && (th.Type == "enabled" || th.Type == "adaptive") {
@@ -183,6 +183,10 @@ func parseAnthropic(body []byte) (*Request, error) {
 			if e := effortOf(oc.Effort); e != "" {
 				r.Effort = e
 			}
+		}
+	} else if th == nil && a.OutputConfig != nil {
+		if e := effortOf(a.OutputConfig.Effort); e != "" {
+			r.Effort = e
 		}
 	}
 	return r, nil

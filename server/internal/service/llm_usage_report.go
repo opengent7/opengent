@@ -80,17 +80,23 @@ type LLMCostTotal struct {
 }
 
 type LLMCosts struct {
-	Estimated            []LLMCostTotal
-	UnpricedRequestCount int64
+	Estimated                []LLMCostTotal
+	UnpricedRequestCount     int64
+	SubscriptionRequestCount int64
 }
 
 type costAcc struct {
-	amounts  map[string]*big.Rat
-	counts   map[string]int64
-	unpriced int64
+	amounts      map[string]*big.Rat
+	counts       map[string]int64
+	unpriced     int64
+	subscription int64
 }
 
 func (c *costAcc) add(r sqlc.LLMUsageReportRow) error {
+	if r.Subscription {
+		c.subscription += r.RequestCount
+		return nil
+	}
 	if !r.Estimated || r.CostCurrency == "" {
 		c.unpriced += r.RequestCount
 		return nil
@@ -111,7 +117,11 @@ func (c *costAcc) add(r sqlc.LLMUsageReportRow) error {
 }
 
 func (c *costAcc) costs() *LLMCosts {
-	out := &LLMCosts{Estimated: []LLMCostTotal{}, UnpricedRequestCount: c.unpriced}
+	out := &LLMCosts{
+		Estimated:                []LLMCostTotal{},
+		UnpricedRequestCount:     c.unpriced,
+		SubscriptionRequestCount: c.subscription,
+	}
 	currencies := make([]string, 0, len(c.amounts))
 	for cur := range c.amounts {
 		currencies = append(currencies, cur)

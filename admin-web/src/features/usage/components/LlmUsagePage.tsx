@@ -179,6 +179,9 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   const showReasoningCol = (report.data?.items ?? []).some(
     (r) => (r.metrics.reasoning_tokens ?? 0) > 0,
   );
+  const showSubscriptionCol =
+    reportCostVisible &&
+    (report.data?.items ?? []).some((r) => (r.cost?.subscription_request_count ?? 0) > 0);
 
   const number = (label: string, value: (m: LlmMetrics) => number, id: string) =>
     ({
@@ -276,6 +279,17 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           } satisfies ColumnDef<LlmRow>,
         ]
       : []),
+    ...(showSubscriptionCol
+      ? [
+          {
+            id: "subscription",
+            header: t("cost.subscription"),
+            meta: { label: t("cost.subscription"), className: "text-right tabular-nums" },
+            cell: ({ row }) =>
+              formatNumber(row.original.cost?.subscription_request_count ?? 0, locale),
+          } satisfies ColumnDef<LlmRow>,
+        ]
+      : []),
     ...(reportCostVisible
       ? [
           {
@@ -358,6 +372,15 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                   label: t("cost.estimated"),
                   value: formatCurrency(estimatedUSD(totalCost)!.amount, locale),
                   estimate: true,
+                },
+              ]
+            : []),
+          ...(totalCost && (totalCost.subscription_request_count ?? 0) > 0
+            ? [
+                {
+                  key: "subscription",
+                  label: t("cost.subscription"),
+                  value: formatNumber(totalCost.subscription_request_count ?? 0, locale),
                 },
               ]
             : []),

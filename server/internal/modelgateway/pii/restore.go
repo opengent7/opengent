@@ -586,6 +586,21 @@ func (rw *ResponseWriter) emitSyntheticDelta(key streamKey, tmpl []byte, text st
 	return encodeJSON(m)
 }
 
+func (rw *ResponseWriter) pushStreamDelta(key streamKey, payload []byte, delta string) (string, bool) {
+	hs, exists := rw.streams[key]
+	if !exists && !strings.Contains(delta, placeholderPrefix) && trailingPrefixOverlap(delta, placeholderPrefix) == 0 {
+		return delta, false
+	}
+	if hs == nil {
+		hs = rw.getStream(key)
+	}
+	out := hs.rep.push(delta)
+	if hs.rep.hold != "" {
+		rw.recordTemplate(hs, payload)
+	}
+	return out, out != delta
+}
+
 func (rw *ResponseWriter) recordTemplate(hs *heldStream, tmpl []byte) {
 	hs.template = append(hs.template[:0], tmpl...)
 	if len(rw.pendingEvent) > 0 {
@@ -622,10 +637,8 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 				if !ok {
 					return nil, false, flushScope{}
 				}
-				hs := rw.getStream(streamKey{kind: streamText, idx: idx})
-				rw.recordTemplate(hs, payload)
-				out := hs.rep.push(txt)
-				if out == txt {
+				out, changed := rw.pushStreamDelta(streamKey{kind: streamText, idx: idx}, payload, txt)
+				if !changed {
 					return nil, false, flushScope{}
 				}
 				if out == "" {
@@ -638,10 +651,8 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 				if !ok {
 					return nil, false, flushScope{}
 				}
-				hs := rw.getStream(streamKey{kind: streamArgs, idx: idx})
-				rw.recordTemplate(hs, payload)
-				out := hs.rep.push(pj)
-				if out == pj {
+				out, changed := rw.pushStreamDelta(streamKey{kind: streamArgs, idx: idx}, payload, pj)
+				if !changed {
 					return nil, false, flushScope{}
 				}
 				if out == "" {
@@ -670,10 +681,8 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 				idx:    jsonInt(m["output_index"], 0),
 				subIdx: jsonInt(m["content_index"], 0),
 			}
-			hs := rw.getStream(key)
-			rw.recordTemplate(hs, payload)
-			out := hs.rep.push(txt)
-			if out == txt {
+			out, changed := rw.pushStreamDelta(key, payload, txt)
+			if !changed {
 				return nil, false, flushScope{}
 			}
 			if out == "" {
@@ -690,10 +699,8 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 				kind: streamArgs,
 				idx:  jsonInt(m["output_index"], 0),
 			}
-			hs := rw.getStream(key)
-			rw.recordTemplate(hs, payload)
-			out := hs.rep.push(txt)
-			if out == txt {
+			out, changed := rw.pushStreamDelta(key, payload, txt)
+			if !changed {
 				return nil, false, flushScope{}
 			}
 			if out == "" {
@@ -710,10 +717,8 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 				kind: streamCustomArgs,
 				idx:  jsonInt(m["output_index"], 0),
 			}
-			hs := rw.getStream(key)
-			rw.recordTemplate(hs, payload)
-			out := hs.rep.push(txt)
-			if out == txt {
+			out, changed := rw.pushStreamDelta(key, payload, txt)
+			if !changed {
 				return nil, false, flushScope{}
 			}
 			if out == "" {

@@ -43,6 +43,8 @@ type GatewayProvider struct {
 	EffortRounding            string
 	PriceRate                 float64
 	CountFree                 bool
+	UseFirst                  bool
+	NoStandIn                 bool
 	ManagementScope           string
 	ManagementIdentity        string
 	ManagementResult          string
@@ -71,6 +73,7 @@ func newGatewayProvider(p sqlc.ModelGatewayProvider, inferenceLast4, managementL
 		ModelSync: p.ModelSync, AutoDisableMissing: p.AutoDisableMissing, DisableOnEmptyList: p.DisableOnEmptyList,
 		NotifyEmail: p.NotifyEmail, LastSyncedAt: utcTimePtr(p.LastSyncedAt), LastSyncResult: p.LastSyncResult,
 		EffortRounding: p.EffortRounding, PriceRate: numericToPriceRate(p.PriceRate), CountFree: p.CountFree,
+		UseFirst: p.UseFirst, NoStandIn: p.NoStandIn,
 		ManagementScope: p.ManagementScope, ManagementIdentity: p.ManagementIdentity,
 		ManagementResult: p.ManagementResult, ManagementCheckedAt: utcTimePtr(p.ManagementCheckedAt),
 		DedicatedAttestedBy: p.DedicatedAttestedBy.String, DedicatedAttestedAt: utcTimePtr(p.DedicatedAttestedAt),
@@ -89,6 +92,12 @@ type GatewayAccount struct {
 	Status             string
 	ExternalAccountRef string
 	CredentialLast4    string
+	PlanType           string
+	TokenExpiresAt     *time.Time
+	LastErrorCode      string
+	QuotaSnapshot      *domain.SubscriptionQuotaSnapshot
+	TosAcceptedBy      string
+	TosAcceptedAt      *time.Time
 	Limits             domain.AccountLimits
 	ObservedAt         *time.Time
 	CreatedAt          time.Time
@@ -101,10 +110,48 @@ func newGatewayAccount(a sqlc.ModelGatewayAccount, credentialLast4 string) *Gate
 	return &GatewayAccount{
 		ID: a.ID, ProviderID: a.ProviderID, AccountLabel: a.AccountLabel, AuthKind: a.AuthKind, Status: a.Status,
 		ExternalAccountRef: a.ExternalAccountRef, CredentialLast4: credentialLast4,
+		PlanType: a.PlanType, TokenExpiresAt: utcTimePtr(a.TokenExpiresAt), LastErrorCode: a.LastErrorCode,
+		QuotaSnapshot: domain.ParseSubscriptionQuotaSnapshot(a.QuotaSnapshot),
+		TosAcceptedBy: a.TosAcceptedBy.String, TosAcceptedAt: utcTimePtr(a.TosAcceptedAt),
 		Limits:     domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)},
 		ObservedAt: utcTimePtr(a.ObservedAt), CreatedAt: a.CreatedAt.Time.UTC(), UpdatedAt: a.UpdatedAt.Time.UTC(),
 		row: a,
 	}
+}
+
+type GatewaySubscriptionSignin struct {
+	ID               string
+	ProviderID       string
+	UpstreamProvider string
+	FlowKind         string
+	EnterpriseHost   string
+	AccountLabel     string
+	Status           string
+	UserCode         string
+	VerificationURI  string
+	AuthorizeURL     string
+	PollIntervalSec  int32
+	AccountID        string
+	ErrorCode        string
+	ExpiresAt        time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+func newGatewaySubscriptionSignin(r sqlc.ModelGatewaySubscriptionSignin) *GatewaySubscriptionSignin {
+	out := &GatewaySubscriptionSignin{
+		ID: r.ID, ProviderID: r.ProviderID, UpstreamProvider: r.UpstreamProvider,
+		FlowKind: r.FlowKind, EnterpriseHost: r.EnterpriseHost, AccountLabel: r.AccountLabel,
+		Status: r.Status, VerificationURI: r.VerificationUri, PollIntervalSec: r.PollIntervalSec,
+		AccountID: r.AccountID.String, ErrorCode: r.ErrorCode,
+		ExpiresAt: r.ExpiresAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
+	}
+	// Only expose interactive user_code / authorize_url while waiting; wiped once completed/cancelled/expired.
+	if r.Status == domain.SigninStatusWaiting {
+		out.UserCode = r.UserCode
+		out.AuthorizeURL = r.AuthorizeUrl
+	}
+	return out
 }
 
 type CatalogEntryView struct {

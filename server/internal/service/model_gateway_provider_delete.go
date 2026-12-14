@@ -68,6 +68,35 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 		}
 		out = &ProviderDeletion{ManagedKeys: res}
 	}
+	// Best-effort upstream OAuth revocation before deleting a native subscription provider.
+	type subRevokeItem struct {
+		tenantID, upstream, accountID, secretID string
+		tokenVer                                int64
+	}
+	var toRevoke []subRevokeItem
+	_ = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+		if err != nil || !domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
+			return nil
+		}
+		rows, err := q.ListModelGatewayAccounts(ctx, sqlc.ListModelGatewayAccountsParams{
+			TenantID: tenantID, ProviderID: id, PageLimit: 200,
+		})
+		if err != nil {
+			return nil
+		}
+		for _, r := range rows {
+			toRevoke = append(toRevoke, subRevokeItem{
+				tenantID: tenantID, upstream: p.UpstreamProvider,
+				accountID: r.ModelGatewayAccount.ID, secretID: r.ModelGatewayAccount.SecretID.String,
+				tokenVer: r.ModelGatewayAccount.TokenVersion,
+			})
+		}
+		return nil
+	})
+	for _, item := range toRevoke {
+		s.bestEffortRevokeAccountToken(ctx, item.tenantID, item.upstream, item.accountID, item.tokenVer, item.secretID)
+	}
 	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		cur, err := loadGatewayProvider(ctx, q, tenantID, id, true)
 		if err != nil {

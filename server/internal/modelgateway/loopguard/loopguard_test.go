@@ -250,5 +250,65 @@ func FuzzLoopGuard(f *testing.F) {
 		g2.FeedText(string(data))
 		g3 := New()
 		g3.FeedThink(string(data))
+		g4 := New()
+		g4.FeedToolArgs(string(data), false)
+	})
+}
+
+func TestLoopGuardBlankToolArguments(t *testing.T) {
+	t.Run("responses function_call_arguments blank runaway trips", func(t *testing.T) {
+		g := New()
+		chunk := fmt.Sprintf("event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"delta\":%q}\n\n", strings.Repeat(" ", 1024))
+		tripped := false
+		for i := 0; i < 40 && !tripped; i++ {
+			if g.FeedSSE([]byte(chunk)) {
+				tripped = true
+			}
+		}
+		if !tripped {
+			t.Fatal("expected runaway blank function_call_arguments to trip")
+		}
+	})
+
+	t.Run("json escaped newlines and unicode spaces trip", func(t *testing.T) {
+		g := New()
+		chunk := strings.Repeat(`\n\t\u0020`, 1024)
+		tripped := false
+		for i := 0; i < 20 && !tripped; i++ {
+			if g.FeedToolArgs(chunk, false) {
+				tripped = true
+			}
+		}
+		if !tripped {
+			t.Fatal("expected JSON-escaped whitespace runaway to trip")
+		}
+	})
+
+	t.Run("escaped backslash before n does not count as blank", func(t *testing.T) {
+		g := New()
+		chunk := strings.Repeat(`\\n`, 20000)
+		if g.FeedToolArgs(chunk, false) {
+			t.Fatal("escaped literal backslash-n must not trip blank guard")
+		}
+	})
+
+	t.Run("anthropic input_json_delta and chat tool_calls trip", func(t *testing.T) {
+		ga := New()
+		achunk := fmt.Sprintf("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":%q}}\n\n", strings.Repeat("\t", 2048))
+		for i := 0; i < 20 && !ga.Tripped(); i++ {
+			ga.FeedSSE([]byte(achunk))
+		}
+		if !ga.Tripped() {
+			t.Fatal("expected Anthropic input_json_delta blank runaway to trip")
+		}
+
+		gc := New()
+		cchunk := fmt.Sprintf("data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":%q}}]}}]}\n\n", strings.Repeat(" ", 2048))
+		for i := 0; i < 20 && !gc.Tripped(); i++ {
+			gc.FeedSSE([]byte(cchunk))
+		}
+		if !gc.Tripped() {
+			t.Fatal("expected Chat tool_calls arguments blank runaway to trip")
+		}
 	})
 }

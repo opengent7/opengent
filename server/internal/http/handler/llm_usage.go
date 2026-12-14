@@ -35,11 +35,13 @@ func llmCostDTO(c *service.LLMCosts) *gen.LlmUsageCost {
 	if c == nil {
 		return nil
 	}
+	sub := c.SubscriptionRequestCount
 	return &gen.LlmUsageCost{
 		Estimated: mapSlice(c.Estimated, func(e service.LLMCostTotal) gen.LlmCostTotal {
 			return gen.LlmCostTotal{Currency: gen.LlmCostTotalCurrency(e.Currency), Amount: e.Amount, RequestCount: e.RequestCount}
 		}),
-		UnpricedRequestCount: c.UnpricedRequestCount,
+		UnpricedRequestCount:     c.UnpricedRequestCount,
+		SubscriptionRequestCount: &sub,
 	}
 }
 

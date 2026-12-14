@@ -153,6 +153,7 @@ func tenantDTO(v *service.TenantView) gen.Tenant {
 			AllowPolicySystemPrompt:               plat.AllowPolicySystemPrompt,
 			AllowPolicyRegex:                      plat.AllowPolicyRegex,
 			AllowProviderPlugins:                  plat.AllowProviderPlugins,
+			AllowSubscriptionProviders:            &plat.AllowSubscriptionProviders,
 			AllowTenantSubscriptionPluginApproval: &plat.AllowTenantSubscriptionPluginApproval,
 			ProviderPluginAllowedSpecs:            &allowedSpecs,
 			BodyCaptureMaxBytes:                   plat.EffectiveBodyCaptureMaxBytes(),

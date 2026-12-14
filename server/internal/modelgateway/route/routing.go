@@ -19,6 +19,7 @@ const (
 	rateForget      = 30 * time.Minute
 	authRest        = 30 * time.Minute
 	longestWait     = time.Hour
+	longestQuotaCap = 7 * 24 * time.Hour
 )
 
 type Rest struct {
@@ -43,6 +44,38 @@ func modelKey(who, model string) string { return who + "\x00m\x00" + model }
 // 仅记录首字节前可切换失败（凭据被拒按整账户冷却；Dispatch 走 failedWithScope）。
 func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter time.Duration) Rest {
 	return s.failedWithScope(c, class, 0, retryAfter, false)
+}
+
+// RestUntil places an account into cooldown until an explicit quota-window reset timestamp (e.g. ChatGPT 5h/7d or Copilot 402 reset).
+// Never shortens an already longer active cooldown.
+func (s *State) RestUntil(c Candidate, why modelgateway.ErrorClass, until time.Time, by string) Rest {
+	now := s.now()
+	if !until.After(now) {
+		return Rest{}
+	}
+	if maxUntil := now.Add(longestQuotaCap); until.After(maxUntil) {
+		until = maxUntil
+	}
+	if by == "" {
+		by = "quota_window"
+	}
+	s.rests.mu.Lock()
+	defer s.rests.mu.Unlock()
+	if s.rests.m == nil {
+		s.rests.m, s.rests.failures = map[string]Rest{}, map[string]int{}
+	}
+	key := c.Who()
+	r := Rest{Why: why, Until: until, By: by, Failures: 1}
+	if prev, ok := s.rests.m[key]; ok && prev.Until.After(r.Until) {
+		r.Until = prev.Until
+		r.By = prev.By
+		r.Failures = max(r.Failures, prev.Failures)
+	}
+	if _, exists := s.rests.m[key]; !exists && s.opt.MaxRests > 0 && len(s.rests.m) >= s.opt.MaxRests {
+		s.evictRestsLocked(now)
+	}
+	s.rests.m[key] = r
+	return r
 }
 
 func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {

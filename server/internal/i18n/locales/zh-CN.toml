@@ -239,6 +239,14 @@ other = "该供应商插件未在平台审批白名单中，或平台/租户未�
 other = "临时验证或评测实例不支持快照、转移等持久化操作"
 [error.DATA_CLEANUP_REQUIRED]
 other = "未能确认底层 Provider 已清除临时实例资源，配额将保留直至清理确认完成"
+[error.SUBSCRIPTION_PROVIDER_NOT_ALLOWED]
+other = "平台或租户未开启原生订阅账户接入开关，不能创建或操作订阅连接"
+[error.DEVICE_SIGNIN_EXPIRED]
+other = "订阅登录会话已过期，请重新发起登录"
+[error.DEVICE_SIGNIN_UNAVAILABLE]
+other = "上游当前不支持或未启用设备码登录，可改用浏览器回调 URL 登录"
+[error.UPSTREAM_ACCOUNT_REVOKED]
+other = "上游订阅账户授权已失效或被吊销，请重新登录恢复"
 
 [mail.sso_verification.subject]
 other = "验证 OpenGent 单点登录身份"

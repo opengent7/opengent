@@ -14,6 +14,7 @@ import (
 const (
 	LLMCostEstimated         = "estimated"
 	LLMCostUnpriced          = "unpriced"
+	LLMCostSubscription      = "subscription"
 	LLMCostSourceCatalog     = "catalog_estimate"
 	DefaultCostCurrency      = "USD"
 	LLMCostScale             = 12

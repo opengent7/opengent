@@ -21,6 +21,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/loopguard"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native/chatgpt"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native/copilot"
 	"github.com/opengent7/opengent/server/internal/modelgateway/translate"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -28,7 +30,7 @@ import (
 
 const PluginKey = "opengent"
 
-const Version = "1.0.0-magpie.588ad98b8aa4"
+const Version = "1.0.0-magpie.36f6f507ae87"
 
 const defaultAnthropicVersion = "2023-06-01"
 
@@ -47,19 +49,25 @@ type Options struct {
 	TraceHeader    string
 	// Magpie / OpenCode v1 供应商插件运行时（可选，nil 时返回 ErrUnsupported）。
 	MagpieHost MagpiePluginRunner
+	// 原生订阅上游端点覆盖（仅测试使用；零值走官方端点）。
+	ChatGPTEndpoints chatgpt.Endpoints
+	CopilotEndpoints copilot.Endpoints
 }
 
 type Plugin struct {
-	client       *http.Client
-	clock        clock.Clock
-	logger       *slog.Logger
-	probe        time.Duration
-	agent        string
-	headers      func(modelgateway.CallRequest) http.Header
-	trace        string
-	vertexTokens vertexTokenCache
-	mantleRoutes mantleRouteCache
-	magpie       MagpiePluginRunner
+	client           *http.Client
+	clock            clock.Clock
+	logger           *slog.Logger
+	probe            time.Duration
+	agent            string
+	headers          func(modelgateway.CallRequest) http.Header
+	trace            string
+	vertexTokens     vertexTokenCache
+	mantleRoutes     mantleRouteCache
+	copilotSessions  copilot.SessionCache
+	chatgptEndpoints chatgpt.Endpoints
+	copilotEndpoints copilot.Endpoints
+	magpie           MagpiePluginRunner
 }
 
 var _ modelgateway.Plugin = (*Plugin)(nil)
@@ -68,6 +76,7 @@ func New(opt Options) *Plugin {
 	p := &Plugin{
 		client: opt.Client, clock: opt.Clock, logger: opt.Logger, probe: opt.ProbeTimeout,
 		agent: opt.UserAgent, headers: opt.RequestHeaders, trace: opt.TraceHeader, magpie: opt.MagpieHost,
+		chatgptEndpoints: opt.ChatGPTEndpoints, copilotEndpoints: opt.CopilotEndpoints,
 	}
 	if p.agent == "" {
 		p.agent = "opengent-model-gateway/" + Version
@@ -93,7 +102,7 @@ func (p *Plugin) Manifest() modelgateway.Manifest {
 		ContractVersion: modelgateway.ContractVersion, ConnectionMode: modelgateway.ConnectionBundled,
 		Capabilities: []string{
 			"inference", "health", modelgateway.CapabilityModels, modelgateway.CapabilityResponsesContinuation,
-		}, CredentialPurposes: []string{"upstream_credential"},
+		}, CredentialPurposes: []string{"upstream_credential", "upstream_oauth"},
 		SupportedProtocols: wire.Protocols(), BackendCompatibilityRef: CompatibilityRef,
 	}
 }
@@ -110,6 +119,9 @@ const (
 var _ modelgateway.ModelsPlugin = (*Plugin)(nil)
 
 func (p *Plugin) ListModels(ctx context.Context, up modelgateway.Upstream) ([]modelgateway.UpstreamModel, error) {
+	if domain.IsSubscriptionUpstreamProvider(up.UpstreamProvider) {
+		return p.listSubscriptionModels(ctx, up)
+	}
 	if domain.IsMagpiePluginProvider(up.UpstreamProvider) {
 		return p.listMagpiePluginModels(ctx, up)
 	}
@@ -346,6 +358,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		retryHdr := res.Header.Get("Retry-After")
 		status := res.StatusCode
 		p.traceInto(&result, res.Header)
+		p.subscriptionMetaInto(&result, up, res.Header)
 		_ = res.Body.Close()
 		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
 			if adapted, ok := rewriteThinkingAdaptive(body); ok {
@@ -365,16 +378,19 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 					gate.stop()
 					defer func() { _ = res.Body.Close() }()
 					p.traceInto(&result, res.Header)
-					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamErrorWithEcho(res, p.clock, req.EchoUpstreamError)
+					p.subscriptionMetaInto(&result, up, res.Header)
+					errBody2, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
 				}
 				goto handleOK
 			}
 		}
-		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyErrorWithEcho(status, errBody, retryHdr, p.clock, req.EchoUpstreamError)
+		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
 	}
 handleOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
+	defer p.subscriptionMetaInto(&result, up, res.Header)
 	ct := res.Header.Get("Content-Type")
 	sse := wire.IsEventStreamContentType(ct)
 	var bodyReader io.Reader
@@ -428,6 +444,52 @@ handleOK:
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 		}
 		bodyReader = io.MultiReader(bytes.NewReader(peeked), res.Body)
+	}
+	if sse && !req.Meta.Stream && up.UpstreamProvider == domain.UpstreamChatGPT && up.Protocol == wire.Responses && isInferencePath(up.Protocol, method, req.Path) {
+		// ChatGPT Codex backend always forces stream=true; collect SSE back into JSON for non-streaming Responses callers.
+		ir, perr := translate.ParseRequest(wire.Responses, req.Body)
+		if perr != nil {
+			ir = &translate.Request{Model: up.Model}
+		}
+		if ir.Model == "" {
+			ir.Model = up.Model
+		}
+		sniff := meter.NewSniffer(up.Protocol, "text/event-stream")
+		rd := io.TeeReader(bodyReader, sniff)
+		reply, trOut, terr := translate.Collect(wire.Responses, wire.Responses, ir, rd, translate.Options{Clock: p.clock, LoopGuard: req.LoopGuard})
+		out := modelgateway.CallResult{
+			Usage:        sniff.Usage(),
+			Complete:     sniff.Whole() && !sniff.Failed(),
+			StreamFailed: sniff.Failed(),
+		}
+		if !firstContentAt.IsZero() {
+			out.FirstContentAt = firstContentAt
+		} else {
+			out.FirstContentAt = sniff.FirstContentAt()
+		}
+		if terr != nil {
+			out.StatusCode = http.StatusBadGateway
+			out.Complete = false
+			if errors.Is(terr, translate.ErrLoopDetected) {
+				cancel()
+				out.StreamFailed = true
+				return out, modelgateway.NewError(modelgateway.ErrorLoopDetected, http.StatusBadGateway, nil)
+			}
+			return out, p.streamError(ctx, terr)
+		}
+		if !trOut.Said {
+			out.StatusCode = res.StatusCode
+			out.Complete = false
+			return out, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, werr := w.Write(reply)
+		out.StatusCode, out.Wrote = http.StatusOK, true
+		return out, p.streamError(ctx, werr)
+	}
+	if sse && up.UpstreamProvider == domain.UpstreamCopilot && up.Protocol == wire.Chat {
+		bodyReader = copilot.NewChatObjectBackfillReader(bodyReader)
 	}
 	h := w.Header()
 	if ct != "" {
@@ -537,6 +599,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		retryHdr := res.Header.Get("Retry-After")
 		status := res.StatusCode
 		p.traceInto(&result, res.Header)
+		p.subscriptionMetaInto(&result, up, res.Header)
 		_ = res.Body.Close()
 		if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
 			if adapted, ok := rewriteThinkingAdaptive(body); ok {
@@ -556,16 +619,19 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 					gate.stop()
 					defer func() { _ = res.Body.Close() }()
 					p.traceInto(&result, res.Header)
-					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID}, upstreamErrorWithEcho(res, p.clock, req.EchoUpstreamError)
+					p.subscriptionMetaInto(&result, up, res.Header)
+					errBody2, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+					return modelgateway.CallResult{StatusCode: res.StatusCode, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
 				}
 				goto handleTranslatedOK
 			}
 		}
-		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID}, classifyBodyErrorWithEcho(status, errBody, retryHdr, p.clock, req.EchoUpstreamError)
+		return modelgateway.CallResult{StatusCode: status, BackendTraceID: result.BackendTraceID, ObservedQuota: result.ObservedQuota, ObservedCreditsActive: result.ObservedCreditsActive}, p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
 	}
 handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
+	defer p.subscriptionMetaInto(&result, up, res.Header)
 	if !wire.IsEventStreamContentType(res.Header.Get("Content-Type")) {
 		gate.stop()
 		// Upstream ignored stream:true; check pseudo-200 JSON error before writing bytes.
@@ -747,6 +813,9 @@ func (p *Plugin) extra(req modelgateway.CallRequest) http.Header {
 func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
+	if domain.IsSubscriptionUpstreamProvider(up.UpstreamProvider) {
+		return p.sendSubscription(ctx, method, up, rest, query, in, extra, body, stream)
+	}
 	if domain.IsMagpiePluginProvider(up.UpstreamProvider) {
 		return p.sendMagpiePlugin(ctx, method, up, rest, query, in, extra, body, stream)
 	}
@@ -966,6 +1035,9 @@ func (p *Plugin) Health(ctx context.Context, up modelgateway.Upstream) (modelgat
 }
 
 func (p *Plugin) probeModels(ctx context.Context, up modelgateway.Upstream) (int, error) {
+	if domain.IsSubscriptionUpstreamProvider(up.UpstreamProvider) {
+		return p.probeSubscription(ctx, up)
+	}
 	if domain.IsMagpiePluginProvider(up.UpstreamProvider) {
 		return p.checkMagpiePlugin(ctx, up)
 	}

@@ -110,6 +110,7 @@ type ModelRequestEvent struct {
 	StopReason         string
 	Stream             *bool
 	Price              *ModelPriceSnapshot
+	IsSubscription     bool
 	// 最后一次上游尝试结果，与终态事件同事务提交。
 	FinalAttempt *ModelAttemptResult
 	// 仅在 D-129 双层开关开启时附加；默认 nil。
@@ -282,6 +283,34 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == ProviderPluginEvictPath {
 		p.serveProviderPluginEvict(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionStartDevicePath {
+		p.serveSubscriptionStartDevice(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionPollDevicePath {
+		p.serveSubscriptionPollDevice(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionExchangeCodePath {
+		p.serveSubscriptionExchangeCode(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionRefreshTokenPath {
+		p.serveSubscriptionRefreshToken(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionFetchUsagePath {
+		p.serveSubscriptionFetchUsage(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionRevokeTokenPath {
+		p.serveSubscriptionRevokeToken(w, r, leaf)
+		return
+	}
+	if r.URL.Path == SubscriptionEvictSessionPath {
+		p.serveSubscriptionEvictSession(w, r, leaf)
 		return
 	}
 	instanceID, err := pki.InstanceIDFromCertificate(leaf)
@@ -474,7 +503,7 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	if g.ProviderID != "" {
 		e.ProviderID = g.ProviderID
 	}
-	e.Price, e.FinalAttempt, e.Payload = g.Price, g.FinalAttempt, g.Payload
+	e.Price, e.IsSubscription, e.FinalAttempt, e.Payload = g.Price, g.IsSubscription, g.FinalAttempt, g.Payload
 	e.SessionHash = g.SessionHash
 	e.SystemBytes, e.ToolsBytes, e.MessagesBytes = g.SystemBytes, g.ToolsBytes, g.MessagesBytes
 	e.CallerKind, e.VirtualKeyID = g.CallerKind, g.VirtualKeyID

@@ -136,7 +136,7 @@ WHERE g.tenant_id = sqlc.arg('tenant_id') AND g.model_slug = sqlc.arg('model_slu
 -- name: ListModelRouteProviders :many
 SELECT p.id, p.name, p.plugin_key, p.provider_kind, p.conversion, p.upstream_provider, p.upstream_base_url, p.upstream_config,
        p.base_api, p.chat_base_url, p.responses_base_url, p.anthropic_base_url, p.gemini_base_url, p.models_url, p.auth_header, p.fetch_models,
-       p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free,
+       p.inference_base_url, p.status, p.updated_at, p.price_rate, p.count_free, p.use_first, p.no_stand_in,
        p.allowed_project_ids, p.effort_rounding, p.single_upstream_account, p.management_scope, p.management_result,
        (p.dedicated_attested_at IS NOT NULL)::boolean AS dedicated_attested,
        coalesce((SELECT g.allow_dedicated_management FROM model_gateway_plugins g WHERE g.plugin_key = p.plugin_key), false)::boolean AS dedicated_allowed
@@ -169,25 +169,25 @@ WHERE e.tenant_id = sqlc.arg('tenant_id')
 ORDER BY p.created_at, p.id, e.backend_model;
 
 -- name: ListModelRouteAccounts :many
-SELECT id, provider_id, max_concurrency, max_rpm
+SELECT id, provider_id, auth_kind, external_account_ref, plan_type, quota_snapshot, token_version, token_expires_at, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
   AND status = 'active' AND secret_id IS NOT NULL
 ORDER BY provider_id, created_at, id;
 
 -- name: ListModelRouteAccountsForHealth :many
-SELECT id, provider_id, account_label, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
+SELECT id, provider_id, account_label, auth_kind, plan_type, quota_snapshot, token_expires_at, last_error_code, status, (secret_id IS NOT NULL)::boolean AS has_credential, max_concurrency, max_rpm
 FROM model_gateway_accounts
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider_ids')::text[])
 ORDER BY provider_id, created_at, id;
 
 -- name: GetModelGatewayAccountCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.updated_at
+SELECT s.id AS secret_id, s.value_enc, p.updated_at, a.auth_kind, a.external_account_ref, a.token_version, a.token_expires_at, p.upstream_provider
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider_id') AND a.id = sqlc.arg('account_id')
-  AND a.status = 'active' AND p.status = 'active' AND s.purpose = 'upstream_credential';
+  AND a.status = 'active' AND p.status = 'active' AND s.purpose IN ('upstream_credential', 'upstream_oauth');
 
 -- name: GetModelGatewayConnectionCredential :one
 SELECT s.id AS secret_id, s.value_enc, p.updated_at

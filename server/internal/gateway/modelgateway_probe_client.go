@@ -227,6 +227,72 @@ func (c *ConnectionTestClient) EvictProviderPlugin(ctx context.Context, req Prov
 	return lastErr
 }
 
+func (c *ConnectionTestClient) StartSubscriptionDevice(ctx context.Context, req SubscriptionStartDeviceRequest) (SubscriptionStartDeviceResponse, error) {
+	var out SubscriptionStartDeviceResponse
+	if err := c.postJSON(ctx, SubscriptionStartDevicePath, req, 64<<10, subscriptionRPCTimeout+5*time.Second, &out); err != nil {
+		return SubscriptionStartDeviceResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) PollSubscriptionDevice(ctx context.Context, req SubscriptionPollDeviceRequest) (SubscriptionPollDeviceResponse, error) {
+	var out SubscriptionPollDeviceResponse
+	if err := c.postJSON(ctx, SubscriptionPollDevicePath, req, 256<<10, subscriptionRPCTimeout+5*time.Second, &out); err != nil {
+		return SubscriptionPollDeviceResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) ExchangeSubscriptionCode(ctx context.Context, req SubscriptionExchangeCodeRequest) (SubscriptionExchangeCodeResponse, error) {
+	var out SubscriptionExchangeCodeResponse
+	if err := c.postJSON(ctx, SubscriptionExchangeCodePath, req, 256<<10, subscriptionRPCTimeout+5*time.Second, &out); err != nil {
+		return SubscriptionExchangeCodeResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) RefreshSubscriptionToken(ctx context.Context, req SubscriptionRefreshTokenRequest) (SubscriptionRefreshTokenResponse, error) {
+	var out SubscriptionRefreshTokenResponse
+	if err := c.postJSON(ctx, SubscriptionRefreshTokenPath, req, 256<<10, subscriptionRPCTimeout+5*time.Second, &out); err != nil {
+		return SubscriptionRefreshTokenResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) FetchSubscriptionUsage(ctx context.Context, req SubscriptionFetchUsageRequest) (SubscriptionFetchUsageResponse, error) {
+	var out SubscriptionFetchUsageResponse
+	if err := c.postJSON(ctx, SubscriptionFetchUsagePath, req, 256<<10, subscriptionRPCTimeout+5*time.Second, &out); err != nil {
+		return SubscriptionFetchUsageResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) RevokeSubscriptionToken(ctx context.Context, req SubscriptionRevokeTokenRequest) (SubscriptionRevokeTokenResponse, error) {
+	var out SubscriptionRevokeTokenResponse
+	if err := c.postJSON(ctx, SubscriptionRevokeTokenPath, req, 64<<10, 20*time.Second, &out); err != nil {
+		return SubscriptionRevokeTokenResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *ConnectionTestClient) EvictSubscriptionSession(ctx context.Context, req SubscriptionEvictSessionRequest) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	peers := c.resolvePeerAddrs(ctx)
+	if len(peers) == 0 {
+		var out map[string]any
+		return c.postJSON(ctx, SubscriptionEvictSessionPath, req, 16<<10, 10*time.Second, &out)
+	}
+	var lastErr error
+	for _, peerAddr := range peers {
+		var out map[string]any
+		if _, err := c.postJSONTarget(ctx, c.http, "https://"+peerAddr, c.addr, SubscriptionEvictSessionPath, req, 16<<10, &out); err != nil {
+			lastErr = err
+		}
+	}
+	return lastErr
+}
+
 func (c *ConnectionTestClient) StartProviderPluginOAuth(ctx context.Context, req ProviderPluginOAuthStartRequest) (magpieplugin.OAuthStartResult, error) {
 	var out magpieplugin.OAuthStartResult
 	ctx, cancel := context.WithTimeout(ctx, providerPluginRPCTimeout+5*time.Second)

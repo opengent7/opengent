@@ -1,13 +1,25 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-12-10（Wave 1/2/3 Magpie 功能对齐：云供应商 Bedrock InvokeModel/Converse/Mantle、Vertex Express/多区域、Azure、原生 Gemini 协议、D-129/D-134 治理与沙箱化 Magpie 供应商插件）
+> 最后核对：2026-12-13（同步 opengent7/magpie@36f6f507ae87；新增原生订阅引擎 native/chatgpt 与 native/copilot、smart/pace 路由策略与预设/内核对齐）
 > 关联代码：server/internal/modelgateway/
 
-`server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122。
+`server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122、D-145。
 
-- 上游固定提交：`588ad98b8aa48abc55f40be551b080d777732a10`
-- fork：`opengent7/magpie` 已从 `f0d3f973` 快进到该上游 HEAD 并推送（未强推）；`f8214ec9` 已包含在新 HEAD 中，`native/auth.go` 仍只取其中的单认证头选择，不迁入运行时按 401 正文自动写回。
+- 上游固定提交：`36f6f507ae873249e3bde3d482147e6a5dc80e01`
+- fork：`opengent7/magpie` 已快进到该上游 HEAD 并推送（未强推）；`f8214ec9` 已包含在新 HEAD 中，`native/auth.go` 仍只取其中的单认证头选择，不迁入运行时按 401 正文自动写回。
+
+## 2026-12-13 原生订阅与内核/预设对齐（588ad98b8aa4..36f6f507ae87，D-145）
+
+- **原生订阅引擎（纯 HTTP，零本机 CLI 子进程）**：
+  - `native/chatgpt/{oauth.go,codex.go}`：迁入自 `codex_device_signin.go`、`codex_request.go`、`codex_limits.go`、`codex_expired.go`、`chatgpt_api.go`、`account.go`。包含设备码登录与浏览器 PKCE 回调 URL 兜底、`context.WithoutCancel` 防丢失轮换刷新令牌、同源 OIDC 发现撤销、Codex 请求头与 `X-Codex-Routing-Hint`、完整请求体改写（含 `BoundCallID`、GPT-6.2+ `InstructionsAfterInput`、`declareSearch`、`CodexToolName`、`strict` schema 修正）、`/wham/usage` 与实时 `x-codex-*` 响应头额度解析、`/codex/models` 发现。多副本令牌刷新改用 PostgreSQL advisory lock 串行化，不写本机文件。
+  - `native/copilot/{oauth.go,copilot.go}`：迁入自 `copilot_ghe.go` 与 `copilot` 相关逻辑。支持 `github.com` 与严格域名校验的 `<org>.ghe.com`（SSRF 防护）设备码登录、短期会话令牌有界缓存与 `singleflight` 去重、ToS 403 冷却、`/copilot_internal/user` 额度窗口、`X-Initiator` / `Copilot-Vision-Request` 头、Chat SSE 补填缺失 `"object":"chat.completion.chunk"`（`8229ebf`）、402 额度耗尽归类。
+  - 不迁入 Magpie 的本机 `claude` 订阅（需拉起本机 `claude` CLI + MCP bridge），社区 JS 插件继续由 `magpieplugin/` + D-144 沙箱承载。
+- **路由与预设对齐**：
+  - `domain/model_gateway_presets.go`：对齐 Magpie 最新预设（新增 `chatgpt` / `copilot` 原生订阅分类、`fireworks`、`zenmux`、`minimax` 区域、更新 `dashscope`/`volcengine`/`siliconflow`/`openrouter`/`deepseek`/`moonshot` 等推荐模型与端点）。
+  - `route/{route,group,routing,strategies}.go`：新增 `smart`、`pace`、`pace_drain`、`free_expiring` 策略与连接级 `use_first` / `no_stand_in` 调度标志，并接入 `SubscriptionQuotaSnapshot` 滚动窗口评分与 `RestUntil` 即时冷却。
+- **内核修复对齐**：`wire/sse.go`（`ScanSSELine` 超长行缓冲）、`meter/{sniff,usage}.go`（Responses/Chat 用量与流终止边界）、`loopguard/loopguard.go`、`pii/restore.go`、`translate/{chat,anthropic}.go` 与 `native/errors.go`。
+- `native.Plugin` 版本升级至 `1.0.0-magpie.36f6f507ae87`，`Manifest().CredentialPurposes` 新增 `upstream_oauth`，同步更新 `catalog/compatibility/opengent.json` 与 `catalog/digests_gen.go`。
 
 ## 迁入文件对照
 

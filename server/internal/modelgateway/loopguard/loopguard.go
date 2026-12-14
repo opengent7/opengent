@@ -1,4 +1,4 @@
-// Source: rewritten from yetone/magpie internal/gateway/loop_guard.go@588ad98b8aa48abc55f40be551b080d777732a10
+// Source: rewritten from yetone/magpie internal/gateway/loop_guard.go@36f6f507ae873249e3bde3d482147e6a5dc80e01
 // (MIT, see ../LICENSE.magpie and ../UPSTREAM.md).
 // Privacy invariant: sliding window stores only 64-bit FNV-1a hashes and counts; never retains, logs, or persists reply text.
 package loopguard
@@ -19,18 +19,98 @@ const (
 	pendingMost   = 1 << 20
 	runOnUnits    = 2
 	runOnDistinct = 8
+	// argsBlankMost terminates runaway whitespace-only tool-call arguments (Magpie 44c7220 / #7511).
+	argsBlankMost = 1 << 15
 )
 
 type Guard struct {
 	pending []byte
 	think   unitRun
 	text    unitRun
+	args    blankRun
 	tripped bool
 }
 
 func New() *Guard { return &Guard{} }
 
 func (g *Guard) Tripped() bool { return g.tripped }
+
+// FeedToolArgs checks streamed tool-call arguments for runaway blank whitespace (raw=true for custom tool input, raw=false for JSON-escaped args).
+func (g *Guard) FeedToolArgs(s string, raw bool) bool {
+	if g.tripped || s == "" {
+		return g.tripped
+	}
+	if g.args.add(s, !raw) {
+		g.tripped = true
+	}
+	return g.tripped
+}
+
+type blankRun struct {
+	n   int
+	esc bool
+	u   int
+	hex rune
+}
+
+func (r *blankRun) add(s string, js bool) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case r.u > 0:
+			v := hexDigit(c)
+			if v < 0 {
+				r.u, r.n = 0, 0
+				continue
+			}
+			r.hex = r.hex<<4 | rune(v) //nolint:gosec // v is a 0..15 hex digit from hexVal
+			if r.u++; r.u <= 4 {
+				continue
+			}
+			r.u = 0
+			switch r.hex {
+			case ' ', '\t', '\n', '\r':
+				r.n++
+			default:
+				r.n = 0
+			}
+		case r.esc:
+			r.esc = false
+			switch c {
+			case 'n', 't', 'r':
+				r.n++
+			case 'u':
+				r.u, r.hex = 1, 0
+				continue
+			default:
+				r.n = 0
+			}
+		case js && c == '\\':
+			r.esc = true
+			continue
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			r.n++
+		default:
+			r.n = 0
+		}
+		if r.n >= argsBlankMost {
+			return true
+		}
+	}
+	return false
+}
+
+func hexDigit(c byte) int {
+	switch {
+	case c >= '0' && c <= '9':
+		return int(c - '0')
+	case c >= 'a' && c <= 'f':
+		return int(c-'a') + 10
+	case c >= 'A' && c <= 'F':
+		return int(c-'A') + 10
+	}
+	return -1
+}
 
 func (g *Guard) FeedThink(s string) bool {
 	if g.tripped || s == "" {
@@ -65,8 +145,8 @@ func (g *Guard) FeedSSE(b []byte) bool {
 		line := bytes.TrimSuffix(g.pending[:end], []byte("\n"))
 		line = bytes.TrimSuffix(line, []byte("\r"))
 		g.pending = g.pending[end:]
-		if think, text := sseLineDeltas(line); think != "" || text != "" {
-			if g.FeedThink(think) || g.FeedText(text) {
+		if think, text, args, rawArgs := sseLineDeltas(line); think != "" || text != "" || args != "" {
+			if (args != "" && g.FeedToolArgs(args, rawArgs)) || g.FeedThink(think) || g.FeedText(text) {
 				clear(g.pending)
 				g.pending = nil
 				return true
@@ -90,14 +170,14 @@ func sseLineEnd(b []byte) int {
 	return i + 1
 }
 
-func sseLineDeltas(line []byte) (think, text string) {
+func sseLineDeltas(line []byte) (think, text, args string, rawArgs bool) {
 	rest, ok := bytes.CutPrefix(line, []byte("data:"))
 	if !ok {
-		return "", ""
+		return "", "", "", false
 	}
 	data := bytes.TrimSpace(rest)
 	if len(data) == 0 || data[0] != '{' || !bytes.Contains(data, []byte(`"delta"`)) {
-		return "", ""
+		return "", "", "", false
 	}
 	var v struct {
 		Type    string          `json:"type"`
@@ -108,37 +188,49 @@ func sseLineDeltas(line []byte) (think, text string) {
 				ReasoningContent json.RawMessage `json:"reasoning_content"`
 				Reasoning        json.RawMessage `json:"reasoning"`
 				ReasoningText    json.RawMessage `json:"reasoning_text"`
+				ToolCalls        []struct {
+					Function struct {
+						Arguments json.RawMessage `json:"arguments"`
+					} `json:"function"`
+				} `json:"tool_calls"`
 			} `json:"delta"`
 		} `json:"choices"`
 	}
 	if json.Unmarshal(data, &v) != nil {
-		return "", ""
+		return "", "", "", false
 	}
 	switch v.Type {
 	case "content_block_delta":
 		var d struct {
-			Type     string `json:"type"`
-			Text     string `json:"text"`
-			Thinking string `json:"thinking"`
+			Type        string `json:"type"`
+			Text        string `json:"text"`
+			Thinking    string `json:"thinking"`
+			PartialJSON string `json:"partial_json"`
 		}
 		if json.Unmarshal(v.Delta, &d) == nil {
 			switch d.Type {
 			case "text_delta":
-				return "", d.Text
+				return "", d.Text, "", false
 			case "thinking_delta":
-				return d.Thinking, ""
+				return d.Thinking, "", "", false
+			case "input_json_delta":
+				return "", "", d.PartialJSON, false
 			}
 		}
-		return "", ""
+		return "", "", "", false
 	case "response.output_text.delta":
-		return "", jsonString(v.Delta)
+		return "", jsonString(v.Delta), "", false
 	case "response.reasoning_text.delta", "response.reasoning_summary_text.delta":
-		return jsonString(v.Delta), ""
+		return jsonString(v.Delta), "", "", false
+	case "response.function_call_arguments.delta":
+		return "", "", jsonString(v.Delta), false
+	case "response.custom_tool_call_input.delta":
+		return "", "", jsonString(v.Delta), true
 	case "":
 	default:
-		return "", ""
+		return "", "", "", false
 	}
-	var th, tx strings.Builder
+	var th, tx, ag strings.Builder
 	for _, c := range v.Choices {
 		th.WriteString(firstNonEmpty(
 			jsonString(c.Delta.ReasoningContent),
@@ -146,8 +238,11 @@ func sseLineDeltas(line []byte) (think, text string) {
 			jsonString(c.Delta.ReasoningText),
 		))
 		tx.WriteString(jsonString(c.Delta.Content))
+		for _, tc := range c.Delta.ToolCalls {
+			ag.WriteString(jsonString(tc.Function.Arguments))
+		}
 	}
-	return th.String(), tx.String()
+	return th.String(), tx.String(), ag.String(), false
 }
 
 func jsonString(raw json.RawMessage) string {

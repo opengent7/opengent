@@ -1,4 +1,4 @@
-// 来源：yetone/magpie@588ad98b8aa48abc55f40be551b080d777732a10（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）的 internal/gateway/routing.go、
+// 来源：yetone/magpie@36f6f507ae873249e3bde3d482147e6a5dc80e01（MIT，见 ../LICENSE.magpie 与 ../UPSTREAM.md）的 internal/gateway/routing.go、
 // weighted.go、sink.go、rpm.go、concurrency.go、fallback.go（首字节之前的切换）、affinity.go 与 internal/provider/
 // concurrency.go、group.go；逐文件的改动见各文件头。
 package route
@@ -14,12 +14,16 @@ import (
 
 const (
 	StrategyOrder             = "order"
+	StrategySmart             = "smart"
 	StrategyWeighted          = "weighted"
 	StrategyRotate            = "rotate"
 	StrategyLeastUsed         = "least_used"
+	StrategyPace              = "pace"
+	StrategyPaceDrain         = "pace_drain"
 	StrategyFastest           = "fastest"
 	StrategyCheapest          = "cheapest"
 	StrategyFreeFirst         = "free_first"
+	StrategyFreeExpiring      = "free_expiring"
 	StrategyFreeCheapest      = "free_cheapest"
 	StrategySmallContextFirst = "small_context_first"
 	StrategyDrain             = "drain"
@@ -55,6 +59,17 @@ type Limits struct {
 	MaxRPM         int
 }
 
+// AccountQuota carries subscription/plan quota-window metadata used by smart/pace/free_expiring strategies (Magpie routes.Seat).
+type AccountQuota struct {
+	Known          bool
+	UsedPercent    float64
+	ResetsAt       time.Time
+	WindowSpan     time.Duration
+	HasCredits     bool
+	IsSubscription bool
+	FreeQuota      bool
+}
+
 type Candidate struct {
 	Member           int
 	SnapshotIndex    int
@@ -79,6 +94,9 @@ type Candidate struct {
 	CacheReadPricePerMillion float64
 	HasPrice                 bool
 	ReasoningEffort          string
+	UseFirst                 bool
+	NoStandIn                bool
+	Quota                    AccountQuota
 }
 
 func (c Candidate) Who() string { return c.ProviderID + "/" + c.AccountID }

@@ -43,6 +43,7 @@
 | `allow_policy_system_prompt` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户规则注入 `system_prompt` 前缀/后缀 |
 | `allow_policy_regex` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户规则使用有界 RE2 正则条件 |
 | `allow_provider_plugins` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户安装/启用第三方 Magpie 供应商插件（D-134） |
+| `allow_subscription_providers` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 平台总闸门 | 是否允许租户登记与使用原生订阅上游供应商（ChatGPT / GitHub Copilot，设备码/OAuth 令牌信封加密；关闭时同事务停用连接并清除 OAuth 凭据） |
 | `allow_tenant_subscription_plugin_approval` | 平台 (`platform_settings.model_gateway`) | `false` | `bool` | 需同时开启 `allow_provider_plugins` | 是否允许租户管理员以精确版本 + 摘要 + 条款确认自主批准 6 个社区订阅认证插件（D-144；仍禁通配符） |
 | `provider_plugin_allowed_specs` | 平台 (`platform_settings.model_gateway`) | `[]` | 最多 `128` 条 npm/`github:` 规则 | 空数组严格默认拒绝（fail-closed） | 允许安装的插件白名单；通配符不匹配未授权社区订阅插件（D-142） |
 | `body_capture_max_bytes` | 平台 (`platform_settings.model_gateway`) | `16384` | `1024..65536` | 正文留存单侧截断上限（字节） | 单条请求/响应正文预览最大字节数 |
@@ -54,6 +55,7 @@
 | `model_gateway_policy_system_prompt` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_policy_system_prompt && model_gateway_policy_system_prompt` | 开启租户级策略规则 `system_prompt` 改写 |
 | `model_gateway_policy_regex` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_policy_regex && model_gateway_policy_regex` | 开启租户级策略规则 RE2 正则匹配 |
 | `model_gateway_provider_plugins` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_provider_plugins && model_gateway_provider_plugins` | 开启租户级第三方 Magpie 供应商插件管理与路由 |
+| `model_gateway_subscription_providers` | 租户 (`tenants.security_policy`) | `false` | `bool` | `allow_subscription_providers && model_gateway_subscription_providers` | 开启租户级原生订阅供应商（ChatGPT / GitHub Copilot）管理与路由；添加账户须确认条款风险；关闭时同事务停用连接并清除 OAuth 凭据 |
 | `subscription_plugin_approvals` | 租户 (`tenants.security_policy`) | `[]` | 最多 `32` 条 `{spec@version, integrity, tos_ack}` | `allow_provider_plugins && allow_tenant_subscription_plugin_approval && model_gateway_provider_plugins` | 租户管理员精确固定版本 + SRI 摘要 + 条款确认的社区订阅认证插件批准清单（D-144）；撤销或关闸同事务禁路由并清除 OAuth 凭据 |
 | `include_bodies` | 租户 Exporter (`tenant_otlp_exporters`) | `false` | `bool` | `allow_otlp_body_export && allow_body_capture && model_gateway_body_capture && include_bodies` | OTLP 追踪事件附带经脱敏截断的请求/响应预览（四重门控） |
 | `allow_personal_provider_login` (平台) | 平台 (`platform_settings.provider_policy`) | `false` | `bool` | 平台总闸门 | 是否允许平台模式实例按驱动白名单放行个人订阅登录（R8 / D-131） |

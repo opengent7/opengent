@@ -286,19 +286,28 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 		out, tooSmall = RoomySplit(out, policy.RequestTokens)
 	}
 
+	var fastestProbed bool
 	switch strategy {
+	case StrategySmart:
+		out = smartOrder(out)
 	case StrategyWeighted:
 		out = s.weightedFirst(group, out)
 	case StrategyRotate:
 		out = s.rotateOrder(group, out, sticky, policy)
 	case StrategyLeastUsed:
 		out = s.leastUsedOrder(out)
+	case StrategyPace:
+		out = paceOrder(out, s.now())
+	case StrategyPaceDrain:
+		out = s.paceDrainOrder(group, out, s.now())
 	case StrategyFastest:
-		out = s.fastestOrder(group, out)
+		out, fastestProbed = s.fastestOrder(group, out, sticky, policy)
 	case StrategyCheapest:
 		out = cheapestOrder(out)
 	case StrategyFreeFirst:
 		out = freeFirstOrder(out, false)
+	case StrategyFreeExpiring:
+		out = freeExpiringOrder(out, s.now())
 	case StrategyFreeCheapest:
 		out = freeFirstOrder(out, true)
 	case StrategySmallContextFirst:
@@ -308,18 +317,175 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	case StrategyOrder, StrategyManual:
 	}
 
+	out = FilterStandIns(out)
+
 	if policy.SinkMode != SinkKeep && strategy != StrategyWeighted && strategy != StrategyRotate && strategy != StrategyManual {
 		out = s.sinkLast(out)
 	}
 	out = s.restLast(out)
 	strictPinned := false
 	if sticky != "" {
+		prevFirst := ""
+		if len(out) > 0 {
+			prevFirst = out[0].key()
+		}
 		out, strictPinned = s.affineWithPolicy(strategy, group, sticky, out, policy)
+		if fastestProbed && len(out) > 0 && out[0].key() != prevFirst {
+			s.rollbackFastestProbe(group, true)
+		}
 	}
 	if len(tooSmall) > 0 && !strictPinned {
 		out = append(out, tooSmall...)
 	}
 	return out
+}
+
+// FilterStandIns prevents requests primarily routed to a non-protected candidate from spilling over onto a NoStandIn candidate (Magpie standInsOut).
+func FilterStandIns(cs []Candidate) []Candidate {
+	if len(cs) < 2 || cs[0].NoStandIn {
+		return cs
+	}
+	out := make([]Candidate, 0, len(cs))
+	for _, c := range cs {
+		if !c.NoStandIn {
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		return cs
+	}
+	return out
+}
+
+const nearLimitShare = 95.0
+
+func isQuotaExhausted(c Candidate) bool {
+	return c.Quota.Known && c.Quota.UsedPercent >= 100
+}
+
+func isNearLimit(c Candidate) bool {
+	return c.Quota.Known && c.Quota.UsedPercent >= nearLimitShare
+}
+
+// spentFirst orders near-limit/spent candidates per Magpie 2899400: <100% first, then 100%+credits, then 100% exhausted.
+func spentRank(c Candidate) int {
+	if !isQuotaExhausted(c) {
+		return 0
+	}
+	if c.Quota.HasCredits {
+		return 1
+	}
+	return 2
+}
+
+func smartOrder(cs []Candidate) []Candidate {
+	if len(cs) < 2 {
+		return cs
+	}
+	var leads, healthy, tight, spent []Candidate
+	for _, c := range cs {
+		switch {
+		case isNearLimit(c):
+			spent = append(spent, c)
+		case c.UseFirst:
+			leads = append(leads, c)
+		case c.Quota.Known && c.Quota.UsedPercent >= 80:
+			tight = append(tight, c)
+		default:
+			healthy = append(healthy, c)
+		}
+	}
+	sort.SliceStable(tight, func(i, j int) bool {
+		return tight[i].Quota.UsedPercent < tight[j].Quota.UsedPercent
+	})
+	sort.SliceStable(spent, func(i, j int) bool {
+		ri, rj := spentRank(spent[i]), spentRank(spent[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return spent[i].Quota.UsedPercent < spent[j].Quota.UsedPercent
+	})
+	out := make([]Candidate, 0, len(cs))
+	out = append(out, leads...)
+	out = append(out, healthy...)
+	out = append(out, tight...)
+	return append(out, spent...)
+}
+
+func paceScore(c Candidate, now time.Time) (float64, bool) {
+	if !c.Quota.Known || isQuotaExhausted(c) || c.Quota.ResetsAt.IsZero() || !c.Quota.ResetsAt.After(now) {
+		return 0, false
+	}
+	hours := c.Quota.ResetsAt.Sub(now).Hours()
+	if hours < 0.25 {
+		hours = 0.25
+	}
+	return (100.0 - c.Quota.UsedPercent) / hours, true
+}
+
+func paceOrder(cs []Candidate, now time.Time) []Candidate {
+	if len(cs) < 2 {
+		return cs
+	}
+	var paced, unknown, spent []Candidate
+	for _, c := range cs {
+		switch {
+		case isNearLimit(c):
+			spent = append(spent, c)
+		default:
+			if _, ok := paceScore(c, now); ok {
+				paced = append(paced, c)
+			} else {
+				unknown = append(unknown, c)
+			}
+		}
+	}
+	sort.SliceStable(paced, func(i, j int) bool {
+		pi, _ := paceScore(paced[i], now)
+		pj, _ := paceScore(paced[j], now)
+		return pi > pj
+	})
+	sort.SliceStable(spent, func(i, j int) bool {
+		ri, rj := spentRank(spent[i]), spentRank(spent[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return spent[i].Quota.UsedPercent < spent[j].Quota.UsedPercent
+	})
+	out := make([]Candidate, 0, len(cs))
+	out = append(out, paced...)
+	out = append(out, unknown...)
+	return append(out, spent...)
+}
+
+func (s *State) paceDrainOrder(group string, cs []Candidate, now time.Time) []Candidate {
+	if len(cs) < 2 {
+		return cs
+	}
+	base := paceOrder(cs, now)
+	return s.drainOrder(group, base)
+}
+
+func freeExpiringOrder(cs []Candidate, now time.Time) []Candidate {
+	if len(cs) < 2 {
+		return cs
+	}
+	var free, plans, paid []Candidate
+	for _, c := range cs {
+		switch {
+		case (c.HasPrice && c.PricePerMillion <= 0) || c.Quota.FreeQuota:
+			free = append(free, c)
+		case c.Quota.IsSubscription || c.Quota.Known:
+			plans = append(plans, c)
+		default:
+			paid = append(paid, c)
+		}
+	}
+	plans = paceOrder(plans, now)
+	out := make([]Candidate, 0, len(cs))
+	out = append(out, free...)
+	out = append(out, plans...)
+	return append(out, paid...)
 }
 
 func (s *State) rotateOrder(group string, cs []Candidate, sticky string, policy Policy) []Candidate {
@@ -371,9 +537,38 @@ func (s *State) leastUsedOrder(cs []Candidate) []Candidate {
 	return out
 }
 
-func (s *State) fastestOrder(group string, cs []Candidate) []Candidate {
+func (s *State) rollbackFastestProbe(group string, probed bool) {
+	s.speeds.mu.Lock()
+	defer s.speeds.mu.Unlock()
+	p, ok := s.speeds.probes[group]
+	if !ok {
+		return
+	}
+	switch {
+	case probed:
+		if p.turns > 0 {
+			p.turns--
+		}
+		p.n = max(p.n, speedProbeEvery-1)
+	case p.n > 0:
+		p.n--
+	}
+	s.speeds.probes[group] = p
+}
+
+func fastestProbeTurns(measured, unmeasured []int) []int {
+	if len(measured) > 0 {
+		return unmeasured
+	}
+	if len(unmeasured) > 1 {
+		return unmeasured[1:]
+	}
+	return nil
+}
+
+func (s *State) fastestOrder(group string, cs []Candidate, sticky string, policy Policy) ([]Candidate, bool) {
 	if len(cs) < 2 {
-		return cs
+		return cs, false
 	}
 	now := s.now()
 	var measured, unmeasured, resting []int
@@ -395,45 +590,49 @@ func (s *State) fastestOrder(group string, cs []Candidate) []Candidate {
 			unmeasured = append(unmeasured, i)
 		}
 	}
-	if len(measured) == 0 {
-		return cs
-	}
-	midTPS := 0.0
-	if len(paces) > 0 {
-		sort.Float64s(paces)
-		midTPS = paces[len(paces)/2]
-	}
-	est := make(map[int]float64, len(measured))
-	for _, i := range measured {
-		tps := tpss[i]
-		if tps <= 0 {
-			tps = midTPS
+	var awake []int
+	if len(measured) > 0 {
+		midTPS := 0.0
+		if len(paces) > 0 {
+			sort.Float64s(paces)
+			midTPS = paces[len(paces)/2]
 		}
-		if tps > 0 {
-			est[i] = ttfts[i] + speedRefTokens*1000.0/tps
-		} else {
-			est[i] = ttfts[i]
+		est := make(map[int]float64, len(measured))
+		for _, i := range measured {
+			tps := tpss[i]
+			if tps <= 0 {
+				tps = midTPS
+			}
+			if tps > 0 {
+				est[i] = ttfts[i] + speedRefTokens*1000.0/tps
+			} else {
+				est[i] = ttfts[i]
+			}
 		}
+		sort.SliceStable(measured, func(a, b int) bool { return est[measured[a]] < est[measured[b]] })
+		band := make(map[int]int, len(measured))
+		top := 0.0
+		for k, i := range measured {
+			if k == 0 {
+				top = est[i]
+			} else if band[i] = band[measured[k-1]]; est[i] > speedAlikeBand*top {
+				band[i]++
+				top = est[i]
+			}
+		}
+		sort.SliceStable(measured, func(a, b int) bool {
+			if band[measured[a]] != band[measured[b]] {
+				return band[measured[a]] < band[measured[b]]
+			}
+			return measured[a] < measured[b]
+		})
+		awake = append(measured, unmeasured...)
+	} else {
+		awake = append(awake, unmeasured...)
 	}
-	sort.SliceStable(measured, func(a, b int) bool { return est[measured[a]] < est[measured[b]] })
-	band := make(map[int]int, len(measured))
-	top := 0.0
-	for k, i := range measured {
-		if k == 0 {
-			top = est[i]
-		} else if band[i] = band[measured[k-1]]; est[i] > speedAlikeBand*top {
-			band[i]++
-			top = est[i]
-		}
-	}
-	sort.SliceStable(measured, func(a, b int) bool {
-		if band[measured[a]] != band[measured[b]] {
-			return band[measured[a]] < band[measured[b]]
-		}
-		return measured[a] < measured[b]
-	})
-	awake := append(measured, unmeasured...)
-	if len(measured) > 0 && len(unmeasured) > 0 {
+	probed := false
+	// Magpie 71d7116: probe unmeasured seats even when none is measured yet, and skip advancing probe counter when affinity keeps the request.
+	if turns := fastestProbeTurns(measured, unmeasured); len(turns) > 0 && !s.willKeepSticky(sticky, policy, cs) {
 		s.speeds.mu.Lock()
 		if s.speeds.probes == nil {
 			s.speeds.probes = map[string]speedProbe{}
@@ -444,8 +643,9 @@ func (s *State) fastestOrder(group string, cs []Candidate) []Candidate {
 		p := s.speeds.probes[group]
 		p.n++
 		if p.n >= speedProbeEvery {
-			pick := unmeasured[p.turns%len(unmeasured)]
+			pick := turns[p.turns%len(turns)]
 			p.n, p.turns = 0, p.turns+1
+			probed = true
 			next := make([]int, 0, len(awake))
 			next = append(next, pick)
 			for _, x := range awake {
@@ -463,7 +663,7 @@ func (s *State) fastestOrder(group string, cs []Candidate) []Candidate {
 	for i, j := range order {
 		out[i] = cs[j]
 	}
-	return out
+	return out, probed
 }
 
 func sameCost(a, b float64) bool {

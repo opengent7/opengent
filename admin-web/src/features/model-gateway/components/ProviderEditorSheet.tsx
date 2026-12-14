@@ -7,6 +7,7 @@ import { api } from "~/api/client";
 import { errorRequestId } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -23,6 +24,7 @@ import {
   type GatewayPreset,
   type GatewayPresetRegion,
   type GatewayProvider,
+  isSubscriptionUpstreamProvider,
   modelGatewayKeys,
   PROTOCOLS,
   type Protocol,
@@ -52,6 +54,7 @@ import {
 } from "~/features/model-gateway/components/providerEditorHelpers";
 import { ProviderModelsSection } from "~/features/model-gateway/components/ProviderModelsSection";
 import { ProviderPresetPicker } from "~/features/model-gateway/components/ProviderPresetPicker";
+import { SubscriptionSignInDialog } from "~/features/model-gateway/components/SubscriptionSignInDialog";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { displayHost, legacyBaseToVersionedUrl } from "~/features/model-gateway/modelFamilies";
 import {
@@ -91,6 +94,8 @@ export type ProviderEditorDuplicate = {
   effortRounding: EffortRounding;
   priceRateInput?: string;
   countFree?: boolean;
+  useFirst?: boolean;
+  noStandIn?: boolean;
   modelSync?: boolean;
   autoDisableMissing?: boolean;
   disableOnEmptyList?: boolean;
@@ -219,6 +224,9 @@ function NativeProviderEditor({
     effectiveCloudProvider === "bedrock" ||
     effectiveCloudProvider === "vertex" ||
     effectiveCloudProvider === "azure";
+  const isSubscriptionProvider = isSubscriptionUpstreamProvider(effectiveCloudProvider);
+  const [subSignInOpen, setSubSignInOpen] = useState<{ label?: string } | null>(null);
+  const [refreshingUsageAccountId, setRefreshingUsageAccountId] = useState<string | null>(null);
   const [name, setName] = useState(duplicateFrom?.name ?? initial?.name ?? "");
   const [enabled, setEnabled] = useState((initial?.status ?? "active") === "active");
   const [baseApi, setBaseApi] = useState<Protocol>(initApi);
@@ -262,13 +270,17 @@ function NativeProviderEditor({
 
   const committedCatalogRef = useRef<Set<string>>(new Set());
 
-  const tenantDetailQuery = useQuery({
-    ...tenantQuery(tenant),
-    enabled: !editing,
-  });
+  const tenantDetailQuery = useQuery(tenantQuery(tenant));
   const autoGroupsEnabled = Boolean(
     tenantDetailQuery.data?.security_policy.model_gateway_auto_groups,
   );
+  const subscriptionAllowed = tenantDetailQuery.data
+    ? Boolean(
+        tenantDetailQuery.data.security_policy.platform_model_gateway_d129
+          ?.allow_subscription_providers &&
+        tenantDetailQuery.data.security_policy.model_gateway_subscription_providers,
+      )
+    : undefined;
 
   const initialAnyBaseUrl =
     initial?.upstream_base_url ||
@@ -747,10 +759,10 @@ function NativeProviderEditor({
       }
 
       if (!initial) {
-        const accountsPayload = accounts.buildCreateAccountsPayload();
+        const accountsPayload = isSubscriptionProvider ? [] : accounts.buildCreateAccountsPayload();
         let skippedUnroutableCount = 0;
         const modelsPayload = models.selectedModels.flatMap((m) => {
-          const protocols = routableProtos(m.protocols, true);
+          const protocols = routableProtos(m.protocols, !isSubscriptionProvider);
           if (protocols.length === 0) {
             skippedUnroutableCount += 1;
             return [];
@@ -777,18 +789,24 @@ function NativeProviderEditor({
             name: trimmedName,
             status: enabled ? "active" : "disabled",
             base_api: effectiveBaseApi,
-            chat_base_url: chatBaseUrl.trim() || undefined,
-            responses_base_url: responsesBaseUrl.trim() || undefined,
-            anthropic_base_url: anthropicBaseUrl.trim() || undefined,
-            gemini_base_url: geminiBaseUrl.trim() || undefined,
-            models_url: modelsUrl.trim() || undefined,
-            auth_header: advanced.authHeader || undefined,
+            chat_base_url: isSubscriptionProvider ? undefined : chatBaseUrl.trim() || undefined,
+            responses_base_url: isSubscriptionProvider
+              ? undefined
+              : responsesBaseUrl.trim() || undefined,
+            anthropic_base_url: isSubscriptionProvider
+              ? undefined
+              : anthropicBaseUrl.trim() || undefined,
+            gemini_base_url: isSubscriptionProvider ? undefined : geminiBaseUrl.trim() || undefined,
+            models_url: isSubscriptionProvider ? undefined : modelsUrl.trim() || undefined,
+            auth_header: isSubscriptionProvider ? undefined : advanced.authHeader || undefined,
             fetch_models: models.fetchModels,
             allowed_project_ids: advanced.allowedProjectIds,
             effort_rounding:
               advanced.effortRounding === "inherit" ? undefined : advanced.effortRounding,
             ...(parsedRate !== 1 ? { price_rate: parsedRate } : {}),
             ...(advanced.countFree ? { count_free: true } : {}),
+            ...(advanced.useFirst ? { use_first: true } : {}),
+            ...(advanced.noStandIn ? { no_stand_in: true } : {}),
             model_sync: advanced.modelSync ? "on" : "off",
             auto_disable_missing: advanced.autoDisableMissing,
             disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
@@ -874,6 +892,10 @@ function NativeProviderEditor({
           price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
           count_free:
             advanced.countFree !== (initial.count_free ?? false) ? advanced.countFree : undefined,
+          use_first:
+            advanced.useFirst !== (initial.use_first ?? false) ? advanced.useFirst : undefined,
+          no_stand_in:
+            advanced.noStandIn !== (initial.no_stand_in ?? false) ? advanced.noStandIn : undefined,
           model_sync: advanced.modelSync ? "on" : "off",
           auto_disable_missing: advanced.autoDisableMissing,
           disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
@@ -982,6 +1004,8 @@ function NativeProviderEditor({
       effortRounding: advanced.effortRounding,
       priceRateInput: advanced.priceRateInput,
       countFree: advanced.countFree,
+      useFirst: advanced.useFirst,
+      noStandIn: advanced.noStandIn,
       modelSync: advanced.modelSync,
       autoDisableMissing: advanced.autoDisableMissing,
       disableOnEmptyList: advanced.disableOnEmptyList,
@@ -996,6 +1020,24 @@ function NativeProviderEditor({
       })),
     });
   };
+
+  const refreshUsageMutation = useApiMutation({
+    mutationFn: async (accountId: string) => {
+      setRefreshingUsageAccountId(accountId);
+      try {
+        return await api.modelGateway.refreshAccountUsage({
+          path: { account: accountId },
+          headers: { "Idempotency-Key": crypto.randomUUID() },
+        });
+      } finally {
+        setRefreshingUsageAccountId(null);
+      }
+    },
+    invalidate: initial
+      ? [modelGatewayKeys.accounts(tenant, initial.id), modelGatewayKeys.globalHealth(tenant)]
+      : [],
+    success: t("modelGateway:accounts.usageRefreshed"),
+  });
 
   const otherProtocols = PROTOCOLS.filter((p) => p !== baseApi);
 
@@ -1101,7 +1143,16 @@ function NativeProviderEditor({
                 onSelectPreset={handleSelectPreset}
                 onClearPreset={handleClearPreset}
                 disabled={saveMutation.isPending}
+                subscriptionAllowed={subscriptionAllowed}
               />
+            ) : null}
+
+            {isSubscriptionProvider && subscriptionAllowed === false ? (
+              <Alert variant="destructive">
+                <AlertDescription className="text-xs">
+                  {t("modelGateway:providerEditor.subscriptionDisabledWarning")}
+                </AlertDescription>
+              </Alert>
             ) : null}
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-center sm:gap-4">
@@ -1137,6 +1188,22 @@ function NativeProviderEditor({
                           },
                         ]
                       : []),
+                    ...(initial.upstream_provider === "chatgpt"
+                      ? [
+                          {
+                            value: "chatgpt",
+                            label: t("modelGateway:upstreams.chatgpt"),
+                          },
+                        ]
+                      : []),
+                    ...(initial.upstream_provider === "copilot"
+                      ? [
+                          {
+                            value: "copilot",
+                            label: t("modelGateway:upstreams.copilot"),
+                          },
+                        ]
+                      : []),
                     ...EDITABLE_UPSTREAM_PROVIDERS.map((u) => ({
                       value: u,
                       label: t(`modelGateway:upstreams.${u}`),
@@ -1168,37 +1235,65 @@ function NativeProviderEditor({
               />
             ) : null}
 
-            <ProviderBaseUrlSection
-              baseApi={baseApi}
-              onProtocolTabChange={handleProtocolTabChange}
-              activeBaseUrl={activeBaseUrl}
-              onBaseUrlChange={(val) => setProtocolUrl(baseApi, val, true)}
-              onUrlBlur={handleUrlInputBlur}
-              detectPending={detectMutation.isPending}
-              probeModel={probeModel}
-              onProbeModelChange={(val) => {
-                guard.resetBlurKeyGuard();
-                setProbeModel(val);
-              }}
-              hasSelectedModels={models.selectedModels.length > 0}
-              onDetectClick={(e, perModel) => {
-                if (consumeKeyClearGuard(e.currentTarget)) return;
-                setProbeError(null);
-                detectMutation.mutate({
-                  perModel,
-                  sig: probeConfigSig,
-                  epoch: guard.getEpoch(),
-                });
-              }}
-              probeError={probeError}
-              probeResult={probeResult}
-              probeStale={probeStale}
-              onUseDetected={handleUseDetected}
-            />
+            {isSubscriptionProvider ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
+                <Label className="text-muted-foreground sm:pt-2">
+                  {t("modelGateway:providerEditor.baseUrl")}
+                </Label>
+                <div className="rounded-lg border bg-muted/20 px-3 py-2.5 text-xs">
+                  <div className="font-medium text-foreground">
+                    {t("modelGateway:providerEditor.subscriptionFixedEndpointsTitle")}
+                  </div>
+                  <p className="mt-1 text-muted-foreground">
+                    {t("modelGateway:providerEditor.subscriptionFixedEndpointsHint")}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <ProviderBaseUrlSection
+                baseApi={baseApi}
+                onProtocolTabChange={handleProtocolTabChange}
+                activeBaseUrl={activeBaseUrl}
+                onBaseUrlChange={(val) => setProtocolUrl(baseApi, val, true)}
+                onUrlBlur={handleUrlInputBlur}
+                detectPending={detectMutation.isPending}
+                probeModel={probeModel}
+                onProbeModelChange={(val) => {
+                  guard.resetBlurKeyGuard();
+                  setProbeModel(val);
+                }}
+                hasSelectedModels={models.selectedModels.length > 0}
+                onDetectClick={(e, perModel) => {
+                  if (consumeKeyClearGuard(e.currentTarget)) return;
+                  setProbeError(null);
+                  detectMutation.mutate({
+                    perModel,
+                    sig: probeConfigSig,
+                    epoch: guard.getEpoch(),
+                  });
+                }}
+                probeError={probeError}
+                probeResult={probeResult}
+                probeStale={probeStale}
+                onUseDetected={handleUseDetected}
+              />
+            )}
 
             <ProviderAccountsSection
               editing={editing}
               savePending={saveMutation.isPending}
+              isSubscriptionProvider={isSubscriptionProvider}
+              onStartDeviceSignIn={
+                editing && isSubscriptionProvider
+                  ? (label) => setSubSignInOpen({ label })
+                  : undefined
+              }
+              onRefreshUsage={
+                editing && isSubscriptionProvider
+                  ? (acc) => refreshUsageMutation.mutate(acc.id)
+                  : undefined
+              }
+              refreshingAccountId={refreshingUsageAccountId}
               accounts={{
                 ...accounts,
                 onDraftKeyChange: (tempId, raw) => {
@@ -1240,6 +1335,7 @@ function NativeProviderEditor({
             >
               <ProviderAdvancedSection
                 tenant={tenant}
+                isSubscriptionProvider={isSubscriptionProvider}
                 advanced={{
                   ...advanced,
                   onAuthHeaderChange: (next) => {
@@ -1372,6 +1468,15 @@ function NativeProviderEditor({
       />
       <ConfirmDialog {...closeGuard.confirmProps} />
       <ConfirmDialog {...switchGuard.confirmProps} />
+      {editing && initial && isSubscriptionProvider ? (
+        <SubscriptionSignInDialog
+          tenant={tenant}
+          provider={initial}
+          open={subSignInOpen !== null}
+          onOpenChange={(o) => !o && setSubSignInOpen(null)}
+          initialLabel={subSignInOpen?.label ?? ""}
+        />
+      ) : null}
       {editing && initial && models.editingCatalogEntry ? (
         <CatalogDialog
           tenant={tenant}

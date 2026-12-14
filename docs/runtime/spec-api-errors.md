@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 2244821a；补充 D-144 临时实例禁止持久化操作 `EPHEMERAL_ACTION_NOT_ALLOWED` 与未确认清理保留配额 `DATA_CLEANUP_REQUIRED`）
+> 最后核对：2026-12-13（补充模型网关原生订阅错误码 `SUBSCRIPTION_PROVIDER_NOT_ALLOWED`、`DEVICE_SIGNIN_EXPIRED`、`DEVICE_SIGNIN_UNAVAILABLE`、`UPSTREAM_ACCOUNT_REVOKED`）
 > 关联代码：`server/internal/pkg/errs/`、`server/internal/i18n/locales/`、`server/internal/http/`、`server/internal/gateway/`、`server/internal/service/`
 
 ## 响应格式
@@ -71,6 +71,10 @@
 | `PROVIDER_PLUGIN_NOT_ALLOWED` | 403 | 尝试安装的 Magpie / OpenCode 供应商插件未在平台审批通过的白名单（`provider_plugin_allowed_specs`，D-134）中，或平台/租户未开启 D-129 插件总闸门；也适用于 `#31` 社区订阅插件未经精确摘要批准或审批已撤销/漂移（D-144） | `field`（`spec` / `integrity`）、`reason`（`allowlist` / `platform_disabled` / `tenant_disabled` / `integrity_mismatch` / `approval_revoked` / `digest_changed`） |
 | `EPHEMERAL_ACTION_NOT_ALLOWED` | 409 | 临时验证或评测实例（`data_class=ephemeral`，D-144）禁止执行手动快照、周期快照、归档或所有权转移等持久化操作 | `instance_id`、`data_class` |
 | `DATA_CLEANUP_REQUIRED` | 409 | 临时实例清理巡检达到有界重试上限后仍无法确认底层 Provider 已清除计算资源与卷（D-144）；保留记录与配额直至清理复核通过 | `lease_id`、`provider_handle`、`attempts` |
+| `SUBSCRIPTION_PROVIDER_NOT_ALLOWED` | 403 | 平台开关 `allow_subscription_providers` 或租户开关 `model_gateway_subscription_providers` 未开启（D-129 / D-145），禁止创建或操作原生订阅连接（`chatgpt` / `copilot`） | `reason`（`platform_disabled` / `tenant_disabled`） |
+| `DEVICE_SIGNIN_EXPIRED` | 410 | 原生订阅设备码或 PKCE 登录会话已过期，需重新发起登录 | — |
+| `DEVICE_SIGNIN_UNAVAILABLE` | 503 | 上游未开启或暂不提供设备码登录（如 ChatGPT 工作区未启用设备码），可改用 PKCE 回调 URL 兜底登录 | — |
+| `UPSTREAM_ACCOUNT_REVOKED` | 409 | 上游订阅账户的 OAuth 凭据已失效或被吊销（不使用 401，避免触发管理端会话退出），需重新登录恢复 | — |
 
 ## 实例操作失败原因
 

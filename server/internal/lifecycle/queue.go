@@ -249,6 +249,42 @@ func (ModelSyncSweepArgs) InsertOpts() river.InsertOpts {
 	}}}
 }
 
+const (
+	SubscriptionSigninSweepInterval       = 5 * time.Second
+	SubscriptionTokenRefreshSweepInterval = time.Minute
+	SubscriptionQuotaSweepInterval        = time.Minute
+)
+
+type SubscriptionSigninSweepArgs struct{}
+
+func (SubscriptionSigninSweepArgs) Kind() string { return "subscription_signin_sweep" }
+
+func (SubscriptionSigninSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{Queue: QueuePeriodicFast, MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
+type SubscriptionTokenRefreshSweepArgs struct{}
+
+func (SubscriptionTokenRefreshSweepArgs) Kind() string { return "subscription_token_refresh_sweep" }
+
+func (SubscriptionTokenRefreshSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
+type SubscriptionQuotaSweepArgs struct{}
+
+func (SubscriptionQuotaSweepArgs) Kind() string { return "subscription_quota_sweep" }
+
+func (SubscriptionQuotaSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 1, UniqueOpts: river.UniqueOpts{ByArgs: true, ByState: []rivertype.JobState{
+		rivertype.JobStateAvailable, rivertype.JobStatePending, rivertype.JobStateRunning, rivertype.JobStateScheduled,
+	}}}
+}
+
 const ImageGCInterval = time.Hour
 
 type ImageGCArgs struct{}
@@ -733,6 +769,9 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &capabilitySyncWorker{c: c})
 	river.AddWorker(ws, &capabilityDrainReleaseWorker{c: c})
 	river.AddWorker(ws, &modelSyncSweepWorker{c: c})
+	river.AddWorker(ws, &subscriptionSigninSweepWorker{c: c})
+	river.AddWorker(ws, &subscriptionTokenRefreshSweepWorker{c: c})
+	river.AddWorker(ws, &subscriptionQuotaSweepWorker{c: c})
 	river.AddWorker(ws, &modelProviderTestSweepWorker{c: c})
 	river.AddWorker(ws, &modelGatewayOperationWorker{c: c})
 	river.AddWorker(ws, &imageGCWorker{c: c})
@@ -821,6 +860,18 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(ModelSyncSweepInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return ModelSyncSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(SubscriptionSigninSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return SubscriptionSigninSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(SubscriptionTokenRefreshSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return SubscriptionTokenRefreshSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(SubscriptionQuotaSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return SubscriptionQuotaSweepArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(ModelProviderTestSweepInterval),
@@ -1197,6 +1248,54 @@ func (w *modelSyncSweepWorker) Work(ctx context.Context, _ *river.Job[ModelSyncS
 
 func (w *modelSyncSweepWorker) Timeout(*river.Job[ModelSyncSweepArgs]) time.Duration {
 	return 15 * time.Minute
+}
+
+type subscriptionSigninSweepWorker struct {
+	river.WorkerDefaults[SubscriptionSigninSweepArgs]
+	c *Controller
+}
+
+func (w *subscriptionSigninSweepWorker) Work(ctx context.Context, _ *river.Job[SubscriptionSigninSweepArgs]) error {
+	if w.c.subscriptionSweeper == nil {
+		return nil
+	}
+	return w.c.subscriptionSweeper.SweepSubscriptionSignins(ctx)
+}
+
+func (w *subscriptionSigninSweepWorker) Timeout(*river.Job[SubscriptionSigninSweepArgs]) time.Duration {
+	return time.Minute
+}
+
+type subscriptionTokenRefreshSweepWorker struct {
+	river.WorkerDefaults[SubscriptionTokenRefreshSweepArgs]
+	c *Controller
+}
+
+func (w *subscriptionTokenRefreshSweepWorker) Work(ctx context.Context, _ *river.Job[SubscriptionTokenRefreshSweepArgs]) error {
+	if w.c.subscriptionSweeper == nil {
+		return nil
+	}
+	return w.c.subscriptionSweeper.SweepSubscriptionTokenRefreshes(ctx)
+}
+
+func (w *subscriptionTokenRefreshSweepWorker) Timeout(*river.Job[SubscriptionTokenRefreshSweepArgs]) time.Duration {
+	return 5 * time.Minute
+}
+
+type subscriptionQuotaSweepWorker struct {
+	river.WorkerDefaults[SubscriptionQuotaSweepArgs]
+	c *Controller
+}
+
+func (w *subscriptionQuotaSweepWorker) Work(ctx context.Context, _ *river.Job[SubscriptionQuotaSweepArgs]) error {
+	if w.c.subscriptionSweeper == nil {
+		return nil
+	}
+	return w.c.subscriptionSweeper.SweepSubscriptionQuotaRefreshes(ctx)
+}
+
+func (w *subscriptionQuotaSweepWorker) Timeout(*river.Job[SubscriptionQuotaSweepArgs]) time.Duration {
+	return 5 * time.Minute
 }
 
 type imageGCWorker struct {

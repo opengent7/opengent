@@ -1158,6 +1158,12 @@ type ModelGatewayAccount struct {
 	UpdatedAt          pgtype.Timestamptz
 	MaxConcurrency     pgtype.Int4
 	MaxRpm             pgtype.Int4
+	PlanType           string
+	TokenExpiresAt     pgtype.Timestamptz
+	TokenVersion       int64
+	LastErrorCode      string
+	TosAcceptedBy      pgtype.Text
+	TosAcceptedAt      pgtype.Timestamptz
 }
 
 type ModelGatewayManagedRef struct {
@@ -1283,6 +1289,8 @@ type ModelGatewayProvider struct {
 	CountFree                 bool
 	UpstreamConfig            []byte
 	GeminiBaseUrl             string
+	UseFirst                  bool
+	NoStandIn                 bool
 }
 
 type ModelGatewayProviderPlugin struct {
@@ -1307,6 +1315,31 @@ type ModelGatewayProviderPlugin struct {
 	InstalledAt         pgtype.Timestamptz
 	SyncedAt            pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+}
+
+type ModelGatewaySubscriptionSignin struct {
+	ID               string
+	TenantID         string
+	ProviderID       string
+	AccountID        pgtype.Text
+	UpstreamProvider string
+	FlowKind         string
+	EnterpriseHost   string
+	AccountLabel     string
+	UserCode         string
+	VerificationUri  string
+	AuthorizeUrl     string
+	StateEnc         []byte
+	PollIntervalSec  int32
+	MissCount        int32
+	Status           string
+	ErrorCode        string
+	TosAcceptedBy    pgtype.Text
+	TosAcceptedAt    pgtype.Timestamptz
+	ExpiresAt        pgtype.Timestamptz
+	CreatedBy        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
 }
 
 type ModelProvider struct {

@@ -5479,6 +5479,135 @@ export interface paths {
     patch: operations["updateModelGatewayAccount"];
     trace?: never;
   };
+  "/model-gateway/providers/{provider}/accounts:start-device-signin": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 发起原生订阅设备码或 OAuth 登录
+     * @description 租户管理员。为原生订阅连接（`chatgpt` / `copilot`）发起设备码（`device_code`，默认）或 PKCE 回调（`oauth_pkce`）登录。
+     *     需同时开启平台 `allow_subscription_providers` 与租户 `model_gateway_subscription_providers`，且调用方必须显式传入 `tos_accepted: true` 确认上游条款责任。
+     *     返回 `signin_id`、待输入 `user_code` 与 `verification_uri`（或 PKCE `authorize_url`），后台 River 任务自动轮询直至完成或过期。写审计 `startModelGatewayDeviceSignin`。
+     *     错误码：`SUBSCRIPTION_PROVIDER_NOT_ALLOWED`、`DEVICE_SIGNIN_UNAVAILABLE`、`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
+     */
+    post: operations["startModelGatewayDeviceSignin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/device-signins/{signin}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        signin: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 查询订阅登录会话状态
+     * @description 租户管理员。轮询设备码/OAuth 登录状态；`user_code` 仅在 `status = waiting` 时返回，完成后返回关联的 `account_id`。错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
+     */
+    get: operations["getModelGatewayDeviceSignin"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/device-signins/{signin}:cancel": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        signin: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 取消等待中的订阅登录
+     * @description 租户管理员。取消 `waiting` 状态的订阅登录会话并立即抹除临时密文与用户码。写审计 `cancelModelGatewayDeviceSignin`。错误码：`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
+     */
+    post: operations["cancelModelGatewayDeviceSignin"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/device-signins/{signin}:complete-callback": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        signin: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 粘贴回调 URL 完成 PKCE 订阅登录
+     * @description 租户管理员。将浏览器重定向后的回调 URL（含 `code` 与 `state`）提交给服务端完成 PKCE 令牌交换并创建/续期订阅账户。写审计 `completeModelGatewayDeviceSigninCallback`。错误码：`DEVICE_SIGNIN_EXPIRED`、`SUBSCRIPTION_PROVIDER_NOT_ALLOWED`、`INVALID_ARGUMENT`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`。
+     */
+    post: operations["completeModelGatewayDeviceSigninCallback"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/model-gateway/accounts/{account}:refresh-usage": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        account: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 立即刷新订阅账户额度窗口
+     * @description 租户管理员。立即通过 Gateway 读取该订阅账户的实时额度窗口（ChatGPT `/wham/usage` 或 Copilot `/copilot_internal/user`），更新 `quota_snapshot` 并返回最新账户信息。写审计 `refreshModelGatewayAccountUsage`。错误码：`SUBSCRIPTION_PROVIDER_NOT_ALLOWED`、`UPSTREAM_ACCOUNT_REVOKED`、`INVALID_STATE`、`NOT_FOUND`、`PERMISSION_DENIED`、`UNAVAILABLE`。
+     */
+    post: operations["refreshModelGatewayAccountUsage"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/model-gateway/providers/{provider}/models": {
     parameters: {
       query?: never;
@@ -10164,7 +10293,11 @@ export interface components {
       | "MCP_SCAN_BLOCKED"
       | "PROVIDER_PLUGIN_NOT_ALLOWED"
       | "EPHEMERAL_ACTION_NOT_ALLOWED"
-      | "DATA_CLEANUP_REQUIRED";
+      | "DATA_CLEANUP_REQUIRED"
+      | "SUBSCRIPTION_PROVIDER_NOT_ALLOWED"
+      | "DEVICE_SIGNIN_EXPIRED"
+      | "DEVICE_SIGNIN_UNAVAILABLE"
+      | "UPSTREAM_ACCOUNT_REVOKED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -10919,6 +11052,11 @@ export interface components {
        */
       model_gateway_provider_plugins?: boolean;
       /**
+       * @description 租户级原生订阅供应商开关（默认 false）。仅当平台总闸门 `allow_subscription_providers` 同时开启时可启用或生效；
+       *     开启后允许租户管理员登记与使用原生订阅上游（ChatGPT / GitHub Copilot），关闭时在同一事务内停用订阅连接并清除加密 OAuth 凭据。省略时保持当前值。
+       */
+      model_gateway_subscription_providers?: boolean;
+      /**
        * @description 租户管理员显式批准的社区订阅认证插件精确版本与摘要清单（D-144，默认空数组）。
        *     仅当平台 `allow_provider_plugins`、`allow_tenant_subscription_plugin_approval` 与租户 `model_gateway_provider_plugins` 全部开启，
        *     且条目精确固定版本（`@version`）+ 摘要（`integrity`）+ `tos_ack=true` 时生效；撤销或关闭开关在同一事务内禁用关联路由并物理清除 OAuth 凭据。省略时保持当前值。
@@ -10948,6 +11086,7 @@ export interface components {
       allow_policy_system_prompt: boolean;
       allow_policy_regex: boolean;
       allow_provider_plugins: boolean;
+      allow_subscription_providers?: boolean;
       allow_tenant_subscription_plugin_approval?: boolean;
       provider_plugin_allowed_specs?: string[];
       body_capture_max_bytes: number;
@@ -13829,6 +13968,11 @@ export interface components {
        * @description 没有估算费用的请求（没有价格、没有报告用量、缺少缓存价格或代换路径），费用未知
        */
       unpriced_request_count: number;
+      /**
+       * Format: int64
+       * @description 命中原生订阅账户的请求数（归属“订阅内”，不按目录单价估算费用）
+       */
+      subscription_request_count?: number;
     };
     LlmUsageReportRow: {
       key: string;
@@ -13979,6 +14123,11 @@ export interface components {
        * @example 0.0276
        */
       cost_usd?: string;
+      /**
+       * @description 费用状态（`subscription` 表示订阅内，不估算费用）
+       * @enum {string}
+       */
+      cost_status?: "priced" | "unpriced" | "quota" | "estimated" | "subscription";
       /**
        * Format: double
        * @description 输出速度 = output_tokens ÷ (latency_ms − first_byte_ms) 秒；没有输出 Token 或首字节耗时时省略
@@ -14733,7 +14882,9 @@ export interface components {
         | "bedrock"
         | "vertex"
         | "azure"
-        | "magpie_plugin";
+        | "magpie_plugin"
+        | "chatgpt"
+        | "copilot";
       /** @description 自有类型的上游地址；为空表示官方地址 */
       upstream_base_url: string;
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
@@ -14828,6 +14979,10 @@ export interface components {
       price_rate?: number;
       /** @description 标记该供应商为免费/包月套餐（默认 `false`；有效价格按 0 计算，优先命中 free_first / free_cheapest 路由且后续估算费用记为 0） */
       count_free?: boolean;
+      /** @description Smart 路由优先使用该供应商（默认 `false`，如优先消耗即将到期的包月/额度包，对齐 Magpie `useFirst`） */
+      use_first?: boolean;
+      /** @description 禁止作为其他未标记供应商的故障替补（默认 `false`，保护订阅账户免受其他模型失败流量误转发，对齐 Magpie `noStandIn`） */
+      no_stand_in?: boolean;
       /**
        * @description 对账时比较费用（第 179 项，只用于 New API，默认 `false`）：按后端报告的 QuotaPerUnit（每美元的额度点数，`GET /api/status`）把额度点数
        *     换算为美元，与 OpenGent 的目录估算按 1% 规则比较；后端没有报告可用的 QuotaPerUnit 时报告注明 `quota_per_unit_unavailable` 并跳过费用比较。
@@ -15330,6 +15485,8 @@ export interface components {
       allow_policy_regex?: boolean;
       /** @description 平台级 D-129 总闸门：是否允许租户安装与执行 Magpie / OpenCode v1 供应商插件（默认 false）。 */
       allow_provider_plugins?: boolean;
+      /** @description 平台级总闸门：是否允许租户登记与使用原生订阅上游供应商（ChatGPT / GitHub Copilot，默认 false；关闭时同事务停用并清除 OAuth 凭据）。 */
+      allow_subscription_providers?: boolean;
       /** @description 平台级 D-144 委托总闸门：是否允许租户管理员通过精确版本 + 摘要 + 条款确认自主批准社区订阅认证插件（默认 false；仍严禁通配符）。 */
       allow_tenant_subscription_plugin_approval?: boolean;
       /** @description 平台级允许安装的 Magpie 供应商插件 spec 白名单（D-134，默认空列表即拒绝全部；支持精确包名/版本、@scope/*、github:owner/* 或显式 "*"）。 */
@@ -15352,6 +15509,7 @@ export interface components {
       allow_policy_system_prompt?: boolean;
       allow_policy_regex?: boolean;
       allow_provider_plugins?: boolean;
+      allow_subscription_providers?: boolean;
       allow_tenant_subscription_plugin_approval?: boolean;
       provider_plugin_allowed_specs?: string[];
       body_capture_max_bytes?: number;
@@ -16402,7 +16560,9 @@ export interface components {
         | "bedrock"
         | "vertex"
         | "azure"
-        | "magpie_plugin";
+        | "magpie_plugin"
+        | "chatgpt"
+        | "copilot";
       upstream_base_url?: string;
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /**
@@ -16482,6 +16642,10 @@ export interface components {
       price_rate?: number;
       /** @description 标记为免费/包月套餐（有效单价按 0 计算）；省略时新建为 false、修改时不变 */
       count_free?: boolean;
+      /** @description Smart 路由优先使用该供应商（默认 false，对齐 Magpie `useFirst`） */
+      use_first?: boolean;
+      /** @description 禁止作为其他未标记供应商的故障替补（默认 false，对齐 Magpie `noStandIn`） */
+      no_stand_in?: boolean;
       /** @description 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变 */
       reconcile_quota_per_unit?: boolean;
       /**
@@ -16522,7 +16686,9 @@ export interface components {
         | "bedrock"
         | "vertex"
         | "azure"
-        | "magpie_plugin";
+        | "magpie_plugin"
+        | "chatgpt"
+        | "copilot";
       upstream_base_url?: string;
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /**
@@ -16596,6 +16762,10 @@ export interface components {
       price_rate?: number;
       /** @description 标记为免费/包月套餐（有效单价按 0 计算）；省略时新建为 false、修改时不变 */
       count_free?: boolean;
+      /** @description Smart 路由优先使用该供应商（默认 false，对齐 Magpie `useFirst`） */
+      use_first?: boolean;
+      /** @description 禁止作为其他未标记供应商的故障替补（默认 false，对齐 Magpie `noStandIn`） */
+      no_stand_in?: boolean;
       /** @description 对账时按 QuotaPerUnit 比较费用（第 179 项），见 `ModelGatewayProvider.reconcile_quota_per_unit`；只用于 New API（其他插件只能为 `false`，否则 `INVALID_ARGUMENT`）。省略时新建为 `false`、修改时不变 */
       reconcile_quota_per_unit?: boolean;
       /**
@@ -16634,7 +16804,7 @@ export interface components {
       name: string;
       short_name?: string;
       /** @enum {string} */
-      category: "vendor" | "relay";
+      category: "vendor" | "relay" | "subscription";
       /** @enum {string} */
       upstream_provider:
         | "anthropic"
@@ -16644,7 +16814,9 @@ export interface components {
         | "bedrock"
         | "vertex"
         | "azure"
-        | "magpie_plugin";
+        | "magpie_plugin"
+        | "chatgpt"
+        | "copilot";
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /** @enum {string} */
       base_api: "chat" | "responses" | "anthropic" | "gemini";
@@ -16682,7 +16854,9 @@ export interface components {
         | "bedrock"
         | "vertex"
         | "azure"
-        | "magpie_plugin";
+        | "magpie_plugin"
+        | "chatgpt"
+        | "copilot";
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       /** @description 编辑器当前输入的主 Base URL；将按协议自动推导各协议探测地址 */
       base_url?: string;
@@ -16748,7 +16922,9 @@ export interface components {
         | "bedrock"
         | "vertex"
         | "azure"
-        | "magpie_plugin";
+        | "magpie_plugin"
+        | "chatgpt"
+        | "copilot";
       upstream_config?: components["schemas"]["ModelGatewayUpstreamConfig"];
       base_url?: string;
       /** @enum {string} */
@@ -16772,14 +16948,96 @@ export interface components {
       status: "active" | "disabled" | "pending_authorization" | "error";
       /** @description OpenGent 保存的凭据的末 4 位；外部账户投影为空 */
       credential_last4: string;
-      /** @description 外部平台的账户引用（外部连接的账户投影） */
+      /** @description 外部平台的账户引用（外部连接的账户投影，或原生订阅账户的非敏感账户 ID，如 `chatgpt_account_id` / GitHub handle） */
       external_account_ref: string;
+      /** @description 订阅账户的计划类型（如 `plus` / `pro` / `team` / `enterprise` / `copilot_pro`），非订阅账户为空 */
+      plan_type?: string;
       /**
        * Format: date-time
-       * @description 最近一次从后端观测到账户状态的时间
+       * @description 订阅账户访问令牌的到期时间（不含令牌原文），非订阅账户省略
+       */
+      token_expires_at?: string;
+      /** @description 订阅账户最近一次令牌刷新或鉴权失败的稳定错误码（不含上游原文或凭据），正常时为空 */
+      last_error_code?: string;
+      quota_snapshot?: components["schemas"]["SubscriptionQuotaSnapshot"];
+      /**
+       * Format: date-time
+       * @description 最近一次从后端观测到账户状态或额度窗口的时间
        */
       observed_at?: string;
       limits: components["schemas"]["ModelGatewayAccountLimits"];
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      updated_at: string;
+    };
+    /** @description 原生订阅账户的单个滚动额度窗口（例如 ChatGPT 5 小时 / 7 天窗口或 Copilot 月度额度）。 */
+    SubscriptionQuotaWindow: {
+      name: string;
+      /** Format: double */
+      used_percent: number;
+      /** Format: int64 */
+      window_seconds?: number;
+      /** Format: date-time */
+      resets_at?: string;
+      unlimited?: boolean;
+      has_credits?: boolean;
+      aside?: boolean;
+      /** Format: int64 */
+      remaining?: number;
+      /** Format: int64 */
+      entitlement?: number;
+    };
+    /** @description 原生订阅账户最近一次读取的额度快照。 */
+    SubscriptionQuotaSnapshot: {
+      plan_type?: string;
+      has_credits?: boolean;
+      /** Format: date-time */
+      observed_at?: string;
+      windows?: components["schemas"]["SubscriptionQuotaWindow"][];
+    };
+    /** @description 发起原生订阅（ChatGPT / GitHub Copilot）设备码或 PKCE OAuth 登录请求。 */
+    StartModelGatewayDeviceSigninRequest: {
+      /**
+       * @description 省略时默认为 `device_code`。登录流程：`device_code`（向设备页输入用户码）或 `oauth_pkce`（ChatGPT 粘贴回调 URL 兜底）
+       * @enum {string}
+       */
+      flow_kind?: "device_code" | "oauth_pkce";
+      /** @description 可选：GitHub Enterprise Cloud 子域名（仅 Copilot，如 `acme.ghe.com`）；省略表示 `github.com` */
+      enterprise_host?: string;
+      /** @description 可选：自定义账户标签；省略时自动使用登录邮箱/用户名的脱敏形式 */
+      account_label?: string;
+      /** @description 必填且必须为 `true`，表示租户管理员已确认上游订阅服务条款与共享使用合规责任（写入审计） */
+      tos_accepted: boolean;
+    };
+    CompleteModelGatewayDeviceSigninCallbackRequest: {
+      /** @description 浏览器登录完成后的回调 URL（包含 `code` 与 `state` 查询参数） */
+      callback_url: string;
+    };
+    /** @description 原生订阅设备码 / PKCE 登录会话状态。 */
+    ModelGatewayDeviceSignin: {
+      id: string;
+      provider_id: string;
+      /** @enum {string} */
+      upstream_provider: "chatgpt" | "copilot";
+      /** @enum {string} */
+      flow_kind: "device_code" | "oauth_pkce";
+      /** @enum {string} */
+      status: "waiting" | "completed" | "expired" | "failed" | "cancelled";
+      /** @description 仅在 `status = waiting` 且为 `device_code` 时返回；完成后清空 */
+      user_code?: string;
+      /** @description 设备码验证页面地址（如 `https://auth.openai.com/codex/device` 或 `https://github.com/login/device`） */
+      verification_uri?: string;
+      /** @description 仅在 `flow_kind = oauth_pkce` 且 `status = waiting` 时返回 */
+      authorize_url?: string;
+      /** Format: int32 */
+      poll_interval_seconds: number;
+      /** @description 登录完成后关联创建的账户 ID */
+      account_id?: string;
+      /** @description 失败或过期时的稳定错误码（如 `DEVICE_SIGNIN_EXPIRED`、`DEVICE_SIGNIN_UNAVAILABLE`） */
+      error_code?: string;
+      /** Format: date-time */
+      expires_at: string;
       /** Format: date-time */
       created_at: string;
       /** Format: date-time */
@@ -17004,14 +17262,18 @@ export interface components {
       decision_model?: components["schemas"]["ModelRouteDecisionModel"];
     };
     /**
-     * @description 路由模式（D-124a，与 Magpie 对齐）：
+     * @description 路由模式（D-124a，与 Magpie 36f6f507 对齐）：
      *     - `order`：按顺序依次尝试
+     *     - `smart`：智能调度（优先 `use_first` 与健康账户保持缓存，接近上限时优先未用尽与带额外 Credits 账户）
      *     - `weighted`：按成员权重平滑加权轮转
      *     - `rotate`：轮询，每个新回合轮换到下一候选
      *     - `least_used`：最少使用优先（1 小时半衰期衰减 Token 用量）
+     *     - `pace`：过期前优先（按窗口剩余额度 / 距离重置小时数排序，减少订阅窗口浪费）
+     *     - `pace_drain`：过期前优先且用尽切换（按 `pace` 选定后持续使用直到耗尽再切下一个）
      *     - `fastest`：速度优先（近期首内容耗时 TTFT 与输出速度 TPS 估算）
      *     - `cheapest`：最便宜优先（按目录价格排序）
      *     - `free_first`：免费优先（$0 目录条目优先）
+     *     - `free_expiring`：免费优先，再按订阅窗口过期节奏，最后按付费
      *     - `free_cheapest`：免费优先，再按最便宜
      *     - `small_context_first`：小上下文优先（选能容纳请求的最小上下文窗口）
      *     - `drain`：用尽切换（停留在当前候选直到额度耗尽再切换下一个）
@@ -17020,12 +17282,16 @@ export interface components {
      */
     ModelRouteStrategy:
       | "order"
+      | "smart"
       | "weighted"
       | "rotate"
       | "least_used"
+      | "pace"
+      | "pace_drain"
       | "fastest"
       | "cheapest"
       | "free_first"
+      | "free_expiring"
       | "free_cheapest"
       | "small_context_first"
       | "drain"
@@ -32103,6 +32369,279 @@ export interface operations {
         };
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  startModelGatewayDeviceSignin: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        /** @description 供应商配置或外部连接 ID */
+        provider: components["parameters"]["ModelGatewayProviderPath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "flow_kind": "device_code",
+         *       "tos_accepted": true
+         *     }
+         */
+        "application/json": components["schemas"]["StartModelGatewayDeviceSigninRequest"];
+      };
+    };
+    responses: {
+      /** @description 登录会话 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgs_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "upstream_provider": "chatgpt",
+           *       "flow_kind": "device_code",
+           *       "status": "waiting",
+           *       "user_code": "ABCD-1234",
+           *       "verification_uri": "https://auth.openai.com/codex/device",
+           *       "poll_interval_seconds": 5,
+           *       "expires_at": "2026-12-13T12:15:00Z",
+           *       "created_at": "2026-12-13T12:00:00Z",
+           *       "updated_at": "2026-12-13T12:00:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayDeviceSignin"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      503: components["responses"]["Error"];
+    };
+  };
+  getModelGatewayDeviceSignin: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        signin: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 登录会话状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgs_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "upstream_provider": "chatgpt",
+           *       "flow_kind": "device_code",
+           *       "status": "completed",
+           *       "verification_uri": "https://auth.openai.com/codex/device",
+           *       "poll_interval_seconds": 5,
+           *       "account_id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "expires_at": "2026-12-13T12:15:00Z",
+           *       "created_at": "2026-12-13T12:00:00Z",
+           *       "updated_at": "2026-12-13T12:01:12Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayDeviceSignin"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  cancelModelGatewayDeviceSignin: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        signin: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 已取消的登录会话 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgs_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "upstream_provider": "chatgpt",
+           *       "flow_kind": "device_code",
+           *       "status": "cancelled",
+           *       "verification_uri": "https://auth.openai.com/codex/device",
+           *       "poll_interval_seconds": 5,
+           *       "expires_at": "2026-12-13T12:15:00Z",
+           *       "created_at": "2026-12-13T12:00:00Z",
+           *       "updated_at": "2026-12-13T12:00:30Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayDeviceSignin"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  completeModelGatewayDeviceSigninCallback: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        signin: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "callback_url": "http://localhost:1455/auth/callback?code=ac_example&state=st_example"
+         *     }
+         */
+        "application/json": components["schemas"]["CompleteModelGatewayDeviceSigninCallbackRequest"];
+      };
+    };
+    responses: {
+      /** @description 完成后的登录会话 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mgs_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "upstream_provider": "chatgpt",
+           *       "flow_kind": "oauth_pkce",
+           *       "status": "completed",
+           *       "verification_uri": "https://auth.openai.com/oauth/authorize",
+           *       "poll_interval_seconds": 5,
+           *       "account_id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "expires_at": "2026-12-13T12:15:00Z",
+           *       "created_at": "2026-12-13T12:00:00Z",
+           *       "updated_at": "2026-12-13T12:00:45Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayDeviceSignin"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+      410: components["responses"]["Error"];
+    };
+  };
+  refreshModelGatewayAccountUsage: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        account: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 更新后的账户 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "mga_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "provider_id": "mgw_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "account_label": "u***@example.com",
+           *       "auth_kind": "oauth_subscription",
+           *       "status": "active",
+           *       "credential_last4": "7f8a",
+           *       "external_account_ref": "acct_01j9z3k6x8q2w5e7",
+           *       "plan_type": "plus",
+           *       "token_expires_at": "2026-12-13T20:00:00Z",
+           *       "quota_snapshot": {
+           *         "plan_type": "plus",
+           *         "observed_at": "2026-12-13T12:02:00Z",
+           *         "windows": [
+           *           {
+           *             "name": "5h",
+           *             "used_percent": 24,
+           *             "window_seconds": 18000,
+           *             "resets_at": "2026-12-13T17:00:00Z"
+           *           },
+           *           {
+           *             "name": "7d",
+           *             "used_percent": 12,
+           *             "window_seconds": 604800,
+           *             "resets_at": "2026-12-20T00:00:00Z"
+           *           }
+           *         ]
+           *       },
+           *       "observed_at": "2026-12-13T12:02:00Z",
+           *       "limits": {
+           *         "max_concurrency": 4,
+           *         "max_rpm": 0
+           *       },
+           *       "created_at": "2026-12-13T12:01:12Z",
+           *       "updated_at": "2026-12-13T12:02:00Z"
+           *     }
+           */
+          "application/json": components["schemas"]["ModelGatewayAccount"];
+        };
+      };
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];

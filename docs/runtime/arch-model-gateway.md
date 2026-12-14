@@ -1,7 +1,7 @@
 # 模型网关
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 42a7a515；同步 D-144 确定性 Replay 平台插件、`#31` 社区订阅插件双层准入与 Eval 审批、mTLS 独占试炼归因、三层 Eval 正文采集清库与拒绝 `/m/` 影子流量）
+> 最后核对：2026-12-13（同步 D-145 原生订阅账户 ChatGPT / GitHub Copilot、双层 D-129/D-142 门控、额度感知路由策略与 Magpie 36f6f507ae87 对齐）
 > 关联代码：`server/internal/modelgateway/`、`server/internal/gateway/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/eval/`、`server/internal/telemetry/`、`admin-web/src/features/model-gateway/`
 
 模型网关让实例内的 Agent 经租户发布的**路由组**使用模型：成员不持有任何上游 Key，Gateway 按对外模型名解析路由、在自有内核与外部后端之间失败切换，并按请求记账。实施方案与验收记录见 [plan-model-gateway-plugins.md](../archive/plan-model-gateway-plugins.md)（已完成；订阅 / OAuth 账户以后按供应商逐个开放，D-095）；决策见 D-057、D-059、D-076、D-077、D-078。单连接的凭据代换（`/p/`）见 [arch-gateway-auth.md](arch-gateway-auth.md#模型凭据代换端点d-057)，账本口径见 [spec-usage-metering.md](spec-usage-metering.md#模型请求)，管理员操作见 [guide-admin-tenant.md](guide-admin-tenant.md#模型网关与模型路由组)。
@@ -16,7 +16,7 @@
   - `responses`：OpenAI Responses（`v1/responses`、`v1/responses/compact`）
   - `gemini`：Google Gemini Native（`v1beta/models/{model}:generateContent` / `:streamGenerateContent`）
   <!-- doccontract:mg-protocols:end -->
-  自有内核 `opengent` 同时支持 8 类原生上游：`anthropic`、`openai`、`gemini`、`openai_compatible`，以及云原生上游 `bedrock`（AWS Bedrock SigV4 / Mantle）、`vertex`（GCP Vertex AI 服务账号签名）、`azure`（Azure OpenAI Deployment / API Version）与 `magpie_plugin`（D-134 沙箱化第三方供应商插件）。
+  自有内核 `opengent` 同时支持 10 类原生上游：`anthropic`、`openai`、`gemini`、`openai_compatible`，云原生上游 `bedrock`（AWS Bedrock SigV4 / Mantle）、`vertex`（GCP Vertex AI 服务账号签名）、`azure`（Azure OpenAI Deployment / API Version），原生订阅上游 `chatgpt`（ChatGPT / Codex 订阅）与 `copilot`（GitHub Copilot 含 `<org>.ghe.com` 企业版，D-145），以及 `magpie_plugin`（D-134 沙箱化第三方供应商插件）。
 - **端点允许列表（`wire.AllowedEndpoint`）。** `/m/` 只开放推理端点，方法必须是 `POST`、协议段之后的路径严格匹配上述白名单。其他方法与路径（Batches、Files、Fine-tuning、模型列表、已存 Responses 的读取 / 取消 / 删除、多余的斜杠或 `.` 段等）在鉴权与调用上游之前 `404`（按协议的错误格式，不记账）。上游凭据是租户共享的账户，实例证书与虚拟 Key 两个入口按同一份列表限制；外部 connector 与协议转换只会收到这些端点。
 - **正文边界与可配置治理开关（D-076 / D-078 / D-129 / D-142）。** 默认保守基线：仅在 `/m/` 请求的内存中读取与改写正文（提取白名单元数据与跨协议转换，会话粘连只存前缀 SHA-256），不落盘请求/响应正文、不回显上游错误正文、不外发 OTLP 正文。若平台与租户管理员按 [spec-opt-in-switches.md](spec-opt-in-switches.md) 双层显式开启 D-129 开关，可受控启用脱敏截断正文留存（`llm_request_payloads`，默认上限 16 KiB / TTL 7 天，关闭开关时同事务物理清除）、PII 审计摘要、上游错误摘要、规则 `system_prompt` / RE2 正则，以及四重门控的 OTLP 正文预览外发。**凭据、API Key、OAuth Token 永不明文记录、落库或回显。**
 
@@ -45,6 +45,12 @@ flowchart LR
 - **可用与有效能力。** 插件对租户可用 = 平台允许且租户启用（平台禁止优先作为原因）。`GET /model-gateway/plugins`（租户管理员）返回每个插件的 manifest、兼容性记录、平台状态、租户状态与来源（`default` / `tenant`）、是否可用及原因（`tenant_disabled` / `platform_denied`）、本租户该插件的连接数与有效能力：有效能力 = manifest 声明（`capabilities` ∪ `optional_capabilities`）∩ 兼容性记录的已验证能力 ∩ 租户可用，逐项给出 `supported` 或 `unsupported` 与原因（`not_verified` / `tenant_disabled` / `platform_denied`），不以空列表表示不支持（`domain.EffectiveGatewayCapabilities`）。超级管理员的 `GET /platform/model-gateway/plugins` 另带有该插件连接的租户数。
 - **不可用的效果。** 不能新建或修改该插件的连接（`409 MODEL_GATEWAY_PLUGIN_DISABLED`，平台禁止时 `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），删除不受限制；连接测试、模型发现与模型同步按连接停用处理（`disabled`）；`/m/` 解析路由时跳过该插件连接的成员（每个被跳过的成员记一条 Info 日志 `model gateway route member skipped`，带连接、插件与原因），还有其他候选时照常路由，没有时请求以 `403 MODEL_GATEWAY_PLUGIN_DISABLED` 结束，账本记 `denied` / `plugin_disabled`，不调用上游、没有尝试记录。每次请求查库，启停在提交后的下一个请求生效，已开始的流不切断；连接、账户、目录、路由组、发布版本与账本都保留，重新启用即恢复。
 - **Admin Web。** 租户区“配置 → 模型网关插件”（`/t/{tenant}/config/model-gateway-plugins`，`model_gateway.manage`）以卡片列出插件：一方内置 / 外部服务、启用状态（默认值另标“默认”）、版本、契约、摘要、协议、凭据用途、锁定版本与镜像、来源、能力（不支持的划线并列出原因）、已知情况；外部连接的新建 / 编辑对话框与连接详情页的兼容提示（`ConnectorCompatNotice`）同样读租户插件视图，显示锁定版本与已知情况 / 部署条件（目录读不到时只显示静态的锁定版本）；启用与停用都要二次确认，停用的确认文案说明保留的内容与受影响的连接数；平台禁止的插件不能启用。平台区“模型网关插件”（`/platform/model-gateway-plugins`）显示同样的目录、平台状态与有连接的租户数，禁止要求输入插件标识确认。
+
+### 原生订阅账户（ChatGPT / GitHub Copilot，D-145）
+
+- **双层 D-129 开关与 D-142 同事务清库**：须平台开启 `allow_subscription_providers` 且租户开启 `model_gateway_subscription_providers`（默认全关）；关闭任一开关时同事务停用原生订阅连接、物理删除全部 `secrets.purpose='upstream_oauth'` 凭据并取消等待中的登录会话。
+- **登录、刷新与撤销**：统一通过 `model_gateway_subscription_signins`（`FORCE RLS`）与 River 周期任务完成设备码轮询（ChatGPT 上游关闭设备码时自动回退浏览器 PKCE 回调 URL 粘贴）；每次发起登录须显式 `tos_accepted: true` 并审计。ChatGPT 访问令牌到期前 5 分钟主动刷新、热路径 `401 token_expired` 单次刷新重试（经 PG advisory lock 串行且用 `context.WithoutCancel` 防止丢失轮换 refresh token）；`token_revoked` / 永久失效时标记账户 `error`（`UPSTREAM_ACCOUNT_REVOKED`，管理端返回 `409 Conflict`）并告警；删除账户尽力调用上游撤销接口并驱逐 Copilot 短期会话缓存。
+- **额度感知路由与计费**：River 周期采集 ChatGPT `/wham/usage` 与 Copilot `/copilot_internal/user`，同时在推理响应实时采集 `x-codex-*` 响应头，窗口用尽（`100%` 且无可用 credits）立即触发 `route.State.RestUntil` 冷却至重置时间；支持 `smart`、`pace`、`pace_drain`、`free_expiring` 策略与连接级 `use_first` / `no_stand_in` 标志。请求账本记 `cost_status = 'subscription'`，跳过 USD 预算扣减；`RuntimeVerification` 维持 D-144 结构性隔离（仅解析 `replay`）。
 
 ### 第三方 Magpie 供应商插件（D-134 / D-142）
 

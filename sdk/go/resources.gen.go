@@ -1241,9 +1241,19 @@ func (r *MembersResource) UpdateTenant(ctx context.Context, tenant gen.TenantPat
 // ModelGatewayResource 是 ModelGateway 命名空间的接口。
 type ModelGatewayResource struct{ c *Client }
 
+// CancelDeviceSignin 调用 cancelModelGatewayDeviceSignin（POST /model-gateway/device-signins/{signin}:cancel）。
+func (r *ModelGatewayResource) CancelDeviceSignin(ctx context.Context, signin string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayDeviceSignin, error) {
+	return doJSON[gen.ModelGatewayDeviceSignin](r.c.raw.CancelModelGatewayDeviceSignin(ctx, signin, nil, reqEditors...))
+}
+
 // CheckProviderManagement 调用 checkModelGatewayProviderManagement（POST /model-gateway/providers/{provider}:check-management）。
 func (r *ModelGatewayResource) CheckProviderManagement(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayProvider, error) {
 	return doJSON[gen.ModelGatewayProvider](r.c.raw.CheckModelGatewayProviderManagement(ctx, provider, nil, reqEditors...))
+}
+
+// CompleteDeviceSigninCallback 调用 completeModelGatewayDeviceSigninCallback（POST /model-gateway/device-signins/{signin}:complete-callback）。
+func (r *ModelGatewayResource) CompleteDeviceSigninCallback(ctx context.Context, signin string, body gen.CompleteModelGatewayDeviceSigninCallbackJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayDeviceSignin, error) {
+	return doJSON[gen.ModelGatewayDeviceSignin](r.c.raw.CompleteModelGatewayDeviceSigninCallback(ctx, signin, nil, body, reqEditors...))
 }
 
 // CreateAccount 调用 createModelGatewayAccount（POST /model-gateway/providers/{provider}/accounts）。
@@ -1289,6 +1299,11 @@ func (r *ModelGatewayResource) FetchUpstreamModels(ctx context.Context, body gen
 // GetAccount 调用 getModelGatewayAccount（GET /model-gateway/providers/{provider}/accounts/{account}）。
 func (r *ModelGatewayResource) GetAccount(ctx context.Context, provider gen.ModelGatewayProviderPath, account string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
 	return doJSON[gen.ModelGatewayAccount](r.c.raw.GetModelGatewayAccount(ctx, provider, account, nil, reqEditors...))
+}
+
+// GetDeviceSignin 调用 getModelGatewayDeviceSignin（GET /model-gateway/device-signins/{signin}）。
+func (r *ModelGatewayResource) GetDeviceSignin(ctx context.Context, signin string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayDeviceSignin, error) {
+	return doJSON[gen.ModelGatewayDeviceSignin](r.c.raw.GetModelGatewayDeviceSignin(ctx, signin, nil, reqEditors...))
 }
 
 // GetModelCatalogEntry 调用 getModelCatalogEntry（GET /model-gateway/providers/{provider}/models/{model}）。
@@ -1386,9 +1401,19 @@ func (r *ModelGatewayResource) PreviewDeleteProvider(ctx context.Context, provid
 	return doJSON[gen.ModelGatewayProviderDeletePreview](r.c.raw.PreviewDeleteModelGatewayProvider(ctx, provider, nil, reqEditors...))
 }
 
+// RefreshAccountUsage 调用 refreshModelGatewayAccountUsage（POST /model-gateway/accounts/{account}:refresh-usage）。
+func (r *ModelGatewayResource) RefreshAccountUsage(ctx context.Context, account string, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayAccount, error) {
+	return doJSON[gen.ModelGatewayAccount](r.c.raw.RefreshModelGatewayAccountUsage(ctx, account, nil, reqEditors...))
+}
+
 // RotateProviderInferenceKey 调用 rotateModelGatewayProviderInferenceKey（POST /model-gateway/providers/{provider}:rotate-inference-key）。
 func (r *ModelGatewayResource) RotateProviderInferenceKey(ctx context.Context, provider gen.ModelGatewayProviderPath, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayOperation, error) {
 	return doJSON[gen.ModelGatewayOperation](r.c.raw.RotateModelGatewayProviderInferenceKey(ctx, provider, nil, reqEditors...))
+}
+
+// StartDeviceSignin 调用 startModelGatewayDeviceSignin（POST /model-gateway/providers/{provider}/accounts:start-device-signin）。
+func (r *ModelGatewayResource) StartDeviceSignin(ctx context.Context, provider gen.ModelGatewayProviderPath, body gen.StartModelGatewayDeviceSigninJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewayDeviceSignin, error) {
+	return doJSON[gen.ModelGatewayDeviceSignin](r.c.raw.StartModelGatewayDeviceSignin(ctx, provider, nil, body, reqEditors...))
 }
 
 // SyncProviderBackendCosts 调用 syncModelGatewayProviderBackendCosts（POST /model-gateway/providers/{provider}:sync-backend-costs）。
@@ -2768,6 +2793,7 @@ var operationTable = map[string]struct {
 	"blockRuntimeCliOverride":                  {"POST", "/platform/cli-overrides/{override}:block", true},
 	"buildCustomImage":                         {"POST", "/custom-images/{custom_image}:build", true},
 	"cancelCustomImageBuild":                   {"POST", "/custom-image-builds/{build}:cancel", true},
+	"cancelModelGatewayDeviceSignin":           {"POST", "/model-gateway/device-signins/{signin}:cancel", true},
 	"cancelOperation":                          {"POST", "/operations/{operation}:cancel", true},
 	"cancelRuntimeRollout":                     {"POST", "/runtime-rollouts/{rollout}:cancel", true},
 	"changeMyPassword":                         {"PUT", "/me/password", true},
@@ -2778,6 +2804,7 @@ var operationTable = map[string]struct {
 	"claimEvalTrial":                           {"POST", "/eval/runs/{run}/trials", true},
 	"completeEvalTrial":                        {"POST", "/eval/trials/{trial}:complete", true},
 	"completeMcpOAuthCallback":                 {"GET", "/mcp-oauth/callback", false},
+	"completeModelGatewayDeviceSigninCallback": {"POST", "/model-gateway/device-signins/{signin}:complete-callback", true},
 	"connectBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                          {"POST", "/instances/{instance}:connect", false},
 	"cordonNode":                               {"POST", "/targets/{target}/nodes/{node}:cordon", true},
@@ -2920,6 +2947,7 @@ var operationTable = map[string]struct {
 	"getMemberQuota":                           {"GET", "/tenants/{tenant}/members/{user}/quota", false},
 	"getModelCatalogEntry":                     {"GET", "/model-gateway/providers/{provider}/models/{model}", false},
 	"getModelGatewayAccount":                   {"GET", "/model-gateway/providers/{provider}/accounts/{account}", false},
+	"getModelGatewayDeviceSignin":              {"GET", "/model-gateway/device-signins/{signin}", false},
 	"getModelGatewayOperation":                 {"GET", "/model-gateway/operations/{operation}", false},
 	"getModelGatewayPolicy":                    {"GET", "/model-gateway/policies/{policy}", false},
 	"getModelGatewayProvider":                  {"GET", "/model-gateway/providers/{provider}", false},
@@ -3100,6 +3128,7 @@ var operationTable = map[string]struct {
 	"reapplyTargetSandboxEgress":               {"POST", "/targets/{target}:reapply-egress", true},
 	"rebuildInstance":                          {"POST", "/instances/{instance}:rebuild", true},
 	"reconcileModelRouteAutoGroups":            {"POST", "/model-route-groups:reconcile-auto", true},
+	"refreshModelGatewayAccountUsage":          {"POST", "/model-gateway/accounts/{account}:refresh-usage", true},
 	"refreshToken":                             {"POST", "/auth/refresh", false},
 	"registerRuntimeFromImage":                 {"POST", "/runtimes:register-from-image", true},
 	"rejectCustomImageRevision":                {"POST", "/custom-images/{custom_image}/revisions/{revision}:reject", true},
@@ -3154,6 +3183,7 @@ var operationTable = map[string]struct {
 	"snapshotInstance":                         {"POST", "/instances/{instance}:snapshot", true},
 	"startEvalRun":                             {"POST", "/eval/suites/{suite}/runs", true},
 	"startInstance":                            {"POST", "/instances/{instance}:start", true},
+	"startModelGatewayDeviceSignin":            {"POST", "/model-gateway/providers/{provider}/accounts:start-device-signin", true},
 	"startModelGatewayProviderPluginOAuth":     {"POST", "/model-gateway/provider-plugins/{plugin}/oauth/start", true},
 	"stopInstance":                             {"POST", "/instances/{instance}:stop", true},
 	"streamEvents":                             {"GET", "/events/stream", false},

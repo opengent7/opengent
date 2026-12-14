@@ -54,6 +54,12 @@ type Error struct {
 	QuotaExhausted bool
 	// 流式首内容超时放弃；单次不冷却，连续两次按模型冷却。
 	SlowStart bool
+	// 原生订阅 OAuth access token 已提前失效（401 token_expired），Gateway 可单次强制刷新后重试。
+	TokenExpired bool
+	// 原生订阅 OAuth 凭据已被上游吊销（401 token_revoked / refresh_token_invalidated），需标记账户 error，不重试。
+	TokenRevoked bool
+	// 上游按条款或频控临时限制该订阅账户（如 GitHub Copilot 403 ToS），冷却账户而不标记签出。
+	Restricted bool
 	// D-129 双层开启 upstream_error_echo 时附加的脱敏有界上游错误摘要；Error() 绝不输出该字段。
 	Detail string
 	cause  error
@@ -114,4 +120,19 @@ func IsQuotaExhausted(err error) bool {
 func IsSlowStart(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.SlowStart
+}
+
+func IsTokenExpired(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.TokenExpired
+}
+
+func IsTokenRevoked(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.TokenRevoked
+}
+
+func IsRestricted(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Restricted
 }

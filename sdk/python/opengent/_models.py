@@ -361,6 +361,8 @@ class CreateModelGatewayProviderRequestUpstreamProvider(_StrEnum):
     VERTEX = "vertex"
     AZURE = "azure"
     MAGPIE_PLUGIN = "magpie_plugin"
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
 
 
 class CreateModelProviderRequestCredentialMode(_StrEnum):
@@ -586,6 +588,8 @@ class DetectModelGatewayProtocolsRequestUpstreamProvider(_StrEnum):
     VERTEX = "vertex"
     AZURE = "azure"
     MAGPIE_PLUGIN = "magpie_plugin"
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
 
 
 class EffectiveLifecyclePolicySourcesAdditionalProperty(_StrEnum):
@@ -697,6 +701,10 @@ class ErrorCode(_StrEnum):
     PROVIDER_PLUGIN_NOT_ALLOWED = "PROVIDER_PLUGIN_NOT_ALLOWED"
     EPHEMERAL_ACTION_NOT_ALLOWED = "EPHEMERAL_ACTION_NOT_ALLOWED"
     DATA_CLEANUP_REQUIRED = "DATA_CLEANUP_REQUIRED"
+    SUBSCRIPTION_PROVIDER_NOT_ALLOWED = "SUBSCRIPTION_PROVIDER_NOT_ALLOWED"
+    DEVICE_SIGNIN_EXPIRED = "DEVICE_SIGNIN_EXPIRED"
+    DEVICE_SIGNIN_UNAVAILABLE = "DEVICE_SIGNIN_UNAVAILABLE"
+    UPSTREAM_ACCOUNT_REVOKED = "UPSTREAM_ACCOUNT_REVOKED"
 
 
 class EvalAgentDriver(_StrEnum):
@@ -781,6 +789,8 @@ class FetchModelGatewayUpstreamModelsRequestUpstreamProvider(_StrEnum):
     VERTEX = "vertex"
     AZURE = "azure"
     MAGPIE_PLUGIN = "magpie_plugin"
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
 
 
 class GatewayProtocol(_StrEnum):
@@ -1316,6 +1326,14 @@ class LlmUsageRequestClientProtocol(_StrEnum):
     GEMINI = "gemini"
 
 
+class LlmUsageRequestCostStatus(_StrEnum):
+    PRICED = "priced"
+    UNPRICED = "unpriced"
+    QUOTA = "quota"
+    ESTIMATED = "estimated"
+    SUBSCRIPTION = "subscription"
+
+
 class LlmUsageRequestErrorClass(_StrEnum):
     NONE = "none"
     DENIED = "denied"
@@ -1555,6 +1573,24 @@ class ModelGatewayConnectionTestResultErrorClass(_StrEnum):
     INTERNAL = "internal"
 
 
+class ModelGatewayDeviceSigninFlowKind(_StrEnum):
+    DEVICE_CODE = "device_code"
+    OAUTH_PKCE = "oauth_pkce"
+
+
+class ModelGatewayDeviceSigninStatus(_StrEnum):
+    WAITING = "waiting"
+    COMPLETED = "completed"
+    EXPIRED = "expired"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ModelGatewayDeviceSigninUpstreamProvider(_StrEnum):
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
+
+
 class ModelGatewayManagementErrorClass(_StrEnum):
     AUTH = "auth"
     RATE_LIMITED = "rate_limited"
@@ -1764,6 +1800,7 @@ class ModelGatewayPresetBaseApi(_StrEnum):
 class ModelGatewayPresetCategory(_StrEnum):
     VENDOR = "vendor"
     RELAY = "relay"
+    SUBSCRIPTION = "subscription"
 
 
 class ModelGatewayPresetRegionAuthHeader(_StrEnum):
@@ -1789,6 +1826,8 @@ class ModelGatewayPresetUpstreamProvider(_StrEnum):
     VERTEX = "vertex"
     AZURE = "azure"
     MAGPIE_PLUGIN = "magpie_plugin"
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
 
 
 class ModelGatewayProviderAuthHeader(_StrEnum):
@@ -1893,6 +1932,8 @@ class ModelGatewayProviderUpstreamProvider(_StrEnum):
     VERTEX = "vertex"
     AZURE = "azure"
     MAGPIE_PLUGIN = "magpie_plugin"
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
 
 
 class ModelGatewayRateMultiplierKind(_StrEnum):
@@ -2243,12 +2284,16 @@ class ModelRouteSinkMode(_StrEnum):
 
 class ModelRouteStrategy(_StrEnum):
     ORDER = "order"
+    SMART = "smart"
     WEIGHTED = "weighted"
     ROTATE = "rotate"
     LEAST_USED = "least_used"
+    PACE = "pace"
+    PACE_DRAIN = "pace_drain"
     FASTEST = "fastest"
     CHEAPEST = "cheapest"
     FREE_FIRST = "free_first"
+    FREE_EXPIRING = "free_expiring"
     FREE_CHEAPEST = "free_cheapest"
     SMALL_CONTEXT_FIRST = "small_context_first"
     DRAIN = "drain"
@@ -2926,6 +2971,11 @@ class StartEvalRunRequestVerdictMode(_StrEnum):
     ENFORCED = "enforced"
 
 
+class StartModelGatewayDeviceSigninRequestFlowKind(_StrEnum):
+    DEVICE_CODE = "device_code"
+    OAUTH_PKCE = "oauth_pkce"
+
+
 class StartProviderPluginOAuthResponseMethod(_StrEnum):
     CODE = "code"
     AUTO = "auto"
@@ -3373,6 +3423,8 @@ class UpdateModelGatewayProviderRequestUpstreamProvider(_StrEnum):
     VERTEX = "vertex"
     AZURE = "azure"
     MAGPIE_PLUGIN = "magpie_plugin"
+    CHATGPT = "chatgpt"
+    COPILOT = "copilot"
 
 
 class UpdateModelProviderRequestCredentialMode(_StrEnum):
@@ -4098,6 +4150,11 @@ class CompleteEvalTrialRequest(_ExtraModel[Any]):
 
 
 @define
+class CompleteModelGatewayDeviceSigninCallbackRequest(_ExtraModel[Any]):
+    callback_url: str
+
+
+@define
 class ConnectResponse(_ExtraModel[Any]):
     environment_url: str
     pairing_url: str
@@ -4322,6 +4379,8 @@ class CreateModelGatewayProviderRequest(_ExtraModel[Any]):
     effort_rounding: Unset | CreateModelGatewayProviderRequestEffortRounding = UNSET
     price_rate: Unset | float = UNSET
     count_free: Unset | bool = UNSET
+    use_first: Unset | bool = UNSET
+    no_stand_in: Unset | bool = UNSET
     reconcile_quota_per_unit: Unset | bool = UNSET
     reconcile_scope: Unset | CreateModelGatewayProviderRequestReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
@@ -6242,6 +6301,7 @@ class LlmRequestPiiRecord(_ExtraModel[Any]):
 class LlmUsageCost(_ExtraModel[Any]):
     estimated: list[LlmCostTotal]
     unpriced_request_count: int
+    subscription_request_count: Unset | int = UNSET
 
 
 @define
@@ -6352,6 +6412,7 @@ class LlmUsageRequest(_ExtraModel[Any]):
     messages_bytes: Unset | int = UNSET
     web_search_requests: Unset | int = UNSET
     cost_usd: Unset | str = UNSET
+    cost_status: Unset | LlmUsageRequestCostStatus = UNSET
     tokens_per_second: Unset | float = UNSET
     first_byte_ms: Unset | int = UNSET
     attempt_count: Unset | int = UNSET
@@ -6586,6 +6647,10 @@ class ModelGatewayAccount(_ExtraModel[Any]):
     limits: ModelGatewayAccountLimits
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    plan_type: Unset | str = UNSET
+    token_expires_at: Unset | datetime.datetime = UNSET
+    last_error_code: Unset | str = UNSET
+    quota_snapshot: Unset | SubscriptionQuotaSnapshot = UNSET
     observed_at: Unset | datetime.datetime = UNSET
 
 
@@ -6765,6 +6830,7 @@ class ModelGatewayD129Gates(_ExtraModel[Any]):
     body_capture_max_bytes: int
     body_capture_retention_days: int
     allow_otlp_body_export: Unset | bool = UNSET
+    allow_subscription_providers: Unset | bool = UNSET
     allow_tenant_subscription_plugin_approval: Unset | bool = UNSET
     provider_plugin_allowed_specs: Unset | list[str] = UNSET
 
@@ -6774,6 +6840,24 @@ class ModelGatewayDefaultModels(_ExtraModel[Any]):
     claude_code: Unset | str = UNSET
     codex: Unset | str = UNSET
     acp: Unset | str = UNSET
+
+
+@define
+class ModelGatewayDeviceSignin(_ExtraModel[Any]):
+    id: str
+    provider_id: str
+    upstream_provider: ModelGatewayDeviceSigninUpstreamProvider
+    flow_kind: ModelGatewayDeviceSigninFlowKind
+    status: ModelGatewayDeviceSigninStatus
+    poll_interval_seconds: int
+    expires_at: datetime.datetime
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    user_code: Unset | str = UNSET
+    verification_uri: Unset | str = UNSET
+    authorize_url: Unset | str = UNSET
+    account_id: Unset | str = UNSET
+    error_code: Unset | str = UNSET
 
 
 @define
@@ -7148,6 +7232,8 @@ class ModelGatewayProvider(_ExtraModel[Any]):
     effort_rounding: Unset | ModelGatewayProviderEffortRounding = UNSET
     price_rate: Unset | float = UNSET
     count_free: Unset | bool = UNSET
+    use_first: Unset | bool = UNSET
+    no_stand_in: Unset | bool = UNSET
     reconcile_quota_per_unit: Unset | bool = UNSET
     reconcile_scope: Unset | ModelGatewayProviderReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
@@ -7458,6 +7544,7 @@ class ModelGatewaySettings(_ExtraModel[Any]):
     allow_policy_system_prompt: Unset | bool = UNSET
     allow_policy_regex: Unset | bool = UNSET
     allow_provider_plugins: Unset | bool = UNSET
+    allow_subscription_providers: Unset | bool = UNSET
     allow_tenant_subscription_plugin_approval: Unset | bool = UNSET
     provider_plugin_allowed_specs: Unset | list[str] = UNSET
     body_capture_max_bytes: Unset | int = UNSET
@@ -7477,6 +7564,7 @@ class ModelGatewaySettingsUpdate(_ExtraModel[Any]):
     allow_policy_system_prompt: Unset | bool = UNSET
     allow_policy_regex: Unset | bool = UNSET
     allow_provider_plugins: Unset | bool = UNSET
+    allow_subscription_providers: Unset | bool = UNSET
     allow_tenant_subscription_plugin_approval: Unset | bool = UNSET
     provider_plugin_allowed_specs: Unset | list[str] = UNSET
     body_capture_max_bytes: Unset | int = UNSET
@@ -9581,6 +9669,14 @@ class StartEvalRunRequest(_ExtraModel[Any]):
 
 
 @define
+class StartModelGatewayDeviceSigninRequest(_ExtraModel[Any]):
+    tos_accepted: bool
+    flow_kind: Unset | StartModelGatewayDeviceSigninRequestFlowKind = UNSET
+    enterprise_host: Unset | str = UNSET
+    account_label: Unset | str = UNSET
+
+
+@define
 class StartProviderPluginOAuthRequest(_ExtraModel[Any]):
     method_index: Unset | int = UNSET
     inputs: Unset | StartProviderPluginOAuthRequestInputs = UNSET
@@ -9632,6 +9728,27 @@ class SubscriptionPluginApproval(_ExtraModel[Any]):
     tos_ack: bool
     tos_ack_actor: Unset | str = UNSET
     approved_at: Unset | datetime.datetime = UNSET
+
+
+@define
+class SubscriptionQuotaSnapshot(_ExtraModel[Any]):
+    plan_type: Unset | str = UNSET
+    has_credits: Unset | bool = UNSET
+    observed_at: Unset | datetime.datetime = UNSET
+    windows: Unset | list[SubscriptionQuotaWindow] = UNSET
+
+
+@define
+class SubscriptionQuotaWindow(_ExtraModel[Any]):
+    name: str
+    used_percent: float
+    window_seconds: Unset | int = UNSET
+    resets_at: Unset | datetime.datetime = UNSET
+    unlimited: Unset | bool = UNSET
+    has_credits: Unset | bool = UNSET
+    aside: Unset | bool = UNSET
+    remaining: Unset | int = UNSET
+    entitlement: Unset | int = UNSET
 
 
 @define
@@ -9950,6 +10067,7 @@ class TenantSecurityPolicy(_ExtraModel[Any]):
     model_gateway_policy_system_prompt: Unset | bool = UNSET
     model_gateway_policy_regex: Unset | bool = UNSET
     model_gateway_provider_plugins: Unset | bool = UNSET
+    model_gateway_subscription_providers: Unset | bool = UNSET
     subscription_plugin_approvals: Unset | list[SubscriptionPluginApproval] = UNSET
     skill_scan_high_action: Unset | TenantSecurityPolicySkillScanHighAction = UNSET
     mcp_stdio_scan_high_action: Unset | TenantSecurityPolicyMcpStdioScanHighAction = UNSET
@@ -10166,6 +10284,8 @@ class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
     effort_rounding: Unset | UpdateModelGatewayProviderRequestEffortRounding = UNSET
     price_rate: Unset | float = UNSET
     count_free: Unset | bool = UNSET
+    use_first: Unset | bool = UNSET
+    no_stand_in: Unset | bool = UNSET
     reconcile_quota_per_unit: Unset | bool = UNSET
     reconcile_scope: Unset | UpdateModelGatewayProviderRequestReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
@@ -10533,6 +10653,7 @@ __all__ = [
     "ClusterRuntimeClass",
     "ClusterStorageClass",
     "CompleteEvalTrialRequest",
+    "CompleteModelGatewayDeviceSigninCallbackRequest",
     "ConnectResponse",
     "CreateAgentPluginRequest",
     "CreateAgentPluginRequestAgent",
@@ -10922,6 +11043,7 @@ __all__ = [
     "LlmUsageRequest",
     "LlmUsageRequestApp",
     "LlmUsageRequestClientProtocol",
+    "LlmUsageRequestCostStatus",
     "LlmUsageRequestErrorClass",
     "LlmUsageRequestList",
     "LlmUsageRequestProtocolPath",
@@ -10997,6 +11119,10 @@ __all__ = [
     "ModelGatewayConnectionTestResultErrorClass",
     "ModelGatewayD129Gates",
     "ModelGatewayDefaultModels",
+    "ModelGatewayDeviceSignin",
+    "ModelGatewayDeviceSigninFlowKind",
+    "ModelGatewayDeviceSigninStatus",
+    "ModelGatewayDeviceSigninUpstreamProvider",
     "ModelGatewayEndpoints",
     "ModelGatewayExternalAccounts",
     "ModelGatewayExternalPricing",
@@ -11479,6 +11605,8 @@ __all__ = [
     "SnapshotType",
     "StartEvalRunRequest",
     "StartEvalRunRequestVerdictMode",
+    "StartModelGatewayDeviceSigninRequest",
+    "StartModelGatewayDeviceSigninRequestFlowKind",
     "StartProviderPluginOAuthRequest",
     "StartProviderPluginOAuthRequestInputs",
     "StartProviderPluginOAuthResponse",
@@ -11491,6 +11619,8 @@ __all__ = [
     "SubagentScope",
     "SubagentStatus",
     "SubscriptionPluginApproval",
+    "SubscriptionQuotaSnapshot",
+    "SubscriptionQuotaWindow",
     "SyncBackendCostsRequest",
     "SystemComponentStatus",
     "SystemSettings",

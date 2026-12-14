@@ -61,11 +61,15 @@ const (
 
 	CodeAddressNotAllowed Code = "ADDRESS_NOT_ALLOWED"
 
-	CodeSkillScanBlocked          Code = "SKILL_SCAN_BLOCKED"
-	CodeMCPScanBlocked            Code = "MCP_SCAN_BLOCKED"
-	CodeProviderPluginNotAllowed  Code = "PROVIDER_PLUGIN_NOT_ALLOWED"
-	CodeEphemeralActionNotAllowed Code = "EPHEMERAL_ACTION_NOT_ALLOWED"
-	CodeDataCleanupRequired       Code = "DATA_CLEANUP_REQUIRED"
+	CodeSkillScanBlocked               Code = "SKILL_SCAN_BLOCKED"
+	CodeMCPScanBlocked                 Code = "MCP_SCAN_BLOCKED"
+	CodeProviderPluginNotAllowed       Code = "PROVIDER_PLUGIN_NOT_ALLOWED"
+	CodeSubscriptionProviderNotAllowed Code = "SUBSCRIPTION_PROVIDER_NOT_ALLOWED"
+	CodeDeviceSigninExpired            Code = "DEVICE_SIGNIN_EXPIRED"
+	CodeDeviceSigninUnavailable        Code = "DEVICE_SIGNIN_UNAVAILABLE"
+	CodeUpstreamAccountRevoked         Code = "UPSTREAM_ACCOUNT_REVOKED"
+	CodeEphemeralActionNotAllowed      Code = "EPHEMERAL_ACTION_NOT_ALLOWED"
+	CodeDataCleanupRequired            Code = "DATA_CLEANUP_REQUIRED"
 )
 
 var statusByCode = map[Code]int{
@@ -115,12 +119,17 @@ var statusByCode = map[Code]int{
 	CodeImageApprovalRequired:   http.StatusConflict,
 	CodeAddressNotAllowed:       http.StatusBadRequest,
 	// 部署配置不满足：重试不会成功，所以不用 503。
-	CodeObjectStorageNotConfigured: http.StatusConflict,
-	CodeSkillScanBlocked:           http.StatusConflict,
-	CodeMCPScanBlocked:             http.StatusConflict,
-	CodeProviderPluginNotAllowed:   http.StatusForbidden,
-	CodeEphemeralActionNotAllowed:  http.StatusConflict,
-	CodeDataCleanupRequired:        http.StatusConflict,
+	CodeObjectStorageNotConfigured:     http.StatusConflict,
+	CodeSkillScanBlocked:               http.StatusConflict,
+	CodeMCPScanBlocked:                 http.StatusConflict,
+	CodeProviderPluginNotAllowed:       http.StatusForbidden,
+	CodeSubscriptionProviderNotAllowed: http.StatusForbidden,
+	CodeDeviceSigninExpired:            http.StatusGone,
+	CodeDeviceSigninUnavailable:        http.StatusServiceUnavailable,
+	// 上游订阅令牌被吊销返回 409 而非 401，避免触发 Admin Web 会话过期登出。
+	CodeUpstreamAccountRevoked:    http.StatusConflict,
+	CodeEphemeralActionNotAllowed: http.StatusConflict,
+	CodeDataCleanupRequired:       http.StatusConflict,
 }
 
 type Error struct {

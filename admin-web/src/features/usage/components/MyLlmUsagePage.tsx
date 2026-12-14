@@ -256,6 +256,15 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
                 },
               ]
             : []),
+          ...(totalCost && (totalCost.subscription_request_count ?? 0) > 0
+            ? [
+                {
+                  key: "subscription",
+                  label: t("llmUsage:cost.subscription"),
+                  value: formatNumber(totalCost.subscription_request_count ?? 0, locale),
+                },
+              ]
+            : []),
         ]
       : [];
 
@@ -358,7 +367,15 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
       header: t("llmUsage:requests.columns.cost"),
       meta: right(t("llmUsage:requests.columns.cost")),
       cell: ({ row }) =>
-        row.original.cost_usd ? formatCurrency(row.original.cost_usd, locale) : dash,
+        row.original.cost_status === "subscription" ? (
+          <Badge variant="secondary" className="text-[11px] font-normal">
+            {t("llmUsage:cost.subscriptionBadge")}
+          </Badge>
+        ) : row.original.cost_usd ? (
+          formatCurrency(row.original.cost_usd, locale)
+        ) : (
+          dash
+        ),
     },
     {
       id: "speed",

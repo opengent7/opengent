@@ -52,4 +52,8 @@ const (
 	CodeProviderPluginNotAllowed          = "PROVIDER_PLUGIN_NOT_ALLOWED"
 	CodeEphemeralActionNotAllowed         = "EPHEMERAL_ACTION_NOT_ALLOWED"
 	CodeDataCleanupRequired               = "DATA_CLEANUP_REQUIRED"
+	CodeSubscriptionProviderNotAllowed    = "SUBSCRIPTION_PROVIDER_NOT_ALLOWED"
+	CodeDeviceSigninExpired               = "DEVICE_SIGNIN_EXPIRED"
+	CodeDeviceSigninUnavailable           = "DEVICE_SIGNIN_UNAVAILABLE"
+	CodeUpstreamAccountRevoked            = "UPSTREAM_ACCOUNT_REVOKED"
 )

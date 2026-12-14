@@ -184,6 +184,7 @@ type Controller struct {
 	nodeSettings             NodeSettingsSyncer
 	usage                    UsageRoller
 	modelSync                ModelSyncSweeper
+	subscriptionSweeper      SubscriptionSweeper
 	providerTests            ModelProviderTestSweeper
 	backendCosts             BackendCostSweeper
 	modelGatewayOps          ModelGatewayOperator
@@ -206,6 +207,14 @@ type Controller struct {
 type ModelSyncSweeper interface {
 	SweepModelSync(ctx context.Context, now time.Time) error
 }
+
+type SubscriptionSweeper interface {
+	SweepSubscriptionSignins(ctx context.Context) error
+	SweepSubscriptionTokenRefreshes(ctx context.Context) error
+	SweepSubscriptionQuotaRefreshes(ctx context.Context) error
+}
+
+func (c *Controller) SetSubscriptionSweeper(s SubscriptionSweeper) { c.subscriptionSweeper = s }
 
 type ModelGatewayOperator interface {
 	AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error

@@ -88,16 +88,19 @@ func (Credential) MarshalJSON() ([]byte, error) { return []byte(`"` + redacted +
 
 // 由 Host 注入；插件不得自行查找配置或凭据。
 type Upstream struct {
-	TenantID         string
-	AccountID        string
-	BaseURL          *url.URL
-	Protocol         wire.Protocol
-	Model            string
-	Credential       Credential
-	PathStyle        string
-	ModelsURL        *url.URL
-	UpstreamProvider string
-	CloudConfig      domain.UpstreamCloudConfig
+	TenantID           string
+	AccountID          string
+	BaseURL            *url.URL
+	Protocol           wire.Protocol
+	Model              string
+	Credential         Credential
+	PathStyle          string
+	ModelsURL          *url.URL
+	UpstreamProvider   string
+	CloudConfig        domain.UpstreamCloudConfig
+	ExternalAccountRef string
+	TokenVersion       int64
+	PlanType           string
 	// 跨协议等距推理强度取舍：true 取较低，false 取较高；直通不改写。
 	EffortRoundDown bool
 	// Magpie 插件 OAuth 刷新后回写加密凭据的可选回调（仅运行时内存回调，严禁序列化）。
@@ -131,9 +134,11 @@ type CallResult struct {
 	Complete     bool
 	StreamFailed bool
 	// Wrote 表示已经向客户端写出了字节：此后 Host 不能再切换上游。
-	Wrote          bool
-	FirstContentAt time.Time
-	BackendTraceID string
+	Wrote                 bool
+	FirstContentAt        time.Time
+	BackendTraceID        string
+	ObservedQuota         []domain.SubscriptionQuotaWindow
+	ObservedCreditsActive *bool
 }
 
 type HealthStatus string

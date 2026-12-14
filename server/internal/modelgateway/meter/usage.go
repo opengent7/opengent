@@ -267,7 +267,7 @@ func responsesStopReason(status string, inc *responsesIncompleteDetails, output 
 		switch inc.Reason {
 		case "max_output_tokens":
 			return "max_output_tokens"
-		case "content_filter":
+		case "content_filter", "content-filter":
 			return "content_filter"
 		}
 	}

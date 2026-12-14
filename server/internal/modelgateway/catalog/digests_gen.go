@@ -7,7 +7,7 @@ var builtDigests = map[string]string{
 	"cliproxyapi": "sha256:d55fd15b4add5012e003f290da28899ea3ba75b2e7a6891b2eaa8b66e547d8b5",
 	"litellm":     "sha256:b8a1e7f50ae9a70f9b506e5ea3febfced4eb8cb19778040de17fbaf34f7b74d8",
 	"new-api":     "sha256:ff717dfe9d54a3b15c007681a47f777f48a2b3e90daa05eb767ce8719a58720e",
-	"opengent":    "sha256:30636a40de2e85c758280a8cbe2200a6da63314d635a8d634d56131b307794a4",
+	"opengent":    "sha256:3f4348d4582a8ae1027f9ca43940e1cfda6eedcb0b475647ce41191929d3acb5",
 	"replay":      "sha256:57b64de0fbc32f9e62a870c3518c7fb9122b79a37a7b655195e202ef3ec657b2",
 	"sub2api":     "sha256:854ec2904bda3f2f2167a611d1a359a3313158c14fe7a074ac7647be56d86411",
 }

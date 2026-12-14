@@ -44,6 +44,8 @@ const (
 	UpstreamVertex           = "vertex"
 	UpstreamAzure            = "azure"
 	UpstreamMagpiePlugin     = "magpie_plugin"
+	UpstreamChatGPT          = "chatgpt"
+	UpstreamCopilot          = "copilot"
 
 	AWSAuthModeSigV4  = "sigv4"
 	AWSAuthModeBearer = "bearer"
@@ -80,9 +82,19 @@ const (
 	AccountAuthDeviceCode        = "device_code"
 	AccountAuthServiceToken      = "service_token"
 
-	AccountStatusActive   = "active"
-	AccountStatusDisabled = "disabled"
-	AccountStatusError    = "error"
+	AccountStatusActive      = "active"
+	AccountStatusDisabled    = "disabled"
+	AccountStatusPendingAuth = "pending_authorization"
+	AccountStatusError       = "error"
+
+	SigninFlowDeviceCode = "device_code"
+	SigninFlowOAuthPKCE  = "oauth_pkce"
+
+	SigninStatusWaiting   = "waiting"
+	SigninStatusCompleted = "completed"
+	SigninStatusExpired   = "expired"
+	SigninStatusFailed    = "failed"
+	SigninStatusCancelled = "cancelled"
 )
 
 const (
@@ -94,12 +106,16 @@ const (
 
 const (
 	RouteStrategyOrder             = "order"
+	RouteStrategySmart             = "smart"
 	RouteStrategyWeighted          = "weighted"
 	RouteStrategyRotate            = "rotate"
 	RouteStrategyLeastUsed         = "least_used"
+	RouteStrategyPace              = "pace"
+	RouteStrategyPaceDrain         = "pace_drain"
 	RouteStrategyFastest           = "fastest"
 	RouteStrategyCheapest          = "cheapest"
 	RouteStrategyFreeFirst         = "free_first"
+	RouteStrategyFreeExpiring      = "free_expiring"
 	RouteStrategyFreeCheapest      = "free_cheapest"
 	RouteStrategySmallContextFirst = "small_context_first"
 	RouteStrategyDrain             = "drain"
@@ -131,6 +147,7 @@ const (
 const (
 	SecretPurposeGeneral            = "general"
 	SecretPurposeUpstreamCredential = "upstream_credential"
+	SecretPurposeUpstreamOAuth      = "upstream_oauth"
 	SecretPurposeBackendInference   = "backend_inference"
 	SecretPurposeBackendManagement  = "backend_management"
 )
@@ -399,6 +416,79 @@ func IsMagpiePluginProvider(upstreamProvider string) bool {
 	return upstreamProvider == UpstreamMagpiePlugin
 }
 
+// IsSubscriptionUpstreamProvider returns true for native OAuth/Device-Code subscription upstreams (ChatGPT / Copilot).
+func IsSubscriptionUpstreamProvider(upstreamProvider string) bool {
+	return upstreamProvider == UpstreamChatGPT || upstreamProvider == UpstreamCopilot
+}
+
+// SubscriptionQuotaWindow represents a single rolling allowance window reported by a subscription upstream.
+type SubscriptionQuotaWindow struct {
+	Name          string  `json:"name"`
+	UsedPercent   float64 `json:"used_percent"`
+	WindowSeconds int64   `json:"window_seconds,omitempty"`
+	ResetsAt      string  `json:"resets_at,omitempty"`
+	Unlimited     bool    `json:"unlimited,omitempty"`
+	HasCredits    bool    `json:"has_credits,omitempty"`
+	Aside         bool    `json:"aside,omitempty"`
+	Remaining     *int64  `json:"remaining,omitempty"`
+	Entitlement   *int64  `json:"entitlement,omitempty"`
+}
+
+// SubscriptionQuotaSnapshot is stored as JSONB in model_gateway_accounts.quota_snapshot.
+type SubscriptionQuotaSnapshot struct {
+	PlanType   string                    `json:"plan_type,omitempty"`
+	HasCredits bool                      `json:"has_credits,omitempty"`
+	ObservedAt string                    `json:"observed_at,omitempty"`
+	Windows    []SubscriptionQuotaWindow `json:"windows,omitempty"`
+}
+
+// ParseSubscriptionQuotaSnapshot parses model_gateway_accounts.quota_snapshot JSONB leniently.
+func ParseSubscriptionQuotaSnapshot(raw []byte) *SubscriptionQuotaSnapshot {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var snap SubscriptionQuotaSnapshot
+	if err := json.Unmarshal(trimmed, &snap); err != nil {
+		return nil
+	}
+	if snap.PlanType == "" && len(snap.Windows) == 0 && !snap.HasCredits && snap.ObservedAt == "" {
+		return nil
+	}
+	return &snap
+}
+
+// MaskEmailAddress masks an email or account handle for safe display as a default account_label.
+func MaskEmailAddress(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	local, domainPart, hasAt := strings.Cut(s, "@")
+	if !hasAt {
+		r := []rune(s)
+		if len(r) <= 2 {
+			return s
+		}
+		return string(r[:1]) + "***" + string(r[len(r)-1:])
+	}
+	lr := []rune(local)
+	maskedLocal := "***"
+	if len(lr) >= 1 {
+		maskedLocal = string(lr[:1]) + "***"
+	}
+	host, tld, hasDot := strings.Cut(domainPart, ".")
+	if !hasDot {
+		return maskedLocal + "@" + domainPart
+	}
+	hr := []rune(host)
+	maskedHost := "***"
+	if len(hr) >= 1 {
+		maskedHost = string(hr[:1]) + "***"
+	}
+	return maskedLocal + "@" + maskedHost + "." + tld
+}
+
 type GatewayProviderSpec struct {
 	PluginKey, Name, Conversion         string
 	UpstreamProvider, UpstreamBaseURL   string
@@ -480,6 +570,16 @@ func OfficialProviderURL(upstreamProvider, protocol string) (ResolvedProviderURL
 		}
 		if protocol == GatewayProtocolChat {
 			return ResolvedProviderURL{Raw: "https://generativelanguage.googleapis.com/v1beta/openai", PathStyle: GatewayPathStyleVersioned}, true
+		}
+	case UpstreamChatGPT:
+		// ChatGPT Codex backend speaks Responses natively; other client protocols translate to Responses.
+		if protocol == GatewayProtocolResponses || protocol == "" {
+			return ResolvedProviderURL{Raw: "https://chatgpt.com/backend-api/codex", PathStyle: GatewayPathStyleVersioned}, true
+		}
+	case UpstreamCopilot:
+		switch protocol {
+		case GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic, "":
+			return ResolvedProviderURL{Raw: "https://api.githubcopilot.com", PathStyle: GatewayPathStyleVersioned}, true
 		}
 	}
 	return ResolvedProviderURL{}, false
@@ -847,9 +947,20 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 			s.UpstreamProvider = UpstreamOpenAICompatible
 		}
 		switch s.UpstreamProvider {
-		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible, UpstreamBedrock, UpstreamVertex, UpstreamAzure, UpstreamMagpiePlugin:
+		case UpstreamAnthropic, UpstreamOpenAI, UpstreamGemini, UpstreamOpenAICompatible, UpstreamBedrock, UpstreamVertex, UpstreamAzure, UpstreamMagpiePlugin, UpstreamChatGPT, UpstreamCopilot:
 		default:
-			return s, "", gatewayErr("upstream_provider", "must be anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure or magpie_plugin")
+			return s, "", gatewayErr("upstream_provider", "must be anthropic, openai, gemini, openai_compatible, bedrock, vertex, azure, magpie_plugin, chatgpt or copilot")
+		}
+		if IsSubscriptionUpstreamProvider(s.UpstreamProvider) {
+			if s.UpstreamBaseURL != "" || s.HasProtocolBaseURLs() || s.ModelsURL != "" {
+				return s, "", gatewayErr("upstream_base_url", "subscription upstreams use fixed official endpoints and do not accept custom URLs")
+			}
+			if s.UpstreamProvider == UpstreamChatGPT && s.BaseAPI == "" {
+				s.BaseAPI = GatewayProtocolResponses
+			}
+			if s.UpstreamProvider == UpstreamCopilot && s.BaseAPI == "" {
+				s.BaseAPI = GatewayProtocolChat
+			}
 		}
 		cfg, cfgErr := s.UpstreamConfig.Normalize(s.UpstreamProvider)
 		if cfgErr != nil {
@@ -1233,10 +1344,11 @@ func NormalizeRouteMembers(members []RouteMember) ([]RouteMember, error) {
 
 func ValidateRouteStrategy(s string) error {
 	switch s {
-	case RouteStrategyOrder, RouteStrategyWeighted, RouteStrategyRotate,
-		RouteStrategyLeastUsed, RouteStrategyFastest, RouteStrategyCheapest,
-		RouteStrategyFreeFirst, RouteStrategyFreeCheapest, RouteStrategySmallContextFirst,
-		RouteStrategyDrain, RouteStrategyManual:
+	case RouteStrategyOrder, RouteStrategySmart, RouteStrategyWeighted, RouteStrategyRotate,
+		RouteStrategyLeastUsed, RouteStrategyPace, RouteStrategyPaceDrain,
+		RouteStrategyFastest, RouteStrategyCheapest,
+		RouteStrategyFreeFirst, RouteStrategyFreeExpiring, RouteStrategyFreeCheapest,
+		RouteStrategySmallContextFirst, RouteStrategyDrain, RouteStrategyManual:
 		return nil
 	}
 	return gatewayErr("strategy", "must be a supported routing strategy")

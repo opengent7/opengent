@@ -71,7 +71,7 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 			}
 			checkPublicHTTPSURL(t, label+"."+ep.name, ep.val)
 		}
-		if chat == "" && resp == "" && anth == "" && gem == "" {
+		if chat == "" && resp == "" && anth == "" && gem == "" && !IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
 			t.Fatalf("%s must define at least one protocol base URL", label)
 		}
 	}
@@ -99,7 +99,7 @@ func TestGatewayPresetsCatalogValid(t *testing.T) {
 			t.Fatalf("duplicate or empty preset id %q", p.ID)
 		}
 		seenIDs[p.ID] = true
-		if p.Category != PresetCategoryVendor && p.Category != PresetCategoryRelay {
+		if p.Category != PresetCategoryVendor && p.Category != PresetCategoryRelay && p.Category != PresetCategorySubscription {
 			t.Fatalf("preset %s invalid category %q", p.ID, p.Category)
 		}
 		if p.RegionLabel != "" && p.RegionLabel != PresetRegionLabelRegion && p.RegionLabel != PresetRegionLabelPlan {

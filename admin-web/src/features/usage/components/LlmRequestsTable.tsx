@@ -251,9 +251,16 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       meta: right(t("requests.columns.cost")),
       cell: ({ row: { original: r } }) => {
         const failover = r.failover_usage?.cost_usd;
+        const isSubscription = r.cost_status === "subscription";
         return (
           <div className="flex flex-col items-end gap-0.5">
-            <span>{r.cost_usd ? formatCurrency(r.cost_usd, locale) : dash}</span>
+            {isSubscription ? (
+              <Badge variant="secondary" className="text-[11px] font-normal">
+                {t("cost.subscriptionBadge")}
+              </Badge>
+            ) : (
+              <span>{r.cost_usd ? formatCurrency(r.cost_usd, locale) : dash}</span>
+            )}
             {failover ? (
               <span className="text-xs text-muted-foreground">
                 {t("requests.failoverCost", { amount: formatCurrency(failover, locale) })}

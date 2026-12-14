@@ -20,6 +20,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
 	"github.com/opengent7/opengent/server/internal/modelgateway/meter"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native/chatgpt"
+	"github.com/opengent7/opengent/server/internal/modelgateway/native/copilot"
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
 	mgpolicy "github.com/opengent7/opengent/server/internal/modelgateway/policy"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
@@ -96,6 +98,7 @@ type ModelAttemptUsage struct {
 	WebSearchRequests                 int64
 	StopReason                        string
 	Price                             *ModelPriceSnapshot
+	IsSubscription                    bool
 }
 
 type ModelAlertEmitter interface {
@@ -150,6 +153,9 @@ type ModelGateway struct {
 	Alerts                 ModelAlertEmitter
 	MagpiePlugins          *magpieplugin.Manager
 	CredentialUpdater      ModelCredentialUpdater
+	SubscriptionOps        SubscriptionAccountOps
+	ChatGPTEndpoints       chatgpt.Endpoints
+	CopilotEndpoints       copilot.Endpoints
 	SessionHMACKey         []byte
 	ProbeClient            *http.Client
 	SavedNativeProbeClient *http.Client
@@ -232,6 +238,7 @@ type ModelRoute struct {
 	FirstTokenTimeoutSec  int32
 	PatienceSec           int32
 	AccountLimits         map[string]domain.AccountLimits
+	AccountMeta           map[string]AccountRouteMeta
 	Prices                []*ModelPriceSnapshot
 	Skipped               []SkippedMember
 	LoopGuard             bool
@@ -878,13 +885,18 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	bindCaller := mc.continuationCaller()
 
 	var (
-		last         modelgateway.CallResult
-		lastUsage    *ModelAttemptUsage
-		lastSent     time.Time
-		called       int
-		lastCalled   route.Candidate
-		notPersisted bool
-		failedCands  []route.Candidate
+		last               modelgateway.CallResult
+		lastUsage          *ModelAttemptUsage
+		lastSent           time.Time
+		called             int
+		lastCalled         route.Candidate
+		lastSub            bool
+		notPersisted       bool
+		failedCands        []route.Candidate
+		quotaExhaustedRest []struct {
+			cand  route.Candidate
+			until time.Time
+		}
 	)
 	dispatchOpts := route.DispatchOptions{
 		Budget:            budget,
@@ -973,6 +985,24 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		if c.PluginKey == native.PluginKey && resolved.AuthHeader != "" {
 			cred.Header = resolved.AuthHeader
 		}
+		isSubProvider := domain.IsSubscriptionUpstreamProvider(resolved.UpstreamProvider)
+		lastSub = isSubProvider
+		acctMeta := rt.AccountMeta[c.AccountID]
+		if resolved.UpstreamProvider == domain.UpstreamChatGPT && g.SubscriptionOps != nil && c.AccountID != "" &&
+			acctMeta.TokenExpiresAt != nil && !acctMeta.TokenExpiresAt.After(p.now().UTC().Add(5*time.Minute)) {
+			if freshCred, freshMeta, gone, rerr := g.SubscriptionOps.RefreshChatGPTAccountToken(
+				ctx, caller.TenantID, c.ProviderID, c.AccountID, "", chatgpt.RefreshReasonExpiry,
+				func(rctx context.Context, prev chatgpt.Credentials, reason string) (chatgpt.Credentials, bool, error) {
+					return chatgpt.RefreshToken(rctx, g.savedNativeProbeClient(), g.ChatGPTEndpoints, prev, reason, p.now().UTC())
+				},
+			); rerr == nil {
+				cred = freshCred
+				acctMeta = freshMeta
+			} else if gone {
+				g.emitSubscriptionRevokedAlert(ctx, caller.TenantID, c.ProviderID, c.AccountID, p.now().UTC())
+				return false, modelgateway.NewError(modelgateway.ErrorAuth, http.StatusUnauthorized, nil)
+			}
+		}
 		callBody := reqBody
 		if isInferencePath && c.ReasoningEffort != "" && !contentAppliedEffort && !continuation {
 			if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, c.ReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {
@@ -1008,19 +1038,83 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				}
 			}
 		}
-		res, err := plugin.Call(ctx, modelgateway.CallRequest{
-			Upstream: modelgateway.Upstream{
-				TenantID: caller.TenantID, AccountID: c.AccountID,
-				BaseURL: resolved.URL, PathStyle: resolved.PathStyle, Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
-				UpstreamProvider: resolved.UpstreamProvider, CloudConfig: resolved.CloudConfig,
-				EffortRoundDown:     c.EffortRoundDown,
-				OnCredentialRefresh: onCredRefresh,
-			},
+		callUp := modelgateway.Upstream{
+			TenantID: caller.TenantID, AccountID: c.AccountID,
+			BaseURL: resolved.URL, PathStyle: resolved.PathStyle, Protocol: upstreamProtocol, Model: c.BackendModel, Credential: cred,
+			UpstreamProvider: resolved.UpstreamProvider, CloudConfig: resolved.CloudConfig,
+			ExternalAccountRef:  acctMeta.ExternalAccountRef,
+			TokenVersion:        acctMeta.TokenVersion,
+			PlanType:            acctMeta.PlanType,
+			EffortRoundDown:     c.EffortRoundDown,
+			OnCredentialRefresh: onCredRefresh,
+		}
+		callReq := modelgateway.CallRequest{
+			Upstream: callUp,
 			Protocol: proto, Method: r.Method, Path: path, Query: r.URL.RawQuery, Header: r.Header, Body: callBody, Meta: meta,
 			RequestID: attempt.RequestID, AttemptID: attempt.AttemptID, LoopGuard: rt.LoopGuard,
 			StreamContinuation: rt.StreamContinuation, FirstTokenTimeout: firstTokenTimeout,
 			EchoUpstreamError: rt.D129.UpstreamErrorEcho,
-		}, dst)
+		}
+		res, err := plugin.Call(ctx, callReq, dst)
+		// Single forced refresh + retry on ChatGPT 401 token_expired before any response bytes were written.
+		if err != nil && !res.Wrote && resolved.UpstreamProvider == domain.UpstreamChatGPT &&
+			modelgateway.IsTokenExpired(err) && g.SubscriptionOps != nil && c.AccountID != "" {
+			staleAccess := ""
+			if parsed, perr := chatgpt.ParseCredentials(cred.Value); perr == nil {
+				staleAccess = parsed.AccessToken
+			}
+			freshCred, freshMeta, gone, rerr := g.SubscriptionOps.RefreshChatGPTAccountToken(
+				ctx, caller.TenantID, c.ProviderID, c.AccountID, staleAccess, chatgpt.RefreshReasonRecovery,
+				func(rctx context.Context, prev chatgpt.Credentials, reason string) (chatgpt.Credentials, bool, error) {
+					return chatgpt.RefreshToken(rctx, g.savedNativeProbeClient(), g.ChatGPTEndpoints, prev, reason, p.now().UTC())
+				},
+			)
+			if rerr == nil {
+				callReq.Upstream.Credential = freshCred
+				callReq.Upstream.ExternalAccountRef = freshMeta.ExternalAccountRef
+				callReq.Upstream.TokenVersion = freshMeta.TokenVersion
+				callReq.Upstream.PlanType = freshMeta.PlanType
+				res, err = plugin.Call(ctx, callReq, dst)
+			} else if gone {
+				g.emitSubscriptionRevokedAlert(ctx, caller.TenantID, c.ProviderID, c.AccountID, p.now().UTC())
+			}
+		}
+		if err != nil && isSubProvider && modelgateway.IsTokenRevoked(err) && g.SubscriptionOps != nil && c.AccountID != "" {
+			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = g.SubscriptionOps.MarkSubscriptionAccountRevoked(rctx, caller.TenantID, c.ProviderID, c.AccountID, string(errs.CodeUpstreamAccountRevoked))
+			rcancel()
+			g.emitSubscriptionRevokedAlert(ctx, caller.TenantID, c.ProviderID, c.AccountID, p.now().UTC())
+		}
+		if len(res.ObservedQuota) > 0 && isSubProvider && c.AccountID != "" {
+			now := p.now().UTC()
+			for _, w := range res.ObservedQuota {
+				if w.UsedPercent >= 100 && !w.HasCredits && !w.Unlimited && !w.Aside && w.ResetsAt != "" {
+					if resetAt, perr := time.Parse(time.RFC3339, w.ResetsAt); perr == nil && resetAt.After(now) {
+						// Record to apply after DispatchWithOptions so Served(c) on a 200 response does not clear it.
+						quotaExhaustedRest = append(quotaExhaustedRest, struct {
+							cand  route.Candidate
+							until time.Time
+						}{cand: c, until: resetAt})
+					}
+				}
+			}
+			if g.SubscriptionOps != nil {
+				tid, pid, aid := caller.TenantID, c.ProviderID, c.AccountID
+				wins := slices.Clone(res.ObservedQuota)
+				var credsPtr *bool
+				if res.ObservedCreditsActive != nil {
+					v := *res.ObservedCreditsActive
+					credsPtr = &v
+				}
+				ops := g.SubscriptionOps
+				baseCtx := context.WithoutCancel(ctx)
+				go func() {
+					qctx, qcancel := context.WithTimeout(baseCtx, 5*time.Second)
+					defer qcancel()
+					_ = ops.MergeSubscriptionObservedQuota(qctx, tid, pid, aid, wins, credsPtr, now)
+				}()
+			}
+		}
 		if piiRW != nil && res.Wrote {
 			if ferr := piiRW.Finish(); ferr != nil && err == nil {
 				err = modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, ferr)
@@ -1033,7 +1127,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		if g.Attempts != nil {
 			rec.gateway.FinalAttempt = attemptResult(attempt, res, err, sent, cw.first, p.now())
 			lastUsage = attemptUsage(res)
-			if c.Member < len(rt.Prices) {
+			lastUsage.IsSubscription = isSubProvider
+			if !isSubProvider && c.Member < len(rt.Prices) {
 				lastUsage.Price = rt.Prices[c.Member]
 			}
 		}
@@ -1042,6 +1137,9 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		return res.Wrote, err
 	})
+	for _, qr := range quotaExhaustedRest {
+		state.RestUntil(qr.cand, modelgateway.ErrorRateLimited, qr.until, "subscription_quota_exhausted")
+	}
 	if g.Alerts != nil {
 		for _, fc := range failedCands {
 			if _, resting := state.RestOf(fc); resting {
@@ -1070,7 +1168,8 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	switch {
 	case called > 0:
 		rec.gateway.ProviderID, rec.gateway.AccountID = lastCalled.ProviderID, lastCalled.AccountID
-		if lastCalled.Member < len(rt.Prices) {
+		rec.gateway.IsSubscription = lastSub
+		if !lastSub && lastCalled.Member < len(rt.Prices) {
 			rec.gateway.Price = rt.Prices[lastCalled.Member]
 		}
 	case out.Tried > 0 && !notPersisted:
@@ -1169,7 +1268,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	if g.Budget != nil {
 		totalTokens := rec.gateway.InputTokens + rec.gateway.OutputTokens + rec.gateway.CacheReadTokens + rec.gateway.CacheWriteTokens
 		var spentUSD float64
-		if rec.gateway.Price != nil {
+		if !rec.gateway.IsSubscription && rec.gateway.Price != nil {
 			if c, cerr := domain.EstimateLLMCost(&rec.gateway.Price.Price, rec.gateway.UsageStatus, domain.LLMTokens{
 				Input:        rec.gateway.InputTokens,
 				Output:       rec.gateway.OutputTokens,

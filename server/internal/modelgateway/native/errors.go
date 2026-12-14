@@ -88,12 +88,6 @@ func ScrubErrorDetail(body []byte) string {
 	return text
 }
 
-// Privacy invariant: classifies >=400 body in memory only, wipes body with clear(), never echoes or logs it unless D-129 echo is explicitly opted in.
-func upstreamErrorWithEcho(res *http.Response, clk clock.Clock, echo bool) *modelgateway.Error {
-	body, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
-	return classifyBodyErrorWithEcho(res.StatusCode, body, res.Header.Get("Retry-After"), clk, echo)
-}
-
 func classifyBodyError(status int, body []byte, retryHdr string, clk clock.Clock) *modelgateway.Error {
 	return classifyBodyErrorWithEcho(status, body, retryHdr, clk, false)
 }
@@ -228,7 +222,7 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 			return modelgateway.ErrorRateLimited, true, true, namedStatus
 		case "model_overloaded", "model_unavailable", "no_available_channel":
 			return modelgateway.ErrorUpstreamHTTP, true, false, namedStatus
-		case "overloaded_error", "server_error", "api_error", "service_unavailable", "unavailable":
+		case "overloaded_error", "server_error", "api_error", "service_unavailable", "unavailable", "100041":
 			if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
 				return modelgateway.ErrorUpstreamHTTP, isModelScopedMessage(parsed.message), false, namedStatus
 			}
@@ -247,8 +241,15 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 		"account suspended", "account has been suspended", "account deactivated",
 		"account disabled", "account restricted", "organization has been disabled",
 		"invalid api key", "incorrect api key", "authentication failed",
+		"token_revoked", "invalidated oauth token", "refresh_token_reused",
 	):
 		return modelgateway.ErrorAuth, false, false, namedStatus
+	case isConcurrentLimitMessage(msg):
+		// Concurrent request caps (403/429) are transient rate limits, never permanent quota exhaustion (Magpie bc3482a).
+		return modelgateway.ErrorRateLimited, modelScoped, false, namedStatus
+	case isHighDemandMessage(msg) && !isQuotaExhaustedMessage(msg):
+		// Vendor "high demand" refusals rest briefly as overload rather than out-of-credit (Magpie e4ccb33).
+		return modelgateway.ErrorUpstreamHTTP, modelScoped, false, namedStatus
 	case isQuotaExhaustedMessage(msg):
 		return modelgateway.ErrorRateLimited, modelScoped, true, namedStatus
 	case containsAny(msg,
@@ -264,12 +265,33 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 	case containsAny(msg,
 		"overloaded", "temporarily unavailable", "service unavailable",
 		"bad gateway", "try again later", "upstream timed out",
+		"content safety", "safety screening",
 	):
 		if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
 			return modelgateway.ErrorUpstreamHTTP, modelScoped, false, namedStatus
 		}
 	}
 	return class, modelScoped, quotaExhausted, namedStatus
+}
+
+func isConcurrentLimitMessage(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	return containsAny(msg,
+		"concurrent request", "concurrency limit", "too many concurrent",
+		"maximum concurrent", "max concurrent", "并发数超限", "并发请求超限",
+	)
+}
+
+func isHighDemandMessage(msg string) bool {
+	if msg == "" {
+		return false
+	}
+	return containsAny(msg,
+		"high demand", "experiencing high demand", "currently experiencing high traffic",
+		"demand is currently high", "heavy load",
+	)
 }
 
 func isQuotaExhaustedMessage(msg string) bool {
@@ -280,7 +302,8 @@ func isQuotaExhaustedMessage(msg string) bool {
 	return containsAny(m,
 		"quota exceeded", "insufficient_quota", "insufficient quota",
 		"credit balance is too low", "out of credits", "exceeded your current quota",
-		"billing_error", "insufficient balance", "额度不足", "余额不足",
+		"billing_error", "insufficient balance", "astron points exhausted",
+		"free tier quota exceeded", "额度不足", "余额不足",
 	)
 }
 

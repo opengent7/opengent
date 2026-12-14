@@ -1,7 +1,7 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐 D-133 扩展字段、1h 缓存写阶梯定价与 Gemini 协议，清理旧待确认引用）
+> 最后核对：2026-12-13（同步 D-145 原生订阅费用口径 `cost_status = subscription` 与 `subscription_request_count`）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/gateway/`、`server/internal/nodeagent/`、`server/internal/store/queries/`、`server/internal/store/migrations/`
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
@@ -99,6 +99,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | 情形 | `cost_status` | 金额 |
 | --- | --- | --- |
 | 有价格，`usage_status` 为 `complete` 或 `partial`（`partial` 按已报告的 Token） | `estimated`，`cost_source = catalog_estimate` | 拆分 1h 缓存写子集：`cache_write_1h = min(cache_write_1h_tokens, cache_write_tokens)`，`cache_write_5m = cache_write_tokens - cache_write_1h`；1h 单价优先取 `cache_write_1h_per_mtok`，未配置时回退 `cache_write_per_mtok`。按 `(input×输入价 + output×输出价 + cache_read×缓存读价 + cache_write_5m×普通缓存写价 + cache_write_1h×1h缓存写价) / 1,000,000` 定点计算，保留 12 位小数（四舍五入，半数远离零）；各类 Token 互不包含 |
+| 原生订阅账户（`chatgpt` / `copilot`，D-145）的请求 | `subscription` | 空（不估算美元、不计入美元预算，报表中通过 `subscription_request_count` 与“订阅内”标识单列） |
 | 条目没有价格；用量 `unknown`（失败、流中断未报告用量等）；有缓存读 / 写 Token 但缺少对应价格 | `unpriced` | 空（未知，不是 0），不按输入价格猜测 |
 | 代换路径、没有解析到路由组 | 空 | 空 |
 
@@ -124,7 +125,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | 模型 | `requested_model`、`served_model` | 请求模型；服务模型不同时一并显示。代换路径没有模型 |
 | 新增输入、输出、缓存命中、缓存写、推理、搜索 | `input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_write_tokens`、`cache_write_1h_tokens`、`reasoning_tokens`、`web_search_requests` | 事件的 Token 与工具计数（输入不含缓存读写；`cache_write_1h_tokens` 是 `cache_write_tokens` 的子集）；`usage_status = unknown` 时 Token 省略（界面“—”，不是 0） |
 | 字节与上下文结构 | `bytes_in`、`bytes_out`、`system_bytes`、`tools_bytes`、`messages_bytes`、`session_hash`、`stop_reason`、`stream` | 请求/响应字节数、上下文分段字节计数、匿名会话哈希与流式/停止原因（D-133） |
-| 成本 | `cost_usd` | `cost_status = estimated` 的美元内部估算金额（最多 12 位小数、去掉末尾的 0）；未计价与代换路径省略 |
+| 成本 | `cost_usd`、`cost_status` | `cost_status = estimated` 的美元内部估算金额（最多 12 位小数、去掉末尾的 0）；原生订阅请求 `cost_status = subscription` 且省略 `cost_usd`（界面标“订阅内”）；未计价与代换路径省略 |
 | 速度 | `tokens_per_second` | `output_tokens ÷ ((latency_ms − first_byte_ms) / 1000)`；没有报告输出 Token、输出为 0、没有首字节耗时或首字节之后没有耗时时省略 |
 | 首字 | `first_byte_ms` | 事件的 `first_byte_ms`；旧事件回退到最后一条尝试（`llm_attempts.first_byte_ms`，从该尝试发出算起） |
 | 耗时 | `latency_ms` | 事件总耗时 |
@@ -147,4 +148,4 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | 其他成员 | `403` | — | 本人（可按自己所属的项目筛选），有费用 |
 | 其他租户的成员 | `404` | — | `404` |
 
-费用（`cost`、`total_cost`）统一为 USD：估算金额（十进制字符串，含被替换尝试的估算费用）与有估算费用的请求数（被替换的尝试不计入），另有 `unpriced_request_count`（没有估算费用的请求，费用未知）。`getLlmUsageReport` 与资源 `GET /usage/report` 使用 `page_size`（默认 50，最大 200）、`page_token` 和 `next_page_token` 游标分页（排序同上：按日期分组时按日期升序，其余按请求数降序、相同时按分组键），`totals` 与 `total_cost` 始终按筛选范围全量计算；CSV 第一行是表头并始终全量导出，`avg_latency_ms` 之后是 `attempt_count`，另包含 `estimated_cost_USD` 与 `unpriced_request_count`，模型分组另外包含 `requested_model` 与 `served_model`；显示名做公式注入转义；导出写审计（`exportLlmUsageReport`，参数含日期范围、分组、行数与费用可见性）。
+费用（`cost`、`total_cost`）统一为 USD：估算金额（十进制字符串，含被替换尝试的估算费用）与有估算费用的请求数（被替换的尝试不计入），另有 `subscription_request_count`（原生订阅账户请求数，不计入美元预算也不混入未计价）与 `unpriced_request_count`（没有估算费用的请求，费用未知）。`getLlmUsageReport` 与资源 `GET /usage/report` 使用 `page_size`（默认 50，最大 200）、`page_token` 和 `next_page_token` 游标分页（排序同上：按日期分组时按日期升序，其余按请求数降序、相同时按分组键），`totals` 与 `total_cost` 始终按筛选范围全量计算；CSV 第一行是表头并始终全量导出，`avg_latency_ms` 之后是 `attempt_count`，另包含 `estimated_cost_USD` 与 `unpriced_request_count`，模型分组另外包含 `requested_model` 与 `served_model`；显示名做公式注入转义；导出写审计（`exportLlmUsageReport`，参数含日期范围、分组、行数与费用可见性）。
