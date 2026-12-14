@@ -134,6 +134,7 @@ fi
 detect_args=(--head "$HEAD_REF")
 [ -z "$BASE_REF" ] || detect_args+=(--base "$BASE_REF")
 [ "$USE_MERGE_BASE" -eq 1 ] && detect_args+=(--merge-base)
+auto_detect_args=("${detect_args[@]}")
 [ "$TARGETS" != "auto" ] && detect_args+=(--targets "$TARGETS")
 
 # 先打印人类可读的增量发布计划
@@ -141,6 +142,24 @@ detect_args=(--head "$HEAD_REF")
 # 再加载机器可读变量
 plan_env=$(./scripts/detect-publish-targets.sh "${detect_args[@]}" --format env)
 eval "$plan_env"
+
+# 若显式传入 --targets 子集，核对实际 diff 受影响目标并警告遗漏组件（防单二进制漏发，如只发 server 漏掉 gateway）。
+if [ "$TARGETS" != "auto" ] && [ "$TARGETS" != "all" ]; then
+  if auto_plan_json=$(./scripts/detect-publish-targets.sh "${auto_detect_args[@]}" --format json 2>/dev/null); then
+    omitted_targets=$(python3 -c '
+import json, sys
+auto_p = json.loads(sys.argv[1])
+chosen = set(sys.argv[2].split())
+missing = [t for t in auto_p.get("platform_targets", []) if t not in chosen]
+if auto_p.get("need_runtime") and sys.argv[3] != "1":
+    missing.append("runtime")
+print(" ".join(missing))
+' "$auto_plan_json" "${PLATFORM_TARGETS:-}" "${NEED_RUNTIME:-0}" 2>/dev/null || true)
+    if [ -n "$omitted_targets" ]; then
+      echo "publish-changed: WARNING: explicit --targets '$TARGETS' omits diff-affected target(s): $omitted_targets (partial rollout risk)" >&2
+    fi
+  fi
+fi
 
 # 构造数组（兼容 macOS Bash 3.2 的 set -euo pipefail 与空数组）
 build_targets=()

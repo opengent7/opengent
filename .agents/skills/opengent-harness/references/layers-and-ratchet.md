@@ -10,7 +10,7 @@
 4. **L4 · Formal methods**：仅用于有限状态图穷举或高并发跨组件协议（如 Drain → Stop fencing、WAL 2PC、Tunnel 会话交接）。
 5. **L5 · Runtime & DST**：能否用合成夹具/故障注入包装器做确定性模拟，或在运行时以低基数指标 + fail-closed 拒绝危险操作（**共享 Gateway/控制面禁止用 `panic` 终止进程**）？
 6. **L6 · Feedback loop**：该检查能否在秒级内循环给出确定性复现（如 `PROPTEST_SEED`）？高耗时检查（Fuzz / Mutation / 全量集成）下沉到周期任务与 CI，不阻塞日常内循环。
-7. **L7 · Agent judgment**：仅保留不可机械判定的语义权衡、安全威胁建模、未决产品决策与剩余风险说明。一旦规则下沉至 L1–L6，从规则文档瘦身移除。
+7. **L7 · Agent judgment**：仅保留不可机械判定的语义权衡、安全威胁建模、一手运行态日志/HTTP 证据优先于主观假设、未决产品决策与剩余风险说明。一旦规则下沉至 L1–L6，从规则文档瘦身移除。
 
 ---
 
@@ -19,10 +19,10 @@
 | 层级 | 现有载体 | 位置 |
 | --- | --- | --- |
 | L1 | OpenAPI + `sqlc` + `buf` + CRD + 三语言 SDK 生成；禁 `util`/`common`/`helper` 包 | `Makefile` (`gen`)、`server/conventions_test.go` |
-| L2 | `depguard` 分层与 `runtime-verification-no-eval`、`forbidigo`、`layering_test.go`、`migrations.sum` + SQL 词法守卫、`doccontract`、`workflows_test.go`、`check-doc-links.mjs`、`api-compat` | `server/.golangci.yml`、`server/internal/store/migrations_lint_test.go`、`server/internal/doccontract/`、`scripts/check-doc-links.mjs` |
+| L2 | `depguard` 分层与 `runtime-verification-no-eval`、`forbidigo`、`layering_test.go`、`go-cmd-wiring-parity`（`server/internal/*` -> `server/cmd/*` 生产接线完整性）、`migrations.sum` + SQL 词法守卫、`doccontract`、`workflows_test.go`、`check-doc-links.mjs`、`api-compat` | `server/.golangci.yml`、`scripts/harness-audit.mjs`、`server/internal/store/migrations_lint_test.go`、`server/internal/doccontract/`、`scripts/check-doc-links.mjs` |
 | L3 | 确定性 Go `proptest`（带 `defer` 诊断与 `PROPTEST_SEED`/`PROPTEST_ITER` 复现）+ TS `proptest.ts`；16 个 Fuzz 目标；`providertest`；RLS 覆盖集成测试；Gateway 凭据剥离对等测试；SDK 契约；Playwright + a11y | `server/internal/pkg/proptest/`、`admin-web/src/test/proptest.ts`、`scripts/go-fuzz.sh`、`server/internal/gateway/invariants_test.go` |
 | L4/L5 | 19 态生命周期图穷举；NodeAgent `crashFS` WAL 2PC 断电/EIO 模型检查器；`RuntimeVerificationService` + 灰度失败暂停；OTLP 默认 metadata-only | `server/internal/domain/lifecycle_invariants_test.go`、`server/internal/nodeagent/wal_modelcheck_test.go`、`server/internal/telemetry/otlp_test.go` |
-| L6 | `scripts/harness-audit.mjs`（`fast` / `inventory` / `changed` / `int`）；`TestMain` `-test.list` 零 PG 启动；CI 6 分片 `go-test-shard.sh`；`pr-prep` / `publish-changed` | `scripts/harness-audit.mjs`、`server/test/auth_integration_test.go`、`scripts/ci/go-test-shard.sh` |
+| L6 | `scripts/harness-audit.mjs`（`fast` / `preflight` / `inventory` / `changed` 含增量发布目标推导 / `int`）；`publish-changed.sh` 显式 `--targets` 漏发告警；`TestMain` `-test.list` 零 PG 启动；CI 6 分片 `go-test-shard.sh`；`pr-prep` | `scripts/harness-audit.mjs`、`scripts/publish-changed.sh`、`server/test/auth_integration_test.go`、`scripts/ci/go-test-shard.sh` |
 
 ---
 
