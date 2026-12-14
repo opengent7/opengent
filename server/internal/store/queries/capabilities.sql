@@ -466,7 +466,7 @@ SELECT
     h.release_requested_at,
     h.created_at,
     (
-        h.restart_op_id <> ''
+        h.restart_op_id IS DISTINCT FROM ''
         AND EXISTS (
             SELECT 1 FROM operations o
             WHERE o.tenant_id = h.tenant_id

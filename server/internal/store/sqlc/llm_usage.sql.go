@@ -581,7 +581,7 @@ SELECT (CASE $1::text
        (CASE WHEN $1::text = 'model' THEN coalesce(served_model, '') ELSE '' END)::text AS served_model,
        coalesce(cost_currency, '')::text AS cost_currency,
        (cost_status IS NOT DISTINCT FROM 'estimated')::boolean AS estimated,
-       (cost_status = 'subscription')::boolean AS subscription,
+       (cost_status IS NOT DISTINCT FROM 'subscription')::boolean AS subscription,
        sum(request_count)::bigint AS request_count, sum(failed_count)::bigint AS failed_count,
        sum(denied_count)::bigint AS denied_count, sum(aborted_count)::bigint AS aborted_count,
        sum(latency_ms)::bigint AS latency_ms, sum(usage_reported_count)::bigint AS usage_reported_count,

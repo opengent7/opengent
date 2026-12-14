@@ -1716,3 +1716,214 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 		t.Fatalf("tenant-joined tenants alias should be exported, got ok=%v aliases=%v", ok, seededTenantsID)
 	}
 }
+
+var sqlTrailingBoolCastRE = regexp.MustCompile(`(?is)::\s*bool(?:ean)?\s*$`)
+
+func isSingleParenGroup(s string) bool {
+	if len(s) < 2 || s[0] != '(' || s[len(s)-1] != ')' {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i < len(s)-1 {
+				return false
+			}
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
+}
+
+// isNullSafeBoolExpr 判断将 SQL 表达式强制 ::boolean/::bool 投影到 sqlc 非空 Go bool 时是否绝不会返回 NULL。
+// 例如 (cost_status = 'subscription')::boolean 在 cost_status 为 NULL 时返回 NULL，会导致 pgx 扫描 *bool 报 500；
+// 必须改写为 IS [NOT] DISTINCT FROM、IS [NOT] NULL、IS [NOT] TRUE/FALSE、EXISTS (...) 或 coalesce(..., false/true)。
+func isNullSafeBoolExpr(expr string) bool {
+	s := trimOuterParens(strings.TrimSpace(expr))
+	if s == "" {
+		return false
+	}
+	up := strings.ToUpper(s)
+	if up == "TRUE" || up == "FALSE" {
+		return true
+	}
+	if orParts := splitTopLevelKeyword(s, "OR"); len(orParts) > 1 {
+		for _, p := range orParts {
+			if !isNullSafeBoolExpr(p) {
+				return false
+			}
+		}
+		return true
+	}
+	if andParts := splitTopLevelKeyword(s, "AND"); len(andParts) > 1 {
+		for _, p := range andParts {
+			if !isNullSafeBoolExpr(p) {
+				return false
+			}
+		}
+		return true
+	}
+	if len(s) > 4 && strings.EqualFold(s[:3], "NOT") && (isSQLSpace(s[3]) || s[3] == '(') {
+		return isNullSafeBoolExpr(s[3:])
+	}
+	if len(s) > 6 && strings.EqualFold(s[:6], "EXISTS") {
+		rest := strings.TrimSpace(s[6:])
+		if isSingleParenGroup(rest) {
+			return true
+		}
+	}
+	if len(s) > 9 && strings.EqualFold(s[:8], "COALESCE") {
+		rest := strings.TrimSpace(s[8:])
+		if isSingleParenGroup(rest) {
+			inner := rest[1 : len(rest)-1]
+			// 提取 COALESCE 最后一个顶层参数，要求为布尔字面量 true/false。
+			var lastArg strings.Builder
+			depth := 0
+			for _, tok := range tokenizeSQL(inner) {
+				switch tok {
+				case "(":
+					depth++
+					lastArg.WriteString(tok)
+				case ")":
+					depth = max(0, depth-1)
+					lastArg.WriteString(tok)
+				case ",":
+					if depth == 0 {
+						lastArg.Reset()
+					} else {
+						lastArg.WriteString(tok)
+					}
+				default:
+					lastArg.WriteString(tok)
+				}
+			}
+			tail := strings.ToUpper(trimOuterParens(strings.TrimSpace(lastArg.String())))
+			if tail == "TRUE" || tail == "FALSE" {
+				return true
+			}
+		}
+	}
+	// 顶层存在 IS [NOT] NULL / IS [NOT] DISTINCT FROM / IS [NOT] TRUE|FALSE|UNKNOWN 时，PostgreSQL 保证返回非空布尔值。
+	var topWords []string
+	depth := 0
+	for _, tok := range tokenizeSQL(s) {
+		switch tok {
+		case "(":
+			depth++
+		case ")":
+			depth = max(0, depth-1)
+		default:
+			if depth == 0 && strings.TrimSpace(tok) != "" {
+				topWords = append(topWords, strings.ToUpper(tok))
+			}
+		}
+	}
+	for i := 0; i < len(topWords); i++ {
+		if topWords[i] != "IS" {
+			continue
+		}
+		j := i + 1
+		if j < len(topWords) && topWords[j] == "NOT" {
+			j++
+		}
+		if j >= len(topWords) {
+			continue
+		}
+		switch topWords[j] {
+		case "NULL", "TRUE", "FALSE", "UNKNOWN":
+			return true
+		case "DISTINCT":
+			if j+1 < len(topWords) && topWords[j+1] == "FROM" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkBooleanProjectionsNullSafe(file, q string) []string {
+	nameRE := regexp.MustCompile(`^-- name: (\w+)`)
+	name := "<unknown>"
+	if m := nameRE.FindStringSubmatch(q); m != nil {
+		name = m[1]
+	}
+	body := stripSQLCommentsAndStrings(q)
+	blocks := extractSQLBlocks(body)
+	var problems []string
+	for _, b := range blocks {
+		for _, br := range splitSetOps(b) {
+			items, ok := extractSelectProjectionItems(br)
+			if !ok {
+				continue
+			}
+			for _, item := range items {
+				expr, _ := splitProjectionAlias(item)
+				loc := sqlTrailingBoolCastRE.FindStringIndex(expr)
+				if loc == nil {
+					continue
+				}
+				inner := strings.TrimSpace(expr[:loc[0]])
+				if !isNullSafeBoolExpr(inner) {
+					problems = append(problems, fmt.Sprintf("%s %s: nullable ::boolean projection %q must use IS [NOT] DISTINCT FROM / IS [NOT] NULL / EXISTS / coalesce(..., false)", file, name, strings.TrimSpace(item)))
+				}
+			}
+		}
+	}
+	return problems
+}
+
+func TestSQLBooleanProjectionsNullSafe(t *testing.T) {
+	files, err := filepath.Glob("queries/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no query files: %v", err)
+	}
+	checked := 0
+	for _, file := range files {
+		raw, err := os.ReadFile(file) //nolint:gosec // 测试读取仓库内的查询文件
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range sqlQuerySplitRE.Split(string(raw), -1)[1:] {
+			q = "-- name: " + q
+			checked++
+			for _, p := range checkBooleanProjectionsNullSafe(file, q) {
+				t.Error(p)
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("checked only %d queries", checked)
+	}
+
+	for _, bad := range []string{
+		"-- name: NullableEq :many\nSELECT (cost_status = 'subscription')::boolean AS subscription FROM llm_usage_hourly;\n",
+		"-- name: NullableNeq :many\nSELECT (cost_status <> 'x')::boolean AS flag FROM llm_usage_hourly;\n",
+		"-- name: NullableBareCol :many\nSELECT (enabled)::boolean AS flag FROM foo;\n",
+		"-- name: NullableJsonKey :many\nSELECT (meta ->> 'enabled')::boolean AS flag FROM foo;\n",
+		"-- name: NullableCoalesceNonBoolDefault :many\nSELECT coalesce(flag, other_flag)::boolean AS flag FROM foo;\n",
+		"-- name: NullableCompoundAnd :many\nSELECT (a = 'x' AND EXISTS (SELECT 1 FROM b))::boolean AS ok FROM foo;\n",
+	} {
+		if probs := checkBooleanProjectionsNullSafe("synthetic.sql", bad); len(probs) == 0 {
+			t.Fatalf("expected nullable ::boolean projection to be rejected:\n%s", bad)
+		}
+	}
+
+	for _, good := range []string{
+		"-- name: SafeIsNotDistinctFrom :many\nSELECT (cost_status IS NOT DISTINCT FROM 'subscription')::boolean AS subscription FROM llm_usage_hourly;\n",
+		"-- name: SafeIsNotNull :many\nSELECT (secret_id IS NOT NULL)::boolean AS has_credential FROM foo;\n",
+		"-- name: SafeCoalesceFalse :many\nSELECT coalesce(ta.enabled, false)::boolean AS enabled FROM foo;\n",
+		"-- name: SafeExists :one\nSELECT EXISTS (SELECT 1 FROM foo WHERE id = $1)::boolean;\n",
+		"-- name: SafeCompound :many\nSELECT (h.restart_op_id IS DISTINCT FROM '' AND EXISTS (SELECT 1 FROM operations o WHERE o.id = h.restart_op_id))::boolean AS active FROM foo h;\n",
+		"-- name: SafeIsTrue :many\nSELECT ((meta ->> 'enabled')::boolean IS TRUE)::boolean AS flag FROM foo;\n",
+	} {
+		if probs := checkBooleanProjectionsNullSafe("synthetic.sql", good); len(probs) > 0 {
+			t.Fatalf("expected null-safe ::boolean projection to be accepted, got %v:\n%s", probs, good)
+		}
+	}
+}
