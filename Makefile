@@ -260,8 +260,8 @@ t3-fetch: ## 按主仓库记录的 t3code 提交拉取制品镜像，取出归�
 t3code-sdk: ## 把 sdk/typescript 的构建产物同步到 t3code/packages/opengent-sdk（CHECK=1 只检查）
 	./scripts/sync-t3code-sdk.sh $(if $(CHECK),--check,)
 
-check-t3-sync: ## 校验 t3code 子模块干净、已推送、SDK 副本一致、主仓 gitlink 对齐且对应 t3code:<rev> 制品镜像已发布
-	./scripts/t3code-preflight.sh --require-clean --require-pushed --require-sdk-sync --require-gitlink-match --require-artifact
+check-t3-sync: ## 校验 t3code 子模块干净、已推送、SDK 副本一致、主仓 gitlink 与 D-140 同步台账对齐且对应 t3code:<rev> 制品镜像已发布
+	./scripts/t3code-preflight.sh --require-clean --require-pushed --require-sdk-sync --require-gitlink-match --require-sync-ledger --require-artifact
 
 RUNTIME_IMAGE ?= opengent/runtime:$(VERSION)
 RUNTIME_ARCH ?= $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null || echo amd64)

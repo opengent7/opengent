@@ -483,3 +483,188 @@ test("publish-changed warns when explicit --targets omits diff-affected sibling 
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment across sync, follow-up, stale, pre-merge, and offline cases", () => {
+  const work = mkdtempSync(join(tmpdir(), "og-t3-ledger-"));
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], { env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const runPreflight = (repoDir, extraArgs = []) => {
+    try {
+      const stdout = execFileSync("bash", ["scripts/t3code-preflight.sh", "--require-sync-ledger", ...extraArgs], {
+        cwd: repoDir,
+        env: gitEnv,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { status: 0, output: stdout };
+    } catch (err) {
+      return {
+        status: err.status ?? 1,
+        output: `${err.stdout ?? ""}${err.stderr ?? ""}`,
+      };
+    }
+  };
+  const writeLedger = (repoDir, { summaryUp, rowUp, rowGl }) => {
+    const doc = [
+      "# T3 Code 私有镜像与上游同步",
+      "",
+      `当前上游基线为上游 \`main\` 的 \`${summaryUp}\`。`,
+      "",
+      "## 同步基线台账（D-140）",
+      "",
+      "| 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |",
+      "| --- | --- | --- | --- |",
+      `| 2026-12-15 | \`${rowUp}\` | t3code#121 / \`${rowGl}\` | test |`,
+      "",
+    ].join("\n");
+    mkdirSync(join(repoDir, "docs/runtime"), { recursive: true });
+    writeFileSync(join(repoDir, "docs/runtime/dev-t3code-sync.md"), doc, "utf8");
+  };
+
+  try {
+    // 1. Set up a bare origin remote for t3code with upstream/main and main histories.
+    const originBare = join(work, "t3code-origin.git");
+    execFileSync("git", ["init", "--bare", originBare], { env: gitEnv, stdio: "ignore" });
+
+    const seed = join(work, "t3code-seed");
+    mkdirSync(seed);
+    git(seed, "init", "-b", "main");
+    writeFileSync(join(seed, "a.txt"), "base\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "initial upstream");
+    const up1 = git(seed, "rev-parse", "HEAD");
+    git(seed, "branch", "upstream/main", up1);
+
+    // OpenGent patch on main
+    writeFileSync(join(seed, "opengent.txt"), "og1\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "feat(opengent): initial patch");
+
+    // Advance upstream/main to up2, then merge via a PR branch + merge commit (simulating GitHub --merge)
+    git(seed, "checkout", "upstream/main");
+    writeFileSync(join(seed, "a.txt"), "up2\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "upstream commit 2");
+    const up2 = git(seed, "rev-parse", "HEAD");
+
+    git(seed, "checkout", "-b", "chore/merge-upstream-20261214", "main");
+    git(seed, "merge", "--no-ff", up2, "-m", "chore(t3code): merge upstream main");
+    const pr1Tip = git(seed, "rev-parse", "HEAD");
+    git(seed, "checkout", "main");
+    git(seed, "merge", "--no-ff", pr1Tip, "-m", "Merge pull request #120 from opengent7/chore/merge-upstream-20261214");
+    const sync1Merge = git(seed, "rev-parse", "HEAD");
+
+    // Non-sync OpenGent follow-up PR merge commit on top of sync1Merge (matches real PR --merge shape)
+    git(seed, "checkout", "-b", "fix/opengent-followup", "main");
+    writeFileSync(join(seed, "opengent.txt"), "og2\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "fix(opengent): non-sync follow-up");
+    const followupPrTip = git(seed, "rev-parse", "HEAD");
+    git(seed, "checkout", "main");
+    git(seed, "merge", "--no-ff", followupPrTip, "-m", "Merge pull request #122 from opengent7/fix/opengent-followup");
+    const followup1 = git(seed, "rev-parse", "HEAD");
+
+    // Second upstream advance + merge
+    git(seed, "checkout", "upstream/main");
+    writeFileSync(join(seed, "a.txt"), "up3\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "upstream commit 3");
+    const up3 = git(seed, "rev-parse", "HEAD");
+
+    git(seed, "checkout", "-b", "chore/merge-upstream-20261215", "main");
+    git(seed, "merge", "--no-ff", up3, "-m", "chore(t3code): merge upstream main");
+    const pr2Tip = git(seed, "rev-parse", "HEAD");
+    git(seed, "checkout", "main");
+    git(seed, "merge", "--no-ff", pr2Tip, "-m", "Merge pull request #121 from opengent7/chore/merge-upstream-20261215");
+    const sync2Merge = git(seed, "rev-parse", "HEAD");
+
+    git(seed, "remote", "add", "origin", originBare);
+    git(seed, "push", "origin", "main", "upstream/main");
+
+    // 2. Set up main repo fixture with scripts/t3code-preflight.sh and initialized t3code clone.
+    const mainRepo = join(work, "opengent");
+    mkdirSync(join(mainRepo, "scripts"), { recursive: true });
+    writeFileSync(
+      join(mainRepo, "scripts/t3code-preflight.sh"),
+      readFileSync(join(root, "scripts/t3code-preflight.sh"), "utf8"),
+      { mode: 0o755 },
+    );
+    git(mainRepo, "init", "-b", "main");
+    execFileSync("git", ["clone", originBare, join(mainRepo, "t3code")], { env: gitEnv, stdio: "ignore" });
+    git(join(mainRepo, "t3code"), "fetch", "origin", "+refs/heads/upstream/main:refs/remotes/origin/upstream/main");
+
+    // Case A: Exact sync1Merge matches ledger (up2 / sync1Merge) -> PASS
+    git(join(mainRepo, "t3code"), "checkout", "--detach", sync1Merge);
+    writeLedger(mainRepo, { summaryUp: up2.slice(0, 10), rowUp: up2.slice(0, 10), rowGl: sync1Merge.slice(0, 10) });
+    let res = runPreflight(mainRepo);
+    assert.equal(res.status, 0, `expected PASS on exact sync merge, got: ${res.output}`);
+
+    // Case B: Non-sync OpenGent follow-up commit on top of sync1Merge -> PASS (zero false positive)
+    git(join(mainRepo, "t3code"), "checkout", "--detach", followup1);
+    res = runPreflight(mainRepo);
+    assert.equal(res.status, 0, `expected PASS on non-sync follow-up commit, got: ${res.output}`);
+
+    // Case C: Newer upstream sync (sync2Merge) while ledger still lists sync1Merge -> FAIL
+    git(join(mainRepo, "t3code"), "checkout", "--detach", sync2Merge);
+    res = runPreflight(mainRepo);
+    assert.notEqual(res.status, 0, "expected FAIL when ledger is stale after newer upstream merge");
+    assert.match(res.output, /top ledger upstream baseline/);
+
+    // Case D: Ledger updates upstream SHA to up3 but records pre-merge pr2Tip instead of sync2Merge -> FAIL
+    writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: pr2Tip.slice(0, 10) });
+    res = runPreflight(mainRepo);
+    assert.notEqual(res.status, 0, "expected FAIL when ledger gitlink records pre-merge PR tip");
+    assert.match(res.output, /top ledger gitlink/);
+
+    // Case E: Ledger table updated to up3/sync2Merge, but summary paragraph still shows up2 -> FAIL
+    writeLedger(mainRepo, { summaryUp: up2.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
+    res = runPreflight(mainRepo);
+    assert.notEqual(res.status, 0, "expected FAIL when summary paragraph disagrees with top ledger row");
+    assert.match(res.output, /当前上游基线/);
+
+    // Case F: Both table and summary updated to up3/sync2Merge -> PASS
+    writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
+    res = runPreflight(mainRepo);
+    assert.equal(res.status, 0, `expected PASS when table and summary match sync2Merge, got: ${res.output}`);
+
+    // Case G: Offline fallback (no origin/upstream/main ref):
+    //   G1: matching ledger on sync2Merge -> PASS
+    //   G2: unrecorded merge-upstream commit after ledger gitlink -> FAIL
+    //   G3: upstream baseline not an ancestor of ledger gitlink -> FAIL
+    git(join(mainRepo, "t3code"), "update-ref", "-d", "refs/remotes/origin/upstream/main");
+    res = runPreflight(mainRepo);
+    assert.equal(res.status, 0, `expected PASS in offline mode when ledger matches sync2Merge, got: ${res.output}`);
+    assert.match(res.output, /verified sync ledger \(offline\)/);
+
+    writeLedger(mainRepo, { summaryUp: up2.slice(0, 10), rowUp: up2.slice(0, 10), rowGl: sync1Merge.slice(0, 10) });
+    res = runPreflight(mainRepo);
+    assert.notEqual(res.status, 0, "expected FAIL in offline mode on unrecorded merge-upstream commit");
+    assert.match(res.output, /unrecorded upstream sync merge/);
+
+    writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync1Merge.slice(0, 10) });
+    res = runPreflight(mainRepo);
+    assert.notEqual(res.status, 0, "expected FAIL when ledger upstream baseline is not an ancestor of ledger gitlink");
+    assert.match(res.output, /not an ancestor of ledger gitlink/);
+
+    // Case H: Online --require-pushed --require-sync-ledger automatically fetches origin/upstream/main
+    writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
+    res = runPreflight(mainRepo, ["--require-pushed"]);
+    assert.equal(res.status, 0, `expected PASS with --require-pushed fetching origin/upstream/main, got: ${res.output}`);
+    assert.match(res.output, /verified sync ledger baseline=/);
+
+    // Case I: --require-pushed fails closed if origin/upstream/main cannot be fetched
+    git(originBare, "branch", "-D", "upstream/main");
+    res = runPreflight(mainRepo, ["--require-pushed"]);
+    assert.notEqual(res.status, 0, "expected fail-closed when --require-pushed cannot fetch origin/upstream/main");
+    assert.match(res.output, /failed to fetch origin\/upstream\/main/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

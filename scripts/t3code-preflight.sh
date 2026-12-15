@@ -7,6 +7,7 @@
 #     --require-pushed         要求 t3code HEAD 已推送至 origin/main（fetch 后为 origin/main 的祖先）
 #     --require-sdk-sync       要求 t3code/packages/opengent-sdk 已提交且与主仓 sdk/typescript 构建产物一致
 #     --require-gitlink-match  要求主仓库 HEAD 记录的 t3code gitlink 与当前 t3code HEAD 一致
+#     --require-sync-ledger    要求 docs/runtime/dev-t3code-sync.md 的 D-140 同步基线台账首行与当前 t3code HEAD 包含的最新上游同步一致
 #     --require-artifact       要求镜像仓库中已存在对应的 opengent/t3code:<10位提交号> 制品镜像
 set -euo pipefail
 
@@ -17,6 +18,7 @@ require_clean=0
 require_pushed=0
 require_sdk_sync=0
 require_gitlink_match=0
+require_sync_ledger=0
 require_artifact=0
 
 while [ $# -gt 0 ]; do
@@ -25,9 +27,10 @@ while [ $# -gt 0 ]; do
     --require-pushed) require_pushed=1 ;;
     --require-sdk-sync) require_sdk_sync=1 ;;
     --require-gitlink-match) require_gitlink_match=1 ;;
+    --require-sync-ledger) require_sync_ledger=1 ;;
     --require-artifact) require_artifact=1 ;;
     -h|--help)
-      sed -n '2,10p' "$0"
+      sed -n '2,11p' "$0"
       exit 0
       ;;
     *)
@@ -110,6 +113,148 @@ if [ "$require_gitlink_match" -eq 1 ]; then
   fi
 elif [ -n "$gitlink_sha" ] && [ "$t3_sha" != "$gitlink_sha" ]; then
   echo "t3code-preflight: note: t3code HEAD ($t3_rev) differs from main repo HEAD gitlink ($gitlink_rev); remember to bump main repo gitlink after publishing." >&2
+fi
+
+if [ "$require_sync_ledger" -eq 1 ]; then
+  ledger_file="${T3_SYNC_LEDGER_FILE:-$root/docs/runtime/dev-t3code-sync.md}"
+  if [ "$require_pushed" -eq 1 ] && [ -z "${T3_UPSTREAM_REF:-}" ]; then
+    if ! git -C "$t3_dir" fetch -q origin "+refs/heads/upstream/main:refs/remotes/origin/upstream/main"; then
+      echo "t3code-preflight: failed to fetch origin/upstream/main in t3code; cannot verify sync ledger against upstream/main." >&2
+      exit 1
+    fi
+  fi
+  python3 - "$t3_dir" "$t3_sha" "$ledger_file" "${T3_UPSTREAM_REF:-}" <<'PY'
+import pathlib, re, subprocess, sys
+
+t3_dir, t3_sha, ledger_path, explicit_upstream_ref = sys.argv[1:5]
+p = pathlib.Path(ledger_path)
+if not p.is_file():
+    sys.stderr.write(f"t3code-preflight: sync ledger file not found: {ledger_path}\n")
+    sys.exit(1)
+
+lines = p.read_text(encoding="utf-8").splitlines()
+in_ledger = False
+data_row = None
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("## 同步基线台账"):
+        in_ledger = True
+        continue
+    if in_ledger and stripped.startswith("## "):
+        break
+    if not in_ledger or not stripped.startswith("|"):
+        continue
+    cells = [c.strip() for c in stripped.strip("|").split("|")]
+    if len(cells) < 3:
+        continue
+    if cells[0] == "日期" or all(set(c) <= set("-: ") for c in cells):
+        continue
+    data_row = cells
+    break
+
+if data_row is None:
+    sys.stderr.write(f"t3code-preflight: failed to parse top row of '## 同步基线台账' in {ledger_path}\n")
+    sys.exit(1)
+
+sha_re = re.compile(r"`([0-9a-f]{7,40})`")
+m_up = sha_re.search(data_row[1])
+m_gl = sha_re.search(data_row[2])
+if not m_up or not m_gl:
+    sys.stderr.write(
+        f"t3code-preflight: top sync ledger row in {ledger_path} must contain backticked upstream and gitlink SHAs; got {data_row[:3]!r}\n"
+    )
+    sys.exit(1)
+
+ledger_up_short = m_up.group(1)
+ledger_gl_short = m_gl.group(1)
+
+summary_lines = [l for l in lines if l.strip().startswith("当前上游基线")]
+if not summary_lines or f"`{ledger_up_short}`" not in summary_lines[0]:
+    sys.stderr.write(
+        f"t3code-preflight: '当前上游基线' summary in {ledger_path} does not match top ledger upstream baseline `{ledger_up_short}`.\n"
+    )
+    sys.exit(1)
+
+def git_out(*args):
+    return subprocess.check_output(["git", "-C", t3_dir, *args], text=True, stderr=subprocess.PIPE).strip()
+
+def git_ok(*args):
+    return subprocess.call(["git", "-C", t3_dir, *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+
+try:
+    ledger_gl_full = git_out("rev-parse", "--verify", f"{ledger_gl_short}^{{commit}}")
+except subprocess.CalledProcessError:
+    sys.stderr.write(f"t3code-preflight: sync ledger gitlink {ledger_gl_short} not found in t3code history.\n")
+    sys.exit(1)
+
+try:
+    ledger_up_full = git_out("rev-parse", "--verify", f"{ledger_up_short}^{{commit}}")
+except subprocess.CalledProcessError:
+    sys.stderr.write(f"t3code-preflight: sync ledger upstream baseline {ledger_up_short} not found in t3code history.\n")
+    sys.exit(1)
+
+if not git_ok("merge-base", "--is-ancestor", ledger_gl_full, t3_sha):
+    sys.stderr.write(
+        f"t3code-preflight: sync ledger gitlink {ledger_gl_short} ({ledger_gl_full[:10]}) is not an ancestor of t3code HEAD ({t3_sha[:10]}).\n"
+    )
+    sys.exit(1)
+
+if not git_ok("merge-base", "--is-ancestor", ledger_up_full, t3_sha):
+    sys.stderr.write(
+        f"t3code-preflight: sync ledger upstream baseline {ledger_up_short} ({ledger_up_full[:10]}) is not an ancestor of t3code HEAD ({t3_sha[:10]}).\n"
+    )
+    sys.exit(1)
+
+if not git_ok("merge-base", "--is-ancestor", ledger_up_full, ledger_gl_full):
+    sys.stderr.write(
+        f"t3code-preflight: sync ledger upstream baseline {ledger_up_short} ({ledger_up_full[:10]}) is not an ancestor of ledger gitlink {ledger_gl_short} ({ledger_gl_full[:10]}).\n"
+    )
+    sys.exit(1)
+
+upstream_ref = explicit_upstream_ref
+if not upstream_ref and git_ok("rev-parse", "--verify", "-q", "refs/remotes/origin/upstream/main"):
+    upstream_ref = "refs/remotes/origin/upstream/main"
+
+if upstream_ref:
+    if not git_ok("rev-parse", "--verify", "-q", upstream_ref):
+        sys.stderr.write(f"t3code-preflight: configured upstream ref {upstream_ref} not found in t3code.\n")
+        sys.exit(1)
+    actual_up_full = git_out("merge-base", t3_sha, upstream_ref)
+    if actual_up_full != ledger_up_full:
+        sys.stderr.write(
+            f"t3code-preflight: {ledger_path} top ledger upstream baseline ({ledger_up_full[:10]}) != "
+            f"actual upstream merge-base in t3code HEAD ({actual_up_full[:10]}); update the D-140 sync ledger.\n"
+        )
+        sys.exit(1)
+    sync_commit = t3_sha
+    for commit in git_out("rev-list", "--first-parent", t3_sha).splitlines():
+        if git_ok("merge-base", "--is-ancestor", actual_up_full, commit):
+            sync_commit = commit
+        else:
+            break
+    if ledger_gl_full != sync_commit:
+        sys.stderr.write(
+            f"t3code-preflight: {ledger_path} top ledger gitlink ({ledger_gl_full[:10]}) != "
+            f"merge commit ({sync_commit[:10]}) that brought upstream {actual_up_full[:10]} into t3code HEAD ({t3_sha[:10]}).\n"
+        )
+        sys.exit(1)
+    print(f"t3code-preflight: verified sync ledger baseline={actual_up_full[:10]} sync_merge={sync_commit[:10]}")
+else:
+    # Best-effort offline heuristic when origin/upstream/main is absent (requires --require-pushed
+    # for authoritative online verification): fail if a merge-upstream commit appears after ledger_gl_full.
+    pattern = re.compile(r"merge[- ]upstream", re.I)
+    for commit in git_out("rev-list", "--first-parent", "--merges", f"{ledger_gl_full}..{t3_sha}").splitlines():
+        subj = git_out("show", "-s", "--format=%s", commit)
+        p2_subj = ""
+        if git_ok("rev-parse", "--verify", "-q", f"{commit}^2"):
+            p2_subj = git_out("show", "-s", "--format=%s", f"{commit}^2")
+        if pattern.search(subj) or pattern.search(p2_subj):
+            sys.stderr.write(
+                f"t3code-preflight: found unrecorded upstream sync merge {commit[:10]} ('{subj}') after ledger gitlink {ledger_gl_full[:10]}; update {ledger_path}.\n"
+            )
+            sys.exit(1)
+    print(f"t3code-preflight: verified sync ledger (offline) baseline={ledger_up_full[:10]} gitlink={ledger_gl_full[:10]}")
+PY
 fi
 
 if [ "$require_artifact" -eq 1 ]; then
