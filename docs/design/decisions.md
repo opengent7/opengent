@@ -211,7 +211,7 @@
   3. **设备码为主、PKCE 回调兜底与强制条款确认**：统一通过 `model_gateway_subscription_signins`（`FORCE RLS`）与 River 周期轮询管理登录会话；ChatGPT 在上游关闭设备码（`DEVICE_SIGNIN_UNAVAILABLE`）时支持浏览器回调 URL 粘贴兜底。每次发起登录强制要求 `tos_accepted: true` 并记录确认人与时间至审计日志；令牌通过 PG advisory lock 串行刷新，`401` 失效时 `UPSTREAM_ACCOUNT_REVOKED` 返回 `409 Conflict`（不触发管理端 401 登出）并标记 `error` + 告警。
   4. **独立订阅费用口径与 `RuntimeVerification` 隔离**：原生订阅请求记为 `cost_status = 'subscription'`（`cost_amount = NULL`），跳过 USD 预算扣减，在用量报表与明细中以 `subscription_request_count` / “订阅内”单独呈现，不混入 `unpriced`。`RuntimeVerification` 继续按 D-144 仅解析至 `replay` 插件，结构性排除原生订阅账户。
   5. **内核、预设与路由策略对齐 `36f6f507ae87`**：对齐 Magpie 最新预设与内核修复，并引入 `smart`、`pace`、`pace_drain`、`free_expiring` 额度感知路由策略与连接级 `use_first` / `no_stand_in` 开关。
-- 影响：更新迁移 `20261213220000_model_gateway_subscriptions_and_magpie_sync.sql`、`server/api/openapi.yaml`、`server/internal/{domain,modelgateway,gateway,service,http,lifecycle}`、`admin-web` 模型网关与用量页面、`docs/design/plan-model-gateway-chatgpt.md`、`docs/runtime/{arch-model-gateway,spec-api-errors,spec-opt-in-switches,spec-usage-metering}.md` 及 `server/internal/modelgateway/UPSTREAM.md`。
+- 影响：更新迁移 `20261213220000_model_gateway_subscriptions_and_magpie_sync.sql`、`20261215180000_fix_subscription_signins_account_fk.sql`、`server/api/openapi.yaml`、`server/internal/{domain,modelgateway,gateway,service,http,lifecycle}`、`admin-web` 模型网关与用量页面、`docs/archive/plan-model-gateway-chatgpt.md`、`docs/runtime/{arch-model-gateway,spec-api-errors,spec-opt-in-switches,spec-usage-metering}.md` 及 `server/internal/modelgateway/UPSTREAM.md`。
 
 ## D-144 7 层验证体系与 Agent Eval 产品边界：三裁决分离、`data_class=ephemeral`、Replay Gate B、Eval 三层采集与 `#31` 租户批准契约（2026-12-13，有效；部分修订 D-068 / D-070 / D-142，补充 D-058 / D-129）
 

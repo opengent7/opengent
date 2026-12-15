@@ -19,6 +19,9 @@ var (
 	pgTimestampTZRE      = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
 	// set_config('app.platform_scope', '<val>', ...) 只允许 'on' 或 ''（app_platform_scope() 严格比对 'on'）。
 	pgPlatformScopeLiteralRE = regexp.MustCompile(`(?is)\bset_config\s*\(\s*'app\.platform_scope'\s*,\s*'([^']*)'`)
+	// Composite FOREIGN KEY (a, b, ...) ON DELETE SET NULL without a column list attempts to NULL out
+	// every referencing column (including NOT NULL tenant_id), failing with SQLSTATE 23502 on delete.
+	pgCompositeFKSetNullBareRE = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\([^)]*,[^)]*\)\s*REFERENCES\s+[^(]+\([^)]+\)\s*ON\s+DELETE\s+SET\s+NULL(?:\s*[^(\s]|$)`)
 )
 
 // stripSQLCommentsAndStrings 在单次词法扫描中同步剥离 -- 行注释、嵌套 /* ... */ 块注释与单引号字符串字面量，
@@ -116,6 +119,10 @@ func TestMigrationsStaticConventions(t *testing.T) {
 		"20261019180000_snapshot_pack_owner.sql":               true,
 		"20261212120000_project_delete_cascades.sql":           true,
 	}
+	// Historical migration whose bare composite ON DELETE SET NULL is fixed by 20261215180000.
+	allowLegacyCompositeFKSetNullBare := map[string]bool{
+		"20261213220000_model_gateway_subscriptions_and_magpie_sync.sql": true,
+	}
 
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
@@ -133,7 +140,7 @@ func TestMigrationsStaticConventions(t *testing.T) {
 		if !strings.Contains(text, "-- +goose Up") {
 			t.Errorf("%s: missing '-- +goose Up' directive", name)
 		}
-		_, downSection, hasDown := strings.Cut(text, "-- +goose Down")
+		upSection, downSection, hasDown := strings.Cut(text, "-- +goose Down")
 		if !hasDown {
 			t.Errorf("%s: missing '-- +goose Down' directive", name)
 		} else {
@@ -143,6 +150,7 @@ func TestMigrationsStaticConventions(t *testing.T) {
 		}
 
 		code := stripSQLCommentsAndStrings(text)
+		upCode := stripSQLCommentsAndStrings(upSection)
 
 		if !allowEnum[name] && pgCreateEnumRE.MatchString(code) {
 			t.Errorf("%s: uses CREATE TYPE ... AS ENUM; use text + CHECK constraint instead", name)
@@ -150,6 +158,9 @@ func TestMigrationsStaticConventions(t *testing.T) {
 		strippedTZ := pgTimestampTZRE.ReplaceAllString(code, " ")
 		if pgBareTimestampRE.MatchString(strippedTZ) {
 			t.Errorf("%s: uses bare TIMESTAMP without time zone; use timestamptz instead", name)
+		}
+		if !allowLegacyCompositeFKSetNullBare[name] && pgCompositeFKSetNullBareRE.MatchString(upCode) {
+			t.Errorf("%s: composite FOREIGN KEY uses bare ON DELETE SET NULL; specify column list e.g. ON DELETE SET NULL (nullable_col) to avoid NULLing NOT NULL tenant_id (SQLSTATE 23502)", name)
 		}
 		if !allowLegacyPlatformScopeTrue[name] {
 			for _, m := range pgPlatformScopeLiteralRE.FindAllStringSubmatch(text, -1) {
@@ -191,6 +202,12 @@ func TestMigrationsStaticGuardResistsCommentStringSmuggling(t *testing.T) {
 	}
 	if m := pgPlatformScopeLiteralRE.FindStringSubmatch("SELECT set_config('app.platform_scope', 'true', true);"); len(m) < 2 || m[1] != "true" {
 		t.Fatalf("expected platform_scope literal guard to capture 'true', got %v", m)
+	}
+	if !pgCompositeFKSetNullBareRE.MatchString("FOREIGN KEY (tenant_id, account_id) REFERENCES accounts (tenant_id, id) ON DELETE SET NULL;") {
+		t.Fatal("expected composite FK bare ON DELETE SET NULL to be detected")
+	}
+	if pgCompositeFKSetNullBareRE.MatchString("FOREIGN KEY (tenant_id, account_id) REFERENCES accounts (tenant_id, id) ON DELETE SET NULL (account_id);") {
+		t.Fatal("expected column-scoped ON DELETE SET NULL (account_id) to be allowed")
 	}
 }
 

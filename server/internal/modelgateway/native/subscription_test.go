@@ -155,6 +155,91 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 	}
 }
 
+func TestNativePluginChatGPTSubscriptionOmittedContentType(t *testing.T) {
+	// Real ChatGPT Codex backend (chatgpt.com/backend-api/codex/responses) omits Content-Type
+	// on SSE streams. Both passthrough Responses streaming (with usage metering) and
+	// cross-protocol Anthropic Messages -> Codex Responses streaming must detect SSE by body prefix.
+	ssePayload := strings.Join([]string{
+		`event: response.created`,
+		`data: {"type":"response.created","response":{"id":"resp_ct","model":"gpt-5.6-luna","status":"in_progress"}}`,
+		``,
+		`event: response.output_text.delta`,
+		`data: {"type":"response.output_text.delta","delta":"CHATGPT_OK"}`,
+		``,
+		`event: response.completed`,
+		`data: {"type":"response.completed","response":{"id":"resp_ct","model":"gpt-5.6-luna","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"CHATGPT_OK"}]}],"usage":{"input_tokens":42,"output_tokens":7}}}`,
+		``,
+	}, "\n")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/codex/responses" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// Explicitly suppress Go's automatic Content-Type sniffing to mirror ChatGPT Codex wire behavior.
+		w.Header()["Content-Type"] = nil
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(ssePayload))
+	}))
+	defer srv.Close()
+
+	baseURL, _ := url.Parse(srv.URL + "/codex")
+	p := native.New(native.Options{
+		Client:           srv.Client(),
+		ChatGPTEndpoints: chatgpt.Endpoints{Issuer: srv.URL, BackendBase: srv.URL},
+	})
+	credJSON, _ := (chatgpt.Credentials{AccessToken: "live_tok", RefreshToken: "ref_tok", AccountID: "acct_sub_1"}).MarshalSecretJSON()
+	up := modelgateway.Upstream{
+		TenantID:         "ten_1",
+		AccountID:        "acc_1",
+		BaseURL:          baseURL,
+		Protocol:         wire.Responses,
+		Model:            "gpt-5.6-luna",
+		UpstreamProvider: domain.UpstreamChatGPT,
+		Credential:       modelgateway.Credential{Value: string(credJSON)},
+	}
+
+	// 1. Streaming Responses passthrough sets Content-Type: text/event-stream and meters SSE usage.
+	recResp := httptest.NewRecorder()
+	resResp, err := p.Call(context.Background(), modelgateway.CallRequest{
+		Upstream: up,
+		Protocol: wire.Responses,
+		Method:   http.MethodPost,
+		Path:     "v1/responses",
+		Body:     []byte(`{"model":"gpt-5.6-luna","input":"hi","stream":true}`),
+		Meta:     meter.RequestMeta{Model: "gpt-5.6-luna", Stream: true},
+	}, recResp)
+	if err != nil {
+		t.Fatalf("streaming Responses passthrough failed: %v", err)
+	}
+	if !wire.IsEventStreamContentType(recResp.Header().Get("Content-Type")) {
+		t.Fatalf("expected text/event-stream Content-Type, got %q", recResp.Header().Get("Content-Type"))
+	}
+	if !resResp.Complete || resResp.Usage.Input != 42 || resResp.Usage.Output != 7 {
+		t.Fatalf("expected complete SSE usage (42/7), got %+v", resResp)
+	}
+
+	// 2. Cross-protocol Anthropic Messages streaming -> ChatGPT Codex Responses succeeds and meters usage.
+	recAnth := httptest.NewRecorder()
+	resAnth, err := p.Call(context.Background(), modelgateway.CallRequest{
+		Upstream: up,
+		Protocol: wire.Anthropic,
+		Method:   http.MethodPost,
+		Path:     "v1/messages",
+		Body:     []byte(`{"model":"gpt-5.6-luna","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+		Meta:     meter.RequestMeta{Model: "gpt-5.6-luna", Stream: true},
+	}, recAnth)
+	if err != nil {
+		t.Fatalf("streaming Anthropic->ChatGPT failed: %v", err)
+	}
+	if !resAnth.Wrote || !resAnth.Complete || resAnth.Usage.Input != 42 || resAnth.Usage.Output != 7 {
+		t.Fatalf("unexpected Anthropic->ChatGPT result: %+v", resAnth)
+	}
+	if !strings.Contains(recAnth.Body.String(), "CHATGPT_OK") || !strings.Contains(recAnth.Body.String(), "message_stop") {
+		t.Fatalf("expected translated Anthropic SSE body, got %q", recAnth.Body.String())
+	}
+}
+
 func TestNativePluginCopilotSubscription(t *testing.T) {
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -3,10 +3,12 @@ package wire
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -181,5 +183,45 @@ func TestIsEventStreamContentType(t *testing.T) {
 		if got := IsEventStreamContentType(tc.ct); got != tc.want {
 			t.Errorf("IsEventStreamContentType(%q) = %v, want %v", tc.ct, got, tc.want)
 		}
+	}
+}
+
+func TestSniffEventStream(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		ct      string
+		body    string
+		oneByte bool
+		wantSSE bool
+	}{
+		{name: "declared header", ct: "text/event-stream", body: `{"not":"even-read"}`, wantSSE: true},
+		{name: "omitted ct event prefix", ct: "", body: "event: response.created\ndata: {}\n\n", wantSSE: true},
+		{name: "text/plain ct data prefix", ct: "text/plain; charset=utf-8", body: "data: {\"ok\":true}\n\n", wantSSE: true},
+		{name: "fragmented 1-byte reads", ct: "", body: "\r\n  event: ping\ndata: {}\n\n", oneByte: true, wantSSE: true},
+		{name: "utf8 bom + comment keepalive", ct: "application/octet-stream", body: "\xef\xbb\xbf: keepalive\n\ndata: [DONE]\n\n", wantSSE: true},
+		{name: "json object not sse", ct: "application/json", body: `{"id":"resp_1"}`, wantSSE: false},
+		{name: "empty body not sse", ct: "", body: "", wantSSE: false},
+		{name: "plain error text not sse", ct: "text/plain", body: "upstream error", wantSSE: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var src io.Reader = strings.NewReader(tc.body)
+			if tc.oneByte {
+				src = iotest.OneByteReader(src)
+			}
+			r, gotSSE, err := SniffEventStream(tc.ct, src)
+			if err != nil {
+				t.Fatalf("SniffEventStream unexpected err: %v", err)
+			}
+			if gotSSE != tc.wantSSE {
+				t.Fatalf("gotSSE = %v, want %v", gotSSE, tc.wantSSE)
+			}
+			replayed, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatalf("ReadAll replayed err: %v", err)
+			}
+			if string(replayed) != tc.body {
+				t.Fatalf("replayed body mismatch: got %q, want %q", string(replayed), tc.body)
+			}
+		})
 	}
 }

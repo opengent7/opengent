@@ -109,7 +109,6 @@ flowchart LR
 | --- | --- | --- |
 | [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.62）；含 D-147 客户端本机第一环境与云端环境共存规范、D-148/D-149 个人跨网连接与 Compute Fleet 治理基线，§18.1 风险缓解与 §18.2 待决项已全面核对收口 |
 | [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合方案（D-147）：本机第一环境 + 云端环境共存、去双模式与成员端“实例”概念、首卡薄插槽、按需自动创建、W1–W5 与 Provider 热生效 |
-| [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 进行中（G1–G4 已落地，D-145） | 模型网关原生订阅账户（ChatGPT & GitHub Copilot，D-096 / D-145）：双层 D-129 开关、设备码与 PKCE 回调登录、令牌刷新与撤销、额度窗口路由与订阅内计费 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志活跃主卷（D-001 起按编号倒序，顶部附按域速查与待确认汇总；已废弃及 D-140 前常规 T3 同步原文见 [archive/decisions-archive.md](archive/decisions-archive.md)） |
@@ -153,6 +152,7 @@ flowchart LR
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
 | [decisions-archive.md](archive/decisions-archive.md) | 已完成 | 技术决策日志只读历史分卷：收纳从 `design/decisions.md` 分流的 6 条已废弃决策与 20 条 D-140 前常规 T3 Code 基线同步原文（全部 `D-xxx` 编号全局唯一保留） |
+| [plan-model-gateway-chatgpt.md](archive/plan-model-gateway-chatgpt.md) | 已完成 | 模型网关原生订阅账户（ChatGPT & GitHub Copilot，D-096 / D-145）：G1–G4 落地与 G5 真实账户全链路验收（含无 `Content-Type` SSE 探测、复合外键修复与 ChatGPT 默认 PKCE 对齐 Magpie；有效契约已沉淀至 `runtime/`） |
 | [plan-verification-harness.md](archive/plan-verification-harness.md) | 已完成 | 7 层验证体系与双循环产品推进计划（D-144，M0–M5 + Track C）：三裁决分离、`data_class=ephemeral`、Replay Gate B（默认 `promotion_requires=["selfcheck", "gate_b"]`，3 节点 k3s + Docker 20/20 PASS）、Eval 异步闭环/Admin Web/三层采集与 `#31` 租户审批（有效内容已沉淀至 `runtime/` 与 `.agents/skills/opengent-harness/`） |
 | [plan-api-and-data-model.md](archive/plan-api-and-data-model.md) | 已完成 | 初版平台 API、Gateway 代理、隧道协议与数据模型设计（从 PRD v1.18 拆出；现行契约见 `openapi.yaml`、`server/proto/` 与迁移 SQL） |
 | [plan-execution-runtime.md](archive/plan-execution-runtime.md) | 已完成 | 初版 Provider 接口、实例布局、各目标资源映射、安装流程与关键时序（有效内容已沉淀至 `runtime/arch-platform.md` / `arch-provider.md` / `arch-capabilities.md`） |
@@ -208,3 +208,4 @@ flowchart LR
 | `docs/runtime/ops-desktop-release.md` | [runtime/dev-desktop-release.md](runtime/dev-desktop-release.md) | 2026-12-12 |
 | `docs/design/plan-runtime-provider-catalog.md` | [archive/plan-runtime-provider-catalog.md](archive/plan-runtime-provider-catalog.md) | 2026-12-12 |
 | `docs/design/plan-verification-harness.md` | [archive/plan-verification-harness.md](archive/plan-verification-harness.md) | 2026-12-13 |
+| `docs/design/plan-model-gateway-chatgpt.md` | [archive/plan-model-gateway-chatgpt.md](archive/plan-model-gateway-chatgpt.md) | 2026-12-15 |

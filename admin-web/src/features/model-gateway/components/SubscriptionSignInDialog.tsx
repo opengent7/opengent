@@ -93,7 +93,9 @@ function SubscriptionSignInBody({
   const [tosAccepted, setTosAccepted] = useState(false);
   const [accountLabel, setAccountLabel] = useState(initialLabel);
   const [enterpriseHost, setEnterpriseHost] = useState("");
-  const [flowKind, setFlowKind] = useState<"device_code" | "oauth_pkce">("device_code");
+  const [flowKind, setFlowKind] = useState<"device_code" | "oauth_pkce">(
+    isChatGPT ? "oauth_pkce" : "device_code",
+  );
   const [fallbackNotice, setFallbackNotice] = useState(false);
   const [signin, setSignin] = useState<GatewayDeviceSignin | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
@@ -255,11 +257,11 @@ function SubscriptionSignInBody({
                   size="sm"
                   spacing={0}
                 >
-                  <ToggleGroupItem value="device_code">
-                    {t("modelGateway:accounts.signInDialog.flowDeviceCode")}
-                  </ToggleGroupItem>
                   <ToggleGroupItem value="oauth_pkce">
                     {t("modelGateway:accounts.signInDialog.flowPkce")}
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="device_code">
+                    {t("modelGateway:accounts.signInDialog.flowDeviceCode")}
                   </ToggleGroupItem>
                 </ToggleGroup>
               </Field>

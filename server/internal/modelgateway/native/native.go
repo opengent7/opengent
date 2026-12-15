@@ -392,11 +392,23 @@ handleOK:
 	defer p.traceInto(&result, res.Header)
 	defer p.subscriptionMetaInto(&result, up, res.Header)
 	ct := res.Header.Get("Content-Type")
-	sse := wire.IsEventStreamContentType(ct)
+	streamBody, sse, serr := wire.SniffEventStream(ct, res.Body)
+	if serr != nil {
+		if gate.expired() {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
+		}
+		if parentCtx.Err() != nil {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
+		}
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(serr))
+	}
+	if sse && !wire.IsEventStreamContentType(ct) {
+		ct = "text/event-stream"
+	}
 	var bodyReader io.Reader
 	var firstContentAt time.Time
 	if sse {
-		buffered, errPayload, empty, perr := peekSSEFirstEvent(res.Body)
+		buffered, errPayload, empty, perr := peekSSEFirstEvent(streamBody)
 		if perr != nil {
 			clear(buffered)
 			if gate.expired() {
@@ -418,16 +430,16 @@ handleOK:
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 		}
 		if gate != nil {
-			held, fcAt, herr := holdUntilFirstContent(parentCtx, gate, up.Protocol, res.StatusCode, buffered, res.Body)
+			held, fcAt, herr := holdUntilFirstContent(parentCtx, gate, up.Protocol, res.StatusCode, buffered, streamBody)
 			if herr != nil {
 				return modelgateway.CallResult{StatusCode: res.StatusCode}, herr
 			}
 			buffered, firstContentAt = held, fcAt
 		}
-		bodyReader = io.MultiReader(bytes.NewReader(buffered), res.Body)
+		bodyReader = io.MultiReader(bytes.NewReader(buffered), streamBody)
 	} else {
 		gate.stop()
-		peeked, perr := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		peeked, perr := io.ReadAll(io.LimitReader(streamBody, maxErrorBody))
 		if perr != nil {
 			clear(peeked)
 			if parentCtx.Err() != nil {
@@ -443,7 +455,7 @@ handleOK:
 			clear(peeked)
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.StatusCode, nil)
 		}
-		bodyReader = io.MultiReader(bytes.NewReader(peeked), res.Body)
+		bodyReader = io.MultiReader(bytes.NewReader(peeked), streamBody)
 	}
 	if sse && !req.Meta.Stream && up.UpstreamProvider == domain.UpstreamChatGPT && up.Protocol == wire.Responses && isInferencePath(up.Protocol, method, req.Path) {
 		// ChatGPT Codex backend always forces stream=true; collect SSE back into JSON for non-streaming Responses callers.
@@ -632,10 +644,20 @@ handleTranslatedOK:
 	defer func() { _ = res.Body.Close() }()
 	defer p.traceInto(&result, res.Header)
 	defer p.subscriptionMetaInto(&result, up, res.Header)
-	if !wire.IsEventStreamContentType(res.Header.Get("Content-Type")) {
+	streamBody, sse, serr := wire.SniffEventStream(res.Header.Get("Content-Type"), res.Body)
+	if serr != nil {
+		if gate.expired() {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, slowStartError(res.StatusCode)
+		}
+		if parentCtx.Err() != nil {
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorClientAborted, res.StatusCode, parentCtx.Err())
+		}
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, res.StatusCode, unreachable(serr))
+	}
+	if !sse {
 		gate.stop()
 		// Upstream ignored stream:true; check pseudo-200 JSON error before writing bytes.
-		peeked, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+		peeked, _ := io.ReadAll(io.LimitReader(streamBody, maxErrorBody))
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
 			clear(peeked)
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, pe
@@ -643,7 +665,7 @@ handleTranslatedOK:
 		clear(peeked)
 		return modelgateway.CallResult{StatusCode: res.StatusCode}, modelgateway.NewError(modelgateway.ErrorUpstreamStream, res.StatusCode, nil)
 	}
-	buffered, errPayload, empty, perr := peekSSEFirstEvent(res.Body)
+	buffered, errPayload, empty, perr := peekSSEFirstEvent(streamBody)
 	if perr != nil {
 		clear(buffered)
 		if gate.expired() {
@@ -666,14 +688,14 @@ handleTranslatedOK:
 	}
 	var firstContentAt time.Time
 	if gate != nil {
-		held, fcAt, herr := holdUntilFirstContent(parentCtx, gate, up.Protocol, res.StatusCode, buffered, res.Body)
+		held, fcAt, herr := holdUntilFirstContent(parentCtx, gate, up.Protocol, res.StatusCode, buffered, streamBody)
 		if herr != nil {
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, herr
 		}
 		buffered, firstContentAt = held, fcAt
 	}
 	sniff := meter.NewSniffer(up.Protocol, "text/event-stream")
-	rd := io.TeeReader(io.MultiReader(bytes.NewReader(buffered), res.Body), sniff)
+	rd := io.TeeReader(io.MultiReader(bytes.NewReader(buffered), streamBody), sniff)
 	opt := translate.Options{Clock: p.clock, LoopGuard: req.LoopGuard}
 	out := modelgateway.CallResult{}
 	finish := func() {
@@ -716,11 +738,16 @@ handleTranslatedOK:
 				if serr != nil {
 					return nil, serr
 				}
-				if contRes.StatusCode >= http.StatusBadRequest || !wire.IsEventStreamContentType(contRes.Header.Get("Content-Type")) {
+				if contRes.StatusCode >= http.StatusBadRequest {
 					_ = contRes.Body.Close()
 					return nil, translate.ErrEndedShort
 				}
-				cBuf, cErrPayload, cEmpty, cPErr := peekSSEFirstEvent(contRes.Body)
+				cStreamBody, cSSE, cSErr := wire.SniffEventStream(contRes.Header.Get("Content-Type"), contRes.Body)
+				if cSErr != nil || !cSSE {
+					_ = contRes.Body.Close()
+					return nil, translate.ErrEndedShort
+				}
+				cBuf, cErrPayload, cEmpty, cPErr := peekSSEFirstEvent(cStreamBody)
 				if cPErr != nil || cErrPayload != nil || cEmpty {
 					clear(cBuf)
 					_ = contRes.Body.Close()
@@ -730,7 +757,7 @@ handleTranslatedOK:
 				closeCurrent()
 				curBody = contRes.Body
 				curSniff = meter.NewSniffer(up.Protocol, "text/event-stream")
-				return io.TeeReader(io.MultiReader(bytes.NewReader(cBuf), contRes.Body), curSniff), nil
+				return io.TeeReader(io.MultiReader(bytes.NewReader(cBuf), cStreamBody), curSniff), nil
 			})
 		} else {
 			_, terr = translate.Stream(client, up.Protocol, ir, rd, w, opt)

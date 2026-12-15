@@ -62,17 +62,24 @@ const WAITING_DEVICE: GatewayDeviceSignin = {
 };
 
 describe("SubscriptionSignInDialog", () => {
-  it("requires explicit ToS acknowledgement, displays user_code, and completes on poll", async () => {
+  it("defaults ChatGPT to oauth_pkce, requires ToS acknowledgement, and completes via callback URL", async () => {
     const user = userEvent.setup();
-    const startSpy = vi
-      .spyOn(api.modelGateway, "startDeviceSignin")
-      .mockResolvedValue(WAITING_DEVICE);
-    vi.spyOn(api.modelGateway, "getDeviceSignin").mockResolvedValue({
+    const pkceWaiting: GatewayDeviceSignin = {
       ...WAITING_DEVICE,
-      status: "completed",
+      id: "mgs_pkce_default",
+      flow_kind: "oauth_pkce",
       user_code: "",
-      account_id: "mga_sub_1",
-    });
+      authorize_url: "https://auth.openai.com/oauth/authorize?state=st_default",
+    };
+    const startSpy = vi.spyOn(api.modelGateway, "startDeviceSignin").mockResolvedValue(pkceWaiting);
+    const completeSpy = vi
+      .spyOn(api.modelGateway, "completeDeviceSigninCallback")
+      .mockResolvedValue({
+        ...pkceWaiting,
+        status: "completed",
+        authorize_url: "",
+        account_id: "mga_sub_1",
+      });
     const onOpenChange = vi.fn();
     const onCompleted = vi.fn();
 
@@ -99,9 +106,26 @@ describe("SubscriptionSignInDialog", () => {
         expect.objectContaining({
           path: { provider: CHATGPT_PROVIDER.id },
           body: expect.objectContaining({
-            flow_kind: "device_code",
+            flow_kind: "oauth_pkce",
             tos_accepted: true,
           }),
+        }),
+      ),
+    );
+    expect(await dialog.findByTestId("pkce-callback-waiting")).toBeVisible();
+    await user.type(
+      dialog.getByLabelText("回调 URL"),
+      "http://localhost:1455/auth/callback?code=ac_default&state=st_default",
+    );
+    await user.click(dialog.getByRole("button", { name: "完成登录" }));
+
+    await waitFor(() =>
+      expect(completeSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { signin: "mgs_pkce_default" },
+          body: {
+            callback_url: "http://localhost:1455/auth/callback?code=ac_default&state=st_default",
+          },
         }),
       ),
     );
@@ -109,7 +133,7 @@ describe("SubscriptionSignInDialog", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("auto-falls back to oauth_pkce callback URL flow on DEVICE_SIGNIN_UNAVAILABLE", async () => {
+  it("allows switching ChatGPT to device_code and auto-falls back to oauth_pkce on DEVICE_SIGNIN_UNAVAILABLE", async () => {
     const user = userEvent.setup();
     const pkceWaiting: GatewayDeviceSignin = {
       ...WAITING_DEVICE,
@@ -143,12 +167,29 @@ describe("SubscriptionSignInDialog", () => {
     );
 
     const dialog = within(await screen.findByRole("dialog"));
+    await user.click(
+      dialog.getByRole("button", {
+        name: i18n.t("modelGateway:accounts.signInDialog.flowDeviceCode"),
+      }),
+    );
     await user.click(dialog.getByRole("checkbox"));
     await user.click(dialog.getByRole("button", { name: "发起登录" }));
 
     expect(await dialog.findByTestId("device-fallback-notice")).toBeVisible();
     expect(await dialog.findByTestId("pkce-callback-waiting")).toBeVisible();
     expect(startSpy).toHaveBeenCalledTimes(2);
+    expect(startSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        body: expect.objectContaining({ flow_kind: "device_code", tos_accepted: true }),
+      }),
+    );
+    expect(startSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        body: expect.objectContaining({ flow_kind: "oauth_pkce", tos_accepted: true }),
+      }),
+    );
 
     await user.type(
       dialog.getByLabelText("回调 URL"),
@@ -227,6 +268,11 @@ describe("SubscriptionSignInDialog", () => {
     );
 
     const dialog = within(await screen.findByRole("dialog"));
+    await user.click(
+      dialog.getByRole("button", {
+        name: i18n.t("modelGateway:accounts.signInDialog.flowDeviceCode"),
+      }),
+    );
     await user.click(dialog.getByRole("checkbox"));
     await user.click(dialog.getByRole("button", { name: "发起登录" }));
 
@@ -275,6 +321,11 @@ describe("SubscriptionSignInDialog", () => {
     );
 
     const dialog = within(await screen.findByRole("dialog"));
+    await user.click(
+      dialog.getByRole("button", {
+        name: i18n.t("modelGateway:accounts.signInDialog.flowDeviceCode"),
+      }),
+    );
     await user.click(dialog.getByRole("checkbox"));
     await user.click(dialog.getByRole("button", { name: "发起登录" }));
 

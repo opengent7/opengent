@@ -57,6 +57,93 @@ func IsEventStreamContentType(ct string) bool {
 	return strings.EqualFold(strings.TrimSpace(ct), "text/event-stream")
 }
 
+var (
+	utf8BOM             = []byte{0xef, 0xbb, 0xbf}
+	sseLineFieldOffsets = [][]byte{
+		[]byte("data:"),
+		[]byte("event:"),
+		[]byte("id:"),
+		[]byte("retry:"),
+	}
+)
+
+const maxSSESniffBytes = 256
+
+// HasEventStreamPrefix reports whether b begins with a valid Server-Sent Events line
+// (`:`, `data:`, `event:`, `id:`, or `retry:`) after an optional UTF-8 BOM and leading ASCII
+// whitespace. When needMore is true, b could still become a valid SSE prefix with more bytes.
+func HasEventStreamPrefix(b []byte) (matched, needMore bool) {
+	if len(b) == 0 {
+		return false, true
+	}
+	if len(b) < len(utf8BOM) && bytes.HasPrefix(utf8BOM, b) {
+		return false, true
+	}
+	b = bytes.TrimPrefix(b, utf8BOM)
+	b = bytes.TrimLeft(b, " \t\r\n")
+	if len(b) == 0 {
+		return false, true
+	}
+	if b[0] == ':' {
+		return true, false
+	}
+	for _, pfx := range sseLineFieldOffsets {
+		if bytes.HasPrefix(b, pfx) {
+			return true, false
+		}
+		if bytes.HasPrefix(pfx, b) {
+			return false, true
+		}
+	}
+	return false, false
+}
+
+type errTrailReader struct{ err error }
+
+func (e errTrailReader) Read([]byte) (int, error) { return 0, e.err }
+
+// SniffEventStream determines whether an HTTP response body is Server-Sent Events.
+// When Content-Type already declares text/event-stream, body is returned untouched without reading.
+// Otherwise (for backends such as ChatGPT Codex that omit Content-Type or send a generic type),
+// it peeks up to 256 bytes incrementally and replays every read byte via the returned io.Reader.
+func SniffEventStream(ct string, body io.Reader) (io.Reader, bool, error) {
+	if IsEventStreamContentType(ct) {
+		return body, true, nil
+	}
+	var buf []byte
+	tmp := make([]byte, 64)
+	for len(buf) < maxSSESniffBytes {
+		capLeft := maxSSESniffBytes - len(buf)
+		n, err := body.Read(tmp[:min(len(tmp), capLeft)])
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+		}
+		matched, needMore := HasEventStreamPrefix(buf)
+		if matched {
+			if err != nil && !errors.Is(err, io.EOF) {
+				return io.MultiReader(bytes.NewReader(buf), errTrailReader{err: err}), true, nil
+			}
+			return io.MultiReader(bytes.NewReader(buf), body), true, nil
+		}
+		if !needMore {
+			if err != nil && !errors.Is(err, io.EOF) {
+				if len(buf) == 0 {
+					return nil, false, err
+				}
+				return io.MultiReader(bytes.NewReader(buf), errTrailReader{err: err}), false, nil
+			}
+			return io.MultiReader(bytes.NewReader(buf), body), false, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return io.MultiReader(bytes.NewReader(buf), body), false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return io.MultiReader(bytes.NewReader(buf), body), false, nil
+}
+
 func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)
 }

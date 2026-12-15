@@ -1,7 +1,7 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-12-13（同步 opengent7/magpie@36f6f507ae87；新增原生订阅引擎 native/chatgpt 与 native/copilot、smart/pace 路由策略与预设/内核对齐）
+> 最后核对：2026-12-15（补充对齐 Magpie `eventStream` 的 `wire.SniffEventStream` / `HasEventStreamPrefix` 无头 SSE 探测，修复真实 ChatGPT Codex 省略 `Content-Type` 时的计量与跨协议翻译）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122、D-145。

@@ -4,7 +4,7 @@ import { mockApi } from "./mockApi";
 import { mockModelGateway, nativeProvider } from "./mockModelGateway";
 
 test.describe("model gateway native subscriptions", () => {
-  test("completes ChatGPT device-code sign-in, displays quota windows, and refreshes usage", async ({
+  test("completes ChatGPT PKCE sign-in by default, displays quota windows, and refreshes usage", async ({
     page,
   }) => {
     await mockApi(page, { persona: "tenantAdmin" });
@@ -19,7 +19,6 @@ test.describe("model gateway native subscriptions", () => {
     );
     gw.accounts.mgw_chatgpt = [];
 
-    let pollCount = 0;
     let refreshed = false;
 
     await page.route("**/api/v1/model-gateway/**", async (route) => {
@@ -33,6 +32,7 @@ test.describe("model gateway native subscriptions", () => {
       ) {
         const body = req.postDataJSON() as Record<string, unknown>;
         expect(body.tos_accepted).toBe(true);
+        expect(body.flow_kind).toBe("oauth_pkce");
         return route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -40,10 +40,9 @@ test.describe("model gateway native subscriptions", () => {
             id: "mgs_e2e_1",
             provider_id: "mgw_chatgpt",
             upstream_provider: "chatgpt",
-            flow_kind: "device_code",
+            flow_kind: "oauth_pkce",
             status: "waiting",
-            user_code: "CODEX-7788",
-            verification_uri: "https://auth.openai.com/codex/device",
+            authorize_url: "https://auth.openai.com/oauth/authorize?state=e2e_state",
             poll_interval_seconds: 2,
             expires_at: "2099-12-13T12:15:00Z",
             created_at: "2026-12-13T12:00:00Z",
@@ -52,27 +51,14 @@ test.describe("model gateway native subscriptions", () => {
         });
       }
 
-      if (req.method() === "GET" && path.endsWith("/model-gateway/device-signins/mgs_e2e_1")) {
-        pollCount += 1;
-        if (pollCount === 1) {
-          return route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            body: JSON.stringify({
-              id: "mgs_e2e_1",
-              provider_id: "mgw_chatgpt",
-              upstream_provider: "chatgpt",
-              flow_kind: "device_code",
-              status: "waiting",
-              user_code: "CODEX-7788",
-              verification_uri: "https://auth.openai.com/codex/device",
-              poll_interval_seconds: 2,
-              expires_at: "2099-12-13T12:15:00Z",
-              created_at: "2026-12-13T12:00:00Z",
-              updated_at: "2026-12-13T12:00:00Z",
-            }),
-          });
-        }
+      if (
+        req.method() === "POST" &&
+        path.endsWith("/model-gateway/device-signins/mgs_e2e_1:complete-callback")
+      ) {
+        const body = req.postDataJSON() as Record<string, unknown>;
+        expect(body.callback_url).toBe(
+          "http://localhost:1455/auth/callback?code=e2e_code&state=e2e_state",
+        );
         gw.accounts.mgw_chatgpt = [
           {
             id: "mga_sub_e2e",
@@ -106,9 +92,8 @@ test.describe("model gateway native subscriptions", () => {
             id: "mgs_e2e_1",
             provider_id: "mgw_chatgpt",
             upstream_provider: "chatgpt",
-            flow_kind: "device_code",
+            flow_kind: "oauth_pkce",
             status: "completed",
-            verification_uri: "https://auth.openai.com/codex/device",
             poll_interval_seconds: 2,
             account_id: "mga_sub_e2e",
             expires_at: "2099-12-13T12:15:00Z",
@@ -151,14 +136,18 @@ test.describe("model gateway native subscriptions", () => {
     await page.goto("./t/acme/config/model-gateway/mgw_chatgpt");
     await expect(page.getByRole("heading", { name: "ChatGPT 订阅" })).toBeVisible();
 
-    await page.getByRole("button", { name: "设备码登录" }).click();
+    await page.getByRole("button", { name: "登录订阅账户" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByRole("button", { name: "发起登录" })).toBeDisabled();
     await dialog.getByRole("checkbox").click();
     await dialog.getByRole("button", { name: "发起登录" }).click();
 
-    await expect(dialog.getByTestId("device-user-code")).toHaveText("CODEX-7788");
-    // Dialog auto-polls and closes on completed, revealing the new account row with quota windows.
+    await expect(dialog.getByTestId("pkce-callback-waiting")).toBeVisible();
+    await dialog
+      .getByLabel("回调 URL")
+      .fill("http://localhost:1455/auth/callback?code=e2e_code&state=e2e_state");
+    await dialog.getByRole("button", { name: "完成登录" }).click();
+    // Dialog closes on completed, revealing the new account row with quota windows.
     await expect(dialog).toBeHidden({ timeout: 10_000 });
 
     const row = page.getByRole("row", { name: /u\*\*\*@example\.com/ });

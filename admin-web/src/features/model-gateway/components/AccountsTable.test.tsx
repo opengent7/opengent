@@ -235,7 +235,7 @@ it("renders subscription quota windows, refresh usage, and re-login action for c
   setup(subProvider, [subAccount]);
 
   expect(await screen.findByText("plus")).toBeVisible();
-  expect(screen.getByRole("button", { name: "设备码登录" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "登录订阅账户" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "添加账户" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "轮换 Key" })).not.toBeInTheDocument();
   expect(screen.getByText("已用 42%")).toBeVisible();
