@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -441,4 +441,45 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
     encoding: "utf8",
   });
   assert.ok(!makeDryRun.includes("name=probe_confirmed") && makeDryRun.includes("$(shell printf probe_confirmed)"), `Make expanded RUNTIME_BUILD_ARGS: ${makeDryRun}`);
+});
+
+test("publish-changed warns when explicit --targets omits diff-affected sibling binaries (shallow-clone safe)", () => {
+  const work = mkdtempSync(join(tmpdir(), "og-publish-omit-warn-"));
+  try {
+    execFileSync("git", ["init", "-q", work]);
+    execFileSync("git", ["-C", work, "config", "user.email", "test@opengent.local"]);
+    execFileSync("git", ["-C", work, "config", "user.name", "OpenGent Test"]);
+    execFileSync("cp", ["-R", join(root, "scripts"), join(work, "scripts")]);
+
+    mkdirSync(join(work, "server/cmd/server"), { recursive: true });
+    mkdirSync(join(work, "server/cmd/gateway"), { recursive: true });
+    mkdirSync(join(work, "server/internal/shared"), { recursive: true });
+
+    writeFileSync(
+      join(work, "server/cmd/server/main.go"),
+      'package main\nimport _ "github.com/opengent7/opengent/server/internal/shared"\nfunc main() {}\n',
+    );
+    writeFileSync(
+      join(work, "server/cmd/gateway/main.go"),
+      'package main\nimport _ "github.com/opengent7/opengent/server/internal/shared"\nfunc main() {}\n',
+    );
+    writeFileSync(join(work, "server/internal/shared/shared.go"), "package shared\nconst V = 1\n");
+
+    execFileSync("git", ["-C", work, "add", "."]);
+    execFileSync("git", ["-C", work, "commit", "-q", "-m", "base"]);
+
+    writeFileSync(join(work, "server/internal/shared/shared.go"), "package shared\nconst V = 2\n");
+    execFileSync("git", ["-C", work, "add", "server/internal/shared/shared.go"]);
+    execFileSync("git", ["-C", work, "commit", "-q", "-m", "shared change affecting server and gateway"]);
+
+    const res = spawnSync(
+      "bash",
+      ["scripts/publish-changed.sh", "--base", "HEAD~1", "--head", "HEAD", "--targets", "server", "--skip-t3", "--dry-run"],
+      { cwd: work, encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, `unexpected status ${res.status}: ${res.stderr}`);
+    assert.match(res.stderr, /WARNING: explicit --targets 'server' omits diff-affected target\(s\):.*gateway/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });

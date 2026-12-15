@@ -58,12 +58,16 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 
 ## 3. Shift-Down Ratchet 工作流（6 步）
 
-1. **先盘点再动手**：运行 `make harness-changed`（或 `make harness-fast`），确认基线提交、脏文件与受影响曲面（保留既有无关改动，例如 `t3code` 子模块）。
+1. **先盘点再动手（证据优先于假设）**：
+   - 排查故障或线上行为前，先读取真实 HTTP 响应、`server`/`gateway` 日志以及目标/项目成员归属与规格配置，严禁在未核验一手状态前臆测用户角色、认证状态或集群拓扑。
+   - 修改代码前运行 `make harness-changed`（或 `make harness-fast`），确认基线提交、脏文件、受影响曲面以及自动推导的 `Affected deploy targets`（保留既有无关改动，例如 `t3code` 子模块）。
 2. **下推优先于加提示词**：每遇到一类回归或评审意见，先按 [layers-and-ratchet.md](references/layers-and-ratchet.md) 追问“L1–L6 哪一层能机械判定？”——只有 L1–L6 无法判定的问题才留在 L7。
 3. **验证与复现闭环**：Go 属性测试失败后直接用日志输出的 `PROPTEST_SEED=... PROPTEST_ITER=...` 单次复现；新增迁移只向 `server/internal/store/migrations.sum` 追加新行，严禁改写已有行。
 4. **差分预检与有界收敛**：在完整 `make lint && make test` 或跨模型评审前必须运行 `make harness-preflight BASE=origin/main`；每轮评审合并处理全部发现，中间修复轮运行 `make harness-preflight`，不要重复运行完整套件；临时跨模型评审最多进行 2 轮修复与复检，仍有非阻塞问题或取舍时提交用户裁决。
 5. **双轨反哺检查**：改动 Runtime / Sandbox / Gateway / Snapshot 时，对照 [product-track.md](references/product-track.md) 检查是否可沉淀为平台原语（且严守三裁决分离）。
-6. **最终验证与诚实汇报**：收敛后的最终差异只运行一次完整 `make lint && make test`，并输出每项检查的 `PASS / FAIL / BLOCKED / NOT RUN`，明确标注尚未覆盖的真实环境或待拍板项。
+6. **最终验证、增量发布对齐与诚实汇报**：
+   - 通过 `make harness-fast` 与 `make harness-preflight`（内置 `go-cmd-wiring-parity` 机械保证新增 `server/internal/*` 生产包均已接入 `server/cmd/*`，杜绝未接线即宣告完成）后，收敛后的最终差异只运行一次完整 `make lint && make test`，并输出每项检查的 `PASS / FAIL / BLOCKED / NOT RUN`，明确标注尚未覆盖的真实环境或待拍板项。
+   - 执行镜像构建或环境滚动更新时，以 `make publish-plan` / `scripts/publish-changed.sh`（或 `make harness-changed` 的 `Affected deploy targets`）为准收齐全部受影响二进制（例如同时更新 `server` 与 `gateway`），禁止凭直觉只单独发布 `server`；所有后台镜像构建/拉取/推送任务必须设置明确的通知超时（`NotificationTimeoutSeconds`），防止网络半开连接静默挂起。
 
 ---
 

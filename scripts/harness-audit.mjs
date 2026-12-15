@@ -15,8 +15,8 @@
 //   NOT RUN     本轮显式未选中的检查项
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { devNull } from "node:os";
+import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -723,7 +723,513 @@ function collectChangedGoPackages(repoRoot, changedFiles) {
   ) {
     packages.add("./internal/pkg/errs");
   }
+  if (
+    hasAnyPath(changedFiles, (filePath) => hasPathUnder(filePath, ".agents/skills/opengent-harness")) &&
+    existingGoPackageDir(repoRoot, "server/internal/capability/skillscan")
+  ) {
+    packages.add("./internal/capability/skillscan");
+  }
   return [...packages].sort();
+}
+
+const SERVER_MOD_PREFIX = "github.com/opengent7/opengent/server/";
+const CMD_WIRING_EXEMPT_MARKER = "harness:cmd-wiring-exempt";
+
+// Test-only and fault-injection helper packages that have non-_test.go files
+// (imported by *_test.go suites) and are intentionally excluded from server/cmd/* binaries.
+export const CMD_WIRING_EXEMPT_PACKAGES = Object.freeze(
+  new Set([
+    "internal/modelgateway/connector/cliproxyapi/cliproxyapitest",
+    "internal/modelgateway/connector/conntest",
+    "internal/modelgateway/connector/litellm/litellmtest",
+    "internal/modelgateway/connector/newapi/newapitest",
+    "internal/modelgateway/connector/realupstreamtest",
+    "internal/modelgateway/connector/sub2api/sub2apitest",
+    "internal/pkg/clock/clocktest",
+    "internal/pkg/proptest",
+    "internal/provider/faulty",
+    "internal/provider/providertest",
+    "internal/provider/providertest/egressprobe",
+    "internal/provider/sandbox/daytona/daytonatest",
+    "internal/provider/sandbox/vercel/verceltest",
+  ]),
+);
+
+const GO_KNOWN_GOOS = new Set([
+  "aix",
+  "android",
+  "darwin",
+  "dragonfly",
+  "freebsd",
+  "hurd",
+  "illumos",
+  "ios",
+  "js",
+  "linux",
+  "nacl",
+  "netbsd",
+  "openbsd",
+  "plan9",
+  "solaris",
+  "unix",
+  "wasip1",
+  "windows",
+  "zos",
+]);
+
+const GO_KNOWN_GOARCH = new Set([
+  "386",
+  "amd64",
+  "amd64p32",
+  "arm",
+  "arm64",
+  "arm64be",
+  "armbe",
+  "loong64",
+  "mips",
+  "mips64",
+  "mips64le",
+  "mips64p32",
+  "mips64p32le",
+  "mipsle",
+  "ppc",
+  "ppc64",
+  "ppc64le",
+  "riscv",
+  "riscv64",
+  "s390",
+  "s390x",
+  "sparc",
+  "sparc64",
+  "wasm",
+]);
+
+export function evaluateGoBuildExpr(expr, isTagActive) {
+  const tokens = [];
+  let idx = 0;
+  while (idx < expr.length) {
+    const ch = expr[idx];
+    if (/\s/.test(ch)) {
+      idx++;
+      continue;
+    }
+    if (ch === "(" || ch === ")" || ch === "!") {
+      tokens.push(ch);
+      idx++;
+      continue;
+    }
+    if (expr.startsWith("&&", idx) || expr.startsWith("||", idx)) {
+      tokens.push(expr.slice(idx, idx + 2));
+      idx += 2;
+      continue;
+    }
+    const identMatch = expr.slice(idx).match(/^[A-Za-z0-9_.]+/);
+    if (!identMatch) {
+      return false;
+    }
+    tokens.push(identMatch[0]);
+    idx += identMatch[0].length;
+  }
+  if (tokens.length === 0) return false;
+
+  let pos = 0;
+  const parseOr = () => {
+    let left = parseAnd();
+    if (left === null) return null;
+    while (tokens[pos] === "||") {
+      pos++;
+      const right = parseAnd();
+      if (right === null) return null;
+      left = left || right;
+    }
+    return left;
+  };
+  const parseAnd = () => {
+    let left = parseUnary();
+    if (left === null) return null;
+    while (tokens[pos] === "&&") {
+      pos++;
+      const right = parseUnary();
+      if (right === null) return null;
+      left = left && right;
+    }
+    return left;
+  };
+  const parseUnary = () => {
+    if (tokens[pos] === "!") {
+      pos++;
+      const operand = parseUnary();
+      return operand === null ? null : !operand;
+    }
+    if (tokens[pos] === "(") {
+      pos++;
+      const inner = parseOr();
+      if (inner === null || tokens[pos] !== ")") return null;
+      pos++;
+      return inner;
+    }
+    const tok = tokens[pos];
+    if (!tok || tok === ")" || tok === "&&" || tok === "||") return null;
+    pos++;
+    return Boolean(isTagActive(tok));
+  };
+
+  const result = parseOr();
+  if (result === null || pos !== tokens.length) return false;
+  return result;
+}
+
+function detectMaxGoMinorVersion(serverDir) {
+  let maxMinor = 27;
+  try {
+    const raw = readFileSync(join(serverDir, "go.mod"), "utf8");
+    for (const match of raw.matchAll(/^(?:go|toolchain\s+go)\s*1\.(\d+)/gm)) {
+      const minor = Number(match[1]);
+      if (Number.isFinite(minor) && minor > maxMinor) {
+        maxMinor = minor;
+      }
+    }
+  } catch {
+    // Default to 27 when server/go.mod is absent in synthetic test fixtures.
+  }
+  return maxMinor;
+}
+
+function isProdLinuxTagActive(arch, tag, maxGoMinor = 27) {
+  if (tag === "linux" || tag === "unix" || tag === "gc" || tag === arch) return true;
+  const goVer = tag.match(/^go1\.(\d+)$/);
+  if (goVer) {
+    const minor = Number(goVer[1]);
+    return minor >= 1 && minor <= maxGoMinor;
+  }
+  return false;
+}
+
+function matchesGoFilenameConstraintsForLinuxProd(fileName) {
+  if (!fileName.endsWith(".go") || fileName.endsWith("_test.go")) return false;
+  const stem = fileName.slice(0, -".go".length);
+  const parts = stem.split("_");
+  if (parts.length < 2) return true;
+  const last = parts[parts.length - 1];
+  const prev = parts[parts.length - 2];
+  if (parts.length >= 3 && GO_KNOWN_GOOS.has(prev) && GO_KNOWN_GOARCH.has(last)) {
+    return (prev === "linux" || prev === "unix") && (last === "amd64" || last === "arm64");
+  }
+  if (GO_KNOWN_GOOS.has(last)) {
+    return last === "linux" || last === "unix";
+  }
+  if (GO_KNOWN_GOARCH.has(last)) {
+    return last === "amd64" || last === "arm64";
+  }
+  return true;
+}
+
+function extractHeaderBeforePackage(sourceText) {
+  const tokenRe = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[\s\S]*?`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\bpackage\b/g;
+  for (const match of sourceText.matchAll(tokenRe)) {
+    if (match[0] === "package") {
+      return sourceText.slice(0, match.index);
+    }
+  }
+  return sourceText;
+}
+
+function isIgnoredNonLinuxProdGoFile(fileName, sourceText, maxGoMinor = 27) {
+  if (!matchesGoFilenameConstraintsForLinuxProd(fileName)) {
+    return true;
+  }
+  const header = extractHeaderBeforePackage(sourceText);
+  const goBuildExprs = [];
+  for (const rawLine of header.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith("//go:build")) {
+      goBuildExprs.push(trimmed.slice("//go:build".length).trim());
+    }
+  }
+  if (goBuildExprs.length === 0) {
+    return false;
+  }
+  // Multiple //go:build lines are invalid Go syntax rejected by go build; ignore such files when collecting
+  // cmd/* -> internal/* wiring edges so an unbuildable file in cmd/* cannot mask an unwired package.
+  if (goBuildExprs.length > 1) {
+    return true;
+  }
+  const expr = goBuildExprs[0];
+  const activeOnAmd64 = evaluateGoBuildExpr(expr, (tag) => isProdLinuxTagActive("amd64", tag, maxGoMinor));
+  const activeOnArm64 = evaluateGoBuildExpr(expr, (tag) => isProdLinuxTagActive("arm64", tag, maxGoMinor));
+  return !(activeOnAmd64 || activeOnArm64);
+}
+
+function unquoteGoImportLiteral(token) {
+  if (token.startsWith("`") && token.endsWith("`")) {
+    return token.slice(1, -1);
+  }
+  if (token.startsWith('"') && token.endsWith('"')) {
+    try {
+      return JSON.parse(token);
+    } catch {
+      return token.slice(1, -1);
+    }
+  }
+  return "";
+}
+
+function parseGoInternalImports(sourceText) {
+  const imports = new Set();
+  const tokenRe = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|`[\s\S]*?`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[()]|[A-Za-z_][A-Za-z0-9_]*|\./g;
+  let state = "before_package";
+  for (const match of sourceText.matchAll(tokenRe)) {
+    const tok = match[0];
+    if (tok.startsWith("//") || tok.startsWith("/*") || tok.startsWith("'")) continue;
+    if (state === "before_package") {
+      if (tok === "package") state = "package_name";
+      continue;
+    }
+    if (state === "package_name") {
+      state = "top";
+      continue;
+    }
+    if (state === "top") {
+      if (tok === "import") {
+        state = "import_head";
+        continue;
+      }
+      if (tok === "func" || tok === "type" || tok === "var" || tok === "const") {
+        break;
+      }
+      continue;
+    }
+    if (state === "import_head") {
+      if (tok === "(") {
+        state = "import_group";
+        continue;
+      }
+      if (tok.startsWith('"') || tok.startsWith("`")) {
+        const imp = unquoteGoImportLiteral(tok);
+        if (imp.startsWith(SERVER_MOD_PREFIX)) imports.add(imp.slice(SERVER_MOD_PREFIX.length));
+        state = "top";
+      }
+      continue;
+    }
+    if (state === "import_group") {
+      if (tok === ")") {
+        state = "top";
+        continue;
+      }
+      if (tok.startsWith('"') || tok.startsWith("`")) {
+        const imp = unquoteGoImportLiteral(tok);
+        if (imp.startsWith(SERVER_MOD_PREFIX)) imports.add(imp.slice(SERVER_MOD_PREFIX.length));
+      }
+    }
+  }
+  return imports;
+}
+
+function hasCmdWiringExemptDirective(sourceText) {
+  const header = extractHeaderBeforePackage(sourceText);
+  return header.split("\n").some((line) => {
+    const trimmed = line.trim();
+    return trimmed.startsWith("//") && trimmed.includes(CMD_WIRING_EXEMPT_MARKER);
+  });
+}
+
+function isExemptFromCmdWiring(pkgRel, explicitMarkerPackages) {
+  if (pkgRel === "internal/tools" || pkgRel.startsWith("internal/tools/")) return true;
+  if (CMD_WIRING_EXEMPT_PACKAGES.has(pkgRel)) return true;
+  return explicitMarkerPackages.has(pkgRel);
+}
+
+export function analyzeGoCommandWiring(repoRoot) {
+  const serverDir = join(repoRoot, "server");
+  const cmdRoot = join(serverDir, "cmd");
+  const internalRoot = join(serverDir, "internal");
+  if (!existsSync(cmdRoot) || !existsSync(internalRoot)) {
+    return {
+      available: false,
+      commands: [],
+      totalInternalPackages: 0,
+      unwiredPackages: [],
+      packageToCommands: {},
+    };
+  }
+
+  const prodPackages = new Set();
+  const pkgImports = new Map();
+  const explicitExemptPackages = new Set();
+  const maxGoMinor = detectMaxGoMinorVersion(serverDir);
+
+  const walkServerSubtree = (absDir) => {
+    let entries;
+    try {
+      entries = readdirSync(absDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const relDir = relative(serverDir, absDir).replaceAll("\\", "/");
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith(".") || entry.name === "testdata") continue;
+        walkServerSubtree(join(absDir, entry.name));
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      let raw;
+      try {
+        raw = readFileSync(join(absDir, entry.name), "utf8");
+      } catch {
+        continue;
+      }
+      if (isIgnoredNonLinuxProdGoFile(entry.name, raw, maxGoMinor)) continue;
+      prodPackages.add(relDir);
+      if (hasCmdWiringExemptDirective(raw)) {
+        explicitExemptPackages.add(relDir);
+      }
+      let deps = pkgImports.get(relDir);
+      if (!deps) {
+        deps = new Set();
+        pkgImports.set(relDir, deps);
+      }
+      for (const dep of parseGoInternalImports(raw)) {
+        deps.add(dep);
+      }
+    }
+  };
+
+  walkServerSubtree(cmdRoot);
+  walkServerSubtree(internalRoot);
+
+  const commands = [...prodPackages]
+    .filter((pkg) => /^cmd\/[^/]+$/.test(pkg))
+    .map((pkg) => pkg.slice("cmd/".length))
+    .sort();
+
+  const reachable = new Set();
+  const pkgCmdMap = new Map();
+  for (const cmdName of commands) {
+    const visited = new Set();
+    const stack = [`cmd/${cmdName}`];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (visited.has(current)) continue;
+      visited.add(current);
+      reachable.add(current);
+      if (current.startsWith("internal/")) {
+        let list = pkgCmdMap.get(current);
+        if (!list) {
+          list = [];
+          pkgCmdMap.set(current, list);
+        }
+        list.push(cmdName);
+      }
+      const deps = pkgImports.get(current);
+      if (deps) {
+        for (const dep of deps) {
+          if (!visited.has(dep)) stack.push(dep);
+        }
+      }
+    }
+  }
+
+  const candidateInternal = [...prodPackages]
+    .filter((pkg) => pkg.startsWith("internal/") && !isExemptFromCmdWiring(pkg, explicitExemptPackages))
+    .sort();
+  const unwiredPackages = candidateInternal.filter((pkg) => !reachable.has(pkg));
+  const packageToCommands = {};
+  for (const pkg of [...pkgCmdMap.keys()].sort()) {
+    packageToCommands[pkg] = pkgCmdMap.get(pkg).sort();
+  }
+
+  return {
+    available: true,
+    commands,
+    totalInternalPackages: candidateInternal.length,
+    unwiredPackages,
+    packageToCommands,
+  };
+}
+
+function evaluateGoCmdWiring(repoRoot) {
+  const started = Date.now();
+  const wiring = analyzeGoCommandWiring(repoRoot);
+  if (!wiring.available) {
+    return {
+      status: "NOT RUN",
+      durationMs: Date.now() - started,
+      reason: "server/cmd or server/internal directory not present",
+    };
+  }
+  if (wiring.unwiredPackages.length > 0) {
+    return {
+      status: "FAIL",
+      durationMs: Date.now() - started,
+      reason: `unwired production server/internal package(s) unreachable from server/cmd/*: ${wiring.unwiredPackages.join(", ")} (wire into server/cmd/*, or mark intentional test-only helpers via '// ${CMD_WIRING_EXEMPT_MARKER}' / CMD_WIRING_EXEMPT_PACKAGES)`,
+    };
+  }
+  return {
+    status: "PASS",
+    durationMs: Date.now() - started,
+    reason: `${wiring.totalInternalPackages} production server/internal package(s) wired across ${wiring.commands.length} server/cmd/* binaries`,
+  };
+}
+
+function buildGoCmdWiringCheck() {
+  return plannedCheck(
+    {
+      id: "go-cmd-wiring-parity",
+      layer: "L2",
+      command: "verify every production server/internal/* package is reachable from server/cmd/*",
+      reason: "prevent orphaned subsystems declared complete before production cmd/server or cmd/gateway wiring",
+    },
+    (root) => evaluateGoCmdWiring(root),
+  );
+}
+
+export function computePublishImpact(repoRoot, changedFiles, { env = process.env } = {}) {
+  const empty = {
+    available: false,
+    platformTargets: [],
+    needRuntime: false,
+    needT3Artifact: false,
+    needCharts: false,
+    needSdkSync: false,
+    needApiCompat: false,
+    hasAnyImage: false,
+    reasons: {},
+  };
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return empty;
+  const detectScript = join(repoRoot, "scripts/detect-publish-targets.sh");
+  if (!existsSync(detectScript) || !commandExists("bash", env) || !commandExists("python3", env)) {
+    return empty;
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), "harness-publish-impact-"));
+  try {
+    const filesPath = join(tempDir, "changed-files.txt");
+    writeFileSync(filesPath, `${changedFiles.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
+    const res = runCmd("bash", [detectScript, "--files-file", filesPath, "--format", "json"], { cwd: repoRoot, env });
+    if (!res.ok) return empty;
+    const parsed = JSON.parse(res.stdout);
+    return {
+      available: true,
+      platformTargets: Array.isArray(parsed.platform_targets) ? parsed.platform_targets : [],
+      needRuntime: Boolean(parsed.need_runtime),
+      needT3Artifact: Boolean(parsed.need_t3_artifact),
+      needCharts: Boolean(parsed.need_charts),
+      needSdkSync: Boolean(parsed.need_sdk_sync),
+      needApiCompat: Boolean(parsed.need_api_compat),
+      hasAnyImage: Boolean(parsed.has_any_image),
+      reasons: parsed.reasons && typeof parsed.reasons === "object" ? parsed.reasons : {},
+    };
+  } catch {
+    return empty;
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+function formatPublishImpactSummary(publishImpact) {
+  if (!publishImpact?.available) return null;
+  const platform = publishImpact.platformTargets.length > 0 ? publishImpact.platformTargets.join(", ") : "none";
+  return `Affected deploy targets: platform=[${platform}], runtime=${publishImpact.needRuntime ? "yes" : "no"}, t3-artifact=${publishImpact.needT3Artifact ? "yes" : "no"}, charts=${publishImpact.needCharts ? "yes" : "no"}`;
 }
 
 function hasDeletedGoSourcePackage(repoRoot, changedFiles) {
@@ -794,7 +1300,8 @@ function isGoChangePath(filePath) {
     filePath === "server/go.sum" ||
     filePath === "server/.golangci.yml" ||
     filePath === "server/api/openapi.yaml" ||
-    hasPathUnder(filePath, "server/internal/i18n")
+    hasPathUnder(filePath, "server/internal/i18n") ||
+    hasPathUnder(filePath, ".agents/skills/opengent-harness")
   );
 }
 
@@ -1148,6 +1655,9 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null } = 
   }
 
   if (mainChangedFiles.some(isGoChangePath)) {
+    if (mainChangedFiles.some((filePath) => filePath.startsWith("server/") && filePath.endsWith(".go"))) {
+      checks.push(buildGoCmdWiringCheck());
+    }
     checks.push(buildGoChangedPackagesCheck(repoRoot, mainChangedFiles));
   }
 
@@ -1292,6 +1802,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
         const result = check.runner(repoRoot, { env });
         return { ...check, ...result };
       });
+  const publishImpact = computePublishImpact(repoRoot, changed.files, { env });
   const exitCode = computeExitCode(checks);
   return {
     mode: "preflight",
@@ -1300,6 +1811,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
     exitCode,
     dryRun,
     changedFiles: changed.files,
+    publishImpact,
     checks,
   };
 }
@@ -1356,6 +1868,17 @@ export function runFastChecks(repoRoot, { baseRef = null, requireApiCompat = fal
       brokenSymlinks.length === 0
         ? `${inv.productTrack.skillSymlinks.length} skill symlink(s) verified`
         : `missing/broken .claude/skills symlink for: ${brokenSymlinks.map((s) => s.skill).join(", ")}`,
+  });
+
+  // 2b. Production server/internal/* -> server/cmd/* reachability guard (pure Node, <20ms)
+  const wiringRes = evaluateGoCmdWiring(repoRoot);
+  checks.push({
+    id: "go-cmd-wiring-parity",
+    layer: "L2",
+    status: wiringRes.status,
+    durationMs: wiringRes.durationMs,
+    command: "verify every production server/internal/* package is reachable from server/cmd/*",
+    reason: wiringRes.reason,
   });
 
   // 3. Go fast guards
@@ -1570,6 +2093,8 @@ function printMarkdown(report) {
     console.log(`# OpenGent Harness Preflight (${report.status})\n`);
     if (report.reason) console.log(`> ${report.reason}\n`);
     console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
+    const impactSummary = formatPublishImpactSummary(report.publishImpact);
+    if (impactSummary) console.log(`${impactSummary}\n`);
     if (report.checks.length === 0) {
       console.log("No affected preflight checks.\n");
       return;
@@ -1613,6 +2138,8 @@ function printMarkdown(report) {
     console.log(`# OpenGent Changed-Surface Routing (${report.status})\n`);
     if (report.reason) console.log(`> ${report.reason}\n`);
     console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
+    const impactSummary = formatPublishImpactSummary(report.publishImpact);
+    if (impactSummary) console.log(`${impactSummary}\n`);
     for (const m of report.routing.matched) {
       console.log(`## ${m.surface} (${m.verdict})`);
       console.log(`- Red line / stop gate: ${m.redLine}`);
@@ -1680,10 +2207,11 @@ function main() {
       report = { mode: "changed", status: "BLOCKED", exitCode, reason: changed.reason, changedFiles: [], routing: { matched: [], unmatched: [] } };
     } else {
       const routing = classifyChangedFiles(changed.files);
+      const publishImpact = computePublishImpact(opts.root, changed.files);
       const migrationCheck = opts.base ? checkGitMigrationImmutability(opts.root, opts.base) : null;
       exitCode = migrationCheck && migrationCheck.status === "FAIL" ? EXIT_FAIL : migrationCheck && migrationCheck.status === "BLOCKED" ? EXIT_BLOCKED : EXIT_PASS;
       const status = exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL";
-      report = { mode: "changed", status, exitCode, base: opts.base, changedFiles: changed.files, routing, migrationCheck };
+      report = { mode: "changed", status, exitCode, base: opts.base, changedFiles: changed.files, publishImpact, routing, migrationCheck };
     }
   } else if (opts.mode === "int") {
     const r = runIntProfile(opts.root, opts.profile, { dryRun: opts.dryRun });
