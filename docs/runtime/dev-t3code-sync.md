@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前上游基线为上游 `main` 的 `e305ce735b`（2026-12-15，版本 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 794 个提交、`v0.1.17-nightly.20261214.6214`（`150eccf13a`）之后 87 个提交），经 t3code#121（`74a76ce7a4`）以 merge commit 合并进镜像 `main`，并已校验 `0.1.16` TypeScript SDK 副本一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `74a76ce7a4`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:74a76ce7a4`）。
+当前上游基线为上游 `main` 的 `e305ce735b`（2026-12-15，版本 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 794 个提交、`v0.1.17-nightly.20261214.6214`（`150eccf13a`）之后 87 个提交），经 t3code#121（`74a76ce7a4`）以 merge commit 合并进镜像 `main`，后续经 t3code#122（`909edef34d`）补充桌面更新源未就绪本地化与查看态 `recycleWhenIdle` 重试修复，并已校验 `0.1.16` TypeScript SDK 副本一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `909edef34d`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:909edef34d`）。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -68,7 +68,7 @@ scripts/sync-t3code-upstream.sh
    - 在主仓库执行 `make t3code-sdk` 将 `sdk/typescript` 同步至子模块 `packages/opengent-sdk/lib` 并随合并提交，确保 `make t3code-sdk CHECK=1` 通过（**每次同步必做**，主仓 SDK 有成员端所需改动时亦可独立执行）。
 
 3. 同步修改 `runtime/Dockerfile` 的 `T3_VERSION`，避免源码和实例 Runtime 版本分离。检查 og-init 的启动、配对与会话 CLI，Runtime Agent 的编排协议、活跃度读取和 Provider 设置是否兼容。构建新镜像后运行 `OPENGENT_TEST_RUNTIME_IMAGE=<镜像> go test -tags=integration -run '^TestRealRuntimeImage$' -count=1 ./test/`（在 `server/` 中）。这是 Runtime 冒烟检查；PRD §11.6 的真实实例 Web / Electron 回归仍需单独执行。
-4. 按 PRD §11.6 完成回归后，再合并镜像的 `main` 并推送；主仓库提交 submodule 指针、Runtime 版本和文档，提交后执行 `make check-t3-sync` 确认 `t3code` 工作区干净且已推送、SDK 副本一致、主仓 gitlink 对齐且对应 `opengent/t3code:<rev>` 制品镜像已在仓库可查。只切换工作区不会更新已提交的 gitlink，也不会改变已部署实例。
+4. 按 PRD §11.6 完成回归后，再合并镜像的 `main` 并推送；主仓库提交 submodule 指针、Runtime 版本和文档，提交后执行 `make check-t3-sync` 确认 `t3code` 工作区干净且已推送、SDK 副本一致、主仓 gitlink 与本文 D-140 同步基线台账对齐且对应 `opengent/t3code:<rev>` 制品镜像已在仓库可查。只切换工作区不会更新已提交的 gitlink，也不会改变已部署实例。
 5. **更新台账与提交信息（D-140）**：更新本文的「当前上游基线」、下方的「同步基线台账」表与核对日期，并在主仓更新子模块指针的提交信息中写入标准 Commit Trailer：
    ```text
    Upstream-Baseline: <upstream-sha> (<tag-or-version>)
@@ -84,7 +84,7 @@ scripts/sync-t3code-upstream.sh
 
 | 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
 | --- | --- | --- | --- |
-| 2026-12-15 | `e305ce735b`（v0.1.16+794 / nightly.20261214+87） | t3code#121 / `74a76ce7a4` | 常规同步（D-140）；保留 OpenGent 桌面更新门控与 R6 排空/热重载逻辑，补齐 4 个租户管理员模型网关订阅错误码归类，跨仓边界 3a–3d 无变更 |
+| 2026-12-15 | `e305ce735b`（v0.1.16+794 / nightly.20261214+87） | t3code#121 / `74a76ce7a4` | 常规同步（D-140）；保留 OpenGent 桌面更新门控与 R6 排空/热重载逻辑，补齐 4 个租户管理员模型网关订阅错误码归类，跨仓边界 3a–3d 无变更（后续叠加 t3code#122 至 `909edef34d`） |
 | 2026-12-14 | `b3ecdeb7f1`（v0.1.16+410 / nightly.20261213+27） | t3code#120 / `f64ae422b9` | 常规同步（D-140）；桌面平台模式首页防 5s 等待、D-144 错误码归类，跨仓边界 3a–3d 无变更（后续叠加 Break-Glass 与 SDK 同步至 `ba9b58bba2`） |
 | 2026-12-13 | `2f9b3d97e9`（v0.1.16+100 / nightly.20261212+30） | t3code#119 / `a67ff93a60` | 常规同步（D-140）；`apps/server` 升级 `0.1.16` 同步 `runtime/Dockerfile` 回退版本，跨仓边界 3a–3c 无变更 |
 | 2026-12-12 | `726c83dd12`（0.1.15 / nightly.20261211+47） | t3code#118 / `dde1fef17e` | 重构 `runtime/t3/build.Dockerfile` 单图双架构构建 + `make pr-prep`（D-139） |

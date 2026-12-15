@@ -33,7 +33,7 @@
 | `make ogctl` | 单独构建运维命令行工具 `bin/ogctl`（操作参考见 `.agents/skills/opengent-ops/SKILL.md`） |
 | `make pr-prep` | 提交 PR 前按改动范围快速准备（仅在 `t3code` 变更且远端缺失制品时按需构建推送 `t3code:<rev>`） |
 | `make publish-plan` / `make publish-changed` | 预览或按改动范围增量构建/发布受影响组件，详见 [dev-release.md](dev-release.md) |
-| `make check-t3-sync` | 校验 `t3code` 子模块干净、已推送、SDK 副本一致、主仓 gitlink 对齐且远端存在对应 `t3code:<rev>` 制品镜像 |
+| `make check-t3-sync` | 校验 `t3code` 子模块干净、已推送、SDK 副本一致、主仓 gitlink 与 D-140 同步台账对齐且远端存在对应 `t3code:<rev>` 制品镜像 |
 | `make e2e` | admin-web Playwright 用例（构建后用 `vp preview` 运行） |
 | `make test-int` | 集成测试（`-tags=integration`，testcontainers 启动 PostgreSQL、Mailpit、Dex、本地镜像仓库，部分用例使用本机 Docker） |
 | `make dev` / `make down` | 单机 Compose 部署，见 [ops-deploy-compose.md](ops-deploy-compose.md) |
