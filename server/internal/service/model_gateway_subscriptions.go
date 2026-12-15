@@ -372,7 +372,17 @@ func (s *ModelGatewayService) CancelDeviceSignin(ctx context.Context, signinID s
 		}
 		if cur.Status != domain.SigninStatusWaiting {
 			out = newGatewaySubscriptionSignin(cur)
-			return nil
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action:       "cancelModelGatewayDeviceSignin",
+				ResourceType: "model_gateway_subscription_signin",
+				ResourceID:   signinID,
+				Params: map[string]any{
+					"provider_id":       cur.ProviderID,
+					"upstream_provider": cur.UpstreamProvider,
+					"status":            cur.Status,
+					"noop":              true,
+				},
+			})
 		}
 		updated, err := q.CancelModelGatewaySubscriptionSignin(ctx, sqlc.CancelModelGatewaySubscriptionSigninParams{
 			TenantID: tenantID,
@@ -822,7 +832,10 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 	}
 	var outJSON string
 	var permanentGone bool
-	var providerID string
+	var (
+		providerID string
+		revokedErr error
+	)
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.LockSubscriptionAccountRefresh(ctx, sqlc.LockSubscriptionAccountRefreshParams{
 			TenantID: tenantID, AccountID: accountID,
@@ -868,7 +881,6 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		}
 		if !resp.OK {
 			if resp.PermanentGone {
-				permanentGone = true
 				if _, merr := q.MarkSubscriptionAccountError(ctx, sqlc.MarkSubscriptionAccountErrorParams{
 					TenantID:  tenantID,
 					ID:        accountID,
@@ -876,7 +888,7 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 				}); merr != nil {
 					return merr
 				}
-				_ = s.audit.Record(ctx, q, audit.Entry{
+				if aerr := s.audit.Record(ctx, q, audit.Entry{
 					TenantID:     tenantID,
 					ActorType:    audit.ActorSystem,
 					ActorID:      "subscription-refresher",
@@ -884,8 +896,12 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 					ResourceType: "model_gateway_account",
 					ResourceID:   accountID,
 					Params:       map[string]any{"provider_id": row.ProviderID, "error_code": string(errs.CodeUpstreamAccountRevoked)},
-				})
-				return errs.New(errs.CodeUpstreamAccountRevoked, "subscription refresh token permanently rejected")
+				}); aerr != nil {
+					return aerr
+				}
+				permanentGone = true
+				revokedErr = errs.New(errs.CodeUpstreamAccountRevoked, "subscription refresh token permanently rejected")
+				return nil
 			}
 			return errors.New("subscription token refresh failed")
 		}
@@ -909,7 +925,10 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		outJSON = resp.CredentialJSON
 		return nil
 	})
-	if permanentGone && s.alerts != nil && providerID != "" {
+	if err == nil && revokedErr != nil {
+		err = revokedErr
+	}
+	if permanentGone && err == revokedErr && s.alerts != nil && providerID != "" {
 		s.alerts.EmitAlert(ctx, tenantID, notify.AlertPayload{
 			EventType:  domain.AlertEventProviderCooldown,
 			Severity:   "critical",
@@ -1095,7 +1114,12 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 			})
 			return
 		}
-		_ = s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		completed := false
+		saveFailed := false
+		if txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
+				return err
+			}
 			locked, lerr := q.GetModelGatewaySubscriptionSigninForUpdate(ctx, sqlc.GetModelGatewaySubscriptionSigninForUpdateParams{
 				TenantID: tenantID, ID: signinID,
 			})
@@ -1117,17 +1141,16 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 				QuotaSnapshot:     resp.QuotaSnapshot,
 			})
 			if aerr != nil {
-				_, _ = q.FailModelGatewaySubscriptionSignin(ctx, sqlc.FailModelGatewaySubscriptionSigninParams{
-					TenantID: tenantID, ID: signinID, Status: domain.SigninStatusFailed, ErrorCode: "account_save_failed",
-				})
-				return nil
+				// Return error so WithScopeTx rolls back any partial secret/audit writes (and avoids 25P02 aborted-tx writes).
+				saveFailed = true
+				return aerr
 			}
 			if _, cerr := q.CompleteModelGatewaySubscriptionSignin(ctx, sqlc.CompleteModelGatewaySubscriptionSigninParams{
 				TenantID: tenantID, ID: signinID, AccountID: text(acct.ID),
 			}); cerr != nil {
 				return cerr
 			}
-			return s.audit.Record(ctx, q, audit.Entry{
+			if err := s.audit.Record(ctx, q, audit.Entry{
 				TenantID:     tenantID,
 				ActorType:    audit.ActorSystem,
 				ActorID:      "subscription-poller",
@@ -1140,8 +1163,50 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 					"upstream_provider": locked.UpstreamProvider,
 					"plan_type":         acct.PlanType,
 				},
-			})
-		})
+			}); err != nil {
+				return err
+			}
+			if s.instanceSync != nil {
+				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, ""); err != nil {
+					return err
+				}
+			}
+			completed = true
+			return nil
+		}); txErr != nil {
+			s.log().WarnContext(ctx, "complete polled subscription signin", "tenant_id", tenantID, "signin_id", signinID, "error", txErr)
+		}
+		if saveFailed {
+			if ferr := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+				if _, err := q.FailModelGatewaySubscriptionSignin(ctx, sqlc.FailModelGatewaySubscriptionSigninParams{
+					TenantID: tenantID, ID: signinID, Status: domain.SigninStatusFailed, ErrorCode: "account_save_failed",
+				}); err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return nil
+					}
+					return err
+				}
+				return s.audit.Record(ctx, q, audit.Entry{
+					TenantID:     tenantID,
+					ActorType:    audit.ActorSystem,
+					ActorID:      "subscription-poller",
+					Action:       "completeModelGatewayDeviceSignin",
+					ResourceType: "model_gateway_subscription_signin",
+					ResourceID:   signinID,
+					Result:       audit.ResultFailure,
+					Params: map[string]any{
+						"provider_id":       signinRow.ProviderID,
+						"upstream_provider": signinRow.UpstreamProvider,
+						"error_code":        "account_save_failed",
+					},
+				})
+			}); ferr != nil {
+				s.log().WarnContext(ctx, "mark polled subscription signin failed", "tenant_id", tenantID, "signin_id", signinID, "error", ferr)
+			}
+		}
+		if completed {
+			s.reconcileAutoGroupsForTenantBestEffort(ctx, tenantID)
+		}
 	default:
 		_ = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 			_, _ = q.FailModelGatewaySubscriptionSignin(ctx, sqlc.FailModelGatewaySubscriptionSigninParams{

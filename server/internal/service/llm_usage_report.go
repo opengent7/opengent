@@ -352,12 +352,7 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 					return err
 				}
 			}
-			sinceH := win.Since.UTC().Truncate(time.Hour)
-			untilH := win.Until.UTC().Truncate(time.Hour)
-			capH := now.UTC().Truncate(time.Hour).Add(time.Hour)
-			if untilH.After(capH) {
-				untilH = capH
-			}
+			sinceH, untilH := alignedUTCHourBounds(win.Since, win.Until, now)
 			hourly := make([]LLMUsageHourRow, 0, max(int(untilH.Sub(sinceH)/time.Hour), 0))
 			for h := sinceH; h.Before(untilH); h = h.Add(time.Hour) {
 				k := h.Format(time.RFC3339)
@@ -399,6 +394,24 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 		out.Items, out.NextPageToken = items, next
 	}
 	return out, nil
+}
+
+func alignedUTCHourBounds(since, until, now time.Time) (time.Time, time.Time) {
+	ceilHour := func(t time.Time) time.Time {
+		u := t.UTC()
+		h := u.Truncate(time.Hour)
+		if h.Before(u) {
+			return h.Add(time.Hour)
+		}
+		return h
+	}
+	sinceH := ceilHour(since)
+	untilH := ceilHour(until)
+	capH := now.UTC().Truncate(time.Hour).Add(time.Hour)
+	if untilH.After(capH) {
+		untilH = capH
+	}
+	return sinceH, untilH
 }
 
 func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, token string) ([]LLMUsageReportRow, string, error) {

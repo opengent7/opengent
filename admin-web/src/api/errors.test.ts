@@ -148,6 +148,23 @@ describe("errorMessage", () => {
     });
     expect(errorMessage(indexedErr)).toContain("members[0].provider_id");
 
+    // Recently audited Model Gateway cloud/routing/backend-cost fields are whitelisted.
+    for (const field of [
+      "upstream_base_url",
+      "upstream_config.aws_region",
+      "model_slug",
+      "affinity_mode",
+      "to",
+      "version_policy",
+      "version_policy.range",
+      "version_policy.auto_publish",
+      "version_policy.cooldown_hours",
+    ]) {
+      expect(
+        errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", { field })),
+      ).toContain(field);
+    }
+
     // Known reserved env name is allowed.
     const reservedKnown = new OpenGentApiError(400, "INVALID_ARGUMENT", "reserved", {
       field: "secret_ids",

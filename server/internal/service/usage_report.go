@@ -3,7 +3,9 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -178,13 +180,36 @@ func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]U
 		})
 }
 
+type reportCursor struct {
+	CreatedAt string  `json:"c,omitempty"`
+	ID        *string `json:"i"`
+}
+
+func encodeReportCursor(c pagination.Cursor) string {
+	id := c.ID
+	b, _ := json.Marshal(reportCursor{CreatedAt: c.CreatedAt, ID: &id})
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeReportCursor(token string) (*pagination.Cursor, error) {
+	b, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return nil, fmt.Errorf("decode page token: %w", err)
+	}
+	var c reportCursor
+	if err := json.Unmarshal(b, &c); err != nil || c.ID == nil {
+		return nil, fmt.Errorf("invalid page token")
+	}
+	return &pagination.Cursor{CreatedAt: c.CreatedAt, ID: *c.ID}, nil
+}
+
 func pageReportRows[T any](items []T, requested int, token string, cursorOf func(T) pagination.Cursor,
 	after func(T, pagination.Cursor) (bool, error),
 ) ([]T, string, error) {
 	size := pagination.PageSize(requested)
 	start := 0
 	if token != "" {
-		c, err := pagination.Decode(token)
+		c, err := decodeReportCursor(token)
 		if err != nil {
 			return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 		}
@@ -207,7 +232,7 @@ func pageReportRows[T any](items []T, requested int, token string, cursorOf func
 	if end >= len(items) {
 		return items[start:], "", nil
 	}
-	return items[start:end], pagination.Encode(cursorOf(items[end-1])), nil
+	return items[start:end], encodeReportCursor(cursorOf(items[end-1])), nil
 }
 
 type reportWindow struct {

@@ -867,9 +867,10 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 	defer cancel()
 
 	var (
-		outCred modelgateway.Credential
-		outMeta gateway.AccountRouteMeta
-		gone    bool
+		outCred    modelgateway.Credential
+		outMeta    gateway.AccountRouteMeta
+		gone       bool
+		revokedErr error
 	)
 	err := s.store.WithScopeTx(rctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.LockSubscriptionAccountRefresh(rctx, sqlc.LockSubscriptionAccountRefreshParams{
@@ -913,12 +914,13 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		fresh, permanentGone, rerr := refreshFn(rctx, cur, reason)
 		if rerr != nil {
 			if permanentGone {
-				gone = true
-				_, _ = q.MarkSubscriptionAccountError(rctx, sqlc.MarkSubscriptionAccountErrorParams{
+				if _, merr := q.MarkSubscriptionAccountError(rctx, sqlc.MarkSubscriptionAccountErrorParams{
 					TenantID: tenantID, ID: accountID, ErrorCode: "UPSTREAM_ACCOUNT_REVOKED",
-				})
+				}); merr != nil {
+					return merr
+				}
 				if s.audit != nil {
-					_ = s.audit.Record(rctx, q, audit.Entry{
+					if aerr := s.audit.Record(rctx, q, audit.Entry{
 						TenantID:     tenantID,
 						ActorType:    audit.ActorSystem,
 						ActorID:      "model-gateway",
@@ -926,8 +928,13 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 						ResourceType: "model_gateway_account",
 						ResourceID:   accountID,
 						Params:       map[string]any{"provider_id": providerID, "error_code": "UPSTREAM_ACCOUNT_REVOKED"},
-					})
+					}); aerr != nil {
+						return aerr
+					}
 				}
+				gone = true
+				revokedErr = rerr
+				return nil
 			}
 			return rerr
 		}
@@ -984,6 +991,9 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		}
 		return nil
 	})
+	if err == nil && revokedErr != nil {
+		err = revokedErr
+	}
 	return outCred, outMeta, gone, err
 }
 

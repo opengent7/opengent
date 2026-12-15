@@ -280,6 +280,7 @@
     "setModelGatewayPluginTenantDefault": "Set plugin tenant default",
     "setTenantImagePolicy": "Update tenant image policy",
     "signupTenant": "Submit tenant signup request",
+    "syncInstanceResolvedAgentVersions": "Sync resolved instance Agent versions",
     "syncModelGatewayProviderBackendCosts": "Sync gateway backend costs",
     "updateAgent": "Update Agent definition",
     "updateAgentPackageSettings": "Update Agent package settings",

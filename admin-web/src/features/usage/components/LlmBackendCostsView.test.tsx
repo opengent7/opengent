@@ -150,20 +150,48 @@ it.each([
   expect(list).not.toHaveBeenCalled();
 });
 
-it("clips the page range to the 30-day retention of backend costs", () => {
+it("clips the page range to the 30-day retention of backend costs and flags out-of-range windows", () => {
   const now = new Date("2026-10-25T08:00:00Z");
   expect(backendCostRange("2026-09-01", "2026-10-25", now)).toEqual({
     from: "2026-09-26",
     to: "2026-10-25",
+    outOfRange: false,
+    oldest: "2026-09-26",
+    today: "2026-10-25",
   });
   expect(backendCostRange("2026-10-20", "2026-10-27", now)).toEqual({
     from: "2026-10-20",
     to: "2026-10-25",
+    outOfRange: false,
+    oldest: "2026-09-26",
+    today: "2026-10-25",
   });
+  // Wholly expired range must not fabricate an invalid API request.
   expect(backendCostRange("2026-09-01", "2026-09-10", now)).toEqual({
-    from: "2026-09-10",
-    to: "2026-09-10",
+    from: "",
+    to: "",
+    outOfRange: true,
+    oldest: "2026-09-26",
+    today: "2026-10-25",
   });
+  // Wholly future range must not silently display today's costs.
+  expect(backendCostRange("2026-11-01", "2026-11-10", now)).toEqual({
+    from: "",
+    to: "",
+    outOfRange: true,
+    oldest: "2026-09-26",
+    today: "2026-10-25",
+  });
+});
+
+it("disables the backend costs query and displays a notice when the selected range is out of retention", async () => {
+  const { list } = setup(access("tenant_admin"), true, {
+    ...SEARCH,
+    from: "2020-01-01",
+    to: "2020-01-10",
+  });
+  expect(await screen.findByTestId("backend-costs-out-of-range")).toBeVisible();
+  expect(list).not.toHaveBeenCalled();
 });
 
 it("keeps the friendly provider name in the filter trigger when bc_provider is selected", async () => {

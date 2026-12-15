@@ -9,8 +9,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -22,6 +24,7 @@ const DefaultNPMRegistry = "https://registry.npmjs.org/"
 // 凭据不单独下发，由 Runtime Agent 从同类型模型供应商派生认证变量。
 type ACPDelivery struct {
 	store    Store
+	audit    *audit.Recorder
 	registry string
 	logger   *slog.Logger
 }
@@ -41,7 +44,13 @@ func NewACPDelivery(s Store, registry string, logger *slog.Logger) *ACPDelivery 
 	if registry == "" {
 		registry = DefaultNPMRegistry
 	}
-	return &ACPDelivery{store: s, registry: registry, logger: logger}
+	return &ACPDelivery{store: s, audit: audit.NewRecorder(clock.Real{}), registry: registry, logger: logger}
+}
+
+func (d *ACPDelivery) SetAudit(a *audit.Recorder) {
+	if a != nil {
+		d.audit = a
+	}
 }
 
 func (d *ACPDelivery) Registry() string { return d.registry }
@@ -90,7 +99,7 @@ func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstanc
 				rtCtx = runtimeVersionContextFromRow(rv)
 			}
 		}
-		persistedInst, getErr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		hasPersisted := getErr == nil
 		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
 			return getErr
@@ -150,12 +159,8 @@ func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstanc
 			}
 			out = append(out, d.agentOf(c))
 		}
-		if hasPersisted && !maps.Equal(prevResolved, nextResolved) {
-			if _, err := q.SetInstanceResolvedAgentVersions(ctx, sqlc.SetInstanceResolvedAgentVersionsParams{
-				TenantID:              inst.TenantID,
-				ID:                    inst.ID,
-				ResolvedAgentVersions: memberAgentVersionsJSON(nextResolved),
-			}); err != nil {
+		if hasPersisted {
+			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "acp", prevResolved, nextResolved); err != nil {
 				return err
 			}
 		}

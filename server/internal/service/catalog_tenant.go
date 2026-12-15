@@ -145,12 +145,17 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 			channel = *in.Channel
 			params["channel"] = channel
 		}
+		if in.VersionRange != nil && in.PinnedVersion != nil &&
+			strings.TrimSpace(*in.VersionRange) != "" && strings.TrimSpace(*in.PinnedVersion) != "" {
+			return invalidArgument("version_range", errors.New("version_range and pinned_version cannot both be set"))
+		}
 		if in.VersionRange != nil {
 			versionRange = strings.TrimSpace(*in.VersionRange)
 			params["version_range"] = versionRange
-			// 显式设置 version_range 时清空旧版 pinned_version 避免歧义。
-			if versionRange != "" && in.PinnedVersion == nil {
+			// 显式设置 version_range 时清空旧版 pinned_version 避免歧义，并在审计参数中记录隐式变更。
+			if versionRange != "" && in.PinnedVersion == nil && pinned.Valid {
 				pinned = pgtype.Text{}
+				params["pinned_version"] = ""
 			}
 		}
 		if in.UpgradePolicy != nil {
@@ -170,10 +175,19 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 					return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "pinned_version", "status": v.Status})
 				}
 				pinned = text(v.ID)
+				// 显式设置 pinned_version 时清空旧版 version_range，避免 ResolveAgentVersion 静默忽略固定版本，并在审计参数中记录隐式变更。
+				if (in.VersionRange == nil || strings.TrimSpace(*in.VersionRange) == "") && versionRange != "" {
+					versionRange = ""
+					params["version_range"] = ""
+				}
 			}
 		}
 		if !configured && in.Enabled == nil && in.PinnedVersion == nil && in.Channel == nil && in.VersionRange == nil && in.UpgradePolicy == nil {
-			return s.loadTenantAgent(ctx, q, tenantID, a, &out)
+			if err := s.loadTenantAgent(ctx, q, tenantID, a, &out); err != nil {
+				return err
+			}
+			params["noop"] = true
+			return s.audit.Record(ctx, q, audit.Entry{Action: "updateTenantAgent", ResourceType: "tenant_agent", ResourceID: a.ID, Params: params})
 		}
 		if _, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{
 			TenantID:        tenantID,

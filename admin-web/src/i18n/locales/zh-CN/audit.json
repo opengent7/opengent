@@ -280,6 +280,7 @@
     "setModelGatewayPluginTenantDefault": "设置插件租户默认状态",
     "setTenantImagePolicy": "更新租户镜像策略",
     "signupTenant": "提交租户注册申请",
+    "syncInstanceResolvedAgentVersions": "同步实例实际解析的 Agent 版本",
     "syncModelGatewayProviderBackendCosts": "同步模型网关后端费用",
     "updateAgent": "更新 Agent 定义",
     "updateAgentPackageSettings": "更新平台 Agent 制品设置",

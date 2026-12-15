@@ -26,7 +26,8 @@ SELECT
 FROM llm_usage_events
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND project_id = sqlc.arg('project_id')
-  AND occurred_at >= sqlc.arg('month_start');
+  AND occurred_at >= sqlc.arg('month_start')
+  AND (sqlc.narg('before')::timestamptz IS NULL OR occurred_at < sqlc.narg('before')::timestamptz);
 
 -- name: GetVirtualKeyLLMUsageBudgetWindow :one
 SELECT
@@ -36,7 +37,8 @@ SELECT
 FROM llm_usage_events
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND virtual_key_id = sqlc.arg('virtual_key_id')
-  AND occurred_at >= sqlc.arg('month_start');
+  AND occurred_at >= sqlc.arg('month_start')
+  AND (sqlc.narg('before')::timestamptz IS NULL OR occurred_at < sqlc.narg('before')::timestamptz);
 
 -- name: ListVirtualKeysLLMUsageBudgetWindows :many
 SELECT

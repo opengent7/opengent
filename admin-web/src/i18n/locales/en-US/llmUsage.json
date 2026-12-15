@@ -228,6 +228,7 @@
   "backendCosts": {
     "description": "Actual costs reported by external backends and synced ({from} to {to}, UTC; kept for 30 days). Only tenant admins can see them and they are never split across members; the catalog estimate of each matching request is shown as reversed here, while the ledger and other reports keep the estimate.",
     "rangeClamped": "Backend costs are retained for the last {days} days (UTC). Showing {from} to {to}.",
+    "rangeOutOfRetention": "The selected date range is outside the {days}-day UTC retention window ({oldest} to {today}). Choose a range within this window to view backend costs.",
     "off": "\"Record external backend actual costs\" is off in Model gateway settings, so no new backend costs are synced.",
     "totals": "Totals by connection",
     "totalsDescription": "Each unit is totalled separately (quota points and dollars are never added). \"Reversed estimate\" is these requests' original catalog estimate.",

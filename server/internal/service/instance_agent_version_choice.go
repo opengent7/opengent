@@ -113,6 +113,7 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 		byID[v.ID] = v
 	}
 	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
+	allowInstanceChoice := tenant.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
 	managed := effectiveSource == domain.AgentCLISourceManaged
 
 	type agentOptions struct {
@@ -150,6 +151,10 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 		}
 		agentVers := versionsForAgent(versions, a.ID)
 		imageVer := rtCtx.installedCLIs[a.Key]
+		recordedVer := resolved[a.Key]
+		if !allowInstanceChoice && recordedVer != "" && recordedVer == member[a.Key] {
+			recordedVer = ""
+		}
 		res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
 			Candidates:        buildAgentCandidates(agentVers, imageVer),
 			PlatformRange:     policy.Range,
@@ -159,19 +164,14 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 			RuntimeVersion:    rtCtx.version,
 			RuntimeConstraint: rtCtx.constraints[a.Key],
 			UpgradePolicy:     upgradePolicy,
-			RecordedVersion:   resolved[a.Key],
+			RecordedVersion:   recordedVer,
 		})
+		catalogCandidates := buildAgentCandidates(agentVers, "")
 		compatible := func(v domain.AgentVersionRef) bool {
 			if rv.Version != "" && !domain.AgentVersionCompatible(v.Version, byID[v.ID].CompatibleRuntime, rv.Version, rtCtx.constraints[a.Key]) {
 				return false
 			}
-			single := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
-				Candidates:    []domain.AgentVersionCandidate{{ID: v.ID, Version: v.Version, Status: v.Status, Channel: "stable"}},
-				PlatformRange: policy.Range,
-				TenantRange:   versionRange,
-				Channel:       "beta",
-			})
-			return single.Candidate.ID != ""
+			return memberVersionAllowed(catalogCandidates, v.ID, v.Version, policy.Range, versionRange, pinned, channel, rtCtx.version, rtCtx.constraints[a.Key])
 		}
 		refs := agentVersionRefs(versions, a.ID)
 		domain.SortBySemverDesc(refs, func(r domain.AgentVersionRef) string { return r.Version }, nil)

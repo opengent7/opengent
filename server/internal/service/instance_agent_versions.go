@@ -18,11 +18,30 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-func checkMemberAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, in map[string]string) (map[string]string, error) {
-	return checkAgentVersions(ctx, q, tenantID, in, true)
+func checkMemberAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeVersionID string, in map[string]string) (map[string]string, error) {
+	return checkAgentVersions(ctx, q, tenantID, runtimeVersionID, in, true)
 }
 
-func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, in map[string]string, requireMemberChoice bool) (map[string]string, error) {
+func memberVersionAllowed(
+	candidates []domain.AgentVersionCandidate,
+	targetID, targetVersion string,
+	platformRange, tenantRange, pinnedID, channel string,
+	runtimeVersion, runtimeConstraint string,
+) bool {
+	res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
+		Candidates:        candidates,
+		PlatformRange:     platformRange,
+		TenantRange:       tenantRange,
+		PinnedVersionID:   pinnedID,
+		Channel:           channel,
+		RuntimeVersion:    runtimeVersion,
+		RuntimeConstraint: runtimeConstraint,
+		MemberVersion:     targetVersion,
+	})
+	return res.Source == domain.VersionSourceVersion && res.Candidate.ID == targetID
+}
+
+func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeVersionID string, in map[string]string, requireMemberChoice bool) (map[string]string, error) {
 	out, err := domain.NormalizeMemberAgentVersions(in)
 	if err != nil {
 		return nil, invalidArgument("agent_versions", err)
@@ -44,6 +63,18 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, i
 				WithDetails(map[string]any{"field": "agent_versions", "reason": "member_version_choice_disabled"})
 		}
 	}
+	var rtCtx runtimeVersionContext
+	if runtimeVersionID != "" {
+		if rv, rvErr := q.GetRuntimeVersionByID(ctx, runtimeVersionID); rvErr == nil {
+			rtCtx = runtimeVersionContextFromRow(rv)
+		} else if !errors.Is(rvErr, pgx.ErrNoRows) {
+			return nil, rvErr
+		}
+	}
+	allVersions, err := q.ListAllAgentVersions(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for key, version := range out {
 		a, err := q.GetAgentDefinition(ctx, key)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.Kind != domain.AgentKindBuiltin) {
@@ -64,19 +95,22 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID string, i
 			return nil, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("%s %s is not published", key, version)).
 				WithDetails(map[string]any{"field": "agent_versions", "agent": key, "version": version, "status": v.Status})
 		}
-		// 成员选择的版本须满足平台与租户有效范围约束（D-146 §4）。
+		// 成员选择的版本须与实际下发（managedOverridesForConfig / AgentPackageDelivery）执行完全一致的策略与兼容约束（D-146 §4）。
 		policy, _ := domain.ParseAgentVersionPolicy(a.VersionPolicy)
-		tenantRange := ""
+		tenantRange, pinnedID, channel := "", "", "stable"
 		if ta, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: a.ID}); taErr == nil {
 			tenantRange = ta.VersionRange
+			if ta.PinnedVersionID.Valid {
+				pinnedID = ta.PinnedVersionID.String
+			}
+			if ta.Channel != "" {
+				channel = ta.Channel
+			}
+		} else if !errors.Is(taErr, pgx.ErrNoRows) {
+			return nil, taErr
 		}
-		checkRes := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
-			Candidates:    []domain.AgentVersionCandidate{{ID: v.ID, Version: v.Version, Status: v.Status, Channel: "stable"}},
-			PlatformRange: policy.Range,
-			TenantRange:   tenantRange,
-			Channel:       "beta",
-		})
-		if checkRes.Candidate.ID == "" {
+		candidates := buildAgentCandidates(versionsForAgent(allVersions, a.ID), "")
+		if !memberVersionAllowed(candidates, v.ID, v.Version, policy.Range, tenantRange, pinnedID, channel, rtCtx.version, rtCtx.constraints[a.Key]) {
 			return nil, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("%s %s does not satisfy the allowed version range", key, version)).
 				WithDetails(map[string]any{"field": "agent_versions", "agent": key, "version": version})
 		}
@@ -110,7 +144,11 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 		case domain.StateDeleting, domain.StateReclaiming, domain.StateArchived, domain.StatePurged:
 			return stateErr(domain.ErrInvalidState, inst.State)
 		}
-		versions, err := checkMemberAgentVersions(ctx, q, sc.TenantID, in)
+		rvID := inst.RuntimeVersionID
+		if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String != "" {
+			rvID = inst.PendingRuntimeVersionID.String
+		}
+		versions, err := checkMemberAgentVersions(ctx, q, sc.TenantID, rvID, in)
 		if err != nil {
 			return err
 		}
@@ -119,9 +157,15 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 		}); err != nil {
 			return err
 		}
-		// 成员显式选版同步写入 resolved_agent_versions，确保老实例保留与成员选择一致（D-146 §4）。
+		// 成员显式选版同步写入 resolved_agent_versions；清除先前手选版本时同步移除对应保留记录，恢复跟随通道/范围（D-146 §4）。
+		prevMember := domain.ParseMemberAgentVersions(inst.AgentVersions)
 		resolved := domain.ParseMemberAgentVersions(out.ResolvedAgentVersions)
 		nextResolved := maps.Clone(resolved)
+		for k, prevV := range prevMember {
+			if _, kept := versions[k]; !kept && nextResolved[k] == prevV {
+				delete(nextResolved, k)
+			}
+		}
 		for k, v := range versions {
 			nextResolved[k] = v
 		}

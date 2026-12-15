@@ -45,6 +45,7 @@ FROM llm_usage_events
 WHERE tenant_id = $3
   AND project_id = $4
   AND occurred_at >= $2
+  AND ($5::timestamptz IS NULL OR occurred_at < $5::timestamptz)
 `
 
 type GetProjectLLMUsageBudgetWindowParams struct {
@@ -52,6 +53,7 @@ type GetProjectLLMUsageBudgetWindowParams struct {
 	MonthStart pgtype.Timestamptz
 	TenantID   string
 	ProjectID  string
+	Before     pgtype.Timestamptz
 }
 
 type GetProjectLLMUsageBudgetWindowRow struct {
@@ -66,6 +68,7 @@ func (q *Queries) GetProjectLLMUsageBudgetWindow(ctx context.Context, arg GetPro
 		arg.MonthStart,
 		arg.TenantID,
 		arg.ProjectID,
+		arg.Before,
 	)
 	var i GetProjectLLMUsageBudgetWindowRow
 	err := row.Scan(&i.UsdDaily, &i.UsdMonthly, &i.TokensDaily)
@@ -81,6 +84,7 @@ FROM llm_usage_events
 WHERE tenant_id = $3
   AND virtual_key_id = $4
   AND occurred_at >= $2
+  AND ($5::timestamptz IS NULL OR occurred_at < $5::timestamptz)
 `
 
 type GetVirtualKeyLLMUsageBudgetWindowParams struct {
@@ -88,6 +92,7 @@ type GetVirtualKeyLLMUsageBudgetWindowParams struct {
 	MonthStart   pgtype.Timestamptz
 	TenantID     string
 	VirtualKeyID pgtype.Text
+	Before       pgtype.Timestamptz
 }
 
 type GetVirtualKeyLLMUsageBudgetWindowRow struct {
@@ -102,6 +107,7 @@ func (q *Queries) GetVirtualKeyLLMUsageBudgetWindow(ctx context.Context, arg Get
 		arg.MonthStart,
 		arg.TenantID,
 		arg.VirtualKeyID,
+		arg.Before,
 	)
 	var i GetVirtualKeyLLMUsageBudgetWindowRow
 	err := row.Scan(&i.UsdDaily, &i.UsdMonthly, &i.TokensDaily)

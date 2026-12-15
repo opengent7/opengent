@@ -281,6 +281,7 @@
       "autoPublishHelp": "满足冷却期后自动验证并发布新版本；已下线或已拉黑的版本不会重复发布。",
       "cooldownHours": "冷却时长（小时）",
       "cooldownHoursHelp": "上游发布超过该时长后才允许自动发布（默认 48 小时，范围 0–720）。",
+      "cooldownHoursInvalid": "请输入 0 到 720 之间的整数。",
       "save": "保存策略",
       "saved": "{name} 的版本策略已保存",
       "syncNow": "立即同步上游",

@@ -269,7 +269,13 @@ function AgentTabPanel({
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common", "status"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
-  const [draftRange, setDraftRange] = useState(agent.version_policy?.range ?? "");
+  const serverRange = agent.version_policy?.range ?? "";
+  const [syncedServerRange, setSyncedServerRange] = useState(serverRange);
+  const [draftRange, setDraftRange] = useState(serverRange);
+  if (syncedServerRange !== serverRange) {
+    setSyncedServerRange(serverRange);
+    setDraftRange(serverRange);
+  }
   const [statusFilter, setStatusFilter] = useState<Version["status"] | undefined>();
   const [channelFilter, setChannelFilter] = useState<"stable" | "beta" | undefined>();
   const [adding, setAdding] = useState(false);
@@ -850,11 +856,13 @@ function AgentVersionPolicyCard({
   const [cooldownRaw, setCooldownRaw] = useState(String(initial?.cooldown_hours ?? 48));
 
   const parsedCooldown = Number(cooldownRaw);
+  const cooldownApplicable = hasNpm && autoPublish !== "off";
   const cooldownValid =
-    cooldownRaw.trim() !== "" &&
-    Number.isInteger(parsedCooldown) &&
-    parsedCooldown >= 0 &&
-    parsedCooldown <= 720;
+    !cooldownApplicable ||
+    (cooldownRaw.trim() !== "" &&
+      Number.isInteger(parsedCooldown) &&
+      parsedCooldown >= 0 &&
+      parsedCooldown <= 720);
 
   const savePolicy = useApiMutation({
     mutationFn: () =>
@@ -865,7 +873,7 @@ function AgentVersionPolicyCard({
             range: draftRange.trim(),
             auto_discover: hasNpm ? autoDiscover : false,
             auto_publish: hasNpm ? autoPublish : "off",
-            cooldown_hours: cooldownValid ? parsedCooldown : 48,
+            cooldown_hours: cooldownApplicable ? parsedCooldown : (initial?.cooldown_hours ?? 48),
           },
         },
       }),
@@ -962,6 +970,9 @@ function AgentVersionPolicyCard({
                 onChange={(e) => setCooldownRaw(e.target.value)}
               />
               <FieldDescription>{t("platform:agents.policy.cooldownHoursHelp")}</FieldDescription>
+              {!cooldownValid ? (
+                <FieldError>{t("platform:agents.policy.cooldownHoursInvalid")}</FieldError>
+              ) : null}
             </Field>
           </div>
         </FieldGroup>

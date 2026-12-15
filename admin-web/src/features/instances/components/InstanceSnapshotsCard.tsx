@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -55,7 +55,8 @@ export function InstanceSnapshotsCard({
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const queryClient = useQueryClient();
-  const query = useQuery(instanceSnapshotsQuery(tenant, instance.id));
+  const query = useInfiniteQuery(instanceSnapshotsQuery(tenant, instance.id));
+  const items = query.data?.pages.flatMap((page) => page.items) ?? [];
   const [deleting, setDeleting] = useState<Snapshot | null>(null);
 
   const remove = async (snap: Snapshot) => {
@@ -83,7 +84,7 @@ export function InstanceSnapshotsCard({
     );
   } else if (query.isError) {
     body = <ErrorAlert error={query.error} />;
-  } else if (query.data.items.length === 0) {
+  } else if (items.length === 0) {
     body = (
       <p className="py-6 text-center text-xs text-muted-foreground">
         {t("instances:snapshots.empty")}
@@ -92,79 +93,93 @@ export function InstanceSnapshotsCard({
   } else {
     const rebuildable = canManage && canRun(instance.state, "rebuild", isAdmin);
     body = (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t("instances:snapshots.columns.created")}</TableHead>
-            <TableHead>{t("instances:snapshots.columns.type")}</TableHead>
-            <TableHead>{t("instances:snapshots.columns.status")}</TableHead>
-            <TableHead className="text-right">{t("instances:snapshots.columns.size")}</TableHead>
-            <TableHead className="w-10" />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {query.data.items.map((snap) => {
-            const canRebuild = rebuildable && snap.status === "available";
-            const canDelete = canManage && !["pending", "uploading"].includes(snap.status);
-            return (
-              <TableRow key={snap.id}>
-                <TableCell className="tabular-nums">{formatDateTime(snap.created_at)}</TableCell>
-                <TableCell>{t(`instances:snapshots.types.${snap.type}`)}</TableCell>
-                <TableCell>
-                  <StatusBadge kind="snapshot" status={snap.status} />
-                  {snap.status === "failed" && snap.error ? (
-                    <span className="ml-2 text-xs text-muted-foreground">{snap.error}</span>
-                  ) : null}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {snap.status === "available" ? formatBytes(snap.size_bytes) : "—"}
-                  {snap.status === "available" && snap.format_version === 2 ? (
-                    <div className="text-xs text-muted-foreground">
-                      {t("instances:snapshots.referenced", {
-                        size: formatBytes(snap.referenced_bytes),
-                      })}
-                    </div>
-                  ) : null}
-                </TableCell>
-                <TableCell>
-                  {canRebuild || canDelete ? (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger
-                        render={
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={t("instances:snapshots.actionsFor", { id: snap.id })}
-                          />
-                        }
-                      >
-                        <MoreHorizontalIcon />
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-44">
-                        <DropdownMenuGroup>
-                          {canRebuild ? (
-                            <DropdownMenuItem onClick={() => onRebuildFrom(snap)}>
-                              {t("instances:snapshots.rebuildFrom")}
-                            </DropdownMenuItem>
-                          ) : null}
-                          {canDelete ? (
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setDeleting(snap)}
-                            >
-                              {t("instances:snapshots.delete.label")}
-                            </DropdownMenuItem>
-                          ) : null}
-                        </DropdownMenuGroup>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  ) : null}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+      <>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("instances:snapshots.columns.created")}</TableHead>
+              <TableHead>{t("instances:snapshots.columns.type")}</TableHead>
+              <TableHead>{t("instances:snapshots.columns.status")}</TableHead>
+              <TableHead className="text-right">{t("instances:snapshots.columns.size")}</TableHead>
+              <TableHead className="w-10" />
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((snap) => {
+              const canRebuild = rebuildable && snap.status === "available";
+              const canDelete = canManage && !["pending", "uploading"].includes(snap.status);
+              return (
+                <TableRow key={snap.id}>
+                  <TableCell className="tabular-nums">{formatDateTime(snap.created_at)}</TableCell>
+                  <TableCell>{t(`instances:snapshots.types.${snap.type}`)}</TableCell>
+                  <TableCell>
+                    <StatusBadge kind="snapshot" status={snap.status} />
+                    {snap.status === "failed" && snap.error ? (
+                      <span className="ml-2 text-xs text-muted-foreground">{snap.error}</span>
+                    ) : null}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {snap.status === "available" ? formatBytes(snap.size_bytes) : "—"}
+                    {snap.status === "available" && snap.format_version === 2 ? (
+                      <div className="text-xs text-muted-foreground">
+                        {t("instances:snapshots.referenced", {
+                          size: formatBytes(snap.referenced_bytes),
+                        })}
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell>
+                    {canRebuild || canDelete ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t("instances:snapshots.actionsFor", { id: snap.id })}
+                            />
+                          }
+                        >
+                          <MoreHorizontalIcon />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuGroup>
+                            {canRebuild ? (
+                              <DropdownMenuItem onClick={() => onRebuildFrom(snap)}>
+                                {t("instances:snapshots.rebuildFrom")}
+                              </DropdownMenuItem>
+                            ) : null}
+                            {canDelete ? (
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setDeleting(snap)}
+                              >
+                                {t("instances:snapshots.delete.label")}
+                              </DropdownMenuItem>
+                            ) : null}
+                          </DropdownMenuGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+        {query.hasNextPage ? (
+          <div className="flex justify-center pt-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={query.isFetchingNextPage}
+              onClick={() => void query.fetchNextPage()}
+            >
+              {t("instances:activity.more")}
+            </Button>
+          </div>
+        ) : null}
+      </>
     );
   }
 

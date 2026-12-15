@@ -69,7 +69,7 @@ var credentialResponseOperations = map[string]bool{
 	"AddModelGatewayProviderPluginAPIKey":   true, // 含明文 api_key
 }
 
-// 实时连通性/凭据探测操作不复用历史缓存结果（保留 OpenAPI 契约中的可选 Idempotency-Key 头）。
+// 实时连通性/凭据探测与短时一次性登录操作不复用历史缓存结果（保留 OpenAPI 契约中的可选 Idempotency-Key 头）。
 var transientProbeOperations = map[string]bool{
 	"TestMcpServer":                        true,
 	"DiscoverMcpServerOAuth":               true,
@@ -87,6 +87,12 @@ var transientProbeOperations = map[string]bool{
 	"CheckK8sCredential":                   true,
 	"VerifyTargetK8sCredential":            true,
 	"PreviewDeleteInstances":               true,
+	"StartModelGatewayDeviceSignin":        true,
+	"RefreshModelGatewayAccountUsage":      true,
+	"CheckModelGatewayProviderManagement":  true,
+	"SyncModelGatewayProviderBackendCosts": true,
+	"SyncModelGatewayProviderModels":       true,
+	"SyncAgentUpstreamVersions":            true,
 }
 
 func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,

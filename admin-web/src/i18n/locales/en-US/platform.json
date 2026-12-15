@@ -281,6 +281,7 @@
       "autoPublishHelp": "Automatically verifies and publishes eligible versions after the cooldown period; offline or blocked versions are never republished.",
       "cooldownHours": "Cooldown (hours)",
       "cooldownHoursHelp": "Minimum age since upstream publish before auto-publishing (default 48h, range 0–720).",
+      "cooldownHoursInvalid": "Enter a whole number between 0 and 720.",
       "save": "Save policy",
       "saved": "Version policy saved for {name}",
       "syncNow": "Sync upstream now",

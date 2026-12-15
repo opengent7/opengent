@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -38,7 +38,7 @@ type CreateSuiteDialogProps = {
 };
 
 export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateSuiteDialogProps) {
-  const { t } = useTranslation(["agentEval", "common"]);
+  const { t } = useTranslation(["agentEval", "common", "instances"]);
   const id = useId();
   const projects = useQuery(tenantProjectsQuery(tenant));
 
@@ -54,14 +54,14 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
     enabled: seedKind === "fork_snapshot_ro" && Boolean(projectId),
     retry: false,
   });
-  const instanceSnapshots = useQuery({
+  const instanceSnapshots = useInfiniteQuery({
     ...instanceSnapshotsQuery(tenant, snapshotInstanceId),
     enabled: seedKind === "fork_snapshot_ro" && Boolean(snapshotInstanceId),
     retry: false,
   });
-  const availableSnapshots = (instanceSnapshots.data?.items ?? []).filter(
-    (s) => s.status === "available",
-  );
+  const availableSnapshots = (instanceSnapshots.data?.pages ?? [])
+    .flatMap((page) => page.items)
+    .filter((s) => s.status === "available");
   const [recipeId, setRecipeId] = useState("");
   const [command, setCommand] = useState("");
   const [workdir, setWorkdir] = useState("");
@@ -244,6 +244,18 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
                         {t("agentEval:createSuite.snapshotPickEmpty")}
                       </FieldDescription>
                     )}
+                    {instanceSnapshots.hasNextPage ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="self-start"
+                        disabled={instanceSnapshots.isFetchingNextPage}
+                        onClick={() => void instanceSnapshots.fetchNextPage()}
+                      >
+                        {t("instances:activity.more")}
+                      </Button>
+                    ) : null}
                   </Field>
                 ) : null}
               </div>

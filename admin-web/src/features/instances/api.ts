@@ -48,21 +48,25 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
   });
 
 export const instanceSnapshotsQuery = (tenant: string, id: string) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
-    queryFn: ({ signal }) =>
+    queryFn: ({ pageParam, signal }) =>
       api.snapshots.listInstance({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { instance: id },
-        query: { page_size: 50 },
+        query: { page_size: 50, page_token: pageParam },
         signal,
       }),
-    refetchInterval: (q) =>
-      (q.state.data?.items ?? []).some((s) =>
-        ["pending", "uploading", "deleting"].includes(s.status),
-      )
-        ? 3000
-        : false,
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_page_token,
+    refetchInterval: (q) => {
+      const pages = q.state.data?.pages ?? [];
+      const hasTransitional = pages.some((p) =>
+        p.items.some((s) => ["pending", "uploading", "deleting"].includes(s.status)),
+      );
+      if (!hasTransitional) return false;
+      return pages.length > 1 ? 15_000 : 3000;
+    },
   });
 
 export const instanceQuery = (tenant: string, id: string) =>

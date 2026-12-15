@@ -24,7 +24,18 @@ SET request_id = excluded.request_id, attempt_id = excluded.attempt_id, started_
     estimate_amount = excluded.estimate_amount, synced_at = excluded.synced_at, updated_at = now();
 
 -- name: TouchModelGatewayBackendCostsSynced :exec
-UPDATE model_gateway_providers SET backend_costs_synced_at = sqlc.arg('synced_at')
+UPDATE model_gateway_providers
+SET backend_costs_synced_at = sqlc.arg('synced_at'),
+    backend_costs_attempted_at = sqlc.arg('synced_at'),
+    backend_costs_next_attempt_at = NULL,
+    backend_costs_consecutive_failures = 0
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: RecordModelGatewayBackendCostsFailure :exec
+UPDATE model_gateway_providers
+SET backend_costs_attempted_at = sqlc.arg('attempted_at'),
+    backend_costs_next_attempt_at = sqlc.arg('next_attempt_at'),
+    backend_costs_consecutive_failures = backend_costs_consecutive_failures + 1
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ListLLMBackendCosts :many
@@ -58,10 +69,13 @@ WHERE t.tenant_id = $1 AND t.ctid IN (SELECT sub.ctid FROM llm_backend_costs sub
 
 -- name: ListDueBackendCostProviders :many
 -- scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
-SELECT p.tenant_id, p.id FROM model_gateway_providers p
+SELECT p.tenant_id, p.id, p.backend_costs_consecutive_failures FROM model_gateway_providers p
 JOIN tenants t ON t.id = p.tenant_id
 WHERE t.status = 'active' AND (t.security_policy ->> 'record_backend_cost')::boolean IS TRUE
   AND p.plugin_key IN ('new-api', 'sub2api') AND p.status = 'active' AND p.management_scope <> 'none'
-  AND (p.backend_costs_synced_at IS NULL OR p.backend_costs_synced_at <= sqlc.arg('due_before')::timestamptz)
-ORDER BY p.backend_costs_synced_at NULLS FIRST, p.id
+  AND (
+      (p.backend_costs_next_attempt_at IS NOT NULL AND p.backend_costs_next_attempt_at <= sqlc.arg('now')::timestamptz)
+      OR (p.backend_costs_next_attempt_at IS NULL AND (p.backend_costs_synced_at IS NULL OR p.backend_costs_synced_at <= sqlc.arg('due_before')::timestamptz))
+  )
+ORDER BY coalesce(p.backend_costs_attempted_at, p.backend_costs_synced_at) NULLS FIRST, p.id
 LIMIT sqlc.arg('page_limit');

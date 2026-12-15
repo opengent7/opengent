@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
@@ -199,6 +200,7 @@ func (s *CatalogService) DeleteRuntimeCLIOverride(ctx context.Context, id string
 // CLIOverrideDelivery 在实例配置下发时解析通道 C 通用应急 CLI 覆盖包（全执行目标通用；D-131 Phase 3）。
 type CLIOverrideDelivery struct {
 	store    Store
+	audit    *audit.Recorder
 	registry string
 	logger   *slog.Logger
 }
@@ -207,7 +209,13 @@ func NewCLIOverrideDelivery(s Store, registry string, logger *slog.Logger) *CLIO
 	if registry == "" {
 		registry = DefaultNPMRegistry
 	}
-	return &CLIOverrideDelivery{store: s, registry: registry, logger: logger}
+	return &CLIOverrideDelivery{store: s, audit: audit.NewRecorder(clock.Real{}), registry: registry, logger: logger}
+}
+
+func (d *CLIOverrideDelivery) SetAudit(a *audit.Recorder) {
+	if a != nil {
+		d.audit = a
+	}
 }
 
 func sortCLIOverridesBySemverDesc(rows []sqlc.RuntimeCliOverride) {
@@ -381,24 +389,26 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 			verByID[v.ID] = v
 		}
 
-		// 读取实例最新的 resolved_agent_versions，避免覆盖同期写入的 ACP Agent 记录。
-		persistedInst, getErr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		// 锁定并读取实例最新的 resolved_agent_versions，避免与升级/成员选版/ACP 交付并发写覆盖。
+		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		hasPersisted := getErr == nil
 		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
 			return getErr
 		}
 		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+		rawMemberBytes := inst.AgentVersions
+		dataClass := inst.DataClass
 		if hasPersisted {
 			prevResolved = domain.ParseMemberAgentVersions(persistedInst.ResolvedAgentVersions)
+			rawMemberBytes = persistedInst.AgentVersions
+			dataClass = persistedInst.DataClass
 		}
 		nextResolved := maps.Clone(prevResolved)
+		rawMember := domain.ParseMemberAgentVersions(rawMemberBytes)
+		allowInstanceChoice := tenantPolicy.MemberVersionChoice || domain.IsEphemeral(dataClass)
 		member := map[string]string{}
-		if tenantPolicy.MemberVersionChoice {
-			rawMember := inst.AgentVersions
-			if hasPersisted {
-				rawMember = persistedInst.AgentVersions
-			}
-			member = domain.ParseMemberAgentVersions(rawMember)
+		if allowInstanceChoice {
+			member = rawMember
 		}
 
 		for _, a := range agents {
@@ -434,6 +444,10 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 			agentVers := versionsForAgent(allVersions, a.ID)
 			imageVer := rtCtx.installedCLIs[a.Key]
 			recordedVer := prevResolved[a.Key]
+			if !allowInstanceChoice && recordedVer != "" && recordedVer == rawMember[a.Key] {
+				// 成员版本自选已关闭时，不得借由保留版本继续延续先前成员手动指定的版本。
+				recordedVer = ""
+			}
 
 			res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
 				Candidates:        buildAgentCandidates(agentVers, imageVer),
@@ -504,12 +518,8 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 			})
 		}
 
-		if hasPersisted && !maps.Equal(prevResolved, nextResolved) {
-			if _, err := q.SetInstanceResolvedAgentVersions(ctx, sqlc.SetInstanceResolvedAgentVersionsParams{
-				TenantID:              inst.TenantID,
-				ID:                    inst.ID,
-				ResolvedAgentVersions: memberAgentVersionsJSON(nextResolved),
-			}); err != nil {
+		if hasPersisted {
+			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "cli_override", prevResolved, nextResolved); err != nil {
 				return err
 			}
 		}

@@ -41,7 +41,10 @@ export function backendCostRange(from: string, to: string, now = new Date()) {
   const today = now.toISOString().slice(0, 10);
   const end = to > today ? today : to;
   const start = from < oldest ? oldest : from;
-  return { from: start > end ? end : start, to: end };
+  if (start > end) {
+    return { from: "", to: "", outOfRange: true, oldest, today } as const;
+  }
+  return { from: start, to: end, outOfRange: false, oldest, today } as const;
 }
 
 type LlmBackendCostsViewProps = {
@@ -69,10 +72,14 @@ export function LlmBackendCostsView({
     retry: false,
   });
   const costFilters = {
-    ...range,
+    from: range.from,
+    to: range.to,
     ...(search.bc_provider ? { provider_id: search.bc_provider } : {}),
   };
-  const costs = useQuery(llmBackendCostsQuery(access.tenant.id, costFilters, search.bc_cursor));
+  const costs = useQuery({
+    ...llmBackendCostsQuery(access.tenant.id, costFilters, search.bc_cursor),
+    enabled: !range.outOfRange,
+  });
   const pagination = useCursorPage(
     search.bc_cursor,
     (cursor) => onSearch({ ...search, view: "llm", llm_view: "backend_costs", bc_cursor: cursor }),
@@ -176,7 +183,7 @@ export function LlmBackendCostsView({
     },
   ];
 
-  const clamped = range.from !== from || range.to !== to;
+  const clamped = !range.outOfRange && (range.from !== from || range.to !== to);
 
   return (
     <div className="flex flex-col gap-4">
@@ -184,6 +191,17 @@ export function LlmBackendCostsView({
         <p className="text-sm text-muted-foreground" data-testid="backend-costs-off">
           {t("backendCosts.off")}
         </p>
+      ) : null}
+      {range.outOfRange ? (
+        <Alert data-testid="backend-costs-out-of-range">
+          <AlertDescription>
+            {t("backendCosts.rangeOutOfRetention", {
+              days: RETENTION_DAYS,
+              oldest: range.oldest,
+              today: range.today,
+            })}
+          </AlertDescription>
+        </Alert>
       ) : null}
       {clamped ? (
         <Alert>
@@ -196,7 +214,7 @@ export function LlmBackendCostsView({
           </AlertDescription>
         </Alert>
       ) : null}
-      {costs.error ? null : (
+      {range.outOfRange || costs.error ? null : (
         <Card size="sm">
           <CardHeader>
             <CardTitle>{t("backendCosts.totals")}</CardTitle>
@@ -255,61 +273,35 @@ export function LlmBackendCostsView({
           </CardContent>
         </Card>
       )}
-      <DataTable
-        columns={columns}
-        data={costs.data?.items}
-        isPending={costs.isPending}
-        error={costs.error}
-        onRetry={() => void costs.refetch()}
-        getRowId={(row) => `${row.provider_id}-${row.backend_request_id}`}
-        toolbar={
-          providerOptions.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <FilterSelect
-                label={t("backendCosts.columns.provider")}
-                allLabel={t("backendCosts.allProviders")}
-                value={search.bc_provider}
-                options={providerOptions}
-                onChange={(bc_provider) =>
-                  onSearch({
-                    ...search,
-                    view: "llm",
-                    llm_view: "backend_costs",
-                    bc_provider,
-                    bc_cursor: undefined,
-                  })
-                }
-              />
-              {search.bc_provider ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
+      {range.outOfRange ? null : (
+        <DataTable
+          columns={columns}
+          data={costs.data?.items}
+          isPending={costs.isPending}
+          error={costs.error}
+          onRetry={() => void costs.refetch()}
+          getRowId={(row) => `${row.provider_id}-${row.backend_request_id}`}
+          toolbar={
+            providerOptions.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <FilterSelect
+                  label={t("backendCosts.columns.provider")}
+                  allLabel={t("backendCosts.allProviders")}
+                  value={search.bc_provider}
+                  options={providerOptions}
+                  onChange={(bc_provider) =>
                     onSearch({
                       ...search,
                       view: "llm",
                       llm_view: "backend_costs",
-                      bc_provider: undefined,
+                      bc_provider,
                       bc_cursor: undefined,
                     })
                   }
-                >
-                  <RotateCcwIcon data-icon="inline-start" />
-                  {t("common:actions.resetFilters")}
-                </Button>
-              ) : null}
-            </div>
-          ) : undefined
-        }
-        empty={
-          search.bc_provider
-            ? {
-                icon: SearchIcon,
-                title: t("common:table.noMatch"),
-                description: t("common:table.noMatchDescription"),
-                action: (
+                />
+                {search.bc_provider ? (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     onClick={() =>
                       onSearch({
@@ -321,18 +313,48 @@ export function LlmBackendCostsView({
                       })
                     }
                   >
+                    <RotateCcwIcon data-icon="inline-start" />
                     {t("common:actions.resetFilters")}
                   </Button>
-                ),
-              }
-            : {
-                icon: ReceiptIcon,
-                title: t("backendCosts.empty"),
-                description: recording ? t("backendCosts.emptyDescription") : t("backendCosts.off"),
-              }
-        }
-        pagination={pagination}
-      />
+                ) : null}
+              </div>
+            ) : undefined
+          }
+          empty={
+            search.bc_provider
+              ? {
+                  icon: SearchIcon,
+                  title: t("common:table.noMatch"),
+                  description: t("common:table.noMatchDescription"),
+                  action: (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        onSearch({
+                          ...search,
+                          view: "llm",
+                          llm_view: "backend_costs",
+                          bc_provider: undefined,
+                          bc_cursor: undefined,
+                        })
+                      }
+                    >
+                      {t("common:actions.resetFilters")}
+                    </Button>
+                  ),
+                }
+              : {
+                  icon: ReceiptIcon,
+                  title: t("backendCosts.empty"),
+                  description: recording
+                    ? t("backendCosts.emptyDescription")
+                    : t("backendCosts.off"),
+                }
+          }
+          pagination={pagination}
+        />
+      )}
     </div>
   );
 }

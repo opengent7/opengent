@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -84,5 +85,22 @@ func TestScrubEvalPayloadSecretsAndFixtureScanner(t *testing.T) {
 	// Scrubbed text must now scan completely clean.
 	if rem := ScanSecretsForFixture([]RecordedFixtureTurn{{Index: 0, RequestBody: scrubbed, ResponseBody: "ok"}}); len(rem) != 0 {
 		t.Fatalf("expected scrubbed text to pass secret scan, got %+v", rem)
+	}
+}
+
+func TestTruncateBytesPreservesValidUTF8(t *testing.T) {
+	// 3-byte CJK runes and 4-byte emoji; cutting mid-rune must back off cleanly.
+	s := "中文错误🚀测试数据"
+	for maxBytes := 1; maxBytes <= len(s)+2; maxBytes++ {
+		got, truncated := truncateBytes(s, maxBytes)
+		if !utf8.ValidString(got) {
+			t.Fatalf("maxBytes=%d produced invalid UTF-8: %q", maxBytes, got)
+		}
+		if len(got) > maxBytes {
+			t.Fatalf("maxBytes=%d exceeded limit: len=%d", maxBytes, len(got))
+		}
+		if truncated != (len(s) > maxBytes) {
+			t.Fatalf("maxBytes=%d truncated=%v, want %v", maxBytes, truncated, len(s) > maxBytes)
+		}
 	}
 }

@@ -83,28 +83,33 @@ func (q *Queries) ListBackendCostAttempts(ctx context.Context, arg ListBackendCo
 }
 
 const listDueBackendCostProviders = `-- name: ListDueBackendCostProviders :many
-SELECT p.tenant_id, p.id FROM model_gateway_providers p
+SELECT p.tenant_id, p.id, p.backend_costs_consecutive_failures FROM model_gateway_providers p
 JOIN tenants t ON t.id = p.tenant_id
 WHERE t.status = 'active' AND (t.security_policy ->> 'record_backend_cost')::boolean IS TRUE
   AND p.plugin_key IN ('new-api', 'sub2api') AND p.status = 'active' AND p.management_scope <> 'none'
-  AND (p.backend_costs_synced_at IS NULL OR p.backend_costs_synced_at <= $1::timestamptz)
-ORDER BY p.backend_costs_synced_at NULLS FIRST, p.id
-LIMIT $2
+  AND (
+      (p.backend_costs_next_attempt_at IS NOT NULL AND p.backend_costs_next_attempt_at <= $1::timestamptz)
+      OR (p.backend_costs_next_attempt_at IS NULL AND (p.backend_costs_synced_at IS NULL OR p.backend_costs_synced_at <= $2::timestamptz))
+  )
+ORDER BY coalesce(p.backend_costs_attempted_at, p.backend_costs_synced_at) NULLS FIRST, p.id
+LIMIT $3
 `
 
 type ListDueBackendCostProvidersParams struct {
+	Now       pgtype.Timestamptz
 	DueBefore pgtype.Timestamptz
 	PageLimit int32
 }
 
 type ListDueBackendCostProvidersRow struct {
-	TenantID string
-	ID       string
+	TenantID                        string
+	ID                              string
+	BackendCostsConsecutiveFailures int32
 }
 
 // scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
 func (q *Queries) ListDueBackendCostProviders(ctx context.Context, arg ListDueBackendCostProvidersParams) ([]ListDueBackendCostProvidersRow, error) {
-	rows, err := q.db.Query(ctx, listDueBackendCostProviders, arg.DueBefore, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listDueBackendCostProviders, arg.Now, arg.DueBefore, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +117,7 @@ func (q *Queries) ListDueBackendCostProviders(ctx context.Context, arg ListDueBa
 	items := []ListDueBackendCostProvidersRow{}
 	for rows.Next() {
 		var i ListDueBackendCostProvidersRow
-		if err := rows.Scan(&i.TenantID, &i.ID); err != nil {
+		if err := rows.Scan(&i.TenantID, &i.ID, &i.BackendCostsConsecutiveFailures); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -227,6 +232,31 @@ func (q *Queries) PruneLLMBackendCosts(ctx context.Context, arg PruneLLMBackendC
 	return result.RowsAffected(), nil
 }
 
+const recordModelGatewayBackendCostsFailure = `-- name: RecordModelGatewayBackendCostsFailure :exec
+UPDATE model_gateway_providers
+SET backend_costs_attempted_at = $1,
+    backend_costs_next_attempt_at = $2,
+    backend_costs_consecutive_failures = backend_costs_consecutive_failures + 1
+WHERE tenant_id = $3 AND id = $4
+`
+
+type RecordModelGatewayBackendCostsFailureParams struct {
+	AttemptedAt   pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	TenantID      string
+	ID            string
+}
+
+func (q *Queries) RecordModelGatewayBackendCostsFailure(ctx context.Context, arg RecordModelGatewayBackendCostsFailureParams) error {
+	_, err := q.db.Exec(ctx, recordModelGatewayBackendCostsFailure,
+		arg.AttemptedAt,
+		arg.NextAttemptAt,
+		arg.TenantID,
+		arg.ID,
+	)
+	return err
+}
+
 const sumLLMBackendCosts = `-- name: SumLLMBackendCosts :many
 SELECT c.provider_id, coalesce(max(p.name), c.provider_id)::text AS provider_name, c.raw_unit, count(*)::bigint AS record_count,
        sum(c.actual_amount)::numeric AS actual_amount, sum(c.standard_amount)::numeric AS standard_amount,
@@ -293,7 +323,11 @@ func (q *Queries) SumLLMBackendCosts(ctx context.Context, arg SumLLMBackendCosts
 }
 
 const touchModelGatewayBackendCostsSynced = `-- name: TouchModelGatewayBackendCostsSynced :exec
-UPDATE model_gateway_providers SET backend_costs_synced_at = $1
+UPDATE model_gateway_providers
+SET backend_costs_synced_at = $1,
+    backend_costs_attempted_at = $1,
+    backend_costs_next_attempt_at = NULL,
+    backend_costs_consecutive_failures = 0
 WHERE tenant_id = $2 AND id = $3
 `
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -26,6 +28,7 @@ import (
 
 type AgentPackageDelivery struct {
 	store      Store
+	audit      *audit.Recorder
 	objects    ArtifactObjects
 	targetType func(ctx context.Context, inst sqlc.AgentInstance) string
 	logger     *slog.Logger
@@ -33,7 +36,55 @@ type AgentPackageDelivery struct {
 }
 
 func NewAgentPackageDelivery(s Store, objects ArtifactObjects, targetType func(context.Context, sqlc.AgentInstance) string, logger *slog.Logger) *AgentPackageDelivery {
-	return &AgentPackageDelivery{store: s, objects: objects, targetType: targetType, logger: logger}
+	return &AgentPackageDelivery{
+		store:      s,
+		audit:      audit.NewRecorder(clock.Real{}),
+		objects:    objects,
+		targetType: targetType,
+		logger:     logger,
+	}
+}
+
+func (d *AgentPackageDelivery) SetAudit(a *audit.Recorder) {
+	if a != nil {
+		d.audit = a
+	}
+}
+
+func persistResolvedAgentVersions(
+	ctx context.Context,
+	q *sqlc.Queries,
+	rec *audit.Recorder,
+	inst sqlc.AgentInstance,
+	source string,
+	prevResolved, nextResolved map[string]string,
+) error {
+	if maps.Equal(prevResolved, nextResolved) {
+		return nil
+	}
+	if _, err := q.SetInstanceResolvedAgentVersions(ctx, sqlc.SetInstanceResolvedAgentVersionsParams{
+		TenantID:              inst.TenantID,
+		ID:                    inst.ID,
+		ResolvedAgentVersions: memberAgentVersionsJSON(nextResolved),
+	}); err != nil {
+		return err
+	}
+	if rec == nil {
+		rec = audit.NewRecorder(clock.Real{})
+	}
+	return rec.Record(ctx, q, audit.Entry{
+		TenantID:     inst.TenantID,
+		ActorType:    audit.ActorSystem,
+		ActorID:      "system",
+		Action:       "syncInstanceResolvedAgentVersions",
+		ResourceType: "instance",
+		ResourceID:   inst.ID,
+		Params: map[string]any{
+			"source":            source,
+			"resolved_versions": nextResolved,
+			"previous":          prevResolved,
+		},
+	})
 }
 
 type resolvedPackage struct {
@@ -51,7 +102,7 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 		out   []resolvedPackage
 		skips []runtimeagent.AgentPackageSkip
 	)
-	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		settings, tenant, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
 		if err != nil {
 			return err
@@ -64,10 +115,26 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 			StrictImage: settings.FailOnNoncompliantImage,
 		}
 		fallback := domain.EffectiveCompatibleFallback(settings, tenant)
-		member := map[string]string{}
-		if tenant.MemberVersionChoice {
-			member = domain.ParseMemberAgentVersions(inst.AgentVersions)
+		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		hasPersisted := getErr == nil
+		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
+			return getErr
 		}
+		rawMemberBytes := inst.AgentVersions
+		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
+		dataClass := inst.DataClass
+		if hasPersisted {
+			rawMemberBytes = persistedInst.AgentVersions
+			prevResolved = domain.ParseMemberAgentVersions(persistedInst.ResolvedAgentVersions)
+			dataClass = persistedInst.DataClass
+		}
+		rawMember := domain.ParseMemberAgentVersions(rawMemberBytes)
+		allowInstanceChoice := tenant.MemberVersionChoice || domain.IsEphemeral(dataClass)
+		member := map[string]string{}
+		if allowInstanceChoice {
+			member = rawMember
+		}
+		nextResolved := maps.Clone(prevResolved)
 		rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -125,8 +192,12 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 			if a.Kind != domain.AgentKindBuiltin || !slices.Contains(domain.AgentPackageAgents, a.Key) {
 				continue
 			}
+			policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy)
+			if err != nil {
+				policy = domain.DefaultAgentVersionPolicy()
+			}
 			row, configured := byAgent[a.ID]
-			pinned, channel := "", "stable"
+			pinned, channel, versionRange, upgradePolicy := "", "stable", "", domain.TenantAgentUpgradeKeep
 			if configured {
 				if row.PinnedVersionID.Valid {
 					pinned = row.PinnedVersionID.String
@@ -134,20 +205,61 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 				if row.Channel != "" {
 					channel = row.Channel
 				}
+				versionRange = row.VersionRange
+				upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
 			}
-			refs := agentVersionRefs(versions, a.ID)
-			ref := domain.ResolveBuiltinAgentVersion(refs, member[a.Key], pinned, channel)
-			if ref.ID != "" && fallback && !compatible(a.Key)(ref) {
-				// 不兼容时回退到通道中兼容的最新发布版本；无可用回退时保留原版本以触发不兼容告警。
-				if alt := domain.CompatibleChannelVersion(refs, channel, compatible(a.Key)); alt.ID != "" {
-					d.logger.InfoContext(ctx, "agent version incompatible with the runtime; using the newest compatible version in the channel",
-						"instance_id", inst.ID, "agent", a.Key, "version", ref.Version, "fallback", alt.Version)
-					ref = alt
+			recordedVer := prevResolved[a.Key]
+			if !allowInstanceChoice && recordedVer != "" && recordedVer == rawMember[a.Key] {
+				// 成员版本自选已关闭时，不得借由保留版本继续延续先前成员手动指定的版本。
+				recordedVer = ""
+			}
+			agentVers := versionsForAgent(versions, a.ID)
+			candidates := buildAgentCandidates(agentVers, "")
+			resolveInput := domain.AgentVersionResolveInput{
+				Candidates:      candidates,
+				PlatformRange:   policy.Range,
+				TenantRange:     versionRange,
+				PinnedVersionID: pinned,
+				Channel:         channel,
+				UpgradePolicy:   upgradePolicy,
+				RecordedVersion: recordedVer,
+				MemberVersion:   member[a.Key],
+			}
+			res := domain.ResolveAgentVersion(resolveInput)
+			var ref domain.AgentVersionRef
+			if res.Source == domain.VersionSourceVersion && res.Candidate.ID != "" {
+				ref = domain.AgentVersionRef{
+					ID: res.Candidate.ID, Version: res.Candidate.Version,
+					Status: res.Candidate.Status, Channel: res.Candidate.Channel,
 				}
 			}
-			picks = append(picks, pick{agent: a, ref: ref, pinned: pinned != "" || member[a.Key] != ""})
+			if ref.ID != "" && fallback && !compatible(a.Key)(ref) {
+				// 不兼容时在相同的平台/租户范围与通道约束内回退到兼容的最新发布版本；无可用回退时保留原版本以触发不兼容告警。
+				fallbackInput := resolveInput
+				fallbackInput.RuntimeVersion = rv.Version
+				fallbackInput.RuntimeConstraint = constraints[a.Key]
+				fallbackInput.MemberVersion = ""
+				fallbackInput.RecordedVersion = ""
+				if alt := domain.ResolveAgentVersion(fallbackInput); alt.Source == domain.VersionSourceVersion && alt.Candidate.ID != "" {
+					d.logger.InfoContext(ctx, "agent version incompatible with the runtime; using the newest compatible version in range",
+						"instance_id", inst.ID, "agent", a.Key, "version", ref.Version, "fallback", alt.Candidate.Version)
+					ref = domain.AgentVersionRef{
+						ID: alt.Candidate.ID, Version: alt.Candidate.Version,
+						Status: alt.Candidate.Status, Channel: alt.Candidate.Channel,
+					}
+				}
+			}
+			if ref.Version != "" {
+				nextResolved[a.Key] = ref.Version
+			}
+			picks = append(picks, pick{agent: a, ref: ref, pinned: pinned != "" || member[a.Key] != "" || versionRange != "" || policy.Range != ""})
 			if ref.ID != "" {
 				ids = append(ids, ref.ID)
+			}
+		}
+		if hasPersisted {
+			if err := persistResolvedAgentVersions(ctx, q, d.audit, inst, "agent_package", prevResolved, nextResolved); err != nil {
+				return err
 			}
 		}
 		ready := map[string][]sqlc.AgentArtifact{}

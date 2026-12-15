@@ -465,6 +465,7 @@ type modelRequest struct {
 	path       string
 	start      time.Time
 	firstByte  time.Time
+	occurredAt time.Time
 	gateway    ModelRequestEvent
 }
 
@@ -476,7 +477,10 @@ func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), p.usageTimeout())
 	defer cancel()
-	now := p.now()
+	now := m.occurredAt
+	if now.IsZero() {
+		now = p.now()
+	}
 	scope := m.up.TargetScope
 	if scope == "" {
 		scope = domain.LLMTargetTenant

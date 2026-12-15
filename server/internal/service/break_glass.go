@@ -314,6 +314,13 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 		if g.Status != domain.BreakGlassPending || (g.ApprovalDeadline.Valid && !g.ApprovalDeadline.Time.After(now)) {
 			return errs.New(errs.CodeInvalidState, "the grant is not waiting for approval").WithDetails(map[string]any{"status": g.Status})
 		}
+		inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: g.InstanceID})
+		if err != nil {
+			return notFoundOr(err, "instance")
+		}
+		if approve && inst.State == string(domain.StatePurged) {
+			return errs.New(errs.CodeInvalidState, "cannot approve break-glass access for a purged instance").WithDetails(map[string]any{"state": inst.State})
+		}
 		params := sqlc.DecideBreakGlassGrantParams{
 			Status: domain.BreakGlassDenied, Now: ts(now), DecidedBy: text(p.UserID), TenantID: sc.TenantID, ID: g.ID,
 		}
@@ -324,10 +331,6 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 			action, key = "approveBreakGlassGrant", "break_glass_approved"
 		}
 		if out, err = q.DecideBreakGlassGrant(ctx, params); err != nil {
-			return err
-		}
-		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID})
-		if err != nil {
 			return err
 		}
 		if notice, err = s.notifyUser(ctx, q, out, inst, out.RequesterID, key, now); err != nil {
@@ -376,8 +379,8 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 		}); err != nil {
 			return err
 		}
-		if inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: g.InstanceID}); err != nil {
-			return err
+		if inst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: g.InstanceID}); err != nil {
+			return notFoundOr(err, "instance")
 		}
 		to := g.OwnerID
 		if p.UserID == g.OwnerID {
@@ -530,7 +533,7 @@ func (s *BreakGlassService) validateConnectGrant(ctx context.Context, q *sqlc.Qu
 	}
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: g.InstanceID})
 	if err != nil {
-		return g, sqlc.AgentInstance{}, err
+		return g, sqlc.AgentInstance{}, notFoundOr(err, "instance")
 	}
 	if g.OwnerID != inst.OwnerID {
 		return g, inst, errs.New(errs.CodePermissionDenied, "the grant is no longer valid after instance transfer")
@@ -666,8 +669,11 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 			return err
 		}
 		for _, g := range ended {
-			inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: g.TenantID, ID: g.InstanceID})
-			if err != nil {
+			inst, err := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: g.TenantID, ID: g.InstanceID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				s.logger.WarnContext(ctx, "break-glass expired grant references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
+				inst = sqlc.AgentInstance{ID: g.InstanceID, TenantID: g.TenantID, State: string(domain.StatePurged)}
+			} else if err != nil {
 				return err
 			}
 			key, action := "break_glass_expired", "expireBreakGlassGrant"
@@ -704,12 +710,17 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	}
 	for _, g := range pending {
 		var inst sqlc.AgentInstance
-		if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
-			var err error
-			inst, err = q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: g.TenantID, ID: g.InstanceID})
-			return err
-		}); err != nil {
-			return err
+		err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
+			var qerr error
+			inst, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: g.TenantID, ID: g.InstanceID})
+			return qerr
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.logger.WarnContext(ctx, "break-glass revoke sessions references missing instance", "grant_id", g.ID, "instance_id", g.InstanceID)
+			inst = sqlc.AgentInstance{ID: g.InstanceID, TenantID: g.TenantID, State: string(domain.StatePurged)}
+		} else if err != nil {
+			s.logger.WarnContext(ctx, "load instance for break-glass session revocation", "grant_id", g.ID, "instance_id", g.InstanceID, "error", err)
+			continue
 		}
 		s.revokeSessions(ctx, g, inst)
 	}

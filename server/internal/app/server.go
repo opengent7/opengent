@@ -419,7 +419,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	trustedEnv := service.NewTrustedIssuer(db, assertions, nil)
 	mcpEndpoints := service.NewMCPEndpointService(db, assertions, rec)
 	acpAgents := service.NewACPDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "acp-agents"))
+	acpAgents.SetAudit(rec)
 	cliOverrides := service.NewCLIOverrideDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "cli-overrides"))
+	cliOverrides.SetAudit(rec)
 	var agentPackages *service.AgentPackageDelivery
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
@@ -593,6 +595,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return lc.TargetTypes.typeOf(ctx, inst.TenantID, inst.TargetID.String)
 	}, logger.With("component", "agent-packages"))
 	instances.SetAgentPackageDelivery(agentPackages)
+	agentPackages.SetAudit(rec)
 	agentPackages.SetPresignTTL(cfg.Agents.ArtifactPresignTTL)
 	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
 	npmBuilder := &agentartifact.NPMBuilder{

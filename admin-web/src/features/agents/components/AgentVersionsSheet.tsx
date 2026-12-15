@@ -33,6 +33,7 @@ import {
 } from "~/features/agents/api";
 import { describePackages, pinnableVersions, tenantAgentHint } from "~/features/agents/packages";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { instanceKeys } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -306,7 +307,11 @@ function TenantVersionPolicyPanel({
         path: { agent: agent.key },
         body,
       }),
-    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
+    invalidate: [
+      tenantAgentKeys.all(tenant),
+      tenantProviderKeys.all(tenant),
+      instanceKeys.all(tenant),
+    ],
     success: t("tenant.saved"),
     toastError: false,
   });
@@ -317,7 +322,7 @@ function TenantVersionPolicyPanel({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { agent: agent.key },
       }),
-    invalidate: [tenantAgentKeys.all(tenant)],
+    invalidate: [tenantAgentKeys.all(tenant), instanceKeys.all(tenant)],
     success: (res) =>
       res.affected_instances > 0
         ? t("tenant.upgradeInstancesDone", {
@@ -441,7 +446,11 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
         path: { agent: agent.key },
         body,
       }),
-    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
+    invalidate: [
+      tenantAgentKeys.all(tenant),
+      tenantProviderKeys.all(tenant),
+      instanceKeys.all(tenant),
+    ],
     success: t("tenant.saved"),
   });
   const options = [
@@ -463,7 +472,11 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
       value={setting.pinned_version ?? FOLLOW_STABLE}
       options={options}
       disabled={update.isPending}
-      onChange={(v) => update.mutate({ pinned_version: v === FOLLOW_STABLE ? "" : v })}
+      onChange={(v) =>
+        update.mutate(
+          v === FOLLOW_STABLE ? { pinned_version: "" } : { pinned_version: v, version_range: "" },
+        )
+      }
     />
   );
 }
@@ -477,7 +490,11 @@ function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentC
         path: { agent: agent.key },
         body,
       }),
-    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
+    invalidate: [
+      tenantAgentKeys.all(tenant),
+      tenantProviderKeys.all(tenant),
+      instanceKeys.all(tenant),
+    ],
     success: t("tenant.saved"),
   });
   const channel = setting.channel ?? "stable";
@@ -510,7 +527,11 @@ function BuiltinAgentControls({ tenant, agent, setting, versions }: TenantAgentC
         value={setting.pinned_version ?? FOLLOW_STABLE}
         options={options}
         disabled={update.isPending}
-        onChange={(v) => update.mutate({ pinned_version: v === FOLLOW_STABLE ? "" : v })}
+        onChange={(v) =>
+          update.mutate(
+            v === FOLLOW_STABLE ? { pinned_version: "" } : { pinned_version: v, version_range: "" },
+          )
+        }
       />
     </div>
   );

@@ -150,7 +150,7 @@ function SubscriptionSignInBody({
     retry: false,
   });
 
-  const activeSignin = pollQuery.data ?? signin;
+  const activeSignin = signin && signin.status !== "waiting" ? signin : (pollQuery.data ?? signin);
   const isWaiting = activeSignin?.status === "waiting";
   const isCompleted = activeSignin?.status === "completed";
 
@@ -181,8 +181,13 @@ function SubscriptionSignInBody({
         headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
         body: { callback_url: callbackUrl.trim() },
       }),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       setError(null);
+      await queryClient.cancelQueries({
+        queryKey: modelGatewayKeys.deviceSignin(tenant, res.id),
+        exact: true,
+      });
+      queryClient.setQueryData(modelGatewayKeys.deviceSignin(tenant, res.id), res);
       setSignin(res);
     },
     onError: setError,
@@ -194,7 +199,12 @@ function SubscriptionSignInBody({
         path: { signin: activeSignin!.id },
         headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": crypto.randomUUID() },
       }),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
+      await queryClient.cancelQueries({
+        queryKey: modelGatewayKeys.deviceSignin(tenant, res.id),
+        exact: true,
+      });
+      queryClient.setQueryData(modelGatewayKeys.deviceSignin(tenant, res.id), res);
       setSignin(res);
     },
     onError: setError,

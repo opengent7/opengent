@@ -178,7 +178,7 @@ export function BreakGlassApprovalPage({
                 ) : null}
               </dl>
             ) : null}
-            {mutation.error ? <BreakGlassError error={mutation.error} /> : null}
+            {mutation.error && !confirmRevoke ? <BreakGlassError error={mutation.error} /> : null}
           </CardContent>
           {tenantId && query.isSuccess && grant && (canDecide || canRevoke || canConnect) ? (
             <CardFooter className="flex flex-wrap justify-end gap-2">
@@ -186,7 +186,10 @@ export function BreakGlassApprovalPage({
                 <Button
                   variant="outline"
                   disabled={mutation.isPending}
-                  onClick={() => setConfirmRevoke(true)}
+                  onClick={() => {
+                    mutation.reset();
+                    setConfirmRevoke(true);
+                  }}
                 >
                   {t("breakGlass:actions.revoke")}
                 </Button>
@@ -221,7 +224,10 @@ export function BreakGlassApprovalPage({
           ) : null}
           <ConfirmDialog
             open={confirmRevoke}
-            onOpenChange={setConfirmRevoke}
+            onOpenChange={(open) => {
+              setConfirmRevoke(open);
+              if (!open) mutation.reset();
+            }}
             title={t("breakGlass:revoke.title")}
             description={t("breakGlass:revoke.description")}
             error={mutation.error ? <BreakGlassError error={mutation.error} /> : null}

@@ -429,12 +429,24 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		attempts            int
 		wrote               bool
 		continuation        bool
+		finishPendingSpend  func(committed bool)
 	)
 	defer func() {
 		if wrote {
 			rec.firstByte = cw.first
 		}
-		if !rec.record(status, outcome, errorClass, bytesIn, cw.n) && rec.gateway.FinalAttempt != nil {
+		recorded := false
+		defer func() {
+			if finishPendingSpend != nil {
+				finishPendingSpend(recorded)
+			}
+		}()
+		recorded = rec.record(status, outcome, errorClass, bytesIn, cw.n)
+		if finishPendingSpend != nil {
+			finishPendingSpend(recorded)
+			finishPendingSpend = nil
+		}
+		if !recorded && rec.gateway.FinalAttempt != nil {
 			// 终态事件未写入时仍须关闭末次尝试，否则将残留 dispatching 被判 unknown。
 			g.finishAttempt(r.Context(), p, rec.gateway.FinalAttempt)
 		}
@@ -1282,7 +1294,18 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		if spentUSD > 0 || totalTokens > 0 {
-			g.Budget.RecordSpend(caller.TenantID, caller.ProjectID, mc.VirtualKeyID, spentUSD, totalTokens)
+			rec.occurredAt = p.now().UTC()
+			if pending, ok := g.Budget.(interface {
+				BeginPendingSpend(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) func(committed bool)
+			}); ok {
+				finishPendingSpend = pending.BeginPendingSpend(caller.TenantID, caller.ProjectID, mc.VirtualKeyID, rec.occurredAt, spentUSD, totalTokens)
+			} else if timed, ok := g.Budget.(interface {
+				RecordSpendAt(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64)
+			}); ok {
+				timed.RecordSpendAt(caller.TenantID, caller.ProjectID, mc.VirtualKeyID, rec.occurredAt, spentUSD, totalTokens)
+			} else {
+				g.Budget.RecordSpend(caller.TenantID, caller.ProjectID, mc.VirtualKeyID, spentUSD, totalTokens)
+			}
 		}
 	}
 }

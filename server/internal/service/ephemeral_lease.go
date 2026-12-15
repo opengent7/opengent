@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -216,10 +218,11 @@ func (s *EphemeralLeaseSweeper) Sweep(ctx context.Context, now time.Time) error 
 			return err
 		}
 		if _, err := s.ReclaimLease(ctx, lease.TenantID, lease.InstanceID, lease.ProviderHandle); err != nil {
+			safeMsg := sanitizeEphemeralError(err, 500)
 			s.logger.WarnContext(ctx, "reclaim ephemeral lease failed",
-				"lease_id", lease.ID, "tenant_id", lease.TenantID, "instance_id", lease.InstanceID, "error", err)
+				"lease_id", lease.ID, "tenant_id", lease.TenantID, "instance_id", lease.InstanceID, "error", safeMsg)
 			if firstErr == nil {
-				firstErr = err
+				firstErr = errors.New(safeMsg)
 			}
 		}
 	}
@@ -355,18 +358,37 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 	return lease, nil
 }
 
+func sanitizeEphemeralErrorDetail(cause error, maxBytes int) (string, bool) {
+	redacted, count := domain.RedactSecrets(cause.Error())
+	redacted = strings.ToValidUTF8(redacted, "")
+	if maxBytes <= 0 || len(redacted) <= maxBytes {
+		return redacted, count > 0
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(redacted[cut]) {
+		cut--
+	}
+	return redacted[:cut], count > 0
+}
+
+func sanitizeEphemeralError(cause error, maxBytes int) string {
+	msg, _ := sanitizeEphemeralErrorDetail(cause, maxBytes)
+	return msg
+}
+
 func (s *EphemeralLeaseSweeper) handleFailure(
 	ctx context.Context,
 	scope store.Scope,
 	lease sqlc.EphemeralInstanceLease,
 	cause error,
 ) (sqlc.EphemeralInstanceLease, error) {
-	msg := cause.Error()
-	if len(msg) > 500 {
-		msg = msg[:500]
+	msg, hadSecrets := sanitizeEphemeralErrorDetail(cause, 500)
+	safeCause := cause
+	if hadSecrets {
+		safeCause = errors.New(msg)
 	}
 	if lease.DeleteAttempts < s.maxAttempts {
-		return lease, cause
+		return lease, safeCause
 	}
 	// Bounded retry limit reached: mark cleanup_required and retain instance + quota (never fake-release).
 	var updated sqlc.EphemeralInstanceLease
@@ -400,9 +422,9 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 		})
 	})
 	if err != nil {
-		return lease, fmt.Errorf("mark cleanup_required after %w: %w", cause, err)
+		return lease, fmt.Errorf("mark cleanup_required after %w: %w", safeCause, err)
 	}
-	return updated, errs.Wrap(errs.CodeDataCleanupRequired, "ephemeral cleanup could not be verified; quota retained", cause)
+	return updated, errs.Wrap(errs.CodeDataCleanupRequired, "ephemeral cleanup could not be verified; quota retained", safeCause)
 }
 
 func (s *EphemeralLeaseSweeper) reconcileAbandonedEvalTrialInTx(

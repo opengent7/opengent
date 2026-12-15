@@ -362,4 +362,55 @@ describe("AgentCatalogPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(updateAgent).toHaveBeenCalledTimes(2);
   });
+
+  it("shows cooldown validation error and unlocks Save when auto_publish is switched off", async () => {
+    mockCatalog();
+    const updateAgent = vi.spyOn(api.agents, "update").mockResolvedValue(CLAUDE);
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    const policyCard = await screen.findByTestId("agent-policy-claude-code");
+    const autoPublishSelect = within(policyCard).getByRole("combobox", {
+      name: i18n.t("platform:agents.policy.autoPublish"),
+    });
+    await user.click(autoPublishSelect);
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("platform:agents.policy.autoPublishModes.beta"),
+      }),
+    );
+
+    const cooldownInput = within(policyCard).getByLabelText(
+      i18n.t("platform:agents.policy.cooldownHours"),
+    );
+    const saveBtn = within(policyCard).getByRole("button", {
+      name: i18n.t("platform:agents.policy.save"),
+    });
+    await user.clear(cooldownInput);
+    expect(
+      within(policyCard).getByText(i18n.t("platform:agents.policy.cooldownHoursInvalid")),
+    ).toBeVisible();
+    expect(saveBtn).toBeDisabled();
+
+    // Switching auto_publish back to off disables the cooldown input and must unlock Save.
+    await user.click(autoPublishSelect);
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("platform:agents.policy.autoPublishModes.off"),
+      }),
+    );
+    expect(cooldownInput).toBeDisabled();
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    await waitFor(() =>
+      expect(updateAgent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { agent: "claude-code" },
+          body: expect.objectContaining({
+            version_policy: expect.objectContaining({ auto_publish: "off", cooldown_hours: 48 }),
+          }),
+        }),
+      ),
+    );
+  });
 });

@@ -11,7 +11,11 @@ export const Route = createFileRoute("/no-access")({
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
     }
-    return { me: await context.queryClient.ensureQueryData(meQuery()) };
+    const me = await context.queryClient.ensureQueryData(meQuery());
+    if (me.user.must_change_password) {
+      throw redirect({ to: "/change-password", search: { redirect: location.href } });
+    }
+    return { me };
   },
   component: NoAccessRoute,
 });

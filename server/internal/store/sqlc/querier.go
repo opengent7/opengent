@@ -1206,6 +1206,7 @@ type Querier interface {
 	RecordInstanceSessionDeadline(ctx context.Context, arg RecordInstanceSessionDeadlineParams) error
 	RecordLoginFailure(ctx context.Context, arg RecordLoginFailureParams) (pgtype.Timestamptz, error)
 	RecordLoginSuccess(ctx context.Context, arg RecordLoginSuccessParams) error
+	RecordModelGatewayBackendCostsFailure(ctx context.Context, arg RecordModelGatewayBackendCostsFailureParams) error
 	// 乐观并发回写探测结果（不改 updated_at）：若配置或管理密钥在探测期间已变更则返回 0 行。
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)

@@ -68,6 +68,17 @@ func (s *ModelGatewayService) reconcileAutoGroupsBestEffort(ctx context.Context)
 	}
 }
 
+func (s *ModelGatewayService) reconcileAutoGroupsForTenantBestEffort(ctx context.Context, tenantID string) {
+	if s.autoGroups == nil || tenantID == "" {
+		return
+	}
+	reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if _, err := s.autoGroups.ReconcileAutoGroupsForTenant(reconcileCtx, tenantID); err != nil {
+		s.log().WarnContext(reconcileCtx, "auto-group reconciliation failed", "tenant_id", tenantID, "error", err)
+	}
+}
+
 func (s *ModelGatewayService) WithPluginIntegrityFailures(keys []string) *ModelGatewayService {
 	s.failedPlugins = slices.Clone(keys)
 	return s
@@ -147,7 +158,7 @@ func (s *ModelGatewayService) newGatewaySecretWithLast4(ctx context.Context, q *
 		return "", fmt.Errorf("create model gateway secret %s: %w", id, err)
 	}
 	return id, s.audit.Record(ctx, q, audit.Entry{
-		Action: "createSecret", ResourceType: "secret", ResourceID: id,
+		TenantID: tenantID, Action: "createSecret", ResourceType: "secret", ResourceID: id,
 		Params: map[string]any{"scope": domain.SecretScopeTenant, "type": domain.SecretTypeAPIKey, "purpose": purpose, "owner_id": ownerID},
 	})
 }
@@ -167,7 +178,7 @@ func (s *ModelGatewayService) rotateGatewaySecretWithLast4(ctx context.Context, 
 		return fmt.Errorf("rotate secret %s: %w", secretID, err)
 	}
 	return s.audit.Record(ctx, q, audit.Entry{
-		Action: "updateSecret", ResourceType: "secret", ResourceID: secretID,
+		TenantID: tenantID, Action: "updateSecret", ResourceType: "secret", ResourceID: secretID,
 		Params: map[string]any{"purpose": purpose, "value_rotated": true},
 	})
 }
@@ -180,7 +191,7 @@ func (s *ModelGatewayService) deleteGatewaySecrets(ctx context.Context, q *sqlc.
 		if _, err := q.DeleteModelGatewaySecret(ctx, sqlc.DeleteModelGatewaySecretParams{TenantID: tenantID, ID: id}); err != nil {
 			return fmt.Errorf("delete secret %s: %w", id, err)
 		}
-		if err := s.audit.Record(ctx, q, audit.Entry{Action: "deleteSecret", ResourceType: "secret", ResourceID: id}); err != nil {
+		if err := s.audit.Record(ctx, q, audit.Entry{TenantID: tenantID, Action: "deleteSecret", ResourceType: "secret", ResourceID: id}); err != nil {
 			return err
 		}
 	}

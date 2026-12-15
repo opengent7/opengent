@@ -807,7 +807,10 @@ func (s *InstanceService) Rename(ctx context.Context, instanceID, name string) (
 		}
 		if inst.Name == name {
 			out = inst
-			return nil
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action: "updateInstance", ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"name": name, "noop": true},
+			})
 		}
 		out, err = q.RenameInstance(ctx, sqlc.RenameInstanceParams{TenantID: inst.TenantID, ID: inst.ID, Name: name})
 		if isUniqueViolation(err) {
@@ -1384,7 +1387,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
-	agentVersions, err := checkAgentVersions(ctx, q, sc.TenantID, in.AgentVersions, in.ephemeralLease == nil)
+	agentVersions, err := checkAgentVersions(ctx, q, sc.TenantID, create.RuntimeVersionID, in.AgentVersions, in.ephemeralLease == nil)
 	if err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { GatewayDeviceSignin, GatewayProvider } from "~/features/model-gateway/api";
 import { SubscriptionSignInDialog } from "~/features/model-gateway/components/SubscriptionSignInDialog";
+import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
@@ -205,5 +206,95 @@ describe("SubscriptionSignInDialog", () => {
         }),
       ),
     );
+  });
+
+  it("exits the waiting screen immediately when Cancel session succeeds after pollQuery cached waiting", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "startDeviceSignin").mockResolvedValue(WAITING_DEVICE);
+    vi.spyOn(api.modelGateway, "getDeviceSignin").mockResolvedValue(WAITING_DEVICE);
+    const cancelSpy = vi.spyOn(api.modelGateway, "cancelDeviceSignin").mockResolvedValue({
+      ...WAITING_DEVICE,
+      status: "cancelled",
+    });
+
+    renderWithQueryClient(
+      <SubscriptionSignInDialog
+        tenant="acme"
+        provider={CHATGPT_PROVIDER}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+
+    // Ensure pollQuery populated cache with status: "waiting".
+    expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
+    await waitFor(() => expect(api.modelGateway.getDeviceSignin).toHaveBeenCalled());
+
+    await user.click(
+      dialog.getByRole("button", {
+        name: i18n.t("modelGateway:accounts.signInDialog.cancelSession"),
+      }),
+    );
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
+
+    // Must no longer be stuck on waiting spinner and must expose Retry/Cancel footer.
+    await waitFor(() =>
+      expect(dialog.queryByTestId("device-code-waiting")).not.toBeInTheDocument(),
+    );
+    expect(
+      dialog.getByRole("button", { name: i18n.t("modelGateway:accounts.signInDialog.retry") }),
+    ).toBeVisible();
+  });
+
+  it("ignores a late in-flight waiting poll resolving after Cancel session succeeds", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "startDeviceSignin").mockResolvedValue(WAITING_DEVICE);
+    let resolvePoll!: (v: GatewayDeviceSignin) => void;
+    vi.spyOn(api.modelGateway, "getDeviceSignin").mockImplementation(
+      () =>
+        new Promise<GatewayDeviceSignin>((resolve) => {
+          resolvePoll = resolve;
+        }),
+    );
+    const cancelSpy = vi.spyOn(api.modelGateway, "cancelDeviceSignin").mockResolvedValue({
+      ...WAITING_DEVICE,
+      status: "cancelled",
+    });
+
+    renderWithQueryClient(
+      <SubscriptionSignInDialog
+        tenant="acme"
+        provider={CHATGPT_PROVIDER}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+
+    expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
+    await waitFor(() => expect(api.modelGateway.getDeviceSignin).toHaveBeenCalledTimes(1));
+
+    await user.click(
+      dialog.getByRole("button", {
+        name: i18n.t("modelGateway:accounts.signInDialog.cancelSession"),
+      }),
+    );
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
+
+    // Late in-flight poll resolves with stale "waiting" after cancellation.
+    resolvePoll(WAITING_DEVICE);
+    await waitFor(() =>
+      expect(dialog.queryByTestId("device-code-waiting")).not.toBeInTheDocument(),
+    );
+    expect(
+      dialog.getByRole("button", { name: i18n.t("modelGateway:accounts.signInDialog.retry") }),
+    ).toBeVisible();
   });
 });

@@ -27,7 +27,28 @@ import (
 
 const backendCostSyncActor = "backend-cost-sync"
 
-const backendCostSyncBatch = 20
+const (
+	backendCostSyncBatch    = 20
+	backendCostRetryMinBase = 15 * time.Minute
+	backendCostRetryMax     = 6 * time.Hour
+)
+
+func backendCostRetryBackoff(interval time.Duration, failures int32) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	base := min(interval, backendCostRetryMinBase)
+	capDelay := max(interval, backendCostRetryMax)
+	if failures <= 1 {
+		return base
+	}
+	shift := min(failures-1, 6)
+	delay := base << shift
+	if delay <= 0 || delay > capDelay {
+		return capDelay
+	}
+	return delay
+}
 
 type BackendCostSync struct {
 	Result                              gateway.ManagementResult
@@ -228,21 +249,67 @@ func (s *ModelGatewayService) auditBackendCostSync(ctx context.Context, scope st
 	return nil
 }
 
+func (s *ModelGatewayService) recordBackendCostSyncFailureAndAudit(
+	ctx context.Context, scope store.Scope, id string, now time.Time, failures int32,
+	out *BackendCostSync, start, end time.Time, errClass string,
+) error {
+	nextAttempt := now.UTC().Add(backendCostRetryBackoff(s.backendCostInterval, failures))
+	params := map[string]any{
+		"capability": domain.GatewayManageUsageReconcile,
+		"ok":         false,
+		"days":       int(end.Sub(start).Hours()/24) + 1,
+		"failures":   failures,
+	}
+	if out != nil {
+		params["backend_records"] = out.BackendRecords
+		params["recorded"] = out.Recorded
+		params["unmatched"] = out.Unmatched
+		params["backend_truncated"] = out.BackendTruncated
+		if errClass == "" {
+			errClass = out.Result.ErrorClass
+		}
+	}
+	if errClass != "" {
+		params["error_class"] = errClass
+	}
+	return s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if err := q.RecordModelGatewayBackendCostsFailure(ctx, sqlc.RecordModelGatewayBackendCostsFailureParams{
+			TenantID:      scope.TenantID,
+			ID:            id,
+			AttemptedAt:   ts(now.UTC()),
+			NextAttemptAt: ts(nextAttempt),
+		}); err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			TenantID:     scope.TenantID,
+			ActorType:    audit.ActorSystem,
+			ActorID:      backendCostSyncActor,
+			Action:       "syncModelGatewayProviderBackendCosts",
+			ResourceType: "model_gateway_provider",
+			ResourceID:   id,
+			Params:       params,
+			Result:       audit.ResultFailure,
+		})
+	})
+}
+
 func (s *ModelGatewayService) SweepBackendCosts(ctx context.Context, now time.Time) error {
 	if s.backendCostInterval <= 0 || s.manager == nil {
 		return nil
 	}
+	nowUTC := now.UTC()
 	var due []sqlc.ListDueBackendCostProvidersRow
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		var err error
 		due, err = q.ListDueBackendCostProviders(ctx, sqlc.ListDueBackendCostProvidersParams{
-			DueBefore: ts(now.Add(-s.backendCostInterval).UTC()), PageLimit: backendCostSyncBatch,
+			Now: ts(nowUTC), DueBefore: ts(nowUTC.Add(-s.backendCostInterval)), PageLimit: backendCostSyncBatch,
 		})
 		return err
 	}); err != nil {
 		return fmt.Errorf("list due backend cost sync: %w", err)
 	}
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	today := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
 	start := today.AddDate(0, 0, -1)
 	actor := backendCostSyncActor
 	for _, d := range due {
@@ -250,13 +317,24 @@ func (s *ModelGatewayService) SweepBackendCosts(ctx context.Context, now time.Ti
 			return ctx.Err()
 		}
 		scope := store.Scope{TenantID: d.TenantID}
-		out, err := s.syncBackendCosts(ctx, scope, d.ID, start, today, now.UTC())
-		if err == nil {
-			err = s.auditBackendCostSync(ctx, scope, d.ID, out, start, today, &actor)
-		}
+		out, err := s.syncBackendCosts(ctx, scope, d.ID, start, today, nowUTC)
 		if err != nil {
 			if errs.From(err).Code != errs.CodeNotFound {
+				if rerr := s.recordBackendCostSyncFailureAndAudit(ctx, scope, d.ID, nowUTC, d.BackendCostsConsecutiveFailures+1, nil, start, today, string(errs.From(err).Code)); rerr != nil {
+					s.log().WarnContext(ctx, "record backend cost sync failure", "tenant_id", d.TenantID, "provider_id", d.ID, "error", rerr)
+				}
 				s.log().WarnContext(ctx, "backend cost sync failed", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
+			}
+			continue
+		}
+		if !out.Result.OK || out.Result.Reconciliation == nil {
+			if rerr := s.recordBackendCostSyncFailureAndAudit(ctx, scope, d.ID, nowUTC, d.BackendCostsConsecutiveFailures+1, out, start, today, out.Result.ErrorClass); rerr != nil {
+				s.log().WarnContext(ctx, "record backend cost sync failure", "tenant_id", d.TenantID, "provider_id", d.ID, "error", rerr)
+				continue
+			}
+		} else if err := s.auditBackendCostSync(ctx, scope, d.ID, out, start, today, &actor); err != nil {
+			if errs.From(err).Code != errs.CodeNotFound {
+				s.log().WarnContext(ctx, "audit backend cost sync failed", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
 			}
 			continue
 		}

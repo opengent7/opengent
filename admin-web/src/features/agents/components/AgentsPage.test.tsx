@@ -260,7 +260,7 @@ describe("AgentsPage (tenant)", () => {
       expect(update).toHaveBeenCalledWith({
         headers: { "X-OpenGent-Tenant": "acme" },
         path: { agent: "qwen-code" },
-        body: { pinned_version: "0.5.0" },
+        body: { pinned_version: "0.5.0", version_range: "" },
       }),
     );
   });

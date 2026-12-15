@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   grantQuery: vi.fn(),
   action: vi.fn(),
   mutateAsync: vi.fn(),
+  reset: vi.fn(),
   refetch: vi.fn(),
   toast: vi.fn(),
 }));
@@ -81,6 +82,7 @@ describe("BreakGlassApprovalPage", () => {
     });
     mocks.action.mockReturnValue({
       mutateAsync: mocks.mutateAsync,
+      reset: mocks.reset,
       isPending: false,
       error: null,
     });
@@ -170,15 +172,25 @@ describe("BreakGlassApprovalPage", () => {
     expect(mocks.action).toHaveBeenCalledWith("tnt_example");
   });
 
-  it("requires confirmation before revoking", async () => {
+  it("requires confirmation before revoking and avoids duplicate/stale errors", async () => {
     const user = userEvent.setup();
+    mocks.action.mockReturnValue({
+      mutateAsync: mocks.mutateAsync,
+      reset: mocks.reset,
+      isPending: false,
+      error: new OpenGentApiError(409, "INVALID_STATE", "ended"),
+    });
     renderPage("usr_requester");
 
     await user.click(screen.getByRole("button", { name: "撤销" }));
+    expect(mocks.reset).toHaveBeenCalledTimes(1);
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
     const confirmation = await screen.findByRole("alertdialog");
-    await user.click(within(confirmation).getByRole("button", { name: "撤销" }));
+    // Only the dialog shows the error while open — not duplicated in the page card.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(within(confirmation).getByRole("alert")).toBeVisible();
 
+    await user.click(within(confirmation).getByRole("button", { name: "撤销" }));
     expect(mocks.mutateAsync).toHaveBeenCalledWith({ grant: pendingGrant, action: "revoke" });
   });
 
@@ -272,6 +284,7 @@ describe("BreakGlassApprovalPage", () => {
     const error = new OpenGentApiError(409, "INVALID_STATE", "Private server detail");
     mocks.action.mockReturnValue({
       mutateAsync: mocks.mutateAsync,
+      reset: mocks.reset,
       isPending: false,
       error,
     });
