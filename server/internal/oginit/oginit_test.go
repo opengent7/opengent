@@ -43,27 +43,29 @@ func (f *fakeRuntime) Stop() {
 }
 
 type fakeAgent struct {
-	files         []File
-	nextRun       *time.Time
-	secrets       []SecretFile
-	plan          json.RawMessage
-	plans         []json.RawMessage
-	scopes        []string
-	label         string
-	revokedLabel  string
-	syncErr       error
-	removed       []string
-	fileWrites    int
-	secretWrites  int
-	reloads       []int64
-	reloadErr     error
-	packed        []byte
-	packErr       error
-	unpacked      []byte
-	subscriptions []string
-	scrubCalls    []bool
-	scrubAllowed  [][]string
-	scrubErr      error
+	files           []File
+	nextRun         *time.Time
+	secrets         []SecretFile
+	plan            json.RawMessage
+	plans           []json.RawMessage
+	scopes          []string
+	label           string
+	revokedLabel    string
+	syncErr         error
+	removed         []string
+	fileWrites      int
+	secretWrites    int
+	reloads         []int64
+	reloadErr       error
+	packed          []byte
+	packErr         error
+	unpacked        []byte
+	subscriptions   []string
+	scrubCalls      []bool
+	scrubAllowed    [][]string
+	scrubErr        error
+	partialScrubbed []string
+	writeErr        error
 }
 
 func (f *fakeAgent) PackVolumes(_ context.Context, w io.Writer, _ int) error {
@@ -99,7 +101,7 @@ func (f *fakeAgent) SyncCapabilities(_ context.Context, plan json.RawMessage) (C
 func (f *fakeAgent) WriteFiles(_ context.Context, files []File) error {
 	f.fileWrites++
 	f.files = files
-	return nil
+	return f.writeErr
 }
 
 func (f *fakeAgent) IssuePairing(_ context.Context, scopes []string, label string) (*Pairing, error) {
@@ -118,7 +120,7 @@ func (f *fakeAgent) ScrubSubscriptions(_ context.Context, dryRun bool, allowDriv
 	f.scrubCalls = append(f.scrubCalls, dryRun)
 	f.scrubAllowed = append(f.scrubAllowed, slices.Clone(allowDrivers))
 	if f.scrubErr != nil && !dryRun {
-		return nil, f.scrubErr
+		return f.partialScrubbed, f.scrubErr
 	}
 	found := f.subscriptions
 	if !dryRun {
@@ -755,6 +757,9 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 	if !syncResp.OK {
 		t.Fatalf("OpSyncPersonalLogin failed: %+v", syncResp)
 	}
+	if !slices.Equal(syncResp.ScrubbedSubscriptions, []string{".claude/.credentials.json"}) {
+		t.Fatalf("OpSyncPersonalLogin ScrubbedSubscriptions = %v, want [.claude/.credentials.json]", syncResp.ScrubbedSubscriptions)
+	}
 	gotAfterSync, ready := srv.PersonalLoginDrivers()
 	wantTightened := []string{domain.ProviderDriverAntigravity}
 	if !ready || !slices.Equal(gotAfterSync, wantTightened) {
@@ -765,6 +770,51 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 	}
 	if rt.stops == 0 {
 		t.Fatalf("expected runtime to be stopped when revoked credentials were found during OpSyncPersonalLogin")
+	}
+
+	// OpStartRuntime must return ScrubbedSubscriptions even if a later startup step fails.
+	ag.subscriptions = []string{".codex/auth.json"}
+	ag.writeErr = errors.New("disk full")
+	startFailResp := srv.Handle(context.Background(), Request{
+		Op:                   OpStartRuntime,
+		Env:                  map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
+		PersonalLoginDrivers: []string{},
+	})
+	if startFailResp.OK {
+		t.Fatalf("expected OpStartRuntime to fail on WriteFiles error")
+	}
+	if !slices.Equal(startFailResp.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
+		t.Fatalf("OpStartRuntime partial failure ScrubbedSubscriptions = %v, want [.codex/auth.json]", startFailResp.ScrubbedSubscriptions)
+	}
+
+	// Partial ScrubSubscriptions error during OpStartRuntime and OpSyncPersonalLogin must still return sanitized deleted paths.
+	ag.writeErr = nil
+	ag.subscriptions = []string{".claude/.credentials.json", ".codex/auth.json"}
+	ag.partialScrubbed = []string{".claude/.credentials.json", ".t3/userdata/providers/codex/secret-profile/shadow/auth.json", "../bad"}
+	ag.scrubErr = errors.New("permission denied")
+	wantPartial := []string{".claude/.credentials.json", ".t3/userdata/providers/codex/*/shadow/auth.json"}
+
+	partialStart := srv.Handle(context.Background(), Request{
+		Op:                   OpStartRuntime,
+		Env:                  map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
+		PersonalLoginDrivers: []string{},
+	})
+	if partialStart.OK {
+		t.Fatal("expected OpStartRuntime to fail on partial scrub error")
+	}
+	if !slices.Equal(partialStart.ScrubbedSubscriptions, wantPartial) {
+		t.Fatalf("OpStartRuntime partial scrub error ScrubbedSubscriptions = %v, want %v", partialStart.ScrubbedSubscriptions, wantPartial)
+	}
+
+	partialSync := srv.Handle(context.Background(), Request{
+		Op:                   OpSyncPersonalLogin,
+		PersonalLoginDrivers: []string{},
+	})
+	if partialSync.OK {
+		t.Fatal("expected OpSyncPersonalLogin to fail on partial scrub error")
+	}
+	if !slices.Equal(partialSync.ScrubbedSubscriptions, wantPartial) {
+		t.Fatalf("OpSyncPersonalLogin partial scrub error ScrubbedSubscriptions = %v, want %v", partialSync.ScrubbedSubscriptions, wantPartial)
 	}
 }
 

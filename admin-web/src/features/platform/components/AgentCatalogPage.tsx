@@ -534,6 +534,10 @@ function AgentTabPanel({
                 <Badge variant="outline" className="font-mono text-xs font-normal">
                   {agent.npm_package}
                 </Badge>
+              ) : agent.upstream_sync_supported ? (
+                <Badge variant="outline" className="text-xs font-normal">
+                  {t("platform:agents.manifestBadge")}
+                </Badge>
               ) : null}
             </CardTitle>
             <CardDescription>
@@ -850,13 +854,14 @@ function AgentVersionPolicyCard({
 }) {
   const { t } = useTranslation(["platform"]);
   const hasNpm = Boolean(agent.npm_package);
+  const supportsSync = agent.upstream_sync_supported ?? hasNpm;
   const initial = agent.version_policy;
   const [autoDiscover, setAutoDiscover] = useState(Boolean(initial?.auto_discover));
   const [autoPublish, setAutoPublish] = useState<AutoPublishMode>(initial?.auto_publish ?? "off");
   const [cooldownRaw, setCooldownRaw] = useState(String(initial?.cooldown_hours ?? 48));
 
   const parsedCooldown = Number(cooldownRaw);
-  const cooldownApplicable = hasNpm && autoPublish !== "off";
+  const cooldownApplicable = supportsSync && autoPublish !== "off";
   const cooldownValid =
     !cooldownApplicable ||
     (cooldownRaw.trim() !== "" &&
@@ -871,8 +876,8 @@ function AgentVersionPolicyCard({
         body: {
           version_policy: {
             range: draftRange.trim(),
-            auto_discover: hasNpm ? autoDiscover : false,
-            auto_publish: hasNpm ? autoPublish : "off",
+            auto_discover: supportsSync ? autoDiscover : false,
+            auto_publish: supportsSync ? autoPublish : "off",
             cooldown_hours: cooldownApplicable ? parsedCooldown : (initial?.cooldown_hours ?? 48),
           },
         },
@@ -923,8 +928,8 @@ function AgentVersionPolicyCard({
           <Field orientation="horizontal">
             <Switch
               id={`agent-auto-discover-${agent.key}`}
-              checked={hasNpm && autoDiscover}
-              disabled={!hasNpm || savePolicy.isPending}
+              checked={supportsSync && autoDiscover}
+              disabled={!supportsSync || savePolicy.isPending}
               onCheckedChange={(checked) => setAutoDiscover(checked === true)}
             />
             <FieldContent>
@@ -934,7 +939,9 @@ function AgentVersionPolicyCard({
               <FieldDescription>
                 {hasNpm
                   ? t("platform:agents.policy.autoDiscoverHelp")
-                  : t("platform:agents.policy.autoDiscoverUnsupported")}
+                  : supportsSync
+                    ? t("platform:agents.policy.autoDiscoverManifestHelp")
+                    : t("platform:agents.policy.autoDiscoverUnsupported")}
               </FieldDescription>
             </FieldContent>
           </Field>
@@ -944,8 +951,8 @@ function AgentVersionPolicyCard({
               <FieldLabel>{t("platform:agents.policy.autoPublish")}</FieldLabel>
               <OptionSelect
                 label={t("platform:agents.policy.autoPublish")}
-                value={hasNpm ? autoPublish : "off"}
-                disabled={!hasNpm || savePolicy.isPending}
+                value={supportsSync ? autoPublish : "off"}
+                disabled={!supportsSync || savePolicy.isPending}
                 options={[
                   { value: "off", label: t("platform:agents.policy.autoPublishModes.off") },
                   { value: "beta", label: t("platform:agents.policy.autoPublishModes.beta") },
@@ -965,7 +972,7 @@ function AgentVersionPolicyCard({
                 min={0}
                 max={720}
                 className="font-mono"
-                disabled={!hasNpm || autoPublish === "off" || savePolicy.isPending}
+                disabled={!supportsSync || autoPublish === "off" || savePolicy.isPending}
                 value={cooldownRaw}
                 onChange={(e) => setCooldownRaw(e.target.value)}
               />
@@ -989,8 +996,8 @@ function AgentVersionPolicyCard({
           <Button
             size="sm"
             variant="outline"
-            disabled={!hasNpm || syncNow.isPending}
-            title={!hasNpm ? t("platform:agents.policy.syncUnsupported") : undefined}
+            disabled={!supportsSync || syncNow.isPending}
+            title={!supportsSync ? t("platform:agents.policy.syncUnsupported") : undefined}
             onClick={() => syncNow.mutate()}
           >
             {syncNow.isPending ? (
@@ -1139,7 +1146,7 @@ function OutcomeBadge({ outcome }: { outcome: ResolutionOutcome }) {
   );
 }
 
-const EMPTY_ROW: BinaryRow = { url: "", sha256: "", command: "" };
+const EMPTY_ROW: BinaryRow = { url: "", checksum: "", command: "" };
 
 function AddVersionDialog({
   agent,
@@ -1156,11 +1163,14 @@ function AddVersionDialog({
   const queryClient = useQueryClient();
   const acp = agent.kind === "acp";
   const npmPackage = agent.acp?.npm_package ?? agent.npm_package;
+  const binaryOnly = !acp && !npmPackage;
   const [version, setVersion] = useState("");
   const [runtime, setRuntime] = useState("");
   const [publishStable, setPublishStable] = useState(false);
   const [attachPackages, setAttachPackages] = useState(acp || defaultAttachPackages);
-  const [dist, setDist] = useState<PackagesForm["kind"]>(npmPackage ? "npm" : "binary");
+  const [dist, setDist] = useState<PackagesForm["kind"]>(
+    binaryOnly || !npmPackage ? "binary" : "npm",
+  );
   const [npm, setNpm] = useState("");
   const [npmTouched, setNpmTouched] = useState(false);
   const [integrity, setIntegrity] = useState("");
@@ -1174,12 +1184,15 @@ function AddVersionDialog({
     verified: boolean;
   } | null>(null);
 
+  const effectiveDist: PackagesForm["kind"] = binaryOnly ? "binary" : dist;
   const validVersion = version.length > 0 && version.length <= 64 && SEMVER_RE.test(version);
   const npmSpec = npmTouched ? npm : npmPackage && version ? `${npmPackage}@${version}` : npm;
   const includePackages = acp || attachPackages;
   const packages = includePackages
     ? buildPackages(
-        dist === "npm" ? { kind: "npm", npm: npmSpec, integrity } : { kind: "binary", binary },
+        effectiveDist === "npm"
+          ? { kind: "npm", npm: npmSpec, integrity }
+          : { kind: "binary", binary },
         version,
         npmPackage,
       )
@@ -1188,7 +1201,7 @@ function AddVersionDialog({
     npmTouched ||
     integrity !== "" ||
     BINARY_PLATFORMS.some(
-      (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+      (p) => binary[p].url !== "" || (binary[p].checksum ?? "") !== "" || binary[p].command !== "",
     );
   const valid = validVersion && (packages === undefined || packages.ok);
   const setRow = (platform: BinaryPlatform, field: keyof BinaryRow, value: string) =>
@@ -1253,7 +1266,8 @@ function AddVersionDialog({
       npm !== "" ||
       integrity !== "" ||
       BINARY_PLATFORMS.some(
-        (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+        (p) =>
+          binary[p].url !== "" || (binary[p].checksum ?? "") !== "" || binary[p].command !== "",
       ));
   const guard = useDirtyGuard({ dirty, blocked: add.isPending, onClose });
 
@@ -1357,16 +1371,23 @@ function AddVersionDialog({
                 <FieldLabel>{t("platform:agents.packages.distribution")}</FieldLabel>
                 <OptionSelect
                   label={t("platform:agents.packages.distribution")}
-                  disabled={fieldsDisabled}
-                  value={dist}
+                  disabled={fieldsDisabled || binaryOnly}
+                  value={effectiveDist}
                   options={[
-                    { value: "npm", label: t("platform:agents.packages.npm") },
+                    ...(binaryOnly
+                      ? []
+                      : [{ value: "npm", label: t("platform:agents.packages.npm") }]),
                     { value: "binary", label: t("platform:agents.packages.binary") },
                   ]}
                   onChange={(v) => setDist(v === "npm" ? "npm" : "binary")}
                 />
+                {binaryOnly ? (
+                  <FieldDescription>
+                    {t("platform:runtimes.cliOverrides.binaryOnlyHint")}
+                  </FieldDescription>
+                ) : null}
               </Field>
-              {dist === "npm" ? (
+              {effectiveDist === "npm" ? (
                 <>
                   <Field>
                     <FieldLabel htmlFor="agent-npm">
@@ -1417,15 +1438,15 @@ function AddVersionDialog({
                     <Input
                       className="font-mono"
                       disabled={fieldsDisabled}
-                      placeholder={t("platform:agents.packages.sha256Placeholder")}
-                      aria-label={t("platform:agents.packages.sha256", { platform })}
-                      value={binary[platform].sha256}
-                      onChange={(e) => setRow(platform, "sha256", e.target.value)}
+                      placeholder={t("platform:agents.packages.checksumPlaceholder")}
+                      aria-label={t("platform:agents.packages.checksum", { platform })}
+                      value={binary[platform].checksum ?? ""}
+                      onChange={(e) => setRow(platform, "checksum", e.target.value)}
                     />
                     <Input
                       className="font-mono"
                       disabled={fieldsDisabled}
-                      placeholder="bin/agent"
+                      placeholder={agent.key === "antigravity" ? "antigravity" : "bin/agent"}
                       aria-label={t("platform:agents.packages.command", { platform })}
                       value={binary[platform].command}
                       onChange={(e) => setRow(platform, "command", e.target.value)}

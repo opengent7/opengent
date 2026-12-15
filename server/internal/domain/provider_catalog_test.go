@@ -255,3 +255,33 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		t.Fatal("account_only driver must not produce a gateway rewrite spec")
 	}
 }
+
+func TestProviderCatalogGVisorCompatibility(t *testing.T) {
+	for _, d := range []string{
+		ProviderDriverClaudeAgent,
+		ProviderDriverCodex,
+		ProviderDriverOpenCode,
+		ProviderDriverPi,
+		ProviderDriverACPRegistry,
+	} {
+		if !ProviderSupportsGVisor(d) {
+			t.Errorf("driver %q should be gVisor-supported", d)
+		}
+	}
+	wantUnsupported := []string{
+		ProviderDriverAntigravity,
+		ProviderDriverCursor,
+		ProviderDriverKiro,
+		ProviderDriverFx,
+		ProviderDriverMuse,
+	}
+	for _, d := range wantUnsupported {
+		if ProviderSupportsGVisor(d) {
+			t.Errorf("driver %q should not be gVisor-supported on platform pool", d)
+		}
+	}
+	got := GVisorUnsupportedDrivers()
+	if len(got) != len(wantUnsupported) {
+		t.Fatalf("GVisorUnsupportedDrivers = %v, want %v", got, wantUnsupported)
+	}
+}

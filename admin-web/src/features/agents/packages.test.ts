@@ -14,6 +14,7 @@ type AgentVersion = components["schemas"]["AgentVersion"];
 
 const integrity = `sha512-${"A".repeat(86)}==`;
 const sha = "ab".repeat(32);
+const sha512 = "cd".repeat(64);
 const pkg = "@qwen-code/qwen-code";
 
 describe("buildPackages", () => {
@@ -62,6 +63,74 @@ describe("buildPackages", () => {
           },
         },
       },
+    ],
+    [
+      "binary sha512 ok",
+      {
+        kind: "binary",
+        binary: {
+          "linux-x64": {
+            url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/0.5.0-1/linux-x64/cli_linux_x64.tar.gz",
+            sha512,
+            command: "antigravity",
+          },
+        },
+      },
+      {
+        ok: true,
+        value: {
+          binary: {
+            "linux-x64": {
+              url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/0.5.0-1/linux-x64/cli_linux_x64.tar.gz",
+              sha512,
+              command: "antigravity",
+            },
+          },
+        },
+      },
+    ],
+    [
+      "binary checksum auto-routes sha256 and sha512",
+      {
+        kind: "binary",
+        binary: {
+          "linux-x64": { url: "https://example.com/x64.tgz", checksum: sha, command: "bin/a" },
+          "linux-arm64": {
+            url: "https://example.com/arm64.tgz",
+            checksum: sha512,
+            command: "antigravity",
+          },
+        },
+      },
+      {
+        ok: true,
+        value: {
+          binary: {
+            "linux-x64": { url: "https://example.com/x64.tgz", sha256: sha, command: "bin/a" },
+            "linux-arm64": {
+              url: "https://example.com/arm64.tgz",
+              sha512,
+              command: "antigravity",
+            },
+          },
+        },
+      },
+    ],
+    [
+      "binary bad checksum",
+      {
+        kind: "binary",
+        binary: { "linux-x64": { url: "https://e.com/a", checksum: "bad", command: "q" } },
+      },
+      { ok: false, error: "checksum" },
+    ],
+    [
+      "binary bad sha512",
+      {
+        kind: "binary",
+        binary: { "linux-x64": { url: "https://e.com/a", sha512: "bad", command: "q" } },
+      },
+      { ok: false, error: "sha512" },
     ],
     [
       "binary http",

@@ -29,6 +29,7 @@ type InstanceService interface {
 	Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*service.InstanceOp, error)
 	Transfer(ctx context.Context, instanceID, ownerID string) (service.InstanceView, error)
 	Connect(ctx context.Context, instanceID string, wake bool) (*service.ConnectResult, error)
+	GetContentAccess(ctx context.Context, instanceID string, gate service.EnvironmentGate) (*service.InstanceContentAccess, error)
 	IssueGatewayTicket(ctx context.Context, instanceID string) (*service.GatewayTicket, error)
 	OpenPreview(ctx context.Context, instanceID string, port int) (*service.InstancePreview, error)
 	OpenIDE(ctx context.Context, instanceID string) (*service.InstanceIDE, error)
@@ -123,6 +124,43 @@ func (a *API) CreateMcpConnection(ctx context.Context, req gen.CreateMcpConnecti
 	return gen.CreateMcpConnection200JSONResponse{
 		McpUrl: out.MCPURL, ExchangeUrl: out.ExchangeURL, Assertion: out.Assertion, ExpiresAt: out.ExpiresAt,
 		Access: out.Access, Label: out.Label,
+	}, nil
+}
+
+func (a *API) GetInstanceContentAccess(ctx context.Context, req gen.GetInstanceContentAccessRequestObject) (gen.GetInstanceContentAccessResponseObject, error) {
+	before, err := a.instanceGate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := a.Instances.GetContentAccess(ctx, req.Instance, before)
+	if err != nil {
+		return nil, err
+	}
+	confirmed := a.confirmInstanceGate(ctx, before)
+	status, pending := out.Instance.EnvironmentIDStatus, out.Instance.EnvironmentIDPending
+	if before.Complete() && !confirmed.Complete() {
+		status = domain.EnvironmentIDConfirming
+		pending = true
+	}
+	inst := gen.InstanceContentAccessInstance{
+		State:                gen.InstanceContentAccessInstanceState(out.Instance.State),
+		EnvironmentId:        out.Instance.EnvironmentID,
+		EnvironmentUrl:       optStr(out.Instance.EnvironmentURL),
+		EnvironmentIdStatus:  gen.InstanceContentAccessInstanceEnvironmentIdStatus(status),
+		EnvironmentIdPending: pending,
+	}
+	return gen.GetInstanceContentAccess200JSONResponse{
+		Body: gen.InstanceContentAccess{
+			Access:    gen.InstanceContentAccessAccess(out.Access),
+			Scopes:    out.Scopes,
+			ExpiresAt: out.ExpiresAt,
+			GrantId:   optStr(out.GrantID),
+			Instance:  inst,
+		},
+		Headers: gen.GetInstanceContentAccess200ResponseHeaders{
+			XOpenGentContentAccess: "1",
+			CacheControl:           "no-store",
+		},
 	}, nil
 }
 

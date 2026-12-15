@@ -565,3 +565,18 @@ func TestRegistryProxy(t *testing.T) {
 		t.Fatalf("without registry: %d", rec.Code)
 	}
 }
+
+func TestCORSExposesContentAccessHeader(t *testing.T) {
+	h, _ := newGateway(t, func(o *Options) {
+		o.AllowedOrigins = []string{"app://opengent"}
+	})
+	rec := serve(h, http.MethodGet, "https://opengent.test/api/v1/instances/ins_1/content-access", func(r *http.Request) {
+		r.Header.Set("Origin", "app://opengent")
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if exposed := rec.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(exposed, "X-OpenGent-Content-Access") {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want X-OpenGent-Content-Access", exposed)
+	}
+}

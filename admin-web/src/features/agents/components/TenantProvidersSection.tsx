@@ -507,6 +507,7 @@ function NonGatewayProvidersCardContent({
 function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantProvider }) {
   const { t } = useTranslation("agents");
   const switchId = `non-gateway-provider-switch-${providerRowKey(item)}`;
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const update = useApiMutation({
     mutationFn: (enabled: boolean) =>
       api.providers.updateTenant({
@@ -547,24 +548,47 @@ function NonGatewayProviderRow({ tenant, item }: { tenant: string; item: TenantP
             </Badge>
           ) : null}
         </div>
-        {item.personal_login_allowed ? (
-          <Field orientation="horizontal" className="w-auto shrink-0">
-            <Switch
-              id={switchId}
-              aria-label={t("providers.enableAria", { name: item.display_name })}
-              checked={item.enabled}
-              disabled={update.isPending}
-              onCheckedChange={(enabled) => update.mutate(enabled)}
-            />
-            <FieldLabel htmlFor={switchId}>{t("providers.enabled")}</FieldLabel>
-          </Field>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <LockIcon className="size-3.5 shrink-0" />
-            {t("providers.nonGateway.statusReadOnly")}
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-3">
+          {item.agent_key ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={t("versions.openAria", { name: item.display_name })}
+              onClick={() => setVersionsOpen(true)}
+            >
+              <HistoryIcon data-icon="inline-start" />
+              {t("versions.open")}
+            </Button>
+          ) : null}
+          {item.personal_login_allowed ? (
+            <Field orientation="horizontal" className="w-auto shrink-0">
+              <Switch
+                id={switchId}
+                aria-label={t("providers.enableAria", { name: item.display_name })}
+                checked={item.enabled}
+                disabled={update.isPending}
+                onCheckedChange={(enabled) => update.mutate(enabled)}
+              />
+              <FieldLabel htmlFor={switchId}>{t("providers.enabled")}</FieldLabel>
+            </Field>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <LockIcon className="size-3.5 shrink-0" />
+              {t("providers.nonGateway.statusReadOnly")}
+            </span>
+          )}
+        </div>
       </div>
+      {item.agent_key ? (
+        <AgentVersionsSheet
+          tenant={tenant}
+          agentKey={item.agent_key}
+          displayName={item.display_name}
+          open={versionsOpen}
+          onOpenChange={setVersionsOpen}
+        />
+      ) : null}
       {item.personal_login_allowed && domains.length > 0 ? (
         <p className="font-mono text-xs break-all text-muted-foreground">
           {t("providers.nonGateway.egressDomains", { domains: domains.join(", ") })}

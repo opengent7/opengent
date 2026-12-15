@@ -1,6 +1,7 @@
 package oginit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,11 +12,73 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 )
+
+var (
+	knownFixedSubscriptionPaths = func() map[string]struct{} {
+		m := make(map[string]struct{}, len(subscriptionFiles))
+		for _, f := range subscriptionFiles {
+			m[f.path] = struct{}{}
+		}
+		return m
+	}()
+	t3ProviderAuthPathPattern = regexp.MustCompile(`^\.t3/userdata/secrets/provider-auth-[0-9a-f]{64}\.bin$`)
+	codexShadowPathPattern    = regexp.MustCompile(`^\.t3/userdata/providers/codex/[^/]+/shadow/auth\.json$`)
+	agyProfilePathPattern     = regexp.MustCompile(`^\.t3/userdata/providers/antigravity/[^/]+/(oauth_creds\.json|google_accounts\.json|antigravity-acp/oauth_creds\.json)$`)
+)
+
+// SanitizeScrubbedSubscriptionPaths 将清理上报路径收敛为受控的固定相对路径或脱敏模板，
+// 防止任意用户自建目录名、路径遍历或不可信字符串进入日志、审计或通知（PRD §6.5 / §18.1）。
+func SanitizeScrubbedSubscriptionPaths(paths []string) []string {
+	if len(paths) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]string, 0, len(paths))
+	for _, raw := range paths {
+		clean := sanitizeScrubbedSubscriptionPath(raw)
+		if clean == "" {
+			continue
+		}
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func sanitizeScrubbedSubscriptionPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\r\n") {
+		return ""
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return ""
+		}
+	}
+	if _, ok := knownFixedSubscriptionPaths[p]; ok {
+		return p
+	}
+	if t3ProviderAuthPathPattern.MatchString(p) {
+		return p
+	}
+	if codexShadowPathPattern.MatchString(p) {
+		return ".t3/userdata/providers/codex/*/shadow/auth.json"
+	}
+	if m := agyProfilePathPattern.FindStringSubmatch(p); len(m) == 2 {
+		return ".t3/userdata/providers/antigravity/*/" + m[1]
+	}
+	return ""
+}
 
 const (
 	ScrubDryRunFlag       = "--dry-run"
@@ -146,7 +209,15 @@ func cursorInstanceIDs(home string) []string {
 type subscriptionFile struct {
 	driver         string
 	path           string
+	auditPath      string
 	isSubscription func([]byte) bool
+}
+
+func (f subscriptionFile) canonicalAuditPath() string {
+	if f.auditPath != "" {
+		return f.auditPath
+	}
+	return f.path
 }
 
 func subscriptionCandidates(home string) []subscriptionFile {
@@ -161,23 +232,41 @@ func subscriptionCandidates(home string) []subscriptionFile {
 	slices.Sort(shadows)
 	for _, p := range shadows {
 		if rel, err := filepath.Rel(home, p); err == nil {
-			out = append(out, subscriptionFile{driver: domain.ProviderDriverCodex, path: filepath.ToSlash(rel), isSubscription: codexChatGPTAuth})
+			out = append(out, subscriptionFile{
+				driver:         domain.ProviderDriverCodex,
+				path:           filepath.ToSlash(rel),
+				auditPath:      ".t3/userdata/providers/codex/*/shadow/auth.json",
+				isSubscription: codexChatGPTAuth,
+			})
 		}
 	}
-	var agyPaths []string
-	for _, pattern := range []string{
-		filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "oauth_creds.json"),
-		filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "google_accounts.json"),
-		filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "antigravity-acp", "oauth_creds.json"),
+	type agyEntry struct {
+		rel       string
+		auditPath string
+	}
+	var agyEntries []agyEntry
+	for _, spec := range []struct {
+		pattern   string
+		auditPath string
+	}{
+		{filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "oauth_creds.json"), ".t3/userdata/providers/antigravity/*/oauth_creds.json"},
+		{filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "google_accounts.json"), ".t3/userdata/providers/antigravity/*/google_accounts.json"},
+		{filepath.Join(home, t3StateDir, "providers", "antigravity", "*", "antigravity-acp", "oauth_creds.json"), ".t3/userdata/providers/antigravity/*/antigravity-acp/oauth_creds.json"},
 	} {
-		matches, _ := filepath.Glob(pattern)
-		agyPaths = append(agyPaths, matches...)
-	}
-	slices.Sort(agyPaths)
-	for _, p := range agyPaths {
-		if rel, err := filepath.Rel(home, p); err == nil {
-			out = append(out, subscriptionFile{driver: domain.ProviderDriverAntigravity, path: filepath.ToSlash(rel)})
+		matches, _ := filepath.Glob(spec.pattern)
+		for _, p := range matches {
+			if rel, err := filepath.Rel(home, p); err == nil {
+				agyEntries = append(agyEntries, agyEntry{rel: filepath.ToSlash(rel), auditPath: spec.auditPath})
+			}
 		}
+	}
+	slices.SortFunc(agyEntries, func(a, b agyEntry) int { return strings.Compare(a.rel, b.rel) })
+	for _, e := range agyEntries {
+		out = append(out, subscriptionFile{
+			driver:    domain.ProviderDriverAntigravity,
+			path:      e.rel,
+			auditPath: e.auditPath,
+		})
 	}
 	return out
 }
@@ -213,55 +302,98 @@ func allowedSubscriptionDriverSet(allowDrivers []string) map[string]bool {
 }
 
 func scrubSubscriptions(home string, dryRun bool, allowDrivers []string) ([]string, error) {
+	raw, _, err := scrubSubscriptionsDetailed(home, dryRun, allowDrivers)
+	return raw, err
+}
+
+func scrubSubscriptionsDetailed(home string, dryRun bool, allowDrivers []string) (rawFound, auditFound []string, err error) {
 	allowed := allowedSubscriptionDriverSet(allowDrivers)
-	var found []string
+	var errs []error
 	for _, f := range subscriptionCandidates(home) {
 		if f.driver != "" && allowed[f.driver] {
 			continue
 		}
 		p := filepath.Join(home, f.path)
 		if f.isSubscription != nil {
-			content, err := os.ReadFile(p) //nolint:gosec // 固定路径
-			if errors.Is(err, fs.ErrNotExist) {
+			content, rerr := os.ReadFile(p) //nolint:gosec // 固定路径
+			if errors.Is(rerr, fs.ErrNotExist) {
 				continue
 			}
-			if err != nil {
-				return found, err
+			if rerr != nil {
+				errs = append(errs, rerr)
+				continue
 			}
 			if !f.isSubscription(content) {
 				continue
 			}
 		}
 		if dryRun {
-			if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+			if _, lerr := os.Lstat(p); errors.Is(lerr, fs.ErrNotExist) {
 				continue
-			} else if err != nil {
-				return found, err
+			} else if lerr != nil {
+				errs = append(errs, lerr)
+				continue
 			}
-			found = append(found, f.path)
+			rawFound = append(rawFound, f.path)
+			auditFound = append(auditFound, f.canonicalAuditPath())
 			continue
 		}
-		err := os.Remove(p)
-		if errors.Is(err, fs.ErrNotExist) {
+		rmErr := os.Remove(p)
+		if errors.Is(rmErr, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return found, err
+		if rmErr != nil {
+			errs = append(errs, rmErr)
+			continue
 		}
-		found = append(found, f.path)
+		rawFound = append(rawFound, f.path)
+		auditFound = append(auditFound, f.canonicalAuditPath())
 	}
-	return found, nil
+	return rawFound, auditFound, errors.Join(errs...)
 }
 
+type scrubCommandResult struct {
+	Removed []string `json:"removed"`
+	Matched int      `json:"matched,omitempty"`
+	Error   string   `json:"error,omitempty"`
+}
+
+// ScrubSubscriptionsCommand 始终输出结构化 JSON（含部分已删除的规范化脱敏路径、命中数与错误摘要）：
+// 本地候选扫描已将动态 profile 直接映射为标准通配模板，避免合法目录名（如 team..dev）在 dry-run 时被脱敏误过滤而跳过清理。
 func ScrubSubscriptionsCommand(home string, dryRun bool, allowDrivers []string) error {
-	found, err := scrubSubscriptions(home, dryRun, allowDrivers)
+	rawFound, auditFound, err := scrubSubscriptionsDetailed(home, dryRun, allowDrivers)
+	sanitized := SanitizeScrubbedSubscriptionPaths(auditFound)
+	if sanitized == nil {
+		sanitized = []string{}
+	}
+	res := scrubCommandResult{Removed: sanitized, Matched: len(rawFound)}
 	if err != nil {
-		return err
+		res.Error = "failed to scrub one or more personal subscription credential files"
 	}
-	if found == nil {
-		found = []string{}
+	return json.NewEncoder(os.Stdout).Encode(res)
+}
+
+func decodeScrubSubscriptionsOutput(out []byte) ([]string, error) {
+	raw := bytes.TrimSpace(lastJSON(out))
+	if len(raw) == 0 {
+		return nil, errors.New("scrub-subscriptions output: empty")
 	}
-	return json.NewEncoder(os.Stdout).Encode(found)
+	if raw[0] == '[' {
+		var removed []string
+		if err := json.Unmarshal(raw, &removed); err != nil {
+			return nil, fmt.Errorf("scrub-subscriptions output: %w", err)
+		}
+		return SanitizeScrubbedSubscriptionPaths(removed), nil
+	}
+	var res scrubCommandResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("scrub-subscriptions output: %w", err)
+	}
+	removed := SanitizeScrubbedSubscriptionPaths(res.Removed)
+	if res.Error != "" {
+		return removed, errors.New(res.Error)
+	}
+	return removed, nil
 }
 
 func (a *AgentExec) ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error) {
@@ -276,9 +408,5 @@ func (a *AgentExec) ScrubSubscriptions(ctx context.Context, dryRun bool, allowDr
 	if err != nil {
 		return nil, err
 	}
-	var removed []string
-	if err := json.Unmarshal(lastJSON(out), &removed); err != nil {
-		return nil, fmt.Errorf("scrub-subscriptions output: %w", err)
-	}
-	return removed, nil
+	return decodeScrubSubscriptionsOutput(out)
 }

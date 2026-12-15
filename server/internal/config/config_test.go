@@ -533,21 +533,25 @@ func TestLoadServerAgentArtifactSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Agents.ArtifactPresignTTL != 0 || len(cfg.Agents.NPMTarballHosts) != 0 {
+	if cfg.Agents.ArtifactPresignTTL != 0 || len(cfg.Agents.NPMTarballHosts) != 0 || cfg.Agents.AntigravityManifestBase != "" {
 		t.Fatalf("defaults: %+v", cfg.Agents)
 	}
 	t.Setenv("OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL", "5m")
 	t.Setenv("OPENGENT_AGENTS__NPM_TARBALL_HOSTS", "cdn.npmmirror.com, mirror.internal:8443")
+	t.Setenv("OPENGENT_AGENTS__ANTIGRAVITY_MANIFEST_BASE", "https://mirror.internal/antigravity/manifests")
 	cfg, err = LoadServer("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Agents.ArtifactPresignTTL != 5*time.Minute || strings.Join(cfg.Agents.NPMTarballHosts, ",") != "cdn.npmmirror.com,mirror.internal:8443" {
+	if cfg.Agents.ArtifactPresignTTL != 5*time.Minute ||
+		strings.Join(cfg.Agents.NPMTarballHosts, ",") != "cdn.npmmirror.com,mirror.internal:8443" ||
+		cfg.Agents.AntigravityManifestBase != "https://mirror.internal/antigravity/manifests" {
 		t.Fatalf("configured: %+v", cfg.Agents)
 	}
 	for k, v := range map[string]string{
-		"OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL": "30s",
-		"OPENGENT_AGENTS__NPM_TARBALL_HOSTS":    "https://cdn.example/path",
+		"OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL":      "30s",
+		"OPENGENT_AGENTS__NPM_TARBALL_HOSTS":         "https://cdn.example/path",
+		"OPENGENT_AGENTS__ANTIGRAVITY_MANIFEST_BASE": "http://insecure.example/manifests",
 	} {
 		t.Run(k, func(t *testing.T) {
 			t.Setenv(k, v)
@@ -606,4 +610,67 @@ func TestLoadServerRuntimeConfig(t *testing.T) {
 			t.Fatalf("expected error for malformed insecure registry, got %v", err)
 		}
 	})
+}
+
+func TestEnvDomainSharesSiteAndRequireDistinct(t *testing.T) {
+	cases := []struct {
+		origin string
+		env    string
+		want   bool
+	}{
+		{"https://opengent.example.com", "opengent-env.example.net", false},
+		{"https://opengent.example.com", "env.example.com", true},
+		{"https://opengent.example.com", "env.opengent.example.com", true},
+		{"https://opengent.example.com", "example.com", true},
+		{"https://app.company.co.uk", "env.company.co.uk", true},
+		{"https://app.alpha.co.uk", "env.beta.co.uk", false},
+		{"http://localhost:8080", "env.localhost", true},
+		{"opengent://auth/callback", "env.example.com", false},
+		{"https://127.0.0.1:8080", "env.example.com", false},
+	}
+	for _, tc := range cases {
+		if got := EnvDomainSharesSite(tc.origin, tc.env); got != tc.want {
+			t.Errorf("EnvDomainSharesSite(%q, %q) = %v, want %v", tc.origin, tc.env, got, tc.want)
+		}
+	}
+
+	t.Setenv("OPENGENT_MODE", ModeDevelopment)
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://user:pass@localhost/db")
+	t.Setenv("OPENGENT_HTTP__PUBLIC_URL", "https://opengent.example.com")
+	t.Setenv("OPENGENT_HTTP__ENV_DOMAIN", "env.example.com")
+	t.Setenv("OPENGENT_HTTP__REQUIRE_DISTINCT_ENV_DOMAIN", "false")
+	if _, err := LoadServer(""); err != nil {
+		t.Fatalf("self-hosted same-site env_domain should remain allowed when require_distinct_env_domain=false: %v", err)
+	}
+
+	t.Setenv("OPENGENT_HTTP__REQUIRE_DISTINCT_ENV_DOMAIN", "true")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "require_distinct_env_domain") {
+		t.Fatalf("expected error when require_distinct_env_domain=true on same-site env_domain, got %v", err)
+	}
+
+	t.Setenv("OPENGENT_HTTP__ENV_DOMAIN", "env.opengent-env.example.net")
+	if _, err := LoadServer(""); err != nil {
+		t.Fatalf("distinct registrable env_domain should pass: %v", err)
+	}
+
+	t.Setenv("OPENGENT_HTTP__ALLOWED_ORIGINS", "opengent://app,https://opengent.example.com")
+	t.Setenv("OPENGENT_HTTP__ENV_DOMAIN", "env.example.com")
+	t.Setenv("OPENGENT_HTTP__ADDR", ":8080")
+	t.Setenv("OPENGENT_HTTP__CONTROL_PLANE_URL", "http://127.0.0.1:8081")
+	t.Setenv("OPENGENT_AUTH__SIGNING_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "/tmp/ca.crt")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "/tmp/ca.key")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "require_distinct_env_domain") {
+		t.Fatalf("gateway expected error when require_distinct_env_domain=true on same-site allowed_origins, got %v", err)
+	}
+	t.Setenv("OPENGENT_HTTP__ENV_DOMAIN", "env.opengent-env.example.net")
+	if _, err := LoadGateway(""); err != nil {
+		t.Fatalf("gateway distinct registrable env_domain should pass: %v", err)
+	}
+
+	// Gateway require_distinct_env_domain=true must fail closed if allowed_origins has no http(s) origin.
+	t.Setenv("OPENGENT_HTTP__ALLOWED_ORIGINS", "opengent://app")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "allowed_origins") {
+		t.Fatalf("gateway expected error when require_distinct_env_domain=true without any http(s) origin, got %v", err)
+	}
 }

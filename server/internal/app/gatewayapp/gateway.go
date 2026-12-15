@@ -283,6 +283,15 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		}
 	}
 	if cfg.HTTP.EnvDomain != "" {
+		if cfg.Mode == config.ModeProduction {
+			for _, origin := range cfg.HTTP.AllowedOrigins {
+				if config.EnvDomainSharesSite(origin, cfg.HTTP.EnvDomain) {
+					logger.Warn("http.env_domain shares a registrable site with http.allowed_origins; self-hosted fallback only — configure a distinct registrable domain and http.require_distinct_env_domain=true for SaaS (PRD §7.7)",
+						"origin", origin, "env_domain", cfg.HTTP.EnvDomain)
+					break
+				}
+			}
+		}
 		if opts.Instances, opts.Previews, err = instanceProxy(cfg, deps, logger); err != nil {
 			return nil, err
 		}

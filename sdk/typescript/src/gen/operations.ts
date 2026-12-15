@@ -176,6 +176,11 @@ export const operations = {
     },
   },
   auth: {
+    completeOIDCLogin: {
+      method: "post",
+      path: "/auth/oidc:complete",
+      operationId: "completeOIDCLogin",
+    },
     createNativeAuthorization: {
       method: "post",
       path: "/auth/native/authorizations",
@@ -490,6 +495,11 @@ export const operations = {
       method: "get",
       path: "/instances/{instance}/agent-versions",
       operationId: "getInstanceAgentVersions",
+    },
+    getContentAccess: {
+      method: "get",
+      path: "/instances/{instance}/content-access",
+      operationId: "getInstanceContentAccess",
     },
     getLogs: { method: "get", path: "/instances/{instance}/logs", operationId: "getInstanceLogs" },
     getOperation: { method: "get", path: "/operations/{operation}", operationId: "getOperation" },

@@ -251,10 +251,20 @@ func TestIssueGatewayTicketGrantQueryErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := sqlc.New(instanceErrorDB{queryRow: func(query string) pgx.Row {
 				switch {
-				case strings.Contains(query, "-- name: GetInstance "):
-					return instanceErrorRow{}
-				case strings.Contains(query, "-- name: GetProjectMemberRole "):
-					return instanceErrorRow{err: pgx.ErrNoRows}
+				case strings.Contains(query, "-- name: GetInstanceAccessRow "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ins_test"
+						*dest[1].(*string) = "tnt_test"
+						*dest[2].(*string) = "prj_test"
+						*dest[3].(*string) = "usr_owner"
+						*dest[4].(*string) = "running"
+						*dest[6].(*string) = "applied"
+						*dest[7].(*string) = "active"
+						*dest[8].(*string) = "active"
+						*dest[9].(*string) = "active"
+						*dest[10].(*bool) = true
+						return nil
+					}}
 				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
 					return instanceErrorRow{err: tc.err}
 				default:
@@ -267,8 +277,8 @@ func TestIssueGatewayTicketGrantQueryErrors(t *testing.T) {
 			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_test", Role: authz.TenantAdmin})
 			_, err := svc.IssueGatewayTicket(ctx, "ins_test")
 			if errors.Is(tc.err, pgx.ErrNoRows) {
-				if errs.From(err).Code != errs.CodePermissionDenied {
-					t.Fatalf("missing grant error = %v, want permission denied", err)
+				if errs.From(err).Code != errs.CodeNotFound {
+					t.Fatalf("missing grant error = %v, want NOT_FOUND", err)
 				}
 			} else if !errors.Is(err, tc.err) {
 				t.Fatalf("IssueGatewayTicket error = %v, want %v", err, tc.err)

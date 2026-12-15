@@ -21,6 +21,7 @@ type CLIOverrideSpec struct {
 	Key        string
 	Bin        string
 	NPMPackage string
+	Manifest   string
 }
 
 var cliOverrideSpecs = map[string]CLIOverrideSpec{
@@ -49,9 +50,10 @@ var cliOverrideSpecs = map[string]CLIOverrideSpec{
 		NPMPackage: "@earendil-works/pi-coding-agent",
 	},
 	ProviderDriverAntigravity: {
-		Driver: ProviderDriverAntigravity,
-		Key:    "antigravity",
-		Bin:    "agy",
+		Driver:   ProviderDriverAntigravity,
+		Key:      "antigravity",
+		Bin:      "agy",
+		Manifest: "antigravity",
 	},
 }
 
@@ -79,7 +81,7 @@ func NormalizeCLIOverride(driver, version string, in AgentPackages) (CLIOverride
 	if err := ValidateVersion(version); err != nil {
 		return CLIOverrideSpec{}, AgentPackages{}, err
 	}
-	if spec.NPMPackage == "" && (in.NPM != "" || in.Integrity != "") {
+	if spec.NPMPackage == "" && (in.NPM != "" || in.Integrity != "" || len(in.PlatformPackages) > 0) {
 		return CLIOverrideSpec{}, AgentPackages{}, ErrCLIOverrideNPMNotAllowed
 	}
 	pkgs, err := NormalizeAgentPackages(AgentKindACP, &ACPSpec{NPMPackage: spec.NPMPackage}, version, in)

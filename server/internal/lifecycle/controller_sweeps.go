@@ -412,11 +412,14 @@ func (c *Controller) sweepRuntimeRollouts(ctx context.Context) error {
 	return c.runtimeRollout.Sweep(ctx, timeNow())
 }
 
+// SelfCheckTimeout 须大于 runtimeagent.SelfCheckTimeout（80s）且小于 runtimeVerificationWorker.Timeout（5m）。
+const SelfCheckTimeout = 90 * time.Second
+
 func (c *Controller) SelfCheck(ctx context.Context, inst sqlc.AgentInstance) ([]runtimeagent.Check, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return nil, errors.New("the instance is not placed on a node")
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, SelfCheckTimeout)
 	defer cancel()
 	return c.agent(inst).SelfCheck(ctx)
 }

@@ -207,7 +207,7 @@ func apiCORS(allowed []string, next http.Handler) http.Handler {
 		}
 		if ok {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Expose-Headers", "Retry-After, X-Request-ID")
+			w.Header().Set("Access-Control-Expose-Headers", "Retry-After, X-Request-ID, X-OpenGent-Content-Access")
 			w.Header().Add("Vary", "Origin")
 		}
 		next.ServeHTTP(w, r)

@@ -841,12 +841,24 @@ func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentI
 	if errors.Is(err, runtimeagent.ErrModelsNotSupported) {
 		return nil
 	}
-	if err != nil {
-		return err
+	auditErr := c.auditScrubbedSubscriptions(ctx, inst, res.ScrubbedSubscriptions)
+	var restartErr error
+	if res.SecurityRestartRequired {
+		// 平台或租户收紧个人登录白名单属于安全收紧：即使同期清理/裁剪或审计出错，也必须触发强制重启（D-131 B1）。
+		restartErr = c.handleModelRestart(ctx, inst, true, true)
+	}
+	if combinedErr := errors.Join(err, auditErr, restartErr); combinedErr != nil {
+		return combinedErr
+	}
+	if len(res.ACPAgents) > 0 {
+		c.reportACPAgents(ctx, inst, res.ACPAgents)
 	}
 	c.o.Logger.InfoContext(ctx, "models pushed", "instance_id", inst.ID, "protocols", len(models.ModelProviders),
 		"restart_required", res.RestartRequired, "security_restart_required", res.SecurityRestartRequired, "models_trimmed", res.ModelsTrimmed)
-	return c.handleModelRestart(ctx, inst, res.RestartRequired, res.SecurityRestartRequired)
+	if res.SecurityRestartRequired {
+		return nil
+	}
+	return c.handleModelRestart(ctx, inst, res.RestartRequired, false)
 }
 
 func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired, securityRestartRequired bool) error {
@@ -984,4 +996,177 @@ func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.Age
 		return fmt.Errorf("audit removed capabilities for %s: %w", inst.ID, err)
 	}
 	return nil
+}
+
+// 平台模式默认禁止个人订阅登录（PRD §6.5 / §18.1）：og-init 清理残留凭据文件后仅上报受控脱敏相对路径。
+// 控制面按 tenantID:instanceID 以 inFlight 独占串行化领取待提交事件并在独立事务中提交只追加审计日志
+// （避免通知数据库异常连带回滚 PostgreSQL 事务，亦杜绝并发重试重复写审计或重复发通知）；
+// 审计写入失败时进程内尽最大努力保留带稳定 event_id 的待重试事件直至提交成功，提交后再以独立事务尽最大努力发送所有者与租户管理员通知。
+func (c *Controller) auditScrubbedSubscriptions(ctx context.Context, inst sqlc.AgentInstance, scrubbed []string) error {
+	incoming := oginit.SanitizeScrubbedSubscriptionPaths(scrubbed)
+	eventID, files, err := c.claimPendingScrubAudit(ctx, inst, incoming)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+	committed := false
+	defer func() {
+		// 仅在 panic 等异常路径兜底释放 inFlight，正常路径已在下方通知前释放。
+		if !committed {
+			c.finishPendingScrubAudit(inst, eventID, files, false)
+		}
+	}()
+	err = c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		return c.o.Audit.Record(ctx, q, audit.Entry{
+			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle",
+			Action: "scrubPersonalSubscriptionCredentials", ResourceType: "instance", ResourceID: inst.ID,
+			Params: map[string]any{"event_id": eventID, "files": files, "count": len(files)},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("audit scrubbed personal subscription credentials for %s: %w", inst.ID, err)
+	}
+	committed = true
+	c.finishPendingScrubAudit(inst, eventID, files, true)
+	c.notifyScrubbedSubscriptions(ctx, inst, files)
+	return nil
+}
+
+func scrubAuditKey(inst sqlc.AgentInstance) string {
+	return inst.TenantID + ":" + inst.ID
+}
+
+func (c *Controller) claimPendingScrubAudit(ctx context.Context, inst sqlc.AgentInstance, incoming []string) (string, []string, error) {
+	key := scrubAuditKey(inst)
+	pendingToMerge := incoming
+	for {
+		c.scrubAuditMu.Lock()
+		cur, hasCur := c.pendingScrubAudit[key]
+		if len(pendingToMerge) > 0 {
+			merged := sortedUniqueStrings(append(append([]string(nil), cur.files...), pendingToMerge...))
+			pendingToMerge = nil
+			if len(merged) > 0 {
+				if cur.eventID == "" {
+					cur.eventID = ids.New(ids.AuditLog)
+				}
+				cur.files = merged
+				if c.pendingScrubAudit == nil {
+					c.pendingScrubAudit = make(map[string]pendingScrubAuditEvent)
+				}
+				// 限制内存缓存规模，防止极端故障下无界增长；不淘汰正在提交中的条目。
+				if !hasCur && len(c.pendingScrubAudit) >= 4096 {
+					for k, v := range c.pendingScrubAudit {
+						if !v.inFlight {
+							delete(c.pendingScrubAudit, k)
+							break
+						}
+					}
+				}
+				c.pendingScrubAudit[key] = cur
+				hasCur = true
+			}
+		}
+		if !hasCur || len(cur.files) == 0 {
+			c.scrubAuditMu.Unlock()
+			return "", nil, nil
+		}
+		if cur.inFlight {
+			waitCh := cur.done
+			c.scrubAuditMu.Unlock()
+			select {
+			case <-waitCh:
+				continue
+			case <-ctx.Done():
+				return "", nil, ctx.Err()
+			}
+		}
+		cur.inFlight = true
+		cur.done = make(chan struct{})
+		eventID := cur.eventID
+		files := slices.Clone(cur.files)
+		c.pendingScrubAudit[key] = cur
+		c.scrubAuditMu.Unlock()
+		return eventID, files, nil
+	}
+}
+
+func (c *Controller) finishPendingScrubAudit(inst sqlc.AgentInstance, claimedEventID string, committedFiles []string, committed bool) {
+	key := scrubAuditKey(inst)
+	c.scrubAuditMu.Lock()
+	defer c.scrubAuditMu.Unlock()
+	cur, ok := c.pendingScrubAudit[key]
+	if !ok || !cur.inFlight || cur.eventID != claimedEventID {
+		return
+	}
+	waitCh := cur.done
+	cur.inFlight = false
+	cur.done = nil
+	if committed {
+		done := make(map[string]struct{}, len(committedFiles))
+		for _, f := range committedFiles {
+			done[f] = struct{}{}
+		}
+		var remaining []string
+		for _, f := range cur.files {
+			if _, ok := done[f]; !ok {
+				remaining = append(remaining, f)
+			}
+		}
+		if len(remaining) == 0 {
+			delete(c.pendingScrubAudit, key)
+		} else {
+			cur.eventID = ids.New(ids.AuditLog)
+			cur.files = remaining
+			c.pendingScrubAudit[key] = cur
+		}
+	} else {
+		c.pendingScrubAudit[key] = cur
+	}
+	if waitCh != nil {
+		close(waitCh)
+	}
+}
+
+func (c *Controller) notifyScrubbedSubscriptions(ctx context.Context, inst sqlc.AgentInstance, files []string) {
+	if c.notifier == nil || len(files) == 0 {
+		return
+	}
+	tplData := map[string]any{"Instance": inst.Name, "Files": strings.Join(files, ", ")}
+	payload := map[string]any{"instance_id": inst.ID, "files": files}
+	if nerr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		return c.notifyInstanceOwner(ctx, q, inst, "personal_subscription_scrubbed", "instance.personal_subscription_scrubbed", tplData, payload)
+	}); nerr != nil {
+		c.o.Logger.WarnContext(ctx, "notify owner of scrubbed personal subscription credentials", "instance_id", inst.ID, "error", nerr)
+	}
+	var admins []sqlc.ListTenantAdminContactsRow
+	if aerr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		var err error
+		admins, err = q.ListTenantAdminContacts(ctx, inst.TenantID)
+		return err
+	}); aerr != nil {
+		c.o.Logger.WarnContext(ctx, "list tenant admins for scrubbed personal subscription credentials notification", "instance_id", inst.ID, "error", aerr)
+		return
+	}
+	raw, _ := json.Marshal(payload)
+	now := timeNow().UTC()
+	for _, admin := range admins {
+		if admin.ID == inst.OwnerID {
+			continue
+		}
+		title, body, rerr := c.notifier.Render("personal_subscription_scrubbed", i18n.Resolve(admin.Locale.String), tplData)
+		if rerr != nil {
+			c.o.Logger.WarnContext(ctx, "render tenant admin notification for scrubbed personal subscription credentials", "instance_id", inst.ID, "user_id", admin.ID, "error", rerr)
+			continue
+		}
+		if cerr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+			return q.CreateNotification(ctx, sqlc.CreateNotificationParams{
+				ID: ids.New(ids.Notification), UserID: admin.ID,
+				TenantID: pgtype.Text{String: inst.TenantID, Valid: true},
+				Type:     "instance.personal_subscription_scrubbed",
+				Title:    title, Body: body, Data: raw,
+				CreatedAt: pgtype.Timestamptz{Time: now, Valid: true},
+			})
+		}); cerr != nil {
+			c.o.Logger.WarnContext(ctx, "create tenant admin notification for scrubbed personal subscription credentials", "instance_id", inst.ID, "user_id", admin.ID, "error", cerr)
+		}
+	}
 }

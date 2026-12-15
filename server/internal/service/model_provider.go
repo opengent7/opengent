@@ -634,15 +634,20 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		var used []string
 		var allowedGatewayProtocols map[string]bool
 		source := domain.InstanceModelSourceFor(policy, s.gatewayEnabled, opts.Substitute && opts.ModelGateway)
+		onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		if err != nil {
+			return err
+		}
 		cfg.ModelGatewayOnly = source != domain.ModelSourceProviders
 		cfg.ModelGatewayUnavailable = source == domain.ModelSourceNone
+		cfg.EntryModelEnv = opts.ProviderHotReload && cfg.ModelGatewayOnly
 		if cfg.ModelGatewayOnly {
 			if source == domain.ModelSourceGateway {
 				if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
 					return err
 				}
 			}
-			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols())
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols(), onPool)
 			if err != nil {
 				return err
 			}
@@ -651,6 +656,11 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				cfg.DriverPolicyEnforced = true
 				cfg.DriverPolicies = providerPol.driverPolicies
 				allowedGatewayProtocols = providerPol.neededProtocols
+			}
+			if len(providerPol.poolDisabledDrivers) > 0 {
+				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers)); err != nil {
+					return err
+				}
 			}
 			if source == domain.ModelSourceGateway {
 				cfg.ModelProviders = append(cfg.ModelProviders, routes.entriesForProtocols(allowedGatewayProtocols)...)
@@ -669,10 +679,6 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			}
 		} else {
 			rows, err := q.ListModelProvidersWithKeys(ctx, inst.TenantID)
-			if err != nil {
-				return err
-			}
-			onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 			if err != nil {
 				return err
 			}
@@ -703,7 +709,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				availableTypes = append(availableTypes, r.Type)
 			}
 			availableProtocols := protocolsFromProviderTypes(availableTypes)
-			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, availableProtocols)
+			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, availableProtocols, onPool)
 			if err != nil {
 				return err
 			}
@@ -719,6 +725,11 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 							return err
 						}
 					}
+				}
+			}
+			if len(providerPol.poolDisabledDrivers) > 0 {
+				if err := lifecycle.EmitInstanceWarning(ctx, q, inst, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers)); err != nil {
+					return err
 				}
 			}
 			used = make([]string, 0, len(deliverable))

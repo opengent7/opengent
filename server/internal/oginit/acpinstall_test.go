@@ -267,6 +267,11 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func sha512Hex(b []byte) string {
+	sum := sha512.Sum512(b)
+	return hex.EncodeToString(sum[:])
+}
+
 func TestUntarRejectsSymlinkChainEscape(t *testing.T) {
 	dir := t.TempDir()
 	stage := filepath.Join(dir, "stage")
@@ -316,12 +321,16 @@ func TestInstallBinary(t *testing.T) {
 		name    string
 		path    string
 		sum     string
+		sum512  string
 		command string
 		wantErr string
 	}{
 		{name: "archive", path: "/good.tar.gz", sum: sha256Hex(good), command: "dist/agent"},
+		{name: "archive sha512", path: "/good.tar.gz", sum512: sha512Hex(good), command: "dist/agent"},
+		{name: "archive both digests", path: "/good.tar.gz", sum: sha256Hex(good), sum512: sha512Hex(good), command: "dist/agent"},
 		{name: "single file", path: "/agent", sum: sha256Hex([]byte("ELF")), command: "bin/agent"},
 		{name: "sha256 mismatch", path: "/good.tar.gz", sum: strings.Repeat("0", 64), command: "dist/agent", wantErr: "sha256 mismatch"},
+		{name: "sha512 mismatch", path: "/good.tar.gz", sum512: strings.Repeat("0", 128), command: "dist/agent", wantErr: "sha512 mismatch"},
 		{name: "path traversal", path: "/traversal.tgz", sum: sha256Hex(traversal), command: "dist/agent", wantErr: "escapes"},
 		{name: "escaping link", path: "/link.tar.gz", sum: sha256Hex(badLink), command: "dist/agent", wantErr: "escapes"},
 		{name: "missing command", path: "/good.tar.gz", sum: sha256Hex(good), command: "dist/other", wantErr: "not a file"},
@@ -331,8 +340,8 @@ func TestInstallBinary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			i := &ACPInstaller{Root: root, HTTP: srv.Client()}
-			in := ACPInstall{Key: "agent-x", Version: "2.0.0", Binary: &ACPBinary{URL: srv.URL + tc.path, SHA256: tc.sum, Command: tc.command}}
-			_, err := i.Install(context.Background(), in)
+			in := ACPInstall{Key: "agent-x", Version: "2.0.0", Binary: &ACPBinary{URL: srv.URL + tc.path, SHA256: tc.sum, SHA512: tc.sum512, Command: tc.command}}
+			cached, err := i.Install(context.Background(), in)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("err = %v, want %q", err, tc.wantErr)
@@ -342,12 +351,17 @@ func TestInstallBinary(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || cached {
+				t.Fatalf("install: cached=%v err=%v", cached, err)
 			}
 			st, err := os.Stat(filepath.Join(root, "agent-x", "current", acpEntry))
 			if err != nil || st.Mode()&0o100 == 0 {
 				t.Fatalf("entry must be executable: %v %v", st, err)
+			}
+			// Re-installing identical sha256/sha512 payload must hit receipt cache.
+			cached, err = i.Install(context.Background(), in)
+			if err != nil || !cached {
+				t.Fatalf("second install must hit cache: cached=%v err=%v", cached, err)
 			}
 		})
 	}
@@ -356,6 +370,7 @@ func TestInstallBinary(t *testing.T) {
 func TestValidateACPInstalls(t *testing.T) {
 	ok := npmInstall("1.0.0", []byte("x"))
 	bin := ACPInstall{Key: "agent-x", Version: "1.0.0", Binary: &ACPBinary{URL: "https://dl.example.com/a.tgz", SHA256: strings.Repeat("a", 64), Command: "bin/a"}}
+	bin512 := ACPInstall{Key: "antigravity", Version: "1.5.27", Binary: &ACPBinary{URL: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.27-1/linux-x64/cli_linux_x64.tar.gz", SHA512: strings.Repeat("b", 128), Command: "antigravity"}}
 	mutate := func(base ACPInstall, f func(*ACPInstall)) ACPInstall {
 		c := base
 		if base.Binary != nil {
@@ -372,6 +387,9 @@ func TestValidateACPInstalls(t *testing.T) {
 	}{
 		{name: "npm", in: []ACPInstall{ok}, ok: true},
 		{name: "binary", in: []ACPInstall{bin}, ok: true},
+		{name: "binary sha512", in: []ACPInstall{bin512}, ok: true},
+		{name: "binary missing digest", in: []ACPInstall{mutate(bin, func(a *ACPInstall) { a.Binary.SHA256 = "" })}},
+		{name: "binary bad sha512", in: []ACPInstall{mutate(bin512, func(a *ACPInstall) { a.Binary.SHA512 = "abc" })}},
 		{name: "duplicate key", in: []ACPInstall{ok, ok}},
 		{name: "key with path", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Key = "../x" })}},
 		{name: "version with path", in: []ACPInstall{mutate(ok, func(a *ACPInstall) { a.Version = "../1"; a.NPM = testPkg + "@../1" })}},

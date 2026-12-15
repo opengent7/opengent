@@ -773,6 +773,7 @@ type instanceProviderPolicy struct {
 	enforced             bool
 	driverPolicies       []adapter.DriverPolicy
 	personalLoginDrivers []string
+	poolDisabledDrivers  []string
 	neededProtocols      map[string]bool
 	warnTargets          []driverWarnTarget
 }
@@ -783,7 +784,8 @@ type driverWarnTarget struct {
 }
 
 // resolveInstanceProviderPolicy 汇总租户已启用的网关型 T3 Provider、ACP 协议需求与生效 D-129 个人登录驱动，供实例配置与热同步使用。
-func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantID string, availableProtocols []string) (instanceProviderPolicy, error) {
+// 当实例运行在强制 gVisor 的平台资源池（onPool=true）时，自动禁用不兼容 gVisor 的驱动并记录原因供告警展示（PRD §18.1）。
+func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantID string, availableProtocols []string, onPool bool) (instanceProviderPolicy, error) {
 	state, err := loadTenantProviderState(ctx, q, tenantID)
 	if err != nil {
 		return instanceProviderPolicy{}, err
@@ -792,6 +794,10 @@ func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantI
 	if err != nil {
 		return instanceProviderPolicy{}, err
 	}
+	return buildInstanceProviderPolicy(state, effPersonal, availableProtocols, onPool), nil
+}
+
+func buildInstanceProviderPolicy(state tenantProviderState, effPersonal, availableProtocols []string, onPool bool) instanceProviderPolicy {
 	pol := instanceProviderPolicy{
 		enforced:        state.hasRows,
 		neededProtocols: map[string]bool{},
@@ -810,6 +816,11 @@ func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantI
 			defaultModel = row.DefaultModel
 		}
 		if !enabled {
+			continue
+		}
+		if onPool && !def.GVisorSupported {
+			pol.enforced = true
+			pol.poolDisabledDrivers = append(pol.poolDisabledDrivers, def.Driver)
 			continue
 		}
 		if slices.Contains(effPersonal, def.Driver) {
@@ -845,7 +856,16 @@ func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantI
 			pol.neededProtocols[proto] = true
 		}
 	}
-	return pol, nil
+	return pol
+}
+
+func poolGVisorIncompatibleWarning(drivers []string) map[string]any {
+	return map[string]any{
+		"code":    "pool_gvisor_incompatible_agents",
+		"kind":    "pool_gvisor_incompatible_agents",
+		"drivers": slices.Clone(drivers),
+		"message": fmt.Sprintf("platform pool enforces gVisor; incompatible agents (%s) are disabled on this instance — use a tenant-owned target if you need them", strings.Join(drivers, ", ")),
+	}
 }
 
 // syncTenantProviderForACP 在旧接口 UpdateTenantAgent 修改 ACP 开关时同步写入 tenant_providers。

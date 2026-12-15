@@ -1,12 +1,15 @@
 package runtimeagent
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -24,6 +27,9 @@ type ModelsRequest struct {
 	DriverPolicies         []adapter.DriverPolicy `json:"driver_policies,omitempty"`
 	PersonalLoginPolicySet bool                   `json:"personal_login_policy_set,omitempty"`
 	PersonalLoginDrivers   []string               `json:"personal_login_drivers,omitempty"`
+	// 为 true 时在条目级热生效模式下增量安装新增 ACP Agent 并热更新 settings.json（plan §6.6 步骤 10）。
+	ACPAgentsSet bool               `json:"acp_agents_set,omitempty"`
+	ACPAgents    []adapter.ACPAgent `json:"acp_agents,omitempty"`
 }
 
 // T3 每回合显式传所选模型，默认模型环境变量运行中不热更新（不触发重启）。
@@ -72,23 +78,52 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		nextPersonal = domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		personalShrank = domain.PersonalLoginDriversShrank(a.applied.PersonalLoginDrivers, nextPersonal)
 	}
+	var scrubbedSubscriptions []string
+	var acpStatuses []ACPAgentStatus
+	writeErrorWithSync := func(status int, err error, restartRequired bool) {
+		writeJSON(w, status, struct {
+			SyncResult
+			Error string `json:"error"`
+		}{
+			SyncResult: SyncResult{
+				RestartRequired:         restartRequired || personalShrank,
+				SecurityRestartRequired: personalShrank,
+				ScrubbedSubscriptions:   scrubbedSubscriptions,
+				ACPAgents:               acpStatuses,
+			},
+			Error: err.Error(),
+		})
+	}
 	if personalShrank {
 		// 平台或租户收紧 D-129 个人登录白名单属于安全收紧：立即更新 og-init 白名单并清理磁盘凭据（D-131 B1）。
-		if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
+		syncResp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
 			Op:                   oginit.OpSyncPersonalLogin,
 			PersonalLoginDrivers: nextPersonal,
-		}); err != nil && !strings.Contains(err.Error(), "unknown op") {
+		})
+		if syncResp != nil {
+			scrubbedSubscriptions = syncResp.ScrubbedSubscriptions
+		}
+		if err != nil && !strings.Contains(err.Error(), "unknown op") {
 			a.cfg.Logger.Warn("sync tightened personal login policy", "error", err)
-			writeSyncError(w, err, SyncResult{RestartRequired: true, SecurityRestartRequired: true})
+			writeSyncError(w, err, SyncResult{
+				RestartRequired:         true,
+				SecurityRestartRequired: true,
+				ScrubbedSubscriptions:   scrubbedSubscriptions,
+			})
 			return
 		}
 	}
 	if !a.applied.ModelGatewayOnly {
-		writeJSON(w, http.StatusOK, SyncResult{RestartRequired: true, SecurityRestartRequired: personalShrank})
+		writeJSON(w, http.StatusOK, SyncResult{
+			RestartRequired:         true,
+			SecurityRestartRequired: personalShrank,
+			ScrubbedSubscriptions:   scrubbedSubscriptions,
+		})
 		return
 	}
 	next := *a.applied
 	next.ModelProviders = providers
+	next.ModelBaseURL = a.modelBaseURL()
 	if req.DriverPolicyEnforced {
 		next.DriverPolicyEnforced = true
 		next.DriverPolicies = req.DriverPolicies
@@ -96,18 +131,53 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	if req.PersonalLoginPolicySet {
 		next.PersonalLoginDrivers = nextPersonal
 	}
+	var nextOrigACP []adapter.ACPAgent
+	var keptACP []adapter.ACPAgent
+	var toInstallACP []adapter.ACPAgent
+	if req.ACPAgentsSet && next.EntryModelEnv {
+		nextOrigACP = slices.Clone(req.ACPAgents)
+		for _, ag := range nextOrigACP {
+			matched := false
+			for _, cur := range a.applied.ACPAgents {
+				if equalACPAgent(cur, ag) {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				keptACP = append(keptACP, ag)
+				acpStatuses = append(acpStatuses, ACPAgentStatus{Key: ag.Key, Version: ag.Version, State: ACPReady, Cached: true})
+			} else {
+				toInstallACP = append(toInstallACP, ag)
+			}
+		}
+		// Pre-expand with the requested ACP set BEFORE calling installACPAgents so if a restart is
+		// already required (e.g. ManagedPolicy digest change or personalShrank), we skip holding
+		// applyMu for a wasted live install that the upcoming restart will perform cleanly anyway.
+		next.ACPAgents = nextOrigACP
+	}
 	ex, err := Expand(next)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeErrorWithSync(http.StatusBadRequest, err, false)
 		return
 	}
-	a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities))
+	a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
 	settings, files := splitSettingsFile(ex.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
-	if settings == nil || !sameEnvExceptDefaults(ex.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
-		!sameCodexEndpoint(ex.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(ex.ManagedPolicy) != a.appliedManagedPolicy || personalShrank {
+	codexChanged := !sameCodexEndpoint(ex.Plan.CodexProvider, a.provider)
+	canHotSyncCodex := next.EntryModelEnv && a.hasAppliedPlan
+	needsRestart := func(expanded Expanded, sFile *oginit.File, otherFiles []oginit.File, codexDiff bool) bool {
+		return sFile == nil || !sameEnvExceptDefaults(expanded.Env, a.runEnv) || !slices.EqualFunc(otherFiles, appliedFiles, sameFile) ||
+			(codexDiff && !canHotSyncCodex) || domain.ManagedPolicyDigest(expanded.ManagedPolicy) != a.appliedManagedPolicy || personalShrank
+	}
+	if needsRestart(ex, settings, files, codexChanged) {
 		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers), "security_restart_required", personalShrank)
-		res := SyncResult{RestartRequired: true, SecurityRestartRequired: personalShrank}
+		res := SyncResult{
+			RestartRequired:         true,
+			SecurityRestartRequired: personalShrank,
+			ScrubbedSubscriptions:   scrubbedSubscriptions,
+			ACPAgents:               acpStatuses,
+		}
 		if req.ApplyRemovals {
 			trimmed, err := a.trimRemovedProtocols(r, providers, substituted, req.DriverPolicyEnforced, req.DriverPolicies)
 			if err != nil {
@@ -120,6 +190,34 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
+	if req.ACPAgentsSet && next.EntryModelEnv && len(toInstallACP) > 0 {
+		installed, instStatuses := a.installACPAgents(r.Context(), toInstallACP, a.runEnv)
+		keptACP = append(keptACP, installed...)
+		acpStatuses = append(acpStatuses, instStatuses...)
+		next.ACPAgents = keptACP
+		ex, err = Expand(next)
+		if err != nil {
+			writeErrorWithSync(http.StatusBadRequest, err, false)
+			return
+		}
+		a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
+		settings, files = splitSettingsFile(ex.Files)
+		codexChanged = !sameCodexEndpoint(ex.Plan.CodexProvider, a.provider)
+		if needsRestart(ex, settings, files, codexChanged) {
+			a.cfg.Logger.Info("model list change needs a runtime restart after ACP install", "model_providers", len(providers), "security_restart_required", personalShrank)
+			writeJSON(w, http.StatusOK, SyncResult{
+				RestartRequired:         true,
+				SecurityRestartRequired: personalShrank,
+				ScrubbedSubscriptions:   scrubbedSubscriptions,
+				ACPAgents:               acpStatuses,
+			})
+			return
+		}
+	}
+	if req.ACPAgentsSet && next.EntryModelEnv {
+		acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
+	}
+	// Construct the updated capability baseline BEFORE mutating .codex/config.toml on disk.
 	var (
 		nextBaseline *capabilityBaseline
 		rawBaseline  json.RawMessage
@@ -131,7 +229,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		updated, berr := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
 		if berr != nil {
 			a.cfg.Logger.Warn("build capability baseline after model sync", "error", berr)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+			writeErrorWithSync(http.StatusInternalServerError, errors.New("build capability baseline"), false)
 			return
 		}
 		nextBaseline = &updated
@@ -139,19 +237,63 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	if b, merr := json.Marshal(nextBaseline); merr == nil {
 		rawBaseline = b
 	}
+	var updatedPlan *capsync.Plan
+	if codexChanged && canHotSyncCodex {
+		plan := a.appliedPlan
+		plan.CodexProvider = ex.Plan.CodexProvider
+		rawPlan, merr := json.Marshal(plan)
+		if merr != nil {
+			a.cfg.Logger.Warn("encode codex capability plan", "error", merr)
+			writeErrorWithSync(http.StatusInternalServerError, errors.New("encode capability plan"), false)
+			return
+		}
+		if resp, serr := a.cfg.Init.Do(r.Context(), oginit.Request{
+			Op:           oginit.OpSyncCapabilities,
+			Capabilities: rawPlan,
+		}); serr != nil || (resp != nil && !resp.OK) {
+			if serr == nil && resp != nil {
+				serr = fmt.Errorf("sync codex provider: %s", resp.Error)
+			}
+			a.cfg.Logger.Warn("sync codex provider config", "error", serr)
+			writeErrorWithSync(http.StatusUnprocessableEntity, serr, true)
+			return
+		}
+		updatedPlan = &plan
+	}
 	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
 		Op:                 oginit.OpSyncModels,
 		Files:              []oginit.File{*settings},
 		CapabilityBaseline: rawBaseline,
 	}); err != nil {
+		if updatedPlan != nil {
+			// Roll back .codex/config.toml using a bounded non-cancelled context so request
+			// timeout/cancellation cannot leave disk out of sync with in-memory appliedPlan.
+			if prevRaw, rerr := json.Marshal(a.appliedPlan); rerr == nil {
+				rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+				defer rbCancel()
+				if _, rbErr := a.cfg.Init.Do(rbCtx, oginit.Request{
+					Op:           oginit.OpSyncCapabilities,
+					Capabilities: prevRaw,
+				}); rbErr != nil {
+					a.cfg.Logger.Warn("rollback codex provider config after sync_models failure", "error", rbErr)
+				}
+			}
+		}
 		a.cfg.Logger.Warn("sync models", "error", err)
-		writeSyncError(w, err, SyncResult{})
+		writeErrorWithSync(http.StatusUnprocessableEntity, err, false)
 		return
 	}
-	// 进程环境保持 T3 实际值不变（Codex 默认模型随下次能力同步写），同步刷新内存与 og-init 基线。
+	// 进程环境保持 T3 实际值不变（Codex 供应商配置已热同步至 config.toml），同步刷新内存与 og-init 基线。
+	if updatedPlan != nil {
+		a.appliedPlan = *updatedPlan
+	}
+	if req.ACPAgentsSet && next.EntryModelEnv {
+		a.appliedOrigACP = nextOrigACP
+		a.acp.Store(&acpStatuses)
+	}
 	a.applied, a.appliedFiles, a.provider, a.capBaseline, a.trimmedSettings = &next, ex.Files, ex.Plan.CodexProvider, nextBaseline, ""
-	a.cfg.Logger.Info("model list updated", "model_providers", len(providers))
-	writeJSON(w, http.StatusOK, SyncResult{})
+	a.cfg.Logger.Info("model list updated", "model_providers", len(providers), "acp_agents", len(acpStatuses))
+	writeJSON(w, http.StatusOK, SyncResult{ScrubbedSubscriptions: scrubbedSubscriptions, ACPAgents: acpStatuses})
 }
 
 // 须持 applyMu：展开时暂留旧驱动与被移除协议以检验其余环境不变，再清空被移除协议或被禁用驱动的 customModels。
@@ -178,7 +320,7 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	if err != nil {
 		return false, err
 	}
-	a.processEnv(full.Env, a.modelSubstituted || substituted || hasGatewayProxyMCP(next.Capabilities))
+	a.processEnv(full.Env, a.modelSubstituted || substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
 	settings, files := splitSettingsFile(full.Files)
 	_, appliedFiles := splitSettingsFile(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(full.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||

@@ -509,6 +509,19 @@ LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
 LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
 WHERE i.id = $1 AND i.state <> 'purged';
 
+-- name: GetInstanceAccessRow :one
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id, i.environment_id_status,
+       t.status AS tenant_status,
+       p.status AS project_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state <> 'purged';
+
 -- name: SetInstanceKeepAwake :one
 UPDATE agent_instances SET keep_awake_until = sqlc.narg('keep_awake_until'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')

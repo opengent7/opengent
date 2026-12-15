@@ -79,6 +79,8 @@ type Agent struct {
 	applied              *ConfigRequest
 	appliedOrigACP       []adapter.ACPAgent
 	appliedFiles         []oginit.File
+	appliedPlan          capsync.Plan
+	hasAppliedPlan       bool
 	appliedManagedPolicy string
 	trimmedSettings      string
 
@@ -333,6 +335,9 @@ type ConfigRequest struct {
 	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
 	// 为 true 时生成并由 og-init 写入只读 T3Code ManagedPolicy（D-131 Phase 3）；旧版 Runtime 不置位以平滑回退。
 	ManagedPolicy bool `json:"managed_policy,omitempty"`
+	// 为 true 时将模型网关环境变量下沉至 T3 settings.json 的条目级 environment，支持协议热增减与运行中 ACP 安装（plan §6.6）。
+	EntryModelEnv bool   `json:"entry_model_env,omitempty"`
+	ModelBaseURL  string `json:"-"`
 	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单（仅包含有效且允许个人登录的驱动）。
 	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
 	Secrets              []Secret `json:"secrets,omitempty"`
@@ -358,6 +363,7 @@ type SyncResult struct {
 	ModelsTrimmed           bool                    `json:"models_trimmed,omitempty"`
 	Warnings                []string                `json:"warnings,omitempty"`
 	Removed                 []string                `json:"removed,omitempty"`
+	ScrubbedSubscriptions   []string                `json:"scrubbed_subscriptions,omitempty"`
 	ACPAgents               []ACPAgentStatus        `json:"acp_agents,omitempty"`
 	CLIOverrides            []ACPAgentStatus        `json:"cli_overrides,omitempty"`
 	AgentPackages           []AgentPackageStatus    `json:"agent_packages,omitempty"`
@@ -413,6 +419,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.ManagedPolicy = managedPolicy
+	req.ModelBaseURL = a.modelBaseURL()
 	origACPAgents := slices.Clone(req.ACPAgents)
 	canWarm := req.AllowWarm && a.applied != nil &&
 		slices.EqualFunc(origACPAgents, a.appliedOrigACP, equalACPAgent) &&
@@ -462,7 +469,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
-	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied)
+	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied || req.EntryModelEnv)
 	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
 	for _, s := range req.Secrets {
 		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
@@ -472,7 +479,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
 		return
 	}
-	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
 	rawBaseline, err := json.Marshal(baseline)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
@@ -509,6 +516,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
 		res.Removed = resp.Removed
+		res.ScrubbedSubscriptions = resp.ScrubbedSubscriptions
 	}
 	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
@@ -527,15 +535,16 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	a.cliOverrides.Store(&storedCLIStatuses)
 	a.agentPackages.Store(&pkgStatuses)
-	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted, ex.CapEnvKeys, ex.Plan.CodexProvider
+	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
 	a.appliedOrigACP = origACPAgents
+	a.appliedPlan, a.hasAppliedPlan = ex.Plan, true
 	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = &req, ex.Files, domain.ManagedPolicyDigest(ex.ManagedPolicy), ""
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
 		"acp_agents", len(ex.ACPAgents))
-	if len(res.Removed) > 0 || len(res.ACPAgents) > 0 || len(res.CLIOverrides) > 0 || len(res.AgentPackages) > 0 {
+	if len(res.Removed) > 0 || len(res.ScrubbedSubscriptions) > 0 || len(res.ACPAgents) > 0 || len(res.CLIOverrides) > 0 || len(res.AgentPackages) > 0 {
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -648,6 +657,7 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime capabilities"})
 		return
 	}
+	a.appliedPlan, a.hasAppliedPlan = plan, true
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("capabilities synced", "skills", len(plan.Skills), "mcp", len(plan.MCP), "plugins", len(plan.Plugins),
 		"restart_required", res.RestartRequired)
@@ -801,6 +811,8 @@ type StatusResponse struct {
 	IDEOptions bool `json:"ide_options,omitempty"`
 	// 仅连接的 og-init 具备只读 /etc/t3code/policy.json 写入能力时声明（D-131 Phase 3）。
 	ManagedPolicy bool `json:"managed_policy,omitempty"`
+	// 声明支持条目级环境变量热同步（协议热增减与运行中 ACP 安装，plan §6.6）。
+	ProviderHotReload bool `json:"provider_hot_reload,omitempty"`
 	// 旧版不报告时控制面默认仅用格式 1。
 	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
 	// 仅连接的 og-init 支持 staged restore 时声明。
@@ -815,8 +827,10 @@ type StatusResponse struct {
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	out := StatusResponse{
 		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
-		ModelGateway: a.cfg.CredentialEndpoint != "" && a.mdl != nil,
-		MCPGateway:   a.cfg.CredentialEndpoint != "" && a.mdl != nil, Undrain: true, IDEOptions: true,
+		ModelGateway:      a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		MCPGateway:        a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		ProviderHotReload: a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		Undrain:           true, IDEOptions: true,
 		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {
@@ -917,8 +931,11 @@ func (a *Agent) logs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp.Logs)
 }
 
+// SelfCheckTimeout 须大于 oginit.SelfCheckTimeout（75s），避免外层 HTTP 处理提前取消子进程自检。
+const SelfCheckTimeout = 80 * time.Second
+
 func (a *Agent) selfCheck(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), SelfCheckTimeout)
 	defer cancel()
 	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpSelfCheck})
 	if err != nil || resp == nil || !resp.OK {

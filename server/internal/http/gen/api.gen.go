@@ -3203,6 +3203,114 @@ func (e InstanceClassInputSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for InstanceContentAccessAccess.
+const (
+	InstanceContentAccessAccessOwner InstanceContentAccessAccess = "owner"
+	InstanceContentAccessAccessShare InstanceContentAccessAccess = "share"
+)
+
+// Valid indicates whether the value is a known member of the InstanceContentAccessAccess enum.
+func (e InstanceContentAccessAccess) Valid() bool {
+	switch e {
+	case InstanceContentAccessAccessOwner:
+		return true
+	case InstanceContentAccessAccessShare:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceContentAccessInstanceEnvironmentIdStatus.
+const (
+	InstanceContentAccessInstanceEnvironmentIdStatusApplied    InstanceContentAccessInstanceEnvironmentIdStatus = "applied"
+	InstanceContentAccessInstanceEnvironmentIdStatusConfirming InstanceContentAccessInstanceEnvironmentIdStatus = "confirming"
+	InstanceContentAccessInstanceEnvironmentIdStatusOutdated   InstanceContentAccessInstanceEnvironmentIdStatus = "outdated"
+)
+
+// Valid indicates whether the value is a known member of the InstanceContentAccessInstanceEnvironmentIdStatus enum.
+func (e InstanceContentAccessInstanceEnvironmentIdStatus) Valid() bool {
+	switch e {
+	case InstanceContentAccessInstanceEnvironmentIdStatusApplied:
+		return true
+	case InstanceContentAccessInstanceEnvironmentIdStatusConfirming:
+		return true
+	case InstanceContentAccessInstanceEnvironmentIdStatusOutdated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceContentAccessInstanceState.
+const (
+	InstanceContentAccessInstanceStateArchived      InstanceContentAccessInstanceState = "archived"
+	InstanceContentAccessInstanceStateDeletePending InstanceContentAccessInstanceState = "delete_pending"
+	InstanceContentAccessInstanceStateDeleting      InstanceContentAccessInstanceState = "deleting"
+	InstanceContentAccessInstanceStateFailed        InstanceContentAccessInstanceState = "failed"
+	InstanceContentAccessInstanceStateHibernated    InstanceContentAccessInstanceState = "hibernated"
+	InstanceContentAccessInstanceStateHibernating   InstanceContentAccessInstanceState = "hibernating"
+	InstanceContentAccessInstanceStatePending       InstanceContentAccessInstanceState = "pending"
+	InstanceContentAccessInstanceStateProvisioning  InstanceContentAccessInstanceState = "provisioning"
+	InstanceContentAccessInstanceStatePurged        InstanceContentAccessInstanceState = "purged"
+	InstanceContentAccessInstanceStateRebuilding    InstanceContentAccessInstanceState = "rebuilding"
+	InstanceContentAccessInstanceStateReclaiming    InstanceContentAccessInstanceState = "reclaiming"
+	InstanceContentAccessInstanceStateRestarting    InstanceContentAccessInstanceState = "restarting"
+	InstanceContentAccessInstanceStateRunning       InstanceContentAccessInstanceState = "running"
+	InstanceContentAccessInstanceStateSnapshotting  InstanceContentAccessInstanceState = "snapshotting"
+	InstanceContentAccessInstanceStateStarting      InstanceContentAccessInstanceState = "starting"
+	InstanceContentAccessInstanceStateStopped       InstanceContentAccessInstanceState = "stopped"
+	InstanceContentAccessInstanceStateStopping      InstanceContentAccessInstanceState = "stopping"
+	InstanceContentAccessInstanceStateUnavailable   InstanceContentAccessInstanceState = "unavailable"
+	InstanceContentAccessInstanceStateWaking        InstanceContentAccessInstanceState = "waking"
+)
+
+// Valid indicates whether the value is a known member of the InstanceContentAccessInstanceState enum.
+func (e InstanceContentAccessInstanceState) Valid() bool {
+	switch e {
+	case InstanceContentAccessInstanceStateArchived:
+		return true
+	case InstanceContentAccessInstanceStateDeletePending:
+		return true
+	case InstanceContentAccessInstanceStateDeleting:
+		return true
+	case InstanceContentAccessInstanceStateFailed:
+		return true
+	case InstanceContentAccessInstanceStateHibernated:
+		return true
+	case InstanceContentAccessInstanceStateHibernating:
+		return true
+	case InstanceContentAccessInstanceStatePending:
+		return true
+	case InstanceContentAccessInstanceStateProvisioning:
+		return true
+	case InstanceContentAccessInstanceStatePurged:
+		return true
+	case InstanceContentAccessInstanceStateRebuilding:
+		return true
+	case InstanceContentAccessInstanceStateReclaiming:
+		return true
+	case InstanceContentAccessInstanceStateRestarting:
+		return true
+	case InstanceContentAccessInstanceStateRunning:
+		return true
+	case InstanceContentAccessInstanceStateSnapshotting:
+		return true
+	case InstanceContentAccessInstanceStateStarting:
+		return true
+	case InstanceContentAccessInstanceStateStopped:
+		return true
+	case InstanceContentAccessInstanceStateStopping:
+		return true
+	case InstanceContentAccessInstanceStateUnavailable:
+		return true
+	case InstanceContentAccessInstanceStateWaking:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceDeletePreviewOutcome.
 const (
 	GracePeriod       InstanceDeletePreviewOutcome = "grace_period"
@@ -12931,13 +13039,16 @@ type AgentArtifactSource string
 // AgentArtifactStatus pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
 type AgentArtifactStatus string
 
-// AgentBinaryPackage defines model for AgentBinaryPackage.
+// AgentBinaryPackage 二进制制品包；`sha256` 与 `sha512` 至少填写一项，同时填写时两者均校验。
 type AgentBinaryPackage struct {
 	// Command 解压后可执行文件的相对路径
 	Command string `json:"command"`
 
-	// Sha256 64 位小写十六进制
-	Sha256 string `json:"sha256"`
+	// Sha256 64 位小写十六进制 SHA-256（与 sha512 至少填一项）
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// Sha512 128 位小写十六进制 SHA-512（与 sha256 至少填一项）
+	Sha512 *string `json:"sha512,omitempty"`
 
 	// Url https 下载地址
 	Url string `json:"url"`
@@ -12971,6 +13082,9 @@ type AgentDefinition struct {
 
 	// T3Provider 对应的 T3 Provider（claude、codex、cursor、opencode 等；ACP 条目为 acpRegistry）
 	T3Provider string `json:"t3_provider"`
+
+	// UpstreamSyncSupported 该 Agent 是否支持上游版本自动发现与同步（npm 源或官方二进制发布清单）
+	UpstreamSyncSupported *bool `json:"upstream_sync_supported,omitempty"`
 
 	// VersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
 	VersionPolicy *AgentVersionPolicy `json:"version_policy,omitempty"`
@@ -13038,7 +13152,7 @@ type AgentPackageSettingsStartWait string
 // AgentPackages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 // npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 // 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 type AgentPackages struct {
 	// Binary 键为 `linux-x64` 或 `linux-arm64`
 	Binary    *map[string]AgentBinaryPackage `json:"binary,omitempty"`
@@ -13137,12 +13251,17 @@ type AgentTenantResolutionPreviewUpgradePolicy string
 
 // AgentUpstreamSyncResult defines model for AgentUpstreamSyncResult.
 type AgentUpstreamSyncResult struct {
-	AgentKey     string    `json:"agent_key"`
-	CheckedAt    time.Time `json:"checked_at"`
-	Discovered   []string  `json:"discovered"`
-	NpmPackage   string    `json:"npm_package"`
-	Published    []string  `json:"published"`
-	SkippedCount int       `json:"skipped_count"`
+	AgentKey   string    `json:"agent_key"`
+	CheckedAt  time.Time `json:"checked_at"`
+	Discovered []string  `json:"discovered"`
+
+	// NpmPackage npm 来源的包名；非 npm 来源（如官方二进制清单）时为空字符串
+	NpmPackage   string   `json:"npm_package"`
+	Published    []string `json:"published"`
+	SkippedCount int      `json:"skipped_count"`
+
+	// UpstreamSource 上游版本源标识（例如 `npm:@anthropic-ai/claude-code` 或 `manifest:antigravity`）
+	UpstreamSource *string `json:"upstream_source,omitempty"`
 }
 
 // AgentVersion defines model for AgentVersion.
@@ -13162,7 +13281,7 @@ type AgentVersion struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages   *AgentPackages `json:"packages,omitempty"`
 	ReleasedAt *time.Time     `json:"released_at,omitempty"`
 
@@ -13183,7 +13302,7 @@ type AgentVersionStatus string
 
 // AgentVersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
 type AgentVersionPolicy struct {
-	// AutoDiscover 是否定期从上游 npm registry 自动发现并登记范围内的新版本（默认 false）
+	// AutoDiscover 是否定期从上游版本源（npm registry 或官方二进制发布清单）自动发现并登记范围内的新版本（默认 false）
 	AutoDiscover *bool `json:"auto_discover,omitempty"`
 
 	// AutoPublish 满足冷却期后自动发布新版本的目标通道（默认 off）
@@ -13794,7 +13913,7 @@ type CreateAgentVersionRequest struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages *AgentPackages `json:"packages,omitempty"`
 	Version  string         `json:"version"`
 }
@@ -14351,7 +14470,7 @@ type CreateRuntimeCliOverrideRequest struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages AgentPackages `json:"packages"`
 	Version  string        `json:"version"`
 }
@@ -16251,6 +16370,37 @@ type InstanceClassInputSandboxLevel string
 type InstanceClassList struct {
 	Items []InstanceClass `json:"items"`
 }
+
+// InstanceContentAccess defines model for InstanceContentAccess.
+type InstanceContentAccess struct {
+	Access InstanceContentAccessAccess `json:"access"`
+
+	// ExpiresAt 分享授权到期时间（仅 `access=share` 返回）
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// GrantId 匹配的分享授权 ID（仅 `access=share` 返回）
+	GrantId  *string                       `json:"grant_id,omitempty"`
+	Instance InstanceContentAccessInstance `json:"instance"`
+	Scopes   []string                      `json:"scopes"`
+}
+
+// InstanceContentAccessAccess defines model for InstanceContentAccess.Access.
+type InstanceContentAccessAccess string
+
+// InstanceContentAccessInstance defines model for InstanceContentAccessInstance.
+type InstanceContentAccessInstance struct {
+	EnvironmentId        string                                           `json:"environment_id"`
+	EnvironmentIdPending bool                                             `json:"environment_id_pending"`
+	EnvironmentIdStatus  InstanceContentAccessInstanceEnvironmentIdStatus `json:"environment_id_status"`
+	EnvironmentUrl       *string                                          `json:"environment_url,omitempty"`
+	State                InstanceContentAccessInstanceState               `json:"state"`
+}
+
+// InstanceContentAccessInstanceEnvironmentIdStatus defines model for InstanceContentAccessInstance.EnvironmentIdStatus.
+type InstanceContentAccessInstanceEnvironmentIdStatus string
+
+// InstanceContentAccessInstanceState defines model for InstanceContentAccessInstance.State.
+type InstanceContentAccessInstanceState string
 
 // InstanceDeletePreviewItem defines model for InstanceDeletePreviewItem.
 type InstanceDeletePreviewItem struct {
@@ -20216,8 +20366,17 @@ type NotificationList struct {
 	UnreadCount   int64          `json:"unread_count"`
 }
 
+// OIDCCompleteRequest defines model for OIDCCompleteRequest.
+type OIDCCompleteRequest struct {
+	// Code SSO v2 回调通过 URL fragment 下发的一次性完成码（格式 `<tenant_slug>.<random>`）
+	Code string `json:"code"`
+}
+
 // OIDCVerificationInfo defines model for OIDCVerificationInfo.
 type OIDCVerificationInfo struct {
+	// InitiatorNonce SSO v2 发起页随机值（仅 v2 记录返回，v1 省略；不返回 `return_to`）
+	InitiatorNonce *string `json:"initiator_nonce,omitempty"`
+
 	// TenantName 验证令牌所绑定的租户名称
 	TenantName string `json:"tenant_name"`
 }
@@ -21118,6 +21277,8 @@ type ReconcileAutoGroupsResponse struct {
 
 // RefreshRequest defines model for RefreshRequest.
 type RefreshRequest struct {
+	// ExpectedSid 调用方期望的当前会话族 ID（取自本页 Access Token 的 `sid`）；Cookie 所属会话族不符时返回 409 `SESSION_CHANGED` 且不写 Cookie
+	ExpectedSid  *string `json:"expected_sid,omitempty"`
 	RefreshToken *string `json:"refresh_token,omitempty"`
 }
 
@@ -21348,7 +21509,7 @@ type RuntimeCliOverride struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages  AgentPackages            `json:"packages"`
 	Status    RuntimeCliOverrideStatus `json:"status"`
 	UpdatedAt time.Time                `json:"updated_at"`
@@ -24426,6 +24587,9 @@ type ProjectPath = string
 // RefreshCookie defines model for RefreshCookie.
 type RefreshCookie = string
 
+// SSOBindingCookie defines model for SSOBindingCookie.
+type SSOBindingCookie = string
+
 // SearchQuery defines model for SearchQuery.
 type SearchQuery = string
 
@@ -24697,10 +24861,19 @@ type LogoutParams struct {
 	UnderscoreUnderscoreHostOgRefresh *RefreshCookie `form:"__Host-og_refresh,omitempty" json:"__Host-og_refresh,omitempty"`
 }
 
+// CompleteOIDCLoginParams defines parameters for CompleteOIDCLogin.
+type CompleteOIDCLoginParams struct {
+	// UnderscoreUnderscoreHostOgSso SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax）
+	UnderscoreUnderscoreHostOgSso *SSOBindingCookie `form:"__Host-og_sso,omitempty" json:"__Host-og_sso,omitempty"`
+}
+
 // OidcAuthorizeParams defines parameters for OidcAuthorize.
 type OidcAuthorizeParams struct {
 	// ReturnTo 登录完成后返回的站内相对路径；非站内路径一律改为 `/`
 	ReturnTo *string `form:"return_to,omitempty" json:"return_to,omitempty"`
+
+	// InitiatorNonce SSO 发起页写入本标签页 sessionStorage 的一次性随机值（非秘密），供完成页校验同源同标签页发起上下文
+	InitiatorNonce *string `form:"initiator_nonce,omitempty" json:"initiator_nonce,omitempty"`
 }
 
 // OidcCallbackParams defines parameters for OidcCallback.
@@ -24711,6 +24884,9 @@ type OidcCallbackParams struct {
 	// AuthCode 钉钉回调中的授权码（与 `code` 等价）
 	AuthCode *string `form:"authCode,omitempty" json:"authCode,omitempty"`
 	Error    *string `form:"error,omitempty" json:"error,omitempty"`
+
+	// UnderscoreUnderscoreHostOgSso SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax）
+	UnderscoreUnderscoreHostOgSso *SSOBindingCookie `form:"__Host-og_sso,omitempty" json:"__Host-og_sso,omitempty"`
 }
 
 // RefreshTokenParams defines parameters for RefreshToken.
@@ -25643,6 +25819,12 @@ type SetInstanceCapabilitiesParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetInstanceContentAccessParams defines parameters for GetInstanceContentAccess.
+type GetInstanceContentAccessParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -28556,6 +28738,9 @@ type CreateNativeAuthorizationJSONRequestBody = NativeAuthorizationRequest
 // ExchangeNativeAuthorizationJSONRequestBody defines body for ExchangeNativeAuthorization for application/json ContentType.
 type ExchangeNativeAuthorizationJSONRequestBody = NativeTokenRequest
 
+// CompleteOIDCLoginJSONRequestBody defines body for CompleteOIDCLogin for application/json ContentType.
+type CompleteOIDCLoginJSONRequestBody = OIDCCompleteRequest
+
 // GetOIDCVerificationInfoJSONRequestBody defines body for GetOIDCVerificationInfo for application/json ContentType.
 type GetOIDCVerificationInfoJSONRequestBody = OIDCVerificationTokenRequest
 
@@ -29201,6 +29386,9 @@ type ServerInterface interface {
 	// ExchangeNativeAuthorization 桌面端用授权码换取令牌
 	// (POST /auth/native/token)
 	ExchangeNativeAuthorization(c *gin.Context)
+	// CompleteOIDCLogin 完成 SSO v2 两段登录提交
+	// (POST /auth/oidc/_actions/complete)
+	CompleteOIDCLogin(c *gin.Context, params CompleteOIDCLoginParams)
 	// GetOIDCVerificationInfo 查看单点登录邮箱验证信息
 	// (POST /auth/oidc/_actions/verification-info)
 	GetOIDCVerificationInfo(c *gin.Context)
@@ -29538,6 +29726,9 @@ type ServerInterface interface {
 	// SetInstanceCapabilities 开关实例的 Skill、MCP 与插件
 	// (PATCH /instances/{instance}/capabilities)
 	SetInstanceCapabilities(c *gin.Context, instance string, params SetInstanceCapabilitiesParams)
+	// GetInstanceContentAccess 只读核验实例内容访问授权（W1）
+	// (GET /instances/{instance}/content-access)
+	GetInstanceContentAccess(c *gin.Context, instance InstancePath, params GetInstanceContentAccessParams)
 	// ListInstanceEvents 实例事件
 	// (GET /instances/{instance}/events)
 	ListInstanceEvents(c *gin.Context, instance InstancePath, params ListInstanceEventsParams)
@@ -32573,6 +32764,40 @@ func (siw *ServerInterfaceWrapper) ExchangeNativeAuthorization(c *gin.Context) {
 	siw.Handler.ExchangeNativeAuthorization(c)
 }
 
+// CompleteOIDCLogin operation middleware
+func (siw *ServerInterfaceWrapper) CompleteOIDCLogin(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteOIDCLoginParams
+
+	{
+		var cookie string
+
+		if cookie, err = c.Cookie("__Host-og_sso"); err == nil {
+			var value SSOBindingCookie
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-og_sso", cookie, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter __Host-og_sso: %w", err), http.StatusBadRequest)
+				return
+			}
+			params.UnderscoreUnderscoreHostOgSso = &value
+
+		}
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.CompleteOIDCLogin(c, params)
+}
+
 // GetOIDCVerificationInfo operation middleware
 func (siw *ServerInterfaceWrapper) GetOIDCVerificationInfo(c *gin.Context) {
 
@@ -32622,6 +32847,14 @@ func (siw *ServerInterfaceWrapper) OidcAuthorize(c *gin.Context) {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "return_to", c.Request.URL.Query(), &params.ReturnTo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter return_to: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional query parameter "initiator_nonce" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "initiator_nonce", c.Request.URL.Query(), &params.InitiatorNonce, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter initiator_nonce: %w", err), http.StatusBadRequest)
 		return
 	}
 
@@ -32683,6 +32916,21 @@ func (siw *ServerInterfaceWrapper) OidcCallback(c *gin.Context) {
 	if err != nil {
 		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter error: %w", err), http.StatusBadRequest)
 		return
+	}
+
+	{
+		var cookie string
+
+		if cookie, err = c.Cookie("__Host-og_sso"); err == nil {
+			var value SSOBindingCookie
+			err = runtime.BindStyledParameterWithOptions("simple", "__Host-og_sso", cookie, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter __Host-og_sso: %w", err), http.StatusBadRequest)
+				return
+			}
+			params.UnderscoreUnderscoreHostOgSso = &value
+
+		}
 	}
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -39330,6 +39578,58 @@ func (siw *ServerInterfaceWrapper) SetInstanceCapabilities(c *gin.Context) {
 	}
 
 	siw.Handler.SetInstanceCapabilities(c, instance, params)
+}
+
+// GetInstanceContentAccess operation middleware
+func (siw *ServerInterfaceWrapper) GetInstanceContentAccess(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "instance" -------------
+	var instance InstancePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "instance", c.Param("instance"), &instance, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter instance: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetInstanceContentAccessParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetInstanceContentAccess(c, instance, params)
 }
 
 // ListInstanceEvents operation middleware
@@ -59251,6 +59551,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/auth/login", wrapper.Login)
 	router.POST(options.BaseURL+"/auth/oidc/_actions/verification-info", wrapper.GetOIDCVerificationInfo)
 	router.POST(options.BaseURL+"/auth/oidc/_actions/verify", wrapper.VerifyOIDCEmail)
+	router.POST(options.BaseURL+"/auth/oidc/_actions/complete", wrapper.CompleteOIDCLogin)
 	router.POST(options.BaseURL+"/auth/refresh", wrapper.RefreshToken)
 	router.POST(options.BaseURL+"/auth/logout", wrapper.Logout)
 	router.GET(options.BaseURL+"/me", wrapper.GetMe)
@@ -59451,6 +59752,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.GET(options.BaseURL+"/instances/:instance/agent-versions", wrapper.GetInstanceAgentVersions)
 	router.PUT(options.BaseURL+"/instances/:instance/agent-versions", wrapper.SetInstanceAgentVersions)
 	router.POST(options.BaseURL+"/instances/:instance/agent-versions/_actions/upgrade", wrapper.UpgradeInstanceAgentVersions)
+	router.GET(options.BaseURL+"/instances/:instance/content-access", wrapper.GetInstanceContentAccess)
 	router.POST(options.BaseURL+"/instances/:instance/gateway-tickets", wrapper.CreateGatewayTicket)
 	router.POST(options.BaseURL+"/instances/:instance/previews", wrapper.OpenInstancePreview)
 	router.GET(options.BaseURL+"/operations", wrapper.ListOperations)
@@ -60605,6 +60907,39 @@ func (response ExchangeNativeAuthorization200JSONResponse) VisitExchangeNativeAu
 	return err
 }
 
+type CompleteOIDCLoginRequestObject struct {
+	Params CompleteOIDCLoginParams
+	Body   *CompleteOIDCLoginJSONRequestBody
+}
+
+type CompleteOIDCLoginResponseObject interface {
+	VisitCompleteOIDCLoginResponse(w http.ResponseWriter) error
+}
+
+type CompleteOIDCLogin200ResponseHeaders struct {
+	SetCookie *string
+}
+
+type CompleteOIDCLogin200JSONResponse struct {
+	Body    OIDCVerificationResponse
+	Headers CompleteOIDCLogin200ResponseHeaders
+}
+
+func (response CompleteOIDCLogin200JSONResponse) VisitCompleteOIDCLoginResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOIDCVerificationInfoRequestObject struct {
 	Body *GetOIDCVerificationInfoJSONRequestBody
 }
@@ -60696,8 +61031,10 @@ type OidcCallbackResponseObject interface {
 }
 
 type OidcCallback302ResponseHeaders struct {
-	Location  string
-	SetCookie *string
+	CacheControl   *string
+	Location       string
+	ReferrerPolicy *string
+	SetCookie      *string
 }
 
 type OidcCallback302Response struct {
@@ -60705,7 +61042,13 @@ type OidcCallback302Response struct {
 }
 
 func (response OidcCallback302Response) VisitOidcCallbackResponse(w http.ResponseWriter) error {
+	if response.Headers.CacheControl != nil {
+		w.Header().Set("Cache-Control", fmt.Sprint(*response.Headers.CacheControl))
+	}
 	w.Header().Set("Location", fmt.Sprint(response.Headers.Location))
+	if response.Headers.ReferrerPolicy != nil {
+		w.Header().Set("Referrer-Policy", fmt.Sprint(*response.Headers.ReferrerPolicy))
+	}
 	if response.Headers.SetCookie != nil {
 		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
 	}
@@ -63320,6 +63663,39 @@ func (response SetInstanceCapabilities200JSONResponse) VisitSetInstanceCapabilit
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetInstanceContentAccessRequestObject struct {
+	Instance InstancePath `json:"instance"`
+	Params   GetInstanceContentAccessParams
+}
+
+type GetInstanceContentAccessResponseObject interface {
+	VisitGetInstanceContentAccessResponse(w http.ResponseWriter) error
+}
+
+type GetInstanceContentAccess200ResponseHeaders struct {
+	CacheControl           string
+	XOpenGentContentAccess string
+}
+
+type GetInstanceContentAccess200JSONResponse struct {
+	Body    InstanceContentAccess
+	Headers GetInstanceContentAccess200ResponseHeaders
+}
+
+func (response GetInstanceContentAccess200JSONResponse) VisitGetInstanceContentAccessResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", fmt.Sprint(response.Headers.CacheControl))
+	w.Header().Set("X-OpenGent-Content-Access", fmt.Sprint(response.Headers.XOpenGentContentAccess))
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -71417,6 +71793,9 @@ type StrictServerInterface interface {
 	// ExchangeNativeAuthorization 桌面端用授权码换取令牌
 	// (POST /auth/native/token)
 	ExchangeNativeAuthorization(ctx context.Context, request ExchangeNativeAuthorizationRequestObject) (ExchangeNativeAuthorizationResponseObject, error)
+	// CompleteOIDCLogin 完成 SSO v2 两段登录提交
+	// (POST /auth/oidc/_actions/complete)
+	CompleteOIDCLogin(ctx context.Context, request CompleteOIDCLoginRequestObject) (CompleteOIDCLoginResponseObject, error)
 	// GetOIDCVerificationInfo 查看单点登录邮箱验证信息
 	// (POST /auth/oidc/_actions/verification-info)
 	GetOIDCVerificationInfo(ctx context.Context, request GetOIDCVerificationInfoRequestObject) (GetOIDCVerificationInfoResponseObject, error)
@@ -71754,6 +72133,9 @@ type StrictServerInterface interface {
 	// SetInstanceCapabilities 开关实例的 Skill、MCP 与插件
 	// (PATCH /instances/{instance}/capabilities)
 	SetInstanceCapabilities(ctx context.Context, request SetInstanceCapabilitiesRequestObject) (SetInstanceCapabilitiesResponseObject, error)
+	// GetInstanceContentAccess 只读核验实例内容访问授权（W1）
+	// (GET /instances/{instance}/content-access)
+	GetInstanceContentAccess(ctx context.Context, request GetInstanceContentAccessRequestObject) (GetInstanceContentAccessResponseObject, error)
 	// ListInstanceEvents 实例事件
 	// (GET /instances/{instance}/events)
 	ListInstanceEvents(ctx context.Context, request ListInstanceEventsRequestObject) (ListInstanceEventsResponseObject, error)
@@ -73976,6 +74358,39 @@ func (sh *strictHandler) ExchangeNativeAuthorization(ctx *gin.Context) {
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(ExchangeNativeAuthorizationResponseObject); ok {
 		if err := validResponse.VisitExchangeNativeAuthorizationResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CompleteOIDCLogin operation middleware
+func (sh *strictHandler) CompleteOIDCLogin(ctx *gin.Context, params CompleteOIDCLoginParams) {
+	var request CompleteOIDCLoginRequestObject
+
+	request.Params = params
+
+	var body CompleteOIDCLoginJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.CompleteOIDCLogin(ctx, request.(CompleteOIDCLoginRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CompleteOIDCLogin")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(CompleteOIDCLoginResponseObject); ok {
+		if err := validResponse.VisitCompleteOIDCLoginResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -77269,6 +77684,33 @@ func (sh *strictHandler) SetInstanceCapabilities(ctx *gin.Context, instance stri
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(SetInstanceCapabilitiesResponseObject); ok {
 		if err := validResponse.VisitSetInstanceCapabilitiesResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetInstanceContentAccess operation middleware
+func (sh *strictHandler) GetInstanceContentAccess(ctx *gin.Context, instance InstancePath, params GetInstanceContentAccessParams) {
+	var request GetInstanceContentAccessRequestObject
+
+	request.Instance = instance
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetInstanceContentAccess(ctx, request.(GetInstanceContentAccessRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetInstanceContentAccess")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetInstanceContentAccessResponseObject); ok {
+		if err := validResponse.VisitGetInstanceContentAccessResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

@@ -81,7 +81,8 @@
       "SUBSCRIPTION_PROVIDER_NOT_ALLOWED": "Native subscription providers (ChatGPT / Copilot) are disabled by platform or tenant policy.",
       "DEVICE_SIGNIN_EXPIRED": "The subscription sign-in session has expired; start a new sign-in.",
       "DEVICE_SIGNIN_UNAVAILABLE": "Upstream device-code sign-in is unavailable; use the browser callback URL flow instead.",
-      "UPSTREAM_ACCOUNT_REVOKED": "The upstream subscription authorization was revoked or expired; sign in again to recover."
+      "UPSTREAM_ACCOUNT_REVOKED": "The upstream subscription authorization was revoked or expired; sign in again to recover.",
+      "SESSION_CHANGED": "The browser session changed to a different sign-in; reload to sync the current account."
     },
     "details": {
       "skillScanBlocked": "Skill security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk patterns or switch the Skill scan policy to Warn.",

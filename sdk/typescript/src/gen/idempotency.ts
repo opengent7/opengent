@@ -279,6 +279,7 @@ export const publicOperations: readonly (readonly [string, string])[] = [
   ["POST", "/auth/login"],
   ["POST", "/auth/logout"],
   ["POST", "/auth/native/token"],
+  ["POST", "/auth/oidc:complete"],
   ["POST", "/auth/oidc:verification-info"],
   ["POST", "/auth/oidc:verify"],
   ["GET", "/auth/oidc/{tenant_slug}/authorize"],
@@ -302,6 +303,7 @@ export const publicOperations: readonly (readonly [string, string])[] = [
 export const refreshCookieOperations: readonly (readonly [string, string])[] = [
   ["POST", "/auth/login"],
   ["POST", "/auth/logout"],
+  ["POST", "/auth/oidc:complete"],
   ["POST", "/auth/oidc:verify"],
   ["GET", "/auth/oidc/{tenant_slug}/authorize"],
   ["GET", "/auth/oidc/{tenant_slug}/callback"],

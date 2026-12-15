@@ -3201,6 +3201,114 @@ func (e InstanceClassInputSandboxLevel) Valid() bool {
 	}
 }
 
+// Defines values for InstanceContentAccessAccess.
+const (
+	InstanceContentAccessAccessOwner InstanceContentAccessAccess = "owner"
+	InstanceContentAccessAccessShare InstanceContentAccessAccess = "share"
+)
+
+// Valid indicates whether the value is a known member of the InstanceContentAccessAccess enum.
+func (e InstanceContentAccessAccess) Valid() bool {
+	switch e {
+	case InstanceContentAccessAccessOwner:
+		return true
+	case InstanceContentAccessAccessShare:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceContentAccessInstanceEnvironmentIdStatus.
+const (
+	InstanceContentAccessInstanceEnvironmentIdStatusApplied    InstanceContentAccessInstanceEnvironmentIdStatus = "applied"
+	InstanceContentAccessInstanceEnvironmentIdStatusConfirming InstanceContentAccessInstanceEnvironmentIdStatus = "confirming"
+	InstanceContentAccessInstanceEnvironmentIdStatusOutdated   InstanceContentAccessInstanceEnvironmentIdStatus = "outdated"
+)
+
+// Valid indicates whether the value is a known member of the InstanceContentAccessInstanceEnvironmentIdStatus enum.
+func (e InstanceContentAccessInstanceEnvironmentIdStatus) Valid() bool {
+	switch e {
+	case InstanceContentAccessInstanceEnvironmentIdStatusApplied:
+		return true
+	case InstanceContentAccessInstanceEnvironmentIdStatusConfirming:
+		return true
+	case InstanceContentAccessInstanceEnvironmentIdStatusOutdated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for InstanceContentAccessInstanceState.
+const (
+	InstanceContentAccessInstanceStateArchived      InstanceContentAccessInstanceState = "archived"
+	InstanceContentAccessInstanceStateDeletePending InstanceContentAccessInstanceState = "delete_pending"
+	InstanceContentAccessInstanceStateDeleting      InstanceContentAccessInstanceState = "deleting"
+	InstanceContentAccessInstanceStateFailed        InstanceContentAccessInstanceState = "failed"
+	InstanceContentAccessInstanceStateHibernated    InstanceContentAccessInstanceState = "hibernated"
+	InstanceContentAccessInstanceStateHibernating   InstanceContentAccessInstanceState = "hibernating"
+	InstanceContentAccessInstanceStatePending       InstanceContentAccessInstanceState = "pending"
+	InstanceContentAccessInstanceStateProvisioning  InstanceContentAccessInstanceState = "provisioning"
+	InstanceContentAccessInstanceStatePurged        InstanceContentAccessInstanceState = "purged"
+	InstanceContentAccessInstanceStateRebuilding    InstanceContentAccessInstanceState = "rebuilding"
+	InstanceContentAccessInstanceStateReclaiming    InstanceContentAccessInstanceState = "reclaiming"
+	InstanceContentAccessInstanceStateRestarting    InstanceContentAccessInstanceState = "restarting"
+	InstanceContentAccessInstanceStateRunning       InstanceContentAccessInstanceState = "running"
+	InstanceContentAccessInstanceStateSnapshotting  InstanceContentAccessInstanceState = "snapshotting"
+	InstanceContentAccessInstanceStateStarting      InstanceContentAccessInstanceState = "starting"
+	InstanceContentAccessInstanceStateStopped       InstanceContentAccessInstanceState = "stopped"
+	InstanceContentAccessInstanceStateStopping      InstanceContentAccessInstanceState = "stopping"
+	InstanceContentAccessInstanceStateUnavailable   InstanceContentAccessInstanceState = "unavailable"
+	InstanceContentAccessInstanceStateWaking        InstanceContentAccessInstanceState = "waking"
+)
+
+// Valid indicates whether the value is a known member of the InstanceContentAccessInstanceState enum.
+func (e InstanceContentAccessInstanceState) Valid() bool {
+	switch e {
+	case InstanceContentAccessInstanceStateArchived:
+		return true
+	case InstanceContentAccessInstanceStateDeletePending:
+		return true
+	case InstanceContentAccessInstanceStateDeleting:
+		return true
+	case InstanceContentAccessInstanceStateFailed:
+		return true
+	case InstanceContentAccessInstanceStateHibernated:
+		return true
+	case InstanceContentAccessInstanceStateHibernating:
+		return true
+	case InstanceContentAccessInstanceStatePending:
+		return true
+	case InstanceContentAccessInstanceStateProvisioning:
+		return true
+	case InstanceContentAccessInstanceStatePurged:
+		return true
+	case InstanceContentAccessInstanceStateRebuilding:
+		return true
+	case InstanceContentAccessInstanceStateReclaiming:
+		return true
+	case InstanceContentAccessInstanceStateRestarting:
+		return true
+	case InstanceContentAccessInstanceStateRunning:
+		return true
+	case InstanceContentAccessInstanceStateSnapshotting:
+		return true
+	case InstanceContentAccessInstanceStateStarting:
+		return true
+	case InstanceContentAccessInstanceStateStopped:
+		return true
+	case InstanceContentAccessInstanceStateStopping:
+		return true
+	case InstanceContentAccessInstanceStateUnavailable:
+		return true
+	case InstanceContentAccessInstanceStateWaking:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InstanceDeletePreviewOutcome.
 const (
 	GracePeriod       InstanceDeletePreviewOutcome = "grace_period"
@@ -12929,13 +13037,16 @@ type AgentArtifactSource string
 // AgentArtifactStatus pending 等待拉取，fetching 正在拉取，ready 可用，failed 重试 3 次后仍失败（见 error）
 type AgentArtifactStatus string
 
-// AgentBinaryPackage defines model for AgentBinaryPackage.
+// AgentBinaryPackage 二进制制品包；`sha256` 与 `sha512` 至少填写一项，同时填写时两者均校验。
 type AgentBinaryPackage struct {
 	// Command 解压后可执行文件的相对路径
 	Command string `json:"command"`
 
-	// Sha256 64 位小写十六进制
-	Sha256 string `json:"sha256"`
+	// Sha256 64 位小写十六进制 SHA-256（与 sha512 至少填一项）
+	Sha256 *string `json:"sha256,omitempty"`
+
+	// Sha512 128 位小写十六进制 SHA-512（与 sha256 至少填一项）
+	Sha512 *string `json:"sha512,omitempty"`
 
 	// Url https 下载地址
 	Url string `json:"url"`
@@ -12969,6 +13080,9 @@ type AgentDefinition struct {
 
 	// T3Provider 对应的 T3 Provider（claude、codex、cursor、opencode 等；ACP 条目为 acpRegistry）
 	T3Provider string `json:"t3_provider"`
+
+	// UpstreamSyncSupported 该 Agent 是否支持上游版本自动发现与同步（npm 源或官方二进制发布清单）
+	UpstreamSyncSupported *bool `json:"upstream_sync_supported,omitempty"`
 
 	// VersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
 	VersionPolicy *AgentVersionPolicy `json:"version_policy,omitempty"`
@@ -13036,7 +13150,7 @@ type AgentPackageSettingsStartWait string
 // AgentPackages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 // npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 // 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 type AgentPackages struct {
 	// Binary 键为 `linux-x64` 或 `linux-arm64`
 	Binary    *map[string]AgentBinaryPackage `json:"binary,omitempty"`
@@ -13135,12 +13249,17 @@ type AgentTenantResolutionPreviewUpgradePolicy string
 
 // AgentUpstreamSyncResult defines model for AgentUpstreamSyncResult.
 type AgentUpstreamSyncResult struct {
-	AgentKey     string    `json:"agent_key"`
-	CheckedAt    time.Time `json:"checked_at"`
-	Discovered   []string  `json:"discovered"`
-	NpmPackage   string    `json:"npm_package"`
-	Published    []string  `json:"published"`
-	SkippedCount int       `json:"skipped_count"`
+	AgentKey   string    `json:"agent_key"`
+	CheckedAt  time.Time `json:"checked_at"`
+	Discovered []string  `json:"discovered"`
+
+	// NpmPackage npm 来源的包名；非 npm 来源（如官方二进制清单）时为空字符串
+	NpmPackage   string   `json:"npm_package"`
+	Published    []string `json:"published"`
+	SkippedCount int      `json:"skipped_count"`
+
+	// UpstreamSource 上游版本源标识（例如 `npm:@anthropic-ai/claude-code` 或 `manifest:antigravity`）
+	UpstreamSource *string `json:"upstream_source,omitempty"`
 }
 
 // AgentVersion defines model for AgentVersion.
@@ -13160,7 +13279,7 @@ type AgentVersion struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages   *AgentPackages `json:"packages,omitempty"`
 	ReleasedAt *time.Time     `json:"released_at,omitempty"`
 
@@ -13181,7 +13300,7 @@ type AgentVersionStatus string
 
 // AgentVersionPolicy 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。
 type AgentVersionPolicy struct {
-	// AutoDiscover 是否定期从上游 npm registry 自动发现并登记范围内的新版本（默认 false）
+	// AutoDiscover 是否定期从上游版本源（npm registry 或官方二进制发布清单）自动发现并登记范围内的新版本（默认 false）
 	AutoDiscover *bool `json:"auto_discover,omitempty"`
 
 	// AutoPublish 满足冷却期后自动发布新版本的目标通道（默认 off）
@@ -13792,7 +13911,7 @@ type CreateAgentVersionRequest struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages *AgentPackages `json:"packages,omitempty"`
 	Version  string         `json:"version"`
 }
@@ -14349,7 +14468,7 @@ type CreateRuntimeCliOverrideRequest struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages AgentPackages `json:"packages"`
 	Version  string        `json:"version"`
 }
@@ -16259,6 +16378,37 @@ type InstanceClassInputSandboxLevel string
 type InstanceClassList struct {
 	Items []InstanceClass `json:"items"`
 }
+
+// InstanceContentAccess defines model for InstanceContentAccess.
+type InstanceContentAccess struct {
+	Access InstanceContentAccessAccess `json:"access"`
+
+	// ExpiresAt 分享授权到期时间（仅 `access=share` 返回）
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// GrantId 匹配的分享授权 ID（仅 `access=share` 返回）
+	GrantId  *string                       `json:"grant_id,omitempty"`
+	Instance InstanceContentAccessInstance `json:"instance"`
+	Scopes   []string                      `json:"scopes"`
+}
+
+// InstanceContentAccessAccess defines model for InstanceContentAccess.Access.
+type InstanceContentAccessAccess string
+
+// InstanceContentAccessInstance defines model for InstanceContentAccessInstance.
+type InstanceContentAccessInstance struct {
+	EnvironmentId        string                                           `json:"environment_id"`
+	EnvironmentIdPending bool                                             `json:"environment_id_pending"`
+	EnvironmentIdStatus  InstanceContentAccessInstanceEnvironmentIdStatus `json:"environment_id_status"`
+	EnvironmentUrl       *string                                          `json:"environment_url,omitempty"`
+	State                InstanceContentAccessInstanceState               `json:"state"`
+}
+
+// InstanceContentAccessInstanceEnvironmentIdStatus defines model for InstanceContentAccessInstance.EnvironmentIdStatus.
+type InstanceContentAccessInstanceEnvironmentIdStatus string
+
+// InstanceContentAccessInstanceState defines model for InstanceContentAccessInstance.State.
+type InstanceContentAccessInstanceState string
 
 // InstanceDeletePreviewItem defines model for InstanceDeletePreviewItem.
 type InstanceDeletePreviewItem struct {
@@ -20224,8 +20374,17 @@ type NotificationList struct {
 	UnreadCount   int64          `json:"unread_count"`
 }
 
+// OIDCCompleteRequest defines model for OIDCCompleteRequest.
+type OIDCCompleteRequest struct {
+	// Code SSO v2 回调通过 URL fragment 下发的一次性完成码（格式 `<tenant_slug>.<random>`）
+	Code string `json:"code"`
+}
+
 // OIDCVerificationInfo defines model for OIDCVerificationInfo.
 type OIDCVerificationInfo struct {
+	// InitiatorNonce SSO v2 发起页随机值（仅 v2 记录返回，v1 省略；不返回 `return_to`）
+	InitiatorNonce *string `json:"initiator_nonce,omitempty"`
+
 	// TenantName 验证令牌所绑定的租户名称
 	TenantName string `json:"tenant_name"`
 }
@@ -21126,6 +21285,8 @@ type ReconcileAutoGroupsResponse struct {
 
 // RefreshRequest defines model for RefreshRequest.
 type RefreshRequest struct {
+	// ExpectedSid 调用方期望的当前会话族 ID（取自本页 Access Token 的 `sid`）；Cookie 所属会话族不符时返回 409 `SESSION_CHANGED` 且不写 Cookie
+	ExpectedSid  *string `json:"expected_sid,omitempty"`
 	RefreshToken *string `json:"refresh_token,omitempty"`
 }
 
@@ -21356,7 +21517,7 @@ type RuntimeCliOverride struct {
 	// Packages 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
 	// npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
 	// 可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-	// binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+	// binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
 	Packages  AgentPackages            `json:"packages"`
 	Status    RuntimeCliOverrideStatus `json:"status"`
 	UpdatedAt time.Time                `json:"updated_at"`
@@ -24434,6 +24595,9 @@ type ProjectPath = string
 // RefreshCookie defines model for RefreshCookie.
 type RefreshCookie = string
 
+// SSOBindingCookie defines model for SSOBindingCookie.
+type SSOBindingCookie = string
+
 // SearchQuery defines model for SearchQuery.
 type SearchQuery = string
 
@@ -24712,6 +24876,9 @@ type LogoutParams struct {
 type OidcAuthorizeParams struct {
 	// ReturnTo 登录完成后返回的站内相对路径；非站内路径一律改为 `/`
 	ReturnTo *string `form:"return_to,omitempty" json:"return_to,omitempty"`
+
+	// InitiatorNonce SSO 发起页写入本标签页 sessionStorage 的一次性随机值（非秘密），供完成页校验同源同标签页发起上下文
+	InitiatorNonce *string `form:"initiator_nonce,omitempty" json:"initiator_nonce,omitempty"`
 }
 
 // OidcCallbackParams defines parameters for OidcCallback.
@@ -24722,6 +24889,15 @@ type OidcCallbackParams struct {
 	// AuthCode 钉钉回调中的授权码（与 `code` 等价）
 	AuthCode *string `form:"authCode,omitempty" json:"authCode,omitempty"`
 	Error    *string `form:"error,omitempty" json:"error,omitempty"`
+
+	// UnderscoreUnderscoreHostOgSso SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax）
+	UnderscoreUnderscoreHostOgSso *SSOBindingCookie `form:"__Host-og_sso,omitempty" json:"__Host-og_sso,omitempty"`
+}
+
+// CompleteOIDCLoginParams defines parameters for CompleteOIDCLogin.
+type CompleteOIDCLoginParams struct {
+	// UnderscoreUnderscoreHostOgSso SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax）
+	UnderscoreUnderscoreHostOgSso *SSOBindingCookie `form:"__Host-og_sso,omitempty" json:"__Host-og_sso,omitempty"`
 }
 
 // RefreshTokenParams defines parameters for RefreshToken.
@@ -25471,6 +25647,12 @@ type SetInstanceCapabilitiesParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetInstanceContentAccessParams defines parameters for GetInstanceContentAccess.
+type GetInstanceContentAccessParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -28567,6 +28749,9 @@ type CreateNativeAuthorizationJSONRequestBody = NativeAuthorizationRequest
 // ExchangeNativeAuthorizationJSONRequestBody defines body for ExchangeNativeAuthorization for application/json ContentType.
 type ExchangeNativeAuthorizationJSONRequestBody = NativeTokenRequest
 
+// CompleteOIDCLoginJSONRequestBody defines body for CompleteOIDCLogin for application/json ContentType.
+type CompleteOIDCLoginJSONRequestBody = OIDCCompleteRequest
+
 // GetOIDCVerificationInfoJSONRequestBody defines body for GetOIDCVerificationInfo for application/json ContentType.
 type GetOIDCVerificationInfoJSONRequestBody = OIDCVerificationTokenRequest
 
@@ -29560,7 +29745,8 @@ type ClientInterface interface {
 
 	// LogoutWithBody 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -29569,7 +29755,8 @@ type ClientInterface interface {
 
 	// Logout 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -29637,7 +29824,8 @@ type ClientInterface interface {
 
 	// OidcCallback SSO 回调
 	//
-	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
+	// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+	// v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
 	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
@@ -29669,6 +29857,7 @@ type ClientInterface interface {
 	//
 	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+	// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
@@ -29681,6 +29870,7 @@ type ClientInterface interface {
 	//
 	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+	// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
@@ -29693,9 +29883,10 @@ type ClientInterface interface {
 	//
 	// 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 	// 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 	// 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 	// 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -29706,9 +29897,10 @@ type ClientInterface interface {
 	//
 	// 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 	// 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 	// 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 	// 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -30698,7 +30890,8 @@ type ClientInterface interface {
 	// CreateGatewayTicket 签发 Gateway 一次性票据
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-	// 只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
+	// 实例所有者、持有有效只读分享（`share`）的项目成员以及持有有效受控访问授权（`break_glass`）的管理员均可调用；无权者返回 `NOT_FOUND`。
+	// 票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
 	// （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 	//
@@ -35335,10 +35528,10 @@ func (c *Client) VerifyAgentVersion(ctx context.Context, agent string, version s
 
 // SyncAgentUpstreamVersions 立即从上游同步 Agent 版本
 //
-// 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 查询该 Agent 的上游版本元数据，登记落在平台版本范围内、
-// 合法 semver、未在 npm 标记 deprecated 且具 sha512 `dist.integrity` 的新版本（同时记录 `linux-x64` / `linux-arm64`
-// 平台 `optionalDependencies` 的 sha512 摘要）；若配置了 `auto_publish` 且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。
-// 仅支持 npm 来源的 Agent（纯二进制驱动请手工登记）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+// 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 或官方二进制发布清单（如 Antigravity CLI）查询该 Agent 的上游版本元数据，
+// 登记落在平台版本范围内、合法 semver 的新版本（npm 来源要求未标记 deprecated 且具 sha512 `dist.integrity`，同时记录 `linux-x64` / `linux-arm64`
+// 平台 `optionalDependencies` 的 sha512 摘要；官方二进制清单来源要求双架构版本一致并记录 https 地址与 sha512 摘要）；若配置了 `auto_publish`
+// 且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 //
 // Corresponds with POST /agents/{agent}:sync-upstream (the `SyncAgentUpstreamVersions` operationId).
 func (c *Client) SyncAgentUpstreamVersions(ctx context.Context, agent string, params *SyncAgentUpstreamVersionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -35557,7 +35750,8 @@ func (c *Client) Login(ctx context.Context, body LoginJSONRequestBody, reqEditor
 
 // LogoutWithBody 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -35576,7 +35770,8 @@ func (c *Client) LogoutWithBody(ctx context.Context, params *LogoutParams, conte
 
 // Logout 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -35704,12 +35899,57 @@ func (c *Client) OidcAuthorize(ctx context.Context, tenantSlug string, params *O
 
 // OidcCallback SSO 回调
 //
-// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
+// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+// v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
 // 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 //
 // Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 func (c *Client) OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewOidcCallbackRequest(c.Server, tenantSlug, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteOIDCLoginWithBody 完成 SSO v2 两段登录提交
+//
+// 公开一次性凭据接口，不缓存或重放响应（忽略 `Idempotency-Key`）。
+// SSO v2 回调将一次性完成码放在 URL fragment 中跳转至同源完成页；完成页核对本标签页 `initiator_nonce` 后持锁调用本接口，
+// 校验 `__Host-og_sso` 浏览器绑定、复验用户/租户/成员与组映射，原子消费完成记录并签发平台会话与 `__Host-og_refresh` Cookie。
+// 错误码：`UNAUTHENTICATED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /auth/oidc:complete (the `CompleteOIDCLogin` operationId).
+func (c *Client) CompleteOIDCLoginWithBody(ctx context.Context, params *CompleteOIDCLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteOIDCLoginRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompleteOIDCLogin 完成 SSO v2 两段登录提交
+//
+// 公开一次性凭据接口，不缓存或重放响应（忽略 `Idempotency-Key`）。
+// SSO v2 回调将一次性完成码放在 URL fragment 中跳转至同源完成页；完成页核对本标签页 `initiator_nonce` 后持锁调用本接口，
+// 校验 `__Host-og_sso` 浏览器绑定、复验用户/租户/成员与组映射，原子消费完成记录并签发平台会话与 `__Host-og_refresh` Cookie。
+// 错误码：`UNAUTHENTICATED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /auth/oidc:complete (the `CompleteOIDCLogin` operationId).
+func (c *Client) CompleteOIDCLogin(ctx context.Context, params *CompleteOIDCLoginParams, body CompleteOIDCLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteOIDCLoginRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -35766,6 +36006,7 @@ func (c *Client) GetOIDCVerificationInfo(ctx context.Context, body GetOIDCVerifi
 //
 // 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
@@ -35788,6 +36029,7 @@ func (c *Client) VerifyOIDCEmailWithBody(ctx context.Context, contentType string
 //
 // 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
@@ -35810,9 +36052,10 @@ func (c *Client) VerifyOIDCEmail(ctx context.Context, body VerifyOIDCEmailJSONRe
 //
 // 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 // 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 // 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 // 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -35833,9 +36076,10 @@ func (c *Client) RefreshTokenWithBody(ctx context.Context, params *RefreshTokenP
 //
 // 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 // 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 // 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 // 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -38209,6 +38453,26 @@ func (c *Client) SetInstanceCapabilities(ctx context.Context, instance string, p
 	return c.Client.Do(req)
 }
 
+// GetInstanceContentAccess 只读核验实例内容访问授权（W1）
+//
+// 供客户端在冷启动、恢复前台、分享到期或撤权核验时只读判定当前成员对指定实例的内容访问权限（`owner` 或 `share`）。
+// 本接口严格只读：不唤醒休眠实例、不签发配对凭据、不刷新活跃度；不接受管理员 `break_glass` 授权。
+// 所有成功与错误响应均携带支持信号头 `X-OpenGent-Content-Access: 1` 与 `Cache-Control: no-store`（旧版控制面返回无头 404）。
+// 无权、已移出项目、跨租户、`delete_pending` / `deleting` / `purged` 均返回 404 `NOT_FOUND`；租户停用返回 403 `TENANT_SUSPENDED`。
+//
+// Corresponds with GET /instances/{instance}/content-access (the `GetInstanceContentAccess` operationId).
+func (c *Client) GetInstanceContentAccess(ctx context.Context, instance InstancePath, params *GetInstanceContentAccessParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetInstanceContentAccessRequest(c.Server, instance, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListInstanceEvents 实例事件
 //
 // 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
@@ -38232,7 +38496,8 @@ func (c *Client) ListInstanceEvents(ctx context.Context, instance InstancePath, 
 // CreateGatewayTicket 签发 Gateway 一次性票据
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-// 只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
+// 实例所有者、持有有效只读分享（`share`）的项目成员以及持有有效受控访问授权（`break_glass`）的管理员均可调用；无权者返回 `NOT_FOUND`。
+// 票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
 // （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 //
@@ -50665,6 +50930,18 @@ func NewOidcAuthorizeRequest(server string, tenantSlug string, params *OidcAutho
 
 		}
 
+		if params.InitiatorNonce != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "initiator_nonce", *params.InitiatorNonce, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -50773,6 +51050,80 @@ func NewOidcCallbackRequest(server string, tenantSlug string, params *OidcCallba
 		return nil, err
 	}
 
+	if params != nil {
+
+		if params.UnderscoreUnderscoreHostOgSso != nil {
+			var cookieParam0 string
+
+			cookieParam0, err = runtime.StyleParamWithOptions("simple", true, "__Host-og_sso", *params.UnderscoreUnderscoreHostOgSso, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationCookie, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			cookie0 := &http.Cookie{
+				Name:  "__Host-og_sso",
+				Value: cookieParam0,
+			}
+			req.AddCookie(cookie0)
+		}
+	}
+	return req, nil
+}
+
+// NewCompleteOIDCLoginRequest calls the generic CompleteOIDCLogin builder with application/json body
+func NewCompleteOIDCLoginRequest(server string, params *CompleteOIDCLoginParams, body CompleteOIDCLoginJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCompleteOIDCLoginRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewCompleteOIDCLoginRequestWithBody constructs an http.Request for the CompleteOIDCLogin method, with any body, and a specified content type
+func NewCompleteOIDCLoginRequestWithBody(server string, params *CompleteOIDCLoginParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/auth/oidc:complete")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.UnderscoreUnderscoreHostOgSso != nil {
+			var cookieParam0 string
+
+			cookieParam0, err = runtime.StyleParamWithOptions("simple", true, "__Host-og_sso", *params.UnderscoreUnderscoreHostOgSso, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationCookie, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			cookie0 := &http.Cookie{
+				Name:  "__Host-og_sso",
+				Value: cookieParam0,
+			}
+			req.AddCookie(cookie0)
+		}
+	}
 	return req, nil
 }
 
@@ -56408,6 +56759,53 @@ func NewSetInstanceCapabilitiesRequestWithBody(server string, instance string, p
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewGetInstanceContentAccessRequest constructs an http.Request for the GetInstanceContentAccess method
+func NewGetInstanceContentAccessRequest(server string, instance InstancePath, params *GetInstanceContentAccessParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s/content-access", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
 
 	}
 
@@ -79948,7 +80346,8 @@ type ClientWithResponsesInterface interface {
 
 	// LogoutWithBodyWithResponse 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -79957,7 +80356,8 @@ type ClientWithResponsesInterface interface {
 
 	// LogoutWithResponse 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80027,7 +80427,8 @@ type ClientWithResponsesInterface interface {
 
 	// OidcCallbackWithResponse SSO 回调
 	//
-	// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
+	// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+	// v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
 	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -80061,6 +80462,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+	// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
@@ -80073,6 +80475,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 	// 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+	// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 	// 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
@@ -80085,9 +80488,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 	// 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 	// 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 	// 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80098,9 +80502,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 	// 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 	// 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 	// 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+	// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -81174,7 +81579,8 @@ type ClientWithResponsesInterface interface {
 	// CreateGatewayTicketWithResponse 签发 Gateway 一次性票据
 	//
 	// 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-	// 只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
+	// 实例所有者、持有有效只读分享（`share`）的项目成员以及持有有效受控访问授权（`break_glass`）的管理员均可调用；无权者返回 `NOT_FOUND`。
+	// 票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
 	// （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
 	// 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 	//
@@ -87858,6 +88264,8 @@ type LogoutResp struct {
 	HTTPResponse *http.Response
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 	// Headers204 the parsed response headers for an HTTP 204 response
 	Headers204 *LogoutResp204Headers
 }
@@ -87865,6 +88273,11 @@ type LogoutResp struct {
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r LogoutResp) GetJSON400() *Error {
 	return r.JSON400
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r LogoutResp) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
@@ -88071,8 +88484,10 @@ func (r OidcAuthorizeResp) ContentType() string {
 
 // OidcCallbackResp302Headers the declared response headers of an HTTP 302 response for OidcCallback
 type OidcCallbackResp302Headers struct {
-	Location  string
-	SetCookie *string
+	CacheControl   *string
+	Location       string
+	ReferrerPolicy *string
+	SetCookie      *string
 }
 
 type OidcCallbackResp struct {
@@ -88105,6 +88520,82 @@ func (r OidcCallbackResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r OidcCallbackResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// CompleteOIDCLoginResp200Headers the declared response headers of an HTTP 200 response for CompleteOIDCLogin
+type CompleteOIDCLoginResp200Headers struct {
+	SetCookie *string
+}
+
+type CompleteOIDCLoginResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OIDCVerificationResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *CompleteOIDCLoginResp200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CompleteOIDCLoginResp) GetJSON200() *OIDCVerificationResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CompleteOIDCLoginResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r CompleteOIDCLoginResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CompleteOIDCLoginResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r CompleteOIDCLoginResp) GetJSON429() *Error {
+	return r.JSON429
+}
+
+// GetBody returns the raw response body bytes
+func (r CompleteOIDCLoginResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CompleteOIDCLoginResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CompleteOIDCLoginResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CompleteOIDCLoginResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -88265,6 +88756,8 @@ type RefreshTokenResp struct {
 	JSON401 *Error
 	// JSON403 the response for an HTTP 403 `application/json` response
 	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 	// JSON429 the response for an HTTP 429 `application/json` response
 	JSON429 *Error
 	// Headers200 the parsed response headers for an HTTP 200 response
@@ -88289,6 +88782,11 @@ func (r RefreshTokenResp) GetJSON401() *Error {
 // GetJSON403 returns the response for an HTTP 403 `application/json` response
 func (r RefreshTokenResp) GetJSON403() *Error {
 	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RefreshTokenResp) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
@@ -94041,6 +94539,76 @@ func (r SetInstanceCapabilitiesResp) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r SetInstanceCapabilitiesResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// GetInstanceContentAccessResp200Headers the declared response headers of an HTTP 200 response for GetInstanceContentAccess
+type GetInstanceContentAccessResp200Headers struct {
+	CacheControl           string
+	XOpenGentContentAccess string
+}
+
+type GetInstanceContentAccessResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *InstanceContentAccess
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetInstanceContentAccessResp200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetInstanceContentAccessResp) GetJSON200() *InstanceContentAccess {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetInstanceContentAccessResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetInstanceContentAccessResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetInstanceContentAccessResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r GetInstanceContentAccessResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetInstanceContentAccessResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetInstanceContentAccessResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetInstanceContentAccessResp) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -120098,10 +120666,10 @@ func (c *ClientWithResponses) VerifyAgentVersionWithResponse(ctx context.Context
 
 // SyncAgentUpstreamVersionsWithResponse 立即从上游同步 Agent 版本
 //
-// 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 查询该 Agent 的上游版本元数据，登记落在平台版本范围内、
-// 合法 semver、未在 npm 标记 deprecated 且具 sha512 `dist.integrity` 的新版本（同时记录 `linux-x64` / `linux-arm64`
-// 平台 `optionalDependencies` 的 sha512 摘要）；若配置了 `auto_publish` 且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。
-// 仅支持 npm 来源的 Agent（纯二进制驱动请手工登记）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+// 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 或官方二进制发布清单（如 Antigravity CLI）查询该 Agent 的上游版本元数据，
+// 登记落在平台版本范围内、合法 semver 的新版本（npm 来源要求未标记 deprecated 且具 sha512 `dist.integrity`，同时记录 `linux-x64` / `linux-arm64`
+// 平台 `optionalDependencies` 的 sha512 摘要；官方二进制清单来源要求双架构版本一致并记录 https 地址与 sha512 摘要）；若配置了 `auto_publish`
+// 且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -120282,7 +120850,8 @@ func (c *ClientWithResponses) LoginWithResponse(ctx context.Context, body LoginJ
 
 // LogoutWithBodyWithResponse 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120297,7 +120866,8 @@ func (c *ClientWithResponses) LogoutWithBodyWithResponse(ctx context.Context, pa
 
 // LogoutWithResponse 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。.
+// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120403,7 +120973,8 @@ func (c *ClientWithResponses) OidcAuthorizeWithResponse(ctx context.Context, ten
 
 // OidcCallbackWithResponse SSO 回调
 //
-// 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
+// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+// v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
 // 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
 //
 // Returns a wrapper object for the known response body format(s).
@@ -120415,6 +120986,42 @@ func (c *ClientWithResponses) OidcCallbackWithResponse(ctx context.Context, tena
 		return nil, err
 	}
 	return ParseOidcCallbackResp(rsp)
+}
+
+// CompleteOIDCLoginWithBodyWithResponse 完成 SSO v2 两段登录提交
+//
+// 公开一次性凭据接口，不缓存或重放响应（忽略 `Idempotency-Key`）。
+// SSO v2 回调将一次性完成码放在 URL fragment 中跳转至同源完成页；完成页核对本标签页 `initiator_nonce` 后持锁调用本接口，
+// 校验 `__Host-og_sso` 浏览器绑定、复验用户/租户/成员与组映射，原子消费完成记录并签发平台会话与 `__Host-og_refresh` Cookie。
+// 错误码：`UNAUTHENTICATED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/oidc:complete (the `CompleteOIDCLogin` operationId).
+func (c *ClientWithResponses) CompleteOIDCLoginWithBodyWithResponse(ctx context.Context, params *CompleteOIDCLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteOIDCLoginResp, error) {
+	rsp, err := c.CompleteOIDCLoginWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteOIDCLoginResp(rsp)
+}
+
+// CompleteOIDCLoginWithResponse 完成 SSO v2 两段登录提交
+//
+// 公开一次性凭据接口，不缓存或重放响应（忽略 `Idempotency-Key`）。
+// SSO v2 回调将一次性完成码放在 URL fragment 中跳转至同源完成页；完成页核对本标签页 `initiator_nonce` 后持锁调用本接口，
+// 校验 `__Host-og_sso` 浏览器绑定、复验用户/租户/成员与组映射，原子消费完成记录并签发平台会话与 `__Host-og_refresh` Cookie。
+// 错误码：`UNAUTHENTICATED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /auth/oidc:complete (the `CompleteOIDCLogin` operationId).
+func (c *ClientWithResponses) CompleteOIDCLoginWithResponse(ctx context.Context, params *CompleteOIDCLoginParams, body CompleteOIDCLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteOIDCLoginResp, error) {
+	rsp, err := c.CompleteOIDCLogin(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteOIDCLoginResp(rsp)
 }
 
 // GetOIDCVerificationInfoWithBodyWithResponse 查看单点登录邮箱验证信息
@@ -120455,6 +121062,7 @@ func (c *ClientWithResponses) GetOIDCVerificationInfoWithResponse(ctx context.Co
 //
 // 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
@@ -120473,6 +121081,7 @@ func (c *ClientWithResponses) VerifyOIDCEmailWithBodyWithResponse(ctx context.Co
 //
 // 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
 // 验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+// SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
 // 成功后按服务端保存并校验的 `return_to` 返回原站内页面。
 // 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
@@ -120491,9 +121100,10 @@ func (c *ClientWithResponses) VerifyOIDCEmailWithResponse(ctx context.Context, b
 //
 // 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 // 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 // 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 // 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120510,9 +121120,10 @@ func (c *ClientWithResponses) RefreshTokenWithBodyWithResponse(ctx context.Conte
 //
 // 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
 // 令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
 // 已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
 // 格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+// 错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -122510,6 +123121,24 @@ func (c *ClientWithResponses) SetInstanceCapabilitiesWithResponse(ctx context.Co
 	return ParseSetInstanceCapabilitiesResp(rsp)
 }
 
+// GetInstanceContentAccessWithResponse 只读核验实例内容访问授权（W1）
+//
+// 供客户端在冷启动、恢复前台、分享到期或撤权核验时只读判定当前成员对指定实例的内容访问权限（`owner` 或 `share`）。
+// 本接口严格只读：不唤醒休眠实例、不签发配对凭据、不刷新活跃度；不接受管理员 `break_glass` 授权。
+// 所有成功与错误响应均携带支持信号头 `X-OpenGent-Content-Access: 1` 与 `Cache-Control: no-store`（旧版控制面返回无头 404）。
+// 无权、已移出项目、跨租户、`delete_pending` / `deleting` / `purged` 均返回 404 `NOT_FOUND`；租户停用返回 403 `TENANT_SUSPENDED`。
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /instances/{instance}/content-access (the `GetInstanceContentAccess` operationId).
+func (c *ClientWithResponses) GetInstanceContentAccessWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceContentAccessParams, reqEditors ...RequestEditorFn) (*GetInstanceContentAccessResp, error) {
+	rsp, err := c.GetInstanceContentAccess(ctx, instance, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetInstanceContentAccessResp(rsp)
+}
+
 // ListInstanceEventsWithResponse 实例事件
 //
 // 实例所有者、所在项目的项目管理员或租户管理员。返回该实例最近的事件（与 `GET /events/stream` 推送的事件相同，保留 24 小时），
@@ -122531,7 +123160,8 @@ func (c *ClientWithResponses) ListInstanceEventsWithResponse(ctx context.Context
 // CreateGatewayTicketWithResponse 签发 Gateway 一次性票据
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-// 只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
+// 实例所有者、持有有效只读分享（`share`）的项目成员以及持有有效受控访问授权（`break_glass`）的管理员均可调用；无权者返回 `NOT_FOUND`。
+// 票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
 // （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
 // 错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
 //
@@ -133031,6 +133661,13 @@ func ParseLogoutResp(rsp *http.Response) (*LogoutResp, error) {
 		}
 		response.JSON400 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	}
 
 	switch {
@@ -133202,12 +133839,26 @@ func ParseOidcCallbackResp(rsp *http.Response) (*OidcCallbackResp, error) {
 	switch {
 	case rsp.StatusCode == 302:
 		var headers OidcCallbackResp302Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
 		if values := rsp.Header.Values("Location"); len(values) > 0 {
 			var value string
 			if err := runtime.BindStyledParameterWithOptions("simple", "Location", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			}
 			headers.Location = value
+		}
+		if values := rsp.Header.Values("Referrer-Policy"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Referrer-Policy", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.ReferrerPolicy = &value
 		}
 		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
 			var value string
@@ -133217,6 +133868,73 @@ func ParseOidcCallbackResp(rsp *http.Response) (*OidcCallbackResp, error) {
 			headers.SetCookie = &value
 		}
 		response.Headers302 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseCompleteOIDCLoginResp parses an HTTP response from a CompleteOIDCLoginWithResponse call
+func ParseCompleteOIDCLoginResp(rsp *http.Response) (*CompleteOIDCLoginResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CompleteOIDCLoginResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OIDCVerificationResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers CompleteOIDCLoginResp200Headers
+		if values := rsp.Header.Values("Set-Cookie"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Set-Cookie", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.SetCookie = &value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil
@@ -133377,6 +134095,13 @@ func ParseRefreshTokenResp(rsp *http.Response) (*RefreshTokenResp, error) {
 			return nil, err
 		}
 		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
 		var dest Error
@@ -137901,6 +138626,73 @@ func ParseSetInstanceCapabilitiesResp(rsp *http.Response) (*SetInstanceCapabilit
 		}
 		response.JSON409 = &dest
 
+	}
+
+	return response, nil
+}
+
+// ParseGetInstanceContentAccessResp parses an HTTP response from a GetInstanceContentAccessWithResponse call
+func ParseGetInstanceContentAccessResp(rsp *http.Response) (*GetInstanceContentAccessResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetInstanceContentAccessResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest InstanceContentAccess
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetInstanceContentAccessResp200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = value
+		}
+		if values := rsp.Header.Values("X-OpenGent-Content-Access"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Content-Access", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.XOpenGentContentAccess = value
+		}
+		response.Headers200 = &headers
 	}
 
 	return response, nil

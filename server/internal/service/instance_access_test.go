@@ -2,16 +2,20 @@ package service
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
@@ -37,6 +41,14 @@ type mockQueryDB struct {
 	sqlc.DBTX
 	queryRow func(query string, args ...any) pgx.Row
 	query    func(query string, args ...any) (pgx.Rows, error)
+	exec     func(query string, args ...any) (pgconn.CommandTag, error)
+}
+
+func (d mockQueryDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	if d.exec != nil {
+		return d.exec(query, args...)
+	}
+	return pgconn.NewCommandTag("OK"), nil
 }
 
 func (d mockQueryDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
@@ -347,16 +359,18 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 	exp := now.Add(time.Hour)
 
 	cases := []struct {
-		name           string
-		kind           string
-		ownerStatus    string
-		ownerInProject bool
-		wantAllowed    bool
+		name             string
+		kind             string
+		ownerStatus      string
+		ownerInProject   bool
+		granteeInProject bool
+		wantCode         errs.Code
 	}{
-		{name: "share rejected when owner disabled", kind: domain.GrantKindShare, ownerStatus: "disabled", ownerInProject: true, wantAllowed: false},
-		{name: "share rejected when owner removed from project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: false, wantAllowed: false},
-		{name: "share allowed when owner active in project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: true, wantAllowed: true},
-		{name: "admin break_glass still allowed when owner offboarded", kind: domain.GrantKindBreakGlass, ownerStatus: "disabled", ownerInProject: false, wantAllowed: true},
+		{name: "share rejected when owner disabled", kind: domain.GrantKindShare, ownerStatus: "disabled", ownerInProject: true, granteeInProject: true, wantCode: errs.CodePermissionDenied},
+		{name: "share rejected when owner removed from project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: false, granteeInProject: true, wantCode: errs.CodePermissionDenied},
+		{name: "share rejected when grantee removed from project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: true, granteeInProject: false, wantCode: errs.CodeNotFound},
+		{name: "share allowed when owner and grantee active in project", kind: domain.GrantKindShare, ownerStatus: "active", ownerInProject: true, granteeInProject: true},
+		{name: "admin break_glass still allowed when owner offboarded", kind: domain.GrantKindBreakGlass, ownerStatus: "disabled", ownerInProject: false, granteeInProject: false},
 	}
 
 	for _, tc := range cases {
@@ -377,6 +391,14 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 						*dest[3].(*string) = "active"
 						return nil
 					}}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					if !tc.granteeInProject {
+						return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = authz.ProjectMember
+						return nil
+					}}
 				default:
 					t.Fatalf("unexpected query: %s", query)
 					return nil
@@ -395,11 +417,278 @@ func TestFinishRouteShareRequiresActiveOwnerMembership(t *testing.T) {
 				OwnerInProject:   tc.ownerInProject,
 			}
 			_, err := svc.finishRoute(context.Background(), row, "usr_req", false)
-			if tc.wantAllowed && err != nil {
-				t.Fatalf("finishRoute() err = %v, want nil", err)
+			if tc.wantCode == "" {
+				if err != nil {
+					t.Fatalf("finishRoute() err = %v, want nil", err)
+				}
+				return
 			}
-			if !tc.wantAllowed && errs.From(err).Code != errs.CodePermissionDenied {
-				t.Fatalf("finishRoute() err = %v, want PERMISSION_DENIED", err)
+			if err == nil || errs.From(err).Code != tc.wantCode {
+				t.Fatalf("finishRoute() err = %v, want %s", err, tc.wantCode)
+			}
+		})
+	}
+}
+
+func instanceAccessTestRow(state, envIDStatus, tenantStatus, projectStatus, ownerStatus string, ownerInProject bool) pgx.Row {
+	return funcRow{scan: func(dest ...any) error {
+		*dest[0].(*string) = "ins_1"
+		*dest[1].(*string) = "tnt_1"
+		*dest[2].(*string) = "prj_1"
+		*dest[3].(*string) = "usr_owner"
+		*dest[4].(*string) = state
+		*dest[5].(*pgtype.Text) = pgtype.Text{String: "nod_1", Valid: true}
+		*dest[6].(*string) = envIDStatus
+		*dest[7].(*string) = tenantStatus
+		*dest[8].(*string) = projectStatus
+		*dest[9].(*string) = ownerStatus
+		*dest[10].(*bool) = ownerInProject
+		return nil
+	}}
+}
+
+func TestGetContentAccess(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	exp := now.Add(2 * time.Hour)
+	gate := EnvironmentGate{
+		rollout: domain.EnvironmentIDRolloutComplete,
+		url:     func(id string) string { return "https://" + id + ".env.example.com" },
+	}
+
+	cases := []struct {
+		name             string
+		callerID         string
+		state            string
+		envIDStatus      string
+		tenantStatus     string
+		projectStatus    string
+		ownerStatus      string
+		ownerInProject   bool
+		grantKind        string
+		grantFS          bool
+		granteeInProject bool
+		gate             EnvironmentGate
+		wantCode         errs.Code
+		wantAccess       string
+		wantScopes       []string
+		wantPending      bool
+	}{
+		{
+			name: "owner running allowed", callerID: "usr_owner", state: string(domain.StateRunning),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, gate: gate,
+			wantAccess: "owner", wantScopes: oginit.MemberScopes,
+		},
+		{
+			name: "owner hibernated read-only allowed without waking", callerID: "usr_owner", state: string(domain.StateHibernated),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, gate: gate,
+			wantAccess: "owner", wantScopes: oginit.MemberScopes,
+		},
+		{
+			name: "owner pending rollout marked pending", callerID: "usr_owner", state: string(domain.StateRunning),
+			envIDStatus: domain.EnvironmentIDConfirming, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, gate: gate.Pending(),
+			wantAccess: "owner", wantScopes: oginit.MemberScopes, wantPending: true,
+		},
+		{
+			name: "owner removed from project returns NOT_FOUND", callerID: "usr_owner", state: string(domain.StateRunning),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: false, gate: gate,
+			wantCode: errs.CodeNotFound,
+		},
+		{
+			name: "delete_pending returns NOT_FOUND for W1", callerID: "usr_owner", state: string(domain.StateDeletePending),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, gate: gate,
+			wantCode: errs.CodeNotFound,
+		},
+		{
+			name: "deleting returns NOT_FOUND for W1", callerID: "usr_owner", state: string(domain.StateDeleting),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, gate: gate,
+			wantCode: errs.CodeNotFound,
+		},
+		{
+			name: "tenant suspended returns TENANT_SUSPENDED", callerID: "usr_owner", state: string(domain.StateRunning),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "suspended", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, gate: gate,
+			wantCode: errs.CodeTenantSuspended,
+		},
+		{
+			name: "share active in project returns share scopes", callerID: "usr_share", state: string(domain.StateHibernated),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, grantKind: domain.GrantKindShare, grantFS: true, granteeInProject: true, gate: gate,
+			wantAccess: "share", wantScopes: domain.BreakGlassScopes(true),
+		},
+		{
+			name: "share recipient removed from project returns NOT_FOUND", callerID: "usr_share", state: string(domain.StateRunning),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, grantKind: domain.GrantKindShare, granteeInProject: false, gate: gate,
+			wantCode: errs.CodeNotFound,
+		},
+		{
+			name: "break_glass is rejected with NOT_FOUND on content-access", callerID: "usr_admin", state: string(domain.StateRunning),
+			envIDStatus: domain.EnvironmentIDApplied, tenantStatus: "active", projectStatus: "active",
+			ownerStatus: "active", ownerInProject: true, grantKind: domain.GrantKindBreakGlass, granteeInProject: true, gate: gate,
+			wantCode: errs.CodeNotFound,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := sqlc.New(mockQueryDB{queryRow: func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetInstanceAccessRow "):
+					return instanceAccessTestRow(tc.state, tc.envIDStatus, tc.tenantStatus, tc.projectStatus, tc.ownerStatus, tc.ownerInProject)
+				case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
+					if tc.grantKind == "" {
+						return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "bgg_share_1"
+						*dest[1].(*string) = "tnt_1"
+						*dest[2].(*string) = "prj_1"
+						*dest[3].(*string) = "ins_1"
+						*dest[4].(*string) = "usr_owner"
+						*dest[5].(*string) = tc.callerID
+						*dest[8].(*bool) = tc.grantFS
+						*dest[10].(*string) = domain.BreakGlassActive
+						*dest[13].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: exp, Valid: true}
+						*dest[21].(*string) = tc.grantKind
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetMembership "):
+					role := authz.Member
+					if tc.grantKind == domain.GrantKindBreakGlass {
+						role = authz.TenantAdmin
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "tnt_1"
+						*dest[1].(*string) = tc.callerID
+						*dest[2].(*string) = role
+						*dest[3].(*string) = "active"
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					if !tc.granteeInProject {
+						return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+					}
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = authz.ProjectMember
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected query: %s", query)
+					return nil
+				}
+			}})
+			svc := &InstanceService{store: instanceErrorStore{q: q}, clock: fixedClock(now)}
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: tc.callerID, SessionID: "ses_1"})
+			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.Member})
+			got, err := svc.GetContentAccess(ctx, "ins_1", tc.gate)
+			if tc.wantCode != "" {
+				if err == nil || errs.From(err).Code != tc.wantCode {
+					t.Fatalf("GetContentAccess() err = %v, want %s", err, tc.wantCode)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GetContentAccess() unexpected err: %v", err)
+			}
+			if got.Access != tc.wantAccess {
+				t.Fatalf("Access = %q, want %q", got.Access, tc.wantAccess)
+			}
+			if !slices.Equal(got.Scopes, tc.wantScopes) {
+				t.Fatalf("Scopes = %v, want %v", got.Scopes, tc.wantScopes)
+			}
+			if got.Instance.EnvironmentIDPending != tc.wantPending {
+				t.Fatalf("EnvironmentIDPending = %v, want %v", got.Instance.EnvironmentIDPending, tc.wantPending)
+			}
+			if got.Instance.EnvironmentURL != "https://ins_1.env.example.com" || got.Instance.State != tc.state {
+				t.Fatalf("Instance = %+v", got.Instance)
+			}
+			if tc.wantAccess == "share" {
+				if got.GrantID != "bgg_share_1" || got.ExpiresAt == nil || !got.ExpiresAt.Equal(exp) {
+					t.Fatalf("share metadata = grant:%q exp:%v", got.GrantID, got.ExpiresAt)
+				}
+			}
+		})
+	}
+}
+
+func TestIssueGatewayTicketAllowsShareAndOutOfProjectBreakGlass(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	exp := now.Add(time.Hour)
+
+	for _, tc := range []struct {
+		name             string
+		callerID         string
+		tenantRole       string
+		grantKind        string
+		granteeInProject bool
+		wantCode         errs.Code
+	}{
+		{name: "share project_member allowed", callerID: "usr_share", tenantRole: authz.Member, grantKind: domain.GrantKindShare, granteeInProject: true},
+		{name: "share removed from project denied", callerID: "usr_share", tenantRole: authz.Member, grantKind: domain.GrantKindShare, granteeInProject: false, wantCode: errs.CodeNotFound},
+		{name: "out-of-project break_glass tenant_admin allowed", callerID: "usr_admin", tenantRole: authz.TenantAdmin, grantKind: domain.GrantKindBreakGlass, granteeInProject: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var createdTicket bool
+			q := sqlc.New(mockQueryDB{
+				queryRow: func(query string, _ ...any) pgx.Row {
+					switch {
+					case strings.Contains(query, "-- name: GetInstanceAccessRow "):
+						return instanceAccessTestRow(string(domain.StateRunning), domain.EnvironmentIDApplied, "active", "active", "active", true)
+					case strings.Contains(query, "-- name: GetActiveBreakGlassGrant "):
+						return grantRow("bgg_1", "tnt_1", "prj_1", "ins_1", "usr_owner", tc.callerID, domain.BreakGlassActive, tc.grantKind, exp)
+					case strings.Contains(query, "-- name: GetMembership "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = "tnt_1"
+							*dest[1].(*string) = tc.callerID
+							*dest[2].(*string) = tc.tenantRole
+							*dest[3].(*string) = "active"
+							return nil
+						}}
+					case strings.Contains(query, "-- name: GetProjectMemberRole "):
+						if !tc.granteeInProject {
+							return funcRow{scan: func(...any) error { return pgx.ErrNoRows }}
+						}
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = authz.ProjectMember
+							return nil
+						}}
+					default:
+						t.Fatalf("unexpected query: %s", query)
+						return nil
+					}
+				},
+				exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+					if strings.Contains(query, "-- name: CreateGatewayTicket ") {
+						createdTicket = true
+					}
+					return pgconn.NewCommandTag("OK"), nil
+				},
+			})
+			svc := &InstanceService{
+				store: instanceErrorStore{q: q},
+				clock: fixedClock(now),
+				audit: audit.NewRecorder(fixedClock(now)),
+			}
+			ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: tc.callerID, SessionID: "ses_1"})
+			ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: tc.tenantRole})
+			got, err := svc.IssueGatewayTicket(ctx, "ins_1")
+			if tc.wantCode != "" {
+				if err == nil || errs.From(err).Code != tc.wantCode {
+					t.Fatalf("IssueGatewayTicket() err = %v, want %s", err, tc.wantCode)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("IssueGatewayTicket() err = %v", err)
+			}
+			if !createdTicket || !strings.HasPrefix(got.Ticket, GatewayTicketPrefix) {
+				t.Fatalf("unexpected ticket result: created=%v ticket=%q", createdTicket, got.Ticket)
 			}
 		})
 	}

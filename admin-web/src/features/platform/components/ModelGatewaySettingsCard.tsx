@@ -178,6 +178,13 @@ function SettingsForm({ settings }: { settings: Settings }) {
               </Field>
             );
           })}
+          {value.new_tenant_allow_model_virtual_keys ? (
+            <Alert data-testid="platform-virtual-keys-relay-warning">
+              <AlertDescription className="text-xs">
+                {t("settings:security.modelVirtualKeysLocalRelayWarning")}
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <Field>
             <div className="flex items-center gap-1.5">
               <FieldLabel>{t("gatewaySwitches:platformSettings.effortRounding")}</FieldLabel>

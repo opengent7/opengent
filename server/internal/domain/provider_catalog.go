@@ -47,6 +47,8 @@ type ProviderDefinition struct {
 	WrapperPath           string
 	LockFields            []string
 	SupportsPersonalLogin bool
+	// GVisorSupported 标记该驱动在强制 gVisor（L2+）的平台资源池上是否兼容（PRD §8.6.2 / §18.1）。
+	GVisorSupported bool
 }
 
 var (
@@ -78,6 +80,7 @@ var (
 				"environment.ANTHROPIC_API_KEY",
 			},
 			SupportsPersonalLogin: true,
+			GVisorSupported:       true,
 		},
 		{
 			Driver:                ProviderDriverCodex,
@@ -99,6 +102,7 @@ var (
 				"environment.OPENAI_BASE_URL",
 			},
 			SupportsPersonalLogin: true,
+			GVisorSupported:       true,
 		},
 		{
 			Driver:                ProviderDriverOpenCode,
@@ -117,6 +121,7 @@ var (
 				"environment.OPENGENT_OPENCODE_API_KEY",
 			},
 			SupportsPersonalLogin: true,
+			GVisorSupported:       true,
 		},
 		{
 			Driver:                ProviderDriverPi,
@@ -134,6 +139,7 @@ var (
 				"environment.OPENGENT_PI_API_KEY",
 			},
 			SupportsPersonalLogin: true,
+			GVisorSupported:       true,
 		},
 		{
 			Driver:                ProviderDriverACPRegistry,
@@ -153,6 +159,7 @@ var (
 				"config.allowRegistryFetch",
 			},
 			SupportsPersonalLogin: false,
+			GVisorSupported:       true,
 		},
 		{
 			Driver:                ProviderDriverAntigravity,
@@ -251,6 +258,23 @@ func LookupProviderDefinition(driver string) (ProviderDefinition, bool) {
 		}
 	}
 	return ProviderDefinition{}, false
+}
+
+// ProviderSupportsGVisor 返回该驱动是否兼容平台资源池强制 gVisor 沙箱（PRD §8.6.2 / §18.1）。
+func ProviderSupportsGVisor(driver string) bool {
+	def, ok := LookupProviderDefinition(driver)
+	return ok && def.GVisorSupported
+}
+
+// GVisorUnsupportedDrivers 返回在平台资源池强制 gVisor 沙箱上自动禁用的驱动列表。
+func GVisorUnsupportedDrivers() []string {
+	var out []string
+	for _, d := range providerCatalog {
+		if !d.GVisorSupported {
+			out = append(out, d.Driver)
+		}
+	}
+	return out
 }
 
 // ProviderDriverForAgentKey 将旧版 agent_key 映射到统一的 (driver, acpKey)。

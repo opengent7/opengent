@@ -79,7 +79,7 @@ var poolTenantOperations = map[string]bool{
 // 由业务层自行审计或只读/匿名限流（防刷写审计表）的公开接口，HTTP 层不补记失败审计。
 var selfAudited = map[string]bool{
 	"Login": true, "RefreshToken": true, "Logout": true, "ExchangeNativeAuthorization": true,
-	"PreviewInvitation": true, "GetOIDCVerificationInfo": true,
+	"PreviewInvitation": true, "GetOIDCVerificationInfo": true, "CompleteOIDCLogin": true,
 	"AcceptInvitation": true, "VerifyOIDCEmail": true, "Signup": true, "VerifySignup": true,
 	"RenderCustomImageSpec": true, "EvaluateModelGatewayPolicies": true,
 	"PreviewDeleteInstances": true, "SimulateModelGatewayRouting": true,

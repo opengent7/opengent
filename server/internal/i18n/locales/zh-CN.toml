@@ -247,6 +247,8 @@ other = "订阅登录会话已过期，请重新发起登录"
 other = "上游当前不支持或未启用设备码登录，可改用浏览器回调 URL 登录"
 [error.UPSTREAM_ACCOUNT_REVOKED]
 other = "上游订阅账户授权已失效或被吊销，请重新登录恢复"
+[error.SESSION_CHANGED]
+other = "当前浏览器的登录会话已切换为其他登录，请刷新页面以同步当前账号"
 
 [mail.sso_verification.subject]
 other = "验证 OpenGent 单点登录身份"
@@ -585,3 +587,8 @@ other = "组织更新了 MCP 或能力环境变量配置。请手动重启实例
 other = "实例「{{.Instance}}」的 Runtime 版本暂不支持 Gateway 代理型 MCP"
 [notification.mcp_gateway_unsupported.body]
 other = "实例「{{.Instance}}」当前运行的旧版 Runtime 尚不支持 Gateway 代理型远程 MCP（已跳过：{{.Servers}}），未下发明文凭据。请升级实例 Runtime 版本后启用。"
+
+[notification.personal_subscription_scrubbed.title]
+other = "实例「{{.Instance}}」检测到未允许的个人订阅凭据并已清除"
+[notification.personal_subscription_scrubbed.body]
+other = "实例「{{.Instance}}」检测到不在平台/租户允许范围内的个人订阅凭据文件（{{.Files}}），系统已自动清除并写入审计日志。"

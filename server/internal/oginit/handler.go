@@ -319,27 +319,36 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		s.setWarmState("", 0)
-		if err := s.migrateSubscriptionState(ctx, personalLoginDrivers); err != nil {
-			return fail(err)
+		scrubbed, err := s.migrateSubscriptionState(ctx, personalLoginDrivers)
+		if err != nil {
+			response := fail(err)
+			response.ScrubbedSubscriptions = scrubbed
+			return response
 		}
 		s.setPersonalLoginDrivers(personalLoginDrivers)
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
-			return fail(err)
+			response := fail(err)
+			response.ScrubbedSubscriptions = scrubbed
+			return response
 		}
 		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
-			return fail(err)
+			response := fail(err)
+			response.ScrubbedSubscriptions = scrubbed
+			return response
 		}
 		// 适配器安装失败不阻止 T3 启动；协议、配置与执行错误仍阻止实例就绪。
 		report, syncErr := s.syncCapabilities(ctx, req.Capabilities)
 		var applyErr *CapabilityApplyError
 		if syncErr != nil && !errors.As(syncErr, &applyErr) {
 			response := fail(syncErr)
-			response.Warnings, response.Removed = report.Warnings, report.Removed
+			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, report.Removed, scrubbed
 			return response
 		}
 		if len(req.ManagedPolicy) > 0 {
 			if err := writeManagedPolicyFile(s.ManagedPolicyPath, req.ManagedPolicy); err != nil {
-				return fail(err)
+				response := fail(err)
+				response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, report.Removed, scrubbed
+				return response
 			}
 		}
 		s.drain.ResetForRun("")
@@ -347,7 +356,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
 			s.appliedPlan = ""
 			response := fail(err)
-			response.Warnings, response.Removed = report.Warnings, report.Removed
+			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, report.Removed, scrubbed
 			return response
 		}
 		s.drain.ResetForRun(runOpID)
@@ -363,7 +372,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			s.Logger.Warn("runtime started with capability failures", "failures", len(applyErr.Failures))
 		}
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
-		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed}
+		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed, ScrubbedSubscriptions: scrubbed}
 	case OpSyncCapabilities:
 		if len(req.Capabilities) == 0 {
 			return fail(errors.New("capabilities are required"))
@@ -411,11 +420,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		defer s.applyMu.Unlock()
 		s.setWarmState("", 0)
 		s.setPersonalLoginDrivers(allowed)
-		if err := s.migrateSubscriptionState(ctx, allowed); err != nil {
-			return fail(err)
+		scrubbed, err := s.migrateSubscriptionState(ctx, allowed)
+		if err != nil {
+			response := fail(err)
+			response.ScrubbedSubscriptions = scrubbed
+			return response
 		}
-		s.Logger.Info("personal login allowlist synced", "drivers", len(allowed))
-		return Response{OK: true}
+		s.Logger.Info("personal login allowlist synced", "drivers", len(allowed), "scrubbed", len(scrubbed))
+		return Response{OK: true, ScrubbedSubscriptions: scrubbed}
 	case OpSelfCheck:
 		checks, err := s.Agent.SelfCheck(ctx)
 		if err != nil {
@@ -593,21 +605,25 @@ func (s *Server) managedPolicyAvailable() bool {
 }
 
 // 有残留订阅凭据时先停 T3 防写回，删除失败保持停机；无残留则空操作。
-func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []string) error {
+// 即使部分删除失败也返回已删除的脱敏路径，确保控制面不漏记审计。
+func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []string) ([]string, error) {
 	found, err := s.Agent.ScrubSubscriptions(ctx, true, allowDrivers)
 	if err != nil {
-		return fmt.Errorf("check personal subscription credentials: %w", err)
+		return nil, fmt.Errorf("check personal subscription credentials: %w", err)
 	}
 	if len(found) == 0 {
-		return nil
+		return nil, nil
 	}
 	s.Runtime.Stop()
 	removed, err := s.Agent.ScrubSubscriptions(ctx, false, allowDrivers)
-	if err != nil {
-		return fmt.Errorf("remove personal subscription credentials: %w", err)
+	removed = SanitizeScrubbedSubscriptionPaths(removed)
+	if len(removed) > 0 {
+		s.Logger.Warn("removed personal subscription credentials before starting the runtime", "files", removed)
 	}
-	s.Logger.Warn("removed personal subscription credentials before starting the runtime", "files", removed)
-	return nil
+	if err != nil {
+		return removed, fmt.Errorf("remove personal subscription credentials: %w", err)
+	}
+	return removed, nil
 }
 
 // 须持 applyMu：返回 true 表示已有更新版本不得再改状态；同版本允许重试，0 仅在未收过版本时兼容。

@@ -33,8 +33,17 @@ func TestNormalizeCLIOverride(t *testing.T) {
 			"linux-x64": {URL: "https://storage.googleapis.com/antigravity-public/agy.tar.gz", SHA256: sha, Command: "bin/agy"},
 		},
 	})
-	if err != nil || spec.Key != "antigravity" || spec.Bin != "agy" || len(pkgs.Binary) != 1 {
+	if err != nil || spec.Key != "antigravity" || spec.Bin != "agy" || spec.Manifest != "antigravity" || len(pkgs.Binary) != 1 {
 		t.Fatalf("antigravity binary override failed: spec=%+v pkgs=%+v err=%v", spec, pkgs, err)
+	}
+	sha512Hex := strings.Repeat("b", 128)
+	spec, pkgs, err = NormalizeCLIOverride(ProviderDriverAntigravity, "1.5.28", AgentPackages{
+		Binary: map[string]BinaryPackage{
+			"linux-x64": {URL: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-1/linux-x64/cli_linux_x64.tar.gz", SHA512: sha512Hex, Command: "antigravity"},
+		},
+	})
+	if err != nil || pkgs.Binary["linux-x64"].SHA512 != sha512Hex || pkgs.Binary["linux-x64"].SHA256 != "" {
+		t.Fatalf("antigravity sha512 binary override failed: spec=%+v pkgs=%+v err=%v", spec, pkgs, err)
 	}
 
 	// Wrong npm package name rejected.

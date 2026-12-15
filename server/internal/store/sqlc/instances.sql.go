@@ -1038,6 +1038,58 @@ func (q *Queries) GetInstance(ctx context.Context, arg GetInstanceParams) (Agent
 	return i, err
 }
 
+const getInstanceAccessRow = `-- name: GetInstanceAccessRow :one
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.state, i.node_id, i.environment_id_status,
+       t.status AS tenant_status,
+       p.status AS project_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.tenant_id = $1 AND i.id = $2 AND i.state <> 'purged'
+`
+
+type GetInstanceAccessRowParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetInstanceAccessRowRow struct {
+	ID                  string
+	TenantID            string
+	ProjectID           string
+	OwnerID             string
+	State               string
+	NodeID              pgtype.Text
+	EnvironmentIDStatus string
+	TenantStatus        string
+	ProjectStatus       string
+	MembershipStatus    string
+	OwnerInProject      bool
+}
+
+func (q *Queries) GetInstanceAccessRow(ctx context.Context, arg GetInstanceAccessRowParams) (GetInstanceAccessRowRow, error) {
+	row := q.db.QueryRow(ctx, getInstanceAccessRow, arg.TenantID, arg.ID)
+	var i GetInstanceAccessRowRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.State,
+		&i.NodeID,
+		&i.EnvironmentIDStatus,
+		&i.TenantStatus,
+		&i.ProjectStatus,
+		&i.MembershipStatus,
+		&i.OwnerInProject,
+	)
+	return i, err
+}
+
 const getInstanceAnyState = `-- name: GetInstanceAnyState :one
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions FROM agent_instances WHERE tenant_id = $1 AND id = $2
 `

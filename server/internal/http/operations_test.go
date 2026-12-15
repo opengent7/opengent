@@ -134,6 +134,7 @@ func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 		"ExchangeNativeAuthorization":  "service audits native PKCE token exchange directly",
 		"PreviewInvitation":            "read-like anonymous invitation preview",
 		"GetOIDCVerificationInfo":      "read-like anonymous OIDC verification info",
+		"CompleteOIDCLogin":            "service audits SSO v2 login completion and failures directly",
 		"AcceptInvitation":             "service audits invitation acceptance directly",
 		"VerifyOIDCEmail":              "service audits OIDC email verification directly",
 		"Signup":                       "service audits public signup with rate-limit protection",

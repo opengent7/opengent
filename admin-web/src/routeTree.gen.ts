@@ -20,6 +20,7 @@ import { Route as AppPlatformRouteImport } from './routes/_app/platform'
 import { Route as BreakGlassGrantIdRouteImport } from './routes/break-glass/$grantId'
 import { Route as SignupIndexRouteImport } from './routes/signup/index'
 import { Route as SignupVerifyRouteImport } from './routes/signup/verify'
+import { Route as SsoCompleteRouteImport } from './routes/sso/complete'
 import { Route as SsoVerifyRouteImport } from './routes/sso/verify'
 import { Route as AppAccountApiTokensRouteImport } from './routes/_app/account/api-tokens'
 import { Route as AppAccountLlmUsageRouteImport } from './routes/_app/account/llm-usage'
@@ -140,6 +141,11 @@ const SignupIndexRoute = SignupIndexRouteImport.update({
 const SignupVerifyRoute = SignupVerifyRouteImport.update({
   id: '/signup/verify',
   path: '/signup/verify',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SsoCompleteRoute = SsoCompleteRouteImport.update({
+  id: '/sso/complete',
+  path: '/sso/complete',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SsoVerifyRoute = SsoVerifyRouteImport.update({
@@ -524,6 +530,7 @@ export interface FileRoutesByFullPath {
   '/platform': typeof AppPlatformRouteWithChildren
   '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
   '/signup/verify': typeof SignupVerifyRoute
+  '/sso/complete': typeof SsoCompleteRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/signup/': typeof SignupIndexRoute
   '/account/api-tokens': typeof AppAccountApiTokensRoute
@@ -601,6 +608,7 @@ export interface FileRoutesByTo {
   '/no-access': typeof NoAccessRoute
   '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
   '/signup/verify': typeof SignupVerifyRoute
+  '/sso/complete': typeof SsoCompleteRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/': typeof AppIndexRoute
   '/signup': typeof SignupIndexRoute
@@ -674,6 +682,7 @@ export interface FileRoutesById {
   '/_app/platform': typeof AppPlatformRouteWithChildren
   '/break-glass/$grantId': typeof BreakGlassGrantIdRoute
   '/signup/verify': typeof SignupVerifyRoute
+  '/sso/complete': typeof SsoCompleteRoute
   '/sso/verify': typeof SsoVerifyRoute
   '/_app/': typeof AppIndexRoute
   '/signup/': typeof SignupIndexRoute
@@ -756,6 +765,7 @@ export interface FileRouteTypes {
     | '/platform'
     | '/break-glass/$grantId'
     | '/signup/verify'
+    | '/sso/complete'
     | '/sso/verify'
     | '/signup/'
     | '/account/api-tokens'
@@ -833,6 +843,7 @@ export interface FileRouteTypes {
     | '/no-access'
     | '/break-glass/$grantId'
     | '/signup/verify'
+    | '/sso/complete'
     | '/sso/verify'
     | '/'
     | '/signup'
@@ -905,6 +916,7 @@ export interface FileRouteTypes {
     | '/_app/platform'
     | '/break-glass/$grantId'
     | '/signup/verify'
+    | '/sso/complete'
     | '/sso/verify'
     | '/_app/'
     | '/signup/'
@@ -985,6 +997,7 @@ export interface RootRouteChildren {
   NoAccessRoute: typeof NoAccessRoute
   BreakGlassGrantIdRoute: typeof BreakGlassGrantIdRoute
   SignupVerifyRoute: typeof SignupVerifyRoute
+  SsoCompleteRoute: typeof SsoCompleteRoute
   SsoVerifyRoute: typeof SsoVerifyRoute
   SignupIndexRoute: typeof SignupIndexRoute
 }
@@ -1066,6 +1079,13 @@ declare module '@tanstack/react-router' {
       path: '/signup/verify'
       fullPath: '/signup/verify'
       preLoaderRoute: typeof SignupVerifyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sso/complete': {
+      id: '/sso/complete'
+      path: '/sso/complete'
+      fullPath: '/sso/complete'
+      preLoaderRoute: typeof SsoCompleteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sso/verify': {
@@ -1811,6 +1831,7 @@ const rootRouteChildren: RootRouteChildren = {
   NoAccessRoute: NoAccessRoute,
   BreakGlassGrantIdRoute: BreakGlassGrantIdRoute,
   SignupVerifyRoute: SignupVerifyRoute,
+  SsoCompleteRoute: SsoCompleteRoute,
   SsoVerifyRoute: SsoVerifyRoute,
   SignupIndexRoute: SignupIndexRoute,
 }

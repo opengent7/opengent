@@ -116,8 +116,8 @@ func (s *CatalogService) UpdateAgent(ctx context.Context, ref string, in AgentUp
 				}
 				return invalidArgument(field, err)
 			}
-			if next.AutoDiscover && agentNPMPackageOf(a) == "" {
-				return invalidArgument("version_policy.auto_discover", errors.New("auto_discover requires an npm package source"))
+			if next.AutoDiscover && !agentSupportsUpstreamSync(a) {
+				return invalidArgument("version_policy.auto_discover", errors.New("auto_discover requires a supported upstream source (npm package or release manifest)"))
 			}
 			arg.VersionPolicy = next.JSON()
 			changed["version_policy"] = next
@@ -186,7 +186,9 @@ func (s *CatalogService) CreateAgentVersion(ctx context.Context, ref string, in 
 		if err != nil {
 			return err
 		}
-		pkgs, err := domain.NormalizeAgentPackagesForSource(a.Kind, agentNPMPackageOf(a), version, in.Packages)
+		npmPkg := agentNPMPackageOf(a)
+		binaryOnly := a.Kind == domain.AgentKindBuiltin && npmPkg == ""
+		pkgs, err := domain.NormalizeAgentPackagesForDefinition(a.Kind, npmPkg, binaryOnly, version, in.Packages)
 		if err != nil {
 			return invalidArgument("packages", err)
 		}

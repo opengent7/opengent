@@ -161,6 +161,7 @@ from ._models import (
     InstanceClass,
     InstanceClassInput,
     InstanceClassList,
+    InstanceContentAccess,
     InstanceDeletePreviewResponse,
     InstanceEventList,
     InstanceIde,
@@ -302,6 +303,7 @@ from ._models import (
     NativeTokenRequest,
     Node,
     NotificationList,
+    OIDCCompleteRequest,
     OIDCVerificationInfo,
     OIDCVerificationResponse,
     OIDCVerificationTokenRequest,
@@ -982,6 +984,18 @@ class AuthResource:
 
     def __init__(self, c: Client) -> None:
         self._c = c
+
+    def complete_oidc_login(
+        self, *, body: OIDCCompleteRequest, field_host_og_sso: Unset | str = UNSET
+    ) -> OIDCVerificationResponse:
+        """completeOIDCLogin (POST /auth/oidc:complete)."""
+        return self._c._call(
+            "POST",
+            "/auth/oidc:complete",
+            OIDCVerificationResponse,
+            cookies={"__Host-og_sso": field_host_og_sso},
+            body=body,
+        )
 
     def create_native_authorization(self, *, body: NativeAuthorizationRequest) -> NativeAuthorization:
         """createNativeAuthorization (POST /auth/native/authorizations)."""
@@ -1748,6 +1762,10 @@ class InstancesResource:
     def get_agent_versions(self, instance: str) -> InstanceAgentVersionChoice:
         """getInstanceAgentVersions (GET /instances/{instance}/agent-versions)."""
         return self._c._call("GET", f"/instances/{_q(instance)}/agent-versions", InstanceAgentVersionChoice)
+
+    def get_content_access(self, instance: str) -> InstanceContentAccess:
+        """getInstanceContentAccess (GET /instances/{instance}/content-access)."""
+        return self._c._call("GET", f"/instances/{_q(instance)}/content-access", InstanceContentAccess)
 
     def get_logs(self, instance: str, *, tail: Unset | int = 200) -> InstanceLogs:
         """getInstanceLogs (GET /instances/{instance}/logs)."""
@@ -5580,6 +5598,18 @@ class AsyncAuthResource:
     def __init__(self, c: AsyncClient) -> None:
         self._c = c
 
+    async def complete_oidc_login(
+        self, *, body: OIDCCompleteRequest, field_host_og_sso: Unset | str = UNSET
+    ) -> OIDCVerificationResponse:
+        """completeOIDCLogin (POST /auth/oidc:complete)."""
+        return await self._c._call(
+            "POST",
+            "/auth/oidc:complete",
+            OIDCVerificationResponse,
+            cookies={"__Host-og_sso": field_host_og_sso},
+            body=body,
+        )
+
     async def create_native_authorization(self, *, body: NativeAuthorizationRequest) -> NativeAuthorization:
         """createNativeAuthorization (POST /auth/native/authorizations)."""
         return await self._c._call("POST", "/auth/native/authorizations", NativeAuthorization, body=body)
@@ -6359,6 +6389,10 @@ class AsyncInstancesResource:
     async def get_agent_versions(self, instance: str) -> InstanceAgentVersionChoice:
         """getInstanceAgentVersions (GET /instances/{instance}/agent-versions)."""
         return await self._c._call("GET", f"/instances/{_q(instance)}/agent-versions", InstanceAgentVersionChoice)
+
+    async def get_content_access(self, instance: str) -> InstanceContentAccess:
+        """getInstanceContentAccess (GET /instances/{instance}/content-access)."""
+        return await self._c._call("GET", f"/instances/{_q(instance)}/content-access", InstanceContentAccess)
 
     async def get_logs(self, instance: str, *, tail: Unset | int = 200) -> InstanceLogs:
         """getInstanceLogs (GET /instances/{instance}/logs)."""
@@ -9779,6 +9813,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "login": ("POST", "/auth/login"),
     "getOIDCVerificationInfo": ("POST", "/auth/oidc:verification-info"),
     "verifyOIDCEmail": ("POST", "/auth/oidc:verify"),
+    "completeOIDCLogin": ("POST", "/auth/oidc:complete"),
     "refreshToken": ("POST", "/auth/refresh"),
     "logout": ("POST", "/auth/logout"),
     "getMe": ("GET", "/me"),
@@ -9979,6 +10014,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "getInstanceAgentVersions": ("GET", "/instances/{instance}/agent-versions"),
     "setInstanceAgentVersions": ("PUT", "/instances/{instance}/agent-versions"),
     "upgradeInstanceAgentVersions": ("POST", "/instances/{instance}/agent-versions:upgrade"),
+    "getInstanceContentAccess": ("GET", "/instances/{instance}/content-access"),
     "createGatewayTicket": ("POST", "/instances/{instance}/gateway-tickets"),
     "openInstancePreview": ("POST", "/instances/{instance}/previews"),
     "listOperations": ("GET", "/operations"),

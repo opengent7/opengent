@@ -29,6 +29,10 @@ export type ClientOptions = {
   onTokens?: (tokens: Tokens) => void;
   /** 刷新失败（会话已失效）时回调。 */
   onSessionExpired?: () => void;
+  /** 跨标签页或外部切换了同源会话（409 SESSION_CHANGED 或 (sub, sid) 漂移）时回调；未提供时回退到 onSessionExpired。 */
+  onSessionChanged?: () => void;
+  /** 浏览器跨标签页互斥锁（如 navigator.locks("opengent:platform-refresh")），包裹 SDK 内部 401 自动刷新。 */
+  withRefreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   /** 自定义 fetch（测试或特殊运行环境）。 */
   fetch?: typeof fetch;
   /**
@@ -112,21 +116,25 @@ const sleep = (ms: number, signal?: AbortSignal | null) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-/** 内部状态：令牌、租户与底层 fetch，供封装层（分页、等待、事件流）共用。 */
-/** 从无签名校验的 JWT payload 读取 sub，仅用于同会话主体防串号；真实鉴权完全由服务端负责。 */
-function jwtSubject(token: string | undefined): string | undefined {
-  if (!token) return undefined;
+/** JWT payload 中的主体与会话族标识（无签名校验，仅用于客户端防串号；真实鉴权完全由服务端负责）。 */
+export type JwtIdentity = { sub?: string; sid?: string };
+
+/** 从无签名校验的 JWT payload 读取 (sub, sid)，仅用于同会话防串号。 */
+export function jwtIdentity(token: string | undefined): JwtIdentity {
+  if (!token) return {};
   const parts = token.split(".");
-  if (parts.length !== 3 || !parts[1]) return undefined;
+  if (parts.length !== 3 || !parts[1]) return {};
   try {
     const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
     const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
     const jsonStr = new TextDecoder().decode(bytes);
-    const payload = JSON.parse(jsonStr) as { sub?: unknown };
-    return typeof payload.sub === "string" && payload.sub.length > 0 ? payload.sub : undefined;
+    const payload = JSON.parse(jsonStr) as { sub?: unknown; sid?: unknown };
+    const sub = typeof payload.sub === "string" && payload.sub.length > 0 ? payload.sub : undefined;
+    const sid = typeof payload.sid === "string" && payload.sid.length > 0 ? payload.sid : undefined;
+    return { sub, sid };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -134,6 +142,7 @@ export class Session {
   private static readonly COOKIE_LOCK_HEADER = "X-OpenGent-Internal-Cookie-Lock";
   private _accessToken?: string;
   private _subject?: string;
+  private _sid?: string;
   refreshToken?: string;
   private tokenEpoch = 0;
   private refreshing?: Promise<boolean>;
@@ -150,7 +159,9 @@ export class Session {
       throw new Error("OpenGent baseUrl is required (option baseUrl or OPENGENT_BASE_URL)");
     this.baseUrl = base.replace(/\/+$/, "");
     this._accessToken = options.accessToken ?? options.apiKey ?? env("OPENGENT_API_KEY");
-    this._subject = jwtSubject(this._accessToken);
+    const id = jwtIdentity(this._accessToken);
+    this._subject = id.sub;
+    this._sid = id.sid;
     this.refreshToken = options.refreshToken;
     const f = options.fetch ?? globalThis.fetch;
     this.fetch = (input, init) => f(input, init);
@@ -160,9 +171,19 @@ export class Session {
     return this._accessToken;
   }
 
+  get subject(): string | undefined {
+    return this._subject;
+  }
+
+  get sessionId(): string | undefined {
+    return this._sid;
+  }
+
   set accessToken(value: string | undefined) {
     this._accessToken = value;
-    this._subject = jwtSubject(value);
+    const id = jwtIdentity(value);
+    this._subject = id.sub;
+    this._sid = id.sid;
     if (value === undefined) this.refreshToken = undefined;
     this.invalidateSession();
   }
@@ -340,6 +361,7 @@ export class Session {
     if (!(await this.refresh(used, sendEpoch))) return res;
     if (this.tokenEpoch !== sendEpoch) return res;
     const refreshedToken = this._accessToken;
+    if (!this.identityMatches(used, refreshedToken)) return res;
     void res.body?.cancel().catch(() => undefined);
     spare.headers.delete("Authorization");
     return this.withRetry(
@@ -409,73 +431,134 @@ export class Session {
     }
   }
 
+  private identityMatches(previousToken: string | undefined, nextToken: string | undefined): boolean {
+    const prev = jwtIdentity(previousToken);
+    const expectedSub = prev.sub ?? this._subject;
+    const expectedSid = prev.sid ?? this._sid;
+    const next = jwtIdentity(nextToken);
+    if (expectedSub !== undefined && next.sub !== expectedSub) return false;
+    if (expectedSid !== undefined && next.sid !== expectedSid) return false;
+    return true;
+  }
+
+  private clearAndNotifySessionChanged(): void {
+    this._accessToken = undefined;
+    this._subject = undefined;
+    this._sid = undefined;
+    this.refreshToken = undefined;
+    this.tokenEpoch += 1;
+    if (this.options.onSessionChanged) {
+      this.options.onSessionChanged();
+    } else {
+      this.options.onSessionExpired?.();
+    }
+  }
+
   // 并发 401 共用单次刷新，且与显式认证请求共用 authCookieQueue 串行化 Set-Cookie；
-  // 若会话已被外部清空/切换（tokenEpoch 变化）或跨标签页 Cookie 切换到不同用户主体（JWT sub 变化），
-  // 则绝不以新账号身份重放原账号请求，立即中止并按会话失效处理。
+  // 若会话已被外部清空/切换（tokenEpoch 变化）、服务端返回 409 SESSION_CHANGED 或跨标签页 Cookie 切换到不同 (sub, sid)，
+  // 则绝不以新会话身份重放原请求，立即中止并触发 onSessionChanged / onSessionExpired。
   private refresh(used: string | undefined, reqEpoch: number): Promise<boolean> {
     if (this.tokenEpoch !== reqEpoch) return Promise.resolve(false);
-    if (this._accessToken && this._accessToken !== used) return Promise.resolve(true);
-    const expectedSub = jwtSubject(used) ?? this._subject;
+    const usedId = jwtIdentity(used);
+    const expectedSub = usedId.sub ?? this._subject;
+    const expectedSid = usedId.sid ?? this._sid;
+    const matchesExpected = (candidate: string | undefined): boolean => {
+      const next = jwtIdentity(candidate);
+      if (expectedSub !== undefined && next.sub !== expectedSub) return false;
+      if (expectedSid !== undefined && next.sid !== expectedSid) return false;
+      return true;
+    };
+    if (this._accessToken && this._accessToken !== used) {
+      if (!matchesExpected(this._accessToken)) {
+        this.clearAndNotifySessionChanged();
+        return Promise.resolve(false);
+      }
+      return Promise.resolve(true);
+    }
     if (!this.refreshing) {
-      const p = this.runCookieAuth(async () => {
-        if (this.tokenEpoch !== reqEpoch) return false;
-        if (this._accessToken && this._accessToken !== used) return true;
-        const ac = new AbortController();
-        this.refreshAbort = ac;
-        try {
-          const body = this.refreshToken
-            ? JSON.stringify({ refresh_token: this.refreshToken })
-            : "{}";
-          const res = await this.fetch(
-            new Request(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body,
-              credentials: this.options.credentials,
-              signal: ac.signal,
-            }),
-          );
-          if (this.tokenEpoch !== reqEpoch) {
-            void res.body?.cancel().catch(() => undefined);
-            return false;
-          }
-          if (!res.ok) {
-            void res.body?.cancel().catch(() => undefined);
-            if (res.status === 401 || res.status === 403) {
-              this._accessToken = undefined;
-              this._subject = undefined;
-              this.refreshToken = undefined;
-              this.tokenEpoch += 1;
-              this.options.onSessionExpired?.();
-            }
-            return false;
-          }
-          const t = (await res.json()) as { access_token: string; refresh_token?: string };
+      const runWithLock = this.options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      const p = this.runCookieAuth(() =>
+        runWithLock(async () => {
           if (this.tokenEpoch !== reqEpoch) return false;
-          const nextSub = jwtSubject(t.access_token);
-          if (expectedSub !== undefined && nextSub !== expectedSub) {
-            this._accessToken = undefined;
-            this._subject = undefined;
-            this.refreshToken = undefined;
-            this.tokenEpoch += 1;
-            this.options.onSessionExpired?.();
-            return false;
+          if (this._accessToken && this._accessToken !== used) {
+            if (!matchesExpected(this._accessToken)) {
+              this.clearAndNotifySessionChanged();
+              return false;
+            }
+            return true;
           }
-          this._accessToken = t.access_token;
-          this._subject = nextSub;
-          if (t.refresh_token) this.refreshToken = t.refresh_token;
-          this.options.onTokens?.({
-            accessToken: t.access_token,
-            refreshToken: t.refresh_token,
-          });
-          return true;
-        } catch (err) {
-          if (ac.signal.aborted || this.tokenEpoch !== reqEpoch) return false;
-          throw err;
-        } finally {
-          if (this.refreshAbort === ac) this.refreshAbort = undefined;
-        }
-      }).finally(() => {
+          const ac = new AbortController();
+          this.refreshAbort = ac;
+          try {
+            const payload: Record<string, string> = {};
+            if (this.refreshToken) payload.refresh_token = this.refreshToken;
+            if (expectedSid) payload.expected_sid = expectedSid;
+            const body = JSON.stringify(payload);
+            const res = await this.fetch(
+              new Request(`${this.baseUrl}${API_PREFIX}/auth/refresh`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body,
+                credentials: this.options.credentials,
+                signal: ac.signal,
+              }),
+            );
+            if (this.tokenEpoch !== reqEpoch) {
+              void res.body?.cancel().catch(() => undefined);
+              return false;
+            }
+            if (!res.ok) {
+              let errorCode: string | undefined;
+              if (res.status === 409) {
+                try {
+                  const errBody = (await res.clone().json()) as { error?: { code?: unknown } };
+                  if (typeof errBody?.error?.code === "string") errorCode = errBody.error.code;
+                } catch {
+                  // ignore non-JSON error body
+                }
+              }
+              void res.body?.cancel().catch(() => undefined);
+              if (res.status === 409 && errorCode === "SESSION_CHANGED") {
+                this.clearAndNotifySessionChanged();
+                return false;
+              }
+              if (res.status === 401 || res.status === 403) {
+                this._accessToken = undefined;
+                this._subject = undefined;
+                this._sid = undefined;
+                this.refreshToken = undefined;
+                this.tokenEpoch += 1;
+                this.options.onSessionExpired?.();
+              }
+              return false;
+            }
+            const t = (await res.json()) as { access_token: string; refresh_token?: string };
+            if (this.tokenEpoch !== reqEpoch) return false;
+            const nextId = jwtIdentity(t.access_token);
+            if (
+              (expectedSub !== undefined && nextId.sub !== expectedSub) ||
+              (expectedSid !== undefined && nextId.sid !== expectedSid)
+            ) {
+              this.clearAndNotifySessionChanged();
+              return false;
+            }
+            this._accessToken = t.access_token;
+            this._subject = nextId.sub;
+            this._sid = nextId.sid;
+            if (t.refresh_token) this.refreshToken = t.refresh_token;
+            this.options.onTokens?.({
+              accessToken: t.access_token,
+              refreshToken: t.refresh_token,
+            });
+            return true;
+          } catch (err) {
+            if (ac.signal.aborted || this.tokenEpoch !== reqEpoch) return false;
+            throw err;
+          } finally {
+            if (this.refreshAbort === ac) this.refreshAbort = undefined;
+          }
+        }),
+      ).finally(() => {
         if (this.refreshing === p) this.refreshing = undefined;
       });
       this.refreshing = p;

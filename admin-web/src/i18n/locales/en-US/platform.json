@@ -210,6 +210,7 @@
     "allStatuses": "All statuses",
     "allChannels": "All channels",
     "preinstalledBadge": "Preinstalled",
+    "manifestBadge": "Official binary manifest",
     "preinstalledFromDefault": "Preinstalled in default Runtime ({runtime}): {version}",
     "preinstalledUnknownFromDefault": "Delivered by default Runtime ({runtime}); image has no CLI manifest",
     "preinstalledNoDefault": "Preinstalled and upgraded with the Runtime image (set a default Runtime version first)",
@@ -271,7 +272,8 @@
       "rangeHelp": "Supports >=, <, !=, ^, ~, ||. Leave blank for unrestricted; raising the lower bound forces older instances to upgrade on next start.",
       "autoDiscover": "Auto-discover upstream versions",
       "autoDiscoverHelp": "Checks the configured npm registry every 6 hours and registers matching versions along with linux-x64 / linux-arm64 platform dependency sha512 digests.",
-      "autoDiscoverUnsupported": "This agent has no npm package source (e.g. binary-only distribution); register versions manually.",
+      "autoDiscoverManifestHelp": "Checks the official binary release manifest every 6 hours and registers matching versions with verified linux-x64 / linux-arm64 download URLs and sha512 digests.",
+      "autoDiscoverUnsupported": "This agent has no configured upstream discovery source; register versions manually.",
       "autoPublish": "Auto-publish channel",
       "autoPublishModes": {
         "off": "Off (manual publish)",
@@ -287,7 +289,7 @@
       "syncNow": "Sync upstream now",
       "synced": "Sync complete: {discovered} discovered, {published} auto-published",
       "syncNone": "Up to date: no new matching versions found upstream",
-      "syncUnsupported": "Only available for npm-sourced agents"
+      "syncUnsupported": "No upstream sync source configured for this agent"
     },
     "preview": {
       "title": "Version resolution preview",
@@ -344,7 +346,7 @@
     "packages": {
       "distribution": "Distribution",
       "optionalToggle": "Attach Channel C package (for managed version delivery)",
-      "optionalToggleHelp": "Pin the npm spec and sha512 integrity (or binary URL and sha256) so instances in managed mode can install this version.",
+      "optionalToggleHelp": "Pin the npm spec and sha512 integrity (or binary URL and sha256 / sha512 digest) so instances in managed mode can install this version.",
       "platformCount": "{count} platform integrity pins",
       "npm": "npm package",
       "binary": "Binary",
@@ -354,6 +356,8 @@
       "url": "{platform} download URL",
       "sha256": "{platform} sha256",
       "sha256Placeholder": "64 lowercase hex characters",
+      "checksum": "{platform} checksum (SHA-256 / SHA-512)",
+      "checksumPlaceholder": "64-char SHA-256 or 128-char SHA-512 lowercase hex",
       "command": "{platform} command path",
       "errors": {
         "npmSpec": "The npm spec must be the agent's package plus this version, e.g. @qwen-code/qwen-code@0.5.0",
@@ -361,6 +365,8 @@
         "binaryEmpty": "Fill in the binary package for at least one platform",
         "binaryURL": "The download URL must be an absolute https URL",
         "sha256": "sha256 must be 64 lowercase hex characters",
+        "sha512": "sha512 must be 128 lowercase hex characters",
+        "checksum": "Checksum must be 64-char SHA-256 or 128-char SHA-512 lowercase hex",
         "command": "The command path must be relative to the archive"
       }
     },
@@ -734,6 +740,8 @@
   },
   "pool": {
     "connect": "Connect pool machine",
+    "gvisorCompatTitle": "Platform pool enforces gVisor (L2+) sandboxing",
+    "gvisorCompatDescription": "Only gVisor-compatible gateway/ACP agents (Claude Code, Codex, OpenCode, Pi, ACP) run on pool instances; incompatible account-only or desktop-daemon agents (Antigravity, Cursor, Kiro, FX, Muse) are automatically disabled on pool instances. Tenants that need them should use tenant-owned targets. SSH and L1-only nodes cannot join the pool.",
     "machines": {
       "title": "Pool machines",
       "description": "Machines connected in the reserved system tenant platform-pool. Only Docker and Kubernetes / K3s are supported.",

@@ -368,8 +368,8 @@ function AddCliOverrideDialog({
   const [npm, setNpm] = useState("");
   const [integrity, setIntegrity] = useState("");
   const [binary, setBinary] = useState<Record<BinaryPlatform, BinaryRow>>({
-    "linux-x64": { url: "", sha256: "", command: "" },
-    "linux-arm64": { url: "", sha256: "", command: "" },
+    "linux-x64": { url: "", checksum: "", command: "" },
+    "linux-arm64": { url: "", checksum: "", command: "" },
   });
 
   // 包名只对传入它的锁定驱动生效；其他情况不在前端猜测包名，交由后端 NormalizeCLIOverride 校验。
@@ -391,7 +391,8 @@ function AddCliOverrideDialog({
     effectiveDist === "npm"
       ? npm !== "" || integrity !== ""
       : BINARY_PLATFORMS.some(
-          (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+          (p) =>
+            binary[p].url !== "" || (binary[p].checksum ?? "") !== "" || binary[p].command !== "",
         );
   const pkgError = !pkgResult.ok && hasPkgInput ? pkgResult.error : undefined;
 
@@ -415,7 +416,7 @@ function AddCliOverrideDialog({
     npm !== "" ||
     integrity !== "" ||
     BINARY_PLATFORMS.some(
-      (p) => binary[p].url !== "" || binary[p].sha256 !== "" || binary[p].command !== "",
+      (p) => binary[p].url !== "" || (binary[p].checksum ?? "") !== "" || binary[p].command !== "",
     );
   const guard = useDirtyGuard({ dirty, blocked: create.isPending, onClose });
 
@@ -526,14 +527,14 @@ function AddCliOverrideDialog({
                     />
                     <Input
                       className="font-mono"
-                      placeholder={t("platform:agents.packages.sha256Placeholder")}
-                      aria-label={t("platform:agents.packages.sha256", { platform })}
-                      value={binary[platform].sha256}
-                      onChange={(e) => setRow(platform, "sha256", e.target.value)}
+                      placeholder={t("platform:agents.packages.checksumPlaceholder")}
+                      aria-label={t("platform:agents.packages.checksum", { platform })}
+                      value={binary[platform].checksum ?? ""}
+                      onChange={(e) => setRow(platform, "checksum", e.target.value)}
                     />
                     <Input
                       className="font-mono"
-                      placeholder="bin/cli"
+                      placeholder={driver === "antigravity" ? "antigravity" : "bin/cli"}
                       aria-label={t("platform:agents.packages.command", { platform })}
                       value={binary[platform].command}
                       onChange={(e) => setRow(platform, "command", e.target.value)}

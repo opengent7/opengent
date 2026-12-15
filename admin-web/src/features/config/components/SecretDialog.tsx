@@ -1,11 +1,13 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { InfoIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -153,6 +155,13 @@ export function SecretDialog({ tenant, scope, projectId, initial, onClose }: Sec
               </ToggleGroup>
               <FieldDescription>{t(`config:secrets.typeHelp.${type}`)}</FieldDescription>
             </Field>
+            {type === "env" || type === "file" ? (
+              <Alert data-testid="secret-direct-injection-warning">
+                <InfoIcon />
+                <AlertTitle>{t("config:secrets.directInjectionRiskTitle")}</AlertTitle>
+                <AlertDescription>{t("config:secrets.directInjectionRisk")}</AlertDescription>
+              </Alert>
+            ) : null}
             <Field data-invalid={Boolean(errors.name && name)}>
               <FieldLabel htmlFor="secret-name">{t("config:secrets.fields.name")}</FieldLabel>
               <Input id="secret-name" value={name} onChange={(e) => setName(e.target.value)} />

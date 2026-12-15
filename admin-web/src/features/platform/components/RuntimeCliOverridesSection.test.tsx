@@ -171,6 +171,9 @@ describe("RuntimeCliOverridesSection", () => {
     expect(within(dialog).getByText(/npm 规格必须是条目的包名/)).toBeVisible();
     unmount();
 
+    const createSpy = vi
+      .spyOn(api.platform, "createRuntimeCliOverride")
+      .mockResolvedValue({ id: "clo_agy" } as never);
     render(
       <QueryClientProvider client={client}>
         <RuntimeCliOverridesSection filterDriver="antigravity" npmPackage={null} />
@@ -180,5 +183,30 @@ describe("RuntimeCliOverridesSection", () => {
     dialog = await screen.findByRole("dialog");
     expect(within(dialog).queryByLabelText("npm 规格")).toBeNull();
     expect(within(dialog).getByText("该驱动仅支持二进制分发包。")).toBeVisible();
+
+    const sha512 = "b".repeat(128);
+    const url =
+      "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz";
+    await user.type(within(dialog).getByLabelText("版本"), "1.5.28");
+    await user.type(within(dialog).getByLabelText("linux-x64 下载地址"), url);
+    await user.type(
+      within(dialog).getByLabelText("linux-x64 校验摘要（SHA-256 / SHA-512）"),
+      sha512,
+    );
+    await user.type(within(dialog).getByLabelText("linux-x64 命令路径"), "antigravity");
+    await user.click(within(dialog).getByRole("button", { name: "添加" }));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith({
+        body: {
+          driver: "antigravity",
+          version: "1.5.28",
+          packages: {
+            binary: {
+              "linux-x64": { url, sha512, command: "antigravity" },
+            },
+          },
+        },
+      }),
+    );
   });
 });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,22 +27,29 @@ type UpstreamVersionDiscoverer interface {
 	DiscoverVersions(ctx context.Context, pkg, platformRange string, existing map[string]bool, needTimes bool) ([]agentartifact.DiscoveredNPMVersion, int, error)
 }
 
-type AgentUpstreamSyncResult struct {
-	AgentKey     string
-	NPMPackage   string
-	Discovered   []string
-	Published    []string
-	SkippedCount int
-	CheckedAt    time.Time
+// BinaryManifestDiscoverer 抽象官方二进制发布清单（如 Antigravity CLI）的上游版本查询。
+type BinaryManifestDiscoverer interface {
+	DiscoverManifestVersions(ctx context.Context, manifestKey, platformRange string, existing map[string]bool) ([]agentartifact.DiscoveredBinaryVersion, int, error)
 }
 
-// AgentVersionSyncer 负责按 Agent 策略周期发现与冷却期自动发布上游 npm 版本（D-146 §6 / §7）。
+type AgentUpstreamSyncResult struct {
+	AgentKey       string
+	NPMPackage     string
+	UpstreamSource string
+	Discovered     []string
+	Published      []string
+	SkippedCount   int
+	CheckedAt      time.Time
+}
+
+// AgentVersionSyncer 负责按 Agent 策略周期发现与冷却期自动发布上游版本（npm 与官方二进制清单，D-146 §6 / §7）。
 type AgentVersionSyncer struct {
-	store      Store
-	audit      *audit.Recorder
-	clock      clock.Clock
-	discoverer UpstreamVersionDiscoverer
-	logger     *slog.Logger
+	store              Store
+	audit              *audit.Recorder
+	clock              clock.Clock
+	discoverer         UpstreamVersionDiscoverer
+	manifestDiscoverer BinaryManifestDiscoverer
+	logger             *slog.Logger
 }
 
 func NewAgentVersionSyncer(s Store, rec *audit.Recorder, c clock.Clock, discoverer UpstreamVersionDiscoverer, logger *slog.Logger) *AgentVersionSyncer {
@@ -55,6 +63,10 @@ func NewAgentVersionSyncer(s Store, rec *audit.Recorder, c clock.Clock, discover
 		discoverer: discoverer,
 		logger:     logger,
 	}
+}
+
+func (s *AgentVersionSyncer) SetManifestDiscoverer(d BinaryManifestDiscoverer) {
+	s.manifestDiscoverer = d
 }
 
 func (s *CatalogService) SetUpstreamSyncer(syncer *AgentVersionSyncer) {
@@ -72,9 +84,9 @@ func (s *CatalogService) SyncAgentUpstreamVersions(ctx context.Context, ref stri
 	return s.upstreamSyncer.SyncAgent(ctx, ref, true)
 }
 
-// SweepAgentVersions 由 River 周期任务调用（默认每 6 小时），仅处理开启了 auto_discover 的 npm 来源 Agent。
+// SweepAgentVersions 由 River 周期任务调用（默认每 6 小时），处理开启了 auto_discover 且具备上游版本源的 Agent。
 func (s *AgentVersionSyncer) SweepAgentVersions(ctx context.Context) error {
-	if s == nil || s.discoverer == nil {
+	if s == nil || (s.discoverer == nil && s.manifestDiscoverer == nil) {
 		return nil
 	}
 	agents, err := s.store.Queries().ListAgentDefinitions(ctx)
@@ -90,7 +102,7 @@ func (s *AgentVersionSyncer) SweepAgentVersions(ctx context.Context) error {
 		if !policy.AutoDiscover {
 			continue
 		}
-		if agentNPMPackageOf(a) == "" {
+		if !agentSupportsUpstreamSync(a) {
 			continue
 		}
 		res, err := s.syncAgentDefinition(ctx, a, policy, false)
@@ -109,7 +121,7 @@ func (s *AgentVersionSyncer) SweepAgentVersions(ctx context.Context) error {
 
 // SyncAgent 执行单个 Agent 的上游发现与满足冷却期的自动发布。
 func (s *AgentVersionSyncer) SyncAgent(ctx context.Context, ref string, manual bool) (AgentUpstreamSyncResult, error) {
-	if s == nil || s.discoverer == nil {
+	if s == nil || (s.discoverer == nil && s.manifestDiscoverer == nil) {
 		return AgentUpstreamSyncResult{}, errs.New(errs.CodeUnavailable, "upstream agent version sync is not configured")
 	}
 	a, err := agentByRef(ctx, s.store.Queries(), ref)
@@ -123,11 +135,21 @@ func (s *AgentVersionSyncer) SyncAgent(ctx context.Context, ref string, manual b
 	return s.syncAgentDefinition(ctx, a, policy, manual)
 }
 
+type discoveredUpstreamVersion struct {
+	version     string
+	packages    domain.AgentPackages
+	publishedAt *time.Time
+}
+
 func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.AgentDefinition, policy domain.AgentVersionPolicy, manual bool) (AgentUpstreamSyncResult, error) {
 	now := s.clock.Now().UTC()
 	npmPkg := agentNPMPackageOf(a)
+	manifestKey := ""
 	if npmPkg == "" {
-		return AgentUpstreamSyncResult{}, errs.New(errs.CodeInvalidState, "this agent does not use an npm package source; register versions manually")
+		manifestKey = agentUpstreamManifestOf(a)
+	}
+	if npmPkg == "" && manifestKey == "" {
+		return AgentUpstreamSyncResult{}, errs.New(errs.CodeInvalidState, "this agent does not have a supported upstream source; register versions manually")
 	}
 
 	existingRows, err := s.store.Queries().ListAgentVersions(ctx, a.ID)
@@ -140,24 +162,24 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 		existing[r.Version] = true
 	}
 
-	needTimes := policy.AutoPublish != domain.AgentAutoPublishOff || manual
-	discoveredItems, skipped, err := s.discoverer.DiscoverVersions(ctx, npmPkg, policy.Range, existing, needTimes)
-	if err != nil {
-		return AgentUpstreamSyncResult{}, errs.Wrap(errs.CodeUnavailable, "failed to query upstream npm registry", err)
-	}
-
-	res := AgentUpstreamSyncResult{
-		AgentKey:     a.Key,
-		NPMPackage:   npmPkg,
-		Discovered:   []string{},
-		Published:    []string{},
-		SkippedCount: skipped,
-		CheckedAt:    now,
-	}
-
-	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		// 1. 插入新发现版本（status=discovered）
-		for _, item := range discoveredItems {
+	var (
+		discoveredItems []discoveredUpstreamVersion
+		skipped         int
+		upstreamSource  string
+	)
+	if npmPkg != "" {
+		if s.discoverer == nil {
+			return AgentUpstreamSyncResult{}, errs.New(errs.CodeUnavailable, "upstream npm version sync is not configured")
+		}
+		upstreamSource = "npm:" + npmPkg
+		needTimes := policy.AutoPublish != domain.AgentAutoPublishOff || manual
+		npmItems, npmSkipped, err := s.discoverer.DiscoverVersions(ctx, npmPkg, policy.Range, existing, needTimes)
+		if err != nil {
+			return AgentUpstreamSyncResult{}, errs.Wrap(errs.CodeUnavailable, "failed to query upstream npm registry", err)
+		}
+		skipped = npmSkipped
+		discoveredItems = make([]discoveredUpstreamVersion, 0, len(npmItems))
+		for _, item := range npmItems {
 			pkgs := domain.AgentPackages{
 				NPM:       item.NPM,
 				Integrity: item.Integrity,
@@ -173,16 +195,65 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 					}
 				}
 			}
+			discoveredItems = append(discoveredItems, discoveredUpstreamVersion{
+				version:     item.Version,
+				packages:    pkgs,
+				publishedAt: item.PublishedAt,
+			})
+		}
+	} else {
+		if s.manifestDiscoverer == nil {
+			return AgentUpstreamSyncResult{}, errs.New(errs.CodeUnavailable, "upstream binary manifest sync is not configured")
+		}
+		upstreamSource = "manifest:" + manifestKey
+		binItems, binSkipped, err := s.manifestDiscoverer.DiscoverManifestVersions(ctx, manifestKey, policy.Range, existing)
+		if err != nil {
+			return AgentUpstreamSyncResult{}, errs.Wrap(errs.CodeUnavailable, "failed to query upstream release manifest", err)
+		}
+		skipped = binSkipped
+		discoveredItems = make([]discoveredUpstreamVersion, 0, len(binItems))
+		for _, item := range binItems {
+			pkgs := domain.AgentPackages{
+				Binary: make(map[string]domain.BinaryPackage, len(item.Binary)),
+			}
+			for platform, b := range item.Binary {
+				pkgs.Binary[platform] = domain.BinaryPackage{
+					URL:     b.URL,
+					SHA256:  b.SHA256,
+					SHA512:  b.SHA512,
+					Command: b.Command,
+				}
+			}
+			discoveredItems = append(discoveredItems, discoveredUpstreamVersion{
+				version:     item.Version,
+				packages:    pkgs,
+				publishedAt: item.PublishedAt,
+			})
+		}
+	}
+
+	res := AgentUpstreamSyncResult{
+		AgentKey:       a.Key,
+		NPMPackage:     npmPkg,
+		UpstreamSource: upstreamSource,
+		Discovered:     []string{},
+		Published:      []string{},
+		SkippedCount:   skipped,
+		CheckedAt:      now,
+	}
+
+	binaryOnly := a.Kind == domain.AgentKindBuiltin && npmPkg == ""
+	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		// 1. 插入新发现版本（status=discovered）
+		for _, item := range discoveredItems {
 			spec, err := ACPSpecOf(a)
 			if err != nil {
 				return err
 			}
-			normPkgs, err := domain.NormalizeAgentPackagesForSource(a.Kind, npmPkg, item.Version, pkgs)
+			normPkgs, err := domain.NormalizeAgentPackagesForDefinition(a.Kind, npmPkg, binaryOnly, item.version, item.packages)
 			if err != nil {
 				if spec != nil && a.Kind == domain.AgentKindACP {
-					s.logger.WarnContext(ctx, "skip upstream version with invalid packages", "agent", a.Key, "version", item.Version, "error", err)
-					res.SkippedCount++
-					continue
+					s.logger.WarnContext(ctx, "skip upstream version with invalid packages", "agent", a.Key, "version", item.version, "error", err)
 				}
 				res.SkippedCount++
 				continue
@@ -192,13 +263,13 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 				return err
 			}
 			var upTS pgtype.Timestamptz
-			if item.PublishedAt != nil {
-				upTS = ts(*item.PublishedAt)
+			if item.publishedAt != nil {
+				upTS = ts(*item.publishedAt)
 			}
 			created, err := q.CreateAgentVersion(ctx, sqlc.CreateAgentVersionParams{
 				ID:                  ids.New(ids.AgentVersion),
 				AgentID:             a.ID,
-				Version:             item.Version,
+				Version:             item.version,
 				CompatibleRuntime:   "",
 				Packages:            rawPkgs,
 				UpstreamPublishedAt: upTS,
@@ -211,16 +282,30 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 				return err
 			}
 			res.Discovered = append(res.Discovered, created.Version)
+			auditParams := map[string]any{
+				"agent":         a.Key,
+				"version":       created.Version,
+				"auto_discover": true,
+			}
+			if normPkgs.NPM != "" {
+				auditParams["npm"] = normPkgs.NPM
+			}
+			if len(normPkgs.Binary) > 0 {
+				platforms := make([]string, 0, len(normPkgs.Binary))
+				for p := range normPkgs.Binary {
+					platforms = append(platforms, p)
+				}
+				slices.Sort(platforms)
+				auditParams["binary_platforms"] = platforms
+				if manifestKey != "" {
+					auditParams["manifest"] = manifestKey
+				}
+			}
 			entry := audit.Entry{
 				Action:       "createAgentVersion",
 				ResourceType: "agent_version",
 				ResourceID:   created.ID,
-				Params: map[string]any{
-					"agent":         a.Key,
-					"version":       created.Version,
-					"npm":           normPkgs.NPM,
-					"auto_discover": true,
-				},
+				Params:       auditParams,
 			}
 			if !manual {
 				entry.ActorType, entry.ActorID = audit.ActorSystem, agentVersionSyncActor
@@ -291,17 +376,24 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 		}
 
 		if manual {
+			params := map[string]any{
+				"agent":           a.Key,
+				"upstream_source": upstreamSource,
+				"discovered":      res.Discovered,
+				"published":       res.Published,
+				"skipped_count":   res.SkippedCount,
+			}
+			if npmPkg != "" {
+				params["npm_package"] = npmPkg
+			}
+			if manifestKey != "" {
+				params["manifest"] = manifestKey
+			}
 			return s.audit.Record(ctx, q, audit.Entry{
 				Action:       "syncAgentUpstreamVersions",
 				ResourceType: "agent",
 				ResourceID:   a.ID,
-				Params: map[string]any{
-					"agent":         a.Key,
-					"npm_package":   npmPkg,
-					"discovered":    res.Discovered,
-					"published":     res.Published,
-					"skipped_count": res.SkippedCount,
-				},
+				Params:       params,
 			})
 		}
 		return nil
@@ -325,4 +417,18 @@ func agentNPMPackageOf(a sqlc.AgentDefinition) string {
 		return spec.NPMPackage
 	}
 	return ""
+}
+
+func agentUpstreamManifestOf(a sqlc.AgentDefinition) string {
+	if src, err := domain.ParseAgentSource(a.Source); err == nil && strings.TrimSpace(src.Manifest) != "" {
+		return strings.TrimSpace(src.Manifest)
+	}
+	if spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key); ok && spec.Manifest != "" {
+		return spec.Manifest
+	}
+	return ""
+}
+
+func agentSupportsUpstreamSync(a sqlc.AgentDefinition) bool {
+	return agentNPMPackageOf(a) != "" || agentUpstreamManifestOf(a) != ""
 }

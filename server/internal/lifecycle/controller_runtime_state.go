@@ -407,7 +407,10 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
 	res, err := c.agent(inst).PutConfigWithResult(cctx, cfg)
-	if auditErr := c.auditRemovedCapabilities(ctx, inst, res.Removed); auditErr != nil {
+	if auditErr := errors.Join(
+		c.auditRemovedCapabilities(ctx, inst, res.Removed),
+		c.auditScrubbedSubscriptions(ctx, inst, res.ScrubbedSubscriptions),
+	); auditErr != nil {
 		return next{}, errors.Join(err, auditErr)
 	}
 	if err != nil {
@@ -472,7 +475,7 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, ManagedPolicy: st.ManagedPolicy, ProviderHotReload: st.ProviderHotReload, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 	case runtimeagent.CredentialProxyPending:
 		return ConfigOptions{}, false, nil
 	}

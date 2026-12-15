@@ -126,6 +126,7 @@
     "advancedDescription": "Resource visibility hardening and legacy direct-key injection switch (defaults are recommended).",
     "modelVirtualKeys": "Allow model API keys",
     "modelVirtualKeysHelp": "Members and service accounts can issue model API keys for their projects to call this tenant's published route groups through the model gateway from outside instances (local clients, scripts, CI); usage is attributed to them and the project. When off, keys can't be issued or rotated and existing keys are rejected immediately (they work again when turned back on).",
+    "modelVirtualKeysLocalRelayWarning": "Security notice (D-148): Unmanaged personal desktops holding model API keys may also enable third-party relays (such as upstream T3 Connect) to drive the local machine from other devices. High-compliance tenants should keep this disabled and require OpenGent Web or MDM-managed desktop builds with isLocalEnvironmentDisabled.",
     "modelVirtualKeyMaxTTL": "Maximum model API key lifetime (days)",
     "modelVirtualKeyMaxTTLHelp": "The longest lifetime allowed when issuing or rotating (1–365 days). The default is 30 days, capped by this value. Applies to future issuance and rotation only.",
     "modelVirtualKeyMaxTTLInvalid": "Enter a whole number of days between 1 and 365."

@@ -175,6 +175,7 @@ type Response struct {
 	Revoked               int                `json:"revoked,omitempty"`
 	Warnings              []string           `json:"warnings,omitempty"`
 	Removed               []string           `json:"removed,omitempty"`
+	ScrubbedSubscriptions []string           `json:"scrubbed_subscriptions,omitempty"`
 	Status                *Status            `json:"status,omitempty"`
 	Checks                []Check            `json:"checks,omitempty"`
 	Token                 string             `json:"token,omitempty"`

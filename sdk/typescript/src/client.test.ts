@@ -620,6 +620,7 @@ describe("events", () => {
 
   it("rejects non-SSE 200 responses without calling onOpen and backs off on immediate comment-only EOF", async () => {
     vi.useFakeTimers();
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(1);
     try {
       let n = 0;
       const { fetch } = mockFetch(() => {
@@ -674,6 +675,7 @@ describe("events", () => {
       expect(opens).toBe(2);
       await iter.return?.();
     } finally {
+      randomSpy.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -691,6 +693,7 @@ describe("events", () => {
     ]);
 
     vi.useFakeTimers();
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(1);
     try {
       let attempt = 0;
       let closeHealthy!: () => void;
@@ -745,6 +748,7 @@ describe("events", () => {
       expect(first.value).toMatchObject({ id: "11", type: "instance.updated" });
       await iter.return?.();
     } finally {
+      randomSpy.mockRestore();
       vi.useRealTimers();
     }
   });
@@ -1571,5 +1575,104 @@ describe("events", () => {
       headers: { "Accept-Language": "fr-FR" },
     });
     expect(seen).toEqual(["zh-CN", "en-US", "fr-FR"]);
+  });
+
+  it("sends expected_sid on auto-refresh and aborts replay on 409 SESSION_CHANGED or sid drift", async () => {
+    const makeJwt = (sub: string, sid: string) =>
+      `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, sid })).replace(/=/g, "")}.sig`;
+    const tokA1 = makeJwt("usr_1", "ses_A");
+    const tokA2SameUserNewSid = makeJwt("usr_1", "ses_B");
+
+    // 1. 409 SESSION_CHANGED aborts replay and triggers onSessionChanged
+    const refreshBodies: unknown[] = [];
+    let writeCount = 0;
+    const lockCalls: string[] = [];
+    const onSessionChanged = vi.fn();
+    const { fetch: fetch409 } = mockFetch(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/v1/auth/refresh") {
+        refreshBodies.push(await req.json());
+        return json(409, { error: { code: "SESSION_CHANGED", message: "changed" } });
+      }
+      writeCount += 1;
+      return json(401, { error: { code: "UNAUTHENTICATED", message: "expired" } });
+    });
+    const c1 = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      accessToken: tokA1,
+      fetch: fetch409,
+      onSessionChanged,
+      withRefreshLock: async (fn) => {
+        lockCalls.push("enter");
+        try {
+          return await fn();
+        } finally {
+          lockCalls.push("exit");
+        }
+      },
+    });
+    await expect(c1.me.update({ body: { name: "stale" } })).rejects.toMatchObject({ status: 401 });
+    expect(refreshBodies).toEqual([{ expected_sid: "ses_A" }]);
+    expect(writeCount).toBe(1);
+    expect(lockCalls).toEqual(["enter", "exit"]);
+    expect(onSessionChanged).toHaveBeenCalledOnce();
+    expect(c1.session.accessToken).toBeUndefined();
+
+    // 2. Refresh returning same sub but different sid aborts replay and triggers onSessionChanged
+    let writeCount2 = 0;
+    const onSessionChanged2 = vi.fn();
+    const { fetch: fetchSidDrift } = mockFetch(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/v1/auth/refresh") {
+        return json(200, {
+          access_token: tokA2SameUserNewSid,
+          token_type: "Bearer",
+          expires_in: 900,
+          must_change_password: false,
+        });
+      }
+      writeCount2 += 1;
+      return json(401, { error: { code: "UNAUTHENTICATED", message: "expired" } });
+    });
+    const c2 = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      accessToken: tokA1,
+      fetch: fetchSidDrift,
+      onSessionChanged: onSessionChanged2,
+    });
+    await expect(c2.me.update({ body: { name: "stale" } })).rejects.toMatchObject({ status: 401 });
+    expect(writeCount2).toBe(1);
+    expect(onSessionChanged2).toHaveBeenCalledOnce();
+    expect(c2.session.accessToken).toBeUndefined();
+  });
+
+  it("raw getInstanceContentAccess respects per-request X-OpenGent-Tenant override and exposes support header", async () => {
+    const seenTenants: (string | null)[] = [];
+    const { fetch } = mockFetch((req) => {
+      seenTenants.push(req.headers.get("X-OpenGent-Tenant"));
+      return json(
+        404,
+        { error: { code: "NOT_FOUND", message: "missing" } },
+        { "X-OpenGent-Content-Access": "1", "Cache-Control": "no-store" },
+      );
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "tok",
+      tenant: () => "tnt_current",
+      fetch,
+    });
+    const { response, error } = await client.raw.GET("/instances/{instance}/content-access", {
+      params: {
+        path: { instance: "ins_1" },
+        header: { "X-OpenGent-Tenant": "tnt_other" },
+      },
+    });
+    expect(seenTenants).toEqual(["tnt_other"]);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("X-OpenGent-Content-Access")).toBe("1");
+    expect((error as { error?: { code?: string } })?.error?.code).toBe("NOT_FOUND");
   });
 });

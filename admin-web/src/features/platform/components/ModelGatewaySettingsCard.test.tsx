@@ -33,11 +33,13 @@ it("shows the defaults and saves every switch", async () => {
   const pat = screen.getByRole("switch", { name: "允许个人 API Token 管理模型 API Key" });
   const audit = screen.getByRole("switch", { name: "审计每个模型 API Key 推理请求" });
   for (const s of [newTenants, pat, audit]) expect(s).not.toBeChecked();
+  expect(screen.queryByTestId("platform-virtual-keys-relay-warning")).toBeNull();
   expect(screen.getByRole("combobox", { name: "推理强度取舍方向" })).toHaveTextContent(
     "取较高的（默认，回答质量优先）",
   );
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.click(newTenants);
+  expect(screen.getByTestId("platform-virtual-keys-relay-warning")).toBeVisible();
   await user.click(pat);
   await user.click(audit);
   await user.click(screen.getByRole("combobox", { name: "推理强度取舍方向" }));

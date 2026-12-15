@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
+  InfoIcon,
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -20,6 +21,7 @@ import { DataTable } from "~/components/DataTable";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -274,6 +276,11 @@ export function PoolPage() {
           </Button>
         }
       />
+      <Alert>
+        <InfoIcon />
+        <AlertTitle>{t("platform:pool.gvisorCompatTitle")}</AlertTitle>
+        <AlertDescription>{t("platform:pool.gvisorCompatDescription")}</AlertDescription>
+      </Alert>
       <section className="flex flex-col gap-3" aria-labelledby="pool-machines">
         <div className="flex flex-col gap-0.5">
           <h2 id="pool-machines" className="text-base font-semibold">

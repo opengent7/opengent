@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 const mocks = vi.hoisted(() => ({
   getOIDCVerificationInfo: vi.fn(),
   verifyOIDCEmail: vi.fn(),
+  completeOIDCLogin: vi.fn(),
   verifySignup: vi.fn(),
   refreshToken: vi.fn(),
   login: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock("~/api/client", () => ({
     auth: {
       getOIDCVerificationInfo: mocks.getOIDCVerificationInfo,
       verifyOIDCEmail: mocks.verifyOIDCEmail,
+      completeOIDCLogin: mocks.completeOIDCLogin,
       verifySignup: mocks.verifySignup,
       refreshToken: mocks.refreshToken,
       login: mocks.login,
@@ -27,16 +29,25 @@ vi.mock("~/api/client", () => ({
   },
 }));
 
-import { createSessionExpiredHandler } from "~/App";
+import { createSessionChangedHandler, createSessionExpiredHandler } from "~/App";
 import { meQuery } from "~/features/auth/api";
 import {
+  clearLocallyLoggedOut,
+  isLocallyLoggedOut,
+  readLoginGen,
+  readSSOInitiatorNonce,
+} from "~/features/auth/crossTab";
+import {
+  completeOIDCLogin,
   getOIDCVerificationInfo,
   getSessionEpoch,
   isSigningOut,
   restoreSession,
   setSessionCacheClearer,
   signIn,
+  signOut,
   signOutAndRedirect,
+  startSSOLogin,
   StaleAuthAttemptError,
   verifyOIDCEmail,
   verifySignup,
@@ -112,6 +123,8 @@ describe("restoreSession", () => {
 describe("signOutAndRedirect", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
     useShellStore.getState().clearNavigationHistory();
   });
 
@@ -184,7 +197,13 @@ describe("signOutAndRedirect", () => {
     expect(mocks.refreshToken).not.toHaveBeenCalled();
     expect(isSigningOut()).toBe(false);
 
-    // Subsequent reload after signOut completes can restore User B without reading User A's cache.
+    // Offline logout persists opengent:logged-out so reload stays signed out even when network returns.
+    expect(isLocallyLoggedOut()).toBe(true);
+    await expect(restoreSession()).resolves.toBe(false);
+    expect(mocks.refreshToken).not.toHaveBeenCalled();
+
+    // Once another tab explicitly signs in (clearing logged-out flag), restoreSession recovers User B without reading User A's cache.
+    clearLocallyLoggedOut();
     await expect(restoreSession()).resolves.toBe(true);
     expect(qc.getQueryData(meKey)).toBeUndefined();
   });
@@ -489,6 +508,61 @@ describe("signOutAndRedirect", () => {
       mockSession.accessToken = origAccessToken;
       mockSession.invalidateSession = origInvalidate;
     }
+  });
+
+  it("sends expected_sid on signOut/pre-logout, ignores 409 SESSION_CHANGED, and completes SSO v2 with initiator_nonce", async () => {
+    const makeJwt = (sub: string, sid: string) =>
+      `eyJhbGciOiJIUzI1NiJ9.${btoa(JSON.stringify({ sub, sid })).replace(/=/g, "")}.sig`;
+    const { api } = await import("~/api/client");
+    const mockSession = api.session as { accessToken?: string };
+    mockSession.accessToken = makeJwt("usr_a", "ses_a");
+
+    mocks.logout.mockRejectedValueOnce(new OpenGentApiError(409, "SESSION_CHANGED", "changed"));
+    await expect(signOut()).resolves.toBeUndefined();
+    expect(mocks.logout).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { expected_sid: "ses_a" } }),
+    );
+    expect(isLocallyLoggedOut()).toBe(true);
+
+    // startSSOLogin writes initiator_nonce and returns URL with initiator_nonce query param.
+    const url = await startSSOLogin("acme", "/admin/t/acme/instances");
+    const nonce = readSSOInitiatorNonce();
+    expect(nonce).toBeTruthy();
+    expect(url).toContain(`initiator_nonce=${encodeURIComponent(nonce!)}`);
+
+    // completeOIDCLogin clears initiator_nonce, clears logged-out flag, bumps loginGen, and sets tokens.
+    const prevGen = readLoginGen();
+    mocks.completeOIDCLogin.mockResolvedValueOnce({
+      access_token: makeJwt("usr_b", "ses_b"),
+      must_change_password: false,
+      return_to: "/admin/t/acme/instances",
+    });
+    await expect(completeOIDCLogin("acme.code1")).resolves.toEqual({
+      mustChangePassword: false,
+      returnTo: "/admin/t/acme/instances",
+    });
+    expect(readSSOInitiatorNonce()).toBeUndefined();
+    expect(isLocallyLoggedOut()).toBe(false);
+    expect(readLoginGen()).toBe(prevGen + 1);
+
+    // createSessionChangedHandler clears cache and invokes reload once.
+    const qc = new QueryClient();
+    qc.setQueryData(meQuery().queryKey, {
+      user: {
+        id: "usr_b",
+        email: "b@acme.test",
+        name: "B",
+        is_super_admin: false,
+        must_change_password: false,
+      },
+      tenants: [],
+    });
+    const reload = vi.fn();
+    const onChanged = createSessionChangedHandler(qc, reload);
+    onChanged();
+    onChanged();
+    expect(qc.getQueryData(meQuery().queryKey)).toBeUndefined();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("evicts cached account A profile across failed signIn/verifyOIDCEmail/verifySignup and before restoreSession accepts B", async () => {

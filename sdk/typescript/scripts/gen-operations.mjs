@@ -86,7 +86,10 @@ for (const [path, item] of Object.entries(spec.paths)) {
     }
     const writesRefreshCookie = Object.values(op.responses ?? {}).some((resp) => {
       const desc = resp?.headers?.["Set-Cookie"]?.description;
-      return typeof desc === "string" && desc.includes("__Host-og_refresh");
+      return (
+        typeof desc === "string" &&
+        (desc.includes("__Host-og_refresh") || desc.includes("__Host-og_sso"))
+      );
     });
     if (writesRefreshCookie) {
       refreshCookieOps.push([method.toUpperCase(), path]);

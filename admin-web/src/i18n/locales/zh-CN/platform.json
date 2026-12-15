@@ -210,6 +210,7 @@
     "allStatuses": "全部状态",
     "allChannels": "全部通道",
     "preinstalledBadge": "镜像预装",
+    "manifestBadge": "官方二进制清单",
     "preinstalledFromDefault": "当前默认 Runtime（{runtime}）预装版本：{version}",
     "preinstalledUnknownFromDefault": "随默认 Runtime（{runtime}）镜像分发（该镜像未记录预装 CLI 清单）",
     "preinstalledNoDefault": "随 Runtime 镜像统一预装与升级（请先在 Runtime 版本页设置默认版本）",
@@ -271,7 +272,8 @@
       "rangeHelp": "支持 >=、<、!=、^、~、||。留空表示不限；提高下限可令低于下限的老实例在下次启动时强制升级。",
       "autoDiscover": "自动发现上游新版本",
       "autoDiscoverHelp": "每 6 小时从配置的 npm 源检查并登记范围内的新版本（同时记录 linux-x64 / linux-arm64 平台依赖 sha512 摘要）。",
-      "autoDiscoverUnsupported": "该 Agent 未配置 npm 包来源（如纯二进制分发），请手工登记版本。",
+      "autoDiscoverManifestHelp": "每 6 小时从官方二进制发布清单检查并登记范围内的新版本（自动校验 linux-x64 / linux-arm64 下载地址与 sha512 摘要）。",
+      "autoDiscoverUnsupported": "该 Agent 未配置上游自动发现来源，请手工登记版本。",
       "autoPublish": "自动发布通道",
       "autoPublishModes": {
         "off": "关闭（人工发布）",
@@ -287,7 +289,7 @@
       "syncNow": "立即同步上游",
       "synced": "同步完成：新发现 {discovered} 个，自动发布 {published} 个",
       "syncNone": "已是最新：未发现范围内的新版本",
-      "syncUnsupported": "仅支持 npm 来源的 Agent"
+      "syncUnsupported": "该 Agent 未配置上游同步来源"
     },
     "preview": {
       "title": "版本解析预览",
@@ -344,7 +346,7 @@
     "packages": {
       "distribution": "分发方式",
       "optionalToggle": "附带通道 C 安装包（用于按版本范围托管交付）",
-      "optionalToggleHelp": "勾选后填写 npm 规格与 sha512 integrity（或二进制地址与 sha256），实例即可在 managed 模式下自动安装该版本。",
+      "optionalToggleHelp": "勾选后填写 npm 规格与 sha512 integrity（或二进制地址与 sha256 / sha512 摘要），实例即可在 managed 模式下自动安装该版本。",
       "platformCount": "含 {count} 个平台依赖摘要",
       "npm": "npm 包",
       "binary": "二进制",
@@ -354,6 +356,8 @@
       "url": "{platform} 下载地址",
       "sha256": "{platform} sha256",
       "sha256Placeholder": "64 位小写十六进制 SHA-256",
+      "checksum": "{platform} 校验摘要（SHA-256 / SHA-512）",
+      "checksumPlaceholder": "64 位 SHA-256 或 128 位 SHA-512 小写十六进制",
       "command": "{platform} 命令路径",
       "errors": {
         "npmSpec": "npm 规格必须是条目的包名加上本版本号，例如 @qwen-code/qwen-code@0.5.0",
@@ -361,6 +365,8 @@
         "binaryEmpty": "至少填写一个平台的二进制制品",
         "binaryURL": "下载地址必须是 https 绝对地址",
         "sha256": "sha256 必须是 64 位小写十六进制",
+        "sha512": "sha512 必须是 128 位小写十六进制",
+        "checksum": "校验摘要必须是 64 位 SHA-256 或 128 位 SHA-512 小写十六进制",
         "command": "命令路径必须是压缩包内的相对路径"
       }
     },
@@ -734,6 +740,8 @@
   },
   "pool": {
     "connect": "接入资源池机器",
+    "gvisorCompatTitle": "平台资源池强制使用 gVisor（L2+）沙箱",
+    "gvisorCompatDescription": "仅支持已验证兼容 gVisor 的网关 / ACP 智能体（Claude Code、Codex、OpenCode、Pi、ACP）；不兼容的账号型或桌面守护类智能体（Antigravity、Cursor、Kiro、FX、Muse）会在资源池实例上自动禁用。如需使用这些智能体，请引导租户接入自有机器；SSH 与仅支持 L1 的节点不得加入资源池。",
     "machines": {
       "title": "资源池机器",
       "description": "在保留系统租户 platform-pool 中接入的机器，只支持 Docker 与 Kubernetes / K3s。",

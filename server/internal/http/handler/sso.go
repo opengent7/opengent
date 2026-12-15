@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -10,6 +12,39 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/service"
 )
+
+type ssoTokenJSONResponse struct {
+	body          gen.OIDCVerificationResponse
+	refreshCookie *string
+}
+
+func (r ssoTokenJSONResponse) write(w http.ResponseWriter) error {
+	w.Header().Set("Content-Type", "application/json")
+	if r.refreshCookie != nil {
+		w.Header().Add("Set-Cookie", *r.refreshCookie)
+	}
+	w.Header().Add("Set-Cookie", ssoBindingCookie("", -1))
+	w.WriteHeader(http.StatusOK)
+	return json.NewEncoder(w).Encode(r.body) //nolint:gosec // G117: intentional OAuth/SSO access_token JSON response
+}
+
+func (r ssoTokenJSONResponse) VisitCompleteOIDCLoginResponse(w http.ResponseWriter) error {
+	return r.write(w)
+}
+
+func (r ssoTokenJSONResponse) VisitVerifyOIDCEmailResponse(w http.ResponseWriter) error {
+	return r.write(w)
+}
+
+const SSOBindingCookieName = "__Host-og_sso"
+
+func ssoBindingCookie(value string, maxAge int) string {
+	c := http.Cookie{
+		Name: SSOBindingCookieName, Value: value, Path: "/", MaxAge: maxAge,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode,
+	}
+	return c.String()
+}
 
 func (a *API) GetTenantSSO(ctx context.Context, _ gen.GetTenantSSORequestObject) (gen.GetTenantSSOResponseObject, error) {
 	c, err := a.SSO.Get(ctx)
@@ -44,11 +79,18 @@ func (a *API) TestTenantSSO(ctx context.Context, _ gen.TestTenantSSORequestObjec
 }
 
 func (a *API) OidcAuthorize(ctx context.Context, req gen.OidcAuthorizeRequestObject) (gen.OidcAuthorizeResponseObject, error) {
-	target, err := a.SSO.Authorize(ctx, req.TenantSlug, deref(req.Params.ReturnTo), clientinfo.From(ctx).UserAgent)
+	res, err := a.SSO.Authorize(
+		ctx, req.TenantSlug, deref(req.Params.ReturnTo), deref(req.Params.InitiatorNonce), clientinfo.From(ctx).UserAgent,
+	)
 	if err != nil {
-		target = a.ssoErrorURL(err)
+		return gen.OidcAuthorize302Response{Headers: gen.OidcAuthorize302ResponseHeaders{Location: a.ssoErrorURL(err)}}, nil
 	}
-	return gen.OidcAuthorize302Response{Headers: gen.OidcAuthorize302ResponseHeaders{Location: target}}, nil
+	headers := gen.OidcAuthorize302ResponseHeaders{Location: res.Location}
+	if res.BindingCookie != "" {
+		c := ssoBindingCookie(res.BindingCookie, res.BindingMaxAge)
+		headers.SetCookie = &c
+	}
+	return gen.OidcAuthorize302Response{Headers: headers}, nil
 }
 
 func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObject) (gen.OidcCallbackResponseObject, error) {
@@ -57,14 +99,45 @@ func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObjec
 	if code == "" {
 		code = deref(p.AuthCode) // 钉钉
 	}
-	res, err := a.SSO.Callback(ctx, req.TenantSlug, code, deref(p.State), deref(p.Error))
+	res, err := a.SSO.Callback(ctx, req.TenantSlug, code, deref(p.State), deref(p.Error), deref(p.UnderscoreUnderscoreHostOgSso))
 	if err != nil {
 		return gen.OidcCallback302Response{Headers: gen.OidcCallback302ResponseHeaders{Location: a.ssoErrorURL(err)}}, nil
+	}
+	if res.FlowVersion == 2 {
+		frag := "code=" + url.QueryEscape(res.CompletionCode)
+		if res.InitiatorNonce != "" {
+			frag += "&nonce=" + url.QueryEscape(res.InitiatorNonce)
+		}
+		noRef := "no-referrer"
+		noStore := "no-store"
+		return gen.OidcCallback302Response{Headers: gen.OidcCallback302ResponseHeaders{
+			Location:       a.PublicURL + "/admin/sso/complete#" + frag,
+			ReferrerPolicy: &noRef,
+			CacheControl:   &noStore,
+		}}, nil
 	}
 	cookie := refreshCookie(res.Tokens.RefreshToken, int(res.Tokens.RefreshExpiresAt.Sub(a.Clock.Now()).Seconds()))
 	return gen.OidcCallback302Response{Headers: gen.OidcCallback302ResponseHeaders{
 		Location: a.PublicURL + res.ReturnTo, SetCookie: &cookie,
 	}}, nil
+}
+
+func (a *API) CompleteOIDCLogin(ctx context.Context, req gen.CompleteOIDCLoginRequestObject) (gen.CompleteOIDCLoginResponseObject, error) {
+	result, err := requireBody(req.Body, func(b *gen.OIDCCompleteRequest) (*service.OIDCVerificationResult, error) {
+		return a.SSO.CompleteLogin(ctx, b.Code, deref(req.Params.UnderscoreUnderscoreHostOgSso))
+	})
+	if err != nil {
+		return nil, err
+	}
+	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
+	return ssoTokenJSONResponse{
+		body: gen.OIDCVerificationResponse{
+			AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
+			MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
+			TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
+		},
+		refreshCookie: cookie,
+	}, nil
 }
 
 // 仅传预定义错误枚举，不向跳转 URL 泄露内部错误细节。
@@ -95,23 +168,26 @@ func (a *API) GetOIDCVerificationInfo(ctx context.Context, req gen.GetOIDCVerifi
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetOIDCVerificationInfo200JSONResponse{TenantName: info.TenantName}, nil
+	return gen.GetOIDCVerificationInfo200JSONResponse{
+		TenantName:     info.TenantName,
+		InitiatorNonce: optStr(info.InitiatorNonce),
+	}, nil
 }
 
 func (a *API) VerifyOIDCEmail(ctx context.Context, req gen.VerifyOIDCEmailRequestObject) (gen.VerifyOIDCEmailResponseObject, error) {
 	result, err := requireBody(req.Body, func(b *gen.OIDCVerificationTokenRequest) (*service.OIDCVerificationResult, error) {
-		return a.SSO.VerifyEmail(ctx, b.Token)
+		return a.SSO.VerifyEmail(ctx, b.Token, clientinfo.SSOBindingCookie(ctx))
 	})
 	if err != nil {
 		return nil, err
 	}
 	tokenBody, cookie := a.tokenResponse(result.Tokens, true)
-	return gen.VerifyOIDCEmail200JSONResponse{
-		Body: gen.OIDCVerificationResponse{
+	return ssoTokenJSONResponse{
+		body: gen.OIDCVerificationResponse{
 			AccessToken: tokenBody.AccessToken, ExpiresIn: tokenBody.ExpiresIn,
 			MustChangePassword: tokenBody.MustChangePassword, RefreshToken: tokenBody.RefreshToken,
 			TokenType: gen.OIDCVerificationResponseTokenType(tokenBody.TokenType), ReturnTo: result.ReturnTo,
 		},
-		Headers: gen.VerifyOIDCEmail200ResponseHeaders{SetCookie: cookie},
+		refreshCookie: cookie,
 	}, nil
 }

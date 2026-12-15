@@ -14,9 +14,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/http/handler"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type fakeDB struct{ err error }
@@ -114,4 +117,130 @@ func TestWriteLocalizedErrorFallbackAndSanitized5xxLogging(t *testing.T) {
 	if strings.Contains(logged, "sk-secret-1234") || strings.Contains(logged, "top-secret-token") {
 		t.Fatalf("5xx log leaked raw cause or message: %s", logged)
 	}
+}
+
+type stubAuth struct {
+	id  auth.Identity
+	err error
+}
+
+func (s stubAuth) Authenticate(context.Context, string) (auth.Identity, error) { return s.id, s.err }
+
+type stubTenants struct {
+	scope tenant.Scope
+	err   error
+}
+
+func (s stubTenants) Resolve(context.Context, auth.Identity, string) (tenant.Scope, error) {
+	return s.scope, s.err
+}
+
+type contentAccessStubAPI struct {
+	handler.API
+	resp gen.GetInstanceContentAccessResponseObject
+	err  error
+}
+
+func (a *contentAccessStubAPI) GetInstanceContentAccess(
+	context.Context, gen.GetInstanceContentAccessRequestObject,
+) (gen.GetInstanceContentAccessResponseObject, error) {
+	return a.resp, a.err
+}
+
+func TestContentAccessSupportHeadersOnSuccessAndErrors(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	t.Run("200 success sets X-OpenGent-Content-Access and Cache-Control", func(t *testing.T) {
+		api := &contentAccessStubAPI{
+			resp: gen.GetInstanceContentAccess200JSONResponse{
+				Body: gen.InstanceContentAccess{
+					Access: gen.InstanceContentAccessAccessOwner,
+					Scopes: []string{"orchestration:read"},
+					Instance: gen.InstanceContentAccessInstance{
+						State:               gen.InstanceContentAccessInstanceStateRunning,
+						EnvironmentId:       "env_1",
+						EnvironmentIdStatus: gen.InstanceContentAccessInstanceEnvironmentIdStatusApplied,
+					},
+				},
+				Headers: gen.GetInstanceContentAccess200ResponseHeaders{
+					CacheControl:           "no-store",
+					XOpenGentContentAccess: "1",
+				},
+			},
+		}
+		h, err := NewHandler(logger, api, Options{
+			Authenticator: stubAuth{id: auth.Identity{UserID: "usr_1", SessionID: "ses_1"}},
+			Tenants:       stubTenants{scope: tenant.Scope{TenantID: "tnt_1", Role: "member"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/instances/ins_1/content-access", nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("X-OpenGent-Tenant", "tnt_1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get(contentAccessHeader) != "1" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("status=%d headers=%v", rec.Code, rec.Header())
+		}
+	})
+
+	t.Run("401 unauthenticated retains X-OpenGent-Content-Access and Cache-Control", func(t *testing.T) {
+		h, err := NewHandler(logger, &contentAccessStubAPI{}, Options{
+			Authenticator: stubAuth{err: errs.New(errs.CodeUnauthenticated, "expired")},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/instances/ins_1/content-access", nil)
+		req.Header.Set("Authorization", "Bearer expired")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || rec.Header().Get(contentAccessHeader) != "1" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("status=%d headers=%v", rec.Code, rec.Header())
+		}
+	})
+
+	t.Run("404 user removed from tenant retains X-OpenGent-Content-Access and Cache-Control", func(t *testing.T) {
+		h, err := NewHandler(logger, &contentAccessStubAPI{}, Options{
+			Authenticator: stubAuth{id: auth.Identity{UserID: "usr_1", SessionID: "ses_1"}},
+			Tenants:       stubTenants{err: errs.NotFound("tenant")},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/instances/ins_1/content-access", nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("X-OpenGent-Tenant", "tnt_removed")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound || rec.Header().Get(contentAccessHeader) != "1" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("status=%d headers=%v", rec.Code, rec.Header())
+		}
+	})
+
+	t.Run("403 TENANT_SUSPENDED retains X-OpenGent-Content-Access and Cache-Control", func(t *testing.T) {
+		h, err := NewHandler(logger, &contentAccessStubAPI{err: errs.New(errs.CodeTenantSuspended, "suspended")}, Options{
+			Authenticator: stubAuth{id: auth.Identity{UserID: "usr_1", SessionID: "ses_1"}},
+			Tenants:       stubTenants{scope: tenant.Scope{TenantID: "tnt_1", Role: "member"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/instances/ins_1/content-access", nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("X-OpenGent-Tenant", "tnt_1")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden || rec.Header().Get(contentAccessHeader) != "1" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("status=%d headers=%v", rec.Code, rec.Header())
+		}
+	})
+
+	t.Run("NoRoute 404 omits X-OpenGent-Content-Access", func(t *testing.T) {
+		rec, _ := serve(t, fakeDB{}, http.MethodGet, "/api/v1/instances/ins_1/does-not-exist")
+		if rec.Code != http.StatusNotFound || rec.Header().Get(contentAccessHeader) != "" {
+			t.Fatalf("NoRoute status=%d contentAccessHeader=%q", rec.Code, rec.Header().Get(contentAccessHeader))
+		}
+	})
 }

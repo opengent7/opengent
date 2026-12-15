@@ -11,8 +11,12 @@ func TestNormalizeAgentPackages(t *testing.T) {
 	spec := &ACPSpec{RegistryID: "qwen-code", NPMPackage: "@qwen-code/qwen-code"}
 	integrity := "sha512-" + strings.Repeat("A", 86) + "=="
 	sum := strings.Repeat("ab", 32)
+	sum512 := strings.Repeat("cd", 64)
 	bin := func(platform, u, s, cmd string) AgentPackages {
 		return AgentPackages{Binary: map[string]BinaryPackage{platform: {URL: u, SHA256: s, Command: cmd}}}
+	}
+	bin512 := func(platform, u, s512, cmd string) AgentPackages {
+		return AgentPackages{Binary: map[string]BinaryPackage{platform: {URL: u, SHA512: s512, Command: cmd}}}
 	}
 	cases := []struct {
 		name string
@@ -35,6 +39,10 @@ func TestNormalizeAgentPackages(t *testing.T) {
 		{"acp integrity without npm", AgentKindACP, spec, AgentPackages{Integrity: integrity}, ErrInvalidNPMSpec},
 		{"acp npm and binary", AgentKindACP, spec, AgentPackages{NPM: "@qwen-code/qwen-code@0.5.0", Integrity: integrity, Binary: bin("linux-x64", "https://example.com/a.tgz", sum, "bin/qwen").Binary}, ErrPackagesAmbiguous},
 		{"acp binary ok", AgentKindACP, spec, bin("linux-arm64", "https://github.com/o/r/releases/download/v0.5.0/a.tar.gz", sum, "dist/qwen"), nil},
+		{"acp binary sha512 ok", AgentKindACP, spec, bin512("linux-x64", "https://storage.googleapis.com/antigravity-public/antigravity-cli/0.5.0-1/linux-x64/cli_linux_x64.tar.gz", sum512, "antigravity"), nil},
+		{"acp binary both digests ok", AgentKindACP, spec, AgentPackages{Binary: map[string]BinaryPackage{"linux-x64": {URL: "https://example.com/a.tgz", SHA256: sum, SHA512: sum512, Command: "antigravity"}}}, nil},
+		{"acp binary bad sha512", AgentKindACP, spec, bin512("linux-x64", "https://example.com/a.tgz", "abc", "antigravity"), ErrInvalidSHA512},
+		{"acp binary upper sha512", AgentKindACP, spec, bin512("linux-x64", "https://example.com/a.tgz", strings.ToUpper(sum512), "antigravity"), ErrInvalidSHA512},
 		{"acp binary bad platform", AgentKindACP, spec, bin("darwin-arm64", "https://example.com/a.tgz", sum, "qwen"), ErrInvalidBinaryPlatform},
 		{"acp binary http", AgentKindACP, spec, bin("linux-x64", "http://example.com/a.tgz", sum, "qwen"), ErrInvalidBinaryURL},
 		{"acp binary relative url", AgentKindACP, spec, bin("linux-x64", "/a.tgz", sum, "qwen"), ErrInvalidBinaryURL},
@@ -56,6 +64,34 @@ func TestNormalizeAgentPackages(t *testing.T) {
 				t.Fatalf("normalized packages are empty")
 			}
 		})
+	}
+}
+
+func TestNormalizeAgentPackagesForDefinitionBinaryOnly(t *testing.T) {
+	integrity := "sha512-" + strings.Repeat("A", 86) + "=="
+	sum512 := strings.Repeat("ef", 64)
+
+	if _, err := NormalizeAgentPackagesForDefinition(AgentKindBuiltin, "", true, "1.5.27", AgentPackages{
+		NPM: "agy@1.5.27", Integrity: integrity,
+	}); !errors.Is(err, ErrAgentNPMNotAllowed) {
+		t.Fatalf("expected ErrAgentNPMNotAllowed, got %v", err)
+	}
+	if _, err := NormalizeAgentPackagesForDefinition(AgentKindBuiltin, "", true, "1.5.27", AgentPackages{
+		PlatformPackages: map[string][]PlatformNPMPackage{"linux-x64": {{NPM: "agy-x64@1.5.27", Integrity: integrity}}},
+	}); !errors.Is(err, ErrAgentNPMNotAllowed) {
+		t.Fatalf("expected ErrAgentNPMNotAllowed for platform_packages, got %v", err)
+	}
+	out, err := NormalizeAgentPackagesForDefinition(AgentKindBuiltin, "", true, "1.5.27", AgentPackages{})
+	if err != nil || !out.Empty() {
+		t.Fatalf("empty builtin packages must be allowed: out=%+v err=%v", out, err)
+	}
+	out, err = NormalizeAgentPackagesForDefinition(AgentKindBuiltin, "", true, "1.5.27", AgentPackages{
+		Binary: map[string]BinaryPackage{
+			"linux-x64": {URL: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.27-1/linux-x64/cli_linux_x64.tar.gz", SHA512: sum512, Command: "antigravity"},
+		},
+	})
+	if err != nil || out.Binary["linux-x64"].SHA512 != sum512 || out.Binary["linux-x64"].SHA256 != "" {
+		t.Fatalf("binary sha512 failed: out=%+v err=%v", out, err)
 	}
 }
 

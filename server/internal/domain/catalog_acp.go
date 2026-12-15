@@ -29,7 +29,8 @@ type ACPSpec struct {
 
 type BinaryPackage struct {
 	URL     string `json:"url"`
-	SHA256  string `json:"sha256"`
+	SHA256  string `json:"sha256,omitempty"`
+	SHA512  string `json:"sha512,omitempty"`
 	Command string `json:"command"`
 }
 
@@ -60,7 +61,9 @@ var (
 	ErrInvalidIntegrity          = errors.New("integrity must be the npm dist.integrity value, sha512-<base64>")
 	ErrInvalidBinaryPlatform     = errors.New("binary platform must be linux-x64 or linux-arm64")
 	ErrInvalidBinaryURL          = errors.New("binary url must be an absolute https URL")
-	ErrInvalidSHA256             = errors.New("sha256 must be 64 lowercase hex characters")
+	ErrInvalidSHA256             = errors.New("sha256 (64 lowercase hex) or sha512 (128 lowercase hex) is required")
+	ErrInvalidSHA512             = errors.New("sha512 must be 128 lowercase hex characters")
+	ErrAgentNPMNotAllowed        = errors.New("this agent only accepts binary packages")
 	ErrInvalidBinaryCommand      = errors.New("command must be a relative path inside the archive")
 	ErrInvalidPlatformPackage    = errors.New("platform_packages must map linux-x64 or linux-arm64 to valid <package>@<version> entries with sha512 integrity")
 	ErrPinnedVersionNotPublished = errors.New("only a published version can be pinned")
@@ -71,6 +74,7 @@ var (
 	npmNamePattern   = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$`)
 	integrityPattern = regexp.MustCompile(`^sha512-[A-Za-z0-9+/]{86}==$`)
 	sha256Pattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	sha512HexPattern = regexp.MustCompile(`^[0-9a-f]{128}$`)
 )
 
 // npm 须精确匹配包名与版本号，拒绝范围与标签以保证可复现。
@@ -81,6 +85,13 @@ func NormalizeAgentPackages(kind string, spec *ACPSpec, version string, in Agent
 		npmPkg = spec.NPMPackage
 	}
 	return NormalizeAgentPackagesForSource(kind, npmPkg, version, in)
+}
+
+func NormalizeAgentPackagesForDefinition(kind, expectedNPMPkg string, binaryOnly bool, version string, in AgentPackages) (AgentPackages, error) {
+	if binaryOnly && (in.NPM != "" || in.Integrity != "" || len(in.PlatformPackages) > 0) {
+		return AgentPackages{}, ErrAgentNPMNotAllowed
+	}
+	return NormalizeAgentPackagesForSource(kind, expectedNPMPkg, version, in)
 }
 
 func NormalizeAgentPackagesForSource(kind, expectedNPMPkg, version string, in AgentPackages) (AgentPackages, error) {
@@ -150,15 +161,22 @@ func NormalizeAgentPackagesForSource(kind, expectedNPMPkg, version string, in Ag
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || egress.CheckURL(u) != nil {
 			return AgentPackages{}, fmt.Errorf("%w (%s)", ErrInvalidBinaryURL, platform)
 		}
-		sum := strings.TrimSpace(b.SHA256)
-		if !sha256Pattern.MatchString(sum) {
+		sum256 := strings.TrimSpace(b.SHA256)
+		sum512 := strings.TrimSpace(b.SHA512)
+		if sum256 == "" && sum512 == "" {
 			return AgentPackages{}, fmt.Errorf("%w (%s)", ErrInvalidSHA256, platform)
+		}
+		if sum256 != "" && !sha256Pattern.MatchString(sum256) {
+			return AgentPackages{}, fmt.Errorf("%w (%s)", ErrInvalidSHA256, platform)
+		}
+		if sum512 != "" && !sha512HexPattern.MatchString(sum512) {
+			return AgentPackages{}, fmt.Errorf("%w (%s)", ErrInvalidSHA512, platform)
 		}
 		cmd := strings.TrimSpace(b.Command)
 		if !validRelativePath(cmd) {
 			return AgentPackages{}, fmt.Errorf("%w (%s)", ErrInvalidBinaryCommand, platform)
 		}
-		out.Binary[platform] = BinaryPackage{URL: u.String(), SHA256: sum, Command: cmd}
+		out.Binary[platform] = BinaryPackage{URL: u.String(), SHA256: sum256, SHA512: sum512, Command: cmd}
 	}
 	return out, nil
 }

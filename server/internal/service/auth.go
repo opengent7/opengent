@@ -80,6 +80,7 @@ var (
 	errInvalidCredentials = errs.New(errs.CodeInvalidCredentials, "invalid email or password")
 	errInvalidSession     = errs.New(errs.CodeUnauthenticated, "invalid or expired session")
 	errAccountDisabled    = errs.New(errs.CodeAccountDisabled, "account is disabled")
+	errSessionChanged     = errs.New(errs.CodeSessionChanged, "browser session has changed")
 )
 
 const actionLogin = "login"
@@ -247,7 +248,7 @@ func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user s
 	}, nil
 }
 
-func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens, error) {
+func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID string) (*Tokens, error) {
 	if refreshToken == "" {
 		return nil, errInvalidSession
 	}
@@ -300,6 +301,11 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken string) (*Tokens
 				Action: "refreshTokenReuse", ResourceType: "session", ResourceID: sess.FamilyID,
 				Result: audit.ResultFailure,
 			})
+		}
+		// 期望会话族与当前活跃 Cookie 不符时不吊销、不轮换，直接返回 409 SESSION_CHANGED。
+		if expectedSID != "" && sess.FamilyID != expectedSID {
+			result = errSessionChanged
+			return nil
 		}
 		if !sess.ExpiresAt.Time.After(now) {
 			result = errInvalidSession
@@ -363,10 +369,11 @@ func (s *AuthService) recordRefreshFailure(
 	})
 }
 
-func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
+func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID string) error {
 	if !auth.LooksLikeRefreshToken(refreshToken) {
 		return nil
 	}
+	var sessionChanged bool
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		sess, err := q.GetAuthSessionByTokenHash(ctx, auth.HashRefreshToken(refreshToken))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -374,6 +381,10 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if expectedSID != "" && sess.FamilyID != expectedSID {
+			sessionChanged = true
+			return nil
 		}
 		n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
 			FamilyID: sess.FamilyID, UserID: sess.UserID, Now: ts(s.clock.Now()),
@@ -388,6 +399,9 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken string) error {
 	})
 	if err != nil {
 		return fmt.Errorf("logout: %w", err)
+	}
+	if sessionChanged {
+		return errSessionChanged
 	}
 	return nil
 }

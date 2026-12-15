@@ -155,8 +155,14 @@ func TestPutModelsPersonalLoginTightenTriggersOpSyncAndSecurityRestart(t *testin
 		t.Fatalf("expand must not invoke OpSyncPersonalLogin, got %d new init calls", init.count()-beforeExpand)
 	}
 
-	// Shrinking personal login allowlist (removing claudeAgent) MUST immediately call OpSyncPersonalLogin and set SecurityRestartRequired=true (D-131 B1).
+	// Shrinking personal login allowlist (removing claudeAgent) MUST immediately call OpSyncPersonalLogin,
+	// propagate scrubbed relative credential paths, and set SecurityRestartRequired=true (D-131 B1 / PRD §18.1).
 	beforeTighten := init.count()
+	init.mu.Lock()
+	init.scrubbed = map[string][]string{
+		oginit.OpSyncPersonalLogin: {".claude/.credentials.json"},
+	}
+	init.mu.Unlock()
 	recTighten := callJSON(t, a.putModels, ModelsRequest{
 		ModelProviders:         []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
 		DriverPolicyEnforced:   true,
@@ -171,11 +177,80 @@ func TestPutModelsPersonalLoginTightenTriggersOpSyncAndSecurityRestart(t *testin
 	if !resTighten.RestartRequired || !resTighten.SecurityRestartRequired {
 		t.Fatalf("tighten result = %+v, want RestartRequired=true SecurityRestartRequired=true", resTighten)
 	}
+	if !slices.Equal(resTighten.ScrubbedSubscriptions, []string{".claude/.credentials.json"}) {
+		t.Fatalf("tighten ScrubbedSubscriptions = %v, want [.claude/.credentials.json]", resTighten.ScrubbedSubscriptions)
+	}
 	if init.count() != beforeTighten+1 {
 		t.Fatalf("expected 1 OpSyncPersonalLogin call, got %d", init.count()-beforeTighten)
 	}
 	lastReq := init.last()
 	if lastReq.Op != oginit.OpSyncPersonalLogin || !slices.Equal(lastReq.PersonalLoginDrivers, []string{domain.ProviderDriverAntigravity}) {
 		t.Fatalf("unexpected og-init tighten request: %+v", lastReq)
+	}
+}
+
+func TestPutConfigReturnsScrubbedSubscriptionsWith200(t *testing.T) {
+	init := &fakeInit{
+		scrubbed: map[string][]string{
+			oginit.OpStartRuntime: {".codex/auth.json"},
+		},
+	}
+	a := newModelAgent(t, init)
+	rec := callJSON(t, a.putConfig, ConfigRequest{
+		Env:              map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
+		ModelGatewayOnly: true,
+		ModelProviders:   []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("putConfig with scrubbed subscriptions: got HTTP %d (%s), want 200", rec.Code, rec.Body)
+	}
+	var res SyncResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(res.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
+		t.Fatalf("putConfig ScrubbedSubscriptions = %v, want [.codex/auth.json]", res.ScrubbedSubscriptions)
+	}
+}
+
+func TestPutModelsPreservesScrubbedAndSecurityRestartOnExpandError(t *testing.T) {
+	init := &fakeInit{
+		scrubbed: map[string][]string{
+			oginit.OpSyncPersonalLogin: {".claude/.credentials.json"},
+		},
+	}
+	a := newModelAgent(t, init)
+	rec := callJSON(t, a.putConfig, ConfigRequest{
+		Env:                  map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
+		ModelGatewayOnly:     true,
+		ModelProviders:       []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
+		PersonalLoginDrivers: []string{domain.ProviderDriverClaudeAgent},
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("putConfig failed: HTTP %d %s", rec.Code, rec.Body)
+	}
+
+	// Tighten personal login allowlist (triggers OpSyncPersonalLogin + scrub) AND pass a provider with
+	// a non-gateway entry under ModelGatewayOnly so Expand(next) returns HTTP 400 after OpSyncPersonalLogin.
+	badModels := callJSON(t, a.putModels, ModelsRequest{
+		ModelProviders: []adapter.ModelProvider{
+			gatewayEntry(adapter.GatewayAnthropic, "claude-a"),
+			gatewayEntry(adapter.GatewayAnthropic, "claude-b"),
+		},
+		PersonalLoginPolicySet: true,
+		PersonalLoginDrivers:   []string{},
+	})
+	if badModels.Code != http.StatusBadRequest {
+		t.Fatalf("putModels with invalid provider: got HTTP %d (%s), want 400", badModels.Code, badModels.Body)
+	}
+	var res SyncResult
+	if err := json.Unmarshal(badModels.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.SecurityRestartRequired || !res.RestartRequired {
+		t.Fatalf("putModels Expand error lost security restart flags: %+v", res)
+	}
+	if !slices.Equal(res.ScrubbedSubscriptions, []string{".claude/.credentials.json"}) {
+		t.Fatalf("putModels Expand error lost ScrubbedSubscriptions: got %v, want [.claude/.credentials.json]", res.ScrubbedSubscriptions)
 	}
 }

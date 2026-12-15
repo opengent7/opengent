@@ -22,8 +22,12 @@ type Check struct {
 	Detail string `json:"detail"`
 }
 
+// SelfCheckTimeout 为 og-init selfcheck 子进程预算（最多 6 个 10s CLI 检查 + 目录探针）；
+// 上游 runtimeagent（80s）与 lifecycle.Controller.SelfCheck（90s）严格嵌套覆盖此预算。
+const SelfCheckTimeout = 75 * time.Second
+
 func (a *AgentExec) SelfCheck(ctx context.Context) ([]Check, error) {
-	out, err := a.runFor(ctx, 45*time.Second, nil, a.Self, "selfcheck", a.T3Bin)
+	out, err := a.runFor(ctx, SelfCheckTimeout, nil, a.Self, "selfcheck", a.T3Bin)
 	if err != nil {
 		return nil, errors.New("agent selfcheck subprocess failed")
 	}
@@ -52,7 +56,36 @@ func selfCheck(ctx context.Context, home, t3 string, run func(context.Context, s
 
 func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDir string, run func(context.Context, string) ([]byte, error)) []Check {
 	installedCLIs, hasManifest := loadSelfCheckManifestCLIs(manifestPath)
-	checks := make([]Check, 0, 4)
+	checks := make([]Check, 0, 8)
+	runCLICheck := func(name, bin, cliKey string, optional bool) Check {
+		realPath := ""
+		if realBinDir != "" {
+			realPath = filepath.Join(realBinDir, bin)
+		}
+		// 模块化/裁剪版 Runtime 镜像仍保留 /opt/opengent/bin 包装脚本；若清单未声明该 CLI，
+		// 且未通过通道 C 覆盖或租户自定义层安装真实二进制，则标记为 skip 避免因包装脚本返回 127 误报失败（D-143）。
+		if optional && hasManifest && !installedCLIs[cliKey] && !hasOptionalCLIBinary(home, cliKey, realPath) {
+			return Check{Name: name, Status: "skip", Detail: "not included in runtime image"}
+		}
+		out, err := run(ctx, bin)
+		c := Check{Name: name, Status: "pass", Detail: "version command succeeded"}
+		switch {
+		case optional && errors.Is(err, exec.ErrNotFound):
+			if hasManifest && installedCLIs[cliKey] {
+				// 镜像清单明确声明已预装该 CLI 但执行缺失：必须报 fail 而非 skip。
+				c.Status, c.Detail = "fail", "declared CLI binary not found"
+			} else {
+				c.Status, c.Detail = "skip", "not installed"
+			}
+		case err != nil:
+			c.Status, c.Detail = "fail", "version command failed"
+		default:
+			if version := cliVersion.Find(out); len(version) > 0 {
+				c.Detail = string(version)
+			}
+		}
+		return c
+	}
 	for _, cli := range []struct {
 		name, bin, cliKey string
 		optional          bool
@@ -61,29 +94,7 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 		{"codex", "codex", "codex", true},
 		{"claude", "claude", "claude-code", true},
 	} {
-		realPath := ""
-		if realBinDir != "" {
-			realPath = filepath.Join(realBinDir, cli.bin)
-		}
-		// 模块化/裁剪版 Runtime 镜像仍保留 /opt/opengent/bin 包装脚本；若清单未声明该 CLI，
-		// 且未通过通道 C 覆盖或租户自定义层安装真实二进制，则标记为 skip 避免因包装脚本返回 127 误报失败（D-143）。
-		if cli.optional && hasManifest && !installedCLIs[cli.cliKey] && !hasOptionalCLIBinary(home, cli.cliKey, realPath) {
-			checks = append(checks, Check{Name: cli.name, Status: "skip", Detail: "not included in runtime image"})
-			continue
-		}
-		out, err := run(ctx, cli.bin)
-		c := Check{Name: cli.name, Status: "pass", Detail: "version command succeeded"}
-		switch {
-		case cli.optional && errors.Is(err, exec.ErrNotFound):
-			c.Status, c.Detail = "skip", "not installed"
-		case err != nil:
-			c.Status, c.Detail = "fail", "version command failed"
-		default:
-			if version := cliVersion.Find(out); len(version) > 0 {
-				c.Detail = string(version)
-			}
-		}
-		checks = append(checks, c)
+		checks = append(checks, runCLICheck(cli.name, cli.bin, cli.cliKey, cli.optional))
 	}
 	c := Check{Name: "home_writable", Status: "pass", Detail: "temporary file created and removed"}
 	f, err := os.CreateTemp(home, ".opengent-selfcheck-*")
@@ -94,7 +105,52 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 	if err != nil {
 		c.Status, c.Detail = "fail", "home temporary file check failed"
 	}
-	return append(checks, c)
+	checks = append(checks, c)
+	// D-131 其余核心预装 CLI 与能力适配目录就绪检查（PRD §9.4 / §18.1）：追加在 home_writable 之后保持既有顺序兼容。
+	for _, cli := range []struct {
+		name, bin, cliKey string
+	}{
+		{"opencode", "opencode", "opencode"},
+		{"pi", "pi", "pi"},
+		{"antigravity", "agy", "antigravity"},
+	} {
+		checks = append(checks, runCLICheck(cli.name, cli.bin, cli.cliKey, true))
+	}
+	checks = append(checks, checkCapabilityAdapters(home))
+	return checks
+}
+
+// checkCapabilityAdapters 验证各核心 Agent 适配层（Skill / MCP / 插件）目录布局无非目录遮挡且可写，
+// 不在空 home 目录中遗留任何临时文件或目录。
+func checkCapabilityAdapters(home string) Check {
+	info, err := os.Stat(home)
+	if err != nil || !info.IsDir() {
+		return Check{Name: "capability_adapters", Status: "fail", Detail: "home directory unavailable for capability adapters"}
+	}
+	targets := []string{".claude", ".codex", filepath.Join(".config", "opencode"), filepath.Join(".pi", "agent")}
+	for _, rel := range targets {
+		cur := home
+		for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+			cur = filepath.Join(cur, seg)
+			st, serr := os.Stat(cur)
+			if errors.Is(serr, os.ErrNotExist) {
+				break
+			}
+			if serr != nil || !st.IsDir() {
+				return Check{Name: "capability_adapters", Status: "fail", Detail: "adapter path obstructed: " + filepath.ToSlash(rel)}
+			}
+			// 已存在的目录必须是可写目录，避免只读卷或权限异常导致能力同步失败。
+			probe, perr := os.CreateTemp(cur, ".opengent-adapter-check-*")
+			if perr != nil {
+				return Check{Name: "capability_adapters", Status: "fail", Detail: "adapter directory not writable: " + filepath.ToSlash(rel)}
+			}
+			cerr := errors.Join(probe.Close(), os.Remove(probe.Name()))
+			if cerr != nil {
+				return Check{Name: "capability_adapters", Status: "fail", Detail: "adapter directory cleanup failed: " + filepath.ToSlash(rel)}
+			}
+		}
+	}
+	return Check{Name: "capability_adapters", Status: "pass", Detail: "adapter directories ready"}
 }
 
 func loadSelfCheckManifestCLIs(manifestPath string) (map[string]bool, bool) {

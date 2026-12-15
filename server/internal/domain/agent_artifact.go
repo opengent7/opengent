@@ -10,8 +10,9 @@ import (
 const ArtifactMaxAttempts = 3
 
 type AgentSource struct {
-	NPM string `json:"npm,omitempty"`
-	URL string `json:"url,omitempty"`
+	NPM      string `json:"npm,omitempty"`
+	URL      string `json:"url,omitempty"`
+	Manifest string `json:"manifest,omitempty"`
 	// 入口模板（替换 {platform}）；为空时取 npm 主包 bin 中与 executable 同名的命令。
 	Entry string `json:"entry,omitempty"`
 }

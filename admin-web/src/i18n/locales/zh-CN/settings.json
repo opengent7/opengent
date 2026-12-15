@@ -126,6 +126,7 @@
     "advancedDescription": "资源可见性收窄规则与兼容模式直注模型 Key 开关（默认推荐保持原样）。",
     "modelVirtualKeys": "允许签发模型 API Key",
     "modelVirtualKeysHelp": "开启后，成员与服务账号可以为自己所在的项目签发模型 API Key，在实例之外（本地客户端、脚本、CI）经模型网关调用本租户已发布的路由组，用量记在本人与项目名下。关闭后不能签发与轮换，已签发的 Key 立即被拒绝（重新开启后恢复）。",
+    "modelVirtualKeysLocalRelayWarning": "安全提示（D-148）：非受管个人桌面端在本机使用模型 API Key 时，成员可能同时开启第三方中继（如上游 T3 Connect）从其他设备调用本机。强合规租户应保持关闭此开关，并要求成员使用 OpenGent Web 或禁用本机环境的受管桌面包（isLocalEnvironmentDisabled）。",
     "modelVirtualKeyMaxTTL": "模型 API Key 最长有效期（天）",
     "modelVirtualKeyMaxTTLHelp": "签发与轮换时可选的最长有效期（1–365 天），默认 30 天且不超过此值；只约束之后的签发与轮换。",
     "modelVirtualKeyMaxTTLInvalid": "请输入 1 至 365 之间的整数天数。"

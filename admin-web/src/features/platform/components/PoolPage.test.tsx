@@ -97,6 +97,8 @@ describe("PoolPage", () => {
     const machines = await screen.findByRole("region", {
       name: i18n.t("platform:pool.machines.title"),
     });
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatTitle"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toBeVisible();
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     expect(within(row).getByText("1 / 2 就绪")).toBeVisible();
     expect(within(row).getByText(i18n.t("machines:sandboxLevels.gvisor"))).toBeVisible();
@@ -158,6 +160,8 @@ describe("PoolPage", () => {
     const machines = await screen.findByRole("region", {
       name: i18n.t("platform:pool.machines.title"),
     });
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatTitle"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toBeVisible();
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     await user.click(within(row).getByRole("button", { name: i18n.t("platform:pool.grants.add") }));
 

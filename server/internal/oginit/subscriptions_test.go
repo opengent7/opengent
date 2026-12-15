@@ -258,3 +258,99 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 		}
 	}
 }
+
+//nolint:gosec // 测试用假凭据路径与非空目录模拟部分删除失败
+func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
+	home := t.TempDir()
+	// Create a non-empty directory at .claude/.credentials.json so os.Remove fails while .qwen/oauth_creds.json deletes cleanly.
+	nonEmptyDir := filepath.Join(home, ".claude", ".credentials.json", "nested")
+	if err := os.MkdirAll(nonEmptyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nonEmptyDir, "keep"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	qwenPath := filepath.Join(home, ".qwen", "oauth_creds.json")
+	if err := os.MkdirAll(filepath.Dir(qwenPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(qwenPath, []byte(`{"access_token":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := ScrubSubscriptions(home)
+	if err == nil {
+		t.Fatal("expected error when removing non-empty directory at .claude/.credentials.json")
+	}
+	if !reflect.DeepEqual(removed, []string{".qwen/oauth_creds.json"}) {
+		t.Fatalf("partial scrub removed = %v, want [.qwen/oauth_creds.json]", removed)
+	}
+	if _, statErr := os.Stat(qwenPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected .qwen/oauth_creds.json to be deleted even after earlier removal error, stat=%v", statErr)
+	}
+
+	// Structured subprocess output preserves partial deletions alongside error, and stays backwards compatible with legacy arrays.
+	partial, decodeErr := decodeScrubSubscriptionsOutput([]byte(`{"removed":[".qwen/oauth_creds.json","../etc/passwd"],"error":"partial failure"}`))
+	if decodeErr == nil {
+		t.Fatal("expected decode error for structured error payload")
+	}
+	if !reflect.DeepEqual(partial, []string{".qwen/oauth_creds.json"}) {
+		t.Fatalf("decoded partial removed = %v, want [.qwen/oauth_creds.json]", partial)
+	}
+	legacy, legacyErr := decodeScrubSubscriptionsOutput([]byte(`[".claude/.credentials.json"]`))
+	if legacyErr != nil || !reflect.DeepEqual(legacy, []string{".claude/.credentials.json"}) {
+		t.Fatalf("legacy array decode = (%v, %v), want ([.claude/.credentials.json], nil)", legacy, legacyErr)
+	}
+
+	// Sanitizer canonicalizes dynamic profile names (including legal names containing "..") and drops traversal/untrusted strings.
+	hashPath := t3CodexCredentialFile("default")
+	got := SanitizeScrubbedSubscriptionPaths([]string{
+		".claude/.credentials.json",
+		hashPath,
+		".t3/userdata/providers/codex/user-secret-dir/shadow/auth.json",
+		".t3/userdata/providers/codex/a..b/shadow/auth.json",
+		".t3/userdata/providers/antigravity/team..dev/oauth_creds.json",
+		"../etc/passwd",
+		".t3/userdata/providers/codex/../shadow/auth.json",
+		"/abs/secret",
+		"arbitrary/user/file.txt",
+		".codex/auth.json\ninjected",
+	})
+	want := []string{
+		".claude/.credentials.json",
+		".t3/userdata/providers/antigravity/*/oauth_creds.json",
+		".t3/userdata/providers/codex/*/shadow/auth.json",
+		hashPath,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("SanitizeScrubbedSubscriptionPaths = %v, want %v", got, want)
+	}
+
+	// End-to-end dry-run -> actual delete -> canonical template reporting when the ONLY credential
+	// lives under a legal profile directory name containing "..".
+	specialHome := t.TempDir()
+	specialAgy := filepath.Join(specialHome, ".t3", "userdata", "providers", "antigravity", "team..dev", "oauth_creds.json")
+	if err := os.MkdirAll(filepath.Dir(specialAgy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(specialAgy, []byte(`{"access_token":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dryRaw, dryAudit, dryErr := scrubSubscriptionsDetailed(specialHome, true, nil)
+	if dryErr != nil {
+		t.Fatalf("dry-run scrubSubscriptionsDetailed error: %v", dryErr)
+	}
+	if len(dryRaw) != 1 || !reflect.DeepEqual(SanitizeScrubbedSubscriptionPaths(dryAudit), []string{".t3/userdata/providers/antigravity/*/oauth_creds.json"}) {
+		t.Fatalf("dry-run must detect team..dev credential and map to canonical template: raw=%v audit=%v", dryRaw, dryAudit)
+	}
+	delRaw, delAudit, delErr := scrubSubscriptionsDetailed(specialHome, false, nil)
+	if delErr != nil {
+		t.Fatalf("delete scrubSubscriptionsDetailed error: %v", delErr)
+	}
+	if len(delRaw) != 1 || !reflect.DeepEqual(SanitizeScrubbedSubscriptionPaths(delAudit), []string{".t3/userdata/providers/antigravity/*/oauth_creds.json"}) {
+		t.Fatalf("actual scrub must report canonical template for team..dev: raw=%v audit=%v", delRaw, delAudit)
+	}
+	if _, statErr := os.Stat(specialAgy); !os.IsNotExist(statErr) {
+		t.Fatalf("expected %s to be deleted from disk, stat=%v", specialAgy, statErr)
+	}
+}

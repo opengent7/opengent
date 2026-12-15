@@ -51,7 +51,7 @@
   },
   "trustedHost": {
     "label": "Trusted host",
-    "description": "Instances run as systemd services and share the host kernel, with weaker isolation than Docker (L1). Only use trusted hosts. Prefer Docker mode when Docker is available."
+    "description": "Instances run as systemd services and share the host kernel, with weaker isolation than Docker (L1). Only use trusted hosts and scope visibility to trusted projects; prefer Docker mode when Docker is available. SSH hosts cannot join Platform Pool or Compute Fleet shared host pools (D-149)."
   },
   "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a. Up to 50 labels; keys up to 63 characters without spaces, values up to 255 characters.",
   "minSandboxHelp": "Minimum sandbox isolation level required for instances scheduled on this machine.",

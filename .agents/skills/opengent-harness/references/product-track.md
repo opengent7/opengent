@@ -52,7 +52,7 @@ EvalTrial = isolated trial instance -> run -> in-sandbox deterministic graders -
 
 ---
 
-## 4. 已定案边界（D-144）与剩余未决项
+## 4. 已定案边界（D-144 / D-148 / D-149）与实施前置闸门
 
 1. **已由 [D-144](../../../../docs/design/decisions.md) 正式拍板（归档推进计划见 [plan-verification-harness.md](../../../../docs/archive/plan-verification-harness.md)）**：
    - **`#31` 社区订阅插件双层准入**：禁通配符、不放开 D-099；平台委托开关 `allow_tenant_subscription_plugin_approval`（默认关）+ 租户精确 `spec@version` & `integrity` 摘要批准 + 只追加 `plugin_eval_approvals` 表（默认单路由并发 1、撤销/digest 变化即阻断、结构性排除出 `RuntimeVerification`）；法务条款责任由批准方承担。
@@ -61,4 +61,6 @@ EvalTrial = isolated trial instance -> run -> in-sandbox deterministic graders -
    - **Gate B（部分修订 D-070）**：四态覆盖 `passed | failed | not_run | blocked`；DB 持久化 Replay 计数器支持跨 T3/Gateway 重启实证 `restart_t3`；统一 `required-gate` 评估器默认 `manual` + `promotion_requires=["selfcheck", "gate_b"]`（支持显式覆盖 `["selfcheck"]` 兼容旧镜像）。
    - **Eval 正文采集三层门控（补充 D-129 / D-142）**：`platform.allow_body_capture && tenant.eval_body_capture && eval_suite.capture_enabled`；仅凭 mTLS 实例证书 → 租约归因（剥离 `X-OpenGent-Trial*`，排除 `ModelKeyEntry` 虚拟 Key）；独立 `eval_trial_payloads` 接 D-142 epoch fencing 与同事务清库；MVP 拒绝录制成员交互会话。
    - **正式否决 `/m/` 影子流量**：统一走 Trial 级 A/B。
-2. **PRD §18.2 仍未决项（继续受止停规则保护）**：`#28`（本地远程中继，不与本地验证耦合）、`#29`/`#30`（Compute Fleet 账号/计费/自动回收授权，未定前 Eval 仅限现有租户目标与配额，禁止 Fleet 自动扩缩容或自动删盘）。
+2. **已由 [D-148 / D-149](../../../../docs/design/decisions.md) 收口（PRD §18.2 `#1–#31` 零未决项）与剩余止停规则**：
+   - **`#28`（D-148）**：桌面个人环境阶段性沿用上游 T3 Connect（默认关，确认弹窗与 `allow_model_virtual_keys` 双向风险告知已落地），暂缓自建个人中继，保持本地验证内循环独立于平台服务。
+   - **`#29`/`#30`（D-149，设计基线未实施）**：确立 Compute Fleet「共享主机 + 独立实例」、首期租户 BYOC（Phase 1A 已有 K8s/K3s → Phase 1B 单云 Docker VM，排除 SSH）、开停与人工销毁分离及 D-068 护栏；**继续受止停规则保护**：进入 Phase 1B 实施前须另立前置 ADR 锁定唯一首发云厂商/地域/数据处理方，且 Eval 仍结构性排除在 Fleet 自动扩缩容或自动删盘之外（仅用静态租户目标与配额）。

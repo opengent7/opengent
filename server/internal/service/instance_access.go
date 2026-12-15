@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -17,6 +18,174 @@ import (
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+type instanceAccessRow struct {
+	ID                  string
+	TenantID            string
+	ProjectID           string
+	OwnerID             string
+	State               string
+	NodeID              string
+	EnvironmentIDStatus string
+	TenantStatus        string
+	ProjectStatus       string
+	MembershipStatus    string
+	OwnerInProject      bool
+}
+
+type instanceAccessKind string
+
+const (
+	instanceAccessNone       instanceAccessKind = ""
+	instanceAccessOwner      instanceAccessKind = "owner"
+	instanceAccessShare      instanceAccessKind = "share"
+	instanceAccessBreakGlass instanceAccessKind = "break_glass"
+)
+
+type instanceAccessReason string
+
+const (
+	accessReasonAllowed         instanceAccessReason = ""
+	accessReasonNotFound        instanceAccessReason = "not_found"
+	accessReasonTenantSuspended instanceAccessReason = "tenant_suspended"
+	accessReasonProjectArchived instanceAccessReason = "project_archived"
+	accessReasonOwnerRevoked    instanceAccessReason = "owner_revoked"
+)
+
+type instanceAccessDecision struct {
+	Kind   instanceAccessKind
+	Reason instanceAccessReason
+	Grant  *sqlc.BreakGlassGrant
+}
+
+// evaluateInstanceAccess 统一执行只读实例访问授权判定（Gateway、W1 内容核验、Gateway 票据共用）。
+// 所有者与 share 均要求本人仍在项目内且租户成员有效；管理员 break_glass 允许项目外申请人。
+// 删除态（delete_pending / deleting）不在此处判定，由各入口按自身契约映射。
+func evaluateInstanceAccess(
+	ctx context.Context,
+	q *sqlc.Queries,
+	r instanceAccessRow,
+	userID string,
+	now time.Time,
+	allowBreakGlass bool,
+) (instanceAccessDecision, error) {
+	if r.OwnerID == userID {
+		switch {
+		case r.TenantStatus != "active":
+			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonTenantSuspended}, nil
+		case r.ProjectStatus != "active":
+			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonProjectArchived}, nil
+		case r.MembershipStatus != "active" || !r.OwnerInProject:
+			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonOwnerRevoked}, nil
+		default:
+			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonAllowed}, nil
+		}
+	}
+
+	g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+		TenantID: r.TenantID, InstanceID: r.ID, RequesterID: userID, Now: ts(now),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return instanceAccessDecision{Kind: instanceAccessNone, Reason: accessReasonNotFound}, nil
+	}
+	if err != nil {
+		return instanceAccessDecision{}, err
+	}
+	if g.OwnerID != r.OwnerID {
+		return instanceAccessDecision{Kind: instanceAccessNone, Reason: accessReasonNotFound}, nil
+	}
+
+	ok, err := validateGrantGrantee(ctx, q, r.TenantID, r.ProjectID, g, userID, allowBreakGlass)
+	if err != nil {
+		return instanceAccessDecision{}, err
+	}
+	if !ok {
+		return instanceAccessDecision{Kind: instanceAccessNone, Reason: accessReasonNotFound}, nil
+	}
+
+	kind := instanceAccessShare
+	if g.Kind == domain.GrantKindBreakGlass {
+		kind = instanceAccessBreakGlass
+	}
+	switch {
+	case r.TenantStatus != "active":
+		return instanceAccessDecision{Kind: kind, Reason: accessReasonTenantSuspended, Grant: &g}, nil
+	case r.ProjectStatus != "active":
+		return instanceAccessDecision{Kind: kind, Reason: accessReasonProjectArchived, Grant: &g}, nil
+	case kind != instanceAccessBreakGlass && (r.MembershipStatus != "active" || !r.OwnerInProject):
+		return instanceAccessDecision{Kind: kind, Reason: accessReasonOwnerRevoked, Grant: &g}, nil
+	default:
+		return instanceAccessDecision{Kind: kind, Reason: accessReasonAllowed, Grant: &g}, nil
+	}
+}
+
+func validateGrantGrantee(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID, projectID string,
+	g sqlc.BreakGlassGrant,
+	userID string,
+	allowBreakGlass bool,
+) (bool, error) {
+	if g.Kind == domain.GrantKindBreakGlass && !allowBreakGlass {
+		return false, nil
+	}
+	m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// 超级管理员可能在目标租户中无 memberships 行，但仍可持有 break_glass 授权。
+		if g.Kind != domain.GrantKindBreakGlass {
+			return false, nil
+		}
+		u, uerr := q.GetUser(ctx, userID)
+		if errors.Is(uerr, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if uerr != nil {
+			return false, uerr
+		}
+		return u.Status == "active" && u.IsSuperAdmin, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if m.Status != "active" {
+		return false, nil
+	}
+	if g.Kind == domain.GrantKindShare {
+		// 共享接收人必须仍在目标项目内；被移出项目后立即失效。
+		_, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+			TenantID: tenantID, ProjectID: projectID, UserID: userID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	// break_glass 授权要求申请人当前仍持有租户管理员、超管或该项目管理员角色。
+	if m.Role == authz.TenantAdmin {
+		return true, nil
+	}
+	u, err := q.GetUser(ctx, userID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	if err == nil && u.Status == "active" && u.IsSuperAdmin {
+		return true, nil
+	}
+	role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+		TenantID: tenantID, ProjectID: g.ProjectID, UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return role == authz.ProjectAdmin, nil
+}
 
 type TokenVerifier interface {
 	Verify(token string) (*auth.Claims, error)
@@ -207,28 +376,39 @@ func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID st
 
 func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInstanceRouteRow, userID string, wake bool) (InstanceRoute, error) {
 	instanceID := r.ID
-	grant := false
-	adminBreakGlass := false
-	if r.OwnerID != userID {
-		ok, kind, err := s.activeBreakGlass(ctx, r.TenantID, r.ID, r.OwnerID, userID)
+	row := instanceAccessRow{
+		ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID,
+		State: r.State, NodeID: r.NodeID.String,
+		TenantStatus: r.TenantStatus, ProjectStatus: r.ProjectStatus,
+		MembershipStatus: r.MembershipStatus, OwnerInProject: r.OwnerInProject,
+	}
+	var dec instanceAccessDecision
+	if r.OwnerID == userID {
+		var err error
+		dec, err = evaluateInstanceAccess(ctx, nil, row, userID, s.clock.Now(), true)
 		if err != nil {
 			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
 		}
-		if !ok {
-			return InstanceRoute{}, errs.NotFound("instance")
+	} else {
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: r.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			dec, err = evaluateInstanceAccess(ctx, q, row, userID, s.clock.Now(), true)
+			return err
+		}); err != nil {
+			return InstanceRoute{}, fmt.Errorf("route instance %s: %w", instanceID, err)
 		}
-		grant = true
-		adminBreakGlass = kind == domain.GrantKindBreakGlass
 	}
-	switch {
-	case r.TenantStatus != "active":
+	switch dec.Reason {
+	case accessReasonNotFound:
+		return InstanceRoute{}, errs.NotFound("instance")
+	case accessReasonTenantSuspended:
 		return InstanceRoute{}, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
-	case r.ProjectStatus != "active":
+	case accessReasonProjectArchived:
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "project is archived")
-	// 仅管理员 break_glass 独立于所有者成员资格；成员间 share 与所有者直连一样要求所有者仍具备有效租户及项目成员身份。
-	case !adminBreakGlass && (r.MembershipStatus != "active" || !r.OwnerInProject):
+	case accessReasonOwnerRevoked:
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
+	grant := dec.Kind != instanceAccessOwner
 	// 仅在完成上述授权后才触发休眠实例自动唤醒。
 	if wake && r.State == string(domain.StateHibernated) && s.waker != nil {
 		return InstanceRoute{}, s.waker.WakeForAccess(ctx, r.TenantID, r.ID, userID)
@@ -257,9 +437,11 @@ func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInsta
 }
 
 func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, string, error) {
-	ok := false
-	kind := ""
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	var (
+		ok   bool
+		kind string
+	)
+	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
 			TenantID: tenantID, InstanceID: instanceID, RequesterID: userID, Now: ts(s.clock.Now()),
 		})
@@ -270,56 +452,8 @@ func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, 
 			return nil
 		}
 		kind = g.Kind
-		m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			// 超级管理员可能在目标租户中无 memberships 行，但仍可持有 break_glass 授权。
-			if g.Kind != domain.GrantKindBreakGlass {
-				return nil
-			}
-			u, uerr := q.GetUser(ctx, userID)
-			if errors.Is(uerr, pgx.ErrNoRows) {
-				return nil
-			}
-			if uerr != nil {
-				return uerr
-			}
-			ok = u.Status == "active" && u.IsSuperAdmin
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if m.Status != "active" {
-			return nil
-		}
-		if g.Kind == domain.GrantKindShare {
-			ok = true
-			return nil
-		}
-		// break_glass 授权要求申请人当前仍持有租户管理员、超管或该项目管理员角色。
-		if m.Role == authz.TenantAdmin {
-			ok = true
-			return nil
-		}
-		u, err := q.GetUser(ctx, userID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil && u.Status == "active" && u.IsSuperAdmin {
-			ok = true
-			return nil
-		}
-		role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
-			TenantID: tenantID, ProjectID: g.ProjectID, UserID: userID,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		ok = role == authz.ProjectAdmin
-		return nil
+		ok, err = validateGrantGrantee(ctx, q, tenantID, g.ProjectID, g, userID, true)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, "", nil

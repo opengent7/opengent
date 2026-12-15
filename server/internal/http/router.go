@@ -33,6 +33,18 @@ const BaseURL = "/api/v1"
 
 const requestIDHeader = "X-Request-Id"
 
+const (
+	contentAccessHeader       = "X-OpenGent-Content-Access"
+	contentAccessSupportValue = "1"
+	contentAccessOpID         = "getInstanceContentAccess"
+	contentAccessContextKey   = "opengent.content_access_op"
+)
+
+func setContentAccessHeaders(h http.Header) {
+	h.Set(contentAccessHeader, contentAccessSupportValue)
+	h.Set("Cache-Control", "no-store")
+}
+
 var validRequestID = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 type Options struct {
@@ -58,6 +70,9 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		tr = defaultTranslator()
 	}
 	writeError := func(c *gin.Context, logger *slog.Logger, e *errs.Error) {
+		if c.GetBool(contentAccessContextKey) {
+			setContentAccessHeaders(c.Writer.Header())
+		}
 		_ = c.Error(e)
 		writeLocalizedError(c, logger, tr, e)
 	}
@@ -87,6 +102,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		authenticate(opts.Authenticator, opts.ServiceAccountLimiter, ops),
 	}
 	guarded := map[string]gen.StrictHandlerFunc{}
+	guardedOps := map[string]operation{}
 	for name, op := range ops {
 		next := gen.StrictHandlerFunc(func(c *gin.Context, _ any) (_ any, err error) {
 			defer func() {
@@ -106,15 +122,24 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 			next = middleware(next, name)
 		}
 		guarded[op.route] = next
+		guardedOps[op.route] = op
 	}
 	engine.Use(func(c *gin.Context) {
-		next, ok := guarded[c.Request.Method+" "+c.FullPath()]
+		routeKey := c.Request.Method + " " + c.FullPath()
+		next, ok := guarded[routeKey]
 		if !ok {
 			c.Next()
 			return
 		}
+		if guardedOps[routeKey].id == contentAccessOpID {
+			c.Set(contentAccessContextKey, true)
+			setContentAccessHeaders(c.Writer.Header())
+		}
 		if _, err := next(c, nil); err != nil && !c.Writer.Written() {
 			clearResponseHeaders(c.Writer.Header())
+			if c.GetBool(contentAccessContextKey) {
+				setContentAccessHeaders(c.Writer.Header())
+			}
 			writeError(c, logger, errs.From(err))
 		}
 	}, limitBody(maxBody, limits, logger, writeError), idempotencyWrites(opts.Idempotency, opts.IdempotencyFingerprintKey, logger, ops, writeError),
@@ -702,8 +727,12 @@ func requestID() gin.HandlerFunc {
 
 func clientInfo() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Request = c.Request.WithContext(clientinfo.With(c.Request.Context(),
-			clientinfo.Info{IP: c.ClientIP(), UserAgent: c.Request.UserAgent(), AcceptLanguage: c.GetHeader("Accept-Language")}))
+		ctx := clientinfo.With(c.Request.Context(),
+			clientinfo.Info{IP: c.ClientIP(), UserAgent: c.Request.UserAgent(), AcceptLanguage: c.GetHeader("Accept-Language")})
+		if binding, err := c.Cookie("__Host-og_sso"); err == nil && binding != "" {
+			ctx = clientinfo.WithSSOBindingCookie(ctx, binding)
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
 }

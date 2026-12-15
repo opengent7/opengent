@@ -206,10 +206,34 @@ export interface paths {
      * 验证邮箱并绑定单点登录身份
      * @description 需要邮箱证明的首次 SSO 登录需验证独立邮件中的一次性令牌；令牌 10 分钟有效且只能使用一次。超级管理员不能绑定租户 SSO。
      *     验证、身份绑定、成员同步与登录会话在同一事务完成；临时服务错误不消耗令牌，可在有效期内重试。
+     *     SSO v2 记录在消费邮箱令牌前先校验请求携带的 `__Host-og_sso` 浏览器绑定 Cookie，绑定不符时不消耗令牌。
      *     成功后按服务端保存并校验的 `return_to` 返回原站内页面。
      *     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
      */
     post: operations["verifyOIDCEmail"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/auth/oidc:complete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 完成 SSO v2 两段登录提交
+     * @description 公开一次性凭据接口，不缓存或重放响应（忽略 `Idempotency-Key`）。
+     *     SSO v2 回调将一次性完成码放在 URL fragment 中跳转至同源完成页；完成页核对本标签页 `initiator_nonce` 后持锁调用本接口，
+     *     校验 `__Host-og_sso` 浏览器绑定、复验用户/租户/成员与组映射，原子消费完成记录并签发平台会话与 `__Host-og_refresh` Cookie。
+     *     错误码：`UNAUTHENTICATED`、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+     */
+    post: operations["completeOIDCLogin"];
     delete?: never;
     options?: never;
     head?: never;
@@ -229,9 +253,10 @@ export interface paths {
      * 刷新令牌
      * @description 用 Refresh Token 换取新的 Access Token，同时轮换 Refresh Token（旧令牌立即失效）。
      *     令牌取自请求体的 `refresh_token`，缺省时取 Cookie `__Host-og_refresh`；新令牌按原方式下发。
+     *     若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不轮换、不下发 `Set-Cookie`，返回 409 `SESSION_CHANGED`。
      *     已轮换的旧令牌被再次使用时视为泄露，整个登录会话被吊销。
      *     格式错误或不存在的令牌按来源 IP 限流（与登录共用速率配置），超过后返回 `RATE_LIMITED` 且不再写审计。
-     *     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`RATE_LIMITED`。
+     *     错误码：`UNAUTHENTICATED`、`ACCOUNT_DISABLED`、`SESSION_CHANGED`、`RATE_LIMITED`。
      */
     post: operations["refreshToken"];
     delete?: never;
@@ -252,6 +277,7 @@ export interface paths {
     /**
      * 登出
      * @description 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
+     *     若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
      */
     post: operations["logout"];
     delete?: never;
@@ -1849,10 +1875,10 @@ export interface paths {
     put?: never;
     /**
      * 立即从上游同步 Agent 版本
-     * @description 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 查询该 Agent 的上游版本元数据，登记落在平台版本范围内、
-     *     合法 semver、未在 npm 标记 deprecated 且具 sha512 `dist.integrity` 的新版本（同时记录 `linux-x64` / `linux-arm64`
-     *     平台 `optionalDependencies` 的 sha512 摘要）；若配置了 `auto_publish` 且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。
-     *     仅支持 npm 来源的 Agent（纯二进制驱动请手工登记）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
+     * @description 超级管理员，写审计（D-146）。从部署配置的 `agents.npm_registry` 或官方二进制发布清单（如 Antigravity CLI）查询该 Agent 的上游版本元数据，
+     *     登记落在平台版本范围内、合法 semver 的新版本（npm 来源要求未标记 deprecated 且具 sha512 `dist.integrity`，同时记录 `linux-x64` / `linux-arm64`
+     *     平台 `optionalDependencies` 的 sha512 摘要；官方二进制清单来源要求双架构版本一致并记录 https 地址与 sha512 摘要）；若配置了 `auto_publish`
+     *     且满足冷却期则自动发布。已下线或拉黑的历史版本不会重复入库。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`UNAVAILABLE`。
      */
     post: operations["syncAgentUpstreamVersions"];
     delete?: never;
@@ -3017,7 +3043,8 @@ export interface paths {
     };
     /**
      * SSO 回调
-     * @description 公开接口，由身份提供方跳转。成功时下发 Refresh Token Cookie 并跳转到 `return_to`（客户端随后调用 `/auth/refresh`）；
+     * @description 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+     *     v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
      *     失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
      */
     get: operations["oidcCallback"];
@@ -4609,6 +4636,34 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/instances/{instance}/content-access": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    /**
+     * 只读核验实例内容访问授权（W1）
+     * @description 供客户端在冷启动、恢复前台、分享到期或撤权核验时只读判定当前成员对指定实例的内容访问权限（`owner` 或 `share`）。
+     *     本接口严格只读：不唤醒休眠实例、不签发配对凭据、不刷新活跃度；不接受管理员 `break_glass` 授权。
+     *     所有成功与错误响应均携带支持信号头 `X-OpenGent-Content-Access: 1` 与 `Cache-Control: no-store`（旧版控制面返回无头 404）。
+     *     无权、已移出项目、跨租户、`delete_pending` / `deleting` / `purged` 均返回 404 `NOT_FOUND`；租户停用返回 403 `TENANT_SUSPENDED`。
+     */
+    get: operations["getInstanceContentAccess"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/instances/{instance}/gateway-tickets": {
     parameters: {
       query?: never;
@@ -4626,7 +4681,8 @@ export interface paths {
     /**
      * 签发 Gateway 一次性票据
      * @description 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
-     *     只有实例所有者可以调用。票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
+     *     实例所有者、持有有效只读分享（`share`）的项目成员以及持有有效受控访问授权（`break_glass`）的管理员均可调用；无权者返回 `NOT_FOUND`。
+     *     票据 60 秒有效、只能使用一次、只对该实例有效，并绑定当前登录会话；用于 WebSocket 升级
      *     （查询参数 `og_ticket`）或建立 `og_gw` Cookie（`GET https://{instance}.{env_domain}/_og/session?og_ticket=…`）。
      *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`。
      */
@@ -10405,7 +10461,8 @@ export interface components {
       | "SUBSCRIPTION_PROVIDER_NOT_ALLOWED"
       | "DEVICE_SIGNIN_EXPIRED"
       | "DEVICE_SIGNIN_UNAVAILABLE"
-      | "UPSTREAM_ACCOUNT_REVOKED";
+      | "UPSTREAM_ACCOUNT_REVOKED"
+      | "SESSION_CHANGED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -10431,6 +10488,8 @@ export interface components {
     };
     RefreshRequest: {
       refresh_token?: string;
+      /** @description 调用方期望的当前会话族 ID（取自本页 Access Token 的 `sid`）；Cookie 所属会话族不符时返回 409 `SESSION_CHANGED` 且不写 Cookie */
+      expected_sid?: string;
     };
     TokenResponse: {
       access_token: string;
@@ -10467,6 +10526,12 @@ export interface components {
     OIDCVerificationInfo: {
       /** @description 验证令牌所绑定的租户名称 */
       tenant_name: string;
+      /** @description SSO v2 发起页随机值（仅 v2 记录返回，v1 省略；不返回 `return_to`） */
+      initiator_nonce?: string;
+    };
+    OIDCCompleteRequest: {
+      /** @description SSO v2 回调通过 URL fragment 下发的一次性完成码（格式 `<tenant_slug>.<random>`） */
+      code: string;
     };
     OIDCVerificationResponse: components["schemas"]["TokenResponse"] & {
       /** @description 发起登录时保存并校验的站内路径，不含外部站点地址 */
@@ -11685,13 +11750,15 @@ export interface components {
       enabled_by_default: boolean;
       /** @description 该 Agent 对应的上游 npm 包名（来自内置来源或 ACP 规格）；非 npm 分发时省略 */
       readonly npm_package?: string;
+      /** @description 该 Agent 是否支持上游版本自动发现与同步（npm 源或官方二进制发布清单） */
+      readonly upstream_sync_supported?: boolean;
       version_policy?: components["schemas"]["AgentVersionPolicy"];
     };
     /** @description 平台级 Agent 版本范围与上游自动发现/发布策略（D-146）。 */
     AgentVersionPolicy: {
       /** @description 平台级 semver 版本范围约束（如 `>=2.1.300 <3.0.0`），同时限定上游自动发现与发布的范围；留空表示不限 */
       range?: string;
-      /** @description 是否定期从上游 npm registry 自动发现并登记范围内的新版本（默认 false） */
+      /** @description 是否定期从上游版本源（npm registry 或官方二进制发布清单）自动发现并登记范围内的新版本（默认 false） */
       auto_discover?: boolean;
       /**
        * @description 满足冷却期后自动发布新版本的目标通道（默认 off）
@@ -11739,7 +11806,10 @@ export interface components {
     };
     AgentUpstreamSyncResult: {
       agent_key: string;
+      /** @description npm 来源的包名；非 npm 来源（如官方二进制清单）时为空字符串 */
       npm_package: string;
+      /** @description 上游版本源标识（例如 `npm:@anthropic-ai/claude-code` 或 `manifest:antigravity`） */
+      upstream_source?: string;
       discovered: string[];
       published: string[];
       skipped_count: number;
@@ -11803,7 +11873,7 @@ export interface components {
      * @description 版本固定的制品，`npm` 与 `binary` 二选一（M6 A1 / D-146）。
      *     npm：`npm` 为精确的 `<包名>@<版本>`（包名与条目一致、版本与本版本一致），`integrity` 为 npm registry 的 `dist.integrity`（sha512），
      *     可选 `platform_packages` 固定 `linux-x64` / `linux-arm64` 原生可选依赖的 sha512 摘要（D-146 §7）。
-     *     binary：按平台记录 https 下载地址、必填的 `sha256` 与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
+     *     binary：按平台记录 https 下载地址、必填校验摘要（`sha256` 或 `sha512` 至少一项）与解压后的命令相对路径。ACP 版本必填，内置 Agent 可选（用于 `cli_source=managed`）。
      */
     AgentPackages: {
       /** @example @qwen-code/qwen-code@0.5.0 */
@@ -11825,11 +11895,14 @@ export interface components {
       /** @example sha512-AAAA…== */
       integrity: string;
     };
+    /** @description 二进制制品包；`sha256` 与 `sha512` 至少填写一项，同时填写时两者均校验。 */
     AgentBinaryPackage: {
       /** @description https 下载地址 */
       url: string;
-      /** @description 64 位小写十六进制 */
-      sha256: string;
+      /** @description 64 位小写十六进制 SHA-256（与 sha512 至少填一项） */
+      sha256?: string;
+      /** @description 128 位小写十六进制 SHA-512（与 sha256 至少填一项） */
+      sha512?: string;
       /** @description 解压后可执行文件的相对路径 */
       command: string;
     };
@@ -13180,6 +13253,48 @@ export interface components {
     };
     InstanceClassList: {
       items: components["schemas"]["InstanceClass"][];
+    };
+    InstanceContentAccessInstance: {
+      /** @enum {string} */
+      state:
+        | "pending"
+        | "provisioning"
+        | "starting"
+        | "running"
+        | "hibernating"
+        | "hibernated"
+        | "waking"
+        | "restarting"
+        | "stopping"
+        | "stopped"
+        | "reclaiming"
+        | "archived"
+        | "purged"
+        | "failed"
+        | "unavailable"
+        | "snapshotting"
+        | "rebuilding"
+        | "delete_pending"
+        | "deleting";
+      /** Format: uuid */
+      environment_id: string;
+      environment_url?: string;
+      /** @enum {string} */
+      environment_id_status: "confirming" | "outdated" | "applied";
+      environment_id_pending: boolean;
+    };
+    InstanceContentAccess: {
+      /** @enum {string} */
+      access: "owner" | "share";
+      scopes: string[];
+      /**
+       * Format: date-time
+       * @description 分享授权到期时间（仅 `access=share` 返回）
+       */
+      expires_at?: string;
+      /** @description 匹配的分享授权 ID（仅 `access=share` 返回） */
+      grant_id?: string;
+      instance: components["schemas"]["InstanceContentAccessInstance"];
     };
     /**
      * @example {
@@ -20726,6 +20841,8 @@ export interface components {
     IdempotencyKey: string;
     /** @description Web 端的 Refresh Token */
     RefreshCookie: string;
+    /** @description SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax） */
+    SSOBindingCookie: string;
   };
   requestBodies: never;
   headers: never;
@@ -21118,7 +21235,8 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "tenant_name": "Acme"
+           *       "tenant_name": "Acme",
+           *       "initiator_nonce": "nnc_01j9z3k6x8q2w5e7r9t1y3u5i7"
            *     }
            */
           "application/json": components["schemas"]["OIDCVerificationInfo"];
@@ -21151,6 +21269,53 @@ export interface operations {
       200: {
         headers: {
           /** @description `__Host-og_refresh`（仅 cookie 方式） */
+          "Set-Cookie"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "access_token": "eyJhbGciOiJFZERTQSJ9.e30.sig",
+           *       "token_type": "Bearer",
+           *       "expires_in": 900,
+           *       "must_change_password": false,
+           *       "return_to": "/admin/t/acme/instances"
+           *     }
+           */
+          "application/json": components["schemas"]["OIDCVerificationResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      429: components["responses"]["Error"];
+    };
+  };
+  completeOIDCLogin: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: {
+        /** @description SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax） */
+        "__Host-og_sso"?: components["parameters"]["SSOBindingCookie"];
+      };
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "code": "acme.3q2-7wE0123456789abcdef"
+         *     }
+         */
+        "application/json": components["schemas"]["OIDCCompleteRequest"];
+      };
+    };
+    responses: {
+      /** @description 登录完成，下发 `__Host-og_refresh` Cookie 并返回校验后的 `return_to` */
+      200: {
+        headers: {
+          /** @description `__Host-og_refresh` */
           "Set-Cookie"?: string;
           [name: string]: unknown;
         };
@@ -21216,6 +21381,7 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
       429: components["responses"]["Error"];
     };
   };
@@ -21250,6 +21416,7 @@ export interface operations {
         content?: never;
       };
       400: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   getMe: {
@@ -27585,6 +27752,8 @@ export interface operations {
       query?: {
         /** @description 登录完成后返回的站内相对路径；非站内路径一律改为 `/` */
         return_to?: string;
+        /** @description SSO 发起页写入本标签页 sessionStorage 的一次性随机值（非秘密），供完成页校验同源同标签页发起上下文 */
+        initiator_nonce?: string;
       };
       header?: never;
       path: {
@@ -27598,7 +27767,7 @@ export interface operations {
       302: {
         headers: {
           Location: string;
-          /** @description 登录成功时下发 `__Host-og_refresh` */
+          /** @description SSO v2 时下发浏览器绑定 Cookie `__Host-og_sso` */
           "Set-Cookie"?: string;
           [name: string]: unknown;
         };
@@ -27619,7 +27788,10 @@ export interface operations {
       path: {
         tenant_slug: string;
       };
-      cookie?: never;
+      cookie?: {
+        /** @description SSO v2 浏览器绑定 Cookie（Secure; HttpOnly; Path=/; SameSite=Lax） */
+        "__Host-og_sso"?: components["parameters"]["SSOBindingCookie"];
+      };
     };
     requestBody?: never;
     responses: {
@@ -27627,8 +27799,12 @@ export interface operations {
       302: {
         headers: {
           Location: string;
-          /** @description 登录成功时下发 `__Host-og_refresh` */
+          /** @description v1 登录成功时下发 `__Host-og_refresh`（v2 不下发） */
           "Set-Cookie"?: string;
+          /** @description v2 跳转完成页时固定为 `no-referrer` */
+          "Referrer-Policy"?: string;
+          /** @description v2 跳转完成页时固定为 `no-store` */
+          "Cache-Control"?: string;
           [name: string]: unknown;
         };
         content?: never;
@@ -30576,6 +30752,56 @@ export interface operations {
       403: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+    };
+  };
+  getInstanceContentAccess: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 当前授权与实例环境状态 */
+      200: {
+        headers: {
+          /** @description 服务端支持内容访问核验的支持信号，固定为 `"1"` */
+          "X-OpenGent-Content-Access": "1";
+          /** @description 禁止缓存核验响应，固定为 `no-store` */
+          "Cache-Control": string;
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "access": "owner",
+           *       "scopes": [
+           *         "orchestration:read",
+           *         "orchestration:operate",
+           *         "filesystem:read",
+           *         "filesystem:write"
+           *       ],
+           *       "instance": {
+           *         "state": "hibernated",
+           *         "environment_id": "ea59a095-3a71-56f1-bba3-3f5fb120672c",
+           *         "environment_url": "https://ins_01j9z3k6x8q2w5e7r9t1y3u5i7.env.example.com",
+           *         "environment_id_status": "applied",
+           *         "environment_id_pending": false
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["InstanceContentAccess"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
     };
   };
   createGatewayTicket: {

@@ -115,6 +115,8 @@ const RuntimeFeatureHermeticEgress = "hermetic_egress"
 
 const RuntimeFeaturePrePRGate = "pre_pr_gate"
 
+const RuntimeFeatureProviderHotReload = "provider_hot_reload"
+
 func RuntimeSupportsIDE(features []string) bool {
 	return slices.Contains(features, RuntimeFeatureIDECodeServer)
 }
@@ -135,6 +137,10 @@ func RuntimeSupportsPrePRGate(features []string) bool {
 	return slices.Contains(features, RuntimeFeaturePrePRGate)
 }
 
+func RuntimeSupportsProviderHotReload(features []string) bool {
+	return slices.Contains(features, RuntimeFeatureProviderHotReload)
+}
+
 var ErrUnknownRuntimeFeature = errors.New("unknown runtime feature")
 
 func NormalizeRuntimeFeatures(in []string) ([]string, error) {
@@ -143,6 +149,7 @@ func NormalizeRuntimeFeatures(in []string) ([]string, error) {
 		if f != RuntimeFeatureTrustedIssuer && f != RuntimeFeatureMCPAssertion && f != RuntimeFeatureIDECodeServer &&
 			f != RuntimeFeatureAgentPackages && f != RuntimeFeatureManagedPolicy &&
 			f != RuntimeFeatureRunVerify && f != RuntimeFeatureHermeticEgress && f != RuntimeFeaturePrePRGate &&
+			f != RuntimeFeatureProviderHotReload &&
 			!slices.Contains(ACPRuntimeFeatures, f) {
 			return nil, fmt.Errorf("%w %q", ErrUnknownRuntimeFeature, f)
 		}

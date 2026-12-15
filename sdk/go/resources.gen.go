@@ -356,6 +356,11 @@ func (r *AuditLogsResource) ListPlatform(ctx context.Context, params *gen.ListPl
 // AuthResource 是 Auth 命名空间的接口。
 type AuthResource struct{ c *Client }
 
+// CompleteOIDCLogin 调用 completeOIDCLogin（POST /auth/oidc:complete）。
+func (r *AuthResource) CompleteOIDCLogin(ctx context.Context, params *gen.CompleteOIDCLoginParams, body gen.CompleteOIDCLoginJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.OIDCVerificationResponse, error) {
+	return doJSON[gen.OIDCVerificationResponse](r.c.raw.CompleteOIDCLogin(ctx, params, body, reqEditors...))
+}
+
 // CreateNativeAuthorization 调用 createNativeAuthorization（POST /auth/native/authorizations）。
 func (r *AuthResource) CreateNativeAuthorization(ctx context.Context, body gen.CreateNativeAuthorizationJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.NativeAuthorization, error) {
 	return doJSON[gen.NativeAuthorization](r.c.raw.CreateNativeAuthorization(ctx, body, reqEditors...))
@@ -807,6 +812,11 @@ func (r *InstancesResource) Get(ctx context.Context, instance gen.InstancePath, 
 // GetAgentVersions 调用 getInstanceAgentVersions（GET /instances/{instance}/agent-versions）。
 func (r *InstancesResource) GetAgentVersions(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceAgentVersionChoice, error) {
 	return doJSON[gen.InstanceAgentVersionChoice](r.c.raw.GetInstanceAgentVersions(ctx, instance, nil, reqEditors...))
+}
+
+// GetContentAccess 调用 getInstanceContentAccess（GET /instances/{instance}/content-access）。
+func (r *InstancesResource) GetContentAccess(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceContentAccess, error) {
+	return doJSON[gen.InstanceContentAccess](r.c.raw.GetInstanceContentAccess(ctx, instance, nil, reqEditors...))
 }
 
 // GetLogs 调用 getInstanceLogs（GET /instances/{instance}/logs）。
@@ -2825,6 +2835,7 @@ var operationTable = map[string]struct {
 	"completeEvalTrial":                        {"POST", "/eval/trials/{trial}:complete", true},
 	"completeMcpOAuthCallback":                 {"GET", "/mcp-oauth/callback", false},
 	"completeModelGatewayDeviceSigninCallback": {"POST", "/model-gateway/device-signins/{signin}:complete-callback", true},
+	"completeOIDCLogin":                        {"POST", "/auth/oidc:complete", false},
 	"connectBreakGlassGrant":                   {"POST", "/break-glass-grants/{grant}:connect", false},
 	"connectInstance":                          {"POST", "/instances/{instance}:connect", false},
 	"cordonNode":                               {"POST", "/targets/{target}/nodes/{node}:cordon", true},
@@ -2950,6 +2961,7 @@ var operationTable = map[string]struct {
 	"getImageBuildSettings":                    {"GET", "/platform/image-build-settings", false},
 	"getInstance":                              {"GET", "/instances/{instance}", false},
 	"getInstanceAgentVersions":                 {"GET", "/instances/{instance}/agent-versions", false},
+	"getInstanceContentAccess":                 {"GET", "/instances/{instance}/content-access", false},
 	"getInstanceLogSettings":                   {"GET", "/platform/instance-log-settings", false},
 	"getInstanceLogs":                          {"GET", "/instances/{instance}/logs", false},
 	"getInstanceSnapshot":                      {"GET", "/instances/{instance}/snapshots/{snapshot}", false},

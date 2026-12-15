@@ -830,6 +830,11 @@ export function GatewaySettingsForm({
             </Field>
             {p.allow_model_virtual_keys ? (
               <>
+                <Alert data-testid="model-virtual-keys-relay-warning">
+                  <AlertDescription className="text-xs">
+                    {t("settings:security.modelVirtualKeysLocalRelayWarning")}
+                  </AlertDescription>
+                </Alert>
                 <Field data-invalid={!maxTTLValid || undefined}>
                   <FieldLabel htmlFor="gw-set-max-ttl">
                     {t("settings:security.modelVirtualKeyMaxTTL")}

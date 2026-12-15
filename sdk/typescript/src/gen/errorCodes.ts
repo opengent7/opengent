@@ -53,6 +53,7 @@ export const ErrorCodes = {
   DEVICE_SIGNIN_EXPIRED: "DEVICE_SIGNIN_EXPIRED",
   DEVICE_SIGNIN_UNAVAILABLE: "DEVICE_SIGNIN_UNAVAILABLE",
   UPSTREAM_ACCOUNT_REVOKED: "UPSTREAM_ACCOUNT_REVOKED",
+  SESSION_CHANGED: "SESSION_CHANGED",
 } as const;
 
 /** 已知的错误码；服务端可能返回更新版本新增的错误码，因此 OpenGentApiError.code 的类型是 string。 */

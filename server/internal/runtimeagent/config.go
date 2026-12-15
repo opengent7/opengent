@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -22,6 +24,10 @@ const T3SettingsPath = ".t3/userdata/settings.json"
 const T3EnvironmentIDPath = oginit.EnvironmentIDFilePath
 
 const EnvEnvironmentLabel = "T3CODE_ENVIRONMENT_LABEL"
+
+// EnvModelProxyURL pins the instance's loopback model proxy origin in process env so T3's
+// providerPolicy.ts can reject rogue loopback ports under EntryModelEnv (plan §6.6 / Step 9).
+const EnvModelProxyURL = "OPENGENT_MODEL_PROXY_URL"
 
 func EnvironmentIDFile(environmentID string) oginit.File {
 	return oginit.File{Path: T3EnvironmentIDPath, Content: environmentID + "\n", Mode: 0o600}
@@ -110,6 +116,45 @@ func protectModelEnv(protected map[string]bool, p adapter.ModelProvider, env map
 	}
 }
 
+func isSensitiveModelEnv(name string) bool {
+	upper := strings.ToUpper(name)
+	return strings.HasSuffix(upper, "_API_KEY") || strings.HasSuffix(upper, "_AUTH_TOKEN") || strings.HasSuffix(upper, "_TOKEN")
+}
+
+func toProviderEnvList(env map[string]string) []map[string]any {
+	if len(env) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, map[string]any{
+			"name":      k,
+			"value":     env[k],
+			"sensitive": isSensitiveModelEnv(k),
+		})
+	}
+	return out
+}
+
+func protectAllGatewayModelEnv(protected map[string]bool) {
+	for _, names := range [][]string{
+		claudecode.EnvNames,
+		codex.EnvNames,
+		opencode.EnvNames,
+		pi.EnvNames,
+		{qwencode.EnvBaseURL, qwencode.EnvAPIKey, qwencode.EnvModel},
+	} {
+		for _, k := range names {
+			protected[k] = true
+		}
+	}
+}
+
 func expandACPAgents(req ConfigRequest, sources modelSources, instances map[string]any, modelLists map[string][]string, protected map[string]bool, out *Expanded) {
 	for _, a := range req.ACPAgents {
 		p, ok := sources[acpProtocol(a.ModelProviderType)]
@@ -129,10 +174,17 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: duplicate provider instance %s", a.Key, o.InstanceID))
 			continue
 		}
-		maps.Copy(out.Env, o.Env)
+		inst := maps.Clone(o.Instance)
+		if req.EntryModelEnv && p.Gateway != "" {
+			if envList := toProviderEnvList(o.Env); len(envList) > 0 {
+				inst["environment"] = envList
+			}
+		} else {
+			maps.Copy(out.Env, o.Env)
+		}
 		protectModelEnv(protected, p, o.Env, nil)
 		out.Files = append(out.Files, o.Files...)
-		instances[o.InstanceID] = o.Instance
+		instances[o.InstanceID] = inst
 		modelLists[o.InstanceID] = o.Models
 		out.ACPAgents = append(out.ACPAgents, a.Key)
 	}
@@ -159,8 +211,16 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	protected := map[string]bool{
 		domain.EnvPersonalLoginDrivers: true,
 		EnvEnvironmentLabel:            true,
+		EnvModelProxyURL:               true,
+	}
+	if req.EntryModelEnv && req.ModelBaseURL != "" && domain.SafeManagedPolicyLoopbackURL(req.ModelBaseURL) {
+		out.Env[EnvModelProxyURL] = req.ModelBaseURL
+	}
+	if req.EntryModelEnv && req.ModelGatewayOnly {
+		protectAllGatewayModelEnv(protected)
 	}
 	var enabledDrivers []string
+	var allowedInstalledDrivers []string
 	managedDriverEnv := map[string][]domain.ManagedProviderEnvVar{}
 	builtin := func(p adapter.ModelProvider, o adapter.Output, names []string) {
 		for _, k := range o.DropEnv {
@@ -169,12 +229,20 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				out.Warnings = append(out.Warnings, fmt.Sprintf("environment variable %s dropped: it is reserved by the platform %s configuration", k, o.T3Driver))
 			}
 		}
-		maps.Copy(out.Env, o.Env)
+		inst := map[string]any{"driver": o.T3Driver}
+		if req.EntryModelEnv && p.Gateway != "" {
+			if envList := toProviderEnvList(o.Env); len(envList) > 0 {
+				inst["environment"] = envList
+			}
+		} else {
+			maps.Copy(out.Env, o.Env)
+		}
 		protectModelEnv(protected, p, o.Env, names)
 		out.Files = append(out.Files, o.Files...)
 		config := map[string]any{"customModels": o.CustomModels}
 		maps.Copy(config, o.T3Config)
-		instances[o.T3Driver] = map[string]any{"driver": o.T3Driver, "config": config}
+		inst["config"] = config
+		instances[o.T3Driver] = inst
 		modelLists[o.T3Driver] = adapter.CustomModelSlugs(o.CustomModels)
 		enabledDrivers = append(enabledDrivers, o.T3Driver)
 	}
@@ -213,6 +281,9 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			}
 			continue
 		}
+		if !slices.Contains(allowedInstalledDrivers, dp.Driver) {
+			allowedInstalledDrivers = append(allowedInstalledDrivers, dp.Driver)
+		}
 		switch dp.Driver {
 		case domain.ProviderDriverClaudeAgent:
 			proto := dp.Protocol
@@ -225,6 +296,13 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				if domain.SafeManagedPolicyLoopbackURL(p.BaseURL) {
 					managedDriverEnv[domain.ProviderDriverClaudeAgent] = []domain.ManagedProviderEnvVar{
 						{Name: "ANTHROPIC_BASE_URL", Value: p.BaseURL},
+					}
+				}
+			} else if req.EntryModelEnv && req.ModelBaseURL != "" {
+				// 预先锚定回环网关地址，确保热发布 anthropic 协议时 ManagedPolicy 摘要不变（plan §6.6）。
+				if u := req.ModelBaseURL + "/m/anthropic"; domain.SafeManagedPolicyLoopbackURL(u) {
+					managedDriverEnv[domain.ProviderDriverClaudeAgent] = []domain.ManagedProviderEnvVar{
+						{Name: "ANTHROPIC_BASE_URL", Value: u},
 					}
 				}
 			}
@@ -318,6 +396,15 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	}
 	if req.ManagedPolicy {
 		policyDrivers := enabledDrivers
+		if req.EntryModelEnv {
+			// 条目级热生效模式下，将租户策略已放行且已安装的驱动纳入 AllowedDrivers，
+			// 使后续热增删网关协议路由组无需更改只读 policy.json 即可生效（禁用驱动仍会改变摘要触发重启）。
+			for _, drv := range allowedInstalledDrivers {
+				if !slices.Contains(policyDrivers, drv) {
+					policyDrivers = append(policyDrivers, drv)
+				}
+			}
+		}
 		if len(policyDrivers) == 0 && len(out.ACPAgents) == 0 && len(policyFallbackDrivers) > 0 {
 			// 交集为空时禁止省略 allowedDrivers（否则 T3 会按 undefined 放开所有内置驱动，包括 Cursor/Kiro 等，违反 R8）；
 			// 回退到租户策略启用的驱动列表保持 fail-closed，缺失的二进制由包装脚本 127 与 R8 拦截兜底（D-143）。

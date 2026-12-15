@@ -34,15 +34,37 @@ func TestSortCLIOverridesBySemverDesc(t *testing.T) {
 }
 
 func TestAgentNPMPackageOf(t *testing.T) {
-	assert.Equal(t, "@anthropic-ai/claude-code", agentNPMPackageOf(sqlc.AgentDefinition{
+	claude := sqlc.AgentDefinition{
 		Key: "claude-code", Kind: domain.AgentKindBuiltin, Source: []byte(`{"npm":"@anthropic-ai/claude-code"}`),
-	}))
-	assert.Equal(t, "@qwen-code/qwen-code", agentNPMPackageOf(sqlc.AgentDefinition{
+	}
+	qwen := sqlc.AgentDefinition{
 		Key: "qwen-code", Kind: domain.AgentKindACP, Acp: []byte(`{"npm_package":"@qwen-code/qwen-code"}`),
-	}))
-	assert.Equal(t, "", agentNPMPackageOf(sqlc.AgentDefinition{
+	}
+	antigravityEmpty := sqlc.AgentDefinition{
 		Key: "antigravity", Kind: domain.AgentKindBuiltin, Source: []byte(`{}`),
-	}))
+	}
+	antigravityManifest := sqlc.AgentDefinition{
+		Key: "antigravity", Kind: domain.AgentKindBuiltin, Source: []byte(`{"manifest":"antigravity"}`),
+	}
+	cursor := sqlc.AgentDefinition{
+		Key: "cursor", Kind: domain.AgentKindBuiltin, Source: []byte(`{"url":"https://cursor.com/install"}`),
+	}
+
+	assert.Equal(t, "@anthropic-ai/claude-code", agentNPMPackageOf(claude))
+	assert.Equal(t, "@qwen-code/qwen-code", agentNPMPackageOf(qwen))
+	assert.Equal(t, "", agentNPMPackageOf(antigravityEmpty))
+	assert.Equal(t, "", agentNPMPackageOf(antigravityManifest))
+	assert.Equal(t, "", agentNPMPackageOf(cursor))
+
+	assert.Equal(t, "", agentUpstreamManifestOf(claude))
+	assert.Equal(t, "antigravity", agentUpstreamManifestOf(antigravityEmpty))
+	assert.Equal(t, "antigravity", agentUpstreamManifestOf(antigravityManifest))
+	assert.Equal(t, "", agentUpstreamManifestOf(cursor))
+
+	assert.True(t, agentSupportsUpstreamSync(claude))
+	assert.True(t, agentSupportsUpstreamSync(qwen))
+	assert.True(t, agentSupportsUpstreamSync(antigravityManifest))
+	assert.False(t, agentSupportsUpstreamSync(cursor))
 }
 
 func TestTenantAgentViewUsesSemverRangeAndImageFallback(t *testing.T) {

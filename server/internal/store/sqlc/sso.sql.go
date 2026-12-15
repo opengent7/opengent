@@ -12,7 +12,12 @@ import (
 )
 
 const consumeOIDCLoginState = `-- name: ConsumeOIDCLoginState :one
-DELETE FROM oidc_login_states WHERE tenant_id = $1 AND state_hash = $2 RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app
+DELETE FROM oidc_login_states
+WHERE tenant_id = $1
+  AND state_hash = $2
+  AND flow_version = 1
+  AND status = 'pending_callback'
+RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups
 `
 
 type ConsumeOIDCLoginStateParams struct {
@@ -32,12 +37,25 @@ func (q *Queries) ConsumeOIDCLoginState(ctx context.Context, arg ConsumeOIDCLogi
 		&i.ExpiresAt,
 		&i.CreatedAt,
 		&i.InApp,
+		&i.Status,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
+		&i.CompletionCodeHash,
+		&i.CompletionUserID,
+		&i.CompletionKind,
+		&i.CompletionIssuer,
+		&i.CompletionSubject,
+		&i.CompletionEmail,
+		&i.CompletionName,
+		&i.CompletionDomain,
+		&i.CompletionGroups,
 	)
 	return i, err
 }
 
 const consumeOIDCVerification = `-- name: ConsumeOIDCVerification :one
-DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RETURNING token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to
+DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RETURNING token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce
 `
 
 type ConsumeOIDCVerificationParams struct {
@@ -60,6 +78,9 @@ func (q *Queries) ConsumeOIDCVerification(ctx context.Context, arg ConsumeOIDCVe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ReturnTo,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
 	)
 	return i, err
 }
@@ -86,18 +107,24 @@ func (q *Queries) CreateOIDCIdentity(ctx context.Context, arg CreateOIDCIdentity
 }
 
 const createOIDCLoginState = `-- name: CreateOIDCLoginState :exec
-INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO oidc_login_states (
+    state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app,
+    flow_version, browser_binding_hash, initiator_nonce
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 `
 
 type CreateOIDCLoginStateParams struct {
-	StateHash    string
-	TenantID     string
-	CodeVerifier string
-	Nonce        string
-	ReturnTo     string
-	ExpiresAt    pgtype.Timestamptz
-	InApp        bool
+	StateHash          string
+	TenantID           string
+	CodeVerifier       string
+	Nonce              string
+	ReturnTo           string
+	ExpiresAt          pgtype.Timestamptz
+	InApp              bool
+	FlowVersion        int16
+	BrowserBindingHash pgtype.Text
+	InitiatorNonce     pgtype.Text
 }
 
 func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error {
@@ -109,25 +136,34 @@ func (q *Queries) CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginS
 		arg.ReturnTo,
 		arg.ExpiresAt,
 		arg.InApp,
+		arg.FlowVersion,
+		arg.BrowserBindingHash,
+		arg.InitiatorNonce,
 	)
 	return err
 }
 
 const createOIDCVerification = `-- name: CreateOIDCVerification :exec
-INSERT INTO oidc_email_verifications (token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO oidc_email_verifications (
+    token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at,
+    flow_version, browser_binding_hash, initiator_nonce
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type CreateOIDCVerificationParams struct {
-	TokenHash string
-	TenantID  string
-	Issuer    string
-	Subject   string
-	Email     string
-	Name      string
-	Groups    []byte
-	ReturnTo  string
-	ExpiresAt pgtype.Timestamptz
+	TokenHash          string
+	TenantID           string
+	Issuer             string
+	Subject            string
+	Email              string
+	Name               string
+	Groups             []byte
+	ReturnTo           string
+	ExpiresAt          pgtype.Timestamptz
+	FlowVersion        int16
+	BrowserBindingHash pgtype.Text
+	InitiatorNonce     pgtype.Text
 }
 
 func (q *Queries) CreateOIDCVerification(ctx context.Context, arg CreateOIDCVerificationParams) error {
@@ -141,6 +177,9 @@ func (q *Queries) CreateOIDCVerification(ctx context.Context, arg CreateOIDCVeri
 		arg.Groups,
 		arg.ReturnTo,
 		arg.ExpiresAt,
+		arg.FlowVersion,
+		arg.BrowserBindingHash,
+		arg.InitiatorNonce,
 	)
 	return err
 }
@@ -156,6 +195,22 @@ type DeleteExpiredOIDCLoginStatesParams struct {
 
 func (q *Queries) DeleteExpiredOIDCLoginStates(ctx context.Context, arg DeleteExpiredOIDCLoginStatesParams) error {
 	_, err := q.db.Exec(ctx, deleteExpiredOIDCLoginStates, arg.TenantID, arg.Now)
+	return err
+}
+
+const deleteOIDCLoginStateByHash = `-- name: DeleteOIDCLoginStateByHash :exec
+DELETE FROM oidc_login_states
+WHERE tenant_id = $1
+  AND state_hash = $2
+`
+
+type DeleteOIDCLoginStateByHashParams struct {
+	TenantID  string
+	StateHash string
+}
+
+func (q *Queries) DeleteOIDCLoginStateByHash(ctx context.Context, arg DeleteOIDCLoginStateByHashParams) error {
+	_, err := q.db.Exec(ctx, deleteOIDCLoginStateByHash, arg.TenantID, arg.StateHash)
 	return err
 }
 
@@ -201,7 +256,7 @@ func (q *Queries) GetOIDCIdentity(ctx context.Context, arg GetOIDCIdentityParams
 }
 
 const getOIDCVerification = `-- name: GetOIDCVerification :one
-SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to FROM oidc_email_verifications WHERE token_hash = $1
+SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce FROM oidc_email_verifications WHERE token_hash = $1
 `
 
 // scope: credential 以邮箱验证链接中的令牌摘要定位。
@@ -220,6 +275,9 @@ func (q *Queries) GetOIDCVerification(ctx context.Context, tokenHash string) (Oi
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ReturnTo,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
 	)
 	return i, err
 }
@@ -251,6 +309,49 @@ func (q *Queries) GetTenantSSOProvider(ctx context.Context, tenantID string) (Te
 	return i, err
 }
 
+const lockOIDCCompletion = `-- name: LockOIDCCompletion :one
+SELECT state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups FROM oidc_login_states
+WHERE tenant_id = $1
+  AND completion_code_hash = $2
+  AND status = 'pending_completion'
+  AND flow_version = 2
+FOR UPDATE
+`
+
+type LockOIDCCompletionParams struct {
+	TenantID           string
+	CompletionCodeHash pgtype.Text
+}
+
+func (q *Queries) LockOIDCCompletion(ctx context.Context, arg LockOIDCCompletionParams) (OidcLoginState, error) {
+	row := q.db.QueryRow(ctx, lockOIDCCompletion, arg.TenantID, arg.CompletionCodeHash)
+	var i OidcLoginState
+	err := row.Scan(
+		&i.StateHash,
+		&i.TenantID,
+		&i.CodeVerifier,
+		&i.Nonce,
+		&i.ReturnTo,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.InApp,
+		&i.Status,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
+		&i.CompletionCodeHash,
+		&i.CompletionUserID,
+		&i.CompletionKind,
+		&i.CompletionIssuer,
+		&i.CompletionSubject,
+		&i.CompletionEmail,
+		&i.CompletionName,
+		&i.CompletionDomain,
+		&i.CompletionGroups,
+	)
+	return i, err
+}
+
 const lockOIDCEmail = `-- name: LockOIDCEmail :exec
 SELECT pg_advisory_xact_lock(hashtext('opengent.oidc_email:' || $1::text))
 `
@@ -258,6 +359,48 @@ SELECT pg_advisory_xact_lock(hashtext('opengent.oidc_email:' || $1::text))
 func (q *Queries) LockOIDCEmail(ctx context.Context, email string) error {
 	_, err := q.db.Exec(ctx, lockOIDCEmail, email)
 	return err
+}
+
+const lockOIDCLoginStateForCallback = `-- name: LockOIDCLoginStateForCallback :one
+SELECT state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups FROM oidc_login_states
+WHERE tenant_id = $1
+  AND state_hash = $2
+  AND status = 'pending_callback'
+FOR UPDATE
+`
+
+type LockOIDCLoginStateForCallbackParams struct {
+	TenantID  string
+	StateHash string
+}
+
+func (q *Queries) LockOIDCLoginStateForCallback(ctx context.Context, arg LockOIDCLoginStateForCallbackParams) (OidcLoginState, error) {
+	row := q.db.QueryRow(ctx, lockOIDCLoginStateForCallback, arg.TenantID, arg.StateHash)
+	var i OidcLoginState
+	err := row.Scan(
+		&i.StateHash,
+		&i.TenantID,
+		&i.CodeVerifier,
+		&i.Nonce,
+		&i.ReturnTo,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.InApp,
+		&i.Status,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
+		&i.CompletionCodeHash,
+		&i.CompletionUserID,
+		&i.CompletionKind,
+		&i.CompletionIssuer,
+		&i.CompletionSubject,
+		&i.CompletionEmail,
+		&i.CompletionName,
+		&i.CompletionDomain,
+		&i.CompletionGroups,
+	)
+	return i, err
 }
 
 const lockOIDCSubject = `-- name: LockOIDCSubject :exec
@@ -278,6 +421,33 @@ func (q *Queries) LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams
 	return err
 }
 
+const lockOIDCVerification = `-- name: LockOIDCVerification :one
+SELECT token_hash, tenant_id, issuer, subject, email, name, groups, expires_at, created_at, updated_at, return_to, flow_version, browser_binding_hash, initiator_nonce FROM oidc_email_verifications WHERE token_hash = $1 FOR UPDATE
+`
+
+// scope: credential 校验浏览器绑定前先锁定待验证行，绑定不符时不消费邮箱令牌。
+func (q *Queries) LockOIDCVerification(ctx context.Context, tokenHash string) (OidcEmailVerification, error) {
+	row := q.db.QueryRow(ctx, lockOIDCVerification, tokenHash)
+	var i OidcEmailVerification
+	err := row.Scan(
+		&i.TokenHash,
+		&i.TenantID,
+		&i.Issuer,
+		&i.Subject,
+		&i.Email,
+		&i.Name,
+		&i.Groups,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ReturnTo,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
+	)
+	return i, err
+}
+
 const pruneOIDCVerifications = `-- name: PruneOIDCVerifications :exec
 DELETE FROM oidc_email_verifications WHERE expires_at < $1
 `
@@ -286,6 +456,83 @@ DELETE FROM oidc_email_verifications WHERE expires_at < $1
 func (q *Queries) PruneOIDCVerifications(ctx context.Context, expiresAt pgtype.Timestamptz) error {
 	_, err := q.db.Exec(ctx, pruneOIDCVerifications, expiresAt)
 	return err
+}
+
+const transitionOIDCLoginStateToCompletion = `-- name: TransitionOIDCLoginStateToCompletion :one
+UPDATE oidc_login_states
+SET status = 'pending_completion',
+    completion_code_hash = $1,
+    completion_user_id = $2,
+    completion_kind = $3,
+    completion_issuer = $4,
+    completion_subject = $5,
+    completion_email = $6,
+    completion_name = $7,
+    completion_domain = $8,
+    completion_groups = $9,
+    expires_at = $10
+WHERE tenant_id = $11
+  AND state_hash = $12
+  AND status = 'pending_callback'
+  AND flow_version = 2
+RETURNING state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, created_at, in_app, status, flow_version, browser_binding_hash, initiator_nonce, completion_code_hash, completion_user_id, completion_kind, completion_issuer, completion_subject, completion_email, completion_name, completion_domain, completion_groups
+`
+
+type TransitionOIDCLoginStateToCompletionParams struct {
+	CompletionCodeHash pgtype.Text
+	CompletionUserID   pgtype.Text
+	CompletionKind     pgtype.Text
+	CompletionIssuer   pgtype.Text
+	CompletionSubject  pgtype.Text
+	CompletionEmail    pgtype.Text
+	CompletionName     pgtype.Text
+	CompletionDomain   pgtype.Text
+	CompletionGroups   []byte
+	ExpiresAt          pgtype.Timestamptz
+	TenantID           string
+	StateHash          string
+}
+
+func (q *Queries) TransitionOIDCLoginStateToCompletion(ctx context.Context, arg TransitionOIDCLoginStateToCompletionParams) (OidcLoginState, error) {
+	row := q.db.QueryRow(ctx, transitionOIDCLoginStateToCompletion,
+		arg.CompletionCodeHash,
+		arg.CompletionUserID,
+		arg.CompletionKind,
+		arg.CompletionIssuer,
+		arg.CompletionSubject,
+		arg.CompletionEmail,
+		arg.CompletionName,
+		arg.CompletionDomain,
+		arg.CompletionGroups,
+		arg.ExpiresAt,
+		arg.TenantID,
+		arg.StateHash,
+	)
+	var i OidcLoginState
+	err := row.Scan(
+		&i.StateHash,
+		&i.TenantID,
+		&i.CodeVerifier,
+		&i.Nonce,
+		&i.ReturnTo,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.InApp,
+		&i.Status,
+		&i.FlowVersion,
+		&i.BrowserBindingHash,
+		&i.InitiatorNonce,
+		&i.CompletionCodeHash,
+		&i.CompletionUserID,
+		&i.CompletionKind,
+		&i.CompletionIssuer,
+		&i.CompletionSubject,
+		&i.CompletionEmail,
+		&i.CompletionName,
+		&i.CompletionDomain,
+		&i.CompletionGroups,
+	)
+	return i, err
 }
 
 const upsertTenantSSOProvider = `-- name: UpsertTenantSSOProvider :one

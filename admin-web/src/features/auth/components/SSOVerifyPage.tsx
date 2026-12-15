@@ -8,6 +8,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
+import { readSSOInitiatorNonce } from "~/features/auth/crossTab";
 import { getOIDCVerificationInfo, verifyOIDCEmail } from "~/features/auth/session";
 
 export function tokenFromHash(hash: string): string | undefined {
@@ -37,6 +38,7 @@ export function SSOVerifyPage() {
   const navigate = useNavigate();
   const [token] = useState(() => tokenFromHash(window.location.hash));
   const [tenantName, setTenantName] = useState<string>();
+  const [initiatorNonceMismatch, setInitiatorNonceMismatch] = useState(false);
   const [loadingInfo, setLoadingInfo] = useState(Boolean(token));
   const [infoError, setInfoError] = useState<unknown>(null);
   const [verifying, setVerifying] = useState(false);
@@ -59,6 +61,11 @@ export function SSOVerifyPage() {
     try {
       const info = await getOIDCVerificationInfo(token);
       setTenantName(info.tenantName);
+      if (info.initiatorNonce) {
+        setInitiatorNonceMismatch(readSSOInitiatorNonce() !== info.initiatorNonce);
+      } else {
+        setInitiatorNonceMismatch(false);
+      }
     } catch (err) {
       setInfoError(err);
     } finally {
@@ -71,7 +78,13 @@ export function SSOVerifyPage() {
     let active = true;
     void getOIDCVerificationInfo(token)
       .then((info) => {
-        if (active) setTenantName(info.tenantName);
+        if (!active) return;
+        setTenantName(info.tenantName);
+        if (info.initiatorNonce) {
+          setInitiatorNonceMismatch(readSSOInitiatorNonce() !== info.initiatorNonce);
+        } else {
+          setInitiatorNonceMismatch(false);
+        }
       })
       .catch((err: unknown) => {
         if (active) setInfoError(err);
@@ -142,6 +155,11 @@ export function SSOVerifyPage() {
                 <AlertDescription>{t("ssoVerify.missing")}</AlertDescription>
               </Alert>
             )}
+            {initiatorNonceMismatch ? (
+              <Alert variant="destructive">
+                <AlertDescription>{t("ssoVerify.wrongTab")}</AlertDescription>
+              </Alert>
+            ) : null}
             {infoError ? <ErrorAlert error={infoError} /> : null}
             {error ? <ErrorAlert error={error} /> : null}
             {infoError ? (
@@ -152,7 +170,7 @@ export function SSOVerifyPage() {
             ) : null}
             <Button
               size="lg"
-              disabled={!token || loadingInfo || !tenantName || verifying}
+              disabled={!token || loadingInfo || !tenantName || initiatorNonceMismatch || verifying}
               onClick={() => void verify()}
             >
               {loadingInfo || verifying ? <Spinner data-icon="inline-start" /> : null}

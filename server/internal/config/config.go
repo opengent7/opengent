@@ -16,6 +16,7 @@ import (
 	"github.com/knadh/koanf/providers/env/v2"
 	"github.com/knadh/koanf/providers/file"
 	"github.com/knadh/koanf/v2"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/opengent7/opengent/server/internal/egress/policy"
 	"github.com/opengent7/opengent/server/internal/secret"
@@ -318,6 +319,9 @@ type Agents struct {
 	// NPMTarballHosts 是"拉取制品"时允许的 tarball 主机（待确认第 264 项）：为空（默认）时 dist.tarball 可以指向任何主机（仍经出站
 	// 红线拒绝云元数据与链路本地地址）；设置后只允许这些主机与 npm_registry 的主机。条目是主机名，可带端口（host:port 只匹配该端口）。
 	NPMTarballHosts []string `koanf:"npm_tarball_hosts"`
+	// AntigravityManifestBase 是 Antigravity CLI 官方发布清单的基地址（默认 https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests），
+	// 可改为内网镜像地址；为空时使用官方默认地址。
+	AntigravityManifestBase string `koanf:"antigravity_manifest_base"`
 }
 
 // IDP 是飞书、钉钉、企业微信开放平台的地址。为空时使用各平台的公有云地址；使用 Lark 国际版
@@ -526,6 +530,8 @@ type HTTP struct {
 	// EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端
 	// （与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。
 	EnvDomain string `koanf:"env_domain"`
+	// RequireDistinctEnvDomain 为 true 时，要求 http.env_domain 与 http.public_url 使用不同的可注册站点（SaaS 多租户生产强约束，需求文档 §7.7 / §18.1）；私有化同域降级可保持 false。
+	RequireDistinctEnvDomain bool `koanf:"require_distinct_env_domain"`
 	// PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。
 	PreviewDomain string `koanf:"preview_domain"`
 	EnvScheme     string `koanf:"env_scheme"`
@@ -556,6 +562,8 @@ type Auth struct {
 	// NativeRedirectURIs 是桌面端登录（授权码 + PKCE）允许跳回的地址，按完整字符串匹配。只接受自定义协议或回环地址的
 	// http（RFC 8252 第 7 节），避免授权码被送到任意网站。
 	NativeRedirectURIs []string `koanf:"native_redirect_uris"`
+	// SSOFlowV2 开启 SSO 浏览器绑定（__Host-og_sso）与两段完成提交（plan-client-instance-environment.md §6.4），默认关闭。
+	SSOFlowV2 bool `koanf:"sso_flow_v2"`
 }
 
 func (a Auth) SigningKeySeed() ([]byte, error) {
@@ -657,6 +665,7 @@ var serverDefaults = map[string]any{
 	"auth.native_redirect_uris":              []string{"opengent://auth/callback"},
 	"http.public_url":                        "http://localhost:8080",
 	"http.env_domain":                        defaultEnvDomain,
+	"http.require_distinct_env_domain":       false,
 	"http.env_scheme":                        defaultEnvScheme,
 	"mail.from":                              "OpenGent <noreply@opengent.local>",
 	"tunnel.enroll_public_addr":              "localhost:8443",
@@ -863,6 +872,8 @@ type GatewayHTTP struct {
 	ControlPlaneURL string `koanf:"control_plane_url"`
 	// EnvDomain 是实例域名后缀（需求文档 §7.7 env_domain）；为空表示不提供实例代理。
 	EnvDomain string `koanf:"env_domain"`
+	// RequireDistinctEnvDomain 为 true 时，要求 http.env_domain 与 http.allowed_origins 中的所有 http(s) 来源使用不同可注册站点（SaaS 多租户生产强约束，需求文档 §7.7 / §18.1）。
+	RequireDistinctEnvDomain bool `koanf:"require_distinct_env_domain"`
 	// PreviewDomain 是端口预览域名后缀（需求文档 §7.2，M6 P），例如 preview.example.com；为空表示不提供端口预览。
 	// 需要泛域名证书 *.{preview_domain}，且不能与平台域名、实例域名重叠。
 	PreviewDomain string `koanf:"preview_domain"`
@@ -894,6 +905,7 @@ var gatewayDefaults = map[string]any{
 	"log.level":                                 "info",
 	"log.format":                                "json",
 	"http.env_domain":                           defaultEnvDomain,
+	"http.require_distinct_env_domain":          false,
 	"http.public_scheme":                        defaultEnvScheme,
 	"http.shutdown_timeout":                     "20s",
 	"tunnel.hub_listen_addr":                    ":8444",
@@ -991,6 +1003,21 @@ func (c *Gateway) Validate() error {
 	}
 	if err := validatePreviewDomain(c.HTTP.PreviewDomain, c.HTTP.EnvDomain); err != nil {
 		errs = append(errs, err)
+	}
+	if c.HTTP.RequireDistinctEnvDomain && c.HTTP.EnvDomain != "" {
+		hasHTTPOrigin := false
+		for _, origin := range c.HTTP.AllowedOrigins {
+			if u, err := url.Parse(strings.TrimSpace(origin)); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
+				hasHTTPOrigin = true
+			}
+			if EnvDomainSharesSite(origin, c.HTTP.EnvDomain) {
+				errs = append(errs, errors.New("http.env_domain must use a distinct registrable domain from http.allowed_origins when http.require_distinct_env_domain is enabled (PRD §7.7)"))
+				break
+			}
+		}
+		if !hasHTTPOrigin {
+			errs = append(errs, errors.New("http.allowed_origins must include at least one http(s) origin when http.require_distinct_env_domain is enabled (PRD §7.7)"))
+		}
 	}
 	if c.HTTP.Addr != "" && c.HTTP.EnvDomain != "" {
 		if c.Auth.SigningKey == "" {
@@ -1098,6 +1125,11 @@ func (c *Server) Validate() error {
 			errs = append(errs, fmt.Errorf("agents.npm_tarball_hosts: %q must be a host name with an optional port", h))
 		}
 	}
+	if raw := strings.TrimSpace(c.Agents.AntigravityManifestBase); raw != "" {
+		if u, err := url.Parse(raw); err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+			errs = append(errs, errors.New("agents.antigravity_manifest_base must be an https URL without credentials"))
+		}
+	}
 	for name, v := range map[string]string{
 		"idp.feishu_accounts_url": c.IDP.FeishuAccountsURL, "idp.feishu_open_url": c.IDP.FeishuOpenURL,
 		"idp.dingtalk_login_url": c.IDP.DingTalkLoginURL, "idp.dingtalk_api_url": c.IDP.DingTalkAPIURL,
@@ -1169,6 +1201,8 @@ func (c *Server) Validate() error {
 	}
 	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {
 		errs = append(errs, errors.New("http.public_url must be an absolute http(s) URL without a trailing slash"))
+	} else if c.HTTP.RequireDistinctEnvDomain && c.HTTP.EnvDomain != "" && EnvDomainSharesSite(c.HTTP.PublicURL, c.HTTP.EnvDomain) {
+		errs = append(errs, errors.New("http.env_domain must use a distinct registrable domain from http.public_url when http.require_distinct_env_domain is enabled (PRD §7.7)"))
 	}
 	if (c.Tunnel.EnrollListenAddr != "" || c.Tunnel.ControlAddr != "") && (c.Tunnel.CACertFile == "" || c.Tunnel.CAKeyFile == "") {
 		errs = append(errs, errors.New("tunnel.ca_cert_file and tunnel.ca_key_file are required when tunnel.enroll_listen_addr or tunnel.control_addr is set"))
@@ -1238,6 +1272,29 @@ func (c *Server) Validate() error {
 		errs = append(errs, fmt.Errorf("mode must be %q or %q, got %q", ModeProduction, ModeDevelopment, c.Mode))
 	}
 	return errors.Join(errs...)
+}
+
+// EnvDomainSharesSite 判断平台来源 URL 与实例域名 env_domain 是否同站（含同主域下的兄弟子域，PRD §7.7）。
+// 仅对 http(s) 来源生效；桌面自定义协议（如 opengent://）返回 false。
+func EnvDomainSharesSite(originOrURL, envDomain string) bool {
+	u, err := url.Parse(strings.TrimSpace(originOrURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	env := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(envDomain)), "*."), "."), ".")
+	if host == "" || env == "" {
+		return false
+	}
+	if host == env || strings.HasSuffix(host, "."+env) || strings.HasSuffix(env, "."+host) {
+		return true
+	}
+	if net.ParseIP(host) != nil || net.ParseIP(env) != nil {
+		return false
+	}
+	siteA, errA := publicsuffix.EffectiveTLDPlusOne(host)
+	siteB, errB := publicsuffix.EffectiveTLDPlusOne(env)
+	return errA == nil && errB == nil && siteA == siteB
 }
 
 func validateEnvironment(domain, scheme, schemeKey string) error {

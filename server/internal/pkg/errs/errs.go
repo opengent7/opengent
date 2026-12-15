@@ -70,6 +70,7 @@ const (
 	CodeUpstreamAccountRevoked         Code = "UPSTREAM_ACCOUNT_REVOKED"
 	CodeEphemeralActionNotAllowed      Code = "EPHEMERAL_ACTION_NOT_ALLOWED"
 	CodeDataCleanupRequired            Code = "DATA_CLEANUP_REQUIRED"
+	CodeSessionChanged                 Code = "SESSION_CHANGED"
 )
 
 var statusByCode = map[Code]int{
@@ -130,6 +131,7 @@ var statusByCode = map[Code]int{
 	CodeUpstreamAccountRevoked:    http.StatusConflict,
 	CodeEphemeralActionNotAllowed: http.StatusConflict,
 	CodeDataCleanupRequired:       http.StatusConflict,
+	CodeSessionChanged:            http.StatusConflict,
 }
 
 type Error struct {

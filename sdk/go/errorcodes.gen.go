@@ -56,4 +56,5 @@ const (
 	CodeDeviceSigninExpired               = "DEVICE_SIGNIN_EXPIRED"
 	CodeDeviceSigninUnavailable           = "DEVICE_SIGNIN_UNAVAILABLE"
 	CodeUpstreamAccountRevoked            = "UPSTREAM_ACCOUNT_REVOKED"
+	CodeSessionChanged                    = "SESSION_CHANGED"
 )

@@ -138,9 +138,18 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 		if err != nil {
 			return err
 		}
-		providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols())
+		onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 		if err != nil {
 			return err
+		}
+		providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols(), onPool)
+		if err != nil {
+			return err
+		}
+		if len(providerPol.poolDisabledDrivers) > 0 {
+			if err := lifecycle.EmitInstanceWarning(ctx, q, inst, poolGVisorIncompatibleWarning(providerPol.poolDisabledDrivers)); err != nil {
+				return err
+			}
 		}
 		out.PersonalLoginPolicySet = true
 		out.PersonalLoginDrivers = providerPol.personalLoginDrivers

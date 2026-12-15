@@ -1,4 +1,11 @@
-export { createClient, type ClientOptions, type OpenGentClient, type Tokens } from "./client";
+export {
+  createClient,
+  jwtIdentity,
+  type ClientOptions,
+  type JwtIdentity,
+  type OpenGentClient,
+  type Tokens,
+} from "./client";
 export { OpenGentApiError, OpenGentOperationError } from "./errors";
 export { ErrorCodes, type ErrorCode } from "./gen/errorCodes";
 export type { components, paths } from "./gen/schema";

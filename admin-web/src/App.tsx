@@ -2,10 +2,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
-import { setSessionExpiredHandler } from "~/api/client";
+import { api, setSessionChangedHandler, setSessionExpiredHandler } from "~/api/client";
 import { createQueryClient } from "~/api/queryClient";
 import { Toaster } from "~/components/ui/toast";
 import { TooltipProvider } from "~/components/ui/tooltip";
+import { subscribeAuthEvents } from "~/features/auth/crossTab";
 import {
   advanceSessionEpoch,
   isSigningIn,
@@ -68,14 +69,40 @@ export function createSessionExpiredHandler(
   };
 }
 
+/** 跨标签页身份变更或 409 SESSION_CHANGED：立即清缓存/内存令牌并整页重载以同步新身份。 */
+export function createSessionChangedHandler(
+  queryClient: { clear: () => void },
+  reload: () => void = () => window.location.reload(),
+): () => void {
+  let triggered = false;
+  return () => {
+    if (triggered) return;
+    triggered = true;
+    advanceSessionEpoch();
+    api.session.accessToken = undefined;
+    api.session.invalidateSession?.();
+    abortActiveOperationPollers();
+    useShellStore.getState().clearNavigationHistory();
+    queryClient.clear();
+    reload();
+  };
+}
+
 export function App() {
   const [queryClient] = useState(createQueryClient);
   const [router] = useState(() => createAppRouter(queryClient));
 
   useEffect(() => {
+    const onSessionChanged = createSessionChangedHandler(queryClient);
     setSessionCacheClearer(() => queryClient.clear());
     setSessionExpiredHandler(createSessionExpiredHandler(router, queryClient));
+    setSessionChangedHandler(onSessionChanged);
+    const unsubscribe = subscribeAuthEvents(() => {
+      onSessionChanged();
+    });
     return () => {
+      unsubscribe();
+      setSessionChangedHandler(undefined);
       setSessionExpiredHandler(undefined);
       setSessionCacheClearer(undefined);
     };

@@ -37,6 +37,8 @@ type ClientInterfaceExtended interface {
 	CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteModelGatewayDeviceSigninCallback(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, body CompleteModelGatewayDeviceSigninCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteModelGatewayDeviceSigninCallbackWithBody(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompleteOIDCLogin(ctx context.Context, params *CompleteOIDCLoginParams, body CompleteOIDCLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	CompleteOIDCLoginWithBody(ctx context.Context, params *CompleteOIDCLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateAlertChannel(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateAlertChannelWithBody(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CreateEvalRecordedFixture(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, body CreateEvalRecordedFixtureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -78,6 +80,7 @@ type ClientInterfaceExtended interface {
 	GetEvalRun(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetEvalSuite(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetEvalTrial(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetInstanceContentAccess(ctx context.Context, instance InstancePath, params *GetInstanceContentAccessParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetInstruction(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetK8sRbacManifest(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetLlmUsageRequestPayload(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -211,6 +214,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	CompleteMcpOAuthCallbackWithResponse(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*CompleteMcpOAuthCallbackResp, error)
 	CompleteModelGatewayDeviceSigninCallbackWithBodyWithResponse(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteModelGatewayDeviceSigninCallbackResp, error)
 	CompleteModelGatewayDeviceSigninCallbackWithResponse(ctx context.Context, signin string, params *CompleteModelGatewayDeviceSigninCallbackParams, body CompleteModelGatewayDeviceSigninCallbackJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteModelGatewayDeviceSigninCallbackResp, error)
+	CompleteOIDCLoginWithBodyWithResponse(ctx context.Context, params *CompleteOIDCLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteOIDCLoginResp, error)
+	CompleteOIDCLoginWithResponse(ctx context.Context, params *CompleteOIDCLoginParams, body CompleteOIDCLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteOIDCLoginResp, error)
 	CreateAlertChannelWithBodyWithResponse(ctx context.Context, params *CreateAlertChannelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
 	CreateAlertChannelWithResponse(ctx context.Context, params *CreateAlertChannelParams, body CreateAlertChannelJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateAlertChannelResp, error)
 	CreateEvalRecordedFixtureWithBodyWithResponse(ctx context.Context, suite string, params *CreateEvalRecordedFixtureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateEvalRecordedFixtureResp, error)
@@ -252,6 +257,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	GetEvalRunWithResponse(ctx context.Context, run string, params *GetEvalRunParams, reqEditors ...RequestEditorFn) (*GetEvalRunResp, error)
 	GetEvalSuiteWithResponse(ctx context.Context, suite string, params *GetEvalSuiteParams, reqEditors ...RequestEditorFn) (*GetEvalSuiteResp, error)
 	GetEvalTrialWithResponse(ctx context.Context, trial string, params *GetEvalTrialParams, reqEditors ...RequestEditorFn) (*GetEvalTrialResp, error)
+	GetInstanceContentAccessWithResponse(ctx context.Context, instance InstancePath, params *GetInstanceContentAccessParams, reqEditors ...RequestEditorFn) (*GetInstanceContentAccessResp, error)
 	GetInstructionWithResponse(ctx context.Context, instruction string, params *GetInstructionParams, reqEditors ...RequestEditorFn) (*GetInstructionResp, error)
 	GetK8sRbacManifestWithResponse(ctx context.Context, params *GetK8sRbacManifestParams, reqEditors ...RequestEditorFn) (*GetK8sRbacManifestResp, error)
 	GetLlmUsageRequestPayloadWithResponse(ctx context.Context, requestId string, params *GetLlmUsageRequestPayloadParams, reqEditors ...RequestEditorFn) (*GetLlmUsageRequestPayloadResp, error)
@@ -571,6 +577,24 @@ func (c *ClientWithResponses) CompleteModelGatewayDeviceSigninCallbackWithBody(c
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.CompleteModelGatewayDeviceSigninCallbackWithBody(ctx, signin, params, contentType, body, reqEditors...)
+}
+
+// CompleteOIDCLogin delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CompleteOIDCLogin(ctx context.Context, params *CompleteOIDCLoginParams, body CompleteOIDCLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CompleteOIDCLogin(ctx, params, body, reqEditors...)
+}
+
+// CompleteOIDCLoginWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) CompleteOIDCLoginWithBody(ctx context.Context, params *CompleteOIDCLoginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.CompleteOIDCLoginWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // CreateAlertChannel delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -940,6 +964,15 @@ func (c *ClientWithResponses) GetEvalTrial(ctx context.Context, trial string, pa
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.GetEvalTrial(ctx, trial, params, reqEditors...)
+}
+
+// GetInstanceContentAccess delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetInstanceContentAccess(ctx context.Context, instance InstancePath, params *GetInstanceContentAccessParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetInstanceContentAccess(ctx, instance, params, reqEditors...)
 }
 
 // GetInstruction delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

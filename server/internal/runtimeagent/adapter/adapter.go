@@ -109,7 +109,8 @@ type ACPPlatformNPM struct {
 
 type ACPBinaryArtifact struct {
 	URL     string `json:"url"`
-	SHA256  string `json:"sha256"`
+	SHA256  string `json:"sha256,omitempty"`
+	SHA512  string `json:"sha512,omitempty"`
 	Command string `json:"command"`
 }
 

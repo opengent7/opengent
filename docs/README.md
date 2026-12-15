@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-12-14（优化 `decisions.md` 与核心运行时文档，分流归档历史同步/废弃决策与 2026-10 模型网关验收流水，修复事实漂移并补齐大文档目录）
+> 最后核对：2026-12-15（同步 D-147–D-149、PRD v1.62 与 §18.1/§18.2 风险与待决项全面收口）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -107,8 +107,8 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.58）；§8.9 为项目托管云主机与 K8s 实例扩缩容规划，§18.2 记录未决问题 #28–#30（#31 治理边界经 D-144 结项） |
-| [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合的需求与方案：实例即云端环境、"选 Agent 即开始"、Provider 热生效与休眠缓存只读体验（步骤 4/5/15 与被动 409 已合入） |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.62）；含 D-147 客户端本机第一环境与云端环境共存规范、D-148/D-149 个人跨网连接与 Compute Fleet 治理基线，§18.1 风险缓解与 §18.2 待决项已全面核对收口 |
+| [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合方案（D-147）：本机第一环境 + 云端环境共存、去双模式与成员端“实例”概念、首卡薄插槽、按需自动创建、W1–W5 与 Provider 热生效 |
 | [plan-model-gateway-chatgpt.md](design/plan-model-gateway-chatgpt.md) | 进行中（G1–G4 已落地，D-145） | 模型网关原生订阅账户（ChatGPT & GitHub Copilot，D-096 / D-145）：双层 D-129 开关、设备码与 PKCE 回调登录、令牌刷新与撤销、额度窗口路由与订阅内计费 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |

@@ -133,6 +133,8 @@ var extendedOperationPrefixes = []string{
 	"SyncAgentUpstreamVersions",
 	"UpgradeTenantAgentInstances",
 	"UpgradeInstanceAgentVersions",
+	"CompleteOIDCLogin",
+	"GetInstanceContentAccess",
 }
 
 func isExtendedRawMethod(name string) bool {

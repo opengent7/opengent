@@ -1,26 +1,28 @@
-# 客户端与平台融合：云端环境、Provider 与"选 Agent 即开始"（需求与方案）
+# 客户端与平台融合：本机第一环境、云端环境与按需自动创建（需求与方案）
 
-> 状态：进行中（步骤 4/5/15 与被动 409 已合入；其余步骤与 §9 未决项推进中）
-> 最后核对：2026-12-14（补齐顶部实施进度速查与章节导航，拆解 §6.2 / §6.4 超长段落）
+> 状态：进行中（PR 1–5 与第三期步骤 9/10/12 核心已实施验证并获三模型全部 APPROVE；步骤 14 移动端随 M5，步骤 17 W4 `@` 路径待 §9.13/§9.15 确认）
+> 最后核对：2026-12-15（完成 PR 1–5 + 第三期条目级热生效/运行中 `install_acp` + SSO v2 / W1–W3 / W5 + D-148 T3 Connect 首次开启风险确认弹窗）
 > 关联代码：t3code/apps/web/src/opengent/、t3code/packages/client-runtime/、t3code/packages/opengent-instances/、t3code/apps/server/src/opengent/、server/internal/runtimeagent/、server/internal/oginit/、server/internal/service/、server/api/openapi.yaml
 
-M3 交付的客户端把 OpenGent 的概念（实例、Agent、模型供应商）外挂在 T3 Code 的概念（环境、Provider）旁边。本文给出把两套概念合成一套的需求、设计、业务逻辑和实施步骤。需求口径以 PRD 为准；本文与 PRD 现有表述不一致的地方集中列在第十一节，评审通过后再改 PRD。
+M3 交付的客户端把 OpenGent 的概念（双模式切换、实例、Agent、模型供应商）外挂在 T3 Code 的概念（本机环境、远程环境、Provider）旁边。按 [D-147](decisions.md) 定案，本文给出把两套概念彻底合成一套（**桌面端本机作为第一环境 + 登录后云端环境同屏共存，成员端去“实例”化，原生“添加环境”首卡融入云端创建与按需自动创建**）的需求、设计、跨信任域隔离不变量与分批实施步骤。需求口径以 [PRD v1.62](prd-opengent.md) 为准。
 
-阶段归属（PRD §17.1）：第一、二期是 M3 已交付内容的整理与体验改进；第三期的 Provider 热生效是 M6 L 阶段 4（运行中更新模型列表）的延伸；移动端复用随 M5。
+阶段归属（PRD §17.1）：底座隔离、共存切流、界面合并与添加环境融合是对 M3 已交付内容的重构与体验收口；Provider 热生效是 M6 L 阶段 4（运行中更新模型列表）的延伸；移动端复用随 M5。
 
 ### 实施进度速查
 
 | 里程碑 / 步骤 | 当前状态 | 关联决策 / 备注 |
 | --- | --- | --- |
+| 架构与产品定案（零双模式共存、首卡薄插槽、胶囊、术语） | **已定案并同步 PRD v1.60** | [D-147](decisions.md)（部分修订 D-098 / D-108；§9.4 / §9.8 / §9.11 结项） |
 | 步骤 0（被动访问不唤醒验证与服务端策略） | **已完成** | [D-141](decisions.md)（普通 Gateway 访问与 `:connect?wake=false` 返回 `409 INSTANCE_UNAVAILABLE`，PRD §5.3.3/§7.4 已同步） |
-| 步骤 4（平台派生环境 ID + `pending` 闸门） | **服务端已合入** | [D-118](decisions.md)（#481 及后续 SDK/事件修复；`complete` 切闸与客户端验收归步骤 6） |
-| 步骤 5（自有项目与实例目录 `InstanceDirectory`） | **部分已合入** | #483 / `ea19d48e65`；共享实例、W1 核验与 Gateway origins 归步骤 6 |
-| 步骤 15（唤醒耗时样本与 `wake_estimate_seconds`） | **服务端与主仓 SDK 已合入** | #480；客户端消费与 `t3code` SDK 同步归步骤 16 |
-| 统一 Provider 目录 / `ManagedPolicy` / 审批流（§6.10 关联） | **核心已落地** | [D-131](decisions.md) / [arch-capabilities.md](../runtime/arch-capabilities.md) |
-| 步骤 1–3（停用非运行环境、选 Agent 即开始入口与首登引导） | 待实施 | 第一期 / 止血 |
-| 步骤 6–7、16–17（连接源 `PlatformConnectionSource`、界面合并、唤醒进度与只读缓存） | 待实施 | 第二期核心 |
-| 步骤 8–12（项目可用 Agent、条目级热生效、ACP 运行中安装） | 待实施 | 第三期 |
-| 步骤 13–14（托管策略扩展、移动端复用） | 待评估 / 随 M5 | 第四期 |
+| 步骤 4（平台派生环境 ID + `pending` 闸门） | **服务端已合入** | [D-118](decisions.md)（#481 及后续 SDK/事件修复；`complete` 切闸与客户端验收归 PR 2） |
+| 步骤 5（自有项目与实例目录 `InstanceDirectory`） | **部分已合入** | #483 / `ea19d48e65`；共享实例、W1 核验与 Gateway origins 归 PR 2 |
+| 步骤 15（唤醒耗时样本与 `wake_estimate_seconds`） | **服务端与 SDK 已合入** | #480（`t3code/packages/opengent-sdk` 类型已包含该字段）；客户端消费归 PR 4 |
+| 统一 Provider 目录 / `ManagedPolicy` / 审批流（§6.10 关联） | **核心已落地** | [D-131](decisions.md) / [arch-capabilities.md](../runtime/arch-capabilities.md)（`getMyProviderConfigs` 可直接供创建前 Agent 预览） |
+| PR 1–2（W1 接口、分区存储、云连接源双流并集与 D-118 开闸） | **已实施** | W1 `getInstanceContentAccess` + SSO v2 + 期望 `sid` + `og1:` 分区存储 + 双流并集（`Auth.SSOFlowV2` 须在全部控制面副本升级完成后再开启，见 §6.4 滚动升级约束） |
+| PR 3（共存切流、7 项跨信任域护栏、删除双模式组件） | **已实施** | 取消 `ModeChoice` / `ModeSwitcher` / `desktopMode`，4 项跨信任域护栏 + 删除双模式 |
+| PR 4（去“实例”界面合并、`ConnectionsSettings` 行 + 侧边栏胶囊 + W2/W3） | **已实施** | 删除 867 行 `OpengentInstancesSection`，接入 W2 预计秒数与 W3 只读视图/精确 `operation.id` 跟踪/409 恢复 |
+| PR 5（`AddEnvironmentDialog` 首卡薄插槽 + 按需自动创建 + W5） | **已实施** | 零键盘输入一键创建、配额自愈、绝不登录静默创建、W5 24h 幂等与超窗待确认 |
+| 第三 / 四期（条目级热生效、ACP 运行中安装、W4 与移动端复用） | **第三期核心已实施 / W4 与移动端延后** | 步骤 9/10/12 已落地（含 `OPENGENT_MODEL_PROXY_URL` 端口锁定与 Codex 热同步无取消回滚；注：滚动升级期间尚未注入 `OPENGENT_MODEL_PROXY_URL` 的旧版 Runtime Agent 保持回环 host + `/m/` 路径校验兼容，升级完成后自动启用精确 origin/端口锁定）；步骤 14 随 M5；步骤 17 W4 待 §9.13/§9.15 确认 |
 
 ### 章节目录
 
@@ -57,60 +59,71 @@ T3 自己的做法可以对照：SSH 远程环境是在远程机器上运行一�
 
 | 编号 | 目标 |
 | --- | --- |
-| T1 | 成员选好 Agent 和代码来源就能开始，不需要先理解实例、规格、机器 |
-| T2 | 一个云端实例在客户端里只出现一次，状态只在一处显示 |
-| T3 | 客户端开着不妨碍实例休眠；换设备后不需要重新"进入" |
-| T4 | 管理员新增模型来源或启用 Agent 后，运行中的实例不重启即可使用（范围见 5.4） |
-| T5 | 对上游核心的改动控制在可以列举的几处，其余放在 `packages/opengent-*` 与扩展点 |
+| T1 | 桌面端开箱即用本机作为第一环境，登录平台后云端环境自然共存；成员无需理解实例、双模式、规格与机器即可开始云端工作 |
+| T2 | 成员客户端彻底去“实例”化：每个云端环境只在统一环境体系中出现一次，完整管理在连接设置页、主界面以轻量胶囊感知 |
+| T3 | 客户端开着不妨碍云端环境休眠；换设备后无需重新“进入”；登出或平台离线不影响本机第一环境工作 |
+| T4 | 管理员新增模型来源或启用 Agent 后，运行中的云端环境不重启即可使用（范围见 5.4） |
+| T5 | 对上游核心的改动控制在可列举的薄插槽内（`OPENGENT_REMOTE=0` 零侵入），其余放在 `packages/opengent-*` 与扩展层 |
 
 ### 2.2 不在范围内
 
 - 不把 Provider、实例、环境合并成一个对象（理由见 3.4）。
-- 不新增线路类型，不实现 T3 Connect 的 relay 协议。
-- 不在成员自己的 SSH 机器上自动安装 Agent：D-098 已取消成员自助 SSH 机器，D-093 规定平台不代成员连接 SSH 主机。要做需要先推翻这两条决策。
-- 不改空闲判定与两种模式的隔离规则（PRD §11.4.6）。Gateway 的访问唤醒只做 6.4 所列收窄：普通实例的被动访问（自动重连、自动配对）不唤醒；成员显式进入与预览不变。
-- 访客链接、环境互联（上游 beta，依赖 T3 Connect）。
+- 不新增 T3 连接线路类型，不实现 T3 Connect 的 relay 协议。
+- 不在个人桌面端提供“租户运行时动态隐藏本机环境”的伪合规开关（[D-147](decisions.md)）：合规由服务端资源流向策略执行，设备级纯云端走 OpenGent Web 或 MDM/企业受管包（复用上游 `isLocalEnvironmentDisabled()`）。
+- 不在登录平台或打开客户端时后台静默创建云端环境（防耗尽配额与隐性算力开销）。
+- 不在成员自己的 SSH 机器上自动安装 Agent：D-098 已取消成员自助 SSH 机器。
+- 不改空闲休眠判定规则；Gateway 的访问唤醒已按 D-141 收窄为被动访问不唤醒（`409 INSTANCE_UNAVAILABLE`），成员显式唤醒与预览不变。
+- 跨信任域互联与访客链接（本机与云端环境之间禁止建立 `peer_environment_links`）。
 
 ## 三、概念模型
 
 ### 3.1 概念对照
 
-规则：**成员客户端只使用 T3 的概念，OpenGent 独有的概念只出现在 Admin Web。**
+规则（[D-147](decisions.md)）：**成员客户端彻底去“实例”与“双模式”概念，统一使用 T3 的“环境”体系；“实例”仅保留在 Admin Web、OpenAPI 与 `ogctl` 运维语义中。**
 
-| OpenGent 概念 | 对应的 T3 概念 | 成员客户端里显示为 | 权威来源 |
-| --- | --- | --- | --- |
-| 平台账号、租户 | 账号 | 账号菜单、租户切换 | `@opengent/auth` 的 `PlatformSession` |
-| 实例 | 环境 | 环境行（建议称"云端环境"，见 9.4） | 平台的实例列表与事件流 |
-| Agent（Claude Code、Codex、ACP Agent） | Provider | Provider | 实例内由 Runtime Agent 写入 |
-| 模型供应商、模型网关路由组 | Provider 背后的模型来源 | 模型选择器里的模型 | 平台 |
-| Skill、MCP、Agent 插件 | T3 的同名设置 | 原设置页，标注"来自组织" | 平台下发 + 成员开关 |
-| 规格、镜像、休眠、快照 | 环境的属性与操作 | 环境行的菜单与详情 | 平台 |
-| 平台的项目 | 无 | 云端环境的分组标题，不称"项目" | 平台 |
-| 执行目标、机器 | 无 | 默认不显示，由调度器选择 | 平台 |
+| OpenGent 平台概念 | 对应的 T3 概念 | 成员客户端显示用词 | Admin Web / API 用词 | 权威来源 |
+| --- | --- | --- | --- | --- |
+| 桌面本机 Runtime | 主环境（Primary） | **本机（第一环境）** | — | 桌面主进程 |
+| 实例（`ins_…`） | 平台托管环境 | **云端环境**（共享标“共享”） | **实例（Instance）** | 平台实例目录与事件流 |
+| 平台的项目（`project_id`） | 无（资源归属分组） | **团队空间（Team space）**（分组标题写 `<租户> · <空间名>`） | **项目（Project）** | 平台 |
+| 实例内工作目录 / 仓库 | Project | **项目（Project）**（独占该词） | Workspace | Runtime |
+| 平台账号、租户 | 账号 | 账号菜单、租户切换（常驻） | 账号、租户 | `@opengent/auth` |
+| Agent（Claude Code、Codex、ACP） | Provider | Provider | Agent / Driver | 实例 `ManagedPolicy` + 平台目录 |
+| 模型供应商、模型网关路由组 | Provider 模型来源 | 模型选择器里的模型 | 模型网关 / 供应商 | 平台 |
+| Skill、MCP、Agent 插件 | T3 同名设置 | 原设置页，标注“来自组织” | 能力中心 | 平台下发 + 成员开关 |
+| 规格、镜像、休眠、快照 | 环境的属性与操作 | 环境行菜单与详情（连接设置页 / 侧栏胶囊 Popover） | 实例规格与生命周期 | 平台 |
+| 执行目标、机器 | 无 | 默认折叠进高级选项，调度器自动选择 | 执行目标 / 机器 | 平台 |
 
 ### 3.2 关系
 
 ```mermaid
 erDiagram
-    TENANT ||--o{ ORG_PROJECT : "包含"
-    ORG_PROJECT ||--o{ CLOUD_ENVIRONMENT : "成员的实例"
+    DESKTOP_CLIENT ||--o| LOCAL_ENVIRONMENT : "第一环境(本机)"
+    DESKTOP_CLIENT ||--o{ PERSONAL_REMOTE_ENV : "自添 SSH/配对"
+    TENANT ||--o{ TEAM_SPACE : "包含(平台项目)"
+    TEAM_SPACE ||--o{ CLOUD_ENVIRONMENT : "成员的云端环境"
     CLOUD_ENVIRONMENT ||--o{ PROVIDER : "平台下发"
-    CLOUD_ENVIRONMENT ||--o{ T3_PROJECT : "工作目录"
+    CLOUD_ENVIRONMENT ||--o{ T3_PROJECT : "工作目录(项目)"
     T3_PROJECT ||--o{ THREAD : "线程"
     THREAD }o--|| PROVIDER : "每个线程选一个"
     PROVIDER }o--|| MODEL_SOURCE : "模型来源"
 ```
 
-`ORG_PROJECT` 是平台的项目（成员、配额、密钥的归属），`T3_PROJECT` 是环境里的一个工作目录。
+`TEAM_SPACE` 对应平台侧的 `Org Project`（成员、配额、密钥、模型来源的归属单元），成员端称“团队空间”；`T3_PROJECT` 是环境里的工作目录，在成员端独占“项目”一词。
 
 ### 3.3 不变量
 
-1. 平台是"实例↔环境"对应关系的权威来源，连接一律从平台读 `environment_id`；设备只为缓存核验与撤权清理保存分区索引（6.4），展示和连接都以当前授权为准。
-2. 云端环境是平台托管的条目：用户不能移除，不写入"已保存环境"存储，登出即消失。
-3. 客户端只连接 `running` 的实例；后台重连不唤醒实例，唤醒只来自用户动作。
-4. 界面上的连接状态 = 实例状态与连接状态的组合，由一个纯函数给出。
-5. 实例内的 Provider 条目只由平台写入；实例里只有占位凭据（D-057），真实 Key 不进入实例。
-6. 成员在创建前看到的"可用 Agent 与模型"，与实例启动后实际得到的 Provider 列表，由同一个函数算出。
+1. 平台是“实例 ↔ 云端环境”对应关系的权威来源，连接一律从平台读 `environment_id`；设备只为缓存核验与撤权清理保存分区索引（6.4），展示和连接都以当前授权为准。
+2. 云端环境是平台托管条目：用户不能从 T3 移除，不写入已保存环境存储，登出或明确失权即从注册表移除并清理云分区；本机第一环境与个人远程环境属个人分区，永不受平台登出或撤权清理影响。
+3. 客户端只连接 `running` 且 `environment_id_pending === false` 的云端环境；后台重连与浏览缓存不唤醒，唤醒只来自用户显式动作。
+4. 界面上的连接状态 = 实例状态与连接状态的组合，由纯函数 `instanceConnectionPresentation` 给出。
+5. 云端环境内的 Provider 条目只由平台写入（D-131 `ManagedPolicy`）；实例内只有占位凭据（D-057），真实 Key 不进入实例；本机环境保留上游行为并可按服务端 `allow_model_virtual_keys` 策略接入 D-098。
+6. 创建前看到的可用 Agent 与模型预览（复用 D-131 `getMyProviderConfigs` / 后续 `listProjectAgents`）与云端环境启动后的 Provider 列表口径一致。
+7. **双流并集不变量**：桌面端 `PlatformConnectionSource` 将本机注册流与云端注册流独立保活后求并集（`latestLocal ∪ latestCloud`）发射；任一侧瞬断、登出或拓扑读取失败不得导致另一侧条目消失而被 `reconcilePlatform` 误清。
+8. **跨信任域隔离不变量**：本机/个人远程（`unmanaged`）与组织云端（`opengent:<tenantId>`）之间，强制隔离 `logicalProjectKey` 项目合并、禁止跨环境草稿负载均衡（`needsLoadBalancing`）、禁止 PR 探测借用本机宿主（`lendHostProject`）、禁止建立 `peer_environment_links` 跨信任域直连。
+9. **草稿按环境拆流持久化不变量**：`composerDraftStore` 在持久化适配层按 `environmentId` 分流，云端草稿落盘于 `og1:` 物理分区并纳入 W1 清理账本，本机草稿留在原存储，互不串写、互不误删。
+10. **主环境与默认目标分离不变量**：桌面端 `primaryEnvironmentId` 始终为本机；新线程默认目标按“当前环境 → 项目所属环境 → 上次使用 → primary”解析，云目标不可用或休眠时严禁静默回退到本机。
+11. **本机可用性保护不变量**：平台不可达、登录失效或最低版本门禁（`OpengentUpdateGate`）仅挂起云端连接源并内联提示，绝不阻断或锁死桌面端本机第一环境。
 
 ### 3.4 为什么 Provider 不等于实例
 
@@ -130,16 +143,16 @@ erDiagram
 
 | 编号 | 需求 | 期 | 验收 |
 | --- | --- | --- | --- |
-| ENV-1 | 平台模式的环境列表就是成员能访问的实例（自己的与共享给自己的），每个实例只出现一行 | 二 | 侧边栏没有单独的实例区；实例行即环境行 |
-| ENV-2 | 实例与环境的对应关系由平台给出；客户端只为缓存核验与清理保存分区索引，不据此展示或连接 | 二 | 清除本地存储后重新登录，环境列表与线程归属正确 |
-| ENV-3 | 新设备登录后，运行中的实例不需要"进入"就能看到线程 | 二 | 新浏览器资料登录，运行中实例的线程直接出现 |
-| ENV-4 | 客户端只连接运行中的实例，后台重连不唤醒实例 | 止血 + 二 | 客户端开着时点休眠，实例保持休眠；启动客户端后审计中没有 `reason=access` 的唤醒。不唤醒的完整验收见 7.5 |
-| ENV-5 | 实例休眠时，本设备已有的线程列表与正文可只读查看，标注实例状态与缓存范围；不连接实例 | 二 | 重开客户端后打开已缓存的线程能读到缓存正文；缺页不唤醒，见 7.5 |
-| ENV-6 | 只读打开缓存不是进入实例；明确点“唤醒并继续”、要求取回未缓存的历史、新建并开始等需要 Runtime 的动作才发起唤醒。已停止实例需显式启动 | 二 | 5.3 与 7.5 的矩阵逐项通过 |
-| ENV-7 | 连接状态覆盖 PRD C9 的全部状态，由实例状态与连接状态共同决定 | 二 | 每个状态有对应的显示与单元测试 |
-| ENV-8 | 平台吊销会话后客户端自动恢复，不需要用户操作 | 二 | 管理端吊销后，客户端在一次重试内重新连上 |
-| ENV-9 | 显式登出、切换账号时立即作废并清理旧分区；切换租户保留各租户分区，由 W1 后台核验；获知该实例授权失效 / 已被删除时，移除对应环境、凭据与缓存；云实例的草稿随所属命名空间一起清理（登出后不保留，见 6.4） | 二 | 重开客户端或换账号后不可读已清理的缓存；逐场景检查对应存储，见 7.5 |
-| ENV-10 | 实例的生命周期操作（休眠、重启、停止、快照等）在环境行的菜单里 | 二 | PRD §11.4.2 列出的操作都能从环境行到达 |
+| ENV-1 | 桌面端以本机为第一环境，登录后与云端环境（自有及共享）共存于统一环境体系；完整管理行在连接设置页，侧边栏底部仅留单行轻量云状态胶囊 + Popover | PR 4 | 侧边栏无 867 行独立实例区；每个云端环境状态与操作入口唯一且清晰 |
+| ENV-2 | 实例与环境的对应关系由平台给出；客户端只为缓存核验与清理保存分区索引，不据此展示或连接 | PR 2 | 清除本地存储后重新登录，云端环境列表与线程归属正确 |
+| ENV-3 | 新设备登录后，运行中的云端环境不需要“进入/配对”就能看到线程 | PR 2 | 新浏览器资料登录，运行中云端环境的线程直接出现 |
+| ENV-4 | 客户端只连接运行中的云端环境，后台重连不唤醒 | PR 2 | 客户端开着时点休眠，实例保持休眠；启动客户端后审计中没有 `reason=access` 的唤醒。完整验收见 7.5 |
+| ENV-5 | 云端环境休眠时，本设备已有的线程列表与正文可只读查看，标注状态与缓存范围；不连接实例 | PR 4 | 重开客户端后打开已缓存的线程能读到缓存正文；缺页不唤醒，见 7.5 |
+| ENV-6 | 只读打开缓存不是进入环境；明确点“唤醒并继续”、要求取回未缓存历史、新建并开始等需要 Runtime 的动作才发起唤醒。已停止环境需显式启动 | PR 4 | 5.3 与 7.5 的矩阵逐项通过 |
+| ENV-7 | 连接状态覆盖 PRD C9 的全部状态，由实例状态与连接状态共同决定 | PR 4 | 每个状态有对应的显示与单元测试 |
+| ENV-8 | 平台吊销会话后客户端自动恢复，不需要用户操作 | PR 2 | 管理端吊销后，客户端在一次重试内重新连上 |
+| ENV-9 | 显式登出、切换账号时立即作废并清理旧云分区；切换租户保留各租户分区，由 W1 后台核验；获知该环境授权失效 / 已被删除时移除对应云环境、凭据、缓存与云草稿；**全过程零触碰本机第一环境与个人远程环境数据** | PR 2 / PR 3 | 逐场景检查云分区与本机存储；登出后本机草稿、线程与连接完好，见 7.5 |
+| ENV-10 | 云端环境的生命周期操作（休眠、重启、停止、快照、重建、分享、删除等）在连接设置页环境行菜单与侧边栏云状态胶囊 Popover 中可达 | PR 4 | PRD §11.4.2 列出的操作均可达 |
 
 ### 4.2 Provider
 
@@ -154,25 +167,25 @@ erDiagram
 | PRV-7 | （待确认，见 9.3）成员可以从组织目录中为自己的实例启用或停用 Agent | 三 | 成员启用后 Provider 出现；写审计 |
 | PRV-8 | 本机使用组织模型（D-098）与实例内使用组织模型，用同一个判断函数和同一个展示组件 | 三 | 两处显示一致 |
 
-### 4.3 选 Agent 即开始
+### 4.3 原生“添加环境”融合与按需自动创建
 
 | 编号 | 需求 | 期 | 验收 |
 | --- | --- | --- | --- |
-| START-1 | 入口提供三项选择：Agent 与模型、代码来源（Git 地址或空目录）、所属的平台项目；都有默认值 | 一 | 只属于一个项目、已有环境的成员，打开入口后可以直接点开始 |
-| START-2 | 环境按 5.1.1 的规则选择：已有就复用，没有就创建 | 一 | 规则表逐项通过 |
-| START-3 | 自动创建时不询问机器、镜像，名称自动生成；需要时可展开高级选项 | 一 | 自动创建的实例与手动创建的走同一个接口、同一条审计 |
-| START-4 | 准备过程分阶段显示：创建、启动、连接、准备项目；可以取消 | 一 | 每个阶段有文案；取消后不留下半连接的状态 |
-| START-5 | 完成后落在新线程的输入框，Provider 与模型已选好；等待期间写的内容保留 | 一 | 就绪后不需要再选任何东西即可发送 |
-| START-6 | 失败时说明原因并给出下一步动作（见 5.7） | 一 | 5.7 的每一行都有对应界面 |
-| START-7 | 首次登录没有实例时直接进入这个入口 | 一 | 替代现有的"引导创建第一个实例" |
+| START-1 | 在 T3 原生 `AddEnvironmentDialog` 首卡薄插槽提供“云端环境”创建（仅单空间时零键盘输入一键创建，附 `getMyProviderConfigs` 可用 Agent 与配额只读摘要）；名称自动生成，规格/机器/镜像折叠进高级选项 | PR 5 | `routeTarget` / `prefill` 上下文排他不渲染云卡；未登录态提供可发现登录引导；高级选项可展开 |
+| START-2 | 明确云端工作意图（Web 空状态一键开始、`CommandPalette` 在云端添加项目、新线程切云端且无可用环境）触发“复用优先 → 无可用按默认规格自动创建”，严禁在登录时静默创建 | PR 5 | 规则表 5.1.1 逐项通过；桌面登录零静默创建审计 |
+| START-3 | 自动创建与手动新建云端环境走同一 `createInstance` 接口与同一条审计，绑定 W5 24h 幂等意图；显式在 `AddEnvironmentDialog` 点“新建云端环境”允许在已有环境外新增独立环境 | PR 5 | 断网重入不产生双份实例；显式新建可创建第二个独立云端环境 |
+| START-4 | 准备过程分阶段显示（创建、启动、连接、准备项目），可取消且不留下半连接状态 | PR 5 | 每个阶段有文案与进度；取消后已建环境保留在目录中 |
+| START-5 | 完成后落在新线程草稿框，目标环境与所选模型已绑定，等待期间输入的草稿内容保留且不自动发送 | PR 5 | 就绪后不需重选环境即可发送；草稿不丢失、不误落本机 |
+| START-6 | 失败（含 `QUOTA_EXCEEDED`）时说明原因并给出就地动作（如列出可休眠环境一键休眠后继续，见 5.7） | PR 5 | 5.7 每一行均有对应界面与用例 |
+| START-7 | Web 端 0 云端环境空状态直接提供一键开始卡片；桌面端首次启动直进本机第一环境，侧边栏云胶囊引导登录/创建第一个云端环境 | PR 3 / PR 5 | 替代旧的 `OpengentModeChoice` 与“引导创建第一个实例” |
 
 ### 4.4 界面与管控
 
 | 编号 | 需求 | 期 | 验收 |
 | --- | --- | --- | --- |
-| UI-1 | 成员客户端的用词按 3.1；平台的项目只作为分组标题 | 二 | 界面上"项目"只指 T3 的项目 |
-| UI-2 | 模式过滤以"环境是否来自平台"为准，不再使用本地的归属标记 | 二 | 本地模式与平台模式往返的桌面用例通过 |
-| UI-3 | （可选）租户策略中不常变的限制经 T3 的托管策略下发，被锁定的设置旁显示组织名 | 四 | 见 6.10 |
+| UI-1 | 成员客户端用词按 3.1（本机 / 云端环境 / 团队空间 / 项目），彻底取消双模式切换器与首次模式选择 | PR 3 / PR 4 | 界面上“项目”只指 T3 工作目录；无 `ModeChoice` / `ModeSwitcher` |
+| UI-2 | 跨信任域硬护栏：切断本机与云端之间的 `logicalProjectKey` 合并、`needsLoadBalancing`、`lendHostProject` PR 借用与 `peer_environment_links` | PR 3 | 本机与云端同名仓库分列显示，草稿与 PR 探测互不串域 |
+| UI-3 | （可选）租户策略中不常变的限制经 T3 托管策略 `/etc/t3code/policy.json` 下发（核心已随 D-131 落地） | 四 | 见 6.10 |
 
 ### 4.5 非功能需求
 
@@ -187,26 +200,28 @@ erDiagram
 
 ## 五、业务操作逻辑
 
-### 5.1 成员：新建并开始
+### 5.1 成员：添加云端环境与按需自动创建
 
-1. 成员打开入口。客户端读取成员所属的平台项目；只有一个时直接选中。
-2. 客户端列出该项目可用的 Agent 与模型。成员选一个，默认是上次用的。
-3. 成员选代码来源：Git 地址、空目录，或已有环境里的某个 T3 项目。
-4. 客户端按 5.1.1 决定用哪个环境，并在按钮上方显示结论，例如"将使用环境 backend-dev（已休眠，将唤醒）"或"将创建新的环境"。成员可以改选。
-5. 成员点开始。客户端按 5.1.2 让环境进入运行，连接，准备项目，然后打开新线程的草稿。
-6. 成员发送第一条消息。
+取消独立平行的“选 Agent 即开始”向导弹窗，改为两类清晰意图共用底层编排 `ensureEnvironmentAndStart`（6.8）与 W5 幂等账本：
 
-#### 5.1.1 环境选择规则
+1. **显式新建云端环境（`AddEnvironmentDialog` 首卡薄插槽）**：
+   - 桌面端已登录时首卡默认选中“云端环境”，其后依次为 SSH / 远程链接；未登录时“云端环境”排在后面并提供登录引导；Web 端直接展示云端创建表单；`routeTarget` / `prefill` 上下文排他不渲染云卡。
+   - 表单主视图仅展示：所属团队空间（仅 1 个时只读免选；多个时默认上次使用且必须可见确认）、可用 Agent 预览（复用 D-131 `getMyProviderConfigs`）与配额余量；名称自动查重生成，规格（租户默认）、机器（`auto`）、镜像（空间/平台默认）折叠进“高级选项”。允许在已有环境外新增独立云端环境。
+2. **按需自动创建（仅限明确云端工作意图，严禁登录静默创建）**：
+   - 精确触发点：① Web 端 0 环境空状态一键开始（克隆 Git 仓库 / 空白云端对话）；② `CommandPalette` 添加项目时选择“在 `<团队空间>` 云端打开”；③ 新线程草稿（`BranchToolbar`）切到云端且该团队空间无可用自有环境。
+   - 提交前在按钮上方明确告知结论（例如“将复用云端环境 `backend-dev`（已休眠，预计唤醒约 12 秒）”或“将在「研发部」创建云端环境（默认 2C4G，占用 1 个配额）”），成员确认后执行 5.1.2 让环境就绪并落入原生新线程草稿框。
 
-按顺序判断，命中即止：
+#### 5.1.1 环境选择规则（适用于按需自动创建路径）
+
+按顺序判断，命中即止（仅在目录加载完整且无请求错误时判定，避免网络瞬断导致误创）：
 
 | 顺序 | 条件 | 结果 |
 | --- | --- | --- |
-| 1 | 成员明确选了一个环境 | 用它 |
-| 2 | 成员选的代码来源是某个已有环境里的 T3 项目 | 用那个环境 |
-| 3 | 该平台项目下成员自己的实例中，恰好一个处于可用状态 | 用它 |
-| 4 | 有多个可用实例 | 默认选最近活跃的，并列出其余的供改选 |
-| 5 | 没有可用实例 | 创建新实例（默认规格见 9.5，名称自动生成） |
+| 1 | 成员明确选了一个云端环境 | 校验权限与兼容性后用它 |
+| 2 | 成员选的代码来源是某个已有云端环境里的 T3 项目 | 用那个环境 |
+| 3 | 该团队空间下成员自己的云端环境中，恰好一个处于可用状态 | 用它 |
+| 4 | 有多个可用云端环境 | 优先选 `running` 且最近活跃的，其余列出供改选 |
+| 5 | 确认没有可用自有云端环境 | 按默认规格（9.5）创建新云端环境，名称自动生成 |
 
 "可用状态"为明确集合：`running`、`hibernated`、`hibernating`、`stopped`、`stopping`、`starting`、`waking`、`restarting`、`snapshotting`、`rebuilding`、`pending`、`provisioning`（进行中的状态等待其完成）。`failed`、`unavailable`、`reclaiming`、`delete_pending`、`deleting`、`archived`、`purged` 不参与复用；用服务端状态全集驱动表测。共享给成员的实例是只读的（仅 `orchestration:read`、可选 `filesystem:read`），不进入“新建并开始”的候选，只能在环境列表中只读查看。是否每次都询问而不默认复用，见 9.6。
 
@@ -280,14 +295,15 @@ erDiagram
 - 定时任务到点唤醒实例时（现有能力），客户端在唤醒过程中等待、不发起连接；实例目录确认 `running` 且 W1 通过后，按 5.2 自动连接（已发布条目显式 `setEnabled(true)`，见 6.4）。
 - 桌面端常开导致实例一直不休眠，是否增加"后台一段时间后自动断开"，见 9.10。
 
-### 5.6 登出、切换与多设备
+### 5.6 登出、切换、共存与多设备
 
 | 操作 | 结果 |
 | --- | --- |
-| 登出 | 该账号的全部云端环境从列表消失，本地的实例凭据、缓存与云实例草稿清除（本地模式草稿不受影响） |
-| 切换租户 | 环境列表换成新租户的实例；旧租户的分区不作废、不清理，其缓存在切回或后台核验时按 6.13 W1 处理（6.4） |
-| 切换到本地模式 | 云端环境不显示，连接断开；切回后按 5.2 恢复 |
-| 同一实例在多台设备上打开 | 每台设备各自持有一个会话，互不影响 |
+| 登出 | 该账号的全部云端环境从列表消失，本地的云端凭据、缓存与云端草稿按 W1 账本清除；**桌面端本机第一环境、本机草稿与个人远程环境零影响**（桌面共存态优先做云作用域局部卸载，避免无谓整页重载打断本机编辑；当前路由正处于被撤云环境时跳回本机/首页） |
+| 切换租户 | 云端环境列表换成新租户的云端环境；旧租户分区不作废、不清理，其缓存在切回或后台核验时按 6.13 W1 处理；本机第一环境保持不变 |
+| 平台不可达 / 桌面离线 | 桌面本机第一环境照常工作；云端环境按 9.13 进入只读/待核验状态，不阻塞启动 |
+| 客户端版本低于平台最低要求（`OpengentUpdateGate`） | 仅挂起云端连接源并在云胶囊/连接设置页内联提示更新，**绝不全屏锁死本机第一环境** |
+| 同一云端环境在多台设备上打开 | 每台设备各自持有一个会话，互不影响 |
 | 平台吊销某个会话 | 该设备下次请求被拒后自动重新取凭据（ENV-8） |
 | 实例被转移或取消共享 | 按 6.13 W1 核验：授权变化（如原所有者随后获得共享）时作废并清理旧授权代号的全部本地数据，新授权从空命名空间开始；收到明确失权响应才移除条目并清理全部内容 |
 
@@ -376,7 +392,7 @@ T3 启动时读取 `{T3 home}/userdata/environment-id`，文件存在且非空�
 - 从流中消失即移除，并清掉凭据与缓存。这里的“流”是连接源发布给注册表的快照；连接源何时可以从快照中删掉条目按 6.13 W1（当前账号、租户内，收到明确失权响应后才删；显式登出、切换账号照常立即清理旧作用域，不依赖平台可达）；
 - 凭据变化时，已连接的连接就地换令牌，停在鉴权失败的连接立即重试。
 
-实例连接源的输入是实例目录与平台会话。**首次发布**只针对已通过 W1 核验、处于 `running` 且 `environment_id_pending === false` 的实例（6.2）（发布即产生连接意图）；**已发布**的实例进入非运行态时保留原条目（上游把每次发布视为完整集合，过滤掉即清除凭据与历史），按下文“停用流程”停止连接，授权有效时切到只读历史视图；只有明确失权才从快照移除。每次 W1 请求都用请求级头 `X-OpenGent-Tenant` 显式带上被核验分区对应的租户（SDK 支持请求级覆盖），不使用当前页面的租户。核验对象是当前目录中的实例与本机缓存索引（启动、恢复前台与定时任务枚举**当前登录代号下所有租户分区**的索引，不只是本页租户）的并集，按实例 ID 去重，新设备上无索引的运行中实例同样先核验。OpenGent 层另有三个部件：
+实例连接源的输入是实例目录与平台会话。**双流并集发布（D-147）**：在 `apps/web/src/connection/platform.ts` 中，桌面本机注册流与平台云端注册流各自独立维护“最近一次有效快照”，经 `mergePlatformRegistrations(localStream, cloudStream)` 求并集（`latestLocal ∪ latestCloud`）后再提交给 `PlatformConnectionSource`；本机侧独立完成首帧发布，云端初始为空集合，任一侧网络失败、登出或拓扑读取异常均不得导致另一侧条目消失而被 `reconcilePlatform` 误清（同时断言云端 `environmentId` 不与任意非平台条目冲突）。**首次发布**只针对已通过 W1 核验、处于 `running` 且 `environment_id_pending === false` 的实例（6.2）（发布即产生连接意图）；**已发布**的实例进入非运行态时保留原条目（上游把每次发布视为完整集合，过滤掉即清除凭据与历史），按下文“停用流程”停止连接，授权有效时切到只读历史视图；只有明确失权才从快照移除。每次 W1 请求都用请求级头 `X-OpenGent-Tenant` 显式带上被核验分区对应的租户（SDK 支持请求级覆盖），不使用当前页面的租户。核验对象是当前目录中的实例与本机缓存索引（启动、恢复前台与定时任务枚举**当前登录代号下所有租户分区**的索引，不只是本页租户）的并集，按实例 ID 去重，新设备上无索引的运行中实例同样先核验。OpenGent 层另有三个部件：
 
 - **本机缓存索引**（新增）：按下文的完整分区 ID（含登录代号）分区，保存 `instanceId → environmentId` 与该环境实际使用的凭据键（`connectionId`）；缓存首次落盘前登记，清理成功后转为墓碑（墓碑保留 `instanceId`，并纳入 W1 核验集合）。
 - **分区隔离**（新增）。下文“分区 ID” = `H(平台 URL, 用户 ID, 租户 ID, 登录代号)`：登录代号是同源**账号级**的：每次成功登录时新生成并持久化（同源所有标签页共用），重开客户端、整页重载都不变，显式登出或账号变化时作废。租户不参与代号生成，只是分区 ID 的一个输入：同一登录下各页按自己当前租户计算分区 ID，同租户的页面共用同一分区；切换租户只是本页改用另一租户的分区并重载，**不作废**任何分区（该账号对原租户的访问仍由 W1 管）；整页重载与完全退出重开时按“持久化的登录代号 + 本页租户（来自路由或持久化的上次租户）”找回缓存。因此同一账号**重新登录**（新登录代号）使用全新的命名空间与凭据键，上一次待清理的数据与新数据不会共键；同一登录代号内切回原租户则复用该租户原有分区。本机缓存索引、清理账本、墓碑与 W4 路径缓存都绑定创建时的完整分区 ID；W1 只枚举当前登录代号的索引，已退出代号的数据由清理队列独立处理：现状（改造前）：上游各存储只按 `environmentId`（thread 再加 `threadId`）为键，上游 onboarding 的凭据键按 `environmentId + origin` 派生，不同账号与不同授权对同一实例会共用；改造后云实例不再使用这套键，统一按下文的授权代号命名空间。处理：
@@ -389,7 +405,7 @@ T3 启动时读取 `{T3 home}/userdata/environment-id`，文件存在且非空�
       - 错误传播：适配器的 `put` / `remove` / `clear` / `clearByBinding` 都返回结果，不吞错；删除后记录已不存在即成功（本来就不存在也算成功；过期但仍存在的记录照样删除，失败进入重试）；读路径（`load` / `hydrate`）失败返回失败而非空结果，由调用方按“隐藏、保留、重试”处理。`projectFaviconCache` 的 `persist`、`resolve`、`flush`、`trim` 改为传播错误（trim 的删除失败记入账本），`clearEnvironment` 返回该环境的聚合结果；`EnvironmentCacheStore.clear` 把子存储结果（含图标）逐项上报。单个存储失败不阻止其他存储继续清理。
       - 并发：所有写入在提交点检查作废列表，与清理、W1 结果更新共用按 `分区 ID / instanceId` 命名的同一把 Web Lock（见下“锁规则”）。
       - 结果结构：每项含原始 `environmentId`、物理键、分区 ID、授权代号、`connectionId`、存储名、尝试次数、`success` / `retryable`、错误类型与不含敏感内容的摘要、最后尝试时间。
-    - 草稿与 outbox：云实例草稿（`composerDraftStore`）的持久化键换成物理键，随所属命名空间清理：登出、换账号（旧分区作废）、撤权、授权变化（旧代号作废）后都不再保留；同一成员登出后再登录原租户、打开原实例，刚才未发送的草稿**不恢复**（这修订了 ENV-9 与 5.6 原“草稿保留”的表述）。本地模式草稿不受影响。thread triage outbox（`threadTriageOutboxStore`）纳入包装与清单，`clearEnvironment` 不再 `Effect.ignore`，失败阻止销账。
+    - 草稿与 outbox：`composerDraftStore` 现状把所有环境草稿混存在单个 `t3code:composer-drafts:v1` 键且带延迟写回；须在其 Zustand `persist` 适配层（`wrapOpengentDraftStorage`）按 `environmentId` 拆流：本机与个人远程环境草稿留在原键，云端环境草稿以物理键独立落盘并让延迟写回绑定创建时的授权代号，随所属命名空间清理（登出、换账号、撤权、授权变化后均不恢复，本机草稿零影响）。thread triage outbox（`threadTriageOutboxStore`）纳入包装与清单，`clearEnvironment` 不再 `Effect.ignore`，失败阻止销账。
     - PR 路由许可：Web 的 localStorage 键改为 `t3code:github-routing:${物理键}`（值中的身份字段同样换算），旧键视为未分区旧数据按迁移规则处理；Electron 从整份 `ConnectionCatalogDocument` 的 `githubRoutingPermissions` 数组改为与云实例凭据相同的主进程按键独立存储，`get` / `set` / `forget` / `changes` 对上游仍用原始 ID。
     - 查询：`clearQueries` 属于 `EnvironmentQueryStore`，签名 `clearQueries(binding)`；`load` 失败返回失败而不是空结果，`save` 失败返回失败而不是只记警告。
     - 旧版未分区数据：能从旧配对映射同时确认平台 URL、用户、租户的记录，只迁入**实例索引**（供 W1 核验），其正文、凭据与路由许可无法证明属于本次授权，一律隔离清理、不迁入；同一旧 `environmentId` 出现在多个账号或租户下时一律不迁入、不据任一租户的 404 清理，仅隔离并在对应账号与租户下次登录核验后处理。
@@ -478,13 +494,11 @@ T3 启动时读取 `{T3 home}/userdata/environment-id`，文件存在且非空�
 
 **ACP Agent 运行中安装。** 安装由 og-init 在容器内执行，装到成员家目录的 `.opengent/acp`（持久卷），不依赖挂载，K8s 上同样成立。现在只在启动的配置阶段调用。改为：控制面经现有的能力同步通道通知 → Runtime Agent 调用 `install_acp` → 成功后经 `sync_models` 写入条目。出站策略需要放行 npm 源或制品地址。
 
-### 6.7 项目可用的 Agent 与模型
+### 6.7 团队空间可用的 Agent 与模型
 
-新增只读接口（名称待定，建议 `GET /projects/{project}/agents`，`operationId: listProjectAgents`），调用者必须是项目成员。返回每个 Agent 的：标识、名称、种类（内置 / ACP）、在实例里的 Provider 条目键（`claudeAgent`、`codex`、`qwen-code`）、是否可用、不可用的原因、模型列表。不含连接、账户与凭据。
+创建前可用 Agent 预览优先复用 D-131 已合入的 `GET /api/v1/me/provider-configs`（`getMyProviderConfigs`），满足 `AddEnvironmentDialog` 首卡的 Agent 摘要预览而不阻塞 UI 落地。
 
-实现上复用实例配置阶段算 Provider 的那套规则（模型来源按项目范围与下发方式过滤、租户是否启用、网关专用策略），保证不变量 6。
-
-第一期在这个接口就绪之前，用现有的 `listMyModelKeyModels`；它返回空时，入口不显示 Agent 与模型的选择，进入环境后用输入框里的选择器。
+后续如需按项目维度补齐精确的 ACP 与模型列表，再新增只读接口 `GET /projects/{project}/agents`（`operationId: listProjectAgents`），调用者必须是项目成员，复用实例配置阶段算 Provider 的规则，返回标识、名称、种类（内置 / ACP）、Provider 条目键、是否可用、不可用原因与模型列表（不含凭据），保证不变量 6。
 
 ### 6.8 流程编排
 
@@ -511,48 +525,50 @@ stateDiagram-v2
 
 ### 6.9 界面
 
-- **入口。** 平台模式下"新建"在没有项目上下文时打开这个入口；首次登录没有实例时自动打开。现有的创建实例对话框保留为"高级创建"。
-- **环境行。** 状态徽标、生命周期菜单、其下的项目与线程。连接状态由 `instanceConnectionPresentation(实例状态, 连接状态)` 给出。
-- **Provider 设置页。** 平台模式下只读，条目标注"来自组织"。PRV-7 通过后，"添加 Provider"打开组织目录。
+按 [D-147](decisions.md) 定案：
+
+- **彻底移除双模式组件**：删除 `OpengentModeChoice.tsx`、`OpengentModeSwitcher.tsx`、`desktopMode.ts` 与 `environmentScope` 互斥过滤；`OpengentAccountMenu` 常驻侧边栏底部（未登录也提供登录入口）。
+- **原生 `AddEnvironmentDialog` 首卡薄插槽**：通过 `useOpengentAddEnvironmentSlot` 注入“云端环境”首卡与独立面板 `OpengentAddCloudEnvironmentPanel`（`routeTarget` / `prefill` 场景排他隐藏；桌面已登录默认选中首卡，未登录排在 SSH / 远程后引导登录；Web 端直出云端创建表单）。
+- **连接设置页（`/settings/connections`）完整云端环境行**：在 `ConnectionsSettings.tsx` 的 `listedEnvironments` 中过滤掉平台云端条目，紧邻上方渲染 `<OpengentCloudEnvironmentRows />`（复用底层 45 行纯视觉壳 `<EnvironmentRow>` + `OpengentInstanceMenu`，**不侵入**上游 `SavedBackendListRow.tsx`），按 `<租户> · <团队空间>` 分组展示运行/休眠/唤醒中/失败/待删除/共享只读全部状态与操作。
+- **侧边栏底部单行轻量云状态胶囊 + Popover**：删除 867 行 `OpengentInstancesSection.tsx`，在 `Sidebar.tsx` 底部同一挂载点替换为单行 `<OpengentCloudSidebarSlot />`（展示云端运行/休眠计数、创建/W2 唤醒预计秒数与告警、快捷 `+` 新建；点击弹出紧凑 Popover 可直接唤醒、休眠、重启、查看详情或跳转连接设置页），解决上游侧边栏原生无环境行导致 0 项目新建或休眠云环境“隐身”的问题。
+- **跨信任域护栏与防误发**：输入框常驻执行环境标签（`本机` / `云端 · <团队空间>`）；按信任域隔离 `logicalProjectKey`、禁止跨信任域 `needsLoadBalancing` / `lendHostProject` / `peer_environment_links`；新线程默认目标按不变量 10 解析，云目标不可用时保留草稿并提示恢复，严禁回退本机。
+- **Provider 设置页**：按目标环境判断——云端环境依据 `isOpengentPlatformConfig(serverConfig)` 与 D-131 `ManagedPolicy` 展示组织目录；本机环境保持上游行为，并可直接经 D-098（无需切模式）按服务端 `allow_model_virtual_keys` 策略接入平台模型。
 - 组件与令牌沿用 t3code `apps/web` 现有的，不引入新的视觉体系。
 
-### 6.10 托管策略（可选）
+### 6.10 托管策略（核心已随 D-131 落地）
 
-上游的 Managed policy 由管理员在机器上放一个策略文件（Linux 为 `/etc/t3code/policy.json`），T3 server 启动时读取并对所有连接的客户端生效，界面在被锁定的设置旁显示组织名。OpenGent 现在用自写的 `opengentPlatform` 判断实现类似的限制。
-
-可以把租户策略里不常变的限制（权限模式上限、遥测、Agent 浏览器访问等）翻译成这个文件。限制：策略只在启动时读取，文件对实例内所有用户可读，所以不放 Provider 列表与任何凭据。是否值得做，等第二、三期完成后再评估。
+上游的 Managed policy 由管理员在机器上放一个策略文件（Linux 为 `/etc/t3code/policy.json`），T3 server 启动时读取并对所有连接的客户端生效，界面在被锁定的设置旁显示组织名。D-131 已在实例启动期落地只读 `ManagedPolicy` 锁定 `allowedDrivers`、启动参数与受管环境变量；其余租户不常变策略（权限模式上限、遥测、浏览器访问等）按需扩展，不放凭据。
 
 ### 6.11 T3 Connect 的位置
 
-平台承担的角色与 T3 Connect 相同（身份、环境目录、凭据代签、隧道），但两者不共用实现。本方案不占用 relay 的位置，"本地模式是否保留 T3 Connect"可以单独决定（9.8）。
+平台承担的角色与 T3 Connect 相同（身份、环境目录、凭据代签、隧道），但两者不共用实现。本方案不占用 relay 的位置；按 [D-147](decisions.md) 部分修订 D-108：桌面个人环境的 T3 Connect 不再读取已删除的 `desktopMode`，改为独立的本机显式开关（默认关闭），严禁作用于云端环境，且在企业纯云端受管构建（`isLocalEnvironmentDisabled()`）中强制关闭（9.8）。
 
 ### 6.12 接口、协议与上游改动汇总
 
-| 位置 | 改动 | 期 |
+| 位置 | 改动 | 批次 |
 | --- | --- | --- |
-| `server/api/openapi.yaml` | `Instance` 增加 `environment_id`、`environment_url`、`environment_id_pending`、`environment_id_status`（6.2 滚动升级窗口；W1 响应的 `instance` 同样带这两个字段） | 二 |
-| `server/api/openapi.yaml` | 新增 `listProjectAgents` | 三 |
-| `server/api/openapi.yaml` | `Instance` 增加 `wake_estimate_seconds`（6.13 W2） | 二 |
-| `server/api/openapi.yaml` | 新增只读 `getInstanceContentAccess`（6.13 W1） | 二 |
-| `server/internal/gateway`、`service/instance_access.go` | 普通实例被动入口（Bearer、`og_gw`、WS `og_ticket`、`/_og/session`）`wake=false`，被动访问 `hibernated` 返回 409 `INSTANCE_UNAVAILABLE`；预览不变（6.4） | 二 |
-| `server/api/openapi.yaml` | `:connect`、`connectBreakGlassGrant` 增加查询参数 `wake`（默认 `true`）（6.4） | 二 |
-| `server/api/openapi.yaml` | （PRV-7）成员为实例启用 / 停用 Agent 的接口 | 三 |
-| `server/internal/oginit` | 启动 T3 前写入 `environment-id` | 二 |
-| `server/internal/runtimeagent` | `Expand` 改为条目级环境变量；`putModels` 放开协议增减；运行中调用 `install_acp` | 三 |
-| 数据库 | 6.2：`platform_settings` 增加列 `environment_id_rollout`（`pending` / `complete`）与发布命令 `complete` / `pending`；`agent_instances` 增加 `environment_id_status text not null default 'confirming' check (environment_id_status in ('confirming','outdated','applied'))` 与 `environment_id_run_op_id text`（本次运行标识，用于丢弃迟到写回）；W2：`operations` 增加 `target_id`、`wake_kind`、`capacity_waited`（6.13）；`oidc_login_states` 增加完成状态、绑定哈希、完成码哈希、完成用户与索引，`oidc_email_verifications` 增加 `flow_version`、`browser_binding_hash`、`initiator_nonce`（详见下文 SSO 接口行，6.4）；其余推荐方案下没有变更；9.1 选上报时 `agent_instances` 加一列与唯一约束；PRV-7 需要保存实例启用的 Agent | 二 / 三 |
-| t3code `packages/client-runtime/src/projectFaviconCache.ts` | 删除失败不再吞掉，`clearEnvironment` 返回真实结果（6.4，上游核心） | 二 |
-| t3code `packages/client-runtime/src/connection/registry.ts` | 云连接源可显式选择重装时保留 `enabled`；导出逐项返回结果的清理函数（6.4，上游核心） | 二 |
-| t3code `apps/web/src/connection/platform.ts` | 合并实例连接源（M3 已改过的文件） | 二 |
-| t3code `apps/server/src/opengent/providerPolicy.ts` | 允许平台条目的 `environment` | 三 |
-| t3code `packages/opengent-instances` | 实例目录、实例连接源、流程编排；本机缓存索引、清理账本与墓碑、只读历史的缓存读取与核验状态（6.4、6.13 W1） | 一 / 二 |
-| t3code `apps/web/src/opengent` | 入口对话框；删除三张映射表、登出时的逐个移除、连接等待与重试；只读历史视图组件与平台根入口的视图切换（6.4） | 一 / 二 |
-| t3code `apps/web/src/connection/storage.ts` | 注册表构造前隔离旧平台线路（过滤 `list`，Web 与 Electron 两个分支）；注入 `EnvironmentCacheStore` 与 `EnvironmentQueryStore` 时包装平台环境的分区命名空间；注入凭据存储时把云实例键改存按键独立读写的存储；宿主新增 `clearQueries`（6.4） | 二 |
-| `admin-web/src/features/auth`、`admin-web/src/api` | 订阅 `opengent-auth` 身份变化广播并重载；注销 / 刷新 / 登录（含 `verifySignup`）共用 `opengent:platform-refresh` 锁并核对登录代号；冷启动读退出标记（6.4） | 二 |
-| `sdk/typescript` | 401 刷新后接受新令牌与重放前比对用户与 `sid`，不同则不重放（6.4） | 二 |
-| `server/internal/http/handler/sso.go`、`auth.go`、`service/sso.go`、`service/auth.go`、`openapi.yaml` | SSO 浏览器绑定 Cookie `__Host-og_sso`；回调不写平台 Cookie、新增一次性完成接口（`POST`，OIDC 邮件验证同理）；`oidc_login_states` 增加 `status`、`flow_version`、`browser_binding_hash`、`completion_code_hash`、`completion_user_id`，`(status, expires_at)` 索引与 `(tenant_id, completion_code_hash)` 部分唯一索引；完成接口来源 IP 限流与成员复验；旧消费查询限定 `flow_version = 1` 并按两步发布；`config.Auth.sso_flow_v2`（默认关）；`oidc_email_verifications` 增加 `flow_version`、`browser_binding_hash`、`initiator_nonce`；验证预览接口在 v2 返回 `initiator_nonce`、v1 省略（均不返回 `return_to`）；`authorize` 无发起页标记时 302 到发起页；完成记录可存 `auto_join` 上下文，含 down 迁移，RLS 不变，新查询带 `tenant_id` 条件（迁移）；`/auth/logout`、`/auth/refresh` 的期望 `sid` 与 409 `SESSION_CHANGED`（新错误码登记 `errs` 并补中英文案）（6.4） | 二 |
-| t3code `apps/desktop/src/opengent/OpengentPlatformAuth.ts` | 原生登录提交纳入现有信号量并核对尝试仍最新；清空会话写盘失败上报（6.4） | 二 |
-| t3code `apps/desktop`（OpenGent preload、IPC 契约、主进程） | 云实例凭据按键 `get/put/remove` 的 IPC 与主进程存储，错误回传渲染端（6.4） | 二 |
-| t3code `apps/web/src/opengent`、`packages/opengent-auth`（登出、租户切换） | 登录代号；本地已退出标记与启动抑制恢复；`opengent:platform-refresh` 锁串行注销 / 刷新 / 登录并核对登录代号，注销检查 HTTP 状态与未确认提示，SSO 一次性回跳值，`opengent-auth` 身份变化广播与重载；切换租户持久化后重载（6.4） | 二 |
+| `server/api/openapi.yaml` | `Instance` 增加 `environment_id`、`environment_url`、`environment_id_pending`、`environment_id_status`（已合入 #481）；`wake_estimate_seconds`（已合入 #480） | 已合入 |
+| `server/api/openapi.yaml` | 新增只读 `getInstanceContentAccess`（6.13 W1）；`:connect`、`connectBreakGlassGrant` 增加 `wake` 参数（6.4）；SSO v2 与期望 `sid` | PR 1 |
+| `server/internal/gateway`、`service/instance_access.go` | 普通实例被动入口 `wake=false` 返回 409（已合入 D-141）；补齐分享接收人 `og_ticket` 签发与 W1 支持头 | 已合入 / PR 1 |
+| `server/api/openapi.yaml` | 可选新增 `listProjectAgents`；PRV-7 成员启用 Agent 接口（D-131 已交付 `getMyProviderConfigs` 与审批申请流） | 第三期 |
+| `server/internal/oginit` | 启动 T3 前写入 `environment-id`（已合入 #481） | 已合入 |
+| `server/internal/runtimeagent` | `Expand` 改为条目级环境变量；`putModels` 放开协议增减；运行中调用 `install_acp` | 第三期 |
+| 数据库 | 6.2/W2 迁移已合入；PR 1 新增 `oidc_login_states` 与 `oidc_email_verifications` v2 列及索引（6.4） | PR 1 |
+| t3code `packages/client-runtime/src/projectFaviconCache.ts` | 删除失败不再吞掉，`clearEnvironment` 返回真实结果（6.4，上游核心） | PR 2 |
+| t3code `packages/client-runtime/src/connection/registry.ts` | 云连接源可显式选择重装时保留 `enabled` 与 `managedCleanup`；导出逐项返回结果的清理函数（6.4，上游核心） | PR 2 |
+| t3code `apps/web/src/connection/platform.ts` | `mergePlatformRegistrations(localStream, cloudStream)` 双流并集（D-147，M3 已改过的文件） | PR 2 |
+| t3code `apps/web/src/connection/storage.ts` & `composerDraftStore.ts` | 底部导出处薄装饰器包装云环境 `og1:` 分区与独立凭据存储、隔离旧平台线路；`composerDraftStore` 持久化按环境拆流（D-147） | PR 2 |
+| t3code `apps/web/src/connection/catalog.ts` | 去掉 `visibleCatalogAtom` 双模式过滤，回退为上游原样 | PR 3 |
+| t3code `sidebarProjectGrouping.ts` / `useDraftEnvironmentRouting.ts` / `ChatMarkdown.tsx` / `EnvironmentsMap.tsx` | 跨信任域护栏：按 `unmanaged` vs `opengent:<tenantId>` 隔离项目合并、禁跨域负载均衡、禁 PR `lendHostProject` 借用、禁云端 `peerLink` | PR 3 |
+| t3code `apps/web/src/components/Sidebar.tsx` & `SidebarChrome.tsx` | 底部 1 行挂载 `<OpengentCloudSidebarSlot />`（替换 867 行 `OpengentInstancesSection`）；删 `<OpengentModeSwitcher />`，常驻 `<OpengentAccountMenu />` | PR 3 / PR 4 |
+| t3code `apps/web/src/components/settings/ConnectionsSettings.tsx` | `listedEnvironments` 过滤云条目，上方 1 行插槽渲染 `<OpengentCloudEnvironmentRows />`（复用 `<EnvironmentRow>`，不改 `SavedBackendListRow`） | PR 4 |
+| t3code `apps/web/src/components/settings/AddEnvironmentDialog.tsx` | 首卡薄插槽 `useOpengentAddEnvironmentSlot` 注入“云端环境”卡片与面板（`routeTarget`/`prefill` 排他） | PR 5 |
+| t3code `apps/server/src/opengent/providerPolicy.ts` | 允许平台条目的 `environment` | 第三期 |
+| t3code `packages/opengent-instances` | 实例目录（合入分享）、云连接源、W1 核验与清理账本/墓碑、默认目标纯函数、状态纯函数、`ensureEnvironmentAndStart`（含 W5） | PR 2–5 |
+| t3code `apps/web/src/opengent` | 删除双模式组件与旧映射表；降级 `OpengentUpdateGate` 不锁本机；实现 `OpengentCloudSidebarSlot`、`OpengentCloudEnvironmentRows`、`OpengentAddCloudEnvironmentPanel` 与只读休眠视图 | PR 2–5 |
+| `admin-web/src/features/auth`、`admin-web/src/api`、`sdk/typescript` | `opengent-auth` 身份变化广播、`opengent:platform-refresh` 锁、401 刷新前核对 `(sub, sid)`（6.4） | PR 1 |
+| `server/internal/http/handler/sso.go`、`auth.go`、`service/sso.go`、`service/auth.go` | SSO v2 浏览器绑定 `__Host-og_sso` 两段提交、期望 `sid` 与 409 `SESSION_CHANGED`（6.4） | PR 1 |
+| t3code `apps/desktop`（OpenGent preload / IPC / auth） | 原生登录提交纳入信号量、清空会话失败上报、云凭据按键独立存储 IPC（6.4） | PR 2 |
 
 客户端与 Runtime 之间的 RPC 协议不变。
 
@@ -790,36 +806,42 @@ sequenceDiagram
 
 ### 7.4 分期与步骤
 
+按 [D-147](decisions.md) 重排；强约束：**先完成来源分区隔离，再删除模式切换器**。
+
 每一步是一个可以独立合并的 PR。t3code 的改动在其仓库内提交，主仓库更新子模块指针。接口改动按 spec-first：先改 `openapi.yaml`，`make gen`，再实现。
 
-| 期 | 步骤 | 仓库 | 内容 | 验收 | 依赖 |
-| --- | --- | --- | --- | --- | --- |
-| 止血 | 0 复现 | — | 在 Compose 环境确认 Q2 的两个现象，看审计中是否出现 `wakeInstance`（`reason=access`） | 得到"会 / 不会"的结论 | 无 |
-| 止血 | 1 停用非运行实例的环境 | t3code | 实例变为非运行时把它的环境设为停用，运行时启用（`environmentCatalog.setEnabled`） | 客户端已收到非运行状态后停止重连、休眠能保持；点实例仍能显式唤醒并连上（目录过期、WS 票据、自动补凭据的不唤醒验收归步骤 6） | 0 确认 |
-| 一 | 2 流程编排与入口 | t3code | `ensureEnvironmentAndStart` 与入口对话框；连接仍用现有配对 | START-1 至 START-6；5.7 的每一行；6.13 W5 | 9.5、9.6、9.12 |
-| 一 | 3 首次登录引导 | t3code | 没有实例时直接打开入口 | START-7 | 2 |
-| 二 | 4 环境 ID | server、runtime | （**服务端已合并：#481 及后续事件/SDK 修复；`complete` 验收仍在步骤 6**）先做第十节的验证；og-init 写入 ID；控制面经 `Provider.Dial` 读取描述符确认采用（含已运行实例的后台采集）；`Instance` 增加 `environment_id`、`environment_url`、`environment_id_pending`、`environment_id_status`；发布闸门 `environment_id_rollout` 列与发布命令。**步骤 4 只验收**迁移、运行标识与 `pending` 行为（所有实例返回 `confirming`、第二期客户端零连接）；`complete` 在步骤 6 的服务端改动全部部署并排空后执行，`applied` 与客户端连接在步骤 6 验收 | `pending` 阶段：所有实例返回 `confirming`、第二期客户端零连接；以下 `applied` 相关项在步骤 6 执行 `complete` 后验收：已采用新版（`applied`）的新建、重启、重建后描述符的 ID 与接口返回一致；旧沙箱热恢复后仍 pending，描述符确认采用后才解除；按目标与现有升级策略判定：节点型已安排新版 Runtime 时，重启且描述符匹配后解除；沙箱 `on_rebuild` 时普通重启仍 pending、重建且匹配后解除；`auto_rebuild` 时按实际返回的操作类型与描述符判定；pending 期间第二期客户端零连接；节点型目标与主动隧道沙箱各一例；集成测试 | 9.1（已定：D-118） |
-| 二 | 5 实例目录 | t3code | （**自己的项目与实例目录已合并：#483 / `ea19d48e65`，工作树子模块已补齐 `loadSeq` 丢弃 `resync` 前旧列表响应与轮询就绪边沿通知；共享实例、W1 与 Gateway origins 仍归步骤 6**）`InstanceDirectory`；侧边栏、详情、提示改为读它 | 行为不变；事件流断开时退回轮询与 `resync` 乱序防覆盖的单元测试 | 无 |
-| 二 | 6 实例连接源 | t3code、server、sdk、admin-web | 接入 `PlatformConnectionSource`；`getInstanceContentAccess` 及其支持头（路由标记、错误路径恢复、Gateway 暴露头、SDK `raw` 调用，6.13 W1）；注册表保留 `enabled`；流程编排去掉配对；删除映射表与等待重试 | ENV-2 至 ENV-9；PRD §11.4.4 的断线恢复用例全部通过；6.13 W1 | 4、5、9.2、9.13、9.19 |
-| 二 | 7 界面合并与用词 | t3code | 实例行与环境行合并；连接状态函数；模式过滤改读目录 | ENV-1、ENV-7、ENV-10、UI-1、UI-2 | 6、9.4 |
-| 三 | 8 项目可用的 Agent | server、sdk | `listProjectAgents`；入口改用它 | PRV-6；成功、无权限、跨租户三类用例 | 无 |
-| 三 | 9 条目级环境变量 | server、t3code | `Expand`、`putModels`、`providerPolicy.ts`；Runtime 特性声明 | PRV-2、PRV-4、PRV-5；旧 Runtime 退回重启 | 9.7 |
-| 三 | 10 ACP 运行中安装 | server | 能力同步触发安装，成功后写入条目 | PRV-3 | 9 |
-| 三 | 11 成员启用 Agent | server、t3code | 接口、审计、"添加 Provider"打开组织目录 | PRV-7 | 8、9、10、9.3 |
-| 三 | 12 组织模型展示合并 | t3code | 本机与实例内共用判断函数与组件 | PRV-8 | 9.9 |
-| 四 | 13 托管策略 | server、runtime | 见 6.10 | UI-3 | 评估后决定 |
-| 四 | 14 移动端复用 | t3code | `apps/mobile` 接入实例目录与连接源；移动端平台登录随 M5 另行设计：6.4 的登录代号、`(sub, sid)` 核对与禁止重放、登录 / 登出提交串行与持久化失败上报适用；若复用原生 PKCE，系统浏览器内登录遵循 Web 的两段提交与 fragment 完成码；`sessionStorage`、BroadcastChannel、Web Locks 只在移动端复用系统浏览器 Web 登录流程时适用，原生登录使用自己的串行化与持久化；fragment 完成页如何把结果交给 App 在 M5 方案中确定；移动端第一版不保存实例历史缓存，W1 只属于 Web 与桌面端 | 随 M5 验收 | 6 |
-| 二 | 15 唤醒耗时样本与估计 | server、sdk | （**服务端与主仓 SDK 已合并：#480 及单实例写响应补齐；客户端消费与 `t3code` SDK 副本同步在步骤 16**）6.13 W2 服务端：迁移、写入点、批量查询、`wake_estimate_seconds` | 中位数 / 样本不足 / 冷热分组 / 未注册驱动单测；真实 PostgreSQL 回归“等待容量 → 切阶段 → 成功后仍排除”；成功、无权限、跨租户 | 无 |
-| 二 | 16 唤醒进度与继续入口 | t3code | 6.13 W2 客户端、W3；同步主仓 SDK 副本 | W3 验收；中英文案；`make t3code-sdk CHECK=1` | 15、6 |
-| 二 | 17 休眠 `@` 已见路径 | t3code | 6.13 W4 | 休眠时零实例请求；共享用户路径缓存始终为空；实例转移后原所有者路径缓存清除 | 6、9.15 |
+**已完成基石（保留复用）**：
+- **步骤 0（已完成，D-141）**：被动访问休眠实例不唤醒，返回 `409 INSTANCE_UNAVAILABLE`。
+- **步骤 4（服务端已合入 #481，D-118）**：平台派生 `environment_id`、`og-init` 写入与 `pending` 闸门（`complete` 切闸归 PR 2）。
+- **步骤 5（部分已合入 #483）**：自有项目与 `InstanceDirectory`（合入分享、W1 与 Gateway origins 归 PR 2）。
+- **步骤 15（服务端与 SDK 已合入 #480）**：W2 唤醒耗时样本与 `wake_estimate_seconds`（客户端消费归 PR 4）。
 
-可以并行的：第一期与第 4、5 步；第 8、9 步与第二期。
+**后续 PR 推进顺序**：
+
+| 阶段 | 批次 / 步骤 | 仓库 | 内容 | 验收 | 依赖 |
+| --- | --- | --- | --- | --- | --- |
+| 止血（可选独立） | 步骤 1 停用非运行环境 | t3code | 实例变为非运行时 `setEnabled(false)`，运行时启用 | 客户端收到非运行状态后停止重连、休眠能保持 | 无 |
+| 底座隔离 | **PR 1（步骤 6 服务端）** | server、sdk、admin-web | `getInstanceContentAccess` 及 `X-OpenGent-Content-Access: 1` 支持头、分享 `og_ticket` 签发、`:connect?wake=false`、SSO v2 绑定与期望 `sid`、`admin-web` 同源锁与广播 | 6.13 W1 服务端与 SSO v2 全量单测/集成测试 | 4、9.19 |
+| 底座隔离 | **PR 2（步骤 6 客户端）** | t3code | `client-runtime` 2 处微改；`InstanceDirectory` 纳入分享与 W1 账本/墓碑；`partitionedStorage`（含 `composerDraftStore` 按环境拆流）；`PlatformConnectionSource` 双流并集（`latestLocal ∪ latestCloud`）；开闸 `rollout environment-id complete` | ENV-2 至 ENV-9；W1-A1 至 A9；D-141 零 `reason=access` 唤醒；双流抖动互不误伤 | PR 1、4、5、9.2、9.13 |
+| 共存切流 | **PR 3（去双模式 + 护栏）** | t3code | 跨信任域 4 项护栏（`logicalProjectKey` 信任域隔离、禁跨域 `needsLoadBalancing`、禁 PR `lendHostProject` 借用、禁 `peerLink`）；默认新线程目标纯函数；降级 `OpengentUpdateGate` 不锁本机；D-098 免切模式直用、D-108 改独立本机开关；**删除 `ModeChoice`、`ModeSwitcher`、`desktopMode` 与互斥 `environmentScope`** | 离线本机即用；本云同名仓库分列不串稿；登出/版本过旧零影响本机；`OPENGENT_REMOTE=0` 回归通过 | PR 2 |
+| 界面合并 | **PR 4（步骤 7 + 16）** | t3code | 删除 867 行 `OpengentInstancesSection` 与 `enterInstance` 旧映射；`ConnectionsSettings` 接入 `<OpengentCloudEnvironmentRows />`（复用 `<EnvironmentRow>`）；`Sidebar` 底部接入单行轻量 `<OpengentCloudSidebarSlot />` + Popover；只读休眠历史视图 + W2 唤醒耗时 + W3 `[唤醒并继续]`；全局成员端文案替换为“云端环境 / 团队空间” | ENV-1、ENV-5 至 ENV-7、ENV-10、UI-1、W2/W3 验收、`make t3code-sdk CHECK=1` | PR 3、15 |
+| 添加环境与自动创建 | **PR 5（原步骤 2/3 融合）** | t3code | `AddEnvironmentDialog` 首卡薄插槽 `OpengentAddCloudEnvironmentPanel`（零键盘输入 + 高级选项折叠 + D-131 `getMyProviderConfigs` 预览 + `QUOTA_EXCEEDED` 就地休眠自愈）；`ensureEnvironmentAndStart` + W5 幂等恢复接入 Web 空状态、`CommandPalette` 添加项目与 `BranchToolbar` 草稿切云端 | START-1 至 START-7；5.7 全覆盖；登录零静默创建；W5 断网/超窗恢复 | PR 4、9.5、9.6、9.12 |
+| 第三期 | 步骤 8–12（Provider 热生效） | server、sdk、t3code | 可选 `listProjectAgents`；`Expand` 条目级环境变量与 `putModels` 放开协议增减；ACP 运行中安装；本机与云端组织模型展示组件统一 | PRV-2 至 PRV-8；旧 Runtime 退回重启 | 9.7、9.9 |
+| 第四期 | 步骤 13 / 14 / 17 | server、runtime、t3code | 托管策略扩展（6.10）；W4 休眠 `@` 已见路径（9.15）；M5 `apps/mobile` 复用 `@opengent/instances` | 随 M5 与 9.15 验收 | PR 2 |
+
+可以并行的：第三期（步骤 9/10 Provider 热生效）可与 PR 3–5 并行推进。
 
 ### 7.5 测试
 
-- 单元测试：5.1.1 的选择规则、5.3 的状态函数、流程编排的每个转移与重入、`Expand` 改动后的环境变量归属与保护规则。
-- 集成测试：`environment_id` 在新建、重启、重建后的一致性；新接口的成功、无权限、跨租户（返回 404）。
-- 端到端：新建并开始（有实例 / 无实例 / 配额不足）；客户端开着时休眠；吊销会话后自动恢复；新增协议后不重启出现 Provider。
+- 单元测试：5.1.1 选择规则、5.3 状态纯函数、默认新线程目标纯函数、双流并集属性测试（任一路报错另一路条目集不变）、流程编排转移与重入、`Expand` 环境变量归属与保护规则。
+- 集成测试：`environment_id` 在新建、重启、重建后的一致性；W1 只读核验的成功、无权限、跨租户（返回带头 404）。
+- 共存专项回归（PR 2–5 必验）：
+  - 离线冷启动：本机直接可用，平台不可达不阻塞；
+  - 本机编辑过程中登录、换租户、单环境撤权或显式登出：本机草稿、附件、终端与连接零受损，云端草稿按 W1 清理且不出现在本机；
+  - 本机与云端克隆同一 Git 仓库：侧边栏分列显示、新线程始终落入选定环境、无跨域负载均衡与 PR `lendHostProject` 借用；
+  - 平台提高最低客户端版本：仅挂起云端连接源并内联提示，本机照常工作；
+  - 桌面端首次登录（0 云环境）：零静默创建请求；`OPENGENT_REMOTE=0` 原版构建全量回归通过。
+- 端到端：添加云端环境（零键盘输入 / 高级选项 / 配额不足就地休眠自愈）；按需自动创建（复用已有 / 无可用新建）；客户端开着时休眠零被动唤醒；吊销会话后自动恢复；新增协议后不重启出现 Provider。
 - 每个改动了运行时行为的 PR 同步更新 `runtime/arch-client.md`、`runtime/guide-member-client.md`、`runtime/arch-platform.md` 中对应的部分。
 
 **休眠历史：第二期 Web / 桌面端验收（尚未执行）。** 用有权账号查看一段可辨认的测试对话并确认缓存已落盘，再休眠实例。以下只读流程允许向控制面核对账号、租户和访问范围，但不能向实例请求数据。
@@ -848,14 +870,14 @@ sequenceDiagram
 | 9.1 | `environment_id` 由平台分配还是由实例上报 | **已决（D-118）**：平台分配，步骤 4 已合并 | — |
 | 9.2 | 桌面端重启后复用已存的会话，还是每次重新 `:connect` | 复用。每次重取会为每个运行中的实例各记一条"连接实例"审计，并在实例里累积会话 | 步骤 6 |
 | 9.3 | 平台模式下成员能否自己启用 Agent：保持只读，还是从组织目录中启用 | **已由 D-131 回答**：远端展示已知 Driver 目录卡片，已开通可启用并受 `ManagedPolicy` 锁定，未开通支持一键审批申请（`provider_enable_requests`） | — |
-| 9.4 | 成员客户端里"实例"是否改称"云端环境" | 改。平台的项目只作分组标题 | 步骤 7 |
-| 9.5 | 自动创建实例用哪个规格 | 租户默认规格。最小规格可能跑不动项目的构建 | 步骤 2 |
-| 9.6 | 同一平台项目下已有实例时，默认复用还是每次询问 | 默认复用并显示结论，可改选 | 步骤 2 |
+| 9.4 | 成员客户端里“实例”与平台“项目”的称谓 | **已决（D-147）**：成员端统一称“云端环境”与“团队空间（Team space）”，让 T3 工作目录独占“项目”；Admin Web 保留“实例 / 项目” | — |
+| 9.5 | 自动创建云端环境用哪个规格 | 租户默认规格。最小规格可能跑不动项目的构建 | PR 5 |
+| 9.6 | 同一团队空间下已有云端环境时，默认复用还是每次询问 | 按需自动创建路径默认复用并展示结论供改选；在 `AddEnvironmentDialog` 显式新建允许新增独立环境（D-147） | PR 5 |
 | 9.7 | 热生效是否包含旧的模型供应商（非网关） | 第一版只做网关条目与 ACP Agent。旧供应商在运行中下发涉及 Key 的解密与审计时机，另行设计 | 步骤 9 |
-| 9.8 | 本地模式是否保留 T3 Connect：PRD §11.10 写的是保留；D-108 已临时只在桌面本地模式开放，浏览器与平台模式仍关闭 | 按 D-108 修订 PRD。平台模式启用 Clerk 与 relay 才与 C12 冲突 | 不阻塞 |
-| 9.9 | 登出时是否吊销本设备签发的模型 API Key | 不吊销，在登出确认里说明 | 步骤 12 |
-| 9.10 | 客户端常开时实例不休眠，是否增加"后台一段时间后自动断开" | 先不做；第二期之后只是连接源里多一条规则 | 不阻塞 |
-| 9.11 | 两种模式是否放宽为同一侧边栏按来源分组 | 先不动 | 不阻塞 |
+| 9.8 | 桌面个人环境是否保留 T3 Connect | **已决（D-147 部分修订 D-108）**：不再读取 `desktopMode`，改为桌面个人环境独立开关（默认关），云端环境与 `isLocalEnvironmentDisabled()` 纯云端受管包强制关闭 | — |
+| 9.9 | 登出时是否吊销本设备签发的模型 API Key | 不吊销（由服务端 `allow_model_virtual_keys` 策略管理），在登出确认里说明 | 步骤 12 |
+| 9.10 | 客户端常开时实例不休眠，是否增加"后台一段时间后自动断开" | 先不做；底座落地后只是连接源里多一条规则 | 不阻塞 |
+| 9.11 | 两种模式是否放宽为同一侧边栏按来源分组 | **已决（D-147）**：彻底取消双模式切换器，桌面端本机作为第一环境与云端环境共存；合规靠服务端资源流向策略 + 企业纯云端走 Web / MDM `isLocalEnvironmentDisabled()`，暂不做租户运行时隐藏本机开关 | — |
 | 9.12 | 环境就绪或唤醒完成后，等待期间写好的消息是否自动发送 | 不自动发送 | 步骤 2 |
 | 9.13 | 设备完全离线时能否展示缓存、授权有效期如何界定；共享设备是否允许落盘、是否要求加密及保留多久 | 区分“实例休眠但平台可达”与“不能向平台核验权限”；未确认前不承诺完全离线读取或远程擦除 | 步骤 6 |
 | 9.14 | 打字、`@` 搜索、上传是否自动唤醒（vmbridge 做法） | 先不做；步骤 16 上线后按唤醒耗时再定 | 不阻塞 |
@@ -873,23 +895,17 @@ sequenceDiagram
 - **条目级环境变量的优先级。** Claude 与 Codex 的驱动读取条目变量（本地模式在用），上游文档说明 ACP 本地命令同样应用环境覆盖；条目变量与进程环境同名时谁优先未确认，关系到成员密钥保护规则（6.6 第 4 点）。
 - **ACP Agent 运行中安装。** `install_acp` 在 T3 运行时调用是否有副作用、出站策略是否默认放行安装来源，未验证。
 - **从创建到运行的耗时未实测。** 决定 START-4 的进度粒度。
-- **入口挂在哪个组件。** `useHandleNewThread.ts` 与 `AddEnvironmentDialog.tsx` 是候选，未逐一核对平台模式下已隐藏的入口。
-- **上游合并。** `PlatformConnectionSource` 是上游桌面端在用的接口，没有稳定性承诺；Provider 条目的 `environment` 同理。同步上游后回归步骤 6 与步骤 9 的验收。
+- **入口挂载点已明确（D-147）**：新建云端环境经 `AddEnvironmentDialog.tsx` 首卡薄插槽接入；按需自动创建经 Web 空状态、`CommandPalette` 添加项目与 `BranchToolbar` 草稿切云端接入；主工作区状态感知经侧边栏底部单行云胶囊 + Popover，完整管理行放 `/settings/connections`（复用 `<EnvironmentRow>`）。
+- **上游合并。** `PlatformConnectionSource` 是上游桌面端在用的接口，没有稳定性承诺；Provider 条目的 `environment` 同理。同步上游后回归 PR 2（双流并集与 W1）、PR 3（跨信任域护栏）与步骤 9 验收。
 - **共享实例的权限范围。** 连接源对共享实例通过 `connectBreakGlassGrant` 换取受限会话，服务端按授权签发只读凭据（`ConnectResponse` 不含 `scopes`）。
 
 ## 十一、对 PRD 与文档的影响
 
-评审通过后需要修订的条目：
+以下条目已随 [D-147](decisions.md) / D-141 同步或纳入后续文档清单：
 
-| 位置 | 现有表述 | 修订 |
+| 位置 | 变更内容 | 状态 |
 | --- | --- | --- |
-| PRD §11.2 C2、§11.7"连接线路" | 新增"OpenGent 线路"类型 | 不新增线路类型；实例作为平台托管的环境接入，Gateway 鉴权在 HTTP 与 WebSocket 层注入 |
-| PRD §11.4.1 | 首次登录引导创建第一个实例 | 改为"新建并开始"入口 |
-| PRD §11.4.2 | 侧边栏显示"我的实例"，另有实例管理页 | 实例即环境行；用词按 9.4 |
-| PRD §11.2 C7 | Provider 只读，隐藏 Add provider | 9.3 选择开放时修订 |
-| PRD §11.3 R7 | 环境变量引用写在 `providerInstances.<driver>.config` | 模型变量写在条目的 `environment` |
-| PRD §11.10 | 本地模式保留 T3 Connect | 按 D-108 与 9.8：桌面本地模式临时开放，浏览器与平台模式关闭 |
-| `runtime/arch-platform.md` | Provider 变更的生效时机 | 按 5.4 更新 |
-| PRD §5.3.3、§7.4 | 带平台凭据的实例访问会唤醒休眠实例 | **已按 D-141 修订 PRD v1.57**：普通被动访问返回 `409 INSTANCE_UNAVAILABLE`；仅显式 `:connect` / `:wake` / 预览 / 个人 `write` Token `/mcp` 允许唤醒 |
-
-第二期与第三期各自完成后，在 `decisions.md` 追加决策：实例是平台托管的环境，环境 ID 由平台分配，客户端只连接运行中的实例；实例内 Provider 的模型变量写在条目中，协议增减与 ACP Agent 启用在运行中生效。
+| PRD §2.3、§3.1、§11.1–§11.4、§11.7、§11.10、§18.2 #14 | 取消双模式切换器与成员端“实例”概念；桌面端改为“本机第一环境 + 云端环境”共存；明确环境级隔离、服务端资源流向策略与企业纯云端走 Web/MDM `isLocalEnvironmentDisabled()`；成员端用词统一为“云端环境 / 团队空间 / 项目”；不新增 T3 连接线路类型；`AddEnvironmentDialog` 首卡薄插槽、连接设置页管理行与侧边栏单行胶囊 | **已同步至 PRD v1.60（D-147）** |
+| PRD §5.3.3、§7.4 | 被动访问休眠实例返回 `409 INSTANCE_UNAVAILABLE`，仅显式 `:connect` / `:wake` / 预览 / 个人 `write` Token `/mcp` 允许唤醒 | **已同步至 PRD v1.57（D-141）** |
+| PRD §11.2 C7、§11.3 R7 | 统一声明式 Provider 目录与只读 `ManagedPolicy`；后续步骤 9 完成条目级 `environment` 热生效时再补充热生效口径 | 核心已同步（D-131） |
+| `runtime/arch-client.md`、`runtime/guide-member-client.md`、`runtime/arch-platform.md` | 随 PR 2–5 与步骤 9–10 落地时同步更新运行时行为与操作指引 | 随代码 PR 同步 |

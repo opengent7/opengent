@@ -1489,17 +1489,20 @@ type Notification struct {
 }
 
 type OidcEmailVerification struct {
-	TokenHash string
-	TenantID  string
-	Issuer    string
-	Subject   string
-	Email     string
-	Name      string
-	Groups    []byte
-	ExpiresAt pgtype.Timestamptz
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
-	ReturnTo  string
+	TokenHash          string
+	TenantID           string
+	Issuer             string
+	Subject            string
+	Email              string
+	Name               string
+	Groups             []byte
+	ExpiresAt          pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	ReturnTo           string
+	FlowVersion        int16
+	BrowserBindingHash pgtype.Text
+	InitiatorNonce     pgtype.Text
 }
 
 type OidcIdentity struct {
@@ -1512,14 +1515,27 @@ type OidcIdentity struct {
 }
 
 type OidcLoginState struct {
-	StateHash    string
-	TenantID     string
-	CodeVerifier string
-	Nonce        string
-	ReturnTo     string
-	ExpiresAt    pgtype.Timestamptz
-	CreatedAt    pgtype.Timestamptz
-	InApp        bool
+	StateHash          string
+	TenantID           string
+	CodeVerifier       string
+	Nonce              string
+	ReturnTo           string
+	ExpiresAt          pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	InApp              bool
+	Status             string
+	FlowVersion        int16
+	BrowserBindingHash pgtype.Text
+	InitiatorNonce     pgtype.Text
+	CompletionCodeHash pgtype.Text
+	CompletionUserID   pgtype.Text
+	CompletionKind     pgtype.Text
+	CompletionIssuer   pgtype.Text
+	CompletionSubject  pgtype.Text
+	CompletionEmail    pgtype.Text
+	CompletionName     pgtype.Text
+	CompletionDomain   pgtype.Text
+	CompletionGroups   []byte
 }
 
 type Operation struct {

@@ -14,11 +14,58 @@ SET issuer = EXCLUDED.issuer, client_id = EXCLUDED.client_id, client_secret_enc 
 RETURNING *;
 
 -- name: CreateOIDCLoginState :exec
-INSERT INTO oidc_login_states (state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO oidc_login_states (
+    state_hash, tenant_id, code_verifier, nonce, return_to, expires_at, in_app,
+    flow_version, browser_binding_hash, initiator_nonce
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10);
 
 -- name: ConsumeOIDCLoginState :one
-DELETE FROM oidc_login_states WHERE tenant_id = sqlc.arg('tenant_id') AND state_hash = sqlc.arg('state_hash') RETURNING *;
+DELETE FROM oidc_login_states
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND state_hash = sqlc.arg('state_hash')
+  AND flow_version = 1
+  AND status = 'pending_callback'
+RETURNING *;
+
+-- name: LockOIDCLoginStateForCallback :one
+SELECT * FROM oidc_login_states
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND state_hash = sqlc.arg('state_hash')
+  AND status = 'pending_callback'
+FOR UPDATE;
+
+-- name: DeleteOIDCLoginStateByHash :exec
+DELETE FROM oidc_login_states
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND state_hash = sqlc.arg('state_hash');
+
+-- name: TransitionOIDCLoginStateToCompletion :one
+UPDATE oidc_login_states
+SET status = 'pending_completion',
+    completion_code_hash = sqlc.arg('completion_code_hash'),
+    completion_user_id = sqlc.narg('completion_user_id'),
+    completion_kind = sqlc.arg('completion_kind'),
+    completion_issuer = sqlc.arg('completion_issuer'),
+    completion_subject = sqlc.arg('completion_subject'),
+    completion_email = sqlc.arg('completion_email'),
+    completion_name = sqlc.arg('completion_name'),
+    completion_domain = sqlc.narg('completion_domain'),
+    completion_groups = sqlc.arg('completion_groups'),
+    expires_at = sqlc.arg('expires_at')
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND state_hash = sqlc.arg('state_hash')
+  AND status = 'pending_callback'
+  AND flow_version = 2
+RETURNING *;
+
+-- name: LockOIDCCompletion :one
+SELECT * FROM oidc_login_states
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND completion_code_hash = sqlc.arg('completion_code_hash')
+  AND status = 'pending_completion'
+  AND flow_version = 2
+FOR UPDATE;
 
 -- name: DeleteExpiredOIDCLoginStates :exec
 DELETE FROM oidc_login_states WHERE tenant_id = sqlc.arg('tenant_id') AND expires_at < sqlc.arg('now');
@@ -31,12 +78,19 @@ WHERE tenant_id = $1 AND issuer = $2 AND subject = $3;
 INSERT INTO oidc_identities (tenant_id, issuer, subject, user_id) VALUES ($1, $2, $3, $4);
 
 -- name: CreateOIDCVerification :exec
-INSERT INTO oidc_email_verifications (token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+INSERT INTO oidc_email_verifications (
+    token_hash, tenant_id, issuer, subject, email, name, groups, return_to, expires_at,
+    flow_version, browser_binding_hash, initiator_nonce
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12);
 
 -- name: GetOIDCVerification :one
 -- scope: credential 以邮箱验证链接中的令牌摘要定位。
 SELECT * FROM oidc_email_verifications WHERE token_hash = $1;
+
+-- name: LockOIDCVerification :one
+-- scope: credential 校验浏览器绑定前先锁定待验证行，绑定不符时不消费邮箱令牌。
+SELECT * FROM oidc_email_verifications WHERE token_hash = $1 FOR UPDATE;
 
 -- name: ConsumeOIDCVerification :one
 DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RETURNING *;

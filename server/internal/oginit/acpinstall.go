@@ -61,7 +61,8 @@ type ACPPlatformNPM struct {
 
 type ACPBinary struct {
 	URL     string `json:"url"`
-	SHA256  string `json:"sha256"`
+	SHA256  string `json:"sha256,omitempty"`
+	SHA512  string `json:"sha512,omitempty"`
 	Command string `json:"command"`
 }
 
@@ -81,6 +82,7 @@ var (
 	acpNPMPattern       = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@[0-9A-Za-z][0-9A-Za-z.+_-]*$`)
 	acpIntegrityPattern = regexp.MustCompile(`^sha512-[A-Za-z0-9+/]{86}==$`)
 	acpSHA256Pattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	acpSHA512Pattern    = regexp.MustCompile(`^[0-9a-f]{128}$`)
 )
 
 func ValidateACPInstalls(in []ACPInstall) error {
@@ -131,8 +133,14 @@ func ValidateACPInstalls(in []ACPInstall) error {
 		if !httpsURL(a.Binary.URL) {
 			return fmt.Errorf("acp agent %s: binary url must be an https URL", a.Key)
 		}
-		if !acpSHA256Pattern.MatchString(a.Binary.SHA256) {
+		if a.Binary.SHA256 == "" && a.Binary.SHA512 == "" {
+			return fmt.Errorf("acp agent %s: sha256 or sha512 is required", a.Key)
+		}
+		if a.Binary.SHA256 != "" && !acpSHA256Pattern.MatchString(a.Binary.SHA256) {
 			return fmt.Errorf("acp agent %s: sha256 must be 64 lowercase hex characters", a.Key)
+		}
+		if a.Binary.SHA512 != "" && !acpSHA512Pattern.MatchString(a.Binary.SHA512) {
+			return fmt.Errorf("acp agent %s: sha512 must be 128 lowercase hex characters", a.Key)
 		}
 		if !relativeInside(a.Binary.Command) {
 			return fmt.Errorf("acp agent %s: command must be a relative path", a.Key)
@@ -170,9 +178,20 @@ type acpReceiptFile struct {
 	Entry           string   `json:"entry"`
 }
 
+func binaryReceiptDigest(b ACPBinary) string {
+	switch {
+	case b.SHA256 != "" && b.SHA512 != "":
+		return "sha256-" + b.SHA256 + ";sha512-" + b.SHA512
+	case b.SHA512 != "":
+		return "sha512-" + b.SHA512
+	default:
+		return "sha256-" + b.SHA256
+	}
+}
+
 func receiptFor(in ACPInstall) acpReceiptFile {
 	if in.Binary != nil {
-		return acpReceiptFile{Version: in.Version, Source: in.Binary.URL, Digest: "sha256-" + in.Binary.SHA256}
+		return acpReceiptFile{Version: in.Version, Source: in.Binary.URL, Digest: binaryReceiptDigest(*in.Binary)}
 	}
 	r := acpReceiptFile{Version: in.Version, Source: "npm:" + in.NPM, Digest: in.Integrity}
 	if len(in.PlatformPackages) > 0 {
@@ -535,8 +554,17 @@ func (i *ACPInstaller) installBinary(ctx context.Context, tmp, stage string, b A
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, maxACPDownload+1))
+	writers := []io.Writer{f}
+	var h256, h512 hash.Hash
+	if b.SHA256 != "" {
+		h256 = sha256.New()
+		writers = append(writers, h256)
+	}
+	if b.SHA512 != "" {
+		h512 = sha512.New()
+		writers = append(writers, h512)
+	}
+	n, err := io.Copy(io.MultiWriter(writers...), io.LimitReader(resp.Body, maxACPDownload+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -546,8 +574,15 @@ func (i *ACPInstaller) installBinary(ctx context.Context, tmp, stage string, b A
 	if n > maxACPDownload {
 		return "", errors.New("download is too large")
 	}
-	if got := hex.EncodeToString(h.Sum(nil)); got != b.SHA256 {
-		return "", fmt.Errorf("sha256 mismatch: downloaded %s", got)
+	if h256 != nil {
+		if got := hex.EncodeToString(h256.Sum(nil)); got != b.SHA256 {
+			return "", fmt.Errorf("sha256 mismatch: downloaded %s", got)
+		}
+	}
+	if h512 != nil {
+		if got := hex.EncodeToString(h512.Sum(nil)); got != b.SHA512 {
+			return "", fmt.Errorf("sha512 mismatch: downloaded %s", got)
+		}
 	}
 	u, _ := url.Parse(b.URL)
 	name := strings.ToLower(u.Path)

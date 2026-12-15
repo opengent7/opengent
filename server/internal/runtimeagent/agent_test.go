@@ -126,6 +126,7 @@ type fakeInit struct {
 	ideStarts  int
 	drain      oginit.DrainTracker
 	baseline   json.RawMessage
+	scrubbed   map[string][]string
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -142,7 +143,7 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 		}
 		f.running = true
 		f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
-		return &oginit.Response{OK: true}, nil
+		return &oginit.Response{OK: true, ScrubbedSubscriptions: f.scrubbed[req.Op]}, nil
 	case oginit.OpDrainState:
 		if req.Drain == nil {
 			return &oginit.Response{Error: "drain command is required"}, nil
@@ -169,6 +170,8 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 			f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
 		}
 		return &oginit.Response{OK: true}, nil
+	case oginit.OpSyncPersonalLogin:
+		return &oginit.Response{OK: true, ScrubbedSubscriptions: f.scrubbed[req.Op]}, nil
 	case oginit.OpStartIDE:
 		f.ideStarts++
 		return &oginit.Response{OK: true, IDE: &oginit.IDEStatus{Running: true, Port: oginit.IDEPort, Started: f.ideStarts == 1}}, nil

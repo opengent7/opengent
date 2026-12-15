@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -168,19 +166,29 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 	now := s.clock.Now()
 	out := &GatewayTicket{Ticket: token, ExpiresAt: now.Add(GatewayTicketTTL)}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		inst, err := ownedInstance(ctx, q, sc.TenantID, instanceID, p)
-		var denied *errs.Error
-		if errors.As(err, &denied) && denied.Code == errs.CodePermissionDenied {
-			if _, gerr := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
-				TenantID: sc.TenantID, InstanceID: instanceID, RequesterID: p.UserID, Now: ts(now),
-			}); gerr == nil {
-				err = nil
-			} else if !errors.Is(gerr, pgx.ErrNoRows) {
-				return fmt.Errorf("load active break-glass grant: %w", gerr)
-			}
-		}
+		row, err := q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
-			return err
+			return notFoundOr(err, "instance")
+		}
+		accessRow := instanceAccessRow{
+			ID: row.ID, TenantID: row.TenantID, ProjectID: row.ProjectID, OwnerID: row.OwnerID,
+			State: row.State, NodeID: row.NodeID.String, EnvironmentIDStatus: row.EnvironmentIDStatus,
+			TenantStatus: row.TenantStatus, ProjectStatus: row.ProjectStatus,
+			MembershipStatus: row.MembershipStatus, OwnerInProject: row.OwnerInProject,
+		}
+		dec, err := evaluateInstanceAccess(ctx, q, accessRow, p.UserID, now, true)
+		if err != nil {
+			return fmt.Errorf("evaluate gateway ticket access: %w", err)
+		}
+		switch dec.Reason {
+		case accessReasonNotFound:
+			return errs.NotFound("instance")
+		case accessReasonTenantSuspended:
+			return errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+		case accessReasonProjectArchived:
+			return errs.New(errs.CodePermissionDenied, "project is archived")
+		case accessReasonOwnerRevoked:
+			return errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 		}
 		if err := q.DeleteExpiredGatewayTickets(ctx, sqlc.DeleteExpiredGatewayTicketsParams{
 			TenantID: sc.TenantID, Before: ts(now.Add(-time.Hour)),
@@ -189,13 +197,14 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 		}
 		ticketID := ids.New(ids.GatewayTicket)
 		if err := q.CreateGatewayTicket(ctx, sqlc.CreateGatewayTicketParams{
-			ID: ticketID, TenantID: sc.TenantID, InstanceID: inst.ID, UserID: p.UserID, SessionID: id.SessionID,
+			ID: ticketID, TenantID: sc.TenantID, InstanceID: row.ID, UserID: p.UserID, SessionID: id.SessionID,
 			TokenHash: hash, ExpiresAt: ts(out.ExpiresAt),
 		}); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "createGatewayTicket", ResourceType: "instance", ResourceID: inst.ID, Params: map[string]any{"ticket_id": ticketID},
+			Action: "createGatewayTicket", ResourceType: "instance", ResourceID: row.ID,
+			Params: map[string]any{"ticket_id": ticketID, "access": string(dec.Kind)},
 		})
 	})
 	if err != nil {

@@ -671,7 +671,59 @@ describe("TenantProvidersSection", () => {
     const cursorRow = screen.getByTestId("non-gateway-provider-cursor");
     expect(within(cursorRow).queryByRole("switch")).toBeNull();
     expect(
+      within(cursorRow).queryByRole("button", {
+        name: i18n.t("agents:versions.openAria", { name: "Cursor" }),
+      }),
+    ).toBeNull();
+    expect(
       within(cursorRow).getByText(i18n.t("agents:providers.nonGateway.statusReadOnly")),
     ).toBeVisible();
+
+    // Non-gateway provider with an agent_key (Antigravity) exposes the AgentVersionsSheet button.
+    vi.spyOn(api.agents, "list").mockResolvedValue({
+      items: [
+        {
+          id: "agt_antigravity",
+          key: "antigravity",
+          kind: "builtin",
+          display_name: "Antigravity",
+          t3_provider: "antigravity",
+          executable: "agy",
+          upstream_sync_supported: true,
+          env_requirements: [],
+          auth_methods: ["api_key"],
+          enabled_by_default: false,
+        },
+      ],
+    });
+    vi.spyOn(api.agents, "listTenant").mockResolvedValue({
+      items: [
+        {
+          agent_key: "antigravity",
+          kind: "builtin",
+          display_name: "Antigravity",
+          enabled: true,
+          provider_available: true,
+          channel: "stable",
+          image_version: "1.5.26",
+          effective_version: "1.5.26",
+          effective_source: "image",
+          upgrade_policy: "keep",
+        },
+      ],
+    });
+    const listVersions = vi.spyOn(api.agents, "listVersions").mockResolvedValue({ items: [] });
+
+    await user.click(
+      within(agyRow).getByRole("button", {
+        name: i18n.t("agents:versions.openAria", { name: "Antigravity" }),
+      }),
+    );
+    expect(await screen.findByTestId("agent-versions-antigravity")).toBeVisible();
+    await waitFor(() =>
+      expect(listVersions).toHaveBeenCalledWith(
+        expect.objectContaining({ path: { agent: "antigravity" } }),
+      ),
+    );
   });
 });

@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-12-13（补充模型网关原生订阅错误码 `SUBSCRIPTION_PROVIDER_NOT_ALLOWED`、`DEVICE_SIGNIN_EXPIRED`、`DEVICE_SIGNIN_UNAVAILABLE`、`UPSTREAM_ACCOUNT_REVOKED`）
+> 最后核对：2026-12-15（补充会话切换保护错误码 `SESSION_CHANGED`）
 > 关联代码：`server/internal/pkg/errs/`、`server/internal/i18n/locales/`、`server/internal/http/`、`server/internal/gateway/`、`server/internal/service/`
 
 ## 响应格式
@@ -75,6 +75,7 @@
 | `DEVICE_SIGNIN_EXPIRED` | 410 | 原生订阅设备码或 PKCE 登录会话已过期，需重新发起登录 | — |
 | `DEVICE_SIGNIN_UNAVAILABLE` | 503 | 上游未开启或暂不提供设备码登录（如 ChatGPT 工作区未启用设备码），可改用 PKCE 回调 URL 兜底登录 | — |
 | `UPSTREAM_ACCOUNT_REVOKED` | 409 | 上游订阅账户的 OAuth 凭据已失效或被吊销（不使用 401，避免触发管理端会话退出），需重新登录恢复 | — |
+| `SESSION_CHANGED` | 409 | `/auth/refresh` 或 `/auth/logout` 传入的 `expected_sid` 与浏览器 `__Host-og_refresh` Cookie 所属会话族不符；不吊销、不轮换、不写 Cookie，提示客户端同步当前同源账号 | — |
 
 ## 实例操作失败原因
 

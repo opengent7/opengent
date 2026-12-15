@@ -53,6 +53,44 @@ const QWEN: Agent = {
   enabled_by_default: false,
 };
 
+const ANTIGRAVITY: Agent = {
+  id: "agt_antigravity",
+  key: "antigravity",
+  kind: "builtin",
+  display_name: "Antigravity",
+  t3_provider: "antigravity",
+  executable: "agy",
+  upstream_sync_supported: true,
+  version_policy: {
+    range: ">=1.5.26 <2.0.0",
+    auto_discover: false,
+    auto_publish: "off",
+    cooldown_hours: 48,
+  },
+  env_requirements: [],
+  auth_methods: ["api_key"],
+  enabled_by_default: false,
+};
+
+const CURSOR: Agent = {
+  id: "agt_cursor",
+  key: "cursor",
+  kind: "builtin",
+  display_name: "Cursor CLI",
+  t3_provider: "cursor",
+  executable: "cursor-agent",
+  upstream_sync_supported: false,
+  version_policy: {
+    range: "",
+    auto_discover: false,
+    auto_publish: "off",
+    cooldown_hours: 48,
+  },
+  env_requirements: [],
+  auth_methods: ["api_key"],
+  enabled_by_default: false,
+};
+
 const DEFAULT_RUNTIME: Runtime = {
   id: "rtv_1",
   version: "v0.1.15",
@@ -94,12 +132,13 @@ const DEFAULT_PREVIEW: Preview = {
 afterEach(() => vi.restoreAllMocks());
 
 function mockCatalog(overrides?: {
+  agents?: Agent[];
   runtimes?: Runtime[];
   cliSource?: components["schemas"]["AgentPackageSettings"]["cli_source"];
   claudeVersions?: components["schemas"]["AgentVersion"][];
   preview?: Preview;
 }) {
-  vi.spyOn(api.agents, "list").mockResolvedValue({ items: [CLAUDE, QWEN] });
+  vi.spyOn(api.agents, "list").mockResolvedValue({ items: overrides?.agents ?? [CLAUDE, QWEN] });
   vi.spyOn(api.runtimes, "list").mockResolvedValue({
     items: overrides?.runtimes ?? [DEFAULT_RUNTIME],
   });
@@ -412,5 +451,97 @@ describe("AgentCatalogPage", () => {
         }),
       ),
     );
+  });
+
+  it("enables manifest upstream sync for Antigravity, locks AddVersionDialog to binary with sha512, and keeps unsupported binary agents disabled", async () => {
+    mockCatalog({ agents: [ANTIGRAVITY, CURSOR], cliSource: "managed" });
+    const syncSpy = vi.spyOn(api.agents, "syncUpstreamVersions").mockResolvedValue({
+      agent_key: "antigravity",
+      npm_package: "",
+      upstream_source: "manifest:antigravity",
+      discovered: ["1.5.27"],
+      published: [],
+      skipped_count: 0,
+      checked_at: "2026-12-15T10:00:00Z",
+    });
+    const createVersion = vi.spyOn(api.agents, "createVersion").mockResolvedValue({
+      id: "agv_1",
+      version: "1.5.28",
+    } as components["schemas"]["AgentVersion"]);
+
+    const user = userEvent.setup();
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    const agyTab = await screen.findByTestId("agent-tab-antigravity");
+    expect(within(agyTab).getByText(i18n.t("platform:agents.manifestBadge"))).toBeVisible();
+
+    const policyCard = within(agyTab).getByTestId("agent-policy-antigravity");
+    expect(
+      within(policyCard).getByText(i18n.t("platform:agents.policy.autoDiscoverManifestHelp")),
+    ).toBeVisible();
+    const discoverSwitch = within(policyCard).getByRole("switch", {
+      name: i18n.t("platform:agents.policy.autoDiscover"),
+    });
+    expect(discoverSwitch).toBeEnabled();
+
+    const syncBtn = within(policyCard).getByRole("button", {
+      name: i18n.t("platform:agents.policy.syncNow"),
+    });
+    expect(syncBtn).toBeEnabled();
+    await user.click(syncBtn);
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledWith({ path: { agent: "antigravity" } }));
+
+    // AddVersionDialog for Antigravity locks distribution to binary and accepts 128-char sha512.
+    await user.click(
+      within(agyTab).getByRole("button", { name: i18n.t("platform:agents.addVersion") }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(i18n.t("platform:runtimes.cliOverrides.binaryOnlyHint"))).toBeVisible();
+    expect(dialog.queryByLabelText(i18n.t("platform:agents.packages.npmSpec"))).toBeNull();
+
+    const sha512 = "a".repeat(128);
+    const url =
+      "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.28-100/linux-x64/cli_linux_x64.tar.gz";
+    await user.type(dialog.getByLabelText(i18n.t("agents:fields.version")), "1.5.28");
+    await user.type(
+      dialog.getByLabelText(i18n.t("platform:agents.packages.url", { platform: "linux-x64" })),
+      url,
+    );
+    await user.type(
+      dialog.getByLabelText(i18n.t("platform:agents.packages.checksum", { platform: "linux-x64" })),
+      sha512,
+    );
+    await user.type(
+      dialog.getByLabelText(i18n.t("platform:agents.packages.command", { platform: "linux-x64" })),
+      "antigravity",
+    );
+    await user.click(dialog.getByRole("button", { name: i18n.t("common:actions.add") }));
+
+    await waitFor(() =>
+      expect(createVersion).toHaveBeenCalledWith({
+        path: { agent: "antigravity" },
+        body: {
+          version: "1.5.28",
+          compatible_runtime: undefined,
+          packages: {
+            binary: {
+              "linux-x64": { url, sha512, command: "antigravity" },
+            },
+          },
+        },
+      }),
+    );
+
+    // Cursor CLI has upstream_sync_supported=false -> sync controls stay disabled.
+    await user.click(screen.getByRole("tab", { name: /Cursor CLI/ }));
+    const cursorPolicy = await screen.findByTestId("agent-policy-cursor");
+    expect(
+      within(cursorPolicy).getByRole("switch", {
+        name: i18n.t("platform:agents.policy.autoDiscover"),
+      }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(
+      within(cursorPolicy).getByRole("button", { name: i18n.t("platform:agents.policy.syncNow") }),
+    ).toBeDisabled();
   });
 });

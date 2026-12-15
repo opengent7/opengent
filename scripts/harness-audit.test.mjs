@@ -107,7 +107,8 @@ test("collectInventory extracts real dual-track facts from OpenGent repo", () =>
   assert.equal(inv.productTrack.evalPackagePresent, true);
   assert.ok(inv.productTrack.sandboxDrivers.includes("e2b"));
   assert.ok(inv.productTrack.sandboxDrivers.includes("opensandbox"));
-  assert.deepEqual(inv.productTrack.prdOpenItems, ["#28", "#29", "#30"]);
+  assert.equal(inv.productTrack.prdOpenItemsParsed, true);
+  assert.deepEqual(inv.productTrack.prdOpenItems, []);
 });
 
 test("CLI returns BLOCKED (exit 2) when --base ref is missing (no silent HEAD~1 fallback)", () => {

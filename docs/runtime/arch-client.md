@@ -1,45 +1,46 @@
-# 成员客户端原理（双模式、OpenGent 线路、登录与更新）
+# 成员客户端原理（本云共存、云端环境连接源、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；更新 `dev-desktop-release.md` 链接、D-131 双轨 `ProviderRewriteSpec`/个人登录白名单及详情与阶段展示）
+> 最后核对：2026-12-15（D-147 落地：取消双模式切换器、本机第一环境与云端环境共存、双流并集 `PlatformConnectionSource`、W1/W2/W3/W5、跨信任域护栏、`AddEnvironmentDialog` 首卡薄插槽与 Phase 3 条目级 Provider 热生效）
 > 关联代码：`t3code/apps/web/src/opengent/`、`t3code/apps/desktop/src/opengent/`、`t3code/apps/server/src/opengent/`、`t3code/packages/opengent-auth/`、`t3code/packages/opengent-instances/`、`server/internal/gateway/`
 
 需求来源为 PRD §11；实施计划见 `archive/plan-m3-client.md`（已完成）；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
 
 ## 分发形态
 
-| 形态 | 来源 | 模式 |
+| 形态 | 来源 | 环境形态 |
 | --- | --- | --- |
-| 用户 Web | Gateway 以 `http.web_root` 在平台域名 `/` 提供（制品 `t3-web-opengent-<版本>.tar.gz`，CSP 见 `arch-gateway-auth.md`） | 只有平台模式 |
-| 桌面端 | electron-builder 安装包，`com.opengent.desktop`、`opengent://`（[dev-desktop-release.md](dev-desktop-release.md)） | 平台模式 + 本地模式 |
+| 用户 Web | Gateway 以 `http.web_root` 在平台域名 `/` 提供（制品 `t3-web-opengent-<版本>.tar.gz`，CSP 见 `arch-gateway-auth.md`） | 纯云端环境 |
+| 桌面端 | electron-builder 安装包，`com.opengent.desktop`、`opengent://`（[dev-desktop-release.md](dev-desktop-release.md)） | 本机（第一环境）+ 云端环境共存（受管纯云端包通过 `isLocalEnvironmentDisabled()` 禁用本机） |
 | 实例 Runtime | 同一镜像构建的 `t3` CLI，安装在 Runtime 镜像中，`T3CODE_OPENGENT_PLATFORM=1` 启动 | — |
 
-## 登录与令牌（C3、P1）
+## 登录与令牌（C3、P1、W1）
 
-- `@opengent/auth` 的 `PlatformSession` 持有 Access Token，到期前刷新；并发刷新只发一次（单飞），SDK 收到 401 时经同一传输层刷新后重试一次。
-- 用户 Web：Refresh Token 在 `__Host-og_refresh` Cookie 中；多个标签页用 Web Locks 串行刷新。
-- 桌面端：主进程完成系统浏览器登录（授权码 + PKCE，`opengent://auth/callback`），Refresh Token 用 Electron `safeStorage` 加密保存，渲染进程只经 `window.opengentDesktop` 桥取得 Access Token。
-- 登录新账号时移除其他账号留下的实例环境；退出时先结束平台会话，再移除本账号的实例环境与 Gateway 路由。
+- `@opengent/auth` 的 `PlatformSession` 持有 Access Token，到期前刷新；并发刷新只发一次（单飞），SDK 收到 401 时经同一传输层刷新后重试一次，并在接收令牌及重放请求前核对 `(sub, sid)`，收到 `409 SESSION_CHANGED` 或身份变化时立即终止旧请求并经 `opengent-auth` 广播触发同源重载。
+- 用户 Web：Refresh Token 在 `__Host-og_refresh` Cookie 中；多标签页通过 Web Locks（`opengent:platform-refresh`）串行刷新/注销/登录；SSO v2 支持 `__Host-og_sso` 浏览器绑定两段提交与 `expected_sid` 防串号。
+- 桌面端：主进程完成系统浏览器登录（授权码 + PKCE，`opengent://auth/callback`，最终提交纳入串行信号量），Refresh Token 与云端凭据按键独立加密保存（Electron `safeStorage`），渲染进程仅经 `window.opengentDesktop` 桥访问；离线登出先持久化清空本地会话并在写盘失败时明确上报。
+- 显式登出或切换账号时，旧账号的全部云端环境经 W1 账本与 30 天墓碑从连接目录与本地 `og1:` 分区存储（缓存、查询、图标、草稿、outbox、PR 路由许可与云凭据）清除，**桌面端本机第一环境、本机草稿与个人远程环境零影响**。
 
-## OpenGent 线路（C2、C1、P5）
+## 云端环境连接源与 OpenGent 线路（D-147、W1–W5）
 
-1. 进入实例：休眠实例被动进入环境不自动唤醒（Gateway 返回 `409 INSTANCE_UNAVAILABLE`，D-141）；用户显式点击「连接 / 唤醒」或调用 `:connect`（默认 `wake=true`）后按阶段展示 `Operation.phase` 进度与预计耗时 → `POST /instances/{id}:connect` 取得 `environment_url` 与配对链接 → T3 的 `connectPairing` 完成配对 → 设为当前环境（实例环境名默认由 `T3CODE_ENVIRONMENT_LABEL` 驱动并与别名同步）。
-2. 之后对 `{实例}.{env_domain}` 的 HTTP 请求由 fetch 包装附加 `X-OpenGent-Authorization`（只对 `:connect` 登记过的来源附加，被拒绝时刷新令牌重试一次）；WebSocket 升级在 T3 申请自身票据时同步取一次性 `og_ticket` 附加到 URL。
-3. 客户端不依赖 `og_gw` Cookie；Gateway 对只有 Cookie 的写请求与 WebSocket 升级返回 403（D-038）。
-4. 实例列表、平台项目与实时事件由 `@opengent/instances` 的 `InstanceDirectory` 按 `(userId, tenantId)` 会话共享：合并 `GET /events/stream`（SSE）与定时轮询（稳定态 60 秒、过渡态 10 秒，流断开时靠轮询兜底；每次列表刷新分配单调请求序号，`resync` 或更新的刷新发起后自动丢弃更早的在途列表响应，防止已转移实例被旧响应放回目录）；侧边栏、新版实例详情对话框与警告提示共用同一目录，事件流与轮询观察到实例变为运行中时触发 T3 的重连唤醒，不等待退避计时。
-5. 已连接实例的警告：控制面只以 `instance.warning` 事件报告、不保存在实例上的 `agent_package_unavailable`、`acp_agent_unavailable` / `acp_install_failed` 与 `model_restart_required`，在平台模式下显示为输入框上方提示栈中的 warning 提示，不阻塞发送。客户端由当前环境反查配对的实例，用成员已有的平台令牌读取该实例最近的事件（`GET /instances/{id}/events?type=instance.updated&type=instance.warning`，只有所有者与管理员可读），再跟随实例列表已经打开的事件流。只显示当前这次运行的警告：实例进入启动类状态时清空之前的提示，同一 Agent 再次报告时替换。只用代码、原因代码与 Agent / 版本名组织中英文文案，不显示事件中的自由文本 `message`。`model_restart_required` 带“重启实例”，确认后调用 `:restart`，就绪事件触发重连。
-6. 成员选择 Agent 版本与 Provider 开通申请：租户打开 `member_version_choice` 时，所有者的实例详情提供 `GET /instances/{id}/agent-versions` 版本选择；在租户开启 `allow_member_provider_requests`（默认开启，D-131）时，客户端 Provider 卡片支持查看 10 驱动可用状态并一键提交「申请开通模型/编码工具」（`gateway` 或 `personal_login`）。
+1. **双流并集发布（`PlatformConnectionSource`）**：`apps/web/src/connection/platform.ts` 通过 `mergePlatformRegistrations(localStream, cloudStream)` 将桌面本机注册流与云端注册流求并集后再交给上游连接注册表；任一侧失败、登出或网络抖动都不影响另一侧。
+2. **实例目录与 W1 只读内容核验**：`@opengent/instances` 的 `InstanceDirectory` 按 `(userId, tenantId)` 合并成员自有实例、`kind=share` 有效分享与 `GET /events/stream`（断流轮询兜底）；`CloudConnectionManager` 对目录与本机缓存索引并集逐个执行只读 `GET /api/v1/instances/{id}/content-access`（带 `X-OpenGent-Content-Access: 1` 支持头），仅对「W1 已授权 + `running` + `environment_id_pending === false`」的云端环境以 `:connect?wake=false`（owner）或 `connectBreakGlassGrant?wake=false`（share）自动配对并校验 `/.well-known/t3/environment` 描述符后连接；进入非运行态时 `setEnabled(false)` 停止重连、切到只读本机缓存历史视图，零被动唤醒（D-141）。
+3. **Gateway 路由与凭据**：对云端环境 origin 的 HTTP 请求由 fetch 包装附加 `X-OpenGent-Authorization`（origin 表由 `InstanceDirectory` 派生，不再单独持久化）；WebSocket 升级附加一次性 `og_ticket`（支持 owner / share / break-glass）。
+4. **按需自动创建与 W5 幂等恢复**：登录与启动阶段**绝不静默创建**云端环境；仅在用户明确触发云端意图（`AddEnvironmentDialog` 首卡云端卡片、Web 空状态一键开始、`CommandPalette` 在云端添加项目、`BranchToolbar` 草稿切云端）时通过 `ensureEnvironmentAndStart` 执行复用优先或按默认规格自动创建，受账号/租户/项目隔离的 W5 24 小时幂等意图账本保护（超窗未知结果停在「待确认」），并在 `QUOTA_EXCEEDED` 时提供就地休眠自愈。
+5. **已连接环境告警与成员自助**：`instance.warning` 告警、W2 唤醒预计耗时（`wake_estimate_seconds`）、W3 `[唤醒并继续]`（复用 `Idempotency-Key` 并跟踪 `type=rebuild`）、Agent 版本选择及 D-131 Provider 开通审批申请均基于共享 `InstanceDirectory` 与 `CloudConnectionManager` 驱动。
 
-## 双模式与数据分区（C20、C10）
+## 本云共存与跨信任域护栏（D-147）
 
-- 桌面端始终运行本地服务端，不使用上游 `localEnvironmentEnabled`。模式保存在本地存储中，切换只改变显示：不重载、不退出登录、不断开另一模式的连接，另一模式的回合继续运行。
-- 实例环境配对时登记归属 `[平台地址, 用户 ID]`。`visibleEnvironmentCatalogAtom` 只过滤界面使用的环境目录：本地模式显示未登记的环境，平台模式只显示当前账号的环境；连接目录与订阅本身不受影响。
-- 通知复用上游的回合完成与等待审批通知；来自当前未显示模式的通知标注来源模式，点击时先切换模式再打开线程。
-- 系统设置（主题、语言、快捷键等）两种模式共享：语言统一在"设置 → 通用 → 显示"中配置，本地与平台模式共用同一 i18n 运行时（`zh-CN` / `en-US`，D-113）。
-- 环境别名按本地模式与平台账号隔离存储在本地客户端，同一环境的多条连接线路共用别名。
-- 桌面端本地模式临时开放 T3 Connect（浏览器与平台模式及实例 Runtime 仍关闭，D-108）；桌面端本地模式在已连接且具备环境管理权限的 SSH 环境上选择 Claude Code 或 Codex 时，若检测到 CLI 缺失或 Codex 架构包损坏，自动触发远程用户态安装并复检（自定义 CLI 路径除外）。
+- **零模式切换器**：已移除 `OpengentModeChoice`、`OpengentModeSwitcher`、`desktopMode` 与互斥 `environmentScope` 过滤。桌面端离线/未登录即可直接使用本机第一环境；登录 OpenGent 账号后云端环境并入同一工作区。合规通过服务端资源流向策略与企业纯云端构建（Web / MDM `isLocalEnvironmentDisabled()`）保障。
+- **界面布局与术语**：成员端统一称**本机（第一环境）**、**云端环境**、**团队空间**与**项目**（工作目录）；完整云端环境管理行位于 `/settings/connections`（`<OpengentCloudEnvironmentRows />` 复用 `<EnvironmentRow>`），侧边栏底部保留单行轻量 `<OpengentCloudSidebarSlot />` 状态胶囊 + Popover；原生 `AddEnvironmentDialog` 通过薄插槽注入首卡云端环境创建表单。
+- **四项跨信任域护栏**：
+  1. 侧边栏项目分组 `logicalProjectKey` 按信任域（`unmanaged` vs `opengent:<tenantId>`）隔离，本机与云端克隆同一 Git 仓库分列显示不合并；
+  2. `useDraftEnvironmentRouting` 禁止跨信任域自动负载均衡；
+  3. `openPullRequestLink` 禁止跨信任域 `lendHostProject` 借用；
+  4. `peerLinks`、`LinkedEnvironmentsSettings` 与 `EnvironmentsMap` 排除云端环境参与 peer-linking；输入框常驻 `<OpengentEnvironmentBadge />`（`本机` / `云端 · <团队空间>`）。
+- **独立本机开关与本机组织模型**：桌面个人环境的 T3 Connect 改为独立显式开关（默认关闭，云端环境与 `isLocalEnvironmentDisabled()` 强制关闭，D-147 修订 D-108）；D-098“使用 OpenGent 模型”在本机/个人环境直接可用，无需切模式，并与云端 `PlatformProviderSettings` 共用 `OpengentOrgModelSummary` 统一展示组织模型。
+- **非阻塞更新提示**：当客户端版本低于平台最低要求时，`OpengentUpdateGate` 仅挂起 `opengentCloudBridge` 云端连接源并展示内联/浮动更新条，**绝不全屏锁死桌面本机第一环境**。
 - 遥测（D-112、D-113）：OpenGent 构建默认关闭遥测（`opengentTelemetryEnabled=false`，未开启前不写匿名安装 ID），仅桌面端内置本机环境可在"设置 → 通用 → 隐私"中主动开启；平台实例无论设置如何始终不发送遥测，Web 中继追踪与移动端崩溃报告在 OpenGent 构建中关闭。
-- 本地模式使用平台模型（D-098 / D-131）：桌面端已登录平台时，本地模式 Providers 设置中的"使用 OpenGent 模型"通过声明式 `ProviderRewriteSpec` 统一适配全部支持模型网关的驱动（`claudeAgent`、`codex`、`opencode`、`pi`、`acpRegistry`），为所选环境（本机或 SSH）签发项目级模型虚拟 Key（`GET /me/model-keys/models`），密钥存入本地密钥存储，Key ID 记录于 `OPENGENT_MODEL_KEY_ID` 以便更新或移除时自动吊销旧 Key。环境本身不受平台管理。
 
 ## 实例内的平台模式限制（R4、R6、R7、R8、R11、C7）
 
@@ -59,4 +60,4 @@ Runtime 在平台模式（`T3CODE_OPENGENT_PLATFORM=1`）下通过环境描述�
 
 - 构建时 OpenGent 安装包写入 generic 更新源（占位地址），electron-builder 照常生成 `latest*.yml` 与 blockmap，不检查 GitHub。
 - 主进程在知道平台地址后读取公开的 `GET /api/v1/desktop-releases/policy`（启动、每小时、唤醒时），按通道（默认 stable，上游的 nightly 对应 beta）`setFeedURL` 到策略中的 `update_url`（相对地址按平台地址解析）。
-- 推荐 / 最低版本为空表示不限制；读取失败或未加载时不阻止任何请求。低于最低版本时，平台请求与实例连接被拒绝并显示强制更新界面；本地模式不受影响。
+- 推荐 / 最低版本为空表示不限制；读取失败或未加载时不阻止任何请求。低于最低版本时，仅挂起云端连接源并显示非阻塞更新提示，桌面端本机第一环境始终照常工作。

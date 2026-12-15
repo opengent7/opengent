@@ -1,6 +1,16 @@
-import { OpenGentApiError } from "@opengent/sdk";
+import { jwtIdentity, OpenGentApiError } from "@opengent/sdk";
 
 import { api } from "~/api/client";
+import {
+  broadcastAuthEvent,
+  bumpLoginGen,
+  clearLocallyLoggedOut,
+  clearSSOInitiatorNonce,
+  createSSOInitiatorNonce,
+  isLocallyLoggedOut,
+  markLocallyLoggedOut,
+  withPlatformRefreshLock,
+} from "~/features/auth/crossTab";
 import { abortActiveOperationPollers } from "~/features/instances/useInstanceAction";
 import { useShellStore } from "~/features/shell/store";
 
@@ -15,7 +25,6 @@ let signingOutDepth = 0;
 let signingInDepth = 0;
 let sessionCacheClearer: (() => void) | undefined;
 let activeAuthAbort: AbortController | undefined;
-let fallbackCookieQueue: Promise<void> = Promise.resolve();
 
 export class StaleAuthAttemptError extends Error {
   constructor() {
@@ -72,40 +81,74 @@ function accept(t: TokenResponse, rotateEpoch = false): void {
   api.setTokens({ accessToken: t.access_token });
 }
 
+function commitNewLogin(t: TokenResponse): void {
+  clearLocallyLoggedOut();
+  const loginGen = bumpLoginGen();
+  accept(t, true);
+  const id = jwtIdentity(t.access_token);
+  broadcastAuthEvent({
+    type: "session_committed",
+    loginGen,
+    ...(id.sub ? { sub: id.sub } : {}),
+    ...(id.sid ? { sid: id.sid } : {}),
+  });
+}
+
+function currentSessionId(): string | undefined {
+  const fromProp = (api.session as { sessionId?: string }).sessionId;
+  if (fromProp) return fromProp;
+  return jwtIdentity(api.session.accessToken).sid;
+}
+
 /**
  * 复用 SDK Session.runCookieAuth 与 401 自动刷新共用同一条 FIFO 队列，
- * 保证任何写入共享 HttpOnly Refresh Cookie 的请求（登录、验证、退出、显式恢复、SDK 自动刷新）均严格串行。
+ * 并以跨标签页 Web Lock ("opengent:platform-refresh") 串行化共享 Cookie 操作，
+ * 保证任何写入共享 HttpOnly Refresh Cookie 的请求均严格串行。
  */
 function runSerializedCookieOp<T>(
   fn: (cookieHeaders?: Record<string, string>) => Promise<T>,
 ): Promise<T> {
-  if (typeof api.session.runCookieAuth === "function") {
-    return api.session.runCookieAuth((headers) => fn(headers));
-  }
-  const prev = fallbackCookieQueue;
-  let release!: () => void;
-  fallbackCookieQueue = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return (async () => {
-    await prev;
-    try {
-      return await fn(undefined);
-    } finally {
-      release();
-    }
-  })();
+  return withPlatformRefreshLock(() =>
+    typeof api.session.runCookieAuth === "function"
+      ? api.session.runCookieAuth((headers) => fn(headers))
+      : fn(undefined),
+  );
 }
 
-/** 内存无 Access Token 时用 Refresh Cookie 换取；并发调用共用一次刷新，登录/退出过渡期间直接跳过。 */
+/**
+ * 在显式登录 / SSO 发起前执行前置注销（不触发发起页整页重载，但广播其他同源标签页立即重载）：
+ * 若本页持有旧会话，携带 expected_sid 调用 logout（409 SESSION_CHANGED 表示另一页已换号，不吊销新会话）。
+ */
+async function preLogoutBeforeAuth(
+  cookieHeaders: Record<string, string> | undefined,
+  previousSid: string | undefined,
+  hadSession: boolean,
+): Promise<void> {
+  if (!hadSession) return;
+  markLocallyLoggedOut();
+  broadcastAuthEvent({ type: "logged_out" });
+  try {
+    await api.auth.logout({
+      body: previousSid ? { expected_sid: previousSid } : {},
+      ...(cookieHeaders ? { headers: cookieHeaders } : {}),
+    });
+  } catch (err: unknown) {
+    if (err instanceof OpenGentApiError && err.status === 409 && err.code === "SESSION_CHANGED") {
+      return;
+    }
+    // 非 2xx 或网络异常记警告后继续，避免阻塞显式登录或离线报错。
+  }
+}
+
+/** 内存无 Access Token 时用 Refresh Cookie 换取；并发调用共用一次刷新，登录/退出过渡或离线登出标记期间直接跳过。 */
 export function restoreSession(): Promise<boolean> {
-  if (isSigningOut() || isSigningIn()) return Promise.resolve(false);
+  if (isSigningOut() || isSigningIn() || isLocallyLoggedOut()) return Promise.resolve(false);
   if (api.session.accessToken) return Promise.resolve(true);
   const reqSeq = authTransitionSeq;
   const startSdkEpoch = api.session.currentEpoch;
   if (!restoring || restoringSeq !== reqSeq || restoringSdkEpoch !== startSdkEpoch) {
     const p = runSerializedCookieOp(async (cookieHeaders) => {
-      if (isSigningOut() || isSigningIn() || authTransitionSeq !== reqSeq) {
+      if (isSigningOut() || isSigningIn() || isLocallyLoggedOut() || authTransitionSeq !== reqSeq) {
         return false;
       }
       if (api.session.accessToken) {
@@ -128,6 +171,7 @@ export function restoreSession(): Promise<boolean> {
         if (
           isSigningOut() ||
           isSigningIn() ||
+          isLocallyLoggedOut() ||
           authTransitionSeq !== reqSeq ||
           (startSdkEpoch !== undefined && api.session.currentEpoch !== startSdkEpoch)
         ) {
@@ -146,7 +190,12 @@ export function restoreSession(): Promise<boolean> {
         ) {
           return false;
         }
-        if (err instanceof OpenGentApiError && (err.status === 401 || err.status === 403)) {
+        if (
+          err instanceof OpenGentApiError &&
+          (err.status === 401 ||
+            err.status === 403 ||
+            (err.status === 409 && err.code === "SESSION_CHANGED"))
+        ) {
           beginAuthTransition();
           useShellStore.getState().clearNavigationHistory();
           return false;
@@ -173,10 +222,16 @@ export async function signIn(
   password: string,
 ): Promise<{ mustChangePassword: boolean }> {
   signingInDepth += 1;
+  const previousSid = currentSessionId();
+  const hadSession = Boolean(api.session.accessToken);
   const reqSeq = beginAuthTransition();
   let accepted = false;
   try {
     return await runSerializedCookieOp(async (cookieHeaders) => {
+      if (isSigningOut() || authTransitionSeq !== reqSeq) {
+        throw new StaleAuthAttemptError();
+      }
+      await preLogoutBeforeAuth(cookieHeaders, previousSid, hadSession);
       if (isSigningOut() || authTransitionSeq !== reqSeq) {
         throw new StaleAuthAttemptError();
       }
@@ -192,9 +247,55 @@ export async function signIn(
           throw new StaleAuthAttemptError();
         }
         if (activeAuthAbort === ac) activeAuthAbort = undefined;
-        accept(t, true);
+        commitNewLogin(t);
         accepted = true;
         return { mustChangePassword: t.must_change_password };
+      } catch (err: unknown) {
+        if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
+          throw new StaleAuthAttemptError();
+        }
+        throw err;
+      } finally {
+        if (activeAuthAbort === ac) activeAuthAbort = undefined;
+      }
+    });
+  } finally {
+    if (!accepted) {
+      advanceSessionEpoch();
+      sessionCacheClearer?.();
+      if (authTransitionSeq === reqSeq) api.session.invalidateSession?.();
+    }
+    signingInDepth -= 1;
+  }
+}
+
+export async function completeOIDCLogin(
+  code: string,
+): Promise<{ mustChangePassword: boolean; returnTo: string }> {
+  signingInDepth += 1;
+  const reqSeq = beginAuthTransition();
+  let accepted = false;
+  try {
+    return await runSerializedCookieOp(async (cookieHeaders) => {
+      if (isSigningOut() || authTransitionSeq !== reqSeq) {
+        throw new StaleAuthAttemptError();
+      }
+      const ac = new AbortController();
+      activeAuthAbort = ac;
+      try {
+        const t = await api.auth.completeOIDCLogin({
+          body: { code },
+          ...(cookieHeaders ? { headers: cookieHeaders } : {}),
+          signal: ac.signal,
+        });
+        if (isSigningOut() || authTransitionSeq !== reqSeq) {
+          throw new StaleAuthAttemptError();
+        }
+        if (activeAuthAbort === ac) activeAuthAbort = undefined;
+        clearSSOInitiatorNonce();
+        commitNewLogin(t);
+        accepted = true;
+        return { mustChangePassword: t.must_change_password, returnTo: t.return_to };
       } catch (err: unknown) {
         if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
           throw new StaleAuthAttemptError();
@@ -237,7 +338,8 @@ export async function verifyOIDCEmail(
           throw new StaleAuthAttemptError();
         }
         if (activeAuthAbort === ac) activeAuthAbort = undefined;
-        accept(t, true);
+        clearSSOInitiatorNonce();
+        commitNewLogin(t);
         accepted = true;
         return { mustChangePassword: t.must_change_password, returnTo: t.return_to };
       } catch (err: unknown) {
@@ -260,17 +362,39 @@ export async function verifyOIDCEmail(
 }
 
 /** 读取首次 OIDC 绑定的可信租户信息；此操作不会消费邮箱验证令牌。 */
-export async function getOIDCVerificationInfo(token: string): Promise<{ tenantName: string }> {
+export async function getOIDCVerificationInfo(
+  token: string,
+): Promise<{ tenantName: string; initiatorNonce?: string }> {
   const info = await api.auth.getOIDCVerificationInfo({ body: { token } });
-  return { tenantName: info.tenant_name };
+  return {
+    tenantName: info.tenant_name,
+    ...(info.initiator_nonce ? { initiatorNonce: info.initiator_nonce } : {}),
+  };
 }
 
 export async function signOut(): Promise<void> {
+  const expectedSid = currentSessionId();
+  markLocallyLoggedOut();
+  broadcastAuthEvent({ type: "logged_out" });
   beginAuthTransition();
   try {
-    await runSerializedCookieOp((cookieHeaders) => {
+    await runSerializedCookieOp(async (cookieHeaders) => {
       api.session.accessToken = undefined;
-      return api.auth.logout({ body: {}, ...(cookieHeaders ? { headers: cookieHeaders } : {}) });
+      try {
+        await api.auth.logout({
+          body: expectedSid ? { expected_sid: expectedSid } : {},
+          ...(cookieHeaders ? { headers: cookieHeaders } : {}),
+        });
+      } catch (err: unknown) {
+        if (
+          err instanceof OpenGentApiError &&
+          err.status === 409 &&
+          err.code === "SESSION_CHANGED"
+        ) {
+          return;
+        }
+        throw err;
+      }
     });
   } finally {
     beginAuthTransition();
@@ -313,15 +437,37 @@ export async function signOutAndRedirect(
   }
 }
 
-export function ssoLoginURL(tenantSlug: string, returnTo: string): string {
+export function ssoLoginURL(tenantSlug: string, returnTo: string, initiatorNonce?: string): string {
   const q = new URLSearchParams({ return_to: returnTo });
+  if (initiatorNonce) q.set("initiator_nonce", initiatorNonce);
   return `/api/v1/auth/oidc/${encodeURIComponent(tenantSlug)}/authorize?${q.toString()}`;
 }
 
+/**
+ * 发起 SSO 登录：在跨标签页锁内执行前置注销（通知其他标签页立即重载，但发起页不重载）、
+ * 写入本标签页 sessionStorage initiator_nonce，返回带 initiator_nonce 的 authorize URL。
+ */
+export async function startSSOLogin(tenantSlug: string, returnTo: string): Promise<string> {
+  const previousSid = currentSessionId();
+  const hadSession = Boolean(api.session.accessToken);
+  if (hadSession) {
+    beginAuthTransition();
+  }
+  await runSerializedCookieOp(async (cookieHeaders) => {
+    await preLogoutBeforeAuth(cookieHeaders, previousSid, hadSession);
+  });
+  const nonce = createSSOInitiatorNonce();
+  return ssoLoginURL(tenantSlug, returnTo, nonce);
+}
+
+/**
+ * 校验自助注册邮箱：不执行前置注销（pending_approval 或 4xx 无效令牌时不改写现有会话 Cookie），
+ * 仅在 status === "approved" 时持锁提交新会话并广播身份变化；若响应体读取异常（可能已落盘 Set-Cookie），清理旧缓存防串号。
+ */
 export async function verifySignup(token: string) {
   signingInDepth += 1;
-  const reqSeq = beginAuthTransition();
-  let accepted = false;
+  const reqSeq = authTransitionSeq;
+  let clearCacheOnUnexpectedFailure = false;
   try {
     return await runSerializedCookieOp(async (cookieHeaders) => {
       if (isSigningOut() || authTransitionSeq !== reqSeq) {
@@ -341,13 +487,15 @@ export async function verifySignup(token: string) {
             throw new StaleAuthAttemptError();
           }
           if (activeAuthAbort === ac) activeAuthAbort = undefined;
-          accept({ access_token: result.access_token, must_change_password: false }, true);
-          accepted = true;
+          commitNewLogin({ access_token: result.access_token, must_change_password: false });
         }
         return result;
       } catch (err: unknown) {
         if (ac.signal.aborted || isSigningOut() || authTransitionSeq !== reqSeq) {
           throw new StaleAuthAttemptError();
+        }
+        if (!(err instanceof OpenGentApiError && err.status >= 400 && err.status < 500)) {
+          clearCacheOnUnexpectedFailure = true;
         }
         throw err;
       } finally {
@@ -355,7 +503,7 @@ export async function verifySignup(token: string) {
       }
     });
   } finally {
-    if (!accepted) {
+    if (clearCacheOnUnexpectedFailure) {
       advanceSessionEpoch();
       sessionCacheClearer?.();
       if (authTransitionSeq === reqSeq) api.session.invalidateSession?.();

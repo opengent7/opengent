@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
@@ -17,17 +17,33 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import { signIn, ssoLoginURL } from "~/features/auth/session";
+import { safeOIDCReturnTo } from "~/features/auth/components/SSOVerifyPage";
+import { signIn, startSSOLogin } from "~/features/auth/session";
 import { ssoErrorMessageKey } from "~/features/auth/ssoError";
 import { signupOptionsQuery } from "~/features/auth/api";
 
-type LoginPageProps = { redirectTo: string; ssoError?: string };
+type LoginPageProps = {
+  redirectTo: string;
+  ssoError?: string;
+  ssoTenant?: string;
+  ssoReturnTo?: string;
+};
 
 type LoginFormProps = { redirectTo: string };
 
-export function LoginPage({ redirectTo, ssoError }: LoginPageProps) {
+export function LoginPage({ redirectTo, ssoError, ssoTenant, ssoReturnTo }: LoginPageProps) {
   const { t } = useTranslation("auth");
   const signup = useQuery(signupOptionsQuery());
+  const autoSSORef = useRef(false);
+
+  useEffect(() => {
+    if (!ssoTenant || autoSSORef.current) return;
+    autoSSORef.current = true;
+    const targetReturn = ssoReturnTo ? safeOIDCReturnTo(ssoReturnTo) : `/admin${redirectTo}`;
+    void startSSOLogin(ssoTenant, targetReturn).then((url) => {
+      window.location.assign(url);
+    });
+  }, [redirectTo, ssoReturnTo, ssoTenant]);
   return (
     <AuthLayout>
       {(product) => (
@@ -113,9 +129,11 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
             <Button
               type="button"
               variant="outline"
-              onClick={() =>
-                window.location.assign(ssoLoginURL(requiredTenant, `/admin${redirectTo}`))
-              }
+              onClick={() => {
+                void startSSOLogin(requiredTenant, `/admin${redirectTo}`).then((url) => {
+                  window.location.assign(url);
+                });
+              }}
             >
               {t("login.sso_required_button", { tenant: requiredTenant })}
             </Button>
@@ -171,7 +189,8 @@ function SSOForm({ redirectTo }: LoginFormProps) {
     if (input.includes("@")) {
       try {
         const route = await api.auth.getSSORoute({ query: { email: input } });
-        window.location.assign(ssoLoginURL(route.tenant_slug, `/admin${redirectTo}`));
+        const url = await startSSOLogin(route.tenant_slug, `/admin${redirectTo}`);
+        window.location.assign(url);
       } catch (err) {
         if (isApiError(err, "NOT_FOUND")) {
           setNotFound(true);
@@ -181,7 +200,8 @@ function SSOForm({ redirectTo }: LoginFormProps) {
       }
       return;
     }
-    window.location.assign(ssoLoginURL(input, `/admin${redirectTo}`));
+    const url = await startSSOLogin(input, `/admin${redirectTo}`);
+    window.location.assign(url);
   });
   const { errors, isSubmitting } = form.formState;
   return (

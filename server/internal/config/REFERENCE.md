@@ -18,6 +18,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_HTTP__PUBLIC_URL` | `http.public_url` | 字符串 | `http://localhost:8080` | PublicURL 是用户访问平台的地址（不带结尾斜杠），用于邮件中的链接。 |
 | `OPENGENT_HTTP__TRUSTED_PROXIES` | `http.trusted_proxies` | 列表 | — | TrustedProxies 是可信反向代理（如 Gateway）的 IP 或 CIDR，逗号分隔；只采信它们给出的 X-Forwarded-For。 |
 | `OPENGENT_HTTP__ENV_DOMAIN` | `http.env_domain` | 字符串 | `env.localhost` | EnvDomain 与 EnvScheme 组成实例地址 {scheme}://{instanceId}.{env_domain}，由 :connect 返回给客户端（与 Gateway 的 http.env_domain 一致，需求文档 §7.7）。 |
+| `OPENGENT_HTTP__REQUIRE_DISTINCT_ENV_DOMAIN` | `http.require_distinct_env_domain` | 布尔 | `false` | RequireDistinctEnvDomain 为 true 时，要求 http.env_domain 与 http.public_url 使用不同的可注册站点（SaaS 多租户生产强约束，需求文档 §7.7 / §18.1）；私有化同域降级可保持 false。 |
 | `OPENGENT_HTTP__PREVIEW_DOMAIN` | `http.preview_domain` | 字符串 | — | PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。 |
 | `OPENGENT_HTTP__ENV_SCHEME` | `http.env_scheme` | 字符串 | `https` | PreviewDomain 与 EnvScheme 组成端口预览地址 {scheme}://{port}-{instanceId}.{preview_domain}（M6 P）；为空表示不提供。 |
 | `OPENGENT_HTTP__ENV_PORT` | `http.env_port` | 数字 | — | EnvPort 是实例地址中的端口；0 表示协议默认端口（本地部署 Gateway 监听 8080 时设置）。 |
@@ -38,6 +39,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_AUTH__LOGIN_RATE_WINDOW` | `auth.login_rate_window` | 时长 | `1m` | LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。 |
 | `OPENGENT_AUTH__SERVICE_ACCOUNT_RATE_LIMIT` | `auth.service_account_rate_limit` | 数字 | `600` | ServiceAccountRateLimit 是每个服务账号每分钟允许的 API 请求数（需求文档 §6.2：按服务账号单独限流）。 |
 | `OPENGENT_AUTH__NATIVE_REDIRECT_URIS` | `auth.native_redirect_uris` | 列表 | `[opengent://auth/callback]` | NativeRedirectURIs 是桌面端登录（授权码 + PKCE）允许跳回的地址，按完整字符串匹配。 |
+| `OPENGENT_AUTH__SSO_FLOW_V2` | `auth.sso_flow_v2` | 布尔 | — | SSOFlowV2 开启 SSO 浏览器绑定（__Host-og_sso）与两段完成提交（plan-client-instance-environment.md §6.4），默认关闭。 |
 | `OPENGENT_BOOTSTRAP__ADMIN_EMAIL` | `bootstrap.admin_email` | 字符串 | `admin@opengent.local` | AdminEmail / AdminName 是首次启动时创建的超级管理员的邮箱与显示名；已有超级管理员时不使用。 |
 | `OPENGENT_BOOTSTRAP__ADMIN_NAME` | `bootstrap.admin_name` | 字符串 | `Super Admin` | AdminEmail / AdminName 是首次启动时创建的超级管理员的邮箱与显示名；已有超级管理员时不使用。 |
 | `OPENGENT_BOOTSTRAP__ADMIN_PASSWORD` | `bootstrap.admin_password` | 字符串 | — | AdminPassword 是初始密码；为空时生成随机密码，首次登录后必须修改。 |
@@ -100,6 +102,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_AGENTS__NPM_REGISTRY` | `agents.npm_registry` | 字符串 | `https://registry.npmjs.org/` | NPMRegistry 是实例安装 npm 制品时使用的 npm 源（默认 https://registry.npmjs.org/），可改为内网或国内镜像；出站预设 agent_packages 按它的主机放行。 |
 | `OPENGENT_AGENTS__ARTIFACT_PRESIGN_TTL` | `agents.artifact_presign_ttl` | 时长 | — | ArtifactPresignTTL 是 Agent 制品预签名下载地址的有效期（待确认第 263 项）；0（默认）沿用 objectstore.presign_ttl。 |
 | `OPENGENT_AGENTS__NPM_TARBALL_HOSTS` | `agents.npm_tarball_hosts` | 列表 | — | NPMTarballHosts 是"拉取制品"时允许的 tarball 主机（待确认第 264 项）：为空（默认）时 dist.tarball 可以指向任何主机（仍经出站红线拒绝云元数据与链路本地地址）；设置后只允许这些主机与 npm_registry 的主机。 |
+| `OPENGENT_AGENTS__ANTIGRAVITY_MANIFEST_BASE` | `agents.antigravity_manifest_base` | 字符串 | — | AntigravityManifestBase 是 Antigravity CLI 官方发布清单的基地址（默认 https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests），可改为内网镜像地址；为空时使用官方默认地址。 |
 | `OPENGENT_MODEL_GATEWAY__ENABLED` | `model_gateway.enabled` | 布尔 | `false` | Enabled 与 Gateway 的 model_gateway.enabled 取同一个值：关闭时实例启动配置不下发模型网关条目。 |
 | `OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER` | `model_gateway.attempt_unknown_after` | 时长 | `1h` | AttemptUnknownAfter 是模型网关尝试保持 dispatching 多久后标为 unknown，默认 1 小时，最短 5 分钟。 |
 | `OPENGENT_MODEL_GATEWAY__MODEL_SYNC_INTERVAL` | `model_gateway.model_sync_interval` | 时长 | `6h` | ModelSyncInterval 是开启了定期同步的连接读取上游模型列表的间隔，默认 6 小时，最短 1 小时。 |
@@ -157,6 +160,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_HTTP__ADDR` | `http.addr` | 字符串 | — | Addr 是监听地址；为空表示不提供 HTTP 入口（只承载 Tunnel Hub）。 |
 | `OPENGENT_HTTP__CONTROL_PLANE_URL` | `http.control_plane_url` | 字符串 | — | ControlPlaneURL 是控制面地址，`/api/v1/*` 转发到这里。 |
 | `OPENGENT_HTTP__ENV_DOMAIN` | `http.env_domain` | 字符串 | `env.localhost` | EnvDomain 是实例域名后缀（需求文档 §7.7 env_domain）；为空表示不提供实例代理。 |
+| `OPENGENT_HTTP__REQUIRE_DISTINCT_ENV_DOMAIN` | `http.require_distinct_env_domain` | 布尔 | `false` | RequireDistinctEnvDomain 为 true 时，要求 http.env_domain 与 http.allowed_origins 中的所有 http(s) 来源使用不同可注册站点（SaaS 多租户生产强约束，需求文档 §7.7 / §18.1）。 |
 | `OPENGENT_HTTP__PREVIEW_DOMAIN` | `http.preview_domain` | 字符串 | — | PreviewDomain 是端口预览域名后缀（需求文档 §7.2，M6 P），例如 preview.example.com；为空表示不提供端口预览。 |
 | `OPENGENT_HTTP__INSTALL_DIR` | `http.install_dir` | 字符串 | — | InstallDir 存放节点安装脚本与二进制，经 /install/ 下载；为空表示不提供。 |
 | `OPENGENT_HTTP__DOWNLOADS_DIR` | `http.downloads_dir` | 字符串 | — | DownloadsDir 存放桌面端版本产物；为空表示禁用下载。 |

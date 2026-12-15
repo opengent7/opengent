@@ -247,6 +247,8 @@ other = "The subscription sign-in session has expired; start a new sign-in"
 other = "Device-code sign-in is unavailable upstream; try the browser callback URL flow instead"
 [error.UPSTREAM_ACCOUNT_REVOKED]
 other = "The upstream subscription authorization was revoked or expired; sign in again to recover"
+[error.SESSION_CHANGED]
+other = "The browser session changed to a different sign-in; reload to sync the current account"
 
 [mail.sso_verification.subject]
 other = "Verify your OpenGent single sign-on identity"
@@ -585,3 +587,8 @@ other = "Your organization updated MCP or capability environment configuration. 
 other = "Upgrade Runtime for {{.Instance}} to use Gateway-proxied MCP servers"
 [notification.mcp_gateway_unsupported.body]
 other = "Instance \"{{.Instance}}\" is running an older Runtime that does not support Gateway-proxied MCP servers (skipped: {{.Servers}}). No plaintext credentials were delivered; upgrade the instance Runtime to enable them."
+
+[notification.personal_subscription_scrubbed.title]
+other = "Disallowed personal subscription credentials removed on {{.Instance}}"
+[notification.personal_subscription_scrubbed.body]
+other = "Instance \"{{.Instance}}\" contained personal subscription credential files not permitted by platform/tenant policy ({{.Files}}). The files were automatically removed and recorded in the audit log."

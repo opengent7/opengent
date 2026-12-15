@@ -90,10 +90,11 @@ type ConfigOptions struct {
 	UserIsolation bool
 	ModelGateway  bool
 	// 旧版 Runtime 不支持时跳过代理型 MCP，绝不回退明文凭据。
-	MCPGateway    bool
-	ManagedPolicy bool
-	Undrain       bool
-	DrainRunID    string
+	MCPGateway        bool
+	ManagedPolicy     bool
+	ProviderHotReload bool
+	Undrain           bool
+	DrainRunID        string
 }
 
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (*runtimeagent.Capabilities, error)
@@ -203,6 +204,15 @@ type Controller struct {
 	stuckCursorMu            sync.Mutex
 	stuckAfterStateChangedAt pgtype.Timestamptz
 	stuckAfterID             pgtype.Text
+	scrubAuditMu             sync.Mutex
+	pendingScrubAudit        map[string]pendingScrubAuditEvent
+}
+
+type pendingScrubAuditEvent struct {
+	eventID  string
+	files    []string
+	inFlight bool
+	done     chan struct{}
 }
 
 type ModelSyncSweeper interface {

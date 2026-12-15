@@ -11,25 +11,26 @@ import (
 )
 
 type AgentView struct {
-	ID               string
-	Key              string
-	Kind             string
-	DisplayName      string
-	T3Provider       string
-	Executable       string
-	EnvRequirements  []string
-	AuthMethods      []string
-	EnabledByDefault bool
-	NPMPackage       string
-	VersionPolicy    domain.AgentVersionPolicy
-	ACP              *domain.ACPSpec
+	ID                    string
+	Key                   string
+	Kind                  string
+	DisplayName           string
+	T3Provider            string
+	Executable            string
+	EnvRequirements       []string
+	AuthMethods           []string
+	EnabledByDefault      bool
+	NPMPackage            string
+	UpstreamSyncSupported bool
+	VersionPolicy         domain.AgentVersionPolicy
+	ACP                   *domain.ACPSpec
 }
 
 func newAgentView(a sqlc.AgentDefinition) AgentView {
 	v := AgentView{
 		ID: a.ID, Key: a.Key, Kind: a.Kind, DisplayName: a.DisplayName, T3Provider: a.T3Provider,
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
-		NPMPackage: agentNPMPackageOf(a),
+		NPMPackage: agentNPMPackageOf(a), UpstreamSyncSupported: agentSupportsUpstreamSync(a),
 	}
 	if policy, err := domain.ParseAgentVersionPolicy(a.VersionPolicy); err == nil {
 		v.VersionPolicy = policy

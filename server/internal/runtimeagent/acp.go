@@ -116,7 +116,7 @@ func acpInstallOf(ag adapter.ACPAgent) (oginit.ACPInstall, error) {
 		if !ok {
 			return in, fmt.Errorf("no binary package for %s", binaryPlatform())
 		}
-		in.Binary = &oginit.ACPBinary{URL: b.URL, SHA256: b.SHA256, Command: b.Command}
+		in.Binary = &oginit.ACPBinary{URL: b.URL, SHA256: b.SHA256, SHA512: b.SHA512, Command: b.Command}
 	default:
 		return in, fmt.Errorf("no package")
 	}

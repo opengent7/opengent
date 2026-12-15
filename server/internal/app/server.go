@@ -93,6 +93,10 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	if err != nil {
 		return err
 	}
+	if cfg.Mode == config.ModeProduction && cfg.HTTP.EnvDomain != "" && config.EnvDomainSharesSite(cfg.HTTP.PublicURL, cfg.HTTP.EnvDomain) {
+		logger.WarnContext(ctx, "http.env_domain shares a registrable site with http.public_url; self-hosted fallback only — configure a distinct registrable domain and http.require_distinct_env_domain=true for SaaS (PRD §7.7)",
+			"public_url", cfg.HTTP.PublicURL, "env_domain", cfg.HTTP.EnvDomain)
+	}
 	defer built.Bus.Close()
 	// 注册服务异常退出时连带终止进程，避免 HTTP 仍健康而节点无法接入。
 	var enrollErr <-chan error
@@ -598,12 +602,18 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	agentPackages.SetAudit(rec)
 	agentPackages.SetPresignTTL(cfg.Agents.ArtifactPresignTTL)
 	lc.Controller.SetAgentPackageSource(agentPackages.EnsurePackages)
+	agentTransport := egress.GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}, nil)
 	npmBuilder := &agentartifact.NPMBuilder{
 		Registry:     acpAgents.Registry(),
 		TarballHosts: cfg.Agents.NPMTarballHosts,
-		HTTP:         &http.Client{Transport: egress.GuardTransport(&http.Transport{Proxy: http.ProxyFromEnvironment, TLSHandshakeTimeout: 30 * time.Second}, nil)},
+		HTTP:         &http.Client{Transport: agentTransport},
+	}
+	antigravityDiscoverer := &agentartifact.AntigravityManifestDiscoverer{
+		ManifestBase: cfg.Agents.AntigravityManifestBase,
+		HTTP:         &http.Client{Timeout: 30 * time.Second, Transport: agentTransport},
 	}
 	agentVersionSync := service.NewAgentVersionSyncer(db, rec, clk, npmBuilder, logger.With("component", "agent-version-sync"))
+	agentVersionSync.SetManifestDiscoverer(antigravityDiscoverer)
 	catalog.SetUpstreamSyncer(agentVersionSync)
 	lc.Controller.SetAgentVersionSyncSweeper(agentVersionSync)
 	if artifactObjects != nil {
@@ -650,6 +660,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	sso := service.NewSSOService(db, rec, box, authSvc,
 		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
 	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
+	sso.SetFlowV2(cfg.Auth.SSOFlowV2)
 	quotas := service.NewQuotaService(db, rec)
 	quotas.SetClock(clk)
 	routeGroups := service.NewModelRouteGroupService(db, rec, clk).
@@ -803,7 +814,23 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetCapabilitySource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (*runtimeagent.Capabilities, error) {
 		return caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
 	})
-	lc.Controller.SetModelSource(providers.InstanceGatewayModels)
+	lc.Controller.SetModelSource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
+		models, ok, err := providers.InstanceGatewayModels(ctx, inst, opts)
+		if err != nil || !ok || !opts.ProviderHotReload || acpAgents == nil {
+			return models, ok, err
+		}
+		agents, aerr := acpAgents.InstanceAgentsForConfig(ctx, inst, runtimeagent.ConfigRequest{
+			ModelGatewayOnly: true,
+			ModelProviders:   models.ModelProviders,
+		})
+		if aerr != nil {
+			logger.WarnContext(ctx, "resolve acp agents for hot model sync", "instance_id", inst.ID, "error", aerr)
+			return models, ok, nil
+		}
+		models.ACPAgentsSet = true
+		models.ACPAgents = agents
+		return models, true, nil
+	})
 	caps.SetSyncer(lc.Queue)
 	tenants.SetCapabilitySyncer(lc.Queue)
 	caps.SetEgress(egressSvc)

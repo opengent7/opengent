@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -38,9 +39,14 @@ func (s *SSOService) requestEmailVerification(
 	issuer, subject, email, name string,
 	groups []string,
 	returnTo string,
+	flowVersion int16,
+	browserBindingHash, initiatorNonce string,
 ) error {
 	if subject == "" || len(subject) > 512 {
 		return ssoErr("invalid_id_token", nil)
+	}
+	if flowVersion != 2 {
+		flowVersion = 1
 	}
 	if !s.notifier.MailEnabled() {
 		s.logger.ErrorContext(ctx, "first-time sso login needs e-mail verification but mail is not configured; set mail.smtp_addr",
@@ -69,6 +75,9 @@ func (s *SSOService) requestEmailVerification(
 		return q.CreateOIDCVerification(ctx, sqlc.CreateOIDCVerificationParams{
 			TokenHash: hash, TenantID: tenant.ID, Issuer: issuer, Subject: subject, Email: email, Name: name,
 			Groups: payload, ReturnTo: domain.SafeReturnTo(returnTo), ExpiresAt: ts(s.clock.Now().Add(loginStateTTL)),
+			FlowVersion:        flowVersion,
+			BrowserBindingHash: pgtype.Text{String: browserBindingHash, Valid: browserBindingHash != ""},
+			InitiatorNonce:     pgtype.Text{String: initiatorNonce, Valid: initiatorNonce != ""},
 		})
 	})
 	if err != nil {
@@ -82,7 +91,8 @@ func (s *SSOService) requestEmailVerification(
 }
 
 type OIDCVerificationInfo struct {
-	TenantName string
+	TenantName     string
+	InitiatorNonce string
 }
 
 type OIDCVerificationResult struct {
@@ -127,6 +137,9 @@ func (s *SSOService) OIDCVerificationInfo(ctx context.Context, token string) (*O
 			return invalidOIDCVerification()
 		}
 		out = &OIDCVerificationInfo{TenantName: tenant.Name}
+		if pending.FlowVersion == 2 && pending.InitiatorNonce.Valid {
+			out.InitiatorNonce = pending.InitiatorNonce.String
+		}
 		return nil
 	})
 	if err != nil {
@@ -135,7 +148,7 @@ func (s *SSOService) OIDCVerificationInfo(ctx context.Context, token string) (*O
 	return out, nil
 }
 
-func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVerificationResult, retErr error) {
+func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie string) (_ *OIDCVerificationResult, retErr error) {
 	var auditTenantID string
 	defer func() {
 		if retErr == nil || auditTenantID == "" {
@@ -160,7 +173,7 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVeri
 	var returnTo string
 	var verificationErr error
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		pending, err := q.GetOIDCVerification(ctx, auth.HashToken(token))
+		pending, err := q.LockOIDCVerification(ctx, auth.HashToken(token))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return invalidOIDCVerification()
 		}
@@ -168,6 +181,10 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token string) (_ *OIDCVeri
 			return err
 		}
 		auditTenantID = pending.TenantID
+		// v2 邮箱验证先核对浏览器绑定，绑定不符时不消费邮箱令牌，原浏览器在绑定有效期内仍可完成验证。
+		if pending.FlowVersion == 2 && !bindingMatches(bindingCookie, pending.BrowserBindingHash) {
+			return invalidOIDCVerification()
+		}
 		if err = q.LockOIDCSubject(ctx, sqlc.LockOIDCSubjectParams{
 			TenantID: pending.TenantID, Issuer: pending.Issuer, Subject: pending.Subject,
 		}); err != nil {

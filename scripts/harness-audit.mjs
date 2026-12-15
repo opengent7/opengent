@@ -132,13 +132,13 @@ export const SURFACE_ROUTES = Object.freeze([
     invariants: [
       "旧运行代次不得停止新实例，未确认 Stop 不得提前释放恢复保护（D-068）",
       "Sandbox 新增能力须在 provider.Capabilities 声明并配套 providertest 契约用例",
-      "模拟/Fake 通过不得冒充真实云沙箱或 K8s 验收；Compute Fleet 扩缩容受 PRD §18.2 #29/#30 约束",
+      "模拟/Fake 通过不得冒充真实云沙箱或 K8s 验收；Compute Fleet 扩缩容与回收受 D-149（PRD §8.9）约束",
     ],
     commands: [
       "cd server && go test -short ./internal/domain/... ./internal/lifecycle/... ./internal/nodeagent/... ./internal/provider/sandbox/...",
       "make harness-int PROFILE=recovery",
     ],
-    redLine: "D-068 / PRD §18.2 #29, #30",
+    redLine: "D-068 / D-149",
   },
   {
     id: "agent-eval",
@@ -154,7 +154,7 @@ export const SURFACE_ROUTES = Object.freeze([
       "cd server && go test -race ./internal/eval/...",
       "cd server && go tool golangci-lint run ./internal/eval/...",
     ],
-    redLine: "D-129 / D-142 / D-144 / PRD §18.2 #28-#30",
+    redLine: "D-129 / D-142 / D-144 / D-148 / D-149",
   },
   {
     id: "snapshots-secrets",
@@ -508,14 +508,22 @@ export function collectInventory(repoRoot) {
 
   const prdPath = join(repoRoot, "docs/design/prd-opengent.md");
   const prdOpenItems = [];
+  let prdOpenItemsParsed = false;
   if (existsSync(prdPath)) {
     const raw = readFileSync(prdPath, "utf8");
-    const openIdx = raw.indexOf("新的待决问题：");
-    if (openIdx >= 0) {
-      const nextSec = raw.indexOf("\n---", openIdx);
-      const section = nextSec > openIdx ? raw.slice(openIdx, nextSec) : raw.slice(openIdx);
-      for (const m of section.matchAll(/^\|\s*(\d+)\s*\|/gm)) {
-        prdOpenItems.push(`#${m[1]}`);
+    const secStart = raw.indexOf("### 18.2");
+    if (secStart >= 0) {
+      const nextSec = raw.indexOf("\n---", secStart);
+      const sec182 = nextSec > secStart ? raw.slice(secStart, nextSec) : raw.slice(secStart);
+      const openIdx = sec182.indexOf("新的待决问题：");
+      if (openIdx >= 0) {
+        prdOpenItemsParsed = true;
+        const tail = sec182.slice(openIdx);
+        for (const m of tail.matchAll(/^\|\s*(\d+)\s*\|/gm)) {
+          prdOpenItems.push(`#${m[1]}`);
+        }
+      } else if (sec182.includes("当前无待决问题")) {
+        prdOpenItemsParsed = true;
       }
     }
   }
@@ -589,6 +597,7 @@ export function collectInventory(repoRoot) {
       sandboxDrivers,
       optInSwitchCount,
       prdOpenItems,
+      prdOpenItemsParsed,
       selfcheckExists: existsSync(selfcheckPath),
       runVerifyPresent: existsSync(join(repoRoot, "server/internal/oginit/verify.go")),
       replayGatewayPluginPresent: existsSync(join(repoRoot, "server/internal/modelgateway/replay")),
@@ -2126,7 +2135,12 @@ function printMarkdown(report) {
     console.log("## Product Track (Runtime / Sandbox / Eval Readiness Facts)");
     console.log(`- Sandbox drivers (${pt.sandboxDrivers.length}): ${pt.sandboxDrivers.join(", ")}`);
     console.log(`- D-129/D-142 opt-in switches documented: ${pt.optInSwitchCount}`);
-    console.log(`- PRD §18.2 open items (do not unilaterally resolve): ${pt.prdOpenItems.join(", ")}`);
+    const openItemsText = !pt.prdOpenItemsParsed
+      ? "UNKNOWN (failed to locate §18.2 open-items marker in docs/design/prd-opengent.md)"
+      : pt.prdOpenItems.length
+        ? pt.prdOpenItems.join(", ")
+        : "none (all #1-#31 resolved)";
+    console.log(`- PRD §18.2 open items (do not unilaterally resolve): ${openItemsText}`);
     console.log(
       `- Gateway Replay plugin=${pt.replayGatewayPluginPresent} | og-init selfcheck=${pt.selfcheckExists} | run_verify=${pt.runVerifyPresent} | internal/eval=${pt.evalPackagePresent}`,
     );

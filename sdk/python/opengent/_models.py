@@ -738,6 +738,7 @@ class ErrorCode(_StrEnum):
     DEVICE_SIGNIN_EXPIRED = "DEVICE_SIGNIN_EXPIRED"
     DEVICE_SIGNIN_UNAVAILABLE = "DEVICE_SIGNIN_UNAVAILABLE"
     UPSTREAM_ACCOUNT_REVOKED = "UPSTREAM_ACCOUNT_REVOKED"
+    SESSION_CHANGED = "SESSION_CHANGED"
 
 
 class EvalAgentDriver(_StrEnum):
@@ -996,6 +997,39 @@ class InstanceClassSandboxLevel(_StrEnum):
     STANDARD = "standard"
     GVISOR = "gvisor"
     KATA = "kata"
+
+
+class InstanceContentAccessAccess(_StrEnum):
+    OWNER = "owner"
+    SHARE = "share"
+
+
+class InstanceContentAccessInstanceEnvironmentIdStatus(_StrEnum):
+    CONFIRMING = "confirming"
+    OUTDATED = "outdated"
+    APPLIED = "applied"
+
+
+class InstanceContentAccessInstanceState(_StrEnum):
+    PENDING = "pending"
+    PROVISIONING = "provisioning"
+    STARTING = "starting"
+    RUNNING = "running"
+    HIBERNATING = "hibernating"
+    HIBERNATED = "hibernated"
+    WAKING = "waking"
+    RESTARTING = "restarting"
+    STOPPING = "stopping"
+    STOPPED = "stopped"
+    RECLAIMING = "reclaiming"
+    ARCHIVED = "archived"
+    PURGED = "purged"
+    FAILED = "failed"
+    UNAVAILABLE = "unavailable"
+    SNAPSHOTTING = "snapshotting"
+    REBUILDING = "rebuilding"
+    DELETE_PENDING = "delete_pending"
+    DELETING = "deleting"
 
 
 class InstanceDeletePreviewOutcome(_StrEnum):
@@ -3720,8 +3754,9 @@ class AgentArtifact(_ExtraModel[Any]):
 @define
 class AgentBinaryPackage(_ExtraModel[Any]):
     url: str
-    sha256: str
     command: str
+    sha256: Unset | str = UNSET
+    sha512: Unset | str = UNSET
 
 
 @define
@@ -3737,6 +3772,7 @@ class AgentDefinition(_ExtraModel[Any]):
     enabled_by_default: bool
     acp: Unset | AgentACPSpec = UNSET
     npm_package: Unset | str = UNSET
+    upstream_sync_supported: Unset | bool = UNSET
     version_policy: Unset | AgentVersionPolicy = UNSET
 
 
@@ -3843,6 +3879,7 @@ class AgentUpstreamSyncResult(_ExtraModel[Any]):
     published: list[str]
     skipped_count: int
     checked_at: datetime.datetime
+    upstream_source: Unset | str = UNSET
 
 
 @define
@@ -5900,6 +5937,24 @@ class InstanceClassInput(_ExtraModel[Any]):
 @define
 class InstanceClassList(_ExtraModel[Any]):
     items: list[InstanceClass]
+
+
+@define
+class InstanceContentAccess(_ExtraModel[Any]):
+    access: InstanceContentAccessAccess
+    scopes: list[str]
+    instance: InstanceContentAccessInstance
+    expires_at: Unset | datetime.datetime = UNSET
+    grant_id: Unset | str = UNSET
+
+
+@define
+class InstanceContentAccessInstance(_ExtraModel[Any]):
+    state: InstanceContentAccessInstanceState
+    environment_id: UUID
+    environment_id_status: InstanceContentAccessInstanceEnvironmentIdStatus
+    environment_id_pending: bool
+    environment_url: Unset | str = UNSET
 
 
 @define
@@ -8293,8 +8348,14 @@ class NotificationList(_ExtraModel[Any]):
 
 
 @define
+class OIDCCompleteRequest(_ExtraModel[Any]):
+    code: str
+
+
+@define
 class OIDCVerificationInfo(_ExtraModel[Any]):
     tenant_name: str
+    initiator_nonce: Unset | str = UNSET
 
 
 @define
@@ -8952,6 +9013,7 @@ class ReconcileAutoGroupsResponse(_ExtraModel[Any]):
 @define
 class RefreshRequest(_ExtraModel[Any]):
     refresh_token: Unset | str = UNSET
+    expected_sid: Unset | str = UNSET
 
 
 @define
@@ -11110,6 +11172,11 @@ __all__ = [
     "InstanceClassInputSandboxLevel",
     "InstanceClassList",
     "InstanceClassSandboxLevel",
+    "InstanceContentAccess",
+    "InstanceContentAccessAccess",
+    "InstanceContentAccessInstance",
+    "InstanceContentAccessInstanceEnvironmentIdStatus",
+    "InstanceContentAccessInstanceState",
     "InstanceDeletePreviewItem",
     "InstanceDeletePreviewOutcome",
     "InstanceDeletePreviewResponse",
@@ -11539,6 +11606,7 @@ __all__ = [
     "Notification",
     "NotificationData",
     "NotificationList",
+    "OIDCCompleteRequest",
     "OIDCVerificationInfo",
     "OIDCVerificationResponse",
     "OIDCVerificationTokenRequest",

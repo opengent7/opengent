@@ -90,12 +90,13 @@ func (a *API) SyncAgentUpstreamVersions(ctx context.Context, req gen.SyncAgentUp
 		return nil, err
 	}
 	return gen.SyncAgentUpstreamVersions200JSONResponse{
-		AgentKey:     res.AgentKey,
-		NpmPackage:   res.NPMPackage,
-		Discovered:   res.Discovered,
-		Published:    res.Published,
-		SkippedCount: res.SkippedCount,
-		CheckedAt:    res.CheckedAt,
+		AgentKey:       res.AgentKey,
+		NpmPackage:     res.NPMPackage,
+		UpstreamSource: optStr(res.UpstreamSource),
+		Discovered:     res.Discovered,
+		Published:      res.Published,
+		SkippedCount:   res.SkippedCount,
+		CheckedAt:      res.CheckedAt,
 	}, nil
 }
 
@@ -334,7 +335,7 @@ func agentDTO(a service.AgentView) gen.AgentDefinition {
 	out := gen.AgentDefinition{
 		Id: a.ID, Key: a.Key, Kind: gen.AgentDefinitionKind(a.Kind), DisplayName: a.DisplayName, T3Provider: a.T3Provider,
 		Executable: a.Executable, EnvRequirements: a.EnvRequirements, AuthMethods: a.AuthMethods, EnabledByDefault: a.EnabledByDefault,
-		NpmPackage: optStr(a.NPMPackage),
+		NpmPackage: optStr(a.NPMPackage), UpstreamSyncSupported: ptr(a.UpstreamSyncSupported),
 		VersionPolicy: &gen.AgentVersionPolicy{
 			Range:         &vp.Range,
 			AutoDiscover:  &vp.AutoDiscover,
@@ -417,7 +418,7 @@ func packagesFromDTO(in *gen.AgentPackages) domain.AgentPackages {
 	if in.Binary != nil && len(*in.Binary) > 0 {
 		out.Binary = make(map[string]domain.BinaryPackage, len(*in.Binary))
 		for platform, b := range *in.Binary {
-			out.Binary[platform] = domain.BinaryPackage{URL: b.Url, SHA256: b.Sha256, Command: b.Command}
+			out.Binary[platform] = domain.BinaryPackage{URL: b.Url, SHA256: deref(b.Sha256), SHA512: deref(b.Sha512), Command: b.Command}
 		}
 	}
 	return out
@@ -443,7 +444,7 @@ func packagesDTO(p domain.AgentPackages) *gen.AgentPackages {
 	if len(p.Binary) > 0 {
 		bin := make(map[string]gen.AgentBinaryPackage, len(p.Binary))
 		for platform, b := range p.Binary {
-			bin[platform] = gen.AgentBinaryPackage{Url: b.URL, Sha256: b.SHA256, Command: b.Command}
+			bin[platform] = gen.AgentBinaryPackage{Url: b.URL, Sha256: optStr(b.SHA256), Sha512: optStr(b.SHA512), Command: b.Command}
 		}
 		out.Binary = &bin
 	}

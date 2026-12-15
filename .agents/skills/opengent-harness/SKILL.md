@@ -47,7 +47,7 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 | 改动曲面 | 核心不变量 | 优先下沉层级 | 裁决面（Verdict） | 关联红线 / 止停门 |
 | --- | --- | --- | --- | --- |
 | **Runtime / `og-init` / Rollout**（`runtime/`、`oginit/`、`runtimeagent/`、`runtime_verification*`） | `RuntimeVerification` 仅采信确定性证据；验证绑定 digest/版本；默认阻断个人订阅登录（R8） | L2 (`depguard`) + L3 + L5（Replay Gate B） | `RuntimeVerification`（严禁混入随机 `AgentEval`） | D-070 / R8 / D-131 / [spec-opt-in-switches.md](../../../docs/runtime/spec-opt-in-switches.md) |
-| **Sandbox / Lifecycle / Tunnel / NodeAgent**（`provider/`、`lifecycle/`、`nodeagent/`、`operator/`、`tunnel/`） | 旧代次不得停止新实例；未确认 Stop 不得释放恢复保护（D-068）；新能力须声明 `Capabilities` + `providertest` | L1（枚举/状态机）+ L3（proptest）+ L4/L5（fencing 模型） | `ProviderConformance`（Fake ≠ 真实云验收） | D-068 / PRD §18.2 `#29`、`#30` |
+| **Sandbox / Lifecycle / Tunnel / NodeAgent**（`provider/`、`lifecycle/`、`nodeagent/`、`operator/`、`tunnel/`） | 旧代次不得停止新实例；未确认 Stop 不得释放恢复保护（D-068）；新能力须声明 `Capabilities` + `providertest` | L1（枚举/状态机）+ L3（proptest）+ L4/L5（fencing 模型） | `ProviderConformance`（Fake ≠ 真实云验收） | D-068 / D-149（PRD §8.9） |
 | **Model Gateway & Egress**（`gateway/`、`modelgateway/`、`egress/`） | 实例/预览转发剥离同等平台凭据；`/p/` 流式无缓冲；`/m/` 默认元数据留存且关闭即清库；Eval 仅凭 mTLS 实例证书归因（排除虚拟 Key，剥离 `X-OpenGent-Trial*`）；禁云元数据/默认拒私网 | L2 + L3（wire/fuzz/proptest）+ L5 | Codebase + Security | D-076 / D-129 / D-142 / D-144 |
 | **Snapshots & Secrets**（`snapshot/`、`secret/`） | 实例级数据密钥加密；不跨实例去重（D-058）；密钥信封加密、只写不回显明文 | L1 + L3（archive proptest） | Codebase + Data Protection | D-058 / D-068 / Secrets red line |
 | **Store & SQL Migrations**（`store/`、`migrations/`） | 已合并迁移不可修改/删除/重命名；新迁移仅追加 `migrations.sum` 且两步前向兼容；保持 RLS 全覆盖 | L2（`migrations.sum` + SQL 静态守卫 + git diff）+ L3（RLS） | Codebase | Migrations / Multi-tenant RLS |
@@ -74,7 +74,7 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 ## 4. 未决事项止停规则（Stop Rule）
 
 触发以下任一条件时，**立即停止并在回复中向用户请示，禁止擅自编码拍板或新造 `D-xxx` 编号**：
-- 触及 [prd-opengent.md](../../../docs/design/prd-opengent.md) §18.2 仍未决项：`#28`（本地远程中继）、`#29`（Compute Fleet 云账号与隔离单位）、`#30`（云资源费用与自动回收授权——未定前 Eval 严禁在 Fleet 自动扩缩容或自动删盘）。
+- 触及 [prd-opengent.md](../../../docs/design/prd-opengent.md) §18.2 新增未决项，或未立前置 ADR 即实施 Compute Fleet Phase 1B 单云厂商/地域/数据处理方驱动（`#28–#30` 治理基线已由 D-148 / D-149 定案，但 Eval 仍严禁在 Fleet 自动扩缩容或自动删盘）。
 - 试图放开已由 [D-144](../../../docs/design/decisions.md) 明确拒绝或限定的边界：绕过 D-144 `#31` 双层摘要批准/通配符禁令、放开 D-099 原生共享订阅、`durable ↔ ephemeral` 互转、跨实例共享快照 pack、`/m/` 影子流量、录制成员交互会话，或将随机 `AgentEval` 接入 `RuntimeVerification` 晋升路径。
 
 ---

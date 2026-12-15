@@ -274,7 +274,7 @@ func adapterACPPackageFromDomain(pkgs domain.AgentPackages, registry string) ada
 	}
 	out := adapter.ACPPackage{Binary: make(map[string]adapter.ACPBinaryArtifact, len(pkgs.Binary))}
 	for platform, b := range pkgs.Binary {
-		out.Binary[platform] = adapter.ACPBinaryArtifact{URL: b.URL, SHA256: b.SHA256, Command: b.Command}
+		out.Binary[platform] = adapter.ACPBinaryArtifact{URL: b.URL, SHA256: b.SHA256, SHA512: b.SHA512, Command: b.Command}
 	}
 	return out
 }

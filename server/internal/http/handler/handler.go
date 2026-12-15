@@ -25,8 +25,8 @@ type Pinger interface {
 type AuthService interface {
 	SSORoute(ctx context.Context, email string) (service.SSORouteView, error)
 	Login(ctx context.Context, in service.LoginInput) (*service.Tokens, error)
-	Refresh(ctx context.Context, refreshToken string) (*service.Tokens, error)
-	Logout(ctx context.Context, refreshToken string) error
+	Refresh(ctx context.Context, refreshToken, expectedSID string) (*service.Tokens, error)
+	Logout(ctx context.Context, refreshToken, expectedSID string) error
 	CreateAPIToken(ctx context.Context, id auth.Identity, in service.CreateAPITokenInput) (service.APITokenView, string, error)
 	ListAPITokens(ctx context.Context, id auth.Identity) ([]service.APITokenView, error)
 	RevokeAPIToken(ctx context.Context, id auth.Identity, tokenID string) error

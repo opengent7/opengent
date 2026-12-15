@@ -311,6 +311,7 @@ type Querier interface {
 	// 重算一个小时之前先删除它的标记（同一事务，在读取事件之前）。
 	DeleteModelUsageRollupMark(ctx context.Context, arg DeleteModelUsageRollupMarkParams) (int64, error)
 	DeleteOAuthAccountsForMagpiePluginReturningSecrets(ctx context.Context, arg DeleteOAuthAccountsForMagpiePluginReturningSecretsParams) ([]DeleteOAuthAccountsForMagpiePluginReturningSecretsRow, error)
+	DeleteOIDCLoginStateByHash(ctx context.Context, arg DeleteOIDCLoginStateByHashParams) error
 	DeleteOIDCVerificationsForSubject(ctx context.Context, arg DeleteOIDCVerificationsForSubjectParams) error
 	// scope: platform 超级管理员管理资源池授权。
 	DeletePoolGrant(ctx context.Context, id string) (TargetPoolGrant, error)
@@ -430,6 +431,7 @@ type Querier interface {
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
 	GetImageBuildPlatform(ctx context.Context, arg GetImageBuildPlatformParams) (string, error)
 	GetInstance(ctx context.Context, arg GetInstanceParams) (AgentInstance, error)
+	GetInstanceAccessRow(ctx context.Context, arg GetInstanceAccessRowParams) (GetInstanceAccessRowRow, error)
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
@@ -1021,8 +1023,12 @@ type Querier interface {
 	LockModelRouteGroup(ctx context.Context, arg LockModelRouteGroupParams) error
 	// 同一成员跨项目共用租户内的上限；签发与过期 Key 轮换在计数前取事务锁，提交或回滚时自动释放。
 	LockModelVirtualKeyQuota(ctx context.Context, arg LockModelVirtualKeyQuotaParams) error
+	LockOIDCCompletion(ctx context.Context, arg LockOIDCCompletionParams) (OidcLoginState, error)
 	LockOIDCEmail(ctx context.Context, email string) error
+	LockOIDCLoginStateForCallback(ctx context.Context, arg LockOIDCLoginStateForCallbackParams) (OidcLoginState, error)
 	LockOIDCSubject(ctx context.Context, arg LockOIDCSubjectParams) error
+	// scope: credential 校验浏览器绑定前先锁定待验证行，绑定不符时不消费邮箱令牌。
+	LockOIDCVerification(ctx context.Context, tokenHash string) (OidcEmailVerification, error)
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
 	// scope: platform 平台关闭 D-129 留存开关并清库时与在途请求正文写入互斥（D-142）。
 	LockPlatformD129Retention(ctx context.Context) error
@@ -1420,6 +1426,7 @@ type Querier interface {
 	TransferInstance(ctx context.Context, arg TransferInstanceParams) (AgentInstance, error)
 	// 调用方持有实例锁；索引与共享 pack 一起转移，包含仍计费的 deleting pack。
 	TransferInstanceSnapshots(ctx context.Context, arg TransferInstanceSnapshotsParams) error
+	TransitionOIDCLoginStateToCompletion(ctx context.Context, arg TransitionOIDCLoginStateToCompletionParams) (OidcLoginState, error)
 	UpdateAgentDefinition(ctx context.Context, arg UpdateAgentDefinitionParams) (AgentDefinition, error)
 	UpdateAgentPackageSettings(ctx context.Context, agentPackages []byte) ([]byte, error)
 	UpdateAgentPlugin(ctx context.Context, arg UpdateAgentPluginParams) (AgentPlugin, error)
