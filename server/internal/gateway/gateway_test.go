@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,7 +23,7 @@ import (
 )
 
 type seen struct {
-	Path, Host, XFF, Proto, Query string
+	Path, Host, XFF, RealIP, Forwarded, Proto, Query string
 }
 
 func newGateway(t *testing.T, mutate func(*Options)) (http.Handler, *bytes.Buffer) {
@@ -30,6 +31,7 @@ func newGateway(t *testing.T, mutate func(*Options)) (http.Handler, *bytes.Buffe
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(seen{
 			Path: r.URL.Path, Host: r.Host, XFF: r.Header.Get("X-Forwarded-For"),
+			RealIP: r.Header.Get("X-Real-Ip"), Forwarded: r.Header.Get("Forwarded"),
 			Proto: r.Header.Get("X-Forwarded-Proto"), Query: r.URL.RawQuery,
 		})
 	}))
@@ -62,13 +64,15 @@ func TestAPIProxy(t *testing.T) {
 	h, logs := newGateway(t, nil)
 	rec := serve(h, http.MethodGet, "https://opengent.test/api/v1/projects?page_size=5", func(r *http.Request) {
 		r.Header.Set("X-Forwarded-For", "10.0.0.1")
+		r.Header.Set("X-Real-Ip", "10.0.0.2")
+		r.Header.Set("Forwarded", "for=10.0.0.3")
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d", rec.Code)
 	}
 	var got seen
 	_ = json.NewDecoder(rec.Body).Decode(&got)
-	if got.Path != "/api/v1/projects" || got.Query != "page_size=5" || got.Host != "opengent.test" || got.XFF != "203.0.113.7" {
+	if got.Path != "/api/v1/projects" || got.Query != "page_size=5" || got.Host != "opengent.test" || got.XFF != "203.0.113.7" || got.RealIP != "" || got.Forwarded != "" {
 		t.Fatalf("upstream saw %+v", got)
 	}
 	if rec.Header().Get("Strict-Transport-Security") == "" || rec.Header().Get("X-Frame-Options") != "DENY" {
@@ -97,7 +101,7 @@ func TestAPIProxyResponseHeaderTimeout(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	u, _ := url.Parse(upstream.URL)
-	p := apiProxy(u, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p := apiProxy(u, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	transport := p.Transport.(*http.Transport)
 	transport.ResponseHeaderTimeout = 50 * time.Millisecond
 	t.Cleanup(transport.CloseIdleConnections)
@@ -123,7 +127,7 @@ func TestAPIProxyResponseHeaderTimeoutAllowsSSE(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	u, _ := url.Parse(upstream.URL)
-	p := apiProxy(u, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p := apiProxy(u, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	transport := p.Transport.(*http.Transport)
 	transport.ResponseHeaderTimeout = 50 * time.Millisecond
 	t.Cleanup(transport.CloseIdleConnections)
@@ -280,6 +284,10 @@ func (cancelAuthorizer) AuthorizeToken(ctx context.Context, _, _ string, _ bool)
 }
 
 func (cancelAuthorizer) AuthorizeTicket(ctx context.Context, _, _ string, _ bool) (Route, error) {
+	return Route{}, ctx.Err()
+}
+
+func (cancelAuthorizer) AuthorizePreviewTicket(ctx context.Context, _, _ string, _ int, _ bool) (Route, error) {
 	return Route{}, ctx.Err()
 }
 
@@ -578,5 +586,136 @@ func TestCORSExposesContentAccessHeader(t *testing.T) {
 	}
 	if exposed := rec.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(exposed, "X-OpenGent-Content-Access") {
 		t.Fatalf("Access-Control-Expose-Headers = %q, want X-OpenGent-Content-Access", exposed)
+	}
+}
+
+func TestAPIProxyTrustedProxies(t *testing.T) {
+	_, proxyHost, _ := net.ParseCIDR("163.61.30.153/32")
+	_, proxyNet, _ := net.ParseCIDR("10.0.0.0/8")
+	h, logs := newGateway(t, func(o *Options) {
+		o.TrustedProxies = []*net.IPNet{proxyHost, proxyNet}
+	})
+	cases := []struct {
+		name      string
+		remote    string
+		xff       []string
+		realIP    string
+		forwarded string
+		wantXFF   string
+	}{
+		{
+			name:      "untrusted peer ignores spoofed forwarding headers",
+			remote:    "203.0.113.7:40000",
+			xff:       []string{"1.2.3.4"},
+			realIP:    "5.6.7.8",
+			forwarded: "for=9.9.9.9",
+			wantXFF:   "203.0.113.7",
+		},
+		{
+			name:      "trusted proxy extracts single client IP and strips X-Real-Ip and Forwarded",
+			remote:    "163.61.30.153:54321",
+			xff:       []string{"198.51.100.25"},
+			realIP:    "5.6.7.8",
+			forwarded: "for=9.9.9.9",
+			wantXFF:   "198.51.100.25",
+		},
+		{
+			name:    "trusted proxy ignores spoofed leftmost XFF hop",
+			remote:  "163.61.30.153:54321",
+			xff:     []string{"1.2.3.4, 198.51.100.25"},
+			wantXFF: "198.51.100.25",
+		},
+		{
+			name:    "multi-hop trusted proxy chain skips all trusted hops from right to left",
+			remote:  "10.1.2.3:54321",
+			xff:     []string{"1.2.3.4, 198.51.100.25, 163.61.30.153"},
+			wantXFF: "198.51.100.25",
+		},
+		{
+			name:    "multiple XFF headers use rightmost untrusted hop",
+			remote:  "163.61.30.153:54321",
+			xff:     []string{"1.2.3.4", "198.51.100.26"},
+			wantXFF: "198.51.100.26",
+		},
+		{
+			name:    "malformed rightmost XFF from trusted proxy fails closed to peer IP",
+			remote:  "163.61.30.153:54321",
+			xff:     []string{"198.51.100.25, not-an-ip"},
+			wantXFF: "163.61.30.153",
+		},
+		{
+			name:    "missing XFF from trusted proxy falls back to peer IP",
+			remote:  "163.61.30.153:54321",
+			wantXFF: "163.61.30.153",
+		},
+		{
+			name:    "canonicalizes IPv6 and IPv4-mapped IPv6 addresses",
+			remote:  "163.61.30.153:54321",
+			xff:     []string{"2001:0db8::0001"},
+			wantXFF: "2001:db8::1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logs.Reset()
+			req := httptest.NewRequest(http.MethodGet, "https://opengent.test/api/v1/healthz", nil)
+			req.RemoteAddr = tc.remote
+			for _, v := range tc.xff {
+				req.Header.Add("X-Forwarded-For", v)
+			}
+			if tc.realIP != "" {
+				req.Header.Set("X-Real-Ip", tc.realIP)
+			}
+			if tc.forwarded != "" {
+				req.Header.Set("Forwarded", tc.forwarded)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d", rec.Code)
+			}
+			var got seen
+			if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got.XFF != tc.wantXFF || got.RealIP != "" || got.Forwarded != "" {
+				t.Fatalf("upstream saw XFF=%q RealIP=%q Forwarded=%q, want XFF=%q and empty RealIP/Forwarded",
+					got.XFF, got.RealIP, got.Forwarded, tc.wantXFF)
+			}
+			if !strings.Contains(logs.String(), `"client_ip":"`+tc.wantXFF+`"`) {
+				t.Fatalf("access log missing client_ip=%q: %s", tc.wantXFF, logs.String())
+			}
+		})
+	}
+}
+
+func TestRegistryProxyTrustedProxies(t *testing.T) {
+	var gotXFF, gotRealIP, gotForwarded string
+	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotXFF = r.Header.Get("X-Forwarded-For")
+		gotRealIP = r.Header.Get("X-Real-Ip")
+		gotForwarded = r.Header.Get("Forwarded")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer reg.Close()
+	ru, _ := url.Parse(reg.URL)
+	cp, _ := url.Parse("http://127.0.0.1:1")
+	_, proxyHost, _ := net.ParseCIDR("163.61.30.153/32")
+	h, err := NewHandler(Options{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), ControlPlane: cp, Registry: ru,
+		TrustedProxies: []*net.IPNet{proxyHost},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://platform.test/v2/", nil)
+	req.RemoteAddr = "163.61.30.153:44321"
+	req.Header.Set("X-Forwarded-For", "1.2.3.4, 198.51.100.88")
+	req.Header.Set("X-Real-Ip", "5.6.7.8")
+	req.Header.Set("Forwarded", "for=9.9.9.9")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || gotXFF != "198.51.100.88" || gotRealIP != "" || gotForwarded != "" {
+		t.Fatalf("registry proxy forwarded XFF=%q RealIP=%q Forwarded=%q status=%d", gotXFF, gotRealIP, gotForwarded, rec.Code)
 	}
 }

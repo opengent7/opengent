@@ -21,7 +21,7 @@ Gateway 按 `Host` 分流：
 
 平台 API 的跨域访问：`http.allowed_origins` 中的来源（例如桌面端渲染进程 `t3code://app`）的预检返回 204，响应带 `Access-Control-Allow-Origin`；只允许 Bearer 访问，不返回 `Access-Control-Allow-Credentials`，平台 Cookie 不会随跨域请求发送；其他来源的预检返回 403。Compose 默认的 `allowed_origins` 为平台地址与 `t3code://app`（`OPENGENT_ALLOWED_ORIGINS` 可覆盖）。
 
-转发到控制面时，客户端带来的 `X-Forwarded-*` 被丢弃，由 Gateway 重新设置；控制面只信任 `http.trusted_proxies` 中的 Gateway 地址。到控制面的连接与响应头有超时上限，事件流建立后持续传输。访问日志记录主机、方法、路径、状态、字节数与耗时，不记录查询串。
+转发到控制面与内置镜像仓库时，客户端带来的 `X-Forwarded-*`、`X-Real-Ip` 与 `Forwarded` 会被剥离并由 Gateway 重新设置单跳 `X-Forwarded-For`：未配置 Gateway `http.trusted_proxies`（默认）或直连对端不在白名单内时按直连对端地址重写；直连对端位于 Gateway `http.trusted_proxies` 中时，从右向左提取首个非可信 `X-Forwarded-For` 地址重写，防止客户端伪造左侧转发头。控制面只信任其自身 `http.trusted_proxies` 中的 Gateway 地址。到控制面的连接与响应头有超时上限，事件流建立后持续传输。访问日志记录主机、方法、路径、状态、字节数、耗时、直连对端与解析后的 `client_ip`，不记录查询串。
 
 ## 两层鉴权
 

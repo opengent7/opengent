@@ -79,6 +79,8 @@ gateway:
   pdb:
     enabled: true
     minAvailable: 1
+  # 平台 HTTP 入口前的可信反向代理（Ingress / 负载均衡的 IP 或 CIDR，仅采信其 X-Forwarded-For 并传递给控制面）。
+  trustedProxies: []
   # 可选启用第三方 Magpie 供应商插件（D-134）：切换为 gateway-plugins 镜像、挂载可写 /var/lib/opengent-plugins 并放宽 seccomp 以允许 bwrap 命名空间隔离。
   # 支持 gateway.pluginsEnabled=true（简写）或 gateway.plugins.enabled=true，并可通过 gateway.plugins.seccompProfile 指定自定义 Localhost 配置。
   pluginsEnabled: false

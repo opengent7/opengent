@@ -110,14 +110,18 @@ func writeKeyRateLimited(w http.ResponseWriter, proto wire.Protocol, retry time.
 	wire.WriteError(w, proto, http.StatusTooManyRequests, errs.CodeRateLimited, "too many model requests from this client")
 }
 
-// 对端为可信代理时从右向左取首个不可信 XFF 地址，防止客户端伪造左侧 XFF。
+// 对端为可信代理时从右向左取首个不可信 XFF 地址，防止客户端伪造左侧 XFF；并统一规范化 IP 字符串。
 func clientIP(r *http.Request, trusted []*net.IPNet) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	isTrusted := func(s string) bool {
-		ip := net.ParseIP(strings.TrimSpace(s))
+	host = strings.TrimSpace(host)
+	peerIP := net.ParseIP(host)
+	if peerIP != nil {
+		host = peerIP.String()
+	}
+	isTrusted := func(ip net.IP) bool {
 		if ip == nil {
 			return false
 		}
@@ -128,7 +132,7 @@ func clientIP(r *http.Request, trusted []*net.IPNet) string {
 		}
 		return false
 	}
-	if len(trusted) == 0 || !isTrusted(host) {
+	if len(trusted) == 0 || !isTrusted(peerIP) {
 		return host
 	}
 	var hops []string
@@ -139,16 +143,19 @@ func clientIP(r *http.Request, trusted []*net.IPNet) string {
 			}
 		}
 	}
+	var firstIP net.IP
 	for i := len(hops) - 1; i >= 0; i-- {
-		if net.ParseIP(hops[i]) == nil {
+		ip := net.ParseIP(hops[i])
+		if ip == nil {
 			return host
 		}
-		if !isTrusted(hops[i]) {
-			return hops[i]
+		firstIP = ip
+		if !isTrusted(ip) {
+			return ip.String()
 		}
 	}
-	if len(hops) > 0 {
-		return hops[0]
+	if firstIP != nil {
+		return firstIP.String()
 	}
 	return host
 }

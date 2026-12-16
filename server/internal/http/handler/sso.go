@@ -10,6 +10,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
@@ -101,6 +102,9 @@ func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObjec
 	}
 	res, err := a.SSO.Callback(ctx, req.TenantSlug, code, deref(p.State), deref(p.Error), deref(p.UnderscoreUnderscoreHostOgSso))
 	if err != nil {
+		if errs.From(err).Code == errs.CodeRateLimited {
+			return nil, err
+		}
 		return gen.OidcCallback302Response{Headers: gen.OidcCallback302ResponseHeaders{Location: a.ssoErrorURL(err)}}, nil
 	}
 	if res.FlowVersion == 2 {

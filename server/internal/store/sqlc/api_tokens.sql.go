@@ -155,6 +155,24 @@ func (q *Queries) ListUserApiTokens(ctx context.Context, arg ListUserApiTokensPa
 	return items, nil
 }
 
+const revokeAllUserApiTokens = `-- name: RevokeAllUserApiTokens :execrows
+UPDATE api_tokens SET revoked_at = $1::timestamptz, updated_at = now()
+WHERE user_id = $2 AND revoked_at IS NULL
+`
+
+type RevokeAllUserApiTokensParams struct {
+	Now    pgtype.Timestamptz
+	UserID string
+}
+
+func (q *Queries) RevokeAllUserApiTokens(ctx context.Context, arg RevokeAllUserApiTokensParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeAllUserApiTokens, arg.Now, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const revokeApiToken = `-- name: RevokeApiToken :execrows
 UPDATE api_tokens SET revoked_at = now(), updated_at = now()
 WHERE user_id = $1 AND id = $2 AND revoked_at IS NULL

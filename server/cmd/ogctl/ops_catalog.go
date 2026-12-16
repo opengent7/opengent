@@ -135,6 +135,8 @@ var domainDescriptions = map[opsPlane]map[string]string{
 
 // 须与 server/internal/http/auth.go 的 sessionOnlyOperations 同步。
 var sessionOnlyOps = map[string]bool{
+	"listMySessions":            true,
+	"listMyAPITokens":           true,
 	"createMyAPIToken":          true,
 	"revokeMyAPIToken":          true,
 	"changeMyPassword":          true,
@@ -142,6 +144,7 @@ var sessionOnlyOps = map[string]bool{
 	"revokeMySession":           true,
 	"createNativeAuthorization": true,
 	"connectInstance":           true,
+	"revokeInstanceSessions":    true,
 	"createServiceAccount":      true,
 	"updateServiceAccount":      true,
 	"createServiceAccountKey":   true,
@@ -151,7 +154,16 @@ var sessionOnlyOps = map[string]bool{
 	"denyBreakGlassGrant":       true,
 	"revokeBreakGlassGrant":     true,
 	"connectBreakGlassGrant":    true,
+	"createTenant":              true,
 	"deleteTenant":              true,
+	"updatePlan":                true,
+	"updateSystemSettings":      true,
+	"updateSecretEnvSettings":   true,
+	"updateInstanceLogSettings": true,
+	"updateTenantMember":        true,
+	"putTenantSSO":              true,
+	"testTenantSSO":             true,
+	"setTenantSecurityPolicy":   true,
 	"createMcpConnection":       true,
 	"openInstanceIde":           true,
 	"createGatewayTicket":       true,

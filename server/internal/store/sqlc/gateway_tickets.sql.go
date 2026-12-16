@@ -17,6 +17,8 @@ SET used_at = $1::timestamptz
 WHERE tenant_id = $2
   AND instance_id = $3
   AND token_hash = $4
+  AND purpose = $5
+  AND port = $6
   AND used_at IS NULL
   AND expires_at > $1::timestamptz
 RETURNING instance_id, user_id, session_id
@@ -27,6 +29,8 @@ type ConsumeGatewayTicketParams struct {
 	TenantID   string
 	InstanceID string
 	TokenHash  string
+	Purpose    string
+	Port       int32
 }
 
 type ConsumeGatewayTicketRow struct {
@@ -41,6 +45,8 @@ func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTi
 		arg.TenantID,
 		arg.InstanceID,
 		arg.TokenHash,
+		arg.Purpose,
+		arg.Port,
 	)
 	var i ConsumeGatewayTicketRow
 	err := row.Scan(&i.InstanceID, &i.UserID, &i.SessionID)
@@ -48,8 +54,8 @@ func (q *Queries) ConsumeGatewayTicket(ctx context.Context, arg ConsumeGatewayTi
 }
 
 const createGatewayTicket = `-- name: CreateGatewayTicket :exec
-INSERT INTO gateway_tickets (id, tenant_id, instance_id, user_id, session_id, token_hash, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO gateway_tickets (id, tenant_id, instance_id, user_id, session_id, token_hash, purpose, port, expires_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 `
 
 type CreateGatewayTicketParams struct {
@@ -59,6 +65,8 @@ type CreateGatewayTicketParams struct {
 	UserID     string
 	SessionID  string
 	TokenHash  string
+	Purpose    string
+	Port       int32
 	ExpiresAt  pgtype.Timestamptz
 }
 
@@ -70,6 +78,8 @@ func (q *Queries) CreateGatewayTicket(ctx context.Context, arg CreateGatewayTick
 		arg.UserID,
 		arg.SessionID,
 		arg.TokenHash,
+		arg.Purpose,
+		arg.Port,
 		arg.ExpiresAt,
 	)
 	return err

@@ -64,7 +64,7 @@ func (s *InstanceService) issuePreview(ctx context.Context, instanceID string, p
 		ticketID := ids.New(ids.GatewayTicket)
 		if err := q.CreateGatewayTicket(ctx, sqlc.CreateGatewayTicketParams{
 			ID: ticketID, TenantID: sc.TenantID, InstanceID: inst.ID, UserID: p.UserID, SessionID: id.SessionID,
-			TokenHash: hash, ExpiresAt: ts(out.ExpiresAt),
+			TokenHash: hash, Purpose: GatewayTicketPurposePreview, Port: int32(port), ExpiresAt: ts(out.ExpiresAt), //nolint:gosec // port 已校验 1-65535
 		}); err != nil {
 			return err
 		}

@@ -15,6 +15,10 @@ SELECT count(*) FROM api_tokens WHERE user_id = sqlc.arg('user_id') AND revoked_
 UPDATE api_tokens SET revoked_at = now(), updated_at = now()
 WHERE user_id = $1 AND id = $2 AND revoked_at IS NULL;
 
+-- name: RevokeAllUserApiTokens :execrows
+UPDATE api_tokens SET revoked_at = sqlc.arg('now')::timestamptz, updated_at = now()
+WHERE user_id = sqlc.arg('user_id') AND revoked_at IS NULL;
+
 -- name: GetActiveApiTokenUser :one
 SELECT t.id AS token_id, t.scopes, t.last_used_at, u.id, u.email, u.status, u.is_super_admin, u.must_change_password
 FROM api_tokens t JOIN users u ON u.id = t.user_id

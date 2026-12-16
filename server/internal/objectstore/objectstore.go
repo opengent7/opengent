@@ -207,12 +207,27 @@ func (s *Store) Delete(ctx context.Context, scope Scope, key string) error {
 	return nil
 }
 
+func (s Scope) listPrefix(prefix string) (string, error) {
+	if s.prefix == "" {
+		return "", fmt.Errorf("%w: %s", ErrOutOfScope, prefix)
+	}
+	if prefix == "" || prefix == s.prefix || prefix+"/" == s.prefix {
+		return s.prefix, nil
+	}
+	trimmed := strings.TrimSuffix(prefix, "/")
+	if err := s.check(trimmed); err != nil {
+		return "", err
+	}
+	return trimmed + "/", nil
+}
+
 func (s *Store) List(ctx context.Context, scope Scope, prefix string) ([]ObjectInfo, error) {
-	if err := scope.check(strings.TrimSuffix(prefix, "/")); err != nil {
+	listPrefix, err := scope.listPrefix(prefix)
+	if err != nil {
 		return nil, err
 	}
 	var out []ObjectInfo
-	for obj := range s.cli.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: strings.TrimSuffix(prefix, "/") + "/", Recursive: true}) {
+	for obj := range s.cli.ListObjects(ctx, s.bucket, minio.ListObjectsOptions{Prefix: listPrefix, Recursive: true}) {
 		if obj.Err != nil {
 			return nil, fmt.Errorf("list %s: %w", prefix, obj.Err)
 		}

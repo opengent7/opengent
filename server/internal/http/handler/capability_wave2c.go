@@ -255,6 +255,9 @@ func (a *API) CompleteMcpOAuthCallback(ctx context.Context, req gen.CompleteMcpO
 		deref(req.Params.Error),
 		deref(req.Params.UnderscoreUnderscoreHostOgMcpOauth),
 	)
+	if err != nil && errs.From(err).Code == errs.CodeRateLimited {
+		return nil, err
+	}
 	base := strings.TrimRight(a.PublicURL, "/")
 	path := "/admin"
 	if slug != "" {

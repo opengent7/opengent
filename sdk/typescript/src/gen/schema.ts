@@ -161,8 +161,10 @@ export interface paths {
     put?: never;
     /**
      * 账号密码登录
-     * @description 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-     *     错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+     * @description 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+     *     账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+     *     触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+     *     错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
      */
     post: operations["login"];
     delete?: never;
@@ -278,6 +280,7 @@ export interface paths {
      * 登出
      * @description 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
      *     若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+     *     公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
      */
     post: operations["logout"];
     delete?: never;
@@ -1215,9 +1218,9 @@ export interface paths {
     put?: never;
     /**
      * 验证注册邮箱
-     * @description 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+     * @description 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
      *     （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-     *     错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+     *     错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
      */
     post: operations["verifySignup"];
     delete?: never;
@@ -1758,7 +1761,7 @@ export interface paths {
     put?: never;
     /**
      * 查看邀请
-     * @description 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。
+     * @description 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
      */
     post: operations["previewInvitation"];
     delete?: never;
@@ -3043,9 +3046,11 @@ export interface paths {
     };
     /**
      * SSO 回调
-     * @description 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+     * @description 公开接口，由身份提供方跳转，按来源 IP 限流（超限直接返回 `429 RATE_LIMITED` 与 `Retry-After`，不重定向、不写审计）。
+     *     v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
      *     v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
-     *     失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
+     *     业务失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）；
+     *     未命中有效服务端 state 的匿名失败不写入审计日志。
      */
     get: operations["oidcCallback"];
     put?: never;
@@ -7586,7 +7591,7 @@ export interface paths {
     };
     /**
      * 远程 MCP OAuth 授权回调
-     * @description 公开回调入口，由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。
+     * @description 公开回调入口，按来源 IP 限流（超限返回 `429 RATE_LIMITED` 与 `Retry-After`），由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。
      */
     get: operations["completeMcpOAuthCallback"];
     put?: never;
@@ -9388,8 +9393,8 @@ export interface paths {
      *     以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
      *     `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
      *     （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
-     *     `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
-     *     过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+     *     `denied`）。构建推送令牌由平台内部签发，不经此接口。按来源 IP 总频次、来源 IP 鉴权失败次数与凭据鉴权失败次数限流。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+     *     过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）、`UNAVAILABLE`（未启用内置仓库）。
      */
     get: operations["issueRegistryToken"];
     put?: never;
@@ -21417,6 +21422,7 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
     };
   };
   getMe: {
@@ -23388,6 +23394,7 @@ export interface operations {
       400: components["responses"]["Error"];
       403: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      429: components["responses"]["Error"];
     };
   };
   getSignupOptions: {
@@ -24720,6 +24727,7 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       410: components["responses"]["Error"];
+      429: components["responses"]["Error"];
     };
   };
   acceptInvitation: {
@@ -27809,6 +27817,7 @@ export interface operations {
         };
         content?: never;
       };
+      429: components["responses"]["Error"];
     };
   };
   listTargets: {
@@ -38280,6 +38289,7 @@ export interface operations {
         };
         content?: never;
       };
+      429: components["responses"]["Error"];
     };
   };
   listInstructions: {
@@ -43122,6 +43132,7 @@ export interface operations {
       };
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
+      429: components["responses"]["Error"];
       503: components["responses"]["Error"];
     };
   };

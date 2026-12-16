@@ -109,11 +109,13 @@ func validOIDCVerificationToken(token string) bool {
 }
 
 func (s *SSOService) OIDCVerificationInfo(ctx context.Context, token string) (*OIDCVerificationInfo, error) {
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("sso:verify-info:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
+	}
 	if !validOIDCVerificationToken(token) {
 		return nil, invalidOIDCVerification()
-	}
-	if ok, _ := s.limiter.Allow("sso:verify-info:" + clientinfo.From(ctx).IP); !ok {
-		return nil, errs.New(errs.CodeRateLimited, "too many verification attempts")
 	}
 	var out *OIDCVerificationInfo
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -160,11 +162,13 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 			Params: map[string]any{"code": errs.From(retErr).Code},
 		})
 	}()
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("sso:verify:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
+	}
 	if !validOIDCVerificationToken(token) {
 		return nil, invalidOIDCVerification()
-	}
-	if ok, _ := s.limiter.Allow("sso:verify:" + clientinfo.From(ctx).IP); !ok {
-		return nil, errs.New(errs.CodeRateLimited, "too many verification attempts")
 	}
 	var user sqlc.User
 	var tenant sqlc.Tenant

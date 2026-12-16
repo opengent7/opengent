@@ -72,6 +72,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		return err
 	}
 	defer func() { _ = owners.Close() }()
+	limiters := ratelimit.NewFactoryFromCache(owners, "", clk, logger.With("component", "ratelimit"))
 	self := cfg.Tunnel.ControlAdvertiseAddr
 	instances := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger.With("component", "instance-tunnel"))
 	instances.SetEgressSync(queue.EnqueueEgressSyncNow)
@@ -120,7 +121,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		if !box.Configured() {
 			return errors.New("the credential proxy requires secrets.master_key")
 		}
-		proxy, err := newCredentialProxyWithDeps(cfg, db, ca, box, instances, clk, logger.With("component", "credential-proxy"))
+		proxy, err := newCredentialProxyWithDeps(cfg, db, ca, box, instances, clk, limiters, logger.With("component", "credential-proxy"))
 		if err != nil {
 			return err
 		}
@@ -159,7 +160,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 	}
 	var httpErr <-chan error
 	if cfg.HTTP.Addr != "" {
-		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy, Queue: queue, Translator: tr}, logger)
+		h, err := GatewayHandler(cfg, GatewayDeps{DB: db, Hub: nodes, CA: ca, ModelProxy: modelProxy, Queue: queue, Translator: tr, RateLimiters: limiters}, logger)
 		if err != nil {
 			return err
 		}
@@ -244,6 +245,7 @@ type GatewayDeps struct {
 	ModelProxy                   *gateway.CredentialProxy
 	Queue                        *lifecycle.Queue
 	Translator                   *i18n.Translator
+	RateLimiters                 *ratelimit.Factory
 }
 
 func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) (http.Handler, error) {
@@ -267,13 +269,20 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		EnvDomain: cfg.HTTP.EnvDomain, EnvScheme: cfg.HTTP.PublicScheme, EnvPort: cfg.HTTP.EnvPort,
 		AllowedOrigins: cfg.HTTP.AllowedOrigins, DownloadsDir: cfg.HTTP.DownloadsDir,
 	}
+	for _, p := range cfg.HTTP.TrustedProxies {
+		n, err := config.ParseIPOrCIDR(p)
+		if err != nil {
+			return nil, fmt.Errorf("http.trusted_proxies: %w", err)
+		}
+		opts.TrustedProxies = append(opts.TrustedProxies, n)
+	}
 	if cfg.ModelGateway.PublicURL != "" && deps.ModelProxy != nil && deps.DB != nil {
 		u, err := url.Parse(cfg.ModelGateway.PublicURL)
 		if err != nil {
 			return nil, fmt.Errorf("model_gateway.public_url: %w", err)
 		}
 		opts.ModelKeyHost = u.Hostname()
-		if opts.ModelKeys, err = NewModelKeyEntry(cfg.ModelGateway, deps.ModelProxy, deps.DB, clock.Real{}, logger.With("component", "model-key-entry")); err != nil {
+		if opts.ModelKeys, err = newModelKeyEntryWithLimiters(cfg.ModelGateway, deps.ModelProxy, deps.DB, clock.Real{}, deps.RateLimiters, logger.With("component", "model-key-entry")); err != nil {
 			return nil, err
 		}
 	}
@@ -377,6 +386,10 @@ func (a accessAuthorizer) AuthorizeTicket(ctx context.Context, ticket, instanceI
 	return toRoute(a.s.AuthorizeTicket(ctx, ticket, instanceID, wake))
 }
 
+func (a accessAuthorizer) AuthorizePreviewTicket(ctx context.Context, ticket, instanceID string, port int, wake bool) (gateway.Route, error) {
+	return toRoute(a.s.AuthorizePreviewTicket(ctx, ticket, instanceID, port, wake))
+}
+
 func (a accessAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (gateway.Route, error) {
 	return toRoute(a.s.AuthorizeSession(ctx, userID, sessionID, instanceID, wake))
 }
@@ -449,19 +462,29 @@ func ServeCredentials(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cloc
 }
 
 func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, logger *slog.Logger) (http.Handler, error) {
+	return newModelKeyEntryWithLimiters(mg, proxy, db, clk, nil, logger)
+}
+
+func newModelKeyEntryWithLimiters(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, limiters *ratelimit.Factory, logger *slog.Logger) (http.Handler, error) {
 	if proxy == nil || proxy.ModelGateway == nil {
 		return http.NotFoundHandler(), nil
 	}
+	newLimiter := func(ns string, limit int, period time.Duration) ratelimit.Limiter {
+		if limiters != nil {
+			return limiters.New(ns, limit, period)
+		}
+		return ratelimit.NewMemory(limit, period, clk)
+	}
 	keyProxy := proxy.Clone()
-	keyProxy.Limiter = ratelimit.NewMemory(credentialRateLimit, time.Minute, clk)
+	keyProxy.Limiter = newLimiter("gw:model-key", credentialRateLimit, time.Minute)
 	keyProxy.Logger = logger
 	keys := service.NewModelVirtualKeyAuthService(db, clk, logger).WithAudit(audit.NewRecorder(clk))
 	entry := &gateway.ModelKeyEntry{Proxy: keyProxy, Keys: keys}
 	if mg.PublicIPRateLimit > 0 {
-		entry.IPLimiter = ratelimit.NewMemory(mg.PublicIPRateLimit, time.Minute, clk)
+		entry.IPLimiter = newLimiter("gw:model-key:ip", mg.PublicIPRateLimit, time.Minute)
 	}
 	if mg.PublicAuthFailureLimit > 0 {
-		entry.Failures = ratelimit.NewMemory(mg.PublicAuthFailureLimit, time.Minute, clk)
+		entry.Failures = newLimiter("gw:model-key:fail", mg.PublicAuthFailureLimit, time.Minute)
 	}
 	for _, p := range mg.TrustedProxies {
 		n, err := config.ParseIPOrCIDR(p)
@@ -489,10 +512,10 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 		return nil, errors.New("the credential proxy requires secrets.master_key")
 	}
 	renewer := service.NewInstanceTunnelService(db, clk, service.InstallInfo{}, logger)
-	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, logger)
+	return newCredentialProxyWithDeps(cfg, db, ca, box, renewer, clk, nil, logger)
 }
 
-func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA, box *secret.Box, renewer *service.InstanceTunnelService, clk clock.Clock, logger *slog.Logger) (*gateway.CredentialProxy, error) {
+func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA, box *secret.Box, renewer *service.InstanceTunnelService, clk clock.Clock, limiters *ratelimit.Factory, logger *slog.Logger) (*gateway.CredentialProxy, error) {
 	if ca == nil {
 		return nil, errors.New("the credential proxy requires the platform CA (tunnel.ca_cert_file / tunnel.ca_key_file)")
 	}
@@ -517,16 +540,23 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 	}
 	blockPrivateUpstreams := cfg.ModelGateway.BlockPrivateUpstreams
 	upstreamGuardOpts := egress.GuardOptions{
+		BlockLoopback:       cfg.Mode == config.ModeProduction,
 		BlockDNSLoopback:    true,
 		BlockPrivate:        blockPrivateUpstreams,
 		AllowedPrivateCIDRs: allowedPrivateCIDRs,
 		AllowedPrivateHosts: allowedPrivateHosts,
 	}
+	var credLimiter gateway.RateLimiter
+	if limiters != nil {
+		credLimiter = limiters.New("gw:credential", credentialRateLimit, time.Minute)
+	} else {
+		credLimiter = ratelimit.NewMemory(credentialRateLimit, time.Minute, clk)
+	}
 	proxy := &gateway.CredentialProxy{
 		Resolver: creds,
 		Renewer:  renewer,
 		CA:       ca, CertTTL: cfg.Tunnel.NodeCertTTL,
-		Limiter:        ratelimit.NewMemory(credentialRateLimit, time.Minute, clk),
+		Limiter:        credLimiter,
 		Transport:      egress.GuardTransportWithOptions(nil, nil, upstreamGuardOpts),
 		Logger:         logger,
 		Usage:          llmUsage,

@@ -19,7 +19,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
   --set tunnel.serverName=tunnel.example.com
 ```
 
-- **HTTP 入口**：平台域名与实例泛域名（`*.{envDomain}`）都指向 Service `<release>-gateway`。可用 `ingress.enabled` + `ingress.hosts`，或把 `service.http.type` 设为 LoadBalancer；TLS 在 Ingress 终止时 `envScheme` 仍为 `https`。实例地址不带端口（Chart 固定 `OPENGENT_HTTP__ENV_PORT=0`），对外入口必须是 `envScheme` 的默认端口（80 / 443）；`service.http.port` 改成其他端口时平台页面可用，但进不了实例。
+- **HTTP 入口**：平台域名与实例泛域名（`*.{envDomain}`）都指向 Service `<release>-gateway`。可用 `ingress.enabled` + `ingress.hosts`，或把 `service.http.type` 设为 LoadBalancer；TLS 在 Ingress 终止时 `envScheme` 仍为 `https`。位于 Ingress / 负载均衡之后并需要控制面审计与认证限流按真实客户端 IP 计数时，将上游代理网段配置到 `gateway.trustedProxies`（注入 `OPENGENT_HTTP__TRUSTED_PROXIES`；若开启实例外推理入口，一并配置 `modelGateway.trustedProxies`）。实例地址不带端口（Chart 固定 `OPENGENT_HTTP__ENV_PORT=0`），对外入口必须是 `envScheme` 的默认端口（80 / 443）；`service.http.port` 改成其他端口时平台页面可用，但进不了实例。
 - **节点接入**：注册（8443，`<release>-enroll`，指向 server）与隧道（8444，`<release>-hub`，指向 Gateway）是 TCP，默认 `service.tunnel.type=LoadBalancer`；节点访问到的地址写入 `tunnel.enrollPublicAddr` / `tunnel.hubPublicAddr`，`tunnel.serverName` 为节点校验的证书名。
 - **数据库**：默认带一个单实例 PostgreSQL（`postgresql.enabled`，默认 `postgres:18-alpine`，PVC 挂载 `/var/lib/postgresql` 并使用镜像内置的版本化 `PGDATA=/var/lib/postgresql/18/docker`；已有自带 PostgreSQL 16 PVC 升级大版本前需先 `pg_dump` 导出并在新卷恢复，或迁往外部库）；生产建议外部高可用 PostgreSQL ≥ 15，设置 `database.url`（或放进 `secrets.existingSecret` 的 `database-url`）。server 启动时迁移，迁移由 PostgreSQL advisory lock 串行化，`server.replicas` 可以大于 1；server 与 Gateway 的 initContainer 分别等待数据库可连接、迁移创建应用角色，避免启动顺序导致的重启。生产模式下 server 与 Gateway 都要求 `database.app_role` 非空（默认 `opengent_app`，连接池切换为无登录权限角色以受 PostgreSQL RLS 约束），设为空会拒绝启动。
 - **对象存储**：`objectstore.endpoint` 指向任意 S3 兼容服务（D-047），或 `objectstore.silo.enabled` 启用自带的 PGSTY Silo（AGPL-3.0，独立服务，D-049）。控制面（快照）与 Gateway（桌面端更新源）使用同一组配置。
@@ -56,7 +56,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 
 ## Gateway 多副本
 
-`gateway.replicas` 大于 1 时必须配置 Redis 协议的缓存（Chart 在未配置时直接失败）：`redis.url`、`redis.existingSecret`（键 `redis-url`），或 `redis.bundled.enabled=true` 启用自带的 Valkey（BSD 许可的 Redis 分支，单实例、不持久化，密码由 Chart 生成）。
+`gateway.replicas` 大于 1 时必须配置 Redis 协议的缓存（Chart 在未配置时直接失败）：`redis.url`、`redis.existingSecret`（键 `redis-url`），或 `redis.bundled.enabled=true` 启用自带的 Valkey（BSD 许可的 Redis 分支，单实例、不持久化，密码由 Chart 生成）。启用 Redis 时，Chart 同时向 `server` 与 `gateway` 注入 `OPENGENT_CACHE__DRIVER=redis` 与 `OPENGENT_CACHE__REDIS_URL`，用于 Gateway 隧道归属表以及多副本控制面 / Gateway 共享认证与公开接口限流。
 
 - 节点（Node Agent、Operator）经 `<release>-hub` 连到任一副本；该副本把"节点 → 本副本 Pod 地址:8445"写入 Redis（45 秒有效、每 15 秒续期，会话结束时只删除自己写入的记录）。
 - 控制面经 `<release>-gateway-control`、用户经 HTTP 入口到达任一副本；节点不在本副本时，按归属记录以平台组件证书转发到持有隧道的副本（转发请求带标记，接收方只在本地处理，不会循环转发）。

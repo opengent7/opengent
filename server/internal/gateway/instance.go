@@ -49,6 +49,7 @@ type Credentials struct {
 type Authorizer interface {
 	AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (Route, error)
 	AuthorizeTicket(ctx context.Context, ticket, instanceID string, wake bool) (Route, error)
+	AuthorizePreviewTicket(ctx context.Context, ticket, instanceID string, port int, wake bool) (Route, error)
 	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (Route, error)
 	// 重验已建立连接，不得触发实例唤醒等副作用。
 	ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)

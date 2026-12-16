@@ -1,8 +1,8 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐个人 write Token `/mcp` 例外、审计员/项目管理员菜单权限与被动 409/D-129 链接）
-> 关联代码：`server/internal/authz/`、`server/internal/audit/`、`server/internal/gateway/`、`server/internal/http/`、`server/internal/service/`、`admin-web/src/features/access/`
+> 最后核对：2026-12-15（收口 AUTH-01 登录反枚举与 `(IP, 邮箱)` 锁定、AUTH-02 全公开认证接口限流与 OIDC 回调匿名审计防刷写）
+> 关联代码：`server/internal/authz/`、`server/internal/audit/`、`server/internal/gateway/`、`server/internal/http/`、`server/internal/service/`、`server/internal/ratelimit/`、`admin-web/src/features/access/`
 
 需求来源为 PRD §3.2、§6.7、§6.8；安全红线见仓库根目录 `AGENTS.md`「Non-Enforceable Security & Isolation Red Lines」，可配置治理开关边界见 [spec-opt-in-switches.md](spec-opt-in-switches.md)。Gateway 上的实例访问鉴权见 [arch-gateway-auth.md](arch-gateway-auth.md)。
 
@@ -75,7 +75,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 
 租户管理员通过 DNS TXT 证明邮箱域名所有权，管理权限复用 `SSOManage`。未验证域名不能开启登录策略；同一域名可以有多个待验证声明，但只能由一个租户验证成功。域名按完整名称匹配，不把子域名自动视为已验证。
 
-公开登录路由按邮箱域名返回启用中的租户 SSO 入口，按客户端 IP 限流。开启 `require_sso` 需租户 SSO 已启用；密码登录返回 `SSO_REQUIRED` 和 `tenant_slug`，超级管理员豁免，既有账号锁定仍优先。SSO 被禁用或租户不再有效时，不提供公开登录路由；已经生效的强制 SSO 标志仍阻止密码登录，需管理员显式关闭或删除域名。
+公开登录路由按邮箱域名返回启用中的租户 SSO 入口，按客户端 IP 限流。开启 `require_sso` 需租户 SSO 已启用；密码登录在锁定检查之前返回 `SSO_REQUIRED` 和 `tenant_slug`（对不存在邮箱与已锁定账号一致，超级管理员豁免）。SSO 被禁用或租户不再有效时，不提供公开登录路由；已经生效的强制 SSO 标志仍阻止密码登录，需管理员显式关闭或删除域名。
 
 开启 `auto_join` 后，仅当本租户已验证该邮箱域名、IdP 邮箱声明有效且平台中没有该邮箱账号时，首次 SSO 登录可以直接创建账号、绑定身份并同步成员关系，无需验证邮件。已有平台账号仍须独立邮件确认，租户控制的 IdP 不能凭邮箱声明接管已有账号。自动加入的身份、成员关系、会话和 `autoJoinTenantDomain` 审计在同一事务内提交。
 
@@ -84,8 +84,8 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 - 成员在 `/me/api-tokens` 创建个人 Token（`ogt_` 前缀），明文只在创建响应中出现一次；平台只保存哈希，列表只返回前缀与末 4 位。
 - 个人 Token 与服务账号 Key 的创建响应不进入幂等缓存，已有缓存也不会被重放。重复请求会重新执行并生成新凭据，客户端不得自动重试这些创建接口。
 - scope 只有 `read`、`write` 两种：只有 `read` 时写操作返回 `403`。权限不超过本人角色，判定规则与登录会话相同。
-- 过期时间必填，范围 1–365 天；每人最多 50 个有效 Token。过期、吊销或用户停用后返回 `401`。
-- Token 不能管理 Token 与会话，也不能改密码、登出或签发桌面端授权（`sessionOnlyOperations`），这些操作必须使用登录会话。
+- 过期时间必填，范围 1–365 天；每人最多 50 个有效 Token。过期、吊销或用户停用后返回 `401`；用户修改密码时同时吊销本账号全部有效个人 API Token。
+- Token 不能管理或查看本人 Token 与会话，也不能改密码、登出、签发桌面端授权、变更租户成员角色、配置租户 SSO/安全策略或修改平台全局设置/套餐/创建删除租户（`sessionOnlyOperations`），这些操作必须使用登录会话。
 - Token 访问实例的边界（仅一处显式例外）：
   - **常规交互与会话入口一律拒绝**：Gateway 普通实例入口只接受登录会话的 Access Token / `og_gw`；`:connect`、`:mcp-connection`、`:open-ide`、签发 Gateway 票据（`/gateway-tickets`）、端口预览（`/previews`）与 `/api/opengent/mcp-client-session` 兑换都只接受登录会话，以个人 API Token 调用返回 `403`（在 Gateway `/api/opengent/mcp-client-session` 返回 `401`）。
   - **外部 MCP 端点例外（`/{instance}` 域名下 `/mcp`）**：当租户开启 `allow_mcp_endpoint=true` 且 Runtime 支持 `mcp_assertion` 时，实例所有者可使用具备 `write` scope 的个人 API Token（`ogt_`）调用本实例的 `/mcp` JSON-RPC 端点（禁止 WebSocket 升级，禁止受控访问/只读分享持有人，禁止服务账号 Key，禁止只读 Token）。
@@ -139,7 +139,13 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 ## 审计
 
 - 每个成功的写操作在业务事务内写一条审计，动作名为 OpenAPI 的 `operationId`；失败由中间件补记（`result = failure`；`/me` 下针对当前用户的写接口自动以操作者用户 ID 作为 `resource_id`）。成功的写操作没有审计时记错误日志，集成测试据此失败。
-- 公开或高频认证边界的防刷写规则：公开的接受邀请（`POST /invitations:accept`）先按来源 IP 限流，并在校验邀请令牌有效且需要新建本地账号后才执行 Argon2id 哈希，无效令牌的匿名失败不写审计；桌面端原生令牌兑换（`POST /auth/native/token`）只对可归属的已知授权码记录成功或失败审计，未知授权码、格式错误与限流拒绝不写审计；修改密码（`PUT /me/password`）先检查账号锁定并按用户 ID 限流（沿用 `auth.login_rate_limit`），当前密码错误计入锁定计数并记录审计，而 `ACCOUNT_LOCKED` 与 `RATE_LIMITED` 短路拒绝（含幂等重放）不再重复写入失败审计。
+- 公开或高频认证边界的防刷写规则：
+  - 账号密码登录（`POST /auth/login`）采用三层防护（来源 IP 限流、`(IP, 归一化邮箱)` 失败锁定与全局归一化邮箱失败上限），不存在邮箱、密码错误及锁定期间均走等时长 Argon2id（`VerifyDummy`）并统一返回 `401 INVALID_CREDENTIALS`，不暴露 `ACCOUNT_LOCKED` 或 `Retry-After`，消除账号枚举与单 IP 定向锁定 DoS；
+  - 公开的查看邀请（`POST /invitations:preview`）与接受邀请（`POST /invitations:accept`）均先按来源 IP 限流（预览另按令牌失败次数限流），接受邀请在校验邀请令牌有效且需要新建本地账号后才执行 Argon2id 哈希，无效令牌的匿名失败不写审计；
+  - 公开 OIDC 回调（`GET /auth/oidc/{tenant_slug}/callback`）、两段完成（`POST /auth/oidc:complete`）、邮箱验证（`POST /auth/oidc:verification-info` / `POST /auth/oidc:verify`）、注册验证（`POST /auth/signup:verify`）、远程 MCP OAuth 回调（`GET /mcp-oauth/callback`）、登出（`POST /auth/logout`）与镜像仓库令牌签发（`GET /registry/token`，含每 IP 总限流与每 IP / 每凭据鉴权失败限流）均实施限流并返回 `429 RATE_LIMITED` + `Retry-After`；其中 OIDC 回调与完成接口仅对命中真实服务端 state / 待完成记录的可归属失败写入审计，未命中 state 的匿名失败不写 `audit_logs`；
+  - 桌面端原生令牌兑换（`POST /auth/native/token`）只对可归属的已知授权码记录成功或失败审计，未知授权码、格式错误与限流拒绝不写审计；
+  - 修改密码（`PUT /me/password`）先检查账号锁定并按用户 ID 限流（沿用 `auth.login_rate_limit`），当前密码错误计入数据库锁定计数并记录审计，锁定期间返回 `403 ACCOUNT_LOCKED`，而 `ACCOUNT_LOCKED` 与 `RATE_LIMITED` 短路拒绝（含幂等重放）不再重复写入失败审计；
+  - 多副本控制面与 Gateway 可经 `cache.driver=redis` 共用 Redis / Valkey 原子限流窗口（瞬断自动降级为本地内存窗口）。
 - 敏感读与系统动作也写审计：`:connect`（只记配对 ID）、实例启动时使用模型供应商 Key（`useModelProviderKeys`）与绑定的密钥（`useInstanceSecrets`，含因不再可用而跳过的密钥）、宽限期到期清除实例（`purgeInstance`，主体为系统）、Idempotency-Key 重放。
 - `audit_logs` 只追加：迁移撤销了应用角色的 UPDATE / DELETE 权限。
 - 查询：`GET /audit-logs` 返回当前租户的记录（时间范围、操作者、动作、资源类型 / ID、结果筛选，按时间倒序游标分页）；`GET /platform/audit-logs` 只允许超级管理员，可按租户筛选，不属于任何租户的记录（如登录失败）只在这里可见。超级管理员的查询本身写审计：以租户视图查询记为 `listAuditLogs`，跨租户查询记为 `listPlatformAuditLogs`（筛选了租户时记在该租户下，该租户管理员可见）；即使同时是该租户的管理员，审计角色仍为 `super_admin`，查询仍被记录。普通租户管理员与审计员的查询不写审计。

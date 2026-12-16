@@ -1257,6 +1257,7 @@ type Querier interface {
 	ReviewCustomImageRevision(ctx context.Context, arg ReviewCustomImageRevisionParams) (CustomImageRevision, error)
 	RevisionVerified(ctx context.Context, arg RevisionVerifiedParams) (bool, error)
 	RevokeActivePluginEvalApprovalsForPlugin(ctx context.Context, arg RevokeActivePluginEvalApprovalsForPluginParams) ([]PluginEvalApproval, error)
+	RevokeAllUserApiTokens(ctx context.Context, arg RevokeAllUserApiTokensParams) (int64, error)
 	RevokeApiToken(ctx context.Context, arg RevokeApiTokenParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) error
 	RevokeAuthSessionFamily(ctx context.Context, arg RevokeAuthSessionFamilyParams) (int64, error)

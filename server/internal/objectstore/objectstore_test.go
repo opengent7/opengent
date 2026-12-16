@@ -58,6 +58,32 @@ func TestKeysCannotEscapeTheirScope(t *testing.T) {
 	}
 }
 
+func TestScopeListPrefix(t *testing.T) {
+	a, _ := TenantScope(tenantA)
+	wantRoot := "tenants/" + tenantA + "/"
+	for _, in := range []string{"", wantRoot, "tenants/" + tenantA} {
+		got, err := a.listPrefix(in)
+		if err != nil || got != wantRoot {
+			t.Fatalf("listPrefix(%q) = %q, %v; want %q", in, got, err, wantRoot)
+		}
+	}
+	sub, _ := a.Key("instances", "ins_01")
+	if got, err := a.listPrefix(sub); err != nil || got != sub+"/" {
+		t.Fatalf("listPrefix(%q) = %q, %v; want %q", sub, got, err, sub+"/")
+	}
+	for _, bad := range []string{
+		"tenants/" + tenantB, "tenants/" + tenantB + "/", "tenants/" + tenantB + "/x",
+		"tenants/" + tenantA + "/../" + tenantB, "platform/",
+	} {
+		if got, err := a.listPrefix(bad); err == nil {
+			t.Fatalf("listPrefix(%q) unexpectedly succeeded with %q", bad, got)
+		}
+	}
+	if _, err := (Scope{}).listPrefix(""); !errors.Is(err, ErrOutOfScope) {
+		t.Fatalf("zero scope listPrefix(\"\") = %v, want ErrOutOfScope", err)
+	}
+}
+
 func TestNewValidatesConfig(t *testing.T) {
 	if _, err := New(Config{Endpoint: "minio:9000"}); err == nil {
 		t.Fatal("missing bucket accepted")

@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/opengent7/opengent/server/internal/egress"
+	egresspolicy "github.com/opengent7/opengent/server/internal/egress/policy"
 	"github.com/opengent7/opengent/server/internal/secret"
 )
 
@@ -94,7 +95,7 @@ type Parsed struct {
 	Insecure   bool
 }
 
-func validateAPIServerURL(raw, field string, checkMaxChars bool) error {
+func validateAPIServerURL(raw, field string, checkMaxChars, blockLoopback bool) error {
 	if checkMaxChars && utf8.RuneCountInString(raw) > MaxAPIServerChars {
 		return fieldErr(field, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
 	}
@@ -106,15 +107,27 @@ func validateAPIServerURL(raw, field string, checkMaxChars bool) error {
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return fieldErr(field, fmt.Errorf("%w: the API server address must not contain user information, query parameters, or fragments", ErrInvalidCredential))
 	}
-	// 禁止云元数据与链路本地地址（连接时再按解析地址防 DNS 重绑定）；允许自建集群使用私有地址。
+	// 禁止云元数据与链路本地地址（连接时再按解析地址防 DNS 重绑定）；允许自建集群使用私有地址，生产模式禁止控制面本机回环。
 	if err := egress.CheckURL(u); err != nil {
 		return fieldErr(field, fmt.Errorf("%w: the API server must not be a cloud metadata or link-local address: %w", ErrInvalidCredential, err))
+	}
+	if blockLoopback && egresspolicy.IsLoopbackHost(u.Hostname()) {
+		return fieldErr(field, fmt.Errorf("%w: the API server must not be a loopback address: %w", ErrInvalidCredential, egress.ErrForbiddenDestination))
 	}
 	return nil
 }
 
+type ParseOptions struct {
+	AllowInsecure bool
+	BlockLoopback bool
+}
+
 // 仅接受 Token 认证，拒绝 exec 插件/auth provider/客户端证书（防控制面命令执行或读本机文件）。
 func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
+	return ParseWithOptions(c, ParseOptions{AllowInsecure: allowInsecure})
+}
+
+func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 	var cfg *rest.Config
 	serverField := "api_server"
 	switch c.Kind {
@@ -157,7 +170,7 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 			return nil, fieldErr(serverField, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
 		}
 		cluster.Server = strings.TrimSpace(cluster.Server)
-		if err := validateAPIServerURL(cluster.Server, serverField, true); err != nil {
+		if err := validateAPIServerURL(cluster.Server, serverField, true, opts.BlockLoopback); err != nil {
 			return nil, err
 		}
 		cfg, err = clientcmd.NewNonInteractiveClientConfig(*raw, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
@@ -195,16 +208,17 @@ func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 		return nil, fieldErr("kind", fmt.Errorf("%w: kind must be kubeconfig or token", ErrInvalidCredential))
 	}
 	// 原始输入的字符长度已在各分支按 OpenAPI maxLength 核验完毕；这里再对规范化后的 cfg.Host 复核协议、禁止 query/fragment 与出站地址。
-	if err := validateAPIServerURL(cfg.Host, serverField, false); err != nil {
+	if err := validateAPIServerURL(cfg.Host, serverField, false, opts.BlockLoopback); err != nil {
 		return nil, err
 	}
-	if cfg.Insecure && !allowInsecure {
+	if cfg.Insecure && !opts.AllowInsecure {
 		return nil, fieldErr("insecure_skip_tls_verify", ErrInsecureCredential)
 	}
 	// 显式禁环境代理（client-go 中 Proxy=nil 会回退 ProxyFromEnvironment），保证 GuardedDialer 始终核验最终目标地址。
 	cfg.Proxy = noProxy
 	cfg.Dial = (&egress.GuardedDialer{
 		Dialer:           net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second},
+		BlockLoopback:    opts.BlockLoopback,
 		BlockDNSLoopback: true,
 	}).DialContext
 	// 禁止 3xx 自动重定向，防止 Bearer Token 被转发至第三方或降级地址。

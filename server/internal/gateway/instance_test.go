@@ -26,6 +26,10 @@ func (*reauthOnlyAuthorizer) AuthorizeTicket(context.Context, string, string, bo
 	return Route{}, nil
 }
 
+func (*reauthOnlyAuthorizer) AuthorizePreviewTicket(context.Context, string, string, int, bool) (Route, error) {
+	return Route{}, nil
+}
+
 func (a *reauthOnlyAuthorizer) AuthorizeSession(context.Context, string, string, string, bool) (Route, error) {
 	a.authorizeCalls.Add(1)
 	return Route{}, nil

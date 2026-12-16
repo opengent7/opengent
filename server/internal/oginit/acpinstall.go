@@ -25,6 +25,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/egress"
+	egresspolicy "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
 // 安装到持久卷并保留 current/previous；npm 验 sha512 且 --ignore-scripts，binary 验 sha256，失败不阻断 T3。
@@ -515,12 +518,35 @@ func fileDigest(p string, h hash.Hash, limit int64) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
-var defaultACPHTTPClient = &http.Client{Transport: &http.Transport{
-	Proxy:                 http.ProxyFromEnvironment,
-	DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-	TLSHandshakeTimeout:   10 * time.Second,
-	ResponseHeaderTimeout: 15 * time.Second,
-}}
+var defaultACPHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&egress.GuardedDialer{
+			Dialer:           net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
+			BlockLoopback:    true,
+			BlockDNSLoopback: true,
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	},
+	CheckRedirect: checkACPDownloadRedirect,
+}
+
+func checkACPDownloadRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") {
+		return fmt.Errorf("%w: redirect target must use https", egress.ErrForbiddenDestination)
+	}
+	if err := egress.CheckURL(req.URL); err != nil {
+		return err
+	}
+	if egresspolicy.IsLoopbackHost(req.URL.Hostname()) {
+		return fmt.Errorf("%w: redirect to loopback address is not allowed", egress.ErrForbiddenDestination)
+	}
+	return nil
+}
 
 func (i *ACPInstaller) client() *http.Client {
 	if i.HTTP != nil {

@@ -118,6 +118,16 @@ spec:
             {{- include "opengent.modelGatewayEnv" (dict "root" . "full" false) | nindent 12 }}
             {{- include "opengent.registryEnv" . | nindent 12 }}
             {{- include "opengent.runtimeEnv" . | nindent 12 }}
+            {{- if include "opengent.redisEnabled" . }}
+            # 与 Gateway 共用 Redis/Valkey，保障多副本认证与公开接口限流一致。
+            - name: OPENGENT_CACHE__DRIVER
+              value: redis
+            - name: OPENGENT_CACHE__REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "opengent.redisSecretName" . }}
+                  key: redis-url
+            {{- end }}
           ports:
             - name: api
               containerPort: 8081

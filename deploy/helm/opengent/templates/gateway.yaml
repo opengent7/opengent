@@ -82,6 +82,10 @@ spec:
               value: "0"
             - name: OPENGENT_HTTP__ALLOWED_ORIGINS
               value: {{ join "," (.Values.allowedOrigins | default (list .Values.publicURL "t3code://app")) | quote }}
+            {{- with .Values.gateway.trustedProxies }}
+            - name: OPENGENT_HTTP__TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             - name: OPENGENT_HTTP__INSTALL_DIR
               value: /opt/opengent/install
             - name: OPENGENT_HTTP__DOWNLOADS_DIR

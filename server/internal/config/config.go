@@ -72,6 +72,8 @@ type Server struct {
 	Capabilities CapabilitiesConfig `koanf:"capabilities"`
 	// Telemetry 是平台级元数据遥测导出配置（D-105 修订，OTLP/HTTP JSON）。
 	Telemetry TelemetryConfig `koanf:"telemetry"`
+	// Cache 是缓存与跨副本限流后端配置；单副本默认 memory，多副本建议设为 redis（与 Gateway 共用 Valkey/Redis）。
+	Cache Cache `koanf:"cache"`
 }
 
 // TelemetryConfig 是平台级遥测导出配置。
@@ -242,6 +244,10 @@ type Registry struct {
 	// RobotTTL 是机器人凭据的有效期（默认 60 天）；剩余不足 RobotRotateBefore（默认 30 天）时下次下发前轮换。
 	RobotTTL          time.Duration `koanf:"robot_ttl"`
 	RobotRotateBefore time.Duration `koanf:"robot_rotate_before"`
+	// TokenRateLimit 是 GET /api/v1/registry/token 每个来源 IP 每分钟的总请求上限（默认 300）。
+	TokenRateLimit int `koanf:"token_rate_limit"`
+	// TokenAuthFailureLimit 是 GET /api/v1/registry/token 每个来源 IP / 每个凭据每分钟允许的鉴权失败上限（默认 20）。
+	TokenAuthFailureLimit int `koanf:"token_auth_failure_limit"`
 }
 
 // ImageBuild 是自定义镜像构建服务的部署配置。Enabled（OPENGENT_IMAGE_BUILD__ENABLED）默认关闭：构建机与平台仓库属于
@@ -551,12 +557,14 @@ type Auth struct {
 	RefreshTokenTTL time.Duration `koanf:"refresh_token_ttl"`
 	// RefreshReuseGrace 内重放已轮换的 Refresh Token 视为并发刷新，不吊销整次登录。
 	RefreshReuseGrace time.Duration `koanf:"refresh_reuse_grace"`
-	// LockoutThreshold 次连续密码错误后锁定账号 LockoutDuration。
+	// LockoutThreshold 次连续密码错误后锁定 (IP, 邮箱) 或已认证改密账号 LockoutDuration。
 	LockoutThreshold int           `koanf:"lockout_threshold"`
 	LockoutDuration  time.Duration `koanf:"lockout_duration"`
 	// LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。
 	LoginRateLimit  int           `koanf:"login_rate_limit"`
 	LoginRateWindow time.Duration `koanf:"login_rate_window"`
+	// LoginEmailRateLimit 是每个归一化邮箱在 LockoutDuration 内跨全网允许的最大登录失败次数（默认 20，对存在与不存在邮箱一致，超限返回 429）。
+	LoginEmailRateLimit int `koanf:"login_email_rate_limit"`
 	// ServiceAccountRateLimit 是每个服务账号每分钟允许的 API 请求数（需求文档 §6.2：按服务账号单独限流）。
 	ServiceAccountRateLimit int `koanf:"service_account_rate_limit"`
 	// NativeRedirectURIs 是桌面端登录（授权码 + PKCE）允许跳回的地址，按完整字符串匹配。只接受自定义协议或回环地址的
@@ -632,6 +640,7 @@ var serverDefaults = map[string]any{
 	"auth.lockout_duration":                  "15m",
 	"auth.login_rate_limit":                  20,
 	"auth.login_rate_window":                 "1m",
+	"auth.login_email_rate_limit":            20,
 	"auth.service_account_rate_limit":        600,
 	"signup.mode":                            "disabled",
 	"agents.npm_registry":                    "https://registry.npmjs.org/",
@@ -656,6 +665,8 @@ var serverDefaults = map[string]any{
 	"registry.robot_token_ttl":               "5m",
 	"registry.robot_ttl":                     "1440h",
 	"registry.robot_rotate_before":           "720h",
+	"registry.token_rate_limit":              300,
+	"registry.token_auth_failure_limit":      20,
 	"model_gateway.attempt_unknown_after":    "1h",
 	"model_gateway.model_sync_interval":      "6h",
 	"model_providers.auto_test_interval":     "6h",
@@ -894,6 +905,10 @@ type GatewayHTTP struct {
 	// RegistryURL 是平台内置镜像仓库的内部地址（例如 http://image-registry:5000）；非空时平台域名下的 /v2/ 转发到仓库
 	// （自定义镜像，CI2）。仓库自己按控制面签发的令牌鉴权，Gateway 只转发。
 	RegistryURL string `koanf:"registry_url"`
+	// TrustedProxies 是平台 HTTP 入口前的可信反向代理（Ingress / 负载均衡 / Nginx）的 IP 或 CIDR（逗号分隔）：
+	// 只有来自这些地址的请求才采信 X-Forwarded-For（从右向左取首个非可信地址）并重写为转发到控制面与仓库的 X-Forwarded-For；
+	// 为空（默认）时一律丢弃客户端带来的 X-Forwarded-* 与 X-Real-Ip 并按直连对端地址重写。
+	TrustedProxies []string `koanf:"trusted_proxies"`
 	// ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
 }
@@ -996,6 +1011,11 @@ func (c *Gateway) Validate() error {
 	if c.HTTP.Addr != "" {
 		if u, err := url.Parse(c.HTTP.ControlPlaneURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, errors.New("http.control_plane_url must be an absolute http(s) URL"))
+		}
+	}
+	for _, p := range c.HTTP.TrustedProxies {
+		if _, err := ParseIPOrCIDR(p); err != nil {
+			errs = append(errs, fmt.Errorf("http.trusted_proxies: %w", err))
 		}
 	}
 	if err := validateEnvironment(c.HTTP.EnvDomain, c.HTTP.PublicScheme, "http.public_scheme"); err != nil {
@@ -1196,8 +1216,17 @@ func (c *Server) Validate() error {
 	if a.AccessTokenTTL <= 0 || a.RefreshTokenTTL <= a.AccessTokenTTL {
 		errs = append(errs, errors.New("auth: access_token_ttl must be positive and shorter than refresh_token_ttl"))
 	}
-	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.ServiceAccountRateLimit <= 0 || a.RefreshReuseGrace < 0 {
+	if a.LockoutThreshold <= 0 || a.LockoutDuration <= 0 || a.LoginRateLimit <= 0 || a.LoginRateWindow <= 0 || a.LoginEmailRateLimit < 0 || a.ServiceAccountRateLimit <= 0 || a.RefreshReuseGrace < 0 {
 		errs = append(errs, errors.New("auth: lockout and rate limit settings must be positive"))
+	}
+	switch c.Cache.Driver {
+	case "", "memory":
+	case "redis":
+		if c.Cache.RedisURL == "" {
+			errs = append(errs, errors.New("cache.redis_url is required when cache.driver is redis"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("cache.driver must be memory or redis, got %q", c.Cache.Driver))
 	}
 	if u, err := url.Parse(c.HTTP.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || strings.HasSuffix(c.HTTP.PublicURL, "/") {
 		errs = append(errs, errors.New("http.public_url must be an absolute http(s) URL without a trailing slash"))
@@ -1429,10 +1458,13 @@ func validatePreviewDomain(preview, env string) error {
 }
 
 func (r Registry) validate() error {
-	if !r.Enabled {
-		return nil
-	}
 	var errs []error
+	if r.TokenRateLimit < 0 || r.TokenAuthFailureLimit < 0 {
+		errs = append(errs, errors.New("registry.token_rate_limit and registry.token_auth_failure_limit must not be negative"))
+	}
+	if !r.Enabled {
+		return errors.Join(errs...)
+	}
 	if r.Host == "" || strings.ContainsAny(r.Host, "/ ") {
 		errs = append(errs, errors.New("registry.host must be host[:port] when the registry is enabled"))
 	}

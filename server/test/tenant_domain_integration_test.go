@@ -147,11 +147,18 @@ func TestTenantDomainVerificationAndLogin(t *testing.T) {
 	require.Zero(t, failures)
 	_, err := db.DB().ExecContext(context.Background(), "UPDATE users SET locked_until=now()+interval '1 hour' WHERE id=$1", localID)
 	require.NoError(t, err)
-	expect(t, c.login("local@"+name, "local-password-1"), http.StatusForbidden, "ACCOUNT_LOCKED")
+	// On a require_sso domain, a locked non-super-admin must still return SSO_REQUIRED (same as unknown emails)
+	// rather than leaking ACCOUNT_LOCKED or diverging from unknown addresses.
+	expect(t, c.login("local@"+name, "local-password-1"), http.StatusForbidden, "SSO_REQUIRED")
 	superID := createUser(t, "super@"+name, "super-password-1")
 	_, err = db.DB().ExecContext(context.Background(), "UPDATE users SET is_super_admin=true WHERE id=$1", superID)
 	require.NoError(t, err)
 	expect(t, c.login("super@"+name, "super-password-1"), http.StatusOK, "")
+	_, err = db.DB().ExecContext(context.Background(), "UPDATE users SET locked_until=now()+interval '1 hour' WHERE id=$1", superID)
+	require.NoError(t, err)
+	expect(t, c.login("super@"+name, "super-password-1"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	_, err = db.DB().ExecContext(context.Background(), "UPDATE users SET locked_until=NULL WHERE id=$1", superID)
+	require.NoError(t, err)
 
 	ctx := context.Background()
 	require.ErrorIs(t, db.WithTenant(ctx, w.tenantB, "", func(q *sqlc.Queries) error {

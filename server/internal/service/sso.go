@@ -410,7 +410,12 @@ type CallbackResult struct {
 }
 
 func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError, bindingCookie string) (*CallbackResult, error) {
-	res, tenantID, email, err := s.callback(ctx, slug, code, state, idpError, bindingCookie)
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("sso:callback:ip:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
+	}
+	res, tenantID, email, attributable, err := s.callback(ctx, slug, code, state, idpError, bindingCookie)
 	if err != nil {
 		reason := "internal"
 		var se *SSOError
@@ -418,12 +423,19 @@ func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError, 
 			reason = se.Reason
 		}
 		// verification_required is not a failure; login is audited once mailbox proof creates the session.
+		// 未命中有效服务端 state 的匿名失败（not_configured / invalid_state / 伪造 idp_denied）不写入 audit_logs，
+		// 防止未认证流量放大审计表写入（对齐 spec-access-control.md 公开认证防刷写原则）。
 		if reason != "verification_required" {
-			s.recordSSOFailure(ctx, audit.Entry{
-				TenantID: tenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
-				Action: actionSSO, ResourceType: "tenant", ResourceID: tenantID,
-				Params: map[string]any{"reason": reason, "email": email, "slug": slug},
-			})
+			if attributable && tenantID != "" {
+				s.recordSSOFailure(ctx, audit.Entry{
+					TenantID: tenantID, ActorType: audit.ActorUser, ActorID: "anonymous",
+					Action: actionSSO, ResourceType: "tenant", ResourceID: tenantID,
+					Params: map[string]any{"reason": reason, "email": email, "slug": slug},
+				})
+			} else {
+				s.logger.WarnContext(ctx, "sso callback rejected before state verification",
+					"slug", slug, "reason", reason)
+			}
 		}
 		if reason == "internal" {
 			s.logger.ErrorContext(ctx, "sso callback failed", "slug", slug, "error", err)
@@ -452,13 +464,13 @@ func bindingMatches(cookie string, storedHash pgtype.Text) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(storedHash.String)) == 1
 }
 
-func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, bindingCookie string) (*CallbackResult, string, string, error) {
+func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, bindingCookie string) (*CallbackResult, string, string, bool, error) {
 	if idpError != "" {
-		return nil, "", "", ssoErr("idp_denied", errors.New(idpError))
+		return nil, "", "", false, ssoErr("idp_denied", errors.New(idpError))
 	}
 	t, prov, err := s.loadEnabled(ctx, slug)
 	if err != nil {
-		return nil, "", "", err
+		return nil, "", "", false, err
 	}
 	stateHash := auth.HashToken(state)
 	now := s.clock.Now()
@@ -503,11 +515,12 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		return err
 	})
 	if err != nil {
-		return nil, t.ID, "", err
+		return nil, t.ID, "", false, err
 	}
 	if stateReason != "" {
-		return nil, t.ID, "", ssoErr(stateReason, nil)
+		return nil, t.ID, "", false, ssoErr(stateReason, nil)
 	}
+	// 到此已通过服务端签发的一次性 state 校验，后续失败均可归属到明确租户并写入失败审计。
 	var who ssoIdentity
 	if prov.Protocol == ssoProtocolOIDC {
 		who, err = s.oidcIdentity(ctx, slug, prov, st, code)
@@ -515,46 +528,47 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 		who, err = s.domesticIdentity(ctx, slug, prov, st, code)
 	}
 	if err != nil {
-		return nil, t.ID, who.email, err
+		return nil, t.ID, who.email, true, err
 	}
 	email, name := who.email, who.name
 	var mappings []domain.RoleMapping
 	if err := json.Unmarshal(prov.RoleMappings, &mappings); err != nil {
-		return nil, t.ID, email, err
+		return nil, t.ID, email, true, err
 	}
 	role, err := domain.MapRole(who.groups, mappings, prov.DefaultRole.String)
 	if err != nil {
-		return nil, t.ID, email, ssoErr("no_role", err)
+		return nil, t.ID, email, true, ssoErr("no_role", err)
 	}
 	if st.FlowVersion == 2 {
-		return s.callbackV2(ctx, t, prov, st, who, slug)
+		res, tid, em, cerr := s.callbackV2(ctx, t, prov, st, who, slug)
+		return res, tid, em, true, cerr
 	}
 	user, err := s.identityUser(ctx, t.ID, prov.Issuer, who.subject)
 	if errors.Is(err, pgx.ErrNoRows) {
 		tokens, joinErr := s.autoJoinDomain(ctx, t, prov.Issuer, who.subject, email, name, role)
 		if joinErr != nil {
-			return nil, t.ID, email, joinErr
+			return nil, t.ID, email, true, joinErr
 		}
 		if tokens != nil {
-			return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, email, nil
+			return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, email, true, nil
 		}
 		err = s.requestEmailVerification(ctx, t, prov.Issuer, who.subject, email, name, who.groups, st.ReturnTo, 1, "", "")
 		if err == nil {
 			err = ssoErr("verification_required", nil)
 		}
-		return nil, t.ID, email, err
+		return nil, t.ID, email, true, err
 	}
 	if err == nil {
 		err = s.syncMembership(ctx, t, user, role)
 	}
 	if err != nil {
-		return nil, t.ID, email, err
+		return nil, t.ID, email, true, err
 	}
 	tokens, err := s.auth.StartSession(ctx, user, "sso", actionSSO, map[string]any{"tenant_id": t.ID, "role": role})
 	if err != nil {
-		return nil, t.ID, email, err
+		return nil, t.ID, email, true, err
 	}
-	return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, email, nil
+	return &CallbackResult{Tokens: tokens, ReturnTo: st.ReturnTo, FlowVersion: 1}, t.ID, email, true, nil
 }
 
 func (s *SSOService) callbackV2(
@@ -687,8 +701,10 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 			Params: map[string]any{"stage": "complete", "code": errs.From(retErr).Code},
 		})
 	}()
-	if ok, _ := s.limiter.Allow("sso:complete:" + clientinfo.From(ctx).IP); !ok {
-		return nil, errs.New(errs.CodeRateLimited, "too many login completion attempts")
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("sso:complete:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
 	}
 	slug, secretPart, ok := strings.Cut(strings.TrimSpace(code), ".")
 	if !ok || slug == "" || secretPart == "" || len(code) > 256 {
@@ -706,7 +722,6 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 	if err != nil {
 		return nil, fmt.Errorf("load tenant for sso completion: %w", err)
 	}
-	auditTenantID = t.ID
 	if t.Status != domain.TenantActive {
 		return nil, invalidSSOCompletion()
 	}
@@ -729,6 +744,8 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 		if err != nil {
 			return err
 		}
+		// 仅在命中真实待完成记录后才归属租户并记录失败审计，防止凭租户 slug 伪造匿名完成码刷写审计表。
+		auditTenantID = t.ID
 		if !row.ExpiresAt.Time.After(now) {
 			completeErr = invalidSSOCompletion()
 			return q.DeleteOIDCLoginStateByHash(ctx, sqlc.DeleteOIDCLoginStateByHashParams{

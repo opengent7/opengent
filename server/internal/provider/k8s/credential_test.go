@@ -695,3 +695,14 @@ func TestCheckSuppressesUpstreamHTTPWarningHeaders(t *testing.T) {
 		t.Fatalf("structured application warnings must still be preserved, got %+v", res)
 	}
 }
+
+func TestParseBlocksLoopbackWhenEnabled(t *testing.T) {
+	for _, raw := range []string{"https://127.0.0.1:8443", "https://localhost:6443", "https://[::1]:6443"} {
+		_, err := ParseWithOptions(Credential{
+			Kind: CredentialToken, APIServer: raw, Token: "t0ken", CAPEM: "-----BEGIN CERTIFICATE-----\nMII=\n-----END CERTIFICATE-----\n",
+		}, ParseOptions{BlockLoopback: true})
+		if err == nil || !strings.Contains(err.Error(), "loopback") {
+			t.Fatalf("ParseWithOptions(%s, BlockLoopback=true) err = %v, want loopback rejection", raw, err)
+		}
+	}
+}

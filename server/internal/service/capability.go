@@ -114,31 +114,33 @@ type GitFetcher interface {
 }
 
 type CapabilityService struct {
-	store               Store
-	audit               *audit.Recorder
-	box                 *secret.Box
-	git                 GitFetcher
-	sync                CapabilitySyncer
-	egress              EgressAllower
-	mcpTester           MCPServerTester
-	mcpTestLimiter      ProbeLimiter
-	skillProbeLimiter   ProbeLimiter
-	onlineMarketLimiter ProbeLimiter
-	onlineMarketplace   *magpiemarket.OnlineClient
-	oauthHTTPClient     *http.Client
-	logger              *slog.Logger
+	store                Store
+	audit                *audit.Recorder
+	box                  *secret.Box
+	git                  GitFetcher
+	sync                 CapabilitySyncer
+	egress               EgressAllower
+	mcpTester            MCPServerTester
+	mcpTestLimiter       ProbeLimiter
+	skillProbeLimiter    ProbeLimiter
+	onlineMarketLimiter  ProbeLimiter
+	oauthCallbackLimiter Limiter
+	onlineMarketplace    *magpiemarket.OnlineClient
+	oauthHTTPClient      *http.Client
+	logger               *slog.Logger
 }
 
 func NewCapabilityService(s Store, rec *audit.Recorder, box *secret.Box, git GitFetcher, logger *slog.Logger) *CapabilityService {
 	return &CapabilityService{
-		store:               s,
-		audit:               rec,
-		box:                 box,
-		git:                 git,
-		mcpTestLimiter:      memoryProbeLimiter{mem: ratelimit.NewMemory(MCPTestRateLimitPerMinute, time.Minute, clock.Real{})},
-		skillProbeLimiter:   memoryProbeLimiter{mem: ratelimit.NewMemory(SkillProbeRateLimitPerMinute, time.Minute, clock.Real{})},
-		onlineMarketLimiter: memoryProbeLimiter{mem: ratelimit.NewMemory(onlineMarketRateLimitPerMinute, time.Minute, clock.Real{})},
-		logger:              logger,
+		store:                s,
+		audit:                rec,
+		box:                  box,
+		git:                  git,
+		mcpTestLimiter:       memoryProbeLimiter{mem: ratelimit.NewMemory(MCPTestRateLimitPerMinute, time.Minute, clock.Real{})},
+		skillProbeLimiter:    memoryProbeLimiter{mem: ratelimit.NewMemory(SkillProbeRateLimitPerMinute, time.Minute, clock.Real{})},
+		onlineMarketLimiter:  memoryProbeLimiter{mem: ratelimit.NewMemory(onlineMarketRateLimitPerMinute, time.Minute, clock.Real{})},
+		oauthCallbackLimiter: ratelimit.NewMemory(20, time.Minute, clock.Real{}),
+		logger:               logger,
 	}
 }
 
@@ -156,6 +158,13 @@ func (s *CapabilityService) SetSkillProbeLimiter(l ProbeLimiter) {
 
 func (s *CapabilityService) SetOnlineMarketplace(c *magpiemarket.OnlineClient) {
 	s.onlineMarketplace = c
+}
+
+// SetOAuthCallbackLimiter 注入远程 MCP OAuth 公开回调的来源 IP 限流器。
+func (s *CapabilityService) SetOAuthCallbackLimiter(l Limiter) {
+	if l != nil {
+		s.oauthCallbackLimiter = l
+	}
 }
 
 func (s *CapabilityService) allowSkillProbe(ctx context.Context, tenantID string) error {

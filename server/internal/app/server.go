@@ -98,6 +98,7 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 			"public_url", cfg.HTTP.PublicURL, "env_domain", cfg.HTTP.EnvDomain)
 	}
 	defer built.Bus.Close()
+	defer func() { _ = built.Close() }()
 	// 注册服务异常退出时连带终止进程，避免 HTTP 仍健康而节点无法接入。
 	var enrollErr <-chan error
 	if cfg.Tunnel.EnrollListenAddr != "" {
@@ -205,6 +206,15 @@ type Server struct {
 	Evals                 *eval.Service
 	Registry              *service.RegistryService
 	retryRuntimeBootstrap func(context.Context)
+	closeLimiters         func() error
+}
+
+// Close 释放控制面持有的共享限流器等外部连接。
+func (s *Server) Close() error {
+	if s == nil || s.closeLimiters == nil {
+		return nil
+	}
+	return s.closeLimiters()
 }
 
 const eventPruneInterval = 10 * time.Minute
@@ -304,16 +314,45 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	limiters, err := ratelimit.NewFactory(ratelimit.Config{
+		Driver: cfg.Cache.Driver, RedisURL: cfg.Cache.RedisURL,
+	}, clk, logger.With("component", "ratelimit"))
+	if err != nil {
+		return nil, err
+	}
+	builtOK := false
+	defer func() {
+		if !builtOK {
+			_ = limiters.Close()
+		}
+	}()
 	rec := audit.NewRecorder(clk)
+	lockThreshold := cfg.Auth.LockoutThreshold
+	if lockThreshold <= 0 {
+		lockThreshold = 5
+	}
+	lockDuration := cfg.Auth.LockoutDuration
+	if lockDuration <= 0 {
+		lockDuration = 15 * time.Minute
+	}
+	loginEmailLimit := cfg.Auth.LoginEmailRateLimit
+	if loginEmailLimit <= 0 {
+		loginEmailLimit = max(lockThreshold*4, 20)
+	}
 	authSvc := service.NewAuthService(db, hasher, signer,
-		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk),
+		limiters.New("auth:ip", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow),
 		rec, clk, service.AuthConfig{
-			RefreshTokenTTL:    cfg.Auth.RefreshTokenTTL,
-			LockoutThreshold:   cfg.Auth.LockoutThreshold,
-			LockoutDuration:    cfg.Auth.LockoutDuration,
-			RefreshReuseGrace:  cfg.Auth.RefreshReuseGrace,
-			NativeRedirectURIs: cfg.Auth.NativeRedirectURIs,
+			RefreshTokenTTL:     cfg.Auth.RefreshTokenTTL,
+			LockoutThreshold:    cfg.Auth.LockoutThreshold,
+			LockoutDuration:     cfg.Auth.LockoutDuration,
+			LoginEmailRateLimit: loginEmailLimit,
+			RefreshReuseGrace:   cfg.Auth.RefreshReuseGrace,
+			NativeRedirectURIs:  cfg.Auth.NativeRedirectURIs,
 		})
+	authSvc.SetLoginFailureLimiters(
+		limiters.New("auth:pair", lockThreshold, lockDuration),
+		limiters.New("auth:email", loginEmailLimit, lockDuration),
+	)
 
 	if err := bootstrapSuperAdmin(ctx, cfg, authSvc, logger); err != nil {
 		return nil, err
@@ -410,6 +449,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	caps := service.NewCapabilityService(db, rec, box, &capability.Fetcher{}, logger.With("component", "capabilities"))
 	caps.SetSkillProbeLimiter(service.NewPGCapabilityProbeLimiter(db, clk, "skill_git", service.SkillProbeRateLimitPerMinute))
 	caps.SetMCPTestLimiter(service.NewPGCapabilityProbeLimiter(db, clk, "mcp_test", service.MCPTestRateLimitPerMinute))
+	caps.SetOAuthCallbackLimiter(limiters.New("mcp-oauth:callback", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow))
 	if cfg.Capabilities.OnlineMarketplace {
 		caps.SetOnlineMarketplace(magpiemarket.NewOnlineClient(capability.NewPublicHTTPClient(8 * time.Second)))
 	}
@@ -490,7 +530,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	lc.Controller.SetBackendCostSweeper(modelGateway)
 	modelGateway.WithOperationQueue(lc.Queue)
 	lc.Controller.SetModelGatewayOperator(modelGateway)
-	registrySvc, regSigner, err := buildRegistry(cfg, db, box, rec, clk, logger.With("component", "registry"))
+	registrySvc, regSigner, err := buildRegistry(cfg, db, box, rec, clk, limiters, logger.With("component", "registry"))
 	if err != nil {
 		return nil, err
 	}
@@ -507,6 +547,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	customImages := service.NewCustomImageService(db, rec, buildOn)
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
+	targets.SetBlockLoopback(cfg.Mode == config.ModeProduction)
 	targets.SetProbeBudget(service.NewPGTargetProbeBudget(db, clk))
 	targets.SetK8sCredentials(box)
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
@@ -530,8 +571,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	// 拒绝云元数据、链路本地与域名解析至回环，并禁止自动跟随重定向；SaaS 驱动强制走公网直连传输。
-	sandboxSelfHostedHTTP := &http.Client{Transport: egress.GuardDNSNoLoopbackTransport(nil, nil), CheckRedirect: noRedirect}
+	// 拒绝云元数据、链路本地与域名解析至回环，生产模式同时拒绝本机回环并禁止自动跟随重定向；SaaS 驱动强制走公网直连传输。
+	sandboxSelfHostedHTTP := &http.Client{
+		Transport: egress.GuardTransportWithOptions(nil, nil, egress.GuardOptions{
+			BlockLoopback:    cfg.Mode == config.ModeProduction,
+			BlockDNSLoopback: true,
+		}),
+		CheckRedirect: noRedirect,
+	}
 	sandboxPublicHTTP := &http.Client{Transport: egress.GuardPublicTransport(nil, nil), CheckRedirect: noRedirect}
 	osb := &opensandbox.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP}
 	e2bd := &e2b.Driver{Allow: allow, HTTP: sandboxSelfHostedHTTP, SaaSHTTP: sandboxPublicHTTP, Templates: targets, PlatformEgress: cfg.Sandbox.E2BPlatformEgress, SessionCap: cfg.Sandbox.E2BSessionCap}
@@ -658,7 +705,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		return nil, err
 	}
 	sso := service.NewSSOService(db, rec, box, authSvc,
-		ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
+		limiters.New("sso", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow), clk, cfg.HTTP.PublicURL, logger, notifier, cfg.Mode == config.ModeDevelopment)
 	sso.SetIDPEndpoints(idpEndpoints(cfg.IDP))
 	sso.SetFlowV2(cfg.Auth.SSOFlowV2)
 	quotas := service.NewQuotaService(db, rec)
@@ -700,16 +747,20 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		Now:         clk.Now,
 	})
 	lc.Controller.SetEvalTrialDriver(evals)
+	members := service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue,
+		limiters.New("members", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow), logger.With("component", "members"))
+	members.SetFailureLimiter(limiters.New("members:fail", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow))
+	signups := service.NewSignupService(db, hasher, rec, clk, notifier,
+		limiters.New("signup", cfg.Signup.RateLimit, time.Hour), authSvc, cfg.Signup, logger.With("component", "signup"))
+	signups.SetVerifyLimiter(limiters.New("signup:verify", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow))
 	api := &handler.API{
 		DB: db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
 		Tenants: tenants, Projects: service.NewProjectService(db, rec, lc.Queue, snapshots),
-		Members: service.NewMemberService(db, rec, hasher, clk, notifier, lc.Queue,
-			ratelimit.NewMemory(cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow, clk), logger.With("component", "members")),
-		ServiceAccounts: service.NewSAService(db, rec, clk),
-		BreakGlass:      breakGlass,
-		MCP:             mcpEndpoints,
-		Signups: service.NewSignupService(db, hasher, rec, clk, notifier,
-			ratelimit.NewMemory(cfg.Signup.RateLimit, time.Hour, clk), authSvc, cfg.Signup, logger.With("component", "signup")),
+		Members:          members,
+		ServiceAccounts:  service.NewSAService(db, rec, clk),
+		BreakGlass:       breakGlass,
+		MCP:              mcpEndpoints,
+		Signups:          signups,
 		TenantDomains:    tenantDomains,
 		Catalog:          catalog,
 		ProviderPolicies: providerPolicies,
@@ -764,7 +815,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		IdempotencyFingerprintKey: idempotencyFingerprintKey,
 		TrustedProxies:            cfg.HTTP.TrustedProxies,
 		MaxBodyBytes:              cfg.HTTP.MaxBodyBytes,
-		ServiceAccountLimiter:     ratelimit.NewMemory(cfg.Auth.ServiceAccountRateLimit, time.Minute, clk),
+		ServiceAccountLimiter:     limiters.New("service-account", cfg.Auth.ServiceAccountRateLimit, time.Minute),
 	})
 	if err != nil {
 		return nil, err
@@ -880,7 +931,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap}, nil
+	builtOK = true
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap, closeLimiters: limiters.Close}, nil
 }
 
 func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.ConnectionTestClient, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {
@@ -1235,15 +1287,32 @@ func retryBootstrapRuntime(
 }
 
 func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *audit.Recorder, clk clock.Clock,
-	logger *slog.Logger,
+	limiters *ratelimit.Factory, logger *slog.Logger,
 ) (*service.RegistryService, *registry.Signer, error) {
 	r := cfg.Registry
 	rc := service.RegistryConfig{
 		Enabled: r.Enabled, Host: r.Host, Namespace: r.Namespace, PullTokenTTL: r.PullTokenTTL, RobotTokenTTL: r.RobotTokenTTL,
 		RobotTTL: r.RobotTTL, RobotRotateBefore: r.RobotRotateBefore,
 	}
+	attachLimiters := func(svc *service.RegistryService) *service.RegistryService {
+		ipLimit := r.TokenRateLimit
+		if ipLimit <= 0 {
+			ipLimit = 300
+		}
+		failLimit := r.TokenAuthFailureLimit
+		if failLimit <= 0 {
+			failLimit = 20
+		}
+		if limiters != nil {
+			svc.SetLimiters(
+				limiters.New("registry:ip", ipLimit, time.Minute),
+				limiters.New("registry:fail", failLimit, time.Minute),
+			)
+		}
+		return svc
+	}
 	if !r.Enabled {
-		return service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger), nil, nil
+		return attachLimiters(service.NewRegistryService(db, box, rec, clk, rc, nil, nil, logger)), nil, nil
 	}
 	keyPEM, certPEM, err := registry.LoadKeyPair(r.TokenKeyFile, r.TokenCertFile, r.TokenKeyGenerate, clk.Now())
 	if err != nil {
@@ -1261,5 +1330,5 @@ func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *au
 		}
 		client = registry.NewClient(u, nil)
 	}
-	return service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger), signer, nil
+	return attachLimiters(service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger)), signer, nil
 }

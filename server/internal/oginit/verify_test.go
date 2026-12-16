@@ -109,3 +109,20 @@ func TestRunVerifyPrefersWorkspaceOverHome(t *testing.T) {
 		t.Fatalf("log path %q not under workspace %q", res.LogPath, ws)
 	}
 }
+
+func TestRunVerifyRejectsWorkdirSymlinkEscape(t *testing.T) {
+	home := t.TempDir()
+	ws := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(ws, "escape-link")); err != nil {
+		t.Fatal(err)
+	}
+	ae := &AgentExec{Home: home, Workspace: ws}
+	if _, err := ae.RunVerify(context.Background(), VerifyRequest{
+		RecipeID: "symlink-escape",
+		Workdir:  "escape-link",
+		Command:  []string{"/bin/sh", "-c", "pwd"},
+	}); err == nil || !strings.Contains(err.Error(), "outside workspace") {
+		t.Fatalf("expected symlink escape rejection, got err=%v", err)
+	}
+}

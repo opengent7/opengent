@@ -83,6 +83,10 @@ func (a *stubRouteAuthorizer) AuthorizeTicket(_ context.Context, ticket, instanc
 	return r, nil
 }
 
+func (a *stubRouteAuthorizer) AuthorizePreviewTicket(ctx context.Context, ticket, instanceID string, _ int, wake bool) (Route, error) {
+	return a.AuthorizeTicket(ctx, ticket, instanceID, wake)
+}
+
 func (a *stubRouteAuthorizer) AuthorizeSession(_ context.Context, _, _, instanceID string, wake bool) (Route, error) {
 	a.mu.Lock()
 	a.sessCalls++

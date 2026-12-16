@@ -38,6 +38,8 @@ type Options struct {
 	ModelKeyHost string
 	ModelKeys    http.Handler
 	Registry     *url.URL
+	// TrustedProxies 是平台 HTTP 入口前的可信反向代理网段；仅来自它们的请求才采信 X-Forwarded-For（从右向左取首个非可信地址）。
+	TrustedProxies []*net.IPNet
 }
 
 var installFiles = map[string]string{
@@ -61,9 +63,9 @@ func NewHandler(o Options) (http.Handler, error) {
 		o.PreviewDomain = normalizeDomainSuffix(o.PreviewDomain)
 	}
 	platform := http.NewServeMux()
-	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.Logger)))
+	platform.Handle("/api/v1/", apiCORS(o.AllowedOrigins, apiProxy(o.ControlPlane, o.TrustedProxies, o.Logger)))
 	if o.Registry != nil {
-		platform.Handle("/v2/", registryProxy(o.Registry, o.Logger))
+		platform.Handle("/v2/", registryProxy(o.Registry, o.TrustedProxies, o.Logger))
 	}
 	platform.HandleFunc("GET /install/{file}", o.install)
 	platform.HandleFunc("GET /downloads/desktop/{channel}/{file}", o.desktopDownload)
@@ -125,7 +127,7 @@ func NewHandler(o Options) (http.Handler, error) {
 		}
 		platform.ServeHTTP(w, r)
 	})
-	return accessLog(o.Logger, h), nil
+	return accessLog(o.Logger, o.TrustedProxies, h), nil
 }
 
 func hasUnsafeAPIPath(cleanPath, rawPath string) bool {
@@ -214,8 +216,19 @@ func apiCORS(allowed []string, next http.Handler) http.Handler {
 	})
 }
 
-// 丢弃客户端伪造的 X-Forwarded-* 后重写，控制面仅信任 Gateway 转发头。
-func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
+// 丢弃客户端伪造的转发头并重写为控制面/仓库可信的单跳 X-Forwarded-For：
+// 仅当直连对端位于 trusted 中时，从右向左提取首个非可信 XFF 地址；否则一律按直连对端地址重写。
+func setForwardedHeaders(pr *httputil.ProxyRequest, trusted []*net.IPNet) {
+	pr.Out.Header.Del("X-Real-Ip")
+	pr.Out.Header.Del("Forwarded")
+	pr.SetXForwarded()
+	if ip := clientIP(pr.In, trusted); ip != "" {
+		pr.Out.Header.Set("X-Forwarded-For", ip)
+	}
+}
+
+// 丢弃客户端伪造的 X-Forwarded-* / X-Real-Ip / Forwarded 后重写，控制面仅信任 Gateway 转发头。
+func apiProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 256
 	transport.MaxIdleConnsPerHost = 100
@@ -225,7 +238,7 @@ func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host
-			pr.SetXForwarded()
+			setForwardedHeaders(pr, trusted)
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -238,7 +251,7 @@ func apiProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
 }
 
 // 镜像层流式转发不限超时，且保留客户端 Host 以使仓库相对上传地址指向 Gateway。
-func registryProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy {
+func registryProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 256
 	transport.MaxIdleConnsPerHost = 100
@@ -247,7 +260,7 @@ func registryProxy(target *url.URL, logger *slog.Logger) *httputil.ReverseProxy 
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host
-			pr.SetXForwarded()
+			setForwardedHeaders(pr, trusted)
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -475,7 +488,7 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 // 严禁记录查询串（可能含 og_ticket 等凭据）。
-func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
+func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
@@ -485,6 +498,7 @@ func accessLog(logger *slog.Logger, next http.Handler) http.Handler {
 		}
 		logger.InfoContext(r.Context(), "access",
 			"host", r.Host, "method", r.Method, "path", r.URL.Path, "status", rec.status,
-			"bytes", rec.bytes, "duration_ms", time.Since(start).Milliseconds(), "remote", r.RemoteAddr)
+			"bytes", rec.bytes, "duration_ms", time.Since(start).Milliseconds(),
+			"remote", r.RemoteAddr, "client_ip", clientIP(r, trusted))
 	})
 }

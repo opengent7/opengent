@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -37,29 +38,74 @@ type Limiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
+// FailureLimiter 用于失败计数型限流与按 (IP, 邮箱) 临时锁定（预检不计数，失败后累加，成功后可按 key 清零）。
+type FailureLimiter interface {
+	Allow(key string) (bool, time.Duration)
+	Blocked(key string) (bool, time.Duration)
+	Reset(key string)
+}
+
 type AuthConfig struct {
-	RefreshTokenTTL  time.Duration
-	LockoutThreshold int
-	LockoutDuration  time.Duration
+	RefreshTokenTTL     time.Duration
+	LockoutThreshold    int
+	LockoutDuration     time.Duration
+	LoginEmailRateLimit int
 	// 此宽限期内重放已轮换的 Refresh Token 视为并发刷新，不吊销会话族。
 	RefreshReuseGrace  time.Duration
 	NativeRedirectURIs []string
 }
 
 type AuthService struct {
-	store   Store
-	hasher  *auth.Hasher
-	signer  *auth.TokenSigner
-	limiter Limiter
-	audit   *audit.Recorder
-	clock   clock.Clock
-	cfg     AuthConfig
+	store         Store
+	hasher        *auth.Hasher
+	signer        *auth.TokenSigner
+	limiter       Limiter
+	pairFailures  FailureLimiter
+	emailFailures FailureLimiter
+	audit         *audit.Recorder
+	clock         clock.Clock
+	cfg           AuthConfig
 }
 
 func NewAuthService(s Store, h *auth.Hasher, signer *auth.TokenSigner, limiter Limiter,
 	rec *audit.Recorder, c clock.Clock, cfg AuthConfig,
 ) *AuthService {
-	return &AuthService{store: s, hasher: h, signer: signer, limiter: limiter, audit: rec, clock: c, cfg: cfg}
+	if c == nil {
+		c = clock.Real{}
+	}
+	threshold := cfg.LockoutThreshold
+	if threshold <= 0 {
+		threshold = 5
+	}
+	lockDuration := cfg.LockoutDuration
+	if lockDuration <= 0 {
+		lockDuration = 15 * time.Minute
+	}
+	emailLimit := cfg.LoginEmailRateLimit
+	if emailLimit <= 0 {
+		emailLimit = max(threshold*4, 20)
+	}
+	return &AuthService{
+		store:         s,
+		hasher:        h,
+		signer:        signer,
+		limiter:       limiter,
+		pairFailures:  ratelimit.NewMemory(threshold, lockDuration, c),
+		emailFailures: ratelimit.NewMemory(emailLimit, lockDuration, c),
+		audit:         rec,
+		clock:         c,
+		cfg:           cfg,
+	}
+}
+
+// SetLoginFailureLimiters 注入共享（如 Redis）的 (IP, 邮箱) 锁定与全局邮箱失败限流器。
+func (s *AuthService) SetLoginFailureLimiters(pair, email FailureLimiter) {
+	if pair != nil {
+		s.pairFailures = pair
+	}
+	if email != nil {
+		s.emailFailures = email
+	}
 }
 
 type Tokens struct {
@@ -86,22 +132,29 @@ var (
 const actionLogin = "login"
 
 // 密码校验在事务外执行，避免 Argon2 计算期间占用连接与行锁。
+// 未知邮箱、错误密码与锁定期间均执行 Argon2 等时长路径并返回统一 401 INVALID_CREDENTIALS，防账号枚举与单 IP 锁定 DoS。
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error) {
-	if ok, retry := s.limiter.Allow("login:ip:" + clientinfo.From(ctx).IP); !ok {
-		return nil, rateLimited(retry)
+	ip := clientinfo.From(ctx).IP
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("login:ip:" + ip); !ok {
+			return nil, rateLimited(retry)
+		}
 	}
 	email := domain.NormalizeEmail(in.Email)
+	emailHash := auth.HashToken(email)
+	pairKey := "login:pair:" + ip + ":" + emailHash
+	emailKey := "login:email:" + emailHash
+	// 全局邮箱维度失败上限对存在与不存在邮箱一致，防分布式爆破且不暴露账号是否存在。
+	if blocked, retry := s.emailFailures.Blocked(emailKey); blocked {
+		return nil, rateLimited(retry)
+	}
 	now := s.clock.Now()
 	user, err := s.store.Queries().GetUserByEmail(ctx, email)
 	unknownUser := errors.Is(err, pgx.ErrNoRows)
 	if err != nil && !unknownUser {
 		return nil, fmt.Errorf("load user: %w", err)
 	}
-	// 锁定期间不校验密码，否则锁定起不到阻止猜测的作用。
-	if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
-		return nil, s.loginFailed(ctx, user.ID, email, "locked", accountLocked(d))
-	}
-	// Return the same SSO requirement for unknown emails to avoid pre-password account enumeration.
+	// 先于锁定检查返回 SSO_REQUIRED，保证强制 SSO 域名下已锁定账号与未知邮箱响应一致。
 	if unknownUser || !user.IsSuperAdmin {
 		route, routeErr := lookupSSORoute(ctx, s.store, email, true)
 		if routeErr != nil && !errors.Is(routeErr, pgx.ErrNoRows) {
@@ -112,12 +165,25 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 				errs.New(errs.CodeSSORequired, "tenant SSO is required").WithDetails(map[string]any{"tenant_slug": route.TenantSlug}))
 		}
 	}
+	// (IP, 邮箱) 锁定或既有 DB 锁定期间不校验真实密码（走等时长 VerifyDummy）并统一返回 401 INVALID_CREDENTIALS，
+	// 既阻断凭据猜测，也避免暴露锁定状态或由单 IP 耗尽全局邮箱失败额度。
+	pairBlocked, _ := s.pairFailures.Blocked(pairKey)
+	dbLocked := !unknownUser && domain.LockedFor(timePtr(user.LockedUntil), now) > 0
+	if pairBlocked || dbLocked {
+		s.hasher.VerifyDummy(in.Password)
+		if unknownUser {
+			return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
+		}
+		return nil, s.loginFailed(ctx, user.ID, email, "locked", errInvalidCredentials)
+	}
 	if unknownUser {
 		s.hasher.VerifyDummy(in.Password)
+		s.recordLoginThrottleFailure(pairKey, emailKey)
 		return nil, s.loginFailed(ctx, "", email, "unknown_user", errInvalidCredentials)
 	}
 	if !user.PasswordHash.Valid {
 		s.hasher.VerifyDummy(in.Password)
+		s.recordLoginThrottleFailure(pairKey, emailKey)
 		return nil, s.loginFailed(ctx, user.ID, email, "no_local_password", errInvalidCredentials)
 	}
 	ok, err := s.hasher.Verify(in.Password, user.PasswordHash.String)
@@ -125,13 +191,36 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 		return nil, fmt.Errorf("verify password for %s: %w", user.ID, err)
 	}
 	if !ok {
-		return nil, s.recordBadPassword(ctx, user.ID, email, actionLogin)
+		pairLocked := s.recordLoginThrottleFailure(pairKey, emailKey)
+		return nil, s.recordLoginBadPassword(ctx, user.ID, email, pairLocked)
 	}
+	s.pairFailures.Reset(pairKey)
 	if user.Status != "active" {
 		return nil, s.loginFailed(ctx, user.ID, email, "disabled", errAccountDisabled)
 	}
 
 	return s.StartSession(ctx, user, in.Device, actionLogin, nil)
+}
+
+func (s *AuthService) recordLoginThrottleFailure(pairKey, emailKey string) bool {
+	s.pairFailures.Allow(pairKey)
+	s.emailFailures.Allow(emailKey)
+	blocked, _ := s.pairFailures.Blocked(pairKey)
+	return blocked
+}
+
+func (s *AuthService) recordLoginBadPassword(ctx context.Context, userID, email string, pairLocked bool) error {
+	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+		return s.audit.Record(ctx, q, audit.Entry{
+			ActorType: audit.ActorUser, ActorID: userID,
+			Action: actionLogin, ResourceType: "user", ResourceID: userID, Result: audit.ResultFailure,
+			Params: map[string]any{"email": email, "reason": "bad_password", "locked": pairLocked},
+		})
+	})
+	if err != nil {
+		return fmt.Errorf("record login failure for %s: %w", userID, err)
+	}
+	return errInvalidCredentials
 }
 
 func (s *AuthService) StartSession(ctx context.Context, user sqlc.User, device, action string, params map[string]any) (*Tokens, error) {
@@ -158,7 +247,7 @@ func (s *AuthService) startSessionWithQueries(
 		return nil, err
 	}
 	id := ids.New(ids.Session)
-	tokens, err := s.createSession(ctx, q, user, id, id, "", device)
+	tokens, err := s.createSession(ctx, q, user, id, id, "", device, s.clock.Now().Add(s.cfg.RefreshTokenTTL))
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +261,7 @@ func (s *AuthService) startSessionWithQueries(
 	})
 }
 
-func (s *AuthService) recordBadPassword(ctx context.Context, userID, email, action string) error {
+func (s *AuthService) recordBadCurrentPassword(ctx context.Context, userID, email string) error {
 	now := s.clock.Now()
 	var lockedFor time.Duration
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -186,20 +275,14 @@ func (s *AuthService) recordBadPassword(ctx context.Context, userID, email, acti
 		lockedFor = domain.LockedFor(timePtr(until), now)
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorType: audit.ActorUser, ActorID: userID,
-			Action: action, ResourceType: "user", ResourceID: userID, Result: audit.ResultFailure,
+			Action: "changeMyPassword", ResourceType: "user", ResourceID: userID, Result: audit.ResultFailure,
 			Params: map[string]any{"email": email, "reason": "bad_password", "locked": lockedFor > 0},
 		})
 	})
 	if err != nil {
-		return fmt.Errorf("record login failure for %s: %w", userID, err)
+		return fmt.Errorf("record password change failure for %s: %w", userID, err)
 	}
-	if action != actionLogin {
-		return errs.New(errs.CodeInvalidCurrentPassword, "current password is incorrect")
-	}
-	if lockedFor > 0 {
-		return accountLocked(lockedFor)
-	}
-	return errInvalidCredentials
+	return errs.New(errs.CodeInvalidCurrentPassword, "current password is incorrect")
 }
 
 // 审计写入失败时直接返回错误，避免静默丢失登录失败审计。
@@ -222,13 +305,12 @@ func (s *AuthService) loginFailed(ctx context.Context, userID, email, reason str
 }
 
 func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user sqlc.User,
-	id, familyID, rotatedFrom, device string,
+	id, familyID, rotatedFrom, device string, refreshExp time.Time,
 ) (*Tokens, error) {
 	refresh, hash, err := auth.NewRefreshToken()
 	if err != nil {
 		return nil, err
 	}
-	refreshExp := s.clock.Now().Add(s.cfg.RefreshTokenTTL)
 	ci := clientinfo.From(ctx)
 	if _, err := q.CreateAuthSession(ctx, sqlc.CreateAuthSessionParams{
 		ID: id, FamilyID: familyID, UserID: user.ID, RefreshTokenHash: hash,
@@ -250,6 +332,9 @@ func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user s
 
 func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID string) (*Tokens, error) {
 	if refreshToken == "" {
+		if err := s.allowAnonymousRefreshFailure(ctx); err != nil {
+			return nil, err
+		}
 		return nil, errInvalidSession
 	}
 	if !auth.LooksLikeRefreshToken(refreshToken) {
@@ -282,8 +367,11 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			return err
 		}
 		if sess.RevokedAt.Valid {
-			result = errInvalidSession
 			if !domain.RefreshReuseIsTheft(sess.RevokedAt.Time, now, s.cfg.RefreshReuseGrace) {
+				if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
+					return nil
+				}
+				result = errInvalidSession
 				return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "rotated")
 			}
 			n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
@@ -293,9 +381,14 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 				return err
 			}
 			if n == 0 {
-				// 会话族已吊销时仅记普通拒绝，避免重复触发 refreshTokenReuse 告警。
+				// 会话族已吊销时按 IP 限流重复重放，防止持旧令牌无限刷写 audit_logs。
+				if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
+					return nil
+				}
+				result = errInvalidSession
 				return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "revoked")
 			}
+			result = errInvalidSession
 			return s.audit.Record(ctx, q, audit.Entry{
 				ActorType: audit.ActorUser, ActorID: sess.UserID,
 				Action: "refreshTokenReuse", ResourceType: "session", ResourceID: sess.FamilyID,
@@ -308,6 +401,9 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			return nil
 		}
 		if !sess.ExpiresAt.Time.After(now) {
+			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
+				return nil
+			}
 			result = errInvalidSession
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "expired")
 		}
@@ -316,18 +412,29 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			return err
 		}
 		if user.Status != "active" {
-			result = errAccountDisabled
-			if _, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
+			n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
 				FamilyID: sess.FamilyID, UserID: sess.UserID, Now: ts(now),
-			}); err != nil {
+			})
+			if err != nil {
 				return err
 			}
+			if n == 0 {
+				if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
+					return nil
+				}
+			}
+			result = errAccountDisabled
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_disabled")
 		}
 		if err := q.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)}); err != nil {
 			return err
 		}
-		tokens, err = s.createSession(ctx, q, user, ids.New(ids.Session), sess.FamilyID, sess.ID, sess.Device)
+		// 保持会话族的绝对到期时间不因刷新无限顺延，且不超过当前配置的 RefreshTokenTTL。
+		familyExp := sess.ExpiresAt.Time
+		if maxExp := now.Add(s.cfg.RefreshTokenTTL); familyExp.After(maxExp) {
+			familyExp = maxExp
+		}
+		tokens, err = s.createSession(ctx, q, user, ids.New(ids.Session), sess.FamilyID, sess.ID, sess.Device, familyExp)
 		if err != nil {
 			return err
 		}
@@ -347,6 +454,9 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 
 // 按来源 IP 限流无主刷新失败，防止伪造令牌无限刷写 audit_logs。
 func (s *AuthService) allowAnonymousRefreshFailure(ctx context.Context) error {
+	if s.limiter == nil {
+		return nil
+	}
 	if ok, retry := s.limiter.Allow("refresh:invalid:ip:" + clientinfo.From(ctx).IP); !ok {
 		return rateLimited(retry)
 	}
@@ -370,6 +480,11 @@ func (s *AuthService) recordRefreshFailure(
 }
 
 func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID string) error {
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("logout:ip:" + clientinfo.From(ctx).IP); !ok {
+			return rateLimited(retry)
+		}
+	}
 	if !auth.LooksLikeRefreshToken(refreshToken) {
 		return nil
 	}
@@ -458,7 +573,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	}
 	if !ok {
 		// 计入失败次数：防止持有被盗 Access Token 的人借此接口猜测密码。
-		return s.recordBadPassword(ctx, user.ID, user.Email, "changeMyPassword")
+		return s.recordBadCurrentPassword(ctx, user.ID, user.Email)
 	}
 	hash, err := s.hasher.Hash(next)
 	if err != nil {
@@ -476,7 +591,16 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 		}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "changeMyPassword", ResourceType: "user", ResourceID: user.ID})
+		revokedTokens, err := q.RevokeAllUserApiTokens(ctx, sqlc.RevokeAllUserApiTokensParams{
+			UserID: user.ID, Now: ts(now),
+		})
+		if err != nil {
+			return err
+		}
+		return s.audit.Record(ctx, q, audit.Entry{
+			Action: "changeMyPassword", ResourceType: "user", ResourceID: user.ID,
+			Params: map[string]any{"revoked_api_tokens": revokedTokens},
+		})
 	})
 	if err != nil {
 		return fmt.Errorf("change password for %s: %w", user.ID, err)
@@ -639,7 +763,7 @@ func weakPassword(err error) error {
 }
 
 func ceilSeconds(d time.Duration) int {
-	return int(math.Ceil(d.Seconds()))
+	return max(int(math.Ceil(d.Seconds())), 1)
 }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

@@ -33,10 +33,11 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_AUTH__ACCESS_TOKEN_TTL` | `auth.access_token_ttl` | 时长 | `15m` | AccessTokenTTL / RefreshTokenTTL 是 Access Token 与 Refresh Token 的有效期。 |
 | `OPENGENT_AUTH__REFRESH_TOKEN_TTL` | `auth.refresh_token_ttl` | 时长 | `720h` | AccessTokenTTL / RefreshTokenTTL 是 Access Token 与 Refresh Token 的有效期。 |
 | `OPENGENT_AUTH__REFRESH_REUSE_GRACE` | `auth.refresh_reuse_grace` | 时长 | `30s` | RefreshReuseGrace 内重放已轮换的 Refresh Token 视为并发刷新，不吊销整次登录。 |
-| `OPENGENT_AUTH__LOCKOUT_THRESHOLD` | `auth.lockout_threshold` | 数字 | `5` | LockoutThreshold 次连续密码错误后锁定账号 LockoutDuration。 |
-| `OPENGENT_AUTH__LOCKOUT_DURATION` | `auth.lockout_duration` | 时长 | `15m` | LockoutThreshold 次连续密码错误后锁定账号 LockoutDuration。 |
+| `OPENGENT_AUTH__LOCKOUT_THRESHOLD` | `auth.lockout_threshold` | 数字 | `5` | LockoutThreshold 次连续密码错误后锁定 (IP, 邮箱) 或已认证改密账号 LockoutDuration。 |
+| `OPENGENT_AUTH__LOCKOUT_DURATION` | `auth.lockout_duration` | 时长 | `15m` | LockoutThreshold 次连续密码错误后锁定 (IP, 邮箱) 或已认证改密账号 LockoutDuration。 |
 | `OPENGENT_AUTH__LOGIN_RATE_LIMIT` | `auth.login_rate_limit` | 数字 | `20` | LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。 |
 | `OPENGENT_AUTH__LOGIN_RATE_WINDOW` | `auth.login_rate_window` | 时长 | `1m` | LoginRateLimit 是每个来源 IP 在 LoginRateWindow 内允许的登录请求数。 |
+| `OPENGENT_AUTH__LOGIN_EMAIL_RATE_LIMIT` | `auth.login_email_rate_limit` | 数字 | `20` | LoginEmailRateLimit 是每个归一化邮箱在 LockoutDuration 内跨全网允许的最大登录失败次数（默认 20，对存在与不存在邮箱一致，超限返回 429）。 |
 | `OPENGENT_AUTH__SERVICE_ACCOUNT_RATE_LIMIT` | `auth.service_account_rate_limit` | 数字 | `600` | ServiceAccountRateLimit 是每个服务账号每分钟允许的 API 请求数（需求文档 §6.2：按服务账号单独限流）。 |
 | `OPENGENT_AUTH__NATIVE_REDIRECT_URIS` | `auth.native_redirect_uris` | 列表 | `[opengent://auth/callback]` | NativeRedirectURIs 是桌面端登录（授权码 + PKCE）允许跳回的地址，按完整字符串匹配。 |
 | `OPENGENT_AUTH__SSO_FLOW_V2` | `auth.sso_flow_v2` | 布尔 | — | SSOFlowV2 开启 SSO 浏览器绑定（__Host-og_sso）与两段完成提交（plan-client-instance-environment.md §6.4），默认关闭。 |
@@ -129,6 +130,8 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_REGISTRY__ROBOT_TOKEN_TTL` | `registry.robot_token_ttl` | 时长 | `5m` | RobotTokenTTL 是机器人凭据换取的拉取令牌有效期，默认 5 分钟。 |
 | `OPENGENT_REGISTRY__ROBOT_TTL` | `registry.robot_ttl` | 时长 | `1440h` | RobotTTL 是机器人凭据的有效期（默认 60 天）；剩余不足 RobotRotateBefore（默认 30 天）时下次下发前轮换。 |
 | `OPENGENT_REGISTRY__ROBOT_ROTATE_BEFORE` | `registry.robot_rotate_before` | 时长 | `720h` | RobotTTL 是机器人凭据的有效期（默认 60 天）；剩余不足 RobotRotateBefore（默认 30 天）时下次下发前轮换。 |
+| `OPENGENT_REGISTRY__TOKEN_RATE_LIMIT` | `registry.token_rate_limit` | 数字 | `300` | TokenRateLimit 是 GET /api/v1/registry/token 每个来源 IP 每分钟的总请求上限（默认 300）。 |
+| `OPENGENT_REGISTRY__TOKEN_AUTH_FAILURE_LIMIT` | `registry.token_auth_failure_limit` | 数字 | `20` | TokenAuthFailureLimit 是 GET /api/v1/registry/token 每个来源 IP / 每个凭据每分钟允许的鉴权失败上限（默认 20）。 |
 | `OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS` | `sandbox.e2b_platform_egress` | 布尔 | — | E2BPlatformEgress（OPENGENT_SANDBOX__E2B_PLATFORM_EGRESS，默认关闭）让 e2b 驱动开放 egress=platform（M7-6）：只在该部署的 E2B 平台通过 platform 模式的出站一致性测试（红线：放行域名解析到元数据 / 私有地址时仍不可达，plan-m7-sandbox-drivers.md 5.4 第 2 点）后开启。 |
 | `OPENGENT_SANDBOX__VERCEL_PLATFORM_EGRESS` | `sandbox.vercel_platform_egress` | 布尔 | — | VercelPlatformEgress（OPENGENT_SANDBOX__VERCEL_PLATFORM_EGRESS，默认关闭）同样让 vercel 驱动开放 egress=platform（M7-4）：Vercel 的 subnets.deny 优先于放行，红线由驱动显式下发，但真实平台上的红线一致性测试通过前不开放。 |
 | `OPENGENT_SANDBOX__E2B_SESSION_CAP` | `sandbox.e2b_session_cap` | 时长 | `24h` | E2BSessionCap（默认 24h = E2B Pro 的连续运行上限）是 E2B 云（hosting=saas）目标的默认会话上限，0 表示不限时长、不做计划内重启。 |
@@ -151,6 +154,8 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_TELEMETRY__OTLP__EXPORT_METRICS` | `telemetry.otlp.export_metrics` | 布尔 | `true` | ExportMetrics 控制是否导出 Token/延迟/请求计数指标至 /v1/metrics，默认开启。 |
 | `OPENGENT_TELEMETRY__OTLP__BATCH_SIZE` | `telemetry.otlp.batch_size` | 数字 | `64` | BatchSize 是单批导出的最大记录条数，默认 64。 |
 | `OPENGENT_TELEMETRY__OTLP__FLUSH_INTERVAL` | `telemetry.otlp.flush_interval` | 时长 | `5s` | FlushInterval 是后台异步刷盘周期，默认 5s。 |
+| `OPENGENT_CACHE__DRIVER` | `cache.driver` | 字符串 | — | Driver 取 memory（默认）或 redis。 |
+| `OPENGENT_CACHE__REDIS_URL` | `cache.redis_url` | 字符串 | — | RedisURL 是 redis:// 或 rediss:// 地址，可含密码；只来自环境变量或配置文件，不写日志。 |
 
 ## Gateway
 
@@ -170,6 +175,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_HTTP__PUBLIC_SCHEME` | `http.public_scheme` | 字符串 | `https` | PublicScheme 是用户访问 Gateway 的协议，写入转发到实例的 X-Forwarded-Proto，默认 https。 |
 | `OPENGENT_HTTP__ENV_PORT` | `http.env_port` | 数字 | — | EnvPort 是实例地址中的端口（与控制面的 http.env_port 一致）；0 表示协议默认端口。 |
 | `OPENGENT_HTTP__REGISTRY_URL` | `http.registry_url` | 字符串 | — | RegistryURL 是平台内置镜像仓库的内部地址（例如 http://image-registry:5000）；非空时平台域名下的 /v2/ 转发到仓库（自定义镜像，CI2）。 |
+| `OPENGENT_HTTP__TRUSTED_PROXIES` | `http.trusted_proxies` | 列表 | — | TrustedProxies 是平台 HTTP 入口前的可信反向代理（Ingress / 负载均衡 / Nginx）的 IP 或 CIDR（逗号分隔）：只有来自这些地址的请求才采信 X-Forwarded-For（从右向左取首个非可信地址）并重写为转发到控制面与仓库的 X-Forwarded-For；为空（默认）时一律丢弃客户端带来的 X-Forwarded-* 与 X-Real-Ip 并按直连对端地址重写。 |
 | `OPENGENT_HTTP__SHUTDOWN_TIMEOUT` | `http.shutdown_timeout` | 时长 | `20s` | ShutdownTimeout 是收到停止信号后等待进行中请求结束的上限。 |
 | `OPENGENT_AUTH__SIGNING_KEY` | `auth.signing_key` | 字符串 | — | SigningKey 与控制面的 auth.signing_key 相同，用于校验平台 Access Token。 |
 | `OPENGENT_DATABASE__URL` | `database.url` | 字符串 | — | URL 是 PostgreSQL 连接串（postgres://…）；迁移以该账号（表所有者）执行，查询切换到 AppRole。 |

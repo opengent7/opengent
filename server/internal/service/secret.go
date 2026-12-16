@@ -411,6 +411,15 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		if err != nil {
 			return err
 		}
+		if !a.tenantAdmin {
+			gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			if !a.visibleWithGateway(cur, gwSecrets) {
+				return errs.NotFound("secret")
+			}
+		}
 		if err := a.canWrite(cur.Scope, cur.ProjectID, cur.OwnerID); err != nil {
 			return err
 		}
@@ -507,6 +516,15 @@ func (s *SecretService) Delete(ctx context.Context, id string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if !a.tenantAdmin {
+			gwSecrets, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			if !a.visibleWithGateway(cur, gwSecrets) {
+				return errs.NotFound("secret")
+			}
 		}
 		if err := a.canWrite(cur.Scope, cur.ProjectID, cur.OwnerID); err != nil {
 			return err

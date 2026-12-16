@@ -262,9 +262,9 @@ func runVerifyDirect(
 	if workspace == "" {
 		workspace = "/workspace"
 	}
-	workdir := workspace
-	if req.Workdir != "" && req.Workdir != "." {
-		workdir = filepath.Join(workspace, filepath.FromSlash(path.Clean(req.Workdir)))
+	workdir, err := resolveContainedWorkdir(workspace, req.Workdir)
+	if err != nil {
+		return nil, err
 	}
 	profile := req.EgressProfile
 	if profile == "" {
@@ -443,4 +443,29 @@ func parseVerifyCounts(stdout []byte, exitCode int) (passed, failed, skipped int
 		return 1, 0, 0
 	}
 	return 0, 1, 0
+}
+
+// resolveContainedWorkdir 解析 workspace 与相对 workdir 的真实符号链接路径，防止工作区内符号链接将验证命令工作目录逃逸到工作区外。
+func resolveContainedWorkdir(workspace, relWorkdir string) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(workspace)
+	if err != nil {
+		return "", fmt.Errorf("resolve verify workspace: %w", err)
+	}
+	if relWorkdir == "" || relWorkdir == "." {
+		return realRoot, nil
+	}
+	candidate := filepath.Join(realRoot, filepath.FromSlash(path.Clean(relWorkdir)))
+	realDir, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("resolve verify workdir: %w", err)
+	}
+	rel, err := filepath.Rel(realRoot, realDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", errors.New("verify workdir resolves outside workspace")
+	}
+	info, err := os.Stat(realDir)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("verify workdir must be an existing directory inside workspace")
+	}
+	return realDir, nil
 }

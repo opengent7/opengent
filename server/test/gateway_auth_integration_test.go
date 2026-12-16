@@ -51,7 +51,7 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 		expect(t, r, http.StatusCreated, "")
 		return r.str("ticket")
 	}
-	expect(t, c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.adminA), h), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.memberB), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
 
 	upgrade := func(host, query string) string {

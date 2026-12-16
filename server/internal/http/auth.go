@@ -25,12 +25,17 @@ var allowedBeforePasswordChange = map[string]bool{
 
 // 仅限登录会话：Token/服务账号调用返回 403 而非 401，避免客户端误判登录失效。
 var sessionOnlyOperations = map[string]bool{
+	"ListMySessions": true, "ListMyAPITokens": true,
 	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
 	"RevokeMySession": true, "CreateNativeAuthorization": true, "ConnectInstance": true,
-	"CreateServiceAccount": true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
+	"RevokeInstanceSessions": true,
+	"CreateServiceAccount":   true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
 	"RevokeServiceAccountKey": true, "CreateBreakGlassGrant": true, "ApproveBreakGlassGrant": true,
 	"DenyBreakGlassGrant": true, "RevokeBreakGlassGrant": true, "ConnectBreakGlassGrant": true,
-	"DeleteTenant": true, "CreateMcpConnection": true, "OpenInstanceIde": true,
+	"CreateTenant": true, "DeleteTenant": true, "UpdatePlan": true,
+	"UpdateSystemSettings": true, "UpdateSecretEnvSettings": true, "UpdateInstanceLogSettings": true,
+	"UpdateTenantMember": true, "PutTenantSSO": true, "TestTenantSSO": true, "SetTenantSecurityPolicy": true,
+	"CreateMcpConnection": true, "OpenInstanceIde": true,
 	"CreateGatewayTicket": true, "OpenInstancePreview": true, "CreateInstanceShare": true,
 }
 
@@ -58,7 +63,7 @@ func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[stri
 			if id.IsServiceAccount() && serviceAccounts != nil {
 				if ok, retry := serviceAccounts.Allow(id.UserID); !ok {
 					return nil, errs.New(errs.CodeRateLimited, "too many requests from this service account").
-						WithDetails(map[string]any{"retry_after_seconds": int(math.Ceil(retry.Seconds()))})
+						WithDetails(map[string]any{"retry_after_seconds": max(int(math.Ceil(retry.Seconds())), 1)})
 				}
 			}
 			if id.TokenID != "" {

@@ -682,6 +682,8 @@ type GatewayTicket struct {
 	ExpiresAt  pgtype.Timestamptz
 	UsedAt     pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
+	Purpose    string
+	Port       int32
 }
 
 type HttpIdempotencyRecord struct {

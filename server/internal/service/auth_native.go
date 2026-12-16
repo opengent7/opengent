@@ -140,7 +140,7 @@ func (s *AuthService) ExchangeNativeAuthorization(ctx context.Context, in Native
 			return err
 		}
 		family := ids.New(ids.Session)
-		if tokens, err = s.createSession(ctx, q, user, family, family, "", in.Device); err != nil {
+		if tokens, err = s.createSession(ctx, q, user, family, family, "", in.Device, now.Add(s.cfg.RefreshTokenTTL)); err != nil {
 			return err
 		}
 		if err := q.MarkNativeAuthCodeUsed(ctx, sqlc.MarkNativeAuthCodeUsedParams{

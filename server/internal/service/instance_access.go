@@ -300,7 +300,23 @@ func (s *InstanceAccessService) authorizeSession(ctx context.Context, userID, se
 	return r, err
 }
 
+const (
+	GatewayTicketPurposeInstance = "instance"
+	GatewayTicketPurposePreview  = "preview"
+)
+
 func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, instanceID string, wake bool) (InstanceRoute, error) {
+	return s.authorizeTicket(ctx, ticket, instanceID, GatewayTicketPurposeInstance, 0, wake)
+}
+
+func (s *InstanceAccessService) AuthorizePreviewTicket(ctx context.Context, ticket, instanceID string, port int, wake bool) (InstanceRoute, error) {
+	if port < 1 || port > 65535 {
+		return InstanceRoute{}, errs.New(errs.CodeUnauthenticated, "invalid or expired gateway ticket")
+	}
+	return s.authorizeTicket(ctx, ticket, instanceID, GatewayTicketPurposePreview, int32(port), wake)
+}
+
+func (s *InstanceAccessService) authorizeTicket(ctx context.Context, ticket, instanceID, purpose string, port int32, wake bool) (InstanceRoute, error) {
 	invalid := errs.New(errs.CodeUnauthenticated, "invalid or expired gateway ticket")
 	if !strings.HasPrefix(ticket, GatewayTicketPrefix) || len(ticket) > 128 {
 		return InstanceRoute{}, invalid
@@ -316,7 +332,8 @@ func (s *InstanceAccessService) AuthorizeTicket(ctx context.Context, ticket, ins
 			return err
 		}
 		t, err = q.ConsumeGatewayTicket(ctx, sqlc.ConsumeGatewayTicketParams{
-			TenantID: target.TenantID, InstanceID: instanceID, TokenHash: auth.HashToken(ticket), Now: ts(s.clock.Now()),
+			TenantID: target.TenantID, InstanceID: instanceID, TokenHash: auth.HashToken(ticket),
+			Purpose: purpose, Port: port, Now: ts(s.clock.Now()),
 		})
 		return err
 	})

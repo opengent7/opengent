@@ -21,9 +21,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
 	egresspolicy "github.com/opengent7/opengent/server/internal/egress/policy"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -56,6 +58,7 @@ type mcpOAuthStateEnvelope struct {
 	CodeVerifier      string `json:"v"`
 	BrowserNonceHash  string `json:"b"`
 	ConfigFingerprint string `json:"f"`
+	InitiatorUserID   string `json:"u,omitempty"`
 }
 
 // mcpOAuthAccessEnvelope is AEAD-sealed in mcp_oauth_tokens.access_token_enc to bind
@@ -411,6 +414,7 @@ func (s *CapabilityService) AuthorizeMCPOAuth(ctx context.Context, mcpID, callba
 			CodeVerifier:      verifier,
 			BrowserNonceHash:  sha256HexString(browserNonce),
 			ConfigFingerprint: domain.MCPOAuthConfigFingerprint(cfg.Remote.URL, oa),
+			InitiatorUserID:   a.p.UserID,
 		})
 		if err != nil {
 			return err
@@ -539,6 +543,11 @@ func exchangeOAuthToken(ctx context.Context, client *http.Client, tokenURL strin
 // checks active tenant/membership & unchanged OAuth config, exchanges the authorization code,
 // and persists envelope-encrypted access/refresh tokens in mcp_oauth_tokens.
 func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, state, oauthErr, browserNonce string) (string, error) {
+	if s.oauthCallbackLimiter != nil {
+		if ok, retry := s.oauthCallbackLimiter.Allow("mcp-oauth:callback:ip:" + clientinfo.From(ctx).IP); !ok {
+			return "", rateLimited(retry)
+		}
+	}
 	if strings.TrimSpace(state) == "" {
 		return "", errors.New("missing_state")
 	}
@@ -550,6 +559,7 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		codeVerifier      string
 		configFingerprint string
 		clientSecret      string
+		initiatorUserID   string
 	)
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var err error
@@ -574,6 +584,10 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		if st.TokenScope == domain.MCPOAuthTokenScopePerUser {
 			if strings.TrimSpace(st.UserID) == "" {
 				return errors.New("invalid_user_scope")
+			}
+			u, uerr := q.GetUser(ctx, st.UserID)
+			if uerr != nil || u.Status != "active" {
+				return errors.New("member_inactive")
 			}
 			m, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: st.TenantID, UserID: st.UserID})
 			if merr != nil || m.Status != "active" {
@@ -608,6 +622,16 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		curFP := domain.MCPOAuthConfigFingerprint(cfg.Remote.URL, oa)
 		if env.ConfigFingerprint != "" && env.ConfigFingerprint != curFP {
 			return errors.New("oauth_config_changed")
+		}
+		initiatorUserID = strings.TrimSpace(env.InitiatorUserID)
+		if st.TokenScope == domain.MCPOAuthTokenScopeShared {
+			if err := verifySharedMCPOAuthInitiator(ctx, q, st.TenantID, r.Scope, r.ProjectID, initiatorUserID); err != nil {
+				return err
+			}
+		} else if r.Scope == "project" {
+			if err := verifyPerUserProjectMCPAccess(ctx, q, st.TenantID, r.ProjectID, st.UserID); err != nil {
+				return err
+			}
 		}
 		codeVerifier = env.CodeVerifier
 		configFingerprint = curFP
@@ -680,6 +704,8 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		actorType, actorID := audit.ActorSystem, "mcp-oauth"
 		if st.UserID != "" {
 			actorType, actorID = audit.ActorUser, st.UserID
+		} else if initiatorUserID != "" {
+			actorType, actorID = audit.ActorUser, initiatorUserID
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			TenantID:     st.TenantID,
@@ -698,6 +724,63 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		return tenantSlug, errors.New("token_store_failed")
 	}
 	return tenantSlug, nil
+}
+
+// verifySharedMCPOAuthInitiator 在 OAuth 回调落地共享 Token 前复核发起管理员当前仍处于激活状态且仍持有对应范围的 canManage 权限。
+func verifySharedMCPOAuthInitiator(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID, userID string) error {
+	if strings.TrimSpace(userID) == "" {
+		return errors.New("initiator_unauthorized")
+	}
+	u, err := q.GetUser(ctx, userID)
+	if err != nil || u.Status != "active" {
+		return errors.New("initiator_unauthorized")
+	}
+	p := authz.Principal{UserID: u.ID, SuperAdmin: u.IsSuperAdmin}
+	if !u.IsSuperAdmin {
+		m, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: u.ID})
+		if merr != nil || m.Status != "active" {
+			return errors.New("initiator_unauthorized")
+		}
+		p.TenantRole = m.Role
+	}
+	roles := map[string]string{}
+	if scope == "project" {
+		rows, rerr := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: u.ID})
+		if rerr != nil {
+			return errors.New("initiator_unauthorized")
+		}
+		for _, r := range rows {
+			roles[r.ProjectID] = r.Role
+		}
+	}
+	a := capAccess{tenantID: tenantID, p: p, roles: roles}
+	if a.canManage(scope, projectID) != nil {
+		return errors.New("initiator_unauthorized")
+	}
+	return nil
+}
+
+func verifyPerUserProjectMCPAccess(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID string) error {
+	u, err := q.GetUser(ctx, userID)
+	if err != nil || u.Status != "active" {
+		return errors.New("member_inactive")
+	}
+	if u.IsSuperAdmin {
+		return nil
+	}
+	m, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
+	if merr != nil || m.Status != "active" {
+		return errors.New("member_inactive")
+	}
+	if m.Role == authz.TenantAdmin {
+		return nil
+	}
+	if _, perr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+		TenantID: tenantID, ProjectID: projectID, UserID: userID,
+	}); perr != nil {
+		return errors.New("member_inactive")
+	}
+	return nil
 }
 
 func (s *CapabilityService) GetMCPOAuthStatus(ctx context.Context, mcpID string) (MCPOAuthTokenStatusView, error) {

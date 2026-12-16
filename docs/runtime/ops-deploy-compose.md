@@ -324,7 +324,7 @@ Docker 目标的清理：脚本让 Node Agent 以 `OPENGENT_NODE_SCOPE=<Compose 
 
   平台主机的 `8080` 只允许反向代理主机访问（防火墙或 `OPENGENT_HTTP_BIND` 绑内网地址）。
 - 域名在 Cloudflare 上时：橙云（代理）只转发 HTTP(S)，`8443` / `8444` / `8446` 这三个 TCP 端口不能走它，需要灰云（仅 DNS）的主机名或直接用平台主机地址；SSL 模式为 Full（strict）时源站必须在 443 上提供有效证书，否则返回 526；免费套餐单个请求正文限制 100 MB，镜像仓库推送大层会失败，镜像仓库建议用不经代理的域名；泛域名的实例域名需要 DNS 记录与泛域名证书（Universal SSL 只覆盖一级子域名，`*.env.example.net` 这类二级泛域名要另行签发）。
-- 客户端真实 IP：Gateway 丢弃客户端带来的 `X-Forwarded-*` 并按直连对端重新设置，反向代理后控制面看到的客户端地址是反向代理的地址（审计与登录限流按它计算）；需要真实客户端 IP 时目前只有推理入口（`OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES`）支持可信代理，平台 HTTP 入口尚不支持。
+- 客户端真实 IP：Gateway 默认丢弃客户端带来的 `X-Forwarded-*`、`X-Real-Ip` 与 `Forwarded` 并按直连对端重新设置，反向代理后若未配置可信代理，控制面看到的客户端地址是反向代理地址。在 `.env` 中设置 `OPENGENT_GATEWAY_TRUSTED_PROXIES`（映射到 Gateway 的 `OPENGENT_HTTP__TRUSTED_PROXIES`，支持逗号分隔的 IP/CIDR）后，Gateway 会对来自可信代理的请求从右向左提取首个非可信 `X-Forwarded-For` 地址并重写为单跳 `X-Forwarded-For` 传递给控制面（同时剥离 `X-Real-Ip` 与 `Forwarded`，防止伪造）；若同时开启实例外模型推理入口，一并配置 `OPENGENT_MODEL_GATEWAY__TRUSTED_PROXIES`。
 
 ## 对外部署注意事项
 

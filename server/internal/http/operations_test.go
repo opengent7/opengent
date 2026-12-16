@@ -171,3 +171,81 @@ func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 		}
 	}
 }
+
+// TestPublicAuthEndpointsDeclareRateLimitResponse enforces AUTH-02 at Layer 2/3:
+// every public (security: []) OpenAPI operation must be classified either as a
+// rate-limited auth/credential boundary (declaring a 429 response, except browser
+// redirect oidcAuthorize which redirects with sso_error=rate_limited) or as an
+// explicitly exempted public read/probe endpoint.
+func TestPublicAuthEndpointsDeclareRateLimitResponse(t *testing.T) {
+	spec, err := gen.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rateLimited429 := map[string]bool{
+		"getSSORoute":                 true,
+		"login":                       true,
+		"getOIDCVerificationInfo":     true,
+		"verifyOIDCEmail":             true,
+		"completeOIDCLogin":           true,
+		"refreshToken":                true,
+		"logout":                      true,
+		"signup":                      true,
+		"verifySignup":                true,
+		"previewInvitation":           true,
+		"acceptInvitation":            true,
+		"exchangeNativeAuthorization": true,
+		"oidcCallback":                true,
+		"completeMcpOAuthCallback":    true,
+		"issueRegistryToken":          true,
+	}
+	rateLimitedRedirect := map[string]bool{
+		"oidcAuthorize": true,
+	}
+	nonAuthPublicReads := map[string]string{
+		"getHealth":               "health check probe",
+		"getSignupOptions":        "static deployment signup mode read",
+		"getBrandAsset":           "immutable public brand asset read",
+		"getDesktopReleasePolicy": "public desktop update manifest read",
+		"getPublicBranding":       "public login-page branding read",
+	}
+
+	seen := map[string]bool{}
+	for path, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			if op.Security == nil || len(*op.Security) != 0 {
+				continue
+			}
+			id := strings.ToLower(op.OperationID[:1]) + op.OperationID[1:]
+			seen[id] = true
+			switch {
+			case rateLimited429[id]:
+				if op.Responses == nil || op.Responses.Value("429") == nil {
+					t.Errorf("public auth operation %s (%s %s) must declare a 429 Error response in openapi.yaml", id, method, path)
+				}
+			case rateLimitedRedirect[id]:
+				if op.Responses == nil || op.Responses.Value("302") == nil {
+					t.Errorf("public redirect auth operation %s (%s %s) must declare 302 response", id, method, path)
+				}
+			case nonAuthPublicReads[id] != "":
+			default:
+				t.Errorf("unclassified public operation %s (%s %s): add rate limiting + 429 response or document non-auth exemption in TestPublicAuthEndpointsDeclareRateLimitResponse", id, method, path)
+			}
+		}
+	}
+	for id := range rateLimited429 {
+		if !seen[id] {
+			t.Errorf("stale rateLimited429 entry %q", id)
+		}
+	}
+	for id := range rateLimitedRedirect {
+		if !seen[id] {
+			t.Errorf("stale rateLimitedRedirect entry %q", id)
+		}
+	}
+	for id := range nonAuthPublicReads {
+		if !seen[id] {
+			t.Errorf("stale nonAuthPublicReads entry %q", id)
+		}
+	}
+}

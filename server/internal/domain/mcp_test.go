@@ -315,3 +315,51 @@ func TestMCPOAuthConfigFingerprint(t *testing.T) {
 		t.Fatalf("origin, token_url, and token_scope changes must produce distinct fingerprints")
 	}
 }
+
+func TestIsCredentialMCPEnvAndViewerRedaction(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+		want        bool
+	}{
+		{"OPENAI_API_KEY", "anything", true},
+		{"MY_SECRET", "anything", true},
+		{"AUTH_TOKEN", "anything", true},
+		{"FOO", "sk-live-secret-123", true},
+		{"BAR", "ghp_123456", true},
+		{"BAZ", "ogt_abcdef", true},
+		{"LOG_LEVEL", "info", false},
+		{"NODE_ENV", "production", false},
+	} {
+		if got := IsCredentialMCPEnv(tc.name, tc.value); got != tc.want {
+			t.Errorf("IsCredentialMCPEnv(%q, %q) = %v, want %v", tc.name, tc.value, got, tc.want)
+		}
+	}
+
+	cfg := MCPConfig{
+		Stdio: &MCPStdio{
+			Command: "npx",
+			Env: []MCPValue{
+				{Name: "API_KEY", Value: "sk-live-123"},
+				{Name: "TOKEN", SecretID: "sec_1"},
+			},
+		},
+		Remote: &MCPRemote{
+			URL: "https://mcp.example.com",
+			Headers: []MCPValue{
+				{Name: "X-Custom", Value: "literal"},
+				{Name: "Authorization", SecretID: "sec_2"},
+			},
+		},
+	}
+	redacted := RedactMCPConfigForViewer(cfg)
+	if redacted.Stdio.Env[0].Value != "" || redacted.Stdio.Env[1].SecretID != "sec_1" {
+		t.Fatalf("stdio env not redacted properly: %+v", redacted.Stdio.Env)
+	}
+	if redacted.Remote.Headers[0].Value != "" || redacted.Remote.Headers[1].SecretID != "sec_2" {
+		t.Fatalf("remote headers not redacted properly: %+v", redacted.Remote.Headers)
+	}
+	// Ensure original config is not mutated.
+	if cfg.Stdio.Env[0].Value != "sk-live-123" {
+		t.Fatalf("original config mutated: %+v", cfg.Stdio.Env)
+	}
+}

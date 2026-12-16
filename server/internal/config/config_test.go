@@ -276,6 +276,43 @@ func TestGatewayCacheValidation(t *testing.T) {
 	}
 }
 
+func TestServerCacheAndAuthRateLimitValidation(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", "development")
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Auth.LoginEmailRateLimit != 20 || cfg.Registry.TokenRateLimit != 300 || cfg.Registry.TokenAuthFailureLimit != 20 {
+		t.Fatalf("unexpected defaults: auth=%+v registry=%+v", cfg.Auth, cfg.Registry)
+	}
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		wantErr string
+	}{
+		{"redis driver valid", map[string]string{"OPENGENT_CACHE__DRIVER": "redis", "OPENGENT_CACHE__REDIS_URL": "redis://redis:6379/0"}, ""},
+		{"redis missing url", map[string]string{"OPENGENT_CACHE__DRIVER": "redis"}, "cache.redis_url"},
+		{"unknown cache driver", map[string]string{"OPENGENT_CACHE__DRIVER": "memcached"}, "cache.driver"},
+		{"negative login email rate limit", map[string]string{"OPENGENT_AUTH__LOGIN_EMAIL_RATE_LIMIT": "-1"}, "auth: lockout and rate limit"},
+		{"negative registry token rate limit", map[string]string{"OPENGENT_REGISTRY__TOKEN_RATE_LIMIT": "-1"}, "registry.token_rate_limit"},
+		{"negative registry fail limit", map[string]string{"OPENGENT_REGISTRY__TOKEN_AUTH_FAILURE_LIMIT": "-1"}, "registry.token_auth_failure_limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			_, err := LoadServer("")
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("got %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestGatewayModelGatewaySwitch(t *testing.T) {
 	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
 	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
@@ -332,6 +369,24 @@ func TestGatewayModelGatewaySwitch(t *testing.T) {
 	t.Setenv("OPENGENT_MODEL_GATEWAY__ENABLED", "false")
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "metrics_listen_addr requires model_gateway.enabled") {
 		t.Fatalf("metrics address with the model gateway off: %v", err)
+	}
+}
+
+func TestGatewayHTTPTrustedProxies(t *testing.T) {
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://u:p@localhost/db")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "ca.pem")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "ca.key")
+	t.Setenv("OPENGENT_HTTP__TRUSTED_PROXIES", "163.61.30.153, 10.0.0.0/8")
+	cfg, err := LoadGateway("")
+	if err != nil {
+		t.Fatalf("valid http.trusted_proxies: %v", err)
+	}
+	if len(cfg.HTTP.TrustedProxies) != 2 || cfg.HTTP.TrustedProxies[0] != "163.61.30.153" || cfg.HTTP.TrustedProxies[1] != "10.0.0.0/8" {
+		t.Fatalf("unexpected http.trusted_proxies: %v", cfg.HTTP.TrustedProxies)
+	}
+	t.Setenv("OPENGENT_HTTP__TRUSTED_PROXIES", "163.61.30.153,not-an-ip")
+	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "http.trusted_proxies") {
+		t.Fatalf("invalid http.trusted_proxies must be rejected: %v", err)
 	}
 }
 

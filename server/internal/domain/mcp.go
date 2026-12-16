@@ -464,6 +464,57 @@ func IsCredentialMCPHeader(name string) bool {
 	}
 }
 
+// IsCredentialMCPEnv 标识疑似凭据的 stdio 环境变量（名称含凭据关键词或值命中常见密钥前缀），
+// 须引用平台密钥（secret_id）而非明文字面值。
+func IsCredentialMCPEnv(name, value string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(name))
+	for _, kw := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "COOKIE", "AUTH"} {
+		if strings.Contains(upper, kw) {
+			return true
+		}
+	}
+	v := strings.TrimSpace(value)
+	for _, prefix := range []string{"sk-", "ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "AIza", "AKIA", "ASIA", "ogt_", "ogsa_", "ogvk.", "Bearer ", "Basic "} {
+		if strings.HasPrefix(v, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// RedactMCPConfigForViewer 对无管理权限的普通成员脱敏 MCP 配置中的明文字面量（保留键名与 secret_id）。
+func RedactMCPConfigForViewer(cfg MCPConfig) MCPConfig {
+	if cfg.Stdio != nil {
+		stdio := *cfg.Stdio
+		if len(stdio.Env) > 0 {
+			env := make([]MCPValue, len(stdio.Env))
+			for i, v := range stdio.Env {
+				if v.SecretID == "" && v.Value != "" {
+					v.Value = ""
+				}
+				env[i] = v
+			}
+			stdio.Env = env
+		}
+		cfg.Stdio = &stdio
+	}
+	if cfg.Remote != nil {
+		remote := *cfg.Remote
+		if len(remote.Headers) > 0 {
+			headers := make([]MCPValue, len(remote.Headers))
+			for i, h := range remote.Headers {
+				if h.SecretID == "" && h.Value != "" {
+					h.Value = ""
+				}
+				headers[i] = h
+			}
+			remote.Headers = headers
+		}
+		cfg.Remote = &remote
+	}
+	return cfg
+}
+
 func validMCPHeaderName(name string) bool {
 	return headerNamePattern.MatchString(name) && !IsForbiddenMCPHeader(name)
 }

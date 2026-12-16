@@ -205,12 +205,20 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 			}
 		}
 		if f.CustomImageID != "" {
-			// 其他租户或不存在的镜像返回 404（与 project_id 一致），而不是空列表。
-			if _, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: f.CustomImageID}); err != nil {
+			// 其他租户、不存在或对当前调用方不可见的项目镜像均返回 404（与 GET /custom-images/{id} 一致），防止存在性预言机。
+			img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: f.CustomImageID})
+			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errs.NotFound("custom image")
 				}
 				return err
+			}
+			imgAccess, err := newImageAccess(ctx, q, sc.TenantID, p)
+			if err != nil {
+				return err
+			}
+			if !imgAccess.visible(img) {
+				return errs.NotFound("custom image")
 			}
 		}
 		rows, err = q.ListInstancesPage(ctx, arg)

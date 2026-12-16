@@ -198,7 +198,7 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 		ticketID := ids.New(ids.GatewayTicket)
 		if err := q.CreateGatewayTicket(ctx, sqlc.CreateGatewayTicketParams{
 			ID: ticketID, TenantID: sc.TenantID, InstanceID: row.ID, UserID: p.UserID, SessionID: id.SessionID,
-			TokenHash: hash, ExpiresAt: ts(out.ExpiresAt),
+			TokenHash: hash, Purpose: GatewayTicketPurposeInstance, Port: 0, ExpiresAt: ts(out.ExpiresAt),
 		}); err != nil {
 			return err
 		}

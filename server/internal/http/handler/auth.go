@@ -38,9 +38,6 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 
 func (a *API) RefreshToken(ctx context.Context, req gen.RefreshTokenRequestObject) (gen.RefreshTokenResponseObject, error) {
 	token, fromCookie := refreshTokenFrom(req.Body, req.Params.UnderscoreUnderscoreHostOgRefresh)
-	if token == "" {
-		return nil, errs.New(errs.CodeUnauthenticated, "refresh token is required")
-	}
 	expectedSID := expectedSIDFrom(req.Body)
 	if len(expectedSID) > 128 {
 		return nil, errs.New(errs.CodeInvalidArgument, "expected_sid too long")
@@ -59,10 +56,8 @@ func (a *API) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.Logo
 	if len(expectedSID) > 128 {
 		return nil, errs.New(errs.CodeInvalidArgument, "expected_sid too long")
 	}
-	if token != "" {
-		if err := a.Auth.Logout(ctx, token, expectedSID); err != nil {
-			return nil, err
-		}
+	if err := a.Auth.Logout(ctx, token, expectedSID); err != nil {
+		return nil, err
 	}
 	expired := refreshCookie("", -1)
 	return gen.Logout204Response{Headers: gen.Logout204ResponseHeaders{SetCookie: &expired}}, nil

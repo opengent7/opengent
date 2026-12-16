@@ -121,12 +121,19 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 				return err
 			}
 		}
+		projectModes, err := loadMemberProjectModes(ctx, q, a, in.ProjectID)
+		if err != nil {
+			return err
+		}
 		if kind == "" || kind == magpiemarket.KindMCP {
 			rows, err := q.ListMcpServers(ctx, a.tenantID)
 			if err != nil {
 				return err
 			}
 			for _, r := range rows {
+				if !a.capabilityVisible(mcpEntry(r), r.ID, in.ProjectID, projectModes) {
+					continue
+				}
 				if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
 					installed[magpiemarket.KindMCP+":"+r.Name] = r.ID
 				}
@@ -138,6 +145,9 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 				return err
 			}
 			for _, r := range rows {
+				if !a.capabilityVisible(skillEntry(r), r.ID, in.ProjectID, projectModes) {
+					continue
+				}
 				if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
 					installed[magpiemarket.KindSkill+":"+r.Name] = r.ID
 				}
@@ -149,6 +159,9 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 				return err
 			}
 			for _, r := range rows {
+				if !a.capabilityVisible(pluginEntry(r), r.ID, in.ProjectID, projectModes) {
+					continue
+				}
 				installed[magpiemarket.KindPlugin+":"+r.Name] = r.ID
 			}
 		}

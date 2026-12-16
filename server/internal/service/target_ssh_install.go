@@ -16,6 +16,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/egress"
+	egresspolicy "github.com/opengent7/opengent/server/internal/egress/policy"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -40,14 +41,18 @@ type SSHInstallInput struct {
 type SSHDialer func(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error)
 
 func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	return dialSSHWithOptions(ctx, addr, cfg, false)
+}
+
+func dialSSHWithOptions(ctx context.Context, addr string, cfg *ssh.ClientConfig, blockLoopback bool) (*ssh.Client, error) {
 	// ssh.NewClientConn ignores ClientConfig.Timeout; bound TCP + banner/auth handshake manually.
 	if cfg.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.Timeout)
 		defer cancel()
 	}
-	// 连接前校验解析地址：拒绝云元数据与链路本地地址，允许私网地址。
-	d := egress.GuardedDialer{}
+	// 连接前校验解析地址：拒绝云元数据、链路本地与 DNS 回环重绑定；生产模式下额外拒绝本机回环，允许私网地址。
+	d := egress.GuardedDialer{BlockLoopback: blockLoopback, BlockDNSLoopback: true}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -108,6 +113,9 @@ func (in *SSHInstallInput) validate() error {
 func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (SSHInstallView, error) {
 	if err := in.validate(); err != nil {
 		return SSHInstallView{}, err
+	}
+	if s.blockLoopback && egresspolicy.IsLoopbackHost(in.Host) {
+		return SSHInstallView{}, invalidArgument("host", fmt.Errorf("host must not be a loopback address: %w", egress.ErrForbiddenDestination))
 	}
 	if s.install.CAFingerprint == "" || s.box == nil {
 		return SSHInstallView{}, errs.New(errs.CodeUnavailable, "node enrollment and secrets.master_key must be configured")
@@ -252,11 +260,13 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 	}
 	dial := s.sshDial
 	if dial == nil {
-		dial = dialSSH
+		dial = func(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+			return dialSSHWithOptions(ctx, addr, cfg, s.blockLoopback)
+		}
 	}
 	client, err := dial(ctx, net.JoinHostPort(in.Host, strconv.Itoa(in.Port)), cfg)
 	if err != nil {
-		finish(fmt.Errorf("connect: %w", err))
+		finish(sanitizeSSHConnectError(err))
 		return
 	}
 	defer func() { _ = client.Close() }()
@@ -379,4 +389,20 @@ func (b *lockedBuffer) String() string {
 		text = text[len(text)-sshInstallOutputMB:]
 	}
 	return text
+}
+
+// sanitizeSSHConnectError 将底层 TCP/SSH 建连失败折叠为粗粒度类别，防止通过安装记录区分内网端口开放/拒绝/协议类型。
+func sanitizeSSHConnectError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, egress.ErrForbiddenDestination):
+		return errors.New("connect: destination address is not allowed")
+	case strings.Contains(err.Error(), "host key mismatch"):
+		return fmt.Errorf("connect: %w", err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return errors.New("connect: SSH connection timed out")
+	default:
+		return errors.New("connect: SSH connection or authentication failed")
+	}
 }

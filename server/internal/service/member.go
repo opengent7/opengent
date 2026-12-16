@@ -35,20 +35,28 @@ type Notifier interface {
 }
 
 type MemberService struct {
-	store    Store
-	audit    *audit.Recorder
-	hasher   PasswordHasher
-	clock    clock.Clock
-	notifier Notifier
-	stops    InstanceStopper
-	limiter  SignupLimiter
-	logger   *slog.Logger
+	store       Store
+	audit       *audit.Recorder
+	hasher      PasswordHasher
+	clock       clock.Clock
+	notifier    Notifier
+	stops       InstanceStopper
+	limiter     SignupLimiter
+	failLimiter FailureLimiter
+	logger      *slog.Logger
 }
 
 func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Clock, n Notifier, stops InstanceStopper,
 	limiter SignupLimiter, logger *slog.Logger,
 ) *MemberService {
 	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops, limiter: limiter, logger: logger}
+}
+
+// SetFailureLimiter 注入邀请令牌探测失败计数限流器。
+func (s *MemberService) SetFailureLimiter(l FailureLimiter) {
+	if l != nil {
+		s.failLimiter = l
+	}
 }
 
 type TenantMember struct {
@@ -416,6 +424,19 @@ type InvitationPreview struct {
 }
 
 func (s *MemberService) Preview(ctx context.Context, token string) (*InvitationPreview, error) {
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("preview-invitation:ip:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
+	}
+	fl := s.tokenFailureLimiter()
+	tokKey := ""
+	if token != "" && fl != nil {
+		tokKey = "preview-invitation:tok:" + auth.HashToken(token)
+		if blocked, retry := fl.Blocked(tokKey); blocked {
+			return nil, rateLimited(retry)
+		}
+	}
 	var out *InvitationPreview
 	err := s.withInvitation(ctx, token, func(_ *sqlc.Queries, inv sqlc.GetInvitationByTokenHashRow) error {
 		out = &InvitationPreview{
@@ -423,7 +444,18 @@ func (s *MemberService) Preview(ctx context.Context, token string) (*InvitationP
 		}
 		return nil
 	})
+	if err != nil && tokKey != "" && fl != nil {
+		fl.Allow(tokKey)
+	}
 	return out, err
+}
+
+func (s *MemberService) tokenFailureLimiter() FailureLimiter {
+	if s.failLimiter != nil {
+		return s.failLimiter
+	}
+	fl, _ := s.limiter.(FailureLimiter)
+	return fl
 }
 
 type AcceptInput struct {
@@ -441,9 +473,10 @@ type AcceptResult struct {
 
 // 公开接口先按 IP 限流并校验令牌，仅确需建号时执行 Argon2id 哈希；已注册邮箱不改写密码。
 func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResult, error) {
-	if ok, retry := s.limiter.Allow("accept-invitation:" + clientinfo.From(ctx).IP); !ok {
-		return nil, errs.New(errs.CodeRateLimited, "too many invitation requests").
-			WithDetails(map[string]any{"retry_after_seconds": int(retry.Seconds()) + 1})
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("accept-invitation:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
 	}
 	name, err := domain.NormalizeName(in.Name)
 	if err != nil {

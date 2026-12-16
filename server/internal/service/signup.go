@@ -46,21 +46,29 @@ type SignupLimiter interface {
 }
 
 type SignupService struct {
-	store    Store
-	hasher   PasswordHasher
-	audit    *audit.Recorder
-	clock    clock.Clock
-	notifier *notify.Notifier
-	limiter  SignupLimiter
-	auth     *AuthService
-	cfg      config.Signup
-	logger   *slog.Logger
+	store         Store
+	hasher        PasswordHasher
+	audit         *audit.Recorder
+	clock         clock.Clock
+	notifier      *notify.Notifier
+	limiter       SignupLimiter
+	verifyLimiter SignupLimiter
+	auth          *AuthService
+	cfg           config.Signup
+	logger        *slog.Logger
 }
 
 func NewSignupService(s Store, h PasswordHasher, rec *audit.Recorder, c clock.Clock, n *notify.Notifier, limiter SignupLimiter,
 	authSvc *AuthService, cfg config.Signup, logger *slog.Logger,
 ) *SignupService {
 	return &SignupService{store: s, hasher: h, audit: rec, clock: c, notifier: n, limiter: limiter, auth: authSvc, cfg: cfg, logger: logger}
+}
+
+// SetVerifyLimiter 注入 POST /auth/signup:verify 专用的每 IP 限流器（与注册提交限流桶隔离）。
+func (s *SignupService) SetVerifyLimiter(l SignupLimiter) {
+	if l != nil {
+		s.verifyLimiter = l
+	}
 }
 
 func (s *SignupService) Mode() string { return s.cfg.Mode }
@@ -84,9 +92,10 @@ func (s *SignupService) Request(ctx context.Context, in SignupInput) error {
 	if s.cfg.Mode == config.SignupDisabled {
 		return errSignupDisabled()
 	}
-	if ok, retry := s.limiter.Allow("signup:" + clientinfo.From(ctx).IP); !ok {
-		return errs.New(errs.CodeRateLimited, "too many signup requests").
-			WithDetails(map[string]any{"retry_after_seconds": int(retry.Seconds()) + 1})
+	if s.limiter != nil {
+		if ok, retry := s.limiter.Allow("signup:" + clientinfo.From(ctx).IP); !ok {
+			return rateLimited(retry)
+		}
 	}
 	email := domain.NormalizeEmail(in.Email)
 	if !validEmail(email) {
@@ -154,6 +163,15 @@ func (s *SignupService) Request(ctx context.Context, in SignupInput) error {
 }
 
 func (s *SignupService) Verify(ctx context.Context, token string) (*SignupResult, error) {
+	lim := s.verifyLimiter
+	if lim == nil {
+		lim = s.limiter
+	}
+	if lim != nil {
+		if ok, retry := lim.Allow("signup:verify:ip:" + clientinfo.From(ctx).IP); !ok {
+			return nil, rateLimited(retry)
+		}
+	}
 	if s.cfg.Mode == config.SignupDisabled {
 		return nil, errSignupDisabled()
 	}

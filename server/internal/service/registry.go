@@ -16,10 +16,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/registry"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -40,20 +42,37 @@ const ImageGCRetention = 7 * 24 * time.Hour
 
 const imageGCBatch = 100
 
+const (
+	defaultRegistryTokenIPRateLimit   = 300
+	defaultRegistryTokenAuthFailLimit = 20
+)
+
 type RegistryService struct {
-	store     Store
-	box       *secret.Box
-	audit     *audit.Recorder
-	clk       clock.Clock
-	cfg       RegistryConfig
-	signer    *registry.Signer
-	client    *registry.Client
-	logger    *slog.Logger
-	templates func(ctx context.Context, now time.Time) error
+	store       Store
+	box         *secret.Box
+	audit       *audit.Recorder
+	clk         clock.Clock
+	cfg         RegistryConfig
+	signer      *registry.Signer
+	client      *registry.Client
+	ipLimiter   Limiter
+	failLimiter FailureLimiter
+	logger      *slog.Logger
+	templates   func(ctx context.Context, now time.Time) error
 }
 
 func (s *RegistryService) SetSandboxTemplateCleaner(fn func(ctx context.Context, now time.Time) error) {
 	s.templates = fn
+}
+
+// SetLimiters 注入共享的每 IP 请求限流与每 IP/每凭据鉴权失败限流器。
+func (s *RegistryService) SetLimiters(ip Limiter, fail FailureLimiter) {
+	if ip != nil {
+		s.ipLimiter = ip
+	}
+	if fail != nil {
+		s.failLimiter = fail
+	}
 }
 
 func NewRegistryService(s Store, box *secret.Box, rec *audit.Recorder, clk clock.Clock, cfg RegistryConfig,
@@ -68,7 +87,18 @@ func NewRegistryService(s Store, box *secret.Box, rec *audit.Recorder, clk clock
 	if signer == nil {
 		cfg.Enabled = false
 	}
-	return &RegistryService{store: s, box: box, audit: rec, clk: clk, cfg: cfg, signer: signer, client: client, logger: logger}
+	return &RegistryService{
+		store:       s,
+		box:         box,
+		audit:       rec,
+		clk:         clk,
+		cfg:         cfg,
+		signer:      signer,
+		client:      client,
+		ipLimiter:   ratelimit.NewMemory(defaultRegistryTokenIPRateLimit, time.Minute, clk),
+		failLimiter: ratelimit.NewMemory(defaultRegistryTokenAuthFailLimit, time.Minute, clk),
+		logger:      logger,
+	}
 }
 
 func (s *RegistryService) Enabled() bool { return s != nil && s.cfg.Enabled }
@@ -91,6 +121,18 @@ var errRegistryAuth = errs.New(errs.CodeUnauthenticated, "invalid registry crede
 
 // 仅授予本租户/平台仓库 pull（绝不授 push）；越权 scope 按 Registry 协议省略，由仓库返回 denied。
 func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenRequest) (*RegistryToken, error) {
+	ip := clientinfo.From(ctx).IP
+	if s.ipLimiter != nil {
+		if ok, retry := s.ipLimiter.Allow("registry:ip:" + ip); !ok {
+			return nil, rateLimited(retry)
+		}
+	}
+	ipFailKey := "registry:fail:ip:" + ip
+	if s.failLimiter != nil {
+		if blocked, retry := s.failLimiter.Blocked(ipFailKey); blocked {
+			return nil, rateLimited(retry)
+		}
+	}
 	if !s.Enabled() {
 		return nil, errs.New(errs.CodeUnavailable, "the platform registry is not enabled")
 	}
@@ -103,11 +145,23 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 	}
 	user, pass, ok := parseBasic(in.Authorization)
 	if !ok {
+		if s.failLimiter != nil {
+			s.failLimiter.Allow(ipFailKey)
+		}
 		return nil, errs.New(errs.CodeUnauthenticated, "registry credentials required")
 	}
 	tenantID, robotID, ok := strings.Cut(user, ".")
 	if !ok || !ids.Valid(ids.Tenant, tenantID) || !ids.Valid(ids.RegistryRobotCredential, robotID) {
+		if s.failLimiter != nil {
+			s.failLimiter.Allow(ipFailKey)
+		}
 		return nil, errRegistryAuth
+	}
+	credFailKey := "registry:fail:cred:" + auth.HashToken(tenantID+"."+robotID)
+	if s.failLimiter != nil {
+		if blocked, retry := s.failLimiter.Blocked(credFailKey); blocked {
+			return nil, rateLimited(retry)
+		}
 	}
 	now := s.clk.Now()
 	var (
@@ -142,6 +196,10 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errRegistryAuth) && s.failLimiter != nil {
+			s.failLimiter.Allow(ipFailKey)
+			s.failLimiter.Allow(credFailKey)
+		}
 		return nil, err
 	}
 	granted := domain.GrantRegistryPull(s.cfg.Namespace, tenantID, requested)

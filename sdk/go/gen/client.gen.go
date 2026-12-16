@@ -29725,8 +29725,10 @@ type ClientInterface interface {
 
 	// LoginWithBody 账号密码登录
 	//
-	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+	// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+	// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -29735,8 +29737,10 @@ type ClientInterface interface {
 
 	// Login 账号密码登录
 	//
-	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+	// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+	// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -29747,6 +29751,7 @@ type ClientInterface interface {
 	//
 	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -29757,6 +29762,7 @@ type ClientInterface interface {
 	//
 	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -29824,9 +29830,11 @@ type ClientInterface interface {
 
 	// OidcCallback SSO 回调
 	//
-	// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+	// 公开接口，由身份提供方跳转，按来源 IP 限流（超限直接返回 `429 RATE_LIMITED` 与 `Retry-After`，不重定向、不写审计）。
+	// v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
 	// v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
+	// 业务失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）；
+	// 未命中有效服务端 state 的匿名失败不写入审计日志。
 	//
 	// Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 	OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -29938,9 +29946,9 @@ type ClientInterface interface {
 
 	// VerifySignupWithBody 验证注册邮箱
 	//
-	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -29949,9 +29957,9 @@ type ClientInterface interface {
 
 	// VerifySignup 验证注册邮箱
 	//
-	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -31403,7 +31411,7 @@ type ClientInterface interface {
 
 	// PreviewInvitationWithBody 查看邀请
 	//
-	// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+	// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -31412,7 +31420,7 @@ type ClientInterface interface {
 
 	// PreviewInvitation 查看邀请
 	//
-	// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+	// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -33365,8 +33373,8 @@ type ClientInterface interface {
 	// 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
 	// `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
 	// （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
-	// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
-	// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+	// `denied`）。构建推送令牌由平台内部签发，不经此接口。按来源 IP 总频次、来源 IP 鉴权失败次数与凭据鉴权失败次数限流。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+	// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）、`UNAVAILABLE`（未启用内置仓库）。
 	//
 	// Corresponds with GET /registry/token (the `IssueRegistryToken` operationId).
 	IssueRegistryToken(ctx context.Context, params *IssueRegistryTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -35710,8 +35718,10 @@ func (c *Client) ListAuditLogs(ctx context.Context, params *ListAuditLogsParams,
 
 // LoginWithBody 账号密码登录
 //
-// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -35730,8 +35740,10 @@ func (c *Client) LoginWithBody(ctx context.Context, contentType string, body io.
 
 // Login 账号密码登录
 //
-// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -35752,6 +35764,7 @@ func (c *Client) Login(ctx context.Context, body LoginJSONRequestBody, reqEditor
 //
 // 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 // 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -35772,6 +35785,7 @@ func (c *Client) LogoutWithBody(ctx context.Context, params *LogoutParams, conte
 //
 // 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 // 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -35899,9 +35913,11 @@ func (c *Client) OidcAuthorize(ctx context.Context, tenantSlug string, params *O
 
 // OidcCallback SSO 回调
 //
-// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+// 公开接口，由身份提供方跳转，按来源 IP 限流（超限直接返回 `429 RATE_LIMITED` 与 `Retry-After`，不重定向、不写审计）。
+// v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
 // v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
+// 业务失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）；
+// 未命中有效服务端 state 的匿名失败不写入审计日志。
 //
 // Corresponds with GET /auth/oidc/{tenant_slug}/callback (the `OidcCallback` operationId).
 func (c *Client) OidcCallback(ctx context.Context, tenantSlug string, params *OidcCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -36157,9 +36173,9 @@ func (c *Client) GetSignupOptions(ctx context.Context, reqEditors ...RequestEdit
 
 // VerifySignupWithBody 验证注册邮箱
 //
-// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 // （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -36178,9 +36194,9 @@ func (c *Client) VerifySignupWithBody(ctx context.Context, contentType string, b
 
 // VerifySignup 验证注册邮箱
 //
-// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 // （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39592,7 +39608,7 @@ func (c *Client) AcceptInvitation(ctx context.Context, body AcceptInvitationJSON
 
 // PreviewInvitationWithBody 查看邀请
 //
-// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes any type of body and a specified content type.
 //
@@ -39611,7 +39627,7 @@ func (c *Client) PreviewInvitationWithBody(ctx context.Context, contentType stri
 
 // PreviewInvitation 查看邀请
 //
-// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -39805,7 +39821,7 @@ func (c *Client) GetEffectiveLifecyclePolicy(ctx context.Context, params *GetEff
 
 // CompleteMcpOAuthCallback 远程 MCP OAuth 授权回调
 //
-// 公开回调入口，由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。.
+// 公开回调入口，按来源 IP 限流（超限返回 `429 RATE_LIMITED` 与 `Retry-After`），由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。.
 //
 // Corresponds with GET /mcp-oauth/callback (the `CompleteMcpOAuthCallback` operationId).
 func (c *Client) CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -45191,8 +45207,8 @@ func (c *Client) SetMemberQuotaDefaults(ctx context.Context, params *SetMemberQu
 // 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
 // `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
 // （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
-// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
-// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+// `denied`）。构建推送令牌由平台内部签发，不经此接口。按来源 IP 总频次、来源 IP 鉴权失败次数与凭据鉴权失败次数限流。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）、`UNAVAILABLE`（未启用内置仓库）。
 //
 // Corresponds with GET /registry/token (the `IssueRegistryToken` operationId).
 func (c *Client) IssueRegistryToken(ctx context.Context, params *IssueRegistryTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -80326,8 +80342,10 @@ type ClientWithResponsesInterface interface {
 
 	// LoginWithBodyWithResponse 账号密码登录
 	//
-	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+	// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+	// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80336,8 +80354,10 @@ type ClientWithResponsesInterface interface {
 
 	// LoginWithResponse 账号密码登录
 	//
-	// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+	// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+	// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+	// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+	// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80348,6 +80368,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80358,6 +80379,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80427,9 +80449,11 @@ type ClientWithResponsesInterface interface {
 
 	// OidcCallbackWithResponse SSO 回调
 	//
-	// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+	// 公开接口，由身份提供方跳转，按来源 IP 限流（超限直接返回 `429 RATE_LIMITED` 与 `Retry-After`，不重定向、不写审计）。
+	// v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
 	// v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
-	// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
+	// 业务失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）；
+	// 未命中有效服务端 state 的匿名失败不写入审计日志。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -80545,9 +80569,9 @@ type ClientWithResponsesInterface interface {
 
 	// VerifySignupWithBodyWithResponse 验证注册邮箱
 	//
-	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -80556,9 +80580,9 @@ type ClientWithResponsesInterface interface {
 
 	// VerifySignupWithResponse 验证注册邮箱
 	//
-	// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+	// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 	// （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+	// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -82132,7 +82156,7 @@ type ClientWithResponsesInterface interface {
 
 	// PreviewInvitationWithBodyWithResponse 查看邀请
 	//
-	// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+	// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -82141,7 +82165,7 @@ type ClientWithResponsesInterface interface {
 
 	// PreviewInvitationWithResponse 查看邀请
 	//
-	// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+	// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -84288,8 +84312,8 @@ type ClientWithResponsesInterface interface {
 	// 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
 	// `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
 	// （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
-	// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
-	// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+	// `denied`）。构建推送令牌由平台内部签发，不经此接口。按来源 IP 总频次、来源 IP 鉴权失败次数与凭据鉴权失败次数限流。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+	// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）、`UNAVAILABLE`（未启用内置仓库）。
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -88266,6 +88290,8 @@ type LogoutResp struct {
 	JSON400 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 	// Headers204 the parsed response headers for an HTTP 204 response
 	Headers204 *LogoutResp204Headers
 }
@@ -88278,6 +88304,11 @@ func (r LogoutResp) GetJSON400() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r LogoutResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r LogoutResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -88493,8 +88524,15 @@ type OidcCallbackResp302Headers struct {
 type OidcCallbackResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 	// Headers302 the parsed response headers for an HTTP 302 response
 	Headers302 *OidcCallbackResp302Headers
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r OidcCallbackResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -88946,6 +88984,8 @@ type VerifySignupResp struct {
 	JSON403 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 	// Headers200 the parsed response headers for an HTTP 200 response
 	Headers200 *VerifySignupResp200Headers
 }
@@ -88968,6 +89008,11 @@ func (r VerifySignupResp) GetJSON403() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r VerifySignupResp) GetJSON409() *Error {
 	return r.JSON409
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r VerifySignupResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -97392,6 +97437,8 @@ type PreviewInvitationResp struct {
 	JSON400 *Error
 	// JSON410 the response for an HTTP 410 `application/json` response
 	JSON410 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
@@ -97407,6 +97454,11 @@ func (r PreviewInvitationResp) GetJSON400() *Error {
 // GetJSON410 returns the response for an HTTP 410 `application/json` response
 func (r PreviewInvitationResp) GetJSON410() *Error {
 	return r.JSON410
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r PreviewInvitationResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -97906,8 +97958,15 @@ type CompleteMcpOAuthCallbackResp302Headers struct {
 type CompleteMcpOAuthCallbackResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 	// Headers302 the parsed response headers for an HTTP 302 response
 	Headers302 *CompleteMcpOAuthCallbackResp302Headers
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r CompleteMcpOAuthCallbackResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetBody returns the raw response body bytes
@@ -110992,6 +111051,8 @@ type IssueRegistryTokenResp struct {
 	JSON400 *Error
 	// JSON401 the response for an HTTP 401 `application/json` response
 	JSON401 *Error
+	// JSON429 the response for an HTTP 429 `application/json` response
+	JSON429 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *Error
 }
@@ -111009,6 +111070,11 @@ func (r IssueRegistryTokenResp) GetJSON400() *Error {
 // GetJSON401 returns the response for an HTTP 401 `application/json` response
 func (r IssueRegistryTokenResp) GetJSON401() *Error {
 	return r.JSON401
+}
+
+// GetJSON429 returns the response for an HTTP 429 `application/json` response
+func (r IssueRegistryTokenResp) GetJSON429() *Error {
+	return r.JSON429
 }
 
 // GetJSON503 returns the response for an HTTP 503 `application/json` response
@@ -120818,8 +120884,10 @@ func (c *ClientWithResponses) ListAuditLogsWithResponse(ctx context.Context, par
 
 // LoginWithBodyWithResponse 账号密码登录
 //
-// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120834,8 +120902,10 @@ func (c *ClientWithResponses) LoginWithBodyWithResponse(ctx context.Context, con
 
 // LoginWithResponse 账号密码登录
 //
-// 连续失败达到阈值后账号被临时锁定；同一来源 IP 的请求另有速率限制。
-// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_LOCKED`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
+// 对同一来源 IP、同一 `(来源 IP, 邮箱)` 连续失败与同一归一化邮箱的分布式失败均实施速率限制与临时阻止；
+// 账号不存在、密码错误以及 `(来源 IP, 邮箱)` 或既有账号锁定期间均返回统一的 `401 INVALID_CREDENTIALS`，避免暴露账号是否存在或锁定状态；
+// 触发来源 IP 或邮箱维度速率限制时返回 `429 RATE_LIMITED` 与 `Retry-After`。
+// 错误码：`INVALID_CREDENTIALS`、`ACCOUNT_DISABLED`、`SSO_REQUIRED`（details.tenant_slug）、`RATE_LIMITED`、`INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120852,6 +120922,7 @@ func (c *ClientWithResponses) LoginWithResponse(ctx context.Context, body LoginJ
 //
 // 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 // 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120868,6 +120939,7 @@ func (c *ClientWithResponses) LogoutWithBodyWithResponse(ctx context.Context, pa
 //
 // 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
 // 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -120973,9 +121045,11 @@ func (c *ClientWithResponses) OidcAuthorizeWithResponse(ctx context.Context, ten
 
 // OidcCallbackWithResponse SSO 回调
 //
-// 公开接口，由身份提供方跳转。v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
+// 公开接口，由身份提供方跳转，按来源 IP 限流（超限直接返回 `429 RATE_LIMITED` 与 `Retry-After`，不重定向、不写审计）。
+// v1 成功时下发 Refresh Token Cookie 并跳转到 `return_to`；
 // v2 成功时不写平台 Cookie，将一次性完成码与 `initiator_nonce` 放在 URL fragment 中跳转至同源完成页（`Referrer-Policy: no-referrer`、`Cache-Control: no-store`）。
-// 失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）。
+// 业务失败时跳转到 `{public_url}/login?sso_error=<原因>`（invalid_state、email_not_verified、email_missing、wecom_open_in_app（企业微信扫码登录取不到邮箱，需在企业微信中打开登录页授权）、org_mismatch、no_role、membership_disabled 等）；
+// 未命中有效服务端 state 的匿名失败不写入审计日志。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -121187,9 +121261,9 @@ func (c *ClientWithResponses) GetSignupOptionsWithResponse(ctx context.Context, 
 
 // VerifySignupWithBodyWithResponse 验证注册邮箱
 //
-// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 // （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -121204,9 +121278,9 @@ func (c *ClientWithResponses) VerifySignupWithBodyWithResponse(ctx context.Conte
 
 // VerifySignupWithResponse 验证注册邮箱
 //
-// 公开接口。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
+// 公开接口，按来源 IP 限流。兑换验证邮件中的令牌（24 小时有效，只能使用一次）。`open` 模式下立即创建租户、首个租户管理员与默认项目并登录
 // （返回令牌，Refresh Token 以响应体下发）；`approval` 模式下转为待审批，超级管理员收到站内通知。
-// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）。
+// 错误码：`PERMISSION_DENIED`（未开放）、`INVALID_ARGUMENT`（令牌无效或已过期）、`CONFLICT`（slug 或邮箱已被占用）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -124098,7 +124172,7 @@ func (c *ClientWithResponses) AcceptInvitationWithResponse(ctx context.Context, 
 
 // PreviewInvitationWithBodyWithResponse 查看邀请
 //
-// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -124113,7 +124187,7 @@ func (c *ClientWithResponses) PreviewInvitationWithBodyWithResponse(ctx context.
 
 // PreviewInvitationWithResponse 查看邀请
 //
-// 公开接口，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`。.
+// 公开接口，按来源 IP 与令牌失败次数限流，凭邀请令牌查看邀请所属租户与邮箱（令牌放在请求体中，不进入 URL 与访问日志）。错误码：`INVITATION_INVALID`、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -124277,7 +124351,7 @@ func (c *ClientWithResponses) GetEffectiveLifecyclePolicyWithResponse(ctx contex
 
 // CompleteMcpOAuthCallbackWithResponse 远程 MCP OAuth 授权回调
 //
-// 公开回调入口，由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。.
+// 公开回调入口，按来源 IP 限流（超限返回 `429 RATE_LIMITED` 与 `Retry-After`），由 OAuth 授权服务器跳转；消费一次性 PKCE state，换取令牌并信封加密存库后跳回管理后台。.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -128845,8 +128919,8 @@ func (c *ClientWithResponses) SetMemberQuotaDefaultsWithResponse(ctx context.Con
 // 以 HTTP Basic 携带机器人凭据（用户名 `<租户 ID>.<凭据 ID>`，平台按"执行目标 × 租户"签发，写入 K8s 命名空间的
 // `og-registry` Secret）。令牌只授予请求中属于本租户仓库（`<namespace>/t-<租户>/…`）与平台仓库
 // （`<namespace>/platform/…`）的 `pull`；`push`、`delete`、其他租户的仓库与目录列举一律不授予（省略该项，仓库返回
-// `denied`）。构建推送令牌由平台内部签发，不经此接口。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
-// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`UNAVAILABLE`（未启用内置仓库）。
+// `denied`）。构建推送令牌由平台内部签发，不经此接口。按来源 IP 总频次、来源 IP 鉴权失败次数与凭据鉴权失败次数限流。错误码：`UNAUTHENTICATED`（缺少或无效的凭据、凭据已吊销或
+// 过期、租户已停用）、`INVALID_ARGUMENT`（scope 格式错误或 service 不匹配）、`RATE_LIMITED`（`details.retry_after_seconds` 与 `Retry-After`）、`UNAVAILABLE`（未启用内置仓库）。
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -133668,6 +133742,13 @@ func ParseLogoutResp(rsp *http.Response) (*LogoutResp, error) {
 		}
 		response.JSON409 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	switch {
@@ -133834,6 +133915,19 @@ func ParseOidcCallbackResp(rsp *http.Response) (*OidcCallbackResp, error) {
 	response := &OidcCallbackResp{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 302:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	switch {
@@ -134247,6 +134341,13 @@ func ParseVerifySignupResp(rsp *http.Response) (*VerifySignupResp, error) {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	}
 
@@ -140934,6 +141035,13 @@ func ParsePreviewInvitationResp(rsp *http.Response) (*PreviewInvitationResp, err
 		}
 		response.JSON410 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	return response, nil
@@ -141305,6 +141413,19 @@ func ParseCompleteMcpOAuthCallbackResp(rsp *http.Response) (*CompleteMcpOAuthCal
 	response := &CompleteMcpOAuthCallbackResp{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 302:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
+
 	}
 
 	switch {
@@ -151531,6 +151652,13 @@ func ParseIssueRegistryTokenResp(rsp *http.Response) (*IssueRegistryTokenResp, e
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON429 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

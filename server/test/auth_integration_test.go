@@ -544,20 +544,80 @@ func TestLogoutRevokesSession(t *testing.T) {
 func TestAccountLockout(t *testing.T) {
 	c := newClient(t, nil)
 	uid := createUser(t, "lock@example.com", "lock-password-12")
-	for i := 1; i <= 4; i++ {
-		expect(t, c.login("lock@example.com", "wrong-password"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	attackerIP := fromIP("198.51.100.41")
+	legitIP := fromIP("198.51.100.42")
+
+	// Attempts 1..5 from attacker IP must be completely indistinguishable from an unknown email:
+	// HTTP 401 INVALID_CREDENTIALS and no Retry-After / ACCOUNT_LOCKED oracle.
+	for range 5 {
+		r := c.login("lock@example.com", "wrong-password", attackerIP)
+		expect(t, r, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+		if r.header.Get("Retry-After") != "" {
+			t.Fatalf("failed login must not expose Retry-After lockout oracle: %q", r.header.Get("Retry-After"))
+		}
+		u := c.login("nobody-lock-oracle@example.invalid", "wrong-password", attackerIP)
+		expect(t, u, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+		if u.header.Get("Retry-After") != "" {
+			t.Fatalf("unknown email failed login must not expose Retry-After: %q", u.header.Get("Retry-After"))
+		}
 	}
-	r := c.login("lock@example.com", "wrong-password")
-	expect(t, r, http.StatusForbidden, "ACCOUNT_LOCKED")
-	if r.header.Get("Retry-After") == "" {
-		t.Fatal("locked response must carry Retry-After")
+
+	// Attempt 6 from the SAME attacker IP must remain blocked even with the valid password,
+	// still returning uniform 401 INVALID_CREDENTIALS without Retry-After.
+	blocked := c.login("lock@example.com", "lock-password-12", attackerIP)
+	expect(t, blocked, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	if blocked.header.Get("Retry-After") != "" {
+		t.Fatalf("locked login must not expose Retry-After: %q", blocked.header.Get("Retry-After"))
 	}
-	expect(t, c.login("lock@example.com", "lock-password-12"), http.StatusForbidden, "ACCOUNT_LOCKED")
 	if n := auditCount(t, "login", uid, "failure"); n != 6 {
 		t.Fatalf("expected 6 failed login audit records, got %d", n)
 	}
 
-	expect(t, c.login("nobody@example.com", "whatever-password"), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	// Single-IP attacker cannot DoS the legitimate user signing in from another IP.
+	expect(t, c.login("lock@example.com", "lock-password-12", legitIP), http.StatusOK, "")
+
+	// Even when the attacker IP retries repeatedly while locked, it must not exhaust global email quota.
+	for range 25 {
+		expect(t, c.login("lock@example.com", "wrong-password", attackerIP), http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	}
+	expect(t, c.login("lock@example.com", "lock-password-12", legitIP), http.StatusOK, "")
+
+	// A DB-level lock (e.g., set by ChangeMyPassword or admin) must still block Login while
+	// returning uniform 401 INVALID_CREDENTIALS instead of leaking ACCOUNT_LOCKED.
+	if _, err := db.DB().ExecContext(context.Background(), `UPDATE users SET locked_until = now() + interval '15 minutes' WHERE id = $1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	dbLockedResp := c.login("lock@example.com", "lock-password-12", legitIP)
+	expect(t, dbLockedResp, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+	if dbLockedResp.header.Get("Retry-After") != "" {
+		t.Fatalf("DB-locked login must not expose Retry-After: %q", dbLockedResp.header.Get("Retry-After"))
+	}
+}
+
+func TestLoginGlobalEmailRateLimitIndistinguishable(t *testing.T) {
+	c := newClient(t, func(cfg *config.Server) {
+		cfg.Auth.LockoutThreshold = 2
+		cfg.Auth.LoginEmailRateLimit = 4
+		cfg.Auth.LoginRateLimit = 100
+	})
+	createUser(t, "dist-target@example.com", "dist-password-12")
+
+	// Distributed failures across distinct IPs must trigger identical 429 RATE_LIMITED + Retry-After
+	// for both a registered email and a non-existent email (zero account-existence oracle).
+	for _, email := range []string{"dist-target@example.com", "dist-unknown@example.invalid"} {
+		for i, ip := range []string{"198.51.100.61", "198.51.100.61", "198.51.100.62", "198.51.100.62"} {
+			r := c.login(email, "wrong-password", fromIP(ip))
+			expect(t, r, http.StatusUnauthorized, "INVALID_CREDENTIALS")
+			if r.header.Get("Retry-After") != "" {
+				t.Fatalf("%s attempt %d unexpectedly returned Retry-After=%q", email, i+1, r.header.Get("Retry-After"))
+			}
+		}
+		throttled := c.login(email, "wrong-password", fromIP("198.51.100.63"))
+		expect(t, throttled, http.StatusTooManyRequests, "RATE_LIMITED")
+		if throttled.header.Get("Retry-After") == "" {
+			t.Fatalf("%s global email rate limit must carry Retry-After", email)
+		}
+	}
 }
 
 func TestDisabledAccount(t *testing.T) {
@@ -730,6 +790,12 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	createUser(t, "chpw@example.com", "chpw-password-12")
 	a := c.login("chpw@example.com", "chpw-password-12")
 	b := c.login("chpw@example.com", "chpw-password-12")
+	tokResp := c.do(http.MethodPost, "/me/api-tokens",
+		map[string]any{"name": "before-rotate", "scopes": []string{"read"}, "expires_in_days": 30}, bearer(a.str("access_token")))
+	expect(t, tokResp, http.StatusCreated, "")
+	apiToken := tokResp.str("token")
+	expect(t, c.do(http.MethodGet, "/me", nil, bearer(apiToken)), http.StatusOK, "")
+
 	r := c.do(http.MethodPut, "/me/password",
 		map[string]any{"current_password": "chpw-password-12", "new_password": "chpw-password-34"}, bearer(a.str("access_token")))
 	if r.status != http.StatusNoContent {
@@ -738,6 +804,7 @@ func TestChangePasswordRevokesOtherSessions(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(a.str("access_token"))), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(b.str("access_token"))), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(b.refreshCookie())), http.StatusUnauthorized, "UNAUTHENTICATED")
+	expect(t, c.do(http.MethodGet, "/me", nil, bearer(apiToken)), http.StatusUnauthorized, "UNAUTHENTICATED")
 }
 
 func TestMeListsActiveTenantMemberships(t *testing.T) {

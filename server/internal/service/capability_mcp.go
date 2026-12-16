@@ -327,15 +327,43 @@ func checkGatewayMCPEgress(ctx context.Context, q *sqlc.Queries, a capAccess, pr
 }
 
 func (s *CapabilityService) ListMcpServers(ctx context.Context, projectID string) ([]McpView, error) {
-	return listCapabilities(ctx, s, projectID, "list mcp servers",
-		func(q *sqlc.Queries, tid string) ([]sqlc.McpServer, error) { return q.ListMcpServers(ctx, tid) },
-		func(a capAccess, r sqlc.McpServer, pm capProjectModes) bool {
-			return a.capabilityVisible(mcpEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
-		},
-		func(q *sqlc.Queries, tid string, rows []sqlc.McpServer) ([]McpView, error) {
-			return mcpViews(ctx, q, tid, projectID, rows)
-		},
-	)
+	var out []McpView
+	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
+		if projectID != "" {
+			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
+				return err
+			}
+		}
+		rows, err := q.ListMcpServers(ctx, a.tenantID)
+		if err != nil {
+			return err
+		}
+		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
+		if err != nil {
+			return err
+		}
+		var kept []sqlc.McpServer
+		for _, r := range rows {
+			if a.capabilityVisible(mcpEntry(r), r.ID, projectID, projectModes) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID) {
+				kept = append(kept, r)
+			}
+		}
+		views, err := mcpViews(ctx, q, a.tenantID, projectID, kept)
+		if err != nil {
+			return err
+		}
+		for i := range views {
+			if a.canManage(views[i].Scope, views[i].ProjectID) != nil {
+				views[i].Config = domain.RedactMCPConfigForViewer(views[i].Config)
+			}
+		}
+		out = views
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list mcp servers: %w", err)
+	}
+	return out, nil
 }
 
 type McpInput struct {
@@ -377,6 +405,35 @@ func rejectNewPlaintextCredentialHeaders(cur *domain.MCPRemote, next *domain.MCP
 			continue
 		}
 		return invalidArgument("remote.headers", fmt.Errorf("header %s is a credential header and must reference a platform secret (secret_id) instead of a plaintext value", h.Name))
+	}
+	return nil
+}
+
+func rejectNewPlaintextCredentialEnv(cur *domain.MCPStdio, next *domain.MCPStdio) error {
+	if next == nil {
+		return nil
+	}
+	existingLiterals := map[string]string{}
+	if cur != nil {
+		for _, e := range cur.Env {
+			if e.SecretID == "" && e.Value != "" {
+				existingLiterals[strings.ToUpper(strings.TrimSpace(e.Name))] = e.Value
+			}
+		}
+	}
+	for _, e := range next.Env {
+		if e.SecretID != "" || e.Value == "" {
+			continue
+		}
+		if !domain.IsCredentialMCPEnv(e.Name, e.Value) {
+			continue
+		}
+		uk := strings.ToUpper(strings.TrimSpace(e.Name))
+		if prev, ok := existingLiterals[uk]; ok && prev == e.Value {
+			// 未改动的存量字面值保持兼容，不阻断编辑其他字段。
+			continue
+		}
+		return invalidArgument("stdio.env", fmt.Errorf("env %s looks like a credential and must reference a platform secret (secret_id) instead of a plaintext value", e.Name))
 	}
 	return nil
 }
@@ -504,6 +561,9 @@ func (s *CapabilityService) createMcpServer(ctx context.Context, in McpInput, au
 	if err := rejectNewPlaintextCredentialHeaders(nil, cfg.Remote); err != nil {
 		return McpView{}, err
 	}
+	if err := rejectNewPlaintextCredentialEnv(nil, cfg.Stdio); err != nil {
+		return McpView{}, err
+	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return McpView{}, err
@@ -589,6 +649,9 @@ func (s *CapabilityService) GetMcpServer(ctx context.Context, id string) (McpVie
 		views, err := mcpViews(ctx, q, a.tenantID, "", []sqlc.McpServer{r})
 		if err == nil {
 			out = views[0]
+			if a.canManage(r.Scope, r.ProjectID) != nil {
+				out.Config = domain.RedactMCPConfigForViewer(out.Config)
+			}
 		}
 		return err
 	})
@@ -740,6 +803,11 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			}
 			if cur.Kind == "remote" {
 				if err := rejectNewPlaintextCredentialHeaders(curCfg.Remote, cfg.Remote); err != nil {
+					return err
+				}
+			}
+			if cur.Kind == "stdio" {
+				if err := rejectNewPlaintextCredentialEnv(curCfg.Stdio, cfg.Stdio); err != nil {
 					return err
 				}
 			}

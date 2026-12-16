@@ -123,10 +123,10 @@ func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID str
 	return client.New(p.Config, client.Options{Scheme: scheme})
 }
 
-func parseK8sCredentialInput(in K8sCredentialInput, dev bool) (*k8s.Parsed, error) {
-	parsed, err := k8s.Parse(k8s.Credential{
+func parseK8sCredentialInput(in K8sCredentialInput, dev, blockLoopback bool) (*k8s.Parsed, error) {
+	parsed, err := k8s.ParseWithOptions(k8s.Credential{
 		Kind: in.Kind, Kubeconfig: in.Kubeconfig, APIServer: in.APIServer, CAPEM: in.CAPEM, Token: in.Token, Insecure: in.Insecure,
-	}, dev)
+	}, k8s.ParseOptions{AllowInsecure: dev, BlockLoopback: blockLoopback})
 	if err == nil {
 		return parsed, nil
 	}
@@ -172,7 +172,7 @@ func (s *TargetService) CheckK8sCredential(ctx context.Context, in K8sCredential
 	}); err != nil {
 		return nil, err
 	}
-	parsed, err := parseK8sCredentialInput(in, s.install.Development)
+	parsed, err := parseK8sCredentialInput(in, s.install.Development, s.blockLoopback)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 	}); err != nil {
 		return nil, err
 	}
-	parsed, err := parseK8sCredentialInput(in, s.install.Development)
+	parsed, err := parseK8sCredentialInput(in, s.install.Development, s.blockLoopback)
 	if err != nil {
 		return nil, err
 	}
@@ -389,9 +389,9 @@ func (s *TargetService) openK8sCredential(row sqlc.TargetK8sCredential) (*k8s.Pa
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return nil, err
 	}
-	return k8s.Parse(k8s.Credential{
+	return k8s.ParseWithOptions(k8s.Credential{
 		Kind: in.Kind, Kubeconfig: in.Kubeconfig, APIServer: in.APIServer, CAPEM: in.CAPEM, Token: in.Token, Insecure: in.Insecure,
-	}, s.install.Development)
+	}, k8s.ParseOptions{AllowInsecure: s.install.Development, BlockLoopback: s.blockLoopback})
 }
 
 func (s *TargetService) K8sRBACManifest(ctx context.Context, targetID string) (string, error) {

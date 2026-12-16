@@ -310,7 +310,7 @@ func (p *previewProxy) session(w http.ResponseWriter, r *http.Request, id string
 	)
 	switch {
 	case c.Ticket != "":
-		route, err = owner(p.o.Authorizer.AuthorizeTicket(r.Context(), c.Ticket, id, true))
+		route, err = owner(p.o.Authorizer.AuthorizePreviewTicket(r.Context(), c.Ticket, id, port, true))
 	case c.AccessToken != "":
 		route, err = owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, true))
 	default:

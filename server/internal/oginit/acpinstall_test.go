@@ -53,11 +53,28 @@ func TestACPRunBoundsNPMNetworkRetriesAndTimeouts(t *testing.T) {
 }
 
 func TestACPClientConfiguresBoundedTransportTimeouts(t *testing.T) {
-	tr, ok := (&ACPInstaller{}).client().Transport.(*http.Transport)
+	c := (&ACPInstaller{}).client()
+	tr, ok := c.Transport.(*http.Transport)
 	require.True(t, ok)
 	require.NotNil(t, tr.DialContext)
+	require.NotNil(t, c.CheckRedirect)
 	require.Equal(t, 10*time.Second, tr.TLSHandshakeTimeout)
 	require.Equal(t, 15*time.Second, tr.ResponseHeaderTimeout)
+
+	for _, bad := range []string{
+		"http://127.0.0.1:7447/p/foo",
+		"https://127.0.0.1:7444/v1/health",
+		"https://localhost:8443/x",
+		"https://169.254.169.254/latest/meta-data/",
+		"http://example.com/downgrade.tar.gz",
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, bad, nil)
+		require.NoError(t, err)
+		require.Error(t, c.CheckRedirect(req, []*http.Request{req}), "redirect to %s must be blocked", bad)
+	}
+	goodReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://objects.githubusercontent.com/release.tar.gz", nil)
+	require.NoError(t, err)
+	require.NoError(t, c.CheckRedirect(goodReq, []*http.Request{goodReq}))
 }
 
 func TestCommandErrorWithoutArguments(t *testing.T) {
