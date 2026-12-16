@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-15（基线 main@41c91faa；同步上游 e305ce735b / v0.1.16+794，按 D-140 记录于本文基线台账与 Commit Trailer）
+> 最后核对：2026-12-16（基线 main@4cf61b60；同步上游 d1fdac1c23 / v0.1.16+1237，按 D-140 记录于本文基线台账与 Commit Trailer）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/pr-prep.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、runtime/Dockerfile、t3code/、.gitmodules
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前上游基线为上游 `main` 的 `e305ce735b`（2026-12-15，版本 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 794 个提交、`v0.1.17-nightly.20261214.6214`（`150eccf13a`）之后 87 个提交），经 t3code#121（`74a76ce7a4`）以 merge commit 合并进镜像 `main`，后续经 t3code#122（`909edef34d`）补充桌面更新源未就绪本地化与查看态 `recycleWhenIdle` 重试修复，并已校验 `0.1.16` TypeScript SDK 副本一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `909edef34d`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:909edef34d`）。
+当前上游基线为上游 `main` 的 `d1fdac1c23`（2026-12-16，版本 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 1237 个提交、`v0.1.17-nightly.20261215.6275`（`490be6eb81`）之后 87 个提交），经 t3code#123（`7b67ec0315`）以 merge commit 合并进镜像 `main`，后续经 t3code#124（`b02b398516`）补齐设置搜索平台过滤、WS RPC 限制守卫、Web SSO v2 发起与 React Compiler/knip 清理，并已校验 `0.1.16` TypeScript SDK 副本一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `b02b398516`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:b02b398516`）。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -84,6 +84,7 @@ scripts/sync-t3code-upstream.sh
 
 | 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
 | --- | --- | --- | --- |
+| 2026-12-16 | `d1fdac1c23`（v0.1.16+1237 / nightly.20261215+87） | t3code#123 / `7b67ec0315` | 常规同步（D-140）；适配上游 WS RPC 拆分、ProviderSessionManager idleFiber 与 GT v12，跨仓边界 3a–3d 无变更（后续叠加 t3code#124 补齐 S1–S3 守卫、SSO v2 发起、React Compiler 与 knip 清理至 `b02b398516`） |
 | 2026-12-15 | `e305ce735b`（v0.1.16+794 / nightly.20261214+87） | t3code#121 / `74a76ce7a4` | 常规同步（D-140）；保留 OpenGent 桌面更新门控与 R6 排空/热重载逻辑，补齐 4 个租户管理员模型网关订阅错误码归类，跨仓边界 3a–3d 无变更（后续叠加 t3code#122 至 `909edef34d`） |
 | 2026-12-14 | `b3ecdeb7f1`（v0.1.16+410 / nightly.20261213+27） | t3code#120 / `f64ae422b9` | 常规同步（D-140）；桌面平台模式首页防 5s 等待、D-144 错误码归类，跨仓边界 3a–3d 无变更（后续叠加 Break-Glass 与 SDK 同步至 `ba9b58bba2`） |
 | 2026-12-13 | `2f9b3d97e9`（v0.1.16+100 / nightly.20261212+30） | t3code#119 / `a67ff93a60` | 常规同步（D-140）；`apps/server` 升级 `0.1.16` 同步 `runtime/Dockerfile` 回退版本，跨仓边界 3a–3c 无变更 |
@@ -93,7 +94,6 @@ scripts/sync-t3code-upstream.sh
 | 2026-12-09 | `378973a2e0` | t3code#113 / `b3c4968a84` | 常规同步（D-132） |
 | 2026-12-08 | `d6af543d8f`（v0.1.15） | t3code#110-111 / `11aa99c1fb` | 上游升级 Node 26.14.0 / pnpm 12.26.0，平台发布 v0.1.15（D-130） |
 | 2026-12-07 | `5f8c017426` | t3code#107 / `84ade993dc` | 常规同步（D-125） |
-| 2026-12-06 | `67bcb9f534`（v0.1.14） | t3code#106 / `f67a8e740e` | 常规同步（D-124） |
 
 ## 构建与发布 Runtime 用的 t3（M3 R-B）
 
