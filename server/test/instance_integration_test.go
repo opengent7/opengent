@@ -145,6 +145,9 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 		opID, instanceID, state = m.Ensure.GetOperationId(), m.Ensure.GetInstanceId(), "running"
 		f.ensures[instanceID]++
 		f.lastEnsure = m.Ensure
+		if f.rt != nil && opID != "" {
+			f.rt.registerEnsure(opID, instanceID)
+		}
 		if f.failEnsure.Load() {
 			ok, state = false, "missing"
 		}
@@ -219,6 +222,8 @@ type fakeRuntime struct {
 	drainHolders            map[string]struct{}
 	drainUnconditional      bool
 	runOpID                 string
+	opInstance              map[string]string
+	runOpByInstance         map[string]string
 	drainTrace              []string
 	onAfterCapsPush         func()
 	onDrain                 func(holder string)
@@ -295,6 +300,32 @@ func (r *fakeRuntime) lastConfig() runtimeagent.ConfigRequest {
 	return r.last
 }
 
+func (r *fakeRuntime) registerEnsure(opID, instanceID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.opInstance == nil {
+		r.opInstance = map[string]string{}
+	}
+	baseOp, _, _ := strings.Cut(opID, ".")
+	r.opInstance[opID] = instanceID
+	r.opInstance[baseOp] = instanceID
+}
+
+func (r *fakeRuntime) matchesRunOpLocked(runOpID string) bool {
+	if runOpID == "" {
+		return true
+	}
+	if len(r.runOpByInstance) == 0 {
+		return r.runOpID == runOpID
+	}
+	for _, cur := range r.runOpByInstance {
+		if cur == runOpID {
+			return true
+		}
+	}
+	return false
+}
+
 func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime) {
 	t.Helper()
 	rt := &fakeRuntime{}
@@ -313,6 +344,11 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		} else {
 			rt.runOpID = "boot:" + ids.New(ids.Operation)
 		}
+		if rt.runOpByInstance == nil {
+			rt.runOpByInstance = map[string]string{}
+		}
+		instKey := rt.opInstance[req.RunOpID]
+		rt.runOpByInstance[instKey] = rt.runOpID
 		rt.drainHolders = nil
 		rt.drainUnconditional = false
 		rt.draining.Store(false)
@@ -485,7 +521,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
 		rt.mu.Lock()
-		if runOpID != "" && rt.runOpID != runOpID {
+		if !rt.matchesRunOpLocked(runOpID) {
 			rt.drainTrace = append(rt.drainTrace, "drain_stale:"+holder)
 			rt.mu.Unlock()
 			http.Error(w, "stale runtime run operation", http.StatusConflict)
@@ -522,7 +558,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
 		rt.mu.Lock()
-		if runOpID != "" && rt.runOpID != runOpID {
+		if !rt.matchesRunOpLocked(runOpID) {
 			rt.drainTrace = append(rt.drainTrace, "drain_if_idle_stale:"+holder)
 			rt.mu.Unlock()
 			http.Error(w, "stale runtime run operation", http.StatusConflict)
@@ -579,7 +615,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 		runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
 		rt.mu.Lock()
-		if runOpID != "" && rt.runOpID != runOpID {
+		if !rt.matchesRunOpLocked(runOpID) {
 			rt.drainTrace = append(rt.drainTrace, "undrain_stale:"+holder)
 			rt.mu.Unlock()
 			w.WriteHeader(http.StatusNoContent)

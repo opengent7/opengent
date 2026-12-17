@@ -29,9 +29,6 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	if err != nil {
 		return BreakGlassGrantView{}, err
 	}
-	if req.GranteeID == "" || req.GranteeID == p.UserID {
-		return BreakGlassGrantView{}, invalidArgument("grantee_id", errors.New("share with another member of the project"))
-	}
 	var (
 		out    sqlc.BreakGlassGrant
 		view   BreakGlassGrantView
@@ -50,6 +47,9 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 		}
 		if peek.OwnerID != p.UserID {
 			return errs.New(errs.CodePermissionDenied, "only the instance owner can share the instance")
+		}
+		if req.GranteeID == "" || req.GranteeID == p.UserID {
+			return invalidArgument("grantee_id", errors.New("share with another member of the project"))
 		}
 		lockedUsers := []string{p.UserID, req.GranteeID}
 		if lockedUsers[0] > lockedUsers[1] {

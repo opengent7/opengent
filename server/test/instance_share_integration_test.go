@@ -83,10 +83,23 @@ func TestInstanceShare(t *testing.T) {
 
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+adminID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	waitFor(t, func() bool { return gateway(w.adminA) == http.StatusNotFound })
+	if got := c.do(http.MethodGet, "/break-glass-grants/"+g, nil, bearer(w.adminA), h); got.str("status") != "revoked" {
+		t.Fatalf("removing project member must permanently revoke share: %v", got.body)
+	}
 	expect(t, post(w.adminA, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}), http.StatusCreated, "")
-	waitFor(t, func() bool { return gateway(w.adminA) == http.StatusOK })
+	if gateway(w.adminA) != http.StatusNotFound {
+		t.Fatal("re-adding project member must not resurrect a revoked share")
+	}
 
-	r = post(w.memberA, "/break-glass-grants/"+g+":revoke", nil)
+	r = share(w.memberA, map[string]any{"grantee_id": adminID, "duration_minutes": 2880})
+	expect(t, r, http.StatusCreated, "")
+	g2 := r.str("id")
+	if gateway(w.adminA) != http.StatusOK {
+		t.Fatal("re-granted share must admit the re-added project member")
+	}
+	expect(t, post(w.adminA, "/break-glass-grants/"+g2+":connect", nil), http.StatusOK, "")
+
+	r = post(w.memberA, "/break-glass-grants/"+g2+":revoke", nil)
 	expect(t, r, http.StatusOK, "")
 	if gateway(w.adminA) != http.StatusNotFound {
 		t.Fatal("a revoked share must not admit the grantee")
@@ -94,7 +107,7 @@ func TestInstanceShare(t *testing.T) {
 	waitFor(t, func() bool {
 		f.rt.mu.Lock()
 		defer f.rt.mu.Unlock()
-		return slices.Contains(f.rt.revokeLabels, "opengent-share-"+g)
+		return slices.Contains(f.rt.revokeLabels, "opengent-share-"+g2)
 	})
 	if !hasNotification(t, c, w.adminA, "break_glass.share_revoked") {
 		t.Fatal("the grantee must be notified of the revocation")
