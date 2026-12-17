@@ -43,6 +43,7 @@ var modelKeyStripHeaders = []string{
 
 func (e *ModelKeyEntry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.Header().Set("Cache-Control", "no-store")
 	rest, ok := strings.CutPrefix(r.URL.Path, "/m/")
 	p := e.Proxy

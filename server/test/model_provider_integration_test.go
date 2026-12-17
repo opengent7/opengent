@@ -57,19 +57,27 @@ func TestModelProviders(t *testing.T) {
 	if r.str("api_key_last4") != "wxyz" || len(r.body["models"].([]any)) != 2 {
 		t.Fatalf("rotate: %v", r.body)
 	}
-	// D-137: 允许直接修改 base_url 与 type 而无需重复填写 api_key，保留已有凭据并记录审计。
-	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"base_url": "https://relay2.example.com/anthropic"}, bearer(w.adminA), h)
+	// D-150: cross-destination base_url change without a new api_key is blocked with 409 CREDENTIAL_REBIND_REQUIRED;
+	// providing a fresh api_key succeeds, and same-destination type switches preserve credentials.
+	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"base_url": "https://relay2.example.com/anthropic"}, bearer(w.adminA), h),
+		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{
+		"base_url": "https://relay2.example.com/anthropic", "api_key": "sk-relay2-abcd",
+	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	if r.str("base_url") != "https://relay2.example.com/anthropic" || r.str("api_key_last4") != "wxyz" {
-		t.Fatalf("base_url update must preserve key: %v", r.body)
+	if r.str("base_url") != "https://relay2.example.com/anthropic" || r.str("api_key_last4") != "abcd" {
+		t.Fatalf("base_url update with new key: %v", r.body)
 	}
-	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"type": "openai"}, bearer(w.adminA), h)
+	// D-150: switching legacy provider type requires rebinding even when custom base_url is unchanged.
+	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"type": "openai"}, bearer(w.adminA), h),
+		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"type": "openai", "api_key": "sk-openai-abcd"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	if r.str("type") != "openai" || r.str("api_key_last4") != "wxyz" {
-		t.Fatalf("type switch must preserve key: %v", r.body)
+	if r.str("type") != "openai" || r.str("api_key_last4") != "abcd" {
+		t.Fatalf("type switch with fresh key: %v", r.body)
 	}
 	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{
-		"type": "anthropic", "base_url": "https://llm.example.com/anthropic",
+		"type": "anthropic", "base_url": "https://llm.example.com/anthropic", "api_key": "sk-rotated-wxyz",
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"name": "x"}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")

@@ -2,12 +2,12 @@ package k8s
 
 import (
 	"context"
-	"crypto/x509"
 	_ "embed"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -118,8 +118,11 @@ func validateAPIServerURL(raw, field string, checkMaxChars, blockLoopback bool) 
 }
 
 type ParseOptions struct {
-	AllowInsecure bool
-	BlockLoopback bool
+	AllowInsecure       bool
+	BlockLoopback       bool
+	BlockPrivate        bool
+	AllowedPrivateCIDRs []netip.Prefix
+	AllowedPrivateHosts []string
 }
 
 // 仅接受 Token 认证，拒绝 exec 插件/auth provider/客户端证书（防控制面命令执行或读本机文件）。
@@ -217,9 +220,12 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 	// 显式禁环境代理（client-go 中 Proxy=nil 会回退 ProxyFromEnvironment），保证 GuardedDialer 始终核验最终目标地址。
 	cfg.Proxy = noProxy
 	cfg.Dial = (&egress.GuardedDialer{
-		Dialer:           net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second},
-		BlockLoopback:    opts.BlockLoopback,
-		BlockDNSLoopback: true,
+		Dialer:              net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second},
+		BlockLoopback:       opts.BlockLoopback,
+		BlockDNSLoopback:    true,
+		BlockPrivate:        opts.BlockPrivate,
+		AllowedPrivateCIDRs: opts.AllowedPrivateCIDRs,
+		AllowedPrivateHosts: opts.AllowedPrivateHosts,
 	}).DialContext
 	// 禁止 3xx 自动重定向，防止 Bearer Token 被转发至第三方或降级地址。
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
@@ -381,6 +387,23 @@ func (r CheckResult) WarningCodes() []string {
 
 func (r CheckResult) OK() bool { return r.Reachable && len(r.Missing) == 0 && r.Error == "" }
 
+func sanitizeK8sReachError(err error) string {
+	switch {
+	case errors.Is(err, errRedirectNotAllowed):
+		return "cannot reach the API server: redirects are not allowed"
+	case errors.Is(err, egress.ErrForbiddenDestination):
+		return "cannot reach the API server: destination address is not allowed"
+	case apierrors.IsUnauthorized(err):
+		return "cannot reach the API server: authentication failed"
+	case apierrors.IsForbidden(err):
+		return "cannot reach the API server: access forbidden"
+	case apierrors.IsTooManyRequests(err):
+		return "cannot reach the API server: rate limited by cluster"
+	}
+	// 其余 TLS、超时、连接拒绝与非标准 HTTP 状态统一折叠为泛化错误，防止连通检测沦为内网端口/TLS 探测 Oracle（SSRF-05）。
+	return "cannot reach the API server"
+}
+
 func sanitizeK8sErrorCategory(err error) string {
 	switch {
 	case errors.Is(err, errRedirectNotAllowed):
@@ -396,16 +419,6 @@ func sanitizeK8sErrorCategory(err error) string {
 	case apierrors.IsTimeout(err), apierrors.IsServerTimeout(err), errors.Is(err, context.DeadlineExceeded):
 		return "connection timed out"
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return "connection timed out"
-	}
-	var ua x509.UnknownAuthorityError
-	var ci x509.CertificateInvalidError
-	var he x509.HostnameError
-	if errors.As(err, &ua) || errors.As(err, &ci) || errors.As(err, &he) {
-		return "TLS certificate verification failed"
-	}
 	var statusErr apierrors.APIStatus
 	if errors.As(err, &statusErr) {
 		if code := statusErr.Status().Code; code >= 400 && code < 600 {
@@ -413,13 +426,6 @@ func sanitizeK8sErrorCategory(err error) string {
 		}
 	}
 	return ""
-}
-
-func sanitizeK8sReachError(err error) string {
-	if cat := sanitizeK8sErrorCategory(err); cat != "" {
-		return "cannot reach the API server: " + cat
-	}
-	return "cannot reach the API server"
 }
 
 func sanitizeK8sPermissionError(p Permission, err error) string {

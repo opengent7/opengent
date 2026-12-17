@@ -73,6 +73,7 @@ func TestModelGatewayRealExternalUpstream(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 	}
 	providerIDs := map[string]string{}
 	for _, b := range backends {

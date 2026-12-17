@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -727,5 +728,40 @@ func TestEnvDomainSharesSiteAndRequireDistinct(t *testing.T) {
 	t.Setenv("OPENGENT_HTTP__ALLOWED_ORIGINS", "opengent://app")
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "allowed_origins") {
 		t.Fatalf("gateway expected error when require_distinct_env_domain=true without any http(s) origin, got %v", err)
+	}
+}
+
+func TestPrivateAllowlistEnvSplitAndLegacyAADWrite(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", ModeDevelopment)
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://user:pass@localhost/db")
+	t.Setenv("OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS", "true")
+	t.Setenv("OPENGENT_TARGETS__ALLOWED_PRIVATE_TARGETS", "10.0.0.0/24, https://sandbox.internal:8443 , 192.168.10.5")
+	t.Setenv("OPENGENT_SECRETS__LEGACY_AAD_WRITE", "true")
+	srvCfg, err := LoadServer("")
+	if err != nil {
+		t.Fatalf("LoadServer with comma-separated targets allowlist: %v", err)
+	}
+	if !srvCfg.Targets.BlockPrivateTargets || !srvCfg.Secrets.LegacyAADWrite {
+		t.Fatalf("unexpected flags: targets=%+v secrets=%+v", srvCfg.Targets, srvCfg.Secrets)
+	}
+	wantTargets := []string{"10.0.0.0/24", "https://sandbox.internal:8443", "192.168.10.5"}
+	if !slices.Equal(srvCfg.Targets.AllowedPrivateTargets, wantTargets) {
+		t.Fatalf("AllowedPrivateTargets = %#v, want %#v", srvCfg.Targets.AllowedPrivateTargets, wantTargets)
+	}
+
+	t.Setenv("OPENGENT_HTTP__ADDR", ":8080")
+	t.Setenv("OPENGENT_HTTP__CONTROL_PLANE_URL", "http://127.0.0.1:8081")
+	t.Setenv("OPENGENT_AUTH__SIGNING_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	t.Setenv("OPENGENT_TUNNEL__CA_CERT_FILE", "/tmp/ca.crt")
+	t.Setenv("OPENGENT_TUNNEL__CA_KEY_FILE", "/tmp/ca.key")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS", "true")
+	t.Setenv("OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS", "10.10.0.0/16, llm.internal")
+	gwCfg, err := LoadGateway("")
+	if err != nil {
+		t.Fatalf("LoadGateway with comma-separated upstream allowlist: %v", err)
+	}
+	wantUpstreams := []string{"10.10.0.0/16", "llm.internal"}
+	if !gwCfg.ModelGateway.BlockPrivateUpstreams || !slices.Equal(gwCfg.ModelGateway.AllowedPrivateUpstreams, wantUpstreams) || !gwCfg.Secrets.LegacyAADWrite {
+		t.Fatalf("unexpected gateway config: mg=%+v secrets=%+v", gwCfg.ModelGateway, gwCfg.Secrets)
 	}
 }

@@ -33,7 +33,7 @@ func (s *PlatformService) GetInstanceLogSettings(ctx context.Context) (domain.In
 
 func (s *PlatformService) UpdateInstanceLogSettings(ctx context.Context, in domain.InstanceLogSettings) (domain.InstanceLogSettings, error) {
 	var out domain.InstanceLogSettings
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		cur, err := instanceLogSettings(ctx, q)
 		if err != nil {
 			return err

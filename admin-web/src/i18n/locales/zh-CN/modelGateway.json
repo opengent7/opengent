@@ -229,6 +229,17 @@
     "useDetected": "使用检测结果",
     "appliedDetected": "已应用检测到的端点地址与模型协议",
     "probeStaleNotice": "端点地址或认证头在检测后已修改，请重新检测后再应用。",
+    "rebindTitle": "目标后端已变更，需重新绑定凭据",
+    "rebindDescription": "已保存的只写密钥不能跨主机、路径前缀或云项目复用。请为下方所有已存凭据的账号填写新密钥（或开启“清空未换钥凭据”）；如需在保存前探测新地址，请先填写临时探测 API Key。",
+    "rebindProbeKeyLabel": "探测用临时 API Key",
+    "rebindProbeKeyPlaceholder": "对新目标执行协议检测或拉取模型时必填",
+    "rebindAccountKeyPlaceholder": "为 {name}（••••{last4}）输入新密钥",
+    "rebindDiscardLabel": "清空未换钥的已存凭据",
+    "rebindDiscardHint": "保存时删除上方未填写新密钥账号的旧凭据并将其停用。",
+    "rebindRequiredError": "跨目标改址时请为全部已存凭据的账号填写新密钥，或开启“清空未换钥的已存凭据”。",
+    "rebindInferenceHint": "推理地址或插件已跨目标变更，请重新填写推理凭据后再保存。",
+    "rebindManagementHint": "管理地址或插件已跨目标变更，请重新填写管理凭据后再保存。",
+    "rebindNewApiInferenceHint": "New API 会将推理凭据发往管理端点校验令牌，修改管理地址时需一并重新填写推理凭据。",
     "deleteAccountTitle": "删除账号",
     "deleteAccountDescription": "将删除账号 {name}（••••{last4}）及其加密凭据，删除后不可恢复。",
     "maxBulkKeys": "单次最多批量添加 {max} 个密钥。",
@@ -791,7 +802,8 @@
       "MODEL_GATEWAY_PLUGIN_DISABLED": "该插件没有在本租户启用。请先在“模型网关插件”中启用，再新建或修改它的连接。",
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "平台禁止了该插件，不能新建或修改它的连接。",
       "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "平台没有为该插件允许专属后端级别的管理，请联系超级管理员。",
-      "MODEL_GATEWAY_BACKEND_SHARED": "其他租户的连接指向同一后端，不能使用专属后端级别。"
+      "MODEL_GATEWAY_BACKEND_SHARED": "其他租户的连接指向同一后端，不能使用专属后端级别。",
+      "CREDENTIAL_REBIND_REQUIRED": "已保存的只写凭据不能跨目标后端复用。请为全部已存凭据的账号重新填写密钥（或勾选清空旧凭据）后重试。"
     },
     "providerDelete": {
       "CONFLICT": "该连接仍被路由组的草稿或当前发布版本引用。请先在相关路由组中移除这些成员（并重新发布），再删除。",
@@ -829,14 +841,16 @@
       "RATE_LIMITED": "探测过于频繁，请稍后再试。",
       "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止探测。",
       "INVALID_STATE": "该连接当前已停用；请先启用，或提供临时 API Key 再探测。",
-      "INVALID_ARGUMENT": "地址或参数不符合要求。请填写合法的 http(s) 地址（禁止回环、链路本地或云元数据地址）。"
+      "INVALID_ARGUMENT": "地址或参数不符合要求。请填写合法的 http(s) 地址（禁止回环、链路本地或云元数据地址）。",
+      "CREDENTIAL_REBIND_REQUIRED": "已保存的凭据不能用于探测新目标后端。请先在上方填写临时 API Key 再检测。"
     },
     "upstreamModels": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。",
       "RATE_LIMITED": "拉取模型过于频繁，请稍后再试。",
       "ADDRESS_NOT_ALLOWED": "该地址属于云元数据、链路本地或保留网段，出于安全策略禁止访问。",
       "INVALID_STATE": "该连接已停用或未开启自动拉取模型列表；请先启用相关设置，或提供临时 API Key。",
-      "INVALID_ARGUMENT": "地址或参数不符合要求。请检查上游地址是否为合法的 http(s) 地址（禁止回环、链路本地或云元数据地址）。"
+      "INVALID_ARGUMENT": "地址或参数不符合要求。请检查上游地址是否为合法的 http(s) 地址（禁止回环、链路本地或云元数据地址）。",
+      "CREDENTIAL_REBIND_REQUIRED": "已保存的凭据不能用于从新目标后端拉取模型。请先在上方填写临时 API Key 再拉取。"
     },
     "modelSync": {
       "UNAVAILABLE": "部署未开启模型网关，或 Gateway 暂时不可达，无法同步。"

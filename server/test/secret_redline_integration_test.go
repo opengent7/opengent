@@ -425,7 +425,9 @@ current-context: x
 	napiID := r.str("id")
 	expect(t, rl.do(false, http.MethodPatch, "/model-gateway/providers/"+napiID, map[string]any{"management_api_key": rl.mark("newapi_management_key_rotated")}, bearer(w.adminA), h), http.StatusOK, "")
 	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $3 WHERE tenant_id = $1 AND id = $2`, w.tenantA, nativeID, modelUpstream.URL)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
 	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET inference_base_url = $3 WHERE tenant_id = $1 AND id = $2`, w.tenantA, napiID, napi.URL+"/v1")
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, napiID)
 
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},

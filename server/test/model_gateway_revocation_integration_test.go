@@ -87,6 +87,7 @@ func TestModelGatewayRevocation(t *testing.T) {
 	}
 	exec(store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 		w.tenantA, upstream.URL, gatewayProvider)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gatewayProvider)
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	newInstance := func(owner string) (string, *runtimeagent.Identity) {

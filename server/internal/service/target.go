@@ -52,29 +52,39 @@ type InstallInfo struct {
 }
 
 type TargetService struct {
-	store          Store
-	audit          *audit.Recorder
-	clock          clock.Clock
-	install        InstallInfo
-	queue          *lifecycle.Queue
-	box            *secret.Box
-	k8sCheck       K8sChecker
-	sandboxDrivers map[string]SandboxDriver
-	notifier       *notify.Notifier
-	logger         *slog.Logger
-	customImages   bool
-	sshDial        SSHDialer
-	lookupHost     func(ctx context.Context, host string) ([]netip.Addr, error)
-	egress         EgressTranslator
-	sessionWindow  time.Duration
-	blockLoopback  bool
-	probeMu        sync.Mutex
-	probeBudget    TargetProbeBudget
+	store               Store
+	audit               *audit.Recorder
+	clock               clock.Clock
+	install             InstallInfo
+	queue               *lifecycle.Queue
+	box                 *secret.Box
+	k8sCheck            K8sChecker
+	sandboxDrivers      map[string]SandboxDriver
+	notifier            *notify.Notifier
+	logger              *slog.Logger
+	customImages        bool
+	sshDial             SSHDialer
+	lookupHost          func(ctx context.Context, host string) ([]netip.Addr, error)
+	egress              EgressTranslator
+	sessionWindow       time.Duration
+	blockLoopback       bool
+	blockPrivateTargets bool
+	allowedPrivateCIDRs []netip.Prefix
+	allowedPrivateHosts []string
+	probeMu             sync.Mutex
+	probeBudget         TargetProbeBudget
 }
 
 // SetBlockLoopback 在生产模式下禁止 SSH 安装、K8s 与自建沙箱目标连接控制面本机回环地址。
 func (s *TargetService) SetBlockLoopback(block bool) {
 	s.blockLoopback = block
+}
+
+// SetPrivateTargetGuard 配置控制面目标探测与接入（K8s / SSH 安装）的私网拦截及白名单。
+func (s *TargetService) SetPrivateTargetGuard(block bool, cidrs []netip.Prefix, hosts []string) {
+	s.blockPrivateTargets = block
+	s.allowedPrivateCIDRs = cidrs
+	s.allowedPrivateHosts = hosts
 }
 
 func (s *TargetService) SetProbeBudget(b TargetProbeBudget) {
@@ -784,7 +794,7 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 		}); err != nil {
 			return nil, err
 		}
-		parsedK8s, err = parseK8sCredentialInput(*in.K8sCredential, s.install.Development, s.blockLoopback)
+		parsedK8s, err = parseK8sCredentialInput(*in.K8sCredential, s.k8sParseOptions())
 		if err != nil {
 			return nil, err
 		}

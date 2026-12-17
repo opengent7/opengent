@@ -542,7 +542,7 @@ func (s *CapabilityService) gitToken(ctx context.Context, q *sqlc.Queries, a cap
 	if !usable {
 		return "", invalidArgument("secret_id", errors.New("the secret cannot be used for this repository"))
 	}
-	v, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+	v, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 	if err != nil {
 		return "", fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}

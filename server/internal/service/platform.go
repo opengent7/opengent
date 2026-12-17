@@ -52,6 +52,13 @@ type SystemSettings struct {
 	UpdatedAt       time.Time
 }
 
+func (s *PlatformService) platformSession(ctx context.Context, a authz.PlatformAction, fn func(q *sqlc.Queries, userID string) error) error {
+	if err := requireHumanSession(ctx); err != nil {
+		return err
+	}
+	return s.platform(ctx, a, fn)
+}
+
 func (s *PlatformService) platform(ctx context.Context, a authz.PlatformAction, fn func(q *sqlc.Queries, userID string) error) error {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -116,7 +123,7 @@ func (s *PlatformService) UpdateSettings(ctx context.Context, in SystemSettingsU
 		return nil, invalidArgument("default_timezone", err)
 	}
 	var out *SystemSettings
-	err = s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err = s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		for _, id := range b.AssetIDs() {
 			_, err := q.GetPlatformBrandAssetMeta(ctx, id)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -228,7 +235,7 @@ func (s *PlatformService) UpdatePlan(ctx context.Context, planID string, in Plan
 		arg.AllowRelay, changed["allow_relay"] = pgtype.Bool{Bool: *in.AllowRelay, Valid: true}, *in.AllowRelay
 	}
 	var out sqlc.Plan
-	err := s.platform(ctx, authz.PlatformManagePlans, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManagePlans, func(q *sqlc.Queries, _ string) error {
 		var err error
 		out, err = q.UpdatePlan(ctx, arg)
 		if err != nil {

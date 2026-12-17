@@ -97,6 +97,7 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	provA, acctA := newConnection("real-cont-a", prov.BaseURL, prov.APIKey, model, "real-cont-a-model")
 	provB, _ := newConnection("real-cont-b", "https://upstream.example.com", "sk-FAKE-B-0000000000", "fake-b", "real-cont-b-model")
 	exec(`UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, fakeB.URL, provB)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, provB)
 	member := func(provider, backendModel string) map[string]any {
 		return map[string]any{"provider_id": provider, "backend_model": backendModel, "protocol": "responses"}
 	}

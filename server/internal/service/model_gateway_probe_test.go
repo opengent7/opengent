@@ -263,3 +263,92 @@ func TestMemberSurfaceSignatureDetectsProviderSwapAndEnabledToggle(t *testing.T)
 		t.Fatalf("disabled member must be excluded from surface signature: a=%v c=%v", sigA, sigC)
 	}
 }
+
+func TestProbeDestinationAuthorizedAndSameModelProviderEndpoint(t *testing.T) {
+	prov := sqlc.ModelGatewayProvider{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamOpenAICompatible,
+		UpstreamBaseUrl:  "https://vendor.example/v1",
+	}
+	same := "https://vendor.example/v1"
+	sameBeta := "https://vendor.example/v1beta"
+	sameModels := "https://vendor.example/v1/models"
+	foreign := "https://attacker.example/v1"
+	foreignModels := "https://attacker.example/v1/models"
+	if !probeDestinationAuthorized(prov, nil, &same, nil, nil, nil, nil, nil, transientProbeCleared{}) {
+		t.Fatal("unchanged base_url must be authorized")
+	}
+	if !probeDestinationAuthorized(prov, nil, &sameBeta, nil, nil, nil, nil, &sameModels, transientProbeCleared{}) {
+		t.Fatal("same origin+prefix /v1beta and /v1/models must be authorized")
+	}
+	if probeDestinationAuthorized(prov, nil, &foreign, nil, nil, nil, nil, nil, transientProbeCleared{}) {
+		t.Fatal("foreign base_url override must be rejected")
+	}
+	if probeDestinationAuthorized(prov, nil, nil, nil, nil, nil, nil, &foreignModels, transientProbeCleared{}) {
+		t.Fatal("foreign models_url override must be rejected")
+	}
+
+	// Cloudflare AI Gateway path-tenanted isolation: same host, different tenant path prefix must be rejected.
+	cfProv := sqlc.ModelGatewayProvider{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamOpenAICompatible,
+		ChatBaseUrl:      "https://gateway.ai.cloudflare.com/v1/acct-a/gw1/openai/v1",
+	}
+	cfSame := "https://gateway.ai.cloudflare.com/v1/acct-a/gw1/openai/v1beta"
+	cfOtherTenant := "https://gateway.ai.cloudflare.com/v1/acct-b/gw1/openai/v1"
+	cfOtherModels := "https://gateway.ai.cloudflare.com/v1/acct-b/gw1/openai/v1/models"
+	if !probeDestinationAuthorized(cfProv, nil, nil, &cfSame, nil, nil, nil, nil, transientProbeCleared{}) {
+		t.Fatal("Cloudflare same account/gateway /v1beta tweak must be authorized")
+	}
+	if probeDestinationAuthorized(cfProv, nil, nil, &cfOtherTenant, nil, nil, nil, nil, transientProbeCleared{}) {
+		t.Fatal("Cloudflare different account path prefix on same host must be rejected")
+	}
+	if probeDestinationAuthorized(cfProv, nil, nil, nil, nil, nil, nil, &cfOtherModels, transientProbeCleared{}) {
+		t.Fatal("Cloudflare models_url pointing to another account path prefix must be rejected")
+	}
+
+	// Cloud templated destination changes (Vertex project / Azure host) must be rejected.
+	vertexProv := sqlc.ModelGatewayProvider{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamVertex,
+		UpstreamConfig:   []byte(`{"gcp_project_id":"corp-prod","gcp_location":"us-central1"}`),
+	}
+	otherVertex := &domain.UpstreamCloudConfig{GCPProjectID: "attacker-proj", GCPLocation: "us-central1"}
+	if probeDestinationAuthorized(vertexProv, otherVertex, nil, nil, nil, nil, nil, nil, transientProbeCleared{}) {
+		t.Fatal("Vertex gcp_project_id change must be rejected")
+	}
+	azureProv := sqlc.ModelGatewayProvider{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamAzure,
+		ChatBaseUrl:      "https://corp-east.openai.azure.com/openai/v1",
+	}
+	otherAzureURL := "https://attacker-res.openai.azure.com/openai/v1"
+	if probeDestinationAuthorized(azureProv, nil, nil, &otherAzureURL, nil, nil, nil, nil, transientProbeCleared{}) {
+		t.Fatal("Azure resource host change must be rejected")
+	}
+
+	// Clearing custom URL on an openai provider falls back to api.openai.com, which is a different destination.
+	relayOpenAI := sqlc.ModelGatewayProvider{
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamOpenAI,
+		ChatBaseUrl:      "https://relay.example.com/v1",
+	}
+	if probeDestinationAuthorized(relayOpenAI, nil, nil, nil, nil, nil, nil, nil, transientProbeCleared{chat: true}) {
+		t.Fatal("clearing custom chat_base_url to fall back to api.openai.com must be rejected")
+	}
+
+	if sameModelProviderEndpoint(domain.ModelProviderOpenAI, "https://vendor.example/v1", domain.ModelProviderOpenAI, "https://attacker.example/v1") {
+		t.Fatal("foreign base_url must fail sameModelProviderEndpoint")
+	}
+	if !sameModelProviderEndpoint(domain.ModelProviderOpenAI, "https://vendor.example", domain.ModelProviderOpenAI, "https://vendor.example/v1") {
+		t.Fatal("same-origin /v1 tweak must pass sameModelProviderEndpoint")
+	}
+	if sameModelProviderEndpoint(domain.ModelProviderAnthropic, "", domain.ModelProviderOpenAI, "") {
+		t.Fatal("switching default official provider host must fail sameModelProviderEndpoint")
+	}
+}

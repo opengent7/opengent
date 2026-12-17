@@ -28,6 +28,18 @@ type Box struct {
 	kek cipher.AEAD
 	// 仅用于 DeriveKey 派生子密钥，不直接加密。
 	master []byte
+	// 滚动升级过渡期兼容开关：开启时写入维持 aad_version=0，读取始终兼容 v0/v1（D-150）。
+	legacyAADWrite bool
+}
+
+func (b *Box) SetLegacyAADWrite(v bool) {
+	if b != nil {
+		b.legacyAADWrite = v
+	}
+}
+
+func (b *Box) LegacyAADWrite() bool {
+	return b != nil && b.legacyAADWrite
 }
 
 func New(masterKey []byte) (*Box, error) {

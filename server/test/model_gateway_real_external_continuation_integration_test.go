@@ -223,6 +223,7 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 		expect(t, r, http.StatusOK, "")
 		conns[b.plugin] = conn{provider: id, slug: slug, group: group, revision: r.body["revision"].(map[string]any)["id"].(string)}
 		exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, b.url, id)
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 	}
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
@@ -336,8 +337,10 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 		for _, conv := range []string{domain.GatewayConversionOpenGent, domain.GatewayConversionBackend} {
 			if conv == domain.GatewayConversionBackend {
 				exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, "https://"+b.plugin+".example.com", cn.provider)
+				syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cn.provider)
 				expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+cn.provider, map[string]any{"conversion": "backend"}, bearer(w.adminA), h), http.StatusOK, "")
 				exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, b.url, cn.provider)
+				syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cn.provider)
 			}
 			step := b.plugin + " conversion=" + conv
 			var replies []string

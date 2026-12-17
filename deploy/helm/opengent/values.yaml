@@ -24,6 +24,8 @@ allowedOrigins: []
 secrets:
   # 已有 Secret（键：signing-key、master-key、admin-password，外部库另需 database-url）；为空时由 Chart 生成并在升级时沿用。
   existingSecret: ""
+  # D-150 滚动升级兼容开关：旧版本二进制未全部下线前可短暂设为 true（保持写 aad_version=0，读取兼容 v0/v1），全量升级后恢复 false。
+  legacyAADWrite: false
 
 ca:
   # 平台内部 CA（已有 Secret 键：ca.pem、ca-key.pem）；为空时首次安装生成并沿用。CA 变化会使已注册节点失效。
@@ -173,10 +175,17 @@ modelGateway:
   metricsPort: 0
   # Magpie 插件 OS 沙箱模式：auto（默认）/ bwrap / off。
   pluginSandboxMode: auto
-  # 多租户 SaaS 生产部署建议设为 true，禁止模型网关访问平台 VPC / K8s 私网地址（自带 Sub2API 会自动放行）。
-  blockPrivateUpstreams: false
+  # 多租户 SaaS 生产默认开启，禁止模型网关访问平台 VPC / K8s 私网地址（自带 Sub2API 会自动放行）；单租户内网部署可设为 false 或配置白名单。
+  blockPrivateUpstreams: true
   # blockPrivateUpstreams=true 时的私网白名单（CIDR / IP / 主机名 / URL）；云元数据与回环永不放行。
   allowedPrivateUpstreams: []
+
+# 执行目标（自托管沙箱、Kubernetes API 集群与 SSH 安装）的平台级出站私网拦截（SSRF-04 / SSRF-05）。
+targets:
+  # 多租户 SaaS 生产默认开启，禁止控制面访问平台 VPC / K8s 私网地址；单租户内网部署可设为 false 或配置白名单。
+  blockPrivateTargets: true
+  # blockPrivateTargets=true 时的私网放行白名单（CIDR / IP / 主机名 / URL）；云元数据、链路本地与回环永不放行。
+  allowedPrivateTargets: []
 
 # 可选 Sub2API（LGPL-3.0 独立运行，详见 docs/runtime/ops-deploy-helm.md）；开启后 Gateway 访问 http://<fullname>-sub2api:8080。
 sub2api:

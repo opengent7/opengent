@@ -105,23 +105,33 @@ func (s *ModelVirtualKeyService) policyView(p domain.SecurityPolicy) ModelVirtua
 	}
 }
 
-// 个人 API Token 默认禁止写操作（防止长期令牌派生模型凭据），须平台开启 personal_tokens_manage_model_keys 才放行。
+// 个人 API Token 默认禁止写操作（防止长期令牌派生或篡改模型凭据），须平台开启 personal_tokens_manage_model_keys 才放行。
+func (s *ModelVirtualKeyService) checkPersonalTokenWrite(ctx context.Context, tenantID, userID string) error {
+	if id, _ := auth.FromContext(ctx); id.TokenID != "" && !id.IsServiceAccount() {
+		var settings domain.ModelGatewaySettings
+		var loadErr error
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			settings, loadErr = modelGatewaySettings(ctx, q)
+			return loadErr
+		}); err != nil {
+			return fmt.Errorf("load model gateway settings: %w", err)
+		}
+		if !settings.PersonalTokensManageModelKeys {
+			return errs.New(errs.CodePermissionDenied, "personal API tokens cannot manage model API keys").
+				WithDetails(map[string]any{"reason": "personal_token"})
+		}
+	}
+	return nil
+}
+
 func (s *ModelVirtualKeyService) caller(ctx context.Context, write bool) (string, string, error) {
 	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return "", "", err
 	}
-	if id, _ := auth.FromContext(ctx); write && id.TokenID != "" && !id.IsServiceAccount() {
-		var settings domain.ModelGatewaySettings
-		if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-			settings, err = modelGatewaySettings(ctx, q)
-			return err
-		}); err != nil {
-			return "", "", fmt.Errorf("load model gateway settings: %w", err)
-		}
-		if !settings.PersonalTokensManageModelKeys {
-			return "", "", errs.New(errs.CodePermissionDenied, "personal API tokens cannot manage model API keys").
-				WithDetails(map[string]any{"reason": "personal_token"})
+	if write {
+		if err := s.checkPersonalTokenWrite(ctx, sc.TenantID, p.UserID); err != nil {
+			return "", "", err
 		}
 	}
 	return sc.TenantID, p.UserID, nil
@@ -568,6 +578,9 @@ func (s *ModelVirtualKeyService) UpdateTenant(ctx context.Context, keyID string,
 	if err != nil {
 		return ModelVirtualKeyView{}, err
 	}
+	if err := s.checkPersonalTokenWrite(ctx, sc.TenantID, p.UserID); err != nil {
+		return ModelVirtualKeyView{}, err
+	}
 	return s.update(ctx, sc.TenantID, p.UserID, keyID, false, "updateModelVirtualKey", in)
 }
 
@@ -760,6 +773,9 @@ func (s *ModelVirtualKeyService) RevokeMine(ctx context.Context, keyID string) (
 func (s *ModelVirtualKeyService) RevokeTenant(ctx context.Context, keyID string) (ModelVirtualKeyView, error) {
 	sc, p, err := tenantAuth(ctx, authz.ModelVirtualKeyManage)
 	if err != nil {
+		return ModelVirtualKeyView{}, err
+	}
+	if err := s.checkPersonalTokenWrite(ctx, sc.TenantID, p.UserID); err != nil {
 		return ModelVirtualKeyView{}, err
 	}
 	return s.revoke(ctx, sc.TenantID, p.UserID, keyID, false, domain.VirtualKeyRevokedByTenantAdmin, "revokeModelVirtualKey")

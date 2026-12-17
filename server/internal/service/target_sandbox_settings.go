@@ -114,7 +114,7 @@ func (s *PlatformService) UpdateSandboxDriverSettings(ctx context.Context, in do
 	}
 	slices.Sort(in.Hidden)
 	var out SandboxDriverSettingsView
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		before, err := sandboxDriverSettings(ctx, q)
 		if err != nil {
 			return err

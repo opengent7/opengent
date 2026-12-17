@@ -25,6 +25,10 @@ type txMockStore struct {
 	q *sqlc.Queries
 }
 
+func (s txMockStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	return fn(s.q)
+}
+
 func (s txMockStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
 	return fn(s.q, nil)
 }
@@ -131,11 +135,16 @@ func TestTransferRevokesGrantsAndEnforcesMemberQuotas(t *testing.T) {
 				case strings.Contains(query, "-- name: GetProjectMemberRole "):
 					return funcRow{scan: func(dest ...any) error { *dest[0].(*string) = authz.ProjectMember; return nil }}
 				case strings.Contains(query, "-- name: GetMembership "):
+					uid, _ := args[1].(string)
+					status := "active"
+					if uid == "usr_old" {
+						status = "disabled"
+					}
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "tnt_1"
-						*dest[1].(*string) = "usr_new"
+						*dest[1].(*string) = uid
 						*dest[2].(*string) = authz.Member
-						*dest[3].(*string) = "active"
+						*dest[3].(*string) = status
 						return nil
 					}}
 				case strings.Contains(query, "-- name: GetProject "):
@@ -202,6 +211,71 @@ func TestTransferRevokesGrantsAndEnforcesMemberQuotas(t *testing.T) {
 		}
 	})
 
+	t.Run("rejects self-transfer of another member's instance (AUTHZ-03)", func(t *testing.T) {
+		q := sqlc.New(mockExecQueryDB{
+			exec: func(string, ...any) (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil },
+			queryRow: func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: LockInstance "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ins_1"
+						*dest[1].(*string) = "tnt_1"
+						*dest[2].(*string) = "prj_1"
+						*dest[3].(*string) = "usr_other"
+						*dest[5].(*string) = string(domain.StateHibernated)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					return funcRow{scan: func(dest ...any) error { *dest[0].(*string) = authz.ProjectMember; return nil }}
+				default:
+					t.Fatalf("unexpected QueryRow after self-transfer check: %s", query)
+					return nil
+				}
+			},
+		})
+		svc := &InstanceService{store: txMockStore{q: q}, audit: audit.NewRecorder(fixedClock(now)), clock: fixedClock(now)}
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin"})
+		ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+		_, err := svc.Transfer(ctx, "ins_1", "usr_admin")
+		e := errs.From(err)
+		if e.Code != errs.CodePermissionDenied || e.Details["reason"] != "self_transfer_forbidden" {
+			t.Fatalf("self-transfer err = %v (code=%q details=%v), want PERMISSION_DENIED reason=self_transfer_forbidden", err, e.Code, e.Details)
+		}
+	})
+
+	t.Run("allows noop transfer of admin's own instance", func(t *testing.T) {
+		q := sqlc.New(mockExecQueryDB{
+			exec: func(string, ...any) (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil },
+			queryRow: func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: LockInstance "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ins_own"
+						*dest[1].(*string) = "tnt_1"
+						*dest[2].(*string) = "prj_1"
+						*dest[3].(*string) = "usr_admin"
+						*dest[5].(*string) = string(domain.StateStopped)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetProjectMemberRole "):
+					return funcRow{scan: func(dest ...any) error { *dest[0].(*string) = authz.ProjectMember; return nil }}
+				default:
+					t.Fatalf("unexpected QueryRow: %s", query)
+					return nil
+				}
+			},
+		})
+		svc := &InstanceService{store: txMockStore{q: q}, audit: audit.NewRecorder(fixedClock(now)), clock: fixedClock(now)}
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin"})
+		ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+		view, err := svc.Transfer(ctx, "ins_own", "usr_admin")
+		if err != nil || view.OwnerID != "usr_admin" {
+			t.Fatalf("noop self-transfer = %+v, err = %v", view, err)
+		}
+	})
+
 	for _, tc := range []struct {
 		name         string
 		state        domain.InstanceState
@@ -223,7 +297,7 @@ func TestTransferRevokesGrantsAndEnforcesMemberQuotas(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			q := sqlc.New(mockExecQueryDB{
 				exec: func(string, ...any) (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil },
-				queryRow: func(query string, _ ...any) pgx.Row {
+				queryRow: func(query string, args ...any) pgx.Row {
 					switch {
 					case strings.Contains(query, "-- name: LockInstance "):
 						return funcRow{scan: func(dest ...any) error {
@@ -238,11 +312,16 @@ func TestTransferRevokesGrantsAndEnforcesMemberQuotas(t *testing.T) {
 					case strings.Contains(query, "-- name: GetProjectMemberRole "):
 						return funcRow{scan: func(dest ...any) error { *dest[0].(*string) = authz.ProjectMember; return nil }}
 					case strings.Contains(query, "-- name: GetMembership "):
+						uid, _ := args[1].(string)
+						status := "active"
+						if uid == "usr_old" {
+							status = "disabled"
+						}
 						return funcRow{scan: func(dest ...any) error {
 							*dest[0].(*string) = "tnt_1"
-							*dest[1].(*string) = "usr_new"
+							*dest[1].(*string) = uid
 							*dest[2].(*string) = authz.Member
-							*dest[3].(*string) = "active"
+							*dest[3].(*string) = status
 							return nil
 						}}
 					case strings.Contains(query, "-- name: GetProject "):
@@ -376,5 +455,52 @@ func TestRebuildUnavailableChecksRunningQuota(t *testing.T) {
 	e := errs.From(err)
 	if e.Code != errs.CodeQuotaExceeded || e.Details["quota"] != "running_instances" {
 		t.Fatalf("Rebuild(unavailable) err = %v (code=%q details=%v), want QUOTA_EXCEEDED running_instances", err, e.Code, e.Details)
+	}
+}
+
+// 回归验证 AUTHZ-03：管理员既不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时将其转给其他受控账号。
+func TestTransferRejectsActiveOwnerAndSelfTransfer(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	const gib = int64(1) << 30
+	q := sqlc.New(mockExecQueryDB{
+		exec: func(string, ...any) (pgconn.CommandTag, error) { return pgconn.CommandTag{}, nil },
+		queryRow: func(query string, args ...any) pgx.Row {
+			switch {
+			case strings.Contains(query, "-- name: LockInstance "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "ins_1"
+					*dest[1].(*string) = "tnt_1"
+					*dest[2].(*string) = "prj_1"
+					*dest[3].(*string) = "usr_active_owner"
+					*dest[5].(*string) = string(domain.StateStopped)
+					*dest[12].(*int64) = 10 * gib
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetMembership "):
+				uid, _ := args[1].(string)
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "tnt_1"
+					*dest[1].(*string) = uid
+					*dest[2].(*string) = authz.Member
+					*dest[3].(*string) = "active"
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetProjectMemberRole "):
+				return funcRow{scan: func(dest ...any) error { *dest[0].(*string) = authz.ProjectMember; return nil }}
+			default:
+				t.Fatalf("unexpected QueryRow: %s", query)
+				return nil
+			}
+		},
+	})
+	svc := &InstanceService{store: txMockStore{q: q}, audit: audit.NewRecorder(fixedClock(now)), clock: fixedClock(now)}
+	ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_admin"})
+	ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+	if _, err := svc.Transfer(ctx, "ins_1", "usr_admin"); errs.From(err).Code != errs.CodePermissionDenied || errs.From(err).Details["reason"] != "self_transfer_forbidden" {
+		t.Fatalf("self transfer err = %v, want 403 self_transfer_forbidden", err)
+	}
+	if _, err := svc.Transfer(ctx, "ins_1", "usr_sockpuppet"); errs.From(err).Code != errs.CodePermissionDenied || errs.From(err).Details["reason"] != "active_owner_transfer_forbidden" {
+		t.Fatalf("active owner transfer err = %v, want 403 active_owner_transfer_forbidden", err)
 	}
 }

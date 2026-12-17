@@ -524,6 +524,14 @@ describe("signOutAndRedirect", () => {
     );
     expect(isLocallyLoggedOut()).toBe(true);
 
+    // AUTH-04: logout without a revocable session returns 401 UNAUTHENTICATED; signOut treats it as already signed out.
+    clearLocallyLoggedOut();
+    mocks.logout.mockRejectedValueOnce(
+      new OpenGentApiError(401, "UNAUTHENTICATED", "no active session"),
+    );
+    await expect(signOut()).resolves.toBeUndefined();
+    expect(isLocallyLoggedOut()).toBe(true);
+
     // startSSOLogin writes initiator_nonce and returns URL with initiator_nonce query param.
     const url = await startSSOLogin("acme", "/admin/t/acme/instances");
     const nonce = readSSOInitiatorNonce();

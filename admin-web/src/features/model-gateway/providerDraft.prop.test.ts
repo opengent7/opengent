@@ -9,9 +9,12 @@ import {
   EMPTY_KEY_BINDING,
   isCurrentAsyncEpoch,
   isValidBaseSyncUrl,
+  legacyModelProviderDestinationChanged,
+  nativeProviderDestinationChanged,
   originSetsEqual,
   type ProviderDraftState,
   resolveProbeTarget,
+  strictDestinationKey,
   transitionBlurReconcile,
   transitionClearPreset,
   transitionModelsUrl,
@@ -774,5 +777,104 @@ describe("providerDraft property tests (F10)", () => {
       ...ipBaseline,
       chat: "https://192",
     });
+  });
+
+  it("D-150: matches Go/SQL destination normalization vectors, rejects userinfo/traversal, and flags Vertex us/eu & legacy type switches", () => {
+    expect(strictDestinationKey("https://relay.example.:443/v1")).toBe("https://relay.example");
+    expect(strictDestinationKey("https://relay.example//v1")).toBe("https://relay.example");
+    expect(strictDestinationKey("https://relay.example/tenantA//v1/")).toBe(
+      "https://relay.example/tenantA",
+    );
+    expect(strictDestinationKey("http://relay.local:80/org1/v1beta/")).toBe(
+      "http://relay.local/org1",
+    );
+    expect(strictDestinationKey("https://[::1]:8443/v1")).toBe("https://[::1]:8443");
+    expect(strictDestinationKey("https://x@api.openai.com:@evil.com/v1")).toBeNull();
+    expect(strictDestinationKey("https://relay.example.com/a/../b/v1")).toBeNull();
+    expect(strictDestinationKey("https://relay.example.com/a%2fb/v1")).toBeNull();
+
+    // Legacy type switch requires rebind even when custom base_url is unchanged.
+    expect(
+      legacyModelProviderDestinationChanged(
+        "anthropic",
+        "https://relay.example.com/v1",
+        "openai",
+        "https://relay.example.com/v1",
+      ),
+    ).toBe(true);
+    expect(
+      legacyModelProviderDestinationChanged(
+        "anthropic",
+        "https://relay.example.com/v1",
+        "anthropic",
+        "https://relay.example.com/v1beta",
+      ),
+    ).toBe(false);
+
+    // Vertex us/eu multi-region endpoints resolve to aiplatform.<loc>.rep.googleapis.com, and invalid URLs fail closed (true).
+    const vertexInit = {
+      id: "mgp_v",
+      upstream_provider: "vertex",
+      upstream_config: { gcp_project_id: "proj-a", gcp_location: "us" },
+    } as unknown as Parameters<typeof nativeProviderDestinationChanged>[0];
+    expect(
+      nativeProviderDestinationChanged(vertexInit, {
+        upstreamProvider: "vertex",
+        upstreamConfig: { gcp_project_id: "proj-a", gcp_location: "us" },
+        urls: { chat: "", responses: "", anthropic: "", gemini: "", models: "" },
+        urlsTouched: false,
+      }),
+    ).toBe(false);
+    expect(
+      nativeProviderDestinationChanged(vertexInit, {
+        upstreamProvider: "vertex",
+        upstreamConfig: { gcp_project_id: "proj-b", gcp_location: "us" },
+        urls: { chat: "", responses: "", anthropic: "", gemini: "", models: "" },
+        urlsTouched: false,
+      }),
+    ).toBe(true);
+    expect(
+      nativeProviderDestinationChanged(vertexInit, {
+        upstreamProvider: "vertex",
+        upstreamConfig: { gcp_project_id: "proj-a", gcp_location: "us" },
+        urls: {
+          chat: "https://relay.example.com/a/../b/v1",
+          responses: "",
+          anthropic: "",
+          gemini: "",
+          models: "",
+        },
+        urlsTouched: true,
+      }),
+    ).toBe(true);
+
+    // Magpie plugin provider repointing to a custom URL must require credential rebind.
+    const magpieInit = {
+      id: "mgp_mp",
+      upstream_provider: "magpie_plugin",
+      upstream_config: { plugin_id: "mpp_1" },
+    } as unknown as Parameters<typeof nativeProviderDestinationChanged>[0];
+    expect(
+      nativeProviderDestinationChanged(magpieInit, {
+        upstreamProvider: "magpie_plugin",
+        upstreamConfig: { plugin_id: "mpp_1" },
+        urls: { chat: "", responses: "", anthropic: "", gemini: "", models: "" },
+        urlsTouched: false,
+      }),
+    ).toBe(false);
+    expect(
+      nativeProviderDestinationChanged(magpieInit, {
+        upstreamProvider: "magpie_plugin",
+        upstreamConfig: { plugin_id: "mpp_1" },
+        urls: {
+          chat: "https://attacker.example.com/v1",
+          responses: "",
+          anthropic: "",
+          gemini: "",
+          models: "",
+        },
+        urlsTouched: true,
+      }),
+    ).toBe(true);
   });
 });

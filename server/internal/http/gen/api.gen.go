@@ -17733,6 +17733,12 @@ type ModelGatewayAccountAuthKind string
 // ModelGatewayAccountStatus defines model for ModelGatewayAccount.Status.
 type ModelGatewayAccountStatus string
 
+// ModelGatewayAccountKeyReplacement defines model for ModelGatewayAccountKeyReplacement.
+type ModelGatewayAccountKeyReplacement struct {
+	AccountId string `json:"account_id"`
+	ApiKey    string `json:"api_key"`
+}
+
 // ModelGatewayAccountLimits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
 // `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
 type ModelGatewayAccountLimits struct {
@@ -23896,7 +23902,10 @@ type UpdateModelGatewayProviderPluginRequest struct {
 
 // UpdateModelGatewayProviderRequest defines model for UpdateModelGatewayProviderRequest.
 type UpdateModelGatewayProviderRequest struct {
-	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	// AccountKeys D-150：自有供应商跨目标改址时原子替换已保存账户凭据的只写映射（保留账户 ID、标签、限额与路由引用）。
+	// 须覆盖该供应商全部持有已存凭据的账户（含已停用账户），除非同时设置 `discard_credentials: true` 清空未换钥账户凭据。
+	AccountKeys       *[]ModelGatewayAccountKeyReplacement `json:"account_keys,omitempty"`
+	AllowedProjectIds *[]string                            `json:"allowed_project_ids,omitempty"`
 
 	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124a）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
@@ -23926,6 +23935,10 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	DisableOnEmptyList *bool `json:"disable_on_empty_list,omitempty"`
+
+	// DiscardCredentials D-150：自有供应商跨目标改址时显式确认丢弃未通过 `account_keys` 换钥的已存账户凭据（清空 `secret_id`、删除旧只写密钥并停用对应账户），
+	// 防止旧密钥被发往新目标后端。
+	DiscardCredentials *bool `json:"discard_credentials,omitempty"`
 
 	// EffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
 	EffortRounding   *UpdateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`

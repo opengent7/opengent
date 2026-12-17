@@ -156,7 +156,9 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 		"backend_model": "gpt-ext-backend", "model_slug": "ext-slug", "protocols": []string{"responses"},
 	}, bearer(w.adminA), h), http.StatusCreated, "")
 	exec(`UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, upstream.URL, nativeID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
 	exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, upstream.URL, extID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, extID)
 
 	publish := func(name, slug, provider, model string) (string, string) {
 		t.Helper()
@@ -376,8 +378,10 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	attest := func(v bool) response {
 		t.Helper()
 		exec(`UPDATE model_gateway_providers SET inference_base_url = 'https://newapi.example.com' WHERE tenant_id = $1 AND id = $2`, w.tenantA, extID)
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, extID)
 		r := c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"single_upstream_account": v}, bearer(w.adminA), h)
 		exec(`UPDATE model_gateway_providers SET inference_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, upstream.URL, extID)
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, extID)
 		return r
 	}
 	r = attest(true)

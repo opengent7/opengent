@@ -865,4 +865,43 @@ test.describe("model usage", () => {
     expect(gw.llmRequests.length).toBeGreaterThan(0);
     expect(state.usageRequests).toEqual([]);
   });
+
+  test("D-150: allows same-origin path edits without rebind prompt and requires rebind keys on cross-host edits", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme/config/model-gateway");
+
+    await page.getByRole("button", { name: "添加供应商或连接" }).click();
+    const createSheet = page.getByRole("dialog");
+    await createSheet.getByLabel("名称", { exact: true }).fill("Relay One");
+    await createSheet.getByLabel("Base URL").fill("https://relay-one.example.com/v1");
+    await createSheet.getByPlaceholder(/输入 API Key/).fill("sk-relay-orig-1111");
+    await createSheet.getByRole("button", { name: "添加", exact: true }).last().click();
+
+    const row = page.getByRole("row", { name: /Relay One/ });
+    await expect(row).toBeVisible();
+    await row.getByRole("button", { name: "编辑" }).click();
+
+    const editSheet = page.getByRole("dialog", { name: "Relay One" });
+    const urlInput = editSheet.getByLabel("Base URL");
+    await urlInput.fill("https://relay-one.example.com/v1beta");
+    await expect(editSheet.getByText("目标后端已变更，需重新绑定凭据")).toHaveCount(0);
+
+    await urlInput.fill("https://relay-two.example.com/v1");
+    await expect(editSheet.getByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+
+    await editSheet.getByPlaceholder(/为 Key 1.*1111/).fill("sk-relay-new-2222");
+    await editSheet.getByRole("button", { name: "保存" }).click();
+    await expect(editSheet).toHaveCount(0);
+    await expect(row).toContainText("https://relay-two.example.com/v1");
+    await expectNoPlaintext(page, "sk-relay-new-2222");
+
+    const patchCall = gw.writes.find((w) => w.key.startsWith("PATCH /model-gateway/providers/"));
+    expect(patchCall?.body).toMatchObject({
+      chat_base_url: "https://relay-two.example.com/v1",
+      account_keys: [expect.objectContaining({ api_key: "sk-relay-new-2222" })],
+    });
+  });
 });

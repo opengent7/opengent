@@ -52,6 +52,9 @@ func NewTenantDeletionService(s Store, rec *audit.Recorder, c clock.Clock, q *li
 }
 
 func (s *TenantDeletionService) RequestDeletion(ctx context.Context, confirmSlug, reason string) (*TenantView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {
 		return nil, err

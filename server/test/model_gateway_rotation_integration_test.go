@@ -105,6 +105,7 @@ func TestModelGatewayKeyRotation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 	}
 	create := func(body map[string]any) string {
 		t.Helper()

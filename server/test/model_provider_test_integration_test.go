@@ -121,6 +121,7 @@ func TestModelProviderConnectivityTest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncLegacyProviderSecretBindingForTest(t, w.tenantA, oaiID)
 	mu.Lock()
 	before := len(seen)
 	mu.Unlock()

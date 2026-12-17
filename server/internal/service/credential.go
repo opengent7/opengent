@@ -21,11 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-var officialBaseURLs = map[string]string{
-	domain.ModelProviderAnthropic: "https://api.anthropic.com",
-	domain.ModelProviderOpenAI:    "https://api.openai.com/v1",
-}
-
 // 每次请求实时查库校验并在当次请求中解密 Key，绝不缓存。
 type CredentialService struct {
 	store           Store
@@ -90,23 +85,24 @@ func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, c
 }
 
 func (s *CredentialService) providerUpstream(p sqlc.GetModelProviderWithKeyRow) (gateway.Upstream, error) {
-	keyEnc, purpose := p.KeyEnc, secretPurpose(p.TenantID, p.SecretID.String)
-	if !p.SecretID.Valid {
-		keyEnc, purpose = p.ApiKeyEnc, legacyKeyPurpose(p.TenantID, p.ID)
-	}
-	key, err := s.box.Open(keyEnc, purpose)
-	if err != nil {
-		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
-	}
-	defer clear(key)
-	raw := p.BaseUrl
-	if raw == "" {
-		raw = officialBaseURLs[p.Type]
-	}
+	raw := domain.LegacyModelProviderEffectiveURL(p.Type, p.BaseUrl)
 	base, err := url.Parse(raw)
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
 		return gateway.Upstream{}, fmt.Errorf("model provider %s has an invalid base URL", p.ID)
 	}
+	var key []byte
+	if p.SecretID.Valid {
+		if !domain.BoundDestinationAllowsURL(p.KeyBoundDestination, raw, false) {
+			return gateway.Upstream{}, gateway.ErrCredentialDenied
+		}
+		key, err = openSecretValue(s.box, p.TenantID, p.SecretID.String, p.KeyEnc, p.KeyBoundDestination, p.KeyAadVersion)
+	} else {
+		key, err = s.box.Open(p.ApiKeyEnc, legacyKeyPurpose(p.TenantID, p.ID))
+	}
+	if err != nil {
+		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
+	}
+	defer clear(key)
 	// 与 claudecode 适配器一致：Anthropic 官方地址用 x-api-key，兼容接口与 OpenAI 用 Bearer。
 	return gateway.Upstream{
 		TenantID: p.TenantID, ProviderID: p.ID, BaseURL: base,

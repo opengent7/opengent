@@ -123,7 +123,7 @@ func (s *PlatformService) UpdateRelaySettings(ctx context.Context, in domain.Rel
 		return RelaySettingsView{}, invalidArgument("relay_settings", err)
 	}
 	var out RelaySettingsView
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		before, err := relaySettings(ctx, q)
 		if err != nil {
 			return err

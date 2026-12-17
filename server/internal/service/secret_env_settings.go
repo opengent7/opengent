@@ -41,7 +41,7 @@ func (s *PlatformService) UpdateSecretEnvSettings(ctx context.Context, in domain
 			WithDetails(map[string]any{"field": "bindable_t3code_env_names", "candidates": domain.BindableT3EnvCandidates})
 	}
 	var out domain.SecretEnvSettings
-	err = s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err = s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		cur, err := secretEnvSettings(ctx, q)
 		if err != nil {
 			return err

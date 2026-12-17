@@ -451,13 +451,26 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 	}
 	gwOp := ids.New(ids.Operation)
 	f.real["gw_operation"] = gwOp
+	gwSignin := ids.New(ids.ModelGatewaySignin)
+	f.real["signin"] = gwSignin
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
-		_, err := q.CreateModelGatewayOperation(ctx, sqlc.CreateModelGatewayOperationParams{
+		if _, err := q.CreateModelGatewayOperation(ctx, sqlc.CreateModelGatewayOperationParams{
 			ID: gwOp, TenantID: w.tenantA, ProviderID: gw, Type: "rotate_inference_key",
+		}); err != nil {
+			return err
+		}
+		_, err := q.CreateModelGatewaySubscriptionSignin(ctx, sqlc.CreateModelGatewaySubscriptionSigninParams{
+			ID: gwSignin, TenantID: w.tenantA, ProviderID: gw, UpstreamProvider: "copilot", FlowKind: "device_code",
+			AccountLabel: "matrix-sub", UserCode: "ABCD-1234", VerificationUri: "https://github.com/login/device",
+			PollIntervalSec: 5,
+			TosAcceptedBy:   pgtype.Text{String: adminA, Valid: true},
+			TosAcceptedAt:   pgtype.Timestamptz{Time: time.Now(), Valid: true},
+			ExpiresAt:       pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+			CreatedBy:       pgtype.Text{String: adminA, Valid: true},
 		})
 		return err
 	}); err != nil {
-		t.Fatalf("seed gateway operation: %v", err)
+		t.Fatalf("seed gateway operation/signin: %v", err)
 	}
 
 	img := create("custom_image", "/custom-images", map[string]any{
@@ -560,7 +573,7 @@ var userScopedOps = map[string]bool{
 
 // 路径参数为平台目录键而非租户资源 ID，租户 B 访问同键成功属预期。
 var platformKeyed = map[string]bool{
-	"enableModelGatewayPlugin": true, "disableModelGatewayPlugin": true, "updateTenantAgent": true, "updateTenantProvider": true, "setEgressPreset": true,
+	"enableModelGatewayPlugin": true, "disableModelGatewayPlugin": true, "updateTenantAgent": true, "upgradeTenantAgentInstances": true, "updateTenantProvider": true, "setEgressPreset": true,
 }
 
 var memberReadable = map[string]bool{
@@ -606,6 +619,11 @@ var configBeforeLookup = map[string]bool{
 	"createRegistrationToken": true, "createSSHInstall": true, "openInstanceIde": true, "openInstancePreview": true,
 	"listModelGatewayProviderUpstreamModels": true, "syncModelGatewayProviderModels": true, "testModelGatewayProvider": true,
 	"authorizeMcpServerOAuth": true,
+}
+
+// D-129 平台开关关闭时在资源查找前统一返 403，真/随机 ID 响应一致不泄露存在性。
+var switchBeforeLookup = map[string]bool{
+	"startModelGatewayDeviceSignin": true, "completeModelGatewayDeviceSigninCallback": true, "refreshModelGatewayAccountUsage": true,
 }
 
 var adminEntry = []string{"connectInstance", "openInstanceIde", "createGatewayTicket", "openInstancePreview", "createMcpConnection"}
@@ -733,7 +751,9 @@ func TestAuthzMatrix(t *testing.T) {
 				fail("%s with tenant A ids from tenant B: real %s, random %s (existence leak)", o.id, outcomeOf(got.response), outcomeOf(random.response))
 			case is2xx(got.status):
 				fail("%s with tenant A ids from tenant B succeeded: %s", o.id, outcomeOf(got.response))
-			case got.status != http.StatusNotFound && (!configBeforeLookup[o.id] || got.status != http.StatusServiceUnavailable):
+			case got.status != http.StatusNotFound &&
+				(!configBeforeLookup[o.id] || got.status != http.StatusServiceUnavailable) &&
+				(!switchBeforeLookup[o.id] || got.status != http.StatusForbidden):
 				fail("%s with tenant A ids from tenant B: %s, want 404", o.id, outcomeOf(got.response))
 			}
 			if l := leaked(got.raw, path, body, tenantAIDs); len(l) > 0 {

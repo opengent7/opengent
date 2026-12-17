@@ -109,7 +109,10 @@ LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
 WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.id = sqlc.arg('id');
 
 -- name: GetSubscriptionAccountForUpdate :one
-SELECT a.*, p.upstream_provider, s.value_enc AS secret_value_enc
+SELECT a.*, p.upstream_provider,
+       s.value_enc AS secret_value_enc,
+       coalesce(s.bound_destination, '')::text AS secret_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS secret_aad_version
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id

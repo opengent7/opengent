@@ -64,6 +64,8 @@ type Server struct {
 	Registry Registry `koanf:"registry"`
 	// Sandbox 是沙箱平台驱动的部署开关（M7）。
 	Sandbox Sandbox `koanf:"sandbox"`
+	// Targets 是执行目标（自托管沙箱、Kubernetes API 与 SSH 安装）的平台级出站安全护栏配置。
+	Targets TargetsConfig `koanf:"targets"`
 	// ModelProviders 是模型供应商的部署配置（第 233 项）。
 	ModelProviders ModelProviders `koanf:"model_providers"`
 	// Runtime 是实例 Runtime 版本启动引导与镜像清单读取配置（D-131）。
@@ -196,6 +198,16 @@ type Sandbox struct {
 	SessionIdleQuiet     time.Duration `koanf:"session_idle_quiet"`
 	SessionRestartJitter time.Duration `koanf:"session_restart_jitter"`
 	SessionMaxRestarts   int           `koanf:"session_max_restarts"`
+}
+
+// TargetsConfig 控制执行目标（自托管沙箱、Kubernetes API 集群与 SSH 安装）的平台级出站私网拦截与白名单。
+type TargetsConfig struct {
+	// BlockPrivateTargets 开启后禁止控制面在接入与预检自托管沙箱、Kubernetes API 或 SSH 安装时拨号 RFC1918/CGNAT/ULA 等私网地址，
+	// 防止多租户 SaaS 中租户探测平台 VPC/K8s 内网服务。默认 false（兼容私有化内网目标）；多租户 SaaS 生产部署建议设为 true。
+	BlockPrivateTargets bool `koanf:"block_private_targets"`
+	// AllowedPrivateTargets 是 BlockPrivateTargets=true 时的私网放行白名单（逗号分隔的 CIDR、IP、主机名或 http(s) URL）；
+	// 云元数据、链路本地与回环地址永不放行。
+	AllowedPrivateTargets []string `koanf:"allowed_private_targets"`
 }
 
 func (s Sandbox) validate() error {
@@ -504,6 +516,9 @@ func (r RelayEntry) validate(credentialPublic string) error {
 type Secrets struct {
 	// MasterKey 是信封加密的主密钥（32 字节，标准 Base64），控制面与 Gateway 使用同一个值；丢失后已保存的密钥无法解密。
 	MasterKey string `koanf:"master_key"`
+	// LegacyAADWrite 用于从 D-150 之前版本滚动升级期间保持旧副本兼容：设为 true 时仍持久化 bound_destination 并兼容读取 v0/v1，
+	// 但新写与轮换密文暂按 aad_version=0 封装；全部副本升级完毕后恢复默认 false 即自动写入 aad_version=1。
+	LegacyAADWrite bool `koanf:"legacy_aad_write"`
 }
 
 // Mail 是邮件配置（需求文档 §6.8.3；本地开发用 Mailpit）。SMTPAddr 为空表示不发送邮件。
@@ -718,7 +733,9 @@ func LoadServer(configFile string) (*Server, error) {
 func load(defaults map[string]any, configFile string, out any) error {
 	return loadPrefixed(defaults, configFile, "OPENGENT_", func(key, value string) (string, any) {
 		if key == "http.trusted_proxies" || key == "http.allowed_origins" || key == "auth.native_redirect_uris" ||
-			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" || key == "agents.npm_tarball_hosts" ||
+			key == "model_gateway.trusted_proxies" || key == "model_gateway.bundled_sub2api_urls" ||
+			key == "model_gateway.allowed_private_upstreams" || key == "targets.allowed_private_targets" ||
+			key == "agents.npm_tarball_hosts" ||
 			key == "runtime.insecure_registries" || key == "runtime.private_registries" {
 			return key, splitList(value)
 		}
@@ -1172,6 +1189,9 @@ func (c *Server) Validate() error {
 	}
 	if err := c.Runtime.validate(); err != nil {
 		errs = append(errs, err)
+	}
+	if _, _, err := policy.ParsePrivateAllowlist(c.Targets.AllowedPrivateTargets); err != nil {
+		errs = append(errs, fmt.Errorf("targets.allowed_private_targets: %w", err))
 	}
 	if err := c.Telemetry.validate(); err != nil {
 		errs = append(errs, err)

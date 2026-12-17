@@ -674,3 +674,28 @@ func TestEphemeralStoragePolicyAndPositiveAbsence(t *testing.T) {
 		t.Fatalf("mismatched storage tag delete err = %v, want ErrDataCleanupRequired", err)
 	}
 }
+
+// 回归验证 SSRF-04：非 OpenSandbox HTTP 200 响应（如 SPA HTML 或空体）不得误报 authorized=true/ok=true。
+func TestCheckRejectsNonOpenSandbox200Responses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "html spa", body: "<!doctype html><html><body>ok</body></html>"},
+		{name: "empty body", body: ""},
+		{name: "json without items", body: `{"status":"ok"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			d := &Driver{HTTP: srv.Client()}
+			res := d.Check(context.Background(), sandbox.Target{Endpoint: srv.URL, APIKey: "probe"})
+			if res.OK() || res.Authorized || res.Reachable {
+				t.Fatalf("non-opensandbox 200 (%s) must not report reachable/authorized: %+v", tc.name, res)
+			}
+		})
+	}
+}

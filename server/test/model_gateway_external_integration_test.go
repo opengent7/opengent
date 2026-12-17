@@ -111,6 +111,8 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cpaID)
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)
@@ -257,6 +259,7 @@ func TestModelGatewayExternalConnector(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cpaID)
 	}
 	setCPAURL("https://cpa.example.com")
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+cpaID, map[string]any{"conversion": "backend"}, bearer(w.adminA), h)

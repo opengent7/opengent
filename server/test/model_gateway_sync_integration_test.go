@@ -94,6 +94,7 @@ func TestModelGatewayModelSync(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
 	entry := func(model string, enabled bool) string {
 		t.Helper()
 		r := c.do(http.MethodPost, "/model-gateway/providers/"+providerID+"/models", map[string]any{

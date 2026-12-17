@@ -56,7 +56,7 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 	mayDisableRetention := (in.AllowBodyCapture != nil && !*in.AllowBodyCapture) ||
 		(in.AllowPIIAuditRecords != nil && !*in.AllowPIIAuditRecords) ||
 		(in.AllowUpstreamErrorEcho != nil && !*in.AllowUpstreamErrorEcho)
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		// 严格统一锁序：先取留存咨询锁，再取表行锁，避免与 llm_usage 留存写入（共享咨询锁 -> 外键行锁）产生反向锁序死锁。
 		if mayDisableRetention {
 			if err := q.LockPlatformD129Retention(ctx); err != nil {

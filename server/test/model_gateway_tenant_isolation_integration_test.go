@@ -178,6 +178,9 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		for _, id := range []string{it.cpaSame, it.cpaOwn, it.native, it.resp} {
+			syncGatewayProviderSecretBindingsForTest(t, tenantID, id)
+		}
 		return it
 	}
 	a := configure(w.tenantA, w.p1, w.adminA, tenantHeader(w.slugA), ownKeyA, "A")

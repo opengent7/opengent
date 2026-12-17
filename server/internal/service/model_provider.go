@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -183,7 +184,12 @@ func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queri
 }
 
 func (s *ModelProviderService) change(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
-	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelProviderManage, fn); err != nil {
+	if err := withGatewayChange(ctx, s.store, s.instanceSync, authz.ModelProviderManage, func(q *sqlc.Queries, tenantID, userID string) error {
+		if err := q.LockTenantModelProviders(ctx, tenantID); err != nil {
+			return err
+		}
+		return fn(q, tenantID, userID)
+	}); err != nil {
 		return fmt.Errorf("model provider: %w", err)
 	}
 	return nil
@@ -299,6 +305,17 @@ func normalizeProvider(in ModelProviderInput, creating bool) (normalizedProvider
 
 func providerKeyName(providerType string) string { return "model-provider-" + providerType }
 
+func sameModelProviderEndpoint(oldType, oldBase, newType, newBase string) bool {
+	return domain.SameOriginAndPrefix(
+		domain.LegacyModelProviderEffectiveURL(oldType, oldBase),
+		domain.LegacyModelProviderEffectiveURL(newType, newBase),
+	)
+}
+
+func legacyModelProviderDestination(providerType, baseURL string) (string, bool) {
+	return domain.CredentialDestinationKey(domain.LegacyModelProviderEffectiveURL(providerType, baseURL))
+}
+
 func apiKeySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID string) (sqlc.Secret, error) {
 	sec, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (sec.Type != domain.SecretTypeAPIKey || !domain.SecretSelectable(sec.Purpose))) {
@@ -307,37 +324,103 @@ func apiKeySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID strin
 	return sec, err
 }
 
+func checkLegacySecretDestination(ctx context.Context, q *sqlc.Queries, tenantID, callerUserID, excludeProviderID string, sec sqlc.Secret, targetURL string) error {
+	if sec.BoundDestination != "" && !domain.BoundDestinationAllowsURL(sec.BoundDestination, targetURL, false) {
+		return errs.New(errs.CodeCredentialRebindRequired, "this secret is bound to a different model provider destination; provide a new api_key or an unbound secret").
+			WithDetails(map[string]any{"fields": []string{"api_key", "secret_id"}, "reason": "secret_bound_to_other_destination"})
+	}
+	targetDest, ok := domain.CredentialDestinationKey(targetURL)
+	if !ok {
+		return invalidArgument("base_url", errors.New("invalid base_url"))
+	}
+	using, err := q.ListModelProvidersUsingSecret(ctx, sqlc.ListModelProvidersUsingSecretParams{TenantID: tenantID, SecretID: text(sec.ID)})
+	if err != nil {
+		return err
+	}
+	for _, p := range using {
+		if excludeProviderID != "" && p.ID == excludeProviderID {
+			continue
+		}
+		pDest, pOK := legacyModelProviderDestination(p.Type, p.BaseUrl)
+		if !pOK || pDest != targetDest {
+			return errs.New(errs.CodeCredentialRebindRequired, "this secret is already used by a model provider pointing to a different destination").
+				WithDetails(map[string]any{"fields": []string{"api_key", "secret_id"}, "reason": "secret_bound_to_other_destination"})
+		}
+	}
+	// D-150 / SSRF-03: 尚未绑定目标的通用 api_key 密钥（如 POST /secrets 新建或历史孤儿密钥）仅允许创建者本人首次绑定目标，
+	// 防止其他租户管理员借 secret_id 将他人创建的未绑定密钥劫持绑定到恶意 URL。
+	if sec.BoundDestination == "" && len(using) == 0 && (!sec.CreatedBy.Valid || sec.CreatedBy.String != callerUserID) {
+		return errs.New(errs.CodeCredentialRebindRequired, "an unbound api_key secret created by another member cannot be bound to a destination; provide a new api_key").
+			WithDetails(map[string]any{"fields": []string{"api_key", "secret_id"}, "reason": "unbound_secret_owner_mismatch"})
+	}
+	return nil
+}
+
 // 先查后写而非依赖唯一约束报错：PG 事务内约束冲突会中止整笔事务。
-func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queries, tenantID, userID, providerType, value string) (string, error) {
-	spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(providerType)}
+func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queries, tenantID, userID, providerType, value, boundDest string) (string, error) {
+	baseName := providerKeyName(providerType)
 	rows, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: tenantID, UserID: userID})
 	if err != nil {
 		return "", err
 	}
+	nameTaken := map[string]sqlc.Secret{}
 	for _, r := range rows {
-		if r.Scope == domain.SecretScopeTenant && r.Name == spec.Name {
-			if r.Type != domain.SecretTypeAPIKey {
-				return "", errs.New(errs.CodeConflict, "a tenant secret named "+spec.Name+" already exists").
-					WithDetails(map[string]any{"field": "api_key"})
-			}
-			return r.ID, s.rotateKey(ctx, q, tenantID, r.ID, value)
+		if r.Scope == domain.SecretScopeTenant {
+			nameTaken[r.Name] = r
 		}
 	}
+	chosenName := baseName
+	if existing, ok := nameTaken[baseName]; ok {
+		if existing.Type != domain.SecretTypeAPIKey {
+			return "", errs.New(errs.CodeConflict, "a tenant secret named "+baseName+" already exists").
+				WithDetails(map[string]any{"field": "api_key"})
+		}
+		// 仅当该同名密钥未被其他供应商引用且目标不冲突时原地轮换；否则新建独立密钥避免影响其他消费者。
+		cnt, cerr := q.CountProvidersUsingSecret(ctx, sqlc.CountProvidersUsingSecretParams{TenantID: tenantID, SecretID: text(existing.ID)})
+		if cerr != nil {
+			return "", cerr
+		}
+		if cnt == 0 && (existing.BoundDestination == "" || domain.BoundDestinationAllowsKey(existing.BoundDestination, boundDest)) {
+			return existing.ID, s.rotateKey(ctx, q, tenantID, existing.ID, value, boundDest)
+		}
+		chosenName = baseName + "-" + ids.New(ids.ModelProvider)
+		if len(chosenName) > 64 {
+			chosenName = chosenName[:64]
+		}
+	}
+	spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: chosenName}
 	sec, err := createSecretRow(ctx, q, s.box, tenantID, spec, "", "", "", value, []string{}, userID)
 	if err != nil {
 		return "", err
 	}
+	if boundDest != "" {
+		enc, aadVer, err := sealSecretForDestination(s.box, tenantID, sec.ID, value, boundDest)
+		if err != nil {
+			return "", err
+		}
+		if _, err := q.UpdateSecret(ctx, sqlc.UpdateSecretParams{
+			TenantID: tenantID, ID: sec.ID, ValueEnc: enc, Last4: text(secret.Last4(value)),
+			BoundDestination: text(boundDest), AadVersion: pgtype.Int2{Int16: aadVer, Valid: true},
+		}); err != nil {
+			return "", err
+		}
+	}
 	return sec.ID, s.audit.Record(ctx, q, audit.Entry{Action: "createSecret", ResourceType: "secret", ResourceID: sec.ID, Params: secretParams(sec)})
 }
 
-func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, tenantID, secretID, value string) error {
-	enc, err := sealSecret(s.box, tenantID, secretID, value)
+func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, tenantID, secretID, value, boundDest string) error {
+	enc, aadVer, err := sealSecretForDestination(s.box, tenantID, secretID, value, boundDest)
 	if err != nil {
 		return err
 	}
-	if _, err := q.UpdateSecret(ctx, sqlc.UpdateSecretParams{
+	arg := sqlc.UpdateSecretParams{
 		TenantID: tenantID, ID: secretID, ValueEnc: enc, Last4: text(secret.Last4(value)),
-	}); err != nil {
+		AadVersion: pgtype.Int2{Int16: aadVer, Valid: true},
+	}
+	if boundDest != "" {
+		arg.BoundDestination = text(boundDest)
+	}
+	if _, err := q.UpdateSecret(ctx, arg); err != nil {
 		return err
 	}
 	if err := syncLegacyProviderKeys(ctx, q, s.box, tenantID, secretID, []byte(value)); err != nil {
@@ -389,6 +472,11 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 			return err
 		}
 		providerID := ids.New(ids.ModelProvider)
+		targetURL := domain.LegacyModelProviderEffectiveURL(in.Type, n.baseURL)
+		targetDest, ok := domain.CredentialDestinationKey(targetURL)
+		if !ok {
+			return invalidArgument("base_url", errors.New("invalid base_url"))
+		}
 		var secretID string
 		var key []byte
 		if in.SecretID != nil {
@@ -396,12 +484,22 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 			if err != nil {
 				return err
 			}
+			if err := checkLegacySecretDestination(ctx, q, tenantID, userID, "", sec, targetURL); err != nil {
+				return err
+			}
 			secretID = *in.SecretID
-			if key, err = s.box.Open(sec.ValueEnc, secretPurpose(tenantID, sec.ID)); err != nil {
+			if key, err = openSecretValue(s.box, tenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion); err != nil {
 				return fmt.Errorf("decrypt api key secret %s: %w", sec.ID, err)
 			}
 			defer clear(key)
-		} else if secretID, err = s.newProviderKey(ctx, q, tenantID, userID, in.Type, *in.APIKey); err != nil {
+			if sec.BoundDestination == "" {
+				if err := q.SetSecretDestinationBinding(ctx, sqlc.SetSecretDestinationBindingParams{
+					TenantID: tenantID, ID: sec.ID, BoundDestination: targetDest,
+				}); err != nil {
+					return err
+				}
+			}
+		} else if secretID, err = s.newProviderKey(ctx, q, tenantID, userID, in.Type, *in.APIKey, targetDest); err != nil {
 			return err
 		} else {
 			key = []byte(*in.APIKey)
@@ -469,6 +567,27 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		if in.Name != nil {
 			arg.Name, changed["name"] = text(n.name), n.name
 		}
+		nextBaseURL := cur.BaseUrl
+		if in.BaseURL != nil {
+			nextBaseURL = n.baseURL
+		}
+		targetURL := domain.LegacyModelProviderEffectiveURL(nextType, nextBaseURL)
+		targetDest, ok := domain.CredentialDestinationKey(targetURL)
+		if !ok {
+			return invalidArgument("base_url", errors.New("invalid base_url"))
+		}
+		destChanged := nextType != cur.Type || !sameModelProviderEndpoint(cur.Type, cur.BaseUrl, nextType, nextBaseURL)
+		// D-150: 跨目标变更（无论交互会话还是 API Token）必须提供新明文 api_key 或独立目标绑定的 secret_id。
+		if destChanged {
+			if in.APIKey == nil && in.SecretID == nil {
+				return errs.New(errs.CodeCredentialRebindRequired, "changing a model provider destination requires providing a new api_key or independently bound secret_id").
+					WithDetails(map[string]any{"fields": []string{"api_key"}, "reason": "destination_changed"})
+			}
+			if in.SecretID != nil && cur.SecretID.Valid && *in.SecretID == cur.SecretID.String {
+				return errs.New(errs.CodeCredentialRebindRequired, "reusing the existing secret_id for a different destination is not allowed; provide a new api_key").
+					WithDetails(map[string]any{"fields": []string{"api_key", "secret_id"}, "reason": "destination_changed"})
+			}
+		}
 		if in.BaseURL != nil {
 			arg.BaseUrl, changed["base_url"] = text(n.baseURL), n.baseURL
 		}
@@ -494,11 +613,21 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			if err != nil {
 				return err
 			}
-			key, err := s.box.Open(sec.ValueEnc, secretPurpose(tenantID, sec.ID))
+			if err := checkLegacySecretDestination(ctx, q, tenantID, userID, cur.ID, sec, targetURL); err != nil {
+				return err
+			}
+			key, err := openSecretValue(s.box, tenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 			if err != nil {
 				return fmt.Errorf("decrypt api key secret %s: %w", sec.ID, err)
 			}
 			defer clear(key)
+			if sec.BoundDestination == "" {
+				if err := q.SetSecretDestinationBinding(ctx, sqlc.SetSecretDestinationBindingParams{
+					TenantID: tenantID, ID: sec.ID, BoundDestination: targetDest,
+				}); err != nil {
+					return err
+				}
+			}
 			arg.ApiKeyEnc, err = sealLegacyKey(s.box, tenantID, id, key)
 			if err != nil {
 				return err
@@ -506,12 +635,30 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			arg.ApiKeyLast4 = text(sec.Last4)
 			arg.SecretID, changed["secret_id"] = text(*in.SecretID), *in.SecretID
 		case in.APIKey != nil && cur.SecretID.Valid:
-			if err := s.rotateKey(ctx, q, tenantID, cur.SecretID.String, *in.APIKey); err != nil {
+			sharedCount, err := q.CountProvidersUsingSecret(ctx, sqlc.CountProvidersUsingSecretParams{TenantID: tenantID, SecretID: cur.SecretID})
+			if err != nil {
 				return err
 			}
-			changed["api_key_changed"] = true
+			// 跨目标改址且原 secret 被多个供应商共享时，分配独立密钥避免通过 syncLegacyProviderKeys 影响其他消费者。
+			if destChanged && sharedCount > 1 {
+				secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
+				if err != nil {
+					return err
+				}
+				arg.ApiKeyEnc, err = sealLegacyKey(s.box, tenantID, id, []byte(*in.APIKey))
+				if err != nil {
+					return err
+				}
+				arg.ApiKeyLast4 = text(secret.Last4(*in.APIKey))
+				arg.SecretID, changed["api_key_changed"] = text(secretID), true
+			} else {
+				if err := s.rotateKey(ctx, q, tenantID, cur.SecretID.String, *in.APIKey, targetDest); err != nil {
+					return err
+				}
+				changed["api_key_changed"] = true
+			}
 		case in.APIKey != nil:
-			secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey)
+			secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
 			if err != nil {
 				return err
 			}
@@ -567,11 +714,25 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 			if err != nil {
 				return fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
 			}
-			spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(p.Type)}
-			sec, err := createSecretRow(ctx, q, s.box, p.TenantID, spec, "", "", "", string(key), []string{}, p.CreatedBy.String)
+			boundDest, _ := domain.CredentialDestinationKey(domain.LegacyModelProviderEffectiveURL(p.Type, p.BaseUrl))
+			keyVal := string(key)
 			clear(key)
+			spec := domain.SecretSpec{Scope: domain.SecretScopeTenant, Type: domain.SecretTypeAPIKey, Name: providerKeyName(p.Type)}
+			sec, err := createSecretRow(ctx, q, s.box, p.TenantID, spec, "", "", "", keyVal, []string{}, p.CreatedBy.String)
 			if err != nil {
 				return fmt.Errorf("migrate api key of %s: %w", p.ID, err)
+			}
+			if boundDest != "" {
+				enc, aadVer, err := sealSecretForDestination(s.box, p.TenantID, sec.ID, keyVal, boundDest)
+				if err != nil {
+					return fmt.Errorf("seal migrated api key of %s: %w", p.ID, err)
+				}
+				if _, err := q.UpdateSecret(ctx, sqlc.UpdateSecretParams{
+					TenantID: p.TenantID, ID: sec.ID, ValueEnc: enc, Last4: text(secret.Last4(keyVal)),
+					BoundDestination: text(boundDest), AadVersion: pgtype.Int2{Int16: aadVer, Valid: true},
+				}); err != nil {
+					return fmt.Errorf("bind migrated api key of %s: %w", p.ID, err)
+				}
 			}
 			if err := q.SetModelProviderSecret(ctx, sqlc.SetModelProviderSecretParams{TenantID: p.TenantID, ID: p.ID, SecretID: text(sec.ID)}); err != nil {
 				return err
@@ -589,7 +750,7 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 			return err
 		}
 		for _, p := range missing {
-			key, err := s.box.Open(p.KeyEnc, secretPurpose(p.TenantID, p.SecretID.String))
+			key, err := openSecretValue(s.box, p.TenantID, p.SecretID.String, p.KeyEnc, p.KeyBoundDestination, p.KeyAadVersion)
 			if err != nil {
 				return fmt.Errorf("decrypt api key secret of %s: %w", p.ID, err)
 			}
@@ -742,11 +903,16 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: d.models})
 					continue
 				}
-				keyEnc, purpose := r.KeyEnc, secretPurpose(r.TenantID, r.SecretID.String)
-				if !r.SecretID.Valid {
-					keyEnc, purpose = r.ApiKeyEnc, legacyKeyPurpose(r.TenantID, r.ID)
+				var key []byte
+				var err error
+				if r.SecretID.Valid {
+					if !domain.BoundDestinationAllowsURL(r.KeyBoundDestination, domain.LegacyModelProviderEffectiveURL(r.Type, r.BaseUrl), false) {
+						continue
+					}
+					key, err = openSecretValue(s.box, r.TenantID, r.SecretID.String, r.KeyEnc, r.KeyBoundDestination, r.KeyAadVersion)
+				} else {
+					key, err = s.box.Open(r.ApiKeyEnc, legacyKeyPurpose(r.TenantID, r.ID))
 				}
-				key, err := s.box.Open(keyEnc, purpose)
 				if err != nil {
 					return fmt.Errorf("decrypt api key of %s: %w", r.ID, err)
 				}

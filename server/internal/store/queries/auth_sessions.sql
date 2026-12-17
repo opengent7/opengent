@@ -3,6 +3,13 @@ INSERT INTO auth_sessions (id, family_id, user_id, refresh_token_hash, rotated_f
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING *;
 
+-- name: GetAuthSessionFamilyByTokenHash :one
+SELECT family_id FROM auth_sessions WHERE refresh_token_hash = $1;
+
+-- name: LockAuthSessionFamily :exec
+-- 严格在任何 auth_sessions 行锁之前按 family_id 获取事务级咨询锁，串行化同一会话族的并发 Refresh 与 Bearer/Cookie Logout，避免死锁或登出逃逸。
+SELECT pg_advisory_xact_lock(hashtext('auth_session_family:' || sqlc.arg('family_id')::text));
+
 -- name: GetAuthSessionByTokenHash :one
 -- 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 SELECT * FROM auth_sessions WHERE refresh_token_hash = $1 FOR UPDATE;

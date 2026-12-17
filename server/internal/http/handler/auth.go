@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"net/http"
+	"unicode/utf8"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
@@ -25,7 +27,8 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 		delivery = *b.RefreshTokenDelivery
 	}
 	device := deref(b.Device)
-	if len(b.Email) > 254 || len(b.Password) > 256 || len(device) > 128 {
+	// 与 domain.ValidateNewPassword 对齐按 Unicode 字符数计数（AUTH-02），同时限制 UTF-8 字节上限防大载荷消耗 Argon2。
+	if len(b.Email) > 254 || utf8.RuneCountInString(b.Password) > domain.MaxPasswordLength || len(b.Password) > domain.MaxPasswordLength*utf8.UTFMax || len(device) > 128 {
 		return nil, errs.New(errs.CodeInvalidArgument, "field too long")
 	}
 	tokens, err := a.Auth.Login(ctx, service.LoginInput{Email: string(b.Email), Password: b.Password, Device: device})

@@ -615,7 +615,10 @@ func (q *Queries) GetModelGatewaySubscriptionSigninForUpdate(ctx context.Context
 }
 
 const getSubscriptionAccountForUpdate = `-- name: GetSubscriptionAccountForUpdate :one
-SELECT a.id, a.tenant_id, a.provider_id, a.secret_id, a.external_account_ref, a.account_label, a.auth_kind, a.status, a.observed_at, a.quota_snapshot, a.created_by, a.created_at, a.updated_at, a.max_concurrency, a.max_rpm, a.plan_type, a.token_expires_at, a.token_version, a.last_error_code, a.tos_accepted_by, a.tos_accepted_at, p.upstream_provider, s.value_enc AS secret_value_enc
+SELECT a.id, a.tenant_id, a.provider_id, a.secret_id, a.external_account_ref, a.account_label, a.auth_kind, a.status, a.observed_at, a.quota_snapshot, a.created_by, a.created_at, a.updated_at, a.max_concurrency, a.max_rpm, a.plan_type, a.token_expires_at, a.token_version, a.last_error_code, a.tos_accepted_by, a.tos_accepted_at, p.upstream_provider,
+       s.value_enc AS secret_value_enc,
+       coalesce(s.bound_destination, '')::text AS secret_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS secret_aad_version
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
@@ -629,29 +632,31 @@ type GetSubscriptionAccountForUpdateParams struct {
 }
 
 type GetSubscriptionAccountForUpdateRow struct {
-	ID                 string
-	TenantID           string
-	ProviderID         string
-	SecretID           pgtype.Text
-	ExternalAccountRef string
-	AccountLabel       string
-	AuthKind           string
-	Status             string
-	ObservedAt         pgtype.Timestamptz
-	QuotaSnapshot      []byte
-	CreatedBy          pgtype.Text
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	MaxConcurrency     pgtype.Int4
-	MaxRpm             pgtype.Int4
-	PlanType           string
-	TokenExpiresAt     pgtype.Timestamptz
-	TokenVersion       int64
-	LastErrorCode      string
-	TosAcceptedBy      pgtype.Text
-	TosAcceptedAt      pgtype.Timestamptz
-	UpstreamProvider   string
-	SecretValueEnc     []byte
+	ID                     string
+	TenantID               string
+	ProviderID             string
+	SecretID               pgtype.Text
+	ExternalAccountRef     string
+	AccountLabel           string
+	AuthKind               string
+	Status                 string
+	ObservedAt             pgtype.Timestamptz
+	QuotaSnapshot          []byte
+	CreatedBy              pgtype.Text
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	MaxConcurrency         pgtype.Int4
+	MaxRpm                 pgtype.Int4
+	PlanType               string
+	TokenExpiresAt         pgtype.Timestamptz
+	TokenVersion           int64
+	LastErrorCode          string
+	TosAcceptedBy          pgtype.Text
+	TosAcceptedAt          pgtype.Timestamptz
+	UpstreamProvider       string
+	SecretValueEnc         []byte
+	SecretBoundDestination string
+	SecretAadVersion       int16
 }
 
 func (q *Queries) GetSubscriptionAccountForUpdate(ctx context.Context, arg GetSubscriptionAccountForUpdateParams) (GetSubscriptionAccountForUpdateRow, error) {
@@ -681,6 +686,8 @@ func (q *Queries) GetSubscriptionAccountForUpdate(ctx context.Context, arg GetSu
 		&i.TosAcceptedAt,
 		&i.UpstreamProvider,
 		&i.SecretValueEnc,
+		&i.SecretBoundDestination,
+		&i.SecretAadVersion,
 	)
 	return i, err
 }

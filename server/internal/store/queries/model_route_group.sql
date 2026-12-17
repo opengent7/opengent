@@ -182,7 +182,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = ANY(sqlc.arg('provider
 ORDER BY provider_id, created_at, id;
 
 -- name: GetModelGatewayAccountCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.updated_at, a.auth_kind, a.external_account_ref, a.token_version, a.token_expires_at, p.upstream_provider
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, s.updated_at AS secret_updated_at, p.updated_at, a.auth_kind, a.external_account_ref, a.token_version, a.token_expires_at, p.upstream_provider
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
@@ -190,14 +190,14 @@ WHERE a.tenant_id = sqlc.arg('tenant_id') AND a.provider_id = sqlc.arg('provider
   AND a.status = 'active' AND p.status = 'active' AND s.purpose IN ('upstream_credential', 'upstream_oauth');
 
 -- name: GetModelGatewayConnectionCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.updated_at
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, p.updated_at
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
   AND p.provider_kind = 'external_connector' AND p.status = 'active' AND s.purpose = 'backend_inference';
 
 -- name: GetModelGatewayManagementCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, p.management_base_url, p.external_scope_ref
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
@@ -205,7 +205,7 @@ WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')
 
 -- name: GetModelGatewayCleanupCredential :one
 -- 允许停用状态：供删除连接前清理托管 Key 使用（停用先于清理）。
-SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, p.management_base_url, p.external_scope_ref
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('provider_id')

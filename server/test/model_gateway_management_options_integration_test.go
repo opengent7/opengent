@@ -106,6 +106,7 @@ func TestModelGatewayManagementOptions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 	}
 	saved, fakeURL := map[string][2]string{}, map[string]string{}
 	pointAt := func(id, url string) {

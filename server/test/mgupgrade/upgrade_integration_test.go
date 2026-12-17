@@ -272,7 +272,8 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	step("3: new version with modelGateway unset: old data intact, /m/ 404 (\"404 page not found\"), /p/ 200 with one ledger event")
 
 	h.stopAll()
-	h.startServer("new", boolp(true))
+	// 回滚窗口（step 4-7 将演练 goose down-to mid）：开启 legacy_aad_write 避免产生旧版无法解密的 AAD v1 密钥。
+	h.startServer("new", boolp(true), "OPENGENT_SECRETS__LEGACY_AAD_WRITE=true")
 	h.startGateway("new", boolp(true))
 	adminTok = a.login("admin@acme.test", "Admin-Pass-123456")
 	mgProvider, groupID, entryID := configureGateway(t, a, d, adminTok, upstream.URL, "anthropic-mg", mgKey)
@@ -367,7 +368,8 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	checkData("rollback A")
 	h.stopAll()
-	h.startServer("new", boolp(true))
+	// 回滚窗口（step 4-7 将演练 goose down-to mid）：开启 legacy_aad_write 避免产生旧版无法解密的 AAD v1 密钥。
+	h.startServer("new", boolp(true), "OPENGENT_SECRETS__LEGACY_AAD_WRITE=true")
 	h.startGateway("new", boolp(true))
 	if s, raw = call("/m/anthropic/v1/messages", mgBody); s != http.StatusOK || !strings.Contains(raw, "message_stop") {
 		t.Fatalf("/m/ after re-enabling: %d %s", s, raw)
@@ -473,6 +475,9 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	if n := d.scalar(`SELECT count(*) FROM llm_usage_events WHERE protocol_path = 'model_gateway'`); n != "1" {
 		t.Fatalf("ledger after the second upgrade: %s", n)
 	}
+	if n := d.scalar(`SELECT count(*) FROM secrets WHERE aad_version = 1`); n == "0" {
+		t.Fatalf("expected second upgrade (default legacy_aad_write=false) to write aad_version=1 secrets, got %s", n)
+	}
 	step("9: second upgrade to %s: migrations re-applied, old data intact, model gateway reconfigured (same names), /m/ and /p/ 200, ledger restarted from empty", newVersion)
 	reportErrors(t, h.server, h.gw)
 	for _, p := range []*proc{h.server, h.gw} {
@@ -488,6 +493,8 @@ func configureGateway(t *testing.T, a api, d sqlDB, tok, upstreamURL, name, key 
 		"plugin_key": "opengent", "name": name, "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, tok, "acme")
 	providerID = p.str("id")
+	// D-150: 创建账户前先将供应商地址改指向本机测试桩，确保账户凭据按真实测试地址完成目标绑定。
+	d.exec(`UPDATE model_gateway_providers SET upstream_base_url = $1 WHERE id = $2`, upstreamURL, providerID)
 	a.must(http.StatusCreated, http.MethodPost, "/model-gateway/providers/"+providerID+"/accounts",
 		map[string]any{"account_label": "primary", "auth_kind": "api_key", "api_key": key}, tok, "acme")
 	entryID = a.must(http.StatusCreated, http.MethodPost, "/model-gateway/providers/"+providerID+"/models", map[string]any{
@@ -500,7 +507,6 @@ func configureGateway(t *testing.T, a api, d sqlDB, tok, upstreamURL, name, key 
 	}, tok, "acme")
 	groupID = g.str("id")
 	a.must(http.StatusOK, http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, tok, "acme")
-	d.exec(`UPDATE model_gateway_providers SET upstream_base_url = $1 WHERE id = $2`, upstreamURL, providerID)
 	return providerID, groupID, entryID
 }
 

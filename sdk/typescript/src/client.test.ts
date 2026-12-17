@@ -1675,4 +1675,51 @@ describe("events", () => {
     expect(response.headers.get("X-OpenGent-Content-Access")).toBe("1");
     expect((error as { error?: { code?: string } })?.error?.code).toBe("NOT_FOUND");
   });
+
+  it("AUTH-04: retains Bearer token snapshot on logout wire request while clearing memory token immediately", async () => {
+    const seenAuthHeaders: (string | null)[] = [];
+    const { fetch } = mockFetch((req) => {
+      if (new URL(req.url).pathname.endsWith("/auth/logout")) {
+        seenAuthHeaders.push(req.headers.get("Authorization"));
+        return new Response(null, { status: 204 });
+      }
+      return json(200, {});
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ1c3JfMSIsInNpZCI6InNlc18xIn0.sig",
+      fetch,
+    });
+    const logoutPromise = client.auth.logout({ body: {} });
+    // Memory token is cleared synchronously before the request finishes.
+    expect(client.session.accessToken).toBeUndefined();
+    await logoutPromise;
+    expect(seenAuthHeaders).toEqual([
+      "Bearer eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJ1c3JfMSIsInNpZCI6InNlc18xIn0.sig",
+    ]);
+  });
+
+  it("AUTH-04: non-cookie logout retains both Bearer and body refresh_token snapshot when access token may be expired", async () => {
+    const seen: Array<{ auth: string | null; body: string }> = [];
+    const { fetch } = mockFetch(async (req) => {
+      if (new URL(req.url).pathname.endsWith("/auth/logout")) {
+        seen.push({ auth: req.headers.get("Authorization"), body: await req.text() });
+        return new Response(null, { status: 204 });
+      }
+      return json(200, {});
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      accessToken: "expired.access.token",
+      refreshToken: "ogrt_valid_refresh_token_1234567890",
+      fetch,
+    });
+    await client.auth.logout({ body: {} });
+    expect(client.session.accessToken).toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.auth).toBe("Bearer expired.access.token");
+    expect(JSON.parse(seen[0]?.body ?? "{}")).toEqual({
+      refresh_token: "ogrt_valid_refresh_token_1234567890",
+    });
+  });
 });

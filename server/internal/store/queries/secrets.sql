@@ -28,9 +28,28 @@ SET name = coalesce(sqlc.narg('name'), name),
     value_enc = coalesce(sqlc.narg('value_enc'), value_enc),
     last4 = coalesce(sqlc.narg('last4'), last4),
     allowed_project_ids = coalesce(sqlc.narg('allowed_project_ids')::text[], allowed_project_ids),
+    bound_destination = coalesce(sqlc.narg('bound_destination'), bound_destination),
+    aad_version = coalesce(sqlc.narg('aad_version'), aad_version),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
+
+-- name: UpdateSecretCAS :execrows
+UPDATE secrets
+SET value_enc = sqlc.arg('value_enc'),
+    last4 = coalesce(sqlc.narg('last4'), last4),
+    aad_version = sqlc.arg('aad_version'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND bound_destination = sqlc.arg('expected_bound_destination')
+  AND updated_at = sqlc.arg('expected_updated_at');
+
+-- name: SetSecretDestinationBinding :exec
+UPDATE secrets
+SET bound_destination = sqlc.arg('bound_destination'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND bound_destination = '';
 
 -- name: DeleteSecret :execrows
 DELETE FROM secrets WHERE tenant_id = $1 AND id = $2;

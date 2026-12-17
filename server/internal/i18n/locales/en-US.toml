@@ -249,6 +249,8 @@ other = "Device-code sign-in is unavailable upstream; try the browser callback U
 other = "The upstream subscription authorization was revoked or expired; sign in again to recover"
 [error.SESSION_CHANGED]
 other = "The browser session changed to a different sign-in; reload to sync the current account"
+[error.CREDENTIAL_REBIND_REQUIRED]
+other = "Saved credentials cannot be reused against a different backend destination; provide fresh credentials or discard saved credentials first"
 
 [mail.sso_verification.subject]
 other = "Verify your OpenGent single sign-on identity"

@@ -150,7 +150,7 @@ it("does not send unchanged URLs or empty credentials when editing", async () =>
   );
 });
 
-it("allows switching plugin_key when editing an external connector", async () => {
+it("requires fresh credentials when switching plugin_key on an external connector (D-150)", async () => {
   const user = userEvent.setup();
   const { update } = setup(EXTERNAL);
   const dialog = within(await screen.findByRole("dialog"));
@@ -158,12 +158,19 @@ it("allows switching plugin_key when editing an external connector", async () =>
   await user.click(dialog.getByRole("combobox", { name: "类型" }));
   await user.click(await screen.findByRole("option", { name: "LiteLLM Proxy" }));
   await user.click(dialog.getByRole("button", { name: "保存" }));
+  expect(update).not.toHaveBeenCalled();
+
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-litellm-rebound-key");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
 
   await waitFor(() =>
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({
         path: { provider: EXTERNAL.id },
-        body: expect.objectContaining({ plugin_key: "litellm" }),
+        body: expect.objectContaining({
+          plugin_key: "litellm",
+          inference_api_key: "sk-litellm-rebound-key",
+        }),
       }),
     ),
   );
@@ -544,12 +551,14 @@ it("asks for the connection name again when a dedicated connection moves", async
   const save = dialog.getByRole("button", { name: "保存" });
   expect(save).toBeDisabled();
   await user.type(dialog.getByLabelText("输入连接名确认"), EXTERNAL.name);
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-cpa2-rebound-key");
   await user.click(save);
   await waitFor(() =>
     expect(update).toHaveBeenLastCalledWith(
       expect.objectContaining({
         body: expect.objectContaining({
           inference_base_url: "https://cpa2.example.com",
+          inference_api_key: "sk-cpa2-rebound-key",
           dedicated_attestation: EXTERNAL.name,
         }),
       }),
@@ -646,8 +655,29 @@ it("asks before discarding an edited connection and bypasses the prompt on save"
   await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
   expect(onClose).not.toHaveBeenCalled();
 
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-other-rebound-key");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument();
+});
+
+it("D-150: prompts for inference key rebind when adding management URL for the first time on New API", async () => {
+  const user = userEvent.setup();
+  const newApiWithoutMgmt: GatewayProvider = {
+    ...EXTERNAL,
+    plugin_key: "new-api",
+    management_base_url: "",
+    management_key_last4: "",
+  };
+  const { update } = setup(newApiWithoutMgmt);
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.type(dialog.getByLabelText("管理地址"), "https://mgmt-new.example.com");
+  await user.type(dialog.getByLabelText("管理凭据"), "mgmt-new-token-1234");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).not.toHaveBeenCalled());
+
+  await user.type(dialog.getByLabelText("推理凭据"), "sk-newapi-rebound-5678");
+  await user.click(dialog.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(update).toHaveBeenCalledOnce());
 });

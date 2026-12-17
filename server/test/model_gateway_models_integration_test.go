@@ -91,6 +91,8 @@ func TestModelGatewayUpstreamModels(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cpaID)
 	list := func(id, token string, h opt) response {
 		t.Helper()
 		return c.do(http.MethodGet, "/model-gateway/providers/"+id+"/upstream-models", nil, bearer(token), h)

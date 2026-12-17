@@ -107,6 +107,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 	}
 	tiers := func(id string) []string {
 		t.Helper()
@@ -269,6 +270,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, selfID)
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+selfID, map[string]any{"management_api_key": rotated}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	if slices.Contains([]string{"", "pending", "ok"}, r.str("management_result")) || r.str("management_identity") != "" {

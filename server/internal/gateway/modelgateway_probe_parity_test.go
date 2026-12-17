@@ -288,7 +288,8 @@ func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
 		return rec
 	}
 
-	// D-136: editing Base URL / models_url on an active saved provider can probe the new URL using saved credentials.
+	// D-150: cross-destination probes without a transient api_key MUST be blocked at Gateway with
+	// zero credential loads and zero outbound network calls.
 	r1 := post(FetchModelsPath, FetchModelsRequest{
 		TenantID:   "tnt_1",
 		ProviderID: "mgw_saved",
@@ -299,8 +300,8 @@ func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
 	}
 	var fRes ModelDiscoveryResult
 	_ = json.Unmarshal(r1.Body.Bytes(), &fRes)
-	if fRes.ErrorClass != "" || len(fRes.Models) != 1 || fRes.Models[0].ID != "gpt-5-mini" {
-		t.Fatalf("expected saved credential fetch against edited models_url to succeed, got %+v", fRes)
+	if fRes.ErrorClass != domain.GatewayTestBadRequest || len(fRes.Models) != 0 {
+		t.Fatalf("cross-host saved credential fetch must be blocked (bad_request), got %+v", fRes)
 	}
 
 	r2 := post(DetectProtocolsPath, ProtocolDetectRequest{
@@ -314,15 +315,61 @@ func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
 	}
 	var dRes ProtocolDetectResult
 	_ = json.Unmarshal(r2.Body.Bytes(), &dRes)
-	var chatOK bool
 	for _, it := range dRes.Results {
+		if it.OK || it.ErrorClass != domain.GatewayTestBadRequest {
+			t.Fatalf("cross-host protocol detect with saved credential must fail closed with bad_request, got %+v", dRes.Results)
+		}
+	}
+	if mock.credLoads != 0 || outboundHits != 0 {
+		t.Fatalf("denied cross-host probes must perform zero cred loads and zero outbound hits, got credLoads=%d hits=%d", mock.credLoads, outboundHits)
+	}
+
+	// Cross-host probe with an explicit transient api_key succeeds without touching saved credentials.
+	rTransient := post(FetchModelsPath, FetchModelsRequest{
+		TenantID:   "tnt_1",
+		ProviderID: "mgw_saved",
+		ModelsURL:  editedUpstream.URL + "/v1/models",
+		APIKey:     "sk-TRANSIENT-KEY-1234",
+	})
+	var fTransient ModelDiscoveryResult
+	_ = json.Unmarshal(rTransient.Body.Bytes(), &fTransient)
+	if fTransient.ErrorClass != "" || len(fTransient.Models) != 1 || fTransient.Models[0].ID != "gpt-5-mini" {
+		t.Fatalf("cross-host fetch with transient api_key must succeed, got %+v", fTransient)
+	}
+	if mock.credLoads != 0 {
+		t.Fatalf("transient api_key probe must not load saved credential, got credLoads=%d", mock.credLoads)
+	}
+
+	// Same-origin+prefix edits (/v1 -> /v1beta, /v1/models on same origin+prefix) STILL reuse saved credentials.
+	mock.probe.ChatBaseURL = editedUpstream.URL + "/v1"
+	rSameModels := post(FetchModelsPath, FetchModelsRequest{
+		TenantID:   "tnt_1",
+		ProviderID: "mgw_saved",
+		ModelsURL:  editedUpstream.URL + "/v1/models",
+	})
+	var fSame ModelDiscoveryResult
+	_ = json.Unmarshal(rSameModels.Body.Bytes(), &fSame)
+	if fSame.ErrorClass != "" || len(fSame.Models) != 1 || fSame.Models[0].ID != "gpt-5-mini" {
+		t.Fatalf("same-origin+prefix fetch with saved credential must succeed, got %+v", fSame)
+	}
+	rSameDetect := post(DetectProtocolsPath, ProtocolDetectRequest{
+		TenantID:    "tnt_1",
+		ProviderID:  "mgw_saved",
+		ChatBaseURL: editedUpstream.URL + "/v1beta",
+		Model:       "gpt-5-mini",
+	})
+	var dSame ProtocolDetectResult
+	_ = json.Unmarshal(rSameDetect.Body.Bytes(), &dSame)
+	var chatOK bool
+	for _, it := range dSame.Results {
 		if it.Protocol == "chat" && it.OK {
 			chatOK = true
 		}
 	}
 	if !chatOK {
-		t.Fatalf("expected chat protocol probe on edited URL with saved credential to succeed, got %+v", dRes.Results)
+		t.Fatalf("same-origin+prefix /v1beta detect with saved credential must succeed, got %+v", dSame.Results)
 	}
+	mock.probe.ChatBaseURL = "https://tokenrhythm.studio/v1"
 
 	if r3 := post(FetchModelsPath, FetchModelsRequest{TenantID: "tnt_other", ProviderID: "mgw_saved"}); r3.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for cross-tenant provider_id, got %d", r3.Code)
@@ -538,5 +585,84 @@ func TestContentRoutingPreservesRoomyPartition(t *testing.T) {
 		wire.Chat, ModelCaller{Upstream: Upstream{TenantID: "tnt_1"}}, rt, []route.Candidate{large, small}, body, 1_000)
 	if matched.Source != "rule" || gotSmallReq[0].ProviderID != "p_small" {
 		t.Fatalf("content routing should promote fitting target member, got %+v (outcome=%+v)", gotSmallReq, matched)
+	}
+}
+
+func TestVertexDecisionTargetAndTransientBoundDestination(t *testing.T) {
+	u, err := url.Parse("https://aiplatform.us.rep.googleapis.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred := modelgateway.Credential{
+		Value:            "ya29.vertex-token",
+		BoundDestination: "https://aiplatform.us.rep.googleapis.com/projects/proj-alpha",
+	}
+	if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+		URL:              u,
+		UpstreamProvider: domain.UpstreamVertex,
+		CloudConfig:      domain.UpstreamCloudConfig{GCPProjectID: "proj-alpha", GCPLocation: "us"},
+	}) {
+		t.Fatal("Vertex credential bound to proj-alpha must be allowed for matching Vertex DecisionTarget")
+	}
+	if credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+		URL:              u,
+		UpstreamProvider: domain.UpstreamVertex,
+		CloudConfig:      domain.UpstreamCloudConfig{GCPProjectID: "proj-beta", GCPLocation: "us"},
+	}) {
+		t.Fatal("Vertex credential bound to proj-alpha must be denied for different GCP project")
+	}
+	if !credentialAllowedForUpstream(modelgateway.Credential{
+		Value:            "tok",
+		BoundDestination: "subscription:chatgpt",
+	}, ResolvedUpstreamURL{UpstreamProvider: domain.UpstreamChatGPT}) {
+		t.Fatal("subscription credential bound to chatgpt must be allowed")
+	}
+
+	// Magpie plugin: plugin-only binding allows sentinel and PluginDefaultURL (manifest default_api_url),
+	// but MUST deny custom attacker URLs both at runtime and in transient probes.
+	attackerURL, _ := url.Parse("https://attacker.example/v1")
+	defaultAPIURL, _ := url.Parse("https://api.magpie-vendor.example/v1")
+	sentinelURL, _ := url.Parse(domain.MagpiePluginSentinelBaseURL)
+	magpieCfg := domain.UpstreamCloudConfig{PluginID: "mpp_1"}
+	magpieCred := modelgateway.Credential{
+		Value:            "oauth-tok",
+		BoundDestination: "magpie-plugin:mpp_1",
+	}
+	if !credentialAllowedForUpstream(magpieCred, ResolvedUpstreamURL{
+		URL: sentinelURL, UpstreamProvider: domain.UpstreamMagpiePlugin, CloudConfig: magpieCfg,
+	}) {
+		t.Fatal("magpie_plugin credential must allow sentinel URL")
+	}
+	if !credentialAllowedForUpstream(magpieCred, ResolvedUpstreamURL{
+		URL: defaultAPIURL, UpstreamProvider: domain.UpstreamMagpiePlugin, CloudConfig: magpieCfg, PluginDefaultURL: true,
+	}) {
+		t.Fatal("magpie_plugin credential must allow plugin manifest DefaultApiUrl when PluginDefaultURL=true")
+	}
+	if credentialAllowedForUpstream(magpieCred, ResolvedUpstreamURL{
+		URL: attackerURL, UpstreamProvider: domain.UpstreamMagpiePlugin, CloudConfig: magpieCfg,
+	}) {
+		t.Fatal("magpie_plugin credential bound only to plugin ID must DENY repointed custom attacker URL")
+	}
+	savedMagpie := &ModelConnectionProbe{
+		UpstreamProvider: domain.UpstreamMagpiePlugin,
+		CloudConfig:      magpieCfg,
+		BaseURL:          defaultAPIURL,
+		PluginDefaultURL: true,
+	}
+	if savedProbeAllowsTargets(savedMagpie, []string{"https://attacker.example/v1"}, "", domain.UpstreamMagpiePlugin, magpieCfg) {
+		t.Fatal("savedProbeAllowsTargets must deny custom attacker URL for default-URL magpie_plugin provider")
+	}
+	if !savedProbeAllowsTargets(savedMagpie, []string{defaultAPIURL.String()}, "", domain.UpstreamMagpiePlugin, magpieCfg) {
+		t.Fatal("savedProbeAllowsTargets must allow plugin manifest default URL for default-URL magpie_plugin provider")
+	}
+	customBoundMagpie := modelgateway.Credential{
+		Value:            "oauth-tok",
+		BoundDestination: "https://corp-proxy.example\nmagpie-plugin:mpp_1",
+	}
+	corpURL, _ := url.Parse("https://corp-proxy.example/v1")
+	if !credentialAllowedForUpstream(customBoundMagpie, ResolvedUpstreamURL{
+		URL: corpURL, UpstreamProvider: domain.UpstreamMagpiePlugin, CloudConfig: magpieCfg,
+	}) {
+		t.Fatal("magpie_plugin credential explicitly bound to custom URL must allow that custom URL")
 	}
 }

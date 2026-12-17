@@ -106,6 +106,8 @@ func TestModelGatewaySub2APIConnector(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, s2aID)
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)

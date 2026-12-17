@@ -167,9 +167,14 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	}
 	revBeforePluginSwitch := g1Get.str("published_revision_id")
 
-	// Scenario B: Switch external connector plugin_key cliproxyapi -> litellm -> auto-republishes G1 with plugin_key="litellm" in revision snapshot!
-	r = c.do(http.MethodPatch, "/model-gateway/providers/"+pExt, map[string]any{
+	// Scenario B: Switch external connector plugin_key cliproxyapi -> litellm -> D-150 requires re-keying inference_api_key;
+	// once re-keyed, auto-republishes G1 with plugin_key="litellm" in revision snapshot!
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pExt, map[string]any{
 		"plugin_key": "litellm",
+	}, bearer(w.adminA), h), http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+pExt, map[string]any{
+		"plugin_key":        "litellm",
+		"inference_api_key": "ext-litellm-key-3333",
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("plugin_key") != "litellm" {

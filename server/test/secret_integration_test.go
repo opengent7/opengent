@@ -262,6 +262,9 @@ func TestSecretBindingsAndInjection(t *testing.T) {
 func TestMigrateLegacyProviderKeys(t *testing.T) {
 	c := newClient(t, nil)
 	w := setupWorld(t, c)
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_direct_model_keys": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 	ctx := context.Background()
 	key, _ := secret.ParseMasterKey("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 	box, err := secret.New(key)
@@ -350,6 +353,9 @@ func TestModelProviderReferenceWaitsForSecretRotation(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=" })
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
+	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
+		"min_sandbox_level": "standard", "allow_member_capabilities": true, "allow_direct_model_keys": true, "instance_model_gateway": false,
+	}, bearer(w.adminA)), http.StatusOK, "")
 
 	r := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "tenant", "name": "concurrent-provider-key", "type": "api_key", "value": "sk-before-abcd",

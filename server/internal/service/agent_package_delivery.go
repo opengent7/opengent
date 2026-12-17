@@ -380,6 +380,9 @@ func (s *CatalogService) GetAgentPackageSettings(ctx context.Context) (AgentPack
 }
 
 func (s *CatalogService) UpdateAgentPackageSettings(ctx context.Context, in domain.AgentPackageSettingsUpdate) (AgentPackageSettingsView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return AgentPackageSettingsView{}, err
+	}
 	if err := requireCatalogAdmin(ctx); err != nil {
 		return AgentPackageSettingsView{}, err
 	}

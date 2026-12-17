@@ -86,6 +86,9 @@ func timePtrTS(t *time.Time) pgtype.Timestamptz {
 }
 
 func (s *BreakGlassService) Create(ctx context.Context, instanceID string, req domain.BreakGlassRequest) (BreakGlassGrantView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return BreakGlassGrantView{}, err
+	}
 	req, err := req.Normalize()
 	if err != nil {
 		field := "reason"
@@ -293,6 +296,9 @@ func (s *BreakGlassService) Deny(ctx context.Context, grantID string) (BreakGlas
 }
 
 func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve bool) (BreakGlassGrantView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return BreakGlassGrantView{}, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return BreakGlassGrantView{}, err
@@ -352,6 +358,9 @@ func (s *BreakGlassService) decide(ctx context.Context, grantID string, approve 
 }
 
 func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGlassGrantView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return BreakGlassGrantView{}, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return BreakGlassGrantView{}, err
@@ -588,6 +597,9 @@ func (s *BreakGlassService) validateConnectGrant(ctx context.Context, q *sqlc.Qu
 }
 
 func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bool) (*ConnectResult, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err

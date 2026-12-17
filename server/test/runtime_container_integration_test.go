@@ -193,12 +193,13 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	var checks []runtimeagent.Check
 	err = json.NewDecoder(resp.Body).Decode(&checks)
 	_ = resp.Body.Close()
-	if err != nil || resp.StatusCode != http.StatusOK || len(checks) != 5 {
+	if err != nil || resp.StatusCode != http.StatusOK || len(checks) != 9 {
 		t.Fatalf("selfcheck: status=%d checks=%+v err=%v", resp.StatusCode, checks, err)
 	}
 	for _, check := range checks {
 		want := "pass"
-		if check.Name == "codex" || check.Name == "claude" {
+		switch check.Name {
+		case "codex", "claude", "opencode", "pi", "antigravity":
 			want = "skip"
 		}
 		if check.Status != want {

@@ -768,3 +768,25 @@ func TestCheckWarnsWhenPlatformCannotCreateEphemeralPods(t *testing.T) {
 		t.Fatalf("WarningCodes() = %v, want [%s]", res.WarningCodes(), WarningEphemeralPodCreate)
 	}
 }
+
+// 回归验证 SSRF-05：开启 BlockPrivate 时在拨号前拦截私网地址，防止内部 TLS 服务探测。
+func TestParseWithOptionsBlockPrivateRejectsPrivateAPIServer(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	p, err := ParseWithOptions(Credential{
+		Kind:      CredentialToken,
+		APIServer: "https://10.255.255.1:6443",
+		Token:     "t0ken",
+		CAPEM:     string(caPEM),
+	}, ParseOptions{BlockLoopback: true, BlockPrivate: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Check(context.Background(), p.Config, time.Now())
+	if res.Reachable || res.Error != "cannot reach the API server: destination address is not allowed" {
+		t.Fatalf("private k8s check with BlockPrivate=true got %+v, want destination address is not allowed", res)
+	}
+}

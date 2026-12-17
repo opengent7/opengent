@@ -137,7 +137,7 @@ type SandboxInstanceSettingsInput struct {
 
 func (s *PlatformService) UpdateSandboxInstanceSettings(ctx context.Context, in SandboxInstanceSettingsInput) (domain.SandboxInstanceSettings, error) {
 	var out domain.SandboxInstanceSettings
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		if err := q.LockPlatformSettings(ctx); err != nil {
 			return err
 		}

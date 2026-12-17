@@ -313,7 +313,7 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 		}
 		rr := modelgateway.ReconcileRange{Since: req.Since.UTC(), Until: req.Until.UTC(), QuotaPerUnit: req.ReconcileQuotaPerUnit}
 		if req.ReconcileScope == domain.ReconcileScopeCurrentToken {
-			cred, cerr := g.Routes.ModelCredential(ctx, req.TenantID, req.ProviderID, "")
+			cred, cerr := g.loadProbeCredential(ctx, req.TenantID, req.ProviderID, "", probe.ProviderUpdatedAt)
 			switch {
 			case errors.Is(cerr, ErrCredentialDenied):
 				return done(domain.GatewayTestNoCredential), tier
@@ -321,6 +321,9 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 				p.Logger.ErrorContext(ctx, "load the inference credential for a token-scoped reconciliation", "tenant_id", req.TenantID,
 					"provider_id", req.ProviderID, "error", cerr)
 				return done(domain.GatewayTestInternal), tier
+			}
+			if target.BaseURL == nil || !domain.BoundDestinationAllowsURL(cred.BoundDestination, target.BaseURL.String(), false) {
+				return done(domain.GatewayTestNoCredential), tier
 			}
 			rr.CurrentToken = &cred
 		}
@@ -352,7 +355,7 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 		if probe.BaseURL == nil {
 			return target, domain.GatewayTestNoAddress
 		}
-		cred, err := g.Routes.ModelCredential(ctx, req.TenantID, req.ProviderID, "")
+		cred, err := g.loadProbeCredential(ctx, req.TenantID, req.ProviderID, "", probe.ProviderUpdatedAt)
 		switch {
 		case errors.Is(err, ErrCredentialDenied):
 			return target, domain.GatewayTestNoCredential
@@ -360,6 +363,9 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 			p.Logger.ErrorContext(ctx, "load model gateway credential for a management read", "tenant_id", req.TenantID,
 				"provider_id", req.ProviderID, "error", err)
 			return target, domain.GatewayTestInternal
+		}
+		if !domain.BoundDestinationAllowsURL(cred.BoundDestination, probe.BaseURL.String(), false) {
+			return target, domain.GatewayTestNoCredential
 		}
 		target.BaseURL, target.Credential = probe.BaseURL, cred
 		return target, ""
@@ -389,6 +395,9 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 		p.Logger.ErrorContext(ctx, "load model gateway management credential", "tenant_id", req.TenantID,
 			"provider_id", req.ProviderID, "error", err)
 		return target, domain.GatewayTestInternal
+	}
+	if mc.BaseURL == nil || !domain.BoundDestinationAllowsURL(mc.Credential.BoundDestination, mc.BaseURL.String(), false) {
+		return target, domain.GatewayTestNoCredential
 	}
 	target.BaseURL, target.Credential, target.ScopeRef = mc.BaseURL, mc.Credential, mc.ScopeRef
 	return target, ""

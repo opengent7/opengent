@@ -176,6 +176,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, pMain)
 
 	gwLogs := &syncBuffer{}
 	stopGW, _, err := app.ServeCredentials(&config.Gateway{

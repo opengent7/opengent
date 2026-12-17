@@ -334,7 +334,7 @@ func (q *Queries) ListModelGatewayProviderOperations(ctx context.Context, arg Li
 }
 
 const lockModelGatewayInferenceSecret = `-- name: LockModelGatewayInferenceSecret :one
-SELECT value_enc, updated_at FROM secrets
+SELECT value_enc, bound_destination, aad_version, updated_at FROM secrets
 WHERE tenant_id = $1 AND id = $2 AND purpose = 'backend_inference'
 FOR UPDATE
 `
@@ -345,15 +345,22 @@ type LockModelGatewayInferenceSecretParams struct {
 }
 
 type LockModelGatewayInferenceSecretRow struct {
-	ValueEnc  []byte
-	UpdatedAt pgtype.Timestamptz
+	ValueEnc         []byte
+	BoundDestination string
+	AadVersion       int16
+	UpdatedAt        pgtype.Timestamptz
 }
 
 // 存入新 Key 前锁住连接的推理密钥并读出密文与版本：轮换开始时读到的旧 Key 必须仍是它的值（由调用方解密比对）。
 func (q *Queries) LockModelGatewayInferenceSecret(ctx context.Context, arg LockModelGatewayInferenceSecretParams) (LockModelGatewayInferenceSecretRow, error) {
 	row := q.db.QueryRow(ctx, lockModelGatewayInferenceSecret, arg.TenantID, arg.ID)
 	var i LockModelGatewayInferenceSecretRow
-	err := row.Scan(&i.ValueEnc, &i.UpdatedAt)
+	err := row.Scan(
+		&i.ValueEnc,
+		&i.BoundDestination,
+		&i.AadVersion,
+		&i.UpdatedAt,
+	)
 	return i, err
 }
 
@@ -374,17 +381,24 @@ func (q *Queries) NextModelGatewayManagedRefSeq(ctx context.Context, arg NextMod
 }
 
 const rotateModelGatewaySecretIfUnchanged = `-- name: RotateModelGatewaySecretIfUnchanged :execrows
-UPDATE secrets SET value_enc = $1, last4 = $2, updated_at = now()
-WHERE tenant_id = $3 AND id = $4 AND purpose = 'backend_inference'
-  AND updated_at = $5
+UPDATE secrets
+SET value_enc = $1,
+    last4 = $2,
+    bound_destination = $3,
+    aad_version = $4,
+    updated_at = now()
+WHERE tenant_id = $5 AND id = $6 AND purpose = 'backend_inference'
+  AND updated_at = $7
 `
 
 type RotateModelGatewaySecretIfUnchangedParams struct {
-	ValueEnc  []byte
-	Last4     string
-	TenantID  string
-	ID        string
-	UpdatedAt pgtype.Timestamptz
+	ValueEnc         []byte
+	Last4            string
+	BoundDestination string
+	AadVersion       int16
+	TenantID         string
+	ID               string
+	UpdatedAt        pgtype.Timestamptz
 }
 
 // 把轮换后的新 Key（密文）写入连接的推理密钥：只在密钥自轮换开始后没有被修改时写入（管理员同时手动修改了 Key 则 0 行）。
@@ -392,6 +406,8 @@ func (q *Queries) RotateModelGatewaySecretIfUnchanged(ctx context.Context, arg R
 	result, err := q.db.Exec(ctx, rotateModelGatewaySecretIfUnchanged,
 		arg.ValueEnc,
 		arg.Last4,
+		arg.BoundDestination,
+		arg.AadVersion,
 		arg.TenantID,
 		arg.ID,
 		arg.UpdatedAt,

@@ -278,8 +278,9 @@ export interface paths {
     put?: never;
     /**
      * 登出
-     * @description 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-     *     若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+     * @description 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+     *     若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+     *     若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
      *     公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
      */
     post: operations["logout"];
@@ -10467,7 +10468,8 @@ export interface components {
       | "DEVICE_SIGNIN_EXPIRED"
       | "DEVICE_SIGNIN_UNAVAILABLE"
       | "UPSTREAM_ACCOUNT_REVOKED"
-      | "SESSION_CHANGED";
+      | "SESSION_CHANGED"
+      | "CREDENTIAL_REBIND_REQUIRED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -17148,6 +17150,20 @@ export interface components {
        *     （否则 `INVALID_ARGUMENT`，`details.field=single_upstream_account`）。写入审计参数。
        */
       single_upstream_account?: boolean;
+      /**
+       * @description D-150：自有供应商跨目标改址时原子替换已保存账户凭据的只写映射（保留账户 ID、标签、限额与路由引用）。
+       *     须覆盖该供应商全部持有已存凭据的账户（含已停用账户），除非同时设置 `discard_credentials: true` 清空未换钥账户凭据。
+       */
+      account_keys?: components["schemas"]["ModelGatewayAccountKeyReplacement"][];
+      /**
+       * @description D-150：自有供应商跨目标改址时显式确认丢弃未通过 `account_keys` 换钥的已存账户凭据（清空 `secret_id`、删除旧只写密钥并停用对应账户），
+       *     防止旧密钥被发往新目标后端。
+       */
+      discard_credentials?: boolean;
+    };
+    ModelGatewayAccountKeyReplacement: {
+      account_id: string;
+      api_key: string;
     };
     /** @description 预设模板的地区或套餐端点选项（如 Coding Plan / Pay as you go、中国区 / 国际区，D-125a）。 */
     ModelGatewayPresetRegion: {
@@ -21428,6 +21444,7 @@ export interface operations {
         content?: never;
       };
       400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
       409: components["responses"]["Error"];
       429: components["responses"]["Error"];
     };

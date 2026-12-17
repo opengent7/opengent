@@ -1,3 +1,7 @@
+-- name: LockTenantModelProviders :exec
+-- 在读取旧版 model_providers 前获取租户级事务咨询锁，串行化创建、更新、删除及密钥共享判断，防止并发改址与轮换导致 bound_destination 与 base_url 脱节。
+SELECT pg_advisory_xact_lock(hashtext('tenant_model_providers:' || sqlc.arg('tenant_id')::text));
+
 -- name: ListModelProviders :many
 SELECT * FROM model_providers WHERE tenant_id = $1 ORDER BY type;
 
@@ -32,7 +36,9 @@ RETURNING *;
 DELETE FROM model_providers WHERE tenant_id = $1 AND id = $2;
 
 -- name: ListModelProvidersWithKeys :many
-SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids,
+       coalesce(s.bound_destination, '')::text AS key_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS key_aad_version
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1
 ORDER BY p.type;
@@ -49,7 +55,9 @@ SELECT * FROM model_providers WHERE secret_id IS NULL AND api_key_enc IS NOT NUL
 
 -- name: ListModelProvidersMissingLegacyKeys :many
 -- scope: platform 控制面启动时修复兼容密文为空的模型供应商记录。
-SELECT p.*, s.value_enc AS key_enc
+SELECT p.*, s.value_enc AS key_enc,
+       coalesce(s.bound_destination, '')::text AS key_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS key_aad_version
 FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.api_key_enc IS NULL;
 
@@ -62,7 +70,9 @@ SET api_key_enc = sqlc.arg('api_key_enc'), api_key_last4 = sqlc.arg('api_key_las
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: GetModelProviderWithKey :one
-SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+SELECT p.*, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids,
+       coalesce(s.bound_destination, '')::text AS key_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS key_aad_version
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1 AND p.id = $2;
 

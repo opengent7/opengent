@@ -1,5 +1,19 @@
 #!/bin/sh
 set -eu
+# Scrub gateway/API credentials from the Python runner's initial envp before exec so
+# /proc/$PPID/environ inside coding_agent_loop run_command children never exposes them (INJ-02).
+_og_eval_gw_url="${OPENGENT_MODEL_GATEWAY_URL:-}"
+_og_eval_gw_token="${OPENGENT_MODEL_GATEWAY_TOKEN:-}"
+exec 3<<__OPENGENT_EVAL_CREDS__
+${_og_eval_gw_url}
+${_og_eval_gw_token}
+__OPENGENT_EVAL_CREDS__
+unset _og_eval_gw_url _og_eval_gw_token OPENGENT_MODEL_GATEWAY_URL OPENGENT_MODEL_GATEWAY_TOKEN \
+  ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY OPENAI_API_KEY OPENGENT_OPENCODE_API_KEY OPENGENT_PI_API_KEY
+for _og_env_key in $(env | awk -F= '$1 ~ /^[A-Za-z_][A-Za-z0-9_]*$/ && ($1 ~ /_(TOKEN|SECRET|API_KEY|PASSWORD)$/) { print $1 }'); do
+  unset "$_og_env_key" 2>/dev/null || true
+done
+unset _og_env_key
 exec python3 - "$@" <<'__OPENGENT_EVAL_RUN_PY__'
 """OpenGent AgentEval task & multi-turn Coding Agent runner (/opt/opengent/bin/og-eval-run).
 
@@ -33,10 +47,13 @@ import base64
 import json
 import os
 import pathlib
+import selectors
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,6 +72,29 @@ SENSITIVE_ENV_EXACT = {
     "OPENGENT_OPENCODE_API_KEY",
     "OPENGENT_PI_API_KEY",
 }
+ALLOWED_RUN_COMMANDS = frozenset({
+    "git", "go", "pytest", "npm", "pnpm", "yarn", "cargo", "rustc",
+    "grep", "rg", "ls", "cat", "head", "tail", "wc", "diff", "find",
+    "stat", "test", "true", "false", "echo", "printf", "pwd",
+    "mkdir", "touch", "cp", "mv", "rm", "sort", "uniq", "cut",
+})
+ALLOWED_GIT_SUBCOMMANDS = frozenset({
+    "status", "diff", "log", "show", "branch", "rev-parse", "ls-files",
+    "grep", "add", "restore", "checkout", "apply", "check-ignore",
+})
+FORBIDDEN_GIT_FLAGS = frozenset({
+    "-c", "--config-env", "--exec-path", "--git-dir", "--work-tree",
+    "--upload-pack", "--receive-pack", "--namespace",
+})
+ALLOWED_GO_SUBCOMMANDS = frozenset({"test", "vet", "build", "fmt", "list", "version", "mod"})
+FORBIDDEN_GO_FLAGS = frozenset({"-toolexec", "--toolexec", "-exec", "--exec"})
+ALLOWED_CARGO_SUBCOMMANDS = frozenset({"test", "check", "build", "clippy", "fmt", "metadata"})
+ALLOWED_PKG_SUBCOMMANDS = frozenset({"test"})
+FORBIDDEN_FIND_FLAGS = frozenset({
+    "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls", "-delete",
+})
+FORBIDDEN_PATH_MARKERS = ("/proc", "/sys", "/dev", "/etc", "/run/opengent", ".opengent", "$PPID", "${")
+MAX_CHAINED_COMMANDS = 8
 
 
 def fail(msg: str, code: int = 1) -> None:
@@ -145,8 +185,8 @@ def resolve_safe_path(workspace_real: pathlib.Path, raw_path: str, allow_root: b
         raise ValueError("path escapes workspace boundary")
     if resolved != workspace_real:
         rel = resolved.relative_to(workspace_real)
-        if rel.parts and rel.parts[0] == ".opengent":
-            raise ValueError("access to .opengent directory is forbidden")
+        if rel.parts and rel.parts[0] in (".opengent", ".git"):
+            raise ValueError(f"access to {rel.parts[0]} directory is forbidden")
     elif not allow_root:
         raise ValueError("path must target a file inside workspace")
     return resolved
@@ -161,6 +201,317 @@ def scrubbed_tool_env(workspace_real: pathlib.Path) -> dict[str, str]:
         env[k] = v
     env["PWD"] = str(workspace_real)
     return env
+
+
+def validate_command_arg(workspace_real: pathlib.Path, arg: str) -> None:
+    if "\x00" in arg or "\n" in arg or "\r" in arg:
+        raise ValueError("command argument contains forbidden control characters")
+    if "`" in arg or "$(" in arg:
+        raise ValueError("command substitution is not allowed")
+    lower = arg.lower()
+    for marker in FORBIDDEN_PATH_MARKERS:
+        if marker.lower() in lower:
+            raise ValueError(f"forbidden path or process reference: {marker}")
+    candidate = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+    if not candidate:
+        return
+    if candidate.startswith("~"):
+        raise ValueError("home-directory path expansion is not allowed")
+    parts = pathlib.PurePosixPath(candidate).parts
+    if candidate.startswith("/") or ".." in parts:
+        resolve_safe_path(workspace_real, candidate, allow_root=True)
+        return
+    if not arg.startswith("-"):
+        joined = workspace_real / candidate
+        if joined.exists() or joined.is_symlink():
+            resolve_safe_path(workspace_real, candidate, allow_root=True)
+
+
+def validate_allowlisted_argv(workspace_real: pathlib.Path, argv: list[str]) -> None:
+    if not argv:
+        raise ValueError("empty command segment")
+    prog = argv[0]
+    if "/" in prog or "\\" in prog or prog not in ALLOWED_RUN_COMMANDS:
+        raise ValueError(f"command {prog!r} is not in the workspace allowlist")
+    args = argv[1:]
+    if prog == "git":
+        sub = ""
+        for a in args:
+            flag = a.split("=", 1)[0]
+            if flag in FORBIDDEN_GIT_FLAGS:
+                raise ValueError(f"git flag {flag!r} is not allowed")
+            if not a.startswith("-") and not sub:
+                sub = a
+        if sub not in ALLOWED_GIT_SUBCOMMANDS:
+            raise ValueError(f"git subcommand {sub!r} is not allowed")
+    elif prog == "find":
+        for a in args:
+            if a.split("=", 1)[0] in FORBIDDEN_FIND_FLAGS:
+                raise ValueError(f"find option {a!r} is not allowed")
+    elif prog == "go":
+        sub = ""
+        for a in args:
+            flag = a.split("=", 1)[0]
+            if flag in FORBIDDEN_GO_FLAGS:
+                raise ValueError(f"go flag {flag!r} is not allowed")
+            if not a.startswith("-") and not sub:
+                sub = a
+        if sub not in ALLOWED_GO_SUBCOMMANDS:
+            raise ValueError(f"go subcommand {sub!r} is not allowed")
+    elif prog == "cargo":
+        sub = next((a for a in args if not a.startswith("-")), "")
+        if sub not in ALLOWED_CARGO_SUBCOMMANDS:
+            raise ValueError(f"cargo subcommand {sub!r} is not allowed")
+    elif prog in ("npm", "pnpm", "yarn"):
+        sub = next((a for a in args if not a.startswith("-")), "")
+        if sub not in ALLOWED_PKG_SUBCOMMANDS:
+            raise ValueError(f"{prog} subcommand {sub!r} is not allowed")
+    for a in args:
+        validate_command_arg(workspace_real, a)
+
+
+def parse_workspace_commands(workspace_real: pathlib.Path, command: str) -> list[list[str]]:
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError("command must be a non-empty string")
+    if "\x00" in command or "\n" in command or "\r" in command:
+        raise ValueError("multiline or control-character commands are not allowed")
+    if "`" in command or "$(" in command:
+        raise ValueError("shell command substitution is not allowed")
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="&|;<>()")
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError as exc:
+        raise ValueError(f"invalid command syntax: {exc}") from exc
+    if not tokens:
+        raise ValueError("command must be a non-empty string")
+    commands: list[list[str]] = []
+    current: list[str] = []
+    for tok in tokens:
+        if tok == "&&":
+            if not current:
+                raise ValueError("unexpected '&&' operator")
+            commands.append(current)
+            current = []
+            continue
+        if tok in ("&", "|", "||", ";", "<", ">", ">>", "<<", "(", ")") or any(
+            op in tok for op in ("|", ";", "<", ">")
+        ):
+            raise ValueError("shell operators, pipes, and redirections are not allowed")
+        current.append(tok)
+    if not current:
+        raise ValueError("trailing '&&' operator is not allowed")
+    commands.append(current)
+    if len(commands) > MAX_CHAINED_COMMANDS:
+        raise ValueError(f"too many chained commands (max {MAX_CHAINED_COMMANDS})")
+    for argv in commands:
+        validate_allowlisted_argv(workspace_real, argv)
+    return commands
+
+
+_BWRAP_PID_ISOLATION: bool | None = None
+_BWRAP_NET_ISOLATION: bool = False
+
+
+def _probe_bwrap(bwrap: str, extra_args: list[str]) -> bool:
+    try:
+        res = subprocess.run(
+            [
+                bwrap,
+                "--unshare-pid",
+                *extra_args,
+                "--die-with-parent",
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--",
+                "/bin/true",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            timeout=3,
+            check=False,
+        )
+        return res.returncode == 0
+    except OSError:
+        return False
+
+
+def _bwrap_pid_isolation_supported() -> bool:
+    global _BWRAP_PID_ISOLATION, _BWRAP_NET_ISOLATION
+    if _BWRAP_PID_ISOLATION is not None:
+        return _BWRAP_PID_ISOLATION
+    bwrap = shutil.which("bwrap")
+    if not bwrap or not sys.platform.startswith("linux"):
+        _BWRAP_PID_ISOLATION = False
+        _BWRAP_NET_ISOLATION = False
+        return False
+    if _probe_bwrap(bwrap, ["--unshare-net"]):
+        _BWRAP_PID_ISOLATION = True
+        _BWRAP_NET_ISOLATION = True
+        return True
+    _BWRAP_NET_ISOLATION = False
+    _BWRAP_PID_ISOLATION = _probe_bwrap(bwrap, [])
+    return _BWRAP_PID_ISOLATION
+
+
+def _wrap_command_for_sandbox(workspace_real: pathlib.Path, argv: list[str]) -> list[str]:
+    if not _bwrap_pid_isolation_supported():
+        return argv
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return argv
+    ws = str(workspace_real)
+    wrapped = [
+        bwrap,
+        "--unshare-pid",
+        *(["--unshare-net"] if _BWRAP_NET_ISOLATION else []),
+        "--die-with-parent",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+    ]
+    if os.path.isdir("/run/opengent"):
+        wrapped.extend(["--tmpfs", "/run/opengent"])
+    wrapped.extend(["--bind", ws, ws])
+    git_dir = workspace_real / ".git"
+    if git_dir.exists() and not git_dir.is_symlink():
+        wrapped.extend(["--ro-bind", str(git_dir), str(git_dir)])
+    wrapped.extend(["--chdir", ws, "--"])
+    wrapped.extend(argv)
+    return wrapped
+
+
+def _run_bounded_command(
+    argv: list[str],
+    cwd: str,
+    env: dict[str, str],
+    timeout_sec: float,
+    max_bytes: int,
+) -> tuple[int, bytes, bool, bool]:
+    proc = subprocess.Popen(
+        argv,
+        shell=False,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        close_fds=True,
+    )
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    os.set_blocking(fd, False)
+    sel = selectors.DefaultSelector()
+    sel.register(fd, selectors.EVENT_READ)
+    buf = bytearray()
+    truncated = False
+    timed_out = False
+    deadline = time.monotonic() + timeout_sec
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
+                proc.kill()
+                break
+            events = sel.select(timeout=min(remaining, 0.2))
+            if events:
+                try:
+                    data = os.read(fd, 8192)
+                except BlockingIOError:
+                    continue
+                if not data:
+                    break
+                if len(buf) < max_bytes:
+                    room = max_bytes - len(buf)
+                    buf.extend(data[:room])
+                    if len(data) > room:
+                        truncated = True
+                else:
+                    truncated = True
+            elif proc.poll() is not None:
+                # Drain any remaining buffered bytes after child exit.
+                while True:
+                    try:
+                        data = os.read(fd, 8192)
+                    except BlockingIOError:
+                        break
+                    if not data:
+                        break
+                    if len(buf) < max_bytes:
+                        room = max_bytes - len(buf)
+                        buf.extend(data[:room])
+                        if len(data) > room:
+                            truncated = True
+                    else:
+                        truncated = True
+                break
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    finally:
+        sel.close()
+        proc.stdout.close()
+    code = 124 if timed_out else (proc.returncode if proc.returncode is not None else 1)
+    return code, bytes(buf), truncated, timed_out
+
+
+def execute_workspace_commands(workspace_real: pathlib.Path, command: str) -> dict[str, object]:
+    commands = parse_workspace_commands(workspace_real, command)
+    env = scrubbed_tool_env(workspace_real)
+    deadline = time.monotonic() + TOOL_CMD_TIMEOUT_SEC
+    output_chunks: list[bytes] = []
+    total_bytes = 0
+    truncated = False
+    last_code = 0
+    for argv in commands:
+        remaining = max(1.0, deadline - time.monotonic())
+        exec_argv = _wrap_command_for_sandbox(workspace_real, argv)
+        budget = max(0, MAX_CMD_OUTPUT_BYTES - total_bytes)
+        code, chunk, seg_trunc, timed_out = _run_bounded_command(
+            exec_argv, str(workspace_real), env, remaining, max(budget, 1)
+        )
+        if budget > 0 and chunk:
+            take = chunk[:budget]
+            output_chunks.append(take)
+            total_bytes += len(take)
+            if len(chunk) > budget:
+                truncated = True
+        elif chunk:
+            truncated = True
+        if seg_trunc:
+            truncated = True
+        if timed_out:
+            return {
+                "exit_code": 124,
+                "timed_out": True,
+                "truncated": truncated,
+                "output": b"".join(output_chunks).decode("utf-8", errors="replace"),
+            }
+        last_code = code
+        if last_code != 0:
+            break
+    return {
+        "exit_code": last_code,
+        "timed_out": False,
+        "truncated": truncated,
+        "output": b"".join(output_chunks).decode("utf-8", errors="replace"),
+    }
 
 
 def execute_loop_tool(workspace_real: pathlib.Path, name: str, raw_args: object) -> str:
@@ -241,37 +592,7 @@ def execute_loop_tool(workspace_real: pathlib.Path, name: str, raw_args: object)
             command = args.get("command")
             if not isinstance(command, str) or not command.strip():
                 return json.dumps({"error": "command must be a non-empty string"})
-            try:
-                proc = subprocess.run(
-                    ["/bin/sh", "-c", command],
-                    cwd=str(workspace_real),
-                    env=scrubbed_tool_env(workspace_real),
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    timeout=TOOL_CMD_TIMEOUT_SEC,
-                    check=False,
-                )
-                out_bytes = proc.stdout or b""
-                truncated = len(out_bytes) > MAX_CMD_OUTPUT_BYTES
-                return json.dumps(
-                    {
-                        "exit_code": proc.returncode,
-                        "timed_out": False,
-                        "truncated": truncated,
-                        "output": out_bytes[:MAX_CMD_OUTPUT_BYTES].decode("utf-8", errors="replace"),
-                    }
-                )
-            except subprocess.TimeoutExpired as exc:
-                out_bytes = (exc.stdout or b"") if isinstance(exc.stdout, bytes) else b""
-                return json.dumps(
-                    {
-                        "exit_code": 124,
-                        "timed_out": True,
-                        "truncated": len(out_bytes) > MAX_CMD_OUTPUT_BYTES,
-                        "output": out_bytes[:MAX_CMD_OUTPUT_BYTES].decode("utf-8", errors="replace"),
-                    }
-                )
+            return json.dumps(execute_workspace_commands(workspace_real, command))
 
         return json.dumps({"error": f"unknown tool {name!r}"})
     except ValueError as exc:
@@ -344,7 +665,7 @@ AGENT_LOOP_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run a bounded shell command inside the workspace to build or test changes.",
+            "description": "Run an allowlisted non-shell build, test, or inspection command in the workspace (no pipes, redirects, or shell subshells; isolated PID/proc namespace when bubblewrap is available).",
             "parameters": {
                 "type": "object",
                 "required": ["command"],
@@ -677,7 +998,27 @@ def run_headless_cli(
     print(f"PASS eval_task_run driver={driver} turns={turns} status=0")
 
 
+def read_initial_gateway_creds() -> tuple[str, str]:
+    raw_url = os.environ.pop("OPENGENT_MODEL_GATEWAY_URL", "")
+    raw_token = os.environ.pop("OPENGENT_MODEL_GATEWAY_TOKEN", "")
+    try:
+        os.fstat(3)
+    except OSError:
+        return raw_url, raw_token
+    try:
+        with os.fdopen(3, "r", encoding="utf-8", closefd=True) as fh:
+            lines = fh.read().splitlines()
+        if len(lines) >= 1 and not raw_url:
+            raw_url = lines[0]
+        if len(lines) >= 2 and not raw_token:
+            raw_token = lines[1]
+    except OSError:
+        pass
+    return raw_url, raw_token
+
+
 def main() -> None:
+    raw_gw_url, raw_gw_token = read_initial_gateway_creds()
     parser = argparse.ArgumentParser(description="OpenGent AgentEval task and multi-turn Coding Agent runner")
     parser.add_argument(
         "--driver",
@@ -692,8 +1033,8 @@ def main() -> None:
     parser.add_argument("--workspace", default=os.environ.get("OPENGENT_EVAL_WORKSPACE", "/workspace"))
     args = parser.parse_args()
 
-    gw_url = validate_loopback_url(os.environ.get("OPENGENT_MODEL_GATEWAY_URL") or "")
-    gw_token = (os.environ.get("OPENGENT_MODEL_GATEWAY_TOKEN") or "").strip()
+    gw_url = validate_loopback_url(raw_gw_url)
+    gw_token = raw_gw_token.strip()
     if not gw_token:
         fail("OPENGENT_MODEL_GATEWAY_TOKEN is required")
 

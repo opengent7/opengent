@@ -123,10 +123,20 @@ func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID str
 	return client.New(p.Config, client.Options{Scheme: scheme})
 }
 
-func parseK8sCredentialInput(in K8sCredentialInput, dev, blockLoopback bool) (*k8s.Parsed, error) {
+func (s *TargetService) k8sParseOptions() k8s.ParseOptions {
+	return k8s.ParseOptions{
+		AllowInsecure:       s.install.Development,
+		BlockLoopback:       s.blockLoopback,
+		BlockPrivate:        s.blockPrivateTargets,
+		AllowedPrivateCIDRs: s.allowedPrivateCIDRs,
+		AllowedPrivateHosts: s.allowedPrivateHosts,
+	}
+}
+
+func parseK8sCredentialInput(in K8sCredentialInput, opts k8s.ParseOptions) (*k8s.Parsed, error) {
 	parsed, err := k8s.ParseWithOptions(k8s.Credential{
 		Kind: in.Kind, Kubeconfig: in.Kubeconfig, APIServer: in.APIServer, CAPEM: in.CAPEM, Token: in.Token, Insecure: in.Insecure,
-	}, k8s.ParseOptions{AllowInsecure: dev, BlockLoopback: blockLoopback})
+	}, opts)
 	if err == nil {
 		return parsed, nil
 	}
@@ -172,7 +182,7 @@ func (s *TargetService) CheckK8sCredential(ctx context.Context, in K8sCredential
 	}); err != nil {
 		return nil, err
 	}
-	parsed, err := parseK8sCredentialInput(in, s.install.Development, s.blockLoopback)
+	parsed, err := parseK8sCredentialInput(in, s.k8sParseOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +217,7 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 	}); err != nil {
 		return nil, err
 	}
-	parsed, err := parseK8sCredentialInput(in, s.install.Development, s.blockLoopback)
+	parsed, err := parseK8sCredentialInput(in, s.k8sParseOptions())
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +401,7 @@ func (s *TargetService) openK8sCredential(row sqlc.TargetK8sCredential) (*k8s.Pa
 	}
 	return k8s.ParseWithOptions(k8s.Credential{
 		Kind: in.Kind, Kubeconfig: in.Kubeconfig, APIServer: in.APIServer, CAPEM: in.CAPEM, Token: in.Token, Insecure: in.Insecure,
-	}, k8s.ParseOptions{AllowInsecure: s.install.Development, BlockLoopback: s.blockLoopback})
+	}, s.k8sParseOptions())
 }
 
 func (s *TargetService) K8sRBACManifest(ctx context.Context, targetID string) (string, error) {

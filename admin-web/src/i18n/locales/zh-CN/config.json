@@ -202,6 +202,7 @@
     },
     "baseUrlHelp": "留空使用官方地址；可以填写兼容的网关地址。",
     "apiKeyHelp": "保存为租户级密钥，只写不读。",
+    "rebindKeyRequired": "目标后端地址已变更：为防止已存只写密钥泄露到新地址，请重新输入 API Key 或选择未绑定其他目标的密钥。",
     "keySource": {
       "label": "API Key 来源",
       "inline": "直接输入",

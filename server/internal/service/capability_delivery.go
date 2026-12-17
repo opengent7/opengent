@@ -231,7 +231,7 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 		d.skipped = append(d.skipped, secretID)
 		return "", "", false, nil
 	}
-	v, err := d.s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+	v, err := openSecretValue(d.s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 	if err != nil {
 		return "", "", false, fmt.Errorf("decrypt secret %s: %w", sec.ID, err)
 	}

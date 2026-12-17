@@ -17741,6 +17741,12 @@ type ModelGatewayAccountAuthKind string
 // ModelGatewayAccountStatus defines model for ModelGatewayAccount.Status.
 type ModelGatewayAccountStatus string
 
+// ModelGatewayAccountKeyReplacement defines model for ModelGatewayAccountKeyReplacement.
+type ModelGatewayAccountKeyReplacement struct {
+	AccountId string `json:"account_id"`
+	ApiKey    string `json:"api_key"`
+}
+
 // ModelGatewayAccountLimits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
 // `model_gateway.account_max_concurrency` / `account_max_rpm` 的值；0 表示不限。
 type ModelGatewayAccountLimits struct {
@@ -23904,7 +23910,10 @@ type UpdateModelGatewayProviderPluginRequest struct {
 
 // UpdateModelGatewayProviderRequest defines model for UpdateModelGatewayProviderRequest.
 type UpdateModelGatewayProviderRequest struct {
-	AllowedProjectIds *[]string `json:"allowed_project_ids,omitempty"`
+	// AccountKeys D-150：自有供应商跨目标改址时原子替换已保存账户凭据的只写映射（保留账户 ID、标签、限额与路由引用）。
+	// 须覆盖该供应商全部持有已存凭据的账户（含已停用账户），除非同时设置 `discard_credentials: true` 清空未换钥账户凭据。
+	AccountKeys       *[]ModelGatewayAccountKeyReplacement `json:"account_keys,omitempty"`
+	AllowedProjectIds *[]string                            `json:"allowed_project_ids,omitempty"`
 
 	// AnthropicBaseUrl 自有类型的 Anthropic Messages 独立基址（设为空串清除，D-124a）
 	AnthropicBaseUrl *string `json:"anthropic_base_url,omitempty"`
@@ -23934,6 +23943,10 @@ type UpdateModelGatewayProviderRequest struct {
 
 	// DisableOnEmptyList 上游列表为空时也自动停用（需要 `auto_disable_missing` 为 true，否则 `INVALID_ARGUMENT`；关闭自动停用时一并关闭）
 	DisableOnEmptyList *bool `json:"disable_on_empty_list,omitempty"`
+
+	// DiscardCredentials D-150：自有供应商跨目标改址时显式确认丢弃未通过 `account_keys` 换钥的已存账户凭据（清空 `secret_id`、删除旧只写密钥并停用对应账户），
+	// 防止旧密钥被发往新目标后端。
+	DiscardCredentials *bool `json:"discard_credentials,omitempty"`
 
 	// EffortRounding 推理强度的取舍方向覆盖（D-084 第 155 项），见 `ModelGatewayProvider.effort_rounding`；省略时新建为 `inherit`、修改时不变
 	EffortRounding   *UpdateModelGatewayProviderRequestEffortRounding `json:"effort_rounding,omitempty"`
@@ -29765,8 +29778,9 @@ type ClientInterface interface {
 
 	// LogoutWithBody 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+	// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+	// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes any type of body and a specified content type.
@@ -29776,8 +29790,9 @@ type ClientInterface interface {
 
 	// Logout 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+	// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+	// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -35778,8 +35793,9 @@ func (c *Client) Login(ctx context.Context, body LoginJSONRequestBody, reqEditor
 
 // LogoutWithBody 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 // 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes any type of body and a specified content type.
@@ -35799,8 +35815,9 @@ func (c *Client) LogoutWithBody(ctx context.Context, params *LogoutParams, conte
 
 // Logout 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 // 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes a body of the `application/json` content type.
@@ -80382,8 +80399,9 @@ type ClientWithResponsesInterface interface {
 
 	// LogoutWithBodyWithResponse 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+	// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+	// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -80393,8 +80411,9 @@ type ClientWithResponsesInterface interface {
 
 	// LogoutWithResponse 登出
 	//
-	// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-	// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+	// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+	// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+	// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 	// 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -88304,6 +88323,8 @@ type LogoutResp struct {
 	HTTPResponse *http.Response
 	// JSON400 the response for an HTTP 400 `application/json` response
 	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
 	// JSON429 the response for an HTTP 429 `application/json` response
@@ -88315,6 +88336,11 @@ type LogoutResp struct {
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
 func (r LogoutResp) GetJSON400() *Error {
 	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r LogoutResp) GetJSON401() *Error {
+	return r.JSON401
 }
 
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
@@ -120936,8 +120962,9 @@ func (c *ClientWithResponses) LoginWithResponse(ctx context.Context, body LoginJ
 
 // LogoutWithBodyWithResponse 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 // 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -120953,8 +120980,9 @@ func (c *ClientWithResponses) LogoutWithBodyWithResponse(ctx context.Context, pa
 
 // LogoutWithResponse 登出
 //
-// 吊销 Refresh Token 所属的登录会话并清除 Cookie。令牌无效或缺失时同样返回 204（幂等）。
-// 若请求体提供 `expected_sid` 且 Cookie 所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
+// 吊销 Refresh Token 或 Bearer 登录会话所属的会话族并清除 Cookie。
+// 若请求未提供任何可识别的 Refresh Token 或有效 Bearer 登录会话（或 Refresh Token 无效），返回 `401 UNAUTHENTICATED`，避免客户端将空操作误判为成功登出；对已吊销的历史 Refresh Cookie 重复登出仍幂等返回 204 并清 Cookie。
+// 若请求体提供 `expected_sid` 且所属会话族与之不符，不吊销、不清除 Cookie，返回 409 `SESSION_CHANGED`。
 // 公开接口，按来源 IP 限流；超限返回 `429 RATE_LIMITED` 与 `Retry-After`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -133750,6 +133778,13 @@ func ParseLogoutResp(rsp *http.Response) (*LogoutResp, error) {
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
 		var dest Error

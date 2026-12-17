@@ -1101,7 +1101,7 @@ func (s *ModelGatewayProviderPluginService) persistPluginAccount(
 	last4 := extractAuthLast4(authJSON)
 	var out *GatewayAccount
 	err = withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tid, uid string) error {
-		a, err := s.mg.insertAccountTx(ctx, q, tid, uid, providerID, label, authKind, string(authJSON), last4, domain.AccountStatusActive, domain.AccountLimits{})
+		a, err := s.mg.insertAccountTx(ctx, q, tid, uid, providerID, label, authKind, string(authJSON), last4, domain.AccountStatusActive, "magpie-plugin:"+pluginID, domain.AccountLimits{})
 		if err != nil {
 			return err
 		}

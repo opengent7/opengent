@@ -117,6 +117,9 @@ func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in C
 }
 
 func (s *AuthService) ListAPITokens(ctx context.Context, id auth.Identity) ([]APITokenView, error) {
+	if err := requireHumanIdentity(id); err != nil {
+		return nil, err
+	}
 	rows, err := s.store.Queries().ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id.UserID, Now: ts(s.clock.Now())})
 	if err != nil {
 		return nil, err

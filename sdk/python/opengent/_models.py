@@ -739,6 +739,7 @@ class ErrorCode(_StrEnum):
     DEVICE_SIGNIN_UNAVAILABLE = "DEVICE_SIGNIN_UNAVAILABLE"
     UPSTREAM_ACCOUNT_REVOKED = "UPSTREAM_ACCOUNT_REVOKED"
     SESSION_CHANGED = "SESSION_CHANGED"
+    CREDENTIAL_REBIND_REQUIRED = "CREDENTIAL_REBIND_REQUIRED"
 
 
 class EvalAgentDriver(_StrEnum):
@@ -6867,6 +6868,12 @@ class ModelGatewayAccount(_ExtraModel[Any]):
 
 
 @define
+class ModelGatewayAccountKeyReplacement(_ExtraModel[Any]):
+    account_id: str
+    api_key: str
+
+
+@define
 class ModelGatewayAccountLimits(_ExtraModel[Any]):
     max_concurrency: Unset | int = UNSET
     max_rpm: Unset | int = UNSET
@@ -10524,6 +10531,8 @@ class UpdateModelGatewayProviderRequest(_ExtraModel[Any]):
     reconcile_scope: Unset | UpdateModelGatewayProviderRequestReconcileScope = UNSET
     rotation_delete_original_key: Unset | bool = UNSET
     single_upstream_account: Unset | bool = UNSET
+    account_keys: Unset | list[ModelGatewayAccountKeyReplacement] = UNSET
+    discard_credentials: Unset | bool = UNSET
 
 
 @define
@@ -11360,6 +11369,7 @@ __all__ = [
     "ModelCatalogEntrySource",
     "ModelGatewayAccount",
     "ModelGatewayAccountAuthKind",
+    "ModelGatewayAccountKeyReplacement",
     "ModelGatewayAccountLimits",
     "ModelGatewayAccountList",
     "ModelGatewayAccountQuota",

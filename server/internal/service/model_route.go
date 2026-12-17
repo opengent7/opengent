@@ -98,10 +98,11 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		RouteGroupID: groupID, ModelSlug: modelSlug, RevisionID: revisionID, Strategy: strategy.Strategy,
 		AffinityMode: strategy.EffectiveAffinity(), SinkMode: strategy.EffectiveSink(),
 		FirstTokenTimeoutSec: strategy.FirstTokenTimeoutSec, PatienceSec: strategy.PatienceSec,
-		BaseURLs:      map[string]*url.URL{},
-		ProviderURLs:  map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{},
-		AccountLimits: map[string]domain.AccountLimits{},
-		AccountMeta:   map[string]gateway.AccountRouteMeta{},
+		BaseURLs:          map[string]*url.URL{},
+		ProviderURLs:      map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{},
+		ProviderUpdatedAt: map[string]time.Time{},
+		AccountLimits:     map[string]domain.AccountLimits{},
+		AccountMeta:       map[string]gateway.AccountRouteMeta{},
 	}
 	var providerIDs []string
 	for _, m := range members {
@@ -235,6 +236,9 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			}
 		}
 		usable[p.ID] = p
+		if p.UpdatedAt.Valid {
+			out.ProviderUpdatedAt[p.ID] = p.UpdatedAt.Time
+		}
 		byProto := map[wire.Protocol]gateway.ResolvedUpstreamURL{}
 		for _, wp := range wire.Protocols() {
 			if u, ok := gatewayProtocolURLWithPlugin(p, string(wp), pluginOverride); ok {
@@ -325,16 +329,19 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 				ProviderID: dm.ProviderID, BackendModel: dm.BackendModel, Protocol: dm.Protocol,
 			}); served && len(byProvider[dm.ProviderID]) > 0 && hasDMURL {
 				out.DecisionTarget = &gateway.DecisionTarget{
-					ProviderID:   dm.ProviderID,
-					BaseURL:      dmURL.URL,
-					PathStyle:    dmURL.PathStyle,
-					AuthHeader:   dmURL.AuthHeader,
-					Protocol:     wire.Protocol(dm.Protocol),
-					BackendModel: dm.BackendModel,
-					Accounts:     byProvider[dm.ProviderID],
-					TimeoutMS:    dm.TimeoutMS,
-					Hints:        dm.Hints,
-					Price:        entryPrice(entry, p.PriceRate, p.CountFree),
+					ProviderID:       dm.ProviderID,
+					BaseURL:          dmURL.URL,
+					PathStyle:        dmURL.PathStyle,
+					AuthHeader:       dmURL.AuthHeader,
+					Protocol:         wire.Protocol(dm.Protocol),
+					BackendModel:     dm.BackendModel,
+					UpstreamProvider: dmURL.UpstreamProvider,
+					CloudConfig:      dmURL.CloudConfig,
+					PluginDefaultURL: dmURL.PluginDefaultURL,
+					Accounts:         byProvider[dm.ProviderID],
+					TimeoutMS:        dm.TimeoutMS,
+					Hints:            dm.Hints,
+					Price:            entryPrice(entry, p.PriceRate, p.CountFree),
 				}
 			}
 		}
@@ -502,7 +509,8 @@ func gatewayProtocolURLWithPlugin(p sqlc.ListModelRouteProvidersRow, proto strin
 	if !ok {
 		return gateway.ResolvedUpstreamURL{}, false
 	}
-	if domain.IsMagpiePluginProvider(p.UpstreamProvider) && resolved.Raw == domain.MagpiePluginSentinelBaseURL && pp != nil && strings.TrimSpace(pp.DefaultApiUrl) != "" {
+	isPluginDefault := domain.IsMagpiePluginProvider(p.UpstreamProvider) && resolved.Raw == domain.MagpiePluginSentinelBaseURL
+	if isPluginDefault && pp != nil && strings.TrimSpace(pp.DefaultApiUrl) != "" {
 		resolved.Raw = strings.TrimSpace(pp.DefaultApiUrl)
 	}
 	u, err := url.Parse(resolved.Raw)
@@ -511,7 +519,7 @@ func gatewayProtocolURLWithPlugin(p sqlc.ListModelRouteProvidersRow, proto strin
 	}
 	return gateway.ResolvedUpstreamURL{
 		URL: u, PathStyle: resolved.PathStyle, AuthHeader: p.AuthHeader,
-		UpstreamProvider: p.UpstreamProvider, CloudConfig: cloudCfg,
+		UpstreamProvider: p.UpstreamProvider, CloudConfig: cloudCfg, PluginDefaultURL: isPluginDefault,
 	}, true
 }
 
@@ -552,6 +560,8 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 			})
 			row.SecretID = c.SecretID
 			row.ValueEnc = c.ValueEnc
+			row.BoundDestination = c.BoundDestination
+			row.AadVersion = c.AadVersion
 			row.UpdatedAt = c.UpdatedAt
 			return err
 		}
@@ -570,11 +580,16 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 	if !expectedUpdatedAt.IsZero() && (!row.UpdatedAt.Valid || !row.UpdatedAt.Time.Equal(expectedUpdatedAt)) {
 		return modelgateway.Credential{}, gateway.ErrCredentialDenied
 	}
-	key, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
+	key, err := openSecretValue(s.box, tenantID, row.SecretID, row.ValueEnc, row.BoundDestination, row.AadVersion)
 	if err != nil {
 		return modelgateway.Credential{}, fmt.Errorf("decrypt credential of %s/%s: %w", providerID, accountID, err)
 	}
-	cred := modelgateway.Credential{Value: string(key)}
+	cred := modelgateway.Credential{
+		Value:            string(key),
+		BoundDestination: row.BoundDestination,
+		SecretID:         row.SecretID,
+		SecretUpdatedAt:  row.SecretUpdatedAt.Time,
+	}
 	clear(key)
 	return cred, nil
 }
@@ -656,7 +671,7 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
 			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
 		if res, ok := gatewayProtocolURLWithPlugin(p, string(proto), pluginOverride); ok {
-			out.BaseURL, out.PathStyle = res.URL, res.PathStyle
+			out.BaseURL, out.PathStyle, out.PluginDefaultURL = res.URL, res.PathStyle, res.PluginDefaultURL
 		} else if !hasPerProto {
 			if base, ok := gatewayBaseURL(p); ok {
 				out.BaseURL = base
@@ -715,10 +730,13 @@ func validatePluginAuthJSON(raw []byte) error {
 	return nil
 }
 
-// UpdateModelAccountCredential 在 Magpie 插件刷新 OAuth 令牌后校验格式、按账户互斥串行化信封加密回写并记审计（避免轮换令牌并发写丢更新，严禁日志输出明文）。
-func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, updatedJSON []byte) error {
+// UpdateModelAccountCredential 在 Magpie 插件刷新 OAuth 令牌后校验格式与 CAS 快照、按账户互斥串行化信封加密回写并记审计（避免轮换令牌并发写丢更新或覆盖管理员新换密钥，严禁日志输出明文）。
+func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, cas gateway.AccountCredentialCAS, updatedJSON []byte) error {
 	if tenantID == "" || providerID == "" || accountID == "" || len(updatedJSON) == 0 {
 		return nil
+	}
+	if cas.SecretID == "" || cas.SecretUpdatedAt.IsZero() {
+		return errors.New("refreshed plugin credential missing CAS snapshot")
 	}
 	if err := validatePluginAuthJSON(updatedJSON); err != nil {
 		return err
@@ -738,18 +756,29 @@ func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, te
 		if err != nil {
 			return err
 		}
-		sealed, err := s.box.Seal(payload, secretPurpose(tenantID, row.SecretID))
+		if row.SecretID != cas.SecretID || row.BoundDestination != cas.BoundDestination ||
+			!row.SecretUpdatedAt.Valid || !row.SecretUpdatedAt.Time.Equal(cas.SecretUpdatedAt) {
+			return errors.New("stale plugin credential refresh discarded due to concurrent credential rotation")
+		}
+		sealed, aadVer, err := sealSecretForDestination(s.box, tenantID, row.SecretID, string(payload), row.BoundDestination)
 		if err != nil {
 			return err
 		}
 		l4 := extractAuthLast4(payload)
-		if _, err = q.UpdateSecret(rctx, sqlc.UpdateSecretParams{
-			TenantID: tenantID,
-			ID:       row.SecretID,
-			ValueEnc: sealed,
-			Last4:    pgtype.Text{String: l4, Valid: l4 != ""},
-		}); err != nil {
+		updatedRows, err := q.UpdateSecretCAS(rctx, sqlc.UpdateSecretCASParams{
+			TenantID:                 tenantID,
+			ID:                       row.SecretID,
+			ValueEnc:                 sealed,
+			Last4:                    pgtype.Text{String: l4, Valid: l4 != ""},
+			AadVersion:               aadVer,
+			ExpectedBoundDestination: cas.BoundDestination,
+			ExpectedUpdatedAt:        ts(cas.SecretUpdatedAt),
+		})
+		if err != nil {
 			return err
+		}
+		if updatedRows == 0 {
+			return errors.New("stale plugin credential refresh discarded due to concurrent secret update")
 		}
 		if s.audit == nil {
 			return nil
@@ -804,11 +833,18 @@ func (s *CredentialService) managementCredential(ctx context.Context, tenantID, 
 	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
 		return gateway.ManagementCredential{}, gateway.ErrManagementNotConfigured
 	}
-	key, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
+	if !domain.BoundDestinationAllowsURL(row.BoundDestination, row.ManagementBaseUrl, false) {
+		return gateway.ManagementCredential{}, gateway.ErrManagementNotConfigured
+	}
+	key, err := openSecretValue(s.box, tenantID, row.SecretID, row.ValueEnc, row.BoundDestination, row.AadVersion)
 	if err != nil {
 		return gateway.ManagementCredential{}, fmt.Errorf("decrypt management credential of %s: %w", providerID, err)
 	}
-	out := gateway.ManagementCredential{BaseURL: base, Credential: modelgateway.Credential{Value: string(key)}, ScopeRef: row.ExternalScopeRef}
+	out := gateway.ManagementCredential{
+		BaseURL:    base,
+		Credential: modelgateway.Credential{Value: string(key), BoundDestination: row.BoundDestination},
+		ScopeRef:   row.ExternalScopeRef,
+	}
 	clear(key)
 	return out, nil
 }
@@ -887,7 +923,7 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		if row.Status != domain.AccountStatusActive || !row.SecretID.Valid || row.UpstreamProvider != domain.UpstreamChatGPT {
 			return gateway.ErrCredentialDenied
 		}
-		plain, err := s.box.Open(row.SecretValueEnc, secretPurpose(tenantID, row.SecretID.String))
+		plain, err := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
 		if err != nil {
 			return err
 		}
@@ -943,16 +979,22 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 			return merr
 		}
 		defer clear(freshBytes)
-		sealed, serr := s.box.Seal(freshBytes, secretPurpose(tenantID, row.SecretID.String))
+		subBoundDest := row.SecretBoundDestination
+		if subBoundDest == "" {
+			subBoundDest = "subscription:" + row.UpstreamProvider
+		}
+		sealed, aadVer, serr := sealSecretForDestination(s.box, tenantID, row.SecretID.String, string(freshBytes), subBoundDest)
 		if serr != nil {
 			return serr
 		}
 		l4 := subscriptionCredentialLast4(domain.UpstreamChatGPT, string(freshBytes))
 		if _, uerr := q.UpdateSecret(rctx, sqlc.UpdateSecretParams{
-			TenantID: tenantID,
-			ID:       row.SecretID.String,
-			ValueEnc: sealed,
-			Last4:    pgtype.Text{String: l4, Valid: l4 != ""},
+			TenantID:         tenantID,
+			ID:               row.SecretID.String,
+			ValueEnc:         sealed,
+			Last4:            pgtype.Text{String: l4, Valid: l4 != ""},
+			BoundDestination: text(subBoundDest),
+			AadVersion:       pgtype.Int2{Int16: aadVer, Valid: true},
 		}); uerr != nil {
 			return uerr
 		}

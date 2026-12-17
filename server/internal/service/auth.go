@@ -261,26 +261,61 @@ func (s *AuthService) startSessionWithQueries(
 	})
 }
 
-func (s *AuthService) recordBadCurrentPassword(ctx context.Context, userID, email string) error {
-	now := s.clock.Now()
-	var lockedFor time.Duration
-	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		until, err := q.RecordLoginFailure(ctx, sqlc.RecordLoginFailureParams{
-			ID: userID, Threshold: int32(min(s.cfg.LockoutThreshold, math.MaxInt32)), //nolint:gosec // 已限制在 int32 范围内
-			LockedUntil: ts(now.Add(s.cfg.LockoutDuration)),
-		})
-		if err != nil {
-			return err
+func (s *AuthService) changePasswordBlocked(id auth.Identity) (bool, time.Duration) {
+	if s.pairFailures != nil {
+		key := "change-password-fail:user:" + id.UserID
+		if id.SessionID != "" {
+			key = "change-password-fail:session:" + id.SessionID
 		}
-		lockedFor = domain.LockedFor(timePtr(until), now)
+		if blocked, retry := s.pairFailures.Blocked(key); blocked {
+			return true, retry
+		}
+	}
+	if s.emailFailures != nil {
+		if blocked, retry := s.emailFailures.Blocked("change-password-fail:user:" + id.UserID); blocked {
+			return true, retry
+		}
+	}
+	return false, 0
+}
+
+func (s *AuthService) resetChangePasswordFailures(id auth.Identity) {
+	if s.pairFailures != nil {
+		if id.SessionID != "" {
+			s.pairFailures.Reset("change-password-fail:session:" + id.SessionID)
+		} else {
+			s.pairFailures.Reset("change-password-fail:user:" + id.UserID)
+		}
+	}
+	if s.emailFailures != nil {
+		s.emailFailures.Reset("change-password-fail:user:" + id.UserID)
+	}
+}
+
+// AUTH-03: 改密输错旧密码仅触发改密接口独立节流（按当前会话低阈值 + 按用户高上限），
+// 不写入全局 users.locked_until，防止被盗会话借改密锁死用户登录或阻断其他正常会话改密。
+func (s *AuthService) recordBadCurrentPassword(ctx context.Context, id auth.Identity, email string) error {
+	var throttled bool
+	if s.pairFailures != nil {
+		key := "change-password-fail:user:" + id.UserID
+		if id.SessionID != "" {
+			key = "change-password-fail:session:" + id.SessionID
+		}
+		_, _ = s.pairFailures.Allow(key)
+	}
+	if s.emailFailures != nil {
+		_, _ = s.emailFailures.Allow("change-password-fail:user:" + id.UserID)
+	}
+	throttled, _ = s.changePasswordBlocked(id)
+	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		return s.audit.Record(ctx, q, audit.Entry{
-			ActorType: audit.ActorUser, ActorID: userID,
-			Action: "changeMyPassword", ResourceType: "user", ResourceID: userID, Result: audit.ResultFailure,
-			Params: map[string]any{"email": email, "reason": "bad_password", "locked": lockedFor > 0},
+			ActorType: audit.ActorUser, ActorID: id.UserID,
+			Action: "changeMyPassword", ResourceType: "user", ResourceID: id.UserID, Result: audit.ResultFailure,
+			Params: map[string]any{"email": email, "reason": "bad_password", "throttled": throttled},
 		})
 	})
 	if err != nil {
-		return fmt.Errorf("record password change failure for %s: %w", userID, err)
+		return fmt.Errorf("record password change failure for %s: %w", id.UserID, err)
 	}
 	return errs.New(errs.CodeInvalidCurrentPassword, "current password is incorrect")
 }
@@ -355,7 +390,22 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 		result error
 	)
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		sess, err := q.GetAuthSessionByTokenHash(ctx, auth.HashRefreshToken(refreshToken))
+		hash := auth.HashRefreshToken(refreshToken)
+		familyID, err := q.GetAuthSessionFamilyByTokenHash(ctx, hash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
+				return nil
+			}
+			result = errInvalidSession
+			return s.recordRefreshFailure(ctx, q, "", "", "unknown")
+		}
+		if err != nil {
+			return err
+		}
+		if err := q.LockAuthSessionFamily(ctx, familyID); err != nil {
+			return err
+		}
+		sess, err := q.GetAuthSessionByTokenHash(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
 				return nil
@@ -426,6 +476,11 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			result = errAccountDisabled
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_disabled")
 		}
+		// 账号锁定期间禁止刷新延续会话，防止被盗会话触发全局锁定后继续刷新存活（AUTH-03）。
+		if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
+			result = accountLocked(d)
+			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_locked")
+		}
 		if err := q.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)}); err != nil {
 			return err
 		}
@@ -486,18 +541,72 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID stri
 		}
 	}
 	if !auth.LooksLikeRefreshToken(refreshToken) {
+		id, ok := auth.FromContext(ctx)
+		if !ok || id.TokenID != "" || id.SessionID == "" {
+			return errs.New(errs.CodeUnauthenticated, "no active session or refresh token to revoke")
+		}
+		if expectedSID != "" && id.SessionID != expectedSID {
+			return errSessionChanged
+		}
+		var revoked int64
+		err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+			if err := q.LockAuthSessionFamily(ctx, id.SessionID); err != nil {
+				return err
+			}
+			n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
+				FamilyID: id.SessionID, UserID: id.UserID, Now: ts(s.clock.Now()),
+			})
+			if err != nil {
+				return err
+			}
+			revoked = n
+			if n == 0 {
+				return nil
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				ActorType: audit.ActorUser, ActorID: id.UserID,
+				Action: "logout", ResourceType: "session", ResourceID: id.SessionID,
+			})
+		})
+		if err != nil {
+			return fmt.Errorf("logout: %w", err)
+		}
+		if revoked == 0 {
+			return errs.New(errs.CodeUnauthenticated, "session already revoked or expired")
+		}
 		return nil
 	}
-	var sessionChanged bool
+	var (
+		sessionChanged bool
+		notFound       bool
+	)
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		sess, err := q.GetAuthSessionByTokenHash(ctx, auth.HashRefreshToken(refreshToken))
+		hash := auth.HashRefreshToken(refreshToken)
+		familyID, err := q.GetAuthSessionFamilyByTokenHash(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
+			notFound = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := q.LockAuthSessionFamily(ctx, familyID); err != nil {
+			return err
+		}
+		sess, err := q.GetAuthSessionByTokenHash(ctx, hash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			notFound = true
 			return nil
 		}
 		if err != nil {
 			return err
 		}
 		if expectedSID != "" && sess.FamilyID != expectedSID {
+			sessionChanged = true
+			return nil
+		}
+		// 若同时携带有效的登录会话 Bearer 与其他会话族的 Refresh Cookie，拒绝误吊销非目标会话族。
+		if id, ok := auth.FromContext(ctx); ok && id.TokenID == "" && id.SessionID != "" && sess.FamilyID != id.SessionID {
 			sessionChanged = true
 			return nil
 		}
@@ -514,6 +623,9 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID stri
 	})
 	if err != nil {
 		return fmt.Errorf("logout: %w", err)
+	}
+	if notFound {
+		return errs.New(errs.CodeUnauthenticated, "refresh token is invalid")
 	}
 	if sessionChanged {
 		return errSessionChanged
@@ -542,6 +654,9 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (aut
 	if user.Status != "active" {
 		return auth.Identity{}, errAccountDisabled
 	}
+	if d := domain.LockedFor(timePtr(user.LockedUntil), s.clock.Now()); d > 0 {
+		return auth.Identity{}, accountLocked(d)
+	}
 	return auth.Identity{
 		UserID: user.ID, SessionID: claims.SessionID, Email: user.Email,
 		IsSuperAdmin: user.IsSuperAdmin, MustChangePassword: user.MustChangePassword,
@@ -549,10 +664,16 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (aut
 }
 
 func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, current, next string) error {
+	if err := requireHumanIdentity(id); err != nil {
+		return err
+	}
 	if err := domain.ValidateNewPassword(next, current); err != nil {
 		return weakPassword(err)
 	}
-	// 按用户限流并在锁定期间拒绝，防止被盗 Access Token 借 Argon2 耗尽资源或暴力猜密。
+	// 按用户限流并校验改密独立失败节流与全局锁定，防止被盗 Access Token 借 Argon2 耗尽资源或暴力猜密。
+	if blocked, retry := s.changePasswordBlocked(id); blocked {
+		return rateLimited(retry)
+	}
 	if ok, retry := s.limiter.Allow("change-password:user:" + id.UserID); !ok {
 		return rateLimited(retry)
 	}
@@ -572,8 +693,8 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 		s.hasher.VerifyDummy(current)
 	}
 	if !ok {
-		// 计入失败次数：防止持有被盗 Access Token 的人借此接口猜测密码。
-		return s.recordBadCurrentPassword(ctx, user.ID, user.Email)
+		// 仅计入改密接口独立失败节流，不触发全局登录锁定（AUTH-03）。
+		return s.recordBadCurrentPassword(ctx, id, user.Email)
 	}
 	hash, err := s.hasher.Hash(next)
 	if err != nil {
@@ -605,6 +726,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	if err != nil {
 		return fmt.Errorf("change password for %s: %w", user.ID, err)
 	}
+	s.resetChangePasswordFailures(id)
 	return nil
 }
 
@@ -620,6 +742,9 @@ type Session struct {
 }
 
 func (s *AuthService) ListSessions(ctx context.Context, id auth.Identity) ([]Session, error) {
+	if err := requireHumanIdentity(id); err != nil {
+		return nil, err
+	}
 	rows, err := s.store.Queries().ListActiveAuthSessions(ctx, sqlc.ListActiveAuthSessionsParams{
 		UserID: id.UserID, Now: ts(s.clock.Now()),
 	})
@@ -638,6 +763,9 @@ func (s *AuthService) ListSessions(ctx context.Context, id auth.Identity) ([]Ses
 }
 
 func (s *AuthService) RevokeSession(ctx context.Context, id auth.Identity, sessionID string) error {
+	if err := requireHumanIdentity(id); err != nil {
+		return err
+	}
 	var found bool
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{

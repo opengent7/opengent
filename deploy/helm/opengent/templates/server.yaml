@@ -116,6 +116,14 @@ spec:
             {{- end }}
             {{- include "opengent.objectstoreEnv" . | nindent 12 }}
             {{- include "opengent.modelGatewayEnv" (dict "root" . "full" false) | nindent 12 }}
+            {{- with .Values.targets }}
+            - name: OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS
+              value: {{ (.blockPrivateTargets | default false) | toString | quote }}
+            {{- with .allowedPrivateTargets }}
+            - name: OPENGENT_TARGETS__ALLOWED_PRIVATE_TARGETS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
             {{- include "opengent.registryEnv" . | nindent 12 }}
             {{- include "opengent.runtimeEnv" . | nindent 12 }}
             {{- if include "opengent.redisEnabled" . }}

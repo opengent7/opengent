@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,19 +41,32 @@ type SSHInstallInput struct {
 
 type SSHDialer func(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error)
 
-func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
-	return dialSSHWithOptions(ctx, addr, cfg, false)
+type sshDialOptions struct {
+	blockLoopback       bool
+	blockPrivate        bool
+	allowedPrivateCIDRs []netip.Prefix
+	allowedPrivateHosts []string
 }
 
-func dialSSHWithOptions(ctx context.Context, addr string, cfg *ssh.ClientConfig, blockLoopback bool) (*ssh.Client, error) {
+func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	return dialSSHWithOptions(ctx, addr, cfg, sshDialOptions{})
+}
+
+func dialSSHWithOptions(ctx context.Context, addr string, cfg *ssh.ClientConfig, opts sshDialOptions) (*ssh.Client, error) {
 	// ssh.NewClientConn ignores ClientConfig.Timeout; bound TCP + banner/auth handshake manually.
 	if cfg.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.Timeout)
 		defer cancel()
 	}
-	// 连接前校验解析地址：拒绝云元数据、链路本地与 DNS 回环重绑定；生产模式下额外拒绝本机回环，允许私网地址。
-	d := egress.GuardedDialer{BlockLoopback: blockLoopback, BlockDNSLoopback: true}
+	// 连接前校验解析地址：拒绝云元数据、链路本地与 DNS 回环重绑定；生产模式下额外拒绝本机回环，可按平台配置拒绝私网。
+	d := egress.GuardedDialer{
+		BlockLoopback:       opts.blockLoopback,
+		BlockDNSLoopback:    true,
+		BlockPrivate:        opts.blockPrivate,
+		AllowedPrivateCIDRs: opts.allowedPrivateCIDRs,
+		AllowedPrivateHosts: opts.allowedPrivateHosts,
+	}
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
@@ -111,6 +125,9 @@ func (in *SSHInstallInput) validate() error {
 
 // 凭据加密暂存至安装结束；一次性注册令牌仅在内存中经 SSH stdin 传入，不落盘不进参数。
 func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (SSHInstallView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return SSHInstallView{}, err
+	}
 	if err := in.validate(); err != nil {
 		return SSHInstallView{}, err
 	}
@@ -261,7 +278,12 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 	dial := s.sshDial
 	if dial == nil {
 		dial = func(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
-			return dialSSHWithOptions(ctx, addr, cfg, s.blockLoopback)
+			return dialSSHWithOptions(ctx, addr, cfg, sshDialOptions{
+				blockLoopback:       s.blockLoopback,
+				blockPrivate:        s.blockPrivateTargets,
+				allowedPrivateCIDRs: s.allowedPrivateCIDRs,
+				allowedPrivateHosts: s.allowedPrivateHosts,
+			})
 		}
 	}
 	client, err := dial(ctx, net.JoinHostPort(in.Host, strconv.Itoa(in.Port)), cfg)

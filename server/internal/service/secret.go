@@ -32,8 +32,12 @@ func NewSecretService(s Store, rec *audit.Recorder, box *secret.Box) *SecretServ
 	return &SecretService{store: s, audit: rec, box: box}
 }
 
-// 信封加密用途绑定：密文仅能以同一租户与密钥 ID 解开。
+// 信封加密用途绑定：aad_version=0 绑定租户与密钥 ID；aad_version=1 额外绑定授权目标集合（D-150）。
 func secretPurpose(tenantID, id string) string { return "secret:" + tenantID + ":" + id }
+
+func secretPurposeBound(tenantID, id, boundDest string) string {
+	return "secret:" + tenantID + ":" + id + ":dest:" + boundDest
+}
 
 func sealSecret(box *secret.Box, tenantID, id, value string) ([]byte, error) {
 	enc, err := box.Seal([]byte(value), secretPurpose(tenantID, id))
@@ -41,6 +45,34 @@ func sealSecret(box *secret.Box, tenantID, id, value string) ([]byte, error) {
 		return nil, errs.Wrap(errs.CodeUnavailable, "secret storage is not configured", err)
 	}
 	return enc, err
+}
+
+func sealSecretForDestination(box *secret.Box, tenantID, id, value, boundDest string) ([]byte, int16, error) {
+	boundDest = strings.TrimSpace(boundDest)
+	if boundDest == "" || (box != nil && box.LegacyAADWrite()) {
+		enc, err := sealSecret(box, tenantID, id, value)
+		return enc, 0, err
+	}
+	enc, err := box.Seal([]byte(value), secretPurposeBound(tenantID, id, boundDest))
+	if errors.Is(err, secret.ErrNotConfigured) {
+		return nil, 0, errs.Wrap(errs.CodeUnavailable, "secret storage is not configured", err)
+	}
+	return enc, 1, err
+}
+
+func openSecretValue(box *secret.Box, tenantID, id string, valueEnc []byte, boundDest string, aadVersion int16) ([]byte, error) {
+	switch aadVersion {
+	case 0:
+		return box.Open(valueEnc, secretPurpose(tenantID, id))
+	case 1:
+		boundDest = strings.TrimSpace(boundDest)
+		if boundDest == "" {
+			return nil, fmt.Errorf("secret %s has aad_version=1 without bound_destination", id)
+		}
+		return box.Open(valueEnc, secretPurposeBound(tenantID, id, boundDest))
+	default:
+		return nil, fmt.Errorf("secret %s has unsupported aad_version %d", id, aadVersion)
+	}
 }
 
 type SecretInput struct {
@@ -484,11 +516,11 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
 		}
 		if in.Value != nil {
-			enc, err := sealSecret(s.box, a.tenantID, id, *in.Value)
+			enc, aadVer, err := sealSecretForDestination(s.box, a.tenantID, id, *in.Value, cur.BoundDestination)
 			if err != nil {
 				return err
 			}
-			arg.ValueEnc, arg.Last4, changed["value_rotated"] = enc, text(secret.Last4(*in.Value)), true
+			arg.ValueEnc, arg.Last4, arg.AadVersion, changed["value_rotated"] = enc, text(secret.Last4(*in.Value)), pgtype.Int2{Int16: aadVer, Valid: true}, true
 		}
 		r, err := q.UpdateSecret(ctx, arg)
 		if err != nil {
@@ -753,7 +785,7 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 			skipped = append(skipped, r.ID)
 			continue
 		}
-		value, err := box.Open(r.ValueEnc, secretPurpose(r.TenantID, r.ID))
+		value, err := openSecretValue(box, r.TenantID, r.ID, r.ValueEnc, r.BoundDestination, r.AadVersion)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("decrypt secret %s: %w", r.ID, err)
 		}

@@ -534,11 +534,21 @@ func TestLogoutRevokesSession(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(refresh)), http.StatusUnauthorized, "UNAUTHENTICATED")
 	if r := c.do(http.MethodPost, "/auth/logout", nil, cookie(refresh)); r.status != http.StatusNoContent {
-		t.Fatalf("repeated logout: %d", r.status)
+		t.Fatalf("repeated logout with revoked cookie: %d", r.status)
 	}
-	if r := c.do(http.MethodPost, "/auth/logout", nil); r.status != http.StatusNoContent {
-		t.Fatalf("logout without token: %d", r.status)
+	// AUTH-04: logout without any refresh token or valid Bearer session must return 401 UNAUTHENTICATED,
+	// preventing callers from mistaking a no-op for a revoked session.
+	expect(t, c.do(http.MethodPost, "/auth/logout", nil), http.StatusUnauthorized, "UNAUTHENTICATED")
+	expect(t, c.do(http.MethodPost, "/auth/logout", map[string]any{"refresh_token": "ogr_nonexistent_token_0000"}), http.StatusUnauthorized, "UNAUTHENTICATED")
+	// Valid Bearer-only logout revokes the session family immediately.
+	login2 := c.login("logout@example.com", "logout-password-1")
+	expect(t, login2, http.StatusOK, "")
+	access2, refresh2 := login2.str("access_token"), login2.refreshCookie()
+	if r := c.do(http.MethodPost, "/auth/logout", nil, bearer(access2)); r.status != http.StatusNoContent {
+		t.Fatalf("bearer-only logout: %d (%s)", r.status, r.raw())
 	}
+	expect(t, c.do(http.MethodGet, "/me", nil, bearer(access2)), http.StatusUnauthorized, "UNAUTHENTICATED")
+	expect(t, c.do(http.MethodPost, "/auth/refresh", nil, cookie(refresh2)), http.StatusUnauthorized, "UNAUTHENTICATED")
 }
 
 func TestAccountLockout(t *testing.T) {
@@ -664,11 +674,14 @@ func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
 	for range 5 {
 		expect(t, change("wrong-password"), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
 	}
+	// AUTH-03: ChangePassword failures trigger an isolated password-change throttle (429 + Retry-After),
+	// NOT global users.locked_until, so a stolen session cannot lock out password login.
 	r := change("change-password-12")
-	expect(t, r, http.StatusForbidden, "ACCOUNT_LOCKED")
+	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
 	if r.header.Get("Retry-After") == "" {
-		t.Fatal("locked response must carry Retry-After")
+		t.Fatal("throttled change-password response must carry Retry-After")
 	}
+	expect(t, c.login("change-lock@example.com", "change-password-12"), http.StatusOK, "")
 	if n := auditCount(t, "changeMyPassword", uid, "failure"); n != 5 {
 		t.Fatalf("changeMyPassword failure audits = %d, want 5", n)
 	}

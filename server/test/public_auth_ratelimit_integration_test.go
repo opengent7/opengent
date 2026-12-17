@@ -133,10 +133,7 @@ func TestPublicAuthRateLimitsAndAnonymousAuditProtection(t *testing.T) {
 	t.Run("logout and empty refresh rate limited per IP", func(t *testing.T) {
 		ipLogout := fromIP("198.51.100.161")
 		for range 3 {
-			r := c.do(http.MethodPost, "/auth/logout", nil, ipLogout)
-			if r.status != http.StatusNoContent {
-				t.Fatalf("expected 204 on logout, got %d (%s)", r.status, r.raw())
-			}
+			expect(t, c.do(http.MethodPost, "/auth/logout", nil, ipLogout), http.StatusUnauthorized, "UNAUTHENTICATED")
 		}
 		requireRateLimited(t, c.do(http.MethodPost, "/auth/logout", nil, ipLogout), "logout per-IP")
 

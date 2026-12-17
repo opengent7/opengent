@@ -651,7 +651,7 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 			if err != nil {
 				return errors.New("client_secret_unavailable")
 			}
-			plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+			plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 			if err != nil {
 				return errors.New("client_secret_decrypt_failed")
 			}

@@ -669,41 +669,263 @@ func canonicalWirePath(u *url.URL) (string, bool) {
 	return clean.EscapedPath(), true
 }
 
+func canonicalDestinationHost(u *url.URL) (string, bool) {
+	if u == nil || u.User != nil {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimRight(u.Hostname(), "."))
+	if host == "" {
+		return "", false
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	isDefaultPort := (scheme == "https" && port == "443") || (scheme == "http" && port == "80")
+	if port != "" && !isDefaultPort {
+		host += ":" + port
+	}
+	return host, true
+}
+
+// CredentialDestinationKey 返回规范化的凭据目标键（scheme://host[:port]+剥离末尾 /v1、/v1beta 的路径前缀）。
+// 用于 D-150 凭据目标绑定与跨目标校验；拒绝 userinfo、非规范转义与 ./.. 相对路径段。
+func CredentialDestinationKey(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
+		return "", false
+	}
+	p, ok := canonicalWirePath(u)
+	if !ok {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host, ok := canonicalDestinationHost(u)
+	if !ok {
+		return "", false
+	}
+	p = stripTrailingAPIVersion(p)
+	return scheme + "://" + host + p, true
+}
+
+// CatalogDestinationKey 对自定义 models_url 剥离末尾 /models 后再剥离 /v1、/v1beta，
+// 使同源同前缀的 /v1/models 与协议基址 /v1 对齐，同时拦截跨路径前缀（如共享代理的其他租户路径）。
+func CatalogDestinationKey(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" || u.User != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
+		return "", false
+	}
+	p, ok := canonicalWirePath(u)
+	if !ok {
+		return "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host, ok := canonicalDestinationHost(u)
+	if !ok {
+		return "", false
+	}
+	p = strings.TrimRight(p, "/")
+	if strings.HasSuffix(p, "/models") {
+		p = strings.TrimRight(strings.TrimSuffix(p, "/models"), "/")
+	}
+	p = stripTrailingAPIVersion(p)
+	return scheme + "://" + host + p, true
+}
+
+func stripTrailingAPIVersion(p string) string {
+	p = strings.TrimRight(p, "/")
+	for _, suffix := range []string{"/v1beta", "/v1"} {
+		if strings.HasSuffix(p, suffix) {
+			p = strings.TrimRight(strings.TrimSuffix(p, suffix), "/")
+			break
+		}
+	}
+	return p
+}
+
 // 同源且剥离末尾 /v1、/v1beta 后路径前缀完全一致，防复用凭据时跨主机或跨租户路径跳转。
 func SameOriginAndPrefix(a, b string) bool {
-	ua, err := url.Parse(strings.TrimSpace(a))
-	if err != nil || ua.Host == "" {
-		return false
+	ka, oka := CredentialDestinationKey(a)
+	kb, okb := CredentialDestinationKey(b)
+	return oka && okb && ka == kb
+}
+
+// LegacyModelProviderEffectiveURL 解析兼容单连接模型供应商的有效上游地址（空 base_url 时取官方默认地址）。
+func LegacyModelProviderEffectiveURL(providerType, baseURL string) string {
+	if raw := strings.TrimSpace(baseURL); raw != "" {
+		return raw
 	}
-	pa, ok := canonicalWirePath(ua)
+	if providerType == ModelProviderAnthropic {
+		return "https://api.anthropic.com"
+	}
+	return "https://api.openai.com/v1"
+}
+
+// PluginUsesInferenceOnManagement 标记推理密钥会被发送到管理端点的外部连接器（如 New API tokenName 校验）。
+func PluginUsesInferenceOnManagement(pluginKey string) bool {
+	return pluginKey == GatewayPluginNewAPI
+}
+
+// UpstreamDestinationKey 在 CredentialDestinationKey 基础上叠加云平台项目级路径隔离（如 Vertex GCPProjectID），
+// 防止同区域跨云项目/跨租户路径复用已存凭据。
+func UpstreamDestinationKey(raw, upstreamProvider string, cfg UpstreamCloudConfig) (string, bool) {
+	k, ok := CredentialDestinationKey(raw)
 	if !ok {
-		return false
+		return "", false
 	}
-	ub, err := url.Parse(strings.TrimSpace(b))
-	if err != nil || ub.Host == "" {
-		return false
+	if upstreamProvider == UpstreamVertex && strings.TrimSpace(cfg.GCPProjectID) != "" {
+		return k + "/projects/" + strings.TrimSpace(cfg.GCPProjectID), true
 	}
-	pb, ok := canonicalWirePath(ub)
-	if !ok {
-		return false
-	}
-	if !strings.EqualFold(ua.Scheme, ub.Scheme) {
-		return false
-	}
-	if BackendHostKey(a) != BackendHostKey(b) {
-		return false
-	}
-	stripVersion := func(p string) string {
-		p = strings.TrimRight(p, "/")
-		for _, suffix := range []string{"/v1beta", "/v1"} {
-			if strings.HasSuffix(p, suffix) {
-				p = strings.TrimRight(strings.TrimSuffix(p, suffix), "/")
-				break
-			}
+	return k, true
+}
+
+// NativeProviderDestinationKeys 计算自有供应商当前全部有效上游端点（含云配置、订阅/插件信任域与自定义 models_url）的规范目标键集合。
+func NativeProviderDestinationKeys(s SavedProviderURLSet, cloudCfg UpstreamCloudConfig) ([]string, bool) {
+	var keys []string
+	addKey := func(k string) {
+		if k != "" && !slices.Contains(keys, k) {
+			keys = append(keys, k)
 		}
-		return p
 	}
-	return stripVersion(pa) == stripVersion(pb)
+	if IsMagpiePluginProvider(s.UpstreamProvider) {
+		switch {
+		case strings.TrimSpace(cloudCfg.PluginID) != "":
+			addKey("magpie-plugin:" + strings.TrimSpace(cloudCfg.PluginID))
+		case strings.TrimSpace(cloudCfg.PluginSpec) != "":
+			addKey("magpie-plugin-spec:" + strings.TrimSpace(cloudCfg.PluginSpec))
+		default:
+			return nil, false
+		}
+		for _, proto := range []string{GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic, GatewayProtocolGemini} {
+			eff, ok := ResolveNativeProviderURLWithGemini(
+				s.UpstreamProvider, cloudCfg, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL, proto,
+			)
+			if !ok {
+				continue
+			}
+			raw := strings.TrimSpace(eff.Raw)
+			if raw == "" || raw == MagpiePluginSentinelBaseURL {
+				continue
+			}
+			k, valid := CredentialDestinationKey(raw)
+			if !valid {
+				return nil, false
+			}
+			addKey(k)
+		}
+		if rawModels := strings.TrimSpace(s.ModelsURL); rawModels != "" && rawModels != MagpiePluginSentinelBaseURL {
+			k, valid := CatalogDestinationKey(rawModels)
+			if !valid {
+				return nil, false
+			}
+			addKey(k)
+		}
+		slices.Sort(keys)
+		return keys, true
+	}
+	if IsSubscriptionUpstreamProvider(s.UpstreamProvider) {
+		return []string{"subscription:" + s.UpstreamProvider}, true
+	}
+	for _, proto := range []string{GatewayProtocolChat, GatewayProtocolResponses, GatewayProtocolAnthropic, GatewayProtocolGemini} {
+		eff, ok := ResolveNativeProviderURLWithGemini(
+			s.UpstreamProvider, cloudCfg, s.UpstreamBaseURL, s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL, proto,
+		)
+		if !ok || strings.TrimSpace(eff.Raw) == "" {
+			continue
+		}
+		k, valid := UpstreamDestinationKey(eff.Raw, s.UpstreamProvider, cloudCfg)
+		if !valid {
+			return nil, false
+		}
+		addKey(k)
+	}
+	if rawModels := strings.TrimSpace(s.ModelsURL); rawModels != "" {
+		k, valid := CatalogDestinationKey(rawModels)
+		if !valid {
+			return nil, false
+		}
+		if s.UpstreamProvider == UpstreamVertex && strings.TrimSpace(cloudCfg.GCPProjectID) != "" {
+			k += "/projects/" + strings.TrimSpace(cloudCfg.GCPProjectID)
+		}
+		addKey(k)
+	}
+	if len(keys) == 0 {
+		return nil, false
+	}
+	slices.Sort(keys)
+	return keys, true
+}
+
+func SerializeBoundDestinations(keys []string) string {
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k != "" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, "\n")
+}
+
+func ParseBoundDestinations(bound string) []string {
+	if strings.TrimSpace(bound) == "" {
+		return nil
+	}
+	parts := strings.Split(bound, "\n")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// AuthorizeCredentialDestinations 仅当新目标集合非空且全部落入原已授权目标集合内时返回 true（fail-closed）。
+func AuthorizeCredentialDestinations(oldKeys, newKeys []string) bool {
+	if len(oldKeys) == 0 || len(newKeys) == 0 {
+		return false
+	}
+	for _, nk := range newKeys {
+		if nk == "" || !slices.Contains(oldKeys, nk) {
+			return false
+		}
+	}
+	return true
+}
+
+// BoundDestinationAllowsKey 校验已持久化绑定目标是否放行给定目标键；空 bound 表示未绑定的历史旧行。
+func BoundDestinationAllowsKey(bound, targetKey string) bool {
+	if strings.TrimSpace(bound) == "" {
+		return true
+	}
+	targetKey = strings.TrimSpace(targetKey)
+	if targetKey == "" {
+		return false
+	}
+	return slices.Contains(ParseBoundDestinations(bound), targetKey)
+}
+
+// BoundDestinationAllowsURL 校验已持久化绑定目标是否放行给定 URL；空 bound 表示未绑定的历史旧行。
+func BoundDestinationAllowsURL(bound, targetRaw string, isCatalog bool) bool {
+	if strings.TrimSpace(bound) == "" {
+		return true
+	}
+	var (
+		key string
+		ok  bool
+	)
+	if isCatalog {
+		key, ok = CatalogDestinationKey(targetRaw)
+	} else {
+		key, ok = CredentialDestinationKey(targetRaw)
+	}
+	if !ok {
+		return false
+	}
+	return slices.Contains(ParseBoundDestinations(bound), key)
 }
 
 type SavedProviderURLSet struct {

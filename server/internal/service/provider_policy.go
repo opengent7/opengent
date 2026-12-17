@@ -136,6 +136,9 @@ func (s *ProviderPolicyService) GetPlatformProviderPolicy(ctx context.Context) (
 }
 
 func (s *ProviderPolicyService) UpdatePlatformProviderPolicy(ctx context.Context, in UpdatePlatformProviderPolicyInput) (domain.PlatformProviderPolicy, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return domain.PlatformProviderPolicy{}, err
+	}
 	id, ok := auth.FromContext(ctx)
 	if !ok {
 		return domain.PlatformProviderPolicy{}, errs.New(errs.CodeUnauthenticated, "authentication required")

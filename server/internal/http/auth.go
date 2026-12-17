@@ -28,13 +28,21 @@ var sessionOnlyOperations = map[string]bool{
 	"ListMySessions": true, "ListMyAPITokens": true,
 	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
 	"RevokeMySession": true, "CreateNativeAuthorization": true, "ConnectInstance": true,
-	"RevokeInstanceSessions": true,
-	"CreateServiceAccount":   true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
+	"RevokeInstanceSessions": true, "TransferInstance": true,
+	"CreateServiceAccount": true, "UpdateServiceAccount": true, "CreateServiceAccountKey": true,
 	"RevokeServiceAccountKey": true, "CreateBreakGlassGrant": true, "ApproveBreakGlassGrant": true,
 	"DenyBreakGlassGrant": true, "RevokeBreakGlassGrant": true, "ConnectBreakGlassGrant": true,
 	"CreateTenant": true, "DeleteTenant": true, "UpdatePlan": true,
+	"ApproveSignupRequest": true, "RejectSignupRequest": true,
 	"UpdateSystemSettings": true, "UpdateSecretEnvSettings": true, "UpdateInstanceLogSettings": true,
-	"UpdateTenantMember": true, "PutTenantSSO": true, "TestTenantSSO": true, "SetTenantSecurityPolicy": true,
+	"UpdateModelGatewaySettings": true, "UpdatePlatformProviderPolicy": true,
+	"UpdateAgentPackageSettings": true, "UpdateImageBuildSettings": true, "UpdateRelaySettings": true,
+	"UpdateRuntimeRegistrationSettings": true, "UpdateSandboxDriverSettings": true,
+	"UpdateSandboxInstanceSettings": true, "UpdateDesktopReleasePolicy": true,
+	"InviteTenantMember": true, "UpdateTenantMember": true, "DisableTenantMember": true, "RevokeInvitation": true,
+	"PutTenantSSO": true, "TestTenantSSO": true, "SetTenantSecurityPolicy": true,
+	"CreateTenantDomain": true, "UpdateTenantDomain": true, "VerifyTenantDomain": true, "DeleteTenantDomain": true,
+	"CreateSSHInstall":    true,
 	"CreateMcpConnection": true, "OpenInstanceIde": true,
 	"CreateGatewayTicket": true, "OpenInstancePreview": true, "CreateInstanceShare": true,
 }
@@ -46,6 +54,18 @@ type RateLimiter interface {
 func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 		if ops[operationID].public {
+			// Logout 为公开接口，但客户端可能仅携带 Bearer 会话令牌登出（AUTH-04）：尽力解析有效登录会话供吊销会话族。
+			if operationID == "Logout" && authn != nil {
+				return func(c *gin.Context, req any) (any, error) {
+					if token, ok := bearerToken(c.GetHeader("Authorization")); ok {
+						if id, err := authn.Authenticate(c.Request.Context(), token); err == nil && id.TokenID == "" && id.SessionID != "" {
+							ctx := auth.WithIdentity(c.Request.Context(), id)
+							c.Request = c.Request.WithContext(logx.With(ctx, slog.String("user_id", id.UserID)))
+						}
+					}
+					return next(c, req)
+				}
+			}
 			return next
 		}
 		return func(c *gin.Context, req any) (any, error) {

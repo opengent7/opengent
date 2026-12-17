@@ -202,6 +202,7 @@
     },
     "baseUrlHelp": "Leave empty for the official endpoint, or enter a compatible gateway.",
     "apiKeyHelp": "Stored as a tenant secret; write-only.",
+    "rebindKeyRequired": "Upstream destination changed — enter a new API key or select an unbound secret so the existing write-only key is not sent to a different host.",
     "keySource": {
       "label": "API key source",
       "inline": "Enter key",

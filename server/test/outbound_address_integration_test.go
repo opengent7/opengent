@@ -179,6 +179,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 	setBaseURL := func(u string) {
 		t.Helper()
 		execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_providers SET base_url = $3 WHERE tenant_id = $1 AND id = $2`, w.tenantA, providerID, u)
+		syncLegacyProviderSecretBindingForTest(t, w.tenantA, providerID)
 	}
 	if code, _ := call(); code != http.StatusOK || hits.Load() != 1 {
 		t.Fatalf("loopback provider: %d, upstream hits %d", code, hits.Load())

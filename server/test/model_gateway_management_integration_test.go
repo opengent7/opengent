@@ -96,6 +96,8 @@ func TestModelGatewayManagementReads(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, napiID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, s2aID)
 
 	r = c.do(http.MethodGet, "/model-gateway/providers/"+s2aID+"/capabilities", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")

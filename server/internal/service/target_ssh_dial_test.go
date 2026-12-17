@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/opengent7/opengent/server/internal/egress"
 )
 
 func TestDialSSHInterruptsSilentHandshake(t *testing.T) {
@@ -157,5 +159,20 @@ func TestDialSSHSuccessDetachesHandshakeCancellation(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("SSH server did not stop")
+	}
+}
+
+func TestDialSSHWithOptionsBlockPrivate(t *testing.T) {
+	cfg := &ssh.ClientConfig{
+		User:            "test",
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error { return nil },
+		Timeout:         time.Second,
+	}
+	_, err := dialSSHWithOptions(context.Background(), "10.255.255.1:22", cfg, sshDialOptions{
+		blockLoopback: true,
+		blockPrivate:  true,
+	})
+	if !errors.Is(err, egress.ErrForbiddenDestination) {
+		t.Fatalf("dialSSHWithOptions(blockPrivate=true) err = %v, want ErrForbiddenDestination", err)
 	}
 }

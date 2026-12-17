@@ -215,6 +215,7 @@ type ResolvedUpstreamURL struct {
 	AuthHeader       string
 	UpstreamProvider string
 	CloudConfig      domain.UpstreamCloudConfig
+	PluginDefaultURL bool
 }
 
 type ModelRouteResolver interface {
@@ -233,6 +234,7 @@ type ModelRoute struct {
 	MemberIndexes         []int
 	BaseURLs              map[string]*url.URL
 	ProviderURLs          map[string]map[wire.Protocol]ResolvedUpstreamURL
+	ProviderUpdatedAt     map[string]time.Time
 	AffinityMode          string
 	SinkMode              string
 	FirstTokenTimeoutSec  int32
@@ -938,15 +940,23 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		defer func() { clear(respCapture.buf) }()
 	}
 	out := state.DispatchWithOptions(r.Context(), ordered, dispatchOpts, func(ctx context.Context, c route.Candidate, firstTokenTimeout time.Duration) (bool, error) {
-		cred, err := g.Routes.ModelCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID)
+		cred, err := g.loadProbeCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID, rt.ProviderUpdatedAt[c.ProviderID])
 		switch {
 		case errors.Is(err, ErrCredentialDenied):
-			// 凭据已被停用时切下一个候选；先前尝试仍保留为 FinalAttempt 供终态事件计费。
+			// 凭据已被停用或并发改址版本不匹配时切下一个候选；先前尝试仍保留为 FinalAttempt 供终态事件计费。
 			return false, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		case err != nil:
 			p.Logger.ErrorContext(ctx, "load model gateway credential", "tenant_id", caller.TenantID,
 				"provider_id", c.ProviderID, "account_id", c.AccountID, "error", err)
 			return false, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
+		}
+		plugin := g.Plugins[c.PluginKey]
+		upstreamProtocol, direct := candidateProtocol(plugin, c.Conversion, proto, c.Protocol)
+		resolved, _ := rt.upstreamURL(c.ProviderID, upstreamProtocol)
+		if !credentialAllowedForUpstream(cred, resolved) {
+			p.Logger.ErrorContext(ctx, "model gateway credential destination mismatch", "tenant_id", caller.TenantID,
+				"provider_id", c.ProviderID, "account_id", c.AccountID)
+			return false, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		}
 		// 首字节前切换时先关闭上次尝试并落库其用量，避免终态事件覆盖导致漏计。
 		if prev := rec.gateway.FinalAttempt; prev != nil {
@@ -986,14 +996,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		called, lastCalled = called+1, c
 		sent := time.Now()
 		lastSent = sent
-		plugin := g.Plugins[c.PluginKey]
-		upstreamProtocol, direct := candidateProtocol(plugin, c.Conversion, proto, c.Protocol)
 		if c.Conversion == domain.GatewayConversionBackend && !direct {
 			p.Logger.DebugContext(ctx, "external connector does not support client protocol; falling back to OpenGent conversion",
 				"plugin_key", c.PluginKey, "provider_id", c.ProviderID, "client_protocol", string(proto),
 				"backend_protocol", string(c.Protocol))
 		}
-		resolved, _ := rt.upstreamURL(c.ProviderID, upstreamProtocol)
 		if c.PluginKey == native.PluginKey && resolved.AuthHeader != "" {
 			cred.Header = resolved.AuthHeader
 		}
@@ -1041,10 +1048,15 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		var onCredRefresh func(context.Context, []byte)
 		if domain.IsMagpiePluginProvider(resolved.UpstreamProvider) && g.CredentialUpdater != nil && c.AccountID != "" {
 			tid, pid, aid := caller.TenantID, c.ProviderID, c.AccountID
+			cas := AccountCredentialCAS{
+				SecretID:         cred.SecretID,
+				BoundDestination: cred.BoundDestination,
+				SecretUpdatedAt:  cred.SecretUpdatedAt,
+			}
 			updater := g.CredentialUpdater
 			onCredRefresh = func(rctx context.Context, updated []byte) {
 				defer clear(updated)
-				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, updated); uerr != nil {
+				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, cas, updated); uerr != nil {
 					p.Logger.WarnContext(rctx, "persist refreshed magpie plugin credential failed",
 						"tenant_id", tid, "provider_id", pid, "account_id", aid, "error", uerr)
 				}

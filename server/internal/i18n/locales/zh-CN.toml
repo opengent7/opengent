@@ -249,6 +249,8 @@ other = "上游当前不支持或未启用设备码登录，可改用浏览器�
 other = "上游订阅账户授权已失效或被吊销，请重新登录恢复"
 [error.SESSION_CHANGED]
 other = "当前浏览器的登录会话已切换为其他登录，请刷新页面以同步当前账号"
+[error.CREDENTIAL_REBIND_REQUIRED]
+other = "已保存的凭据不能跨目标复用；改指向新后端地址时请重新提供凭据，或先确认清空旧凭据"
 
 [mail.sso_verification.subject]
 other = "验证 OpenGent 单点登录身份"

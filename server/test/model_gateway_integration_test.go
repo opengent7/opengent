@@ -99,10 +99,23 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 	if r.str("management_key_last4") != "" || r.str("management_base_url") != "" || r.str("inference_key_last4") != "1111" {
 		t.Fatalf("remove management: %v", r.body)
 	}
-	r = c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"inference_base_url": "https://cpa-new.example.com/v1"}, bearer(w.adminA), h)
+	// D-150: cross-host external inference_base_url change without rotating inference_api_key must fail with 409 CREDENTIAL_REBIND_REQUIRED.
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"inference_base_url": "https://cpa-new.example.com/v1"}, bearer(w.adminA), h),
+		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+	// Same-origin /v1 path adjustment preserves inference_api_key without re-entry.
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"inference_base_url": "https://cpa.example.com/v1"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	if r.str("inference_base_url") != "https://cpa-new.example.com/v1" || r.str("inference_key_last4") != "1111" {
-		t.Fatalf("update external inference_base_url without rotating key: %v", r.body)
+	if r.str("inference_base_url") != "https://cpa.example.com/v1" || r.str("inference_key_last4") != "1111" {
+		t.Fatalf("same-origin external inference_base_url update: %v", r.body)
+	}
+	// Cross-host external inference_base_url update with a fresh inference_api_key succeeds and rotates last4.
+	r = c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{
+		"inference_base_url": "https://cpa-new.example.com/v1",
+		"inference_api_key":  "sk-cpa-inf-rotated-5555",
+	}, bearer(w.adminA), h)
+	expect(t, r, http.StatusOK, "")
+	if r.str("inference_base_url") != "https://cpa-new.example.com/v1" || r.str("inference_key_last4") != "5555" {
+		t.Fatalf("cross-host external inference_base_url update with new key: %v", r.body)
 	}
 
 	acct := map[string]any{"account_label": "研发主 Key", "auth_kind": "api_key", "api_key": upstreamKey}
@@ -206,7 +219,7 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 		count int
 	}{
 		"createModelGatewayProvider": {extID, 1},
-		"updateModelGatewayProvider": {extID, 2},
+		"updateModelGatewayProvider": {extID, 3},
 		"createModelGatewayAccount":  {acctID, 1},
 		"updateModelGatewayAccount":  {acctID, 4},
 	} {
@@ -293,21 +306,30 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	if ms := r.body["members"].([]any); len(ms) != 2 || ms[0].(map[string]any)["provider_id"] != pA || ms[0].(map[string]any)["plugin_key"] != "opengent" {
 		t.Fatalf("revision 1 must keep its snapshot: %v", r.body)
 	}
-	// Magpie-aligned Base URL editing (D-136): updating Base URL on a provider referenced by a published
-	// route group succeeds directly and preserves saved accounts/credentials.
-	expect(t, c.do(http.MethodPost, "/model-gateway/providers/"+pA+"/accounts", map[string]any{
+	// D-150: updating Base URL on a referenced provider requires atomic key replacement when crossing destinations,
+	// while preserving account IDs, labels, limits, and route references (same-origin path tweaks stay frictionless).
+	rAcct := c.do(http.MethodPost, "/model-gateway/providers/"+pA+"/accounts", map[string]any{
 		"account_label": "primary-key", "auth_kind": "api_key", "api_key": "sk-ant-PRIMARY-KEEP-1234",
-	}, bearer(w.adminA), h), http.StatusCreated, "")
-	rURLUpdate := c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com"}, bearer(w.adminA), h)
+	}, bearer(w.adminA), h)
+	expect(t, rAcct, http.StatusCreated, "")
+	pAAcctID := rAcct.str("id")
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com"}, bearer(w.adminA), h),
+		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+	rURLUpdate := c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{
+		"upstream_base_url": "https://other.example.com",
+		"account_keys":      []map[string]any{{"account_id": pAAcctID, "api_key": "sk-ant-REBOUND-5678"}},
+	}, bearer(w.adminA), h)
 	expect(t, rURLUpdate, http.StatusOK, "")
 	if rURLUpdate.str("upstream_base_url") != "https://other.example.com" {
 		t.Fatalf("updated upstream_base_url = %q, want https://other.example.com", rURLUpdate.str("upstream_base_url"))
 	}
 	acctsAfterURLUpdate := c.do(http.MethodGet, "/model-gateway/providers/"+pA+"/accounts", nil, bearer(w.adminA), h)
 	expect(t, acctsAfterURLUpdate, http.StatusOK, "")
-	if len(items(acctsAfterURLUpdate)) != 1 || items(acctsAfterURLUpdate)[0]["credential_last4"] != "1234" {
-		t.Fatalf("updating Base URL on referenced provider must preserve saved accounts, got %v", acctsAfterURLUpdate.body)
+	if len(items(acctsAfterURLUpdate)) != 1 || items(acctsAfterURLUpdate)[0]["id"] != pAAcctID || items(acctsAfterURLUpdate)[0]["credential_last4"] != "5678" {
+		t.Fatalf("updating Base URL with account_keys must preserve account ID and rotate key, got %v", acctsAfterURLUpdate.body)
 	}
+	// Same-origin /v1 tweak keeps rotated key without re-entering credentials.
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com/v1"}, bearer(w.adminA), h), http.StatusOK, "")
 
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pB, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
 	r = c.do(http.MethodPost, "/model-route-groups/"+gid+":publish", map[string]any{"expected_version": 3}, bearer(w.adminA), h)
@@ -361,7 +383,7 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pDetachA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 
 	wm := func(p string, weight int) map[string]any { m := member(p); m["weight"] = weight; return m }
-	expect(t, c.do(http.MethodPost, "/model-route-groups", map[string]any{"name": "w", "model_slug": "w", "strategy": "smart"}, bearer(w.adminA), h),
+	expect(t, c.do(http.MethodPost, "/model-route-groups", map[string]any{"name": "w", "model_slug": "w", "strategy": "bogus"}, bearer(w.adminA), h),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPost, "/model-route-groups", map[string]any{
 		"name": "w", "model_slug": "w", "strategy": "weighted", "members": []any{wm(pB, 101)},

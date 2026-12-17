@@ -118,6 +118,7 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		if err != nil {
 			return err
 		}
+		box.SetLegacyAADWrite(cfg.Secrets.LegacyAADWrite)
 		if !box.Configured() {
 			return errors.New("the credential proxy requires secrets.master_key")
 		}
@@ -508,6 +509,7 @@ func NewCredentialProxy(cfg *config.Gateway, db *store.Store, ca *pki.CA, clk cl
 	if err != nil {
 		return nil, err
 	}
+	box.SetLegacyAADWrite(cfg.Secrets.LegacyAADWrite)
 	if !box.Configured() {
 		return nil, errors.New("the credential proxy requires secrets.master_key")
 	}

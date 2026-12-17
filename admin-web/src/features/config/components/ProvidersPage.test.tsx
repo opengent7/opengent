@@ -248,7 +248,7 @@ describe("config/ProvidersPage legacy notices", () => {
     expect(await screen.findByText(i18n.t("visibilitySwitches:providerTests.title"))).toBeVisible();
   });
 
-  it("allows editing type and base_url on a legacy provider without re-entering API key", async () => {
+  it("requires a fresh API key when changing legacy provider destination, while allowing same-origin path tweaks (D-150)", async () => {
     const user = userEvent.setup();
     accessRef.current = tenantAdminAccess;
     vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
@@ -275,7 +275,13 @@ describe("config/ProvidersPage legacy notices", () => {
     await user.clear(urlInput);
     await user.type(urlInput, "https://relay.example.com/anthropic");
 
-    await user.click(dialog.getByRole("button", { name: "保存" }));
+    const saveBtn = dialog.getByRole("button", { name: "保存" });
+    expect(saveBtn).toBeDisabled();
+    expect(dialog.getByText(/目标后端地址已变更/)).toBeInTheDocument();
+
+    await user.type(dialog.getByLabelText("API Key"), "sk-new-relay-key-9999");
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0]).toEqual({
       headers: { "X-OpenGent-Tenant": "acme" },
@@ -283,7 +289,7 @@ describe("config/ProvidersPage legacy notices", () => {
       body: expect.objectContaining({
         type: "anthropic",
         base_url: "https://relay.example.com/anthropic",
-        api_key: undefined,
+        api_key: "sk-new-relay-key-9999",
       }),
     });
   });

@@ -1924,6 +1924,8 @@ type Secret struct {
 	Purpose           string
 	ValueVersion      int64
 	ProjectRefID      pgtype.Text
+	BoundDestination  string
+	AadVersion        int16
 }
 
 type ServiceAccount struct {

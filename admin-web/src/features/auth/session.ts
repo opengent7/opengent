@@ -374,22 +374,27 @@ export async function getOIDCVerificationInfo(
 
 export async function signOut(): Promise<void> {
   const expectedSid = currentSessionId();
+  const logoutAccessToken = api.session.accessToken;
   markLocallyLoggedOut();
   broadcastAuthEvent({ type: "logged_out" });
   beginAuthTransition();
   try {
     await runSerializedCookieOp(async (cookieHeaders) => {
       api.session.accessToken = undefined;
+      const headers: Record<string, string> = { ...cookieHeaders };
+      if (logoutAccessToken) {
+        headers.Authorization = `Bearer ${logoutAccessToken}`;
+      }
       try {
         await api.auth.logout({
           body: expectedSid ? { expected_sid: expectedSid } : {},
-          ...(cookieHeaders ? { headers: cookieHeaders } : {}),
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
         });
       } catch (err: unknown) {
         if (
           err instanceof OpenGentApiError &&
-          err.status === 409 &&
-          err.code === "SESSION_CHANGED"
+          ((err.status === 409 && err.code === "SESSION_CHANGED") ||
+            (err.status === 401 && err.code === "UNAUTHENTICATED"))
         ) {
           return;
         }

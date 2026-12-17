@@ -219,10 +219,15 @@ func (s *ModelGatewayService) ListUpstreamModels(ctx context.Context, id string)
 	return out, nil
 }
 
+type transientProbeCleared struct {
+	base, chat, responses, anthropic, gemini, models bool
+}
+
 func (s *ModelGatewayService) prepareTransientProbe(
 	ctx context.Context, providerID, apiKey string,
 	upstreamProvider *string, upstreamConfig *domain.UpstreamCloudConfig,
 	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL *string,
+	cleared transientProbeCleared,
 	baseAPI, authHeader string, cost int, nativeErrMsg string, requireFetchModels bool,
 	extraCheck func() error,
 ) (store.Scope, ModelProbeClient, error) {
@@ -295,8 +300,14 @@ func (s *ModelGatewayService) prepareTransientProbe(
 			if prov.Status != domain.GatewayStatusActive {
 				return errs.New(errs.CodeInvalidState, "the provider is disabled; enable it or provide a transient api_key")
 			}
+			// D-150: 无论交互会话还是 API Token，复用已存只写凭据执行探测均须严格受限于原已授权目标集合。
 			if reqUp != "" && reqUp != prov.UpstreamProvider {
-				return invalidArgument("upstream_provider", errors.New("cannot override upstream_provider while reusing saved credentials; provide a transient api_key"))
+				return errs.New(errs.CodeCredentialRebindRequired, "cannot override upstream_provider while reusing saved credentials; provide a transient api_key").
+					WithDetails(map[string]any{"fields": []string{"api_key"}, "reason": "destination_changed"})
+			}
+			if !probeDestinationAuthorized(prov, upstreamConfig, baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL, cleared) {
+				return errs.New(errs.CodeCredentialRebindRequired, "probing a different backend destination with saved credentials is not allowed; provide a transient api_key").
+					WithDetails(map[string]any{"fields": []string{"api_key"}, "reason": "destination_changed"})
 			}
 		}
 		return nil
@@ -316,6 +327,10 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 		ctx, req.ProviderID, req.APIKey,
 		&req.UpstreamProvider, &req.UpstreamConfig,
 		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.GeminiBaseURL, &req.ModelsURL,
+		transientProbeCleared{
+			base: req.BaseURLCleared, chat: req.ChatBaseURLCleared, responses: req.ResponsesBaseURLCleared,
+			anthropic: req.AnthropicBaseURLCleared, gemini: req.GeminiBaseURLCleared, models: req.ModelsURLCleared,
+		},
 		req.BaseAPI, req.AuthHeader, cost,
 		"protocol detection is only supported for opengent native providers", false,
 		func() error {
@@ -363,6 +378,10 @@ func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gatew
 		ctx, req.ProviderID, req.APIKey,
 		&req.UpstreamProvider, &req.UpstreamConfig,
 		&req.BaseURL, &req.ChatBaseURL, &req.ResponsesBaseURL, &req.AnthropicBaseURL, &req.GeminiBaseURL, &req.ModelsURL,
+		transientProbeCleared{
+			base: req.BaseURLCleared, chat: req.ChatBaseURLCleared, responses: req.ResponsesBaseURLCleared,
+			anthropic: req.AnthropicBaseURLCleared, gemini: req.GeminiBaseURLCleared, models: req.ModelsURLCleared,
+		},
 		req.BaseAPI, req.AuthHeader, 1,
 		"transient model fetch is only supported for opengent native providers", true, nil,
 	)
@@ -433,6 +452,95 @@ func savedProviderURLSet(p sqlc.ModelGatewayProvider) domain.SavedProviderURLSet
 		GeminiBaseURL:    p.GeminiBaseUrl,
 		ModelsURL:        p.ModelsUrl,
 	}
+}
+
+func probeDestinationAuthorized(
+	prov sqlc.ModelGatewayProvider,
+	upstreamConfig *domain.UpstreamCloudConfig,
+	baseURL, chatURL, responsesURL, anthropicURL, geminiURL, modelsURL *string,
+	cleared transientProbeCleared,
+) bool {
+	savedDests, savedOK := nativeProviderDestinations(prov)
+	if !savedOK {
+		return false
+	}
+	curCloud, _ := domain.ParseUpstreamCloudConfig(prov.UpstreamConfig)
+	mergedCloud := curCloud
+	if upstreamConfig != nil && !upstreamConfig.IsEmpty() {
+		mergedCloud = *upstreamConfig
+	}
+	mergeField := func(req *string, orig string, isCleared bool) string {
+		if req != nil && strings.TrimSpace(*req) != "" {
+			return strings.TrimSpace(*req)
+		}
+		if isCleared {
+			return ""
+		}
+		return orig
+	}
+	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic || cleared.gemini
+	effBase := mergeField(baseURL, prov.UpstreamBaseUrl, cleared.base || anyProtoCleared)
+	effChat := mergeField(chatURL, prov.ChatBaseUrl, cleared.chat)
+	effResp := mergeField(responsesURL, prov.ResponsesBaseUrl, cleared.responses)
+	effAnth := mergeField(anthropicURL, prov.AnthropicBaseUrl, cleared.anthropic)
+	effGem := mergeField(geminiURL, prov.GeminiBaseUrl, cleared.gemini)
+	effModels := mergeField(modelsURL, prov.ModelsUrl, cleared.models)
+
+	var proposed []string
+	addDest := func(raw string, isCatalog bool) bool {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return true
+		}
+		var (
+			k  string
+			ok bool
+		)
+		if isCatalog {
+			k, ok = domain.CatalogDestinationKey(raw)
+			if ok && prov.UpstreamProvider == domain.UpstreamVertex && strings.TrimSpace(mergedCloud.GCPProjectID) != "" {
+				k += "/projects/" + strings.TrimSpace(mergedCloud.GCPProjectID)
+			}
+		} else {
+			k, ok = domain.UpstreamDestinationKey(raw, prov.UpstreamProvider, mergedCloud)
+		}
+		if !ok {
+			return false
+		}
+		if !slices.Contains(proposed, k) {
+			proposed = append(proposed, k)
+		}
+		return true
+	}
+	// 逐个校验显式与合并后的 URL（包括 base_url 推导路径、按协议 URL 与自定义 models_url）。
+	for _, raw := range []string{effBase, effChat, effResp, effAnth, effGem} {
+		if !addDest(raw, false) {
+			return false
+		}
+	}
+	if !addDest(effModels, true) {
+		return false
+	}
+	// 同时校验合并后整体规格的最终有效目标（捕获清空全部 URL 后回落至官方/云默认端点的场景）。
+	effSet := domain.SavedProviderURLSet{
+		UpstreamProvider: prov.UpstreamProvider,
+		UpstreamBaseURL:  effBase,
+		ChatBaseURL:      effChat,
+		ResponsesBaseURL: effResp,
+		AnthropicBaseURL: effAnth,
+		GeminiBaseURL:    effGem,
+		ModelsURL:        effModels,
+	}
+	if specDests, ok := domain.NativeProviderDestinationKeys(effSet, mergedCloud); ok {
+		for _, k := range specDests {
+			if !slices.Contains(proposed, k) {
+				proposed = append(proposed, k)
+			}
+		}
+	} else if len(proposed) == 0 {
+		return false
+	}
+	return domain.AuthorizeCredentialDestinations(savedDests, proposed)
 }
 
 func (s *ModelGatewayService) beforeGatewayCall(ctx context.Context, id string) (string, store.Scope, sqlc.ModelGatewayProvider, error) {

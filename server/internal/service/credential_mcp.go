@@ -398,7 +398,7 @@ func (s *CredentialService) resolveMCPHeadersForProject(ctx context.Context, q *
 		if !usable {
 			return nil, gateway.ErrCredentialDenied
 		}
-		plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+		plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 		if err != nil {
 			return nil, fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
 		}
@@ -424,7 +424,7 @@ func (s *CredentialService) resolveMCPHeadersForScope(ctx context.Context, q *sq
 		if !ok || !referencedSecretAllowed(sec, scope, projectID) {
 			return nil, gateway.ErrMCPMissingSecret
 		}
-		plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+		plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 		if err != nil {
 			return nil, fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
 		}
@@ -481,7 +481,7 @@ func (s *CredentialService) resolveOptionalSecretForProject(ctx context.Context,
 	if !usable {
 		return "", gateway.ErrCredentialDenied
 	}
-	plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+	plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 	if err != nil {
 		return "", fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
 	}
@@ -502,7 +502,7 @@ func (s *CredentialService) resolveOptionalSecretForScope(ctx context.Context, q
 		}
 		return "", err
 	}
-	plain, err := s.box.Open(sec.ValueEnc, secretPurpose(sec.TenantID, sec.ID))
+	plain, err := openSecretValue(s.box, sec.TenantID, sec.ID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 	if err != nil {
 		return "", fmt.Errorf("decrypt mcp secret %s: %w", sec.ID, err)
 	}

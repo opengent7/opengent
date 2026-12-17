@@ -141,19 +141,20 @@ func (s *ModelGatewayService) SetInstanceSyncer(syncer CapabilitySyncer) { s.ins
 
 func gatewaySecretName(ownerID, purpose string) string { return ownerID + "." + purpose }
 
-func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value string) (string, error) {
-	return s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, ownerID, purpose, value, secret.Last4(value))
+func (s *ModelGatewayService) newGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value, boundDest string) (string, error) {
+	return s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, ownerID, purpose, value, secret.Last4(value), boundDest)
 }
 
-func (s *ModelGatewayService) newGatewaySecretWithLast4(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value, last4 string) (string, error) {
+func (s *ModelGatewayService) newGatewaySecretWithLast4(ctx context.Context, q *sqlc.Queries, tenantID, userID, ownerID, purpose, value, last4, boundDest string) (string, error) {
 	id := ids.New(ids.Secret)
-	enc, err := sealSecret(s.box, tenantID, id, value)
+	enc, aadVer, err := sealSecretForDestination(s.box, tenantID, id, value, boundDest)
 	if err != nil {
 		return "", fmt.Errorf("seal model gateway secret %s: %w", id, err)
 	}
 	if _, err := q.CreateModelGatewaySecret(ctx, sqlc.CreateModelGatewaySecretParams{
 		ID: id, TenantID: tenantID, Name: gatewaySecretName(ownerID, purpose), Description: "managed by the model gateway",
 		ValueEnc: enc, Last4: last4, CreatedBy: pgtype.Text{String: userID, Valid: userID != ""}, Purpose: purpose,
+		BoundDestination: boundDest, AadVersion: aadVer,
 	}); err != nil {
 		return "", fmt.Errorf("create model gateway secret %s: %w", id, err)
 	}
@@ -163,17 +164,18 @@ func (s *ModelGatewayService) newGatewaySecretWithLast4(ctx context.Context, q *
 	})
 }
 
-func (s *ModelGatewayService) rotateGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value string) error {
-	return s.rotateGatewaySecretWithLast4(ctx, q, tenantID, secretID, purpose, value, secret.Last4(value))
+func (s *ModelGatewayService) rotateGatewaySecret(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value, boundDest string) error {
+	return s.rotateGatewaySecretWithLast4(ctx, q, tenantID, secretID, purpose, value, secret.Last4(value), boundDest)
 }
 
-func (s *ModelGatewayService) rotateGatewaySecretWithLast4(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value, last4 string) error {
-	enc, err := sealSecret(s.box, tenantID, secretID, value)
+func (s *ModelGatewayService) rotateGatewaySecretWithLast4(ctx context.Context, q *sqlc.Queries, tenantID, secretID, purpose, value, last4, boundDest string) error {
+	enc, aadVer, err := sealSecretForDestination(s.box, tenantID, secretID, value, boundDest)
 	if err != nil {
 		return err
 	}
 	if _, err := q.RotateModelGatewaySecret(ctx, sqlc.RotateModelGatewaySecretParams{
 		TenantID: tenantID, ID: secretID, Purpose: purpose, ValueEnc: enc, Last4: last4,
+		BoundDestination: boundDest, AadVersion: aadVer,
 	}); err != nil {
 		return fmt.Errorf("rotate secret %s: %w", secretID, err)
 	}

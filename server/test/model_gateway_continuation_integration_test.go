@@ -95,6 +95,7 @@ func TestModelGatewayContinuation(t *testing.T) {
 			"backend_model": model, "model_slug": model, "protocols": []string{"responses"},
 		}, bearer(w.adminA), h), http.StatusCreated, "")
 		exec(`UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`, w.tenantA, upstream.URL, id)
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 		return id, acct
 	}
 	provA, acctA := newConnection("cont-a", keyA, "gpt-a-backend")
@@ -394,12 +395,21 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatalf("attempts:\n%s\nwant:\n%s", strings.Join(attempts, "\n"), strings.Join(want, "\n"))
 	}
 
+	// D-150: cross-destination repoint without replacing or discarding saved credentials is rejected with 409.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"upstream_base_url": "https://upstream.example.com"},
-		bearer(w.adminA), h), http.StatusOK, "")
+		bearer(w.adminA), h), http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+	acctsBeforeMove := c.do(http.MethodGet, "/model-gateway/providers/"+provA+"/accounts", nil, bearer(w.adminA), h)
+	expect(t, acctsBeforeMove, http.StatusOK, "")
+	origAcctID := items(acctsBeforeMove)[0]["id"].(string)
+	// Atomic replacement via account_keys preserves account ID while rebinding credentials and terminating continuations.
+	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{
+		"upstream_base_url": "https://upstream.example.com",
+		"account_keys":      []map[string]any{{"account_id": origAcctID, "api_key": "sk-moved-rebound-9999"}},
+	}, bearer(w.adminA), h), http.StatusOK, "")
 	acctsAfterMove := c.do(http.MethodGet, "/model-gateway/providers/"+provA+"/accounts", nil, bearer(w.adminA), h)
 	expect(t, acctsAfterMove, http.StatusOK, "")
-	if len(items(acctsAfterMove)) == 0 {
-		t.Fatalf("repointing native provider must preserve saved accounts (D-136), got %v", acctsAfterMove.body)
+	if len(items(acctsAfterMove)) == 0 || items(acctsAfterMove)[0]["id"] != origAcctID || items(acctsAfterMove)[0]["credential_last4"] != "9999" {
+		t.Fatalf("repointing native provider with account_keys must preserve account ID and rotate key (D-150), got %v", acctsAfterMove.body)
 	}
 	if _, _, _, found := bindingOf(r1); found {
 		t.Fatal("the binding of a connection pointed elsewhere was kept")

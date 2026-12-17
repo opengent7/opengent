@@ -193,6 +193,7 @@ func TestModelVirtualKeys(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+groupID+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h), http.StatusOK, "")
 	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 		w.tenantA, upstream.URL, providerID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
 
 	models := func(token, project string, hdr opt) response {
 		return c.do(http.MethodGet, "/me/model-keys/models?project_id="+project, nil, bearer(token), hdr)

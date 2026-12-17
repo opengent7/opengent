@@ -285,7 +285,7 @@ func (q *Queries) GetLocalLockTimeout(ctx context.Context) (string, error) {
 }
 
 const getModelGatewayAccountCredential = `-- name: GetModelGatewayAccountCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.updated_at, a.auth_kind, a.external_account_ref, a.token_version, a.token_expires_at, p.upstream_provider
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, s.updated_at AS secret_updated_at, p.updated_at, a.auth_kind, a.external_account_ref, a.token_version, a.token_expires_at, p.upstream_provider
 FROM model_gateway_accounts a
 JOIN model_gateway_providers p ON p.tenant_id = a.tenant_id AND p.id = a.provider_id
 JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
@@ -302,6 +302,9 @@ type GetModelGatewayAccountCredentialParams struct {
 type GetModelGatewayAccountCredentialRow struct {
 	SecretID           string
 	ValueEnc           []byte
+	BoundDestination   string
+	AadVersion         int16
+	SecretUpdatedAt    pgtype.Timestamptz
 	UpdatedAt          pgtype.Timestamptz
 	AuthKind           string
 	ExternalAccountRef string
@@ -316,6 +319,9 @@ func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetM
 	err := row.Scan(
 		&i.SecretID,
 		&i.ValueEnc,
+		&i.BoundDestination,
+		&i.AadVersion,
+		&i.SecretUpdatedAt,
 		&i.UpdatedAt,
 		&i.AuthKind,
 		&i.ExternalAccountRef,
@@ -327,7 +333,7 @@ func (q *Queries) GetModelGatewayAccountCredential(ctx context.Context, arg GetM
 }
 
 const getModelGatewayCleanupCredential = `-- name: GetModelGatewayCleanupCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, p.management_base_url, p.external_scope_ref
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
@@ -342,6 +348,8 @@ type GetModelGatewayCleanupCredentialParams struct {
 type GetModelGatewayCleanupCredentialRow struct {
 	SecretID          string
 	ValueEnc          []byte
+	BoundDestination  string
+	AadVersion        int16
 	ManagementBaseUrl string
 	ExternalScopeRef  string
 }
@@ -353,6 +361,8 @@ func (q *Queries) GetModelGatewayCleanupCredential(ctx context.Context, arg GetM
 	err := row.Scan(
 		&i.SecretID,
 		&i.ValueEnc,
+		&i.BoundDestination,
+		&i.AadVersion,
 		&i.ManagementBaseUrl,
 		&i.ExternalScopeRef,
 	)
@@ -360,7 +370,7 @@ func (q *Queries) GetModelGatewayCleanupCredential(ctx context.Context, arg GetM
 }
 
 const getModelGatewayConnectionCredential = `-- name: GetModelGatewayConnectionCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.updated_at
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, p.updated_at
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.inference_secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
@@ -373,20 +383,28 @@ type GetModelGatewayConnectionCredentialParams struct {
 }
 
 type GetModelGatewayConnectionCredentialRow struct {
-	SecretID  string
-	ValueEnc  []byte
-	UpdatedAt pgtype.Timestamptz
+	SecretID         string
+	ValueEnc         []byte
+	BoundDestination string
+	AadVersion       int16
+	UpdatedAt        pgtype.Timestamptz
 }
 
 func (q *Queries) GetModelGatewayConnectionCredential(ctx context.Context, arg GetModelGatewayConnectionCredentialParams) (GetModelGatewayConnectionCredentialRow, error) {
 	row := q.db.QueryRow(ctx, getModelGatewayConnectionCredential, arg.TenantID, arg.ProviderID)
 	var i GetModelGatewayConnectionCredentialRow
-	err := row.Scan(&i.SecretID, &i.ValueEnc, &i.UpdatedAt)
+	err := row.Scan(
+		&i.SecretID,
+		&i.ValueEnc,
+		&i.BoundDestination,
+		&i.AadVersion,
+		&i.UpdatedAt,
+	)
 	return i, err
 }
 
 const getModelGatewayManagementCredential = `-- name: GetModelGatewayManagementCredential :one
-SELECT s.id AS secret_id, s.value_enc, p.management_base_url, p.external_scope_ref
+SELECT s.id AS secret_id, s.value_enc, s.bound_destination, s.aad_version, p.management_base_url, p.external_scope_ref
 FROM model_gateway_providers p
 JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.management_secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
@@ -401,6 +419,8 @@ type GetModelGatewayManagementCredentialParams struct {
 type GetModelGatewayManagementCredentialRow struct {
 	SecretID          string
 	ValueEnc          []byte
+	BoundDestination  string
+	AadVersion        int16
 	ManagementBaseUrl string
 	ExternalScopeRef  string
 }
@@ -411,6 +431,8 @@ func (q *Queries) GetModelGatewayManagementCredential(ctx context.Context, arg G
 	err := row.Scan(
 		&i.SecretID,
 		&i.ValueEnc,
+		&i.BoundDestination,
+		&i.AadVersion,
 		&i.ManagementBaseUrl,
 		&i.ExternalScopeRef,
 	)

@@ -89,7 +89,7 @@ func (h *harness) baseEnv() []string {
 }
 
 // modelGateway 为 nil 时不设置该环境变量（旧版本不认识）。
-func (h *harness) startServer(version string, modelGateway *bool) {
+func (h *harness) startServer(version string, modelGateway *bool, extraEnv ...string) {
 	h.t.Helper()
 	env := append(h.baseEnv(),
 		"OPENGENT_HTTP__ADDR="+h.ports.serverHTTP, "OPENGENT_HTTP__PUBLIC_URL=http://"+h.ports.gatewayHTTP,
@@ -101,6 +101,7 @@ func (h *harness) startServer(version string, modelGateway *bool) {
 		env = append(env, fmt.Sprintf("OPENGENT_MODEL_GATEWAY__ENABLED=%t", *modelGateway),
 			"OPENGENT_TUNNEL__CREDENTIAL_ADDR="+h.ports.credential)
 	}
+	env = append(env, extraEnv...)
 	h.server = h.start(version+"-server", filepath.Join(h.binDir, version, "server"), env, "http://"+h.ports.serverHTTP+"/api/v1/healthz")
 }
 

@@ -306,6 +306,36 @@ export class Session {
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const isLogoutOp = method === "POST" && apiPath === operations.auth.logout.path;
     if (isRefreshCookieOperation(request) && !holdsCookieLock) {
+      let outbound = request;
+      if (isLogoutOp) {
+        // AUTH-04: 清空内存令牌前捕获本次登出所需的 Bearer / Refresh 凭据快照，
+        // 避免无 Cookie 场景发出空凭据登出请求（401）导致服务端会话未吊销，同时立刻阻止后续并发请求复用旧令牌。
+        const logoutAccessToken = this._accessToken;
+        const logoutRefreshToken = this.refreshToken;
+        if (logoutAccessToken && !outbound.headers.has("Authorization")) {
+          const headers = new Headers(outbound.headers);
+          headers.set("Authorization", `Bearer ${logoutAccessToken}`);
+          outbound = new Request(outbound, { headers });
+        }
+        if (logoutRefreshToken && this.options.credentials !== "include") {
+          try {
+            const raw = await outbound.clone().text();
+            const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, unknown>) : {};
+            if (typeof parsed === "object" && parsed !== null && !("refresh_token" in parsed)) {
+              const headers = new Headers(outbound.headers);
+              if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+              outbound = new Request(outbound.url, {
+                method: outbound.method,
+                headers,
+                body: JSON.stringify({ ...parsed, refresh_token: logoutRefreshToken }),
+                signal: outbound.signal,
+              });
+            }
+          } catch {
+            // 非 JSON 请求体保持原样透传。
+          }
+        }
+      }
       if (!isRefreshOp) {
         // 进入队列前立即清空旧账号内存令牌并中止在途自动刷新，即使后续锁生成或重定向落地页失败也不会残留旧身份。
         this.accessToken = undefined;
@@ -313,7 +343,7 @@ export class Session {
       // 退出与 GET OIDC 重定向端点在等待前置操作结束拿到队列所有权后、生成锁 nonce 之前再次清空令牌，
       // 防止前置排队 login(B) 刚写入的令牌因后续锁 nonce 生成抛错或重定向落地页失败而滞留内存。
       const clearOnAcquire = !isRefreshOp && (isLogoutOp || method === "GET");
-      return this.enqueueCookieAuth(() => this.sendDirect(request), clearOnAcquire);
+      return this.enqueueCookieAuth(() => this.sendDirect(outbound), clearOnAcquire);
     }
     return this.sendDirect(request);
   }
@@ -431,7 +461,10 @@ export class Session {
     }
   }
 
-  private identityMatches(previousToken: string | undefined, nextToken: string | undefined): boolean {
+  private identityMatches(
+    previousToken: string | undefined,
+    nextToken: string | undefined,
+  ): boolean {
     const prev = jwtIdentity(previousToken);
     const expectedSub = prev.sub ?? this._subject;
     const expectedSid = prev.sid ?? this._sid;

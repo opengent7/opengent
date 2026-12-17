@@ -404,7 +404,12 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	if newCode != http.StatusOK {
 		t.Fatalf("new owner stream status = %d", newCode)
 	}
-	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusOK, "")
+	// AUTHZ-03: 管理员不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时强行转移；移出项目后再执行离职交接转移。
+	memberAID := userIDOf(t, c, w.memberA)
+	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.super), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberAID, nil, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.super), tenantHeader(w.slugA)), http.StatusOK, "")
 
 	nextEvent(t, newOwnerStream, 3*time.Second, func(e sseEvent) bool {
 		return e.typ == "instance.updated" && e.data["id"] == instID && e.data["owner_id"] == adminID
@@ -750,18 +755,24 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	adminID := userIDOf(t, c, w.adminA)
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 
+	transferP2Resp := c.do(http.MethodPost, "/projects", map[string]any{"name": "transfer-p2"}, bearer(w.adminA), tenantHeader(w.slugA))
+	expect(t, transferP2Resp, http.StatusCreated, "")
+	transferP2 := transferP2Resp.str("id")
+	expect(t, c.do(http.MethodPost, "/projects/"+transferP2+"/members", map[string]any{"user_id": owner, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
+	expect(t, c.do(http.MethodPost, "/projects/"+transferP2+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
+
 	instA := ids.New(ids.Instance)
 	instB := ids.New(ids.Instance)
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		for _, id := range []string{instA, instB} {
+		for _, item := range []struct{ id, projectID string }{{instA, transferP2}, {instB, w.p1}} {
 			if _, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
-				ID: id, TenantID: w.tenantA, ProjectID: w.p1, OwnerID: owner, Name: id, InstanceClass: "standard-2c4g",
+				ID: item.id, TenantID: w.tenantA, ProjectID: item.projectID, OwnerID: owner, Name: item.id, InstanceClass: "standard-2c4g",
 				CpuMillis: 1000, MemoryBytes: 2 << 30, DiskBytes: 10 << 30,
 				RuntimeVersionID: rv, Image: fakeDigestImage(), SandboxLevel: "standard",
 			}); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'stopped' WHERE id = $1`, id); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE agent_instances SET state = 'stopped' WHERE id = $1`, item.id); err != nil {
 				return err
 			}
 		}
@@ -802,7 +813,10 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 		t.Fatal(err)
 	}
 	warnB1 := emitWarning(instB, "warn_b_before_transfer")
-	expect(t, c.do(http.MethodPost, "/instances/"+instA+":transfer", map[string]any{"owner_id": adminID}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusOK, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+instA+":transfer", map[string]any{"owner_id": adminID}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodPost, "/instances/"+instA+":transfer", map[string]any{"owner_id": adminID}, bearer(w.super), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
+	expect(t, c.do(http.MethodDelete, "/projects/"+transferP2+"/members/"+owner, nil, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusNoContent, "")
+	expect(t, c.do(http.MethodPost, "/instances/"+instA+":transfer", map[string]any{"owner_id": adminID}, bearer(w.super), tenantHeader(w.slugA)), http.StatusOK, "")
 
 	reconnTransfer, code := openStream(t, srv, w.memberA, w.slugA, "?scope=mine", strconv.FormatInt(beforeTransferSeq, 10))
 	if code != http.StatusOK {

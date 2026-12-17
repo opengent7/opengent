@@ -49,6 +49,13 @@ func (s *TenantDomainService) SetTXTResolver(r TXTResolver) {
 	s.resolver = r
 }
 
+func (s *TenantDomainService) withAdminSession(ctx context.Context, fn func(*sqlc.Queries, string, string) error) error {
+	if err := requireHumanSession(ctx); err != nil {
+		return err
+	}
+	return s.withAdmin(ctx, fn)
+}
+
 func (s *TenantDomainService) withAdmin(ctx context.Context, fn func(*sqlc.Queries, string, string) error) error {
 	sc, p, err := tenantAuth(ctx, authz.SSOManage)
 	if err != nil {
@@ -106,7 +113,7 @@ func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken 
 
 func (s *TenantDomainService) Create(ctx context.Context, name string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
-	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err := s.withAdminSession(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		normalized, err := normalizeTenantDomain(name)
 		if err != nil {
 			return invalidArgument("domain", err)
@@ -133,7 +140,7 @@ func tenantDomainTXT(d sqlc.TenantDomain) (name, value string) {
 
 func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
-	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := s.withAdminSession(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		var err error
 		out, err = q.GetTenantDomain(ctx, sqlc.GetTenantDomainParams{TenantID: tenantID, ID: id})
 		return err
@@ -162,7 +169,7 @@ func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDoma
 			})
 		}
 	}
-	err = s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err = s.withAdminSession(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		var err error
 		out, err = q.VerifyTenantDomain(ctx, sqlc.VerifyTenantDomainParams{TenantID: tenantID, ID: id, VerifiedAt: ts(s.clock.Now())})
 		if err != nil {
@@ -175,7 +182,7 @@ func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDoma
 
 func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, requireSSO *bool) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
-	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := s.withAdminSession(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		d, err := q.GetTenantDomain(ctx, sqlc.GetTenantDomainParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return err
@@ -209,7 +216,7 @@ func (s *TenantDomainService) Update(ctx context.Context, id string, autoJoin, r
 }
 
 func (s *TenantDomainService) Delete(ctx context.Context, id string) error {
-	return s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	return s.withAdminSession(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		d, err := q.DeleteTenantDomain(ctx, sqlc.DeleteTenantDomainParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return err

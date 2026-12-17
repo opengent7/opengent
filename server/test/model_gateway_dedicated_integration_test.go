@@ -144,6 +144,7 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, tenantID, id)
 	}
 	check := func(id string, h opt) response {
 		t.Helper()

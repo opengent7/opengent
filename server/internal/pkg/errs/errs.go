@@ -71,6 +71,7 @@ const (
 	CodeEphemeralActionNotAllowed      Code = "EPHEMERAL_ACTION_NOT_ALLOWED"
 	CodeDataCleanupRequired            Code = "DATA_CLEANUP_REQUIRED"
 	CodeSessionChanged                 Code = "SESSION_CHANGED"
+	CodeCredentialRebindRequired       Code = "CREDENTIAL_REBIND_REQUIRED" //nolint:gosec // error code identifier, not a credential
 )
 
 var statusByCode = map[Code]int{
@@ -132,6 +133,7 @@ var statusByCode = map[Code]int{
 	CodeEphemeralActionNotAllowed: http.StatusConflict,
 	CodeDataCleanupRequired:       http.StatusConflict,
 	CodeSessionChanged:            http.StatusConflict,
+	CodeCredentialRebindRequired:  http.StatusConflict,
 }
 
 type Error struct {

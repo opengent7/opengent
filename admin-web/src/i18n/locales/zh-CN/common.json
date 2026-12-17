@@ -82,7 +82,8 @@
       "DEVICE_SIGNIN_EXPIRED": "订阅登录会话已过期，请重新发起设备码或回调登录。",
       "DEVICE_SIGNIN_UNAVAILABLE": "上游暂不支持或未启用设备码登录，请改用浏览器回调 URL 登录。",
       "UPSTREAM_ACCOUNT_REVOKED": "上游订阅账户授权已失效或被吊销，请重新登录恢复。",
-      "SESSION_CHANGED": "当前浏览器的登录会话已切换为其他登录，请刷新页面以同步当前账号。"
+      "SESSION_CHANGED": "当前浏览器的登录会话已切换为其他登录，请刷新页面以同步当前账号。",
+      "CREDENTIAL_REBIND_REQUIRED": "已保存的只写凭据不能跨目标复用。改指向新后端地址时请重新提供凭据，或先确认清空旧凭据。"
     },
     "details": {
       "skillScanBlocked": "Skill 安全扫描检出 {count} 项风险（风险分 {score}/100），已触发租户「阻断发布与下发」策略。请移除高危片段或在 Skill 页签调整处置策略。",

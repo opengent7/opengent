@@ -17,6 +17,9 @@ import (
 
 // 仅实例所有者可建（免审批只读）；管理员不得代建，须走受控访问。
 func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (BreakGlassGrantView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return BreakGlassGrantView{}, err
+	}
 	req, err := req.Normalize()
 	if err != nil {
 		field := "note"

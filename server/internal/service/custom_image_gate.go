@@ -673,7 +673,7 @@ func (s *PlatformService) GetImageBuildSettings(ctx context.Context) (domain.Ima
 
 func (s *PlatformService) UpdateImageBuildSettings(ctx context.Context, apply func(*domain.ImageBuildSettings)) (domain.ImageBuildSettings, error) {
 	var out domain.ImageBuildSettings
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
 		if err := q.LockPlatformSettings(ctx); err != nil {
 			return err
 		}

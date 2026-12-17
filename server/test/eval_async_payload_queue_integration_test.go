@@ -153,6 +153,7 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 	execSQL(t, store.Scope{TenantID: w.tenantA},
 		`UPDATE model_gateway_providers SET upstream_base_url = $3 WHERE tenant_id = $1 AND id = $2`,
 		w.tenantA, gwProvID, upstream.URL)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gwProvID)
 
 	// Enable all 3 capture gates (platform + tenant eval_body_capture + suite).
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{

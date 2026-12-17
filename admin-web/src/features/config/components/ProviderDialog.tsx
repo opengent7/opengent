@@ -31,6 +31,7 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { configKeys, secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { legacyModelProviderDestinationChanged } from "~/features/model-gateway/providerDraft";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -76,8 +77,13 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
     .filter((m) => m.slug.trim() !== "")
     .map((m) => ({ slug: m.slug.trim(), name: m.name?.trim() || undefined }));
   const urlValid = baseURL === "" || /^https?:\/\/\S+$/.test(baseURL);
+  const destinationChanged =
+    initial !== null &&
+    legacyModelProviderDestinationChanged(initial.type, initial.base_url ?? "", type, baseURL);
   const credentialValid =
-    keySource === "secret" ? secretId !== "" : initial !== null || apiKey !== "";
+    keySource === "secret"
+      ? secretId !== "" && (!destinationChanged || secretId !== (initial?.secret_id ?? ""))
+      : (!destinationChanged && initial !== null) || apiKey !== "";
   const valid =
     name.trim() !== "" && urlValid && cleaned.length > 0 && credentialValid && scopeValid;
   const save = useApiMutation({
@@ -194,6 +200,9 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                 value={baseURL}
                 onChange={(e) => setBaseURL(e.target.value.trim())}
               />
+              {destinationChanged ? (
+                <FieldDescription>{t("config:providers.rebindKeyRequired")}</FieldDescription>
+              ) : null}
             </Field>
             <Field>
               <div className="flex items-center justify-between gap-2">

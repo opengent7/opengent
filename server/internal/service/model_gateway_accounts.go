@@ -49,13 +49,13 @@ func loadGatewayAccount(ctx context.Context, q *sqlc.Queries, tenantID, provider
 }
 
 func (s *ModelGatewayService) insertAccountTx(
-	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID, label, authKind, apiKey, last4, status string, limits domain.AccountLimits,
+	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID, label, authKind, apiKey, last4, status, boundDest string, limits domain.AccountLimits,
 ) (sqlc.ModelGatewayAccount, error) {
 	id := ids.New(ids.ModelGatewayAccount)
 	if last4 == "" {
 		last4 = secret.Last4(apiKey)
 	}
-	sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, apiKey, last4)
+	sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, apiKey, last4, boundDest)
 	if err != nil {
 		return sqlc.ModelGatewayAccount{}, err
 	}
@@ -152,7 +152,11 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		if err != nil {
 			return gatewayFieldErr(err)
 		}
-		a, err := s.insertAccountTx(ctx, q, tenantID, userID, providerID, label, in.AuthKind, credVal, last4, status, limits)
+		boundDest, err := nativeProviderBoundDest(p)
+		if err != nil {
+			return err
+		}
+		a, err := s.insertAccountTx(ctx, q, tenantID, userID, providerID, label, in.AuthKind, credVal, last4, status, boundDest, limits)
 		if err != nil {
 			return err
 		}
@@ -190,7 +194,7 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 		changed["limits"] = accountLimitsParam(*in.Limits)
 	}
 	var out *GatewayAccount
-	err := s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := s.change(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
 		p, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 		if err != nil {
 			return err
@@ -203,17 +207,29 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 			if cur.AuthKind == domain.AccountAuthOAuthSubscription || cur.AuthKind == domain.AccountAuthDeviceCode {
 				return invalidArgument("api_key", errors.New("OAuth or device-code subscription accounts cannot be rotated with an API key"))
 			}
-			if !cur.row.SecretID.Valid {
-				return invalidArgument("api_key", errors.New("this account has no OpenGent-managed credential"))
-			}
 			credVal, last4, err := domain.ValidateGatewayCredential(p.UpstreamProvider, cur.AuthKind, *in.APIKey)
 			if err != nil {
 				return gatewayFieldErr(err)
 			}
-			if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, cur.row.SecretID.String, domain.SecretPurposeUpstreamCredential, credVal, last4); err != nil {
+			boundDest, err := nativeProviderBoundDest(p)
+			if err != nil {
 				return err
 			}
+			if cur.row.SecretID.Valid {
+				if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, cur.row.SecretID.String, domain.SecretPurposeUpstreamCredential, credVal, last4, boundDest); err != nil {
+					return err
+				}
+			} else {
+				sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, id, domain.SecretPurposeUpstreamCredential, credVal, last4, boundDest)
+				if err != nil {
+					return err
+				}
+				arg.SecretID = text(sid)
+			}
 			changed["value_rotated"] = true
+		} else if cur.AuthKind == domain.AccountAuthAPIKey && !cur.row.SecretID.Valid && cur.row.ExternalAccountRef == "" &&
+			in.Status != nil && *in.Status != domain.AccountStatusDisabled {
+			return invalidArgument("api_key", errors.New("api_key is required to enable an account whose credentials were discarded"))
 		}
 		arg.TenantID = tenantID
 		if _, err := q.UpdateModelGatewayAccount(ctx, arg); err != nil {

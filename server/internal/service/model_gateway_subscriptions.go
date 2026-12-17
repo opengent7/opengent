@@ -576,12 +576,13 @@ func (s *ModelGatewayService) upsertSubscriptionAccountTx(
 		})
 		if err == nil {
 			secretID := existing.ModelGatewayAccount.SecretID.String
+			subBoundDest := "subscription:" + signin.UpstreamProvider
 			if secretID != "" {
-				if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, secretID, domain.SecretPurposeUpstreamOAuth, payload.CredentialJSON, last4); err != nil {
+				if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, secretID, domain.SecretPurposeUpstreamOAuth, payload.CredentialJSON, last4, subBoundDest); err != nil {
 					return nil, err
 				}
 			} else {
-				sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, actorID, existing.ModelGatewayAccount.ID, domain.SecretPurposeUpstreamOAuth, payload.CredentialJSON, last4)
+				sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, actorID, existing.ModelGatewayAccount.ID, domain.SecretPurposeUpstreamOAuth, payload.CredentialJSON, last4, subBoundDest)
 				if err != nil {
 					return nil, err
 				}
@@ -623,7 +624,7 @@ func (s *ModelGatewayService) upsertSubscriptionAccountTx(
 		label = signin.UpstreamProvider + "-account"
 	}
 	acctID := ids.New(ids.ModelGatewayAccount)
-	sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, actorID, acctID, domain.SecretPurposeUpstreamOAuth, payload.CredentialJSON, last4)
+	sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, actorID, acctID, domain.SecretPurposeUpstreamOAuth, payload.CredentialJSON, last4, "subscription:"+signin.UpstreamProvider)
 	if err != nil {
 		return nil, err
 	}
@@ -741,7 +742,7 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 		if err != nil {
 			return notFoundOrWrap(err, "model gateway account", "load subscription account credential "+accountID)
 		}
-		plain, err := s.box.Open(row.ValueEnc, secretPurpose(tenantID, row.SecretID))
+		plain, err := openSecretValue(s.box, tenantID, row.SecretID, row.ValueEnc, row.BoundDestination, row.AadVersion)
 		if err != nil {
 			return fmt.Errorf("decrypt subscription credential: %w", err)
 		}
@@ -857,14 +858,14 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		}
 		// Double-check after acquiring PG advisory lock: another replica may have already rotated this token.
 		if reason == chatgpt.RefreshReasonExpiry && row.TokenExpiresAt.Valid && row.TokenExpiresAt.Time.After(s.now().UTC().Add(5*time.Minute)) {
-			plain, oerr := s.box.Open(row.SecretValueEnc, secretPurpose(tenantID, row.SecretID.String))
+			plain, oerr := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
 			if oerr == nil {
 				outJSON = string(plain)
 				clear(plain)
 			}
 			return nil
 		}
-		plain, err := s.box.Open(row.SecretValueEnc, secretPurpose(tenantID, row.SecretID.String))
+		plain, err := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
 		if err != nil {
 			return err
 		}
@@ -906,7 +907,11 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 			return errors.New("subscription token refresh failed")
 		}
 		last4 := subscriptionCredentialLast4(row.UpstreamProvider, resp.CredentialJSON)
-		if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, row.SecretID.String, domain.SecretPurposeUpstreamOAuth, resp.CredentialJSON, last4); err != nil {
+		subBoundDest := row.SecretBoundDestination
+		if subBoundDest == "" {
+			subBoundDest = "subscription:" + row.UpstreamProvider
+		}
+		if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, row.SecretID.String, domain.SecretPurposeUpstreamOAuth, resp.CredentialJSON, last4, subBoundDest); err != nil {
 			return err
 		}
 		var tokenExp pgtype.Timestamptz
@@ -974,7 +979,7 @@ func (s *ModelGatewayService) bestEffortRevokeAccountToken(ctx context.Context, 
 			if err != nil {
 				return err
 			}
-			plain, err := s.box.Open(sec.ValueEnc, secretPurpose(tenantID, secretID))
+			plain, err := openSecretValue(s.box, tenantID, secretID, sec.ValueEnc, sec.BoundDestination, sec.AadVersion)
 			if err != nil {
 				return err
 			}

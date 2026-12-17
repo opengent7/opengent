@@ -76,6 +76,7 @@
 | `DEVICE_SIGNIN_UNAVAILABLE` | 503 | 上游未开启或暂不提供设备码登录（如 ChatGPT 工作区未启用设备码），可改用 PKCE 回调 URL 兜底登录 | — |
 | `UPSTREAM_ACCOUNT_REVOKED` | 409 | 上游订阅账户的 OAuth 凭据已失效或被吊销（不使用 401，避免触发管理端会话退出），需重新登录恢复 | — |
 | `SESSION_CHANGED` | 409 | `/auth/refresh` 或 `/auth/logout` 传入的 `expected_sid` 与浏览器 `__Host-og_refresh` Cookie 所属会话族不符；不吊销、不轮换、不写 Cookie，提示客户端同步当前同源账号 | — |
+| `CREDENTIAL_REBIND_REQUIRED` | 409 | 跨目标修改供应商地址、切换外部插件或探测非授权目标地址时尝试复用已存只写凭据（D-150），或试图将已绑定其他目标的 `secret_id` 复用到新地址 | `fields`、`account_ids`、`reason` |
 
 ## 实例操作失败原因
 

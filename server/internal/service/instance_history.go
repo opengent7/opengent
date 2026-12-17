@@ -237,6 +237,9 @@ const (
 // 先落库待吊销标记再调 Runtime Agent；不可达时保留标记待下次启动前吊销（fail-safe）。
 func (s *InstanceService) RevokeSessions(ctx context.Context, instanceID string) (SessionRevocation, error) {
 	out := SessionRevocation{Status: SessionRevocationPending}
+	if err := requireHumanSession(ctx); err != nil {
+		return out, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return out, err

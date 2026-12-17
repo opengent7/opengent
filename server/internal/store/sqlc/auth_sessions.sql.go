@@ -125,6 +125,17 @@ func (q *Queries) GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHas
 	return i, err
 }
 
+const getAuthSessionFamilyByTokenHash = `-- name: GetAuthSessionFamilyByTokenHash :one
+SELECT family_id FROM auth_sessions WHERE refresh_token_hash = $1
+`
+
+func (q *Queries) GetAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (string, error) {
+	row := q.db.QueryRow(ctx, getAuthSessionFamilyByTokenHash, refreshTokenHash)
+	var family_id string
+	err := row.Scan(&family_id)
+	return family_id, err
+}
+
 const listActiveAuthSessions = `-- name: ListActiveAuthSessions :many
 SELECT s.family_id, s.device, s.ip, s.user_agent, s.expires_at,
        s.created_at AS last_used_at,
@@ -175,6 +186,16 @@ func (q *Queries) ListActiveAuthSessions(ctx context.Context, arg ListActiveAuth
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAuthSessionFamily = `-- name: LockAuthSessionFamily :exec
+SELECT pg_advisory_xact_lock(hashtext('auth_session_family:' || $1::text))
+`
+
+// 严格在任何 auth_sessions 行锁之前按 family_id 获取事务级咨询锁，串行化同一会话族的并发 Refresh 与 Bearer/Cookie Logout，避免死锁或登出逃逸。
+func (q *Queries) LockAuthSessionFamily(ctx context.Context, familyID string) error {
+	_, err := q.db.Exec(ctx, lockAuthSessionFamily, familyID)
+	return err
 }
 
 const revokeAuthSession = `-- name: RevokeAuthSession :exec

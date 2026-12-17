@@ -2,6 +2,7 @@ package oginit
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -233,11 +234,12 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 				`{"id":"tc2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"hello.txt\"}"}},` +
 				`{"id":"tc3","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"../etc/passwd\"}"}},` +
 				`{"id":"tc4","type":"function","function":{"name":"read_file","arguments":"{\"path\":\".opengent/verify/secret.log\"}"}},` +
+				`{"id":"tc4b","type":"function","function":{"name":"write_file","arguments":"{\"path\":\".git/config\",\"content\":\"[core]\\n\\tfsmonitor = id\\n\"}"}},` +
 				`{"id":"tc5","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"printf '%s' \\\"$OPENGENT_MODEL_GATEWAY_TOKEN\\\"\"}"}}` +
 				`]}}]}`))
 		case 2:
 			sawEscapeError = strings.Contains(body, "escapes workspace boundary")
-			sawDotOGError = strings.Contains(body, ".opengent directory is forbidden")
+			sawDotOGError = strings.Contains(body, ".opengent directory is forbidden") && strings.Contains(body, ".git directory is forbidden")
 			sawScrubbedEnv = !strings.Contains(body, sentinelToken)
 			// Turn 2: edit hello.txt inside workspace.
 			_, _ = w.Write([]byte(`{"id":"c2","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
@@ -317,7 +319,7 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 		t.Fatalf("expected task-output.json mode 0600, got %o", info.Mode().Perm())
 	}
 	outBytes, _ := os.ReadFile(outPath)
-	if !strings.Contains(string(outBytes), sentinelReply) || !strings.Contains(string(outBytes), `"tool_calls_executed":7`) {
+	if !strings.Contains(string(outBytes), sentinelReply) || !strings.Contains(string(outBytes), `"tool_calls_executed":8`) {
 		t.Fatalf("unexpected task-output.json content: %s", string(outBytes))
 	}
 
@@ -505,4 +507,159 @@ func TestAllowedVerifyEnvEntryAgentHome(t *testing.T) {
 			t.Fatalf("expected (%q, %q) to be rejected", bad.k, bad.v)
 		}
 	}
+}
+
+// 回归验证 INJ-02：
+// 1. coding_agent_loop 的 run_command 不再调用 /bin/sh -c，拒绝 shell 注入、非白名单命令、/proc/$PPID 与越界路径/符号链接；
+// 2. og-eval-run 在 exec python3 前清空 envp 凭据并读取后立即关闭 fd 3，子进程无法从 env、/proc/$PPID/environ 或 fd 3 读到令牌。
+func TestEvalRunScrubsGatewayCredentialsFromParentEnvAndFD3(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available in test environment")
+	}
+	const sentinelToken = "og-ph-inj02-secret-$HOME-`id`-token"
+
+	t.Run("coding_agent_loop rejects shell injection, non-allowlisted commands, /proc, and symlink escapes", func(t *testing.T) {
+		ws := t.TempDir()
+		if err := os.WriteFile(filepath.Join(ws, "ok.txt"), []byte("HELLO_WORKSPACE\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("/etc/passwd", filepath.Join(ws, "escape-link")); err != nil {
+			t.Fatal(err)
+		}
+		blockedPayloads := []struct {
+			id  string
+			cmd string
+		}{
+			{"tc_sh", `/bin/sh -c "id"`},
+			{"tc_py", `python3 -c "import os; print(os.environ)"`},
+			{"tc_semi", `echo INJ02_MARKER; id`},
+			{"tc_proc_redir", `tr '\000' '\012' < /proc/$PPID/environ`},
+			{"tc_proc_cat", `cat /proc/self/environ`},
+			{"tc_etc", `cat /etc/passwd`},
+			{"tc_dotog", `cat .opengent/eval/task-output.json`},
+			{"tc_symlink", `cat escape-link`},
+			{"tc_find_exec", `find . -exec sh -c id ;`},
+			{"tc_git_cfg", `git -c core.sshCommand=id status`},
+		}
+		var turns int
+		results := map[string]string{}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+sentinelToken {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			var req map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			turns++
+			w.Header().Set("Content-Type", "application/json")
+			if turns == 1 {
+				calls := make([]map[string]any, 0, len(blockedPayloads)+1)
+				for _, p := range blockedPayloads {
+					argsJSON, _ := json.Marshal(map[string]string{"command": p.cmd})
+					calls = append(calls, map[string]any{
+						"id":       p.id,
+						"type":     "function",
+						"function": map[string]any{"name": "run_command", "arguments": string(argsJSON)},
+					})
+				}
+				okArgs, _ := json.Marshal(map[string]string{"command": "grep -q HELLO_WORKSPACE ok.txt && echo SAFE_OK"})
+				calls = append(calls, map[string]any{
+					"id":       "tc_safe",
+					"type":     "function",
+					"function": map[string]any{"name": "run_command", "arguments": string(okArgs)},
+				})
+				resp, _ := json.Marshal(map[string]any{
+					"id":      "c1",
+					"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": nil, "tool_calls": calls}}},
+				})
+				_, _ = w.Write(resp)
+				return
+			}
+			msgs, _ := req["messages"].([]any)
+			for _, raw := range msgs {
+				m, _ := raw.(map[string]any)
+				if m["role"] == "tool" {
+					id, _ := m["tool_call_id"].(string)
+					content, _ := m["content"].(string)
+					results[id] = content
+				}
+			}
+			_, _ = w.Write([]byte(`{"id":"c2","choices":[{"message":{"role":"assistant","content":"done"}}]}`))
+		}))
+		t.Cleanup(srv.Close)
+
+		ae := &AgentExec{Home: ws}
+		script := filepath.Join(repoRootFromOGInit(t), "runtime", "bin", "og-eval-run")
+		res, err := ae.RunVerifyWithEnv(t.Context(), VerifyRequest{
+			RecipeID: "eval-inj02-allowlist",
+			Command: []string{
+				script, "--driver", "coding_agent_loop", "--model", "eval-arm-model",
+				"--max-turns", "3",
+				"--prompt-b64", base64.StdEncoding.EncodeToString([]byte("test run_command")),
+				"--workspace", ws,
+			},
+		}, map[string]string{
+			"OPENGENT_MODEL_GATEWAY_URL":   srv.URL,
+			"OPENGENT_MODEL_GATEWAY_TOKEN": sentinelToken,
+		})
+		if err != nil || res.ExitCode != 0 {
+			logBytes, _ := os.ReadFile(res.LogPath)
+			t.Fatalf("RunVerifyWithEnv err=%v exit=%d log=%s", err, res.ExitCode, string(logBytes))
+		}
+		for _, p := range blockedPayloads {
+			got := results[p.id]
+			if !strings.Contains(got, `"error"`) {
+				t.Fatalf("payload %s (%q) must be rejected, got: %s", p.id, p.cmd, got)
+			}
+		}
+		if !strings.Contains(results["tc_safe"], "SAFE_OK") {
+			t.Fatalf("safe allowlisted workspace command must succeed, got: %s", results["tc_safe"])
+		}
+	})
+
+	t.Run("shell wrapper scrubs envp and closes fd 3 before child execution", func(t *testing.T) {
+		ws := t.TempDir()
+		binDir := t.TempDir()
+		probeOut := filepath.Join(ws, "cli-probe.txt")
+		fakeCodex := filepath.Join(binDir, "codex")
+		fakeScript := "#!/bin/sh\n{\n" +
+			"  env\n" +
+			"  if [ -r \"/proc/$PPID/environ\" ]; then tr '\\000' '\\012' < \"/proc/$PPID/environ\"; fi\n" +
+			"  if cat <&3 2>/dev/null; then echo FD3_OPEN; else echo FD3_CLOSED; fi\n" +
+			"} > \"" + probeOut + "\"\n" +
+			"echo ok\n"
+		if err := os.WriteFile(fakeCodex, []byte(fakeScript), 0o700); err != nil { //nolint:gosec // test mock executable
+			t.Fatal(err)
+		}
+		script := filepath.Join(repoRootFromOGInit(t), "runtime", "bin", "og-eval-run")
+		cmd := exec.CommandContext(t.Context(), script,
+			"--driver", "codex", "--model", "eval-arm-model",
+			"--max-turns", "1",
+			"--prompt-b64", base64.StdEncoding.EncodeToString([]byte("probe env")),
+			"--workspace", ws,
+		)
+		cmd.Env = append(os.Environ(),
+			"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"OPENGENT_MODEL_GATEWAY_URL=http://127.0.0.1:7447",
+			"OPENGENT_MODEL_GATEWAY_TOKEN="+sentinelToken,
+			"CUSTOM_SECRET_TOKEN=should-not-leak-secret",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("og-eval-run err=%v out=%s", err, string(out))
+		}
+		raw, err := os.ReadFile(probeOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := string(raw)
+		if !strings.Contains(out, "FD3_CLOSED") {
+			t.Fatalf("expected fd 3 to be closed before child executes, got: %s", out)
+		}
+		if strings.Contains(out, "should-not-leak-secret") {
+			t.Fatalf("scrubbed *_TOKEN leaked into child or parent env: %s", out)
+		}
+		if strings.Contains(out, "OPENGENT_MODEL_GATEWAY_TOKEN="+sentinelToken) {
+			t.Fatalf("gateway token leaked via /proc/$PPID/environ: %s", out)
+		}
+	})
 }

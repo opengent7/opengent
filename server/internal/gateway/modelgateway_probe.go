@@ -65,6 +65,7 @@ type ModelConnectionProbe struct {
 	BaseAPI             string
 	UpstreamProvider    string
 	CloudConfig         domain.UpstreamCloudConfig
+	PluginDefaultURL    bool
 	ChatBaseURL         string
 	ResponsesBaseURL    string
 	AnthropicBaseURL    string
@@ -280,6 +281,11 @@ func (g *ModelGateway) discoverModels(ctx context.Context, p *CredentialProxy, r
 			"provider_id", req.ProviderID, "account_id", probe.AccountID, "error", err)
 		return done(domain.GatewayTestInternal)
 	}
+	if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+		URL: probe.BaseURL, UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig, PluginDefaultURL: probe.PluginDefaultURL,
+	}) || !credentialAllowedForCatalog(cred, probe.ModelsURL, probe.UpstreamProvider, probe.CloudConfig) {
+		return done(domain.GatewayTestNoCredential)
+	}
 	if !probe.External && probe.AuthHeader != "" {
 		cred.Header = probe.AuthHeader
 	}
@@ -351,6 +357,11 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 			"provider_id", req.ProviderID, "account_id", probe.AccountID, "error", err)
 		return done(domain.GatewayTestInternal)
 	}
+	if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+		URL: probe.BaseURL, UpstreamProvider: probe.UpstreamProvider, CloudConfig: probe.CloudConfig, PluginDefaultURL: probe.PluginDefaultURL,
+	}) || !credentialAllowedForCatalog(cred, probe.ModelsURL, probe.UpstreamProvider, probe.CloudConfig) {
+		return done(domain.GatewayTestNoCredential)
+	}
 	if !probe.External && probe.AuthHeader != "" {
 		cred.Header = probe.AuthHeader
 	}
@@ -368,6 +379,11 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 	}
 	if !probe.External && domain.IsMagpiePluginProvider(probe.UpstreamProvider) {
 		tid, pid, aid := req.TenantID, req.ProviderID, probe.AccountID
+		cas := AccountCredentialCAS{
+			SecretID:         cred.SecretID,
+			BoundDestination: cred.BoundDestination,
+			SecretUpdatedAt:  cred.SecretUpdatedAt,
+		}
 		updater := g.CredentialUpdater
 		up.OnCredentialRefresh = func(rctx context.Context, updated []byte) {
 			defer clear(updated)
@@ -377,7 +393,7 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 			refreshedCredBuf = append([]byte(nil), updated...)
 			up.Credential.Value = string(refreshedCredBuf)
 			if updater != nil && aid != "" {
-				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, updated); uerr != nil {
+				if uerr := updater.UpdateModelAccountCredential(rctx, tid, pid, aid, cas, updated); uerr != nil {
 					p.Logger.WarnContext(rctx, "persist refreshed magpie plugin credential during probe failed",
 						"tenant_id", tid, "provider_id", pid, "account_id", aid, "error", uerr)
 				}
@@ -766,6 +782,159 @@ func (g *ModelGateway) validateProbeURL(raw string) (*url.URL, bool) {
 	return u, true
 }
 
+func savedProbeAuthorizedDestinations(saved *ModelConnectionProbe) ([]string, bool) {
+	if saved == nil {
+		return nil, false
+	}
+	if saved.External {
+		if saved.BaseURL == nil {
+			return nil, false
+		}
+		k, ok := domain.CredentialDestinationKey(saved.BaseURL.String())
+		if !ok {
+			return nil, false
+		}
+		return []string{k}, true
+	}
+	set := domain.SavedProviderURLSet{
+		UpstreamProvider: saved.UpstreamProvider,
+		ChatBaseURL:      saved.ChatBaseURL,
+		ResponsesBaseURL: saved.ResponsesBaseURL,
+		AnthropicBaseURL: saved.AnthropicBaseURL,
+		GeminiBaseURL:    saved.GeminiBaseURL,
+		ModelsURL:        saved.ModelsURL,
+	}
+	if saved.BaseURL != nil && !saved.PluginDefaultURL && set.ChatBaseURL == "" && set.ResponsesBaseURL == "" && set.AnthropicBaseURL == "" && set.GeminiBaseURL == "" {
+		set.UpstreamBaseURL = saved.BaseURL.String()
+	}
+	return domain.NativeProviderDestinationKeys(set, saved.CloudConfig)
+}
+
+func savedProbeAllowsTargets(saved *ModelConnectionProbe, targetURLs []string, modelsURL, upstreamProvider string, cloudCfg domain.UpstreamCloudConfig) bool {
+	savedDests, ok := savedProbeAuthorizedDestinations(saved)
+	if !ok {
+		return false
+	}
+	if upstreamProvider != "" && saved.UpstreamProvider != "" && upstreamProvider != saved.UpstreamProvider {
+		return false
+	}
+	effUp := upstreamProvider
+	if effUp == "" {
+		effUp = saved.UpstreamProvider
+	}
+	var proposed []string
+	if domain.IsMagpiePluginProvider(effUp) {
+		switch {
+		case strings.TrimSpace(cloudCfg.PluginID) != "":
+			proposed = append(proposed, "magpie-plugin:"+strings.TrimSpace(cloudCfg.PluginID))
+		case strings.TrimSpace(cloudCfg.PluginSpec) != "":
+			proposed = append(proposed, "magpie-plugin-spec:"+strings.TrimSpace(cloudCfg.PluginSpec))
+		default:
+			return false
+		}
+	}
+	for _, raw := range targetURLs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if domain.IsMagpiePluginProvider(effUp) {
+			if raw == domain.MagpiePluginSentinelBaseURL || (saved.PluginDefaultURL && saved.BaseURL != nil && raw == saved.BaseURL.String()) {
+				continue
+			}
+		}
+		k, valid := domain.UpstreamDestinationKey(raw, effUp, cloudCfg)
+		if !valid {
+			return false
+		}
+		if !slices.Contains(proposed, k) {
+			proposed = append(proposed, k)
+		}
+	}
+	if m := strings.TrimSpace(modelsURL); m != "" {
+		if !domain.IsMagpiePluginProvider(effUp) || m != domain.MagpiePluginSentinelBaseURL {
+			k, valid := domain.CatalogDestinationKey(m)
+			if !valid {
+				return false
+			}
+			if effUp == domain.UpstreamVertex && strings.TrimSpace(cloudCfg.GCPProjectID) != "" {
+				k += "/projects/" + strings.TrimSpace(cloudCfg.GCPProjectID)
+			}
+			if !slices.Contains(proposed, k) {
+				proposed = append(proposed, k)
+			}
+		}
+	}
+	if domain.IsCloudUpstreamProvider(effUp) {
+		if off, offOK := domain.OfficialCloudProviderURL(effUp, cloudCfg); offOK {
+			k, valid := domain.UpstreamDestinationKey(off.Raw, effUp, cloudCfg)
+			if !valid {
+				return false
+			}
+			if !slices.Contains(proposed, k) {
+				proposed = append(proposed, k)
+			}
+		}
+	}
+	return domain.AuthorizeCredentialDestinations(savedDests, proposed)
+}
+
+func credentialAllowedForUpstream(cred modelgateway.Credential, resolved ResolvedUpstreamURL) bool {
+	if strings.TrimSpace(cred.BoundDestination) == "" {
+		return true
+	}
+	if domain.IsSubscriptionUpstreamProvider(resolved.UpstreamProvider) {
+		return domain.BoundDestinationAllowsKey(cred.BoundDestination, "subscription:"+resolved.UpstreamProvider)
+	}
+	if domain.IsMagpiePluginProvider(resolved.UpstreamProvider) {
+		var pluginKey string
+		switch {
+		case strings.TrimSpace(resolved.CloudConfig.PluginID) != "":
+			pluginKey = "magpie-plugin:" + strings.TrimSpace(resolved.CloudConfig.PluginID)
+		case strings.TrimSpace(resolved.CloudConfig.PluginSpec) != "":
+			pluginKey = "magpie-plugin-spec:" + strings.TrimSpace(resolved.CloudConfig.PluginSpec)
+		default:
+			return false
+		}
+		if !domain.BoundDestinationAllowsKey(cred.BoundDestination, pluginKey) {
+			return false
+		}
+		if resolved.PluginDefaultURL {
+			return true
+		}
+		if resolved.URL == nil {
+			return false
+		}
+		if strings.TrimSpace(resolved.URL.String()) == domain.MagpiePluginSentinelBaseURL {
+			return true
+		}
+		k, ok := domain.CredentialDestinationKey(resolved.URL.String())
+		return ok && domain.BoundDestinationAllowsKey(cred.BoundDestination, k)
+	}
+	if resolved.URL == nil {
+		return false
+	}
+	k, ok := domain.UpstreamDestinationKey(resolved.URL.String(), resolved.UpstreamProvider, resolved.CloudConfig)
+	if !ok {
+		return false
+	}
+	return domain.BoundDestinationAllowsKey(cred.BoundDestination, k)
+}
+
+func credentialAllowedForCatalog(cred modelgateway.Credential, modelsURL, upstreamProvider string, cfg domain.UpstreamCloudConfig) bool {
+	if strings.TrimSpace(cred.BoundDestination) == "" || strings.TrimSpace(modelsURL) == "" {
+		return true
+	}
+	k, ok := domain.CatalogDestinationKey(modelsURL)
+	if !ok {
+		return false
+	}
+	if upstreamProvider == domain.UpstreamVertex && strings.TrimSpace(cfg.GCPProjectID) != "" {
+		k += "/projects/" + strings.TrimSpace(cfg.GCPProjectID)
+	}
+	return domain.BoundDestinationAllowsKey(cred.BoundDestination, k)
+}
+
 func resolveProbeCloudConfig(saved *ModelConnectionProbe, reqProvider string, reqCfg domain.UpstreamCloudConfig, hasTransientKey bool) (string, domain.UpstreamCloudConfig, bool) {
 	reqProvider = strings.TrimSpace(reqProvider)
 	if saved != nil && !hasTransientKey {
@@ -880,9 +1049,25 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		return done(domain.GatewayTestNoAddress)
 	}
 
+	// D-150: Gateway 侧独立目标绑定防线——复用已存凭据前校验最终目标 URL 与自定义 models_url 均落入原已授权目标集合，
+	// 拒绝时零凭据加载、零网络外连。
+	if saved != nil && len(transientKey) == 0 {
+		if !savedProbeAllowsTargets(saved, []string{chosenURL.String()}, modelsURL, upstreamProvider, cloudConfig) {
+			return done(domain.GatewayTestBadRequest)
+		}
+	}
+
 	cred, credErr := g.resolveProbeCredential(ctx, req.TenantID, req.ProviderID, authHeader, transientKey, saved)
 	if credErr != "" {
 		return done(credErr)
+	}
+	if saved != nil && len(transientKey) == 0 {
+		isPluginDefault := saved.PluginDefaultURL && saved.BaseURL != nil && chosenURL.String() == saved.BaseURL.String()
+		if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+			URL: chosenURL, UpstreamProvider: upstreamProvider, CloudConfig: cloudConfig, PluginDefaultURL: isPluginDefault,
+		}) || !credentialAllowedForCatalog(cred, modelsURL, upstreamProvider, cloudConfig) {
+			return done(domain.GatewayTestNoCredential)
+		}
 	}
 
 	pathStyle := effectiveProbePathStyleForURL(saved, chosenURL)
@@ -973,6 +1158,18 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 		return failAll(domain.GatewayTestNoAddress)
 	}
 
+	if saved != nil && len(transientKey) == 0 {
+		targetURLs := make([]string, 0, len(derived))
+		for _, proto := range order {
+			if raw := strings.TrimSpace(derived[proto]); raw != "" {
+				targetURLs = append(targetURLs, raw)
+			}
+		}
+		if !savedProbeAllowsTargets(saved, targetURLs, modelsURL, upstreamProvider, cloudConfig) {
+			return failAll(domain.GatewayTestBadRequest)
+		}
+	}
+
 	cred, credErr := g.resolveProbeCredential(ctx, req.TenantID, req.ProviderID, authHeader, transientKey, saved)
 	if credErr != "" {
 		for _, proto := range order {
@@ -984,6 +1181,24 @@ func (g *ModelGateway) detectProtocols(ctx context.Context, p *CredentialProxy, 
 			})
 		}
 		return out
+	}
+	if saved != nil && len(transientKey) == 0 {
+		if !credentialAllowedForCatalog(cred, modelsURL, upstreamProvider, cloudConfig) {
+			return failAll(domain.GatewayTestNoCredential)
+		}
+		for _, proto := range order {
+			raw := strings.TrimSpace(derived[proto])
+			if raw == "" {
+				continue
+			}
+			parsed, ok := g.validateProbeURL(raw)
+			isPluginDefault := saved.PluginDefaultURL && saved.BaseURL != nil && ok && parsed.String() == saved.BaseURL.String()
+			if !ok || !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+				URL: parsed, UpstreamProvider: upstreamProvider, CloudConfig: cloudConfig, PluginDefaultURL: isPluginDefault,
+			}) {
+				return failAll(domain.GatewayTestNoCredential)
+			}
+		}
 	}
 
 	recorder := newContactRecorder()

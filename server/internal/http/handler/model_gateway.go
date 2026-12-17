@@ -181,6 +181,13 @@ func (a *API) GetModelGatewayProvider(ctx context.Context, req gen.GetModelGatew
 
 func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateModelGatewayProviderRequestObject) (gen.UpdateModelGatewayProviderResponseObject, error) {
 	p, err := requireBody(req.Body, func(b *gen.UpdateModelGatewayProviderRequest) (*service.GatewayProvider, error) {
+		var accountKeys []service.AccountKeyReplacement
+		if b.AccountKeys != nil {
+			accountKeys = make([]service.AccountKeyReplacement, len(*b.AccountKeys))
+			for i, ak := range *b.AccountKeys {
+				accountKeys[i] = service.AccountKeyReplacement{AccountID: ak.AccountId, APIKey: ak.ApiKey}
+			}
+		}
 		return a.ModelGateway.UpdateProvider(ctx, req.Provider, service.GatewayProviderInput{
 			PluginKey: enumStr(b.PluginKey), UpstreamProvider: enumStr(b.UpstreamProvider),
 			Name: b.Name, Conversion: strPtr(b.Conversion), UpstreamBaseURL: b.UpstreamBaseUrl,
@@ -196,6 +203,8 @@ func (a *API) UpdateModelGatewayProvider(ctx context.Context, req gen.UpdateMode
 			ManagementScope: strPtr(b.ManagementScope), DedicatedAttestation: b.DedicatedAttestation,
 			ReconcileQuotaPerUnit: b.ReconcileQuotaPerUnit, ReconcileScope: strPtr(b.ReconcileScope), RotationDeleteOriginalKey: b.RotationDeleteOriginalKey,
 			SingleUpstreamAccount: b.SingleUpstreamAccount,
+			AccountKeys:           accountKeys,
+			DiscardCredentials:    deref(b.DiscardCredentials),
 		})
 	})
 	if err != nil {

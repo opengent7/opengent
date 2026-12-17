@@ -177,11 +177,11 @@ func TestGatewaySecretAuditRecordsTenantIDWithoutRequestScope(t *testing.T) {
 
 	// Bare background context with no tenant.Scope simulates background sweepers (A-09).
 	ctx := context.Background()
-	secID, err := svc.newGatewaySecretWithLast4(ctx, q, "tnt_bg", "", "acct_1", domain.SecretPurposeUpstreamOAuth, `{"access_token":"tok"}`, "1234")
+	secID, err := svc.newGatewaySecretWithLast4(ctx, q, "tnt_bg", "", "acct_1", domain.SecretPurposeUpstreamOAuth, `{"access_token":"tok"}`, "1234", "subscription:chatgpt")
 	if err != nil {
 		t.Fatalf("newGatewaySecretWithLast4: %v", err)
 	}
-	if err := svc.rotateGatewaySecretWithLast4(ctx, q, "tnt_bg", secID, domain.SecretPurposeUpstreamOAuth, `{"access_token":"tok2"}`, "5678"); err != nil {
+	if err := svc.rotateGatewaySecretWithLast4(ctx, q, "tnt_bg", secID, domain.SecretPurposeUpstreamOAuth, `{"access_token":"tok2"}`, "5678", "subscription:chatgpt"); err != nil {
 		t.Fatalf("rotateGatewaySecretWithLast4: %v", err)
 	}
 	if err := svc.deleteGatewaySecrets(ctx, q, "tnt_bg", secID); err != nil {

@@ -99,6 +99,7 @@ func TestModelGatewayReconciliation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, selfID)
 	r := keep(c.do(http.MethodPost, "/model-gateway/providers/"+selfID+":check-management", nil, bearer(w.adminA), hA))
 	expect(t, r, http.StatusOK, "")
 	if r.str("management_result") != "ok" {

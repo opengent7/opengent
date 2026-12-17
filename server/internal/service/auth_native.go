@@ -34,6 +34,9 @@ type NativeAuthorization struct {
 }
 
 func (s *AuthService) CreateNativeAuthorization(ctx context.Context, id auth.Identity, in NativeAuthorizationInput) (*NativeAuthorization, error) {
+	if err := requireHumanIdentity(id); err != nil {
+		return nil, err
+	}
 	if in.CodeChallengeMethod != "S256" {
 		return nil, invalidArgument("code_challenge_method", errors.New("only S256 is supported"))
 	}

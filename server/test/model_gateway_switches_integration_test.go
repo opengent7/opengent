@@ -444,6 +444,7 @@ func TestModelGatewayEffortRounding(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+r.str("id")+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h), http.StatusOK, "")
 	execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
 		w.tenantA, upstream.URL, providerID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
 	r = c.do(http.MethodPost, "/me/model-keys", map[string]any{"project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusCreated, "")
 	token := r.str("token")
@@ -507,8 +508,12 @@ func TestModelGatewayEffortRounding(t *testing.T) {
 		t.Helper()
 		execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = 'https://upstream.example.com' WHERE tenant_id = $1 AND id = $2`,
 			w.tenantA, providerID)
-		defer execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
-			w.tenantA, upstream.URL, providerID)
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
+		defer func() {
+			execSQL(t, store.Scope{TenantID: w.tenantA}, `UPDATE model_gateway_providers SET upstream_base_url = $2 WHERE tenant_id = $1 AND id = $3`,
+				w.tenantA, upstream.URL, providerID)
+			syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
+		}()
 		return c.do(http.MethodPatch, "/model-gateway/providers/"+providerID, map[string]any{"effort_rounding": v}, bearer(token), hdr)
 	}
 	expect(t, patch(w.memberA, h, "up"), http.StatusForbidden, "PERMISSION_DENIED")

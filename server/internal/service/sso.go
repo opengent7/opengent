@@ -141,6 +141,9 @@ type SSOConfigInput struct {
 }
 
 func (s *SSOService) Put(ctx context.Context, in SSOConfigInput) (*SSOConfig, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err
@@ -240,6 +243,9 @@ type SSOTestResult struct {
 
 // 连通失败在结果中返回概括说明，不暴露上游原始响应。
 func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err

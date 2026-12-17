@@ -211,6 +211,8 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cpaID)
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	inst := ids.New(ids.Instance)

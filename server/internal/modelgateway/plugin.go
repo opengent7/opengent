@@ -72,8 +72,11 @@ func (m Manifest) CapabilityStatus(capability string) string {
 
 // 内存明文凭据；String/GoString/MarshalJSON 均输出脱敏占位符。
 type Credential struct {
-	Header string
-	Value  string
+	Header           string
+	Value            string
+	BoundDestination string
+	SecretID         string
+	SecretUpdatedAt  time.Time
 }
 
 const redacted = "[REDACTED]"

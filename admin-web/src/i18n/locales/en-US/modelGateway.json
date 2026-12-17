@@ -229,6 +229,17 @@
     "useDetected": "Use detected results",
     "appliedDetected": "Applied detected endpoint URLs and model protocols",
     "probeStaleNotice": "Endpoints or auth header changed since the last probe; re-detect before applying.",
+    "rebindTitle": "Destination changed — credentials must be re-bound",
+    "rebindDescription": "Saved write-only keys cannot be sent to a different host, path prefix, or cloud project. Enter replacement keys for all saved accounts below (or choose Discard saved credentials), and enter a temporary API key if you want to probe before saving.",
+    "rebindProbeKeyLabel": "Temporary API key for probing",
+    "rebindProbeKeyPlaceholder": "Required to probe or fetch models from the new destination",
+    "rebindAccountKeyPlaceholder": "Enter new key for {name} (••••{last4})",
+    "rebindDiscardLabel": "Discard unreplaced saved credentials",
+    "rebindDiscardHint": "Clears and disables any saved accounts that do not have a replacement key entered above.",
+    "rebindRequiredError": "Enter replacement keys for all saved accounts or enable Discard unreplaced saved credentials before saving.",
+    "rebindInferenceHint": "Inference destination or plugin changed — enter a new inference key to save.",
+    "rebindManagementHint": "Management destination or plugin changed — enter a new management key to save.",
+    "rebindNewApiInferenceHint": "New API sends the inference key to the management endpoint for token identification — re-enter the inference key as well.",
     "deleteAccountTitle": "Delete account",
     "deleteAccountDescription": "Delete account {name} (••••{last4}) and its encrypted credential? This cannot be undone.",
     "maxBulkKeys": "You can bulk-add at most {max} keys at once.",
@@ -791,7 +802,8 @@
       "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins before creating or changing its connections.",
       "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin; its connections cannot be created or changed.",
       "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform has not allowed dedicated management for this plugin. Contact your super admin.",
-      "MODEL_GATEWAY_BACKEND_SHARED": "A connection of another tenant points at the same backend, so the dedicated level is not available."
+      "MODEL_GATEWAY_BACKEND_SHARED": "A connection of another tenant points at the same backend, so the dedicated level is not available.",
+      "CREDENTIAL_REBIND_REQUIRED": "Saved write-only credentials cannot be reused for a different backend destination. Re-enter credentials for all saved accounts (or enable Discard saved credentials) and try again."
     },
     "providerDelete": {
       "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first.",
@@ -829,14 +841,16 @@
       "RATE_LIMITED": "Too many probe requests; please wait a moment and try again.",
       "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
       "INVALID_STATE": "This connection is disabled. Enable it or provide a transient API key to probe.",
-      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed)."
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed).",
+      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be reused to probe a different backend destination. Enter a temporary API key above to probe."
     },
     "upstreamModels": {
       "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched.",
       "RATE_LIMITED": "Too many model fetch requests; please wait a moment and try again.",
       "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
       "INVALID_STATE": "This connection is disabled or upstream model fetching is turned off. Enable it or provide a transient API key.",
-      "INVALID_ARGUMENT": "Invalid URL or parameters. Check that the upstream URL is a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed)."
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Check that the upstream URL is a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed).",
+      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be reused to fetch models from a different backend destination. Enter a temporary API key above to fetch."
     },
     "modelSync": {
       "UNAVAILABLE": "The model gateway is not enabled for this deployment or the Gateway is unreachable, so the models cannot be synced."

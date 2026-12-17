@@ -80,6 +80,9 @@ func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idemp
 }
 
 func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID string) (InstanceView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return InstanceView{}, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return InstanceView{}, err
@@ -87,7 +90,12 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 	if strings.TrimSpace(ownerID) == "" {
 		return InstanceView{}, invalidArgument("owner_id", errors.New("owner_id is required"))
 	}
-	var out sqlc.AgentInstance
+	var (
+		out          sqlc.AgentInstance
+		deniedReason string
+		deniedInstID string
+		deniedFrom   string
+	)
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionTransfer)
 		if err != nil {
@@ -105,6 +113,31 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			}
 			out = inst
 			return nil
+		}
+		// AUTHZ-03: 管理员不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时单方面强制转移（防借傀儡账号绕过成员私有性与 Break-glass）。
+		if ownerID == p.UserID {
+			deniedReason, deniedInstID, deniedFrom = "self_transfer_forbidden", inst.ID, inst.OwnerID
+			return errs.New(errs.CodePermissionDenied, "cannot transfer another member's instance to yourself; use Break-glass for temporary access").
+				WithDetails(map[string]any{"reason": "self_transfer_forbidden"})
+		}
+		if p.UserID != inst.OwnerID {
+			curOwnerActive := false
+			if curMem, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: inst.TenantID, UserID: inst.OwnerID}); merr == nil && curMem.Status == "active" {
+				if _, perr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: inst.OwnerID,
+				}); perr == nil {
+					curOwnerActive = true
+				} else if !errors.Is(perr, pgx.ErrNoRows) {
+					return perr
+				}
+			} else if merr != nil && !errors.Is(merr, pgx.ErrNoRows) {
+				return merr
+			}
+			if curOwnerActive {
+				deniedReason, deniedInstID, deniedFrom = "active_owner_transfer_forbidden", inst.ID, inst.OwnerID
+				return errs.New(errs.CodePermissionDenied, "cannot transfer an instance owned by an active project member; offboard the owner first or use Break-glass for temporary access").
+					WithDetails(map[string]any{"reason": "active_owner_transfer_forbidden"})
+			}
 		}
 		if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: ownerID}); err != nil {
 			return notFoundOr(err, "project member")
@@ -200,6 +233,15 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		})
 	})
 	if err != nil {
+		if deniedReason != "" && s.audit != nil {
+			_ = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+				return s.audit.Record(ctx, q, audit.Entry{
+					Action: "transferInstance", ResourceType: "instance", ResourceID: deniedInstID,
+					Result: audit.ResultFailure,
+					Params: map[string]any{"from_owner_id": deniedFrom, "to_owner_id": ownerID, "reason": deniedReason},
+				})
+			})
+		}
 		return InstanceView{}, fmt.Errorf("transfer instance %s: %w", instanceID, instanceErr(err))
 	}
 	return newInstanceView(out), nil

@@ -21,16 +21,19 @@ import (
 )
 
 type DecisionTarget struct {
-	ProviderID   string
-	BaseURL      *url.URL
-	PathStyle    string
-	AuthHeader   string
-	Protocol     wire.Protocol
-	BackendModel string
-	Accounts     []string
-	TimeoutMS    int
-	Hints        []string
-	Price        *ModelPriceSnapshot
+	ProviderID       string
+	BaseURL          *url.URL
+	PathStyle        string
+	AuthHeader       string
+	Protocol         wire.Protocol
+	BackendModel     string
+	UpstreamProvider string
+	CloudConfig      domain.UpstreamCloudConfig
+	PluginDefaultURL bool
+	Accounts         []string
+	TimeoutMS        int
+	Hints            []string
+	Price            *ModelPriceSnapshot
 }
 
 func (p *CredentialProxy) piiSession(tenantID string) *pii.Session {
@@ -140,8 +143,13 @@ func (g *ModelGateway) runDecisionModel(
 	defer cancel()
 
 	accountID := dt.Accounts[0]
-	cred, err := g.Routes.ModelCredential(dctx, mc.TenantID, dt.ProviderID, accountID)
+	cred, err := g.loadProbeCredential(dctx, mc.TenantID, dt.ProviderID, accountID, rt.ProviderUpdatedAt[dt.ProviderID])
 	if err != nil {
+		return contentroute.Decision{}, false
+	}
+	if !credentialAllowedForUpstream(cred, ResolvedUpstreamURL{
+		URL: dt.BaseURL, UpstreamProvider: dt.UpstreamProvider, CloudConfig: dt.CloudConfig, PluginDefaultURL: dt.PluginDefaultURL,
+	}) {
 		return contentroute.Decision{}, false
 	}
 	if dt.AuthHeader != "" {
@@ -158,6 +166,7 @@ func (g *ModelGateway) runDecisionModel(
 	res, callErr := plugin.Call(dctx, modelgateway.CallRequest{
 		Upstream: modelgateway.Upstream{
 			BaseURL: dt.BaseURL, PathStyle: dt.PathStyle, Protocol: dt.Protocol, Model: dt.BackendModel, Credential: cred,
+			UpstreamProvider: dt.UpstreamProvider, CloudConfig: dt.CloudConfig,
 		},
 		Protocol: dt.Protocol, Method: http.MethodPost, Path: decPath, Query: decQuery,
 		Body: promptBody, Meta: meter.RequestMeta{Model: dt.BackendModel, Stream: false},

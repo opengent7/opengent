@@ -123,6 +123,9 @@ type inviteContext struct {
 }
 
 func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResult, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
 		return nil, err
@@ -279,6 +282,9 @@ type MemberUpdate struct {
 }
 
 func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpdate) (*TenantMember, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
 		return nil, err
@@ -399,6 +405,9 @@ func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, 
 }
 
 func (s *MemberService) RevokeInvitation(ctx context.Context, invitationID string) error {
+	if err := requireHumanSession(ctx); err != nil {
+		return err
+	}
 	sc, _, err := tenantAuth(ctx, authz.MemberManage)
 	if err != nil {
 		return err

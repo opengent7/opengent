@@ -382,6 +382,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err != nil {
 		return nil, err
 	}
+	box.SetLegacyAADWrite(cfg.Secrets.LegacyAADWrite)
 	var idempotencyFingerprintKey []byte
 	if box.Configured() {
 		if idempotencyFingerprintKey, err = box.DeriveKey(apphttp.IdempotencyFingerprintLabel); err != nil {
@@ -546,8 +547,13 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	customImages := service.NewCustomImageService(db, rec, buildOn)
 	nodes := service.NewNodeService(db, rec, clk, lc.Queue, tr, logger)
+	allowedPrivateTargetCIDRs, allowedPrivateTargetHosts, err := egress.ParsePrivateAllowlist(cfg.Targets.AllowedPrivateTargets)
+	if err != nil {
+		return nil, fmt.Errorf("parse targets.allowed_private_targets: %w", err)
+	}
 	targets := service.NewTargetService(db, rec, clk, install, lc.Queue)
 	targets.SetBlockLoopback(cfg.Mode == config.ModeProduction)
+	targets.SetPrivateTargetGuard(cfg.Targets.BlockPrivateTargets, allowedPrivateTargetCIDRs, allowedPrivateTargetHosts)
 	targets.SetProbeBudget(service.NewPGTargetProbeBudget(db, clk))
 	targets.SetK8sCredentials(box)
 	targets.SetNotifier(notifier, logger.With("component", "targets"))
@@ -571,11 +577,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	// 拒绝云元数据、链路本地与域名解析至回环，生产模式同时拒绝本机回环并禁止自动跟随重定向；SaaS 驱动强制走公网直连传输。
+	// 拒绝云元数据、链路本地与域名解析至回环，生产模式同时拒绝本机回环并禁止自动跟随重定向；可按平台配置拒绝私网；SaaS 驱动强制走公网直连传输。
 	sandboxSelfHostedHTTP := &http.Client{
 		Transport: egress.GuardTransportWithOptions(nil, nil, egress.GuardOptions{
-			BlockLoopback:    cfg.Mode == config.ModeProduction,
-			BlockDNSLoopback: true,
+			BlockLoopback:       cfg.Mode == config.ModeProduction,
+			BlockDNSLoopback:    true,
+			BlockPrivate:        cfg.Targets.BlockPrivateTargets,
+			AllowedPrivateCIDRs: allowedPrivateTargetCIDRs,
+			AllowedPrivateHosts: allowedPrivateTargetHosts,
 		}),
 		CheckRedirect: noRedirect,
 	}

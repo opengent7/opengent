@@ -981,8 +981,54 @@ export async function mockModelGateway(
       if (b.management_scope === "self" || b.management_scope === "dedicated")
         probeManagement(p, b.management_scope);
       state.providers.push(p);
+      if (Array.isArray(b.accounts)) {
+        state.accounts[p.id] = (
+          b.accounts as { account_label?: string; api_key?: string; status?: Account["status"] }[]
+        ).map((item, idx) => ({
+          id: id("mga"),
+          provider_id: p.id,
+          account_label: item.account_label || `Key ${idx + 1}`,
+          auth_kind: "api_key",
+          status: item.status ?? "active",
+          credential_last4: last4(item.api_key),
+          external_account_ref: "",
+          limits: {},
+          ...STAMPS,
+        }));
+      }
       return c.created(p);
     },
+    "PATCH /model-gateway/providers/{id}": onProv((p, c) => {
+      const b = c.body();
+      Object.assign(
+        p,
+        strFields(
+          b,
+          "name upstream_base_url chat_base_url responses_base_url anthropic_base_url gemini_base_url models_url inference_base_url management_base_url",
+        ),
+      );
+      if (typeof b.status === "string") p.status = b.status as Provider["status"];
+      if (Array.isArray(b.account_keys)) {
+        const accts = state.accounts[p.id] ?? [];
+        const replaced = new Set<string>();
+        for (const item of b.account_keys as { account_id?: string; api_key?: string }[]) {
+          const acc = accts.find((x) => x.id === item.account_id);
+          if (acc && typeof item.api_key === "string") {
+            acc.credential_last4 = last4(item.api_key);
+            replaced.add(acc.id);
+          }
+        }
+        if (b.discard_credentials === true) {
+          for (const acc of accts) {
+            if (!replaced.has(acc.id)) {
+              acc.credential_last4 = "";
+              acc.status = "disabled";
+            }
+          }
+        }
+      }
+      return c.ok(p);
+    }),
     "POST /model-gateway/providers/{id}:rotate-inference-key": onProv((p, c) => {
       c.body();
       const cap = capOf(p, "tokens.issue");

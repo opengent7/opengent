@@ -486,6 +486,7 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 		execSQL(t, store.Scope{TenantID: w.tenantA},
 			`UPDATE model_gateway_providers SET upstream_base_url = $3 WHERE tenant_id = $1 AND id = $2`,
 			w.tenantA, provID, upstream.URL)
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, provID)
 		return rgID
 	}
 

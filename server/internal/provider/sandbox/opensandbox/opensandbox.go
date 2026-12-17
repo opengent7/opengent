@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
@@ -128,7 +129,10 @@ func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, 
 		e.Message, e.Code = sandbox.Redact(e.Message, t.APIKey), sandbox.Redact(e.Code, t.APIKey)
 		return e
 	}
-	if out != nil && len(raw) > 0 {
+	if out != nil {
+		if len(raw) == 0 {
+			return errors.New("opensandbox: empty response body")
+		}
 		return json.Unmarshal(raw, out)
 	}
 	return nil
@@ -140,17 +144,26 @@ func notFound(err error) bool {
 }
 
 func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
-	err := d.do(ctx, t, http.MethodGet, "/sandboxes?pageSize=1", nil, nil)
+	var page struct {
+		Items *[]json.RawMessage `json:"items"`
+	}
+	err := d.do(ctx, t, http.MethodGet, "/sandboxes?pageSize=1", nil, &page)
 	var e *apiError
 	switch {
-	case err == nil:
+	case err == nil && page.Items != nil:
 		return provider.SandboxCheck{Reachable: true, Authorized: true}
+	case err == nil:
+		return provider.SandboxCheck{Error: "unexpected response from sandbox endpoint"}
+	case errors.Is(err, egress.ErrForbiddenDestination):
+		return provider.SandboxCheck{Error: "destination address is not allowed"}
 	case errors.As(err, &e) && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden):
 		return provider.SandboxCheck{Reachable: true, Error: "the API key was rejected"}
 	case errors.As(err, &e):
-		return provider.SandboxCheck{Reachable: true, Error: e.Error()}
+		// 不回显上游原始 HTTP 状态或响应体，也不在非认证响应上暴露 reachable=true（SSRF-04）。
+		return provider.SandboxCheck{Error: "unexpected response from sandbox endpoint"}
 	}
-	return provider.SandboxCheck{Error: err.Error()}
+	// 折叠底层拨号/DNS/TLS 报错，防止连通性检查沦为内网端口与协议探测 Oracle（SSRF-04）。
+	return provider.SandboxCheck{Error: "cannot reach sandbox endpoint"}
 }
 
 // 须包含 Stopping 态沙箱（仍持有卷，不可误判缺失）；发现重复活跃沙箱时拒绝任何变更。

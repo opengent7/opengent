@@ -19,6 +19,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
+type AccountKeyReplacement struct {
+	AccountID string
+	APIKey    string
+}
+
 type GatewayProviderInput struct {
 	PluginKey, UpstreamProvider string
 	Conversion                  *string
@@ -58,6 +63,8 @@ type GatewayProviderInput struct {
 	ReconcileScope              *string
 	RotationDeleteOriginalKey   *bool
 	SingleUpstreamAccount       *bool
+	AccountKeys                 []AccountKeyReplacement
+	DiscardCredentials          bool
 }
 
 func (in GatewayProviderInput) managementOptions(cur domain.ConnectionManagementOptions) domain.ConnectionManagementOptions {
@@ -126,6 +133,23 @@ func validKeys(in GatewayProviderInput) error {
 	}
 	if in.ReconcileScope != nil && *in.ReconcileScope != domain.ReconcileScopeBackendUser && *in.ReconcileScope != domain.ReconcileScopeCurrentToken {
 		return invalidArgument("reconcile_scope", errors.New("reconcile_scope must be backend_user or current_token"))
+	}
+	if len(in.AccountKeys) > 200 {
+		return invalidArgument("account_keys", errors.New("at most 200 account key replacements per request"))
+	}
+	seenAccounts := make(map[string]bool, len(in.AccountKeys))
+	for _, rep := range in.AccountKeys {
+		aid := strings.TrimSpace(rep.AccountID)
+		if aid == "" {
+			return invalidArgument("account_keys", errors.New("account_id is required"))
+		}
+		if seenAccounts[aid] {
+			return invalidArgument("account_keys", fmt.Errorf("duplicate account_id %s", aid))
+		}
+		seenAccounts[aid] = true
+		if strings.TrimSpace(rep.APIKey) == "" {
+			return invalidArgument("account_keys", fmt.Errorf("api_key is required for account %s", aid))
+		}
 	}
 	return nil
 }
@@ -540,14 +564,22 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		id := ids.New(ids.ModelGatewayProvider)
 		var inferenceSecret, managementSecret pgtype.Text
 		if in.InferenceAPIKey != nil {
-			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendInference, *in.InferenceAPIKey)
+			infBoundDest, err := externalInferenceBoundDest(spec.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL)
+			if err != nil {
+				return err
+			}
+			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendInference, *in.InferenceAPIKey, infBoundDest)
 			if err != nil {
 				return err
 			}
 			inferenceSecret = text(sid)
 		}
 		if in.ManagementAPIKey != nil {
-			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey)
+			mgmtBoundDest, err := externalURLBoundDest("management_base_url", spec.ManagementBaseURL)
+			if err != nil {
+				return err
+			}
+			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey, mgmtBoundDest)
 			if err != nil {
 				return err
 			}
@@ -567,8 +599,15 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		if err != nil {
 			return conflictOr(err, "a model gateway provider with this name already exists", "name")
 		}
+		var acctBoundDest string
+		if len(initAccounts) > 0 {
+			acctBoundDest, err = nativeProviderBoundDest(p)
+			if err != nil {
+				return err
+			}
+		}
 		for _, a := range initAccounts {
-			if _, err := s.insertAccountTx(ctx, q, tenantID, userID, id, a.label, a.authKind, a.apiKey, a.last4, a.status, a.limits); err != nil {
+			if _, err := s.insertAccountTx(ctx, q, tenantID, userID, id, a.label, a.authKind, a.apiKey, a.last4, a.status, acctBoundDest, a.limits); err != nil {
 				return err
 			}
 		}
@@ -783,7 +822,119 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		reprobe = mscope != domain.GatewayManagementScopeNone && (mscope != cur.ManagementScope || pluginKeyChanged || in.ManagementAPIKey != nil ||
 			spec.ManagementBaseURL != cur.ManagementBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef || attest)
 		clearProbe := mscope == domain.GatewayManagementScopeNone && (cur.ManagementScope != mscope || cur.ManagementResult != "")
-		if pluginKeyChanged || providerBackendChanged(cur, spec) {
+		backendChanged := providerBackendChanged(cur, spec)
+		if cur.ProviderKind != domain.GatewayKindNative && (len(in.AccountKeys) > 0 || in.DiscardCredentials) {
+			return invalidArgument("account_keys", errors.New("account_keys and discard_credentials are only supported for opengent native providers"))
+		}
+		type pendingAccountRotation struct {
+			accountID string
+			secretID  string
+			credVal   string
+			last4     string
+		}
+		var (
+			accountRotations  []pendingAccountRotation
+			discardAccountIDs []string
+			orphanSecrets     []string
+			nativeBoundDest   string
+		)
+		if cur.ProviderKind == domain.GatewayKindNative {
+			oldDests, oldOK := nativeProviderDestinations(cur)
+			newDests, newOK := nativeSpecDestinations(spec)
+			destChanged := !oldOK || !newOK || !domain.AuthorizeCredentialDestinations(oldDests, newDests)
+			if len(in.AccountKeys) > 0 {
+				if !newOK || len(newDests) == 0 {
+					return invalidArgument("upstream_base_url", errors.New("provider destination URL is invalid for credential binding"))
+				}
+				nativeBoundDest = domain.SerializeBoundDestinations(newDests)
+			}
+			if destChanged || len(in.AccountKeys) > 0 {
+				lockedAccounts, err := q.ListModelGatewayAccountsForUpdate(ctx, sqlc.ListModelGatewayAccountsForUpdateParams{
+					TenantID: tenantID, ProviderID: id,
+				})
+				if err != nil {
+					return err
+				}
+				acctByID := make(map[string]sqlc.ListModelGatewayAccountsForUpdateRow, len(lockedAccounts))
+				for _, a := range lockedAccounts {
+					acctByID[a.ID] = a
+				}
+				replByID := make(map[string]string, len(in.AccountKeys))
+				for _, rep := range in.AccountKeys {
+					aid := strings.TrimSpace(rep.AccountID)
+					acct, exists := acctByID[aid]
+					if !exists {
+						return invalidArgument("account_keys", fmt.Errorf("account %s does not belong to this provider", aid))
+					}
+					if acct.AuthKind == domain.AccountAuthOAuthSubscription || acct.AuthKind == domain.AccountAuthDeviceCode {
+						return invalidArgument("account_keys", fmt.Errorf("subscription account %s cannot be replaced with an api_key; use discard_credentials", aid))
+					}
+					credVal, last4, verr := domain.ValidateGatewayCredential(spec.UpstreamProvider, acct.AuthKind, rep.APIKey)
+					if verr != nil {
+						return gatewayFieldErr(verr)
+					}
+					replByID[aid] = credVal
+					accountRotations = append(accountRotations, pendingAccountRotation{
+						accountID: aid, secretID: acct.SecretID.String, credVal: credVal, last4: last4,
+					})
+				}
+				if destChanged {
+					var uncovered []string
+					for _, a := range lockedAccounts {
+						if !a.SecretID.Valid {
+							continue
+						}
+						if _, ok := replByID[a.ID]; !ok {
+							uncovered = append(uncovered, a.ID)
+						}
+					}
+					if len(uncovered) > 0 {
+						if !in.DiscardCredentials {
+							return errs.New(errs.CodeCredentialRebindRequired,
+								"changing provider destination requires replacing all saved account credentials or setting discard_credentials=true").
+								WithDetails(map[string]any{
+									"fields":      []string{"account_keys", "discard_credentials"},
+									"account_ids": uncovered,
+									"reason":      "destination_changed",
+								})
+						}
+						for _, aid := range uncovered {
+							discardAccountIDs = append(discardAccountIDs, aid)
+							if secID := acctByID[aid].SecretID.String; secID != "" {
+								orphanSecrets = append(orphanSecrets, secID)
+							}
+						}
+					}
+				}
+			}
+		} else {
+			oldInfDest, oldInfOK := domain.CredentialDestinationKey(cur.InferenceBaseUrl)
+			newInfDest, newInfOK := domain.CredentialDestinationKey(spec.InferenceBaseURL)
+			infDestChanged := !oldInfOK || !newInfOK || oldInfDest != newInfDest || pluginKeyChanged
+
+			oldMgmtDest, oldMgmtOK := domain.CredentialDestinationKey(cur.ManagementBaseUrl)
+			newMgmtDest, newMgmtOK := domain.CredentialDestinationKey(spec.ManagementBaseURL)
+			mgmtDestChanged := spec.ManagementBaseURL != "" && (!oldMgmtOK || !newMgmtOK || oldMgmtDest != newMgmtDest || pluginKeyChanged)
+
+			// D-150: New API 等连接器会将推理密钥发往管理端点执行令牌识别，管理地址跨目标变更时同步要求重绑推理密钥。
+			newAPIUsesInfOnMgmt := domain.PluginUsesInferenceOnManagement(cur.PluginKey) || domain.PluginUsesInferenceOnManagement(spec.PluginKey)
+			var missingFields []string
+			if cur.InferenceSecretID.Valid && in.InferenceAPIKey == nil && (infDestChanged || (newAPIUsesInfOnMgmt && mgmtDestChanged)) {
+				missingFields = append(missingFields, "inference_api_key")
+			}
+			if cur.ManagementSecretID.Valid && !removeManagement && in.ManagementAPIKey == nil && mgmtDestChanged {
+				missingFields = append(missingFields, "management_api_key")
+			}
+			if len(missingFields) > 0 {
+				return errs.New(errs.CodeCredentialRebindRequired,
+					"changing connector destination or plugin requires providing fresh credentials").
+					WithDetails(map[string]any{
+						"fields": missingFields,
+						"reason": "destination_changed",
+					})
+			}
+		}
+		if pluginKeyChanged || backendChanged {
 			// 旧后端的 continuation 绑定不可随连接迁移到新后端，显式终止使其返回 CONTINUATION_EXPIRED。
 			ended, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
 				TenantID: tenantID, ProviderID: id,
@@ -860,27 +1011,69 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			changed["continuations_terminated"] = terminated
 		}
 		inferenceSecret, managementSecret := cur.InferenceSecretID, cur.ManagementSecretID
-		var orphan string
 		if in.InferenceAPIKey != nil {
-			if err := s.rotateGatewaySecret(ctx, q, tenantID, inferenceSecret.String, domain.SecretPurposeBackendInference, *in.InferenceAPIKey); err != nil {
+			infBoundDest, err := externalInferenceBoundDest(spec.PluginKey, spec.InferenceBaseURL, spec.ManagementBaseURL)
+			if err != nil {
+				return err
+			}
+			if err := s.rotateGatewaySecret(ctx, q, tenantID, inferenceSecret.String, domain.SecretPurposeBackendInference, *in.InferenceAPIKey, infBoundDest); err != nil {
 				return err
 			}
 			changed["inference_key_rotated"] = true
 		}
 		switch {
 		case in.ManagementAPIKey != nil && managementSecret.Valid:
-			if err := s.rotateGatewaySecret(ctx, q, tenantID, managementSecret.String, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey); err != nil {
+			mgmtBoundDest, err := externalURLBoundDest("management_base_url", spec.ManagementBaseURL)
+			if err != nil {
+				return err
+			}
+			if err := s.rotateGatewaySecret(ctx, q, tenantID, managementSecret.String, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey, mgmtBoundDest); err != nil {
 				return err
 			}
 			changed["management_key_rotated"] = true
 		case in.ManagementAPIKey != nil:
-			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey)
+			mgmtBoundDest, err := externalURLBoundDest("management_base_url", spec.ManagementBaseURL)
+			if err != nil {
+				return err
+			}
+			sid, err := s.newGatewaySecret(ctx, q, tenantID, userID, id, domain.SecretPurposeBackendManagement, *in.ManagementAPIKey, mgmtBoundDest)
 			if err != nil {
 				return err
 			}
 			managementSecret, changed["management_key_set"] = text(sid), true
 		case removeManagement && managementSecret.Valid:
-			orphan, managementSecret, changed["management_key_removed"] = managementSecret.String, pgtype.Text{}, true
+			orphanSecrets = append(orphanSecrets, managementSecret.String)
+			managementSecret, changed["management_key_removed"] = pgtype.Text{}, true
+		}
+		for _, rot := range accountRotations {
+			if rot.secretID != "" {
+				if err := s.rotateGatewaySecretWithLast4(ctx, q, tenantID, rot.secretID, domain.SecretPurposeUpstreamCredential, rot.credVal, rot.last4, nativeBoundDest); err != nil {
+					return err
+				}
+			} else {
+				sid, err := s.newGatewaySecretWithLast4(ctx, q, tenantID, userID, rot.accountID, domain.SecretPurposeUpstreamCredential, rot.credVal, rot.last4, nativeBoundDest)
+				if err != nil {
+					return err
+				}
+				if _, err := q.UpdateModelGatewayAccount(ctx, sqlc.UpdateModelGatewayAccountParams{
+					TenantID: tenantID, ProviderID: id, ID: rot.accountID, SecretID: text(sid),
+				}); err != nil {
+					return err
+				}
+			}
+		}
+		if len(accountRotations) > 0 {
+			changed["account_keys_rotated"] = len(accountRotations)
+		}
+		for _, aid := range discardAccountIDs {
+			if _, err := q.ClearModelGatewayAccountCredential(ctx, sqlc.ClearModelGatewayAccountCredentialParams{
+				TenantID: tenantID, ProviderID: id, ID: aid,
+			}); err != nil {
+				return err
+			}
+		}
+		if len(discardAccountIDs) > 0 {
+			changed["credentials_discarded"] = len(discardAccountIDs)
 		}
 		p, err := q.UpdateModelGatewayProvider(ctx, sqlc.UpdateModelGatewayProviderParams{
 			TenantID: tenantID, ID: id, PluginKey: spec.PluginKey, Name: spec.Name, Conversion: spec.Conversion,
@@ -896,7 +1089,7 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		if err != nil {
 			return conflictOr(err, "a model gateway provider with this name already exists", "name")
 		}
-		if err := s.deleteGatewaySecrets(ctx, q, tenantID, orphan); err != nil {
+		if err := s.deleteGatewaySecrets(ctx, q, tenantID, orphanSecrets...); err != nil {
 			return err
 		}
 		probeResult := ""
@@ -938,6 +1131,57 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		return out, nil
 	}
 	return s.probeAfterSave(ctx, out)
+}
+
+func nativeProviderDestinations(p sqlc.ModelGatewayProvider) ([]string, bool) {
+	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+	return domain.NativeProviderDestinationKeys(savedProviderURLSet(p), cloudCfg)
+}
+
+func nativeSpecDestinations(spec domain.GatewayProviderSpec) ([]string, bool) {
+	return domain.NativeProviderDestinationKeys(domain.SavedProviderURLSet{
+		UpstreamProvider: spec.UpstreamProvider,
+		UpstreamBaseURL:  spec.UpstreamBaseURL,
+		ChatBaseURL:      spec.ChatBaseURL,
+		ResponsesBaseURL: spec.ResponsesBaseURL,
+		AnthropicBaseURL: spec.AnthropicBaseURL,
+		GeminiBaseURL:    spec.GeminiBaseURL,
+		ModelsURL:        spec.ModelsURL,
+	}, spec.UpstreamConfig)
+}
+
+func nativeProviderBoundDest(p sqlc.ModelGatewayProvider) (string, error) {
+	keys, ok := nativeProviderDestinations(p)
+	if !ok || len(keys) == 0 {
+		return "", invalidArgument("upstream_base_url", errors.New("provider destination URL is invalid for credential binding"))
+	}
+	return domain.SerializeBoundDestinations(keys), nil
+}
+
+func externalURLBoundDest(field, raw string) (string, error) {
+	k, ok := domain.CredentialDestinationKey(raw)
+	if !ok {
+		return "", invalidArgument(field, errors.New("destination URL is invalid for credential binding"))
+	}
+	return k, nil
+}
+
+// externalInferenceBoundDest 计算外部连接器推理凭据的持久绑定目标集合。
+// 对 New API 等会在令牌识别时将推理密钥发往管理端点的连接器，显式合并绑定推理与管理两个授权目标。
+func externalInferenceBoundDest(pluginKey, infURL, mgmtURL string) (string, error) {
+	infDest, err := externalURLBoundDest("inference_base_url", infURL)
+	if err != nil {
+		return "", err
+	}
+	keys := []string{infDest}
+	if domain.PluginUsesInferenceOnManagement(pluginKey) && strings.TrimSpace(mgmtURL) != "" {
+		mgmtDest, err := externalURLBoundDest("management_base_url", mgmtURL)
+		if err != nil {
+			return "", err
+		}
+		keys = append(keys, mgmtDest)
+	}
+	return domain.SerializeBoundDestinations(keys), nil
 }
 
 func sameNativeWireEndpoint(oldEff, newEff domain.ResolvedProviderURL, proto string) bool {

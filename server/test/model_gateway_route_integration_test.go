@@ -107,6 +107,7 @@ func TestModelGatewayRouting(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
 
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	newInstance := func(tenantID, project, owner string) (string, *runtimeagent.Identity) {
@@ -359,6 +360,7 @@ func TestModelGatewayRouting(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, id)
 	}
 	newProvider := func(name string, models ...string) string {
 		t.Helper()

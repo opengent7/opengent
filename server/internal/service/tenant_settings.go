@@ -366,6 +366,9 @@ func (s *TenantService) SetBranding(ctx context.Context, b domain.Branding) (*Te
 
 // BreakGlassApproval 为空及指针字段为 nil 时保持当前值（兼容旧客户端）。
 func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.SecurityPolicy, opt SecurityPolicyOptions) (*TenantView, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	allowMCP, instanceGateway := opt.AllowMCP, opt.InstanceGateway
 	if opt.ModelVirtualKeyMaxTTLDays != nil {
 		p.ModelVirtualKeyMaxTTLDays = *opt.ModelVirtualKeyMaxTTLDays

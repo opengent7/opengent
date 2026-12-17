@@ -47,6 +47,7 @@ import {
 } from "~/features/model-gateway/components/SingleUpstreamAccountField";
 import { connectorCompat } from "~/features/model-gateway/connectorCompat";
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
+import { sameDestination } from "~/features/model-gateway/providerDraft";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -164,6 +165,31 @@ export function ExternalConnectorEditor({
       if (!editing && v.inference_api_key === "") {
         issue("inference_api_key", t("modelGateway:validation.inferenceKey"));
       }
+      const isPluginChanged = editing && v.plugin_key !== initial?.plugin_key;
+      const isInfDestChanged =
+        editing &&
+        (isPluginChanged ||
+          !sameDestination(initial?.inference_base_url ?? "", v.inference_base_url));
+      const isMgmtTargetChanged =
+        editing &&
+        v.management_base_url !== "" &&
+        (!hadManagement ||
+          isPluginChanged ||
+          !sameDestination(initial?.management_base_url ?? "", v.management_base_url));
+      const isMgmtDestChanged = hadManagement && isMgmtTargetChanged;
+      const newApiCrossUse =
+        isMgmtTargetChanged && (v.plugin_key === "new-api" || initial?.plugin_key === "new-api");
+      if (editing && (isInfDestChanged || newApiCrossUse) && v.inference_api_key === "") {
+        issue(
+          "inference_api_key",
+          newApiCrossUse && !isInfDestChanged
+            ? t("modelGateway:providerEditor.rebindNewApiInferenceHint")
+            : t("modelGateway:providerEditor.rebindInferenceHint"),
+        );
+      }
+      if (editing && isMgmtDestChanged && v.management_api_key === "") {
+        issue("management_api_key", t("modelGateway:providerEditor.rebindManagementHint"));
+      }
       const compat = connectorCompat(v.plugin_key);
       const mgmtActive = Boolean(compat?.selfTier || compat?.dedicatedTier || hadManagement);
       if (mgmtActive) {
@@ -258,6 +284,18 @@ export function ExternalConnectorEditor({
   const pluginDisabledOnTenant =
     selectedPlugin !== undefined && selectedPlugin.status === "disabled";
   const pluginChanged = editing && pluginKey !== initial?.plugin_key;
+  const inferenceDestChanged =
+    editing &&
+    (pluginChanged || !sameDestination(initial?.inference_base_url ?? "", watchedInference));
+  const managementTargetChanged =
+    editing &&
+    watchedManagement.trim() !== "" &&
+    (!hadManagement ||
+      pluginChanged ||
+      !sameDestination(initial?.management_base_url ?? "", watchedManagement));
+  const managementDestChanged = hadManagement && managementTargetChanged;
+  const newApiCrossUse =
+    managementTargetChanged && (pluginKey === "new-api" || initial?.plugin_key === "new-api");
   const pluginBlocked = (!editing || pluginChanged) && (pluginDenied || pluginDisabledOnTenant);
 
   const enablePluginMutation = useApiMutation({
@@ -624,6 +662,13 @@ export function ExternalConnectorEditor({
                   aria-invalid={Boolean(errors.inference_api_key)}
                   {...form.register("inference_api_key")}
                 />
+                {inferenceDestChanged || newApiCrossUse ? (
+                  <FieldDescription>
+                    {newApiCrossUse && !inferenceDestChanged
+                      ? t("modelGateway:providerEditor.rebindNewApiInferenceHint")
+                      : t("modelGateway:providerEditor.rebindInferenceHint")}
+                  </FieldDescription>
+                ) : null}
                 <FieldError errors={[errors.inference_api_key]} />
               </Field>
 
@@ -664,6 +709,11 @@ export function ExternalConnectorEditor({
                       aria-invalid={Boolean(errors.management_api_key)}
                       {...form.register("management_api_key")}
                     />
+                    {managementDestChanged ? (
+                      <FieldDescription>
+                        {t("modelGateway:providerEditor.rebindManagementHint")}
+                      </FieldDescription>
+                    ) : null}
                     <FieldError errors={[errors.management_api_key]} />
                   </Field>
                   {selfTier || dedicatedTier ? (

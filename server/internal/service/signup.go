@@ -319,6 +319,9 @@ func (s *SignupService) Reject(ctx context.Context, requestID, reason string) (S
 }
 
 func (s *SignupService) decide(ctx context.Context, requestID string, approve bool, reason string) (sqlc.SignupRequest, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return sqlc.SignupRequest{}, err
+	}
 	if err := s.platform(ctx); err != nil {
 		return sqlc.SignupRequest{}, err
 	}

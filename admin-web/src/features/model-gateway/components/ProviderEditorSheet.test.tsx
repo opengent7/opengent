@@ -931,4 +931,123 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue("");
     expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
   });
+
+  it("D-150: keeps same-origin /v1beta edits frictionless, and prompts for rebind/probe keys on cross-host edits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [
+        {
+          id: "mga_primary",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Prod Primary Key",
+          auth_kind: "api_key",
+          credential_last4: "09DI",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const detect = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
+      results: [{ protocol: "chat", base_url: "https://new-relay.example.com/v1", ok: true }],
+      checked_at: "2026-12-17T08:00:00Z",
+    });
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue({
+      ...CREATED_PROVIDER,
+      chat_base_url: "https://new-relay.example.com/v1",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText("Prod Primary Key")).toBeVisible();
+
+    // Same-origin /v1 -> /v1beta tweak: no rebind panel shown.
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://tokenrhythm.studio/v1beta");
+    expect(screen.queryByText("目标后端已变更，需重新绑定凭据")).toBeNull();
+
+    // Cross-host change: rebind panel appears with probe key and per-account replacement key inputs.
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://new-relay.example.com/v1");
+    expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+
+    // Probing in edit mode passes the temporary probe API key.
+    await user.type(screen.getByLabelText("探测用临时 API Key"), "sk-temp-probe-1234");
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
+    expect(detect.mock.calls[0]![0].body.api_key).toBe("sk-temp-probe-1234");
+
+    // Saving without replacement keys or discard_credentials is rejected client-side.
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(update).not.toHaveBeenCalled();
+
+    // Entering replacement key for the saved account submits account_keys atomically.
+    await user.type(
+      screen.getByPlaceholderText(/为 Prod Primary Key.*09DI/),
+      "sk-rebound-new-9999",
+    );
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body).toEqual(
+      expect.objectContaining({
+        chat_base_url: "https://new-relay.example.com/v1",
+        account_keys: [{ account_id: "mga_primary", api_key: "sk-rebound-new-9999" }],
+      }),
+    );
+  });
+
+  it("D-150: clears hidden rebind keys when reverting cross-host URL back to original destination", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [
+        {
+          id: "mga_primary",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Prod Primary Key",
+          auth_kind: "api_key",
+          credential_last4: "09DI",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText("Prod Primary Key")).toBeVisible();
+
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://other-relay.example.com/v1");
+    expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+
+    await user.type(
+      screen.getByPlaceholderText(/为 Prod Primary Key.*09DI/),
+      "sk-stale-rebind-1234",
+    );
+
+    // Revert back to original destination: panel hides and stale keys must NOT be sent on save.
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://tokenrhythm.studio/v1");
+    await waitFor(() => expect(screen.queryByText("目标后端已变更，需重新绑定凭据")).toBeNull());
+
+    const nameInput = screen.getByLabelText("名称");
+    await user.clear(nameInput);
+    await user.type(nameInput, "TokenRhythm Renamed");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body.account_keys).toBeUndefined();
+    expect(update.mock.calls[0]![0].body.discard_credentials).toBeUndefined();
+  });
 });

@@ -56,6 +56,9 @@ func (s *CatalogService) GetRuntimeRegistrationSettings(ctx context.Context) (do
 }
 
 func (s *CatalogService) UpdateRuntimeRegistrationSettings(ctx context.Context, in domain.RuntimeRegistrationSettingsUpdate) (domain.RuntimeRegistrationSettings, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return domain.RuntimeRegistrationSettings{}, err
+	}
 	var out domain.RuntimeRegistrationSettings
 	err := s.manage(ctx, func(q *sqlc.Queries) error {
 		raw, err := q.LockRuntimeRegistrationSettings(ctx)

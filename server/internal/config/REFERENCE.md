@@ -52,6 +52,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_MAIL__REQUIRE_TLS` | `mail.require_tls` | 布尔 | `true` | RequireTLS 为 true 时服务器不支持 STARTTLS 即失败；本地开发（Mailpit）设为 false。 |
 | `OPENGENT_MAIL__TIMEOUT` | `mail.timeout` | 时长 | `15s` | Timeout 是一次发送（连接到完成）的上限。 |
 | `OPENGENT_SECRETS__MASTER_KEY` | `secrets.master_key` | 字符串 | — | MasterKey 是信封加密的主密钥（32 字节，标准 Base64），控制面与 Gateway 使用同一个值；丢失后已保存的密钥无法解密。 |
+| `OPENGENT_SECRETS__LEGACY_AAD_WRITE` | `secrets.legacy_aad_write` | 布尔 | — | LegacyAADWrite 用于从 D-150 之前版本滚动升级期间保持旧副本兼容：设为 true 时仍持久化 bound_destination 并兼容读取 v0/v1，但新写与轮换密文暂按 aad_version=0 封装；全部副本升级完毕后恢复默认 false 即自动写入 aad_version=1。 |
 | `OPENGENT_TUNNEL__ENROLL_LISTEN_ADDR` | `tunnel.enroll_listen_addr` | 字符串 | — | EnrollListenAddr 是控制面注册服务（gRPC over TLS）的监听地址；为空表示不启用节点接入。 |
 | `OPENGENT_TUNNEL__HUB_LISTEN_ADDR` | `tunnel.hub_listen_addr` | 字符串 | — | HubListenAddr 是 Gateway 中 Tunnel Hub（gRPC over mTLS）的监听地址；为空表示不承载 Hub。 |
 | `OPENGENT_TUNNEL__ENROLL_PUBLIC_ADDR` | `tunnel.enroll_public_addr` | 字符串 | `localhost:8443` | EnrollPublicAddr 与 HubPublicAddr 是节点访问注册服务与 Tunnel Hub 的 host:port，写入安装命令。 |
@@ -140,6 +141,8 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_SANDBOX__SESSION_IDLE_QUIET` | `sandbox.session_idle_quiet` | 时长 | `10m` | 单次运行上限前的计划内重启（M7-5，用户待确认第 100、134 项）：E2B 与 Vercel 的一次会话有硬上限，控制面在上限前 SessionRestartWindow（默认 30m）起、实例空闲（SessionIdleQuiet 内没有访问且实例内没有回合、终端、IDE、待确认）时重启，窗口起点按实例错开最多 SessionRestartJitter（默认 10m）；到上限前 SessionForceMargin（默认 5m）仍不空闲时排空后强制重启并通知所有者。 |
 | `OPENGENT_SANDBOX__SESSION_RESTART_JITTER` | `sandbox.session_restart_jitter` | 时长 | `10m` | 单次运行上限前的计划内重启（M7-5，用户待确认第 100、134 项）：E2B 与 Vercel 的一次会话有硬上限，控制面在上限前 SessionRestartWindow（默认 30m）起、实例空闲（SessionIdleQuiet 内没有访问且实例内没有回合、终端、IDE、待确认）时重启，窗口起点按实例错开最多 SessionRestartJitter（默认 10m）；到上限前 SessionForceMargin（默认 5m）仍不空闲时排空后强制重启并通知所有者。 |
 | `OPENGENT_SANDBOX__SESSION_MAX_RESTARTS` | `sandbox.session_max_restarts` | 数字 | `5` | 同一目标上同时进行的计划内重启最多 SessionMaxRestarts 个（默认 5，强制重启不受限）。 |
+| `OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS` | `targets.block_private_targets` | 布尔 | — | BlockPrivateTargets 开启后禁止控制面在接入与预检自托管沙箱、Kubernetes API 或 SSH 安装时拨号 RFC1918/CGNAT/ULA 等私网地址，防止多租户 SaaS 中租户探测平台 VPC/K8s 内网服务。 |
+| `OPENGENT_TARGETS__ALLOWED_PRIVATE_TARGETS` | `targets.allowed_private_targets` | 列表 | — | AllowedPrivateTargets 是 BlockPrivateTargets=true 时的私网放行白名单（逗号分隔的 CIDR、IP、主机名或 http(s) URL）；云元数据、链路本地与回环地址永不放行。 |
 | `OPENGENT_MODEL_PROVIDERS__AUTO_TEST_INTERVAL` | `model_providers.auto_test_interval` | 时长 | `6h` | AutoTestInterval（OPENGENT_MODEL_PROVIDERS__AUTO_TEST_INTERVAL，默认 6h，最短 1h）是开启了"记住测试结果并定期自动测试"的租户自动测试每个供应商的间隔。 |
 | `OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF` | `runtime.bootstrap_image_ref` | 字符串 | — | BootstrapImageRef（OPENGENT_RUNTIME__BOOTSTRAP_IMAGE_REF）为固定 digest 的 Runtime 镜像引用；非空时控制面启动会幂等登记该版本。 |
 | `OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE` | `runtime.bootstrap_manifest_file` | 字符串 | — | BootstrapManifestFile（OPENGENT_RUNTIME__BOOTSTRAP_MANIFEST_FILE）可选指向本地 /opt/opengent/runtime.json 副本，用于离线部署免访问外部镜像仓库完成启动引导。 |
@@ -209,6 +212,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_CACHE__DRIVER` | `cache.driver` | 字符串 | — | Driver 取 memory（默认）或 redis。 |
 | `OPENGENT_CACHE__REDIS_URL` | `cache.redis_url` | 字符串 | — | RedisURL 是 redis:// 或 rediss:// 地址，可含密码；只来自环境变量或配置文件，不写日志。 |
 | `OPENGENT_SECRETS__MASTER_KEY` | `secrets.master_key` | 字符串 | — | MasterKey 是信封加密的主密钥（32 字节，标准 Base64），控制面与 Gateway 使用同一个值；丢失后已保存的密钥无法解密。 |
+| `OPENGENT_SECRETS__LEGACY_AAD_WRITE` | `secrets.legacy_aad_write` | 布尔 | — | LegacyAADWrite 用于从 D-150 之前版本滚动升级期间保持旧副本兼容：设为 true 时仍持久化 bound_destination 并兼容读取 v0/v1，但新写与轮换密文暂按 aad_version=0 封装；全部副本升级完毕后恢复默认 false 即自动写入 aad_version=1。 |
 | `OPENGENT_OBJECTSTORE__ENDPOINT` | `objectstore.endpoint` | 字符串 | — | Endpoint 是 host[:port]，不含协议（例如 oss-cn-hangzhou.aliyuncs.com、minio:9000）。 |
 | `OPENGENT_OBJECTSTORE__SECURE` | `objectstore.secure` | 布尔 | `true` | Secure 为 true 时使用 HTTPS。 |
 | `OPENGENT_OBJECTSTORE__REGION` | `objectstore.region` | 字符串 | `us-east-1` | Region 是签名使用的区域；MinIO 等不区分区域的服务保持默认值。 |

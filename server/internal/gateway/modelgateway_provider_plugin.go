@@ -25,9 +25,16 @@ const (
 	providerPluginRPCTimeout     = 35 * time.Second
 )
 
+// AccountCredentialCAS 携带读取凭据时的版本快照，供插件刷新 OAuth 令牌回写时做原子 CAS 校验，防止覆盖管理员刚完成轮换的新密钥。
+type AccountCredentialCAS struct {
+	SecretID         string
+	BoundDestination string
+	SecretUpdatedAt  time.Time
+}
+
 // ModelCredentialUpdater 将 Magpie 插件在推理或健康检查期间刷新的 OAuth 凭据回写到加密存储。
 type ModelCredentialUpdater interface {
-	UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, updatedJSON []byte) error
+	UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, cas AccountCredentialCAS, updatedJSON []byte) error
 }
 
 type ProviderPluginInstallRequest struct {

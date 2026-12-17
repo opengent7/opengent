@@ -98,6 +98,7 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		syncGatewayProviderSecretBindingsForTest(t, w.tenantA, providerID)
 	}
 	entry := func(model string) string {
 		t.Helper()

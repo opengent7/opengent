@@ -85,6 +85,7 @@ type Querier interface {
 	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
 	ClearInstanceResolvedAgentVersions(ctx context.Context, arg ClearInstanceResolvedAgentVersionsParams) (AgentInstance, error)
 	ClearInstanceSessionRevokePending(ctx context.Context, arg ClearInstanceSessionRevokePendingParams) (int64, error)
+	ClearModelGatewayAccountCredential(ctx context.Context, arg ClearModelGatewayAccountCredentialParams) (int64, error)
 	ClearModelProviderTests(ctx context.Context, tenantID string) error
 	// 清理已彻底清除（purged）实例对即将删除自定义镜像及其构建的外键引用，避免阻断镜像删除；活跃实例的外键保护保持不变。
 	ClearPurgedCustomImageRefs(ctx context.Context, arg ClearPurgedCustomImageRefsParams) error
@@ -399,6 +400,7 @@ type Querier interface {
 	GetAlertChannel(ctx context.Context, arg GetAlertChannelParams) (AlertChannel, error)
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
+	GetAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (string, error)
 	GetAutoJoinTenantDomain(ctx context.Context, arg GetAutoJoinTenantDomainParams) (TenantDomain, error)
 	GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlockedRuntimeNoticeTimeParams) (pgtype.Timestamptz, error)
 	// scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
@@ -808,6 +810,7 @@ type Querier interface {
 	ListModelCatalogEntriesForSyncRead(ctx context.Context, arg ListModelCatalogEntriesForSyncReadParams) ([]ListModelCatalogEntriesForSyncReadRow, error)
 	ListModelGatewayAccountSecretIDs(ctx context.Context, arg ListModelGatewayAccountSecretIDsParams) ([]string, error)
 	ListModelGatewayAccounts(ctx context.Context, arg ListModelGatewayAccountsParams) ([]ListModelGatewayAccountsRow, error)
+	ListModelGatewayAccountsForUpdate(ctx context.Context, arg ListModelGatewayAccountsForUpdateParams) ([]ListModelGatewayAccountsForUpdateRow, error)
 	ListModelGatewayManagedRefs(ctx context.Context, arg ListModelGatewayManagedRefsParams) ([]ModelGatewayManagedRef, error)
 	ListModelGatewayPolicies(ctx context.Context, arg ListModelGatewayPoliciesParams) ([]ModelGatewayPolicy, error)
 	ListModelGatewayProviderOperations(ctx context.Context, arg ListModelGatewayProviderOperationsParams) ([]ModelGatewayOperation, error)
@@ -1000,6 +1003,8 @@ type Querier interface {
 	LockAgentArtifactObject(ctx context.Context, sha256 string) error
 	// 修改平台设置前加行锁读取：省略的开关保持当前值，并发的修改不能用各自读到的旧值互相覆盖。
 	LockAgentPackageSettings(ctx context.Context) ([]byte, error)
+	// 严格在任何 auth_sessions 行锁之前按 family_id 获取事务级咨询锁，串行化同一会话族的并发 Refresh 与 Bearer/Cookie Logout，避免死锁或登出逃逸。
+	LockAuthSessionFamily(ctx context.Context, familyID string) error
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockEphemeralLeaseByInstance(ctx context.Context, arg LockEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
 	// D-144 M4: Eval 3-level encrypted body capture, D-142 epoch-fenced purge, and tenant-private recorded fixtures.
@@ -1077,6 +1082,8 @@ type Querier interface {
 	LockTenantInstances(ctx context.Context, tenantID string) error
 	// 同一租户内创建策略时串行化数量上限（100）检查；事务结束自动释放。
 	LockTenantModelGatewayPolicies(ctx context.Context, tenantID string) error
+	// 在读取旧版 model_providers 前获取租户级事务咨询锁，串行化创建、更新、删除及密钥共享判断，防止并发改址与轮换导致 bound_destination 与 base_url 脱节。
+	LockTenantModelProviders(ctx context.Context, tenantID string) error
 	LockTenantModelRouteAutoGroups(ctx context.Context, tenantID string) error
 	// 同一租户内创建项目时串行化套餐上限检查；事务结束自动释放。
 	LockTenantProjects(ctx context.Context, tenantID string) error
@@ -1355,6 +1362,7 @@ type Querier interface {
 	SetSSHInstallFingerprint(ctx context.Context, arg SetSSHInstallFingerprintParams) error
 	SetSandboxDriverSettings(ctx context.Context, sandboxDrivers []byte) ([]byte, error)
 	SetSandboxInstanceSettings(ctx context.Context, sandboxInstance []byte) (PlatformSetting, error)
+	SetSecretDestinationBinding(ctx context.Context, arg SetSecretDestinationBindingParams) error
 	SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error)
 	SetServiceAccountUser(ctx context.Context, arg SetServiceAccountUserParams) error
 	SetSignupRequestStatus(ctx context.Context, arg SetSignupRequestStatusParams) (SignupRequest, error)
@@ -1475,6 +1483,7 @@ type Querier interface {
 	UpdateRuntimeVerification(ctx context.Context, arg UpdateRuntimeVerificationParams) (RuntimeVerification, error)
 	UpdateRuntimeVersionStatus(ctx context.Context, arg UpdateRuntimeVersionStatusParams) (RuntimeVersion, error)
 	UpdateSecret(ctx context.Context, arg UpdateSecretParams) (Secret, error)
+	UpdateSecretCAS(ctx context.Context, arg UpdateSecretCASParams) (int64, error)
 	UpdateServiceAccount(ctx context.Context, arg UpdateServiceAccountParams) (ServiceAccount, error)
 	UpdateSkill(ctx context.Context, arg UpdateSkillParams) (Skill, error)
 	UpdateSubagent(ctx context.Context, arg UpdateSubagentParams) (Subagent, error)

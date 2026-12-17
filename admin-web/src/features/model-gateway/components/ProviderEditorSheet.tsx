@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BoxIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { errorRequestId } from "~/api/errors";
+import { errorRequestId, isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -62,6 +62,7 @@ import {
   effectiveConfiguredProtocols,
   isCloudUpstreamProvider,
   isValidBaseSyncUrl,
+  nativeProviderDestinationChanged,
   type ProviderDraftState,
   resolveProbeTarget,
   transitionClearPreset,
@@ -267,6 +268,24 @@ function NativeProviderEditor({
   const [probeResultSig, setProbeResultSig] = useState<string | null>(null);
   const [probeError, setProbeError] = useState<unknown>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
+  const [rebindProbeKey, setRebindProbeKey] = useState("");
+  const [rebindAccountKeys, setRebindAccountKeys] = useState<Record<string, string>>({});
+  const [discardCredentials, setDiscardCredentials] = useState(false);
+  const [forceRebindPanel, setForceRebindPanel] = useState(false);
+  const [serverRequiredAccountIds, setServerRequiredAccountIds] = useState<string[]>([]);
+
+  const captureRebindError = (err: unknown) => {
+    if (!isApiError(err, "CREDENTIAL_REBIND_REQUIRED")) return;
+    setForceRebindPanel(true);
+    const details = (err as { details?: { account_ids?: unknown } }).details;
+    if (Array.isArray(details?.account_ids)) {
+      setServerRequiredAccountIds(
+        details.account_ids.filter(
+          (id): id is string => typeof id === "string" && id.trim() !== "",
+        ),
+      );
+    }
+  };
 
   const committedCatalogRef = useRef<Set<string>>(new Set());
 
@@ -418,6 +437,57 @@ function NativeProviderEditor({
       advanced.authHeader,
     ].join("\0");
 
+  const destinationChanged =
+    editing &&
+    nativeProviderDestinationChanged(initial, {
+      upstreamProvider: editUpstreamProvider || initial?.upstream_provider,
+      upstreamConfig,
+      urls: currentDraftUrls(),
+      urlsTouched,
+    });
+  const rebindTargetSig = editing
+    ? [
+        editUpstreamProvider || initial?.upstream_provider || "",
+        JSON.stringify(upstreamConfig),
+        urlsTouched ? "1" : "0",
+        chatBaseUrl.trim(),
+        responsesBaseUrl.trim(),
+        anthropicBaseUrl.trim(),
+        geminiBaseUrl.trim(),
+        modelsUrl.trim(),
+      ].join("\0")
+    : "";
+  const prevRebindTargetSigRef = useRef(rebindTargetSig);
+  useEffect(() => {
+    if (!editing) return;
+    if (prevRebindTargetSigRef.current === rebindTargetSig && destinationChanged) return;
+    prevRebindTargetSigRef.current = rebindTargetSig;
+    setRebindProbeKey("");
+    setRebindAccountKeys({});
+    setDiscardCredentials(false);
+    setForceRebindPanel(false);
+    setServerRequiredAccountIds([]);
+  }, [editing, rebindTargetSig, destinationChanged]);
+
+  const savedCredentialAccounts = accounts.existingAccounts.filter((acc) =>
+    Boolean(acc.credential_last4),
+  );
+  const rebindDisplayAccounts = [
+    ...savedCredentialAccounts.filter(
+      (acc) => acc.auth_kind !== "oauth_subscription" && acc.auth_kind !== "device_code",
+    ),
+    ...serverRequiredAccountIds
+      .filter((id) => !savedCredentialAccounts.some((acc) => acc.id === id))
+      .map((id) => ({
+        id,
+        account_label: id,
+        credential_last4: "****",
+        auth_kind: "api_key" as const,
+      })),
+  ];
+  const showRebindPanel =
+    editing && !isSubscriptionProvider && (destinationChanged || forceRebindPanel);
+
   const probeConfigSig = buildProbeConfigSig(baseApi, {
     chat: chatBaseUrl,
     responses: responsesBaseUrl,
@@ -466,7 +536,11 @@ function NativeProviderEditor({
             ? probeUrlField(geminiBaseUrl, initial?.gemini_base_url)
             : undefined,
           models_url: probeUrlField(modelsUrl, initial?.models_url),
-          api_key: !editing && accounts.firstDraftKey ? accounts.firstDraftKey : undefined,
+          api_key: editing
+            ? showRebindPanel
+              ? rebindProbeKey.trim() || undefined
+              : undefined
+            : accounts.firstDraftKey || undefined,
           auth_header: advanced.authHeader || undefined,
           model: probeModel.trim() || undefined,
           models: perModel
@@ -487,6 +561,7 @@ function NativeProviderEditor({
     },
     onError: (err, vars) => {
       if (!guard.isEpochCurrent(vars.epoch)) return;
+      captureRebindError(err);
       setProbeError(err);
       const id = errorRequestId(err);
       toast.add({
@@ -531,7 +606,11 @@ function NativeProviderEditor({
             ? probeUrlField(geminiBaseUrl, initial?.gemini_base_url)
             : undefined,
           models_url: probeUrlField(vars.modelsUrl, initial?.models_url),
-          api_key: !editing && accounts.firstDraftKey ? accounts.firstDraftKey : undefined,
+          api_key: editing
+            ? showRebindPanel
+              ? rebindProbeKey.trim() || undefined
+              : undefined
+            : accounts.firstDraftKey || undefined,
           auth_header: advanced.authHeader || undefined,
         },
       });
@@ -560,6 +639,7 @@ function NativeProviderEditor({
     },
     onError: (err, vars) => {
       if (!guard.isEpochCurrent(vars.epoch)) return;
+      captureRebindError(err);
       models.setFetchError(err);
       const id = errorRequestId(err);
       toast.add({
@@ -856,57 +936,84 @@ function NativeProviderEditor({
 
       const upstreamChanged =
         editUpstreamProvider !== "" && editUpstreamProvider !== (initial.upstream_provider ?? "");
-      const updated = await api.modelGateway.updateProvider({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { provider: initial.id },
-        body: {
-          name: trimmedName,
-          status: enabled ? "active" : "disabled",
-          upstream_provider: upstreamChanged
-            ? (editUpstreamProvider as Exclude<GatewayProvider["upstream_provider"], "">)
-            : undefined,
-          upstream_config: isCloudProvider ? upstreamConfig : undefined,
-          // Explicitly clear legacy upstream_base_url on URL edit so emptying all URLs fails validation instead of keeping the old URL.
-          upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
-          base_api:
-            sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
-              ? effectiveBaseApi
+      const accountKeysPayload = showRebindPanel
+        ? Object.entries(rebindAccountKeys)
+            .map(([account_id, api_key]) => ({ account_id, api_key: api_key.trim() }))
+            .filter((item) => item.api_key !== "")
+        : [];
+      const requiredAccounts =
+        rebindDisplayAccounts.length > 0 ? rebindDisplayAccounts : savedCredentialAccounts;
+      if (showRebindPanel && requiredAccounts.length > 0 && !discardCredentials) {
+        const covered = new Set(accountKeysPayload.map((item) => item.account_id));
+        const missing = requiredAccounts.some((acc) => !covered.has(acc.id));
+        if (missing) {
+          setForceRebindPanel(true);
+          throw new Error(t("modelGateway:providerEditor.rebindRequiredError"));
+        }
+      }
+      const updated = await api.modelGateway
+        .updateProvider({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { provider: initial.id },
+          body: {
+            name: trimmedName,
+            status: enabled ? "active" : "disabled",
+            upstream_provider: upstreamChanged
+              ? (editUpstreamProvider as Exclude<GatewayProvider["upstream_provider"], "">)
               : undefined,
-          chat_base_url: sendPerProtocolUrls
-            ? changedStr(chatBaseUrl, initial.chat_base_url)
-            : undefined,
-          responses_base_url: sendPerProtocolUrls
-            ? changedStr(responsesBaseUrl, initial.responses_base_url)
-            : undefined,
-          anthropic_base_url: sendPerProtocolUrls
-            ? changedStr(anthropicBaseUrl, initial.anthropic_base_url)
-            : undefined,
-          gemini_base_url: sendPerProtocolUrls
-            ? changedStr(geminiBaseUrl, initial.gemini_base_url)
-            : undefined,
-          models_url: changedStr(modelsUrl, initial.models_url),
-          auth_header:
-            advanced.authHeader !== (initial.auth_header ?? "") ? advanced.authHeader : undefined,
-          fetch_models:
-            models.fetchModels !== (initial.fetch_models ?? true) ? models.fetchModels : undefined,
-          allowed_project_ids: advanced.allowedProjectIds,
-          effort_rounding:
-            advanced.effortRounding !== (initial.effort_rounding ?? "inherit")
-              ? advanced.effortRounding
+            upstream_config: isCloudProvider ? upstreamConfig : undefined,
+            // Explicitly clear legacy upstream_base_url on URL edit so emptying all URLs fails validation instead of keeping the old URL.
+            upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
+            base_api:
+              sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
+                ? effectiveBaseApi
+                : undefined,
+            chat_base_url: sendPerProtocolUrls
+              ? changedStr(chatBaseUrl, initial.chat_base_url)
               : undefined,
-          price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
-          count_free:
-            advanced.countFree !== (initial.count_free ?? false) ? advanced.countFree : undefined,
-          use_first:
-            advanced.useFirst !== (initial.use_first ?? false) ? advanced.useFirst : undefined,
-          no_stand_in:
-            advanced.noStandIn !== (initial.no_stand_in ?? false) ? advanced.noStandIn : undefined,
-          model_sync: advanced.modelSync ? "on" : "off",
-          auto_disable_missing: advanced.autoDisableMissing,
-          disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
-          notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
-        },
-      });
+            responses_base_url: sendPerProtocolUrls
+              ? changedStr(responsesBaseUrl, initial.responses_base_url)
+              : undefined,
+            anthropic_base_url: sendPerProtocolUrls
+              ? changedStr(anthropicBaseUrl, initial.anthropic_base_url)
+              : undefined,
+            gemini_base_url: sendPerProtocolUrls
+              ? changedStr(geminiBaseUrl, initial.gemini_base_url)
+              : undefined,
+            models_url: changedStr(modelsUrl, initial.models_url),
+            auth_header:
+              advanced.authHeader !== (initial.auth_header ?? "") ? advanced.authHeader : undefined,
+            fetch_models:
+              models.fetchModels !== (initial.fetch_models ?? true)
+                ? models.fetchModels
+                : undefined,
+            allowed_project_ids: advanced.allowedProjectIds,
+            effort_rounding:
+              advanced.effortRounding !== (initial.effort_rounding ?? "inherit")
+                ? advanced.effortRounding
+                : undefined,
+            price_rate: parsedRate !== (initial.price_rate ?? 1) ? parsedRate : undefined,
+            count_free:
+              advanced.countFree !== (initial.count_free ?? false) ? advanced.countFree : undefined,
+            use_first:
+              advanced.useFirst !== (initial.use_first ?? false) ? advanced.useFirst : undefined,
+            no_stand_in:
+              advanced.noStandIn !== (initial.no_stand_in ?? false)
+                ? advanced.noStandIn
+                : undefined,
+            model_sync: advanced.modelSync ? "on" : "off",
+            auto_disable_missing: advanced.autoDisableMissing,
+            disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
+            notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
+            account_keys:
+              showRebindPanel && accountKeysPayload.length > 0 ? accountKeysPayload : undefined,
+            discard_credentials: (showRebindPanel && discardCredentials) || undefined,
+          },
+        })
+        .catch((err: unknown) => {
+          captureRebindError(err);
+          throw err;
+        });
 
       await syncProviderCatalogModels({
         tenant,
@@ -1283,6 +1390,73 @@ function NativeProviderEditor({
                 onUseDetected={handleUseDetected}
               />
             )}
+
+            {showRebindPanel ? (
+              <Alert className="border-warning/40 bg-warning/10">
+                <AlertTitle>{t("modelGateway:providerEditor.rebindTitle")}</AlertTitle>
+                <AlertDescription className="flex flex-col gap-3 text-xs">
+                  <p>{t("modelGateway:providerEditor.rebindDescription")}</p>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="mgw-rebind-probe-key" className="text-xs">
+                      {t("modelGateway:providerEditor.rebindProbeKeyLabel")}
+                    </Label>
+                    <Input
+                      id="mgw-rebind-probe-key"
+                      type="password"
+                      autoComplete="off"
+                      value={rebindProbeKey}
+                      onChange={(e) => setRebindProbeKey(e.target.value)}
+                      placeholder={t("modelGateway:providerEditor.rebindProbeKeyPlaceholder")}
+                    />
+                  </div>
+                  {rebindDisplayAccounts.length > 0 || savedCredentialAccounts.length > 0 ? (
+                    <div className="flex flex-col gap-2">
+                      {rebindDisplayAccounts.map((acc) => (
+                        <div key={acc.id} className="flex flex-col gap-1">
+                          <Label htmlFor={`mgw-rebind-acct-${acc.id}`} className="text-xs">
+                            {acc.account_label}
+                          </Label>
+                          <Input
+                            id={`mgw-rebind-acct-${acc.id}`}
+                            type="password"
+                            autoComplete="off"
+                            value={rebindAccountKeys[acc.id] ?? ""}
+                            onChange={(e) =>
+                              setRebindAccountKeys((prev) => ({
+                                ...prev,
+                                [acc.id]: e.target.value,
+                              }))
+                            }
+                            placeholder={t(
+                              "modelGateway:providerEditor.rebindAccountKeyPlaceholder",
+                              {
+                                name: acc.account_label,
+                                last4: acc.credential_last4,
+                              },
+                            )}
+                          />
+                        </div>
+                      ))}
+                      <div className="flex items-start justify-between gap-3 pt-1">
+                        <div className="flex flex-col gap-0.5">
+                          <Label htmlFor="mgw-rebind-discard" className="text-xs font-medium">
+                            {t("modelGateway:providerEditor.rebindDiscardLabel")}
+                          </Label>
+                          <span className="text-muted-foreground">
+                            {t("modelGateway:providerEditor.rebindDiscardHint")}
+                          </span>
+                        </div>
+                        <Switch
+                          id="mgw-rebind-discard"
+                          checked={discardCredentials}
+                          onCheckedChange={setDiscardCredentials}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+                </AlertDescription>
+              </Alert>
+            ) : null}
 
             <ProviderAccountsSection
               editing={editing}

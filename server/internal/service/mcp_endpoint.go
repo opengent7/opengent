@@ -124,6 +124,9 @@ func (s *MCPEndpointService) TenantAllowsMCP(ctx context.Context, tenantID strin
 }
 
 func (s *MCPEndpointService) CreateConnection(ctx context.Context, instanceID string, in MCPConnectionInput) (*MCPConnection, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err

@@ -156,7 +156,9 @@ func (q *Queries) GetModelProvider(ctx context.Context, arg GetModelProviderPara
 }
 
 const getModelProviderWithKey = `-- name: GetModelProviderWithKey :one
-SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids,
+       coalesce(s.bound_destination, '')::text AS key_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS key_aad_version
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1 AND p.id = $2
 `
@@ -188,6 +190,8 @@ type GetModelProviderWithKeyRow struct {
 	LastTestedAt         pgtype.Timestamptz
 	KeyEnc               []byte
 	KeyAllowedProjectIds []string
+	KeyBoundDestination  string
+	KeyAadVersion        int16
 }
 
 func (q *Queries) GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error) {
@@ -215,6 +219,8 @@ func (q *Queries) GetModelProviderWithKey(ctx context.Context, arg GetModelProvi
 		&i.LastTestedAt,
 		&i.KeyEnc,
 		&i.KeyAllowedProjectIds,
+		&i.KeyBoundDestination,
+		&i.KeyAadVersion,
 	)
 	return i, err
 }
@@ -416,32 +422,36 @@ func (q *Queries) ListModelProviders(ctx context.Context, tenantID string) ([]Mo
 }
 
 const listModelProvidersMissingLegacyKeys = `-- name: ListModelProvidersMissingLegacyKeys :many
-SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at, s.value_enc AS key_enc
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at, s.value_enc AS key_enc,
+       coalesce(s.bound_destination, '')::text AS key_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS key_aad_version
 FROM model_providers p JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.api_key_enc IS NULL
 `
 
 type ListModelProvidersMissingLegacyKeysRow struct {
-	ID                 string
-	TenantID           string
-	Type               string
-	Name               string
-	BaseUrl            string
-	ApiKeyEnc          []byte
-	ApiKeyLast4        string
-	Models             []byte
-	CreatedBy          pgtype.Text
-	CreatedAt          pgtype.Timestamptz
-	UpdatedAt          pgtype.Timestamptz
-	SecretID           pgtype.Text
-	AllowedProjectIds  []string
-	CredentialMode     string
-	LastTestOk         pgtype.Bool
-	LastTestErrorClass string
-	LastTestLatencyMs  int64
-	LastTestAutomatic  bool
-	LastTestedAt       pgtype.Timestamptz
-	KeyEnc             []byte
+	ID                  string
+	TenantID            string
+	Type                string
+	Name                string
+	BaseUrl             string
+	ApiKeyEnc           []byte
+	ApiKeyLast4         string
+	Models              []byte
+	CreatedBy           pgtype.Text
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	SecretID            pgtype.Text
+	AllowedProjectIds   []string
+	CredentialMode      string
+	LastTestOk          pgtype.Bool
+	LastTestErrorClass  string
+	LastTestLatencyMs   int64
+	LastTestAutomatic   bool
+	LastTestedAt        pgtype.Timestamptz
+	KeyEnc              []byte
+	KeyBoundDestination string
+	KeyAadVersion       int16
 }
 
 // scope: platform 控制面启动时修复兼容密文为空的模型供应商记录。
@@ -475,6 +485,8 @@ func (q *Queries) ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]Li
 			&i.LastTestAutomatic,
 			&i.LastTestedAt,
 			&i.KeyEnc,
+			&i.KeyBoundDestination,
+			&i.KeyAadVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -536,7 +548,9 @@ func (q *Queries) ListModelProvidersUsingSecret(ctx context.Context, arg ListMod
 }
 
 const listModelProvidersWithKeys = `-- name: ListModelProvidersWithKeys :many
-SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.api_key_enc, p.api_key_last4, p.models, p.created_by, p.created_at, p.updated_at, p.secret_id, p.allowed_project_ids, p.credential_mode, p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at, s.value_enc AS key_enc, s.allowed_project_ids AS key_allowed_project_ids,
+       coalesce(s.bound_destination, '')::text AS key_bound_destination,
+       coalesce(s.aad_version, 0)::smallint AS key_aad_version
 FROM model_providers p LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
 WHERE p.tenant_id = $1
 ORDER BY p.type
@@ -564,6 +578,8 @@ type ListModelProvidersWithKeysRow struct {
 	LastTestedAt         pgtype.Timestamptz
 	KeyEnc               []byte
 	KeyAllowedProjectIds []string
+	KeyBoundDestination  string
+	KeyAadVersion        int16
 }
 
 func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error) {
@@ -597,6 +613,8 @@ func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID strin
 			&i.LastTestedAt,
 			&i.KeyEnc,
 			&i.KeyAllowedProjectIds,
+			&i.KeyBoundDestination,
+			&i.KeyAadVersion,
 		); err != nil {
 			return nil, err
 		}
@@ -606,6 +624,16 @@ func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID strin
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockTenantModelProviders = `-- name: LockTenantModelProviders :exec
+SELECT pg_advisory_xact_lock(hashtext('tenant_model_providers:' || $1::text))
+`
+
+// 在读取旧版 model_providers 前获取租户级事务咨询锁，串行化创建、更新、删除及密钥共享判断，防止并发改址与轮换导致 bound_destination 与 base_url 脱节。
+func (q *Queries) LockTenantModelProviders(ctx context.Context, tenantID string) error {
+	_, err := q.db.Exec(ctx, lockTenantModelProviders, tenantID)
+	return err
 }
 
 const recordModelProviderTest = `-- name: RecordModelProviderTest :execrows

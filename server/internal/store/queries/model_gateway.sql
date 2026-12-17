@@ -142,13 +142,19 @@ WHERE model_gateway_probe_buckets.tenant_id = $1;
 
 -- name: CreateModelGatewaySecret :one
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
-                     value_enc, last4, allowed_project_ids, created_by, purpose)
+                     value_enc, last4, allowed_project_ids, created_by, purpose, bound_destination, aad_version)
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), 'tenant', '', '', sqlc.arg('name'), 'api_key', '', '', sqlc.arg('description'),
-        sqlc.arg('value_enc'), sqlc.arg('last4'), '{}', sqlc.narg('created_by'), sqlc.arg('purpose'))
+        sqlc.arg('value_enc'), sqlc.arg('last4'), '{}', sqlc.narg('created_by'), sqlc.arg('purpose'),
+        sqlc.arg('bound_destination'), sqlc.arg('aad_version'))
 RETURNING *;
 
 -- name: RotateModelGatewaySecret :one
-UPDATE secrets SET value_enc = sqlc.arg('value_enc'), last4 = sqlc.arg('last4'), updated_at = now()
+UPDATE secrets
+SET value_enc = sqlc.arg('value_enc'),
+    last4 = sqlc.arg('last4'),
+    bound_destination = sqlc.arg('bound_destination'),
+    aad_version = sqlc.arg('aad_version'),
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND purpose = sqlc.arg('purpose')
 RETURNING *;
 
@@ -170,6 +176,18 @@ ORDER BY a.created_at, a.id LIMIT sqlc.arg('page_limit');
 SELECT secret_id::text FROM model_gateway_accounts
 WHERE tenant_id = $1 AND provider_id = $2 AND secret_id IS NOT NULL ORDER BY secret_id;
 
+-- name: ListModelGatewayAccountsForUpdate :many
+SELECT id, secret_id, account_label, auth_kind, status
+FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = $2
+ORDER BY created_at, id
+FOR UPDATE;
+
+-- name: ClearModelGatewayAccountCredential :execrows
+UPDATE model_gateway_accounts
+SET secret_id = NULL, status = 'disabled', updated_at = now()
+WHERE tenant_id = $1 AND provider_id = $2 AND id = $3;
+
 -- name: GetModelGatewayAccount :one
 SELECT sqlc.embed(a), coalesce(s.last4, '')::text AS credential_last4
 FROM model_gateway_accounts a LEFT JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
@@ -185,6 +203,7 @@ RETURNING *;
 UPDATE model_gateway_accounts
 SET account_label = coalesce(sqlc.narg('account_label'), account_label),
     status = coalesce(sqlc.narg('status'), status),
+    secret_id = coalesce(sqlc.narg('secret_id'), secret_id),
     max_concurrency = CASE WHEN sqlc.arg('set_limits')::boolean THEN sqlc.narg('max_concurrency')::integer ELSE max_concurrency END,
     max_rpm = CASE WHEN sqlc.arg('set_limits')::boolean THEN sqlc.narg('max_rpm')::integer ELSE max_rpm END,
     updated_at = now()

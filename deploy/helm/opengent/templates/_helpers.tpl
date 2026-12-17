@@ -62,6 +62,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
     secretKeyRef:
       name: {{ include "opengent.secretName" . }}
       key: master-key
+{{- if .Values.secrets.legacyAADWrite }}
+- name: OPENGENT_SECRETS__LEGACY_AAD_WRITE
+  value: "true"
+{{- end }}
 - name: OPENGENT_TUNNEL__CA_CERT_FILE
   value: /etc/opengent/ca/ca.pem
 - name: OPENGENT_TUNNEL__CA_KEY_FILE

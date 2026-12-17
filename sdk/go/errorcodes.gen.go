@@ -57,4 +57,5 @@ const (
 	CodeDeviceSigninUnavailable           = "DEVICE_SIGNIN_UNAVAILABLE"
 	CodeUpstreamAccountRevoked            = "UPSTREAM_ACCOUNT_REVOKED"
 	CodeSessionChanged                    = "SESSION_CHANGED"
+	CodeCredentialRebindRequired          = "CREDENTIAL_REBIND_REQUIRED"
 )

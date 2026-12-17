@@ -62,6 +62,9 @@ func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID st
 }
 
 func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake bool) (*ConnectResult, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return nil, err

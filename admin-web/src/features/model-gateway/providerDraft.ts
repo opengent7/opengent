@@ -1,8 +1,10 @@
 import type {
   GatewayPreset,
   GatewayPresetRegion,
+  GatewayProvider,
   Protocol,
   ProviderAuthHeader,
+  UpstreamCloudConfig,
 } from "~/features/model-gateway/api";
 import { respellBaseUrl } from "~/features/model-gateway/modelFamilies";
 
@@ -791,4 +793,213 @@ export function transitionBlurReconcile(state: ProviderDraftState): {
       keyBinding: binding,
     },
   };
+}
+
+// D-150: 与后端 domain.CredentialDestinationKey / CatalogDestinationKey 保持一致，
+// 用于在编辑态即时提示跨目标改址需要重新提供凭据或临时探测 Key。
+export function strictDestinationKey(raw: string, isCatalog = false): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const schemeMatch = /^(https?):\/\/([^/?#]*)(.*)$/i.exec(trimmed);
+    if (!schemeMatch) return null;
+    const rawRest = schemeMatch[3] ?? "";
+    const rawPathOnly = rawRest.split(/[?#]/, 1)[0] ?? "";
+    if (/(^|\/)\.\.?(\/|$)/.test(rawPathOnly)) return null;
+    if (/%2f/i.test(rawPathOnly)) return null;
+    const u = new URL(trimmed);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.username !== "" || u.password !== "") return null;
+    const scheme = u.protocol.slice(0, -1).toLowerCase();
+    const host = u.hostname.toLowerCase().replace(/\.+$/, "");
+    if (!host) return null;
+    const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+    const port = u.port;
+    const includePort =
+      port !== "" &&
+      !((scheme === "https" && port === "443") || (scheme === "http" && port === "80"));
+    for (const seg of u.pathname.split("/")) {
+      if (seg === "." || seg === "..") return null;
+    }
+    let path = u.pathname.replace(/\/+$/, "");
+    if (isCatalog && path.endsWith("/models")) {
+      path = path.slice(0, -"/models".length).replace(/\/+$/, "");
+    }
+    if (path.endsWith("/v1beta")) {
+      path = path.slice(0, -"/v1beta".length).replace(/\/+$/, "");
+    } else if (path.endsWith("/v1")) {
+      path = path.slice(0, -"/v1".length).replace(/\/+$/, "");
+    }
+    return `${scheme}://${formattedHost}${includePort ? `:${port}` : ""}${path}`;
+  } catch {
+    return null;
+  }
+}
+
+export function sameDestination(a: string, b: string, isCatalog = false): boolean {
+  const ka = strictDestinationKey(a, isCatalog);
+  const kb = strictDestinationKey(b, isCatalog);
+  return ka !== null && kb !== null && ka === kb;
+}
+
+function cloudOfficialUrls(
+  upstreamProvider: string | undefined,
+  cfg?: UpstreamCloudConfig,
+): string[] {
+  if (upstreamProvider === "bedrock" && cfg?.aws_region) {
+    return cfg.aws_api_mode === "mantle"
+      ? [`https://bedrock-mantle.${cfg.aws_region}.api.aws`]
+      : [`https://bedrock-runtime.${cfg.aws_region}.amazonaws.com`];
+  }
+  if (upstreamProvider === "vertex" && (cfg?.gcp_location || cfg?.gcp_auth_mode === "api_key")) {
+    const loc = (cfg.gcp_location?.trim() || "global").toLowerCase();
+    const host =
+      loc === "global"
+        ? "aiplatform.googleapis.com"
+        : loc === "us" || loc === "eu"
+          ? `aiplatform.${loc}.rep.googleapis.com`
+          : `${loc}-aiplatform.googleapis.com`;
+    return [`https://${host}`];
+  }
+  return [];
+}
+
+function destinationKeysForNativeSpec(spec: {
+  upstreamProvider?: string;
+  upstreamConfig?: UpstreamCloudConfig;
+  upstreamBaseUrl?: string;
+  chatBaseUrl?: string;
+  responsesBaseUrl?: string;
+  anthropicBaseUrl?: string;
+  geminiBaseUrl?: string;
+  modelsUrl?: string;
+}): Set<string> | null {
+  const up = spec.upstreamProvider ?? "";
+  if (up === "magpie_plugin") {
+    const pid = spec.upstreamConfig?.plugin_id?.trim();
+    const pspec = spec.upstreamConfig?.plugin_spec?.trim();
+    const out = new Set<string>();
+    if (pid) out.add(`magpie-plugin:${pid}`);
+    else if (pspec) out.add(`magpie-plugin-spec:${pspec}`);
+    else return null;
+    const sentinel = "https://magpie-plugin.invalid";
+    const rawProtoUrls = [
+      spec.chatBaseUrl?.trim() ?? "",
+      spec.responsesBaseUrl?.trim() ?? "",
+      spec.anthropicBaseUrl?.trim() ?? "",
+      spec.geminiBaseUrl?.trim() ?? "",
+    ].filter(Boolean);
+    const candidates = (
+      rawProtoUrls.length > 0
+        ? rawProtoUrls
+        : spec.upstreamBaseUrl?.trim()
+          ? [spec.upstreamBaseUrl.trim()]
+          : []
+    ).filter((u) => u !== sentinel);
+    for (const raw of candidates) {
+      const k = strictDestinationKey(raw, false);
+      if (!k) return null;
+      out.add(k);
+    }
+    const modelsRaw = spec.modelsUrl?.trim() ?? "";
+    if (modelsRaw && modelsRaw !== sentinel) {
+      const mk = strictDestinationKey(modelsRaw, true);
+      if (!mk) return null;
+      out.add(mk);
+    }
+    return out;
+  }
+  if (up === "chatgpt" || up === "copilot") {
+    return new Set([`subscription:${up}`]);
+  }
+  const suffix =
+    up === "vertex" && spec.upstreamConfig?.gcp_project_id?.trim()
+      ? `/projects/${spec.upstreamConfig.gcp_project_id.trim()}`
+      : "";
+  const out = new Set<string>();
+  const protoUrls = [
+    spec.chatBaseUrl?.trim() ?? "",
+    spec.responsesBaseUrl?.trim() ?? "",
+    spec.anthropicBaseUrl?.trim() ?? "",
+    spec.geminiBaseUrl?.trim() ?? "",
+  ].filter(Boolean);
+  const candidates =
+    protoUrls.length > 0
+      ? protoUrls
+      : spec.upstreamBaseUrl?.trim()
+        ? [spec.upstreamBaseUrl.trim()]
+        : (() => {
+            const cloud = cloudOfficialUrls(up, spec.upstreamConfig);
+            return cloud.length > 0
+              ? cloud
+              : officialDestinationUrls(up as GatewayPreset["upstream_provider"]);
+          })();
+  for (const raw of candidates) {
+    const k = strictDestinationKey(raw, false);
+    if (!k) return null;
+    out.add(`${k}${suffix}`);
+  }
+  const modelsRaw = spec.modelsUrl?.trim() ?? "";
+  if (modelsRaw) {
+    const mk = strictDestinationKey(modelsRaw, true);
+    if (!mk) return null;
+    out.add(`${mk}${suffix}`);
+  }
+  return out.size > 0 ? out : null;
+}
+
+export function nativeProviderDestinationChanged(
+  initial: GatewayProvider | null,
+  draft: {
+    upstreamProvider?: string;
+    upstreamConfig?: UpstreamCloudConfig;
+    urls: DraftUrls;
+    urlsTouched: boolean;
+  },
+): boolean {
+  if (!initial) return false;
+  const oldSet = destinationKeysForNativeSpec({
+    upstreamProvider: initial.upstream_provider,
+    upstreamConfig: initial.upstream_config,
+    upstreamBaseUrl: initial.upstream_base_url,
+    chatBaseUrl: initial.chat_base_url,
+    responsesBaseUrl: initial.responses_base_url,
+    anthropicBaseUrl: initial.anthropic_base_url,
+    geminiBaseUrl: initial.gemini_base_url,
+    modelsUrl: initial.models_url,
+  });
+  const isLegacyOnly =
+    Boolean(initial.upstream_base_url) &&
+    !initial.chat_base_url &&
+    !initial.responses_base_url &&
+    !initial.anthropic_base_url &&
+    !initial.gemini_base_url;
+  const newSet = destinationKeysForNativeSpec({
+    upstreamProvider: draft.upstreamProvider || initial.upstream_provider,
+    upstreamConfig: draft.upstreamConfig,
+    upstreamBaseUrl: isLegacyOnly && !draft.urlsTouched ? initial.upstream_base_url : "",
+    chatBaseUrl: isLegacyOnly && !draft.urlsTouched ? "" : draft.urls.chat,
+    responsesBaseUrl: isLegacyOnly && !draft.urlsTouched ? "" : draft.urls.responses,
+    anthropicBaseUrl: isLegacyOnly && !draft.urlsTouched ? "" : draft.urls.anthropic,
+    geminiBaseUrl: isLegacyOnly && !draft.urlsTouched ? "" : draft.urls.gemini,
+    modelsUrl: draft.urls.models,
+  });
+  if (!oldSet || !newSet) return true;
+  for (const k of newSet) {
+    if (!oldSet.has(k)) return true;
+  }
+  return false;
+}
+
+export function legacyModelProviderDestinationChanged(
+  initialType: "anthropic" | "openai",
+  initialBaseUrl: string,
+  nextType: "anthropic" | "openai",
+  nextBaseUrl: string,
+): boolean {
+  if (initialType !== nextType) return true;
+  const resolve = (type: "anthropic" | "openai", raw: string) =>
+    raw.trim() ||
+    (type === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1");
+  return !sameDestination(resolve(initialType, initialBaseUrl), resolve(nextType, nextBaseUrl));
 }

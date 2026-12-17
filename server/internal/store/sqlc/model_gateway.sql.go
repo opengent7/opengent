@@ -56,6 +56,26 @@ func (q *Queries) AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisa
 	return i, err
 }
 
+const clearModelGatewayAccountCredential = `-- name: ClearModelGatewayAccountCredential :execrows
+UPDATE model_gateway_accounts
+SET secret_id = NULL, status = 'disabled', updated_at = now()
+WHERE tenant_id = $1 AND provider_id = $2 AND id = $3
+`
+
+type ClearModelGatewayAccountCredentialParams struct {
+	TenantID   string
+	ProviderID string
+	ID         string
+}
+
+func (q *Queries) ClearModelGatewayAccountCredential(ctx context.Context, arg ClearModelGatewayAccountCredentialParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearModelGatewayAccountCredential, arg.TenantID, arg.ProviderID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createModelCatalogEntry = `-- name: CreateModelCatalogEntry :one
 INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
                                    protocols, context_tokens, source, enabled, created_by, price_snapshot, price_source)
@@ -326,21 +346,24 @@ func (q *Queries) CreateModelGatewayProvider(ctx context.Context, arg CreateMode
 
 const createModelGatewaySecret = `-- name: CreateModelGatewaySecret :one
 INSERT INTO secrets (id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description,
-                     value_enc, last4, allowed_project_ids, created_by, purpose)
+                     value_enc, last4, allowed_project_ids, created_by, purpose, bound_destination, aad_version)
 VALUES ($1, $2, 'tenant', '', '', $3, 'api_key', '', '', $4,
-        $5, $6, '{}', $7, $8)
-RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id
+        $5, $6, '{}', $7, $8,
+        $9, $10)
+RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id, bound_destination, aad_version
 `
 
 type CreateModelGatewaySecretParams struct {
-	ID          string
-	TenantID    string
-	Name        string
-	Description string
-	ValueEnc    []byte
-	Last4       string
-	CreatedBy   pgtype.Text
-	Purpose     string
+	ID               string
+	TenantID         string
+	Name             string
+	Description      string
+	ValueEnc         []byte
+	Last4            string
+	CreatedBy        pgtype.Text
+	Purpose          string
+	BoundDestination string
+	AadVersion       int16
 }
 
 func (q *Queries) CreateModelGatewaySecret(ctx context.Context, arg CreateModelGatewaySecretParams) (Secret, error) {
@@ -353,6 +376,8 @@ func (q *Queries) CreateModelGatewaySecret(ctx context.Context, arg CreateModelG
 		arg.Last4,
 		arg.CreatedBy,
 		arg.Purpose,
+		arg.BoundDestination,
+		arg.AadVersion,
 	)
 	var i Secret
 	err := row.Scan(
@@ -375,6 +400,8 @@ func (q *Queries) CreateModelGatewaySecret(ctx context.Context, arg CreateModelG
 		&i.Purpose,
 		&i.ValueVersion,
 		&i.ProjectRefID,
+		&i.BoundDestination,
+		&i.AadVersion,
 	)
 	return i, err
 }
@@ -1287,6 +1314,53 @@ func (q *Queries) ListModelGatewayAccounts(ctx context.Context, arg ListModelGat
 	return items, nil
 }
 
+const listModelGatewayAccountsForUpdate = `-- name: ListModelGatewayAccountsForUpdate :many
+SELECT id, secret_id, account_label, auth_kind, status
+FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = $2
+ORDER BY created_at, id
+FOR UPDATE
+`
+
+type ListModelGatewayAccountsForUpdateParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+type ListModelGatewayAccountsForUpdateRow struct {
+	ID           string
+	SecretID     pgtype.Text
+	AccountLabel string
+	AuthKind     string
+	Status       string
+}
+
+func (q *Queries) ListModelGatewayAccountsForUpdate(ctx context.Context, arg ListModelGatewayAccountsForUpdateParams) ([]ListModelGatewayAccountsForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listModelGatewayAccountsForUpdate, arg.TenantID, arg.ProviderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelGatewayAccountsForUpdateRow{}
+	for rows.Next() {
+		var i ListModelGatewayAccountsForUpdateRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SecretID,
+			&i.AccountLabel,
+			&i.AuthKind,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModelGatewayProviders = `-- name: ListModelGatewayProviders :many
 SELECT id, tenant_id, plugin_key, plugin_version, provider_kind, name, upstream_provider, upstream_base_url, backend_version, inference_base_url, inference_secret_id, management_base_url, management_secret_id, external_scope_ref, status, allowed_project_ids, created_by, created_at, updated_at, conversion, model_sync, auto_disable_missing, last_synced_at, last_sync_result, last_sync_models, last_sync_models_at, last_sync_truncated, disable_on_empty_list, notify_email, effort_rounding, management_scope, management_identity, management_checked_at, management_result, dedicated_attested_by, dedicated_attested_at, management_backend_key, inference_host_key, management_host_key, management_grants, reconcile_quota_per_unit, reconcile_scope, rotation_delete_original_key, single_upstream_account, backend_costs_synced_at, base_api, chat_base_url, responses_base_url, anthropic_base_url, models_url, auth_header, fetch_models, price_rate, count_free, upstream_config, gemini_base_url, use_first, no_stand_in, backend_costs_attempted_at, backend_costs_next_attempt_at, backend_costs_consecutive_failures FROM model_gateway_providers
 WHERE tenant_id = $1
@@ -1592,23 +1666,32 @@ func (q *Queries) RecordModelGatewayProviderSync(ctx context.Context, arg Record
 }
 
 const rotateModelGatewaySecret = `-- name: RotateModelGatewaySecret :one
-UPDATE secrets SET value_enc = $1, last4 = $2, updated_at = now()
-WHERE tenant_id = $3 AND id = $4 AND purpose = $5
-RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id
+UPDATE secrets
+SET value_enc = $1,
+    last4 = $2,
+    bound_destination = $3,
+    aad_version = $4,
+    updated_at = now()
+WHERE tenant_id = $5 AND id = $6 AND purpose = $7
+RETURNING id, tenant_id, scope, project_id, owner_id, name, type, env_name, file_name, description, value_enc, last4, allowed_project_ids, created_by, created_at, updated_at, purpose, value_version, project_ref_id, bound_destination, aad_version
 `
 
 type RotateModelGatewaySecretParams struct {
-	ValueEnc []byte
-	Last4    string
-	TenantID string
-	ID       string
-	Purpose  string
+	ValueEnc         []byte
+	Last4            string
+	BoundDestination string
+	AadVersion       int16
+	TenantID         string
+	ID               string
+	Purpose          string
 }
 
 func (q *Queries) RotateModelGatewaySecret(ctx context.Context, arg RotateModelGatewaySecretParams) (Secret, error) {
 	row := q.db.QueryRow(ctx, rotateModelGatewaySecret,
 		arg.ValueEnc,
 		arg.Last4,
+		arg.BoundDestination,
+		arg.AadVersion,
 		arg.TenantID,
 		arg.ID,
 		arg.Purpose,
@@ -1634,6 +1717,8 @@ func (q *Queries) RotateModelGatewaySecret(ctx context.Context, arg RotateModelG
 		&i.Purpose,
 		&i.ValueVersion,
 		&i.ProjectRefID,
+		&i.BoundDestination,
+		&i.AadVersion,
 	)
 	return i, err
 }
@@ -2155,16 +2240,18 @@ const updateModelGatewayAccount = `-- name: UpdateModelGatewayAccount :one
 UPDATE model_gateway_accounts
 SET account_label = coalesce($1, account_label),
     status = coalesce($2, status),
-    max_concurrency = CASE WHEN $3::boolean THEN $4::integer ELSE max_concurrency END,
-    max_rpm = CASE WHEN $3::boolean THEN $5::integer ELSE max_rpm END,
+    secret_id = coalesce($3, secret_id),
+    max_concurrency = CASE WHEN $4::boolean THEN $5::integer ELSE max_concurrency END,
+    max_rpm = CASE WHEN $4::boolean THEN $6::integer ELSE max_rpm END,
     updated_at = now()
-WHERE tenant_id = $6 AND provider_id = $7 AND id = $8
+WHERE tenant_id = $7 AND provider_id = $8 AND id = $9
 RETURNING id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind, status, observed_at, quota_snapshot, created_by, created_at, updated_at, max_concurrency, max_rpm, plan_type, token_expires_at, token_version, last_error_code, tos_accepted_by, tos_accepted_at
 `
 
 type UpdateModelGatewayAccountParams struct {
 	AccountLabel   pgtype.Text
 	Status         pgtype.Text
+	SecretID       pgtype.Text
 	SetLimits      bool
 	MaxConcurrency pgtype.Int4
 	MaxRpm         pgtype.Int4
@@ -2177,6 +2264,7 @@ func (q *Queries) UpdateModelGatewayAccount(ctx context.Context, arg UpdateModel
 	row := q.db.QueryRow(ctx, updateModelGatewayAccount,
 		arg.AccountLabel,
 		arg.Status,
+		arg.SecretID,
 		arg.SetLimits,
 		arg.MaxConcurrency,
 		arg.MaxRpm,

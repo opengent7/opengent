@@ -7,12 +7,16 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/http/handler"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
@@ -230,6 +234,94 @@ func TestAuthenticateAPITokenScopesAndSessionOnly(t *testing.T) {
 			wantStatus: http.StatusForbidden,
 			wantCode:   errs.CodePermissionDenied,
 		},
+		{
+			name:       "token denied on InviteTenantMember (session-only, AUTH-01)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPost,
+			path:       "/api/v1/tenants/acme/members",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on DisableTenantMember (session-only, AUTH-01)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodDelete,
+			path:       "/api/v1/tenants/acme/members/usr_2",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on RevokeInvitation (session-only, AUTH-01)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodDelete,
+			path:       "/api/v1/tenants/acme/invitations/inv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "superadmin token denied on UpdateModelGatewaySettings (session-only, AUTHZ-01)",
+			id:         auth.Identity{UserID: "usr_1", IsSuperAdmin: true, TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPatch,
+			path:       "/api/v1/platform/model-gateway-settings",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "superadmin token denied on UpdatePlatformProviderPolicy (session-only, AUTHZ-01)",
+			id:         auth.Identity{UserID: "usr_1", IsSuperAdmin: true, TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPut,
+			path:       "/api/v1/platform/provider-policy",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on CreateTenantDomain (session-only, AUTHZ-04)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPost,
+			path:       "/api/v1/tenant-domains",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on UpdateTenantDomain (session-only, AUTHZ-04)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPatch,
+			path:       "/api/v1/tenant-domains/tdm_01j9z3k6x8q2w5e7r9t1y3u5i7",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on VerifyTenantDomain (session-only, AUTHZ-04)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPost,
+			path:       "/api/v1/tenant-domains/tdm_01j9z3k6x8q2w5e7r9t1y3u5i7:verify",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on DeleteTenantDomain (session-only, AUTHZ-04)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodDelete,
+			path:       "/api/v1/tenant-domains/tdm_01j9z3k6x8q2w5e7r9t1y3u5i7",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "token denied on TransferInstance (session-only, AUTHZ-03)",
+			id:         auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPost,
+			path:       "/api/v1/instances/ins_01j9z3k6x8q2w5e7r9t1y3u5i7:transfer",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
+		{
+			name:       "superadmin token denied on ApproveSignupRequest (session-only)",
+			id:         auth.Identity{UserID: "usr_1", IsSuperAdmin: true, TokenID: "tok_1", Scopes: []string{"read", "write"}},
+			method:     http.MethodPost,
+			path:       "/api/v1/signup-requests/req_01j9z3k6x8q2w5e7r9t1y3u5i7:approve",
+			wantStatus: http.StatusForbidden,
+			wantCode:   errs.CodePermissionDenied,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -295,4 +387,213 @@ func TestErrorCodeEnumMatchesErrs(t *testing.T) {
 	for c := range inSpec {
 		t.Errorf("ErrorCode enum has unknown code %s", c)
 	}
+}
+
+// 机械守护：凡属平台级安全设置、租户域名/SSO/成员治理、注册审批、服务账号、Break-glass、SSH 安装及实例转移的写接口必须纳入 sessionOnlyOperations；
+// 同时所有敏感治理/凭据路径前缀下的非公开写接口都必须显式归类到 sessionOnlyOperations 或经审计的 tokenAllowedSensitiveWriteOps，杜绝新增接口漏配。
+func TestSessionOnlyOperationsGuard(t *testing.T) {
+	ops, err := loadOperations()
+	if err != nil {
+		t.Fatalf("loadOperations: %v", err)
+	}
+	for opID := range sessionOnlyOperations {
+		if _, ok := ops[opID]; !ok {
+			t.Errorf("sessionOnlyOperations contains unknown operationId %q", opID)
+		}
+	}
+	guardedResourceTypes := map[string]bool{
+		"platform_settings":      true,
+		"system_settings":        true,
+		"desktop_channel_policy": true,
+		"tenant_domain":          true,
+		"break_glass":            true,
+		"service_account":        true,
+		"signup_request":         true,
+		"invitation":             true,
+	}
+	explicitRequired := map[string]bool{
+		"InviteTenantMember":      true,
+		"UpdateTenantMember":      true,
+		"DisableTenantMember":     true,
+		"TransferInstance":        true,
+		"CreateSSHInstall":        true,
+		"PutTenantSSO":            true,
+		"TestTenantSSO":           true,
+		"SetTenantSecurityPolicy": true,
+		"CreateTenant":            true,
+		"DeleteTenant":            true,
+		"UpdatePlan":              true,
+	}
+	// 明确允许个人 API Token / Service Account 自动化运维（ogctl / CI）的敏感路径写操作清单。
+	// 新增任何敏感路径写操作时，必须显式加入 sessionOnlyOperations 或经安全评审后登记到此表。
+	tokenAllowedSensitiveWriteOps := map[string]string{
+		"SuspendTenant":                            "ogctl platform tenant lifecycle",
+		"ResumeTenant":                             "ogctl platform tenant lifecycle",
+		"RestoreTenant":                            "ogctl platform tenant lifecycle",
+		"EnterTenantView":                          "ogctl platform tenant inspection",
+		"SetTenantPlan":                            "ogctl platform plan assignment",
+		"ChangeTenantPlan":                         "ogctl tenant self-service plan change",
+		"UpdateTenant":                             "ogctl tenant metadata update",
+		"SetTenantBranding":                        "ogctl tenant branding update",
+		"SetTenantImagePolicy":                     "ogctl tenant image policy automation",
+		"CreateTenantBrandAsset":                   "ogctl tenant brand asset upload",
+		"SetMemberQuota":                           "ogctl tenant quota automation",
+		"AddProjectMember":                         "ogctl/CI project membership automation",
+		"UpdateProjectMember":                      "ogctl/CI project membership automation",
+		"RemoveProjectMember":                      "ogctl/CI project membership automation",
+		"CreateRegistrationToken":                  "ogctl/CI node enrollment automation",
+		"CreateSecret":                             "ogctl/CI secret provisioning automation",
+		"UpdateSecret":                             "ogctl/CI secret rotation automation",
+		"DeleteSecret":                             "ogctl/CI secret lifecycle automation",
+		"AllowModelGatewayPlugin":                  "ogctl platform plugin catalog ops",
+		"DenyModelGatewayPlugin":                   "ogctl platform plugin catalog ops",
+		"SetModelGatewayPluginTenantDefault":       "ogctl platform plugin catalog ops",
+		"SetModelGatewayPluginDedicatedManagement": "ogctl platform plugin catalog ops",
+		"CreatePlatformBrandAsset":                 "ogctl platform brand asset upload",
+		"CreateRuntimeCliOverride":                 "ogctl platform runtime CLI override ops",
+		"DeleteRuntimeCliOverride":                 "ogctl platform runtime CLI override ops",
+		"BlockRuntimeCliOverride":                  "ogctl platform runtime CLI override ops",
+		"ApproveRelayCertRenewal":                  "ogctl platform relay cert renewal ops",
+		"RejectRelayCertRenewal":                   "ogctl platform relay cert renewal ops",
+	}
+	for opID := range tokenAllowedSensitiveWriteOps {
+		if _, ok := ops[opID]; !ok {
+			t.Errorf("tokenAllowedSensitiveWriteOps contains unknown operationId %q", opID)
+		}
+		if sessionOnlyOperations[opID] {
+			t.Errorf("operation %q must not appear in both sessionOnlyOperations and tokenAllowedSensitiveWriteOps", opID)
+		}
+	}
+	sensitiveRouteFragments := []string{
+		"/platform/", "/tenants", "/tenant-domains", "/signup-requests",
+		"/break-glass-grants", "/service-accounts", "/me/sessions",
+		"/me/api-tokens", "/me/password", "/secrets", "/sso",
+		"/security-policy", "/members", "/invitations",
+		"/ssh-installs", "/registration-tokens", "/transfer", "/shares",
+	}
+	isSensitiveRoute := func(route string) bool {
+		for _, frag := range sensitiveRouteFragments {
+			if strings.Contains(route, frag) {
+				return true
+			}
+		}
+		return false
+	}
+	for name, op := range ops {
+		if op.public || !op.write {
+			continue
+		}
+		if guardedResourceTypes[op.resourceType] || explicitRequired[name] {
+			if !sessionOnlyOperations[name] {
+				t.Errorf("sensitive write operation %s (route=%s, resource_type=%s) must be listed in sessionOnlyOperations", name, op.route, op.resourceType)
+			}
+			continue
+		}
+		if isSensitiveRoute(op.route) && !sessionOnlyOperations[name] {
+			if _, allowed := tokenAllowedSensitiveWriteOps[name]; !allowed {
+				t.Errorf("unclassified sensitive write operation %s (route=%s, resource_type=%s): add it to sessionOnlyOperations or explicitly document why API tokens may call it in tokenAllowedSensitiveWriteOps", name, op.route, op.resourceType)
+			}
+		}
+	}
+}
+
+type fakeAuthService struct {
+	handler.AuthService
+	gotLoginPassword string
+	gotLogoutID      auth.Identity
+	gotLogoutOK      bool
+}
+
+func (f *fakeAuthService) Login(_ context.Context, in service.LoginInput) (*service.Tokens, error) {
+	f.gotLoginPassword = in.Password
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	return &service.Tokens{
+		AccessToken:      "acc",
+		AccessExpiresAt:  now.Add(15 * time.Minute),
+		RefreshToken:     "ogr_refresh",
+		RefreshExpiresAt: now.Add(24 * time.Hour),
+	}, nil
+}
+
+func (f *fakeAuthService) Logout(ctx context.Context, _, _ string) error {
+	f.gotLogoutID, f.gotLogoutOK = auth.FromContext(ctx)
+	return nil
+}
+
+// 回归验证 AUTH-02：登录接口须与 domain.ValidateNewPassword 一致按 Unicode 字符计数（86 汉字 / 258 字节须放行，257 汉字须拒绝）。
+func TestLoginMultibytePasswordRuneLimit(t *testing.T) {
+	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
+	cjk86 := strings.Repeat("密", 86) // 86 runes, 258 UTF-8 bytes
+	if err := domain.ValidateNewPassword(cjk86, ""); err != nil {
+		t.Fatalf("ValidateNewPassword(86 CJK) = %v, want nil", err)
+	}
+	svc := &fakeAuthService{}
+	h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)),
+		&handler.API{DB: fakeDB{}, Auth: svc, Clock: clocktest.New(now)}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body86, _ := json.Marshal(map[string]string{"email": "u@example.com", "password": cjk86})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(string(body86)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || svc.gotLoginPassword != cjk86 {
+		t.Fatalf("86-rune (258-byte) password login got %d (%s), want 200", rec.Code, rec.Body.String())
+	}
+
+	cjk257 := strings.Repeat("密", domain.MaxPasswordLength+1)
+	body257, _ := json.Marshal(map[string]string{"email": "u@example.com", "password": cjk257})
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(string(body257)))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	var errBody errs.Body
+	_ = json.Unmarshal(rec2.Body.Bytes(), &errBody)
+	if rec2.Code != http.StatusBadRequest || errBody.Error.Code != errs.CodeInvalidArgument {
+		t.Fatalf("257-rune password login got %d %q, want 400 INVALID_ARGUMENT", rec2.Code, errBody.Error.Code)
+	}
+}
+
+// 回归验证 AUTH-04：公开的 POST /api/v1/auth/logout 收到 Bearer 登录会话时应向服务层注入会话身份，但不为 API Token 注入。
+func TestLogoutAttachesBearerSessionIdentity(t *testing.T) {
+	t.Run("session bearer attaches identity", func(t *testing.T) {
+		svc := &fakeAuthService{}
+		h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)),
+			&handler.API{DB: fakeDB{}, Auth: svc},
+			Options{Authenticator: fakeAuthn{id: auth.Identity{UserID: "usr_1", SessionID: "ses_1"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer good")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d (%s), want 204", rec.Code, rec.Body.String())
+		}
+		if !svc.gotLogoutOK || svc.gotLogoutID.SessionID != "ses_1" || svc.gotLogoutID.UserID != "usr_1" {
+			t.Fatalf("logout identity = %+v (ok=%v), want usr_1/ses_1", svc.gotLogoutID, svc.gotLogoutOK)
+		}
+	})
+
+	t.Run("api token bearer does not attach session identity", func(t *testing.T) {
+		svc := &fakeAuthService{}
+		h, err := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)),
+			&handler.API{DB: fakeDB{}, Auth: svc},
+			Options{Authenticator: fakeAuthn{id: auth.Identity{UserID: "usr_1", TokenID: "apt_1", SessionID: "ses_1"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer good")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || svc.gotLogoutOK {
+			t.Fatalf("status=%d gotLogoutOK=%v, want 204/false", rec.Code, svc.gotLogoutOK)
+		}
+	})
 }

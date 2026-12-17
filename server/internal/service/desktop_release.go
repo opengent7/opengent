@@ -95,7 +95,7 @@ func (s *PlatformService) DesktopReleasePolicy(ctx context.Context) ([]DesktopPo
 
 func (s *PlatformService) UpdateDesktopReleasePolicy(ctx context.Context, channel string, in domain.DesktopChannelPolicy) (DesktopPolicyView, error) {
 	var out DesktopPolicyView
-	err := s.platform(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, userID string) error {
+	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, userID string) error {
 		if err := domain.ValidateDesktopChannel(channel); err != nil {
 			return invalidArgument("channel", err)
 		}

@@ -90,10 +90,6 @@ func (s *CredentialService) UpdateManagedRef(ctx context.Context, tenantID strin
 
 // 同事务加锁校验当前密钥与版本未变（否则返回 ErrRotationConflict），再切换 newRef=active、oldRef=revoking。
 func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string, state gateway.KeyRotationState, newRef, oldRef gateway.ManagedRef, oldKey, key string) error {
-	enc, err := sealSecret(s.box, tenantID, state.SecretID, key)
-	if err != nil {
-		return fmt.Errorf("seal the rotated key: %w", err)
-	}
 	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		cur, err := q.LockModelGatewayInferenceSecret(ctx, sqlc.LockModelGatewayInferenceSecretParams{TenantID: tenantID, ID: state.SecretID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -105,7 +101,7 @@ func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string
 		if !cur.UpdatedAt.Time.Equal(state.SecretVersion) {
 			return gateway.ErrRotationConflict
 		}
-		stored, err := s.box.Open(cur.ValueEnc, secretPurpose(tenantID, state.SecretID))
+		stored, err := openSecretValue(s.box, tenantID, state.SecretID, cur.ValueEnc, cur.BoundDestination, cur.AadVersion)
 		if err != nil {
 			return fmt.Errorf("decrypt the inference secret: %w", err)
 		}
@@ -114,8 +110,13 @@ func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string
 		if !same {
 			return gateway.ErrRotationConflict
 		}
+		enc, aadVer, err := sealSecretForDestination(s.box, tenantID, state.SecretID, key, cur.BoundDestination)
+		if err != nil {
+			return fmt.Errorf("seal the rotated key: %w", err)
+		}
 		n, err := q.RotateModelGatewaySecretIfUnchanged(ctx, sqlc.RotateModelGatewaySecretIfUnchangedParams{
-			TenantID: tenantID, ID: state.SecretID, ValueEnc: enc, Last4: secret.Last4(key), UpdatedAt: ts(state.SecretVersion),
+			TenantID: tenantID, ID: state.SecretID, ValueEnc: enc, Last4: secret.Last4(key),
+			BoundDestination: cur.BoundDestination, AadVersion: aadVer, UpdatedAt: ts(state.SecretVersion),
 		})
 		if err != nil {
 			return fmt.Errorf("store the rotated key: %w", err)

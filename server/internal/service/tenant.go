@@ -397,6 +397,9 @@ type CreateTenantResult struct {
 }
 
 func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*CreateTenantResult, error) {
+	if err := requireHumanSession(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.platform(ctx, authz.PlatformCreateTenant); err != nil {
 		return nil, err
 	}

@@ -15,7 +15,9 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -25,6 +27,10 @@ type authTestStore struct {
 
 func (s authTestStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
 	return fn(s.q)
+}
+
+func (s authTestStore) Queries() *sqlc.Queries {
+	return s.q
 }
 
 func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
@@ -37,7 +43,13 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 	makeDB := func(revoked *bool) mockQueryDB {
 		return mockQueryDB{
 			queryRow: func(query string, _ ...any) pgx.Row {
-				if strings.Contains(query, "-- name: GetAuthSessionByTokenHash ") {
+				switch {
+				case strings.Contains(query, "-- name: GetAuthSessionFamilyByTokenHash "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ses_family_B"
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAuthSessionByTokenHash "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_1"
 						*dest[1].(*string) = "usr_B"
@@ -51,6 +63,9 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 				return nil
 			},
 			exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(query, "-- name: LockAuthSessionFamily ") {
+					return pgconn.NewCommandTag("SELECT 1"), nil
+				}
 				*revoked = true
 				t.Fatalf("expected no mutation on SESSION_CHANGED, got: %s", query)
 				return pgconn.NewCommandTag(""), nil
@@ -82,11 +97,30 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 		}
 	})
 
+	t.Run("logout returns 409 SESSION_CHANGED when bearer session family mismatches refresh cookie", func(t *testing.T) {
+		var mutated bool
+		svc := &AuthService{store: authTestStore{instanceErrorStore{q: sqlc.New(makeDB(&mutated))}}, clock: fixedClock(now)}
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_A", SessionID: "ses_family_A"})
+		err := svc.Logout(ctx, rt, "")
+		if err == nil || errs.From(err).Code != errs.CodeSessionChanged {
+			t.Fatalf("Logout() with mismatched bearer/cookie err = %v, want SESSION_CHANGED", err)
+		}
+		if mutated {
+			t.Fatal("expected zero revocations on bearer/cookie mismatch")
+		}
+	})
+
 	t.Run("replayed revoked refresh token with mismatched expected_sid still revokes family", func(t *testing.T) {
 		var familyRevoked, reuseAudited bool
 		db := mockQueryDB{
 			queryRow: func(query string, _ ...any) pgx.Row {
-				if strings.Contains(query, "-- name: GetAuthSessionByTokenHash ") {
+				switch {
+				case strings.Contains(query, "-- name: GetAuthSessionFamilyByTokenHash "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ses_family_B"
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAuthSessionByTokenHash "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_old"
 						*dest[1].(*string) = "usr_B"
@@ -102,6 +136,8 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 			},
 			exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
 				switch {
+				case strings.Contains(query, "-- name: LockAuthSessionFamily "):
+					return pgconn.NewCommandTag("SELECT 1"), nil
 				case strings.Contains(query, "-- name: RevokeAuthSessionFamily "):
 					familyRevoked = true
 					return pgconn.NewCommandTag("UPDATE 1"), nil
@@ -160,4 +196,313 @@ func TestRandomPasswordFromPropagatesEntropyFailure(t *testing.T) {
 	if !errors.Is(err, want) || !strings.Contains(err.Error(), "generate password") {
 		t.Fatalf("randomPasswordFrom() error = %v", err)
 	}
+}
+
+// 回归验证 AUTH-03：账号锁定期间 Refresh 必须被拒绝，防止被盗会话触发全局锁定后继续刷新存活。
+func TestRefreshRejectsLockedAccount(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	rt, _, err := auth.NewRefreshToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var audited bool
+	db := mockQueryDB{
+		queryRow: func(query string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(query, "-- name: GetAuthSessionFamilyByTokenHash "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "ses_family_1"
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetAuthSessionByTokenHash "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "ses_1"
+					*dest[1].(*string) = "usr_locked"
+					*dest[2].(*string) = auth.HashRefreshToken(rt)
+					*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
+					*dest[11].(*string) = "ses_family_1"
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetUser "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "usr_locked"
+					*dest[1].(*string) = "locked@example.com"
+					*dest[4].(*string) = "active"
+					*dest[15].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true}
+					return nil
+				}}
+			default:
+				t.Fatalf("unexpected queryRow: %s", query)
+				return nil
+			}
+		},
+		exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "-- name: LockAuthSessionFamily ") {
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			}
+			if strings.Contains(query, "-- name: InsertAuditLog ") {
+				audited = true
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
+			}
+			t.Fatalf("locked refresh must not mutate sessions, got exec: %s", query)
+			return pgconn.NewCommandTag(""), nil
+		},
+	}
+	svc := &AuthService{
+		store: authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+		audit: audit.NewRecorder(fixedClock(now)),
+		clock: fixedClock(now),
+	}
+	_, err = svc.Refresh(context.Background(), rt, "")
+	e := errs.From(err)
+	if e.Code != errs.CodeAccountLocked {
+		t.Fatalf("Refresh() on locked user = %v (code=%q), want ACCOUNT_LOCKED", err, e.Code)
+	}
+	if !audited {
+		t.Fatal("expected refreshToken failure audit log for locked account")
+	}
+}
+
+// 回归验证 AUTH-04：仅带 Bearer 会话身份调用 Logout 时必须吊销对应会话族并记审计。
+func TestBearerOnlyLogoutRevokesSessionFamily(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+
+	t.Run("revokes session family from bearer identity", func(t *testing.T) {
+		var revoked, audited bool
+		db := mockQueryDB{
+			exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+				switch {
+				case strings.Contains(query, "-- name: LockAuthSessionFamily "):
+					return pgconn.NewCommandTag("SELECT 1"), nil
+				case strings.Contains(query, "-- name: RevokeAuthSessionFamily "):
+					revoked = true
+					return pgconn.NewCommandTag("UPDATE 1"), nil
+				case strings.Contains(query, "-- name: InsertAuditLog "):
+					audited = true
+					return pgconn.NewCommandTag("INSERT 0 1"), nil
+				default:
+					t.Fatalf("unexpected exec: %s", query)
+					return pgconn.NewCommandTag(""), nil
+				}
+			},
+		}
+		svc := &AuthService{
+			store: authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+			audit: audit.NewRecorder(fixedClock(now)),
+			clock: fixedClock(now),
+		}
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_1", SessionID: "ses_fam_1"})
+		if err := svc.Logout(ctx, "", ""); err != nil {
+			t.Fatalf("Logout() err = %v", err)
+		}
+		if !revoked || !audited {
+			t.Fatalf("revoked=%v audited=%v, want both true", revoked, audited)
+		}
+	})
+
+	t.Run("returns SESSION_CHANGED when expected_sid mismatches bearer session", func(t *testing.T) {
+		svc := &AuthService{clock: fixedClock(now)}
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_1", SessionID: "ses_fam_B"})
+		if err := svc.Logout(ctx, "", "ses_fam_A"); errs.From(err).Code != errs.CodeSessionChanged {
+			t.Fatalf("Logout() err = %v, want SESSION_CHANGED", err)
+		}
+	})
+
+	t.Run("rejects API token identity without refresh token with UNAUTHENTICATED", func(t *testing.T) {
+		svc := &AuthService{clock: fixedClock(now)}
+		ctx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_1", TokenID: "apt_1", SessionID: "ses_fam_1"})
+		if err := svc.Logout(ctx, "", ""); errs.From(err).Code != errs.CodeUnauthenticated {
+			t.Fatalf("Logout() with API token err = %v, want UNAUTHENTICATED", err)
+		}
+	})
+
+	t.Run("rejects empty logout with no refresh token and no session with UNAUTHENTICATED", func(t *testing.T) {
+		svc := &AuthService{clock: fixedClock(now)}
+		if err := svc.Logout(context.Background(), "", ""); errs.From(err).Code != errs.CodeUnauthenticated {
+			t.Fatalf("empty Logout() err = %v, want UNAUTHENTICATED", err)
+		}
+	})
+}
+
+// 回归验证 AUTH-03：Authenticate 与 Refresh/Login 对账号全局锁（users.locked_until）语义保持一致。
+func TestAuthenticateRejectsLockedAccount(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	seed, err := auth.GenerateSeed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewTokenSigner(seed, 15*time.Minute, fixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, _, err := signer.Issue("usr_locked", "ses_fam_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := mockQueryDB{
+		queryRow: func(query string, _ ...any) pgx.Row {
+			if strings.Contains(query, "-- name: GetActiveSessionUser ") {
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "usr_locked"
+					*dest[1].(*string) = "locked@example.com"
+					*dest[4].(*string) = "active"
+					*dest[15].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(5 * time.Minute), Valid: true}
+					return nil
+				}}
+			}
+			t.Fatalf("unexpected queryRow: %s", query)
+			return nil
+		},
+	}
+	svc := &AuthService{
+		store:  authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+		signer: signer,
+		clock:  fixedClock(now),
+	}
+	_, err = svc.Authenticate(context.Background(), access)
+	if errs.From(err).Code != errs.CodeAccountLocked {
+		t.Fatalf("Authenticate() on locked user = %v, want ACCOUNT_LOCKED", err)
+	}
+}
+
+// 回归验证 AUTH-03：ChangePassword 连续输错旧密码仅触发独立失败节流（429），不得写入 users.locked_until。
+func TestChangePasswordThrottleDoesNotTouchGlobalLock(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	hasher, err := auth.NewHasher(auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pwHash, err := hasher.Hash("CorrectPassword-123!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var auditCount int
+	db := mockQueryDB{
+		queryRow: func(query string, _ ...any) pgx.Row {
+			if strings.Contains(query, "-- name: GetUser ") {
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = "usr_1"
+					*dest[1].(*string) = "u@example.com"
+					*dest[3].(*pgtype.Text) = pgtype.Text{String: pwHash, Valid: true}
+					*dest[4].(*string) = "active"
+					return nil
+				}}
+			}
+			t.Fatalf("unexpected queryRow (must not touch RecordLoginFailure): %s", query)
+			return nil
+		},
+		exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "-- name: InsertAuditLog ") {
+				auditCount++
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
+			}
+			t.Fatalf("unexpected exec (must not lock user row): %s", query)
+			return pgconn.NewCommandTag(""), nil
+		},
+	}
+	svc := NewAuthService(
+		authTestStore{instanceErrorStore{q: sqlc.New(db)}},
+		hasher,
+		nil,
+		ratelimit.NewMemory(100, time.Minute, fixedClock(now)),
+		audit.NewRecorder(fixedClock(now)),
+		fixedClock(now),
+		AuthConfig{LockoutThreshold: 3, LockoutDuration: 15 * time.Minute},
+	)
+	id := auth.Identity{UserID: "usr_1", SessionID: "ses_1", Email: "u@example.com"}
+	for i := 0; i < 3; i++ {
+		err := svc.ChangePassword(context.Background(), id, "WrongOldPassword-123!", "BrandNewPass-456!")
+		if errs.From(err).Code != errs.CodeInvalidCurrentPassword {
+			t.Fatalf("attempt %d err = %v, want INVALID_CURRENT_PASSWORD", i+1, err)
+		}
+	}
+	if auditCount != 3 {
+		t.Fatalf("auditCount = %d, want 3", auditCount)
+	}
+	err = svc.ChangePassword(context.Background(), id, "WrongOldPassword-123!", "BrandNewPass-456!")
+	if errs.From(err).Code != errs.CodeRateLimited {
+		t.Fatalf("4th attempt err = %v, want RATE_LIMITED", err)
+	}
+	// Another legitimate session of the same user must NOT be throttled by the stolen session's failures.
+	otherSession := auth.Identity{UserID: "usr_1", SessionID: "ses_other", Email: "u@example.com"}
+	err = svc.ChangePassword(context.Background(), otherSession, "WrongOldPassword-123!", "BrandNewPass-456!")
+	if errs.From(err).Code != errs.CodeInvalidCurrentPassword {
+		t.Fatalf("other session err = %v, want INVALID_CURRENT_PASSWORD (not blocked by stolen session)", err)
+	}
+}
+
+// 回归验证 AUTH-01 / AUTHZ-01 / AUTHZ-04：服务层独立拒绝 API Token / Service Account 调用高危治理写操作（不依赖 HTTP 中间件）。
+func TestGovernanceServicesRejectAPITokensDirectly(t *testing.T) {
+	ctx := auth.WithIdentity(context.Background(), auth.Identity{
+		UserID: "usr_admin", Email: "admin@example.com", IsSuperAdmin: true,
+		TokenID: "apt_stolen", Scopes: []string{"read", "write"},
+	})
+	assertSessionRequired := func(t *testing.T, name string, err error) {
+		t.Helper()
+		e := errs.From(err)
+		if e.Code != errs.CodePermissionDenied || e.Details["reason"] != "session_required" {
+			t.Fatalf("%s with API token = %v (code=%q details=%v), want 403 PERMISSION_DENIED reason=session_required", name, err, e.Code, e.Details)
+		}
+	}
+
+	_, err := (&MemberService{}).Invite(ctx, InviteInput{Email: "x@example.com", Role: "tenant_admin"})
+	assertSessionRequired(t, "MemberService.Invite", err)
+
+	_, err = (&MemberService{}).Update(ctx, "usr_2", MemberUpdate{})
+	assertSessionRequired(t, "MemberService.Update", err)
+
+	err = (&MemberService{}).RevokeInvitation(ctx, "inv_1")
+	assertSessionRequired(t, "MemberService.RevokeInvitation", err)
+
+	_, err = (&TenantDomainService{}).Create(ctx, "acme.test")
+	assertSessionRequired(t, "TenantDomainService.Create", err)
+
+	_, err = (&PlatformService{}).UpdateModelGatewaySettings(ctx, ModelGatewaySettingsUpdate{})
+	assertSessionRequired(t, "PlatformService.UpdateModelGatewaySettings", err)
+
+	_, err = (&PlatformService{}).UpdatePlan(ctx, "pln_1", PlanUpdate{})
+	assertSessionRequired(t, "PlatformService.UpdatePlan", err)
+
+	_, err = (&ProviderPolicyService{}).UpdatePlatformProviderPolicy(ctx, UpdatePlatformProviderPolicyInput{})
+	assertSessionRequired(t, "ProviderPolicyService.UpdatePlatformProviderPolicy", err)
+
+	_, err = (&SSOService{}).Put(ctx, SSOConfigInput{})
+	assertSessionRequired(t, "SSOService.Put", err)
+
+	_, err = (&SSOService{}).Test(ctx)
+	assertSessionRequired(t, "SSOService.Test", err)
+
+	_, err = (&BreakGlassService{}).Create(ctx, "ins_1", domain.BreakGlassRequest{Reason: "debug", DurationMinutes: 15})
+	assertSessionRequired(t, "BreakGlassService.Create", err)
+
+	_, err = (&InstanceService{}).Transfer(ctx, "ins_1", "usr_2")
+	assertSessionRequired(t, "InstanceService.Transfer", err)
+
+	_, err = (&TargetService{}).StartSSHInstall(ctx, "tgt_1", SSHInstallInput{})
+	assertSessionRequired(t, "TargetService.StartSSHInstall", err)
+
+	tokID := auth.Identity{UserID: "usr_admin", Email: "admin@example.com", TokenID: "apt_stolen", Scopes: []string{"read", "write"}}
+	_, err = (&AuthService{}).CreateNativeAuthorization(ctx, tokID, NativeAuthorizationInput{})
+	assertSessionRequired(t, "AuthService.CreateNativeAuthorization", err)
+
+	err = (&AuthService{}).ChangePassword(ctx, tokID, "old", "NewPassword-123!")
+	assertSessionRequired(t, "AuthService.ChangePassword", err)
+
+	_, err = (&AuthService{}).ListSessions(ctx, tokID)
+	assertSessionRequired(t, "AuthService.ListSessions", err)
+
+	_, err = (&AuthService{}).ListAPITokens(ctx, tokID)
+	assertSessionRequired(t, "AuthService.ListAPITokens", err)
+
+	err = (&AuthService{}).RevokeSession(ctx, tokID, "ses_1")
+	assertSessionRequired(t, "AuthService.RevokeSession", err)
+
+	_, err = (&InstanceService{}).Connect(ctx, "ins_1", false)
+	assertSessionRequired(t, "InstanceService.Connect", err)
+
+	_, err = (&InstanceService{}).RevokeSessions(ctx, "ins_1")
+	assertSessionRequired(t, "InstanceService.RevokeSessions", err)
+
+	_, err = (&MCPEndpointService{}).CreateConnection(ctx, "ins_1", MCPConnectionInput{})
+	assertSessionRequired(t, "MCPEndpointService.CreateConnection", err)
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -46,6 +47,22 @@ func conflictOr(err error, msg string, field ...string) error {
 		e = e.WithDetails(map[string]any{"field": field[0]})
 	}
 	return e
+}
+
+// requireHumanSession 在服务层独立拒绝个人 API Token 与 Service Account 令牌（纵深防御，不依赖 HTTP 层的 sessionOnlyOperations 清单）。
+func requireHumanSession(ctx context.Context) error {
+	if id, ok := auth.FromContext(ctx); ok {
+		return requireHumanIdentity(id)
+	}
+	return nil
+}
+
+func requireHumanIdentity(id auth.Identity) error {
+	if id.TokenID != "" {
+		return errs.New(errs.CodePermissionDenied, "this action requires a signed-in session").
+			WithDetails(map[string]any{"reason": "session_required"})
+	}
+	return nil
 }
 
 func tenantAuth(ctx context.Context, action authz.TenantAction) (store.Scope, authz.Principal, error) {

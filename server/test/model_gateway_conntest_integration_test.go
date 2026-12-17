@@ -90,6 +90,8 @@ func TestModelGatewayConnectionTest(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, nativeID)
+	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, cpaID)
 	test := func(id, token string, h opt) response {
 		t.Helper()
 		return c.do(http.MethodPost, "/model-gateway/providers/"+id+":test", nil, bearer(token), h)
