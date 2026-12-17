@@ -199,6 +199,10 @@ SELECT count(*)::int AS marked FROM marked;
 UPDATE agent_instances SET model_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
+-- name: ClearInstanceModelPlatformRestarted :exec
+UPDATE agent_instances SET model_platform_restarted_at = NULL
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND model_platform_restarted_at IS NOT NULL;
+
 -- name: ClearInstanceModelRestartRequired :exec
 UPDATE agent_instances SET model_restart_required_at = NULL
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND model_restart_required_at IS NOT NULL;

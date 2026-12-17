@@ -54,6 +54,10 @@ spec:
               value: "1"
             - name: OPENGENT_OPERATOR_SCHEDULE_TIMEOUT
               value: {{ .Values.scheduleTimeout | default "10m" | quote }}
+            {{- if and .Values.security .Values.security.l1UserNamespaces }}
+            - name: OPENGENT_OPERATOR_L1_USER_NAMESPACES
+              value: "1"
+            {{- end }}
             # 构建 Pod 的受信步骤（prepare / publish）复用 Operator 镜像。
             - name: OPENGENT_OPERATOR_IMAGE
               value: {{ include "opengent-operator.image" . | quote }}

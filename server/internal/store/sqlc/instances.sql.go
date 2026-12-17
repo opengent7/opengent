@@ -241,6 +241,7 @@ SET phase = $1, status = 'running', worker_version = 2,
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = $2 AND id = $3
+  AND status IN ('pending', 'running')
 RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at, target_id, wake_kind, capacity_waited, phase_attempts, max_dispatched_attempt, ensure_dispatched, worker_version, withdraw_reason, withdraw_message
 `
 
@@ -1932,6 +1933,7 @@ func (q *Queries) ListExpiredArchives(ctx context.Context, now pgtype.Timestampt
 const listIdleCandidates = `-- name: ListIdleCandidates :many
 SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions FROM agent_instances
 WHERE state = 'running'
+  AND data_class = 'durable'
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < $1
 AND ($2::timestamptz IS NULL
        OR (state_changed_at, id) > ($2, $3::text))
@@ -1946,7 +1948,7 @@ type ListIdleCandidatesParams struct {
 	MaxRows             int32
 }
 
-// scope: platform 空闲休眠任务扫描候选实例。
+// scope: platform 空闲休眠任务扫描候选持久实例（排除短生命周期 ephemeral 实例）。
 func (q *Queries) ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error) {
 	rows, err := q.db.Query(ctx, listIdleCandidates,
 		arg.Cutoff,
@@ -4896,6 +4898,7 @@ SET phase = $1, status = 'running', worker_version = 2, phase_attempts = $2,
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = $3 AND id = $4
+  AND status IN ('pending', 'running')
 RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at, target_id, wake_kind, capacity_waited, phase_attempts, max_dispatched_attempt, ensure_dispatched, worker_version, withdraw_reason, withdraw_message
 `
 
@@ -5502,6 +5505,7 @@ SET phase = 'stop', status = 'running', worker_version = 2, phase_attempts = 0,
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = $3 AND id = $4
+  AND status IN ('pending', 'running')
 RETURNING id, tenant_id, project_id, instance_id, type, status, phase, phase_started_at, actor_type, requested_by, idempotency_key, attempts, node_result, node_error, error_code, error_message, created_at, started_at, finished_at, updated_at, stop_grace_seconds, idempotency_fingerprint, snapshot_id, restore_snapshot_id, resume_state, rebuild_target_id, rebuild_fallback_allowed, waiting_reason, waiting_message, waiting_since, cancel_requested_at, target_id, wake_kind, capacity_waited, phase_attempts, max_dispatched_attempt, ensure_dispatched, worker_version, withdraw_reason, withdraw_message
 `
 

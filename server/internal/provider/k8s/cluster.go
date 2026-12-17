@@ -1,14 +1,17 @@
 package k8s
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -29,7 +32,9 @@ var (
 	ErrNoRuntimeClass          = errors.New("no runtime class for the requested sandbox runtime")
 	ErrRegistrySecretForbidden = errors.New("the in-cluster component is not allowed to write the " + RegistrySecretName +
 		" image pull secret; re-apply the RBAC manifest of this cluster (API mode) or upgrade the operator chart")
-	ErrAttemptSuperseded = errors.New("instance operation attempt superseded by a newer command")
+	ErrAttemptSuperseded         = errors.New("instance operation attempt superseded by a newer command")
+	ErrImmutableField            = errors.New("immutable agent instance field cannot be changed")
+	ErrUserNamespacesUnsupported = errors.New("cluster AgentInstance CRD does not support spec.hostUsers (upgrade the CRD before enabling L1 user namespaces)")
 )
 
 const LabelArch = corev1.LabelArchStable
@@ -39,20 +44,160 @@ const DefaultStopGrace = 120
 
 const WithdrawSuffix = "-withdraw"
 
-const pollInterval = 250 * time.Millisecond
+const (
+	pollInterval          = 250 * time.Millisecond
+	maxCachedInstanceKeys = 16384
+)
+
+type cachedInstanceKey struct {
+	key           types.NamespacedName
+	authoritative bool
+	gen           uint64
+	elem          *list.Element
+}
 
 type Cluster struct {
-	c         client.Client
-	apiReader client.Reader
-	logger    *slog.Logger
+	c          client.Client
+	apiReader  client.Reader
+	tunnelOnly bool
+	logger     *slog.Logger
+
+	keysMu  sync.RWMutex
+	keys    map[string]cachedInstanceKey
+	keysLRU *list.List
+	keyGen  uint64
 }
 
 func NewCluster(c client.Client) *Cluster {
-	return &Cluster{c: c, logger: slog.New(slog.DiscardHandler)}
+	return &Cluster{
+		c:       c,
+		logger:  slog.New(slog.DiscardHandler),
+		keys:    make(map[string]cachedInstanceKey),
+		keysLRU: list.New(),
+	}
+}
+
+func matchesInstanceIdentity(instanceID string, ai *v1alpha1.AgentInstance) bool {
+	if ai == nil || instanceID == "" {
+		return false
+	}
+	if ai.Spec.InstanceID != "" && ai.Spec.InstanceID != instanceID {
+		return false
+	}
+	if lbl := ai.Labels[LabelInstance]; lbl != "" && lbl != instanceID {
+		return false
+	}
+	return ai.Spec.InstanceID == instanceID || ai.Labels[LabelInstance] == instanceID
+}
+
+func isCanonicalObjectKey(ai *v1alpha1.AgentInstance) bool {
+	if ai == nil {
+		return false
+	}
+	name, err := InstanceName(ai.Spec.InstanceID)
+	if err != nil || ai.Name != name {
+		return false
+	}
+	ns, err := NamespaceName(ai.Spec.TenantID, ai.Spec.ProjectID)
+	return err == nil && ai.Namespace == ns
+}
+
+func (k *Cluster) rememberObject(ai *v1alpha1.AgentInstance, verifiedDirect bool) {
+	if ai == nil || ai.Namespace == "" || ai.Name == "" {
+		return
+	}
+	instanceID := ai.Spec.InstanceID
+	if instanceID == "" {
+		instanceID = ai.Labels[LabelInstance]
+	}
+	if !matchesInstanceIdentity(instanceID, ai) {
+		return
+	}
+	key := types.NamespacedName{Namespace: ai.Namespace, Name: ai.Name}
+	authoritative := verifiedDirect && isCanonicalObjectKey(ai)
+
+	k.keysMu.Lock()
+	defer k.keysMu.Unlock()
+	if k.keys == nil {
+		k.keys = make(map[string]cachedInstanceKey)
+	}
+	if k.keysLRU == nil {
+		k.keysLRU = list.New()
+	}
+	if cur, exists := k.keys[instanceID]; exists {
+		if cur.key == key && cur.authoritative {
+			authoritative = true
+		}
+		if cur.elem != nil {
+			k.keysLRU.MoveToFront(cur.elem)
+		} else {
+			cur.elem = k.keysLRU.PushFront(instanceID)
+		}
+		gen := cur.gen
+		if cur.key != key || cur.authoritative != authoritative {
+			k.keyGen++
+			gen = k.keyGen
+		}
+		k.keys[instanceID] = cachedInstanceKey{
+			key: key, authoritative: authoritative, gen: gen, elem: cur.elem,
+		}
+		return
+	}
+	for len(k.keys) >= maxCachedInstanceKeys {
+		// 严格 O(1) 有界 LRU：淘汰最久未使用的活跃键并同步摘链，高周转下队列与 map 均不超过上限。
+		back := k.keysLRU.Back()
+		if back == nil {
+			clear(k.keys)
+			break
+		}
+		k.keysLRU.Remove(back)
+		if oldID, ok := back.Value.(string); ok {
+			delete(k.keys, oldID)
+		}
+	}
+	k.keyGen++
+	elem := k.keysLRU.PushFront(instanceID)
+	k.keys[instanceID] = cachedInstanceKey{
+		key: key, authoritative: authoritative, gen: k.keyGen, elem: elem,
+	}
+}
+
+// forgetKeyIf 仅在缓存仍处于同一 (key, gen) 时摘除，返回是否实际删除，供权威 404 绑定 CAS 结果。
+func (k *Cluster) forgetKeyIf(instanceID string, entry cachedInstanceKey) bool {
+	if instanceID == "" {
+		return false
+	}
+	k.keysMu.Lock()
+	defer k.keysMu.Unlock()
+	cur, ok := k.keys[instanceID]
+	if !ok || cur.key != entry.key || cur.gen != entry.gen {
+		return false
+	}
+	if cur.elem != nil && k.keysLRU != nil {
+		k.keysLRU.Remove(cur.elem)
+	}
+	delete(k.keys, instanceID)
+	return true
+}
+
+func (k *Cluster) cachedKey(instanceID string) (cachedInstanceKey, bool) {
+	if instanceID == "" {
+		return cachedInstanceKey{}, false
+	}
+	k.keysMu.RLock()
+	entry, ok := k.keys[instanceID]
+	k.keysMu.RUnlock()
+	return entry, ok
 }
 
 func (k *Cluster) WithAPIReader(r client.Reader) *Cluster {
 	k.apiReader = r
+	return k
+}
+
+// WithTunnelOnly 标记模式 B 集群内隧道组件（无集群级 PVC 读权限，依赖 CR 前台级联删除与 Pod 直连校验）。
+func (k *Cluster) WithTunnelOnly(tunnelOnly bool) *Cluster {
+	k.tunnelOnly = tunnelOnly
 	return k
 }
 
@@ -82,6 +227,9 @@ type EnsureSpec struct {
 	EgressProxy string
 	Registry    *RegistryCredential
 	Arch        string
+	Ephemeral   bool
+	// 仅对 L1（runc，未设置 RuntimeClass）生效：为 false 时在 Pod 启用 hostUsers: false（User Namespaces）。
+	HostUsers *bool
 }
 
 type RegistryCredential struct {
@@ -113,8 +261,12 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		return nil, fmt.Errorf("get agent instance %s: %w", name, preErr)
 	}
 	if preErr == nil {
+		k.rememberObject(preExisting, true)
 		if IsSupersededAttempt(s.AttemptID, s.FenceSeq, preExisting.Spec.AttemptID, fenceSeqForAttempt(preExisting.Annotations, preExisting.Spec.AttemptID)) {
 			return preExisting, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, preExisting.Spec.AttemptID)
+		}
+		if _, _, immErr := checkEphemeralImmutability(preExisting, s.Ephemeral); immErr != nil {
+			return preExisting, immErr
 		}
 		if isAlreadyWithdrawnOrLatchedSameAttempt(preExisting, s.AttemptID) {
 			return preExisting, nil
@@ -149,11 +301,14 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	spec := v1alpha1.AgentInstanceSpec{
 		InstanceID: s.InstanceID, TenantID: s.TenantID, ProjectID: s.ProjectID, Image: s.Image, Resources: s.Resources,
 		Running: true, AttemptID: s.AttemptID, RuntimeClassName: rc, StopGraceSeconds: DefaultStopGrace, BootstrapSecretName: secretName,
-		EgressProxy: s.EgressProxy, ImagePullSecret: pullSecret,
+		EgressProxy: s.EgressProxy, ImagePullSecret: pullSecret, Ephemeral: s.Ephemeral,
+	}
+	if rc == "" && s.HostUsers != nil && !*s.HostUsers {
+		spec.HostUsers = ptr(false)
 	}
 	// 引导 Secret 先于 AgentInstance 写入：Pod 创建时读取的就是本次启动的引导变量。
 	if len(s.Env) > 0 {
-		if err := applyBootstrapSecretForAttemptWithFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env); err != nil {
+		if err := applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env, nil, nil, &s.Ephemeral); err != nil {
 			if !apierrors.IsForbidden(err) {
 				return nil, err
 			}
@@ -174,8 +329,12 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			return nil, fmt.Errorf("get agent instance %s: %w", name, getErr)
 		}
 		if getErr == nil {
+			k.rememberObject(existing, true)
 			if IsSupersededAttempt(s.AttemptID, s.FenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
 				return existing, fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, s.AttemptID, existing.Spec.AttemptID)
+			}
+			if _, _, immErr := checkEphemeralImmutability(existing, s.Ephemeral); immErr != nil {
+				return existing, immErr
 			}
 			if isAlreadyWithdrawnOrLatchedSameAttempt(existing, s.AttemptID) {
 				return existing, nil
@@ -187,6 +346,13 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			var ann map[string]string
 			if s.FenceSeq > 0 && s.AttemptID != "" {
 				ann = map[string]string{AnnotationFenceSeq: FormatFenceSeqAnnotation(s.FenceSeq, s.AttemptID)}
+			}
+			if spec.Ephemeral {
+				if ann == nil {
+					ann = map[string]string{}
+				}
+				// 原子记录原始 ephemeral 意图，避免 Warn 裁剪后二次 Patch 失败或进程崩溃丢失旧 CRD 降级依据。
+				ann[AnnotationEphemeralDesired] = "true"
 			}
 			ai = &v1alpha1.AgentInstance{
 				TypeMeta:   metav1.TypeMeta{APIVersion: v1alpha1.GroupVersion.String(), Kind: "AgentInstance"},
@@ -215,8 +381,9 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 		if err != nil {
 			return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
 		}
+		k.rememberObject(ai, true)
 		if (patchedExisting || retriedConflict) && len(s.Env) > 0 && len(spec.BootstrapEnv) == 0 {
-			if err := applyBootstrapSecretForAttemptWithFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env); err != nil {
+			if err := applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env, nil, nil, &s.Ephemeral); err != nil {
 				return nil, err
 			}
 		}
@@ -224,19 +391,99 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 	}
 }
 
-func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentInstance, instanceID string) error {
-	err := k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
-	if err != nil && unknownSpecField(err, "bootstrapSecretName") {
-		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
-			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", instanceID)
-		ai.Spec.BootstrapSecretName = ""
-		err = k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
+func checkEphemeralImmutability(existing *v1alpha1.AgentInstance, wantEphemeral bool) (effectiveEphemeral, fallback bool, err error) {
+	if existing == nil || existing.Spec.Ephemeral == wantEphemeral {
+		return wantEphemeral, false, nil
 	}
-	return err
+	if !existing.Spec.Ephemeral && wantEphemeral &&
+		(existing.Annotations[AnnotationEphemeralFallback] == "true" || existing.Annotations[AnnotationEphemeralDesired] == "true") {
+		// 旧 CRD 拒绝或静默裁剪 spec.ephemeral 后降级到 StatefulSet 布局的临时实例在重试/重启时保持原布局，避免永久撞不可变校验。
+		return false, true, nil
+	}
+	return existing.Spec.Ephemeral, false, fmt.Errorf("%w: cannot change spec.ephemeral from %t to %t", ErrImmutableField, existing.Spec.Ephemeral, wantEphemeral)
+}
+
+func (k *Cluster) createAgentInstance(ctx context.Context, ai *v1alpha1.AgentInstance, instanceID string) error {
+	wantEphemeral := ai.Spec.Ephemeral
+	wantHostUsersDisabled := ai.Spec.HostUsers != nil && !*ai.Spec.HostUsers
+	for range 4 {
+		// 显式开启 L1 User Namespaces 时先经 DryRunAll 核验服务端未拒绝且未静默裁剪 spec.hostUsers，避免误落盘启动宿主机用户命名空间 Pod。
+		if wantHostUsersDisabled {
+			dry := ai.DeepCopy()
+			if derr := k.c.Create(ctx, dry, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
+				if unknownSpecField(derr, "hostUsers") {
+					return fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, derr)
+				}
+				if k.stripUnknownOptionalSpecFields(ctx, ai, &ai.Spec, derr, instanceID) {
+					continue
+				}
+				return derr
+			}
+			if dry.Spec.HostUsers == nil || *dry.Spec.HostUsers {
+				return ErrUserNamespacesUnsupported
+			}
+		}
+		err := k.c.Create(ctx, ai, client.FieldOwner(FieldOwner))
+		if err == nil {
+			if wantHostUsersDisabled && (ai.Spec.HostUsers == nil || *ai.Spec.HostUsers) {
+				// 防御纵深：若 dry-run 与真实 Create 之间 CRD 被降级导致静默裁剪，带 UID+RV 前置条件删除并报错。
+				var delOpts []client.DeleteOption
+				if ai.UID != "" || ai.ResourceVersion != "" {
+					precond := client.Preconditions{}
+					if ai.UID != "" {
+						uid := ai.UID
+						precond.UID = &uid
+					}
+					if ai.ResourceVersion != "" {
+						rv := ai.ResourceVersion
+						precond.ResourceVersion = &rv
+					}
+					delOpts = append(delOpts, precond)
+				}
+				if delErr := k.c.Delete(ctx, ai, delOpts...); delErr != nil && !apierrors.IsNotFound(delErr) {
+					return fmt.Errorf("%w (cleanup failed: %v)", ErrUserNamespacesUnsupported, delErr)
+				}
+				return ErrUserNamespacesUnsupported
+			}
+			if wantEphemeral && !ai.Spec.Ephemeral && ai.Annotations[AnnotationEphemeralFallback] != "true" {
+				// 默认 fieldValidation=Warn 下旧 CRD 静默裁剪了 spec.ephemeral；Create 已原子写入 AnnotationEphemeralDesired，
+				// 此处尽力同步补齐 AnnotationEphemeralFallback 与组件标签。
+				k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster pruned spec.ephemeral; "+
+					"marking instance for StatefulSet fallback until CRDs are updated", "instance_id", instanceID)
+				base := ai.DeepCopy()
+				if ai.Annotations == nil {
+					ai.Annotations = map[string]string{}
+				}
+				ai.Annotations[AnnotationEphemeralFallback] = "true"
+				if ai.Labels == nil {
+					ai.Labels = map[string]string{}
+				}
+				maps.Copy(ai.Labels, instanceLabels(ai.Spec))
+				if perr := k.c.Patch(ctx, ai, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}), client.FieldOwner(FieldOwner)); perr != nil {
+					k.logger.WarnContext(ctx, "failed to record ephemeral fallback annotation on pruned AgentInstance",
+						"instance_id", instanceID, "error", perr)
+				}
+			}
+			return nil
+		}
+		if wantHostUsersDisabled && unknownSpecField(err, "hostUsers") {
+			return fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, err)
+		}
+		if !k.stripUnknownOptionalSpecFields(ctx, ai, &ai.Spec, err, instanceID) {
+			return err
+		}
+	}
+	return fmt.Errorf("create agent instance %s: exceeded optional field strip retries", ai.Name)
 }
 
 // 携实时 RV 的 JSON Merge Patch：MergeFrom 对清空的可选字段发显式 null，同时保留集群侧原有 spec.storageClassName。
 func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1alpha1.AgentInstance, desiredSpec v1alpha1.AgentInstanceSpec, instanceID string, fenceSeq uint64) (*v1alpha1.AgentInstance, error) {
+	effectiveEphemeral, fallback, immErr := checkEphemeralImmutability(existing, desiredSpec.Ephemeral)
+	if immErr != nil {
+		return nil, immErr
+	}
+	desiredSpec.Ephemeral = effectiveEphemeral
+	wantHostUsersDisabled := desiredSpec.HostUsers != nil && !*desiredSpec.HostUsers
 	buildTarget := func(spec v1alpha1.AgentInstanceSpec) (*v1alpha1.AgentInstance, client.Patch) {
 		if spec.StorageClassName == "" {
 			spec.StorageClassName = existing.Spec.StorageClassName
@@ -247,6 +494,12 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 			updated.Labels = map[string]string{}
 		}
 		maps.Copy(updated.Labels, instanceLabels(spec))
+		if fallback {
+			if updated.Annotations == nil {
+				updated.Annotations = map[string]string{}
+			}
+			updated.Annotations[AnnotationEphemeralFallback] = "true"
+		}
 		if fenceSeq > 0 && spec.AttemptID != "" {
 			if updated.Annotations == nil {
 				updated.Annotations = map[string]string{}
@@ -258,17 +511,81 @@ func (k *Cluster) patchExistingAgentInstance(ctx context.Context, existing *v1al
 		updated.Spec = spec
 		return updated, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})
 	}
-	updated, patch := buildTarget(desiredSpec)
-	err := k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
-	if err != nil && unknownSpecField(err, "bootstrapSecretName") {
-		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
-			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", instanceID)
-		fallbackSpec := desiredSpec
-		fallbackSpec.BootstrapSecretName = ""
-		updated, patch = buildTarget(fallbackSpec)
+	spec := desiredSpec
+	var (
+		updated *v1alpha1.AgentInstance
+		err     error
+	)
+	for range 4 {
+		// 先经 DryRunAll 核验服务端保留 spec.hostUsers=false，防止已运行或已停止 CR 在错误返回前被部分改写。
+		if wantHostUsersDisabled {
+			dryUpdated, dryPatch := buildTarget(spec)
+			if derr := k.c.Patch(ctx, dryUpdated, dryPatch, client.FieldOwner(FieldOwner), client.DryRunAll); derr != nil {
+				if unknownSpecField(derr, "hostUsers") {
+					return nil, fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, derr)
+				}
+				if k.stripUnknownOptionalSpecFields(ctx, nil, &spec, derr, instanceID) {
+					continue
+				}
+				return dryUpdated, derr
+			}
+			if dryUpdated.Spec.HostUsers == nil || *dryUpdated.Spec.HostUsers {
+				return nil, ErrUserNamespacesUnsupported
+			}
+		}
+		var patch client.Patch
+		updated, patch = buildTarget(spec)
 		err = k.c.Patch(ctx, updated, patch, client.FieldOwner(FieldOwner))
+		if err == nil {
+			if wantHostUsersDisabled && (updated.Spec.HostUsers == nil || *updated.Spec.HostUsers) {
+				// 防御纵深：若 dry-run 与真实 Patch 之间 CRD 降级，尝试将整个对象恢复为 existing 快照。
+				revertBase := updated.DeepCopy()
+				reverted := existing.DeepCopy()
+				reverted.ResourceVersion = updated.ResourceVersion
+				if rerr := k.c.Patch(ctx, reverted, client.MergeFromWithOptions(revertBase, client.MergeFromWithOptimisticLock{}), client.FieldOwner(FieldOwner)); rerr != nil {
+					return nil, fmt.Errorf("%w (rollback failed: %v)", ErrUserNamespacesUnsupported, rerr)
+				}
+				return nil, ErrUserNamespacesUnsupported
+			}
+			return updated, nil
+		}
+		if wantHostUsersDisabled && unknownSpecField(err, "hostUsers") {
+			return nil, fmt.Errorf("%w: %v", ErrUserNamespacesUnsupported, err)
+		}
+		if !k.stripUnknownOptionalSpecFields(ctx, nil, &spec, err, instanceID) {
+			return updated, err
+		}
 	}
 	return updated, err
+}
+
+// N-1 兼容：集群 CRD 早于新增功能性可选字段且开启严格字段校验时，记录 Warn 并清空对应字段重试；
+// 安全开关（如 spec.hostUsers）严禁静默降级，由调用方直接 fail-closed。
+func (k *Cluster) stripUnknownOptionalSpecFields(ctx context.Context, metaObj *v1alpha1.AgentInstance, spec *v1alpha1.AgentInstanceSpec, err error, instanceID string) bool {
+	stripped := false
+	if spec.BootstrapSecretName != "" && unknownSpecField(err, "bootstrapSecretName") {
+		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.bootstrapSecretName; "+
+			"apply the CRDs of the operator chart (or re-apply the RBAC manifest in API mode)", "instance_id", instanceID)
+		spec.BootstrapSecretName = ""
+		stripped = true
+	}
+	if spec.Ephemeral && unknownSpecField(err, "ephemeral") {
+		k.logger.WarnContext(ctx, "the AgentInstance CRD in this cluster predates spec.ephemeral; "+
+			"falling back to standard StatefulSet until CRDs are updated", "instance_id", instanceID)
+		spec.Ephemeral = false
+		if metaObj != nil {
+			if metaObj.Annotations == nil {
+				metaObj.Annotations = map[string]string{}
+			}
+			metaObj.Annotations[AnnotationEphemeralFallback] = "true"
+			if metaObj.Labels == nil {
+				metaObj.Labels = map[string]string{}
+			}
+			maps.Copy(metaObj.Labels, instanceLabels(*spec))
+		}
+		stripped = true
+	}
+	return stripped
 }
 
 func isAlreadyWithdrawnOrLatchedSameAttempt(existing *v1alpha1.AgentInstance, attemptID string) bool {
@@ -479,7 +796,7 @@ func (k *Cluster) StopWithFence(ctx context.Context, instanceID, attemptID, expe
 			seconds = 30
 		}
 		if seconds < int64(ai.Spec.StopGraceSeconds) || ai.Spec.StopGraceSeconds == 0 {
-			if err := k.deleteStoppedPod(ctx, instanceID, ai.Namespace, ai.Name, seconds, attemptID); err != nil {
+			if err := k.deleteStoppedPod(ctx, instanceID, ai.Namespace, ai.Name, ai.UID, seconds, attemptID); err != nil {
 				return nil, err
 			}
 		}
@@ -495,7 +812,7 @@ func (k *Cluster) WithdrawAttempt(ctx context.Context, instanceID, expectedAttem
 			return nil, false, err
 		}
 		if !ai.Spec.Running && withdrawAttemptID != "" && ai.Spec.AttemptID == withdrawAttemptID {
-			if err := k.deleteWithdrawPod(ctx, instanceID, ai.Namespace, ai.Name, ai.Spec.StopGraceSeconds, withdrawAttemptID); err != nil {
+			if err := k.deleteWithdrawPod(ctx, instanceID, ai.Namespace, ai.Name, ai.UID, ai.Spec.StopGraceSeconds, withdrawAttemptID); err != nil {
 				return nil, true, err
 			}
 			return ai, false, nil
@@ -529,22 +846,22 @@ func (k *Cluster) WithdrawAttempt(ctx context.Context, instanceID, expectedAttem
 			}
 			return nil, false, fmt.Errorf("withdraw %s (%s): %w", ai.Name, expectedAttemptID, err)
 		}
-		if err := k.deleteWithdrawPod(ctx, instanceID, ai.Namespace, ai.Name, ai.Spec.StopGraceSeconds, withdrawAttemptID); err != nil {
+		if err := k.deleteWithdrawPod(ctx, instanceID, ai.Namespace, ai.Name, ai.UID, ai.Spec.StopGraceSeconds, withdrawAttemptID); err != nil {
 			return nil, true, err
 		}
 		return ai, true, nil
 	}
 }
 
-func (k *Cluster) deleteWithdrawPod(ctx context.Context, instanceID, namespace, name string, stopGraceSeconds int32, withdrawAttemptID string) error {
+func (k *Cluster) deleteWithdrawPod(ctx context.Context, instanceID, namespace, name string, expectedCRUID types.UID, stopGraceSeconds int32, withdrawAttemptID string) error {
 	seconds := int64(30)
 	if stopGraceSeconds > 0 && int64(stopGraceSeconds) < seconds {
 		seconds = int64(stopGraceSeconds)
 	}
-	return k.deleteStoppedPod(ctx, instanceID, namespace, name, seconds, withdrawAttemptID)
+	return k.deleteStoppedPod(ctx, instanceID, namespace, name, expectedCRUID, seconds, withdrawAttemptID)
 }
 
-func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, name string, graceSeconds int64, expectedStoppedAttemptID string) error {
+func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, name string, expectedCRUID types.UID, graceSeconds int64, expectedStoppedAttemptID string) error {
 	var initialUID types.UID
 	pinned := false
 	for {
@@ -565,8 +882,8 @@ func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, n
 			return nil
 		}
 
-		// 线性一致性顺序：先读 Pod UID/RV，再直连确认 CR 仍在 expectedStoppedAttemptID（Running=false），
-		// 后续新尝试的替代 Pod 只能在此后创建；叠加 UID+RV 前置条件防误删。
+		// 线性一致性顺序：先读 Pod UID/RV，再直连确认 CR 仍是原 UID 且在 expectedStoppedAttemptID（Running=false），
+		// 临时实例还须核验 Pod 属主属于当前 CR，叠加 UID+RV 前置条件防误删异主或新一代 Pod。
 		liveAI, err := k.findDirect(ctx, instanceID)
 		if errors.Is(err, ErrNotFound) {
 			return nil
@@ -574,8 +891,12 @@ func (k *Cluster) deleteStoppedPod(ctx context.Context, instanceID, namespace, n
 		if err != nil {
 			return err
 		}
-		if liveAI.Spec.Running || (expectedStoppedAttemptID != "" && liveAI.Spec.AttemptID != expectedStoppedAttemptID) {
+		if (expectedCRUID != "" && liveAI.UID != expectedCRUID) ||
+			liveAI.Spec.Running || (expectedStoppedAttemptID != "" && liveAI.Spec.AttemptID != expectedStoppedAttemptID) {
 			return nil
+		}
+		if liveAI.Spec.Ephemeral && !podOwnedBy(pod, liveAI) {
+			return fmt.Errorf("ephemeral pod %s-0 is owned by another resource", name)
 		}
 
 		precond := client.Preconditions{}
@@ -687,13 +1008,38 @@ func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string)
 	}
 }
 
+// WaitGone 需通过直连 API 同时确认 CR 与底层 Pod（以及模式 A 持久路径 PVC）全部消失，防宽限期内提前判定清理完成（D-144）。
 func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
+	var (
+		lastKey           types.NamespacedName
+		observedEphemeral *bool
+	)
+	// 仅信任已直连核实的规范 key 作为精确检查坐标；未验证的 informer key 不带入后续依赖检查。
+	if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
+		lastKey = entry.key
+	}
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
 	for {
-		if _, err := k.findDirect(ctx, instanceID); errors.Is(err, ErrNotFound) {
-			return nil
-		} else if err != nil {
+		ai, err := k.findDirect(ctx, instanceID)
+		switch {
+		case err == nil && ai != nil:
+			if isCanonicalObjectKey(ai) {
+				lastKey = client.ObjectKeyFromObject(ai)
+			} else {
+				lastKey = types.NamespacedName{}
+			}
+			eph := ai.Spec.Ephemeral
+			observedEphemeral = &eph
+		case errors.Is(err, ErrNotFound):
+			gone, depErr := k.instanceDependentsGone(ctx, instanceID, lastKey, observedEphemeral)
+			if depErr != nil {
+				return depErr
+			}
+			if gone {
+				return nil
+			}
+		case err != nil:
 			return err
 		}
 		select {
@@ -704,16 +1050,166 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 	}
 }
 
+// HasInstanceResources 通过直连 API 复核实例是否仍有残留 Pod（以及模式 A 的 PVC），供 CR 已消失时的状态上报复核。
+func (k *Cluster) HasInstanceResources(ctx context.Context, instanceID string) (bool, error) {
+	var key types.NamespacedName
+	if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
+		key = entry.key
+	}
+	gone, err := k.instanceDependentsGone(ctx, instanceID, key, nil)
+	if err != nil {
+		return false, err
+	}
+	return !gone, nil
+}
+
+// ListResidualInstanceIDs 列出本地缓存中仍存在托管 Pod（以及模式 A 托管 PVC）的实例 ID，
+// 供全量 Reconcile 在 CR 已消失但底层资源仍在终止期时补报 StateDeleting（防 D-144 提前标为 missing）。
+func (k *Cluster) ListResidualInstanceIDs(ctx context.Context) ([]string, error) {
+	seen := map[string]struct{}{}
+	pods := &corev1.PodList{}
+	if err := k.c.List(ctx, pods, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
+		return nil, fmt.Errorf("list managed pods: %w", err)
+	}
+	for i := range pods.Items {
+		if id := pods.Items[i].Labels[LabelInstance]; id != "" {
+			seen[id] = struct{}{}
+		}
+	}
+	if !k.tunnelOnly {
+		pvcs := &corev1.PersistentVolumeClaimList{}
+		if err := k.c.List(ctx, pvcs, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
+			return nil, fmt.Errorf("list managed pvcs: %w", err)
+		}
+		for i := range pvcs.Items {
+			if id := pvcs.Items[i].Labels[LabelInstance]; id != "" {
+				seen[id] = struct{}{}
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (k *Cluster) instanceDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, observedEphemeral *bool) (bool, error) {
+	checkPVC := !k.tunnelOnly && (observedEphemeral == nil || !*observedEphemeral)
+	if key.Namespace != "" && key.Name != "" {
+		pod := &corev1.Pod{}
+		if err := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-0"}, pod); err == nil {
+			return false, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("check pod %s-0 gone: %w", key.Name, err)
+		}
+		if checkPVC {
+			pvc := &corev1.PersistentVolumeClaim{}
+			if err := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-home"}, pvc); err == nil {
+				return false, nil
+			} else if !apierrors.IsNotFound(err) {
+				return false, fmt.Errorf("check pvc %s-home gone: %w", key.Name, err)
+			}
+		}
+		return true, nil
+	}
+	pods := &corev1.PodList{}
+	if err := k.reader().List(ctx, pods, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
+		return false, fmt.Errorf("check pods gone for %s: %w", instanceID, err)
+	}
+	if len(pods.Items) > 0 {
+		return false, nil
+	}
+	if checkPVC {
+		pvcs := &corev1.PersistentVolumeClaimList{}
+		if err := k.reader().List(ctx, pvcs, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
+			return false, fmt.Errorf("check pvcs gone for %s: %w", instanceID, err)
+		}
+		if len(pvcs.Items) > 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (k *Cluster) Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
-	return findByLabel(ctx, k.c, instanceID)
+	if entry, ok := k.cachedKey(instanceID); ok {
+		ai := &v1alpha1.AgentInstance{}
+		err := k.c.Get(ctx, entry.key, ai)
+		if err == nil {
+			if matchesInstanceIdentity(instanceID, ai) {
+				return ai, nil
+			}
+			k.forgetKeyIf(instanceID, entry)
+		} else if apierrors.IsNotFound(err) {
+			k.forgetKeyIf(instanceID, entry)
+		} else {
+			return nil, fmt.Errorf("find %s: %w", instanceID, err)
+		}
+	}
+	ai, err := findByLabel(ctx, k.c, instanceID)
+	if err == nil {
+		k.rememberObject(ai, k.apiReader == nil)
+	}
+	return ai, err
 }
 
 func (k *Cluster) FindDirect(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
 	return k.findDirect(ctx, instanceID)
 }
 
+// 优先按缓存的 (Namespace, Name) 直连精确 Get，避免 WaitStopped / WaitGone 等高频轮询退化为全集群 LIST。
 func (k *Cluster) findDirect(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {
-	return findByLabel(ctx, k.reader(), instanceID)
+	if entry, ok := k.cachedKey(instanceID); ok {
+		ai, done, err := k.getDirectByKey(ctx, instanceID, entry)
+		if done {
+			return ai, err
+		}
+	}
+	// 当配置了直连 APIReader 时，先查本地 informer 缓存（k.c）解析 (Namespace, Name)，再经 APIReader 直连精确 Get。
+	// 来自本地 informer 的非直连核实 key 不作为权威 404 依据：若直连 404 会回退到直连标签 LIST 复核。
+	if k.apiReader != nil && k.c != nil {
+		if cached, err := findByLabel(ctx, k.c, instanceID); err == nil && matchesInstanceIdentity(instanceID, cached) {
+			k.rememberObject(cached, false)
+			entry, ok := k.cachedKey(instanceID)
+			if !ok {
+				entry = cachedInstanceKey{key: client.ObjectKeyFromObject(cached), authoritative: false}
+			}
+			entry.authoritative = false
+			ai, done, gerr := k.getDirectByKey(ctx, instanceID, entry)
+			if done {
+				return ai, gerr
+			}
+		}
+	}
+	ai, err := findByLabel(ctx, k.reader(), instanceID)
+	if err == nil {
+		k.rememberObject(ai, true)
+	}
+	return ai, err
+}
+
+func (k *Cluster) getDirectByKey(ctx context.Context, instanceID string, entry cachedInstanceKey) (*v1alpha1.AgentInstance, bool, error) {
+	ai := &v1alpha1.AgentInstance{}
+	err := k.reader().Get(ctx, entry.key, ai)
+	if err == nil {
+		if matchesInstanceIdentity(instanceID, ai) {
+			k.rememberObject(ai, true)
+			return ai, true, nil
+		}
+		k.forgetKeyIf(instanceID, entry)
+		return nil, false, nil
+	}
+	if !apierrors.IsNotFound(err) {
+		return nil, true, fmt.Errorf("get %s: %w", instanceID, err)
+	}
+	removed := k.forgetKeyIf(instanceID, entry)
+	// 仅当已直连核实的规范 key 未被并发更新（CAS 删除命中同一代次）时，精确 Get 404 才可确认不存在。
+	if entry.authoritative && removed {
+		return nil, true, fmt.Errorf("%w: %s", ErrNotFound, instanceID)
+	}
+	return nil, false, nil
 }
 
 func findByLabel(ctx context.Context, r client.Reader, instanceID string) (*v1alpha1.AgentInstance, error) {
@@ -721,16 +1217,33 @@ func findByLabel(ctx context.Context, r client.Reader, instanceID string) (*v1al
 	if err := r.List(ctx, list, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
 		return nil, fmt.Errorf("find %s: %w", instanceID, err)
 	}
-	if len(list.Items) == 0 {
+	var match *v1alpha1.AgentInstance
+	for i := range list.Items {
+		if !matchesInstanceIdentity(instanceID, &list.Items[i]) {
+			continue
+		}
+		if match != nil {
+			return nil, fmt.Errorf("multiple agent instances match %s", instanceID)
+		}
+		match = &list.Items[i]
+	}
+	if match == nil {
+		if len(list.Items) > 0 {
+			return nil, fmt.Errorf("agent instance identity mismatch for %s", instanceID)
+		}
 		return nil, fmt.Errorf("%w: %s", ErrNotFound, instanceID)
 	}
-	return &list.Items[0], nil
+	return match, nil
 }
 
 func (k *Cluster) List(ctx context.Context) ([]v1alpha1.AgentInstance, error) {
 	list := &v1alpha1.AgentInstanceList{}
 	if err := k.c.List(ctx, list, client.MatchingLabels{LabelManagedBy: ManagedBy}); err != nil {
 		return nil, fmt.Errorf("list agent instances: %w", err)
+	}
+	direct := k.apiReader == nil
+	for i := range list.Items {
+		k.rememberObject(&list.Items[i], direct)
 	}
 	return list.Items, nil
 }

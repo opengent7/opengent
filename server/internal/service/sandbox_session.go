@@ -49,6 +49,7 @@ type SandboxSessionService struct {
 	queue    *lifecycle.Queue
 	sessions SessionDeadlines
 	activity ActivityReader
+	drainer  IdleDrainer
 	audit    *audit.Recorder
 	notifier NotificationRenderer
 	opts     SandboxSessionOptions
@@ -71,6 +72,8 @@ func NewSandboxSessionService(s Store, q *lifecycle.Queue, sessions SessionDeadl
 }
 
 func (s *SandboxSessionService) Policy() domain.SessionRestartPolicy { return s.opts.Policy }
+
+func (s *SandboxSessionService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
 
 const sessionReadConcurrency = 8
 
@@ -151,7 +154,17 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 		// 查询实例内活跃度时不持有行锁（网络调用）。
 		a, aerr := s.activity.Activity(ctx, c.inst)
 		act := sessionActivity(a, aerr)
-		dec := domain.DecideSessionRestart(s.opts.Policy, s.input(c.inst, now, &act))
+		in := s.input(c.inst, now, &act)
+		if aerr == nil && a.LastWorkEndedAt != nil {
+			ended := a.LastWorkEndedAt.UTC()
+			if ended.After(now) {
+				ended = now
+			}
+			if ended.After(in.LastAccess) {
+				in.LastAccess = ended
+			}
+		}
+		dec := domain.DecideSessionRestart(s.opts.Policy, in)
 		if dec.Action != domain.SessionRestartWhenIdle {
 			s.logger.DebugContext(ctx, "session restart waits for an idle moment", "instance_id", c.inst.ID, "reason", dec.Reason)
 			continue
@@ -246,8 +259,17 @@ func sessionActivity(a runtimeagent.Activity, err error) domain.SessionActivity 
 		return domain.SessionActivity{}
 	}
 	return domain.SessionActivity{
-		Known: a.Known, ActiveRuns: a.ActiveRuns, TerminalProcesses: a.TerminalProcesses, IDEConnections: a.IDEConnections,
-		PendingApproval: a.PendingApprovalSince != nil, NextScheduledRunAt: a.NextScheduledRunAt,
+		Known:                a.Known,
+		ActiveRuns:           a.ActiveRuns,
+		QueuedRuns:           a.QueuedRuns,
+		BackgroundTasks:      a.BackgroundTasks,
+		OutstandingEffects:   a.OutstandingEffects,
+		ActiveWorkflows:      a.ActiveWorkflows,
+		ActiveScheduledTasks: a.ActiveScheduledTasks,
+		TerminalProcesses:    a.TerminalProcesses,
+		IDEConnections:       a.IDEConnections,
+		PendingApproval:      a.PendingApprovalSince != nil || a.LatestPendingApprovalAt != nil,
+		NextScheduledRunAt:   a.NextScheduledRunAt,
 	}
 }
 
@@ -258,7 +280,46 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 	if forced {
 		mode = "forced"
 	}
-	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	var (
+		holder  string
+		runOpID string
+	)
+	if !forced && s.drainer != nil {
+		drainRes, derr := s.drainer.AcquireIdleRestartDrain(ctx, inst, "session")
+		if derr != nil {
+			return false, derr
+		}
+		if !drainRes.Drained {
+			s.logger.DebugContext(ctx, "session restart deferred during conditional drain",
+				"instance_id", inst.ID, "reason", drainRes.Reason)
+			return false, nil
+		}
+		postAct := sessionActivity(drainRes.Activity, nil)
+		postIn := s.input(inst, now, &postAct)
+		if drainRes.Activity.LastWorkEndedAt != nil {
+			ended := drainRes.Activity.LastWorkEndedAt.UTC()
+			if ended.After(now) {
+				ended = now
+			}
+			if ended.After(postIn.LastAccess) {
+				postIn.LastAccess = ended
+			}
+		}
+		postDec := domain.DecideSessionRestart(s.opts.Policy, postIn)
+		if postDec.Action != domain.SessionRestartWhenIdle {
+			_ = s.drainer.ReleaseIdleDrain(ctx, inst, drainRes.Holder, drainRes.RunOpID, "", nil)
+			s.logger.DebugContext(ctx, "session restart deferred after conditional drain",
+				"instance_id", inst.ID, "reason", postDec.Reason)
+			return false, nil
+		}
+		dec = postDec
+		holder = drainRes.Holder
+		runOpID = drainRes.RunOpID
+	}
+	var attemptedOpID string
+	txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
+		started = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -268,6 +329,14 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 		}
 		if cur.State != string(domain.StateRunning) || cur.DesiredState != "running" || !cur.StateChangedAt.Time.Equal(inst.StateChangedAt.Time) {
 			return nil
+		}
+		if !forced {
+			if !lifecycle.SameRuntimeRun(inst, cur, runOpID) {
+				return nil
+			}
+			if cur.LastActiveAt.Valid && (!inst.LastActiveAt.Valid || cur.LastActiveAt.Time.After(inst.LastActiveAt.Time)) {
+				return nil
+			}
 		}
 		op, _, err := lifecycle.Begin(ctx, q, tx, s.queue, cur, lifecycle.OpRestart, domain.StateRestarting, lifecycle.Actor{System: true}, "")
 		if errors.Is(err, domain.ErrOperationInProgress) {
@@ -281,7 +350,19 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 		if err != nil {
 			return err
 		}
-		started = true
+		if holder != "" {
+			claimed, cerr := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+				TenantID:    cur.TenantID,
+				Holder:      holder,
+				RestartOpID: op.ID,
+			})
+			if cerr != nil {
+				return cerr
+			}
+			if claimed != 1 {
+				return errIdleDrainHolderLost
+			}
+		}
 		deadline := inst.SessionDeadline.Time.UTC()
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "sandbox-session",
@@ -296,6 +377,8 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 		s.logger.InfoContext(ctx, "restarting instance before the sandbox session limit", "instance_id", inst.ID, "tenant_id", inst.TenantID,
 			"mode", mode, "session_deadline", deadline, "operation_id", op.ID)
 		if !forced {
+			attemptedOpID = op.ID
+			started = true
 			return nil
 		}
 		if err := lifecycle.EmitInstanceWarning(ctx, q, cur, map[string]any{
@@ -303,9 +386,25 @@ func (s *SandboxSessionService) restart(ctx context.Context, inst sqlc.AgentInst
 		}); err != nil {
 			return err
 		}
-		return s.notify(ctx, q, cur, WarningPlatformSessionLimit, deadline, settings.SessionRestartNotifyTenantAdmins, now)
+		if err := s.notify(ctx, q, cur, WarningPlatformSessionLimit, deadline, settings.SessionRestartNotifyTenantAdmins, now); err != nil {
+			return err
+		}
+		attemptedOpID = op.ID
+		started = true
+		return nil
 	})
-	return started, err
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return false, nil
+	}
+	if holder != "" && (txErr != nil || attemptedOpID == "") {
+		if rerr := s.drainer.ReleaseIdleDrain(ctx, inst, holder, runOpID, attemptedOpID, txErr); rerr != nil && txErr == nil {
+			return false, rerr
+		}
+	}
+	if txErr != nil {
+		return false, txErr
+	}
+	return started, nil
 }
 
 func (s *SandboxSessionService) settings(ctx context.Context) (domain.SandboxInstanceSettings, error) {

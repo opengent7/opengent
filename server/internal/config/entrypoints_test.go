@@ -183,3 +183,15 @@ func TestLoadOperatorEnvScheduleTimeout(t *testing.T) {
 		t.Fatal("an invalid duration must be rejected")
 	}
 }
+
+func TestLoadOperatorEnvL1UserNamespaces(t *testing.T) {
+	cfg, err := LoadOperatorEnv()
+	if err != nil || cfg.L1UserNamespaces {
+		t.Fatalf("default L1UserNamespaces = (%v, %v), want false", cfg.L1UserNamespaces, err)
+	}
+	t.Setenv("OPENGENT_OPERATOR_L1_USER_NAMESPACES", "1")
+	cfg, err = LoadOperatorEnv()
+	if err != nil || !cfg.L1UserNamespaces {
+		t.Fatalf("OPENGENT_OPERATOR_L1_USER_NAMESPACES=1 = (%v, %v), want true", cfg.L1UserNamespaces, err)
+	}
+}

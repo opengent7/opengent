@@ -126,6 +126,21 @@ func TestCanTransitionOnCancel(t *testing.T) {
 	}
 }
 
+func TestCanTransitionOnAbort(t *testing.T) {
+	want := map[[2]InstanceState]bool{
+		{StateHibernating, StateRunning}:  true,
+		{StateRestarting, StateRunning}:   true,
+		{StateSnapshotting, StateRunning}: true,
+	}
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if got := CanTransitionOnAbort(from, to); got != want[[2]InstanceState{from, to}] {
+				t.Errorf("CanTransitionOnAbort(%s, %s) = %v, want %v", from, to, got, want[[2]InstanceState{from, to}])
+			}
+		}
+	}
+}
+
 func TestStateCounting(t *testing.T) {
 	for _, s := range AllInstanceStates {
 		if s.CountsAsRunning() && !s.CountsAsInstance() {

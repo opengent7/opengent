@@ -131,6 +131,39 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 			t.Fatalf("scale to 1: %v", err)
 		}
 	})
+	t.Run("ephemeral bare pod and shared network policy are accepted and spec.ephemeral is immutable", func(t *testing.T) {
+		ephID := ids.New(ids.Instance)
+		ephName, _ := InstanceName(ephID)
+		ephAI := ai.DeepCopy()
+		ephAI.Name = ephName
+		ephAI.Spec.InstanceID = ephID
+		ephAI.Spec.Ephemeral = true
+		ephAI.Spec.Running = true
+		ephAI.Spec.AttemptID = "op_eph_int.1"
+		ephAI.Spec.BootstrapSecretName = ephName + "-bootstrap"
+		created, err := dyn.Resource(aiGVR).Namespace(ns).Create(ctx, toUnstructured(t, ephAI), metav1.CreateOptions{})
+		if err != nil {
+			t.Fatalf("create ephemeral AgentInstance: %v", err)
+		}
+		// 服务端 CRD CEL transition rule 必须拒绝将 spec.ephemeral 从 true 改为 false。
+		flipped := created.DeepCopy()
+		if err := unstructured.SetNestedField(flipped.Object, false, "spec", "ephemeral"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dyn.Resource(aiGVR).Namespace(ns).Update(ctx, flipped, metav1.UpdateOptions{}); !apierrors.IsInvalid(err) {
+			t.Fatalf("flipping spec.ephemeral true -> false: err = %v, want Invalid", err)
+		}
+		ephOut, err := RenderInstance(ephAI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := kube.NetworkingV1().NetworkPolicies(ns).Create(ctx, ephOut.NetworkPolicy, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Fatalf("ephemeral network policy rejected: %v", err)
+		}
+		if _, err := kube.CoreV1().Pods(ns).Create(ctx, ephOut.Pod, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err != nil {
+			t.Fatalf("ephemeral bare pod rejected: %v", err)
+		}
+	})
 }
 
 func testClusterConfig(t *testing.T) *rest.Config {

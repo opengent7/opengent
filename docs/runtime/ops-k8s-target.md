@@ -1,8 +1,8 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补充多副本 PDB 升级排障与非 root/seccomp 安全上下文检查）
-> 关联代码：`server/internal/provider/k8s/`、`server/internal/operator/`、`server/internal/service/`、`deploy/helm/opengent-operator/`
+> 最后核对：2026-12-16（补充 kubelet `podPidsLimit` 基线、ValidatingAdmissionPolicy 静态准入护栏与 L1 `hostUsers: false` 指南）
+> 关联代码：`server/internal/provider/k8s/`、`server/internal/operator/`、`server/internal/service/`、`deploy/helm/opengent-operator/`、`deploy/k8s/admission-policies.yaml`、`deploy/k8s/admission-policies.static.yaml`
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
 
@@ -12,6 +12,7 @@
 - **网络策略**：CNI 必须执行 NetworkPolicy。实例的出站隔离完全依赖 NetworkPolicy（只放行集群内的出站代理），不执行策略的 CNI 上实例可以直接访问外网。K3s 内置的网络策略控制器默认开启；只装 Flannel、关闭了策略控制器的集群不满足。
 - **可达性**：Operator（模式 A）或隧道组件（模式 B）能访问平台的注册服务与 Tunnel Hub；出站代理能访问外网与平台的凭据代换端点、对象存储（快照）；节点能拉取 Runtime 镜像与组件镜像。
 - **安全**：实例命名空间的 Pod Security 为 `baseline`（og-init 需要 SETUID / SETGID，`restricted` 不满足）。gVisor 等沙箱等级见下文。
+- **PID 上限（强烈建议）**：Docker 目标已默认对每个实例强制 `--pids-limit 4096`，而 K8s 在 v1.38 `PerPodPIDLimit`（KEP-6063）稳定前依赖节点 kubelet 的 `podPidsLimit` 防止模型生成代码触发 fork bomb。请在每个工作节点显式配置 `podPidsLimit: 4096`（K3s 在 `/etc/rancher/k3s/config.yaml` 中加入 `kubelet-arg: ["pod-pids-limit=4096"]` 后重启节点；标准 kubelet 在 `KubeletConfiguration` 中设置 `podPidsLimit: 4096`），可用 `kubectl get --raw /api/v1/nodes/<节点名>/proxy/configz | jq .kubeletconfig.podPidsLimit` 核验。
 - 已验证：OrbStack Kubernetes（模式 A 与模式 B，`make e2e-m2`）、K3s 1.36 单节点（模式 A 与模式 B，gVisor，§8.3.3 全部条目，2026-10-19）。
 
 产品负责人已认可家用测试机（8C16G / Debian 12 / 单节点 K3s 1.36.1 + gVisor）的既有结果作为 M2 E2 验收（D-069）。各用例的实际环境沿用归档计划 E2 记录；这项确认不改变原记录的测试范围。
@@ -44,6 +45,30 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 | 实例能直接访问外网 | CNI 没有执行 NetworkPolicy（见"集群要求"） |
 | 节点 `kubectl drain` 长期阻塞 | Operator 多副本启用了 `PodDisruptionBudget`（`minAvailable: 1`）：确认至少存在 2 个 Ready 副本或先检查备副本事件后再驱逐 |
 | Operator 或 `opengent-egress` Pod 因安全策略启动被拒 | 两者均要求非 root、只读根文件系统、`seccompProfile: RuntimeDefault`、`drop: [ALL]`；检查集群 Admission / OPA / Kyverno 策略是否拦截 |
+| 临时（`ephemeral`）实例启动失败，提示无权限创建裸 Pod | 集群 RBAC 早于 `ephemeral` 轻量裸 Pod 路径：模式 A 升级 Operator Chart，模式 B 从机器详情重新获取并执行 RBAC 清单 |
+
+## 安全准入护栏（ValidatingAdmissionPolicy）
+
+为满足企业安全评审对集群级 RBAC 最小爆炸半径与实例底线的硬性约束，仓库提供 `ValidatingAdmissionPolicy` 护栏（需 K8s ≥ 1.30），包含两条互补策略：
+
+1. **实例安全底线**（`opengent-instance-guardrails` / Helm 版 `opengent-operator-instance-guardrails` / 静态版 `opengent-instance-guardrails.static.k8s.io`）：通过不可篡改的 `matchConditions`（`request.namespace.startsWith('og-')`）锁定所有实例命名空间的 Pod `CREATE` 与 `pods/ephemeralcontainers` `UPDATE`，拒绝 `hostNetwork` / `hostPID` / `hostIPC`、`hostPath`、projected `serviceAccountToken` 卷、`hostPort`、`privileged: true`、`Unconfined` seccomp、`Unmasked` procMount、`automountServiceAccountToken != false`、`allowPrivilegeEscalation != false`、非只读根文件系统及白名单之外的 capabilities（容器须 `drop: [ALL]` 且仅允许 `SETUID`/`SETGID`/`CHOWN`/`FOWNER`）。
+2. **账号作用范围**（`opengent-scope` / Helm 版 `opengent-operator-scope` / 静态版 `opengent-scope.static.k8s.io`）：把 `opengent-operator`、`opengent-platform`、`opengent-tunnel` 三个 ServiceAccount 的写权限在准入层死锁在 `og-*`、`opengent-system` 与 `opengent-builds` 命名空间内；强制 `og-*` 命名空间创建时携带 `managed-by=opengent`、`tenant-id`、`project-id` 与 `pod-security.kubernetes.io/enforce=baseline`，禁止更新时篡改或降级上述标签与任意 `pod-security.kubernetes.io/*` 标签；并在 `og-*` 中仅允许写入 `og-registry` 与 `*-bootstrap` Secret（关闭构建时可省略 `opengent-builds`）。
+
+启用方式（**三选一**，三套策略对象名互相隔离，不会触发 Helm 所有权冲突，但切勿重复安装导致同一请求被多套策略重复评估）：
+- **模式 A（Helm Chart，K8s ≥ 1.30）**：安装或升级时加 `--set admissionPolicies.enabled=true`（先灰度演练可配 `--set admissionPolicies.validationActions[0]=Warn`）；Chart 会随 `builds.enabled=false` 自动收掉 `opengent-builds` 豁免。
+- **模式 B 或独立 API 安装（K8s ≥ 1.30）**：执行 `kubectl apply -f deploy/k8s/admission-policies.yaml`（推荐在模式 B 集群默认安装，以在准入层收口平台账号的集群级 `pods create` / `statefulsets create` 作用范围）。
+- **K8s ≥ 1.37 防篡改静态清单（KEP-5793）**：将带保留后缀 `.static.k8s.io` 的 [admission-policies.static.yaml](../../deploy/k8s/admission-policies.static.yaml) 放入 kube-apiserver 的 `staticManifestsDir`（通过 `--admission-control-config-file` 配置 `ManifestBasedAdmissionControlConfig`）；策略在 API Server 接受任何 API 请求前加载生效，无法通过 Kubernetes API 删除或篡改（不可用 `kubectl apply -f` 安装）。
+
+> 注意：若集群启用了 Istio / Linkerd / Vault 等会自动向 `og-*` 注入边车容器的 MutatingWebhook，且边车未设置 `readOnlyRootFilesystem: true`、`allowPrivilegeEscalation: false` 及 `capabilities.drop: [ALL]`，实例 Pod 将被 `instance-guardrails` 拦截；请排除 `og-*` 命名空间的边车注入或先以 `Warn` 模式验证。
+
+## L1 User Namespaces（`hostUsers: false`，K8s v1.36 GA）
+
+未启用 gVisor / Kata 的 L1（`runc`）实例中，`og-init` 需在容器内以 UID 0 切换至 `og-runtime` / `agent`。在满足以下条件的集群上，可为 L1 实例启用 Kubernetes User Namespaces（`hostUsers: false`），将容器内 UID 0 与宿主机 root 彻底脱钩：
+
+- **节点与内核前提**：K8s ≥ 1.33（Beta 默认开启，v1.36 起 GA）、**Linux 内核 ≥ 6.3**、containerd ≥ 2.0（或 CRI-O ≥ 1.25）。由于 OpenGent 实例固定挂载 4 个内存 `emptyDir`（tmpfs），内核低于 6.3 的节点（例如 Debian 12 的 6.1、Ubuntu 22.04 的 5.15、RHEL 9 的 5.14）不支持 tmpfs idmapped mounts，开启后所有 L1 Pod 都会启动失败。
+- **存储前提（集群级生效）**：该开关为集群级设置，节点上所有由 L1 实例使用的默认 StorageClass 底层文件系统都必须支持 idmapped mounts（如 ext4 / xfs / btrfs / tmpfs）；若集群混用不支持 idmapped mounts 的 CSI（如传统 NFS、CephFS、EFS），请勿开启此开关。
+- **启用方式（仅模式 A）**：先确保 `AgentInstance` CRD 已更新至包含 `spec.hostUsers` 的版本（`kubectl apply -f deploy/helm/opengent-operator/crds/`；Helm 升级不会更新 `crds/`，若 CRD 缺失 `spec.hostUsers`，Operator 会 fail-closed 直接报错拒绝启动实例，绝不静默退回宿主机用户命名空间），再在模式 A 升级 Operator Chart 时传入 `--set security.l1UserNamespaces=true`（注入 `OPENGENT_OPERATOR_L1_USER_NAMESPACES=1`）。模式 B（API 直连）暂不支持此开关。
+- **影响范围**：仅对未设置 `runtimeClassName` 的 L1（`runc`）实例生效；gVisor / Kata 实例自动忽略此配置，保持自身独立内核边界。
 
 ## gVisor（沙箱等级 L2）
 

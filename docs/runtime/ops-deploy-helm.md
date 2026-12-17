@@ -1,7 +1,7 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐引导故障恢复、私网阻断与 `gateway-plugins`、PDB/灾备与正式 `v*` 全量平台构建语义）
+> 最后核对：2026-12-16（补充 Operator Chart `security.l1UserNamespaces` 与 `admissionPolicies.enabled` 参数说明）
 > 关联代码：`deploy/helm/opengent/`、`deploy/helm/opengent-operator/`、`scripts/package-charts.sh`、`.github/workflows/images.yml`、`scripts/verify-model-gateway-upgrade.sh`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
@@ -50,6 +50,7 @@ helm install opengent deploy/helm/opengent -n opengent --create-namespace \
 - 默认两个副本以 Lease 选主；只有主副本调和实例并连接 Tunnel Hub。Operator 需要能访问 `platform.enrollAddr`（首次注册）与 `platform.hubAddr`，地址与证书名同 Node Agent 的安装参数。
 - 自定义镜像构建机（CI7a）：在登记为构建机的集群上加 `--set builds.enabled=true`（创建命名空间 `opengent-builds` 与 Operator 在其中的权限，并设置 `OPENGENT_OPERATOR_BUILDS_ENABLED=1`）。默认 `builds.enabled=false` 时 Chart 设置 `OPENGENT_OPERATOR_BUILDS_ENABLED=0`：CRD 照常安装，Operator 不监视 ImageBuild（没有构建命名空间与权限），派发到该集群的构建以 `PREPARE_FAILED` 结束并提示开启；已有安装升级时先 `kubectl apply -f crds/`（Helm 不升级 CRD）。`builds.buildkitImage` / `builds.trivyImage` 可指向内网同步的 BuildKit / Trivy 镜像（digest 固定），`builds.javaDB=true` 时每次构建也下载 Java 索引库。见 `ops-image-build.md`"K8s / K3s 构建机"。
 - `scheduleTimeout`（默认 `10m`，环境变量 `OPENGENT_OPERATOR_SCHEDULE_TIMEOUT`）：实例 Pod 无法调度时等待的时间，超过后撤回这次启动（StatefulSet 缩到 0，卷保留），实例以 `NO_CAPACITY` 失败。应小于控制面的 `lifecycle.ensure_timeout`（默认 15 分钟）；节点自动扩缩器加节点较慢时调大。
+- 安全加固项（详见 `ops-k8s-target.md`）：`security.l1UserNamespaces`（默认 `false`，仅模式 A，对应 `OPENGENT_OPERATOR_L1_USER_NAMESPACES=1`）在满足 K8s ≥ 1.33（v1.36 GA）、Linux 内核 ≥ 6.3（Debian 12 / Ubuntu 22.04 / RHEL 9 默认内核不支持）、containerd ≥ 2.0 且存储支持 idmapped mounts 的集群上为 L1（`runc`）实例启用 `hostUsers: false`（升级已有集群须先 `kubectl apply -f crds/`，否则 fail-closed 拒绝启动）；`admissionPolicies.enabled`（默认 `false`，K8s ≥ 1.30 集群推荐显式开启 `--set admissionPolicies.enabled=true`，与独立清单 `deploy/k8s/admission-policies.yaml` 及 K8s ≥ 1.37 KEP-5793 静态清单 `deploy/k8s/admission-policies.static.yaml` 三选一安装，用以在准入层收口 Operator 集群级写权限并锁定 `og-*` 实例命名空间安全底线）。
 - 身份保存在 Secret `opengent-operator-identity`（注册后令牌即失效）。迁移到另一个平台：卸载 Chart、删除该 Secret，用新令牌重新安装。
 - Operator 镜像仓库 `opengent/operator` 必须是公开的（与其他平台镜像一致），否则集群匿名拉取失败（`ImagePullBackOff`）；私有仓库需要通过 `image.pullSecrets` 提供凭据。
 - 本地验证：OrbStack Kubernetes 1.36 上平台 Chart + Operator Chart，安装后 5 秒内机器 `Ready`；在其上创建实例（真实 Runtime 镜像）约 12 秒 `running`，停止、启动、休眠、唤醒、删除与到期清除均正常；删除主副本 Pod 后新的主副本接管，实例 Pod 不变、资源无重复。

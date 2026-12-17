@@ -80,6 +80,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		ai.Status.ObservedAttemptID == ai.Spec.AttemptID && strings.HasPrefix(ai.Status.Message, MessageUnschedulable) {
 		return reconcile.Result{}, nil
 	}
+	timeout := r.ScheduleTimeout
+	if timeout <= 0 {
+		timeout = DefaultScheduleTimeout
+	}
+	if ai.Spec.Ephemeral {
+		return r.reconcileEphemeral(ctx, ai, timeout)
+	}
 	sts, err := r.applyResources(ctx, ai)
 	if err != nil {
 		if errors.Is(err, ErrAttemptSuperseded) {
@@ -98,10 +105,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		}
 		pod = nil
 	}
-	timeout := r.ScheduleTimeout
-	if timeout <= 0 {
-		timeout = DefaultScheduleTimeout
-	}
 	phase, msg := observePhase(ai.Spec, sts, pod, time.Now(), timeout)
 	if err := r.setStatus(ctx, ai, phase, msg); err != nil {
 		return reconcile.Result{}, err
@@ -110,6 +113,225 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 		return reconcile.Result{RequeueAfter: pendingRequeue}, nil
 	}
 	return reconcile.Result{}, nil
+}
+
+// 轻量临时实例路径（D-144）：跳过 StatefulSet / PVC / 单实例 Service，直接管理裸 Pod 与命名空间共享 NetworkPolicy。
+func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentInstance, timeout time.Duration) (reconcile.Result, error) {
+	res, err := RenderInstance(ai)
+	if err != nil {
+		return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
+	}
+	podKey := client.ObjectKey{Namespace: ai.Namespace, Name: res.Pod.Name}
+	wantHash := res.Pod.Annotations[AnnotationPodSpecHash]
+
+	// 停机/撤回优先于引导 Secret 与共享 NetworkPolicy 写入，避免启动前置资源错误阻断停机。
+	if !ai.Spec.Running {
+		pod, err := r.getEphemeralPod(ctx, podKey, true)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+		if pod != nil {
+			if !podOwnedBy(pod, ai) {
+				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed,
+					fmt.Sprintf("ephemeral pod %s is owned by another resource", pod.Name))
+			}
+			if pod.DeletionTimestamp == nil {
+				ok, err := r.verifyLiveEphemeralCR(ctx, ai)
+				if err != nil {
+					return reconcile.Result{}, err
+				}
+				if !ok {
+					return reconcile.Result{}, nil
+				}
+				grace := int64(ai.Spec.StopGraceSeconds)
+				if grace <= 0 {
+					grace = DefaultStopGrace
+				}
+				opts := append([]client.DeleteOption{client.GracePeriodSeconds(grace)}, podDeletePreconditions(pod)...)
+				if err := r.Client.Delete(ctx, pod, opts...); err != nil && !apierrors.IsNotFound(err) {
+					if apierrors.IsConflict(err) {
+						return reconcile.Result{RequeueAfter: pendingRequeue}, nil
+					}
+					if apierrors.IsForbidden(err) {
+						return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
+					}
+					return reconcile.Result{}, fmt.Errorf("delete ephemeral pod %s: %w", pod.Name, err)
+				}
+			}
+		}
+		phase, msg := observeEphemeralPhase(ai.Spec, wantHash, pod, time.Now(), timeout)
+		if err := r.setStatus(ctx, ai, phase, msg); err != nil {
+			return reconcile.Result{}, err
+		}
+		if !settled(ai.Spec, phase) {
+			return reconcile.Result{RequeueAfter: pendingRequeue}, nil
+		}
+		return reconcile.Result{}, nil
+	}
+
+	gvk := v1alpha1.GroupVersion.WithKind("AgentInstance")
+	owner := metav1.OwnerReference{
+		APIVersion: gvk.GroupVersion().String(), Kind: gvk.Kind, Name: ai.Name, UID: ai.UID,
+		Controller: ptr(true), BlockOwnerDeletion: ptr(true),
+	}
+	if err := r.bootstrapSecret(ctx, ai, res.BootstrapSecret, owner); err != nil {
+		if errors.Is(err, ErrAttemptSuperseded) {
+			return reconcile.Result{}, nil
+		}
+		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
+			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
+		}
+		return reconcile.Result{}, err
+	}
+	// 命名空间级共享 NetworkPolicy 不绑定单个实例的 OwnerReference，避免删一个临时实例误删同命名空间其他临时实例的隔离策略。
+	if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
+		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
+			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err).Error())
+		}
+		return reconcile.Result{}, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err)
+	}
+
+	pod, err := r.getEphemeralPod(ctx, podKey, false)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if pod == nil {
+		ok, err := r.verifyLiveEphemeralCR(ctx, ai)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+		if !ok {
+			return reconcile.Result{}, nil
+		}
+		res.Pod.SetOwnerReferences([]metav1.OwnerReference{owner})
+		if err := r.Client.Create(ctx, res.Pod, client.FieldOwner(FieldOwner)); err != nil {
+			switch {
+			case apierrors.IsAlreadyExists(err):
+				existing := &corev1.Pod{}
+				if gerr := r.reader().Get(ctx, podKey, existing); gerr != nil {
+					if !apierrors.IsNotFound(gerr) {
+						return reconcile.Result{}, gerr
+					}
+				} else {
+					pod = existing
+				}
+			case apierrors.IsForbidden(err):
+				msg := fmt.Sprintf("the cluster does not allow creating ephemeral instance pods (upgrade the operator chart or re-apply the RBAC manifest): %v", err)
+				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, msg)
+			case apierrors.IsInvalid(err):
+				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
+			default:
+				return reconcile.Result{}, fmt.Errorf("create ephemeral pod %s: %w", res.Pod.Name, err)
+			}
+		} else {
+			pod = res.Pod
+		}
+	}
+	if pod != nil {
+		if !podOwnedBy(pod, ai) {
+			if pod.DeletionTimestamp != nil {
+				if err := r.setStatus(ctx, ai, v1alpha1.PhasePending, "waiting for previous pod to terminate"); err != nil {
+					return reconcile.Result{}, err
+				}
+				return reconcile.Result{RequeueAfter: pendingRequeue}, nil
+			}
+			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed,
+				fmt.Sprintf("ephemeral pod %s is owned by another resource", pod.Name))
+		}
+		specMismatch := pod.Annotations[AnnotationPodSpecHash] != wantHash
+		attemptMismatch := ai.Spec.AttemptID != "" && pod.Annotations[AnnotationPodAttempt] != ai.Spec.AttemptID
+		if pod.DeletionTimestamp == nil && (specMismatch || attemptMismatch) {
+			ok, err := r.verifyLiveEphemeralCR(ctx, ai)
+			if err != nil {
+				return reconcile.Result{}, err
+			}
+			if !ok {
+				return reconcile.Result{}, nil
+			}
+			opts := podDeletePreconditions(pod)
+			if err := r.Client.Delete(ctx, pod, opts...); err != nil && !apierrors.IsNotFound(err) {
+				if apierrors.IsConflict(err) {
+					return reconcile.Result{RequeueAfter: pendingRequeue}, nil
+				}
+				return reconcile.Result{}, fmt.Errorf("recreate ephemeral pod %s: %w", pod.Name, err)
+			}
+		}
+	}
+	phase, msg := observeEphemeralPhase(ai.Spec, wantHash, pod, time.Now(), timeout)
+	if err := r.setStatus(ctx, ai, phase, msg); err != nil {
+		return reconcile.Result{}, err
+	}
+	if !settled(ai.Spec, phase) {
+		return reconcile.Result{RequeueAfter: pendingRequeue}, nil
+	}
+	return reconcile.Result{}, nil
+}
+
+func (r *Reconciler) getEphemeralPod(ctx context.Context, podKey client.ObjectKey, fallbackDirect bool) (*corev1.Pod, error) {
+	pod := &corev1.Pod{}
+	if err := r.Client.Get(ctx, podKey, pod); err != nil {
+		if !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+		pod = nil
+	}
+	if fallbackDirect && pod == nil && r.Reader != nil {
+		livePod := &corev1.Pod{}
+		if err := r.Reader.Get(ctx, podKey, livePod); err == nil {
+			pod = livePod
+		} else if !apierrors.IsNotFound(err) {
+			return nil, err
+		}
+	}
+	return pod, nil
+}
+
+func (r *Reconciler) verifyLiveEphemeralCR(ctx context.Context, ai *v1alpha1.AgentInstance) (bool, error) {
+	live := &v1alpha1.AgentInstance{}
+	if err := r.reader().Get(ctx, client.ObjectKeyFromObject(ai), live); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("get live agent instance %s: %w", ai.Name, err)
+	}
+	if !live.DeletionTimestamp.IsZero() || !live.Spec.Ephemeral ||
+		(ai.UID != "" && live.UID != ai.UID) ||
+		live.Spec.Running != ai.Spec.Running ||
+		live.Spec.AttemptID != ai.Spec.AttemptID {
+		return false, nil
+	}
+	return true, nil
+}
+
+func podOwnedBy(pod *corev1.Pod, ai *v1alpha1.AgentInstance) bool {
+	if pod == nil || ai == nil {
+		return false
+	}
+	if ai.UID != "" {
+		return metav1.IsControlledBy(pod, ai)
+	}
+	for _, ref := range pod.OwnerReferences {
+		if ref.Controller != nil && *ref.Controller && ref.Kind == "AgentInstance" && ref.Name == ai.Name {
+			return true
+		}
+	}
+	return false
+}
+
+func podDeletePreconditions(pod *corev1.Pod) []client.DeleteOption {
+	if pod == nil || (pod.UID == "" && pod.ResourceVersion == "") {
+		return nil
+	}
+	precond := client.Preconditions{}
+	if pod.UID != "" {
+		uid := pod.UID
+		precond.UID = &uid
+	}
+	if pod.ResourceVersion != "" {
+		rv := pod.ResourceVersion
+		precond.ResourceVersion = &rv
+	}
+	return []client.DeleteOption{precond}
 }
 
 func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInstance) (*appsv1.StatefulSet, error) {

@@ -391,6 +391,28 @@ func TestRBACManifestLetsTheTunnelWriteOnlyTheRegistrySecret(t *testing.T) {
 	}
 }
 
+func TestRBACManifestGrantsEphemeralPodCreateWithoutHealthCheckRegression(t *testing.T) {
+	platformPodsCreate := false
+	for _, r := range manifestRules(t, "ClusterRole", "opengent-platform") {
+		if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, "pods") && slices.Contains(r.Verbs, "create") {
+			platformPodsCreate = true
+		}
+	}
+	if !platformPodsCreate {
+		t.Fatal("opengent-platform ClusterRole must grant pods create for ephemeral instances")
+	}
+	for _, r := range manifestRules(t, "ClusterRole", TunnelServiceAccount) {
+		if slices.Contains(r.APIGroups, "") && slices.Contains(r.Resources, "pods") && slices.Contains(r.Verbs, "create") {
+			t.Fatal("tunnel ClusterRole must not grant pods create")
+		}
+	}
+	for _, p := range RequiredPermissions() {
+		if p.Group == "" && p.Resource == "pods" && p.Verb == "create" {
+			t.Fatalf("cluster-wide pods create must remain optional so older Mode B manifests stay healthy: %s", p)
+		}
+	}
+}
+
 func TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -704,5 +726,45 @@ func TestParseBlocksLoopbackWhenEnabled(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "loopback") {
 			t.Fatalf("ParseWithOptions(%s, BlockLoopback=true) err = %v, want loopback rejection", raw, err)
 		}
+	}
+}
+
+func TestCheckWarnsWhenPlatformCannotCreateEphemeralPods(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"gitVersion":"v1.36.0"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			ra := review.Spec.ResourceAttributes
+			// Allow all RequiredPermissions, deny only cluster-wide pods create.
+			isEphemeralPodsCreate := ra != nil && ra.Group == "" && ra.Resource == "pods" && ra.Verb == "create" && ra.Namespace == ""
+			review.Status.Allowed = !isEphemeralPodsCreate
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			var review authorizationv1.SubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.Status.Allowed = true
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		default:
+			_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
+		}
+	}))
+	defer srv.Close()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	p, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "t0ken", CAPEM: string(caPEM)}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Check(context.Background(), p.Config, time.Now())
+	if !res.OK() {
+		t.Fatalf("missing ephemeral pods create must not fail Check.OK(), got %+v", res)
+	}
+	if !slices.Equal(res.WarningCodes(), []string{WarningEphemeralPodCreate}) {
+		t.Fatalf("WarningCodes() = %v, want [%s]", res.WarningCodes(), WarningEphemeralPodCreate)
 	}
 }

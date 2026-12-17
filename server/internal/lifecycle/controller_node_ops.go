@@ -24,26 +24,54 @@ import (
 // 编入尝试序号，NodeService 仅接受当前发送的结果。
 func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.%d", op.ID, attempt) }
 
+var errSendOperationAborted = errors.New("operation aborted before dispatch")
+
 func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
 	dispatch func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error,
 ) (next, error) {
-	trackAutoStop := op.Type == OpRestart && op.ActorType == "system" &&
+	return c.sendWithHolderGuard(ctx, op, inst, sendPhase, awaitPhase, false, dispatch)
+}
+
+func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string,
+	requireTrackedHolder bool,
+	dispatch func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error,
+) (next, error) {
+	trackAutoStop := (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" &&
 		(sendPhase == phaseStop || sendPhase == phaseStopWithPendingRevoke)
 	var (
-		updated  sqlc.Operation
-		fenceSeq uint64
+		updated       sqlc.Operation
+		fenceSeq      uint64
+		trackedHolder bool
 	)
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		trackedHolder = false
 		// BeginOperationCommand 触发器会更新 agent_instances，须先锁实例行防 AB/BA 死锁。
 		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
 			TenantID: op.TenantID, ID: inst.ID,
 		}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 			return lerr
 		}
+		if trackAutoStop {
+			if _, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
+				TenantID:    op.TenantID,
+				RestartOpID: op.ID,
+			}); herr == nil {
+				trackedHolder = true
+			} else if errors.Is(herr, pgx.ErrNoRows) {
+				if requireTrackedHolder {
+					return errSendOperationAborted
+				}
+			} else {
+				return herr
+			}
+		}
 		var err error
 		updated, err = q.BeginOperationCommand(ctx, sqlc.BeginOperationCommandParams{
 			TenantID: op.TenantID, ID: op.ID, Phase: awaitPhase,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errSendOperationAborted
+		}
 		if err != nil {
 			return err
 		}
@@ -54,7 +82,7 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		} else if serr == nil && seq > 0 {
 			fenceSeq = uint64(seq)
 		}
-		if trackAutoStop {
+		if trackedHolder {
 			return q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
 				UnackedStopAttempt: updated.Attempts,
 				TenantID:           op.TenantID,
@@ -71,6 +99,9 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 		}
 		return nil
 	}); err != nil {
+		if errors.Is(err, errSendOperationAborted) {
+			return finished, nil
+		}
 		return next{}, fmt.Errorf("begin command %s of %s: %w", awaitPhase, op.ID, err)
 	}
 	if updated.ID == "" {
@@ -83,13 +114,13 @@ func (c *Controller) send(ctx context.Context, op sqlc.Operation, inst sqlc.Agen
 	if err := dispatch(sctx, c.providerFor(ctx, inst), nodeOpID(updated, updated.Attempts), fenceSeq); err != nil {
 		c.o.Logger.WarnContext(ctx, "send instance command", "operation_id", op.ID, "instance_id", inst.ID,
 			"node_id", inst.NodeID.String, "error", err)
-		if trackAutoStop {
+		if trackedHolder {
 			if errors.Is(err, provider.ErrStopNotDispatched) || errors.Is(err, provider.ErrStaleStop) {
 				// 投递前明确拒收（无副作用），仅精确清除当前 attempt 的未决标记。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
 					return next{}, cerr
 				}
-				if errors.Is(err, tunnel.ErrDurableStopAckRequired) {
+				if op.Type == OpRestart && errors.Is(err, tunnel.ErrDurableStopAckRequired) {
 					var (
 						holderRow sqlc.CapabilityDrainHolder
 						hasHolder bool
@@ -311,12 +342,23 @@ func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.
 
 func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
 	requireDurableStopAck := false
-	if op.Type == OpRestart && op.ActorType == "system" {
-		outcome, n, err := c.verifyAutoCapabilityRestartBeforeStop(ctx, op, inst, sendPhase)
-		if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
-			return n, err
+	requireTrackedHolder := false
+	if op.ActorType == "system" {
+		switch op.Type {
+		case OpRestart:
+			outcome, n, err := c.verifyAutoCapabilityRestartBeforeStop(ctx, op, inst, sendPhase)
+			if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
+				return n, err
+			}
+			requireDurableStopAck = outcome == autoRestartVerifyReady
+			requireTrackedHolder = outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle
+		case OpHibernate:
+			outcome, n, err := c.verifyIdleHibernateBeforeStop(ctx, op, inst, sendPhase)
+			if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
+				return n, err
+			}
+			requireTrackedHolder = outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle
 		}
-		requireDurableStopAck = outcome == autoRestartVerifyReady
 	}
 	grace := c.o.StopGrace
 	if op.StopGraceSeconds.Valid {
@@ -372,7 +414,7 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 			"node container run generation is unknown; deferring automatic capability restart")
 	}
 	stopBudget := stopDispatchBudget(c.stopTimeout(op))
-	return c.send(ctx, op, inst, sendPhase, awaitPhase, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
+	return c.sendWithHolderGuard(ctx, op, inst, sendPhase, awaitPhase, requireTrackedHolder, func(ctx context.Context, p Provider, attemptID string, fenceSeq uint64) error {
 		return p.Stop(ctx, provider.StopRequest{
 			AttemptID:             attemptID,
 			Instance:              instanceRef(inst),
@@ -440,7 +482,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		if retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke {
 			code := nodeErrorCode(op.NodeError)
 			isDefinitiveRejection := code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop || code == "ATTEMPT_SUPERSEDED"
-			if op.Type == OpRestart && op.ActorType == "system" && isDefinitiveRejection {
+			if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" && isDefinitiveRejection {
 				// 仅清除当前 attempt 标记，绝不抹去更早尝试的未决状态。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr
@@ -450,7 +492,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via node stopped_attempt tag",
 					"instance_id", inst.ID, "operation_id", op.ID, "op_type", op.Type, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
 				return c.stopped(ctx, op, inst)
-			} else if op.Type == OpRestart && op.ActorType == "system" && !isDefinitiveRejection {
+			} else if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" && !isDefinitiveRejection {
 				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
@@ -521,7 +563,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				return c.withdrawUnschedulable(ctx, op, retryPhase, detail)
 			}
 		}
-		if op.Type == OpRestart && op.ActorType == "system" &&
+		if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" &&
 			(retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && inst.DesiredState == "running" {
 			var (
 				holderRow sqlc.CapabilityDrainHolder
@@ -563,8 +605,20 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				dres, derr := c.agent(inst).DrainFor(dctx, holderRow.Holder, holderRow.RunOpID)
 				dcancel()
 				if derr == nil && dres.RuntimeRunning && dres.Settled {
-					act, actErr := c.Activity(ctx, inst)
-					if !ActivityInUse(act, actErr) {
+					idleOK := false
+					if op.Type == OpHibernate {
+						var act runtimeagent.Activity
+						act, idleOK, _, _ = c.idleHibernateActivityClear(ctx, inst, timeNow())
+						if idleOK {
+							c.persistNextScheduledRunBestEffort(ctx, op, inst, act.NextScheduledRunAt)
+						}
+					} else if isIdleDrainHolder(holderRow.Holder) {
+						_, idleOK = c.idleRestartActivityClear(ctx, inst, holderRow.Holder, timeNow())
+					} else {
+						act, actErr := c.Activity(ctx, inst)
+						idleOK = !ActivityInUse(act, actErr)
+					}
+					if idleOK {
 						grace := c.o.StopGrace
 						if op.StopGraceSeconds.Valid {
 							grace = time.Duration(op.StopGraceSeconds.Int32) * time.Second
@@ -631,9 +685,10 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							AttemptID:             attemptID,
 							Instance:              instanceRef(inst),
 							Grace:                 grace,
+							AllowAbsent:           op.Type != OpRestart,
 							ExpectedRunID:         expectedRunID,
 							Timeout:               stopBudget,
-							RequireDurableStopAck: true,
+							RequireDurableStopAck: op.Type == OpRestart && !isIdleDrainHolder(holderRow.Holder),
 							FenceSeq:              fenceSeq,
 						})
 						scancel()
@@ -735,8 +790,18 @@ func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sq
 				return next{}, fmt.Errorf("load capability drain holder before deferring %s: %w", op.ID, err)
 			}
 			if hasHolder && holderRow.UnackedStopAttempt == 0 {
-				outcome, n, derr := c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false,
-					"deferred automatic capability restart because sandbox run identity could not be read before stop: "+reason)
+				var (
+					outcome autoRestartVerifyOutcome
+					n       next
+					derr    error
+				)
+				if isIdleDrainHolder(holderRow.Holder) {
+					outcome, n, derr = c.deferIdleRestart(ctx, op, inst, holderRow, false, sendPhase,
+						"deferred idle restart because sandbox run identity could not be read before stop: "+reason)
+				} else {
+					outcome, n, derr = c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false,
+						"deferred automatic capability restart because sandbox run identity could not be read before stop: "+reason)
+				}
 				if derr != nil || outcome == autoRestartVerifyDeferred {
 					return n, derr
 				}
@@ -782,7 +847,7 @@ func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sq
 }
 
 func (c *Controller) hasUnackedAutoStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, error) {
-	if op.Type != OpRestart || op.ActorType != "system" || inst.DesiredState != "running" || c.o.Store == nil {
+	if (op.Type != OpRestart && op.Type != OpHibernate) || op.ActorType != "system" || inst.DesiredState != "running" || c.o.Store == nil {
 		return false, nil
 	}
 	var unacked bool

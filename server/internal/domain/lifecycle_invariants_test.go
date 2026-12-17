@@ -221,6 +221,22 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
+	// Abort transition invariants: every CanTransitionOnAbort edge exits a transitional state
+	// reachable from running back to running, and never opens a path out of StatePurged.
+	for _, from := range AllInstanceStates {
+		for _, to := range AllInstanceStates {
+			if !CanTransitionOnAbort(from, to) {
+				continue
+			}
+			if !from.IsTransitional() || !CanTransition(StateRunning, from) {
+				t.Fatalf("CanTransitionOnAbort(%q, %q) originates from invalid state", from, to)
+			}
+			if to != StateRunning {
+				t.Fatalf("CanTransitionOnAbort(%q, %q) must return to running", from, to)
+			}
+		}
+	}
+
 	// Verify RunningStates() and CountedStates() match predicate evaluations over AllInstanceStates.
 	runningSet := RunningStates()
 	countedSet := CountedStates()

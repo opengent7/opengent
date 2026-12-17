@@ -578,6 +578,9 @@ You receive this mail because the connection's "email on auto-disable" setting i
 [k8s_warning.custom_image_pull_secret]
 other = "The in-cluster tunnel component may not write the image pull secret og-registry (the RBAC manifest predates this permission or was changed), so instances using custom images fail to start on this cluster (REGISTRY_SECRET_FORBIDDEN). Standard instances are not affected and the machine stays available. Get the cluster's RBAC manifest again and re-apply it (kubectl apply -f)."
 
+[k8s_warning.ephemeral_pod_create]
+other = "The platform service account may not create bare pods in instance namespaces (the RBAC manifest predates ephemeral instances or was changed), so ephemeral instances cannot start on this cluster. Durable instances are not affected and the machine stays available. Get the cluster's RBAC manifest again and re-apply it (kubectl apply -f)."
+
 [notification.capability_restart_required.title]
 other = "Restart {{.Instance}} to apply MCP / capability environment changes"
 [notification.capability_restart_required.body]

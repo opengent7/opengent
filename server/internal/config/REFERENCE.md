@@ -331,6 +331,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_OPERATOR_BUILD_BASE_CACHE_CLAIM` | — | BuildBaseCacheClaim 是预置的 PVC 名称，用于跨构建复用基础镜像 OCI layout；为空时每次构建使用 emptyDir。 |
 | `OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM` | — | BuildTrivyCacheClaim 是预置的 PVC 名称，用于跨构建复用 Trivy 漏洞库；为空时每次构建使用 emptyDir。 |
 | `OPENGENT_OPERATOR_BUILDS_ENABLED` | — | Builds 决定本集群是否作为自定义镜像构建机（OPENGENT_OPERATOR_BUILDS_ENABLED，Chart 按 builds.enabled 设置）。 |
+| `OPENGENT_OPERATOR_L1_USER_NAMESPACES` | — | 开关：设为 `1` 时启用。L1UserNamespaces 为真时对 L1（runc，未设置 RuntimeClass）实例 Pod 启用 Kubernetes User Namespaces（hostUsers: false，K8s v1.36 GA）；需 Linux ≥ 6.3、containerd ≥ 2.0 且存储卷支持 idmapped mounts。 |
 
 ## 出站代理（egress）
 

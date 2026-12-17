@@ -578,6 +578,9 @@ other = """你好，
 [k8s_warning.custom_image_pull_secret]
 other = "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限（RBAC 清单早于该权限或被改动），使用自定义镜像的实例在该集群上会启动失败（REGISTRY_SECRET_FORBIDDEN）。标准镜像的实例不受影响，机器仍可用。请重新获取并执行该集群的 RBAC 清单（kubectl apply -f）。"
 
+[k8s_warning.ephemeral_pod_create]
+other = "平台账号缺少在实例命名空间中直接创建裸 Pod（pods create）的权限（RBAC 清单早于轻量临时实例支持或被改动），临时实例在该集群上将无法启动；持久实例不受影响，机器仍可用。请重新获取并执行该集群的 RBAC 清单（kubectl apply -f）。"
+
 [notification.capability_restart_required.title]
 other = "实例「{{.Instance}}」需要重启以应用 MCP / 能力环境变更"
 [notification.capability_restart_required.body]

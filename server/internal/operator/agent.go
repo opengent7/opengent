@@ -43,14 +43,23 @@ type fencedDeleter interface {
 	DeleteWithFence(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error
 }
 
+type residualInstanceLister interface {
+	ListResidualInstanceIDs(ctx context.Context) ([]string, error)
+}
+
+type instanceResourceChecker interface {
+	HasInstanceResources(ctx context.Context, instanceID string) (bool, error)
+}
+
 type Sender interface {
 	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
 }
 
 const (
-	StateRunning = "running"
-	StateStopped = "stopped"
-	StateMissing = "missing"
+	StateRunning  = "running"
+	StateStopped  = "stopped"
+	StateDeleting = "deleting"
+	StateMissing  = "missing"
 )
 
 const operationTimeout = 15 * time.Minute
@@ -138,8 +147,22 @@ type Agent struct {
 	egressPolicy func(*tunnelv1.EgressPolicy)
 	egressProxy  func(context.Context) string
 
-	builds          *buildRunner
-	buildRetryDelay time.Duration
+	builds           *buildRunner
+	buildRetryDelay  time.Duration
+	l1UserNamespaces bool
+}
+
+func (a *Agent) SetL1UserNamespaces(enabled bool) {
+	a.mu.Lock()
+	a.l1UserNamespaces = enabled
+	a.mu.Unlock()
+}
+
+func (a *Agent) l1UserNamespacesEnabled() bool {
+	a.mu.Lock()
+	enabled := a.l1UserNamespaces
+	a.mu.Unlock()
+	return enabled
 }
 
 func (a *Agent) SetEgress(setPolicy func(*tunnelv1.EgressPolicy), proxy func(context.Context) string) {
@@ -336,7 +359,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		fenceSeq                          uint64
 		run                               func(ctx context.Context) error
 		ensure, preempt                   bool
-		isStop                            bool
+		isStop, isDelete                  bool
 		requireDurableStopAck             bool
 		crBackedStopped                   bool
 	)
@@ -349,7 +372,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			Resources: v1alpha1.InstanceResources{
 				CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(), DiskBytes: e.GetLimits().GetDiskBytes(),
 			},
-			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), Arch: e.GetArch(),
+			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), Arch: e.GetArch(), Ephemeral: e.GetEphemeral(),
+		}
+		if a.l1UserNamespacesEnabled() {
+			f := false
+			spec.HostUsers = &f
 		}
 		if ra := e.GetRegistryAuth(); ra.GetUsername() != "" {
 			spec.Registry = &k8s.RegistryCredential{Server: ra.GetServer(), Username: ra.GetUsername(), Password: ra.GetPassword()}
@@ -430,6 +457,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return nil
 		}
 	case *tunnelv1.ControlMessage_Delete:
+		isDelete = true
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
 		preempt = true
 		run = func(ctx context.Context) error {
@@ -545,7 +573,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
 		}
 		ambiguousStopErr := isStop && !res.GetOk() && !isDefinitiveStopRejection(res.GetErrorCode())
-		a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr)
+		a.reportOperationFull(opParentCtx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, isDelete && !res.GetOk())
 	}()
 }
 

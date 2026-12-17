@@ -17,6 +17,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
@@ -40,20 +41,24 @@ func WriteBootstrapSecretForAttempt(ctx context.Context, c client.Client, tenant
 }
 
 func WriteBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
+	return writeBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil)
+}
+
+func writeBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string, wantEphemeral *bool) error {
 	ns, err := RenderNamespace(tenantID, projectID, NamespaceQuota{})
 	if err != nil {
 		return err
 	}
-	if err := clearSupersededLegacyBootstrapEnv(ctx, c, ns.Namespace.Name, instanceID, attemptID, fenceSeq); err != nil {
+	if err := clearSupersededLegacyBootstrapEnv(ctx, c, ns.Namespace.Name, instanceID, attemptID, fenceSeq, wantEphemeral); err != nil {
 		return err
 	}
 	if err := Apply(ctx, c, ns.Namespace); err != nil {
 		return fmt.Errorf("apply namespace %s: %w", ns.Namespace.Name, err)
 	}
-	return applyBootstrapSecretForAttemptWithFence(ctx, c, c, tenantID, projectID, instanceID, attemptID, fenceSeq, env)
+	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, c, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil, nil, wantEphemeral)
 }
 
-func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, namespace, instanceID, attemptID string, fenceSeq uint64) error {
+func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, namespace, instanceID, attemptID string, fenceSeq uint64, wantEphemeral *bool) error {
 	instName, err := InstanceName(instanceID)
 	if err != nil {
 		return err
@@ -68,6 +73,11 @@ func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, nam
 		}
 		if attemptID != "" && IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
 			return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, existing.Spec.AttemptID)
+		}
+		if wantEphemeral != nil {
+			if _, _, immErr := checkEphemeralImmutability(existing, *wantEphemeral); immErr != nil {
+				return immErr
+			}
 		}
 		if len(existing.Spec.BootstrapEnv) == 0 || (attemptID != "" && existing.Spec.AttemptID == attemptID) {
 			return nil
@@ -91,8 +101,8 @@ func clearSupersededLegacyBootstrapEnv(ctx context.Context, c client.Client, nam
 	}
 }
 
-func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, namespace, instanceID, attemptID string, fenceSeq uint64) error {
-	if attemptID == "" {
+func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, namespace, instanceID, attemptID string, fenceSeq uint64, wantEphemeral *bool) error {
+	if attemptID == "" && wantEphemeral == nil {
 		return nil
 	}
 	instName, err := InstanceName(instanceID)
@@ -106,14 +116,15 @@ func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, nam
 		}
 		return fmt.Errorf("get agent instance %s: %w", instName, err)
 	}
-	if IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
+	if attemptID != "" && IsSupersededAttempt(attemptID, fenceSeq, existing.Spec.AttemptID, fenceSeqForAttempt(existing.Annotations, existing.Spec.AttemptID)) {
 		return fmt.Errorf("%w: %s superseded by %s", ErrAttemptSuperseded, attemptID, existing.Spec.AttemptID)
 	}
+	if wantEphemeral != nil {
+		if _, _, immErr := checkEphemeralImmutability(existing, *wantEphemeral); immErr != nil {
+			return immErr
+		}
+	}
 	return nil
-}
-
-func applyBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, r client.Reader, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
-	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil, nil)
 }
 
 // 仅依赖 secrets [create,patch]（无 get）：首次严格 Create，已存在时以空 MergePatch 取实时 RV 与注解，
@@ -127,7 +138,7 @@ func applyBootstrapSecretForAttemptWithOwner(
 	owner *metav1.OwnerReference,
 	guard func(ctx context.Context, current *corev1.Secret) error,
 ) error {
-	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, 0, env, owner, guard)
+	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, 0, env, owner, guard, nil)
 }
 
 func applyBootstrapSecretForAttemptWithOwnerAndFence(
@@ -139,6 +150,7 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 	env map[string]string,
 	owner *metav1.OwnerReference,
 	guard func(ctx context.Context, current *corev1.Secret) error,
+	wantEphemeral *bool,
 ) error {
 	if r == nil {
 		r = c
@@ -157,7 +169,7 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 		desired.SetOwnerReferences([]metav1.OwnerReference{*owner})
 	}
 	for {
-		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq); err != nil {
+		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq, wantEphemeral); err != nil {
 			return err
 		}
 		if guard != nil {
@@ -189,7 +201,7 @@ func applyBootstrapSecretForAttemptWithOwnerAndFence(
 		if IsSupersededAttempt(attemptID, fenceSeq, existingAttempt, curFenceSeq) {
 			return fmt.Errorf("%w: bootstrap secret %s superseded by %s", ErrAttemptSuperseded, attemptID, existingAttempt)
 		}
-		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq); err != nil {
+		if err := checkInstanceAttemptNotSuperseded(ctx, r, desired.Namespace, instanceID, attemptID, fenceSeq, wantEphemeral); err != nil {
 			return err
 		}
 		if guard != nil {
@@ -261,8 +273,9 @@ func (p *APIBootstrap) Ensure(ctx context.Context, r provider.EnsureRequest) err
 			return fmt.Errorf("kubernetes api client for target %s: %w", r.Instance.TargetID, err)
 		}
 		if c != nil {
+			wantEphemeral := r.Instance.DataClass == domain.DataClassEphemeral
 			wctx, cancel := context.WithTimeout(ctx, bootstrapWriteTimeout)
-			err := WriteBootstrapSecretForAttemptWithFence(wctx, c, r.Instance.TenantID, r.Instance.ProjectID, r.Instance.ID, r.AttemptID, r.FenceSeq, r.Env)
+			err := writeBootstrapSecretForAttemptWithFence(wctx, c, r.Instance.TenantID, r.Instance.ProjectID, r.Instance.ID, r.AttemptID, r.FenceSeq, r.Env, &wantEphemeral)
 			cancel()
 			if err != nil {
 				return err

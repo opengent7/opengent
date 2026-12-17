@@ -47,8 +47,14 @@ func (s *RuntimeRolloutService) sweepBlocked(ctx context.Context, now time.Time)
 
 func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sqlc.AgentInstance, now time.Time) error {
 	var mail *pendingMail
-	inUse := s.inUse(ctx, candidate, now)
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	permit, perr := s.prepareIdleRestart(ctx, candidate, now)
+	if perr != nil {
+		return perr
+	}
+	var attemptedOpID string
+	txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
+		mail = nil
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: candidate.TenantID, ID: candidate.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -115,15 +121,29 @@ func (s *RuntimeRolloutService) upgradeBlocked(ctx context.Context, candidate sq
 				return err
 			}
 		}
-		_, err = s.restartIdle(ctx, q, tx, inst, inUse, now)
-		return err
+		inUse := permit.inUse || !lifecycle.SameRuntimeRun(candidate, inst, permit.runOpID)
+		op, err := s.restartIdle(ctx, q, tx, inst, inUse, now)
+		if err != nil || op == nil {
+			return err
+		}
+		if err := claimIdleRestartHolder(ctx, q, inst.TenantID, permit.holder, op.ID); err != nil {
+			return err
+		}
+		attemptedOpID = op.ID
+		return nil
 	})
-	if err == nil && mail != nil && s.notifier.MailEnabled() {
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return nil
+	}
+	if rerr := s.releaseUnusedIdleRestart(ctx, candidate, permit, attemptedOpID, txErr); rerr != nil && txErr == nil {
+		return rerr
+	}
+	if txErr == nil && mail != nil && s.notifier.MailEnabled() {
 		if err := s.notifier.SendTemplate(ctx, mail.to, mail.locale, mail.key, mail.data); err != nil {
 			s.logger.WarnContext(ctx, "blocked runtime notice mail failed", "instance_id", candidate.ID, "error", err)
 		}
 	}
-	return err
+	return txErr
 }
 
 func (s *RuntimeRolloutService) notifyBlocked(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rv sqlc.RuntimeVersion, now time.Time) (*pendingMail, error) {

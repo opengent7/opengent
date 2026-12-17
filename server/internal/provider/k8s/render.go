@@ -1,7 +1,9 @@
 package k8s
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,9 +29,20 @@ const (
 	LabelTenant                = "opengent.io/tenant-id"
 	LabelProject               = "opengent.io/project-id"
 	LabelComponent             = "app.kubernetes.io/component"
+	ComponentInstance          = "instance"
+	ComponentEphemeralInstance = "ephemeral-instance"
+	EphemeralNetworkPolicyName = "opengent-ephemeral"
 	AnnotationBootstrapAttempt = "opengent.io/attempt-id"
 	// 记录数据库单调围栏序号（放注解免改 CRD Schema），供多副本时钟偏差下判因果先后。
 	AnnotationFenceSeq = "opengent.io/fence-seq"
+	// 记录临时实例裸 Pod 的模板摘要，检测镜像/资源/出站代理等配置变更并重建 Pod。
+	AnnotationPodSpecHash = "opengent.io/pod-spec-hash"
+	// 记录临时实例裸 Pod 所属的启动尝试代次（非密文），确保新尝试/Secret 轮换/终态重试重建新 Pod。
+	AnnotationPodAttempt = "opengent.io/pod-attempt-id"
+	// 标记旧 CRD 降级到 StatefulSet 的临时实例，避免后续重试触发 spec.ephemeral 不可变冲突。
+	AnnotationEphemeralFallback = "opengent.io/ephemeral-fallback"
+	// 在首次 Create 时原子记录原始 ephemeral 意图（核心 ObjectMeta 注解不被旧 CRD 裁剪），防 Warn 裁剪后补标失败或崩溃丢失降级标记。
+	AnnotationEphemeralDesired = "opengent.io/ephemeral-desired"
 
 	SystemNamespace = "opengent-system"
 	EgressProxyApp  = "opengent-egress"
@@ -91,6 +104,8 @@ type Instance struct {
 	Service         *corev1.Service
 	NetworkPolicy   *networkingv1.NetworkPolicy
 	StatefulSet     *appsv1.StatefulSet
+	// Pod 仅在 spec.ephemeral=true 时非空（D-144 轻量临时路径，直接由 AgentInstance 管辖）。
+	Pod *corev1.Pod
 }
 
 func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
@@ -114,6 +129,11 @@ func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 	selector := map[string]string{LabelInstance: s.InstanceID}
 	meta := func(suffix string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name + suffix, Namespace: ns, Labels: maps.Clone(labels)}
+	}
+	if s.Ephemeral {
+		np := renderEphemeralNetworkPolicy(ns)
+		pod := renderEphemeralPod(meta("-0"), name, s, secretName)
+		return &Instance{BootstrapSecret: secretName, NetworkPolicy: np, Pod: pod}, nil
 	}
 	replicas := int32(0)
 	if s.Running {
@@ -201,10 +221,24 @@ func RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, attemptID 
 }
 
 func instanceLabels(s v1alpha1.AgentInstanceSpec) map[string]string {
+	comp := ComponentInstance
+	if s.Ephemeral {
+		comp = ComponentEphemeralInstance
+	}
 	return map[string]string{
-		LabelManagedBy: ManagedBy, LabelComponent: "instance",
+		LabelManagedBy: ManagedBy, LabelComponent: comp,
 		LabelInstance: s.InstanceID, LabelTenant: s.TenantID, LabelProject: s.ProjectID,
 	}
+}
+
+func renderEphemeralNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
+	selector := map[string]string{LabelManagedBy: ManagedBy, LabelComponent: ComponentEphemeralInstance}
+	meta := metav1.ObjectMeta{
+		Name:      EphemeralNetworkPolicyName,
+		Namespace: namespace,
+		Labels:    maps.Clone(selector),
+	}
+	return renderNetworkPolicy(meta, selector)
 }
 
 func renderNetworkPolicy(meta metav1.ObjectMeta, selector map[string]string) *networkingv1.NetworkPolicy {
@@ -241,10 +275,45 @@ func renderNetworkPolicy(meta metav1.ObjectMeta, selector map[string]string) *ne
 func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1alpha1.AgentInstanceSpec, replicas int32,
 	secretName, pvcName string,
 ) *appsv1.StatefulSet {
+	podLabels := maps.Clone(meta.Labels)
+	pod := renderPodSpec(meta.Name, s, secretName, pvcName)
+	return &appsv1.StatefulSet{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"},
+		ObjectMeta: meta,
+		Spec: appsv1.StatefulSetSpec{
+			Replicas:            &replicas,
+			ServiceName:         meta.Name,
+			PodManagementPolicy: appsv1.ParallelPodManagement,
+			Selector:            &metav1.LabelSelector{MatchLabels: selector},
+			Template:            corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: podLabels}, Spec: pod},
+		},
+	}
+}
+
+func renderEphemeralPod(meta metav1.ObjectMeta, hostname string, s v1alpha1.AgentInstanceSpec, secretName string) *corev1.Pod {
+	spec := renderPodSpec(hostname, s, secretName, "")
+	spec.RestartPolicy = corev1.RestartPolicyAlways
+	meta.Annotations = map[string]string{AnnotationPodSpecHash: podSpecHash(spec)}
+	if s.AttemptID != "" {
+		meta.Annotations[AnnotationPodAttempt] = s.AttemptID
+	}
+	return &corev1.Pod{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"},
+		ObjectMeta: meta,
+		Spec:       spec,
+	}
+}
+
+func podSpecHash(spec corev1.PodSpec) string {
+	raw, _ := json.Marshal(spec)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
+}
+
+func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pvcName string) corev1.PodSpec {
 	f, t := false, true
 	fsGroup := int64(agentUID)
 	grace := int64(s.StopGraceSeconds)
-	podLabels := maps.Clone(meta.Labels)
 	memory := func(name, limit string) corev1.Volume {
 		size := resource.MustParse(limit)
 		return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{
@@ -253,6 +322,39 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 	}
 	cpu := *resource.NewMilliQuantity(s.Resources.CPUMillis, resource.DecimalSI)
 	mem := *resource.NewQuantity(s.Resources.MemoryBytes, resource.BinarySI)
+	limits := corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem}
+	requests := corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem}
+	var dataMounts []corev1.VolumeMount
+	var dataVolumes []corev1.Volume
+	if s.Ephemeral {
+		// 临时实例跳过 PVC，使用两个带 sizeLimit 的独立 emptyDir（禁用 subPath 以兼容 Kata block-plain）；
+		// 同时在容器 ephemeral-storage 配额中约束总磁盘上限为 1× DiskBytes，便于调度器记账并防双卷叠加超额。
+		disk := *resource.NewQuantity(s.Resources.DiskBytes, resource.BinarySI)
+		limits[corev1.ResourceEphemeralStorage] = disk
+		requests[corev1.ResourceEphemeralStorage] = disk
+		dataMounts = []corev1.VolumeMount{
+			{Name: "home", MountPath: "/home/agent"},
+			{Name: "workspace", MountPath: "/workspace"},
+		}
+		dataVolumes = []corev1.Volume{
+			{Name: "home", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &disk}}},
+			{Name: "workspace", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: &disk}}},
+		}
+	} else {
+		dataMounts = []corev1.VolumeMount{
+			{Name: "home", MountPath: "/home/agent", SubPath: "home"},
+			{Name: "home", MountPath: "/workspace", SubPath: "workspace"},
+		}
+		dataVolumes = []corev1.Volume{
+			{Name: "home", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}}},
+		}
+	}
+	mounts := append(dataMounts,
+		corev1.VolumeMount{Name: "tmp", MountPath: "/tmp"},
+		corev1.VolumeMount{Name: "run", MountPath: "/run"},
+		corev1.VolumeMount{Name: "runtime-state", MountPath: "/var/lib/opengent-runtime"},
+		corev1.VolumeMount{Name: "secrets", MountPath: "/run/opengent/secrets"},
+	)
 	container := corev1.Container{
 		Name:  "runtime",
 		Image: s.Image,
@@ -262,8 +364,8 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 		},
 		EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}}},
 		Resources: corev1.ResourceRequirements{
-			Limits:   corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem},
-			Requests: corev1.ResourceList{corev1.ResourceCPU: cpu, corev1.ResourceMemory: mem},
+			Limits:   limits,
+			Requests: requests,
 		},
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: &f,
@@ -274,14 +376,15 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 			},
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: "home", MountPath: "/home/agent", SubPath: "home"},
-			{Name: "home", MountPath: "/workspace", SubPath: "workspace"},
-			{Name: "tmp", MountPath: "/tmp"},
-			{Name: "run", MountPath: "/run"},
-			{Name: "runtime-state", MountPath: "/var/lib/opengent-runtime"},
-			{Name: "secrets", MountPath: "/run/opengent/secrets"},
-		},
+		VolumeMounts: mounts,
+	}
+	initCPU := resource.MustParse("100m")
+	if cpu.Cmp(initCPU) < 0 {
+		initCPU = cpu.DeepCopy()
+	}
+	initMem := resource.MustParse("64Mi")
+	if mem.Cmp(initMem) < 0 {
+		initMem = mem.DeepCopy()
 	}
 	prepInit := corev1.Container{
 		Name:  "prepare-runtime-dirs",
@@ -291,6 +394,10 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 			"chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime && " +
 				"chown 0:0 /run && chmod 0755 /run && " +
 				"chown 10001:10001 /run/opengent/secrets && chmod 0700 /run/opengent/secrets",
+		},
+		Resources: corev1.ResourceRequirements{
+			Limits:   corev1.ResourceList{corev1.ResourceCPU: initCPU, corev1.ResourceMemory: initMem},
+			Requests: corev1.ResourceList{corev1.ResourceCPU: initCPU, corev1.ResourceMemory: initMem},
 		},
 		SecurityContext: &corev1.SecurityContext{
 			AllowPrivilegeEscalation: &f,
@@ -308,26 +415,29 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 		},
 	}
 	onRootMismatch := corev1.FSGroupChangeOnRootMismatch
+	volumes := append(dataVolumes,
+		memory("tmp", "1Gi"), memory("run", "64Mi"), memory("runtime-state", "16Mi"), memory("secrets", "4Mi"),
+	)
 	pod := corev1.PodSpec{
 		InitContainers:                []corev1.Container{prepInit},
 		Containers:                    []corev1.Container{container},
 		AutomountServiceAccountToken:  &f,
 		EnableServiceLinks:            &f,
 		TerminationGracePeriodSeconds: &grace,
-		Hostname:                      meta.Name,
+		Hostname:                      hostname,
 		SecurityContext: &corev1.PodSecurityContext{
 			FSGroup:             &fsGroup,
 			FSGroupChangePolicy: &onRootMismatch,
 			SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
-		Volumes: []corev1.Volume{
-			{Name: "home", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: pvcName}}},
-			memory("tmp", "1Gi"), memory("run", "64Mi"), memory("runtime-state", "16Mi"), memory("secrets", "4Mi"),
-		},
+		Volumes:      volumes,
 		NodeSelector: maps.Clone(s.NodeSelector),
 	}
 	if s.RuntimeClassName != "" {
 		pod.RuntimeClassName = &s.RuntimeClassName
+	} else if s.HostUsers != nil && !*s.HostUsers {
+		// 仅对 L1（runc，未设置 RuntimeClass）应用 User Namespaces；gVisor / Kata 保持自身隔离边界。
+		pod.HostUsers = &f
 	}
 	if s.ImagePullSecret != "" {
 		pod.ImagePullSecrets = []corev1.LocalObjectReference{{Name: s.ImagePullSecret}}
@@ -339,17 +449,7 @@ func renderStatefulSet(meta metav1.ObjectMeta, selector map[string]string, s v1a
 			Name: "OPENGENT_EGRESS_PROXY", Value: "http://" + net.JoinHostPort(s.EgressProxy, strconv.Itoa(EgressConnectPort)),
 		})
 	}
-	return &appsv1.StatefulSet{
-		TypeMeta:   metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"},
-		ObjectMeta: meta,
-		Spec: appsv1.StatefulSetSpec{
-			Replicas:            &replicas,
-			ServiceName:         meta.Name,
-			PodManagementPolicy: appsv1.ParallelPodManagement,
-			Selector:            &metav1.LabelSelector{MatchLabels: selector},
-			Template:            corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: podLabels}, Spec: pod},
-		},
-	}
+	return pod
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -382,7 +482,9 @@ func RenderNamespace(tenantID, projectID string, q NamespaceQuota) (*Namespace, 
 	}
 	hard := corev1.ResourceList{}
 	if q.Instances > 0 {
-		hard["count/statefulsets.apps"] = *resource.NewQuantity(q.Instances, resource.DecimalSI)
+		instQty := *resource.NewQuantity(q.Instances, resource.DecimalSI)
+		hard["count/statefulsets.apps"] = instQty
+		hard["count/pods"] = instQty
 	}
 	if q.CPUMillis > 0 {
 		hard[corev1.ResourceLimitsCPU] = *resource.NewMilliQuantity(q.CPUMillis, resource.DecimalSI)

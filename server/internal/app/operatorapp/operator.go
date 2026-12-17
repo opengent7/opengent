@@ -56,6 +56,9 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		&corev1.Pod{}:         {Label: managed},
 		&appsv1.StatefulSet{}: {Label: managed},
 	}
+	if !opts.TunnelOnly {
+		byObject[&corev1.PersistentVolumeClaim{}] = cache.ByObject{Label: managed}
+	}
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                        scheme,
 		LeaderElection:                opts.LeaderElection,
@@ -64,8 +67,11 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		LeaderElectionReleaseOnCancel: true,
 		HealthProbeBindAddress:        opts.HealthAddr,
 		Metrics:                       metricsserver.Options{BindAddress: opts.MetricsAddr},
-		Cache:                         cache.Options{ByObject: byObject},
-		Client:                        client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
+		Cache: cache.Options{
+			ByObject:         byObject,
+			DefaultTransform: cache.TransformStripManagedFields(),
+		},
+		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		// 同进程一致性测试会先后运行模式 A/B Operator，需跳过全局控制器名唯一性校验。
 		Controller: ctrlconfig.Controller{SkipNameValidation: &skipControllerNameValidation},
 	})
@@ -152,8 +158,12 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 		return err
 	}
 	logger := t.logger.With("node_id", id.NodeID)
-	agent := operator.New(k8s.NewCluster(t.mgr.GetClient()).WithAPIReader(t.mgr.GetAPIReader()).WithLogger(logger), t.info.NodeInfo, logger)
+	agent := operator.New(
+		k8s.NewCluster(t.mgr.GetClient()).WithAPIReader(t.mgr.GetAPIReader()).WithTunnelOnly(t.opts.TunnelOnly).WithLogger(logger),
+		t.info.NodeInfo, logger,
+	)
 	agent.SetScheduleTimeout(t.opts.ScheduleTimeout)
+	agent.SetL1UserNamespaces(t.opts.L1UserNamespaces)
 	if err := agent.SetResultStore(ctx, operator.NewConfigMapResultStore(
 		t.mgr.GetClient(), t.mgr.GetAPIReader(), t.opts.Namespace, operator.DefaultResultStoreConfigMap,
 	).WithLeaderContext(ctx)); err != nil {

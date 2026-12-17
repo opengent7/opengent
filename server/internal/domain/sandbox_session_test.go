@@ -13,6 +13,8 @@ func TestDecideSessionRestart(t *testing.T) {
 	p := SessionRestartPolicy{IdleWindow: 30 * time.Minute, ForceMargin: 5 * time.Minute, IdleQuiet: 10 * time.Minute}
 	idle := &SessionActivity{Known: true}
 	soon := deadline.Add(-20 * time.Minute)
+	overdueRecent := deadline.Add(-25 * time.Minute)
+	overdueStale := deadline.Add(-40 * time.Minute)
 	later := deadline.Add(time.Hour)
 	cases := []struct {
 		name       string
@@ -34,10 +36,17 @@ func TestDecideSessionRestart(t *testing.T) {
 		{"window, last access one second inside the quiet period", 20 * time.Minute, deadline, 10*time.Minute - time.Second, idle, SessionRestartNone, SessionReasonRecentAccess, false},
 		{"window, activity unknown", 20 * time.Minute, deadline, time.Hour, &SessionActivity{}, SessionRestartNone, SessionReasonActivityUnknown, false},
 		{"window, active run", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, ActiveRuns: 1}, SessionRestartNone, SessionReasonActiveRun, false},
+		{"window, queued run", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, QueuedRuns: 1}, SessionRestartNone, SessionReasonQueuedRun, false},
+		{"window, background task", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, BackgroundTasks: 1}, SessionRestartNone, SessionReasonBackgroundTask, false},
+		{"window, outstanding effect", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, OutstandingEffects: 1}, SessionRestartNone, SessionReasonOutstandingEffect, false},
+		{"window, active workflow", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, ActiveWorkflows: 1}, SessionRestartNone, SessionReasonActiveWorkflow, false},
+		{"window, active scheduled task", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, ActiveScheduledTasks: 1}, SessionRestartNone, SessionReasonScheduledRunning, false},
 		{"window, terminal process", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, TerminalProcesses: 2}, SessionRestartNone, SessionReasonTerminal, false},
 		{"window, IDE open", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, IDEConnections: 1}, SessionRestartNone, SessionReasonIDE, false},
 		{"window, pending approval", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, PendingApproval: true}, SessionRestartNone, SessionReasonPendingApproval, false},
 		{"window, scheduled task soon", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, NextScheduledRunAt: &soon}, SessionRestartNone, SessionReasonScheduledTask, false},
+		{"window, scheduled task recently overdue", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, NextScheduledRunAt: &overdueRecent}, SessionRestartNone, SessionReasonScheduledTask, false},
+		{"window, scheduled task stale overdue ignored", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, NextScheduledRunAt: &overdueStale}, SessionRestartWhenIdle, SessionReasonIdle, false},
 		{"window, scheduled task much later", 20 * time.Minute, deadline, time.Hour, &SessionActivity{Known: true, NextScheduledRunAt: &later}, SessionRestartWhenIdle, SessionReasonIdle, false},
 		{"one second before the forced time, busy", 5*time.Minute + time.Second, deadline, 0, &SessionActivity{Known: true, ActiveRuns: 3}, SessionRestartNone, SessionReasonRecentAccess, false},
 		{"forced time exactly, busy", 5 * time.Minute, deadline, 0, &SessionActivity{Known: true, ActiveRuns: 3}, SessionRestartForce, SessionReasonForceWindow, false},

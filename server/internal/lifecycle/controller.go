@@ -64,6 +64,9 @@ const (
 	ReasonRegistrySecretForbidden   = provider.CodeRegistrySecretForbidden
 	ReasonImagePrepareFailed        = provider.CodeImagePrepareFailed
 	ReasonCapabilityRestartDeferred = "CAPABILITY_RESTART_DEFERRED"
+	ReasonIdleHibernateDeferred     = "IDLE_HIBERNATE_DEFERRED"
+	ReasonIdleRestartDeferred       = "IDLE_RESTART_DEFERRED"
+	ReasonIdleSnapshotDeferred      = "IDLE_SNAPSHOT_DEFERRED"
 )
 
 var (
@@ -201,6 +204,7 @@ type Controller struct {
 	models                   ModelSource
 	notifier                 *notify.Notifier
 	hibernateGrace           func(context.Context, sqlc.AgentInstance) (time.Duration, error)
+	lifecyclePolicy          func(context.Context, sqlc.AgentInstance) (domain.Lifecycle, error)
 	stuckCursorMu            sync.Mutex
 	stuckAfterStateChangedAt pgtype.Timestamptz
 	stuckAfterID             pgtype.Text
@@ -819,6 +823,9 @@ func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase stri
 		})
 		return err
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return finished, nil
+	}
 	if err != nil {
 		return next{}, fmt.Errorf("set phase %s of %s: %w", phase, op.ID, err)
 	}

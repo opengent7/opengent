@@ -28,22 +28,38 @@ type autoRestartVerifyOutcome uint8
 const (
 	autoRestartVerifyNone autoRestartVerifyOutcome = iota
 	autoRestartVerifyReady
+	autoRestartVerifyReadyIdle
 	autoRestartVerifyDeferred
 	autoRestartVerifyRetry
 )
 
 func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	if op.Type == OpRestart && op.ActorType == "system" {
-		outcome, n, err := c.verifyAutoCapabilityRestartBeforeStop(ctx, op, inst, phaseDrainBeforeStop)
-		if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
-			return n, err
-		}
-		if outcome == autoRestartVerifyReady {
-			// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
-			return c.setPhase(ctx, op, phaseStop, 0)
+	if op.ActorType == "system" {
+		switch op.Type {
+		case OpRestart:
+			outcome, n, err := c.verifyAutoCapabilityRestartBeforeStop(ctx, op, inst, phaseDrainBeforeStop)
+			if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
+				return n, err
+			}
+			if outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle {
+				// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
+				return c.setPhase(ctx, op, phaseStop, 0)
+			}
+		case OpHibernate:
+			outcome, n, err := c.verifyIdleHibernateBeforeStop(ctx, op, inst, phaseDrainBeforeStop)
+			if err != nil || outcome == autoRestartVerifyDeferred || outcome == autoRestartVerifyRetry {
+				return n, err
+			}
+			if outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle {
+				// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
+				return c.setPhase(ctx, op, phaseStop, 0)
+			}
 		}
 	}
 	c.drainRuntime(ctx, op, inst)
+	if op.Type == OpHibernate {
+		c.recordNextScheduledRunBeforeHibernate(ctx, op, inst)
+	}
 	return c.setPhase(ctx, op, phaseStop, 0)
 }
 
@@ -71,6 +87,9 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 	}
 	if !hasHolder {
 		return autoRestartVerifyNone, next{}, nil
+	}
+	if isIdleDrainHolder(holderRow.Holder) {
+		return c.verifyIdleRestartBeforeStop(ctx, op, inst, holderRow, retryPhase)
 	}
 	// 仅 DesiredState!=running 跳过活体复核；绝不凭过期 ActualState 直接 Stop 活跃 T3。
 	if inst.DesiredState != "running" {
@@ -534,7 +553,7 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err := q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
-		if op.Type == OpRestart && op.ActorType == "system" {
+		if isSystemDrainTrackedOp(op) {
 			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 				TenantID: op.TenantID, RestartOpID: op.ID,
 			}); err != nil {
@@ -639,7 +658,7 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
 			return err
 		}
-		if op.Type == OpRestart && op.ActorType == "system" {
+		if isSystemDrainTrackedOp(op) {
 			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 				TenantID: op.TenantID, RestartOpID: op.ID,
 			}); err != nil {
@@ -759,7 +778,7 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 				return err
 			}
 		}
-		if op.Type == OpRestart && op.ActorType == "system" {
+		if isSystemDrainTrackedOp(op) {
 			if errors.Is(instErr, pgx.ErrNoRows) || autoRestartPassedStop(op.Phase) {
 				if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 					TenantID: op.TenantID, RestartOpID: op.ID,
@@ -817,7 +836,7 @@ func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, co
 	c.clearConfig(op.ID)
 	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if op.Type == OpRestart && op.ActorType == "system" {
+		if isSystemDrainTrackedOp(op) {
 			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 				TenantID: op.TenantID, RestartOpID: op.ID,
 			}); err != nil {

@@ -23,6 +23,7 @@ metadata:
   namespace: og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb
 spec:
   hard:
+    count/pods: "3"
     count/statefulsets.apps: "3"
     limits.cpu: "8"
     limits.memory: 16Gi
@@ -251,7 +252,13 @@ spec:
           && chmod 0700 /run/opengent/secrets
         image: registry.example/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         name: prepare-runtime-dirs
-        resources: {}
+        resources:
+          limits:
+            cpu: 100m
+            memory: 64Mi
+          requests:
+            cpu: 100m
+            memory: 64Mi
         securityContext:
           allowPrivilegeEscalation: false
           capabilities:

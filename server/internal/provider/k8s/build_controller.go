@@ -160,8 +160,11 @@ func (c *BuildController) run(ctx context.Context) error {
 		Logger:                 logr.FromSlogHandler(c.Logger.Handler()),
 		HealthProbeBindAddress: "0",
 		Metrics:                metricsserver.Options{BindAddress: "0"},
-		// RBAC 仅限 BuildNamespace，缓存必须限定在该命名空间否则 watch 403。
-		Cache:      cache.Options{DefaultNamespaces: map[string]cache.Config{BuildNamespace: {}}},
+		// RBAC 仅限 BuildNamespace，缓存必须限定在该命名空间否则 watch 403；同时剥离 managedFields 降内存。
+		Cache: cache.Options{
+			DefaultNamespaces: map[string]cache.Config{BuildNamespace: {}},
+			DefaultTransform:  cache.TransformStripManagedFields(),
+		},
 		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: ctrlOpts,
 	})

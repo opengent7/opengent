@@ -3317,7 +3317,10 @@ type EnsureInstance struct {
 	// 第 262 项）；默认跳过该制品，实例使用镜像中的 CLI。
 	AgentPackageStrictImage bool `protobuf:"varint,14,opt,name=agent_package_strict_image,json=agentPackageStrictImage,proto3" json:"agent_package_strict_image,omitempty"`
 	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）：用于跨副本同毫秒精确排序 Ensure/Stop/Delete，0 表示旧控制面未发送。
-	FenceSeq      uint64 `protobuf:"varint,15,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	FenceSeq uint64 `protobuf:"varint,15,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	// 为 true 时表示临时实例（data_class=ephemeral，D-144）：K8s 侧跳过 StatefulSet / PVC / 单实例 Service，
+	// 改为由 AgentInstance 直接管理的带 sizeLimit emptyDir 裸 Pod 与命名空间级共享 NetworkPolicy；旧节点忽略该字段。
+	Ephemeral     bool `protobuf:"varint,16,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3455,6 +3458,13 @@ func (x *EnsureInstance) GetFenceSeq() uint64 {
 		return x.FenceSeq
 	}
 	return 0
+}
+
+func (x *EnsureInstance) GetEphemeral() bool {
+	if x != nil {
+		return x.Ephemeral
+	}
+	return false
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -4314,7 +4324,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\x126\n" +
-	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\xc2\x05\n" +
+	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\xe0\x05\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4333,7 +4343,8 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x12agent_package_wait\x18\f \x01(\tR\x10agentPackageWait\x12;\n" +
 	"\x1aagent_package_wait_seconds\x18\r \x01(\x05R\x17agentPackageWaitSeconds\x12;\n" +
 	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x12\x1b\n" +
-	"\tfence_seq\x18\x0f \x01(\x04R\bfenceSeq\x1a6\n" +
+	"\tfence_seq\x18\x0f \x01(\x04R\bfenceSeq\x12\x1c\n" +
+	"\tephemeral\x18\x10 \x01(\bR\tephemeral\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +

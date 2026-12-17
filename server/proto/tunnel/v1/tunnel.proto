@@ -484,6 +484,9 @@ message EnsureInstance {
   bool agent_package_strict_image = 14;
   // 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）：用于跨副本同毫秒精确排序 Ensure/Stop/Delete，0 表示旧控制面未发送。
   uint64 fence_seq = 15;
+  // 为 true 时表示临时实例（data_class=ephemeral，D-144）：K8s 侧跳过 StatefulSet / PVC / 单实例 Service，
+  // 改为由 AgentInstance 直接管理的带 sizeLimit emptyDir 裸 Pod 与命名空间级共享 NetworkPolicy；旧节点忽略该字段。
+  bool ephemeral = 16;
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。

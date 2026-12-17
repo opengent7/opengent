@@ -24,6 +24,7 @@ func TestIdleHibernation(t *testing.T) {
 	built := lp.built
 	sweeper := service.NewIdleService(db, built.Lifecycle.Queue, built.Lifecycle.Controller,
 		audit.NewRecorder(clock.Real{}), slog.New(slog.DiscardHandler))
+	sweeper.SetIdleDrainer(built.Lifecycle.Controller)
 	sweep := func(at time.Time) {
 		t.Helper()
 		if err := sweeper.SweepIdle(context.Background(), at); err != nil {
@@ -90,9 +91,40 @@ func TestIdleHibernation(t *testing.T) {
 	if s := lp.instance(w.memberA, id).str("state"); s != "running" {
 		t.Fatalf("a terminal process must keep the instance running: %s", s)
 	}
+	f.rt.activity.Store(&runtimeagent.Activity{Known: true, QueuedRuns: 1})
+	sweep(start.Add(44 * time.Minute))
+	if s := lp.instance(w.memberA, id).str("state"); s != "running" {
+		t.Fatalf("a queued run must keep the instance running: %s", s)
+	}
+	f.rt.activity.Store(&runtimeagent.Activity{Known: true, BackgroundTasks: 1})
+	sweep(start.Add(55 * time.Minute))
+	if s := lp.instance(w.memberA, id).str("state"); s != "running" {
+		t.Fatalf("a background task must keep the instance running: %s", s)
+	}
+	recentEnded := start.Add(62 * time.Minute)
+	f.rt.activity.Store(&runtimeagent.Activity{Known: true, LastWorkEndedAt: &recentEnded})
+	sweep(start.Add(66 * time.Minute))
+	if s := lp.instance(w.memberA, id).str("state"); s != "running" {
+		t.Fatalf("recent last_work_ended_at must require a full idle window after work ends: %s", s)
+	}
+
+	// Simulate a task starting right as the conditional drain runs: hibernation must abort without stopping.
+	f.rt.activity.Store(nil)
+	f.rt.mu.Lock()
+	f.rt.onDrain = func(_ string) {
+		f.rt.activity.Store(&runtimeagent.Activity{Known: true, ActiveWorkflows: 1})
+	}
+	f.rt.mu.Unlock()
+	sweep(start.Add(78 * time.Minute))
+	if s := lp.instance(w.memberA, id).str("state"); s != "running" {
+		t.Fatalf("task arriving during conditional drain must abort hibernation: %s", s)
+	}
+	f.rt.mu.Lock()
+	f.rt.onDrain = nil
+	f.rt.mu.Unlock()
 
 	f.rt.activity.Store(nil)
-	sweep(start.Add(44 * time.Minute))
+	sweep(start.Add(90 * time.Minute))
 	lp.waitState(t, id, "hibernated")
 	if s := lp.instance(w.memberA, keep).str("state"); s != "running" {
 		t.Fatalf("keep-awake instance must stay running: %s", s)

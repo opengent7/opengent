@@ -49,6 +49,37 @@ func observePhase(spec v1alpha1.AgentInstanceSpec, sts *appsv1.StatefulSet, pod 
 	if rev := sts.Status.UpdateRevision; rev != "" && pod.Labels[appsv1.ControllerRevisionHashLabelKey] != rev {
 		return v1alpha1.PhasePending, "updating the pod"
 	}
+	return observePodStatus(pod, now, scheduleTimeout)
+}
+
+// observeEphemeralPhase 观察无 StatefulSet 的轻量临时实例裸 Pod 阶段。
+func observeEphemeralPhase(spec v1alpha1.AgentInstanceSpec, wantSpecHash string, pod *corev1.Pod, now time.Time, scheduleTimeout time.Duration) (phase, message string) {
+	if !spec.Running {
+		if pod == nil {
+			return v1alpha1.PhaseStopped, ""
+		}
+		return v1alpha1.PhasePending, "stopping"
+	}
+	if pod == nil || pod.DeletionTimestamp != nil {
+		return v1alpha1.PhasePending, "waiting for the pod"
+	}
+	if wantSpecHash != "" && pod.Annotations[AnnotationPodSpecHash] != wantSpecHash {
+		return v1alpha1.PhasePending, "updating the pod"
+	}
+	if spec.AttemptID != "" && pod.Annotations[AnnotationPodAttempt] != spec.AttemptID {
+		return v1alpha1.PhasePending, "updating the pod"
+	}
+	if pod.Status.Phase == corev1.PodFailed || pod.Status.Phase == corev1.PodSucceeded {
+		msg := strings.TrimSpace(pod.Status.Reason + ": " + pod.Status.Message)
+		if msg == ":" || msg == "" {
+			msg = fmt.Sprintf("pod terminated in phase %s", pod.Status.Phase)
+		}
+		return v1alpha1.PhaseFailed, msg
+	}
+	return observePodStatus(pod, now, scheduleTimeout)
+}
+
+func observePodStatus(pod *corev1.Pod, now time.Time, scheduleTimeout time.Duration) (phase, message string) {
 	for _, c := range pod.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable {
 			if now.Sub(pod.CreationTimestamp.Time) < scheduleTimeout {

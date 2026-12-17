@@ -61,6 +61,21 @@ logLevel: info
 # lifecycle.ensure_timeout（默认 15m）。
 scheduleTimeout: 10m
 
+# 安全加固选项（详见 docs/runtime/ops-k8s-target.md）。
+security:
+  # 为 L1（runc，未设置 RuntimeClass）实例启用 Kubernetes User Namespaces（hostUsers: false，K8s ≥ 1.33 Beta / v1.36 GA，仅模式 A）。
+  # 需 Linux 内核 ≥ 6.3（Debian 12 6.1 / Ubuntu 22.04 5.15 / RHEL 9 5.14 不支持）、containerd ≥ 2.0 且存储支持 idmapped mounts；
+  # 升级已有集群须先手动 kubectl apply -f crds/，缺失 spec.hostUsers 字段时 fail-closed；gVisor / Kata 自动忽略。
+  l1UserNamespaces: false
+
+# 可选安装集群级 ValidatingAdmissionPolicy（需 K8s ≥ 1.30 且安装账号具备 admissionregistration.k8s.io 写权限）。
+# 与 deploy/k8s/admission-policies.yaml 及 K8s ≥ 1.37 静态清单 deploy/k8s/admission-policies.static.yaml（KEP-5793）三选一安装。
+admissionPolicies:
+  enabled: false
+  # 校验动作：Deny（强制拒绝）或 Audit / Warn（灰度演练）。
+  validationActions:
+    - Deny
+
 resources:
   requests:
     cpu: 50m

@@ -38,27 +38,33 @@
 
 ## 空闲判定与自动休眠
 
-River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 分钟）筛选运行中、按访问时间已空闲至少 10 分钟的实例（每次最多 500 个），逐个判定：
+River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 分钟）仅筛选 `data_class = 'durable'`、运行中、按访问时间已空闲至少 10 分钟的持久实例（排除短生命周期 `ephemeral` 实例，每次最多 500 个），逐个判定：
 
 1. **空闲起点** = 最近访问时间 `last_active_at`、进入 `running` 的时间、`keep_awake_until` 三者中最晚者。Gateway 在每个经过鉴权的实例请求（同一实例 30 秒内只记一次）、WebSocket 连接期间每 30 秒及断开时前移 `last_active_at`。
 2. 空闲起点 + 生效存活时间未到，或存活时间为 0：不处理。实例响应（`GET /instances`、`GET /instances/{id}`，只对运行中的实例给出）与 `GET /lifecycle-policies:effective`（传入 `instance_id`）中的 `hibernate_at` 是同一计算的预计时间。
-3. 到期后经 Runtime Agent `GET /v1/activity` 查询实例内活跃度（只在此时查询）。以下任一情况视为仍在使用，记一次活跃（前移 `last_active_at`）后不休眠：
-   - 有进行中的 Agent 回合（T3 编排状态中 `activeRunId` 非空的线程）；
-   - 终端中有前台进程（agent 用户在伪终端上、前台进程组中、不是交互式 shell）；
+3. 到期后经 Runtime Agent `GET /v1/activity` 查询实例内活跃度（只在此时查询；优先读取 T3 平台专用元数据接口 `GET /api/opengent/activity`，旧版镜像回退解析 `/api/orchestration/shell` 与 `og-init` 只读定时任务查询）。以下任一情况视为仍在使用，记一次活跃（前移 `last_active_at`）后不休眠：
+   - 有进行中的 Agent 回合（`preparing` / `starting` / `running`，含静默压缩回合、已归档线程、无独立 run 的 provider 原生 subagent 及无人工待审批请求的 `waiting` 回合）；
+   - 有已排队等待执行的非冻结回合（`queued_runs`）；
+   - 有后台任务、子代理任务或委派任务未交付结果（`background_tasks`）；
+   - 有 `orchestration_v2_effect_outbox` 中运行中或已到期的副作用（`outstanding_effects`）；
+   - 有运行中的 Workflow 步骤或本地轮询等待（`active_workflows`；纯休眠/到期等待不阻断，其唤醒时间纳入 `next_scheduled_run_at`）；
+   - 有正在执行或已入队派发的定时任务（`active_scheduled_tasks`）；
+   - 终端中有活跃子进程（含 PTY 前台/后台进程、`bash script.sh` 等非交互式脚本子进程、T3 终端子进程，以及脱离 TTY 但仍有活跃 CPU / R/D 状态的 agent 孤儿进程；排除受控常驻守护子树）；
    - 浏览器中打开的 IDE 有连接（M6 C17）：Runtime Agent 统计经转发端口（端口预览）连到 code-server 端口的连接数。IDE 经端口预览访问，Gateway 不为预览请求前移访问时间，所以由这里判断；打开的 IDE 标签页与打开的 T3 标签页一样让实例保持唤醒；
-   - 有待处理的权限确认，且 `pending_approval_hold_minutes` > 0、等待时间未超过该值；
-   - 实例内 T3 的定时任务将在 15 分钟内运行（M6 J）；
-   - 活跃度读取失败或状态未知（宁可不休眠，D-030）。
+   - 有待处理的权限确认（以最新一条待审批时间 `latest_pending_approval_at` 为准，旧版回退 `pending_approval_since`），且 `pending_approval_hold_minutes` > 0、等待时间未超过该值；
+   - 实例内 T3 的定时任务或 Workflow 定时/到期唤醒将在 15 分钟内运行（M6 J）；
+   - 活跃度读取失败、定时任务查询失败或状态未知（宁可不休眠，D-030）。
+   - **连续空闲计时**：若实例返回的最近一次任务结束时间 `last_work_ended_at` 晚于当前空闲起点，则将 `last_active_at` 前移至该时间（不超过 `now`）；若距该结束时间尚未满完整的 `idle_timeout_minutes`，本轮不休眠，确保从最后一项任务结束起连续无任务满超时时长后才休眠。
 
-**定时任务唤醒（M6 J）：** 定时任务由实例内的 T3 自己保存和执行，平台不另做调度，只负责在它运行前唤醒休眠的实例。
-- Runtime Agent 的活跃度中带有 T3 定时任务最早的下次运行时间：og-init 以 agent 身份只读查询 T3 状态库，旧版 og-init 不支持时为空。
-- 休眠时把这个时间记在实例上（`next_scheduled_run_at`）。空闲检查每分钟一次，会唤醒距下次运行不到 3 分钟的休眠实例。
+**定时任务唤醒（M6 J）：** 定时任务与 Workflow 定时/到期等待由实例内的 T3 自己保存和执行，平台不另做调度，只负责在它运行前唤醒休眠的实例。
+- Runtime Agent 的活跃度中带有最早的下次唤醒时间 `next_scheduled_run_at`（合并 T3 定时任务、Workflow 定时触发器及等待截止时间）。
+- 所有休眠路径（空闲休眠、手动 `:hibernate`、节点排空、期望状态休眠）在停机排空后都会把最新读取到的 `next_scheduled_run_at` 写入实例（读取失败时不覆写清空）。空闲检查每分钟优先扫描并唤醒距下次运行不到 3 分钟的休眠实例。
 - 这次唤醒是系统操作，审计动作为 `wakeInstance`，`reason` 为 `scheduled_task`。唤醒后清除记录，随后按普通空闲规则判定。
 - 配额不足等原因导致唤醒失败时只记录日志，任务由 T3 在下次运行时补跑或跳过（按 T3 自己的规则）。
 - 已停止的实例不会被唤醒。
-4. 否则在行锁内再次确认状态与空闲起点未变，以系统身份发起 `hibernate` 操作，写审计 `hibernateInstance`（`reason=idle`）。
+4. **条件排空与停机前复核（防 TOCTOU 竞态）：** 空闲判定通过后，控制面先持久化 `idle:` 排空持有者，再调用 Runtime Agent `POST /v1/drain-if-idle`（旧版回退 `POST /v1/drain` + 复查 `/v1/activity`）原子确认无在途任务并关闭 T3 排空门闸；若期间已有新任务启动则立即撤销门闸并放弃休眠。随后在行锁内确认状态与空闲起点未变、以系统身份发起 `hibernate` 操作并认领该持有者，写审计 `hibernateInstance`（`reason=idle`）。控制器在 `drain_before_stop` 与 `stop` 阶段真正停机前再次复核排空已收敛且实例仍完全空闲；若复核发现新任务，按受限回退边（`domain.CanTransitionOnAbort`，`hibernating → running`）中止休眠（错误码 `IDLE_HIBERNATE_DEFERRED`）并立即解除排空门闸。人工 `:hibernate`、节点排空与期望状态休眠不绑定持有者，保持无条件停机语义。
 
-> 说明：PRD §5.3.1 中「浏览器标签页可见性」与「容器 CPU 阈值」不作为空闲休眠前置判定条件，空闲判定以前述 6 项确定性信号为准（详见 PRD §5.3.1）。
+> 说明：PRD §5.3.1 中「浏览器标签页可见性」与「容器 CPU 阈值」不作为空闲休眠前置判定条件，空闲判定以前述确定性信号为准（详见 PRD §5.3.1）。唯一不可避免的非空闲中断是云沙箱提供商的单次会话硬上限强制重启（如 E2B Pro / Vercel 24h 硬限，见 `spec-instance-state-machine.md`）。
 
 ## 唤醒
 
@@ -85,7 +91,7 @@ River 周期任务（选主节点，`lifecycle.idle_check_interval`，默认 1 �
   - 实例运行中、休眠或停止，并且有运行位置；
   - 距最近一份可用快照（任何类型）超过间隔，没有快照时从创建算起；
   - 之后有过访问（`last_active_at` 晚于该快照），没有变化的实例不重复快照；
-  - 运行中的实例最近 30 分钟没有访问，因为快照会排空并短暂停止 T3；
+  - 运行中的实例最近 30 分钟没有访问，且经 `GET /v1/activity` 与条件排空确认完全无在途任务（并距 `last_work_ended_at` 满 30 分钟），因为快照会排空并短暂停止 T3；若排空期间有新任务进入则中止本次定时快照（`IDLE_SNAPSHOT_DEFERRED`）并恢复 `running`；
   - 存储配额足够，实例上没有进行中的操作。
 - **跳过：** 平台没有配置对象存储时不做任何事。
 
