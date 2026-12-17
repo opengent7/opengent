@@ -436,12 +436,17 @@ func projectRole(ctx context.Context, q *sqlc.Queries, tenantID, projectID, user
 	return role, err
 }
 
-func (s *LifecyclePolicyService) HibernateGrace(ctx context.Context, inst sqlc.AgentInstance) (time.Duration, error) {
+func (s *LifecyclePolicyService) LifecyclePolicy(ctx context.Context, inst sqlc.AgentInstance) (domain.Lifecycle, error) {
 	var policy domain.Lifecycle
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		var err error
 		policy, err = instanceLifecycle(ctx, q, inst)
 		return err
 	})
+	return policy, err
+}
+
+func (s *LifecyclePolicyService) HibernateGrace(ctx context.Context, inst sqlc.AgentInstance) (time.Duration, error) {
+	policy, err := s.LifecyclePolicy(ctx, inst)
 	return time.Duration(policy.HibernateGraceSeconds) * time.Second, err
 }

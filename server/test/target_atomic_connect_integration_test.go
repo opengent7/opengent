@@ -817,6 +817,10 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		"kind": "kubeconfig", "kubeconfig": "{not-yaml",
 	}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/k8s-credential:check", cred, bearer(w.super), tenantHeader("platform-pool")), http.StatusNotFound, "NOT_FOUND")
+	// 生产模式默认禁止 api_server 指向控制面本机回环地址（SSRF 防护）。
+	expect(t, c.do(http.MethodPost, "/k8s-credential:check", cred, bearer(w.adminA), h), http.StatusBadRequest, "ADDRESS_NOT_ALLOWED")
+	// 放开本机测试回环限制后，校验字段错误、拒绝 insecure_skip_tls_verify=true 并完成本地 TLS 桩探测闭环。
+	built.Targets.SetBlockLoopback(false)
 	expectInvalidField(t, c.do(http.MethodPost, "/k8s-credential:check", map[string]any{
 		"kind": "token", "api_server": api.URL + "?token=leak", "ca_pem": caPEM, "token": token,
 	}, bearer(w.adminA), h), "api_server")

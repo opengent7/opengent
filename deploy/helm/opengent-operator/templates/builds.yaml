@@ -27,7 +27,7 @@ rules:
   - apiGroups: [opengent.io]
     resources: [imagebuilds/finalizers]
     verbs: [update]
-  # 构建 Pod（集群级权限已有 get / list / watch / delete）、读取其日志；构建 Secret（集群级权限已有 create / patch）。
+  # 构建命名空间内显式保留 pods create 与日志读取（集群级 RBAC 亦授予 pods create 供轻量临时实例使用）；构建 Secret 补齐 delete。
   - apiGroups: [""]
     resources: [pods]
     verbs: [create]

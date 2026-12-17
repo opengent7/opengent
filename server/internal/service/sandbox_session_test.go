@@ -55,8 +55,14 @@ func TestSessionActivityMapping(t *testing.T) {
 	if a := sessionActivity(runtimeagent.Activity{Known: true}, errors.New("unreachable")); a.Known {
 		t.Fatal("an unreadable activity counts as busy")
 	}
-	a := sessionActivity(runtimeagent.Activity{Known: true, ActiveRuns: 1, TerminalProcesses: 2, IDEConnections: 3, PendingApprovalSince: &now, NextScheduledRunAt: &now}, nil)
-	if !a.Known || a.ActiveRuns != 1 || a.TerminalProcesses != 2 || a.IDEConnections != 3 || !a.PendingApproval || a.NextScheduledRunAt != &now {
+	a := sessionActivity(runtimeagent.Activity{
+		Known: true, ActiveRuns: 1, QueuedRuns: 2, BackgroundTasks: 3, OutstandingEffects: 4,
+		ActiveWorkflows: 5, ActiveScheduledTasks: 6, TerminalProcesses: 7, IDEConnections: 8,
+		LatestPendingApprovalAt: &now, NextScheduledRunAt: &now,
+	}, nil)
+	if !a.Known || a.ActiveRuns != 1 || a.QueuedRuns != 2 || a.BackgroundTasks != 3 ||
+		a.OutstandingEffects != 4 || a.ActiveWorkflows != 5 || a.ActiveScheduledTasks != 6 ||
+		a.TerminalProcesses != 7 || a.IDEConnections != 8 || !a.PendingApproval || a.NextScheduledRunAt != &now {
 		t.Fatalf("mapping: %+v", a)
 	}
 }

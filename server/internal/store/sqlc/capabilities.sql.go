@@ -167,6 +167,21 @@ func (q *Queries) ClearInstanceCapabilityRestartRequired(ctx context.Context, ar
 	return err
 }
 
+const clearInstanceModelPlatformRestarted = `-- name: ClearInstanceModelPlatformRestarted :exec
+UPDATE agent_instances SET model_platform_restarted_at = NULL
+WHERE tenant_id = $1 AND id = $2 AND model_platform_restarted_at IS NOT NULL
+`
+
+type ClearInstanceModelPlatformRestartedParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) ClearInstanceModelPlatformRestarted(ctx context.Context, arg ClearInstanceModelPlatformRestartedParams) error {
+	_, err := q.db.Exec(ctx, clearInstanceModelPlatformRestarted, arg.TenantID, arg.ID)
+	return err
+}
+
 const clearInstanceModelRestartRequired = `-- name: ClearInstanceModelRestartRequired :exec
 UPDATE agent_instances SET model_restart_required_at = NULL
 WHERE tenant_id = $1 AND id = $2 AND model_restart_required_at IS NOT NULL

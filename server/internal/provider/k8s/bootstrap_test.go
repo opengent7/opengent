@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
@@ -851,4 +852,57 @@ func TestStaleReconcilerWithLegacyBootstrapEnvCannotOverwriteNewerSecretOrCR(t *
 				sec.Annotations, string(sec.Data["OPENGENT_TUNNEL_TOKEN"]))
 		}
 	})
+}
+
+func TestAPIBootstrapRejectsEphemeralFlipBeforeWritingSecret(t *testing.T) {
+	ctx := context.Background()
+	ns, _ := NamespaceName(tenant, project)
+	name, _ := InstanceName(instance)
+	fc := fakeCluster(t, false)
+	cl := NewCluster(fc)
+
+	durable := ensureSpec("", false)
+	durable.AttemptID = "op_modeb.1"
+	durable.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "orig-token"}
+	if _, err := cl.Ensure(ctx, durable); err != nil {
+		t.Fatal(err)
+	}
+
+	nodes := &recordingNodes{}
+	p := &APIBootstrap{
+		NodeProvider: nodes,
+		Client: func(context.Context, string, string) (client.Client, error) {
+			return fc, nil
+		},
+	}
+	req := provider.EnsureRequest{
+		AttemptID: "op_modeb.2",
+		Env:       map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "mutated-token"},
+		Instance: provider.Instance{
+			ID: instance, TenantID: tenant, ProjectID: project,
+			NodeID: "nod_x", TargetID: "tgt_api", DataClass: domain.DataClassEphemeral,
+		},
+	}
+	if err := p.Ensure(ctx, req); !errors.Is(err, ErrImmutableField) {
+		t.Fatalf("APIBootstrap.Ensure durable -> ephemeral err = %v, want ErrImmutableField", err)
+	}
+	if len(nodes.ensured) != 0 {
+		t.Fatalf("rejected Ensure must not forward to tunnel, got %d calls", len(nodes.ensured))
+	}
+	sec := &corev1.Secret{}
+	secName, _ := BootstrapSecretName(instance)
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ns, Name: secName}, sec); err != nil {
+		t.Fatal(err)
+	}
+	if string(sec.Data["OPENGENT_TUNNEL_TOKEN"]) != "orig-token" || sec.Annotations[AnnotationBootstrapAttempt] != "op_modeb.1" {
+		t.Fatalf("APIBootstrap mutated bootstrap secret before rejecting ephemeral flip: data=%q ann=%v",
+			string(sec.Data["OPENGENT_TUNNEL_TOKEN"]), sec.Annotations)
+	}
+	ai := &v1alpha1.AgentInstance{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, ai); err != nil {
+		t.Fatal(err)
+	}
+	if ai.Spec.Ephemeral {
+		t.Fatal("durable CR must remain non-ephemeral")
+	}
 }

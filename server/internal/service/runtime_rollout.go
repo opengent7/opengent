@@ -32,9 +32,84 @@ type RuntimeRolloutService struct {
 	buildEnabled bool
 	enqueueBuild func(context.Context) error
 	activity     ActivityReader
+	drainer      IdleDrainer
 }
 
 func (s *RuntimeRolloutService) SetActivity(a ActivityReader) { s.activity = a }
+
+func (s *RuntimeRolloutService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
+
+type idleRestartPermit struct {
+	inUse   bool
+	holder  string
+	runOpID string
+}
+
+func (s *RuntimeRolloutService) prepareIdleRestart(ctx context.Context, inst sqlc.AgentInstance, now time.Time) (idleRestartPermit, error) {
+	if s.inUse(ctx, inst, now) {
+		return idleRestartPermit{inUse: true}, nil
+	}
+	if s.drainer == nil {
+		return idleRestartPermit{inUse: false}, nil
+	}
+	res, err := s.drainer.AcquireIdleRestartDrain(ctx, inst, "rollout")
+	if err != nil {
+		return idleRestartPermit{inUse: true}, err
+	}
+	if !res.Drained {
+		return idleRestartPermit{inUse: true}, nil
+	}
+	if lifecycle.ActivityInUse(res.Activity, nil) || recentWorkWithin(res.Activity.LastWorkEndedAt, domain.ScheduledSnapshotIdle, now) {
+		_ = s.drainer.ReleaseIdleDrain(ctx, inst, res.Holder, res.RunOpID, "", nil)
+		return idleRestartPermit{inUse: true}, nil
+	}
+	return idleRestartPermit{inUse: false, holder: res.Holder, runOpID: res.RunOpID}, nil
+}
+
+func (s *RuntimeRolloutService) releaseUnusedIdleRestart(ctx context.Context, inst sqlc.AgentInstance, permit idleRestartPermit, attemptedOpID string, txErr error) error {
+	if permit.holder == "" || (txErr == nil && attemptedOpID != "") {
+		return nil
+	}
+	return s.drainer.ReleaseIdleDrain(ctx, inst, permit.holder, permit.runOpID, attemptedOpID, txErr)
+}
+
+func (s *RuntimeRolloutService) maintenanceWindowOpen(ctx context.Context, tenantID string, now time.Time) (bool, error) {
+	var open bool
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		tenant, err := q.GetTenant(ctx, tenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		window, err := domain.ParseMaintenanceWindow(tenant.MaintenanceWindow)
+		if err != nil {
+			return err
+		}
+		open = window.Contains(now, tenant.DefaultTimezone)
+		return nil
+	})
+	return open, err
+}
+
+func claimIdleRestartHolder(ctx context.Context, q *sqlc.Queries, tenantID, holder, opID string) error {
+	if holder == "" {
+		return nil
+	}
+	claimed, err := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+		TenantID:    tenantID,
+		Holder:      holder,
+		RestartOpID: opID,
+	})
+	if err != nil {
+		return err
+	}
+	if claimed != 1 {
+		return errIdleDrainHolderLost
+	}
+	return nil
+}
 
 // 须在事务外调用（含网络 I/O，避免持行锁）；读取失败、未知或无活跃度来源均按仍在使用处理。
 func (s *RuntimeRolloutService) inUse(ctx context.Context, inst sqlc.AgentInstance, now time.Time) bool {
@@ -45,7 +120,19 @@ func (s *RuntimeRolloutService) inUse(ctx context.Context, inst sqlc.AgentInstan
 		return true
 	}
 	a, err := s.activity.Activity(ctx, inst)
-	return lifecycle.ActivityInUse(a, err)
+	if lifecycle.ActivityInUse(a, err) {
+		return true
+	}
+	if a.LastWorkEndedAt != nil {
+		ended := a.LastWorkEndedAt.UTC()
+		if ended.After(now) {
+			ended = now
+		}
+		if now.Sub(ended) < domain.ScheduledSnapshotIdle {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *RuntimeRolloutService) SetImageBuilds(enabled bool, enqueue func(context.Context) error) {
@@ -297,7 +384,7 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := s.advance(ctx, r.ID, r.Strategy != "on_next_start", inst, now); err != nil {
+			if err := s.advance(ctx, r, inst, now); err != nil {
 				return fmt.Errorf("advance runtime rollout instance %s: %w", inst.ID, err)
 			}
 		}
@@ -363,13 +450,27 @@ func (s *RuntimeRolloutService) refresh(ctx context.Context, id string, now time
 	})
 }
 
-func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, mayRestart bool, candidate sqlc.AgentInstance, now time.Time) error {
-	inUse := true
-	if mayRestart {
-		inUse = s.inUse(ctx, candidate, now)
+func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.RuntimeRollout, candidate sqlc.AgentInstance, now time.Time) error {
+	permit := idleRestartPermit{inUse: true}
+	mayRestart := rollout.Strategy != "on_next_start" && rolloutIncludes(rollout, candidate)
+	if mayRestart && rollout.Strategy == "scheduled" && lifecycle.IdleCandidate(candidate, now) {
+		open, err := s.maintenanceWindowOpen(ctx, candidate.TenantID, now)
+		if err != nil {
+			return err
+		}
+		mayRestart = open
 	}
-	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		r, err := q.LockRuntimeRollout(ctx, rolloutID)
+	if mayRestart {
+		var perr error
+		permit, perr = s.prepareIdleRestart(ctx, candidate, now)
+		if perr != nil {
+			return perr
+		}
+	}
+	var attemptedOpID string
+	txErr := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
+		r, err := q.LockRuntimeRollout(ctx, rollout.ID)
 		if err != nil || r.Status != "active" {
 			return err
 		}
@@ -447,12 +548,27 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rolloutID string, m
 		if !restart {
 			return nil
 		}
+		inUse := permit.inUse || !lifecycle.SameRuntimeRun(candidate, inst, permit.runOpID)
 		op, err := s.restartIdle(ctx, q, tx, inst, inUse, now)
 		if err != nil || op == nil {
 			return err
 		}
-		return q.MarkRuntimeRolloutUpgrading(ctx, sqlc.MarkRuntimeRolloutUpgradingParams{TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID, OperationID: text(op.ID)})
+		if err := claimIdleRestartHolder(ctx, q, inst.TenantID, permit.holder, op.ID); err != nil {
+			return err
+		}
+		if err := q.MarkRuntimeRolloutUpgrading(ctx, sqlc.MarkRuntimeRolloutUpgradingParams{TenantID: inst.TenantID, RolloutID: r.ID, InstanceID: inst.ID, OperationID: text(op.ID)}); err != nil {
+			return err
+		}
+		attemptedOpID = op.ID
+		return nil
 	})
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return nil
+	}
+	if rerr := s.releaseUnusedIdleRestart(ctx, candidate, permit, attemptedOpID, txErr); rerr != nil && txErr == nil {
+		return rerr
+	}
+	return txErr
 }
 
 func runtimeRolloutEligible(inst sqlc.AgentInstance, target string) bool {

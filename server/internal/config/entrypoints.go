@@ -140,6 +140,9 @@ type OperatorEntrypoint struct {
 	// 超时后启动以容量不足失败并撤回 Pod。应小于控制面的 lifecycle.ensure_timeout。模式 B 的调和在控制面进行，使用
 	// lifecycle.schedule_timeout。
 	ScheduleTimeout time.Duration
+	// L1UserNamespaces 为真时对 L1（runc，未设置 RuntimeClass）实例 Pod 启用 Kubernetes User Namespaces（hostUsers: false，
+	// K8s v1.36 GA）；需 Linux ≥ 6.3、containerd ≥ 2.0 且存储卷支持 idmapped mounts。gVisor / Kata 自动忽略。
+	L1UserNamespaces bool
 }
 
 // OperatorBuilds 是 Operator 的自定义镜像构建开关（CI7a）。
@@ -193,6 +196,7 @@ func LoadOperatorEnv() (OperatorEntrypoint, error) {
 		BuildTrivyCacheClaim: envValue("OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM", ""),
 		Builds:               ParseOperatorBuilds(envValue("OPENGENT_OPERATOR_BUILDS_ENABLED", "")),
 		ScheduleTimeout:      scheduleTimeout,
+		L1UserNamespaces:     envValue("OPENGENT_OPERATOR_L1_USER_NAMESPACES", "") == "1",
 	}, nil
 }
 

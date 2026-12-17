@@ -22,6 +22,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -170,7 +171,7 @@ func TestKubernetesAPIMode(t *testing.T) {
 	}
 	harness := &k8sHarness{
 		p:    &k8s.APIBootstrap{NodeProvider: node.New(lp.hub), Client: lp.built.Targets.K8sAPIClient},
-		kube: admin, kubeContext: kubeContext, cert: cert, image: image,
+		kube: admin, dyn: dynamic.NewForConfigOrDie(adminCfg), kubeContext: kubeContext, cert: cert, image: image,
 		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID, targetID: target,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw})),
 	}

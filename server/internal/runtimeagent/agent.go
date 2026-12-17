@@ -120,7 +120,8 @@ func New(cfg Config) (*Agent, error) {
 	}
 	reader := &activityReader{
 		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, procRoot: cfg.ProcRoot, agentUID: max(cfg.AgentUID, -1),
-		client: &http.Client{Timeout: 5 * time.Second},
+		cpuSampleWindow: defaultCPUSampleWindow,
+		client:          &http.Client{Timeout: 5 * time.Second},
 	}
 	drain := &drainer{
 		init: cfg.Init, runtimeAddr: cfg.RuntimeAddr, timeout: DrainTimeout,
@@ -175,6 +176,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
 	mux.HandleFunc("POST /v1/drain", a.platformOnly(a.drainRuntime))
+	mux.HandleFunc("POST /v1/drain-if-idle", a.platformOnly(a.drainIfIdleRuntime))
 	mux.HandleFunc("DELETE /v1/drain", a.platformOnly(a.undrainRuntime))
 	mux.HandleFunc("POST /v1/ide", a.platformOnly(a.startIDE))
 	mux.HandleFunc("POST /v1/snapshot", a.platformOnly(a.startSnapshot))
@@ -262,7 +264,12 @@ func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 				a.cfg.Logger.Warn("preview refused", "error", err)
 				return
 			}
-			defer a.trackPreview(addrPort(target))()
+			port := addrPort(target)
+			if idePort := int(a.idePort.Load()); idePort != 0 && port == idePort && a.drain.isDraining() {
+				a.cfg.Logger.Info("refusing new IDE preview connection while runtime is draining", "port", port)
+				return
+			}
+			defer a.trackPreview(port)()
 		}
 	}
 	var d net.Dialer
@@ -528,6 +535,9 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
 		return
 	}
+	if a.drain != nil {
+		a.drain.setDraining(false)
+	}
 	a.acp.Store(&acpStatuses)
 	storedCLIStatuses := cliStatuses
 	if req.PreserveCLIOverrides {
@@ -771,6 +781,7 @@ func (a *Agent) getActivity(w http.ResponseWriter, r *http.Request) {
 	if port := int(a.idePort.Load()); port != 0 {
 		act.IDEConnections = a.previewConnections(port)
 	}
+	a.activity.recordLocalWork(&act)
 	writeJSON(w, http.StatusOK, act)
 }
 
@@ -783,9 +794,16 @@ func (a *Agent) trackPreview(port int) func() {
 	a.previewMu.Unlock()
 	return func() {
 		a.previewMu.Lock()
-		defer a.previewMu.Unlock()
+		closedLastIDE := false
 		if a.previewConns[port]--; a.previewConns[port] <= 0 {
 			delete(a.previewConns, port)
+			if idePort := int(a.idePort.Load()); idePort != 0 && port == idePort {
+				closedLastIDE = true
+			}
+		}
+		a.previewMu.Unlock()
+		if closedLastIDE && a.activity != nil {
+			a.activity.noteLocalWorkEnded(time.Now().UTC())
 		}
 	}
 }

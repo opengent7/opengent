@@ -610,11 +610,17 @@ func (q *Queries) RefreshPendingRuntimeRolloutProgress(ctx context.Context, arg 
 }
 
 const refreshRuntimeRolloutProgress = `-- name: RefreshRuntimeRolloutProgress :exec
-UPDATE runtime_rollout_instances r SET status = CASE
-    WHEN r.status = 'upgrading' AND o.status = 'failed' THEN 'failed'
-    WHEN i.runtime_version_id = $3 AND
-         (r.status = 'pending' OR o.status = 'succeeded') THEN 'applied'
-    ELSE r.status END, updated_at = now()
+UPDATE runtime_rollout_instances r SET
+    status = CASE
+        WHEN r.status = 'upgrading' AND o.status = 'failed' AND o.error_code = 'IDLE_RESTART_DEFERRED' THEN 'pending'
+        WHEN r.status = 'upgrading' AND o.status = 'failed' THEN 'failed'
+        WHEN i.runtime_version_id = $3 AND
+             (r.status = 'pending' OR o.status = 'succeeded') THEN 'applied'
+        ELSE r.status END,
+    operation_id = CASE
+        WHEN r.status = 'upgrading' AND o.status = 'failed' AND o.error_code = 'IDLE_RESTART_DEFERRED' THEN NULL
+        ELSE r.operation_id END,
+    updated_at = now()
 FROM agent_instances i, operations o
 WHERE r.tenant_id = $1 AND r.rollout_id = $2 AND r.instance_id = i.id AND i.tenant_id = $1
   AND o.tenant_id = r.tenant_id AND o.id = r.operation_id

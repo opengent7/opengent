@@ -20,6 +20,7 @@ func TestK8sCredentialWarnings(t *testing.T) {
 		Reachable: true, CheckedAt: time.Now(),
 		Warnings: []k8s.CheckWarning{
 			{Code: k8s.WarningCustomImagePullSecret, Message: "the in-cluster tunnel component may not create og-registry"},
+			{Code: k8s.WarningEphemeralPodCreate, Message: "the platform service account may not create pods"},
 			{Code: "future_warning", Message: "something else"},
 		},
 	}}
@@ -32,7 +33,7 @@ func TestK8sCredentialWarnings(t *testing.T) {
 	} {
 		ctx := clientinfo.With(context.Background(), clientinfo.Info{AcceptLanguage: tc.lang})
 		got := a.k8sCredentialDTO(ctx, view).Check.Warnings
-		if len(got) != 2 {
+		if len(got) != 3 {
 			t.Fatalf("%q: warnings %+v", tc.lang, got)
 		}
 		w := got[0]
@@ -40,8 +41,13 @@ func TestK8sCredentialWarnings(t *testing.T) {
 			w.Detail == nil || *w.Detail != "the in-cluster tunnel component may not create og-registry" {
 			t.Fatalf("%q: %+v", tc.lang, w)
 		}
-		if got[1].Code != "future_warning" || got[1].Message != "something else" || got[1].Detail != nil {
-			t.Fatalf("unknown code: %+v", got[1])
+		w2 := got[1]
+		if w2.Code != k8s.WarningEphemeralPodCreate || !strings.Contains(strings.ToLower(w2.Message), strings.ToLower(tc.want)) ||
+			w2.Detail == nil || *w2.Detail != "the platform service account may not create pods" {
+			t.Fatalf("%q ephemeral warning: %+v", tc.lang, w2)
+		}
+		if got[2].Code != "future_warning" || got[2].Message != "something else" || got[2].Detail != nil {
+			t.Fatalf("unknown code: %+v", got[2])
 		}
 	}
 	empty := a.k8sCredentialDTO(context.Background(), &service.K8sCredentialView{Check: k8s.CheckResult{Reachable: true}})

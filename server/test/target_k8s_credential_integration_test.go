@@ -52,7 +52,7 @@ func TestTargetK8sCredential(t *testing.T) {
 	defer api.Close()
 	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: api.Certificate().Raw}))
 
-	c, _ := newNodeClientWith(t, func(cfg *config.Server) {
+	c, built := newNodeClientWith(t, func(cfg *config.Server) {
 		cfg.Mode = config.ModeProduction
 		cfg.Secrets.MasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 	})
@@ -74,6 +74,10 @@ func TestTargetK8sCredential(t *testing.T) {
 
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.adminA), tenantHeader(w.slugB)), http.StatusNotFound, "NOT_FOUND")
+	// 生产模式默认禁止 api_server 指向控制面本机回环地址（SSRF 防护）。
+	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", cred, bearer(w.adminA), h), http.StatusBadRequest, "ADDRESS_NOT_ALLOWED")
+	// 放开本机测试回环限制后，生产模式仍须拒绝 insecure_skip_tls_verify=true，同时允许与本地 TLS 桩完成完整探测闭环。
+	built.Targets.SetBlockLoopback(false)
 	expect(t, c.do(http.MethodPut, "/targets/"+target+"/k8s-credential", map[string]any{
 		"kind": "token", "api_server": api.URL, "token": token, "insecure_skip_tls_verify": true,
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")

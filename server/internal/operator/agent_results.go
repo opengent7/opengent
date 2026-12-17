@@ -23,6 +23,10 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, fenceSeq
 }
 
 func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr bool) {
+	a.reportOperationFull(ctx, instanceID, expectedRunOpID, fenceSeq, res, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, false)
+}
+
+func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRunOpID string, fenceSeq uint64, res *tunnelv1.OperationResult, requireDurableStopAck, crBackedStopped, wasPreempted, ambiguousStopErr, suppressMissingStatus bool) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
 	if ctx.Err() != nil {
@@ -77,13 +81,19 @@ func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expected
 		cancel()
 		switch {
 		case errors.Is(err, k8s.ErrNotFound):
-			prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
-			hasPrefetched = true
-			// 直连确认 CR 不存在升级 Ok，无 CR 背书故受保护 Stop 须先落盘 ConfigMap。
-			res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
-			crBackedStopped = false
-			ambiguousStopErr = false
-			a.clearPendingWithdrawal(instanceID, "")
+			if a.hasResidualResources(ctx, instanceID) {
+				prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateDeleting, Detail: "Deleting"}
+				hasPrefetched = true
+				crStoppingOrDeleting = true
+			} else {
+				prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
+				hasPrefetched = true
+				// 直连确认 CR 及底层资源均不存在升级 Ok，无 CR 背书故受保护 Stop 须先落盘 ConfigMap。
+				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
+				crBackedStopped = false
+				ambiguousStopErr = false
+				a.clearPendingWithdrawal(instanceID, "")
+			}
 		case err == nil && ai != nil:
 			prefetchedStatus = statusOf(ai)
 			hasPrefetched = true
@@ -157,13 +167,33 @@ func (a *Agent) reportOperationWithRun(ctx context.Context, instanceID, expected
 	var st *tunnelv1.InstanceStatus
 	switch {
 	case errors.Is(err, k8s.ErrNotFound):
-		st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
+		if suppressMissingStatus || a.hasResidualResources(statusCtx, instanceID) {
+			// Delete 未确认底层资源彻底消失，或 CR 消失后仍有残留 Pod / PVC，不得误报 StateMissing。
+			st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateDeleting, Detail: "Deleting"}
+		} else {
+			st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
+		}
 	case err != nil:
 		return
 	default:
 		st = statusOf(ai)
 	}
 	_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: st}})
+}
+
+func (a *Agent) hasResidualResources(ctx context.Context, instanceID string) bool {
+	checker, ok := a.inst.(instanceResourceChecker)
+	if !ok {
+		return false
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	has, err := checker.HasInstanceResources(checkCtx, instanceID)
+	if err != nil {
+		// 复核底层资源失败时 fail-safe 视为仍在清理，宁可重试也不误报 StateMissing。
+		return true
+	}
+	return has
 }
 
 // 明确瞄准 existing 代次且非旧尝试时，仅双方 fenceSeq 非零且倒退才判过期，防 N-1 时钟偏差误拒。

@@ -74,6 +74,17 @@ spec:
                 description: EgressProxy 是出站代理的地址：Pod 的 DNS 直接指向它（plan-execution-runtime
                   第 3 节，N1）。
                 type: string
+              ephemeral:
+                description: |-
+                  Ephemeral 为 true 时表示临时实例（D-144）：跳过 StatefulSet、PVC 与单实例 Headless Service，
+                  改为由 AgentInstance 直接管理的裸 Pod（home 与 workspace 使用带 sizeLimit 的 emptyDir）与命名空间级共享 NetworkPolicy。
+                  创建后不可变（禁止 durable 与 ephemeral 互转）。
+                type: boolean
+              hostUsers:
+                description: |-
+                  HostUsers 控制 L1（未设置 runtimeClassName）实例 Pod 是否共享宿主机用户命名空间（K8s v1.36 GA User Namespaces）。
+                  为 false 且未设置 runtimeClassName 时 Pod 设置 hostUsers: false；gVisor / Kata 等独立沙箱运行时忽略此字段。
+                type: boolean
               image:
                 description: Image 是 Runtime 镜像，必须以 digest 固定。
                 pattern: '@sha256:[0-9a-f]{64}$'
@@ -140,6 +151,10 @@ spec:
             - running
             - tenantID
             type: object
+            x-kubernetes-validations:
+            - message: spec.ephemeral is immutable
+              rule: '(has(self.ephemeral) ? self.ephemeral : false) == (has(oldSelf.ephemeral)
+                ? oldSelf.ephemeral : false)'
           status:
             description: AgentInstanceStatus 是控制器观察到的状态。
             properties:

@@ -246,11 +246,26 @@ func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
 	return c.DrainFor(ctx, "", "")
 }
 
+// ErrDrainIfIdleUnsupported 表示旧版 Runtime Agent 尚未提供 POST /v1/drain-if-idle。
+var ErrDrainIfIdleUnsupported = errors.New("runtime agent does not support conditional idle drain")
+
 // runOpID 失配报 ErrStaleRunOp；所有 holder 释放且无无条件排空时才解除。
 func (c *Client) DrainFor(ctx context.Context, holder, runOpID string) (DrainResult, error) {
-	path := drainQueryPath(holder, runOpID)
+	path := drainQueryPath("/v1/drain", holder, runOpID)
 	var out DrainResult
 	err := c.do(ctx, http.MethodPost, path, nil, &out, http.StatusOK)
+	return out, err
+}
+
+// DrainIfIdleFor 仅在实例完全无运行中任务时原子关闭排空门闸；旧版 Runtime Agent 返回 ErrDrainIfIdleUnsupported。
+func (c *Client) DrainIfIdleFor(ctx context.Context, holder, runOpID string) (DrainIfIdleResult, error) {
+	path := drainQueryPath("/v1/drain-if-idle", holder, runOpID)
+	var out DrainIfIdleResult
+	err := c.do(ctx, http.MethodPost, path, nil, &out, http.StatusOK)
+	var se *StatusError
+	if errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusMethodNotAllowed || se.Code == http.StatusNotImplemented) {
+		return DrainIfIdleResult{}, ErrDrainIfIdleUnsupported
+	}
 	return out, err
 }
 
@@ -259,10 +274,10 @@ func (c *Client) Undrain(ctx context.Context) error {
 }
 
 func (c *Client) UndrainFor(ctx context.Context, holder, runOpID string) error {
-	return c.do(ctx, http.MethodDelete, drainQueryPath(holder, runOpID), nil, nil, http.StatusNoContent)
+	return c.do(ctx, http.MethodDelete, drainQueryPath("/v1/drain", holder, runOpID), nil, nil, http.StatusNoContent)
 }
 
-func drainQueryPath(holder, runOpID string) string {
+func drainQueryPath(base, holder, runOpID string) string {
 	q := url.Values{}
 	if holder != "" {
 		q.Set("holder", holder)
@@ -271,9 +286,9 @@ func drainQueryPath(holder, runOpID string) string {
 		q.Set("run_op_id", runOpID)
 	}
 	if encoded := q.Encode(); encoded != "" {
-		return "/v1/drain?" + encoded
+		return base + "?" + encoded
 	}
-	return "/v1/drain"
+	return base
 }
 
 var ErrNoJob = errors.New("runtime agent has no such job")

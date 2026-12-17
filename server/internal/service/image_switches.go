@@ -111,8 +111,13 @@ func (s *RuntimeRolloutService) sweepWhenIdleImages(ctx context.Context, now tim
 }
 
 func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate sqlc.AgentInstance, now time.Time) error {
-	inUse := s.inUse(ctx, candidate, now)
-	return s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	permit, perr := s.prepareIdleRestart(ctx, candidate, now)
+	if perr != nil {
+		return perr
+	}
+	var attemptedOpID string
+	txErr := s.store.WithScopeTx(ctx, store.Scope{TenantID: candidate.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
 		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: candidate.TenantID, ID: candidate.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -128,16 +133,31 @@ func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate s
 		if err != nil || !ready {
 			return err
 		}
+		inUse := permit.inUse || !lifecycle.SameRuntimeRun(candidate, inst, permit.runOpID)
 		op, err := s.restartIdle(ctx, q, tx, inst, inUse, now)
 		if err != nil || op == nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := claimIdleRestartHolder(ctx, q, inst.TenantID, permit.holder, op.ID); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "applyCustomImageWhenIdle",
 			ResourceType: "instance", ResourceID: inst.ID,
 			Params: map[string]any{"operation_id": op.ID, "custom_image_id": inst.CustomImageID.String},
-		})
+		}); err != nil {
+			return err
+		}
+		attemptedOpID = op.ID
+		return nil
 	})
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return nil
+	}
+	if rerr := s.releaseUnusedIdleRestart(ctx, candidate, permit, attemptedOpID, txErr); rerr != nil && txErr == nil {
+		return rerr
+	}
+	return txErr
 }
 
 // 无可用构建时 lifecycle.ApplyPending 会保留当前镜像，此时不必打断成员重启。

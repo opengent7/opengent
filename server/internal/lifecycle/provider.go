@@ -130,7 +130,7 @@ func (n nodeEphemeralProvider) Delete(ctx context.Context, r provider.DeleteRequ
 			}
 			return err
 		}
-		if cur.ActualState == "missing" || (cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting") {
+		if cur.ActualState == "missing" || (cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting" && cur.ActualState != "deleting") {
 			return nil
 		}
 	}
@@ -163,7 +163,7 @@ func (n nodeEphemeralProvider) VerifyEphemeralAbsent(ctx context.Context, inst p
 	if cur.ActualState == "missing" {
 		return true, nil
 	}
-	if cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting" {
+	if cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting" && cur.ActualState != "deleting" {
 		return true, nil
 	}
 	return false, nil

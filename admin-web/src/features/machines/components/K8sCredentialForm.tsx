@@ -342,7 +342,7 @@ function K8sCheckStatus({ check }: K8sCheckResultProps) {
 }
 
 type Warning = components["schemas"]["K8sCredentialWarning"];
-const KNOWN_WARNINGS = ["custom_image_pull_secret"] as const;
+const KNOWN_WARNINGS = ["custom_image_pull_secret", "ephemeral_pod_create"] as const;
 type KnownWarning = (typeof KNOWN_WARNINGS)[number];
 
 function isKnownWarning(code: string): code is KnownWarning {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	admissionregistrationv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
@@ -178,5 +179,210 @@ func TestRenderRegistrySecret(t *testing.T) {
 	}
 	if len(out.StatefulSet.Spec.Template.Spec.ImagePullSecrets) != 0 {
 		t.Fatal("unexpected imagePullSecrets")
+	}
+}
+
+func TestRenderL1UserNamespacesOnlyAppliesToRunc(t *testing.T) {
+	f := false
+	for _, tc := range []struct {
+		name      string
+		ephemeral bool
+		rc        string
+		hostUsers *bool
+		wantFalse bool
+	}{
+		{"durable runc default nil", false, "", nil, false},
+		{"durable runc hostUsers=false", false, "", &f, true},
+		{"durable gvisor ignores hostUsers=false", false, "gvisor", &f, false},
+		{"durable kata ignores hostUsers=false", false, "kata-qemu", &f, false},
+		{"ephemeral runc hostUsers=false", true, "", &f, true},
+		{"ephemeral gvisor ignores hostUsers=false", true, "gvisor", &f, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ai := sample()
+			ai.Spec.Ephemeral = tc.ephemeral
+			ai.Spec.RuntimeClassName = tc.rc
+			ai.Spec.HostUsers = tc.hostUsers
+			out, err := RenderInstance(ai)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pod corev1.PodSpec
+			if tc.ephemeral {
+				pod = out.Pod.Spec
+			} else {
+				pod = out.StatefulSet.Spec.Template.Spec
+			}
+			gotFalse := pod.HostUsers != nil && !*pod.HostUsers
+			if gotFalse != tc.wantFalse {
+				t.Fatalf("pod.HostUsers = %v, want hostUsers=false: %v", pod.HostUsers, tc.wantFalse)
+			}
+		})
+	}
+}
+
+func TestRenderEphemeralInstanceUsesBarePodAndSharedNetworkPolicy(t *testing.T) {
+	ai := sample()
+	ai.Spec.Ephemeral = true
+	ai.Spec.RuntimeClassName = ""
+	ai.Spec.HostUsers = ptr(false)
+
+	out, err := RenderInstance(ai)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.PVC != nil || out.Service != nil || out.StatefulSet != nil {
+		t.Fatalf("ephemeral instance must not render PVC/Service/StatefulSet: pvc=%v svc=%v sts=%v", out.PVC, out.Service, out.StatefulSet)
+	}
+	if out.Pod == nil || out.NetworkPolicy == nil {
+		t.Fatalf("ephemeral instance must render Pod and shared NetworkPolicy: pod=%v np=%v", out.Pod, out.NetworkPolicy)
+	}
+	if out.Pod.Name != "ins-01m53qq6ecc85a2rp0000000cc-0" {
+		t.Fatalf("ephemeral pod name = %q", out.Pod.Name)
+	}
+	if out.Pod.Labels[LabelComponent] != ComponentEphemeralInstance || out.Pod.Labels[LabelInstance] != instance {
+		t.Fatalf("ephemeral pod labels = %v", out.Pod.Labels)
+	}
+	if out.Pod.Annotations[AnnotationPodSpecHash] == "" {
+		t.Fatal("ephemeral pod must carry deterministic spec hash annotation")
+	}
+	if out.Pod.Annotations[AnnotationPodAttempt] != ai.Spec.AttemptID {
+		t.Fatalf("ephemeral pod attempt annotation = %q, want %q", out.Pod.Annotations[AnnotationPodAttempt], ai.Spec.AttemptID)
+	}
+	rtRes := out.Pod.Spec.Containers[0].Resources
+	if rtRes.Limits.StorageEphemeral().Value() != ai.Spec.Resources.DiskBytes ||
+		rtRes.Requests.StorageEphemeral().Value() != ai.Spec.Resources.DiskBytes {
+		t.Fatalf("ephemeral runtime container ephemeral-storage req/lim = (%v, %v), want %d",
+			rtRes.Requests.StorageEphemeral(), rtRes.Limits.StorageEphemeral(), ai.Spec.Resources.DiskBytes)
+	}
+	// Every initContainer must declare cpu/memory limits <= runtime container so ResourceQuota admission never rejects the Pod.
+	for _, ic := range out.Pod.Spec.InitContainers {
+		if ic.Resources.Limits.Cpu().IsZero() || ic.Resources.Limits.Memory().IsZero() ||
+			ic.Resources.Limits.Cpu().MilliValue() > rtRes.Limits.Cpu().MilliValue() ||
+			ic.Resources.Limits.Memory().Value() > rtRes.Limits.Memory().Value() {
+			t.Fatalf("initContainer %q resources %+v must declare bounded cpu/memory limits <= runtime (%+v)", ic.Name, ic.Resources, rtRes)
+		}
+	}
+	if out.Pod.Spec.RestartPolicy != corev1.RestartPolicyAlways {
+		t.Fatalf("restart policy = %q, want Always", out.Pod.Spec.RestartPolicy)
+	}
+	if out.Pod.Spec.HostUsers == nil || *out.Pod.Spec.HostUsers {
+		t.Fatalf("ephemeral L1 pod hostUsers = %v, want false", out.Pod.Spec.HostUsers)
+	}
+	// Verify home/workspace use disk-bounded emptyDir without subPath (Kata block-plain safe).
+	vols := map[string]corev1.Volume{}
+	for _, v := range out.Pod.Spec.Volumes {
+		vols[v.Name] = v
+	}
+	for _, name := range []string{"home", "workspace"} {
+		v, ok := vols[name]
+		if !ok || v.EmptyDir == nil || v.EmptyDir.SizeLimit == nil || v.EmptyDir.SizeLimit.Value() != ai.Spec.Resources.DiskBytes {
+			t.Fatalf("ephemeral volume %q = %+v, want disk-bounded emptyDir", name, v)
+		}
+	}
+	for _, m := range out.Pod.Spec.Containers[0].VolumeMounts {
+		if (m.Name == "home" || m.Name == "workspace") && m.SubPath != "" {
+			t.Fatalf("ephemeral volume mount %+v must not use subPath", m)
+		}
+	}
+	if out.NetworkPolicy.Name != EphemeralNetworkPolicyName ||
+		out.NetworkPolicy.Spec.PodSelector.MatchLabels[LabelComponent] != ComponentEphemeralInstance ||
+		out.NetworkPolicy.Spec.PodSelector.MatchLabels[LabelManagedBy] != ManagedBy {
+		t.Fatalf("ephemeral shared NetworkPolicy = %+v", out.NetworkPolicy)
+	}
+	// Spec hash changes when image changes.
+	ai2 := ai.DeepCopy()
+	ai2.Spec.Image = "registry.example/opengent/runtime@sha256:" + strings.Repeat("b", 64)
+	out2, err := RenderInstance(ai2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out2.Pod.Annotations[AnnotationPodSpecHash] == out.Pod.Annotations[AnnotationPodSpecHash] {
+		t.Fatal("pod spec hash did not change after image update")
+	}
+}
+
+func TestAdmissionPoliciesManifestAndRenderedPods(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "k8s", "admission-policies.yaml"))
+	if err != nil {
+		t.Fatalf("read admission-policies.yaml: %v", err)
+	}
+	policies := map[string]admissionregistrationv1.ValidatingAdmissionPolicy{}
+	bindings := map[string]admissionregistrationv1.ValidatingAdmissionPolicyBinding{}
+	for _, doc := range strings.Split(string(raw), "\n---\n") {
+		trimmed := strings.TrimSpace(doc)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") && !strings.Contains(trimmed, "apiVersion:") {
+			continue
+		}
+		var hdr struct {
+			Kind string `json:"kind"`
+		}
+		if err := yaml.Unmarshal([]byte(trimmed), &hdr); err != nil {
+			t.Fatalf("parse YAML header: %v\n%s", err, trimmed)
+		}
+		switch hdr.Kind {
+		case "ValidatingAdmissionPolicy":
+			var p admissionregistrationv1.ValidatingAdmissionPolicy
+			if err := yaml.Unmarshal([]byte(trimmed), &p); err != nil {
+				t.Fatalf("unmarshal ValidatingAdmissionPolicy: %v", err)
+			}
+			policies[p.Name] = p
+		case "ValidatingAdmissionPolicyBinding":
+			var b admissionregistrationv1.ValidatingAdmissionPolicyBinding
+			if err := yaml.Unmarshal([]byte(trimmed), &b); err != nil {
+				t.Fatalf("unmarshal ValidatingAdmissionPolicyBinding: %v", err)
+			}
+			bindings[b.Name] = b
+		}
+	}
+	for _, name := range []string{"opengent-instance-guardrails", "opengent-scope"} {
+		p, ok := policies[name]
+		if !ok {
+			t.Fatalf("missing ValidatingAdmissionPolicy %q", name)
+		}
+		if p.Spec.FailurePolicy == nil || *p.Spec.FailurePolicy != admissionregistrationv1.Fail {
+			t.Fatalf("policy %q failurePolicy = %v, want Fail", name, p.Spec.FailurePolicy)
+		}
+		if len(p.Spec.Validations) == 0 {
+			t.Fatalf("policy %q has no validations", name)
+		}
+		b, ok := bindings[name]
+		if !ok || b.Spec.PolicyName != name || len(b.Spec.ValidationActions) == 0 || b.Spec.ValidationActions[0] != admissionregistrationv1.Deny {
+			t.Fatalf("binding %q = %+v, want Deny bound to %q", name, b, name)
+		}
+	}
+	// Verify both durable and ephemeral rendered Pods satisfy every instance-guardrails invariant.
+	for _, ephemeral := range []bool{false, true} {
+		ai := sample()
+		ai.Spec.Ephemeral = ephemeral
+		out, err := RenderInstance(ai)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var spec corev1.PodSpec
+		if ephemeral {
+			spec = out.Pod.Spec
+		} else {
+			spec = out.StatefulSet.Spec.Template.Spec
+		}
+		if spec.HostNetwork || spec.HostPID || spec.HostIPC {
+			t.Fatalf("ephemeral=%v pod must not use host namespaces", ephemeral)
+		}
+		if spec.AutomountServiceAccountToken == nil || *spec.AutomountServiceAccountToken {
+			t.Fatalf("ephemeral=%v pod must set automountServiceAccountToken=false", ephemeral)
+		}
+		for _, v := range spec.Volumes {
+			if v.HostPath != nil {
+				t.Fatalf("ephemeral=%v pod must not mount hostPath: %+v", ephemeral, v)
+			}
+		}
+		for _, c := range append(append([]corev1.Container{}, spec.InitContainers...), spec.Containers...) {
+			sc := c.SecurityContext
+			if sc == nil || (sc.Privileged != nil && *sc.Privileged) ||
+				sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation ||
+				sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+				t.Fatalf("ephemeral=%v container %q violates guardrails: %+v", ephemeral, c.Name, sc)
+			}
+		}
 	}
 }

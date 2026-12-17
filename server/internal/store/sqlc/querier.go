@@ -79,6 +79,7 @@ type Querier interface {
 	ClearInstanceCapabilityPlatformRestarted(ctx context.Context, arg ClearInstanceCapabilityPlatformRestartedParams) error
 	ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error
 	ClearInstanceEgressWarning(ctx context.Context, arg ClearInstanceEgressWarningParams) error
+	ClearInstanceModelPlatformRestarted(ctx context.Context, arg ClearInstanceModelPlatformRestartedParams) error
 	ClearInstanceModelRestartRequired(ctx context.Context, arg ClearInstanceModelRestartRequiredParams) error
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
 	ClearInstanceRebuildWarning(ctx context.Context, arg ClearInstanceRebuildWarningParams) error
@@ -759,7 +760,7 @@ type Querier interface {
 	// scope: platform 回收任务扫描到期的归档实例。
 	ListExpiredArchives(ctx context.Context, now pgtype.Timestamptz) ([]AgentInstance, error)
 	ListGrantedPoolTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
-	// scope: platform 空闲休眠任务扫描候选实例。
+	// scope: platform 空闲休眠任务扫描候选持久实例（排除短生命周期 ephemeral 实例）。
 	ListIdleCandidates(ctx context.Context, arg ListIdleCandidatesParams) ([]AgentInstance, error)
 	ListImageBuildLogs(ctx context.Context, arg ListImageBuildLogsParams) ([]ListImageBuildLogsRow, error)
 	// scope: platform 构建派发任务跨租户扫描在线的构建机节点与集群。

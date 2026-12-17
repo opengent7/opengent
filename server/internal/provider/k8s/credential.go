@@ -322,6 +322,11 @@ var platformCheckRules = []rule{
 	{group: "authorization.k8s.io", resources: []string{"subjectaccessreviews"}, verbs: []string{"create"}},
 }
 
+// 仅写入 RBAC 清单而不计入 RequiredPermissions：供轻量临时实例（ephemeral）直接创建裸 Pod，避免旧清单集群健康检查失败。
+var platformEphemeralPodRules = []rule{
+	{resources: []string{"pods"}, verbs: []string{"create"}},
+}
+
 var egressNamespaceRules = []rule{
 	{resources: []string{"configmaps"}, verbs: []string{"get", "list", "watch"}},
 	{resources: []string{"services"}, verbs: []string{"get"}},
@@ -360,7 +365,10 @@ type CheckWarning struct {
 	Message string `json:"message"`
 }
 
-const WarningCustomImagePullSecret = "custom_image_pull_secret" //nolint:gosec // 告警代码，不是凭据
+const (
+	WarningCustomImagePullSecret = "custom_image_pull_secret" //nolint:gosec // 告警代码，不是凭据
+	WarningEphemeralPodCreate    = "ephemeral_pod_create"
+)
 
 func (r CheckResult) WarningCodes() []string {
 	out := make([]string, 0, len(r.Warnings))
@@ -465,6 +473,9 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	if w := checkTunnelRegistrySecret(ctx, cs); w != nil {
 		res.Warnings = append(res.Warnings, *w)
 	}
+	if w := checkEphemeralPodCreate(ctx, cs); w != nil {
+		res.Warnings = append(res.Warnings, *w)
+	}
 	if scs, err := cs.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
 		for _, sc := range scs.Items {
 			res.StorageClasses = append(res.StorageClasses, sc.Name)
@@ -515,6 +526,28 @@ func checkTunnelRegistrySecret(ctx context.Context, cs kubernetes.Interface) *Ch
 	return nil
 }
 
+// 核对平台账号集群级 pods create 权限（轻量临时实例裸 Pod 所需）；缺失仅产生非阻塞告警，不影响持久实例与集群就绪状态。
+func checkEphemeralPodCreate(ctx context.Context, cs kubernetes.Interface) *CheckWarning {
+	const fix = "re-apply the RBAC manifest of this cluster (kubectl apply -f); until then ephemeral instances " +
+		"using bare pods cannot start on this cluster, durable instances are not affected"
+	review, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
+		Spec: authorizationv1.SelfSubjectAccessReviewSpec{
+			ResourceAttributes: &authorizationv1.ResourceAttributes{Resource: "pods", Verb: "create"},
+		},
+	}, metav1.CreateOptions{})
+	switch {
+	case err != nil:
+		cat := sanitizeK8sErrorCategory(err)
+		if cat == "" {
+			cat = "request failed"
+		}
+		return &CheckWarning{Code: WarningEphemeralPodCreate, Message: "checking the pods create permission for ephemeral instances failed (" + cat + "): " + fix}
+	case !review.Status.Allowed:
+		return &CheckWarning{Code: WarningEphemeralPodCreate, Message: "the platform service account may not create pods in instance namespaces for ephemeral instances: " + fix}
+	}
+	return nil
+}
+
 func resourceAttributes(p Permission) *authorizationv1.ResourceAttributes {
 	res, sub, _ := strings.Cut(p.Resource, "/")
 	return &authorizationv1.ResourceAttributes{Group: p.Group, Resource: res, Subresource: sub, Verb: p.Verb, Namespace: p.Namespace}
@@ -558,7 +591,7 @@ metadata:
     kubernetes.io/service-account.name: opengent-platform
 type: kubernetes.io/service-account-token
 `)
-	writeRoleSet(&b, "opengent-platform", slices.Concat(requiredRules, platformCheckRules, platformBuildRules), true)
+	writeRoleSet(&b, "opengent-platform", slices.Concat(requiredRules, platformCheckRules, platformEphemeralPodRules, platformBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + TunnelServiceAccount + "\n  namespace: " + SystemNamespace + "\n")
 	writeRoleSet(&b, TunnelServiceAccount, slices.Concat(tunnelClusterRules, withNamespace(tunnelNamespaceRules), tunnelBuildRules), true)
 	b.WriteString("---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + EgressServiceAccount + "\n  namespace: " + SystemNamespace + "\n")

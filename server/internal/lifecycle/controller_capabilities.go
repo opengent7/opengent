@@ -637,7 +637,7 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 			}
 		}
 		state := domain.InstanceState(cur.State)
-		if (state != domain.StateRunning && state != domain.StateRestarting && state != domain.StateFailed) ||
+		if (state != domain.StateRunning && state != domain.StateRestarting && state != domain.StateHibernating && state != domain.StateSnapshotting && state != domain.StateFailed) ||
 			(!strings.HasPrefix(runOpID, oginit.BootRunPrefix) && runtimeRunOpID(cur) != runOpID) {
 			return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
 		}
@@ -917,13 +917,40 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 	}); err != nil || mode == domain.ModelRestartOnNextStart {
 		return err
 	}
-	inUse := false
-	if mode == domain.ModelRestartIdleRestart && domain.ModelPlatformRestartAllowed(timePtr(inst.ModelPlatformRestartedAt), timeNow()) {
-		// 网络调用，不在持有行锁的事务中进行
-		a, err := c.Activity(ctx, inst)
-		inUse = ActivityInUse(a, err)
+	inUse := true
+	var (
+		holder  string
+		runOpID string
+	)
+	now := timeNow()
+	if mode == domain.ModelRestartIdleRestart &&
+		domain.ModelPlatformRestartAllowed(timePtr(inst.ModelPlatformRestartedAt), now) &&
+		IdleCandidate(inst, now) {
+		// 网络调用，不在持有行锁的事务中进行；先探测活跃度，仅空闲时再条件排空锁定空闲态防检查后新任务启动。
+		act, actErr := c.Activity(ctx, inst)
+		recentWork := actErr == nil && act.LastWorkEndedAt != nil &&
+			now.Sub(clampActivityTime(act.LastWorkEndedAt.UTC(), now)) < domain.ScheduledSnapshotIdle
+		if !ActivityInUse(act, actErr) && !recentWork {
+			drainRes, derr := c.AcquireIdleRestartDrain(ctx, inst, "model")
+			if derr != nil {
+				return derr
+			}
+			postRecentWork := drainRes.Activity.LastWorkEndedAt != nil &&
+				now.Sub(clampActivityTime(drainRes.Activity.LastWorkEndedAt.UTC(), now)) < domain.ScheduledSnapshotIdle
+			if !drainRes.Drained || ActivityInUse(drainRes.Activity, nil) || postRecentWork {
+				if drainRes.Holder != "" {
+					_ = c.ReleaseIdleDrain(ctx, inst, drainRes.Holder, drainRes.RunOpID, "", nil)
+				}
+			} else {
+				holder = drainRes.Holder
+				runOpID = drainRes.RunOpID
+				inUse = false
+			}
+		}
 	}
-	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+	var attemptedOpID string
+	txErr := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -962,23 +989,49 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 					"code": WarningModelRestartRequired, "message": ModelRestartRequiredMessage, "reason": "restart_limit",
 				})
 			}
-			if inUse {
+			if inUse || !SameRuntimeRun(inst, cur, runOpID) {
 				return nil
 			}
 			op, err := RestartIfIdle(ctx, q, tx, c.queue, cur, timeNow())
 			if err != nil || op == nil {
 				return err
 			}
+			if holder != "" {
+				claimed, cerr := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+					TenantID:    cur.TenantID,
+					Holder:      holder,
+					RestartOpID: op.ID,
+				})
+				if cerr != nil {
+					return cerr
+				}
+				if claimed != 1 {
+					return errIdleDrainHolderLost
+				}
+			}
 			if err := q.RecordInstanceModelPlatformRestart(ctx, sqlc.RecordInstanceModelPlatformRestartParams{TenantID: cur.TenantID, ID: cur.ID}); err != nil {
 				return err
 			}
-			return c.o.Audit.Record(ctx, q, audit.Entry{
+			if err := c.o.Audit.Record(ctx, q, audit.Entry{
 				TenantID: cur.TenantID, ActorType: audit.ActorSystem, ActorID: "lifecycle", Action: "restartInstanceForModelChange",
 				ResourceType: "instance", ResourceID: cur.ID, Params: map[string]any{"operation_id": op.ID},
-			})
+			}); err != nil {
+				return err
+			}
+			attemptedOpID = op.ID
+			return nil
 		}
 		return nil
 	})
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return nil
+	}
+	if holder != "" && (txErr != nil || attemptedOpID == "") {
+		if rerr := c.ReleaseIdleDrain(ctx, inst, holder, runOpID, attemptedOpID, txErr); rerr != nil && txErr == nil {
+			return rerr
+		}
+	}
+	return txErr
 }
 
 func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.AgentInstance, removed []string) error {

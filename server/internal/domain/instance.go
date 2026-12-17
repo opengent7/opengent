@@ -182,7 +182,7 @@ func CheckAction(s InstanceState, a InstanceAction, admin bool) error {
 	return ErrInvalidState
 }
 
-// 仅含常规边；等待容量取消的受限回退边见 CanTransitionOnCancel，不可向常规 Complete 开放。
+// 仅含常规边；等待容量取消与条件排空回退的受限边分别见 CanTransitionOnCancel / CanTransitionOnAbort，不可向常规 Complete 开放。
 var instanceTransitions = map[InstanceState][]InstanceState{
 	StatePending:       {StateProvisioning, StateFailed},
 	StateProvisioning:  {StateStarting, StateFailed},
@@ -216,6 +216,15 @@ func CanTransitionOnCancel(from, to InstanceState) bool {
 		return to == StateStopped
 	case StateWaking:
 		return to == StateHibernated || to == StateStopped
+	}
+	return false
+}
+
+// CanTransitionOnAbort 允许空闲休眠或自动重启在停机前条件排空复核失败时安全回退至 running。
+func CanTransitionOnAbort(from, to InstanceState) bool {
+	switch from {
+	case StateHibernating, StateRestarting, StateSnapshotting:
+		return to == StateRunning
 	}
 	return false
 }

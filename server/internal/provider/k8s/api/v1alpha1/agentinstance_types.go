@@ -22,6 +22,7 @@ type AgentInstance struct {
 }
 
 // AgentInstanceSpec 是实例的期望状态。
+// +kubebuilder:validation:XValidation:rule="(has(self.ephemeral) ? self.ephemeral : false) == (has(oldSelf.ephemeral) ? oldSelf.ephemeral : false)",message="spec.ephemeral is immutable"
 type AgentInstanceSpec struct {
 	// InstanceID、TenantID、ProjectID 是平台中的 ID（带类型前缀）。
 	// +kubebuilder:validation:Pattern=`^ins_[0-9a-z]{26}$`
@@ -68,6 +69,15 @@ type AgentInstanceSpec struct {
 	// 凭据本身不写入 AgentInstance。
 	// +optional
 	ImagePullSecret string `json:"imagePullSecret,omitempty"`
+	// Ephemeral 为 true 时表示临时实例（D-144）：跳过 StatefulSet、PVC 与单实例 Headless Service，
+	// 改为由 AgentInstance 直接管理的裸 Pod（home 与 workspace 使用带 sizeLimit 的 emptyDir）与命名空间级共享 NetworkPolicy。
+	// 创建后不可变（禁止 durable 与 ephemeral 互转）。
+	// +optional
+	Ephemeral bool `json:"ephemeral,omitempty"`
+	// HostUsers 控制 L1（未设置 runtimeClassName）实例 Pod 是否共享宿主机用户命名空间（K8s v1.36 GA User Namespaces）。
+	// 为 false 且未设置 runtimeClassName 时 Pod 设置 hostUsers: false；gVisor / Kata 等独立沙箱运行时忽略此字段。
+	// +optional
+	HostUsers *bool `json:"hostUsers,omitempty"`
 }
 
 // InstanceResources 是实例的资源上限。

@@ -1,0 +1,140 @@
+{{- if .Values.admissionPolicies.enabled }}
+{{- $allowedSystemNS := list .Release.Namespace }}
+{{- if .Values.builds.enabled }}
+{{- $allowedSystemNS = append $allowedSystemNS "opengent-builds" }}
+{{- end }}
+{{- $operatorSA := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "opengent-operator.name" .) }}
+{{- $platformSA := printf "system:serviceaccount:%s:opengent-platform" .Release.Namespace }}
+{{- $tunnelSA := printf "system:serviceaccount:%s:opengent-tunnel" .Release.Namespace }}
+# 实例命名空间与 OpenGent SA 安全准入护栏（Helm 托管版，需 K8s ≥ 1.30；与 deploy/k8s/admission-policies*.yaml 三选一安装）。
+# 对象名为 opengent-operator-*，不会与独立清单 opengent-* 或静态清单 *.static.k8s.io 冲突。
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "opengent-operator.name" . }}-instance-guardrails
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: admission-policy
+spec:
+  failurePolicy: Fail
+  matchConditions:
+    - name: is-instance-namespace
+      expression: "request.namespace.startsWith('og-')"
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+  validations:
+    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+      message: "OpenGent instance pods must not use hostNetwork"
+    - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+      message: "OpenGent instance pods must not use hostPID"
+    - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+      message: "OpenGent instance pods must not use hostIPC"
+    - expression: "has(object.spec.automountServiceAccountToken) && object.spec.automountServiceAccountToken == false"
+      message: "OpenGent instance pods must set automountServiceAccountToken=false"
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+      message: "OpenGent instance pods must not mount hostPath volumes"
+    - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s, !has(s.serviceAccountToken)))"
+      message: "OpenGent instance pods must not project serviceAccountToken volumes"
+    - expression: "!has(object.spec.securityContext) || !has(object.spec.securityContext.seccompProfile) || object.spec.securityContext.seccompProfile.type != 'Unconfined'"
+      message: "OpenGent instance pods must not use Unconfined seccompProfile"
+    - expression: "object.spec.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged)) && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged) || !c.securityContext.privileged))"
+      message: "OpenGent instance pods must not run privileged containers"
+    - expression: "object.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.securityContext) && has(c.securityContext.allowPrivilegeEscalation) && c.securityContext.allowPrivilegeEscalation == false)) && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.allowPrivilegeEscalation) || c.securityContext.allowPrivilegeEscalation == false))"
+      message: "OpenGent instance containers must set allowPrivilegeEscalation=false"
+    - expression: "object.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.securityContext) && has(c.securityContext.readOnlyRootFilesystem) && c.securityContext.readOnlyRootFilesystem == true))"
+      message: "OpenGent instance containers must set readOnlyRootFilesystem=true"
+    - expression: "object.spec.containers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)))"
+      message: "OpenGent instance containers must not use hostPort"
+    - expression: "object.spec.containers.all(c, !has(c.securityContext) || ((!has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type != 'Unconfined') && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default'))) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, !has(c.securityContext) || ((!has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type != 'Unconfined') && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default')))) && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || ((!has(c.securityContext.seccompProfile) || c.securityContext.seccompProfile.type != 'Unconfined') && (!has(c.securityContext.procMount) || c.securityContext.procMount == 'Default'))))"
+      message: "OpenGent instance containers must not use Unconfined seccompProfile or Unmasked procMount"
+    - expression: "object.spec.containers.all(c, has(c.securityContext) && has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && ('ALL' in c.securityContext.capabilities.drop) && (!has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add.all(cap, cap in ['SETUID', 'SETGID', 'CHOWN', 'FOWNER']))) && (!has(object.spec.initContainers) || object.spec.initContainers.all(c, has(c.securityContext) && has(c.securityContext.capabilities) && has(c.securityContext.capabilities.drop) && ('ALL' in c.securityContext.capabilities.drop) && (!has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add.all(cap, cap in ['SETUID', 'SETGID', 'CHOWN', 'FOWNER'])))) && (!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, !has(c.securityContext) || !has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) || c.securityContext.capabilities.add.all(cap, cap in ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD', 'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT'])))"
+      message: "OpenGent instance containers must drop ALL capabilities and only add allowed capabilities"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "opengent-operator.name" . }}-instance-guardrails
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: admission-policy
+spec:
+  policyName: {{ include "opengent-operator.name" . }}-instance-guardrails
+  validationActions:
+    {{- toYaml (.Values.admissionPolicies.validationActions | default (list "Deny")) | nindent 4 }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "opengent-operator.name" . }}-scope
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: admission-policy
+spec:
+  failurePolicy: Fail
+  matchConditions:
+    - name: is-opengent-service-account
+      expression: "request.userInfo.username in [{{ $operatorSA | squote }}, {{ $platformSA | squote }}, {{ $tunnelSA | squote }}]"
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources:
+          - namespaces
+          - secrets
+          - pods
+          - pods/ephemeralcontainers
+          - services
+          - persistentvolumeclaims
+          - resourcequotas
+          - configmaps
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources:
+          - statefulsets
+          - deployments
+          - daemonsets
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources:
+          - networkpolicies
+      - apiGroups: ["opengent.io"]
+        apiVersions: ["v1alpha1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources:
+          - agentinstances
+          - imagebuilds
+  validations:
+    - expression: "request.resource.resource != 'namespaces' || (object != null ? object.metadata.name : oldObject.metadata.name).startsWith('og-') || (object != null ? object.metadata.name : oldObject.metadata.name) in [{{- range $i, $ns := $allowedSystemNS }}{{ if $i }}, {{ end }}{{ $ns | squote }}{{- end }}]"
+      message: "OpenGent service accounts may only manage og-* and configured OpenGent system namespaces"
+    - expression: "request.resource.resource == 'namespaces' || request.namespace.startsWith('og-') || request.namespace in [{{- range $i, $ns := $allowedSystemNS }}{{ if $i }}, {{ end }}{{ $ns | squote }}{{- end }}]"
+      message: "OpenGent service accounts may only modify resources inside og-* and configured OpenGent system namespaces"
+    - expression: "request.resource.resource != 'secrets' || !request.namespace.startsWith('og-') || (object != null ? object.metadata.name : oldObject.metadata.name) == 'og-registry' || (object != null ? object.metadata.name : oldObject.metadata.name).endsWith('-bootstrap')"
+      message: "OpenGent service accounts may only write og-registry or *-bootstrap secrets inside instance namespaces"
+    - expression: "request.resource.resource != 'namespaces' || request.operation != 'CREATE' || !object.metadata.name.startsWith('og-') || (has(object.metadata.labels) && ('app.kubernetes.io/managed-by' in object.metadata.labels) && object.metadata.labels['app.kubernetes.io/managed-by'] == 'opengent' && ('opengent.io/tenant-id' in object.metadata.labels) && ('opengent.io/project-id' in object.metadata.labels) && ('pod-security.kubernetes.io/enforce' in object.metadata.labels) && object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'baseline')"
+      message: "OpenGent instance namespaces must be created with managed-by, tenant-id, project-id, and pod-security.kubernetes.io/enforce=baseline labels"
+    - expression: "request.resource.resource != 'namespaces' || request.operation != 'UPDATE' || !object.metadata.name.startsWith('og-') || (has(object.metadata.labels) && ('app.kubernetes.io/managed-by' in object.metadata.labels) && object.metadata.labels['app.kubernetes.io/managed-by'] == 'opengent' && ('pod-security.kubernetes.io/enforce' in object.metadata.labels) && object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'baseline' && (!has(oldObject.metadata.labels) || (['app.kubernetes.io/managed-by', 'opengent.io/tenant-id', 'opengent.io/project-id'].all(k, !(k in oldObject.metadata.labels) || ((k in object.metadata.labels) && object.metadata.labels[k] == oldObject.metadata.labels[k])) && oldObject.metadata.labels.all(k, !k.startsWith('pod-security.kubernetes.io/') || ((k in object.metadata.labels) && object.metadata.labels[k] == oldObject.metadata.labels[k])))) && object.metadata.labels.all(k, !k.startsWith('pod-security.kubernetes.io/') || (has(oldObject.metadata.labels) && (k in oldObject.metadata.labels) && object.metadata.labels[k] == oldObject.metadata.labels[k]) || (k == 'pod-security.kubernetes.io/enforce' && object.metadata.labels[k] == 'baseline')))"
+      message: "OpenGent service accounts must not tamper with managed-by, tenant-id, project-id, or pod-security.kubernetes.io/* labels on og-* namespaces"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "opengent-operator.name" . }}-scope
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+    app.kubernetes.io/component: admission-policy
+spec:
+  policyName: {{ include "opengent-operator.name" . }}-scope
+  validationActions:
+    {{- toYaml (.Values.admissionPolicies.validationActions | default (list "Deny")) | nindent 4 }}
+{{- end }}

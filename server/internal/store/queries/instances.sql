@@ -375,6 +375,7 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2, phase_att
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND status IN ('pending', 'running')
 RETURNING *;
 
 -- name: BeginOperationCommand :one
@@ -389,6 +390,7 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND status IN ('pending', 'running')
 RETURNING *;
 
 -- name: SetInstanceLastEnsureOpID :exec
@@ -442,6 +444,7 @@ SET phase = 'stop', status = 'running', worker_version = 2, phase_attempts = 0,
     node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+  AND status IN ('pending', 'running')
 RETURNING *;
 
 -- name: SetOperationWaiting :exec
@@ -538,9 +541,10 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
   AND (last_active_at IS NULL OR last_active_at < sqlc.arg('at'));
 
 -- name: ListIdleCandidates :many
--- scope: platform 空闲休眠任务扫描候选实例。
+-- scope: platform 空闲休眠任务扫描候选持久实例（排除短生命周期 ephemeral 实例）。
 SELECT * FROM agent_instances
 WHERE state = 'running'
+  AND data_class = 'durable'
   AND GREATEST(coalesce(last_active_at, '-infinity'), state_changed_at, coalesce(keep_awake_until, '-infinity')) < sqlc.arg('cutoff')
 AND (sqlc.narg('after_state_changed_at')::timestamptz IS NULL
        OR (state_changed_at, id) > (sqlc.narg('after_state_changed_at'), sqlc.arg('after_id')::text))

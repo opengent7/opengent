@@ -47,6 +47,10 @@ type fakeInstances struct {
 	last           k8s.EnsureSpec
 	waiting        string
 	stopErr        error
+	waitGoneErr    error
+	residualIDs    []string
+	residualErr    error
+	hasResources   map[string]bool
 	withdrawHook   func(ctx context.Context, id, expectedAttempt, resourceVersion, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error)
 	findDirectHook func(ctx context.Context, id string) (*v1alpha1.AgentInstance, error)
 	waitHook       func(ctx context.Context, id, attempt string, progress func(*v1alpha1.AgentInstance)) (k8s.Result, error)
@@ -181,7 +185,26 @@ func (f *fakeInstances) WaitStopped(ctx context.Context, id, attempt string) (k8
 	return f.WaitResult(ctx, id, attempt, nil)
 }
 
-func (f *fakeInstances) WaitGone(context.Context, string) error { return nil }
+func (f *fakeInstances) WaitGone(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.waitGoneErr
+}
+
+func (f *fakeInstances) ListResidualInstanceIDs(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.residualErr != nil {
+		return nil, f.residualErr
+	}
+	return append([]string(nil), f.residualIDs...), nil
+}
+
+func (f *fakeInstances) HasInstanceResources(_ context.Context, id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.hasResources[id], nil
+}
 
 func (f *fakeInstances) Find(_ context.Context, id string) (*v1alpha1.AgentInstance, error) {
 	f.mu.Lock()
@@ -617,8 +640,80 @@ func TestHeartbeatAndReconcile(t *testing.T) {
 	for _, s := range a.Reconcile(context.Background()).GetInstances() {
 		states[s.GetInstanceId()] = s.GetState()
 	}
-	if len(states) != 2 || states["a"] != StateRunning || states["b"] != StateStopped {
-		t.Fatalf("reconcile: %v (instances being deleted must be left out)", states)
+	if len(states) != 3 || states["a"] != StateRunning || states["b"] != StateStopped || states["c"] != StateDeleting {
+		t.Fatalf("reconcile: %v (instances being deleted must report StateDeleting to prevent premature D-144 purged)", states)
+	}
+}
+
+func TestDeleteFailureWithMissingCRReportsDeletingInsteadOfMissing(t *testing.T) {
+	f := newFake()
+	f.waitGoneErr = context.DeadlineExceeded
+	a, r := newAgent(f)
+	res, st := run(t, a, r, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{
+		Delete: &tunnelv1.DeleteInstance{OperationId: "op_del_fail.1", InstanceId: instID},
+	}})
+	if res.GetOk() {
+		t.Fatalf("expected failed delete result when WaitGone times out, got %+v", res)
+	}
+	if st == nil || st.GetState() != StateDeleting {
+		t.Fatalf("failed delete with missing CR must report StateDeleting (not StateMissing), got %+v", st)
+	}
+}
+
+func TestReconcileReportsResidualPodsAndEphemeralAttemptGeneration(t *testing.T) {
+	f := newFake()
+	a, r := newAgent(f)
+	// Ephemeral CR with new AttemptID whose Status still reflects previous attempt must NOT be reported Running.
+	f.items["eph"] = &v1alpha1.AgentInstance{
+		Spec: v1alpha1.AgentInstanceSpec{
+			InstanceID: "eph", Running: true, Ephemeral: true, AttemptID: "op_2.1",
+			Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 1 << 30},
+		},
+		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_1.1"},
+	}
+	// Orphan Pod whose CR already vanished must still be reported StateDeleting by Reconcile.
+	f.residualIDs = []string{"orphan_pod_inst"}
+	if hb := a.Heartbeat(); hb.GetRunningInstances() != 0 || hb.GetUsed().GetCpuMillis() != 0 {
+		t.Fatalf("unsettled ephemeral new attempt must not count as running in Heartbeat: %+v", hb)
+	}
+	states := map[string]string{}
+	for _, s := range a.Reconcile(context.Background()).GetInstances() {
+		states[s.GetInstanceId()] = s.GetState()
+	}
+	if states["eph"] == StateRunning {
+		t.Fatalf("unsettled ephemeral new attempt must not report StateRunning: %v", states)
+	}
+	if states["orphan_pod_inst"] != StateDeleting {
+		t.Fatalf("residual pod after CR vanished must report StateDeleting, got %v", states)
+	}
+
+	// Once ephemeral status catches up to AttemptID, Heartbeat and Reconcile both report Running.
+	f.items["eph"].Status.ObservedAttemptID = "op_2.1"
+	if hb := a.Heartbeat(); hb.GetRunningInstances() != 1 || hb.GetUsed().GetCpuMillis() != 1000 {
+		t.Fatalf("settled ephemeral attempt should count in Heartbeat: %+v", hb)
+	}
+	for _, s := range a.Reconcile(context.Background()).GetInstances() {
+		states[s.GetInstanceId()] = s.GetState()
+	}
+	if states["eph"] != StateRunning {
+		t.Fatalf("settled ephemeral attempt must report StateRunning, got %v", states)
+	}
+
+	// Residual resource check error aborts ReconcileReport instead of sending partial report.
+	f.residualErr = errors.New("cache error")
+	if rep := a.Reconcile(context.Background()); rep != nil {
+		t.Fatalf("Reconcile must return nil on residual resource list error, got %+v", rep)
+	}
+
+	// Non-delete operation seeing CR 404 while residual Pod still exists must emit StateDeleting, not StateMissing.
+	f.residualErr = nil
+	f.hasResources = map[string]bool{instID: true}
+	res, st := run(t, a, r, stopCtrl("op_stop_orphan.1", instID, "", false, 0))
+	if !res.GetOk() {
+		t.Fatalf("stop of missing CR result = %+v", res)
+	}
+	if st == nil || st.GetState() != StateDeleting {
+		t.Fatalf("post-stop status with residual pod must be StateDeleting (not StateMissing), got %+v", st)
 	}
 }
 
@@ -1976,4 +2071,33 @@ func (s *recordingResultStore) Save(_ context.Context, snap ResultSnapshot) erro
 	s.lastSaved = snap
 	s.mu.Unlock()
 	return nil
+}
+
+func TestOperatorAgentPassesEphemeralAndL1UserNamespaces(t *testing.T) {
+	ctx := context.Background()
+	insts := newFake()
+	a := New(insts, nil, quietOpLog)
+	a.SetL1UserNamespaces(true)
+	a.SetSender(&recorder{})
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{
+		OperationId: "op_eph_userns.1",
+		InstanceId:  instID,
+		TenantId:    "tnt_01k0000000000000000000000a",
+		ProjectId:   "prj_01k0000000000000000000000a",
+		Image:       "registry.example/runtime@sha256:" + strings.Repeat("a", 64),
+		Limits:      &tunnelv1.Resources{CpuMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 5 << 30},
+		Ephemeral:   true,
+	}}})
+	a.Wait()
+
+	insts.mu.Lock()
+	got := insts.last
+	insts.mu.Unlock()
+	if !got.Ephemeral {
+		t.Fatal("expected EnsureSpec.Ephemeral=true")
+	}
+	if got.HostUsers == nil || *got.HostUsers {
+		t.Fatalf("expected EnsureSpec.HostUsers=false when L1UserNamespaces is enabled, got %v", got.HostUsers)
+	}
 }

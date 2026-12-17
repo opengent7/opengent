@@ -72,6 +72,9 @@ func (c *Controller) sweepReclaim(ctx context.Context) error {
 
 func (c *Controller) sweepIdle(ctx context.Context) error {
 	var idleErr error
+	if err := c.enqueuePendingDrainHolders(ctx); err != nil {
+		c.o.Logger.WarnContext(ctx, "enqueue pending drain holders during idle sweep", "error", err)
+	}
 	if c.idle != nil {
 		idleErr = c.idle.SweepIdle(ctx, timeNow())
 	}

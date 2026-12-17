@@ -22,6 +22,14 @@ type ActivityReader interface {
 	Activity(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Activity, error)
 }
 
+type IdleDrainer interface {
+	AcquireIdleDrain(ctx context.Context, inst sqlc.AgentInstance) (lifecycle.IdleDrainResult, error)
+	AcquireIdleRestartDrain(ctx context.Context, inst sqlc.AgentInstance, kind string) (lifecycle.IdleDrainResult, error)
+	ReleaseIdleDrain(ctx context.Context, inst sqlc.AgentInstance, holder, runOpID, pendingOpID string, commitErr error) error
+}
+
+var errIdleDrainHolderLost = errors.New("idle drain holder ownership lost")
+
 // 须续读后续页，防不休眠实例占满第一页导致饿死。
 const idleBatch = 500
 
@@ -29,6 +37,7 @@ type IdleService struct {
 	store    Store
 	queue    *lifecycle.Queue
 	activity ActivityReader
+	drainer  IdleDrainer
 	audit    *audit.Recorder
 	logger   *slog.Logger
 	waker    ScheduledWaker
@@ -37,6 +46,8 @@ type IdleService struct {
 func NewIdleService(s Store, q *lifecycle.Queue, a ActivityReader, rec *audit.Recorder, logger *slog.Logger) *IdleService {
 	return &IdleService{store: s, queue: q, activity: a, audit: rec, logger: logger}
 }
+
+func (s *IdleService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
 
 func idleSince(inst sqlc.AgentInstance) time.Time {
 	t := inst.StateChangedAt.Time
@@ -57,7 +68,7 @@ func HibernateAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 }
 
 const (
-	scheduledRunHold  = 15 * time.Minute
+	scheduledRunHold  = lifecycle.ScheduledRunHold
 	scheduledWakeLead = 3 * time.Minute
 )
 
@@ -69,26 +80,11 @@ func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
 
 // 读取失败或状态未知按活跃处理，避免误休眠。
 func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
-	switch {
-	case err != nil || !a.Known:
-		return true, "activity_unknown"
-	case a.ActiveRuns > 0:
-		return true, "active_run"
-	case a.TerminalProcesses > 0:
-		return true, "terminal_process"
-	case a.IDEConnections > 0:
-		// IDE 经端口预览访问且 Gateway 不为预览更新访问时间，需按活跃连接保活。
-		return true, "ide_connection"
-	case a.PendingApprovalSince != nil && policy.PendingApprovalHoldMinutes > 0 &&
-		now.Sub(*a.PendingApprovalSince) < time.Duration(policy.PendingApprovalHoldMinutes)*time.Minute:
-		return true, "pending_approval"
-	case a.NextScheduledRunAt != nil && a.NextScheduledRunAt.Sub(now) < scheduledRunHold:
-		return true, "scheduled_task_soon"
-	}
-	return false, ""
+	return lifecycle.IdleHibernateBusy(a, err, policy, now)
 }
 
 func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
+	wakeErr := s.wakeScheduled(ctx, now)
 	arg := sqlc.ListIdleCandidatesParams{
 		Cutoff: ts(now.Add(-domain.MinIdleTimeoutMinutes * time.Minute)), MaxRows: idleBatch,
 	}
@@ -100,25 +96,58 @@ func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
 			return err
 		})
 		if err != nil {
-			return fmt.Errorf("list idle candidates: %w", err)
+			return errors.Join(wakeErr, fmt.Errorf("list idle candidates: %w", err))
 		}
 		for _, inst := range candidates {
 			if err := ctx.Err(); err != nil {
-				return err
+				return errors.Join(wakeErr, err)
 			}
 			if err := s.check(ctx, inst, now); err != nil {
 				s.logger.WarnContext(ctx, "idle check failed", "instance_id", inst.ID, "tenant_id", inst.TenantID, "error", err)
 			}
 		}
 		if len(candidates) < idleBatch {
-			return s.wakeScheduled(ctx, now)
+			return wakeErr
 		}
 		last := candidates[len(candidates)-1]
 		arg.AfterStateChangedAt, arg.AfterID = last.StateChangedAt, last.ID
 	}
 }
 
+func (s *IdleService) touchActivity(ctx context.Context, scope store.Scope, tenantID, instanceID string, at time.Time) error {
+	return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{TenantID: tenantID, ID: instanceID, At: ts(at.UTC())})
+	})
+}
+
+func (s *IdleService) advanceIdleFromLastWork(ctx context.Context, scope store.Scope, inst sqlc.AgentInstance,
+	lastWorkEndedAt *time.Time, base time.Time, idleTimeout time.Duration, now time.Time,
+) (ended time.Time, deferred bool, err error) {
+	if lastWorkEndedAt == nil {
+		return time.Time{}, false, nil
+	}
+	ended = lastWorkEndedAt.UTC()
+	if ended.After(now) {
+		ended = now
+	}
+	if !ended.After(base) {
+		return time.Time{}, false, nil
+	}
+	if err := s.touchActivity(ctx, scope, inst.TenantID, inst.ID, ended); err != nil {
+		return time.Time{}, false, err
+	}
+	if ended.Add(idleTimeout).After(now) {
+		s.logger.DebugContext(ctx, "instance idle since last work ended below timeout",
+			"instance_id", inst.ID, "last_work_ended_at", ended, "idle_timeout", idleTimeout)
+		return ended, true, nil
+	}
+	return ended, false, nil
+}
+
 func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {
+	if domain.IsEphemeral(inst.DataClass) {
+		return nil
+	}
 	scope := store.Scope{TenantID: inst.TenantID}
 	var policy domain.Lifecycle
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
@@ -136,11 +165,63 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 	a, aerr := s.activity.Activity(ctx, inst)
 	if isBusy, reason := busy(a, aerr, policy, now); isBusy {
 		s.logger.DebugContext(ctx, "instance idle by access but still active", "instance_id", inst.ID, "reason", reason)
-		return s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-			return q.TouchInstanceActivity(ctx, sqlc.TouchInstanceActivityParams{TenantID: inst.TenantID, ID: inst.ID, At: ts(now)})
-		})
+		return s.touchActivity(ctx, scope, inst.TenantID, inst.ID, now)
 	}
-	return s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+	expectedIdleSince := idleSince(inst)
+	idleTimeout := time.Duration(policy.IdleTimeoutMinutes) * time.Minute
+	if ended, deferred, err := s.advanceIdleFromLastWork(ctx, scope, inst, a.LastWorkEndedAt, expectedIdleSince, idleTimeout, now); err != nil {
+		return err
+	} else if deferred {
+		return nil
+	} else if ended.After(expectedIdleSince) {
+		expectedIdleSince = ended
+	}
+
+	var (
+		holder  string
+		runOpID string
+		postAct = a
+	)
+	if s.drainer != nil {
+		drainRes, derr := s.drainer.AcquireIdleDrain(ctx, inst)
+		if derr != nil {
+			return derr
+		}
+		if !drainRes.Drained {
+			s.logger.DebugContext(ctx, "idle hibernation deferred during conditional drain",
+				"instance_id", inst.ID, "reason", drainRes.Reason)
+			if drainRes.Activity.Known {
+				if isBusy, _ := busy(drainRes.Activity, nil, policy, now); isBusy {
+					return s.touchActivity(ctx, scope, inst.TenantID, inst.ID, now)
+				}
+				if _, _, err := s.advanceIdleFromLastWork(ctx, scope, inst, drainRes.Activity.LastWorkEndedAt, expectedIdleSince, idleTimeout, now); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		holder = drainRes.Holder
+		runOpID = drainRes.RunOpID
+		postAct = drainRes.Activity
+		if isBusy, reason := busy(postAct, nil, policy, now); isBusy {
+			s.logger.DebugContext(ctx, "instance became active after idle drain gate closed", "instance_id", inst.ID, "reason", reason)
+			_ = s.drainer.ReleaseIdleDrain(ctx, inst, holder, runOpID, "", nil)
+			return s.touchActivity(ctx, scope, inst.TenantID, inst.ID, now)
+		}
+		if ended, deferred, err := s.advanceIdleFromLastWork(ctx, scope, inst, postAct.LastWorkEndedAt, expectedIdleSince, idleTimeout, now); err != nil {
+			_ = s.drainer.ReleaseIdleDrain(ctx, inst, holder, runOpID, "", nil)
+			return err
+		} else if deferred {
+			_ = s.drainer.ReleaseIdleDrain(ctx, inst, holder, runOpID, "", nil)
+			return nil
+		} else if ended.After(expectedIdleSince) {
+			expectedIdleSince = ended
+		}
+	}
+
+	var attemptedOpID string
+	txErr := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -148,28 +229,68 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 		if err != nil {
 			return err
 		}
-		if cur.State != string(domain.StateRunning) || idleSince(cur).After(idleSince(inst)) {
+		if domain.IsEphemeral(cur.DataClass) ||
+			cur.State != string(domain.StateRunning) ||
+			cur.DesiredState != "running" ||
+			idleSince(cur).After(expectedIdleSince) {
+			return nil
+		}
+		if !lifecycle.SameRuntimeRun(inst, cur, runOpID) {
+			return nil
+		}
+		curPolicy, err := instanceLifecycle(ctx, q, cur)
+		if err != nil {
+			return err
+		}
+		curAt := HibernateAt(cur, curPolicy)
+		if curAt == nil || now.Before(*curAt) {
 			return nil
 		}
 		op, _, err := lifecycle.Begin(ctx, q, tx, s.queue, cur, lifecycle.OpHibernate, domain.StateHibernating, lifecycle.Actor{System: true}, "")
-		if errors.Is(err, domain.ErrOperationInProgress) {
+		if errors.Is(err, domain.ErrOperationInProgress) || errors.Is(err, domain.ErrInvalidState) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		if holder != "" {
+			claimed, cerr := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+				TenantID:    cur.TenantID,
+				Holder:      holder,
+				RestartOpID: op.ID,
+			})
+			if cerr != nil {
+				return cerr
+			}
+			if claimed != 1 {
+				return errIdleDrainHolderLost
+			}
+		}
 		s.logger.InfoContext(ctx, "hibernating idle instance", "instance_id", inst.ID, "idle_since", idleSince(cur), "operation_id", op.ID)
 		if err := q.SetInstanceNextScheduledRun(ctx, sqlc.SetInstanceNextScheduledRunParams{
-			TenantID: inst.TenantID, ID: inst.ID, At: optTimePtr(a.NextScheduledRunAt),
+			TenantID: inst.TenantID, ID: inst.ID, At: optTimePtr(postAct.NextScheduledRunAt),
 		}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
 			Action: "hibernateInstance", ResourceType: "instance", ResourceID: inst.ID,
-			Params: map[string]any{"reason": "idle", "operation_id": op.ID, "idle_timeout_minutes": policy.IdleTimeoutMinutes},
-		})
+			Params: map[string]any{"reason": "idle", "operation_id": op.ID, "idle_timeout_minutes": curPolicy.IdleTimeoutMinutes},
+		}); err != nil {
+			return err
+		}
+		attemptedOpID = op.ID
+		return nil
 	})
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return nil
+	}
+	if holder != "" && (txErr != nil || attemptedOpID == "") {
+		if rerr := s.drainer.ReleaseIdleDrain(ctx, inst, holder, runOpID, attemptedOpID, txErr); rerr != nil && txErr == nil {
+			return rerr
+		}
+	}
+	return txErr
 }
 
 func (s *IdleService) wakeScheduled(ctx context.Context, now time.Time) error {

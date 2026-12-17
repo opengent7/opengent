@@ -15,6 +15,7 @@ import (
 	"github.com/oklog/ulid/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -783,5 +784,751 @@ func TestWithdrawAttemptPreservesBoundFenceSeq(t *testing.T) {
 	}
 	if seq := fenceSeqForAttempt(ensured.Annotations, ensured.Spec.AttemptID); seq != 13 {
 		t.Fatalf("fence_seq after subsequent Ensure = %d (ann=%q), want 13", seq, ensured.Annotations[AnnotationFenceSeq])
+	}
+}
+
+func TestFindDirectAndWaitStoppedUseGetInsteadOfClusterList(t *testing.T) {
+	ctx := context.Background()
+	s := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(s); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var apiLists, apiGets int
+	live := fake.NewClientBuilder().WithScheme(s).WithStatusSubresource(&v1alpha1.AgentInstance{}).WithInterceptorFuncs(interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*v1alpha1.AgentInstanceList); ok {
+				mu.Lock()
+				apiLists++
+				mu.Unlock()
+			}
+			return c.List(ctx, list, opts...)
+		},
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*v1alpha1.AgentInstance); ok {
+				mu.Lock()
+				apiGets++
+				mu.Unlock()
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
+	}).Build()
+
+	cl := NewCluster(live).WithAPIReader(live)
+	spec := ensureSpec("", false)
+	spec.AttemptID = "op_hot.1"
+	ai, err := cl.Ensure(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	apiLists, apiGets = 0, 0
+	mu.Unlock()
+
+	if _, err := cl.FindDirect(ctx, instance); err != nil {
+		t.Fatal(err)
+	}
+	ai.Spec.Running, ai.Spec.AttemptID = false, "op_stop_hot.1"
+	if err := live.Update(ctx, ai); err != nil {
+		t.Fatal(err)
+	}
+	ai.Status = v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseStopped, ObservedAttemptID: "op_stop_hot.1"}
+	if err := live.Status().Update(ctx, ai); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := cl.WaitStopped(ctx, instance, "op_stop_hot.1"); err != nil || res.Phase != v1alpha1.PhaseStopped {
+		t.Fatalf("WaitStopped = (%+v, %v)", res, err)
+	}
+	if err := live.Delete(ctx, ai); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.WaitGone(ctx, instance); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	gotLists, gotGets := apiLists, apiGets
+	mu.Unlock()
+	if gotLists != 0 {
+		t.Fatalf("expected 0 cluster-wide AgentInstance LIST calls after Ensure cached key, got %d", gotLists)
+	}
+	if gotGets < 3 {
+		t.Fatalf("expected direct O(1) Get calls for FindDirect/WaitStopped/WaitGone, got %d", gotGets)
+	}
+
+	// Cold Cluster with warm informer cache resolves key from cache and performs 0 API LISTs.
+	spec2 := ensureSpec("", false)
+	spec2.AttemptID = "op_cold.1"
+	ai2, err := NewCluster(live).Ensure(ctx, spec2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	informerCache := fake.NewClientBuilder().WithScheme(s).WithObjects(ai2.DeepCopy()).Build()
+	mu.Lock()
+	apiLists, apiGets = 0, 0
+	mu.Unlock()
+	coldCl := NewCluster(informerCache).WithAPIReader(live)
+	if got, err := coldCl.FindDirect(ctx, instance); err != nil || got.Spec.AttemptID != "op_cold.1" {
+		t.Fatalf("cold FindDirect = (%+v, %v)", got, err)
+	}
+	mu.Lock()
+	gotLists, gotGets = apiLists, apiGets
+	mu.Unlock()
+	if gotLists != 0 || gotGets != 1 {
+		t.Fatalf("cold FindDirect with warm informer: lists=%d gets=%d, want lists=0 gets=1", gotLists, gotGets)
+	}
+}
+
+func TestReconcileEphemeralLifecycle(t *testing.T) {
+	ctx := context.Background()
+	fc := fakeCluster(t, false)
+	cl := NewCluster(fc)
+	spec := ensureSpec("", false)
+	spec.AttemptID = "op_eph.1"
+	spec.Ephemeral = true
+	spec.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance}
+	spec.HostUsers = ptr(false)
+
+	ai, err := cl.Ensure(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ai.Spec.Ephemeral || ai.Spec.HostUsers == nil || *ai.Spec.HostUsers {
+		t.Fatalf("ephemeral AgentInstance spec = %+v", ai.Spec)
+	}
+
+	rec := &Reconciler{Client: fc, Reader: fc}
+	res, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai))
+	if err != nil || res.RequeueAfter == 0 {
+		t.Fatalf("first ephemeral reconcile = (%+v, %v), want pending requeue", res, err)
+	}
+	// Verify ZERO StatefulSet / PVC / Service objects were created.
+	stsList := &appsv1.StatefulSetList{}
+	if err := fc.List(ctx, stsList); err != nil || len(stsList.Items) != 0 {
+		t.Fatalf("ephemeral reconcile created StatefulSets: %v %v", len(stsList.Items), err)
+	}
+	pvcList := &corev1.PersistentVolumeClaimList{}
+	if err := fc.List(ctx, pvcList); err != nil || len(pvcList.Items) != 0 {
+		t.Fatalf("ephemeral reconcile created PVCs: %v %v", len(pvcList.Items), err)
+	}
+	svcList := &corev1.ServiceList{}
+	if err := fc.List(ctx, svcList); err != nil || len(svcList.Items) != 0 {
+		t.Fatalf("ephemeral reconcile created Services: %v %v", len(svcList.Items), err)
+	}
+	// Shared NetworkPolicy exists without single-instance OwnerReference.
+	np := &networkingv1.NetworkPolicy{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: EphemeralNetworkPolicyName}, np); err != nil {
+		t.Fatalf("missing shared ephemeral NetworkPolicy: %v", err)
+	}
+	if len(np.OwnerReferences) != 0 {
+		t.Fatalf("shared ephemeral NetworkPolicy must not have single-instance OwnerReferences: %+v", np.OwnerReferences)
+	}
+	// Bare Pod exists with OwnerReference to AgentInstance and hostUsers=false.
+	pod := &corev1.Pod{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, pod); err != nil {
+		t.Fatalf("missing ephemeral bare Pod: %v", err)
+	}
+	if len(pod.OwnerReferences) != 1 || pod.OwnerReferences[0].Name != ai.Name {
+		t.Fatalf("ephemeral pod OwnerReferences = %+v", pod.OwnerReferences)
+	}
+	if pod.Spec.HostUsers == nil || *pod.Spec.HostUsers {
+		t.Fatalf("ephemeral L1 pod HostUsers = %v, want false", pod.Spec.HostUsers)
+	}
+	origHash := pod.Annotations[AnnotationPodSpecHash]
+
+	// Mark Pod Ready -> Running.
+	pod.Status.Phase = corev1.PodRunning
+	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	if err := fc.Status().Update(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	res, err = rec.Reconcile(ctx, clientObjectKeyRequest(ai))
+	if err != nil || res.RequeueAfter != 0 {
+		t.Fatalf("ready reconcile = (%+v, %v), want settled", res, err)
+	}
+	liveAI, err := cl.FindDirect(ctx, instance)
+	if err != nil || liveAI.Status.Phase != v1alpha1.PhaseRunning || liveAI.Status.ObservedAttemptID != "op_eph.1" {
+		t.Fatalf("liveAI after ready = (%+v, %v)", liveAI, err)
+	}
+
+	// Update image -> Reconciler deletes stale pod, next reconcile recreates with new spec hash.
+	specUpd := spec
+	specUpd.AttemptID = "op_eph.2"
+	specUpd.Image = "registry.example.com/t/img@sha256:def"
+	if _, err := cl.Ensure(ctx, specUpd); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("stale ephemeral pod should be deleted on spec hash change, err = %v", err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	recreated := &corev1.Pod{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, recreated); err != nil {
+		t.Fatalf("recreated ephemeral pod missing: %v", err)
+	}
+	if recreated.Annotations[AnnotationPodSpecHash] == origHash {
+		t.Fatal("recreated ephemeral pod did not update spec hash")
+	}
+
+	// Stop -> Reconciler deletes pod, next reconcile settles Stopped.
+	if _, err := cl.Stop(ctx, instance, "op_stop_eph.1", 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	stoppedAI, err := cl.FindDirect(ctx, instance)
+	if err != nil || stoppedAI.Status.Phase != v1alpha1.PhaseStopped || stoppedAI.Status.ObservedAttemptID != "op_stop_eph.1" {
+		t.Fatalf("stopped ephemeral AI = (%+v, %v)", stoppedAI, err)
+	}
+
+	// Forbidden pod creation fails cleanly without infinite retry.
+	forbidPods := interceptor.NewClient(fc.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.Pod); ok {
+				return apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, obj.GetName(), errors.New("pods create forbidden"))
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	})
+	specForbid := spec
+	specForbid.AttemptID = "op_eph_forbid.1"
+	if _, err := cl.Ensure(ctx, specForbid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Reconciler{Client: forbidPods, Reader: fc}).Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatalf("forbidden ephemeral pod create must record PhaseFailed, got err = %v", err)
+	}
+	failedAI, err := cl.FindDirect(ctx, instance)
+	if err != nil || failedAI.Status.Phase != v1alpha1.PhaseFailed || !strings.Contains(failedAI.Status.Message, "RBAC") {
+		t.Fatalf("failed ephemeral AI = (%+v, %v)", failedAI, err)
+	}
+}
+
+func TestEnsureRejectsEphemeralImmutabilityAndHandlesOldCRD(t *testing.T) {
+	ctx := context.Background()
+	fc := fakeCluster(t, false)
+	cl := NewCluster(fc)
+
+	durable := ensureSpec("", false)
+	durable.AttemptID = "op_imm.1"
+	durable.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "tok-1"}
+	if _, err := cl.Ensure(ctx, durable); err != nil {
+		t.Fatal(err)
+	}
+
+	// Flipping durable -> ephemeral must be rejected BEFORE overwriting the bootstrap Secret.
+	flip := durable
+	flip.AttemptID = "op_imm.2"
+	flip.Ephemeral = true
+	flip.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "tok-should-not-write"}
+	if _, err := cl.Ensure(ctx, flip); !errors.Is(err, ErrImmutableField) {
+		t.Fatalf("durable -> ephemeral err = %v, want ErrImmutableField", err)
+	}
+	sec, err := getBootstrapSecret(t, fc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(sec.Data["OPENGENT_TUNNEL_TOKEN"]) != "tok-1" || sec.Annotations[AnnotationBootstrapAttempt] != "op_imm.1" {
+		t.Fatalf("rejected immutable Ensure modified bootstrap secret: data=%q ann=%v",
+			string(sec.Data["OPENGENT_TUNNEL_TOKEN"]), sec.Annotations)
+	}
+
+	// Strict old CRD rejecting spec.ephemeral falls back to StatefulSet with fallback marker,
+	// and subsequent Ensure(Ephemeral=true) retries keep succeeding instead of failing with ErrImmutableField.
+	s := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(s)
+	_ = v1alpha1.AddToScheme(s)
+	strictOldCRD := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if ai, ok := obj.(*v1alpha1.AgentInstance); ok {
+				if ai.Spec.Ephemeral {
+					return apierrors.NewBadRequest(`AgentInstance in version "v1alpha1" cannot be handled: strict decoding error: unknown field "spec.ephemeral"`)
+				}
+				if ai.Spec.HostUsers != nil {
+					return apierrors.NewBadRequest(`AgentInstance in version "v1alpha1" cannot be handled: strict decoding error: unknown field "spec.hostUsers"`)
+				}
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	}).Build()
+	oldCl := NewCluster(strictOldCRD)
+	specOld := ensureSpec("", false)
+	specOld.AttemptID = "op_oldcrd.1"
+	specOld.Ephemeral = true
+	created, err := oldCl.Ensure(ctx, specOld)
+	if err != nil {
+		t.Fatalf("old CRD ephemeral fallback failed: %v", err)
+	}
+	if created.Spec.Ephemeral || created.Annotations[AnnotationEphemeralFallback] != "true" {
+		t.Fatalf("expected fallback marker on old CRD, got spec=%+v ann=%v", created.Spec, created.Annotations)
+	}
+	specOldRetry := specOld
+	specOldRetry.AttemptID = "op_oldcrd.2"
+	retried, err := oldCl.Ensure(ctx, specOldRetry)
+	if err != nil {
+		t.Fatalf("retry on old-CRD ephemeral fallback instance must succeed, got %v", err)
+	}
+	if retried.Spec.Ephemeral || retried.Annotations[AnnotationEphemeralFallback] != "true" {
+		t.Fatalf("retried fallback instance = spec=%+v ann=%v", retried.Spec, retried.Annotations)
+	}
+
+	// Silent Warn-mode pruning of spec.ephemeral STILL recovers even if follow-up Patch fails,
+	// because AnnotationEphemeralDesired is persisted atomically on the initial Create.
+	pruningEphemeralPatchFails := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if ai, ok := obj.(*v1alpha1.AgentInstance); ok {
+				ai.Spec.Ephemeral = false
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			if ai, ok := obj.(*v1alpha1.AgentInstance); ok && ai.Spec.AttemptID == "op_prune.1" {
+				return apierrors.NewConflict(schema.GroupResource{Group: "opengent.io", Resource: "agentinstances"}, ai.Name, errors.New("follow-up patch conflict"))
+			}
+			return c.Patch(ctx, obj, patch, opts...)
+		},
+	}).Build()
+	pruneCl := NewCluster(pruningEphemeralPatchFails)
+	specPrune := ensureSpec("", false)
+	specPrune.AttemptID = "op_prune.1"
+	specPrune.Ephemeral = true
+	prunedCreated, err := pruneCl.Ensure(ctx, specPrune)
+	if err != nil {
+		t.Fatalf("warn-pruned ephemeral create failed: %v", err)
+	}
+	if prunedCreated.Annotations[AnnotationEphemeralDesired] != "true" {
+		t.Fatalf("warn-pruned ephemeral create must atomically retain ephemeral-desired annotation: %v", prunedCreated.Annotations)
+	}
+	specPrune.AttemptID = "op_prune.2"
+	if _, err := pruneCl.Ensure(ctx, specPrune); err != nil {
+		t.Fatalf("retry after warn-pruned ephemeral create (even when follow-up patch failed) must succeed, got %v", err)
+	}
+
+	// Explicit L1 User Namespaces (hostUsers=false) MUST fail closed via DryRunAll BEFORE mutating etcd
+	// on Create, Patch (Stopped CR), AND Patch (Running CR).
+	specUserNS := ensureSpec("", false)
+	specUserNS.AttemptID = "op_userns.1"
+	specUserNS.HostUsers = ptr(false)
+	strictOnlyUserNS := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if ai, ok := obj.(*v1alpha1.AgentInstance); ok && ai.Spec.HostUsers != nil {
+				return apierrors.NewBadRequest(`unknown field "spec.hostUsers"`)
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+	}).Build()
+	if _, err := NewCluster(strictOnlyUserNS).Ensure(ctx, specUserNS); !errors.Is(err, ErrUserNamespacesUnsupported) {
+		t.Fatalf("strict unknown spec.hostUsers err = %v, want ErrUserNamespacesUnsupported", err)
+	}
+
+	var realCreateCalls, realPatchCalls int
+	warnPruneUserNS := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			isDryRun := false
+			co := &client.CreateOptions{}
+			for _, o := range opts {
+				o.ApplyToCreate(co)
+			}
+			if len(co.DryRun) > 0 {
+				isDryRun = true
+			}
+			if ai, ok := obj.(*v1alpha1.AgentInstance); ok {
+				if !isDryRun && ai.Spec.HostUsers != nil {
+					realCreateCalls++
+				}
+				ai.Spec.HostUsers = nil
+			}
+			return c.Create(ctx, obj, opts...)
+		},
+		Patch: func(ctx context.Context, c client.WithWatch, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+			po := &client.PatchOptions{}
+			for _, o := range opts {
+				o.ApplyToPatch(po)
+			}
+			if _, ok := obj.(*v1alpha1.AgentInstance); ok && len(po.DryRun) == 0 {
+				realPatchCalls++
+			}
+			err := c.Patch(ctx, obj, patch, opts...)
+			if ai, ok := obj.(*v1alpha1.AgentInstance); ok && err == nil {
+				ai.Spec.HostUsers = nil
+			}
+			return err
+		},
+	}).Build()
+	if _, err := NewCluster(warnPruneUserNS).Ensure(ctx, specUserNS); !errors.Is(err, ErrUserNamespacesUnsupported) {
+		t.Fatalf("warn-pruned Create spec.hostUsers err = %v, want ErrUserNamespacesUnsupported", err)
+	}
+	if realCreateCalls != 0 {
+		t.Fatalf("DryRunAll must reject warn-pruned Create before persisting CR, got %d real Create calls", realCreateCalls)
+	}
+	nsName, _ := NamespaceName(tenant, project)
+	instName, _ := InstanceName(instance)
+	if err := warnPruneUserNS.Get(ctx, client.ObjectKey{Namespace: nsName, Name: instName}, &v1alpha1.AgentInstance{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("warn-pruned Create must leave no CR behind, got err=%v", err)
+	}
+	// Existing Stopped AND already-Running CR patched with hostUsers=false pruned -> DryRunAll rejects with ZERO real Patch calls!
+	for _, initiallyRunning := range []bool{false, true} {
+		existingCR := &v1alpha1.AgentInstance{
+			ObjectMeta: metav1.ObjectMeta{Name: instName, Namespace: nsName, Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: instance}},
+			Spec: v1alpha1.AgentInstanceSpec{
+				InstanceID: instance, TenantID: tenant, ProjectID: project,
+				Image: "registry.example.com/t/img@sha256:abc", Running: initiallyRunning, AttemptID: "op_old.1",
+				Resources: v1alpha1.InstanceResources{CPUMillis: 1000, MemoryBytes: 1 << 30, DiskBytes: 1 << 30},
+			},
+		}
+		_ = warnPruneUserNS.Delete(ctx, existingCR)
+		if err := warnPruneUserNS.Create(ctx, existingCR); err != nil {
+			t.Fatal(err)
+		}
+		realPatchCalls = 0
+		if _, err := NewCluster(warnPruneUserNS).Ensure(ctx, specUserNS); !errors.Is(err, ErrUserNamespacesUnsupported) {
+			t.Fatalf("running=%v warn-pruned Patch err = %v, want ErrUserNamespacesUnsupported", initiallyRunning, err)
+		}
+		if realPatchCalls != 0 {
+			t.Fatalf("running=%v DryRunAll must reject warn-pruned Patch before mutating CR, got %d real Patch calls", initiallyRunning, realPatchCalls)
+		}
+		afterPatch := &v1alpha1.AgentInstance{}
+		if err := warnPruneUserNS.Get(ctx, client.ObjectKey{Namespace: nsName, Name: instName}, afterPatch); err != nil {
+			t.Fatal(err)
+		}
+		if afterPatch.Spec.Running != initiallyRunning || afterPatch.Spec.AttemptID != "op_old.1" {
+			t.Fatalf("running=%v CR was mutated despite ErrUserNamespacesUnsupported: %+v", initiallyRunning, afterPatch.Spec)
+		}
+	}
+}
+
+func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
+	ctx := context.Background()
+	fc := fakeCluster(t, false)
+	cl := NewCluster(fc)
+	rec := &Reconciler{Client: fc, Reader: fc}
+
+	spec := ensureSpec("", false)
+	spec.Ephemeral = true
+	spec.AttemptID = "op_retry.1"
+	spec.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "tok-1"}
+	ai, err := cl.Ensure(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark pod Failed on op_retry.1.
+	pod := &corev1.Pod{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, pod); err != nil {
+		t.Fatal(err)
+	}
+	if pod.Annotations[AnnotationPodAttempt] != "op_retry.1" {
+		t.Fatalf("pod attempt annotation = %q, want op_retry.1", pod.Annotations[AnnotationPodAttempt])
+	}
+	pod.Status.Phase = corev1.PodFailed
+	pod.Status.Reason = "OOMKilled"
+	if err := fc.Status().Update(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	gotAI, _ := cl.FindDirect(ctx, instance)
+	if gotAI.Status.Phase != v1alpha1.PhaseFailed {
+		t.Fatalf("same-attempt failed pod phase = %q, want Failed", gotAI.Status.Phase)
+	}
+	// Idempotent replay of the SAME attempt does NOT delete the pod.
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); err != nil {
+		t.Fatalf("same-attempt reconcile must keep pod: %v", err)
+	}
+
+	// New attempt (op_retry.2) with identical image/spec MUST delete old failed pod and recreate fresh pod.
+	spec2 := spec
+	spec2.AttemptID = "op_retry.2"
+	spec2.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "tok-2"}
+	if _, err := cl.Ensure(ctx, spec2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("new attempt must delete old pod, got err=%v", err)
+	}
+	midAI, _ := cl.FindDirect(ctx, instance)
+	if midAI.Status.Phase != v1alpha1.PhasePending {
+		t.Fatalf("while recreating old attempt pod, phase = %q, want Pending (must not inherit old Failed)", midAI.Status.Phase)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	freshPod := &corev1.Pod{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, freshPod); err != nil {
+		t.Fatalf("fresh pod for op_retry.2 missing: %v", err)
+	}
+	if freshPod.Annotations[AnnotationPodAttempt] != "op_retry.2" {
+		t.Fatalf("fresh pod attempt = %q, want op_retry.2", freshPod.Annotations[AnnotationPodAttempt])
+	}
+
+	// Stop precedes start-resource writes: use full DefaultStopGrace (120s) so Stop leaves the Pod for Reconciler,
+	// and intercept Apply (not Patch) on NetworkPolicy to prove Stop succeeds even when NetworkPolicy Apply is forbidden.
+	if _, err := cl.Stop(ctx, instance, "op_stop_first.1", DefaultStopGrace*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); err != nil {
+		t.Fatalf("expected pod to remain until Reconciler runs with full grace, got err=%v", err)
+	}
+	forbidNP := interceptor.NewClient(fc.(client.WithWatch), interceptor.Funcs{
+		Apply: func(ctx context.Context, c client.WithWatch, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+			if u, ok := obj.(interface{ GetKind() string }); ok && u.GetKind() == "NetworkPolicy" {
+				return apierrors.NewForbidden(schema.GroupResource{Group: "networking.k8s.io", Resource: "networkpolicies"}, "opengent-ephemeral", errors.New("np apply forbidden"))
+			}
+			return c.Apply(ctx, obj, opts...)
+		},
+	})
+	if _, err := (&Reconciler{Client: forbidNP, Reader: fc}).Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatalf("stop reconcile must not fail on NetworkPolicy Apply error: %v", err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("stop reconcile must delete pod even when NetworkPolicy Apply would fail, err=%v", err)
+	}
+
+	// Foreign-owned pod (e.g., owned by a StatefulSet) must NEVER be adopted or deleted by Reconciler, Stop, or Withdraw.
+	foreignPod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      ai.Name + "-0",
+			Namespace: ai.Namespace,
+			OwnerReferences: []metav1.OwnerReference{{
+				APIVersion: "apps/v1", Kind: "StatefulSet", Name: ai.Name, UID: "sts-foreign-uid", Controller: ptr(true),
+			}},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "runtime", Image: "img"}}},
+	}
+	if err := fc.Create(ctx, foreignPod); err != nil {
+		t.Fatal(err)
+	}
+	spec3 := spec
+	spec3.AttemptID = "op_foreign.1"
+	if _, err := cl.Ensure(ctx, spec3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
+		t.Fatal(err)
+	}
+	gotForeign := &corev1.Pod{}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, gotForeign); err != nil {
+		t.Fatalf("foreign pod must not be deleted by Reconciler: %v", err)
+	}
+	foreignAI, _ := cl.FindDirect(ctx, instance)
+	if foreignAI.Status.Phase != v1alpha1.PhaseFailed || !strings.Contains(foreignAI.Status.Message, "owned by another resource") {
+		t.Fatalf("foreign pod conflict AI = %+v, want PhaseFailed ownership error", foreignAI.Status)
+	}
+	// Short-grace Stop and WithdrawAttempt must ALSO refuse to delete the foreign-owned ephemeral pod.
+	if _, err := cl.Stop(ctx, instance, "op_foreign_stop.1", 5*time.Second); err == nil || !strings.Contains(err.Error(), "owned by another resource") {
+		t.Fatalf("short-grace Stop on foreign ephemeral pod err = %v, want ownership error", err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); err != nil {
+		t.Fatalf("foreign pod must survive short-grace Stop: %v", err)
+	}
+	specWithdraw := spec
+	specWithdraw.AttemptID = "op_foreign_wd.1"
+	wdAI, err := cl.Ensure(ctx, specWithdraw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cl.WithdrawAttempt(ctx, instance, "op_foreign_wd.1", wdAI.ResourceVersion, "op_foreign_wd.1"+WithdrawSuffix); err == nil || !strings.Contains(err.Error(), "owned by another resource") {
+		t.Fatalf("WithdrawAttempt on foreign ephemeral pod err = %v, want ownership error", err)
+	}
+	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); err != nil {
+		t.Fatalf("foreign pod must survive WithdrawAttempt: %v", err)
+	}
+	_ = fc.Delete(ctx, foreignPod)
+
+	// Stale cached CR with Running=true must NOT create a pod if live CR has DeletionTimestamp.
+	liveAI, _ := cl.FindDirect(ctx, instance)
+	staleCacheAI := liveAI.DeepCopy()
+	staleCache := fakeCluster(t, false, staleCacheAI)
+	deletingLive := liveAI.DeepCopy()
+	now := metav1.Now()
+	deletingLive.DeletionTimestamp = &now
+	deletingLive.Finalizers = []string{"foregroundDeletion"}
+	deletingReader := fake.NewClientBuilder().WithScheme(fc.Scheme()).WithObjects(deletingLive).Build()
+	if _, err := (&Reconciler{Client: staleCache, Reader: deletingReader}).Reconcile(ctx, clientObjectKeyRequest(staleCacheAI)); err != nil {
+		t.Fatalf("reconcile with deleting live CR returned err: %v", err)
+	}
+	if err := staleCache.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("stale Running=true reconcile must NOT create pod when live CR is deleting, got err=%v", err)
+	}
+}
+
+func TestWaitGoneWaitsForLingeringPodAndPVCAndReportsResidualIDs(t *testing.T) {
+	ctx := context.Background()
+	fc := fakeCluster(t, false)
+	cl := NewCluster(fc)
+
+	spec := ensureSpec("", false)
+	spec.Ephemeral = true
+	spec.AttemptID = "op_wg.1"
+	ai, err := cl.Ensure(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: ai.Name + "-0", Namespace: ai.Namespace,
+			Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: instance},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "runtime", Image: "img"}}},
+	}
+	if err := fc.Create(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	// Delete CR while Pod still lingers (e.g., background delete or GC race).
+	if err := fc.Delete(ctx, ai); err != nil {
+		t.Fatal(err)
+	}
+
+	// Residual lister and HasInstanceResources both detect the lingering Pod even after CR is gone.
+	ids, err := cl.ListResidualInstanceIDs(ctx)
+	if err != nil || len(ids) != 1 || ids[0] != instance {
+		t.Fatalf("ListResidualInstanceIDs = (%v, %v), want [%s]", ids, err, instance)
+	}
+	if has, err := cl.HasInstanceResources(ctx, instance); err != nil || !has {
+		t.Fatalf("HasInstanceResources = (%v, %v), want (true, nil)", has, err)
+	}
+
+	shortCtx, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancel()
+	if err := cl.WaitGone(shortCtx, instance); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("WaitGone must block while pod still exists after CR deletion, got %v", err)
+	}
+
+	if err := fc.Delete(ctx, pod); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.WaitGone(ctx, instance); err != nil {
+		t.Fatalf("WaitGone after pod deleted = %v, want nil", err)
+	}
+
+	// Cold Cluster (no cached key) MUST also check lingering PVC (e.g., old-CRD fallback) in Mode A,
+	// while Mode B (WithTunnelOnly(true)) skips PVC reads.
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: ai.Name + "-home", Namespace: ai.Namespace,
+			Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: instance},
+		},
+	}
+	if err := fc.Create(ctx, pvc); err != nil {
+		t.Fatal(err)
+	}
+	coldModeA := NewCluster(fc)
+	shortPVC, cancelPVC := context.WithTimeout(ctx, 350*time.Millisecond)
+	defer cancelPVC()
+	if err := coldModeA.WaitGone(shortPVC, instance); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cold Mode A WaitGone must wait while lingering PVC exists, got %v", err)
+	}
+	if err := NewCluster(fc).WithTunnelOnly(true).WaitGone(ctx, instance); err != nil {
+		t.Fatalf("Mode B tunnel-only WaitGone should not fail on PVC check, got %v", err)
+	}
+	_ = fc.Delete(ctx, pvc)
+	if err := coldModeA.WaitGone(ctx, instance); err != nil {
+		t.Fatalf("cold Mode A WaitGone after PVC deleted = %v, want nil", err)
+	}
+}
+
+func TestClusterKeyCacheIdentityLRUAndLabelMismatchRejection(t *testing.T) {
+	ctx := context.Background()
+	s := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(s)
+	_ = v1alpha1.AddToScheme(s)
+
+	realNS, _ := NamespaceName(tenant, project)
+	instName, _ := InstanceName(instance)
+	realAI := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: instName, Namespace: realNS,
+			Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: instance},
+		},
+		Spec: v1alpha1.AgentInstanceSpec{InstanceID: instance, TenantID: tenant, ProjectID: project, AttemptID: "op_real.1"},
+	}
+
+	// 1. Stale informer holds wrong namespace -> live Get 404 is non-authoritative -> falls back to live label LIST and finds realAI!
+	wrongNSAI := realAI.DeepCopy()
+	wrongNSAI.Namespace = "og-stale-wrong-namespace"
+	wrongNSAI.Spec.TenantID = "tnt_01m53qq6ecc85a2rp0000000zz"
+	informerCache := fake.NewClientBuilder().WithScheme(s).WithObjects(wrongNSAI).Build()
+	live := fake.NewClientBuilder().WithScheme(s).WithObjects(realAI).Build()
+
+	cl := NewCluster(informerCache).WithAPIReader(live)
+	got, err := cl.FindDirect(ctx, instance)
+	if err != nil {
+		t.Fatalf("non-authoritative informer 404 must fall back to live label LIST, got err=%v", err)
+	}
+	if got.Namespace != realNS || got.Spec.AttemptID != "op_real.1" {
+		t.Fatalf("FindDirect returned %s/%s (%s), want %s/%s", got.Namespace, got.Name, got.Spec.AttemptID, realNS, instName)
+	}
+
+	// 2. Cached non-canonical key whose resource name was reused by another instance must fail identity check and fall back.
+	otherID := "ins_01m53qq6ecc85a2rp0000000dd"
+	reusedOther := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "legacy-reused", Namespace: "default",
+			Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: otherID},
+		},
+		Spec: v1alpha1.AgentInstanceSpec{InstanceID: otherID, TenantID: tenant, ProjectID: project},
+	}
+	liveWithReuse := fake.NewClientBuilder().WithScheme(s).WithObjects(realAI, reusedOther).Build()
+	clReuse := NewCluster(liveWithReuse).WithAPIReader(liveWithReuse)
+	clReuse.keys[instance] = cachedInstanceKey{
+		key:           client.ObjectKey{Namespace: "default", Name: "legacy-reused"},
+		authoritative: false,
+	}
+	found, err := clReuse.FindDirect(ctx, instance)
+	if err != nil || found.Spec.InstanceID != instance || found.Namespace != realNS {
+		t.Fatalf("identity mismatch on cached key must fall back to real instance, got (%+v, %v)", found, err)
+	}
+
+	// 3. Final label LIST must ALSO reject an object whose LabelInstance disagrees with Spec.InstanceID.
+	mismatched := &v1alpha1.AgentInstance{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "mismatched-obj", Namespace: "default",
+			Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: instance},
+		},
+		Spec: v1alpha1.AgentInstanceSpec{InstanceID: otherID, TenantID: tenant, ProjectID: project},
+	}
+	liveMismatch := fake.NewClientBuilder().WithScheme(s).WithObjects(mismatched).Build()
+	if gotBad, err := NewCluster(liveMismatch).FindDirect(ctx, instance); err == nil || gotBad != nil {
+		t.Fatalf("findByLabel must reject object with mismatched Spec.InstanceID, got (%+v, %v)", gotBad, err)
+	}
+
+	// 4. Bounded LRU removes forgotten entries immediately so create/delete churn never grows keysLRU unboundedly.
+	lruCl := NewCluster(live)
+	for i := range 200 {
+		aiCopy := realAI.DeepCopy()
+		aiCopy.Spec.InstanceID = instance
+		aiCopy.Labels[LabelInstance] = instance
+		lruCl.rememberObject(aiCopy, true)
+		entry, ok := lruCl.cachedKey(instance)
+		if !ok {
+			t.Fatalf("iter %d: missing cached key", i)
+		}
+		if !lruCl.forgetKeyIf(instance, entry) {
+			t.Fatalf("iter %d: forgetKeyIf returned false", i)
+		}
+	}
+	if len(lruCl.keys) != 0 || lruCl.keysLRU.Len() != 0 {
+		t.Fatalf("LRU leaked entries after churn: map=%d lru=%d", len(lruCl.keys), lruCl.keysLRU.Len())
 	}
 }

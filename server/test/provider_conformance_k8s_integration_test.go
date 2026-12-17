@@ -45,6 +45,7 @@ import (
 type k8sHarness struct {
 	p           lifecycle.Provider
 	kube        kubernetes.Interface
+	dyn         dynamic.Interface
 	kubeContext string
 	cert        tls.Certificate
 	image       string
@@ -78,6 +79,14 @@ func (h *k8sHarness) names(inst provider.Instance) (ns, name string) {
 func (h *k8sHarness) Observe(ctx context.Context, inst provider.Instance) (providertest.Observation, error) {
 	ns, name := h.names(inst)
 	var o providertest.Observation
+	if h.dyn != nil {
+		aiGVR := schema.GroupVersionResource{Group: "opengent.io", Version: "v1alpha1", Resource: "agentinstances"}
+		if _, err := h.dyn.Resource(aiGVR).Namespace(ns).Get(ctx, name, metav1.GetOptions{}); err == nil {
+			o.Exists = true
+		} else if !apierrors.IsNotFound(err) {
+			return o, err
+		}
+	}
 	if _, err := h.kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{}); err == nil {
 		o.Exists = true
 	} else if !apierrors.IsNotFound(err) {
@@ -88,12 +97,18 @@ func (h *k8sHarness) Observe(ctx context.Context, inst provider.Instance) (provi
 	} else if !apierrors.IsNotFound(err) {
 		return o, err
 	}
-	if pod, err := h.kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{}); err == nil && pod.DeletionTimestamp == nil {
-		for _, c := range pod.Status.Conditions {
-			if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
-				o.Running = true
+	if pod, err := h.kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{}); err == nil {
+		// 无论持久还是临时实例（裸 Pod 无 StatefulSet/PVC），只要 Pod 存在（含终止中）均视为实例尚未彻底消失。
+		o.Exists = true
+		if pod.DeletionTimestamp == nil {
+			for _, c := range pod.Status.Conditions {
+				if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+					o.Running = true
+				}
 			}
 		}
+	} else if !apierrors.IsNotFound(err) {
+		return o, err
 	}
 	return o, nil
 }
@@ -211,7 +226,7 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 		p.Client = func(context.Context, string, string) (ctrlclient.Client, error) { return admin, nil }
 	}
 	harness := &k8sHarness{
-		p: p, kube: kube, kubeContext: kubeContext, cert: cert, image: image,
+		p: p, kube: kube, dyn: dynamic.NewForConfigOrDie(restCfg), kubeContext: kubeContext, cert: cert, image: image,
 		tenantID: w.tenantA, projectID: w.p1, nodeID: nodeID, targetID: target,
 		caPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: lp.built.CA.Certificate().Raw})),
 	}

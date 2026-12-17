@@ -94,3 +94,24 @@ func TestCapabilitiesDescribeTheDockerNodeTarget(t *testing.T) {
 		t.Fatalf("capabilities = %+v", c)
 	}
 }
+
+func TestEnsureForwardsEphemeralDataClass(t *testing.T) {
+	nodes := &fakeNodes{}
+	p := New(nodes)
+	eph := inst
+	eph.DataClass = "ephemeral"
+	if err := p.Ensure(context.Background(), provider.EnsureRequest{AttemptID: "op_eph.1", Instance: eph, Image: "img@sha256:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !nodes.sent[0].GetEnsure().GetEphemeral() {
+		t.Fatal("ephemeral instance must set EnsureInstance.ephemeral=true")
+	}
+	dur := inst
+	dur.DataClass = "durable"
+	if err := p.Ensure(context.Background(), provider.EnsureRequest{AttemptID: "op_dur.1", Instance: dur, Image: "img@sha256:1"}); err != nil {
+		t.Fatal(err)
+	}
+	if nodes.sent[1].GetEnsure().GetEphemeral() {
+		t.Fatal("durable instance must set EnsureInstance.ephemeral=false")
+	}
+}

@@ -17,19 +17,24 @@ const (
 )
 
 const (
-	SessionReasonUnknownDeadline = "deadline_unknown"
-	SessionReasonBeforeWindow    = "before_window"
-	SessionReasonRecentAccess    = "recent_access"
-	SessionReasonNeedActivity    = "activity_needed"
-	SessionReasonActivityUnknown = "activity_unknown"
-	SessionReasonActiveRun       = "active_run"
-	SessionReasonTerminal        = "terminal_process"
-	SessionReasonIDE             = "ide_connection"
-	SessionReasonPendingApproval = "pending_approval"
-	SessionReasonScheduledTask   = "scheduled_task_soon"
-	SessionReasonIdle            = "idle"
-	SessionReasonForceWindow     = "force_window"
-	SessionReasonDeadlinePassed  = "deadline_passed"
+	SessionReasonUnknownDeadline   = "deadline_unknown"
+	SessionReasonBeforeWindow      = "before_window"
+	SessionReasonRecentAccess      = "recent_access"
+	SessionReasonNeedActivity      = "activity_needed"
+	SessionReasonActivityUnknown   = "activity_unknown"
+	SessionReasonActiveRun         = "active_run"
+	SessionReasonQueuedRun         = "queued_run"
+	SessionReasonBackgroundTask    = "background_task"
+	SessionReasonOutstandingEffect = "outstanding_effect"
+	SessionReasonActiveWorkflow    = "active_workflow"
+	SessionReasonScheduledRunning  = "active_scheduled_task"
+	SessionReasonTerminal          = "terminal_process"
+	SessionReasonIDE               = "ide_connection"
+	SessionReasonPendingApproval   = "pending_approval"
+	SessionReasonScheduledTask     = "scheduled_task_soon"
+	SessionReasonIdle              = "idle"
+	SessionReasonForceWindow       = "force_window"
+	SessionReasonDeadlinePassed    = "deadline_passed"
 )
 
 // 须与 idle.go 的 scheduledRunHold 保持一致。
@@ -76,12 +81,17 @@ func (p SessionRestartPolicy) Plan(deadline time.Time, key string) (plannedAt, f
 
 type SessionActivity struct {
 	// 为 false（读不到状态）时按使用中处理，避免误重启。
-	Known              bool
-	ActiveRuns         int
-	TerminalProcesses  int
-	IDEConnections     int
-	PendingApproval    bool
-	NextScheduledRunAt *time.Time
+	Known                bool
+	ActiveRuns           int
+	QueuedRuns           int
+	BackgroundTasks      int
+	OutstandingEffects   int
+	ActiveWorkflows      int
+	ActiveScheduledTasks int
+	TerminalProcesses    int
+	IDEConnections       int
+	PendingApproval      bool
+	NextScheduledRunAt   *time.Time
 }
 
 type SessionRestartInput struct {
@@ -136,13 +146,25 @@ func sessionBusy(a SessionActivity, now time.Time) string {
 		return SessionReasonActivityUnknown
 	case a.ActiveRuns > 0:
 		return SessionReasonActiveRun
+	case a.QueuedRuns > 0:
+		return SessionReasonQueuedRun
+	case a.BackgroundTasks > 0:
+		return SessionReasonBackgroundTask
+	case a.OutstandingEffects > 0:
+		return SessionReasonOutstandingEffect
+	case a.ActiveWorkflows > 0:
+		return SessionReasonActiveWorkflow
+	case a.ActiveScheduledTasks > 0:
+		return SessionReasonScheduledRunning
 	case a.TerminalProcesses > 0:
 		return SessionReasonTerminal
 	case a.IDEConnections > 0:
 		return SessionReasonIDE
 	case a.PendingApproval:
 		return SessionReasonPendingApproval
-	case a.NextScheduledRunAt != nil && a.NextScheduledRunAt.Sub(now) < sessionScheduledRunHold:
+	case a.NextScheduledRunAt != nil &&
+		a.NextScheduledRunAt.Sub(now) >= -sessionScheduledRunHold &&
+		a.NextScheduledRunAt.Sub(now) < sessionScheduledRunHold:
 		return SessionReasonScheduledTask
 	}
 	return ""

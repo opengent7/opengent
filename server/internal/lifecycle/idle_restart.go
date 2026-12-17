@@ -41,6 +41,50 @@ func IdleCandidate(inst sqlc.AgentInstance, now time.Time) bool {
 	return !inst.LastActiveAt.Valid || inst.LastActiveAt.Time.Before(cutoff)
 }
 
+const ScheduledRunHold = 15 * time.Minute
+
 func ActivityInUse(a runtimeagent.Activity, err error) bool {
-	return err != nil || !a.Known || a.ActiveRuns > 0 || a.PendingApprovalSince != nil || a.TerminalProcesses > 0 || a.IDEConnections > 0
+	if err != nil {
+		return true
+	}
+	if busy, _ := a.BusyWorkReason(); busy {
+		return true
+	}
+	return a.PendingApprovalSince != nil || a.LatestPendingApprovalAt != nil
+}
+
+// IdleHibernateBusy 判断实例是否因在途任务、待审批宽限或即将执行的定时任务而不应空闲休眠。
+// 读取失败或状态未知按活跃处理，避免误休眠。
+func IdleHibernateBusy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
+	if err != nil {
+		return true, "activity_unknown"
+	}
+	if busy, reason := a.BusyWorkReason(); busy {
+		return true, reason
+	}
+	if approvalAt := latestPendingApproval(a); approvalAt != nil && policy.PendingApprovalHoldMinutes > 0 &&
+		now.Sub(*approvalAt) < time.Duration(policy.PendingApprovalHoldMinutes)*time.Minute {
+		return true, "pending_approval"
+	}
+	if a.NextScheduledRunAt != nil {
+		delta := a.NextScheduledRunAt.Sub(now)
+		if delta >= -ScheduledRunHold && delta < ScheduledRunHold {
+			return true, "scheduled_task_soon"
+		}
+	}
+	return false, ""
+}
+
+func latestPendingApproval(a runtimeagent.Activity) *time.Time {
+	switch {
+	case a.LatestPendingApprovalAt != nil && a.PendingApprovalSince != nil:
+		if a.LatestPendingApprovalAt.After(*a.PendingApprovalSince) {
+			return a.LatestPendingApprovalAt
+		}
+		return a.PendingApprovalSince
+	case a.LatestPendingApprovalAt != nil:
+		return a.LatestPendingApprovalAt
+	default:
+		return a.PendingApprovalSince
+	}
 }

@@ -300,11 +300,33 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	a.sweepPendingWithdrawals(listCtx, list)
 	a.reconcileSettledStops(listCtx, list)
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
+	seen := make(map[string]struct{}, len(list))
 	for i := range list {
-		if !list[i].DeletionTimestamp.IsZero() {
-			continue
-		}
+		// 删除中（带 DeletionTimestamp）的 CR 仍须上报 StateDeleting，避免控制面误判为 missing 提前提交 D-144 purged。
+		seen[list[i].Spec.InstanceID] = struct{}{}
 		r.Instances = append(r.Instances, statusOf(&list[i]))
+	}
+	// 补报 CR 已消失但底层托管 Pod / PVC 仍存在的残留实例，防止全量对账触发 MarkUnreportedInstancesMissing。
+	if rl, ok := a.inst.(residualInstanceLister); ok {
+		residualIDs, rerr := rl.ListResidualInstanceIDs(listCtx)
+		if rerr != nil {
+			a.logger.WarnContext(ctx, "reconcile residual resources", "error", rerr)
+			replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
+			a.ReplayResults(replayCtx, false)
+			replayCancel()
+			return nil
+		}
+		for _, id := range residualIDs {
+			if _, exists := seen[id]; exists {
+				continue
+			}
+			seen[id] = struct{}{}
+			r.Instances = append(r.Instances, &tunnelv1.InstanceStatus{
+				InstanceId: id,
+				State:      StateDeleting,
+				Detail:     "Deleting",
+			})
+		}
 	}
 	replayCtx, replayCancel := context.WithTimeout(ctx, statusTimeout)
 	a.ReplayResults(replayCtx, false)
@@ -327,6 +349,7 @@ func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 	var running int32
 	for i := range list {
 		if list[i].Status.Phase == v1alpha1.PhaseRunning && list[i].Spec.Running && list[i].DeletionTimestamp.IsZero() &&
+			ephemeralAttemptSettled(&list[i]) &&
 			(list[i].Spec.AttemptID == "" || a.pendingWithdrawal(list[i].Spec.InstanceID) != list[i].Spec.AttemptID) {
 			used.CpuMillis += list[i].Spec.Resources.CPUMillis
 			used.MemoryBytes += list[i].Spec.Resources.MemoryBytes
@@ -357,6 +380,9 @@ func (a *Agent) Dial(ctx context.Context, instanceID string, port uint32) (net.C
 }
 
 func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
+	if !ai.DeletionTimestamp.IsZero() {
+		return &tunnelv1.InstanceStatus{InstanceId: ai.Spec.InstanceID, State: StateDeleting, Detail: "Deleting"}
+	}
 	st := &tunnelv1.InstanceStatus{InstanceId: ai.Spec.InstanceID, State: StateStopped, Detail: ai.Status.Phase}
 	if !ai.Spec.Running && strings.HasSuffix(ai.Spec.AttemptID, withdrawSuffix) {
 		if origAttempt := strings.TrimSuffix(ai.Spec.AttemptID, withdrawSuffix); origAttempt != "" {
@@ -385,9 +411,21 @@ func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
 		}
 	}
 	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseRunning {
-		st.State = StateRunning
+		if ephemeralAttemptSettled(ai) {
+			st.State = StateRunning
+		} else {
+			st.Detail = v1alpha1.PhasePending + ": updating the pod"
+		}
 	}
 	return st
+}
+
+// 临时实例发起新尝试后（Spec.AttemptID 变更），在调和器尚未回写对应 ObservedAttemptID 前不得沿用旧尝试的 Running。
+func ephemeralAttemptSettled(ai *v1alpha1.AgentInstance) bool {
+	if ai == nil || !ai.Spec.Ephemeral || ai.Spec.AttemptID == "" {
+		return true
+	}
+	return ai.Status.ObservedAttemptID == ai.Spec.AttemptID
 }
 
 func errorCode(err error) string {

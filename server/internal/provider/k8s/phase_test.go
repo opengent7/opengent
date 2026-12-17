@@ -130,3 +130,52 @@ func TestSettled(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveEphemeralPhase(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	pod := func(hash string, mutate func(*corev1.Pod)) *corev1.Pod {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationPodSpecHash: hash}}}
+		if mutate != nil {
+			mutate(p)
+		}
+		return p
+	}
+	ready := func(p *corev1.Pod) {
+		p.Status.Conditions = append(p.Status.Conditions, corev1.PodCondition{Type: corev1.PodReady, Status: corev1.ConditionTrue})
+	}
+	running := v1alpha1.AgentInstanceSpec{Running: true, Ephemeral: true}
+	stopped := v1alpha1.AgentInstanceSpec{Running: false, Ephemeral: true}
+	cases := []struct {
+		name  string
+		spec  v1alpha1.AgentInstanceSpec
+		pod   *corev1.Pod
+		phase string
+	}{
+		{"stopped without pod", stopped, nil, v1alpha1.PhaseStopped},
+		{"stopping with pod still present", stopped, pod("h1", ready), v1alpha1.PhasePending},
+		{"running without pod", running, nil, v1alpha1.PhasePending},
+		{"running with stale spec hash", running, pod("old", ready), v1alpha1.PhasePending},
+		{"running terminating pod", running, pod("h1", func(p *corev1.Pod) { ready(p); p.DeletionTimestamp = &metav1.Time{} }), v1alpha1.PhasePending},
+		{"running evicted pod", running, pod("h1", func(p *corev1.Pod) { p.Status.Phase = corev1.PodFailed; p.Status.Reason = "Evicted" }), v1alpha1.PhaseFailed},
+		{"running image pull error", running, pod("h1", func(p *corev1.Pod) {
+			p.Status.ContainerStatuses = []corev1.ContainerStatus{{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}}}
+		}), v1alpha1.PhaseFailed},
+		{"running unschedulable within timeout", running, pod("h1", func(p *corev1.Pod) {
+			p.CreationTimestamp = metav1.NewTime(now.Add(-time.Minute))
+			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/2 nodes"}}
+		}), v1alpha1.PhasePending},
+		{"running unschedulable past timeout", running, pod("h1", func(p *corev1.Pod) {
+			p.CreationTimestamp = metav1.NewTime(now.Add(-11 * time.Minute))
+			p.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/2 nodes"}}
+		}), v1alpha1.PhaseFailed},
+		{"running ready pod matching hash", running, pod("h1", ready), v1alpha1.PhaseRunning},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, msg := observeEphemeralPhase(c.spec, "h1", c.pod, now, DefaultScheduleTimeout)
+			if got != c.phase {
+				t.Fatalf("phase = %s (%s), want %s", got, msg, c.phase)
+			}
+		})
+	}
+}

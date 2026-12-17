@@ -15,7 +15,7 @@
 - **过渡状态**：`pending`、`provisioning`、`starting`、`waking`、`restarting`、`hibernating`、`stopping`、`snapshotting`、`rebuilding`、`reclaiming`、`deleting`。期间的变更类操作返回 `OPERATION_IN_PROGRESS`。
 - **已实现的流转**：创建（`pending → provisioning → starting → running`）、启动（`stopped → starting → running`）、停止（`running → stopping → stopped`；休眠的实例直接 `hibernated → stopped`，同步完成）、休眠（`running → hibernating → hibernated`）、唤醒（`hibernated → waking → running`）、重启（`running → restarting → running`）、删除（`deletion_grace_hours == 0` 或 `force=true` 时直接 `→ deleting → purged`；`deletion_grace_hours > 0` 时 `→ delete_pending`，宽限期后 `deleting → purged`；对已 `stopped` 实例软删除同步进入 `delete_pending`）、撤销删除（`delete_pending → stopped`）、重试（`failed → pending`）、快照（→ `snapshotting` → 回到原状态）、重建（→ `rebuilding` → `starting` → `running`，见 `spec-snapshots.md`"快照与重建操作"）、升级（运行中的实例以重启操作生效，见下文"异步操作"）、回收（`hibernated` / `stopped` → `reclaiming` → `archived` 或 `purged`）、恢复（`archived → provisioning → running`）、转移所有权（状态不变），见下文"归档、恢复与转移"。`unavailable` 在后续阶段沿用同一控制器。
 - **期望状态**：`desired_state` 取 `running`、`hibernated` 或 `stopped`。启动与唤醒写入 `running`，停止及策略停止写入 `stopped`；节点排空仅将原本期望 `running` 的实例改为 `hibernated`，使正在执行其他操作的实例在当前操作完成后继续休眠；已有 `stopped` 意图保持不变，防止覆盖停用租户等停止要求。排空期间，该节点上已放置实例的启动、显式唤醒（`:wake` 与 `hours>0` 的 `:keep-awake`）和重试返回 `409 INVALID_STATE`（`details.node_status=draining`），访问触发的唤醒（经 Gateway 访问或 `:connect`）返回 `409 INSTANCE_WAKE_FAILED`（`details.reason=INVALID_STATE`），解除排空并取消封锁后恢复；仅封锁（`cordoned=true`、`draining=false`）不影响已放置实例的启动与唤醒，但已放置节点实例的 `:retry` 仍要求原节点未封锁（封锁期间等待容量直至超时以 `NO_CAPACITY` 失败）。
-- 状态图以 PRD §5.2 为准，另加失败边：`provisioning → failed`（拉镜像、建卷失败）、`stopping → failed`（节点失联导致停止失败）（D-021）；`hibernating → failed`、`waking → failed`、`restarting → failed`（D-025）。常规流转边见 `domain.instanceTransitions`；容量等待取消专用的回退边（`pending/provisioning → failed`、`starting → stopped`、`waking → hibernated | stopped`，仅限成功取消等待容量的创建/重试/启动/唤醒操作）由 `domain.CanTransitionOnCancel` 单独定义，两者均由单元测试逐条核对。
+- 状态图以 PRD §5.2 为准，另加失败边：`provisioning → failed`（拉镜像、建卷失败）、`stopping → failed`（节点失联导致停止失败）（D-021）；`hibernating → failed`、`waking → failed`、`restarting → failed`（D-025）。常规流转边见 `domain.instanceTransitions`；容量等待取消专用的回退边（`pending/provisioning → failed`、`starting → stopped`、`waking → hibernated | stopped`，仅限成功取消等待容量的创建/重试/启动/唤醒操作）由 `domain.CanTransitionOnCancel` 单独定义；停机前条件排空复核失败专用的回退边（`hibernating / restarting / snapshotting → running`）由 `domain.CanTransitionOnAbort` 单独定义，均由单元测试与状态机不变量测试逐条核对。
 - **环境身份与采用状态（D-118）**：所有返回 `Instance` 的读、写与动作响应都带由实例 ID 派生的 `environment_id`（UUIDv5）、配置了 `gateway.env_domain` 时的 `environment_url`，以及 `environment_id_status`（`confirming` / `applied` / `outdated`）与 `environment_id_pending`（`status != applied`）。实例每次进入 `running` 在同一事务中把采用状态重置为 `confirming` 并更换运行标识；描述符确认后更新为 `applied` 或 `outdated`。平台发布闸门 `platform_settings.environment_id_rollout` 为 `pending` 时，所有 API 与事件流一律对外返回 `confirming` / `environment_id_pending=true`；为兼容滚动升级期间省略新字段的旧服务端响应，SDK 将三个环境 ID 字段作为可选字段解析，仅在显式收到 `status == applied && pending == false` 时视为已采用。
 
 ## 状态 × 操作矩阵
@@ -41,7 +41,7 @@
 | 策略 | 主动重启条件 |
 | --- | --- |
 | `on_next_start` | 只登记待升级版本，等待成员下次启动或重启 |
-| `when_idle` | 最近访问早于 30 分钟（或没有访问记录）、未钉住、没有进行中的操作，且实例内没有进行中的回合、待处理的权限确认、终端前台进程或打开的 IDE（重启前在事务外读取，读取失败或未知按仍在使用处理） |
+| `when_idle` | 最近访问早于 30 分钟（或没有访问记录）、未钉住、没有进行中的操作，且经条件排空确认实例内无进行中/排队回合、后台/子代理任务、outbox 副作用、运行中 Workflow/定时任务、待处理权限确认、活跃终端进程或打开的 IDE，且距 `last_work_ended_at` 满 30 分钟（停机前复核若出现新任务则回退 `restarting → running` 并以 `IDLE_RESTART_DEFERRED` 延迟重试，不计入失败率） |
 | `scheduled` | 满足空闲条件，且当前处于该实例所属租户的维护窗口；未设窗口时只等待下次启动 |
 | `canary` | 只选 `FNV-1 32(instance_id) % 100 < canary_percent` 的固定桶，并按空闲条件重启 |
 
@@ -121,13 +121,13 @@ Runtime 发布或拉黑触发的自动重建失败或被拒绝时，同一个周
 ## 活跃度（D-030）
 
 - 访问：经 Gateway 的实例请求与 WebSocket 连接更新 `last_active_at`（同一实例 30 秒内只记一次；连接期间每 30 秒、断开时再记一次），实例详情返回该字段。
-- 实例内：Runtime Agent 的 `GET /v1/activity`（只对平台证书开放）返回进行中的 Agent 回合数、最早一个待处理权限确认的时间、终端前台进程数；读取 T3 编排状态失败时 `known=false`，按活跃处理。编排状态用 og-init 签发的只读会话（`orchestration:read`）读取。
+- 实例内：Runtime Agent 的 `GET /v1/activity`（只对平台证书开放）优先通过 T3 平台专用只读接口 `GET /api/opengent/activity` 并结合 `/proc` 终端/孤儿进程检测与 IDE 转发端口连接数，返回进行中回合、排队回合、后台/子代理任务、outbox 副作用、运行中 Workflow、运行中定时任务、待处理权限确认时间（含最早与最新）、终端活跃进程数、IDE 连接数、最早下次定时唤醒时间及最近任务结束时间 `last_work_ended_at`；任一读取失败时 `known=false`，按活跃处理。
 ## 空闲休眠
 
-- 控制面每分钟（`lifecycle.idle_check_interval`，由 River 选主的节点执行）检查一次运行中的实例。空闲起点是最近一次访问、转为运行、保持唤醒截止三者中最晚者；超过生效的存活时间（`idle_timeout_minutes`，0 为不自动休眠）后查询实例内活跃度：
-  - 有进行中的回合、终端前台进程，或读取不到实例内状态：仍算活跃，记录为最近活跃并重新计时；
-  - 有待处理的权限确认且未超过策略的 `pending_approval_hold_minutes`（默认 0，不阻止）：仍算活跃；
-  - 否则发起休眠（系统操作，审计 `hibernateInstance`，参数 `reason=idle`）。
+- 控制面每分钟（`lifecycle.idle_check_interval`，由 River 选主的节点执行）检查一次 `data_class = 'durable'` 的运行中持久实例（跳过 `ephemeral` 实例）。空闲起点是最近一次访问、转为运行、保持唤醒截止三者中最晚者；超过生效的存活时间（`idle_timeout_minutes`，0 为不自动休眠）后查询实例内活跃度：
+  - 有任一在途任务（进行中/排队回合、后台/子代理任务、outbox 副作用、运行中 Workflow/定时任务、活跃终端/孤儿进程、打开的 IDE）、距 `last_work_ended_at` 不足完整空闲时长、15 分钟内有定时唤醒，或读取不到实例内状态：仍算活跃，前移 `last_active_at` 并重新计时；
+  - 有待处理的权限确认（取最新一条待审批时间）且未超过策略的 `pending_approval_hold_minutes`（默认 0，不阻止）：仍算活跃；
+  - 否则先经 `POST /v1/drain-if-idle` 条件排空并持久化持有者，再发起休眠（系统操作，审计 `hibernateInstance`，参数 `reason=idle`），停机前再次复核空闲与排空收敛，若期间出现新任务则回退 `hibernating → running` 并解除排空门闸。
 - 修改生命周期策略（设置或删除任一层）时，受影响的运行中实例从修改时刻重新计算空闲时长。
 - `GET /lifecycle-policies:effective?instance_id=` 返回预计休眠时间 `hibernate_at`（实例内活跃会推迟）。
 
@@ -136,7 +136,7 @@ Runtime 发布或拉黑触发的自动重建失败或被拒绝时，同一个周
 E2B 云（Pro，部署配置 `sandbox.e2b_session_cap`，默认 24 小时）与 Vercel（24 小时）的一次运行（会话）有硬上限，到上限时平台暂停或停止沙箱。E2B 的上限按目标计算（`sandbox.RunLimiter`）：目标选项 `session_cap` 优先，未填写时 `hosting=saas` 为部署配置、自托管（E2B Embed、CubeSandbox）为不限；不限的目标不报告会话上限，不做计划内重启（`ops-sandbox-target.md`"E2B"）。驱动实现 `sandbox.SessionLimiter` 且目标有上限时：
 
 - 控制面每分钟（River 周期任务 `sandbox_session_sweep`）读取运行中实例当前会话的上限，记录在实例上（`session_deadline` / `session_checked_at`，每次运行后重新读取，之后每 15 分钟核对）。实例响应给出 `session_deadline`、`planned_restart_at` 与 `forced_restart_at`（= `session_deadline` − `session_force_margin`，最迟强制重启的时间；三者同时给出，只对运行中、记录属于当前这次运行的实例）。
-- 判定（`domain.DecideSessionRestart`）：从 `planned_restart_at`（上限前 `sandbox.session_restart_window`，默认 30 分钟，按实例错开最多 `session_restart_jitter`，默认 10 分钟）起，最近 `session_idle_quiet`（默认 10 分钟）没有访问、实例内没有进行中的回合、终端前台进程、IDE 连接、待处理的权限确认、15 分钟内没有定时任务（活跃度读不到按活跃）时，发起系统重启（`restart`，期间 `restarting`）；到上限前 `session_force_margin`（默认 5 分钟）仍不空闲、或上限已过，强制重启。
+- 判定（`domain.DecideSessionRestart`）：从 `planned_restart_at`（上限前 `sandbox.session_restart_window`，默认 30 分钟，按实例错开最多 `session_restart_jitter`，默认 10 分钟）起，最近 `session_idle_quiet`（默认 10 分钟）没有访问或刚结束的任务、实例内无在途回合/排队回合/后台任务/Workflow/定时任务/活跃终端/IDE 连接/待处理权限确认且 15 分钟内无即将触发的定时唤醒（活跃度读不到按活跃）时，先经条件排空锁定空闲态再发起系统重启（`restart`，停机前复核若出现新任务则以 `IDLE_RESTART_DEFERRED` 回退 `running`）；到上限前 `session_force_margin`（默认 5 分钟）仍不空闲、或上限已过，强制重启（云沙箱硬限不可避免）。
 - 重启与其他重启相同：排空 T3 → 停止 → 启动（E2B 暂停 + 恢复，进程保留；Vercel 停止快照 + 冷启动，进程重启），不创建新数据，持久数据保留。实例已有进行中的变更类操作时本轮不发起（下一分钟再判断）。同一目标上正在重启的实例达到 `session_max_restarts`（默认 5）时，空闲重启推迟到下一轮；强制重启不受限。
 - 每次发起写审计 `restartInstance`（`actor_id=sandbox-session`，`reason=platform_session_limit`，`mode=idle|forced`）。强制重启另发实例警告 `platform_session_limit`（`data.session_deadline`、`operation_id`、`target_id`）并给所有者发站内通知（`instance.platform_session_limit`）；平台设置 `session_restart_notify_tenant_admins`（默认关闭，D-084）打开后同时通知租户管理员。空闲重启只写审计。
 - 提前提醒（平台设置 `session_restart_warning_minutes`，默认 0 = 不提醒，最大 240）：实例在 [`forced_restart_at` − N 分钟, `forced_restart_at`) 内（周期任务看到时）仍未重启，提醒所有者一次——实例警告 `platform_session_restart_soon`（`data.forced_restart_at`、`session_deadline`、`target_id`）、站内通知、审计 `warnInstanceRestart`。每次运行最多一次（`agent_instances.session_warned_at`，早于本次运行的记录不算）；N 超过重启窗口时从窗口起提醒，提醒后实例仍可能在空闲时提前重启。

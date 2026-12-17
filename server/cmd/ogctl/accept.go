@@ -121,9 +121,9 @@ func accept(c *client, s *e2eState) error {
 	if err := expect("delete instance", c.call(http.MethodDelete, "/instances/"+id, nil, as(member, s.Tenant)), http.StatusAccepted, ""); err != nil {
 		return err
 	}
-	if err := wait("immediate delete accepted", 3*time.Minute, func() (bool, string) {
+	if err := wait("immediate delete accepted or purged", 3*time.Minute, func() (bool, string) {
 		r := c.call(http.MethodDelete, "/instances/"+id+"?force=true", nil, as(admin, s.Tenant))
-		return r.status == http.StatusAccepted, fmt.Sprintf("HTTP %d %s", r.status, r.code())
+		return r.status == http.StatusAccepted || r.status == http.StatusNotFound, fmt.Sprintf("HTTP %d %s", r.status, r.code())
 	}); err != nil {
 		return err
 	}

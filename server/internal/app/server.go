@@ -638,6 +638,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	runtimeRollouts := service.NewRuntimeRolloutService(db, lc.Queue, notifier, rec, logger.With("component", "runtime-rollout"))
 	lc.Controller.SetRuntimeRolloutSweeper(runtimeRollouts)
 	runtimeRollouts.SetActivity(lc.Controller)
+	runtimeRollouts.SetIdleDrainer(lc.Controller)
 	catalog := service.NewCatalogService(db, rec, clk)
 	agentPackages = service.NewAgentPackageDelivery(db, artifactObjects, func(ctx context.Context, inst sqlc.AgentInstance) string {
 		if !inst.TargetID.Valid {
@@ -893,7 +894,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	api.Usage = usage
 	api.LLMUsage = llmUsage
 	lc.Controller.SetHibernateGraceSource(policies.HibernateGrace)
+	lc.Controller.SetLifecyclePolicySource(policies.LifecyclePolicy)
 	idle := service.NewIdleService(db, lc.Queue, lc.Controller, rec, logger.With("component", "idle"))
+	idle.SetIdleDrainer(lc.Controller)
 	idle.SetScheduledWaker(instances)
 	lc.Controller.SetIdleSweeper(idle)
 	sessionPolicy := domain.SessionRestartPolicy{
@@ -903,6 +906,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	targets.SetSessionRestartWindow(sessionPolicy.IdleWindow)
 	sandboxSessions := service.NewSandboxSessionService(db, lc.Queue, lc.Sandboxes, lc.Controller, rec, notifier,
 		service.SandboxSessionOptions{Policy: sessionPolicy, MaxRestarts: cfg.Sandbox.SessionMaxRestarts}, logger.With("component", "sandbox-session"))
+	sandboxSessions.SetIdleDrainer(lc.Controller)
 	lc.Controller.SetSandboxSessionSweeper(sandboxSessions)
 	instances.SetSessionRestartPolicy(sandboxSessions.Policy())
 	reclaim := service.NewReclaimService(db, lc.Queue, notifier, rec, logger.With("component", "reclaim"))
@@ -930,6 +934,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		scheduledSnapshots = snapshots
 	}
 	snapshotSchedule := service.NewSnapshotScheduleService(db, lc.Queue, scheduledSnapshots, rec, logger.With("component", "snapshot-schedule"))
+	snapshotSchedule.SetActivity(lc.Controller)
+	snapshotSchedule.SetIdleDrainer(lc.Controller)
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
 	builtOK = true
 	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap, closeLimiters: limiters.Close}, nil

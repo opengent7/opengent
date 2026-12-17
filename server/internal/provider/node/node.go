@@ -31,6 +31,7 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		AgentPackageWaitSeconds: r.AgentPackageOptions.WaitSeconds,
 		AgentPackageStrictImage: r.AgentPackageOptions.StrictImage,
 		FenceSeq:                r.FenceSeq,
+		Ephemeral:               r.Instance.IsEphemeral(),
 	}}})
 }
 

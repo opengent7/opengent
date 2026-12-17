@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -24,6 +25,8 @@ type SnapshotScheduleService struct {
 	store     Store
 	queue     *lifecycle.Queue
 	snapshots *SnapshotService
+	activity  ActivityReader
+	drainer   IdleDrainer
 	audit     *audit.Recorder
 	logger    *slog.Logger
 }
@@ -31,6 +34,10 @@ type SnapshotScheduleService struct {
 func NewSnapshotScheduleService(s Store, q *lifecycle.Queue, snapshots *SnapshotService, rec *audit.Recorder, logger *slog.Logger) *SnapshotScheduleService {
 	return &SnapshotScheduleService{store: s, queue: q, snapshots: snapshots, audit: rec, logger: logger}
 }
+
+func (s *SnapshotScheduleService) SetActivity(a ActivityReader) { s.activity = a }
+
+func (s *SnapshotScheduleService) SetIdleDrainer(d IdleDrainer) { s.drainer = d }
 
 func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.Time) error {
 	if s.snapshots == nil {
@@ -67,8 +74,14 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {
 	scope := store.Scope{TenantID: inst.TenantID}
 	// 先回收多余的定时快照（删除需要实例上没有进行中的操作），再判断是否开始新的快照。
-	var excess []sqlc.Snapshot
-	enabled := false
+	var (
+		excess    []sqlc.Snapshot
+		curInst   sqlc.AgentInstance
+		curPolicy domain.Lifecycle
+		lastSnap  pgtype.Timestamptz
+		found     bool
+		enabled   bool
+	)
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		cur, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -81,6 +94,9 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 		if err != nil {
 			return err
 		}
+		found = true
+		curInst = cur
+		curPolicy = policy
 		// 只在开启定时快照时按份数回收；关闭后已有的定时快照保留，由成员或管理员手动删除。
 		if enabled = policy.SnapshotIntervalHours > 0; !enabled {
 			return nil
@@ -88,8 +104,14 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 		excess, err = q.ListExcessScheduledSnapshots(ctx, sqlc.ListExcessScheduledSnapshotsParams{
 			TenantID: cur.TenantID, InstanceID: cur.ID, Keep: int32(policy.SnapshotRetain), //nolint:gosec // 1–30
 		})
+		if err != nil {
+			return err
+		}
+		lastSnap, err = q.GetLatestSnapshotCompletedAt(ctx, sqlc.GetLatestSnapshotCompletedAtParams{
+			TenantID: cur.TenantID, InstanceID: cur.ID,
+		})
 		return err
-	}); err != nil || !enabled {
+	}); err != nil || !found || !enabled {
 		return err
 	}
 	for _, snap := range excess {
@@ -97,7 +119,45 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 			s.logger.WarnContext(ctx, "delete expired scheduled snapshot", "snapshot_id", snap.ID, "instance_id", snap.InstanceID, "error", err)
 		}
 	}
-	return s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+
+	var (
+		holder             string
+		runOpID            string
+		checkedRunningIdle bool
+	)
+	if curInst.State == string(domain.StateRunning) && snapshotScheduleDue(curInst, curPolicy, lastSnap, now) {
+		if s.activity != nil {
+			a, aerr := s.activity.Activity(ctx, curInst)
+			if lifecycle.ActivityInUse(a, aerr) || recentWorkWithin(a.LastWorkEndedAt, domain.ScheduledSnapshotIdle, now) {
+				s.logger.DebugContext(ctx, "scheduled snapshot deferred: running instance is active", "instance_id", curInst.ID)
+				return nil
+			}
+			checkedRunningIdle = true
+		}
+		if s.drainer != nil {
+			drainRes, derr := s.drainer.AcquireIdleDrain(ctx, curInst)
+			if derr != nil {
+				return derr
+			}
+			if !drainRes.Drained {
+				s.logger.DebugContext(ctx, "scheduled snapshot deferred during conditional drain",
+					"instance_id", curInst.ID, "reason", drainRes.Reason)
+				return nil
+			}
+			if lifecycle.ActivityInUse(drainRes.Activity, nil) || recentWorkWithin(drainRes.Activity.LastWorkEndedAt, domain.ScheduledSnapshotIdle, now) {
+				_ = s.drainer.ReleaseIdleDrain(ctx, curInst, drainRes.Holder, drainRes.RunOpID, "", nil)
+				s.logger.DebugContext(ctx, "scheduled snapshot deferred: running instance became active after drain", "instance_id", curInst.ID)
+				return nil
+			}
+			holder = drainRes.Holder
+			runOpID = drainRes.RunOpID
+			checkedRunningIdle = true
+		}
+	}
+
+	var attemptedOpID string
+	txErr := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		attemptedOpID = ""
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -105,26 +165,55 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 		if err != nil {
 			return err
 		}
+		if cur.State == string(domain.StateRunning) {
+			if (s.activity != nil || s.drainer != nil) && !checkedRunningIdle {
+				return nil
+			}
+			if !lifecycle.SameRuntimeRun(curInst, cur, runOpID) {
+				return nil
+			}
+		}
 		policy, err := instanceLifecycle(ctx, q, cur)
 		if err != nil {
 			return err
 		}
-		return s.maybeStart(ctx, q, tx, cur, policy, now)
+		op, err := s.maybeStart(ctx, q, tx, cur, policy, now)
+		if err != nil || op == nil {
+			return err
+		}
+		if holder != "" && cur.State == string(domain.StateRunning) {
+			claimed, cerr := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
+				TenantID:    cur.TenantID,
+				Holder:      holder,
+				RestartOpID: op.ID,
+			})
+			if cerr != nil {
+				return cerr
+			}
+			if claimed != 1 {
+				return errIdleDrainHolderLost
+			}
+			attemptedOpID = op.ID
+		}
+		return nil
 	})
+	if errors.Is(txErr, errIdleDrainHolderLost) {
+		return nil
+	}
+	if holder != "" && (txErr != nil || attemptedOpID == "") {
+		if rerr := s.drainer.ReleaseIdleDrain(ctx, curInst, holder, runOpID, attemptedOpID, txErr); rerr != nil && txErr == nil {
+			return rerr
+		}
+	}
+	return txErr
 }
 
-func (s *SnapshotScheduleService) maybeStart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance,
-	policy domain.Lifecycle, now time.Time,
-) error {
+func snapshotScheduleDue(inst sqlc.AgentInstance, policy domain.Lifecycle, last pgtype.Timestamptz, now time.Time) bool {
 	if domain.IsEphemeral(inst.DataClass) ||
 		policy.SnapshotIntervalHours <= 0 ||
 		domain.CheckAction(domain.InstanceState(inst.State), domain.ActionSnapshot, true) != nil ||
 		inst.State == string(domain.StateFailed) {
-		return nil
-	}
-	last, err := q.GetLatestSnapshotCompletedAt(ctx, sqlc.GetLatestSnapshotCompletedAtParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-	if err != nil {
-		return err
+		return false
 	}
 	in := domain.ScheduledSnapshotInput{
 		IntervalHours: policy.SnapshotIntervalHours, Running: inst.State == string(domain.StateRunning), Created: inst.CreatedAt.Time,
@@ -137,44 +226,74 @@ func (s *SnapshotScheduleService) maybeStart(ctx context.Context, q *sqlc.Querie
 		t := inst.LastActiveAt.Time
 		in.LastActive = &t
 	}
-	if !domain.ScheduledSnapshotDue(in, now) {
-		return nil
+	return domain.ScheduledSnapshotDue(in, now)
+}
+
+func recentWorkWithin(lastWorkEndedAt *time.Time, window time.Duration, now time.Time) bool {
+	if lastWorkEndedAt == nil {
+		return false
+	}
+	ended := lastWorkEndedAt.UTC()
+	if ended.After(now) {
+		ended = now
+	}
+	return now.Sub(ended) < window
+}
+
+func (s *SnapshotScheduleService) maybeStart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance,
+	policy domain.Lifecycle, now time.Time,
+) (*sqlc.Operation, error) {
+	if domain.IsEphemeral(inst.DataClass) ||
+		policy.SnapshotIntervalHours <= 0 ||
+		domain.CheckAction(domain.InstanceState(inst.State), domain.ActionSnapshot, true) != nil ||
+		inst.State == string(domain.StateFailed) {
+		return nil, nil
+	}
+	last, err := q.GetLatestSnapshotCompletedAt(ctx, sqlc.GetLatestSnapshotCompletedAtParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	if err != nil {
+		return nil, err
+	}
+	if !snapshotScheduleDue(inst, policy, last, now) {
+		return nil, nil
 	}
 	placed, err := instancePlaced(ctx, q, inst)
 	if err != nil || !placed {
-		return err
+		return nil, err
 	}
 	project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: inst.TenantID, ID: inst.ProjectID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := checkSnapshotQuota(ctx, q, project, inst.OwnerID); err != nil {
 		s.logger.InfoContext(ctx, "scheduled snapshot skipped", "instance_id", inst.ID, "reason", err.Error())
-		return nil
+		return nil, nil
 	}
 	resume := inst.State
 	op, inst, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpSnapshot, domain.StateSnapshotting, lifecycle.Actor{System: true}, "")
 	if errors.Is(err, domain.ErrOperationInProgress) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	snap, err := newSnapshot(ctx, q, inst, SnapshotScheduled, op.ID, "")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := q.SetOperationSnapshotParams(ctx, sqlc.SetOperationSnapshotParamsParams{
 		TenantID: op.TenantID, ID: op.ID, SnapshotID: text(snap.ID), ResumeState: resume,
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	s.logger.InfoContext(ctx, "scheduled snapshot started", "instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", snap.ID)
-	return s.audit.Record(ctx, q, audit.Entry{
+	if err := s.audit.Record(ctx, q, audit.Entry{
 		TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system",
 		Action: "scheduledSnapshot", ResourceType: "instance", ResourceID: inst.ID,
 		Params: map[string]any{
 			"operation_id": op.ID, "snapshot_id": snap.ID, "from_state": resume, "interval_hours": policy.SnapshotIntervalHours,
 		},
-	})
+	}); err != nil {
+		return nil, err
+	}
+	return &op, nil
 }

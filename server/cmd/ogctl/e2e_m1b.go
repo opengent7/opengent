@@ -346,25 +346,37 @@ func verifyHibernateWake(e *m1bEnv) error {
 	}
 	step("  ok: anonymous and non-owner access do not wake the instance")
 
+	// 普通实例 Gateway 被动访问与 :connect?wake=false 不得自动唤醒休眠实例（防客户端后台重连幽灵唤醒）。
+	if r := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), e.ownerCookie); r.status != http.StatusConflict || r.code() != "INSTANCE_UNAVAILABLE" {
+		return fmt.Errorf("passive owner gateway access to a hibernated instance: HTTP %d %s", r.status, r.code())
+	}
+	if err := expect("passive :connect?wake=false", e.c.call(http.MethodPost, "/instances/"+e.instanceID+":connect?wake=false", nil, as(e.member, e.s.Tenant)), http.StatusConflict, "INSTANCE_UNAVAILABLE"); err != nil {
+		return err
+	}
+	if s := state(); s != "hibernated" || wakes() != before {
+		return fmt.Errorf("passive owner access must not wake the instance (state %s, wakes %d)", s, wakes()-before)
+	}
+	step("  ok: passive owner gateway access and :connect?wake=false do not wake the instance")
+
 	codes := make([]string, 6)
 	var wg sync.WaitGroup
 	for i := range codes {
 		wg.Go(func() {
-			r := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), e.ownerCookie)
+			r := e.c.call(http.MethodPost, "/instances/"+e.instanceID+":connect", nil, as(e.member, e.s.Tenant))
 			codes[i] = fmt.Sprintf("%d %s", r.status, r.code())
 		})
 	}
 	wg.Wait()
 	for _, code := range codes {
 		if code != "503 INSTANCE_WAKING" {
-			return fmt.Errorf("owner access to a hibernated instance: %v", codes)
+			return fmt.Errorf("concurrent owner :connect to a hibernated instance: %v", codes)
 		}
 	}
 	if err := until("running"); err != nil {
 		return err
 	}
 	if n := wakes() - before; n != 1 {
-		return fmt.Errorf("concurrent access must wake the instance once, got %d wakes", n)
+		return fmt.Errorf("concurrent :connect must wake the instance once, got %d wakes", n)
 	}
 	if err := wait("runtime reachable after wake", time.Minute, func() (bool, string) {
 		r := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), e.ownerCookie)
@@ -372,7 +384,7 @@ func verifyHibernateWake(e *m1bEnv) error {
 	}); err != nil {
 		return err
 	}
-	step("  ok: concurrent owner access returns INSTANCE_WAKING and wakes the instance once")
+	step("  ok: concurrent owner :connect returns INSTANCE_WAKING and wakes the instance once")
 
 	if err := hibernate(); err != nil {
 		return err
