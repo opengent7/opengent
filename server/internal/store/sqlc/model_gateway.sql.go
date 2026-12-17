@@ -76,6 +76,23 @@ func (q *Queries) ClearModelGatewayAccountCredential(ctx context.Context, arg Cl
 	return result.RowsAffected(), nil
 }
 
+const countModelGatewayAccounts = `-- name: CountModelGatewayAccounts :one
+SELECT count(*)::int FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = $2
+`
+
+type CountModelGatewayAccountsParams struct {
+	TenantID   string
+	ProviderID string
+}
+
+func (q *Queries) CountModelGatewayAccounts(ctx context.Context, arg CountModelGatewayAccountsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countModelGatewayAccounts, arg.TenantID, arg.ProviderID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createModelCatalogEntry = `-- name: CreateModelCatalogEntry :one
 INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
                                    protocols, context_tokens, source, enabled, created_by, price_snapshot, price_source)

@@ -8,7 +8,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire"
 )
 
-var _ sandbox.TunnelEgressReapplier = (*Driver)(nil)
+var (
+	_ sandbox.TunnelEgressReapplier      = (*Driver)(nil)
+	_ sandbox.TargetEgressReapplyChecker = (*Driver)(nil)
+)
+
+func (d *Driver) SupportsTunnelEgressReapply(t sandbox.Target) bool {
+	return t.Hosting == provider.HostingSaaS
+}
 
 // 须先经 envd 固定 /etc/hosts 再按 IP 替换规则（防断连且不列域名触发 8.8.8.8）；仅支持 E2B SaaS。
 func (d *Driver) ReapplyTunnelEgress(ctx context.Context, t sandbox.Target, inst provider.Instance, platform []string) error {

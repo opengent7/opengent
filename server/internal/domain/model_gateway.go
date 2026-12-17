@@ -33,6 +33,10 @@ const (
 
 	GatewayConversionOpenGent = "opengent"
 	GatewayConversionBackend  = "backend"
+
+	// MaxModelGatewayAccountsPerProvider 限制单个自有供应商的账户总数，与 D-150 跨目标原子换钥
+	// （UpdateModelGatewayProviderRequest.account_keys maxItems）保持同一上限。
+	MaxModelGatewayAccountsPerProvider = 200
 )
 
 const (

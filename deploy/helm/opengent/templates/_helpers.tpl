@@ -82,15 +82,33 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ .Values.previewDomain | default "" | quote }}
 {{- end -}}
 
-{{/* 等待数据库：server 等到可以连接，gateway 等到迁移创建应用角色（避免启动顺序导致的重启与退避）。 */}}
+{{/* 等待数据库：server 等到可以连接，gateway 等到迁移创建应用角色并达到最低所需迁移版本（避免已有库升级时抢跑新列查询）。 */}}
 {{- define "opengent.waitForDatabase" -}}
+{{- $requiredMigration := "" -}}
+{{- if eq .mode "role" -}}
+{{- if kindIs "invalid" .root.Values.database.requiredMigrationVersion -}}
+{{- $requiredMigration = trim (.root.Files.Get "files/required-migration-version") -}}
+{{- else -}}
+{{- $requiredMigration = trim (toString .root.Values.database.requiredMigrationVersion) -}}
+{{- if eq $requiredMigration "" -}}
+{{- $requiredMigration = trim (.root.Files.Get "files/required-migration-version") -}}
+{{- end -}}
+{{- end -}}
+{{- if and (ne $requiredMigration "") (not (regexMatch "^[0-9]+$" $requiredMigration)) -}}
+{{- fail (printf "database.requiredMigrationVersion must be a numeric goose migration version (or \"0\"), got %q" $requiredMigration) -}}
+{{- end -}}
+{{- end -}}
 - name: wait-for-database
   image: {{ .root.Values.postgresql.image }}
   command: ["sh", "-c"]
   args:
     - |
       {{- if eq .mode "role" }}
+      {{- if and (ne $requiredMigration "") (ne $requiredMigration "0") }}
+      until psql "$OPENGENT_DATABASE__URL" -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app' AND coalesce((SELECT max(version_id) FROM (SELECT DISTINCT ON (version_id) version_id, is_applied FROM goose_db_version ORDER BY version_id, id DESC) latest WHERE is_applied), 0) >= {{ $requiredMigration }}" 2>/dev/null | grep -q 1; do echo "waiting for migrations (>= {{ $requiredMigration }})"; sleep 2; done
+      {{- else }}
       until psql "$OPENGENT_DATABASE__URL" -tAc "SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app'" 2>/dev/null | grep -q 1; do echo "waiting for migrations"; sleep 2; done
+      {{- end }}
       {{- else }}
       until pg_isready -q -d "$OPENGENT_DATABASE__URL"; do echo "waiting for the database"; sleep 2; done
       {{- end }}

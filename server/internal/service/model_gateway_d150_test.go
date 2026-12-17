@@ -661,3 +661,88 @@ func TestD150DestinationNormalizationAndNewAPIDualBinding(t *testing.T) {
 		t.Fatal("repointing magpie_plugin provider to custom attacker URL MUST require credential rebind")
 	}
 }
+
+func TestD150AccountCapAndLargeServiceTokenReplacement(t *testing.T) {
+	// 1. validKeys: 200 replacements allowed, 201 rejected.
+	reps200 := make([]AccountKeyReplacement, domain.MaxModelGatewayAccountsPerProvider)
+	for i := range reps200 {
+		reps200[i] = AccountKeyReplacement{
+			AccountID: "mga_" + string(rune('a'+(i%26))) + "_" + string(rune('0'+(i/100))) + string(rune('0'+((i/10)%10))) + string(rune('0'+(i%10))),
+			APIKey:    "sk-test-key-1234",
+		}
+	}
+	if err := validKeys(GatewayProviderInput{AccountKeys: reps200}); err != nil {
+		t.Fatalf("validKeys with %d replacements failed: %v", len(reps200), err)
+	}
+	reps201 := append(slices.Clone(reps200), AccountKeyReplacement{AccountID: "mga_overflow", APIKey: "sk-test-key-9999"})
+	if err := validKeys(GatewayProviderInput{AccountKeys: reps201}); errCode(err) != errs.CodeInvalidArgument {
+		t.Fatalf("validKeys with %d replacements err = %v, want INVALID_ARGUMENT", len(reps201), err)
+	}
+
+	// 2. CreateAccount enforces the same MaxModelGatewayAccountsPerProvider cap (200).
+	clk := clocktest.New(time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC))
+	prov := sqlc.ModelGatewayProvider{
+		ID:               "mgp_cap",
+		TenantID:         "tnt_1",
+		PluginKey:        domain.GatewayPluginOpenGent,
+		ProviderKind:     domain.GatewayKindNative,
+		Name:             "Cap Provider",
+		UpstreamProvider: domain.UpstreamOpenAICompatible,
+		ChatBaseUrl:      "https://relay.example.com/v1",
+		Status:           domain.GatewayStatusActive,
+		FetchModels:      true,
+		Conversion:       domain.GatewayConversionOpenGent,
+		ModelSync:        domain.ModelSyncOff,
+		EffortRounding:   domain.EffortRoundInherit,
+		ManagementScope:  domain.GatewayManagementScopeNone,
+	}
+	db := mockQueryDB{
+		queryRow: func(query string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(query, "-- name: GetModelGatewayProviderForUpdate "):
+				return funcRow{scan: func(dest ...any) error { return scanProviderRow(prov, dest...) }}
+			case strings.Contains(query, "-- name: CountModelGatewayAccounts "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*int32) = int32(domain.MaxModelGatewayAccountsPerProvider)
+					return nil
+				}}
+			default:
+				return errRow{err: pgx.ErrNoRows}
+			}
+		},
+		exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+			if strings.Contains(query, "-- name: InsertAuditLog ") {
+				return pgconn.NewCommandTag("INSERT 0 1"), nil
+			}
+			return pgconn.NewCommandTag("OK"), nil
+		},
+	}
+	st := fullMockStore{q: sqlc.New(db)}
+	svc := NewModelGatewayService(st, audit.NewRecorder(clk), d150TestBox(t))
+	ctx := auth.WithIdentity(gatewayCtx(authz.TenantAdmin), auth.Identity{UserID: "usr_admin", SessionID: "ses_1"})
+	label := "acct-201"
+	key := "sk-acct-201-key"
+	_, err := svc.CreateAccount(ctx, "mgp_cap", GatewayAccountInput{
+		AccountLabel: &label,
+		AuthKind:     domain.AccountAuthAPIKey,
+		APIKey:       &key,
+	})
+	if errCode(err) != errs.CodeInvalidArgument {
+		t.Fatalf("CreateAccount at cap err = %v, want INVALID_ARGUMENT", err)
+	}
+
+	// 3. Large Vertex service_token JSON (>4096 bytes, <=16384 bytes) is accepted by domain validation & update validation.
+	largePEM := "-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat("A", 5000) + "\\n-----END PRIVATE KEY-----"
+	largeJSON := `{"client_email":"sa@proj-b.iam.gserviceaccount.com","private_key_id":"key-9876","private_key":"` + largePEM + `"}`
+	if len(largeJSON) <= 4096 || len(largeJSON) > domain.MaxServiceTokenBytes {
+		t.Fatalf("unexpected largeJSON len %d", len(largeJSON))
+	}
+	if _, last4, err := domain.ValidateGatewayCredential(domain.UpstreamVertex, domain.AccountAuthServiceToken, largeJSON); err != nil || last4 != "9876" {
+		t.Fatalf("ValidateGatewayCredential(vertex, 5KiB JSON) = (%q, %v), want last4=9876", last4, err)
+	}
+	if err := validKeys(GatewayProviderInput{
+		AccountKeys: []AccountKeyReplacement{{AccountID: "mga_1", APIKey: largeJSON}},
+	}); err != nil {
+		t.Fatalf("validKeys(5KiB JSON) failed: %v", err)
+	}
+}

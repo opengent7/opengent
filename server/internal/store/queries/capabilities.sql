@@ -195,6 +195,49 @@ WITH marked AS (
 )
 SELECT count(*)::int AS marked FROM marked;
 
+-- name: MarkTenantRunningInstancesModelRestartRequired :many
+UPDATE agent_instances
+SET model_restart_required_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND state = 'running'
+  AND model_restart_required_at IS NULL
+  AND (
+    coalesce(cardinality(sqlc.arg('project_ids')::text[]), 0) = 0
+    OR project_id = ANY(sqlc.arg('project_ids')::text[])
+  )
+RETURNING id, tenant_id, project_id, owner_id, name;
+
+-- name: HasModelRestartLimitWarningSince :one
+SELECT EXISTS (
+    SELECT 1
+    FROM instance_events
+    WHERE tenant_id = sqlc.arg('tenant_id')
+      AND instance_id = sqlc.arg('instance_id')
+      AND type = 'instance.warning'
+      AND data->>'code' = 'model_restart_required'
+      AND data->>'reason' = 'restart_limit'
+      AND created_at >= sqlc.arg('since')
+);
+
+-- name: HasDirectFallbackSecretRotatedSince :one
+SELECT EXISTS (
+    SELECT 1
+    FROM model_providers p
+    JOIN audit_logs a
+      ON a.tenant_id = p.tenant_id
+     AND a.result = 'success'
+     AND a.created_at > sqlc.arg('since')
+     AND (
+       (a.action = 'updateSecret' AND a.resource_type = 'secret' AND a.resource_id = p.secret_id AND a.params_digest->>'value_rotated' = 'true')
+       OR (a.action = 'updateModelProvider' AND a.resource_type = 'model_provider' AND a.resource_id = p.id AND a.params_digest->>'direct_fallback_changed' = 'true')
+     )
+    LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+    WHERE p.tenant_id = sqlc.arg('tenant_id')
+      AND p.credential_mode = 'substitute'
+      AND (coalesce(cardinality(p.allowed_project_ids), 0) = 0 OR sqlc.arg('project_id')::text = ANY(p.allowed_project_ids))
+      AND (s.id IS NULL OR coalesce(cardinality(s.allowed_project_ids), 0) = 0 OR sqlc.arg('project_id')::text = ANY(s.allowed_project_ids))
+);
+
 -- name: RecordInstanceModelPlatformRestart :exec
 UPDATE agent_instances SET model_platform_restarted_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');

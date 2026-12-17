@@ -29,6 +29,7 @@ jobs:
       sdk-ts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-ts == 'true' }}
       sdk-py: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.sdk-py == 'true' }}
       t3: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3 == 'true' }}
+      t3-check: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3-check == 'true' }}
       scripts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.scripts == 'true' }}
       e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' }}
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
@@ -49,6 +50,7 @@ jobs:
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
             t3: [*ci, "t3code", "runtime/t3/build.Dockerfile", "scripts/*t3*.sh", "scripts/build-runtime-multiarch.sh"]
+            t3-check: [*ci, "t3code", "server/internal/gateway/**"]
             scripts: [*ci, "scripts/**", ".agents/skills/**", "AGENTS.md", "deploy/offline/**", "deploy/helm/**", "deploy/compose/**"]
             factory: [*ci, ".factory/**", "server/internal/tools/factoryctl/**", ".github/CODEOWNERS", ".agents/skills/**", "docs/runtime/dev-local-dev.md", "docs/runtime/dev-t3code-sync.md", "docs/runtime/dev-release.md", "docs/runtime/dev-desktop-release.md"]
             e2e:
@@ -394,6 +396,37 @@ jobs:
           tar -tzf "$web" | grep -qxE '(\./)?index\.html' || { echo "incomplete user web: $web" >&2; exit 1; }
           echo "ok: $(basename "$web")"
 
+  # 当仓库配置了只读密钥 T3CODE_SUBMODULE_TOKEN（opengent7/t3code contents:read）时，检出私有子模块执行
+  # OpenGent 客户端测试（含 Break-glass / 共存护栏 / i18n 键一致）及主仓 Gateway↔T3 实时 CORS 契约校验。
+  t3-submodule-tests:
+    needs: changes
+    if: needs.changes.outputs.t3-check == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: checkout private t3code submodule and run OpenGent tests + live CORS parity
+        env:
+          T3CODE_SUBMODULE_TOKEN: ${{ secrets.T3CODE_SUBMODULE_TOKEN }}
+        run: |
+          if [ -z "${T3CODE_SUBMODULE_TOKEN:-}" ]; then
+            echo "::warning::T3CODE_SUBMODULE_TOKEN is not configured; skipping live t3code submodule unit tests and httpCors.ts CORS parity check"
+            exit 0
+          fi
+          git -c url."https://x-access-token:${T3CODE_SUBMODULE_TOKEN}@github.com/".insteadOf="git@github.com:" submodule update --init --depth 1 t3code
+          cors_log=$(mktemp)
+          (cd server && go test -count=1 -v ./internal/gateway -run '^TestDesktopOriginAndHeadersCORSContract$') | tee "$cors_log"
+          grep -qF -- '--- PASS: TestDesktopOriginAndHeadersCORSContract/live_parity_with_t3code/apps/server/src/httpCors.ts_when_submodule_is_checked_out' "$cors_log"
+          rm -f "$cors_log"
+          (cd t3code && pnpm install --frozen-lockfile && env -u OPENGENT_REMOTE pnpm -C packages/opengent-i18n exec vp test run && env -u OPENGENT_REMOTE pnpm -C apps/web exec vp test run src/opengent/ src/i18n/locales.test.ts)
+
   # 与其他任务并行（不依赖它们的产物）。平台镜像打包 runner 上编译的可执行文件（Go 构建缓存持久），不在镜像内冷编译。
   e2e-m1b:
     needs: changes
@@ -475,7 +508,7 @@ jobs:
   # 唯一需要设为必需检查的任务：汇总全部任务，按改动范围跳过的任务视为通过。
   ci-ok:
     if: always()
-    needs: [changes, docs, scripts-test, factory-check, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, e2e-m1b]
+    needs: [changes, docs, scripts-test, factory-check, gen, go-lint, go-test, go-race, go-vuln, web-build, web-check, web-test, web-e2e, sdk-typescript, sdk-python, t3-artifacts, t3-submodule-tests, e2e-m1b]
     runs-on: ubuntu-latest
     steps:
       - name: all required jobs passed or were skipped

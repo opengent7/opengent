@@ -1,7 +1,7 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 42a7a515；同步 D-144 `data_class=ephemeral` 崩溃安全清理租约、扩展 `provider.Capabilities` 与故障注入包装器 `provider/faulty`）
+> 最后核对：2026-12-17（移除 `providertest.Run` 永久跳过的快照占位子用例，快照与恢复由独立集成测试覆盖；补齐目标级出站重下发能力校验）
 > 关联代码：`server/internal/provider/`、`server/internal/provider/faulty/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/pki/`、`server/test/`
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
@@ -144,7 +144,7 @@
 
 ## 一致性测试
 
-每个执行目标的实现都必须通过同一组 Provider 一致性测试（`provider/providertest.Run`，PRD §8.8.3 第 8 点）；沙箱平台驱动通过后才注册。用例按顺序共用一个实例：能力声明完整 → `Ensure` 使实例运行 → 同一次尝试重复下发结果不变 → `Dial` 到达 Runtime Agent 的控制端口（mTLS，`/v1/status` 带版本）→ 以 agent 写入家目录与 Workspace → `Stop` 后实例仍存在 → 再次 `Ensure` 后两处数据完整 → `Delete` 后什么也不留下；不具备独立卷清理接口的 OpenSandbox 改用 `RetainedDeleteHarness` 检查明确的清理未完成错误及数据保留，测试 Harness 另行清理本次资源。该例外不表示其生产清理能力已完成。快照与恢复不经 Provider（经 Runtime Agent 的控制 API，见 `spec-snapshots.md`），这一步跳过。
+每个执行目标的实现都必须通过同一组 Provider 一致性测试（`provider/providertest.Run`，PRD §8.8.3 第 8 点）；沙箱平台驱动通过后才注册。用例按顺序共用一个实例：能力声明完整 → `Ensure` 使实例运行 → 同一次尝试重复下发结果不变 → `Dial` 到达 Runtime Agent 的控制端口（mTLS，`/v1/status` 带版本）→ 以 agent 写入家目录与 Workspace → `Stop` 后实例仍存在 → 再次 `Ensure` 后两处数据完整 → `Delete` 后什么也不留下；不具备独立卷清理接口的 OpenSandbox 改用 `RetainedDeleteHarness` 检查明确的清理未完成错误及数据保留，测试 Harness 另行清理本次资源。该例外不表示其生产清理能力已完成。快照与恢复不经 Provider（经实例内 Runtime Agent 的控制 API 与对象存储，见 `spec-snapshots.md`），由 `server/test/instance_snapshot_*_integration_test.go` 独立验收，不再在 `providertest.Run` 中保留跳过的占位子用例。
 
 | 实现 | 测试 | 运行条件 |
 | --- | --- | --- |

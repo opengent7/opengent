@@ -16174,9 +16174,12 @@ type Instance struct {
 
 	// McpGatewayUnsupportedServers 运行在旧版 Runtime 上而被跳过的 Gateway 代理型远程 MCP 名称列表（D-126）；为空时省略
 	McpGatewayUnsupportedServers *[]string `json:"mcp_gateway_unsupported_servers,omitempty"`
-	Name                         string    `json:"name"`
-	NodeId                       *string   `json:"node_id,omitempty"`
-	OwnerId                      string    `json:"owner_id"`
+
+	// ModelRestartRequiredAt 运行中实例存在需要重启才能生效的模型配置变更（如非热更新的网关进程配置变更、旧非网关模型供应商变更或切换模型网关模式）时的标记时间（重启完成后清除，D-151）
+	ModelRestartRequiredAt *time.Time `json:"model_restart_required_at,omitempty"`
+	Name                   string     `json:"name"`
+	NodeId                 *string    `json:"node_id,omitempty"`
+	OwnerId                string     `json:"owner_id"`
 
 	// PendingImage 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
 	// 自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
@@ -17744,7 +17747,9 @@ type ModelGatewayAccountStatus string
 // ModelGatewayAccountKeyReplacement defines model for ModelGatewayAccountKeyReplacement.
 type ModelGatewayAccountKeyReplacement struct {
 	AccountId string `json:"account_id"`
-	ApiKey    string `json:"api_key"`
+
+	// ApiKey 替换用的上游凭据（API Key 或云厂商 JSON 凭据，规格与账户创建/轮换一致）；只写不读
+	ApiKey string `json:"api_key"`
 }
 
 // ModelGatewayAccountLimits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
@@ -23486,12 +23491,13 @@ type TenantSecurityPolicy struct {
 	// 开启后允许租户安装与执行社区供应商插件接入模型供应商（凭据经信封加密存库，严禁明文落盘）。省略时保持当前值。
 	ModelGatewayProviderPlugins *bool `json:"model_gateway_provider_plugins,omitempty"`
 
-	// ModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
-	// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+	// ModelGatewayRestartChanges 运行中实例的模型配置变更需要重启才能生效时（包括网关专用模式下 Runtime Agent 返回 `restart_required` 的协议/环境变更、
+	// 旧非网关模型供应商进程级配置变更，以及切换 `instance_model_gateway`）怎么处理：`on_next_start`（默认）不主动发警告也不自动重启，
+	// 下一次启动 / 唤醒 / 重启时生效（旧非网关供应商与模式切换仍会记录 `Instance.model_restart_required_at` 供环境行展示待重启状态）；
 	// `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
 	// （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
 	// `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
-	// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+	// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。省略时保持当前值；
 	// 修改后由能力同步任务对运行中的实例重新判断。
 	ModelGatewayRestartChanges *TenantSecurityPolicyModelGatewayRestartChanges `json:"model_gateway_restart_changes,omitempty"`
 
@@ -23605,12 +23611,13 @@ type TenantSecurityPolicyMcpStdioScanHighAction string
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string
 
-// TenantSecurityPolicyModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
-// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+// TenantSecurityPolicyModelGatewayRestartChanges 运行中实例的模型配置变更需要重启才能生效时（包括网关专用模式下 Runtime Agent 返回 `restart_required` 的协议/环境变更、
+// 旧非网关模型供应商进程级配置变更，以及切换 `instance_model_gateway`）怎么处理：`on_next_start`（默认）不主动发警告也不自动重启，
+// 下一次启动 / 唤醒 / 重启时生效（旧非网关供应商与模式切换仍会记录 `Instance.model_restart_required_at` 供环境行展示待重启状态）；
 // `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
 // （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
 // `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
-// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。省略时保持当前值；
 // 修改后由能力同步任务对运行中的实例重新判断。
 type TenantSecurityPolicyModelGatewayRestartChanges string
 
@@ -31334,7 +31341,10 @@ type ClientInterface interface {
 	// （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 	// 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 	// `CONFLICT`。
-	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+	// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+	// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+	// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 	// `INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type.
@@ -31348,7 +31358,10 @@ type ClientInterface interface {
 	// （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 	// 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 	// `CONFLICT`。
-	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+	// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+	// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+	// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 	// `INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -31979,11 +31992,12 @@ type ClientInterface interface {
 	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+	// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
@@ -31996,11 +32010,12 @@ type ClientInterface interface {
 	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+	// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -32017,8 +32032,7 @@ type ClientInterface interface {
 
 	// CreateModelGatewayAccountWithBody 新建账户
 	//
-	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
@@ -32028,8 +32042,7 @@ type ClientInterface interface {
 
 	// CreateModelGatewayAccount 新建账户
 	//
-	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
@@ -32357,10 +32370,10 @@ type ClientInterface interface {
 	//
 	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -32371,10 +32384,10 @@ type ClientInterface interface {
 	//
 	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -32384,9 +32397,10 @@ type ClientInterface interface {
 	// FetchModelGatewayUpstreamModelsWithBody 保存前或按当前表单拉取上游模型列表
 	//
 	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -32396,9 +32410,10 @@ type ClientInterface interface {
 	// FetchModelGatewayUpstreamModels 保存前或按当前表单拉取上游模型列表
 	//
 	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -32511,7 +32526,7 @@ type ClientInterface interface {
 
 	// UpdateModelProviderWithBody 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -32520,7 +32535,7 @@ type ClientInterface interface {
 
 	// UpdateModelProvider 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -39280,7 +39295,10 @@ func (c *Client) StopInstance(ctx context.Context, instance InstancePath, params
 // （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 // 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 // `CONFLICT`。
-// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 // `INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type.
@@ -39304,7 +39322,10 @@ func (c *Client) TransferInstanceWithBody(ctx context.Context, instance Instance
 // （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 // 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 // `CONFLICT`。
-// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 // `INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type.
@@ -41786,11 +41807,12 @@ func (c *Client) GetModelGatewayProvider(ctx context.Context, provider ModelGate
 // 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 // 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
@@ -41813,11 +41835,12 @@ func (c *Client) UpdateModelGatewayProviderWithBody(ctx context.Context, provide
 // 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 // 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
@@ -41854,8 +41877,7 @@ func (c *Client) ListModelGatewayAccounts(ctx context.Context, provider ModelGat
 
 // CreateModelGatewayAccountWithBody 新建账户
 //
-// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
@@ -41875,8 +41897,7 @@ func (c *Client) CreateModelGatewayAccountWithBody(ctx context.Context, provider
 
 // CreateModelGatewayAccount 新建账户
 //
-// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
@@ -42546,10 +42567,10 @@ func (c *Client) TestModelGatewayProvider(ctx context.Context, provider ModelGat
 //
 // 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 // 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 // 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 // 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -42570,10 +42591,10 @@ func (c *Client) DetectModelGatewayProtocolsWithBody(ctx context.Context, params
 //
 // 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 // 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 // 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 // 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -42593,9 +42614,10 @@ func (c *Client) DetectModelGatewayProtocols(ctx context.Context, params *Detect
 // FetchModelGatewayUpstreamModelsWithBody 保存前或按当前表单拉取上游模型列表
 //
 // 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 // 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -42615,9 +42637,10 @@ func (c *Client) FetchModelGatewayUpstreamModelsWithBody(ctx context.Context, pa
 // FetchModelGatewayUpstreamModels 保存前或按当前表单拉取上游模型列表
 //
 // 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 // 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -42926,7 +42949,7 @@ func (c *Client) GetModelProvider(ctx context.Context, provider string, params *
 
 // UpdateModelProviderWithBody 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type.
 //
@@ -42945,7 +42968,7 @@ func (c *Client) UpdateModelProviderWithBody(ctx context.Context, provider strin
 
 // UpdateModelProvider 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type.
 //
@@ -82077,7 +82100,10 @@ type ClientWithResponsesInterface interface {
 	// （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 	// 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 	// `CONFLICT`。
-	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+	// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+	// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+	// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 	// `INVALID_ARGUMENT`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -82091,7 +82117,10 @@ type ClientWithResponsesInterface interface {
 	// （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 	// 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 	// `CONFLICT`。
-	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+	// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+	// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+	// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+	// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 	// `INVALID_ARGUMENT`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -82786,11 +82815,12 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+	// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -82803,11 +82833,12 @@ type ClientWithResponsesInterface interface {
 	// 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 	// （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 	// `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-	// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+	// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+	// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 	// 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 	// `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+	// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 	// `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -82826,8 +82857,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateModelGatewayAccountWithBodyWithResponse 新建账户
 	//
-	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -82837,8 +82867,7 @@ type ClientWithResponsesInterface interface {
 
 	// CreateModelGatewayAccountWithResponse 新建账户
 	//
-	// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-	// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+	// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -83204,10 +83233,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -83218,10 +83247,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 	// 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+	// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 	// 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 	// 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -83231,9 +83260,10 @@ type ClientWithResponsesInterface interface {
 	// FetchModelGatewayUpstreamModelsWithBodyWithResponse 保存前或按当前表单拉取上游模型列表
 	//
 	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -83243,9 +83273,10 @@ type ClientWithResponsesInterface interface {
 	// FetchModelGatewayUpstreamModelsWithResponse 保存前或按当前表单拉取上游模型列表
 	//
 	// 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-	// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+	// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+	// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 	// 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+	// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -83370,7 +83401,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelProviderWithBodyWithResponse 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -83379,7 +83410,7 @@ type ClientWithResponsesInterface interface {
 
 	// UpdateModelProviderWithResponse 修改模型供应商
 	//
-	// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+	// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -104759,6 +104790,8 @@ type DetectModelGatewayProtocolsResp struct {
 	JSON403 *Error
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 	// JSON429 the response for an HTTP 429 `application/json` response
 	JSON429 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
@@ -104788,6 +104821,11 @@ func (r DetectModelGatewayProtocolsResp) GetJSON403() *Error {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r DetectModelGatewayProtocolsResp) GetJSON404() *Error {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DetectModelGatewayProtocolsResp) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
@@ -104842,6 +104880,8 @@ type FetchModelGatewayUpstreamModelsResp struct {
 	JSON403 *Error
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 	// JSON429 the response for an HTTP 429 `application/json` response
 	JSON429 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
@@ -104871,6 +104911,11 @@ func (r FetchModelGatewayUpstreamModelsResp) GetJSON403() *Error {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r FetchModelGatewayUpstreamModelsResp) GetJSON404() *Error {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r FetchModelGatewayUpstreamModelsResp) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetJSON429 returns the response for an HTTP 429 `application/json` response
@@ -123915,7 +123960,10 @@ func (c *ClientWithResponses) StopInstanceWithResponse(ctx context.Context, inst
 // （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 // 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 // `CONFLICT`。
-// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 // `INVALID_ARGUMENT`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -123935,7 +123983,10 @@ func (c *ClientWithResponses) TransferInstanceWithBodyWithResponse(ctx context.C
 // （`stopped`、`hibernated`、`failed`、`archived`）：原所有者立即失去访问，实例中的 T3 会话在下次启动前清除，原所有者的
 // 个人密钥绑定被解除，实例的快照随实例转给新所有者（计入新所有者的存储配额）。新所有者在该项目中已有同名实例时返回
 // `CONFLICT`。
-// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员）、`INVALID_STATE`、`CONFLICT`、
+// 安全约束（AUTHZ-03）：租户管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），
+// 也不可在原所有者仍为该项目活跃成员时强行转移（须先将其移出项目或停用其租户成员身份，否则返回 `PERMISSION_DENIED`，
+// `details.reason=active_owner_transfer_forbidden`；临时排查请使用 Break-glass）。
+// 错误码：`NOT_FOUND`（含新所有者不是该项目的成员）、`PERMISSION_DENIED`（非租户管理员、自转禁止或原所有者仍活跃）、`INVALID_STATE`、`CONFLICT`、
 // `INVALID_ARGUMENT`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -126027,11 +126078,12 @@ func (c *ClientWithResponses) GetModelGatewayProviderWithResponse(ctx context.Co
 // 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 // 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -126050,11 +126102,12 @@ func (c *ClientWithResponses) UpdateModelGatewayProviderWithBodyWithResponse(ctx
 // 租户管理员。省略的字段不修改；自有供应商可修改 `upstream_provider`，外部连接可在外部插件间切换 `plugin_key`（不兼容的管理选项将自动重置并重新探测）。`inference_api_key` / `management_api_key` 轮换对应凭据
 // （只能替换，不能读取）；把 `management_base_url` 设为空串（且不提供 `management_api_key`）即移除管理连接与其凭据（管理级别须同时设为
 // `none`）。管理级别不是 `none` 时，修改级别、管理凭据、管理地址或 `external_scope_ref` 都会重新探测级别（同新建）。
-// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用），
-// 修改后保留已有账户与凭据并立即生效；若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
+// 支持直接修改上游地址（含各协议独立基址、`models_url`、`inference_base_url`、`management_base_url`）与 `external_scope_ref`（即使正被路由组引用）：
+// 在原已授权目标集合内修正版本路径或补充兄弟协议时保留已有账户与凭据并立即生效；若变更导致目标超出原已授权集合（含跨主机/路径前缀、云项目/区域、切换 `plugin_key` 或回落官方默认地址），按 D-150 必须同步原子换钥（自有供应商经 `account_keys` 覆盖全部持有凭据的账户，或设置 `discard_credentials=true` 清空未换钥账户凭据并停用；外部连接器同步重绑 `inference_api_key` / `management_api_key`，其中 New API 管理地址跨目标变更同步要求重绑 `inference_api_key`），否则返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 若变更了 `plugin_key` 或导致部分协议不可用，自动联动更新并重发关联路由组（D-137）；若实际变更了上游后端地址或隔离范围，将清理该连接原有的有状态 continuation 绑定并写入审计（D-136）。
 // 插件对本租户不可用（未启用或平台禁止）时拒绝修改（`MODEL_GATEWAY_PLUGIN_DISABLED` /
 // `MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`），连接保留，仍可删除。托管轮换推理 Key 进行中时不能修改 `inference_api_key`、`inference_base_url`
-// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、
+// 或 `management_base_url`（`OPERATION_IN_PROGRESS`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、
 // `OPERATION_IN_PROGRESS`、`MODEL_GATEWAY_PLUGIN_DISABLED`、`MODEL_GATEWAY_PLUGIN_NOT_ALLOWED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -126085,8 +126138,7 @@ func (c *ClientWithResponses) ListModelGatewayAccountsWithResponse(ctx context.C
 
 // CreateModelGatewayAccountWithBodyWithResponse 新建账户
 //
-// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -126102,8 +126154,7 @@ func (c *ClientWithResponses) CreateModelGatewayAccountWithBodyWithResponse(ctx 
 
 // CreateModelGatewayAccountWithResponse 新建账户
 //
-// 租户管理员。本阶段只支持自有供应商配置（`native`）的 `api_key` 账户；OAuth 订阅与设备码在后续 PR 接入，外部连接的账户从外部平台
-// 同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥。
+// 租户管理员。支持自有供应商配置（`native`）的 `api_key` / `service_token` 账户（单供应商最多 200 个账户，与跨目标原子换钥 `account_keys` 上限一致）；订阅供应商账户请经设备码/OAuth 流程添加，外部连接的账户从外部平台同步，不能在这里创建（`INVALID_ARGUMENT`）。`api_key` 只写不读，保存为 `upstream_credential` 用途的密钥并绑定供应商授权目标（D-150）。
 // 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`CONFLICT`（名称已存在）、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
@@ -126689,10 +126740,10 @@ func (c *ClientWithResponses) TestModelGatewayProviderWithResponse(ctx context.C
 //
 // 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 // 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 // 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 // 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -126709,10 +126760,10 @@ func (c *ClientWithResponses) DetectModelGatewayProtocolsWithBodyWithResponse(ct
 //
 // 租户管理员。用于新增或编辑自有供应商时实时探测上游支持 OpenAI Chat、OpenAI Responses 与 Anthropic Messages 中的哪些协议，
 // 以及（可选）逐个检测已选模型在不同协议下的兼容性（最多 12 个模型）。
-// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（复用已存凭据）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
+// 探测在 Gateway 内存中执行：支持传入已保存的 `provider_id`（仅在原已授权目标集合内复用已存凭据；跨目标探测须同时提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`）或在保存前传入瞬态地址与 `api_key`（不落盘、不进日志，
 // 返回前立即清零，不进入幂等缓存）。控制面与 Gateway 双层校验目标地址，拒绝云元数据、链路本地与回环地址。
 // 响应不回显上游原始错误正文，失败时不返回耗时以避免内网时序探测。按租户限流，写审计 `detectModelGatewayProtocols`（只记主机与结果分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -126728,9 +126779,10 @@ func (c *ClientWithResponses) DetectModelGatewayProtocolsWithResponse(ctx contex
 // FetchModelGatewayUpstreamModelsWithBodyWithResponse 保存前或按当前表单拉取上游模型列表
 //
 // 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 // 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -126746,9 +126798,10 @@ func (c *ClientWithResponses) FetchModelGatewayUpstreamModelsWithBodyWithRespons
 // FetchModelGatewayUpstreamModelsWithResponse 保存前或按当前表单拉取上游模型列表
 //
 // 租户管理员。支持在保存新供应商前（或编辑未保存地址时）使用瞬态地址与 `api_key`（或已保存的 `provider_id`）经 Gateway 拉取上游模型列表，
-// 供管理员勾选模型目录。与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
+// 供管理员勾选模型目录。传入 `provider_id` 且未提供瞬态 `api_key` 时，仅允许复用已存凭据探测原已授权目标集合内的地址；跨目标拉取须提供瞬态 `api_key`，否则按 D-150 返回 `409 CREDENTIAL_REBIND_REQUIRED`。
+// 与 `:detect-protocols` 共享双层地址红线校验、租户限流、内存密钥清零与 D-076 脱敏规则，不进入幂等缓存。
 // 写审计 `fetchModelGatewayUpstreamModels`（只记主机、数量与分类）。
-// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`RATE_LIMITED`、`UNAVAILABLE`。
+// 错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CREDENTIAL_REBIND_REQUIRED`、`RATE_LIMITED`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -127009,7 +127062,7 @@ func (c *ClientWithResponses) GetModelProviderWithResponse(ctx context.Context, 
 
 // UpdateModelProviderWithBodyWithResponse 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -127024,7 +127077,7 @@ func (c *ClientWithResponses) UpdateModelProviderWithBodyWithResponse(ctx contex
 
 // UpdateModelProviderWithResponse 修改模型供应商
 //
-// 租户管理员。省略的字段不修改；可直接修改 `type` 与 `base_url` 并保留已有凭据，修改后自动向运行中实例同步生效。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`INVALID_STATE`、`UNAVAILABLE`。.
+// 租户管理员。省略的字段不修改；同已授权目标集合内修改（如修正 `/v1` 版本路径或仅修改名称/模型）保留已有凭据。按 D-151 §9.7，兼容旧单连接供应商在非网关模式下仅凭据代换（`/p/`）轮换 Key 在线生效；协议类型、模型列表、允许项目、凭据模式变更，以及直注模式（含允许直注下无法代换而回退直注的实例）改址/换钥会持久化 `model_restart_required_at` 并在实例重启后生效。跨目标修改 `base_url` 或切换 `type` 时按 D-150 必须同时提供新明文 `api_key` 或指向同一目标/本人未绑定密钥的独立 `secret_id`（否则返回 `409 CREDENTIAL_REBIND_REQUIRED`）。`api_key` 轮换引用的密钥（只能替换，不能读取）。改为 `credential_mode=direct` 时要求租户安全策略允许直接注入。`base_url` 的地址规则同新建（`ADDRESS_NOT_ALLOWED`）。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`、`ADDRESS_NOT_ALLOWED`、`CONFLICT`、`CREDENTIAL_REBIND_REQUIRED`、`INVALID_STATE`、`UNAVAILABLE`。
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -146810,6 +146863,13 @@ func ParseDetectModelGatewayProtocolsResp(rsp *http.Response) (*DetectModelGatew
 		}
 		response.JSON404 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
 		var dest Error
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -146877,6 +146937,13 @@ func ParseFetchModelGatewayUpstreamModelsResp(rsp *http.Response) (*FetchModelGa
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 429:
 		var dest Error

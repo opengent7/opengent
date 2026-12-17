@@ -183,6 +183,10 @@ WHERE tenant_id = $1 AND provider_id = $2
 ORDER BY created_at, id
 FOR UPDATE;
 
+-- name: CountModelGatewayAccounts :one
+SELECT count(*)::int FROM model_gateway_accounts
+WHERE tenant_id = $1 AND provider_id = $2;
+
 -- name: ClearModelGatewayAccountCredential :execrows
 UPDATE model_gateway_accounts
 SET secret_id = NULL, status = 'disabled', updated_at = now()

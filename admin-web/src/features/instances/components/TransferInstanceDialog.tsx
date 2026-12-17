@@ -1,6 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { CircleAlertIcon } from "lucide-react";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -8,6 +9,7 @@ import { z } from "zod";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -20,6 +22,7 @@ import {
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
+import { meQuery } from "~/features/auth/api";
 import { projectMemberSearchQuery } from "~/features/projects/api";
 import { ProjectMemberPicker } from "~/features/projects/components/ProjectMemberPicker";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -39,13 +42,24 @@ export function TransferInstanceDialog({
 }: TransferInstanceDialogProps) {
   const { t } = useTranslation(["instances", "common"]);
   const [submitError, setSubmitError] = useState<unknown>(null);
+  const me = useQuery(meQuery());
+  const currentUserId = me.data?.user.id ?? "";
+  // AUTHZ-03: 管理员不可将他人实例转移给自己，候选列表同时排除原所有者与当前管理员。
+  const excludedIds =
+    currentUserId && currentUserId !== instance.owner_id
+      ? [instance.owner_id, currentUserId]
+      : [instance.owner_id];
   const members = useQuery(projectMemberSearchQuery(tenant, instance.project_id, ""));
+  const ownerListedInProject =
+    members.isSuccess &&
+    currentUserId !== instance.owner_id &&
+    members.data.items.some((m) => m.user_id === instance.owner_id);
   const noCandidates =
     members.isSuccess &&
     !members.data.next_page_token &&
-    members.data.items.every((m) => m.user_id === instance.owner_id);
+    members.data.items.every((m) => excludedIds.includes(m.user_id));
   const schema = z.object({
-    ownerId: z.string().refine((id) => id !== "" && id !== instance.owner_id, {
+    ownerId: z.string().refine((id) => id !== "" && !excludedIds.includes(id), {
       message: t("instances:actions.transfer.ownerRequired"),
     }),
   });
@@ -55,7 +69,7 @@ export function TransferInstanceDialog({
   });
   const { errors, isSubmitting, isDirty } = form.formState;
   const ownerId = useWatch({ control: form.control, name: "ownerId" });
-  const canSubmit = members.isSuccess && ownerId !== "" && ownerId !== instance.owner_id;
+  const canSubmit = members.isSuccess && ownerId !== "" && !excludedIds.includes(ownerId);
   const guard = useDirtyGuard({ dirty: isDirty, blocked: isSubmitting, onClose });
 
   return (
@@ -82,6 +96,14 @@ export function TransferInstanceDialog({
         >
           <FieldGroup>
             {submitError ? <ErrorAlert error={submitError} /> : null}
+            {ownerListedInProject ? (
+              <Alert>
+                <CircleAlertIcon />
+                <AlertDescription>
+                  {t("instances:actions.transfer.activeOwnerWarning")}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {members.isPending ? (
               <Skeleton className="h-7" />
             ) : members.isError ? (
@@ -103,7 +125,7 @@ export function TransferInstanceDialog({
                       placeholder={t("instances:actions.transfer.ownerPlaceholder")}
                       value={field.value}
                       onChange={field.onChange}
-                      exclude={[instance.owner_id]}
+                      exclude={excludedIds}
                       disabled={isSubmitting}
                     />
                   )}

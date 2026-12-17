@@ -1,7 +1,7 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-12-16（补充 Operator Chart `security.l1UserNamespaces` 与 `admissionPolicies.enabled` 参数说明）
+> 最后核对：2026-12-17（统一 D-118/D-147 环境 ID 开闸口径，补齐 D-150 两阶段滚动升级与回滚说明、Gateway 最低迁移版本等待及 `targets.blockPrivateTargets` 默认值）
 > 关联代码：`deploy/helm/opengent/`、`deploy/helm/opengent-operator/`、`scripts/package-charts.sh`、`.github/workflows/images.yml`、`scripts/verify-model-gateway-upgrade.sh`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
@@ -123,8 +123,9 @@ CI 工作流 `images` 向 `registry.cn-hangzhou.aliyuncs.com/opengent` 推送多
 模型网关默认开启（D-095：首版只支持 API Key 供应商，订阅账户按供应商逐个开放）；租户安全策略 `instance_model_gateway` 自 D-123 起默认开启（升级迁移对已有单连接供应商且未发布路由组的存量租户显式保留 `false`）。每次发布逐项确认：
 
 1. **镜像**：自有内核编入 `cmd/gateway`，随 `gateway` 镜像发布，没有单独的镜像，也不部署原版 Magpie。上游同步与本地补丁记录在 `server/internal/modelgateway/UPSTREAM.md`，发布说明列出本次是否同步了上游（upstream / fork SHA 是否变化）。
-2. **配置**：Chart 默认 `modelGateway.enabled=true`（D-095；若已有 release values 或 `--reuse-values` 显式保留了历史 `false`，升级后仍以显式值为准）。开启时确认 `tunnel.credentialPublicAddr` 可从实例访问；其余配置项的默认值为 128 MiB、`60s`、`3`、`0`（不限）、`0`（不限）、`1h`，超出范围时 Gateway 启动失败（`config.Gateway.Validate`）。控制面与 Gateway 必须使用同一个 `enabled` 值。
-3. **迁移顺序**：模型网关与 LLM 用量的迁移（`20261021120000_llm_usage` 起，目前到 `20261023140000_llm_usage_request_detail`；其中 `20261022120000`、`20261022200000` 属于其他功能）只增加表、列与约束，由新版本 server 启动时执行，先于 Gateway 就绪（Gateway 的 initContainer 等待迁移）。小时汇总 `llm_usage_hourly` 的唯一键两次增加维度：`20261022090000_llm_usage_cost`（路由组与费用口径）与 `20261023100000_llm_usage_served_model`（服务模型）。
+2. **配置与 SSO v2 开关**：Chart 默认 `modelGateway.enabled=true`（D-095；若已有 release values 或 `--reuse-values` 显式保留了历史 `false`，升级后仍以显式值为准）；同时多租户 SaaS 默认开启 `modelGateway.blockPrivateUpstreams=true` 与 `targets.blockPrivateTargets=true`（阻止模型上游与执行目标探测私网地址，单租户内网部署可按需设为 `false` 或分别配置 `allowedPrivateUpstreams` / `allowedPrivateTargets` 白名单）。开启模型网关时确认 `tunnel.credentialPublicAddr` 可从实例访问；其余配置项的默认值为 128 MiB、`60s`、`3`、`0`（不限）、`0`（不限）、`1h`，超出范围时 Gateway 启动失败（`config.Gateway.Validate`）。控制面与 Gateway 必须使用同一个 `enabled` 值。另外，SSO v2 浏览器绑定两段提交由 `auth.ssoFlowV2`（默认 `false`，渲染为 `OPENGENT_AUTH__SSO_FLOW_V2`）控制，须在全部控制面副本升级完成后再开启（D-151 §9.19）。
+3. **迁移顺序与 D-150 两阶段滚动升级**：模型网关与 LLM 用量的迁移（`20261021120000_llm_usage` 起，含 `20261217164500_secret_destination_binding`）只增加表、列或放宽约束，由新版本 server 启动时执行，先于 Gateway 就绪（Gateway 的 `wait-for-database` initContainer 同时等待 `opengent_app` 角色存在且 `goose_db_version` 达到 Chart 内置的 `files/required-migration-version`，也可通过 `database.requiredMigrationVersion` 显式覆写或设为 `"0"` 跳过版本校验）。小时汇总 `llm_usage_hourly` 的唯一键两次增加维度：`20261022090000_llm_usage_cost`（路由组与费用口径）与 `20261023100000_llm_usage_served_model`（服务模型）。
+   - **D-150 跨版本滚动升级（`secrets.legacyAADWrite`）**：Chart 默认 `secrets.legacyAADWrite=false`（新写与轮换的模型凭据使用 `aad_version=1` 绑定目标信封 AAD）。若从早于 `20261217164500_secret_destination_binding` 的版本执行**多副本零停机滚动升级**，在旧版 Gateway 副本完全退场前须先以 `--set secrets.legacyAADWrite=true` 完成首轮滚动升级（新副本继续写旧版可解密的 `aad_version=0` 密文，同时写入 `bound_destination` 并兼容读取 `v0/v1`），待所有旧 `server` 与 `gateway` 副本下线后再将 `secrets.legacyAADWrite` 切回 `false` 执行第二轮发布。若集群已产生 `aad_version=1` 密文或已清空凭据的停用 `api_key` 账户，`20261217164500_secret_destination_binding` 的 `goose Down` 会显式拒绝执行以防止密文永久不可解密；需要回滚前须先开启 `legacyAADWrite=true` 并轮换/重封全部 `aad_version=1` 密钥且清理或重新填钥无凭据停用账户。
    - 滚动升级期间仍在运行的、早于 `20261022090000` 的 server，其 `usage_rollup` 写小时汇总会失败（`ON CONFLICT` 找不到旧唯一键，SQLSTATE `42P10`，不写入任何行，River 以 INFO 级 `jobexecutor.JobExecutor: Job errored`、`job_kind=usage_rollup` 记录并重试），直到它被替换；新版本启动后重新计算最近的小时，不丢数据也不重复。滚动升级窗口内出现该错误属预期。介于 `20261022090000` 与 `20261023100000` 之间的版本按"先删后写"重算整小时，不会失败（其写入的 `served_model` 为空，新版本下一次汇总补齐；按代码核对，未实测）。
    - 旧版本二进制可以在迁移后的数据库上启动（goose 不拒绝它不认识的新版本），模型网关与 LLM 用量之外的新迁移也要保持它可用。`20261023150000_custom_images` 曾把自定义镜像的三项套餐配额（`custom_images`、`image_storage_gib`、`image_build_minutes`）写进 `plans.default_quotas`，而早于它的 server 以严格模式解析该列，窗口内读取套餐配额的接口（`GET /tenants/{tenant}`、新建项目等）返回 `500`（`unknown field "custom_images"`）；`20261024020000_plan_image_quotas` 把这三项原样移到 `plans.image_quotas`（生效配额与接口返回不变），从早于自定义镜像的版本滚动升级时不再需要先停旧 server（2026-10-24 实测，见第 6 项）。仍然要注意：窗口内不要在新版本中给租户或项目设置这三项配额覆盖（`tenants.quota_overrides`、`projects.quota_overrides`），旧 server 读到这些键时对该租户 / 项目仍返回 `500`，滚动升级完成后再设置。从本版本起，读取已保存的配额时忽略未知键、只在 API 输入上严格校验，之后新增的配额项不再影响旧版本。
 4. **回滚**：
@@ -138,11 +139,11 @@ CI 工作流 `images` 向 `registry.cn-hangzhou.aliyuncs.com/opengent` 推送多
    - 覆盖边界：不覆盖 `helm upgrade` / initContainer、多副本、真实 Runtime 与外部 connector（2026-10-24 在 `d7954b22` 通过，结论见第 3、4 项）。
 7. **Helm 部署实测（2026-11-05）**：main 的 Chart（模型网关默认关）`helm upgrade` 到默认开启的 Chart，`gateway.replicas=2` + 自带 Valkey，Operator 接入的 K8s 机器上真实 Runtime 的实例：`/p/` 与 `/m/`（原生与跨协议）的真实回合、账本与正文红线检查通过，两个副本都处理了模型流量（[plan-model-gateway-plugins.md](../archive/plan-model-gateway-plugins.md) §10）。
 
-### 发布闸门：实例环境 ID（D-118）
+### 发布闸门：实例环境 ID（D-118 / D-141 / D-147）
 
-迁移默认把 `platform_settings.environment_id_rollout` 设为 `pending`。**常规升级（含合入 #481 之后）不要执行 `complete`**——当前阶段只交付 `pending`，所有实例继续对外返回 `environment_id_status=confirming`、`environment_id_pending=true`。
+数据库迁移默认把 `platform_settings.environment_id_rollout` 设为 `pending`（所有实例对外返回 `environment_id_status=confirming`、`environment_id_pending=true`）。“被动访问不唤醒”（D-141，返回 `409 INSTANCE_UNAVAILABLE`）与客户端共存连接源（D-147，PR 1–5）均已随当前版本交付；若环境仍停留在 `pending`，成员客户端的云端环境自动连接与跨设备无感恢复将保持关闭。
 
-仅在后续"被动访问不唤醒"的服务端改动（worker、Gateway 与配对 API，`plan-client-instance-environment.md` 步骤 6）已在全部副本部署完毕、旧流量与旧队列作业排空、且数据库迁移已由 server 正常完成后，才在控制面 Pod 内切换闸门（该 CLI 子命令本身不执行数据库迁移）：
+**开闸步骤（每个环境只需执行一次）**：确认全部 `server`、`gateway`、worker 副本已升级到当前版本、旧流量与在途队列作业已排空、且数据库迁移已由 `server` 正常完成后，在控制面 Pod 内执行 `complete` 正式开闸（该 CLI 子命令幂等，本身不执行数据库迁移）：
 
 ```bash
 kubectl -n opengent exec deploy/<fullname>-server -- opengent-server rollout environment-id complete
@@ -150,7 +151,7 @@ kubectl -n opengent exec deploy/<fullname>-server -- opengent-server rollout env
 kubectl -n opengent exec deploy/<fullname>-server -- opengent-server rollout environment-id pending
 ```
 
-注意：把闸门切回 `pending` 只停止对外暴露 `applied` 并通知在线客户端重新同步，**不能**使不支持"被动访问不唤醒"的旧版本成为安全回滚目标。
+注意：在多副本滚动升级尚未全部切换完毕前不要提前执行 `complete`；把闸门切回 `pending` 只停止对外暴露 `applied` 并通知在线客户端重新同步，**不能**使不支持“被动访问不唤醒”的旧版本成为安全回滚目标。
 
 ## Sub2API（可选）
 

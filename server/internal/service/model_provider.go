@@ -30,16 +30,17 @@ import (
 )
 
 type ModelProviderService struct {
-	store          Store
-	audit          *audit.Recorder
-	box            *secret.Box
-	gatewayEnabled bool
-	instanceSync   CapabilitySyncer
-	tester         ModelProviderTester
-	testInterval   time.Duration
-	probeLimiter   ProbeLimiter
-	probeLimitOnce sync.Once
-	logger         *slog.Logger
+	store                     Store
+	audit                     *audit.Recorder
+	box                       *secret.Box
+	gatewayEnabled            bool
+	credentialProxyConfigured bool
+	instanceSync              CapabilitySyncer
+	tester                    ModelProviderTester
+	testInterval              time.Duration
+	probeLimiter              ProbeLimiter
+	probeLimitOnce            sync.Once
+	logger                    *slog.Logger
 }
 
 func (s *ModelProviderService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
@@ -120,6 +121,11 @@ func (s *ModelProviderService) WithModelGateway(enabled bool) *ModelProviderServ
 	return s
 }
 
+func (s *ModelProviderService) WithCredentialProxy(configured bool) *ModelProviderService {
+	s.credentialProxyConfigured = configured
+	return s
+}
+
 func providerView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelProvider) (*ModelProvider, error) {
 	var models []domain.ProviderModel
 	if err := json.Unmarshal(p.Models, &models); err != nil {
@@ -149,25 +155,146 @@ func sealLegacyKey(box *secret.Box, tenantID, providerID string, value []byte) (
 	return enc, err
 }
 
-func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Box, tenantID, secretID string, value []byte) error {
+func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Box, tenantID, secretID string, value []byte) (bool, error) {
 	providers, err := q.ListModelProvidersUsingSecret(ctx, sqlc.ListModelProvidersUsingSecretParams{
 		TenantID: tenantID, SecretID: text(secretID),
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
+	var directScope []string
+	hasDirect := false
+	hasSubstitute := false
+	allProjects := false
 	for _, p := range providers {
 		enc, err := sealLegacyKey(box, tenantID, p.ID, value)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := q.SetModelProviderLegacyKey(ctx, sqlc.SetModelProviderLegacyKeyParams{
 			TenantID: tenantID, ID: p.ID, ApiKeyEnc: enc, ApiKeyLast4: secret.Last4(string(value)),
+		}); err != nil {
+			return false, err
+		}
+		if p.CredentialMode == domain.CredentialDirect {
+			hasDirect = true
+			if len(p.AllowedProjectIds) == 0 {
+				allProjects = true
+			} else if !allProjects {
+				directScope = append(directScope, p.AllowedProjectIds...)
+			}
+		} else {
+			hasSubstitute = true
+		}
+	}
+	if hasDirect {
+		if allProjects {
+			directScope = nil
+		}
+		if err := markLegacyProviderModelRestartRequired(ctx, q, tenantID, directScope); err != nil {
+			return false, err
+		}
+	}
+	return hasSubstitute, nil
+}
+
+func sortedUniqueStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func providerModelsEqual(a, b []byte) bool {
+	var ma, mb []domain.ProviderModel
+	if err := json.Unmarshal(a, &ma); err != nil {
+		return string(a) == string(b)
+	}
+	if err := json.Unmarshal(b, &mb); err != nil {
+		return string(a) == string(b)
+	}
+	return slices.Equal(ma, mb)
+}
+
+func mergeModelRestartProjectScope(a, b []string) []string {
+	if len(a) == 0 || len(b) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(a)+len(b))
+	out = append(out, a...)
+	out = append(out, b...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// markRunningInstancesModelRestartRequired 标记受影响的运行中实例存在需重启生效的模型配置变更（D-151 §9.7 / PRV-5），
+// 并在租户策略为 warn 时对新标记实例发送一次 model_restart_required 实例警告（on_next_start 仅持久标记供环境行提示、不主动告警）。
+func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string, mode string) error {
+	if projectIDs == nil {
+		projectIDs = []string{}
+	} else {
+		projectIDs = slices.Clone(projectIDs)
+		slices.Sort(projectIDs)
+		projectIDs = slices.Compact(projectIDs)
+	}
+	rows, err := q.MarkTenantRunningInstancesModelRestartRequired(ctx, sqlc.MarkTenantRunningInstancesModelRestartRequiredParams{
+		TenantID:   tenantID,
+		ProjectIds: projectIDs,
+	})
+	if err != nil {
+		return err
+	}
+	if mode != domain.ModelRestartWarn {
+		return nil
+	}
+	for _, r := range rows {
+		if err := lifecycle.EmitInstanceWarning(ctx, q, sqlc.AgentInstance{
+			ID: r.ID, TenantID: r.TenantID, ProjectID: r.ProjectID, OwnerID: r.OwnerID, Name: r.Name,
+		}, map[string]any{
+			"code":    lifecycle.WarningModelRestartRequired,
+			"message": lifecycle.ModelRestartRequiredMessage,
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// markLegacyProviderModelRestartRequired 仅当租户当前实际模型来源为旧非网关供应商（InstanceModelSourceFor == ModelSourceProviders，
+// 即 instance_model_gateway=false；开启 instance_model_gateway 时即便平台网关关闭实例来源也为 ModelSourceNone）时，
+// 标记受影响的运行中实例需要重启生效（D-151 §9.7）。
+func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return err
+	}
+	if domain.InstanceModelSourceFor(policy, true, true) != domain.ModelSourceProviders {
+		return nil
+	}
+	return markRunningInstancesModelRestartRequired(ctx, q, tenantID, projectIDs, policy.RestartChanges())
+}
+
+// markDirectFallbackModelRestartRequired 当集群未配置凭据代换入口且租户允许直注时，
+// substitute 模式供应商在非资源池运行实例上会实际回退为 DeliverDirect，改址或换钥须标记重启。
+func markDirectFallbackModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
+	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	policy, err := domain.ParseSecurityPolicy(rawPolicy)
+	if err != nil {
+		return err
+	}
+	if domain.InstanceModelSourceFor(policy, true, true) != domain.ModelSourceProviders || !policy.AllowDirectModelKeys {
+		return nil
+	}
+	return markRunningInstancesModelRestartRequired(ctx, q, tenantID, projectIDs, policy.RestartChanges())
 }
 
 func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
@@ -423,7 +550,7 @@ func (s *ModelProviderService) rotateKey(ctx context.Context, q *sqlc.Queries, t
 	if _, err := q.UpdateSecret(ctx, arg); err != nil {
 		return err
 	}
-	if err := syncLegacyProviderKeys(ctx, q, s.box, tenantID, secretID, []byte(value)); err != nil {
+	if _, err := syncLegacyProviderKeys(ctx, q, s.box, tenantID, secretID, []byte(value)); err != nil {
 		return err
 	}
 	return s.audit.Record(ctx, q, audit.Entry{
@@ -524,6 +651,9 @@ func (s *ModelProviderService) Create(ctx context.Context, in ModelProviderInput
 				"secret_id": secretID, "allowed_project_ids": allowed, "credential_mode": mode,
 			},
 		}); err != nil {
+			return err
+		}
+		if err := markLegacyProviderModelRestartRequired(ctx, q, tenantID, allowed); err != nil {
 			return err
 		}
 		out, err = providerView(ctx, q, p)
@@ -673,10 +803,34 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		if err != nil {
 			return conflictOr(err, "a model provider of this type already exists", "type")
 		}
+		typeChanged := p.Type != cur.Type
+		modelsChanged := !providerModelsEqual(cur.Models, p.Models)
+		projectsChanged := !slices.Equal(sortedUniqueStrings(cur.AllowedProjectIds), sortedUniqueStrings(p.AllowedProjectIds))
+		credModeChanged := p.CredentialMode != cur.CredentialMode
+		baseURLChanged := p.BaseUrl != cur.BaseUrl
+		keyChanged := changed["api_key_changed"] == true || p.SecretID.String != cur.SecretID.String
+		if baseURLChanged || keyChanged {
+			// 记录供直注回退运行实例（!opts.Substitute && AllowDirectModelKeys）按审计精确判定重启的信号，
+			// 覆盖同目标路径改写与切换至已有密钥，同时排除仅改名称或无实质变更的 PATCH（D-151 Codex P1-11）。
+			changed["direct_fallback_changed"] = true
+		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action: "updateModelProvider", ResourceType: "model_provider", ResourceID: p.ID, Params: changed,
 		}); err != nil {
 			return err
+		}
+		involvesDirect := cur.CredentialMode == domain.CredentialDirect || p.CredentialMode == domain.CredentialDirect
+		runtimeConfigChanged := typeChanged || modelsChanged || projectsChanged || credModeChanged ||
+			(involvesDirect && (baseURLChanged || keyChanged))
+		scope := mergeModelRestartProjectScope(cur.AllowedProjectIds, p.AllowedProjectIds)
+		if runtimeConfigChanged {
+			if err := markLegacyProviderModelRestartRequired(ctx, q, tenantID, scope); err != nil {
+				return err
+			}
+		} else if !s.credentialProxyConfigured && (baseURLChanged || keyChanged) {
+			if err := markDirectFallbackModelRestartRequired(ctx, q, tenantID, scope); err != nil {
+				return err
+			}
 		}
 		out, err = providerView(ctx, q, p)
 		return err
@@ -687,6 +841,10 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 // 删除供应商时保留其引用的密钥，由管理员按需在密钥列表中撤销。
 func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
+		if err != nil {
+			return notFoundOr(err, "model provider")
+		}
 		n, err := q.DeleteModelProvider(ctx, sqlc.DeleteModelProviderParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return err
@@ -694,7 +852,10 @@ func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 		if n == 0 {
 			return errs.NotFound("model provider")
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "deleteModelProvider", ResourceType: "model_provider", ResourceID: id})
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "deleteModelProvider", ResourceType: "model_provider", ResourceID: id}); err != nil {
+			return err
+		}
+		return markLegacyProviderModelRestartRequired(ctx, q, tenantID, cur.AllowedProjectIds)
 	})
 }
 

@@ -5856,6 +5856,7 @@ class Instance(_ExtraModel[Any]):
     wake_estimate_seconds: Unset | int = UNSET
     archive_expires_at: Unset | datetime.datetime = UNSET
     capability_restart_required_at: Unset | datetime.datetime = UNSET
+    model_restart_required_at: Unset | datetime.datetime = UNSET
     capability_sync_revision: Unset | int = UNSET
     mcp_gateway_unsupported_servers: Unset | list[str] = UNSET
 

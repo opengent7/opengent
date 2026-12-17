@@ -307,6 +307,10 @@ func GatewayHandler(cfg *config.Gateway, deps GatewayDeps, logger *slog.Logger) 
 		}
 		opts.PreviewDomain = cfg.HTTP.PreviewDomain
 	}
+	if cfg.Mode == config.ModeProduction && cfg.ModelGateway.Enabled && !cfg.ModelGateway.BlockPrivateUpstreams {
+		logger.Warn("model_gateway.block_private_upstreams is false in production mode; self-hosted private-network compatibility only — enable model_gateway.block_private_upstreams=true (and model_gateway.allowed_private_upstreams if needed) for multi-tenant SaaS",
+			"require_distinct_env_domain", cfg.HTTP.RequireDistinctEnvDomain)
+	}
 	return gateway.NewHandler(opts)
 }
 

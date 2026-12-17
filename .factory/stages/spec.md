@@ -1,17 +1,19 @@
 # Stage: Spec & Design
 
-Produce a concise, verifiable implementation design before editing code on high-impact or cross-repo changes.
+## Goal
+Define a concise, verifiable technical design, compatibility/security verification matrix, and clean rollback path before modifying high-impact or cross-repo contracts.
 
-## Procedure
+## Deliverables
+- Affected files/contracts and minimal architecture changes
+- Concrete verification matrix (fast inner-loop checks, full module gates, cross-repo contract tests)
+- Rollback path and human gate resolution (`approve` / `revise` / `stop` or `not_required`)
 
-1. **Contract & compatibility analysis**:
-   - API changes must follow spec-first order (`server/api/openapi.yaml` → `make gen` → implementation) and never remove or rename published `operationId`s (`make api-compat`).
-   - Database schema changes must never edit merged migrations and must remain forward-compatible across rolling upgrades.
-   - `t3code/` changes must preserve local-mode independence, gate platform behavior on `OPENGENT_REMOTE`, keep signing material out of git, and preserve upstream MIT notices.
-   - Security changes must preserve all `AGENTS.md` red lines (envelope-encrypted write-only secrets, default-off D-129 inspection switches, Gateway auth-header stripping, SSRF/cloud-metadata block, append-only `audit.Record`).
-2. **Verification & rollback plan**: Define the exact fast inner-loop checks, full module gates, cross-repo contract tests, and clean rollback path.
-3. **Human gate check**: If implementation depends on an unresolved open item in `docs/design/prd-opengent.md` §18.2 or requires irreversible/unauthorized changes, pause at the `decision` gate with concise options and impact trade-offs.
+## Hard Boundaries
+- **Spec-first APIs**: `server/api/openapi.yaml` → `make gen` → implementation; never remove or rename published `operationId`s (`make api-compat`).
+- **Migrations**: Never edit merged migrations; keep destructive schema changes two-step and forward-compatible across rolling upgrades.
+- **`t3code/` submodule**: Preserve local-mode independence, gate platform behavior on `OPENGENT_REMOTE`, keep desktop signing material out of git, and preserve upstream MIT notices.
+- **Security red lines**: Preserve all `AGENTS.md` red lines (envelope-encrypted write-only secrets, default-off D-129 inspection switches, Gateway auth-header stripping, SSRF/cloud-metadata block, append-only `audit.Record`).
 
-## Expected Output
-
-Record affected files/contracts, verification matrix, rollback plan, and gate resolution (`approve` / `revise` / `stop` or `not_required`).
+## Acceptance & Gate Criteria
+- Proceed autonomously to `implement` once contracts, verification checks, and rollback path are concrete and authorized.
+- Pause at the `decision` gate **only** when implementation depends on an unresolved open item in `docs/design/prd-opengent.md` §18.2 or requires irreversible/unauthorized actions; present concise options and trade-offs.

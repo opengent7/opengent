@@ -1,6 +1,9 @@
 # Stage: Measure & Self-Improve
 
-Run incremental task scoring, reconcile remediation lifecycles, compute non-overlapping trend windows, and gate self-improvement proposals deterministically via `factoryctl`.
+## Goal & Deliverables
+- **Goal**: Incrementally score completed project threads against versioned rubrics, reconcile active remediation lifecycles, compute non-overlapping trend windows, and emit a gated self-improvement work order only when deterministic `factoryctl` thresholds are met.
+- **Deliverables**: Updated project-scoped V2 ledger events (`events-v2.jsonl`), reconciled PR/commit finding states, JSON + Markdown trend report (`factoryctl report`), and either a scoped `delivery: "pr"` (`autoMerge: false`) improvement work order routed to `triage` or a clean `handoff` summary.
+- **Acceptance Criteria**: `make factory-check` passes; zero plaintext secrets/tokens are written; all accounting (`SCORED_OPS_IN_CYCLE`, `cycleNewTasks`, V1 cutoffs, authentic `mergedAt`, explicit judge attribution) comes from deterministic `factoryctl` outputs; `proposalAllowed == true` and root cause lies strictly inside `allowedAreas` before opening any improvement PR.
 
 ## CLI Entrypoint
 

@@ -40,12 +40,29 @@ for chart in opengent opengent-operator; do
     if ! grep -q 't3code://app' <<<"$gw_tpl"; then
       echo "gateway default OPENGENT_HTTP__ALLOWED_ORIGINS must include t3code://app" >&2; exit 1
     fi
+    # Gateway wait-for-database 必须等待 Chart 要求的最低 goose 迁移版本，且拒绝非法版本号。
+    req_mig=$(tr -d '[:space:]' < "$root/deploy/helm/$chart/files/required-migration-version")
+    if [ -z "$req_mig" ] || ! grep -q "goose_db_version.*>= $req_mig" <<<"$gw_tpl"; then
+      echo "gateway wait-for-database must wait for goose_db_version >= $req_mig" >&2; exit 1
+    fi
+    if helm template t "$root/deploy/helm/$chart" --set database.requiredMigrationVersion=not-a-number >/dev/null 2>&1; then
+      echo "non-numeric database.requiredMigrationVersion must fail" >&2; exit 1
+    fi
     # 禁止在 existingSecret 模式下同时明文传入 database.url 或 mail.password，防止凭据落入 PodSpec。
     if helm template t "$root/deploy/helm/$chart" --set secrets.existingSecret=my-sec --set database.url=postgres://u:p@h/db >/dev/null 2>&1; then
       echo "database.url alongside secrets.existingSecret must fail" >&2; exit 1
     fi
     if helm template t "$root/deploy/helm/$chart" --set secrets.existingSecret=my-sec --set mail.smtpAddr=smtp:25 --set mail.password=secret >/dev/null 2>&1; then
       echo "mail.password alongside secrets.existingSecret must fail" >&2; exit 1
+    fi
+    # SSO v2 开关必须暴露到 server PodSpec，默认 false，显式开启渲染为 true（D-151 §9.19）。
+    srv_default=$(helm template t "$root/deploy/helm/$chart" -s templates/server.yaml)
+    if ! grep -A1 'name: OPENGENT_AUTH__SSO_FLOW_V2' <<<"$srv_default" | grep -q 'value: "false"'; then
+      echo "server default OPENGENT_AUTH__SSO_FLOW_V2 must be false" >&2; exit 1
+    fi
+    srv_v2=$(helm template t "$root/deploy/helm/$chart" -s templates/server.yaml --set auth.ssoFlowV2=true)
+    if ! grep -A1 'name: OPENGENT_AUTH__SSO_FLOW_V2' <<<"$srv_v2" | grep -q 'value: "true"'; then
+      echo "server auth.ssoFlowV2=true must render OPENGENT_AUTH__SSO_FLOW_V2=true" >&2; exit 1
     fi
   fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null

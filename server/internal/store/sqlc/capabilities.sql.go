@@ -1088,6 +1088,65 @@ func (q *Queries) GetSkillForUpdate(ctx context.Context, arg GetSkillForUpdatePa
 	return i, err
 }
 
+const hasDirectFallbackSecretRotatedSince = `-- name: HasDirectFallbackSecretRotatedSince :one
+SELECT EXISTS (
+    SELECT 1
+    FROM model_providers p
+    JOIN audit_logs a
+      ON a.tenant_id = p.tenant_id
+     AND a.result = 'success'
+     AND a.created_at > $1
+     AND (
+       (a.action = 'updateSecret' AND a.resource_type = 'secret' AND a.resource_id = p.secret_id AND a.params_digest->>'value_rotated' = 'true')
+       OR (a.action = 'updateModelProvider' AND a.resource_type = 'model_provider' AND a.resource_id = p.id AND a.params_digest->>'direct_fallback_changed' = 'true')
+     )
+    LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+    WHERE p.tenant_id = $2
+      AND p.credential_mode = 'substitute'
+      AND (coalesce(cardinality(p.allowed_project_ids), 0) = 0 OR $3::text = ANY(p.allowed_project_ids))
+      AND (s.id IS NULL OR coalesce(cardinality(s.allowed_project_ids), 0) = 0 OR $3::text = ANY(s.allowed_project_ids))
+)
+`
+
+type HasDirectFallbackSecretRotatedSinceParams struct {
+	Since     pgtype.Timestamptz
+	TenantID  string
+	ProjectID string
+}
+
+func (q *Queries) HasDirectFallbackSecretRotatedSince(ctx context.Context, arg HasDirectFallbackSecretRotatedSinceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasDirectFallbackSecretRotatedSince, arg.Since, arg.TenantID, arg.ProjectID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasModelRestartLimitWarningSince = `-- name: HasModelRestartLimitWarningSince :one
+SELECT EXISTS (
+    SELECT 1
+    FROM instance_events
+    WHERE tenant_id = $1
+      AND instance_id = $2
+      AND type = 'instance.warning'
+      AND data->>'code' = 'model_restart_required'
+      AND data->>'reason' = 'restart_limit'
+      AND created_at >= $3
+)
+`
+
+type HasModelRestartLimitWarningSinceParams struct {
+	TenantID   string
+	InstanceID string
+	Since      pgtype.Timestamptz
+}
+
+func (q *Queries) HasModelRestartLimitWarningSince(ctx context.Context, arg HasModelRestartLimitWarningSinceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasModelRestartLimitWarningSince, arg.TenantID, arg.InstanceID, arg.Since)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const hasUnclaimedCapabilityDrainHolder = `-- name: HasUnclaimedCapabilityDrainHolder :one
 SELECT EXISTS(
     SELECT 1 FROM capability_drain_holders
@@ -2101,6 +2160,58 @@ func (q *Queries) MarkInstanceModelRestartRequired(ctx context.Context, arg Mark
 	var marked int32
 	err := row.Scan(&marked)
 	return marked, err
+}
+
+const markTenantRunningInstancesModelRestartRequired = `-- name: MarkTenantRunningInstancesModelRestartRequired :many
+UPDATE agent_instances
+SET model_restart_required_at = now()
+WHERE tenant_id = $1
+  AND state = 'running'
+  AND model_restart_required_at IS NULL
+  AND (
+    coalesce(cardinality($2::text[]), 0) = 0
+    OR project_id = ANY($2::text[])
+  )
+RETURNING id, tenant_id, project_id, owner_id, name
+`
+
+type MarkTenantRunningInstancesModelRestartRequiredParams struct {
+	TenantID   string
+	ProjectIds []string
+}
+
+type MarkTenantRunningInstancesModelRestartRequiredRow struct {
+	ID        string
+	TenantID  string
+	ProjectID string
+	OwnerID   string
+	Name      string
+}
+
+func (q *Queries) MarkTenantRunningInstancesModelRestartRequired(ctx context.Context, arg MarkTenantRunningInstancesModelRestartRequiredParams) ([]MarkTenantRunningInstancesModelRestartRequiredRow, error) {
+	rows, err := q.db.Query(ctx, markTenantRunningInstancesModelRestartRequired, arg.TenantID, arg.ProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []MarkTenantRunningInstancesModelRestartRequiredRow{}
+	for rows.Next() {
+		var i MarkTenantRunningInstancesModelRestartRequiredRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const nextAgentPluginVersion = `-- name: NextAgentPluginVersion :one

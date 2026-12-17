@@ -97,6 +97,10 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		logger.WarnContext(ctx, "http.env_domain shares a registrable site with http.public_url; self-hosted fallback only — configure a distinct registrable domain and http.require_distinct_env_domain=true for SaaS (PRD §7.7)",
 			"public_url", cfg.HTTP.PublicURL, "env_domain", cfg.HTTP.EnvDomain)
 	}
+	if cfg.Mode == config.ModeProduction && !cfg.Targets.BlockPrivateTargets {
+		logger.WarnContext(ctx, "targets.block_private_targets is false in production mode; self-hosted private-network compatibility only — enable targets.block_private_targets=true (and targets.allowed_private_targets if needed) for multi-tenant SaaS (SSRF-04/05)",
+			"require_distinct_env_domain", cfg.HTTP.RequireDistinctEnvDomain)
+	}
 	defer built.Bus.Close()
 	defer func() { _ = built.Close() }()
 	// 注册服务异常退出时连带终止进程，避免 HTTP 仍健康而节点无法接入。
@@ -431,7 +435,10 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			logger.WarnContext(ctx, "secrets.master_key is not set; instance snapshots and rebuilds are disabled")
 		}
 	}
-	providers := service.NewModelProviderService(db, rec, box).WithModelGateway(cfg.ModelGateway.Enabled)
+	providers := service.NewModelProviderService(db, rec, box).
+		WithModelGateway(cfg.ModelGateway.Enabled).
+		WithCredentialProxy(cfg.Tunnel.CredentialPublicAddr != "")
+	secretsSvc := service.NewSecretService(db, rec, box)
 	var credClient *gateway.ConnectionTestClient
 	// 供应商、远程 MCP 与模型网关的内部探测统一复用同一个动态证书 ConnectionTestClient。
 	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
@@ -728,6 +735,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	routeGroups.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetInstanceSyncer(lc.Queue)
 	providers.SetInstanceSyncer(lc.Queue)
+	secretsSvc.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetAutoGroupReconciler(routeGroups)
 	tenants.SetAutoGroupReconciler(routeGroups)
 	alerts := service.NewAlertService(db, rec, box, mailer, lc.Queue, logger.With("component", "alerts"))
@@ -786,7 +794,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		ModelProviders:    providers,
 		ModelGateway:      modelGateway,
 		ModelRouteGroups:  routeGroups,
-		Secrets:           service.NewSecretService(db, rec, box),
+		Secrets:           secretsSvc,
 		Snapshots:         snapshots,
 		Capabilities:      caps,
 		CustomImages:      customImages,

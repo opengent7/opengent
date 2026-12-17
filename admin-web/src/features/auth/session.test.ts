@@ -33,7 +33,9 @@ import { createSessionChangedHandler, createSessionExpiredHandler } from "~/App"
 import { meQuery } from "~/features/auth/api";
 import {
   clearLocallyLoggedOut,
+  consumeUnconfirmedPreviousLogoutNotice,
   isLocallyLoggedOut,
+  markLocallyLoggedOut,
   readLoginGen,
   readSSOInitiatorNonce,
 } from "~/features/auth/crossTab";
@@ -522,7 +524,9 @@ describe("signOutAndRedirect", () => {
     expect(mocks.logout).toHaveBeenCalledWith(
       expect.objectContaining({ body: { expected_sid: "ses_a" } }),
     );
-    expect(isLocallyLoggedOut()).toBe(true);
+    // D-151 §9.19: 409 SESSION_CHANGED means another tab already switched to a newer valid login;
+    // the stale tab must NOT leave a globally-blocking locally-logged-out sentinel.
+    expect(isLocallyLoggedOut()).toBe(false);
 
     // AUTH-04: logout without a revocable session returns 401 UNAUTHENTICATED; signOut treats it as already signed out.
     clearLocallyLoggedOut();
@@ -532,22 +536,37 @@ describe("signOutAndRedirect", () => {
     await expect(signOut()).resolves.toBeUndefined();
     expect(isLocallyLoggedOut()).toBe(true);
 
-    // startSSOLogin writes initiator_nonce and returns URL with initiator_nonce query param.
+    // startSSOLogin writes initiator_nonce and returns URL with initiator_nonce query param & v1 return_to nonce.
     const url = await startSSOLogin("acme", "/admin/t/acme/instances");
     const nonce = readSSOInitiatorNonce();
     expect(nonce).toBeTruthy();
     expect(url).toContain(`initiator_nonce=${encodeURIComponent(nonce!)}`);
+    expect(decodeURIComponent(url)).toContain(`_og_sso_nonce=${nonce!}`);
+
+    // SSO v1 controlled return: matching _og_sso_nonce in location bypasses the pre-logout sentinel once
+    // and commits the new loginGen so the new session recovers cleanly.
+    const beforeV1Gen = readLoginGen();
+    window.history.replaceState(null, "", `/admin/t/acme/instances?_og_sso_nonce=${nonce!}`);
+    mocks.refreshToken.mockResolvedValueOnce({
+      access_token: makeJwt("usr_v1", "ses_v1"),
+      must_change_password: false,
+    });
+    await expect(restoreSession()).resolves.toBe(true);
+    expect(window.location.search).toBe("");
+    expect(isLocallyLoggedOut()).toBe(false);
+    expect(readLoginGen()).toBe(beforeV1Gen + 1);
+    mockSession.accessToken = undefined;
 
     // completeOIDCLogin clears initiator_nonce, clears logged-out flag, bumps loginGen, and sets tokens.
     const prevGen = readLoginGen();
     mocks.completeOIDCLogin.mockResolvedValueOnce({
       access_token: makeJwt("usr_b", "ses_b"),
       must_change_password: false,
-      return_to: "/admin/t/acme/instances",
+      return_to: `/admin/t/acme/instances?_og_sso_nonce=${nonce!}`,
     });
     await expect(completeOIDCLogin("acme.code1")).resolves.toEqual({
       mustChangePassword: false,
-      returnTo: "/admin/t/acme/instances",
+      returnTo: `/admin/t/acme/instances?_og_sso_nonce=${nonce!}`,
     });
     expect(readSSOInitiatorNonce()).toBeUndefined();
     expect(isLocallyLoggedOut()).toBe(false);
@@ -618,5 +637,90 @@ describe("signOutAndRedirect", () => {
     } finally {
       setSessionCacheClearer(undefined);
     }
+  });
+
+  it("Codex P0-5: stale gen1 tab signOut does not clear gen2 offline logout sentinel", async () => {
+    clearLocallyLoggedOut();
+    const tokenA = `h.${btoa(JSON.stringify({ sub: "usr_a", sid: "sid_a" })).replaceAll("=", "")}.s`;
+    mocks.login.mockResolvedValueOnce({ access_token: tokenA, must_change_password: false });
+    await signIn("a@example.com", "pw");
+    const genA = readLoginGen();
+    // Tab B commits genA + 1 and then logs out offline (leaving sentinel = gen:(genA + 1)).
+    localStorage.setItem("opengent:login-gen", String(genA + 1));
+    localStorage.setItem("opengent:logged-out", `gen:${genA + 1}`);
+    mocks.logout.mockClear();
+
+    await signOut();
+
+    expect(mocks.logout).not.toHaveBeenCalled();
+    expect(isLocallyLoggedOut()).toBe(true);
+    expect(localStorage.getItem("opengent:logged-out")).toBe(`gen:${genA + 1}`);
+    clearLocallyLoggedOut();
+  });
+
+  it("Round 2 Codex P0-5 & P2-3: per-gen offline sentinel prevents interleaved check-then-set wipe, and empty-memory signIn/startSSOLogin still pre-logout when sentinel is set", async () => {
+    clearLocallyLoggedOut();
+    const tokenA = `h.${btoa(JSON.stringify({ sub: "usr_a", sid: "sid_a" })).replaceAll("=", "")}.s`;
+    mocks.login.mockResolvedValueOnce({ access_token: tokenA, must_change_password: false });
+    await signIn("a@example.com", "pw");
+    const gen1 = readLoginGen();
+
+    // Controlled interleaving (Codex P0-5): Tab A reads loginGen (gen1), then pauses BEFORE setItem;
+    // Tab B commits gen2 and logs out offline (writing opengent:logged-out:gen:(gen1+1));
+    // then Tab A resumes writing its own gen1 sentinel and clears only gen1 inside the lock.
+    const gen2 = gen1 + 1;
+    let interleaved = false;
+    const origGetItem = Storage.prototype.getItem;
+    const getSpy = vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      const val = origGetItem.call(this, key);
+      if (!interleaved && key === "opengent:login-gen" && val === String(gen1)) {
+        interleaved = true;
+        localStorage.setItem("opengent:login-gen", String(gen2));
+        markLocallyLoggedOut(gen2);
+        return val;
+      }
+      return val;
+    });
+    mocks.logout.mockClear();
+    try {
+      await signOut();
+    } finally {
+      getSpy.mockRestore();
+    }
+    expect(interleaved).toBe(true);
+    expect(mocks.logout).not.toHaveBeenCalled();
+    expect(readLoginGen()).toBe(gen2);
+    expect(isLocallyLoggedOut()).toBe(true);
+
+    // Codex P2-3: With empty memory + existing offline logout sentinel (even at loginGen = 0!),
+    // signIn and startSSOLogin MUST still attempt pre-logout and propagate unconfirmedPreviousLogout on 500!
+    const { api } = await import("~/api/client");
+    (api.session as { accessToken?: string }).accessToken = undefined;
+    clearLocallyLoggedOut();
+    localStorage.setItem("opengent:login-gen", "0");
+    markLocallyLoggedOut(0);
+    expect(isLocallyLoggedOut()).toBe(true);
+
+    mocks.logout.mockRejectedValueOnce(new OpenGentApiError(500, "INTERNAL", "db down"));
+    mocks.login.mockResolvedValueOnce({ access_token: tokenA, must_change_password: false });
+    const res = await signIn("b@example.com", "pw");
+    expect(mocks.logout).toHaveBeenCalledTimes(1);
+    expect(res.unconfirmedPreviousLogout).toBe(true);
+    expect(isLocallyLoggedOut()).toBe(false);
+
+    // Same check for startSSOLogin -> stores sessionStorage notice for SSOCompletePage!
+    (api.session as { accessToken?: string }).accessToken = undefined;
+    const ssoGen = readLoginGen();
+    markLocallyLoggedOut(ssoGen);
+    mocks.logout.mockClear();
+    mocks.logout.mockRejectedValueOnce(new OpenGentApiError(500, "INTERNAL", "db down"));
+    await startSSOLogin("acme", "/admin/t/acme/instances");
+    expect(mocks.logout).toHaveBeenCalledTimes(1);
+    expect(consumeUnconfirmedPreviousLogoutNotice()).toBe(true);
+    expect(consumeUnconfirmedPreviousLogoutNotice()).toBe(false);
+    clearLocallyLoggedOut();
   });
 });

@@ -1,7 +1,7 @@
 # 出站代理 opengent-egress
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐 `block_private_upstreams` / `BlockDNSLoopback`、远程 MCP 代理与配置审批边界，消除 `AGENTS.md §`）
+> 最后核对：2026-12-17（补充执行目标私网拦截 `targets.block_private_targets` 与 Helm SaaS 默认开启/生产启动告警说明）
 > 关联代码：`server/internal/egress/`、`server/internal/service/`、`server/internal/nodeagent/`、`server/internal/operator/`、`server/internal/app/egressapp/`、`server/internal/provider/`
 
 需求来源为 PRD §8.6.7；设计决策见 D-027（代理）、D-031（Docker 接入）、D-041 / D-042（路由隔离与故障保护）。
@@ -90,7 +90,7 @@
 
 上面的规则约束实例的出站；控制面与 Gateway 自己按管理员配置的地址发起的连接另有一条绝对红线（见根目录 `AGENTS.md`「Non-Enforceable Security & Isolation Red Lines」，实现在 `server/internal/egress/destination.go`）：云元数据地址（同上一节的列表）与元数据主机名（含子域）、链路本地（`169.254.0.0/16`、`fe80::/10`）、未指定（`0.0.0.0/8`、`::`）与组播地址在任何配置下都不连接。地址字面量按所有写法判定：IPv4 映射 / 兼容的 IPv6、NAT64（`64:ff9b::/96`）与 6to4 内嵌的 IPv4、inet_aton 接受的十进制整数、八进制、十六进制与省略的段、IPv6 zone、大小写与尾点。
 - **DNS 回环重绑定防护（`BlockDNSLoopback=true`）**：Gateway 模型网关/代换/探测客户端、Magpie 插件安装代理及 K8s 凭据校验默认启用 `BlockDNSLoopback=true`，禁止域名通过 DNS 解析到回环地址（`127.0.0.0/8`、`::1`）；仅规范 ASCII IP 字面量按各入口原有规则豁免。
-- **多租户私网阻断（`model_gateway.block_private_upstreams`）**：默认 `false` 以兼容私有化内网模型供应商；SaaS 多租户部署设为 `true` 后，禁止 `/m/`、`/p/`、外部连接器与探测访问 RFC 1918 / CGNAT / ULA 私网地址，仅放行 `model_gateway.allowed_private_upstreams`（CIDR/IP/主机名/URL 白名单）与平台自带 `bundled_sub2api_urls`；云元数据、链路本地与 DNS 回环永不豁免。远程 MCP Gateway 代理与 OIDC / Git 拉取始终仅允许公网地址（开发模式 OIDC 除外）。
+- **多租户私网阻断（`model_gateway.block_private_upstreams` 与 `targets.block_private_targets`）**：Helm Chart 生产默认将两项均置为 `true`（面向多租户 SaaS 默认拒绝平台 VPC/K8s 私网）；Go 二进制与单机 Compose 为兼容私有化内网默认 `false`，且在 `mode=production` 关闭时输出启动告警。开启 `model_gateway.block_private_upstreams=true` 后禁止 `/m/`、`/p/`、外部连接器与探测访问 RFC 1918 / CGNAT / ULA 私网地址，仅放行 `model_gateway.allowed_private_upstreams` 与平台自带 `bundled_sub2api_urls`；开启 `targets.block_private_targets=true` 后禁止控制面在接入与预检自托管沙箱、Kubernetes API 或 SSH 安装时拨号 RFC 1918 / CGNAT / ULA 私网地址，仅放行 `targets.allowed_private_targets`（CIDR/IP/主机名/URL 白名单）。云元数据、链路本地与 DNS 回环永不豁免；远程 MCP Gateway 代理与 OIDC / Git 拉取始终仅允许公网地址（开发模式 OIDC 除外）。
 
 - 保存时：`egress.ForbiddenHost` / `CheckURL` 拒绝上述字面量与主机名，接口返回 `ADDRESS_NOT_ALLOWED`（`details.field`）：模型供应商 `base_url`；模型网关连接的 `upstream_base_url`、`inference_base_url`、`management_base_url`（另拒绝回环，`INVALID_ARGUMENT`）；沙箱平台 `sandbox.endpoint` 与 E2B `sandbox.sandbox_url`；K8s API 直连的 API Server（含 kubeconfig 中的地址，使用已保存的凭据时同样检查）；SSH 代为安装的主机；租户 OIDC issuer。实例侧访问的地址（自定义扩展市场、远程 MCP、Agent 制品下载地址）用同一判定拒绝，返回各自原有的 `INVALID_ARGUMENT`，实例访问时另受实例出站规则约束。
 - 连接时：`egress.GuardTransport` / `GuardedDialer` 自行解析域名，任一解析结果是红线地址就整体拒绝（不尝试其余地址），然后直接连接已检查的 IP，`Dialer.Control` 在 connect 前再检查一次；每个请求（含跟随的重定向）先检查目标主机，重定向到红线地址同样失败。使用它的出站：Gateway 的凭据代换 `/p/`、供应商连通性测试、模型网关插件（自有内核与外部 connector 的推理与管理请求）；控制面的四个沙箱平台驱动（平台 API、E2B 沙箱地址与 Vercel 镜像同步）、K8s API 直连客户端、SSH 安装与 Agent 制品组装（npm 元数据与 `dist.tarball` 下载）。OIDC 与 Git 拉取本来就只连公网地址（连接时检查，开发模式的 OIDC 允许回环），已覆盖红线。

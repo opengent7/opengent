@@ -136,7 +136,9 @@
         "waiver_disabled": "Vulnerability scan waivers are disabled by platform or tenant policy.",
         "platform_entry_super_admin_only": "Only a platform super admin can configure this platform entry setting.",
         "relay_not_in_plan": "The tenant's plan does not include public relay access.",
-        "tenant_admin_required": "Only tenant admins can allow every project member to issue model API keys."
+        "tenant_admin_required": "Only tenant admins can allow every project member to issue model API keys.",
+        "self_transfer_forbidden": "You cannot transfer another member's instance to yourself. Use Break-glass for temporary access.",
+        "active_owner_transfer_forbidden": "The current owner is still an active member of this project. Remove them from the project or disable their membership first, or use Break-glass for temporary access."
       },
       "conflict": {
         "revision_changed": "The published route revision changed. Refresh the health view and try again.",

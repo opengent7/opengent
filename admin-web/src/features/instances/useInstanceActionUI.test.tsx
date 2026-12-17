@@ -1,4 +1,5 @@
 import type { components } from "@opengent/sdk";
+import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -77,6 +78,16 @@ function setup() {
 beforeEach(() => {
   mocks.run.mockReset();
   mocks.run.mockResolvedValue(undefined);
+  vi.spyOn(api.me, "get").mockResolvedValue({
+    user: {
+      id: "usr_admin",
+      email: "admin@example.com",
+      name: "当前管理员",
+      is_super_admin: false,
+      must_change_password: false,
+    },
+    tenants: [],
+  });
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -115,7 +126,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     );
   });
 
-  it("loads project members, excludes the current owner, and submits the new owner", async () => {
+  it("loads project members, excludes the current owner and acting admin, warns on active owner, and submits the new owner", async () => {
     vi.spyOn(api.projects, "listMembers").mockResolvedValue({
       items: [
         {
@@ -124,6 +135,13 @@ describe("useInstanceActionUI reclaim dialogs", () => {
           name: "当前所有者",
           role: "project_admin",
           added_at: "2026-10-18T08:00:00Z",
+        },
+        {
+          user_id: "usr_admin",
+          email: "admin@example.com",
+          name: "当前管理员",
+          role: "project_admin",
+          added_at: "2026-10-18T08:30:00Z",
         },
         {
           user_id: "usr_new",
@@ -139,6 +157,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
 
     await user.click(screen.getByRole("button", { name: "打开转移" }));
     const dialog = screen.getByRole("dialog", { name: "转移实例？" });
+    expect(await within(dialog).findByText(/原所有者仍在当前项目成员列表中/)).toBeVisible();
     const submit = within(dialog).getByRole("button", { name: "转移所有者" });
     expect(submit).toBeDisabled();
 
@@ -147,6 +166,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     await user.click(owner);
     const option = await screen.findByRole("option", { name: /新所有者.*new@example\.com/ });
     expect(screen.queryByRole("option", { name: /当前所有者/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /当前管理员/ })).not.toBeInTheDocument();
     await user.click(option);
     expect(submit).toBeEnabled();
     await user.click(submit);
@@ -156,7 +176,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     );
   });
 
-  it("shows an empty state when no other project member can receive the instance", async () => {
+  it("shows an empty state when only the current owner and acting admin are in the project", async () => {
     vi.spyOn(api.projects, "listMembers").mockResolvedValue({
       items: [
         {
@@ -166,6 +186,13 @@ describe("useInstanceActionUI reclaim dialogs", () => {
           role: "project_admin",
           added_at: "2026-10-18T08:00:00Z",
         },
+        {
+          user_id: "usr_admin",
+          email: "admin@example.com",
+          name: "当前管理员",
+          role: "project_admin",
+          added_at: "2026-10-18T08:30:00Z",
+        },
       ],
     });
     const user = userEvent.setup();
@@ -174,6 +201,38 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     await user.click(screen.getByRole("button", { name: "打开转移" }));
     expect(await screen.findByText("暂无可接收此实例的项目成员")).toBeVisible();
     expect(screen.getByRole("button", { name: "转移所有者" })).toBeDisabled();
+  });
+
+  it("shows localized AUTHZ-03 reason when transfer is rejected for an active owner", async () => {
+    vi.spyOn(api.projects, "listMembers").mockResolvedValue({
+      items: [
+        {
+          user_id: "usr_new",
+          email: "new@example.com",
+          name: "新所有者",
+          role: "project_member",
+          added_at: "2026-10-18T09:00:00Z",
+        },
+      ],
+    });
+    mocks.run.mockRejectedValueOnce(
+      new OpenGentApiError(403, "PERMISSION_DENIED", "forbidden", {
+        reason: "active_owner_transfer_forbidden",
+      }),
+    );
+    const user = userEvent.setup();
+    setup();
+
+    await user.click(screen.getByRole("button", { name: "打开转移" }));
+    const dialog = screen.getByRole("dialog", { name: "转移实例？" });
+    const owner = await within(dialog).findByRole("combobox", { name: "新所有者" });
+    await user.click(owner);
+    await user.click(await screen.findByRole("option", { name: /新所有者/ }));
+    await user.click(within(dialog).getByRole("button", { name: "转移所有者" }));
+
+    expect(
+      await within(dialog).findByText(/原所有者仍是该项目的活跃成员，暂不可强制转移实例/),
+    ).toBeVisible();
   });
 });
 

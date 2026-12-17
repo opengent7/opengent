@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐 `gateway-plugins`/私网阻断变量、修正容器网络回环仓库说明、`dev-local-dev.md` 链接与引导排障）
+> 最后核对：2026-12-17（统一 D-118/D-147 环境 ID 开闸步骤，补充 D-150 滚动升级开关、`OPENGENT_AUTH__SSO_FLOW_V2` 与 `OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS` 说明）
 > 关联代码：`deploy/compose/`、`deploy/docker/`、`scripts/build-image-binaries.sh`、`scripts/build-runtime-multiarch.sh`、`scripts/e2e-m1a.sh`、`Makefile`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
@@ -330,12 +330,13 @@ Docker 目标的清理：脚本让 Node Agent 以 `OPENGENT_NODE_SCOPE=<Compose 
 
 - 对外部署的端口、域名与反向代理见上一节；`http` 只用于本机。
 - `OPENGENT_SECRETS__MASTER_KEY` 丢失后已保存的模型供应商 Key 与 SSO Client Secret 无法解密；与 `platform` 卷（CA 私钥）一起备份。
-- 控制面的邮件固定发往 Mailpit（`OPENGENT_MAIL__SMTP_ADDR=mailpit:1025`，不要求 TLS），邮件只能在 `8025` 的 Mailpit 网页中查看，不会送达真实邮箱。对外部署时在 `docker-compose.yml` 中把 `OPENGENT_MAIL__*` 改为真实 SMTP 服务；SSO 用户首次登录需要邮件验证，邮件未配置或发送失败时登录页提示无法发送验证邮件。
+- 控制面的邮件固定发往 Mailpit（`OPENGENT_MAIL__SMTP_ADDR=mailpit:1025`，不要求 TLS），邮件只能在 `8025` 的 Mailpit 网页中查看，不会送达真实邮箱。对外部署时在 `docker-compose.yml` 中把 `OPENGENT_MAIL__*` 改为真实 SMTP 服务；SSO 用户首次登录需要邮件验证，邮件未配置或发送失败时登录页提示无法发送验证邮件。如需启用 SSO v2 浏览器绑定两段提交，可在 `.env` 设置 `OPENGENT_AUTH__SSO_FLOW_V2=true`（默认 `false`，D-151 §9.19）。
 - 数据卷：`pgdata`（数据库）、`platform`（CA、初始密码文件）、`registry`、`node`。`make down` 保留数据卷；`docker compose -p opengent … down -v` 删除全部数据。
 - 实例出站默认使用隔离网络 + 出站代理 + 宿主机 nftables 默认拒绝（`OPENGENT_NODE_EGRESS=proxy`，`arch-egress.md`）；开放模式只用于本地开发，不能用于对外部署。
 - 升级顺序：控制面迁移后，心跳不带防火墙健康字段的旧版 Node Agent 所在节点会显示防火墙状态 `unknown`，暂停新调度与自动恢复，直到 Agent 升级。先升级 Node Agent 再升级控制面，或在维护窗口内一并升级。回滚该迁移会把 `unknown` 节点恢复为旧版的健康默认值，带序号的 Agent 在下一次心跳重新上报真实状态。
-- 生产模式启动约束：`server` 与 `gateway` 均要求 `OPENGENT_DATABASE__APP_ROLE` 非空（默认 `opengent_app`），避免绕过 PostgreSQL RLS。启用自定义镜像构建（`OPENGENT_IMAGE_BUILD_ENABLED=true`）时默认要求沙箱构建机（`OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS=true`）、禁止租户构建机（`OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS=false`）；生产模式下若关闭沙箱要求而未显式开启单租户自建的 `ALLOW_TENANT_BUILDERS=true`，控制面拒绝启动（资源池 `role=builder` 始终独立强制沙箱）。
-- 实例环境 ID 发布闸门（D-118）：默认保持 `pending`，**常规升级不要执行 `complete`**。仅在后续步骤 6（worker、Gateway 与配对 API 支持被动访问不唤醒）全部部署并排空旧流量与作业、且 `server` 已完成迁移后，才通过 `docker compose exec -T server opengent-server rollout environment-id complete` 开启（命令本身不代跑迁移，切回 `pending` 也不使旧版成为安全回滚目标）。
+- 生产模式启动约束与私网拦截：`server` 与 `gateway` 均要求 `OPENGENT_DATABASE__APP_ROLE` 非空（默认 `opengent_app`），避免绕过 PostgreSQL RLS。启用自定义镜像构建（`OPENGENT_IMAGE_BUILD_ENABLED=true`）时默认要求沙箱构建机（`OPENGENT_IMAGE_BUILD__REQUIRE_SANDBOXED_BUILDERS=true`）、禁止租户构建机（`OPENGENT_IMAGE_BUILD__ALLOW_TENANT_BUILDERS=false`）；生产模式下若关闭沙箱要求而未显式开启单租户自建的 `ALLOW_TENANT_BUILDERS=true`，控制面拒绝启动（资源池 `role=builder` 始终独立强制沙箱）。单机 Compose 为兼容同机/内网自托管，默认 `OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS=false` 与 `OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS=false`；面向多租户对外部署时应在 `.env` 中双双设为 `true` 并仅按需配置 `ALLOWED_PRIVATE_*` 白名单。
+- D-150 凭据目标绑定升级开关：单机 Compose 通常停旧启新可直接保持 `OPENGENT_SECRETS__LEGACY_AAD_WRITE=false`；若存在跨版本混跑窗口或计划保留直接回滚到早于 `20261217164500_secret_destination_binding` 版本的路径，须在 `.env` 中临时设为 `true`（保持写 `aad_version=0`、兼容读 `v0/v1`），待确认无需回退并全部切换新镜像后再恢复 `false`（存在 `aad_version=1` 密文时 `goose Down` 会拒绝回滚，详见 [ops-deploy-helm.md](ops-deploy-helm.md#发布检查模型网关m6-l)）。
+- 实例环境 ID 发布闸门（D-118 / D-141 / D-147）：数据库初始化默认为 `pending`。“被动访问不唤醒”（D-141）与客户端共存连接源（D-147）已随当前版本交付；确认 `server` 与 `gateway` 均已升级就绪、迁移完成且旧流量排空后，执行一次 `docker compose exec -T server opengent-server rollout environment-id complete` 正式开闸以启用云端环境自动连接（幂等、本身不代跑迁移；切回 `pending` 不使旧版成为安全回滚目标）。
 
 ## 排障
 

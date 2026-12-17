@@ -385,6 +385,7 @@ func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Insta
 		TargetId: optStr(i.TargetID), NodeId: optStr(i.NodeID), Pinned: i.Pinned,
 		ArchiveExpiresAt: i.ArchiveExpiresAt, DeleteAfter: i.DeleteAfter, KeepAwakeUntil: i.KeepAwakeUntil, LastActiveAt: i.LastActiveAt,
 		CapabilityRestartRequiredAt:  i.CapabilityRestartRequiredAt,
+		ModelRestartRequiredAt:       i.ModelRestartRequiredAt,
 		CapabilitySyncRevision:       optPos(i.CapabilitySyncRevision),
 		McpGatewayUnsupportedServers: optSliceClone(i.McpGatewayUnsupportedServers),
 		CreatedAt:                    i.CreatedAt, UpdatedAt: i.UpdatedAt,

@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -7,10 +7,37 @@ import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
+import { toast } from "~/components/ui/toast";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { safeOIDCReturnTo } from "~/features/auth/components/SSOVerifyPage";
-import { readSSOInitiatorNonce } from "~/features/auth/crossTab";
+import {
+  consumeUnconfirmedPreviousLogoutNotice,
+  readSSOInitiatorNonce,
+  stripSSOReturnNonce,
+} from "~/features/auth/crossTab";
 import { completeOIDCLogin } from "~/features/auth/session";
+
+type CompletionResult = { mustChangePassword: boolean; returnTo: string };
+
+const inFlightCompletions = new Map<string, Promise<CompletionResult>>();
+
+function runCompletionOnce(code: string): Promise<CompletionResult> {
+  let pending = inFlightCompletions.get(code);
+  if (!pending) {
+    pending = completeOIDCLogin(code);
+    inFlightCompletions.set(code, pending);
+    const cleanup = () => {
+      // Allow StrictMode remount in the same tick/render cycle to observe the settled promise before clearing.
+      queueMicrotask(() => {
+        if (inFlightCompletions.get(code) === pending) {
+          inFlightCompletions.delete(code);
+        }
+      });
+    };
+    void pending.then(cleanup, cleanup);
+  }
+  return pending;
+}
 
 export function completionParamsFromHash(hash: string): { code?: string; nonce?: string } {
   const params = new URLSearchParams(hash.replace(/^#/, ""));
@@ -26,13 +53,13 @@ export function SSOCompletePage() {
   const [initial] = useState(() => {
     const parsed = completionParamsFromHash(window.location.hash);
     const expectedNonce = readSSOInitiatorNonce();
+    // D-151 §9.19: 缺失或与发起标签页不匹配的 initiator_nonce 均必须在前端直接拦截，不提交完成 POST。
     const mismatch = Boolean(
-      parsed.code && parsed.nonce && (!expectedNonce || expectedNonce !== parsed.nonce),
+      parsed.code && (!parsed.nonce || !expectedNonce || expectedNonce !== parsed.nonce),
     );
     return { ...parsed, mismatch };
   });
   const [error, setError] = useState<unknown>(null);
-  const startedRef = useRef(false);
 
   useLayoutEffect(() => {
     if (window.location.hash) {
@@ -45,15 +72,19 @@ export function SSOCompletePage() {
   }, []);
 
   useEffect(() => {
-    if (startedRef.current) return;
     if (!initial.code || initial.mismatch) return;
-    startedRef.current = true;
 
     let active = true;
-    void completeOIDCLogin(initial.code)
+    void runCompletionOnce(initial.code)
       .then(async ({ mustChangePassword, returnTo }) => {
         if (!active) return;
-        const destination = safeOIDCReturnTo(returnTo);
+        if (consumeUnconfirmedPreviousLogoutNotice()) {
+          toast.add({
+            type: "warning",
+            title: t("login.previous_session_unconfirmed"),
+          });
+        }
+        const destination = stripSSOReturnNonce(safeOIDCReturnTo(returnTo));
         const adminRoutePath =
           destination === "/admin" || destination.startsWith("/admin/")
             ? destination.slice("/admin".length) || "/"
@@ -79,7 +110,7 @@ export function SSOCompletePage() {
     return () => {
       active = false;
     };
-  }, [initial.code, initial.mismatch, navigate]);
+  }, [initial.code, initial.mismatch, navigate, t]);
 
   const missingCode = !initial.code;
   const mismatch = initial.mismatch;

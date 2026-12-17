@@ -636,6 +636,11 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 				params["cancelled_native_subscription_sign_ins"] = revoked.CancelledSignins
 			}
 		}
+		if cur.InstanceModelGateway != p.InstanceModelGateway {
+			if err := markRunningInstancesModelRestartRequired(ctx, q, tenantID, nil, p.RestartChanges()); err != nil {
+				return err
+			}
+		}
 		// 每次策略写入都对账，避免并发 PUT 的旧值比较漏掉变更；离线实例在启动时读取新策略。
 		if s.capSync != nil {
 			return s.capSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")

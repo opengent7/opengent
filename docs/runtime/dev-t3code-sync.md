@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-17（基线 main@03fb4d99；同步上游 31e5588e9c / v0.1.16+1574 并叠加 t3code#126 运行态活跃度探测与条件排空至 a0ec097830，按 D-140 记录于本文基线台账与 Commit Trailer）
+> 最后核对：2026-12-17（补充主仓 CI `t3-submodule-tests` 门禁与 `T3CODE_SUBMODULE_TOKEN` 配置说明）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/pr-prep.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、runtime/Dockerfile、t3code/、.gitmodules
 
 ## 仓库布局
@@ -26,7 +26,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
-镜像仓库的 GitHub Actions 处于**关闭**状态：上游自带的工作流在我们的仓库里会因缺少上游密钥而失败，并消耗额度。M3 需要为客户端建 CI 时，只启用 OpenGent 自己的工作流（按工作流文件路径或在仓库设置中限制）。
+镜像仓库的 GitHub Actions 处于**关闭**状态：上游自带的工作流在我们的仓库里会因缺少上游密钥而失败，并消耗额度。主仓库 CI（`.github/workflows/ci.yml` 的 `t3-submodule-tests` 任务）已支持通过只读仓库密钥 `T3CODE_SUBMODULE_TOKEN`（授予 `opengent7/t3code` `contents: read`）在 `t3code` 指针或 `server/internal/gateway/**` 变更时自动检出私有子模块，执行 `t3code` 的 OpenGent 客户端单测（`src/opengent/`、`src/i18n/locales.test.ts`）与主仓 `TestCORSContract` 实时 `httpCors.ts` 契约校验；未配置该密钥时仅打印告警提示跳过，不阻断外部/Fork PR。
 
 ## 同步上游（每月一次，或按需）
 

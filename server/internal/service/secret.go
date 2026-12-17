@@ -23,14 +23,17 @@ import (
 )
 
 type SecretService struct {
-	store Store
-	audit *audit.Recorder
-	box   *secret.Box
+	store        Store
+	audit        *audit.Recorder
+	box          *secret.Box
+	instanceSync CapabilitySyncer
 }
 
 func NewSecretService(s Store, rec *audit.Recorder, box *secret.Box) *SecretService {
 	return &SecretService{store: s, audit: rec, box: box}
 }
+
+func (s *SecretService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
 // 信封加密用途绑定：aad_version=0 绑定租户与密钥 ID；aad_version=1 额外绑定授权目标集合（D-150）。
 func secretPurpose(tenantID, id string) string { return "secret:" + tenantID + ":" + id }
@@ -160,6 +163,20 @@ func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries,
 			return err
 		}
 		return fn(q, a)
+	})
+}
+
+func (s *SecretService) withAccessTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, a secretAccess) error) error {
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return err
+	}
+	return s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+		a, err := s.access(ctx, q, sc.TenantID, p)
+		if err != nil {
+			return err
+		}
+		return fn(q, tx, a)
 	})
 }
 
@@ -435,7 +452,7 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 		return SecretView{}, err
 	}
 	var out SecretView
-	err = s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
+	err = s.withAccessTx(ctx, func(q *sqlc.Queries, tx pgx.Tx, a secretAccess) error {
 		cur, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: a.tenantID, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !a.visible(cur)) {
 			return errs.NotFound("secret")
@@ -527,8 +544,14 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			return conflictOr(err, "a secret with this name already exists", "name")
 		}
 		if in.Value != nil {
-			if err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value)); err != nil {
+			hasSubstitute, err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value))
+			if err != nil {
 				return err
+			}
+			if hasSubstitute && s.instanceSync != nil {
+				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, a.tenantID, ""); err != nil {
+					return err
+				}
 			}
 		}
 		out = newSecretView(r)

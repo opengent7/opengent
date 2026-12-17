@@ -19,8 +19,10 @@ func TestReapplyTunnelEgress(t *testing.T) {
 	platform := []string{"relay.example.com:8443", "198.51.100.4:8446"}
 
 	tgt.Hosting = provider.HostingSelfHosted
+	assert.False(t, d.SupportsTunnelEgressReapply(tgt))
 	require.ErrorIs(t, d.ReapplyTunnelEgress(ctx, tgt, inst, platform), sandbox.ErrEgressReapplyUnsupported)
 	tgt.Hosting = provider.HostingSaaS
+	assert.True(t, d.SupportsTunnelEgressReapply(tgt))
 	require.ErrorIs(t, d.ReapplyTunnelEgress(ctx, tgt, inst, platform), sandbox.ErrNoRunningSandbox)
 
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_old")))

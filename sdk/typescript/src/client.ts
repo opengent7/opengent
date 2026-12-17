@@ -269,6 +269,29 @@ export class Session {
     this.options.onTokens?.(tokens);
   }
 
+  /**
+   * 仅在同一会话身份 `(sub, sid)` 内提交刷新后的新 Access Token，不推进 `tokenEpoch`，
+   * 避免与本客户端并发在途的 SDK 请求发生 `tokenEpoch` 自失效（D-151 §9.19）。
+   * 若当前不存在同身份会话则回退为 `setTokens`。
+   */
+  commitRefreshedToken(tokens: Tokens): void {
+    const next = tokens.accessToken;
+    if (
+      this._accessToken !== undefined &&
+      next !== undefined &&
+      this.identityMatches(this._accessToken, next)
+    ) {
+      const nextId = jwtIdentity(next);
+      this._accessToken = next;
+      this._subject = nextId.sub;
+      this._sid = nextId.sid;
+      if (tokens.refreshToken !== undefined) this.refreshToken = tokens.refreshToken;
+      this.options.onTokens?.(tokens);
+      return;
+    }
+    this.setTokens(tokens);
+  }
+
   private canRefresh(usedToken: string | undefined): boolean {
     if (this.options.apiKey) return false;
     if (this.refreshToken) return true;

@@ -16,6 +16,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { toast } from "~/components/ui/toast";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { safeOIDCReturnTo } from "~/features/auth/components/SSOVerifyPage";
 import { signIn, startSSOLogin } from "~/features/auth/session";
@@ -98,7 +99,16 @@ function PasswordForm({ redirectTo }: LoginFormProps) {
   const onSubmit = form.handleSubmit(async (values) => {
     setError(null);
     try {
-      const { mustChangePassword } = await signIn(values.email.trim(), values.password);
+      const { mustChangePassword, unconfirmedPreviousLogout } = await signIn(
+        values.email.trim(),
+        values.password,
+      );
+      if (unconfirmedPreviousLogout) {
+        toast.add({
+          type: "warning",
+          title: t("login.previous_session_unconfirmed"),
+        });
+      }
       if (mustChangePassword) {
         await navigate({
           to: "/change-password",

@@ -388,11 +388,55 @@ export function verifyAllowlistedTests(allowlist, rawJson) {
   let failed = false;
   for (const item of allowlist) {
     const state = testStates.get(item.name);
+    const allowedSubSkips = new Set(
+      (item.allowedSkippedSubtests || []).map((entry) =>
+        typeof entry === "string" ? entry : entry.name,
+      ),
+    );
+    const prefix = `${item.name}/`;
+    const skippedSubtests = [];
+    const allowedSkipped = [];
+    const failedSubtests = [];
+    for (const [testName, subState] of testStates.entries()) {
+      if (!testName.startsWith(prefix)) continue;
+      const suffix = testName.slice(prefix.length);
+      if (subState.terminal === "fail") {
+        failedSubtests.push(suffix);
+      } else if (subState.terminal === "skip") {
+        if (allowedSubSkips.has(suffix) || allowedSubSkips.has(testName)) {
+          allowedSkipped.push(suffix);
+        } else {
+          skippedSubtests.push(suffix);
+        }
+      }
+    }
     if (!state || !state.terminal) {
       failed = true;
       results.push({ name: item.name, kind: item.kind, status: "FAIL", reason: "did not execute (0-match or aborted)" });
     } else if (state.terminal === "pass") {
-      results.push({ name: item.name, kind: item.kind, status: "PASS", elapsedSec: state.elapsed });
+      if (failedSubtests.length > 0) {
+        failed = true;
+        results.push({
+          name: item.name,
+          kind: item.kind,
+          status: "FAIL",
+          reason: `subtest(s) failed: ${failedSubtests.join(", ")}`,
+          failedSubtests,
+        });
+      } else if (skippedSubtests.length > 0) {
+        failed = true;
+        results.push({
+          name: item.name,
+          kind: item.kind,
+          status: "FAIL",
+          reason: `subtest(s) skipped: ${skippedSubtests.join(", ")} (allowlisted subtests must run)`,
+          skippedSubtests,
+        });
+      } else {
+        const entry = { name: item.name, kind: item.kind, status: "PASS", elapsedSec: state.elapsed };
+        if (allowedSkipped.length > 0) entry.allowedSkippedSubtests = allowedSkipped;
+        results.push(entry);
+      }
     } else if (state.terminal === "skip") {
       failed = true;
       results.push({ name: item.name, kind: item.kind, status: "FAIL", reason: "skipped (allowlisted test must run)" });

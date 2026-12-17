@@ -829,11 +829,14 @@ func (c *Controller) notifyInstanceOwner(ctx context.Context, q *sqlc.Queries, i
 
 func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) error {
 	if c.models == nil || !opts.ModelGateway {
-		return nil
+		return c.handleLegacyModelRestartIfMarked(ctx, inst, opts)
 	}
 	models, ok, err := c.models(ctx, inst, opts)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return c.handleLegacyModelRestartIfMarked(ctx, inst, opts)
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
@@ -859,6 +862,75 @@ func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentI
 		return nil
 	}
 	return c.handleModelRestart(ctx, inst, res.RestartRequired, false)
+}
+
+// handleLegacyModelRestartIfMarked 在旧非网关模型供应商模式下处理两类重启触发（D-151 §9.7）：
+//  1. 若实例未具备代换能力（!opts.Substitute && opts.UserIsolation && !onPool）且租户允许直注，
+//     检测可见 substitute 供应商引用的密钥是否在实例最近启动后发生轮换（实际回退 DeliverDirect），若是则持久化标记并按策略告警或空闲重启；
+//  2. 若实例已被显式标记 model_restart_required_at 且租户策略为 idle_restart，触发空闲自动重启（含 24h 限频告警）。
+func (c *Controller) handleLegacyModelRestartIfMarked(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) error {
+	checkDirectFallback := !inst.ModelRestartRequiredAt.Valid && !opts.Substitute && opts.UserIsolation
+	if !inst.ModelRestartRequiredAt.Valid && !checkDirectFallback {
+		return nil
+	}
+	var (
+		policy      domain.SecurityPolicy
+		needMark    bool
+		directMatch bool
+	)
+	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		raw, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
+		if err != nil {
+			return fmt.Errorf("tenant security policy: %w", err)
+		}
+		policy, err = domain.ParseSecurityPolicy(raw)
+		if err != nil {
+			return err
+		}
+		if !inst.ModelRestartRequiredAt.Valid &&
+			!opts.Substitute && opts.UserIsolation &&
+			domain.InstanceModelSourceFor(policy, true, true) == domain.ModelSourceProviders &&
+			policy.AllowDirectModelKeys {
+			onPool, err := q.InstanceOnPool(ctx, sqlc.InstanceOnPoolParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			if err != nil {
+				return err
+			}
+			if !onPool {
+				rotated, err := q.HasDirectFallbackSecretRotatedSince(ctx, sqlc.HasDirectFallbackSecretRotatedSinceParams{
+					TenantID:  inst.TenantID,
+					ProjectID: inst.ProjectID,
+					Since:     inst.StateChangedAt,
+				})
+				if err != nil {
+					return err
+				}
+				directMatch = rotated
+			}
+		}
+		if directMatch {
+			needMark = true
+			if policy.RestartChanges() == domain.ModelRestartOnNextStart {
+				_, err := q.MarkInstanceModelRestartRequired(ctx, sqlc.MarkInstanceModelRestartRequiredParams{
+					TenantID: inst.TenantID,
+					ID:       inst.ID,
+				})
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if needMark {
+		if policy.RestartChanges() == domain.ModelRestartOnNextStart {
+			return nil
+		}
+		return c.handleModelRestart(ctx, inst, true, false)
+	}
+	if !inst.ModelRestartRequiredAt.Valid || policy.RestartChanges() != domain.ModelRestartIdleRestart {
+		return nil
+	}
+	return c.handleModelRestart(ctx, inst, true, false)
 }
 
 func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInstance, restartRequired, securityRestartRequired bool) error {
@@ -973,7 +1045,15 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 			return EmitInstanceWarning(ctx, q, cur, map[string]any{"code": WarningModelRestartRequired, "message": ModelRestartRequiredMessage})
 		case domain.ModelRestartIdleRestart:
 			if last := timePtr(cur.ModelPlatformRestartedAt); !domain.ModelPlatformRestartAllowed(last, timeNow()) {
-				if marked == 0 {
+				alreadyWarned, err := q.HasModelRestartLimitWarningSince(ctx, sqlc.HasModelRestartLimitWarningSinceParams{
+					TenantID:   cur.TenantID,
+					InstanceID: cur.ID,
+					Since:      pgtype.Timestamptz{Time: last.UTC(), Valid: true},
+				})
+				if err != nil {
+					return err
+				}
+				if alreadyWarned {
 					return nil
 				}
 				c.o.Logger.WarnContext(ctx, "model change still requires a restart after a platform restart; warning the owner instead",

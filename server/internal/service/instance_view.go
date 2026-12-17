@@ -42,6 +42,7 @@ type InstanceView struct {
 	KeepAwakeUntil               *time.Time
 	LastActiveAt                 *time.Time
 	CapabilityRestartRequiredAt  *time.Time
+	ModelRestartRequiredAt       *time.Time
 	CapabilitySyncRevision       int64
 	McpGatewayUnsupportedServers []string
 	CreatedAt                    time.Time
@@ -88,6 +89,7 @@ func newInstanceView(i sqlc.AgentInstance) InstanceView {
 		StatusReason: i.StatusReason, StatusMessage: i.StatusMessage,
 		KeepAwakeUntil: utcTimePtr(i.KeepAwakeUntil), LastActiveAt: utcTimePtr(i.LastActiveAt),
 		CapabilityRestartRequiredAt:  utcTimePtr(i.CapabilityRestartRequiredAt),
+		ModelRestartRequiredAt:       utcTimePtr(i.ModelRestartRequiredAt),
 		CapabilitySyncRevision:       i.CapabilitySyncRevision,
 		McpGatewayUnsupportedServers: i.McpGatewayUnsupportedServers,
 		CreatedAt:                    i.CreatedAt.Time.UTC(), UpdatedAt: i.UpdatedAt.Time.UTC(),

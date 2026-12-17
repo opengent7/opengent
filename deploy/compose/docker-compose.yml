@@ -37,6 +37,8 @@ x-platform-env: &platform-env
   OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS: ${OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS:-}
   # D-150 滚动升级兼容开关：旧版本二进制未全部下线前可短暂设为 true（写 aad_version=0），全量升级后恢复 false。
   OPENGENT_SECRETS__LEGACY_AAD_WRITE: ${OPENGENT_SECRETS__LEGACY_AAD_WRITE:-false}
+  # D-151 / plan §6.4：开启 SSO v2 浏览器绑定（__Host-og_sso）与两段完成提交（全部 server 副本升级后开启）。
+  OPENGENT_AUTH__SSO_FLOW_V2: ${OPENGENT_AUTH__SSO_FLOW_V2:-false}
 
 services:
   postgres:

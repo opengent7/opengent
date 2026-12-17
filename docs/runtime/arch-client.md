@@ -1,7 +1,7 @@
 # 成员客户端原理（本云共存、云端环境连接源、登录与更新）
 
 > 状态：有效
-> 最后核对：2026-12-15（D-147 落地：取消双模式切换器、本机第一环境与云端环境共存、双流并集 `PlatformConnectionSource`、W1/W2/W3/W5、跨信任域护栏、`AddEnvironmentDialog` 首卡薄插槽与 Phase 3 条目级 Provider 热生效）
+> 最后核对：2026-12-17（同步 D-151：桌面端 30 天云端会话冷启复用与 ENV-8 自动恢复、Web 云凭据纯内存化、按需复用提交前预览与配额分类自愈、登出/切号本机模型 Key 属主隔离及同源单账号收口）
 > 关联代码：`t3code/apps/web/src/opengent/`、`t3code/apps/desktop/src/opengent/`、`t3code/apps/server/src/opengent/`、`t3code/packages/opengent-auth/`、`t3code/packages/opengent-instances/`、`server/internal/gateway/`
 
 需求来源为 PRD §11；实施计划见 `archive/plan-m3-client.md`（已完成）；Gateway 侧的鉴权见 `arch-gateway-auth.md`。客户端是 T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建的版本；关闭该开关时行为等同上游。OpenGent 代码集中在各包的 `opengent/` 目录，上游文件只有薄接入点。
@@ -17,17 +17,17 @@
 ## 登录与令牌（C3、P1、W1）
 
 - `@opengent/auth` 的 `PlatformSession` 持有 Access Token，到期前刷新；并发刷新只发一次（单飞），SDK 收到 401 时经同一传输层刷新后重试一次，并在接收令牌及重放请求前核对 `(sub, sid)`，收到 `409 SESSION_CHANGED` 或身份变化时立即终止旧请求并经 `opengent-auth` 广播触发同源重载。
-- 用户 Web：Refresh Token 在 `__Host-og_refresh` Cookie 中；多标签页通过 Web Locks（`opengent:platform-refresh`）串行刷新/注销/登录；SSO v2 支持 `__Host-og_sso` 浏览器绑定两段提交与 `expected_sid` 防串号。
+- 用户 Web：Refresh Token 在 `__Host-og_refresh` Cookie 中；同源浏览器配置文件共享单一平台账号（以 Cookie 最后一次成功登录为准，身份变化重载同源成员 Web 与 Admin Web；并行多账号使用不同浏览器配置文件）；多标签页通过一致锁顺序（先 `runCookieAuth` 后 Web Locks `opengent:platform-refresh`）串行刷新/注销/登录，登出哨兵绑定 `loginGen`（`409 SESSION_CHANGED` 不误锁新登录）；SSO v1 经一次性 `_og_sso_nonce` 校验受控回跳，SSO v2（`auth.sso_flow_v2`）支持 `__Host-og_sso` 浏览器绑定两段提交与强制 `nonce` 校验 + `expected_sid` 防串号。
 - 桌面端：主进程完成系统浏览器登录（授权码 + PKCE，`opengent://auth/callback`，最终提交纳入串行信号量），Refresh Token 与云端凭据按键独立加密保存（Electron `safeStorage`），渲染进程仅经 `window.opengentDesktop` 桥访问；离线登出先持久化清空本地会话并在写盘失败时明确上报。
-- 显式登出或切换账号时，旧账号的全部云端环境经 W1 账本与 30 天墓碑从连接目录与本地 `og1:` 分区存储（缓存、查询、图标、草稿、outbox、PR 路由许可与云凭据）清除，**桌面端本机第一环境、本机草稿与个人远程环境零影响**。
+- 显式登出或切换账号前弹确认框告知云本隔离及未移除本机/个人 SSH 模型 API Key 的计费归属（提供「管理 API Key」入口）：本机组织模型条目携带非敏感属主标记 `OPENGENT_MODEL_KEY_OWNER`；退出登录默认勾选（可取消）在 `session.signOut()` 前移除并尽力吊销本机条目（离线仅警告不阻断），切换账号强制清理旧账号本机条目并由 `useDropOtherAccounts` 剥离异账号残留；旧账号全部云端环境经 W1 账本与 30 天墓碑从连接目录与本地 `og1:` 分区存储清除，**桌面端本机第一环境、本机草稿与个人远程环境零影响**。
 
 ## 云端环境连接源与 OpenGent 线路（D-147、W1–W5）
 
 1. **双流并集发布（`PlatformConnectionSource`）**：`apps/web/src/connection/platform.ts` 通过 `mergePlatformRegistrations(localStream, cloudStream)` 将桌面本机注册流与云端注册流求并集后再交给上游连接注册表；任一侧失败、登出或网络抖动都不影响另一侧。
-2. **实例目录与 W1 只读内容核验**：`@opengent/instances` 的 `InstanceDirectory` 按 `(userId, tenantId)` 合并成员自有实例、`kind=share` 有效分享与 `GET /events/stream`（断流轮询兜底）；`CloudConnectionManager` 对目录与本机缓存索引并集逐个执行只读 `GET /api/v1/instances/{id}/content-access`（带 `X-OpenGent-Content-Access: 1` 支持头），仅对「W1 已授权 + `running` + `environment_id_pending === false`」的云端环境以 `:connect?wake=false`（owner）或 `connectBreakGlassGrant?wake=false`（share）自动配对并校验 `/.well-known/t3/environment` 描述符后连接；进入非运行态时 `setEnabled(false)` 停止重连、切到只读本机缓存历史视图，零被动唤醒（D-141）。
+2. **实例目录、W1 只读内容核验与会话冷启复用 / ENV-8（D-151）**：`@opengent/instances` 的 `InstanceDirectory` 按 `(userId, tenantId)` 合并成员自有实例、`kind=share` 有效分享与 `GET /events/stream`（断流轮询兜底）；`CloudConnectionManager` 对目录与本机缓存索引并集逐个执行只读 `GET /api/v1/instances/{id}/content-access`（带 `X-OpenGent-Content-Access: 1` 支持头；`access=share` 要求非空 `grant_id`），W1 账本读写前跨标签页合并状态。对「W1 已授权 + `running` + `environment_id_pending === false`」的云端环境：桌面端直接复用 OS 加密存储中有效的 30 天 T3 Bearer 会话（零 `:connect` 调用，距到期 ≤ 24h 时主动经 `:connect?wake=false` 刷新），Web 端云 Bearer 仅驻留内存并清理历史 `localStorage` 遗留键；连接监督器报告 `blocked(authentication)` 时触发 ENV-8 自动淘汰旧凭据重配（60s 冷却、最多 3 次，耗尽后连接设置页展示手动「重新连接」）；进入非运行态时 `setEnabled(false)` 停止重连、切到只读本机缓存历史视图，零被动唤醒（D-141）。
 3. **Gateway 路由与凭据**：对云端环境 origin 的 HTTP 请求由 fetch 包装附加 `X-OpenGent-Authorization`（origin 表由 `InstanceDirectory` 派生，不再单独持久化）；WebSocket 升级附加一次性 `og_ticket`（支持 owner / share / break-glass）。
-4. **按需自动创建与 W5 幂等恢复**：登录与启动阶段**绝不静默创建**云端环境；仅在用户明确触发云端意图（`AddEnvironmentDialog` 首卡云端卡片、Web 空状态一键开始、`CommandPalette` 在云端添加项目、`BranchToolbar` 草稿切云端）时通过 `ensureEnvironmentAndStart` 执行复用优先或按默认规格自动创建，受账号/租户/项目隔离的 W5 24 小时幂等意图账本保护（超窗未知结果停在「待确认」），并在 `QUOTA_EXCEEDED` 时提供就地休眠自愈。
-5. **已连接环境告警与成员自助**：`instance.warning` 告警、W2 唤醒预计耗时（`wake_estimate_seconds`）、W3 `[唤醒并继续]`（复用 `Idempotency-Key` 并跟踪 `type=rebuild`）、Agent 版本选择及 D-131 Provider 开通审批申请均基于共享 `InstanceDirectory` 与 `CloudConnectionManager` 驱动。
+4. **按需自动创建、提交前预览与 W5 幂等恢复（D-151）**：登录与启动阶段**绝不静默创建**云端环境；`AddEnvironmentDialog` 首卡显式「新建云端环境」以 `forceCreate: true` 新增独立环境（默认不传 `instance_class` 由服务端取租户默认规格）；Web 空状态一键开始、`CommandPalette` 在云端添加项目与 `BranchToolbar` 草稿切云端等按需入口在执行前展示复用（含唤醒预计秒数）或默认新建结论并支持切换团队空间/改选候选，受账号/租户/项目隔离的 W5 24 小时幂等意图账本保护，并在 `QUOTA_EXCEEDED` 时按 `details.{quota, scope}` 区分并发休眠自愈与总实例/存储配额管理引导。等待就绪或唤醒期间草稿严格保留、绝不自动发送（`useSwitchDraftToCloud` 锁定发起草稿上下文，`threadOutbox` 具备 `allowAutoSendOnReconnect` 护栏）。
+5. **已连接环境告警与成员自助**：`instance.warning` 告警、旧单连接模型供应商运行时变更产生的持久 `model_restart_required_at`（连接设置页展示「模型配置重启后生效」与一键「重启」）、W2 唤醒预计耗时（`wake_estimate_seconds`）、W3 `[唤醒并继续]`（复用 `Idempotency-Key` 并跟踪 `type=rebuild`）、Agent 版本选择及 D-131 Provider 开通审批申请均基于共享 `InstanceDirectory` 与 `CloudConnectionManager` 驱动。
 
 ## 本云共存与跨信任域护栏（D-147）
 

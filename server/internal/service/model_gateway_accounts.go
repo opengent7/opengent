@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -147,6 +148,15 @@ func (s *ModelGatewayService) CreateAccount(ctx context.Context, providerID stri
 		}
 		if domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
 			return invalidArgument("auth_kind", errors.New("subscription providers add accounts via device-code or OAuth sign-in"))
+		}
+		accountCount, err := q.CountModelGatewayAccounts(ctx, sqlc.CountModelGatewayAccountsParams{
+			TenantID: tenantID, ProviderID: providerID,
+		})
+		if err != nil {
+			return err
+		}
+		if int(accountCount) >= domain.MaxModelGatewayAccountsPerProvider {
+			return invalidArgument("accounts", fmt.Errorf("at most %d accounts per provider", domain.MaxModelGatewayAccountsPerProvider))
 		}
 		credVal, last4, err := domain.ValidateGatewayCredential(p.UpstreamProvider, in.AuthKind, *in.APIKey)
 		if err != nil {

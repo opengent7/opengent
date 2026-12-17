@@ -77,6 +77,35 @@ test("verifyAllowlistedTests rejects zero-match false greens and skipped tests",
   const okRes = verifyAllowlistedTests(allowlist, okJson);
   assert.equal(okRes.ok, true);
   assert.equal(okRes.results.every((r) => r.status === "PASS"), true);
+
+  // Parent pass with an unallowed skipped subtest must fail (no silent subtest false-green).
+  const subSkipJson = [
+    JSON.stringify({ Action: "pass", Test: "TestProviderConformanceDockerNode/ensure_runs", Elapsed: 0.2 }),
+    JSON.stringify({ Action: "skip", Test: "TestProviderConformanceDockerNode/snapshot_and_restore", Elapsed: 0 }),
+    JSON.stringify({ Action: "pass", Test: "TestProviderConformanceDockerNode", Elapsed: 1.5 }),
+  ].join("\n");
+  const subSkipRes = verifyAllowlistedTests(
+    [{ name: "TestProviderConformanceDockerNode", kind: "real-docker" }],
+    subSkipJson,
+  );
+  assert.equal(subSkipRes.ok, false);
+  assert.equal(subSkipRes.results[0].status, "FAIL");
+  assert.match(subSkipRes.results[0].reason, /snapshot_and_restore/);
+
+  // Explicit allowedSkippedSubtests entry permits a declared capability skip while recording it.
+  const allowedSubSkipRes = verifyAllowlistedTests(
+    [
+      {
+        name: "TestProviderConformanceDockerNode",
+        kind: "real-docker",
+        allowedSkippedSubtests: [{ name: "snapshot_and_restore", reason: "tested separately" }],
+      },
+    ],
+    subSkipJson,
+  );
+  assert.equal(allowedSubSkipRes.ok, true);
+  assert.equal(allowedSubSkipRes.results[0].status, "PASS");
+  assert.deepEqual(allowedSubSkipRes.results[0].allowedSkippedSubtests, ["snapshot_and_restore"]);
 });
 
 test("classifyChangedFiles maps dual-loop product and codebase surfaces", () => {

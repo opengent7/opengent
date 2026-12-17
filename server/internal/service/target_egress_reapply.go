@@ -110,6 +110,12 @@ func (s *TargetService) reapply(ctx context.Context, cfg sqlc.TargetSandboxConfi
 		}
 		return view
 	}
+	if checker, hasChecker := ra.(sandbox.TargetEgressReapplyChecker); hasChecker && !checker.SupportsTunnelEgressReapply(sandboxConfigTarget(cfg, "")) {
+		for i := range view.Results {
+			view.Results[i].Message = sandbox.ErrEgressReapplyUnsupported.Error()
+		}
+		return view
+	}
 	view.Supported = true
 	t, err := s.decryptedTarget(cfg)
 	if err != nil {
@@ -209,6 +215,9 @@ func (s *TargetService) reapplyAsSystem(ctx context.Context, tenantID, targetID 
 		return err
 	}
 	if len(insts) == 0 || cfg.EgressMode != domain.SandboxEgressModeTunnel {
+		return nil
+	}
+	if checker, hasChecker := s.sandboxDrivers[cfg.Driver].(sandbox.TargetEgressReapplyChecker); hasChecker && !checker.SupportsTunnelEgressReapply(sandboxConfigTarget(cfg, "")) {
 		return nil
 	}
 	view := s.reapply(ctx, cfg, insts)

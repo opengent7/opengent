@@ -1,7 +1,7 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-12-12（基线 main@978e594c；按 D-142 明确正式 v* 标签全量构建 6 个平台组件保证二进制版本一致，修正 publish-changed 示例与失效引用）
+> 最后核对：2026-12-17（补充 D-150 两阶段滚动升级与 `legacy_aad_write` 回滚前置条件，统一环境 ID 闸门开闸说明）
 > 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、.github/workflows/ci.yml、deploy/docker/、deploy/helm/、scripts/detect-publish-targets.sh、scripts/publish-changed.sh、scripts/build-image-binaries.sh、scripts/package-charts.sh、server/cmd/ogctl/ops_runtime.go、server/internal/tools/apicompat/、server/internal/tools/gensdk/
 
 ## 版本号
@@ -73,10 +73,18 @@ v0.1.7 的实际发布、验收和交付物清单已归档到 [release-v0.1.7.md
 
 ## 一次性发布闸门
 
+### 凭据目标绑定与信封 AAD 升级（D-150）
+
+迁移 `20261217164500_secret_destination_binding.sql` 为 `secrets` 表向前兼容新增 `bound_destination`（`DEFAULT ''`）与 `aad_version`（`DEFAULT 0`），并放宽 `model_gateway_accounts` 停用态允许 `discard_credentials=true` 清空 `secret_id`。从早于该迁移的版本执行**多副本零停机滚动升级**时须走两阶段：
+
+1. **阶段 1（双读旧写）**：先以 `OPENGENT_SECRETS__LEGACY_AAD_WRITE=true`（Helm `secrets.legacyAADWrite=true`）升级全部 `server` 与 `gateway` 副本；期间新副本写入 `bound_destination` 但保持 `aad_version=0`，确保尚在运行的旧版 Gateway 副本仍可解密新写/轮换密钥，同时新副本兼容读取 `v0/v1`。
+2. **阶段 2（切换 AAD v1）**：确认所有旧版副本全部退场且集群稳定后，将 `OPENGENT_SECRETS__LEGACY_AAD_WRITE` 切回 `false`（默认）再滚发一次，后续新写与轮换的模型凭据自动升级为绑定目标的 `aad_version=1`。
+3. **回滚前置条件**：一旦数据库存在 `aad_version > 0` 的密文或 `auth_kind='api_key'` 且 `secret_id IS NULL` 的停用账户，`20261217164500_secret_destination_binding.sql` 的 `goose Down` 会显式报错拒绝删列以防密文永久不可解密。需要回滚到旧版前，须先置 `legacy_aad_write=true` 并在控制面轮换/重封全部 `aad_version > 0` 密钥、为停用无凭据账户补钥或删除后再执行 `down-to`。
+
 ### 环境 ID（`environment_id_rollout`）
 
 平台为每个实例分配 T3 环境 ID（plan-client-instance-environment §6.2）。升级后闸门默认为 `pending`：`Instance` 响应一律返回
-`environment_id_status: confirming`、`environment_id_pending: true`，控制面读取描述符的结果不写回，补采扫描暂停。
+`environment_id_status: confirming`、`environment_id_pending: true`，控制面读取描述符的结果不写回，补采扫描暂停。“被动访问不唤醒”（D-141）与客户端共存连接源（D-147）已随当前版本交付，完成全量升级后执行一次 `complete` 即可正式启用云端环境自动连接。
 
 所有 worker、Gateway 与配对 API 副本都已升级到支持"被动访问不唤醒"的版本、旧请求与在途操作已排空后，执行一次：
 

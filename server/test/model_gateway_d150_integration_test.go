@@ -6,11 +6,15 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/secret"
@@ -220,7 +224,8 @@ func TestModelGatewayD150RealPGHardening(t *testing.T) {
 		}
 	})
 
-	t.Run("native official Gemini dual-protocol binding and SQL backfill parity", func(t *testing.T) {
+	t.Run("official migration SQL backfill parity and conservative skips", func(t *testing.T) {
+		// 1) Official Gemini dual-protocol provider (must backfill dual sorted destinations).
 		pr := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 			"plugin_key":        "opengent",
 			"name":              "Official Gemini Dual",
@@ -244,45 +249,58 @@ func TestModelGatewayD150RealPGHardening(t *testing.T) {
 			t.Fatalf("new Gemini official provider bound_destination = %q, want %q", boundDest, wantDual)
 		}
 
-		// Simulate pre-migration state (bound_destination='', aad_version=0) and verify the exact migration backfill SQL produces identical dual destinations.
+		// 2) Native provider with custom models_url (official migration conservatively leaves bound_destination empty).
+		customModelsPr := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+			"plugin_key":        "opengent",
+			"name":              "Custom Models URL Skip",
+			"upstream_provider": "openai_compatible",
+			"chat_base_url":     "https://custom-models.example.com/v1",
+			"models_url":        "https://catalog.example.com/v1/models",
+			"accounts":          []map[string]any{{"account_label": "cm-1", "api_key": "sk-custom-models-1111"}},
+		}, bearer(w.adminA), h)
+		expect(t, customModelsPr, http.StatusCreated, "")
+		customModelsID := customModelsPr.str("id")
+
+		// 3) Legacy single-connection model_provider (must backfill normalized destination).
+		legacyPr := c.do(http.MethodPost, "/model-providers", map[string]any{
+			"type":     "openai",
+			"name":     "Legacy Backfill Target",
+			"base_url": "https://legacy-backfill.example.com:443/org/v1/",
+			"api_key":  "sk-legacy-backfill-2222",
+			"models":   []map[string]any{{"slug": "gpt-backfill"}},
+		}, bearer(w.adminA), h)
+		expect(t, legacyPr, http.StatusCreated, "")
+		legacyID := legacyPr.str("id")
+
+		// Reset all three secrets to pre-migration state (bound_destination='', aad_version=0) and execute the ACTUAL backfill SQL from the official migration file.
+		rawMig, err := os.ReadFile("../internal/store/migrations/20261217164500_secret_destination_binding.sql")
+		if err != nil {
+			t.Fatalf("read official D-150 migration: %v", err)
+		}
+		upSQL, _, ok := strings.Cut(string(rawMig), "-- +goose Down")
+		if !ok {
+			t.Fatal("D-150 migration missing -- +goose Down marker")
+		}
+		const backfillStart = "SELECT set_config('app.platform_scope', 'on', true);"
+		idx := strings.Index(upSQL, backfillStart)
+		if idx < 0 {
+			t.Fatal("D-150 migration missing backfill start marker")
+		}
+		backfillSQL := upSQL[idx:]
+
 		if _, err := platformExec(`
 			UPDATE secrets s
 			SET bound_destination = '', aad_version = 0
-			FROM model_gateway_accounts a
-			WHERE s.tenant_id = a.tenant_id AND s.id = a.secret_id
-			  AND a.tenant_id = $1 AND a.provider_id = $2
-		`, w.tenantA, provID); err != nil {
+			WHERE s.tenant_id = $1 AND s.id IN (
+				SELECT secret_id FROM model_gateway_accounts WHERE tenant_id = $1 AND provider_id IN ($2, $3) AND secret_id IS NOT NULL
+				UNION
+				SELECT secret_id FROM model_providers WHERE tenant_id = $1 AND id = $4 AND secret_id IS NOT NULL
+			)
+		`, w.tenantA, provID, customModelsID, legacyID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := platformExec(`
-			WITH native_candidates AS (
-			  SELECT
-			    p.tenant_id, p.id AS provider_id, p.upstream_provider,
-			    (btrim(p.upstream_base_url) = '' AND btrim(p.chat_base_url) = '' AND btrim(p.responses_base_url) = '' AND btrim(p.anthropic_base_url) = '' AND btrim(p.gemini_base_url) = '') AS all_urls_empty,
-			    a.secret_id, u.raw_url
-			  FROM model_gateway_providers p
-			  JOIN model_gateway_accounts a ON a.tenant_id = p.tenant_id AND a.provider_id = p.id
-			  CROSS JOIN LATERAL (
-			    SELECT d.default_url AS raw_url FROM (VALUES
-			      ('gemini', 'https://generativelanguage.googleapis.com'),
-			      ('gemini', 'https://generativelanguage.googleapis.com/v1beta/openai')
-			    ) AS d(up, default_url)
-			    WHERE d.up = p.upstream_provider
-			      AND btrim(p.upstream_base_url) = '' AND btrim(p.chat_base_url) = '' AND btrim(p.responses_base_url) = '' AND btrim(p.anthropic_base_url) = '' AND btrim(p.gemini_base_url) = ''
-			  ) u
-			  WHERE p.tenant_id = $1 AND p.id = $2 AND btrim(p.models_url) = '' AND a.secret_id IS NOT NULL
-			),
-			native_unique AS (
-			  SELECT tenant_id, secret_id, string_agg(DISTINCT raw_url COLLATE "C", E'\n' ORDER BY raw_url COLLATE "C") AS dest
-			  FROM native_candidates
-			  GROUP BY tenant_id, secret_id
-			  HAVING count(DISTINCT provider_id) = 1 AND bool_and(upstream_provider = 'gemini') AND bool_and(all_urls_empty)
-			)
-			UPDATE secrets s SET bound_destination = n.dest
-			FROM native_unique n
-			WHERE s.tenant_id = n.tenant_id AND s.id = n.secret_id AND s.bound_destination = ''
-		`, w.tenantA, provID); err != nil {
-			t.Fatal(err)
+		if _, err := platformExec(backfillSQL); err != nil {
+			t.Fatalf("execute official D-150 backfill SQL: %v", err)
 		}
 
 		if err := platformRow(`
@@ -301,6 +319,170 @@ func TestModelGatewayD150RealPGHardening(t *testing.T) {
 		}
 		if !domain.BoundDestinationAllowsURL(boundDest, "https://generativelanguage.googleapis.com/v1beta/openai", false) {
 			t.Fatal("backfilled Gemini binding must allow Chat protocol /v1beta/openai endpoint")
+		}
+
+		var skippedDest string
+		if err := platformRow(`
+			SELECT s.bound_destination
+			FROM model_gateway_accounts a
+			JOIN secrets s ON s.tenant_id = a.tenant_id AND s.id = a.secret_id
+			WHERE a.tenant_id = $1 AND a.provider_id = $2
+		`, w.tenantA, customModelsID).Scan(&skippedDest); err != nil {
+			t.Fatal(err)
+		}
+		if skippedDest != "" {
+			t.Fatalf("provider with custom models_url must be conservatively skipped by SQL backfill, got %q", skippedDest)
+		}
+
+		var legacyDest string
+		if err := platformRow(`
+			SELECT s.bound_destination
+			FROM model_providers p
+			JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+			WHERE p.tenant_id = $1 AND p.id = $2
+		`, w.tenantA, legacyID).Scan(&legacyDest); err != nil {
+			t.Fatal(err)
+		}
+		if legacyDest != "https://legacy-backfill.example.com/org" {
+			t.Fatalf("backfilled legacy model_provider bound_destination = %q, want https://legacy-backfill.example.com/org", legacyDest)
+		}
+	})
+
+	t.Run("official migration Down guard refuses aad_version=1 and discarded credentials then rolls back cleanly when cleared", func(t *testing.T) {
+		rawMig, err := os.ReadFile("../internal/store/migrations/20261217164500_secret_destination_binding.sql")
+		if err != nil {
+			t.Fatalf("read official D-150 migration: %v", err)
+		}
+		upSQL, downSQL, ok := strings.Cut(string(rawMig), "-- +goose Down")
+		if !ok {
+			t.Fatal("D-150 migration missing -- +goose Down marker")
+		}
+
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, dbURL)
+		if err != nil {
+			t.Fatalf("connect as table owner: %v", err)
+		}
+		defer func() { _ = conn.Close(ctx) }()
+
+		// Run all DDL/DML checks inside an outer transaction that always rolls back so the shared test DB stays intact.
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		// 1) Existing aad_version=1 secrets (from earlier subtests) MUST block Down migration.
+		if _, err := tx.Exec(ctx, "SAVEPOINT sp_v1"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, downSQL); err == nil || !strings.Contains(err.Error(), "aad_version > 0") {
+			t.Fatalf("Down with aad_version=1 rows err = %v, want refusal mentioning aad_version > 0", err)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp_v1"); err != nil {
+			t.Fatal(err)
+		}
+
+		// 2) After re-sealing aad_version to 0, disabled api_key accounts with NULL secret_id MUST still block Down migration.
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.platform_scope', 'on', true)"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE secrets SET aad_version = 0 WHERE aad_version > 0"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, "SAVEPOINT sp_discard"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, downSQL); err == nil || !strings.Contains(err.Error(), "discarded credentials") {
+			t.Fatalf("Down with discarded api_key accounts err = %v, want refusal mentioning discarded credentials", err)
+		}
+		if _, err := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT sp_discard"); err != nil {
+			t.Fatal(err)
+		}
+
+		// 3) Once discarded-credential rows are deleted, full Down succeeds and re-applying full Up succeeds cleanly.
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.platform_scope', 'on', true)"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM model_gateway_accounts WHERE auth_kind = 'api_key' AND secret_id IS NULL AND external_account_ref = ''"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, downSQL); err != nil {
+			t.Fatalf("clean official Down failed: %v", err)
+		}
+		if _, err := tx.Exec(ctx, upSQL); err != nil {
+			t.Fatalf("re-applying official Up after clean Down failed: %v", err)
+		}
+	})
+
+	t.Run("cross-destination probes return 409 and Vertex 5KiB service_token JSON succeeds in account_keys", func(t *testing.T) {
+		pc, _ := newNodeClientWith(t, func(cfg *config.Server) {
+			cfg.Secrets.MasterKey = gatewayMasterKey
+			cfg.ModelGateway.Enabled = true
+			// 不可达地址同时证明控制面在跨目标探测时于任何网络外连前即 fail-closed 返回 409。
+			cfg.Tunnel.CredentialAddr = "127.0.0.1:1"
+		})
+		pr := pc.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+			"plugin_key":        "opengent",
+			"name":              "Probe 409 Provider",
+			"upstream_provider": "openai_compatible",
+			"chat_base_url":     "https://probe-orig.example.com/v1",
+			"accounts":          []map[string]any{{"account_label": "p-1", "api_key": "sk-probe-409-1111"}},
+		}, bearer(w.adminA), h)
+		expect(t, pr, http.StatusCreated, "")
+		provID := pr.str("id")
+
+		expect(t, pc.do(http.MethodPost, "/model-gateway/providers:detect-protocols", map[string]any{
+			"provider_id":   provID,
+			"chat_base_url": "https://probe-other.example.com/v1",
+		}, bearer(w.adminA), h), http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+
+		expect(t, pc.do(http.MethodPost, "/model-gateway/providers:fetch-models", map[string]any{
+			"provider_id": provID,
+			"base_url":    "https://probe-other.example.com/v1",
+			"base_api":    "chat",
+		}, bearer(w.adminA), h), http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
+
+		// Vertex provider with a >4096-byte service_token JSON rotated across gcp_project_id via account_keys.
+		smallSA := `{"client_email":"sa@proj-a.iam.gserviceaccount.com","private_key_id":"key-1111","private_key":"-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"}`
+		largeSA := `{"client_email":"sa@proj-b.iam.gserviceaccount.com","private_key_id":"key-5555","private_key":"-----BEGIN PRIVATE KEY-----\n` + strings.Repeat("A", 5000) + `\n-----END PRIVATE KEY-----"}`
+		vpr := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
+			"plugin_key":        "opengent",
+			"name":              "Vertex Large JSON",
+			"upstream_provider": "vertex",
+			"upstream_config": map[string]any{
+				"gcp_project_id": "proj-a",
+				"gcp_location":   "us-central1",
+				"gcp_publisher":  "google",
+				"gcp_auth_mode":  "service_account",
+			},
+			"accounts": []map[string]any{{
+				"account_label": "vertex-sa",
+				"auth_kind":     "service_token",
+				"api_key":       smallSA,
+			}},
+		}, bearer(w.adminA), h)
+		expect(t, vpr, http.StatusCreated, "")
+		vProvID := vpr.str("id")
+		vAcctID := items(c.do(http.MethodGet, "/model-gateway/providers/"+vProvID+"/accounts", nil, bearer(w.adminA), h))[0]["id"].(string)
+
+		rebind := c.do(http.MethodPatch, "/model-gateway/providers/"+vProvID, map[string]any{
+			"upstream_config": map[string]any{
+				"gcp_project_id": "proj-b",
+				"gcp_location":   "us-central1",
+				"gcp_publisher":  "google",
+				"gcp_auth_mode":  "service_account",
+			},
+			"account_keys": []map[string]any{{
+				"account_id": vAcctID,
+				"api_key":    largeSA,
+			}},
+		}, bearer(w.adminA), h)
+		expect(t, rebind, http.StatusOK, "")
+		acctAfter := c.do(http.MethodGet, "/model-gateway/providers/"+vProvID+"/accounts/"+vAcctID, nil, bearer(w.adminA), h)
+		expect(t, acctAfter, http.StatusOK, "")
+		if acctAfter.str("credential_last4") != "5555" {
+			t.Fatalf("rotated vertex service_token last4 = %q, want 5555", acctAfter.str("credential_last4"))
 		}
 	})
 

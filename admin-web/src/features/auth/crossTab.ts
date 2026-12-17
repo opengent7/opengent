@@ -10,9 +10,12 @@
 export const AUTH_CHANNEL_NAME = "opengent-auth";
 export const PLATFORM_REFRESH_LOCK_NAME = "opengent:platform-refresh";
 export const LOGGED_OUT_STORAGE_KEY = "opengent:logged-out";
+export const LOGGED_OUT_GEN_KEY_PREFIX = "opengent:logged-out:gen:";
 export const LOGIN_GEN_STORAGE_KEY = "opengent:login-gen";
 export const AUTH_EVENT_STORAGE_KEY = "opengent:auth-event";
 export const SSO_INITIATOR_NONCE_KEY = "opengent:sso:initiator_nonce";
+export const SSO_V1_RETURN_NONCE_PARAM = "_og_sso_nonce";
+export const UNCONFIRMED_PRE_LOGOUT_KEY = "opengent:sso:unconfirmed-prev-logout";
 
 export type AuthBroadcastMessage = {
   type: "logged_out" | "session_committed";
@@ -51,25 +54,98 @@ function safeSessionStorage(): Storage | undefined {
   }
 }
 
+function parseLoggedOutMarker(raw: string | null): number | "all" | null {
+  if (!raw) return null;
+  if (raw === "1") return "all";
+  if (raw.startsWith("gen:")) {
+    const n = Number.parseInt(raw.slice(4), 10);
+    return Number.isFinite(n) && n >= 0 ? n : "all";
+  }
+  return null;
+}
+
+function loggedOutGenKey(gen: number): string {
+  return `${LOGGED_OUT_GEN_KEY_PREFIX}${gen}`;
+}
+
 export function isLocallyLoggedOut(): boolean {
   try {
-    return safeLocalStorage()?.getItem(LOGGED_OUT_STORAGE_KEY) === "1";
+    const storage = safeLocalStorage();
+    if (!storage) return false;
+    const currentGen = readLoginGen();
+    // Per-loginGen sentinel keys eliminate cross-tab check-then-set races (D-151 Codex P0-5).
+    if (storage.getItem(loggedOutGenKey(currentGen)) === "1") return true;
+    const parsed = parseLoggedOutMarker(storage.getItem(LOGGED_OUT_STORAGE_KEY) ?? null);
+    if (parsed === null) return false;
+    if (parsed === "all") return true;
+    return currentGen <= parsed;
   } catch {
     return false;
   }
 }
 
-export function markLocallyLoggedOut(): void {
+export function markLocallyLoggedOut(forLoginGen?: number): void {
   try {
-    safeLocalStorage()?.setItem(LOGGED_OUT_STORAGE_KEY, "1");
+    const storage = safeLocalStorage();
+    if (!storage) return;
+    const targetGen = forLoginGen ?? readLoginGen();
+    // Write exclusively to this generation's own key so a stale tab can NEVER overwrite
+    // or clear a newer tab's offline logout sentinel (D-151 Codex P0-5).
+    storage.setItem(loggedOutGenKey(targetGen), "1");
   } catch {
     // ignore storage quota/privacy errors
   }
 }
 
-export function clearLocallyLoggedOut(): void {
+export function clearLocallyLoggedOut(upToLoginGen?: number): void {
   try {
-    safeLocalStorage()?.removeItem(LOGGED_OUT_STORAGE_KEY);
+    const storage = safeLocalStorage();
+    if (!storage) return;
+    const legacy = parseLoggedOutMarker(storage.getItem(LOGGED_OUT_STORAGE_KEY) ?? null);
+    if (
+      upToLoginGen === undefined ||
+      legacy === "all" ||
+      (typeof legacy === "number" && legacy <= upToLoginGen)
+    ) {
+      storage.removeItem(LOGGED_OUT_STORAGE_KEY);
+    }
+    if (typeof storage.length === "number" && typeof storage.key === "function") {
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const k = storage.key(i);
+        if (!k || !k.startsWith(LOGGED_OUT_GEN_KEY_PREFIX)) continue;
+        const g = Number.parseInt(k.slice(LOGGED_OUT_GEN_KEY_PREFIX.length), 10);
+        if (upToLoginGen === undefined || !Number.isFinite(g) || g <= upToLoginGen) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        storage.removeItem(k);
+      }
+    } else if (upToLoginGen !== undefined) {
+      for (let g = 0; g <= upToLoginGen; g += 1) {
+        storage.removeItem(loggedOutGenKey(g));
+      }
+    } else {
+      const cur = readLoginGen();
+      for (let g = 0; g <= cur + 4; g += 1) {
+        storage.removeItem(loggedOutGenKey(g));
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function clearLocallyLoggedOutIfGen(forLoginGen: number): void {
+  try {
+    const storage = safeLocalStorage();
+    if (!storage) return;
+    storage.removeItem(loggedOutGenKey(forLoginGen));
+    const parsed = parseLoggedOutMarker(storage.getItem(LOGGED_OUT_STORAGE_KEY) ?? null);
+    if (parsed === forLoginGen || (parsed === "all" && readLoginGen() <= forLoginGen)) {
+      storage.removeItem(LOGGED_OUT_STORAGE_KEY);
+    }
   } catch {
     // ignore
   }
@@ -118,6 +194,87 @@ export function clearSSOInitiatorNonce(): void {
     safeSessionStorage()?.removeItem(SSO_INITIATOR_NONCE_KEY);
   } catch {
     // ignore
+  }
+}
+
+export function setUnconfirmedPreviousLogoutNotice(pending: boolean): void {
+  try {
+    const s = safeSessionStorage();
+    if (!s) return;
+    if (pending) s.setItem(UNCONFIRMED_PRE_LOGOUT_KEY, "1");
+    else s.removeItem(UNCONFIRMED_PRE_LOGOUT_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function consumeUnconfirmedPreviousLogoutNotice(): boolean {
+  try {
+    const s = safeSessionStorage();
+    if (!s) return false;
+    const val = s.getItem(UNCONFIRMED_PRE_LOGOUT_KEY);
+    if (!val) return false;
+    s.removeItem(UNCONFIRMED_PRE_LOGOUT_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 为 SSO v1 兼容回跳向站内相对路径附加 _og_sso_nonce 查询参数。 */
+export function appendSSOReturnNonce(returnTo: string, nonce: string): string {
+  try {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "https://opengent.local";
+    const u = new URL(returnTo || "/", origin);
+    u.searchParams.set(SSO_V1_RETURN_NONCE_PARAM, nonce);
+    return `${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    return returnTo || "/";
+  }
+}
+
+/** 剥离回跳路径中附带的 _og_sso_nonce 参数（v2 完成页导航前清理）。 */
+export function stripSSOReturnNonce(returnTo: string): string {
+  try {
+    const origin =
+      typeof window !== "undefined" && window.location?.origin
+        ? window.location.origin
+        : "https://opengent.local";
+    const u = new URL(returnTo || "/", origin);
+    if (!u.searchParams.has(SSO_V1_RETURN_NONCE_PARAM)) return returnTo;
+    u.searchParams.delete(SSO_V1_RETURN_NONCE_PARAM);
+    return `${u.pathname}${u.search}${u.hash}`;
+  } catch {
+    return returnTo;
+  }
+}
+
+/**
+ * SSO v1 回跳核验（plan §6.4）：读取并立即从地址栏剥离 `_og_sso_nonce`，
+ * 仅当与本标签页 `sessionStorage` 中的 `initiator_nonce` 精确一致时消费并返回 true，
+ * 允许回跳页执行一次受控会话恢复并提交新登录代号。
+ */
+export function consumeSSOV1ReturnNonceFromLocation(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const url = new URL(window.location.href);
+    const incoming = url.searchParams.get(SSO_V1_RETURN_NONCE_PARAM);
+    if (!incoming) return false;
+    url.searchParams.delete(SSO_V1_RETURN_NONCE_PARAM);
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+    const expected = readSSOInitiatorNonce();
+    if (!expected || expected !== incoming) return false;
+    clearSSOInitiatorNonce();
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -14,3 +14,5 @@ runtime/.build
 **/.env
 **/*.pem
 **/*.key
+shannon-config.yaml
+shannon-*.yaml

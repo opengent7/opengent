@@ -134,8 +134,8 @@ func validKeys(in GatewayProviderInput) error {
 	if in.ReconcileScope != nil && *in.ReconcileScope != domain.ReconcileScopeBackendUser && *in.ReconcileScope != domain.ReconcileScopeCurrentToken {
 		return invalidArgument("reconcile_scope", errors.New("reconcile_scope must be backend_user or current_token"))
 	}
-	if len(in.AccountKeys) > 200 {
-		return invalidArgument("account_keys", errors.New("at most 200 account key replacements per request"))
+	if len(in.AccountKeys) > domain.MaxModelGatewayAccountsPerProvider {
+		return invalidArgument("account_keys", fmt.Errorf("at most %d account key replacements per request", domain.MaxModelGatewayAccountsPerProvider))
 	}
 	seenAccounts := make(map[string]bool, len(in.AccountKeys))
 	for _, rep := range in.AccountKeys {

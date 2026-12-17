@@ -129,6 +129,7 @@ type Querier interface {
 	CountLiveBuildsWithImageRef(ctx context.Context, arg CountLiveBuildsWithImageRefParams) (int64, error)
 	// scope: platform 资源池机器上是各使用者租户的实例。
 	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
+	CountModelGatewayAccounts(ctx context.Context, arg CountModelGatewayAccountsParams) (int32, error)
 	CountModelGatewayPolicies(ctx context.Context, tenantID string) (int64, error)
 	CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error)
 	CountProjectInstances(ctx context.Context, arg CountProjectInstancesParams) (int64, error)
@@ -618,6 +619,8 @@ type Querier interface {
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	GetVirtualKeyLLMUsageBudgetWindow(ctx context.Context, arg GetVirtualKeyLLMUsageBudgetWindowParams) (GetVirtualKeyLLMUsageBudgetWindowRow, error)
+	HasDirectFallbackSecretRotatedSince(ctx context.Context, arg HasDirectFallbackSecretRotatedSinceParams) (bool, error)
+	HasModelRestartLimitWarningSince(ctx context.Context, arg HasModelRestartLimitWarningSinceParams) (bool, error)
 	// 防火墙转换可能在重连后重放；审计日志是只追加的 episode 事件去重依据。
 	HasNodeFirewallAuditEvent(ctx context.Context, arg HasNodeFirewallAuditEventParams) (bool, error)
 	// 在实例行锁内校验预写排空持有者是否仍归当前同步任务独占（未被释放任务抢占或删除，D-126）。
@@ -1135,6 +1138,7 @@ type Querier interface {
 	MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error
 	MarkSubscriptionAccountError(ctx context.Context, arg MarkSubscriptionAccountErrorParams) (ModelGatewayAccount, error)
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)
+	MarkTenantRunningInstancesModelRestartRequired(ctx context.Context, arg MarkTenantRunningInstancesModelRestartRequiredParams) ([]MarkTenantRunningInstancesModelRestartRequiredRow, error)
 	MarkUnreportedInstancesMissing(ctx context.Context, arg MarkUnreportedInstancesMissingParams) error
 	// 当前租户在库中已提交的最大事件位置（空表返回 0），用于续传游标失效或超出当前库序列（如恢复旧备份）时重设内部续传位置。
 	MaxTenantEventSeq(ctx context.Context, tenantID string) (int64, error)

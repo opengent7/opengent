@@ -27,6 +27,11 @@ secrets:
   # D-150 滚动升级兼容开关：旧版本二进制未全部下线前可短暂设为 true（保持写 aad_version=0，读取兼容 v0/v1），全量升级后恢复 false。
   legacyAADWrite: false
 
+auth:
+  # D-151 / plan-client-instance-environment §6.4：开启 SSO v2 浏览器绑定（__Host-og_sso）与两段完成提交。
+  # 滚动升级须待全部 server 副本升级至兼容版本并排空旧副本后再设为 true。
+  ssoFlowV2: false
+
 ca:
   # 平台内部 CA（已有 Secret 键：ca.pem、ca-key.pem）；为空时首次安装生成并沿用。CA 变化会使已注册节点失效。
   existingSecret: ""
@@ -39,6 +44,8 @@ database:
   # 外部 PostgreSQL（≥ 15）；为空且 postgresql.enabled 时使用自带数据库，也可放于 secrets.existingSecret 的 database-url 键。
   url: ""
   maxConns: 20
+  # Gateway 启动前等待的最低 goose 迁移版本；留空时自动读取 Chart 内置 files/required-migration-version，设为 "0" 可跳过版本校验仅检查 opengent_app 角色。
+  requiredMigrationVersion: ""
 
 # 自带单实例 PostgreSQL（生产建议外部高可用库）。
 postgresql:

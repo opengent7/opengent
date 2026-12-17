@@ -136,7 +136,9 @@
         "waiver_disabled": "平台或租户策略已关闭漏洞扫描豁免功能。",
         "platform_entry_super_admin_only": "仅平台超级管理员可修改此平台接入入口配置。",
         "relay_not_in_plan": "当前租户套餐未包含公网中继接入能力。",
-        "tenant_admin_required": "仅租户管理员可允许项目全员签发模型 API Key。"
+        "tenant_admin_required": "仅租户管理员可允许项目全员签发模型 API Key。",
+        "self_transfer_forbidden": "不能将其他成员的实例转移给自己；临时排查请使用 Break-glass 紧急访问。",
+        "active_owner_transfer_forbidden": "原所有者仍是该项目的活跃成员，暂不可强制转移实例；请先将其移出项目或停用成员，临时排查请使用 Break-glass 紧急访问。"
       },
       "conflict": {
         "revision_changed": "已发布的路由修订版本已变更，请刷新健康视图后重试。",

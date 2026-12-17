@@ -157,9 +157,8 @@ func Run(t *testing.T, h Harness) {
 			}
 		}
 	})
-	step("snapshot and restore", func(t *testing.T) {
-		t.Skip("the Provider interface has no Snapshot / Restore yet (M2 S3 / S4)")
-	})
+	// 快照与恢复经实例内 Runtime Agent 控制 API 与对象存储执行（见 docs/runtime/spec-snapshots.md），
+	// 不属于 provider.Provider 接口职责，由 server/test/instance_snapshot_*_integration_test.go 独立验收。
 	deleteName := "delete leaves nothing behind"
 	retained, retainsData := h.(RetainedDeleteHarness)
 	if retainsData {

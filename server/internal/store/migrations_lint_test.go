@@ -302,3 +302,38 @@ func TestMigrationsImmutable(t *testing.T) {
 		}
 	}
 }
+
+// TestHelmRequiredMigrationVersionSync 守卫 Helm Chart 中 Gateway initContainer 等待的最低迁移版本
+// 与仓库中最新的 SQL 迁移版本号保持一致，避免已有库滚动升级时 Gateway 抢跑读取尚未迁移的新列。
+func TestHelmRequiredMigrationVersionSync(t *testing.T) {
+	entries, err := fs.ReadDir(migrations, "migrations")
+	if err != nil {
+		t.Fatalf("read migrations dir: %v", err)
+	}
+	var latest string
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
+			continue
+		}
+		ver, _, ok := strings.Cut(e.Name(), "_")
+		if !ok {
+			continue
+		}
+		if len(ver) == 14 && ver > latest {
+			latest = ver
+		}
+	}
+	if latest == "" {
+		t.Fatal("no timestamped SQL migration found")
+	}
+
+	const relPath = "../../../deploy/helm/opengent/files/required-migration-version"
+	raw, err := os.ReadFile(relPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", relPath, err)
+	}
+	got := strings.TrimSpace(string(raw))
+	if got != latest {
+		t.Fatalf("deploy/helm/opengent/files/required-migration-version = %q, want latest migration %q; update that file when adding migrations", got, latest)
+	}
+}

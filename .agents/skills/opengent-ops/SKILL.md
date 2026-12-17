@@ -1,6 +1,6 @@
 ---
 name: opengent-ops
-description: Operates and troubleshoots OpenGent via `ogctl` across both super-admin platform ops (`ogctl platform`, 15 domains / 93 operations) and tenant administration (`ogctl tenant`, 24 domains / 293 operations) with strict dual-token isolation (`OPENGENT_PLATFORM_TOKEN` vs `OPENGENT_TENANT_TOKEN`). Use when asked to inspect platform health, triage failures, manage tenants/plans/signups, publish or roll out Runtimes and Agent versions, operate the shared machine pool, manage tenant projects/members/targets/nodes/instances/quotas/egress/secrets/capabilities/custom-images/model-gateway/SSO/usage/audit logs, or run admin-web workflows from the terminal.
+description: Operates and troubleshoots OpenGent platform and tenant planes via ogctl with strict dual-token isolation. Use when inspecting platform health, triaging failures, or running platform/tenant admin operations from the terminal.
 ---
 
 # OpenGent Platform & Tenant Ops (`ogctl`)
@@ -41,7 +41,7 @@ make ogctl   # 输出 ./bin/ogctl
    - 遵循 OpenGent 安全红线：密钥只写不读；不尝试绕过成员私有边界访问他人实例正文。
 3. **三级风险确认护栏**：
    - **`read`（只读查询）**：直接执行，无需额外确认。
-   - **`write`（常规写操作）**：先用 `describe <op>` 确认准确字段，必要时 `--dry-run` 核对请求，向用户简述变更对象与参数后再执行（如审批申请、创建项目、拉取制品、触发验证）。
+   - **`write`（常规写操作）**：先用 `describe <op>` 核对契约（必要时 `--dry-run` 自检）；仅当用户明确要求执行该写操作且对象与参数无歧义时直接执行并校验变更后状态；排障过程中自行判断需要的写操作须先向用户简述变更对象与参数再执行。
    - **`high`（高危 / 全局变更）**：`ogctl` **硬要求 `--yes`**。**必须先运行 `--dry-run`** 把目标对象、影响范围与请求体展示给用户，获得用户明确确认后，才允许追加 `--yes` 执行。涉及 `reason` 字段的停用/封禁/豁免操作，必须向用户确认明确原因。
    - **`session-only`（仅限交互登录会话）**：如删除租户（`deleteTenant`）、管理服务账号与 Key、Break-glass 申请/审批/连接、直连实例/IDE/端口预览、管理个人 API Token。API Token 与服务账号 Key 会被后端强制 `403`（`ogctl` 在本地即拦截），直接指引用户在 `admin-web` 浏览器中操作。
 
@@ -49,22 +49,22 @@ make ogctl   # 输出 ./bin/ogctl
 
 ---
 
-## 3. 通用工作流（零猜字段、零幻觉）
+## 3. 契约查询、执行与结果验证
 
-所有接口均以 `ogctl` 内嵌 OpenAPI 契约为唯一事实来源，按以下四步执行：
+以 `ogctl` 内嵌 OpenAPI 契约为唯一事实来源（零猜字段），完成变更后必须通过 `--wait` 或只读回查确认目标已达到预期终态：
 
 ```bash
-# 1) 查域与接口列表（先定位准确 operationId 与风险级别）
+# 查域与接口列表（定位准确 operationId 与风险级别）
 ./bin/ogctl <platform|tenant> domains
 ./bin/ogctl <platform|tenant> ops [DOMAIN] [--query KEYWORD] [--read-only|--write-only]
 
-# 2) 查看精确契约（路径参数、查询参数、请求体 schema 与官方示例）—— 写操作必做！
+# 查看精确契约（路径参数、查询参数、请求体 schema 与示例）—— 写操作前核对
 ./bin/ogctl <platform|tenant> describe <operationId>
 
-# 3) 预览（不发请求，Authorization 与请求体敏感凭据字段自动脱敏）
+# 预览（不发请求，Authorization 与敏感凭据字段自动脱敏；high 风险必做）
 ./bin/ogctl <platform|tenant> call <operationId> [-p k=v]... [-d JSON|@FILE] [--dry-run]
 
-# 4) 执行（自动附带 Idempotency-Key；高危操作需用户确认后加 --yes）
+# 执行与终态校验（自动附带 Idempotency-Key；high 风险需用户确认后加 --yes）
 ./bin/ogctl <platform|tenant> call <operationId> [-p k=v]... [-d JSON|@FILE] [--all-pages] [--wait] [--yes]
 ```
 

@@ -1,7 +1,7 @@
 # 离线部署包
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；离线包动态闭环含 Mailpit 与 `relay`，`install.sh push` 自动生成全镜像离线 Helm values）
+> 最后核对：2026-12-17（补充 D-150 离线升级兼容开关与私网阻断变量同步说明）
 > 关联代码：`scripts/build-offline-bundle.sh`、`deploy/offline/install.sh`、`scripts/offline-and-publish.test.mjs`、`deploy/compose/`、`deploy/helm/`
 
 用于没有外网的内网环境（PRD §12.4）。在能联网的机器上构建部署包，拷贝到内网主机后执行包内的 `install.sh`，安装过程不访问外网。
@@ -38,7 +38,7 @@ make offline-bundle VERSION=v0.2.0 RUNTIME_IMAGE=registry.example.com/opengent/r
 - `./install.sh verify`：只校验文件。
 - `./install.sh compose [--dir /opt/opengent] [--public-url …] [--http-bind 0.0.0.0]`：单机部署。脚本依次：
   1. 校验文件，导入镜像；
-  2. 生成 `.env`：随机签名密钥、主密钥与数据库密码，镜像标签为包的版本。`.env` 已存在时保留，只更新镜像标签；
+  2. 生成 `.env`：随机签名密钥、主密钥与数据库密码，镜像标签为包的版本。`.env` 已存在时保留，只更新镜像标签（从早于 D-150 的版本升级时，如需保留回滚或跨版本混跑兼容，请先在 `.env` 显式加入 `OPENGENT_SECRETS__LEGACY_AAD_WRITE=true`，升级稳定后再改为 `false`；多租户内网部署请对照 `compose/.env.example` 同步配置 `OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS` 与 `OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS`）；
   3. 以 `--pull never` 启动平台；
   4. 把 Runtime 与出站代理镜像推送到平台自带的镜像仓库，打印 Runtime 的 digest 引用与后续步骤：取初始密码、登记 Runtime 版本、离线安装 Node Agent。
 - `./install.sh push --registry <内网仓库/命名空间> [--values-out values-offline.yaml]`：把全部平台、第三方与 Runtime 镜像推送到内网仓库，并自动生成 `values-offline.yaml`（将 `image.registry`、`image.tag`、`postgresql.image`、`registry.image`、`runtime.bootstrapImageRef` 及可选 `objectstore.silo.image` / `sub2api.*` / `redis.bundled.image` 全部改写为内网镜像引用，确保断网集群 `helm install -f values-offline.yaml` 零外网拉取；也可单独运行 `./install.sh render-values --registry <内网仓库/命名空间>` 预览/生成，并可用 `helm template` 核验所有输出镜像均指向内网仓库）。

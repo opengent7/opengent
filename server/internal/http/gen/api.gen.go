@@ -16166,9 +16166,12 @@ type Instance struct {
 
 	// McpGatewayUnsupportedServers 运行在旧版 Runtime 上而被跳过的 Gateway 代理型远程 MCP 名称列表（D-126）；为空时省略
 	McpGatewayUnsupportedServers *[]string `json:"mcp_gateway_unsupported_servers,omitempty"`
-	Name                         string    `json:"name"`
-	NodeId                       *string   `json:"node_id,omitempty"`
-	OwnerId                      string    `json:"owner_id"`
+
+	// ModelRestartRequiredAt 运行中实例存在需要重启才能生效的模型配置变更（如非热更新的网关进程配置变更、旧非网关模型供应商变更或切换模型网关模式）时的标记时间（重启完成后清除，D-151）
+	ModelRestartRequiredAt *time.Time `json:"model_restart_required_at,omitempty"`
+	Name                   string     `json:"name"`
+	NodeId                 *string    `json:"node_id,omitempty"`
+	OwnerId                string     `json:"owner_id"`
 
 	// PendingImage 待生效的镜像变更（`:upgrade` 换镜像、镜像发布新修订、Runtime 被拉黑时回退到标准镜像），下次启动时生效；没有时省略。
 	// 自定义镜像在目标 Runtime 版本上还没有可用构建时保留当前版本与镜像，变更继续待生效。
@@ -17736,7 +17739,9 @@ type ModelGatewayAccountStatus string
 // ModelGatewayAccountKeyReplacement defines model for ModelGatewayAccountKeyReplacement.
 type ModelGatewayAccountKeyReplacement struct {
 	AccountId string `json:"account_id"`
-	ApiKey    string `json:"api_key"`
+
+	// ApiKey 替换用的上游凭据（API Key 或云厂商 JSON 凭据，规格与账户创建/轮换一致）；只写不读
+	ApiKey string `json:"api_key"`
 }
 
 // ModelGatewayAccountLimits 账户的调度限制（按账户计，同一账户被多个路由组成员引用时共用）。省略的字段使用平台配置
@@ -23478,12 +23483,13 @@ type TenantSecurityPolicy struct {
 	// 开启后允许租户安装与执行社区供应商插件接入模型供应商（凭据经信封加密存库，严禁明文落盘）。省略时保持当前值。
 	ModelGatewayProviderPlugins *bool `json:"model_gateway_provider_plugins,omitempty"`
 
-	// ModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
-	// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+	// ModelGatewayRestartChanges 运行中实例的模型配置变更需要重启才能生效时（包括网关专用模式下 Runtime Agent 返回 `restart_required` 的协议/环境变更、
+	// 旧非网关模型供应商进程级配置变更，以及切换 `instance_model_gateway`）怎么处理：`on_next_start`（默认）不主动发警告也不自动重启，
+	// 下一次启动 / 唤醒 / 重启时生效（旧非网关供应商与模式切换仍会记录 `Instance.model_restart_required_at` 供环境行展示待重启状态）；
 	// `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
 	// （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
 	// `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
-	// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+	// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。省略时保持当前值；
 	// 修改后由能力同步任务对运行中的实例重新判断。
 	ModelGatewayRestartChanges *TenantSecurityPolicyModelGatewayRestartChanges `json:"model_gateway_restart_changes,omitempty"`
 
@@ -23597,12 +23603,13 @@ type TenantSecurityPolicyMcpStdioScanHighAction string
 // TenantSecurityPolicyMinSandboxLevel defines model for TenantSecurityPolicy.MinSandboxLevel.
 type TenantSecurityPolicyMinSandboxLevel string
 
-// TenantSecurityPolicyModelGatewayRestartChanges 网关专用模式下运行中实例的模型变更需要重启才能生效时（第 219、220、239 项：从 `pending` 变为有模型——第一次发布路由组、协议增减，
-// Runtime Agent 返回 `restart_required`）怎么处理：`on_next_start`（默认）只记日志，下一次启动 / 唤醒 / 重启时生效，不通知成员；
+// TenantSecurityPolicyModelGatewayRestartChanges 运行中实例的模型配置变更需要重启才能生效时（包括网关专用模式下 Runtime Agent 返回 `restart_required` 的协议/环境变更、
+// 旧非网关模型供应商进程级配置变更，以及切换 `instance_model_gateway`）怎么处理：`on_next_start`（默认）不主动发警告也不自动重启，
+// 下一次启动 / 唤醒 / 重启时生效（旧非网关供应商与模式切换仍会记录 `Instance.model_restart_required_at` 供环境行展示待重启状态）；
 // `warn` 另给实例所有者发一次实例警告 `model_restart_required`（每个实例在下一次启动类操作之前只发一次）；`idle_restart` 在实例空闲时
 // （与 `when_idle` 发布相同的判断：最近 30 分钟没有活动、没有固定、没有进行中的操作）由平台重启实例（操作 `restart`，审计
 // `restartInstanceForModelChange`），在周期对账（15 分钟）或下一次模型变更时检查。后两种取值下协议被移除时，运行中实例的模型列表
-// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。模型供应商模式不受影响。省略时保持当前值；
+// 也立即去掉这些协议的模型（T3 设置中该 Agent 的模型列表为空），进程环境的变化仍等重启。省略时保持当前值；
 // 修改后由能力同步任务对运行中的实例重新判断。
 type TenantSecurityPolicyModelGatewayRestartChanges string
 

@@ -1,7 +1,7 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；统一删除默认 0h 宽限、休眠宽限生效、幂等排除清单、被动不唤醒 D-141 与热唤醒/阶段字段）
+> 最后核对：2026-12-17（补充 AUTHZ-03 实例转移所有权的两项拒绝约束）
 > 关联代码：`server/internal/domain/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/http/`、`server/internal/pkg/envid/`、`server/internal/store/migrations/`
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
@@ -101,7 +101,7 @@ Runtime 发布或拉黑触发的自动重建失败或被拒绝时，同一个周
   | `agent_package_unavailable` | 开启 Agent 制品通道但回退镜像 CLI（`no_version` / `incompatible` / `not_fetched` / `not_installed`；无任何发布版本且无固定版本时不发） | 随配置事件发出；见 [arch-platform.md](arch-platform.md) |
   | `custom_image_unavailable` | 自定义镜像在目标版本/架构下无可用构建（CI5） | 见上文「拉黑版本的修复」 |
   | `no_model_route` | 开启模型网关策略后某 Agent 协议无可用路由组（`no_route_group` / `gateway_unavailable`） | 提示管理员发布路由组；见 [arch-model-gateway.md](arch-model-gateway.md) |
-  | `model_restart_required` | 模型网关变更需重启实例（`model_gateway_restart_changes=warn`，或 `idle_restart` 触发 24h 限制 `reason=restart_limit`） | 记于 `model_restart_required_at`，实例重新进入 `running` 清空；客户端展示重启提示 |
+  | `model_restart_required` | 模型网关变更、兼容旧单连接模型供应商运行时变更或 `instance_model_gateway` 模式切换需重启实例（`model_gateway_restart_changes=warn`，或 `idle_restart` 触发 24h 限制 `reason=restart_limit`；D-151 §9.7） | 记于 `Instance.model_restart_required_at`（只读暴露于 OpenAPI），实例重新进入 `running` 清空；客户端环境行展示「模型配置重启后生效」与一键重启 |
   | `mcp_gateway_unsupported` / `capability_restart_required` | 旧 Runtime 不支持 Gateway 代理 MCP 或能力环境变量变更需重启清理旧凭据（D-126） | 记于 `mcp_gateway_unsupported_servers` / `capability_restart_required_at` |
   | `egress_policy_fallback` / `egress_policy_unenforced` | 沙箱 `egress=platform` 出站策略收紧失败（带 `reason`、`target_id`） | 同步保存于实例 `egress_warning`，策略重新下发成功时清除；见 [arch-egress.md](arch-egress.md) |
   | `platform_session_limit` / `platform_session_restart_soon` | 沙箱单次会话上限强制重启或临近上限提前提醒（M7-5） | 见下文「沙箱单次运行上限前的计划内重启」 |
@@ -120,7 +120,7 @@ Runtime 发布或拉黑触发的自动重建失败或被拒绝时，同一个周
 
 ## 活跃度（D-030）
 
-- 访问：经 Gateway 的实例请求与 WebSocket 连接更新 `last_active_at`（同一实例 30 秒内只记一次；连接期间每 30 秒、断开时再记一次），实例详情返回该字段。
+- 访问：经 Gateway 的实例请求与 WebSocket 连接更新 `last_active_at`（同一实例 30 秒内只记一次；连接期间每 30 秒、断开时再记一次），实例详情返回该字段。因此成员客户端与运行中实例保持活跃连接期间不会触发自动空闲休眠（D-151 §9.10 确认暂不增设后台自动断开规则；成员可显式点击「休眠」立即断开并休眠）。
 - 实例内：Runtime Agent 的 `GET /v1/activity`（只对平台证书开放）优先通过 T3 平台专用只读接口 `GET /api/opengent/activity` 并结合 `/proc` 终端/孤儿进程检测与 IDE 转发端口连接数，返回进行中回合、排队回合、后台/子代理任务、outbox 副作用、运行中 Workflow、运行中定时任务、待处理权限确认时间（含最早与最新）、终端活跃进程数、IDE 连接数、最早下次定时唤醒时间及最近任务结束时间 `last_work_ended_at`；任一读取失败时 `known=false`，按活跃处理。
 ## 空闲休眠
 
@@ -189,7 +189,7 @@ E2B 云（Pro，部署配置 `sandbox.e2b_session_cap`，默认 24 小时）与 
 - 回收（`reclaim` 操作，系统发起见 `spec-lifecycle-policy.md`"长期未用回收"；管理员 `:archive` 立即发起，必须填写原因，总是快照）：实例转 `reclaiming`，有回收快照时先打包（与快照相同：不在运行的实例先启动容器），再删除计算资源与卷，实例转 `archived`（`archive_expires_at` 为保留期截止）；不快照时删除后转 `purged`；快照失败时回到回收前的状态，操作失败；删除阶段失败时转 `failed`（D-064 增加的状态边）。实例已没有运行位置（例如节点已移除）时：要快照的回收按快照失败处理，不快照的回收直接完成。`archived` 不计入实例数配额，回收快照计入存储配额。
 - 恢复（`:restore`，所有者、项目管理员、租户管理员；可选 `target_id`）：配额按新建校验，`restore` 操作重新调度、创建并从回收快照恢复（`archived → provisioning → running`）；开始后不再适用保留期，回收快照保留为普通快照，恢复失败时实例转 `failed`，可以经 `:rebuild` 再次恢复。
 - 清除：回收检查清除保留期已过的归档（系统审计 `purgeInstance`），并删除其回收快照（对象存储暂时不可用时快照保留为 `deleting`，下次重试）；删除 `archived` 的实例直接转 `purged`，回收快照同样由回收检查删除。
-- 转移所有权（`:transfer`，只有租户管理员；只允许 `stopped`、`hibernated`、`failed`、`archived`）：新所有者必须是该项目的成员且账号未停用；原所有者立即失去访问，实例的 T3 会话在下次启动前清除（与移出项目相同的吊销标记），原所有者的个人密钥绑定解除，实例的快照随实例转移；新所有者在项目中已有同名实例时 `CONFLICT`。
+- 转移所有权（`:transfer`，只有租户管理员；只允许 `stopped`、`hibernated`、`failed`、`archived`）：新所有者必须是该项目的成员且账号未停用；管理员不可将他人实例转给自己（`PERMISSION_DENIED`，`details.reason=self_transfer_forbidden`），也不可在原所有者仍为该项目活跃成员时强行转移（需先将原所有者移出项目或停用其租户成员身份，否则 `PERMISSION_DENIED`，`details.reason=active_owner_transfer_forbidden`；临时排查须走 Break-glass）。转移生效后原所有者立即失去访问，实例的 T3 会话在下次启动前清除（与移出项目相同的吊销标记），原所有者的个人密钥绑定解除，实例的快照随实例转移；新所有者在项目中已有同名实例时 `CONFLICT`。
 - 吊销会话（`:revoke-sessions`，所有者、项目管理员、租户管理员；任何未清除的状态）：不是生命周期操作，不占用操作锁、不产生 Operation。先记下与移出项目相同的吊销标记（`session_revoke_version`），实例 `running` 时再经 Runtime Agent 立即吊销全部 T3 会话并清除本次及之前的标记（`status=revoked`）；其他状态在下一次停止或启动配置 T3 之前吊销（`status=pending`）。运行中但 Runtime Agent 不可达时返回 `INSTANCE_UNAVAILABLE`，标记保留。审计 `revokeInstanceSessions`（失败也记）。
 - 历史：`GET /operations` 按创建时间倒序列出当前租户的操作记录（租户管理员看全部，项目管理员看所管理项目，可按 `status`、`project_id`、`actor_type` 筛选，带实例名称）；`GET /instances/{id}/operations` 列出单个实例的全部操作（含系统发起的空闲休眠、回收、恢复等，带 `actor_type` / `requested_by`）；`GET /instances/{id}/events` 读取保留期（24 小时）内的实例事件（与事件流相同，可按类型筛选）。单实例接口的可见范围与实例详情相同。
 
