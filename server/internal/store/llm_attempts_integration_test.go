@@ -32,7 +32,8 @@ func TestRLSLLMAttempts(t *testing.T) {
 				AttemptID:  ids.New(ids.LLMAttempt), TenantID: tenantID, RequestID: ids.New(ids.ModelRequest), AttemptNo: 1,
 				ProjectID: "prj_x", UserID: user, InstanceID: "ins_x", TargetScope: "tenant", RouteGroupID: "mrg_x",
 				RevisionID: "mrr_x", ProviderID: "mgw_x", AccountID: "mga_x", RequestedModel: "m",
-				StartedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				StartedAt:        pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				MatchedPolicyIds: []string{},
 			})
 		})
 	}

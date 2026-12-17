@@ -65,8 +65,15 @@ func TestDefaultInstanceModelGatewayMigration(t *testing.T) {
 
 	tPublished := newTenant("already-published", `{}`)
 	addLegacyProvider(tPublished)
-	exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status) VALUES ($1, $2, 'g', 'g', 'published')`,
-		ids.New(ids.ModelRouteGroup), tPublished)
+	groupID := ids.New(ids.ModelRouteGroup)
+	revID := ids.New(ids.ModelRouteRevision)
+	exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status) VALUES ($1, $2, 'g', 'g', 'draft')`,
+		groupID, tPublished)
+	exec(`INSERT INTO model_route_revisions (id, tenant_id, route_group_id, revision_no, strategy_snapshot, members_snapshot, published_at)
+		VALUES ($1, $2, $3, 1, '{"strategy":"order"}'::jsonb, '[]'::jsonb, now())`,
+		revID, tPublished, groupID)
+	exec(`UPDATE model_route_groups SET status = 'published', published_revision_id = $1, published_at = now() WHERE tenant_id = $2 AND id = $3`,
+		revID, tPublished, groupID)
 
 	tExplicitOn := newTenant("explicit-on", `{"instance_model_gateway": true}`)
 	addLegacyProvider(tExplicitOn)
