@@ -245,7 +245,7 @@ imageBuild:
 runtime:
   # 固定 digest 的 Runtime 镜像引用（repo@sha256:<64 位十六进制>）；非空时控制面启动会幂等登记该版本。
   # 随每次发布同步更新为对应版本的多架构镜像摘要；纯离线环境可置空或配合 bootstrapManifestFile 使用。
-  bootstrapImageRef: "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:4c7eecab6958f2bec079ccf7d41d5dd2e289800a714a3bf519696faad3ee6473"
+  bootstrapImageRef: "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:40c2f8bc5b5c98c58eb50952221be27d809035ec7a70d6b6e4437f24092f8779"
   # 可选：离线部署指向容器内 /opt/opengent/runtime.json 副本路径（须同时配置 bootstrapImageRef）。
   bootstrapManifestFile: ""
   # 允许控制面经 HTTPS 读取私网地址 OCI Labels 的私有仓库 host[:port] 列表（默认拒绝私网地址）。
