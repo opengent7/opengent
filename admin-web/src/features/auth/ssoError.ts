@@ -9,6 +9,20 @@ export function ssoErrorMessageKey(reason: string) {
       return "login.sso_wecom_open_in_app";
     case "email_missing":
       return "login.sso_email_missing";
+    case "email_not_verified":
+      return "login.sso_email_not_verified";
+    case "rate_limited":
+      return "login.sso_rate_limited";
+    case "account_disabled":
+      return "login.sso_account_disabled";
+    case "membership_disabled":
+      return "login.sso_membership_disabled";
+    case "no_role":
+      return "login.sso_no_role";
+    case "idp_denied":
+      return "login.sso_idp_denied";
+    case "idp_unavailable":
+      return "login.sso_idp_unavailable";
     default:
       return "login.sso_failed";
   }

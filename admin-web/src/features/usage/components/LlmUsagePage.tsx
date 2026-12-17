@@ -122,10 +122,30 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
       ...patch,
     });
   const projects = useQuery(tenantProjectsQuery(access.tenant.slug));
+  const isAuditorOnly = access.tenantRole === "auditor" && !isTenantAdmin(access);
   const allProjects = isTenantAdmin(access) || access.tenantRole === "auditor";
-  const visibleProjects = (projects.data ?? []).filter(
-    (p) => allProjects || access.managedProjectIds.includes(p.id),
-  );
+  const auditorProjectsReport = useQuery({
+    ...llmUsageReportQuery(access.tenant.id, { from, to, tz }, "project"),
+    enabled: valid && isAuditorOnly && llmView !== "backend_costs",
+  });
+  const projectOptionMap = new Map<string, string>();
+  for (const p of projects.data ?? []) {
+    if (allProjects || access.managedProjectIds.includes(p.id)) {
+      projectOptionMap.set(p.id, p.name);
+    }
+  }
+  if (isAuditorOnly) {
+    for (const row of auditorProjectsReport.data?.items ?? []) {
+      if (row.key && !projectOptionMap.has(row.key)) {
+        projectOptionMap.set(row.key, row.label || row.key);
+      }
+    }
+  }
+  if (filters.project_id && !projectOptionMap.has(filters.project_id)) {
+    projectOptionMap.set(filters.project_id, filters.project_id);
+  }
+  const visibleProjects = Array.from(projectOptionMap, ([id, name]) => ({ id, name }));
+  const presetTz = llmView === "backend_costs" ? "UTC" : tz;
   const overview = useQuery({
     ...llmUsageOverviewQuery(access.tenant.id, overviewFilters),
     enabled: valid && llmView === "report",
@@ -417,7 +437,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           aria-label={t("filters.presets.label")}
         >
           {DATE_PRESETS.map((preset) => {
-            const range = usagePresetRange(preset, tz);
+            const range = usagePresetRange(preset, presetTz);
             const active = from === range.from && to === range.to;
             return (
               <Button
@@ -518,7 +538,9 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           </Field>
         )}
       </FieldGroup>
-      <p className="-mt-3 text-xs text-muted-foreground">{t("timezone", { tz })}</p>
+      <p className="-mt-3 text-xs text-muted-foreground">
+        {llmView === "backend_costs" ? t("backendCosts.timezone") : t("timezone", { tz })}
+      </p>
       {!valid ? <FieldError id="llm-usage-range-error">{t("invalidRange")}</FieldError> : null}
       {projects.error ? <ErrorAlert error={projects.error} /> : null}
       {download.error ? <ErrorAlert error={download.error} title={t("exportFailed")} /> : null}

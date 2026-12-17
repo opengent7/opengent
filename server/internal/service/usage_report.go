@@ -285,7 +285,7 @@ func (s *UsageService) ExportCSV(ctx context.Context, in UsageReportInput, now t
 	for _, row := range r.Items {
 		m := row.Metrics
 		_ = w.Write([]string{
-			row.Key, csvSafe(row.Label), num(m.InstanceRunningSeconds), num(m.VCPUSeconds), num(m.MemoryGiBSeconds),
+			csvSafe(row.Key), csvSafe(row.Label), num(m.InstanceRunningSeconds), num(m.VCPUSeconds), num(m.MemoryGiBSeconds),
 			num(m.StorageGiBHours), num(m.WakeCount), num(m.SnapshotStorageGiBHours), num(m.ImageBuildSeconds), num(m.ImageStorageGiBHours),
 		})
 	}

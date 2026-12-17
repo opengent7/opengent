@@ -28,6 +28,7 @@ export const capKeys = {
       q?: string;
       projectId?: string;
       pageToken?: string;
+      pageSize?: number;
     },
   ) =>
     [
@@ -38,6 +39,7 @@ export const capKeys = {
       params.q ?? "",
       params.projectId ?? "",
       params.pageToken ?? "",
+      params.pageSize ?? 24,
     ] as const,
 };
 

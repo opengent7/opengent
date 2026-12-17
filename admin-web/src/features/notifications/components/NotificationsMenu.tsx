@@ -174,8 +174,10 @@ export function NotificationsMenu() {
             <ul className="flex flex-col">
               {visibleItems.map((n) => {
                 const dest = resolveNotificationLink(n, resolveSlug, {
+                  isSuperAdmin: Boolean(me.data?.user.is_super_admin),
                   canManageTenant,
                   canViewCustomImages,
+                  canViewInstances: canViewCustomImages,
                 });
                 const isExpanded = expanded.has(n.id);
                 const rowClass = cn(

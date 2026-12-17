@@ -247,8 +247,27 @@ func (a *API) RevokeMcpServerOAuthToken(ctx context.Context, req gen.RevokeMcpSe
 	return gen.RevokeMcpServerOAuthToken204Response{}, nil
 }
 
+func mcpOAuthCallbackLocation(publicURL string, redir service.MCPOAuthCallbackRedirect, ok bool) string {
+	base := strings.TrimRight(publicURL, "/")
+	path := "/admin"
+	q := url.Values{}
+	if redir.TenantSlug != "" && redir.ProjectID != "" {
+		path = "/admin/t/" + url.PathEscape(redir.TenantSlug) + "/projects/" + url.PathEscape(redir.ProjectID)
+		q.Set("tab", "capabilities")
+	} else if redir.TenantSlug != "" {
+		path = "/admin/t/" + url.PathEscape(redir.TenantSlug) + "/capabilities"
+		q.Set("tab", "mcp")
+	}
+	if ok {
+		q.Set("oauth", "ok")
+	} else {
+		q.Set("oauth", "error")
+	}
+	return base + path + "?" + q.Encode()
+}
+
 func (a *API) CompleteMcpOAuthCallback(ctx context.Context, req gen.CompleteMcpOAuthCallbackRequestObject) (gen.CompleteMcpOAuthCallbackResponseObject, error) {
-	slug, err := a.Capabilities.CompleteMCPOAuthCallback(
+	redir, err := a.Capabilities.CompleteMCPOAuthCallback(
 		ctx,
 		deref(req.Params.Code),
 		deref(req.Params.State),
@@ -258,26 +277,17 @@ func (a *API) CompleteMcpOAuthCallback(ctx context.Context, req gen.CompleteMcpO
 	if err != nil && errs.From(err).Code == errs.CodeRateLimited {
 		return nil, err
 	}
-	base := strings.TrimRight(a.PublicURL, "/")
-	path := "/admin"
-	if slug != "" {
-		path = "/t/" + url.PathEscape(slug) + "/capabilities"
-	}
-	q := url.Values{"tab": {"mcp"}}
 	if err != nil {
 		reason := "internal"
 		if msg := err.Error(); len(msg) > 0 && len(msg) <= 48 && !strings.ContainsAny(msg, " \t\r\n:/?=&") {
 			reason = msg
 		}
 		slog.WarnContext(ctx, "mcp oauth callback failed", "reason", reason)
-		q.Set("oauth", "error")
-	} else {
-		q.Set("oauth", "ok")
 	}
 	clearCookie := mcpOAuthCookie("", -1)
 	return gen.CompleteMcpOAuthCallback302Response{
 		Headers: gen.CompleteMcpOAuthCallback302ResponseHeaders{
-			Location:  base + path + "?" + q.Encode(),
+			Location:  mcpOAuthCallbackLocation(a.PublicURL, redir, err == nil),
 			SetCookie: &clearCookie,
 		},
 	}, nil

@@ -150,6 +150,7 @@ type Querier interface {
 	CountTargetPlatformEgressPendingByTargets(ctx context.Context, arg CountTargetPlatformEgressPendingByTargetsParams) ([]CountTargetPlatformEgressPendingByTargetsRow, error)
 	CountTenantProjects(ctx context.Context, arg CountTenantProjectsParams) (int64, error)
 	CountTenantRouteGroups(ctx context.Context, arg CountTenantRouteGroupsParams) (int64, error)
+	CountTenantTargetEvalTrials(ctx context.Context, arg CountTenantTargetEvalTrialsParams) (int64, error)
 	CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	CountUnreadNotifications(ctx context.Context, userID string) (int64, error)

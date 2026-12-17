@@ -79,6 +79,11 @@ type RuntimeManifest = components["schemas"]["RuntimeManifest"];
 const IMAGE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 
+function isValidRuntimeVersion(raw: string): boolean {
+  const v = raw.trim();
+  return VERSION_RE.test(v) && v.toLowerCase() !== "latest";
+}
+
 function parseOfflineManifest(raw: string): { ok: true; value?: RuntimeManifest } | { ok: false } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true };
@@ -89,15 +94,19 @@ function parseOfflineManifest(raw: string): { ok: true; value?: RuntimeManifest 
     if (
       obj.schema !== 1 ||
       typeof obj.version !== "string" ||
-      obj.version.trim() === "" ||
+      !isValidRuntimeVersion(obj.version) ||
       typeof obj.t3_version !== "string" ||
-      obj.t3_version.trim() === "" ||
+      !VERSION_RE.test(obj.t3_version.trim()) ||
       !Array.isArray(obj.features) ||
       !obj.features.every((f): f is RuntimeFeature => typeof f === "string")
     ) {
       return { ok: false };
     }
-    if (obj.min_client_version !== undefined && typeof obj.min_client_version !== "string") {
+    if (
+      obj.min_client_version !== undefined &&
+      (typeof obj.min_client_version !== "string" ||
+        (obj.min_client_version.trim() !== "" && !VERSION_RE.test(obj.min_client_version.trim())))
+    ) {
       return { ok: false };
     }
     if (obj.clis !== undefined) {
@@ -576,9 +585,16 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
   const activeVersionOverride = showOffline ? versionOverride : "";
   const activeManifest = showOffline ? parseOfflineManifest(manifestText) : { ok: true as const };
   const activeSkipAutoVerify = showOffline ? skipAutoVerify : false;
-  const overrideOk = activeVersionOverride === "" || VERSION_RE.test(activeVersionOverride);
+  const overrideOk = activeVersionOverride === "" || isValidRuntimeVersion(activeVersionOverride);
   const autoValid = imageOk && overrideOk && activeManifest.ok;
-  const manualValid = VERSION_RE.test(manual.version) && imageOk && manual.t3_version.trim() !== "";
+  const manualVersionOk = isValidRuntimeVersion(manual.version);
+  const manualT3Ok = VERSION_RE.test(manual.t3_version.trim());
+  const manualAgentOk =
+    manual.runtime_agent_version === "" || VERSION_RE.test(manual.runtime_agent_version);
+  const manualMinClientOk =
+    manual.min_client_version === "" || VERSION_RE.test(manual.min_client_version);
+  const manualValid =
+    manualVersionOk && imageOk && manualT3Ok && manualAgentOk && manualMinClientOk;
 
   const registerFromImage = useApiMutation({
     mutationFn: () =>
@@ -824,6 +840,7 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
               <FieldDescription>{t("platform:runtimes.features.help")}</FieldDescription>
               {RUNTIME_FEATURES.filter((f) => f !== "agent-packages").map((feature) => {
                 const key = runtimeFeatureKey(feature);
+                if (!key) return null;
                 return (
                   <Field key={feature} orientation="horizontal">
                     <Checkbox
@@ -947,11 +964,14 @@ function RuntimeFeatureBadges({ features }: RuntimeFeatureBadgesProps) {
     return <span className="text-muted-foreground">{t("runtimes.features.none")}</span>;
   return (
     <span className="flex flex-wrap gap-1">
-      {features.map((feature) => (
-        <Badge key={feature} variant="outline" title={feature}>
-          {t(`runtimes.features.items.${runtimeFeatureKey(feature)}.label`)}
-        </Badge>
-      ))}
+      {features.map((feature) => {
+        const key = runtimeFeatureKey(feature);
+        return (
+          <Badge key={feature} variant="outline" title={feature}>
+            {key ? t(`runtimes.features.items.${key}.label`) : feature}
+          </Badge>
+        );
+      })}
     </span>
   );
 }

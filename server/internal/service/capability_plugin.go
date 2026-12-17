@@ -120,11 +120,12 @@ func (s *CapabilityService) createAgentPluginWithPackage(
 	if !slices.Contains(domain.PluginAgents, in.Agent) {
 		return PluginView{}, PluginVersionView{}, invalidArgument("agent", errors.New("must be claude-code or codex"))
 	}
-	var token string
+	var token, tenantID string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		if err := newEntryChecks(ctx, q, a, "tenant", "", in.Name, deref(in.Description)); err != nil {
 			return err
 		}
+		tenantID = a.tenantID
 		if pkg.Git != nil {
 			var gerr error
 			token, gerr = s.gitToken(ctx, q, a, "tenant", "", pkg.Git.SecretID)
@@ -133,6 +134,11 @@ func (s *CapabilityService) createAgentPluginWithPackage(
 		return nil
 	}); err != nil {
 		return PluginView{}, PluginVersionView{}, err
+	}
+	if pkg.Git != nil {
+		if err := s.allowSkillProbe(ctx, tenantID); err != nil {
+			return PluginView{}, PluginVersionView{}, err
+		}
 	}
 	dir, _ := capability.ManifestDir(in.Agent)
 	files, src, commit, err := s.loadPackage(ctx, pkg, token, in.Agent, dir+"/plugin.json")
@@ -399,19 +405,25 @@ func (s *CapabilityService) ListAgentPluginVersions(ctx context.Context, id stri
 }
 
 func (s *CapabilityService) CreateAgentPluginVersion(ctx context.Context, id string, in PackageInput) (PluginVersionView, error) {
-	var token, agent string
+	var token, agent, tenantID string
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		cur, err := loadPlugin(ctx, q, a, id, true)
 		if err != nil {
 			return err
 		}
 		agent = cur.Agent
+		tenantID = a.tenantID
 		if in.Git != nil {
 			token, err = s.gitToken(ctx, q, a, "tenant", "", in.Git.SecretID)
 		}
 		return err
 	}); err != nil {
 		return PluginVersionView{}, fmt.Errorf("create agent plugin version: %w", err)
+	}
+	if in.Git != nil {
+		if err := s.allowSkillProbe(ctx, tenantID); err != nil {
+			return PluginVersionView{}, err
+		}
 	}
 	dir, _ := capability.ManifestDir(agent)
 	files, src, commit, err := s.loadPackage(ctx, in, token, agent, dir+"/plugin.json")

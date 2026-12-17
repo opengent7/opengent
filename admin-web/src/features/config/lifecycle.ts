@@ -62,11 +62,46 @@ export function parseDays(text: string): number[] | null {
 export function fieldError(
   field: (typeof LIFECYCLE_FIELDS)[number],
   value: unknown,
-): "range" | "days" | null {
-  if (field.kind === "bool") return null;
+  bounds?: Partial<Record<LifecycleField, unknown>>,
+): "range" | "days" | "aboveUpper" | null {
+  if (field.kind === "bool") {
+    if (
+      field.key === "member_adjustable" &&
+      bounds?.member_adjustable === false &&
+      value === true
+    ) {
+      return "aboveUpper";
+    }
+    return null;
+  }
   if (field.kind === "days") return Array.isArray(value) ? null : "days";
   const n = value as number;
   if (!Number.isInteger(n)) return "range";
-  if ((field.kind === "idle" || field.kind === "off") && n === 0) return null;
-  return n < (field.min ?? 0) || n > (field.max ?? Infinity) ? "range" : null;
+  if ((field.kind === "idle" || field.kind === "off") && n === 0) {
+    if (
+      field.key === "idle_timeout_minutes" &&
+      typeof bounds?.idle_timeout_minutes === "number" &&
+      bounds.idle_timeout_minutes > 0
+    ) {
+      return "aboveUpper";
+    }
+    return null;
+  }
+  if (n < (field.min ?? 0) || n > (field.max ?? Infinity)) return "range";
+  if (
+    field.key === "idle_timeout_minutes" &&
+    typeof bounds?.idle_timeout_minutes === "number" &&
+    bounds.idle_timeout_minutes > 0 &&
+    n > bounds.idle_timeout_minutes
+  ) {
+    return "aboveUpper";
+  }
+  if (
+    field.key === "keep_awake_max_hours" &&
+    typeof bounds?.keep_awake_max_hours === "number" &&
+    n > bounds.keep_awake_max_hours
+  ) {
+    return "aboveUpper";
+  }
+  return null;
 }

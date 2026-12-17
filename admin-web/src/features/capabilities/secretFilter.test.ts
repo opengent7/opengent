@@ -6,6 +6,8 @@ import {
   filterGitTokenSecrets,
   filterMcpSecrets,
   gatewayMcpSecretIds,
+  isCredentialMcpEnv,
+  isForbiddenMcpHeader,
   isReservedEnvName,
   splitAuthPrefix,
   suggestSecretNames,
@@ -73,12 +75,18 @@ describe("secretFilter", () => {
     }),
   ];
 
-  it("filters MCP secrets to env-only, non-user, scope-compatible secrets", () => {
+  it("filters MCP secrets to env-only, non-user, scope-compatible secrets and honors excludeIds", () => {
     expect(filterMcpSecrets(secrets, { scope: "tenant" }).map((s) => s.id)).toEqual([
       "sec_tenant_env",
       "sec_reserved",
       "sec_model_env",
     ]);
+    expect(
+      filterMcpSecrets(secrets, {
+        scope: "tenant",
+        excludeIds: new Set(["sec_tenant_env"]),
+      }).map((s) => s.id),
+    ).toEqual(["sec_reserved", "sec_model_env"]);
     expect(
       filterMcpSecrets(secrets, { scope: "project", projectId: "prj_1" }).map((s) => s.id),
     ).toEqual([
@@ -130,16 +138,77 @@ describe("secretFilter", () => {
     ).toContain("sec_tenant_env");
   });
 
-  it("blocks credential headers and env placeholders while only warning on sensitive env vars", () => {
+  it("collects gateway MCP secret IDs from headers, builtin_web_search, and oauth", () => {
+    const gwMcps: McpServer[] = [
+      {
+        id: "mcp_ws",
+        scope: "tenant",
+        name: "search",
+        description: "",
+        kind: "remote",
+        delivery_mode: "gateway",
+        remote: {
+          url: "https://api.tavily.com/search",
+          transport: "streamable_http",
+          headers: [],
+          builtin_web_search: { provider: "tavily", secret_id: "sec_ws", max_results: 5 },
+        },
+        applicable_agents: [],
+        status: "active",
+        mode: "default",
+        config_version: 1,
+        created_by: "usr_1",
+        created_at: "",
+        updated_at: "",
+      },
+      {
+        id: "mcp_oauth",
+        scope: "tenant",
+        name: "oauth-srv",
+        description: "",
+        kind: "remote",
+        delivery_mode: "gateway",
+        remote: {
+          url: "https://mcp.example.com",
+          transport: "streamable_http",
+          headers: [],
+          oauth: {
+            authorization_url: "https://auth.example.com/authorize",
+            token_url: "https://auth.example.com/token",
+            client_id: "cid",
+            client_secret_id: "sec_oauth",
+            token_scope: "shared",
+          },
+        },
+        applicable_agents: [],
+        status: "active",
+        mode: "default",
+        config_version: 1,
+        created_by: "usr_1",
+        created_at: "",
+        updated_at: "",
+      },
+    ];
+    const ids = gatewayMcpSecretIds(gwMcps);
+    expect([...ids].sort()).toEqual(["sec_oauth", "sec_ws"]);
+  });
+
+  it("blocks credential headers, credential stdio env vars, and env placeholders", () => {
     expect(detectSensitiveCredential("Authorization", "Bearer abc", "header")).toBe("block");
     expect(detectSensitiveCredential("X-Auth-Token", "secret", "header")).toBe("block");
     expect(detectSensitiveCredential("Api-Key", "k123", "header")).toBe("block");
     expect(detectSensitiveCredential("Proxy-Authorization", "Basic xxx", "header")).toBe("block");
     expect(detectSensitiveCredential("X-Idempotency-Key", "req-123", "header")).toBe("warn");
     expect(detectSensitiveCredential("X-Custom", "${MY_TOKEN}", "header")).toBe("block");
-    expect(detectSensitiveCredential("API_TOKEN", "ghp_12345", "env")).toBe("warn");
+    expect(detectSensitiveCredential("API_TOKEN", "ghp_12345", "env")).toBe("block");
+    expect(detectSensitiveCredential("MY_VAR", "sk-live-12345", "env")).toBe("block");
     expect(detectSensitiveCredential("API_TOKEN", "${API_TOKEN}", "env")).toBe("block");
     expect(detectSensitiveCredential("LOG_LEVEL", "info", "env")).toBe("none");
+    expect(isForbiddenMcpHeader("Host")).toBe(true);
+    expect(isForbiddenMcpHeader("Transfer-Encoding")).toBe(true);
+    expect(isForbiddenMcpHeader("X-Custom")).toBe(false);
+    expect(isCredentialMcpEnv("DB_PASSWORD", "abc")).toBe(true);
+    expect(isCredentialMcpEnv("LOG_LEVEL", "info")).toBe(false);
   });
 
   it("detects reserved and model env names and splits auth prefixes cleanly", () => {

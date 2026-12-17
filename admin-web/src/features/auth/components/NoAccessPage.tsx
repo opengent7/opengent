@@ -32,7 +32,10 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
   const queryClient = useQueryClient();
   const current = me.tenants.find((m) => m.slug === tenantSlug);
   const others = me.tenants.filter(
-    (m) => m.slug !== tenantSlug && m.status === "active" && membershipHasAdminAccess(m),
+    (m) =>
+      m.slug !== tenantSlug &&
+      ((m.status === "active" && membershipHasAdminAccess(m)) ||
+        (m.status === "deleting" && m.role === "tenant_admin")),
   );
 
   const onSignOut = () => signOutAndRedirect(queryClient, navigate);
@@ -85,7 +88,13 @@ export function NoAccessPage({ me, tenantSlug }: NoAccessPageProps) {
                     variant="outline"
                     className="justify-start"
                     nativeButton={false}
-                    render={<Link to="/t/$tenantSlug" params={{ tenantSlug: m.slug }} />}
+                    render={
+                      m.status === "deleting" ? (
+                        <Link to="/t/$tenantSlug/settings" params={{ tenantSlug: m.slug }} />
+                      ) : (
+                        <Link to="/t/$tenantSlug" params={{ tenantSlug: m.slug }} />
+                      )
+                    }
                   >
                     {m.name}
                   </Button>

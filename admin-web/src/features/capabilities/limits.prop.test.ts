@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
 import { CAPABILITY_NAME_RE, valueRowsValid } from "~/features/capabilities/limits";
+import { isForbiddenMcpHeader, isReservedEnvName } from "~/features/capabilities/secretFilter";
 import { arb, forAll } from "~/test/proptest";
 
 type ValueRef = components["schemas"]["SecretValueRef"];
@@ -21,10 +22,16 @@ const envNameArb = arb.map(
     arb.string({ minLength: 1, maxLength: 1, alphabet: ENV_FIRST }),
     arb.string({ minLength: 0, maxLength: 24, alphabet: ENV_REST }),
   ),
-  ([head, tail]) => `${head}${tail}`,
+  ([head, tail]) => {
+    const candidate = `${head}${tail}`;
+    return isReservedEnvName(candidate) ? `APP_${candidate}` : candidate;
+  },
 );
 
-const headerNameArb = arb.string({ minLength: 1, maxLength: 28, alphabet: HEADER_CHARS });
+const headerNameArb = arb.map(
+  arb.string({ minLength: 1, maxLength: 28, alphabet: HEADER_CHARS }),
+  (candidate) => (isForbiddenMcpHeader(candidate) ? `X-${candidate}` : candidate),
+);
 
 const safeValueArb = arb.string({ minLength: 1, maxLength: 48, alphabet: SAFE_VALUE_CHARS });
 const safePrefixArb = arb.string({ minLength: 0, maxLength: 32, alphabet: SAFE_VALUE_CHARS });

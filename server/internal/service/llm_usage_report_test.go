@@ -1,12 +1,16 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -34,6 +38,10 @@ type llmReportDB struct {
 
 func (db llmReportDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
 	return &llmReportRows{models: db.models, subscription: db.subscription}, nil
+}
+
+func (db llmReportDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag("INSERT 0 1"), nil
 }
 
 type llmReportRows struct {
@@ -146,5 +154,42 @@ func TestLLMUsageReportSubscriptionCount(t *testing.T) {
 	}
 	if row.Cost.UnpricedRequestCount != 1 || report.TotalCost.UnpricedRequestCount != 1 {
 		t.Fatalf("unpriced counts = %d / %d, want 1 (subscription requests must not be double-counted as unpriced)", row.Cost.UnpricedRequestCount, report.TotalCost.UnpricedRequestCount)
+	}
+}
+
+func TestLLMUsageExportCSVIncludesSubscriptionAndWebSearch(t *testing.T) {
+	s := NewLLMUsageService(llmReportStore{
+		models:       []string{"gpt-5.4", "gpt-5.4"},
+		subscription: []bool{true, false},
+	}, nil)
+	now := time.Date(2026, time.December, 13, 12, 0, 0, 0, time.UTC)
+
+	data, _, err := s.ExportCSV(gatewayCtx(authz.TenantAdmin), LLMUsageReportInput{
+		GroupBy: LLMGroupModel, TZ: "UTC",
+	}, now)
+	if err != nil {
+		t.Fatalf("ExportCSV(admin): %v", err)
+	}
+	records, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v", err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("expected 2 csv rows (header+data), got %d", len(records))
+	}
+	header, row := records[0], records[1]
+	wsIdx := slices.Index(header, "web_search_requests")
+	subIdx := slices.Index(header, "subscription_request_count")
+	if wsIdx < 0 {
+		t.Fatalf("missing web_search_requests column in %v", header)
+	}
+	if subIdx < 0 {
+		t.Fatalf("missing subscription_request_count column in %v", header)
+	}
+	if row[subIdx] != "1" {
+		t.Fatalf("subscription_request_count = %q, want 1", row[subIdx])
+	}
+	if row[wsIdx] != "0" {
+		t.Fatalf("web_search_requests = %q, want 0", row[wsIdx])
 	}
 }

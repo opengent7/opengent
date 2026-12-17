@@ -497,6 +497,22 @@
         "managed_policy": {
           "label": "Managed policy",
           "help": "The image exposes a read-only /etc/t3code/policy.json entry written by og-init before T3 starts to enforce driver allowlists and wrapper paths natively."
+        },
+        "run_verify": {
+          "label": "Eval verify runner",
+          "help": "The image supports bounded, shell-free og-init run_verify execution for deterministic AgentEval grading and task execution."
+        },
+        "hermetic_egress": {
+          "label": "Hermetic egress",
+          "help": "The image supports hermetic outbound network isolation during deterministic AgentEval verification."
+        },
+        "pre_pr_gate": {
+          "label": "Pre-PR gate",
+          "help": "The image includes built-in pre-PR deterministic verification helpers."
+        },
+        "provider_hot_reload": {
+          "label": "Provider hot reload",
+          "help": "The image supports applying model provider configuration updates without restarting the instance."
         }
       }
     },
@@ -611,8 +627,9 @@
       "sha256": "Enter a 64-character hex SHA-256 digest.",
       "staging": "Staged rollout must be an integer between 0 and 100.",
       "fileName": "File name may contain letters, digits, dots, underscores, and hyphens.",
+      "fileNameDuplicate": "File names must be unique within a release.",
       "fileSize": "Enter a positive integer byte size.",
-      "fileSha512": "Enter the Base64-encoded SHA-512 digest.",
+      "fileSha512": "Enter a valid 88-character Base64-encoded SHA-512 digest.",
       "policyMinExceedsRec": "Minimum version cannot exceed recommended version."
     },
     "allChannels": "All channels",

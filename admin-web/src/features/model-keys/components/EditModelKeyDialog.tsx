@@ -22,6 +22,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { meQuery } from "~/features/auth/api";
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import {
   type ModelVirtualKey,
@@ -76,12 +77,19 @@ type FormValues = {
 };
 
 const INACTIVE_INSTANCE_STATES = new Set(["archived", "purged", "delete_pending", "deleting"]);
+const MIN_POSITIVE_BUDGET_USD = 0.0001;
+const MAX_BUDGET_USD_DAILY = 1_000_000;
+const MAX_BUDGET_USD_MONTHLY = 10_000_000;
+const MAX_BUDGET_TOKENS_DAILY = 100_000_000_000;
+const MAX_ROUTE_GROUPS = 20;
 
-function parseNonNegativeFloat(raw: string): number | null {
+function parseNonNegativeFloat(raw: string, max: number): number | null {
   const s = raw.trim();
   if (!s) return 0;
   const n = Number(s);
-  if (!Number.isFinite(n) || n < 0 || n > 10_000_000) return null;
+  if (!Number.isFinite(n) || n < 0 || n > max || (n > 0 && n < MIN_POSITIVE_BUDGET_USD)) {
+    return null;
+  }
   return n;
 }
 
@@ -104,6 +112,8 @@ export function EditModelKeyDialog({
 }: EditModelKeyDialogProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
   const id = useId();
+  const me = useQuery(meQuery());
+  const userId = me.data?.user.id ?? "";
   const [error, setError] = useState<unknown>(null);
 
   const schema = z.object({
@@ -111,18 +121,26 @@ export function EditModelKeyDialog({
     model_patterns: z
       .string()
       .refine((v) => parseModelPatterns(v) !== null, t("modelKeys:validation.patterns")),
-    route_group_ids: z.array(z.string()),
+    route_group_ids: z
+      .array(z.string())
+      .max(MAX_ROUTE_GROUPS, t("modelKeys:validation.routeGroupsMax", { max: MAX_ROUTE_GROUPS })),
     instance_id: z.string(),
     budget_usd_daily: z
       .string()
-      .refine((v) => parseNonNegativeFloat(v) !== null, t("modelKeys:validation.budget")),
+      .refine(
+        (v) => parseNonNegativeFloat(v, MAX_BUDGET_USD_DAILY) !== null,
+        t("modelKeys:validation.budget"),
+      ),
     budget_usd_monthly: z
       .string()
-      .refine((v) => parseNonNegativeFloat(v) !== null, t("modelKeys:validation.budget")),
+      .refine(
+        (v) => parseNonNegativeFloat(v, MAX_BUDGET_USD_MONTHLY) !== null,
+        t("modelKeys:validation.budget"),
+      ),
     budget_tokens_daily: z
       .string()
       .refine(
-        (v) => parseNonNegativeInt(v, 1_000_000_000_000) !== null,
+        (v) => parseNonNegativeInt(v, MAX_BUDGET_TOKENS_DAILY) !== null,
         t("modelKeys:validation.budget"),
       ),
     max_concurrency: z
@@ -153,7 +171,7 @@ export function EditModelKeyDialog({
 
   const isTenantAdminScope = scope === "tenant";
   const myModelsQuery = useQuery({
-    ...myModelKeyModelsQuery(tenant, modelKey.project_id),
+    ...myModelKeyModelsQuery(tenant, modelKey.project_id, userId),
     enabled: !isTenantAdminScope,
     retry: false,
   });
@@ -163,7 +181,7 @@ export function EditModelKeyDialog({
     retry: false,
   });
   const instancesQuery = useQuery({
-    ...myProjectInstancesQuery(tenant, modelKey.project_id),
+    ...myProjectInstancesQuery(tenant, modelKey.project_id, userId),
     enabled: allowInstancePicker && !isTenantAdminScope,
     retry: false,
   });
@@ -221,13 +239,13 @@ export function EditModelKeyDialog({
     const next = parsedCurrentPatterns.includes(slug)
       ? parsedCurrentPatterns.filter((p) => p !== slug)
       : [...parsedCurrentPatterns, slug];
-    form.setValue("model_patterns", next.join(", "), { shouldValidate: true });
+    form.setValue("model_patterns", next.join(", "), { shouldValidate: true, shouldDirty: true });
   };
   const toggleRouteGroup = (groupId: string) => {
     const next = selectedRouteGroupIds.includes(groupId)
       ? selectedRouteGroupIds.filter((g) => g !== groupId)
       : [...selectedRouteGroupIds, groupId];
-    form.setValue("route_group_ids", next, { shouldValidate: true });
+    form.setValue("route_group_ids", next, { shouldValidate: true, shouldDirty: true });
   };
 
   const { errors, isSubmitting, isDirty } = form.formState;
@@ -258,10 +276,12 @@ export function EditModelKeyDialog({
                 model_patterns: parseModelPatterns(values.model_patterns) ?? [],
                 route_group_ids: values.route_group_ids,
                 instance_id: values.instance_id,
-                budget_usd_daily: parseNonNegativeFloat(values.budget_usd_daily) ?? 0,
-                budget_usd_monthly: parseNonNegativeFloat(values.budget_usd_monthly) ?? 0,
+                budget_usd_daily:
+                  parseNonNegativeFloat(values.budget_usd_daily, MAX_BUDGET_USD_DAILY) ?? 0,
+                budget_usd_monthly:
+                  parseNonNegativeFloat(values.budget_usd_monthly, MAX_BUDGET_USD_MONTHLY) ?? 0,
                 budget_tokens_daily:
-                  parseNonNegativeInt(values.budget_tokens_daily, 1_000_000_000_000) ?? 0,
+                  parseNonNegativeInt(values.budget_tokens_daily, MAX_BUDGET_TOKENS_DAILY) ?? 0,
                 max_concurrency: parseNonNegativeInt(values.max_concurrency, 1000) ?? 0,
               });
               onClose();
@@ -324,7 +344,7 @@ export function EditModelKeyDialog({
               <FieldError errors={[errors.model_patterns]} />
             </Field>
             {availableRouteGroups.length > 0 ? (
-              <Field>
+              <Field data-invalid={Boolean(errors.route_group_ids)}>
                 <FieldLabel>{t("modelKeys:fields.routeGroups")}</FieldLabel>
                 <div className="flex max-h-32 flex-col gap-1.5 overflow-y-auto rounded-md border p-2">
                   {availableRouteGroups.map((g) => (
@@ -350,6 +370,7 @@ export function EditModelKeyDialog({
                   ))}
                 </div>
                 <FieldDescription>{t("modelKeys:routeGroupsHelp")}</FieldDescription>
+                <FieldError errors={[errors.route_group_ids]} />
               </Field>
             ) : null}
             {allowInstancePicker ? (

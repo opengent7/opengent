@@ -77,13 +77,27 @@ function defaultProtocols(p: GatewayProvider): Protocol[] {
 
 export const PRICE_RE = /^[0-9]{1,7}(\.[0-9]{1,10})?$/;
 const validPrice = (v: string) => PRICE_RE.test(v) && Number(v) <= 1_000_000;
-const PRICE_FIELDS = ["input", "output", "cache_read", "cache_write"] as const;
+const PRICE_FIELDS = ["input", "output", "cache_read", "cache_write", "cache_write_1h"] as const;
 const PRICE_LABEL = {
   input: "priceInput",
   output: "priceOutput",
   cache_read: "priceCacheRead",
   cache_write: "priceCacheWrite",
+  cache_write_1h: "priceCacheWrite1h",
 } as const;
+
+function sameModelPrice(a: ModelPrice | undefined, b: ModelPrice | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.currency === b.currency &&
+    a.input_per_mtok === b.input_per_mtok &&
+    a.output_per_mtok === b.output_per_mtok &&
+    (a.cache_read_per_mtok ?? "") === (b.cache_read_per_mtok ?? "") &&
+    (a.cache_write_per_mtok ?? "") === (b.cache_write_per_mtok ?? "") &&
+    (a.cache_write_1h_per_mtok ?? "") === (b.cache_write_1h_per_mtok ?? "")
+  );
+}
 
 export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: CatalogDialogProps) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
@@ -121,6 +135,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
       output: z.string().trim(),
       cache_read: z.string().trim(),
       cache_write: z.string().trim(),
+      cache_write_1h: z.string().trim(),
     })
     .superRefine((v, ctx) => {
       if (!v.price_enabled) return;
@@ -163,6 +178,7 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
       output: initial?.price?.output_per_mtok ?? "",
       cache_read: initial?.price?.cache_read_per_mtok ?? "",
       cache_write: initial?.price?.cache_write_per_mtok ?? "",
+      cache_write_1h: initial?.price?.cache_write_1h_per_mtok ?? "",
     },
   });
   const priceEnabled = useWatch({ control: form.control, name: "price_enabled" });
@@ -209,6 +225,9 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         form.setValue("output", res.price.output_per_mtok, { shouldDirty: true });
         form.setValue("cache_read", res.price.cache_read_per_mtok ?? "", { shouldDirty: true });
         form.setValue("cache_write", res.price.cache_write_per_mtok ?? "", { shouldDirty: true });
+        form.setValue("cache_write_1h", res.price.cache_write_1h_per_mtok ?? "", {
+          shouldDirty: true,
+        });
       }
       setLookupCaps({
         outputTokens: res.output_tokens,
@@ -228,11 +247,12 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
     mutationFn: (v: Values) => {
       const price: ModelPrice | undefined = v.price_enabled
         ? {
-            currency: "USD",
+            currency: initial?.price?.currency || "USD",
             input_per_mtok: v.input,
             output_per_mtok: v.output,
             ...(v.cache_read ? { cache_read_per_mtok: v.cache_read } : {}),
             ...(v.cache_write ? { cache_write_per_mtok: v.cache_write } : {}),
+            ...(v.cache_write_1h ? { cache_write_1h_per_mtok: v.cache_write_1h } : {}),
           }
         : undefined;
       const common = {
@@ -242,16 +262,23 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         enabled: v.enabled,
       };
       if (initial) {
+        const priceChanged = !sameModelPrice(price, initial.price);
         return api.modelGateway.updateModelCatalogEntry({
           headers: { "X-OpenGent-Tenant": tenant },
           path: { provider: provider.id, model: initial.id },
-          // 0 表示未知（清空上下文长度）；price 整体替换，关闭价格时用 clear_price 删除。
+          // 0 表示未知（清空上下文长度）；price 未改动时省略，避免误覆写已有价格；关闭价格时用 clear_price 删除。
           body: {
             ...common,
             backend_model: v.backend_model,
             ...(external ? { backend_route_ref: v.backend_route_ref } : {}),
             context_tokens: v.context_tokens ? Number(v.context_tokens) : 0,
-            ...(price ? { price } : initial.price ? { clear_price: true } : {}),
+            ...(priceChanged
+              ? price
+                ? { price }
+                : initial.price
+                  ? { clear_price: true }
+                  : {}
+              : {}),
           },
         });
       }

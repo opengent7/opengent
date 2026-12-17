@@ -55,6 +55,7 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 	prj1 := ids.New(ids.Project)
 	usr1 := ids.New(ids.User)
 	tgt1 := ids.New(ids.Target)
+	rtv1 := ids.New(ids.RuntimeVersion)
 	instA, instB := ids.New(ids.Instance), ids.New(ids.Instance)
 	plugID := ids.New(ids.ProviderPlugin)
 	apprID := ids.New(ids.PluginEvalApproval)
@@ -71,6 +72,10 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 			{`INSERT INTO users (id, email, name, status) VALUES ($1, 'a@t1.test', 'Admin', 'active')`, []any{usr1}},
 			{`INSERT INTO projects (id, tenant_id, slug, name, created_by) VALUES ($1, $2, 'proj-1', 'proj-1', $3)`, []any{prj1, tnt1, usr1}},
 			{`INSERT INTO execution_targets (id, tenant_id, name, type, created_by) VALUES ($1, $2, 'docker-1', 'docker', $3)`, []any{tgt1, tnt1, usr1}},
+			{`INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, status, is_default) VALUES ($1, '0.9.0', 'ghcr.io/opengent/runtime@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', '0.1.0', '0.9.0', 'published', true)`, []any{rtv1}},
+			{`INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level, data_class)
+			  VALUES ($1, $2, $3, $4, 'eval-a', 'running', $5, 'standard', 1000, 1073741824, 10737418240, $6, 'ghcr.io/opengent/runtime@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'standard', 'ephemeral'),
+			         ($7, $2, $3, $4, 'eval-b', 'running', $5, 'standard', 1000, 1073741824, 10737418240, $6, 'ghcr.io/opengent/runtime@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'standard', 'ephemeral')`, []any{instA, tnt1, prj1, usr1, tgt1, rtv1, instB}},
 			{`INSERT INTO model_gateway_provider_plugins (id, tenant_id, spec, package_name, resolved_version, package_digest, provider_id, status)
 			  VALUES ($1, $2, '@magpie-community/opencode-copilot-auth@0.2.0', '@magpie-community/opencode-copilot-auth', '0.2.0', $3, 'copilot', 'ready')`, []any{plugID, tnt1, digest}},
 			{`INSERT INTO plugin_eval_approvals (id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by)
@@ -171,10 +176,16 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatal("second concurrent trial on #31 route must be rejected by concurrency=1 cap")
 	}
 
-	// 5. Seed L5 llm_usage_events + llm_attempts: 1 real mTLS instance call AND 1 virtual_key call with same instance_id.
+	// 5. Seed ephemeral lease binding + L5 llm_usage_events + llm_attempts: 1 real mTLS instance call AND 1 virtual_key call with same instance_id.
 	// SummarizeInstanceLLMLedgerForEval MUST count ONLY caller_kind='instance' and exclude virtual_key!
 	now := time.Now().UTC()
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tnt1}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO ephemeral_instance_leases (id, tenant_id, instance_id, owner_kind, owner_ref_id, expires_at)
+			VALUES ($1, $2, $3, 'agent_eval', $4, $5)`,
+			ids.New(ids.EphemeralLease), tnt1, instA, trA.ID, now.Add(time.Hour)); err != nil {
+			return err
+		}
 		reqInst := ids.New(ids.ModelRequest)
 		reqVK := ids.New(ids.ModelRequest)
 		if _, err := tx.Exec(ctx, `
@@ -223,6 +234,15 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("ClaimTrial arm-b: %v", err)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tnt1}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO ephemeral_instance_leases (id, tenant_id, instance_id, owner_kind, owner_ref_id, expires_at)
+			VALUES ($1, $2, $3, 'agent_eval', $4, $5)`,
+			ids.New(ids.EphemeralLease), tnt1, instB, trB.ID, now.Add(time.Hour))
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	doneB, err := svc.CompleteTrial(ctx, CompleteTrialInput{
 		TenantID: tnt1, ProjectID: prj1, TrialID: trB.ID, ActorID: usr1,

@@ -38,7 +38,7 @@ export const lifecyclePoliciesQuery = (tenant: string) =>
 
 export const effectivePolicyQuery = (
   tenant: string,
-  scope: { project_id: string; target_id?: string; instance_class?: string },
+  scope: { project_id?: string; target_id?: string; instance_class?: string; instance_id?: string },
 ) =>
   queryOptions({
     queryKey: configKeys.effective(tenant, scope),

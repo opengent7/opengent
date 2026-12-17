@@ -82,7 +82,9 @@
     "responses": "OpenAI Responses URL",
     "responsesHelp": "For example Codex's base_url (put the key in OPENAI_API_KEY).",
     "chat": "OpenAI Chat Completions URL",
-    "chatHelp": "Base URL for OpenAI-compatible clients."
+    "chatHelp": "Base URL for OpenAI-compatible clients.",
+    "gemini": "Google Gemini API URL",
+    "geminiHelp": "Base URL for Google Gemini SDKs and REST clients (/m/gemini)."
   },
   "once": {
     "title": "Save your model API key",
@@ -99,6 +101,7 @@
     "name": "Use at most 100 characters.",
     "ttl": "Enter a whole number of days between 1 and {max}.",
     "patterns": "Use at most 20 patterns of up to 128 characters each, with balanced brackets.",
+    "routeGroupsMax": "Select at most {max} route groups.",
     "budget": "Enter a valid non-negative limit.",
     "concurrency": "Max concurrency must be a whole number between 1 and 1000."
   },

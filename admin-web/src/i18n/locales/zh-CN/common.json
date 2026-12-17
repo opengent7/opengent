@@ -131,7 +131,19 @@
         "member_image_choice_disabled": "租户策略禁止成员自选自定义镜像，请联系租户管理员。",
         "standard_image_choice_disabled": "租户策略要求使用指定的自定义镜像，不允许回退到标准镜像。",
         "member_version_choice_disabled": "租户策略禁止成员自行覆盖 Agent 版本，请联系租户管理员。",
-        "personal_token": "该接口不支持使用个人 API 令牌访问，请改用控制台会话或服务账号。"
+        "personal_token": "该接口不支持使用个人 API 令牌访问，请改用控制台会话或服务账号。",
+        "waiver_disabled": "平台或租户策略已关闭漏洞扫描豁免功能。",
+        "platform_entry_super_admin_only": "仅平台超级管理员可修改此平台接入入口配置。",
+        "relay_not_in_plan": "当前租户套餐未包含公网中继接入能力。",
+        "tenant_admin_required": "仅租户管理员可允许项目全员签发模型 API Key。"
+      },
+      "conflict": {
+        "revision_changed": "已发布的路由修订版本已变更，请刷新健康视图后重试。",
+        "gateway_instance_changed": "模型网关实例副本已切换，请刷新健康视图后重试。"
+      },
+      "invalidArgument": {
+        "custom_image_unsupported": "所选执行目标不支持运行自定义镜像。",
+        "driver_not_offered": "平台未开放该沙箱平台驱动。"
       },
       "invalidState": {
         "plugin_disabled": "该供应商插件当前已停用，请先启用后再操作。",
@@ -139,7 +151,25 @@
         "plugin_oauth_failed": "插件 OAuth 授权失败，请重新发起授权并核对授权码。",
         "plugin_apikey_failed": "插件 API Key 校验失败，请检查凭据与选项后重试。",
         "eval_capture_platform_disabled": "平台总闸门 allow_body_capture（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
-        "eval_capture_tenant_disabled": "本租户尚未开启 AgentEval 试炼加密正文留存开关，请先在「模型 → 网关设置」中启用。"
+        "eval_capture_tenant_disabled": "本租户尚未开启 AgentEval 试炼加密正文留存开关，请先在「模型 → 网关设置」中启用。",
+        "target_has_instances": "该执行目标上仍有未清除的实例，请先移除或清除实例后再操作。",
+        "eval_trials_reference": "该执行目标仍被评测（AgentEval）试炼记录引用，无法删除。",
+        "saas_not_allowed": "当前租户套餐不允许接入 SaaS 托管沙箱目标。",
+        "egress_mode_platform": "该目标已启用平台出站策略自动调和，无需手动重新应用。",
+        "egress_platform_unsupported": "当前沙箱平台驱动不支持平台托管出站策略。",
+        "record_backend_cost_disabled": "租户安全策略未开启上游后端成本记录开关。",
+        "relay_not_configured": "控制面尚未配置公网中继入口地址。",
+        "runtime_variants_unsupported": "所选 Runtime 版本不支持模块化 Provider 变体。",
+        "tenant_override_not_allowed": "平台策略不允许租户覆盖此 Agent CLI 来源。",
+        "version_not_verified": "该 Agent 版本须先通过验证后才能拉取制品。"
+      },
+      "unavailable": {
+        "outcome_unknown": "重置结果暂未确认，请刷新健康视图核对当前状态。",
+        "object_storage_disabled": "平台未配置对象存储，无法使用 Agent 制品能力。",
+        "previews_disabled": "平台未开启端口预览与 Web IDE 能力。"
+      },
+      "imageApprovalRequired": {
+        "build_before_approval_disabled": "当前策略要求镜像修订先经租户管理员审批通过后才能开始构建。"
       }
     },
     "unexpected": "页面出错了",

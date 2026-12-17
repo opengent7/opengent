@@ -24,6 +24,7 @@ import {
 import { tenantQuery } from "~/features/tenants/api";
 
 export type ContentRoutingValidationError =
+  | { kind: "emptyRule"; ruleName: string }
   | { kind: "charRange"; ruleName: string }
   | { kind: "decisionModel" };
 
@@ -32,6 +33,15 @@ export function validateContentRouting(
 ): ContentRoutingValidationError | null {
   if (!cr) return null;
   for (const r of cr.rules ?? []) {
+    const hasCondition =
+      r.has_tools !== undefined ||
+      r.has_images !== undefined ||
+      r.min_message_chars !== undefined ||
+      r.max_message_chars !== undefined ||
+      (r.keywords?.some((kw) => kw.trim() !== "") ?? false);
+    if (!hasCondition) {
+      return { kind: "emptyRule", ruleName: r.name || "rule" };
+    }
     if (
       r.min_message_chars !== undefined &&
       r.max_message_chars !== undefined &&

@@ -1,3 +1,4 @@
+import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Outlet, redirect } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -14,7 +15,7 @@ import {
   EmptyTitle,
 } from "~/components/ui/empty";
 import { Skeleton } from "~/components/ui/skeleton";
-import { hasAdminAccess, tenantAccess } from "~/features/access/permissions";
+import { can, hasAdminAccess, tenantAccess } from "~/features/access/permissions";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { recordTenantView } from "~/features/tenants/tenantView";
 import { detectLocale, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
@@ -23,15 +24,16 @@ import { useThemeStore } from "~/stores/theme";
 
 /** 跨租户与不存在的租户统一跳转无权访问页，不泄露租户存在性。 */
 export const Route = createFileRoute("/_app/t/$tenantSlug")({
-  beforeLoad: async ({ context, params }) => {
+  beforeLoad: async ({ context, params, location }) => {
     const slug = params.tenantSlug;
     const { queryClient, me } = context;
-    let tenant, projects;
+    let tenant;
+    let projects: components["schemas"]["Project"][] = [];
     try {
-      [tenant, projects] = await Promise.all([
-        queryClient.ensureQueryData(tenantQuery(slug)),
-        queryClient.ensureQueryData(tenantProjectsQuery(slug)),
-      ]);
+      tenant = await queryClient.ensureQueryData(tenantQuery(slug));
+      if (tenant.status !== "deleting" || me.user.is_super_admin) {
+        projects = await queryClient.ensureQueryData(tenantProjectsQuery(slug));
+      }
     } catch (err) {
       if (isApiError(err) && (err.status === 403 || err.status === 404)) {
         throw redirect({ to: "/no-access", search: { tenant: slug } });
@@ -45,6 +47,22 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
     );
     if (!access || !hasAdminAccess(access)) {
       throw redirect({ to: "/no-access", search: { tenant: slug } });
+    }
+    if (tenant.status === "deleting" && !me.user.is_super_admin) {
+      if (!can(access, "settings.view")) {
+        throw redirect({ to: "/no-access", search: { tenant: slug } });
+      }
+      const normalized = location.pathname.replace(/\/+$/, "");
+      if (
+        normalized !== `/t/${slug}/settings` &&
+        normalized !== `/t/${encodeURIComponent(slug)}/settings`
+      ) {
+        throw redirect({
+          to: "/t/$tenantSlug/settings",
+          params: { tenantSlug: slug },
+          replace: true,
+        });
+      }
     }
     // beforeLoad 保持纯读无副作用：绝不在异步加载中修改全局租户/时区或写审计，防止慢请求被取消后晚到污染当前租户。
     return { access, tenant };
@@ -91,7 +109,7 @@ function TenantRoutePending() {
 
 function TenantLayout() {
   const { access, tenant, me } = Route.useRouteContext();
-  const liveTenant = useQuery({ ...tenantQuery(tenant.slug), initialData: tenant });
+  const liveTenant = useQuery(tenantQuery(tenant.slug));
   const activeTenant = liveTenant.data ?? tenant;
   const setBrandColor = useThemeStore((s) => s.setBrandColor);
   const brandColor = activeTenant.branding.primary_color;

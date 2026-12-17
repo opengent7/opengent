@@ -325,14 +325,16 @@ func (s *CapabilityService) DiscoverMCPOAuth(ctx context.Context, mcpID string) 
 		res.ScopesSupported = []string{}
 	}
 	if s.audit != nil {
-		_ = s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
+		if err := s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
 			return s.audit.Record(ctx, q, audit.Entry{
 				Action:       "discoverMcpServerOAuth",
 				ResourceType: "mcp_server",
 				ResourceID:   mcpID,
 				Params:       map[string]any{"issuer_url": res.IssuerURL},
 			})
-		})
+		}); err != nil {
+			return MCPOAuthDiscoveryResult{}, err
+		}
 	}
 	return res, nil
 }
@@ -539,22 +541,28 @@ func exchangeOAuthToken(ctx context.Context, client *http.Client, tokenURL strin
 	return out, nil
 }
 
+// MCPOAuthCallbackRedirect identifies the Admin Web route to redirect to after an OAuth callback.
+type MCPOAuthCallbackRedirect struct {
+	TenantSlug string
+	ProjectID  string
+}
+
 // CompleteMCPOAuthCallback validates the single-use PKCE state AND browser-bound cookie nonce,
 // checks active tenant/membership & unchanged OAuth config, exchanges the authorization code,
 // and persists envelope-encrypted access/refresh tokens in mcp_oauth_tokens.
-func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, state, oauthErr, browserNonce string) (string, error) {
+func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, state, oauthErr, browserNonce string) (MCPOAuthCallbackRedirect, error) {
 	if s.oauthCallbackLimiter != nil {
 		if ok, retry := s.oauthCallbackLimiter.Allow("mcp-oauth:callback:ip:" + clientinfo.From(ctx).IP); !ok {
-			return "", rateLimited(retry)
+			return MCPOAuthCallbackRedirect{}, rateLimited(retry)
 		}
 	}
 	if strings.TrimSpace(state) == "" {
-		return "", errors.New("missing_state")
+		return MCPOAuthCallbackRedirect{}, errors.New("missing_state")
 	}
 
 	var (
 		st                sqlc.McpOauthState
-		tenantSlug        string
+		redir             MCPOAuthCallbackRedirect
 		oa                *domain.MCPRemoteOAuth
 		codeVerifier      string
 		configFingerprint string
@@ -574,9 +582,13 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		if err != nil {
 			return errors.New("tenant_not_found")
 		}
-		tenantSlug = t.Slug
+		redir.TenantSlug = t.Slug
 		if t.Status != "active" {
 			return errors.New("tenant_inactive")
+		}
+		r, mcpErr := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: st.TenantID, ID: st.McpServerID})
+		if mcpErr == nil && r.Scope == "project" {
+			redir.ProjectID = r.ProjectID
 		}
 		if strings.TrimSpace(oauthErr) != "" || strings.TrimSpace(code) == "" {
 			return errors.New("authorization_denied")
@@ -594,8 +606,7 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 				return errors.New("member_inactive")
 			}
 		}
-		r, err := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: st.TenantID, ID: st.McpServerID})
-		if err != nil {
+		if mcpErr != nil {
 			return errors.New("mcp_server_not_found")
 		}
 		var cfg domain.MCPConfig
@@ -650,7 +661,7 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		return nil
 	})
 	if err != nil {
-		return tenantSlug, err
+		return redir, err
 	}
 
 	form := url.Values{
@@ -665,18 +676,18 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 	}
 	tok, err := exchangeOAuthToken(ctx, s.oauthClient(), oa.TokenURL, form)
 	if err != nil {
-		return tenantSlug, errors.New("token_exchange_failed")
+		return redir, errors.New("token_exchange_failed")
 	}
 
 	accessEnc, err := sealMCPOAuthAccessToken(s.box, st.TenantID, st.McpServerID, st.UserID, tok.AccessToken, configFingerprint)
 	if err != nil {
-		return tenantSlug, errors.New("token_seal_failed")
+		return redir, errors.New("token_seal_failed")
 	}
 	var refreshEnc []byte
 	if tok.RefreshToken != "" {
 		refreshEnc, err = s.box.Seal([]byte(tok.RefreshToken), mcpOAuthTokenPurpose(st.TenantID, st.McpServerID, st.UserID, "refresh"))
 		if err != nil {
-			return tenantSlug, errors.New("token_seal_failed")
+			return redir, errors.New("token_seal_failed")
 		}
 	}
 	var expiresAt pgtype.Timestamptz
@@ -721,9 +732,9 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 		})
 	})
 	if err != nil {
-		return tenantSlug, errors.New("token_store_failed")
+		return redir, errors.New("token_store_failed")
 	}
-	return tenantSlug, nil
+	return redir, nil
 }
 
 // verifySharedMCPOAuthInitiator 在 OAuth 回调落地共享 Token 前复核发起管理员当前仍处于激活状态且仍持有对应范围的 canManage 权限。

@@ -2679,6 +2679,10 @@ class RuntimeFeature(_StrEnum):
     IDECODE_SERVER = "ide:code-server"
     AGENT_PACKAGES = "agent-packages"
     MANAGED_POLICY = "managed_policy"
+    RUN_VERIFY = "run_verify"
+    HERMETIC_EGRESS = "hermetic_egress"
+    PRE_PR_GATE = "pre_pr_gate"
+    PROVIDER_HOT_RELOAD = "provider_hot_reload"
 
 
 class RuntimeManifestSchema(_IntEnum):
@@ -7073,6 +7077,7 @@ class ModelGatewayEndpoints(_ExtraModel[Any]):
     anthropic: str
     chat: str
     responses: str
+    gemini: Unset | str = UNSET
 
 
 @define

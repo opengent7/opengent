@@ -25,7 +25,7 @@ func modelEndpointsDTO(e *service.ModelGatewayEndpoints) *gen.ModelGatewayEndpoi
 	if e == nil {
 		return nil
 	}
-	return &gen.ModelGatewayEndpoints{Anthropic: e.Anthropic, Chat: e.Chat, Responses: e.Responses}
+	return &gen.ModelGatewayEndpoints{Anthropic: e.Anthropic, Chat: e.Chat, Responses: e.Responses, Gemini: optStr(e.Gemini)}
 }
 
 func modelVirtualKeyListDTO(p *service.ModelVirtualKeyPage) gen.ModelVirtualKeyList {

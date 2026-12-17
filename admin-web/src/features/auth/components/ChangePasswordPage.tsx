@@ -22,7 +22,8 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { toast } from "~/components/ui/toast";
-import { meQuery } from "~/features/auth/api";
+import { apiTokenKeys } from "~/features/api-tokens/api";
+import { meKeys, meQuery } from "~/features/auth/api";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { signOutAndRedirect } from "~/features/auth/session";
 
@@ -83,8 +84,12 @@ export function ChangePasswordFormCard({
       await api.me.changeMyPassword({
         body: { current_password: v.current, new_password: v.next },
       });
-      // 重新读取当前用户：壳层的 beforeLoad 用缓存判断是否仍需改密。
-      await queryClient.fetchQuery({ ...meQuery(), staleTime: 0 });
+      // 重新读取当前用户：壳层的 beforeLoad 用缓存判断是否仍需改密；同时刷新被服务端吊销的其他会话与 API Token 列表。
+      const refreshed = await queryClient.fetchQuery({ ...meQuery(), staleTime: 0 });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: meKeys.sessions() }),
+        queryClient.invalidateQueries({ queryKey: apiTokenKeys.list(refreshed.user.id) }),
+      ]);
       toast.add({ title: t("auth:changePassword.success"), type: "success" });
       if (inShell) {
         form.reset();

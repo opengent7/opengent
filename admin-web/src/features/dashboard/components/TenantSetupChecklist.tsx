@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery, providersQuery } from "~/features/config/api";
-import { gatewayProvidersPageQuery, routeGroupsPageQuery } from "~/features/model-gateway/api";
+import { allRouteGroupsQuery, gatewayProvidersPageQuery } from "~/features/model-gateway/api";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
 type Target = components["schemas"]["Target"];
@@ -55,7 +55,7 @@ export function TenantSetupChecklist({
     enabled: canConfig && canGateway,
   });
   const routeGroups = useQuery({
-    ...routeGroupsPageQuery(tenant),
+    ...allRouteGroupsQuery(tenant),
     enabled: canConfig && canGateway,
   });
 
@@ -95,9 +95,7 @@ export function TenantSetupChecklist({
     (p) => p.status === "active" && p.member_count > 0,
   );
   const hasGatewayProvider = (gatewayProviders.data?.items ?? []).length > 0;
-  const hasPublishedRouteGroup = (routeGroups.data?.items ?? []).some(
-    (g) => g.status === "published",
-  );
+  const hasPublishedRouteGroup = (routeGroups.data ?? []).some((g) => g.status === "published");
   const hasModel = preferGateway
     ? hasPublishedRouteGroup
     : providers.data.items.length > 0 || hasPublishedRouteGroup;

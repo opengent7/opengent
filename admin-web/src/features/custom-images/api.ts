@@ -39,8 +39,20 @@ const IN_PROGRESS: ReadonlySet<BuildStatus> = new Set([
   "verifying",
 ]);
 
+const CANCELLABLE: ReadonlySet<BuildStatus> = new Set([
+  "queued",
+  "preparing",
+  "building",
+  "scanning",
+  "publishing",
+]);
+
 export function buildInProgress(status: BuildStatus): boolean {
   return IN_PROGRESS.has(status);
+}
+
+export function buildCancellable(status: BuildStatus): boolean {
+  return CANCELLABLE.has(status);
 }
 
 const BUILD_PAGE_SIZE = 20;
@@ -62,6 +74,7 @@ export const customImageKeys = {
   render: (tenant: string, specJSON: string) =>
     [...customImageKeys.all(tenant), "render", specJSON] as const,
   runtimes: (tenant: string) => [...customImageKeys.all(tenant), "runtimes"] as const,
+  allRuntimes: (tenant: string) => [...customImageKeys.all(tenant), "all-runtimes"] as const,
   scan: (tenant: string, buildId: string) =>
     [...customImageKeys.build(tenant, buildId), "scan"] as const,
   recentBuilds: (tenant: string, id: string) =>
@@ -143,6 +156,13 @@ export const buildRuntimesQuery = (tenant: string) =>
   queryOptions({
     queryKey: customImageKeys.runtimes(tenant),
     queryFn: async () => (await api.runtimes.list()).items.filter((r) => r.status === "published"),
+    staleTime: 60_000,
+  });
+
+export const allRuntimesQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: customImageKeys.allRuntimes(tenant),
+    queryFn: async () => (await api.runtimes.list()).items,
     staleTime: 60_000,
   });
 

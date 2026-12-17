@@ -106,7 +106,8 @@ it("shows an empty state and registers a new desktop release", async () => {
   await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
   await user.type(within(dialog).getByLabelText("文件名"), "OpenGent-1.4.0-arm64.dmg");
   await user.type(within(dialog).getByLabelText("文件大小（字节）"), "204800");
-  await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), "AAAA==");
+  const validSha512 = `${"A".repeat(86)}==`;
+  await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), validSha512);
   await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
 
   await waitFor(() =>
@@ -118,7 +119,7 @@ it("shows an empty state and registers a new desktop release", async () => {
         arch: "aarch64",
         sha256: "b".repeat(64),
         staging_percentage: 100,
-        files: [{ name: "OpenGent-1.4.0-arm64.dmg", size: 204800, sha512: "AAAA==" }],
+        files: [{ name: "OpenGent-1.4.0-arm64.dmg", size: 204800, sha512: validSha512 }],
       },
     }),
   );
@@ -152,4 +153,41 @@ it("blocks invalid policy SemVer and minimum > recommended with inline errors", 
   await user.click(stable.getByRole("button", { name: "保存" }));
   expect(await stable.findByText("最低版本不能高于推荐版本。")).toBeVisible();
   expect(update).not.toHaveBeenCalled();
+});
+
+it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDialog", async () => {
+  vi.spyOn(api.desktopReleases, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: [] });
+  const createSpy = vi.spyOn(api.desktopReleases, "create");
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(await screen.findByRole("button", { name: "登记版本" }));
+  const dialog = await screen.findByRole("dialog");
+  await user.type(within(dialog).getByLabelText("版本"), "1.5.0");
+  await user.type(within(dialog).getByLabelText("主安装包 SHA-256"), "b".repeat(64));
+  await user.type(within(dialog).getByLabelText("文件名"), "OpenGent-1.5.0.dmg");
+  await user.type(within(dialog).getByLabelText("文件大小（字节）"), "204800");
+  await user.type(within(dialog).getByLabelText("SHA-512（Base64）"), "AAAA==");
+  await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
+
+  expect(createSpy).not.toHaveBeenCalled();
+  expect(await within(dialog).findByText(/88 位 Base64/)).toBeVisible();
+
+  // Now fix SHA-512 and add a second file with a duplicate filename.
+  const validSha512 = `${"A".repeat(86)}==`;
+  const shaInput = within(dialog).getByLabelText("SHA-512（Base64）");
+  await user.clear(shaInput);
+  await user.type(shaInput, validSha512);
+  await user.click(within(dialog).getByRole("button", { name: "添加文件" }));
+  const nameInputs = within(dialog).getAllByLabelText("文件名");
+  const sizeInputs = within(dialog).getAllByLabelText("文件大小（字节）");
+  const shaInputs = within(dialog).getAllByLabelText("SHA-512（Base64）");
+  await user.type(nameInputs[1]!, "OpenGent-1.5.0.dmg");
+  await user.type(sizeInputs[1]!, "1024");
+  await user.type(shaInputs[1]!, validSha512);
+  await user.click(within(dialog).getByRole("button", { name: "登记版本" }));
+
+  expect(createSpy).not.toHaveBeenCalled();
+  expect((await within(dialog).findAllByText(/文件名不能重复/)).length).toBeGreaterThanOrEqual(1);
 });

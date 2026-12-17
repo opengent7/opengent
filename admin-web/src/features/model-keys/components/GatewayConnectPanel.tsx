@@ -52,12 +52,15 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
 
       {open ? (
         <CardContent className="flex flex-col gap-4 border-t pt-4">
-          <div className="grid gap-2.5 md:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-4">
             {(
               [
                 ["anthropic", t("endpoints.anthropic"), endpoints.anthropic],
                 ["responses", t("endpoints.responses"), endpoints.responses],
                 ["chat", t("endpoints.chat"), endpoints.chat],
+                ...(endpoints.gemini
+                  ? ([["gemini", t("endpoints.gemini"), endpoints.gemini]] as const)
+                  : []),
               ] as const
             ).map(([key, label, url]) => (
               <div

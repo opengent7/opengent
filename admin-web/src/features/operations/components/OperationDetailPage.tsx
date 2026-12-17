@@ -34,14 +34,11 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
   const canInstances = useCan("instances.view");
   const canProjects = useCan("projects.view");
   const canOperationsList = canInstances || canProjects;
-  const canUsers = useCan("users.view");
   const query = useQuery(operationQuery(tenant, operationId));
   const operation = query.data;
   const members = useMemberNames(
     tenant,
-    operation?.actor_type === "user" && canUsers && operation.requested_by
-      ? [operation.requested_by]
-      : [],
+    operation?.actor_type === "user" && operation.requested_by ? [operation.requested_by] : [],
   );
   const instanceLabel = operation?.instance_name || operation?.instance_id || "";
   const actorLabel = operation

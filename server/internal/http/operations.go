@@ -149,15 +149,60 @@ func auditResourceType(tag, operationID string) string {
 		return "instance"
 	case "GetOperation", "CancelOperation":
 		return "operation"
-	case "ListMyNotifications":
+	case "ListMyNotifications", "MarkNotificationRead", "MarkAllNotificationsRead":
 		return "notification"
-	case "ListTenantAgents", "UpdateTenantAgent":
+	case "CreateMyAPIToken", "RevokeMyAPIToken":
+		return "api_token"
+	case "CreateNativeAuthorization":
+		return "user"
+	case "ApproveSignupRequest", "RejectSignupRequest":
+		return "signup_request"
+	case "CreateRuntimeCliOverride", "DeleteRuntimeCliOverride", "BlockRuntimeCliOverride":
+		return "runtime_cli_override"
+	case "EnterTenantView", "SetMemberQuotaDefaults", "UpdateModelProviderSettings", "TestModelGatewayPiiMasking", "UpdateTenantAgentPackagePolicy":
+		return "tenant"
+	case "SetProjectQuota":
+		return "project"
+	case "SetMemberQuota":
+		return "user"
+	case "SetInstanceSecretBindings":
+		return "instance"
+	case "RevokeInvitation", "InviteTenantMember":
+		return "invitation"
+	case "UpdateTenantMember", "DisableTenantMember":
+		return "user"
+	case "CreateBreakGlassGrant", "CreateInstanceShare":
+		return "instance"
+	case "ListEvalSuites", "CreateEvalSuite", "GetEvalSuite", "SetEvalSuiteCapture":
+		return "eval_suite"
+	case "ListEvalRuns", "StartEvalRun", "GetEvalRun", "FinishEvalRun":
+		return "eval_run"
+	case "ClaimEvalTrial", "GetEvalTrial", "DriveEvalTrial", "CompleteEvalTrial", "ListEvalTrialPayloads":
+		return "eval_trial"
+	case "ListEvalRecordedFixtures", "CreateEvalRecordedFixture", "ApproveEvalRecordedFixture":
+		return "eval_recorded_fixture"
+	case "UpdatePlan":
+		return "plan"
+	case "CreateRuntime", "RegisterRuntimeFromImage", "SetDefaultRuntime", "PublishRuntime", "DeprecateRuntime", "BlockRuntime":
+		return "runtime_version"
+	case "VerifyRuntime":
+		return "runtime_verification"
+	case "CreateAgentVersion", "PublishAgentVersion", "DeprecateAgentVersion", "BlockAgentVersion", "VerifyAgentVersion", "FetchAgentArtifacts", "UploadAgentArtifact":
+		return "agent_version"
+	case "UpdateDesktopReleasePolicy":
+		return "desktop_channel_policy"
+	case "ListTenantAgents", "UpdateTenantAgent", "UpgradeTenantAgentInstances":
 		return "tenant_agent"
 	case "ListTenantProviders", "UpdateTenantProvider":
 		return "tenant_provider"
 	case "ListProviderRequests", "CreateProviderRequest", "ApproveProviderRequest", "RejectProviderRequest":
 		return "provider_enable_request"
-	case "GetPlatformProviderPolicy", "UpdatePlatformProviderPolicy":
+	case "UpdateSystemSettings":
+		return "system_settings"
+	case "GetPlatformProviderPolicy", "UpdatePlatformProviderPolicy",
+		"UpdateAgentPackageSettings", "UpdateImageBuildSettings", "UpdateInstanceLogSettings",
+		"UpdateModelGatewaySettings", "UpdateRelaySettings", "UpdateRuntimeRegistrationSettings",
+		"UpdateSandboxDriverSettings", "UpdateSandboxInstanceSettings", "UpdateSecretEnvSettings":
 		return "platform_settings"
 	case "GetCustomImageBuild", "CancelCustomImageBuild", "GetCustomImageBuildScan", "WaiveCustomImageBuildScan", "RescanCustomImageBuild", "GetCustomImageBuildLogs":
 		return "custom_image_build"

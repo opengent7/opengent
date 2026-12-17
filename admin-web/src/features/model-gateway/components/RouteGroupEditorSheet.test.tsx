@@ -177,8 +177,18 @@ describe("RouteGroupEditorSheet", () => {
       strategy: "weighted",
       content_routing: {
         rules: [
-          { name: "to-first", target_member_index: 0, target_member_ref: "mrm_1" },
-          { name: "to-second", target_member_index: 1, target_member_ref: "mrm_2" },
+          {
+            name: "to-first",
+            target_member_index: 0,
+            target_member_ref: "mrm_1",
+            has_tools: true,
+          },
+          {
+            name: "to-second",
+            target_member_index: 1,
+            target_member_ref: "mrm_2",
+            has_tools: true,
+          },
         ],
       },
     });
@@ -197,8 +207,31 @@ describe("RouteGroupEditorSheet", () => {
 
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0].body.content_routing).toEqual({
-      rules: [{ name: "to-second", target_member_index: 0, target_member_ref: "mrm_2" }],
+      rules: [
+        {
+          name: "to-second",
+          target_member_index: 0,
+          target_member_ref: "mrm_2",
+          has_tools: true,
+        },
+      ],
     });
+  });
+
+  it("blocks saving a content routing rule with zero conditions", async () => {
+    const user = userEvent.setup();
+    const { update } = setup({
+      ...GROUP,
+      content_routing: {
+        rules: [{ name: "empty-cond", target_member_index: 0, target_member_ref: "mrm_1" }],
+      },
+    });
+
+    await screen.findAllByText("基元律动");
+    await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
   it("closes an untouched group right away", async () => {
     const user = userEvent.setup();

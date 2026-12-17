@@ -50,6 +50,11 @@ export function InstanceAgentVersionsCard({
 
   if (instance.state === "purged") return null;
 
+  const canUpgradeState =
+    instance.state !== "deleting" &&
+    instance.state !== "reclaiming" &&
+    instance.state !== "archived";
+  const allowUpgrade = canManage && canUpgradeState;
   const agents: AgentOption[] = query.data?.agents ?? [];
   const upgradableCount = agents.filter((a) => a.upgrade_available).length;
   const resolvedMap = instance.resolved_agent_versions ?? {};
@@ -71,7 +76,7 @@ export function InstanceAgentVersionsCard({
           <CardTitle>{t("instances:agentVersions.title")}</CardTitle>
           <CardDescription>{t("instances:agentVersions.description")}</CardDescription>
         </div>
-        {canManage && upgradableCount > 0 ? (
+        {allowUpgrade && upgradableCount > 0 ? (
           <Button
             size="sm"
             variant="outline"
@@ -132,7 +137,7 @@ export function InstanceAgentVersionsCard({
                       ) : null}
                     </div>
                   </div>
-                  {canManage && a.upgrade_available ? (
+                  {allowUpgrade && a.upgrade_available ? (
                     <Button
                       size="sm"
                       variant="outline"

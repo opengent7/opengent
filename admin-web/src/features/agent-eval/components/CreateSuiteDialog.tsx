@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { SearchPicker, type SearchPickerOption } from "~/components/SearchPicker";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -29,6 +30,7 @@ import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { instanceSnapshotsQuery, instancesQuery } from "~/features/instances/api";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type CreateSuiteDialogProps = {
@@ -46,11 +48,17 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [seedKind, setSeedKind] = useState<EvalSuiteSeedKind>("git_ref");
-  const [snapshotInstanceId, setSnapshotInstanceId] = useState("");
+  const [snapshotInstance, setSnapshotInstance] = useState<SearchPickerOption | null>(null);
+  const [instanceSearch, setInstanceSearch] = useState("");
+  const debouncedInstanceSearch = useDebouncedValue(instanceSearch.trim(), 250);
+  const snapshotInstanceId = snapshotInstance?.value ?? "";
   const [seedRef, setSeedRef] = useState("");
   const [seedDigest, setSeedDigest] = useState("");
   const projectInstances = useQuery({
-    ...instancesQuery(tenant, { project: projectId || undefined }),
+    ...instancesQuery(tenant, {
+      project: projectId || undefined,
+      q: debouncedInstanceSearch || undefined,
+    }),
     enabled: seedKind === "fork_snapshot_ro" && Boolean(projectId),
     retry: false,
   });
@@ -149,7 +157,8 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
                 options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
                 onChange={(next) => {
                   setProjectId(next);
-                  setSnapshotInstanceId("");
+                  setSnapshotInstance(null);
+                  setInstanceSearch("");
                 }}
               />
               {fieldErrors.projectId ? <FieldError>{fieldErrors.projectId}</FieldError> : null}
@@ -203,25 +212,27 @@ export function CreateSuiteDialog({ tenant, defaultProjectId, onClose }: CreateS
             {seedKind === "fork_snapshot_ro" && projectId ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field>
-                  <FieldLabel>{t("agentEval:createSuite.snapshotInstance")}</FieldLabel>
-                  {(projectInstances.data?.items.length ?? 0) > 0 ? (
-                    <OptionSelect
-                      label={t("agentEval:createSuite.snapshotInstance")}
-                      value={snapshotInstanceId || undefined}
-                      placeholder={t("agentEval:createSuite.snapshotInstancePlaceholder")}
-                      options={(projectInstances.data?.items ?? []).map((inst) => ({
-                        value: inst.id,
-                        label: `${inst.name} (${inst.id})`,
-                      }))}
-                      onChange={(nextInst) => {
-                        setSnapshotInstanceId(nextInst);
-                      }}
-                    />
-                  ) : (
-                    <FieldDescription>
-                      {t("agentEval:createSuite.snapshotInstanceEmpty")}
-                    </FieldDescription>
-                  )}
+                  <FieldLabel htmlFor={`${id}-snapshot-inst`}>
+                    {t("agentEval:createSuite.snapshotInstance")}
+                  </FieldLabel>
+                  <SearchPicker
+                    id={`${id}-snapshot-inst`}
+                    label={t("agentEval:createSuite.snapshotInstance")}
+                    placeholder={t("agentEval:createSuite.snapshotInstancePlaceholder")}
+                    value={snapshotInstance}
+                    options={(projectInstances.data?.items ?? []).map((inst) => ({
+                      value: inst.id,
+                      label: `${inst.name} (${inst.id})`,
+                    }))}
+                    search={instanceSearch}
+                    onSearchChange={setInstanceSearch}
+                    onChange={(opt) => setSnapshotInstance(opt)}
+                    loading={projectInstances.isFetching}
+                    error={projectInstances.error}
+                    onRetry={() => void projectInstances.refetch()}
+                    truncated={Boolean(projectInstances.data?.next_page_token)}
+                    emptyText={t("agentEval:createSuite.snapshotInstanceEmpty")}
+                  />
                 </Field>
                 {snapshotInstanceId ? (
                   <Field>

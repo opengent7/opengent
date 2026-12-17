@@ -350,6 +350,10 @@ export function PolicyDialog({
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
+    if (regexList.length > 8 || regexList.some((re) => re.length > 256 || hasControlChars(re))) {
+      setClientErr(t("modelGateway:policies.dialog.validationPromptRegexes"));
+      return;
+    }
     if (regexList.length > 0) conditions.prompt_regexes = regexList;
 
     const actions: GatewayPolicyActions = {};
@@ -372,13 +376,14 @@ export function PolicyDialog({
       if (preferProviderIds.length > 0) actions.prefer_provider_ids = preferProviderIds;
       if (requirePii) actions.require_pii_redaction = true;
       if (sysPromptMode !== "") {
-        if (sysPromptContent.trim() === "") {
+        const trimmedSysPrompt = sysPromptContent.trim();
+        if (trimmedSysPrompt === "" || trimmedSysPrompt.length > 8192) {
           setClientErr(t("modelGateway:policies.dialog.validationSystemPromptContent"));
           return;
         }
         actions.inject_system_prompt = {
           mode: sysPromptMode,
-          content: sysPromptContent.trim(),
+          content: trimmedSysPrompt,
         };
       }
       if (

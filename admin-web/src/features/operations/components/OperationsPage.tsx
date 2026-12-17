@@ -39,7 +39,6 @@ export function OperationsPage({ tenant, search, onSearchChange }: OperationsPag
   const { formatDateTime } = useTimeZoneFormats();
   const access = useCurrentAccess();
   const canAllInstances = useCan("instances.view");
-  const canUsers = useCan("users.view");
   const projects = useQuery(tenantProjectsQuery(tenant));
   const visibleProjects = (projects.data ?? []).filter(
     (p) => canAllInstances || (access?.managedProjectIds.includes(p.id) ?? false),
@@ -53,11 +52,9 @@ export function OperationsPage({ tenant, search, onSearchChange }: OperationsPag
   const items = query.data?.items;
   const members = useMemberNames(
     tenant,
-    canUsers
-      ? (items ?? [])
-          .filter((op) => op.actor_type !== "system" && op.requested_by)
-          .map((op) => op.requested_by!)
-      : [],
+    (items ?? [])
+      .filter((op) => op.actor_type !== "system" && op.requested_by)
+      .map((op) => op.requested_by!),
   );
   const set = (patch: Partial<OperationSearch>) =>
     onSearchChange({ ...search, ...patch, cursor: undefined });

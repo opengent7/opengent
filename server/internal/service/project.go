@@ -80,7 +80,10 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			for _, r := range listed {
 				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
 					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, ModelGatewayDefaults: r.ModelGatewayDefaults, CreatedAt: r.CreatedAt,
+					Status: r.Status, DefaultCustomImageID: r.DefaultCustomImageID,
+					MemberImageChoice: r.MemberImageChoice, StandardImageChoice: r.StandardImageChoice,
+					ModelGatewayDefaults: r.ModelGatewayDefaults, ModelKeyIssuers: r.ModelKeyIssuers,
+					CreatedAt: r.CreatedAt,
 				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
 			}
 		} else {
@@ -91,7 +94,10 @@ func (s *ProjectService) List(ctx context.Context, pageSize int, pageToken strin
 			for _, r := range listed {
 				rows = append(rows, ProjectListItem{Project: newProjectView(sqlc.Project{
 					ID: r.ID, TenantID: r.TenantID, Name: r.Name, Slug: r.Slug, Description: r.Description,
-					Status: r.Status, ModelGatewayDefaults: r.ModelGatewayDefaults, CreatedAt: r.CreatedAt,
+					Status: r.Status, DefaultCustomImageID: r.DefaultCustomImageID,
+					MemberImageChoice: r.MemberImageChoice, StandardImageChoice: r.StandardImageChoice,
+					ModelGatewayDefaults: r.ModelGatewayDefaults, ModelKeyIssuers: r.ModelKeyIssuers,
+					CreatedAt: r.CreatedAt,
 				}), MemberCount: r.MemberCount, InstanceCount: r.InstanceCount})
 			}
 		}

@@ -98,10 +98,13 @@ export function InstanceClassDialog({
       path: ["sandbox_level"],
       message: t("config:classes.validation.sshStandard"),
     })
-    .refine((v) => !v.default || v.allowed_project_ids.length === 0, {
-      path: ["default"],
-      message: t("config:classes.validation.defaultAllProjects"),
-    });
+    .refine(
+      (v) => !(Boolean(initial?.default) || v.default) || v.allowed_project_ids.length === 0,
+      {
+        path: ["default"],
+        message: t("config:classes.validation.defaultAllProjects"),
+      },
+    );
   type Values = z.infer<typeof schema>;
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -369,12 +372,16 @@ export function InstanceClassDialog({
                   <Switch
                     id="class-default"
                     checked={field.value}
+                    disabled={Boolean(initial?.default)}
                     onCheckedChange={field.onChange}
                   />
                 )}
               />
               <FieldLabel htmlFor="class-default">{t("config:classes.fields.default")}</FieldLabel>
             </Field>
+            {initial?.default ? (
+              <FieldDescription>{t("config:classes.defaultLockedHelp")}</FieldDescription>
+            ) : null}
             <FieldError errors={[errors.default]} />
             <DialogFooter>
               <Button

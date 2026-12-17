@@ -34,7 +34,15 @@ export const providerRequestKeys = {
     tenant: string,
     filter: { status?: components["schemas"]["ProviderRequestStatus"]; project_id?: string },
     cursor?: string,
-  ) => [...providerRequestKeys.all(tenant), "list", filter, cursor ?? ""] as const,
+    includeTotal?: boolean,
+  ) =>
+    [
+      ...providerRequestKeys.all(tenant),
+      "list",
+      filter,
+      cursor ?? "",
+      Boolean(includeTotal),
+    ] as const,
 };
 
 export const providerRequestsQuery = (
@@ -47,7 +55,7 @@ export const providerRequestsQuery = (
     ...(opts?.project_id ? { project_id: opts.project_id } : {}),
   };
   return queryOptions({
-    queryKey: providerRequestKeys.list(tenant, filter, opts?.cursor),
+    queryKey: providerRequestKeys.list(tenant, filter, opts?.cursor, opts?.include_total),
     queryFn: () =>
       api.providers.listRequests({
         headers: { "X-OpenGent-Tenant": tenant },

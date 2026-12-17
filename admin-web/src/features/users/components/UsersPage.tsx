@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
   MailIcon,
@@ -118,6 +118,7 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["users", "common"]);
   const queryClient = useQueryClient();
+  const router = useRouter({ warn: false });
   const me = useMe();
   const searchFilter = useSyncedDebouncedFilter(q, (next) =>
     onSearchChange({ q: next, cursor: undefined }),
@@ -139,9 +140,10 @@ function MembersTable({ tenant, q, cursor, onSearchChange, onInvite }: MembersTa
       }),
     invalidate: [userKeys.members(tenant)],
     success: t("users:updated"),
-    onSuccess: (_, v) => {
+    onSuccess: async (_, v) => {
       if (v.user === me.user.id) {
-        void queryClient.invalidateQueries({ queryKey: meKeys.me() });
+        await queryClient.invalidateQueries({ queryKey: meKeys.me() });
+        await router?.invalidate();
       }
     },
   });

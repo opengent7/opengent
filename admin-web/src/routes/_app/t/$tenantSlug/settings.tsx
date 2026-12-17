@@ -12,6 +12,9 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/settings")({
   search: { middlewares: [stripSearchParams({ tab: "general" as const })] },
   beforeLoad: (ctx) => {
     requireCan("settings.view")(ctx);
+    if (ctx.context.tenant.status === "deleting" && !ctx.context.me.user.is_super_admin) {
+      return;
+    }
     const { tab } = ctx.search;
     if (tab === "images") {
       throw redirect({

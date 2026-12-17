@@ -124,4 +124,33 @@ describe("OtlpExportersCard", () => {
       });
     });
   });
+
+  it("blocks saving an endpoint origin change until stored headers are replaced or cleared", async () => {
+    const exporterWithHeaders: OtlpExporter = {
+      ...EXPORTER_A,
+      header_names: ["Authorization"],
+    };
+    vi.spyOn(api.tenants, "listOtlpExporters").mockResolvedValue({ items: [exporterWithHeaders] });
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_a",
+      slug: "tenant-a",
+      name: "Tenant A",
+      status: "active",
+      security_policy: {},
+    } as never);
+    const updateSpy = vi.spyOn(api.tenants, "updateOtlpExporter");
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<OtlpExportersCard tenant="tenant-a" />);
+    expect(await screen.findByText("Tenant A Collector")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
+    const endpoint = await screen.findByLabelText(i18n.t("settings:otlp.endpoint"));
+    await user.clear(endpoint);
+    await user.type(endpoint, "https://new-collector.example.org/v1");
+
+    expect(await screen.findByText(i18n.t("settings:otlp.originChangeNotice"))).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
 });

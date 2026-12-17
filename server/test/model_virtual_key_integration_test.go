@@ -199,7 +199,7 @@ func TestModelVirtualKeys(t *testing.T) {
 	}
 	r = models(w.memberA, w.p1, h)
 	expect(t, r, http.StatusOK, "")
-	if items := r.body["items"].([]any); len(items) != 3 || items[0].(map[string]any)["protocol"] != "anthropic" || items[0].(map[string]any)["slug"] != "claude-vk" {
+	if items := r.body["items"].([]any); len(items) != 4 || items[0].(map[string]any)["protocol"] != "anthropic" || items[0].(map[string]any)["slug"] != "claude-vk" {
 		t.Fatalf("p1 models: %v", r.body)
 	}
 	if r = models(w.memberA, w.p2, h); r.status != http.StatusOK || len(r.body["items"].([]any)) != 0 {

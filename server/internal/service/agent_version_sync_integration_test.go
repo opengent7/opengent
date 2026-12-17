@@ -54,7 +54,7 @@ func (c *mutableClock) Now() time.Time { return c.now }
 func TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration(t *testing.T) {
 	ctx := t.Context()
 	db := openRuntimeRegistrationTestStore(t)
-	clk := &mutableClock{now: time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)}
+	clk := &mutableClock{now: time.Now().UTC()}
 	rec := audit.NewRecorder(clk)
 	cat := NewCatalogService(db, rec, clk)
 

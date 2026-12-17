@@ -226,6 +226,7 @@
     }
   },
   "backendCosts": {
+    "timezone": "统计时区：UTC · 日期包含起止两端，保留最近 30 天。",
     "description": "外部后端上报、已同步的实际费用（{from} 至 {to}，UTC；只保留 30 天）。只有租户管理员看得到，不分摊到成员；每条记录对应请求的目录估算在这里标为已冲销，账本与其他报表中的估算不变。",
     "rangeClamped": "后端费用仅保留最近 {days} 天（UTC），当前显示 {from} 至 {to}。",
     "rangeOutOfRetention": "所选日期范围完全超出最近 {days} 天（UTC，{oldest} 至 {today}）的保留窗口。请选择该窗口内的日期以查看后端费用。",

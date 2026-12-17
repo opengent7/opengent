@@ -19,9 +19,13 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { formatRelative } from "~/lib/format";
 
-type ImageInstancesTabProps = { tenant: string; image: CustomImage };
+type ImageInstancesTabProps = {
+  tenant: string;
+  image: CustomImage;
+  canViewBuilds?: boolean;
+};
 
-export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
+export function ImageInstancesTab({ tenant, image, canViewBuilds = true }: ImageInstancesTabProps) {
   const { t } = useTranslation(["customImages", "instances"]);
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(imageInstancesQuery(tenant, image.id, cursor));
@@ -71,7 +75,14 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
     {
       id: "build",
       header: t("customImages:fields.build"),
-      cell: ({ row }) => <UsageCell tenant={tenant} image={image} instance={row.original} />,
+      cell: ({ row }) => (
+        <UsageCell
+          tenant={tenant}
+          image={image}
+          instance={row.original}
+          canViewBuilds={canViewBuilds}
+        />
+      ),
     },
     {
       id: "lastActive",
@@ -97,22 +108,31 @@ export function ImageInstancesTab({ tenant, image }: ImageInstancesTabProps) {
   );
 }
 
-type UsageCellProps = { tenant: string; image: CustomImage; instance: Instance };
+type UsageCellProps = {
+  tenant: string;
+  image: CustomImage;
+  instance: Instance;
+  canViewBuilds: boolean;
+};
 
-function UsageCell({ tenant, image, instance }: UsageCellProps) {
+function UsageCell({ tenant, image, instance, canViewBuilds }: UsageCellProps) {
   const { t } = useTranslation("customImages");
   const pending = pendingImageId(instance);
   const using = instance.custom_image_id === image.id;
   return (
     <span className="flex flex-wrap items-center gap-2">
       {using && instance.custom_image_build_id ? (
-        <Link
-          to="/t/$tenantSlug/config/custom-images/builds/$buildId"
-          params={{ tenantSlug: tenant, buildId: instance.custom_image_build_id }}
-          className="font-mono hover:underline"
-        >
-          {instance.custom_image_build_id}
-        </Link>
+        canViewBuilds ? (
+          <Link
+            to="/t/$tenantSlug/config/custom-images/builds/$buildId"
+            params={{ tenantSlug: tenant, buildId: instance.custom_image_build_id }}
+            className="font-mono hover:underline"
+          >
+            {instance.custom_image_build_id}
+          </Link>
+        ) : (
+          <span className="font-mono text-muted-foreground">{instance.custom_image_build_id}</span>
+        )
       ) : null}
       {!using && pending === image.id ? (
         <Badge variant="secondary">{t("instances.switchingTo")}</Badge>

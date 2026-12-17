@@ -82,7 +82,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
   const nodes = useQuery({
     ...nodesQuery(tenant, targetId),
-    enabled: query.data !== undefined && !readOnly,
+    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox",
   });
   const [addNode, setAddNode] = useState(false);
   const tabs: readonly AnyTargetTab[] = managePool ? POOL_TARGET_TABS : TARGET_TABS;
@@ -407,10 +407,21 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
       <Card className="ring-destructive/40">
         <CardHeader>
           <CardTitle>{t("machines:delete.title")}</CardTitle>
-          {hasNodes ? <CardDescription>{t("machines:delete.hasNodes")}</CardDescription> : null}
+          {hasNodes ? (
+            <CardDescription>{t("machines:delete.hasNodes")}</CardDescription>
+          ) : target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0 ? (
+            <CardDescription>{t("machines:delete.hasInstances")}</CardDescription>
+          ) : null}
         </CardHeader>
         <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
-          <Button variant="destructive" disabled={hasNodes} onClick={() => setDeleting(true)}>
+          <Button
+            variant="destructive"
+            disabled={
+              hasNodes ||
+              (target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0)
+            }
+            onClick={() => setDeleting(true)}
+          >
             {t("machines:delete.action")}
           </Button>
         </CardFooter>

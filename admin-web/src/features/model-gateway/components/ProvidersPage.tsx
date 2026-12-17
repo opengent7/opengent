@@ -196,6 +196,7 @@ function ProvidersTable({
             p.chat_base_url,
             p.responses_base_url,
             p.anthropic_base_url,
+            p.gemini_base_url,
             p.upstream_base_url,
             p.inference_base_url,
           ]
@@ -431,11 +432,13 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
         : provider.chat_base_url ||
           provider.responses_base_url ||
           provider.anthropic_base_url ||
+          provider.gemini_base_url ||
           provider.upstream_base_url;
     const protoBadges = [
       provider.chat_base_url ? "OpenAI" : null,
       provider.responses_base_url ? "Responses" : null,
       provider.anthropic_base_url ? "Anthropic" : null,
+      provider.gemini_base_url ? "Gemini" : null,
     ].filter((x): x is string => x !== null);
     return (
       <div className="flex flex-col gap-0.5">

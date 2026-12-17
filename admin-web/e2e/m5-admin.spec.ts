@@ -30,11 +30,13 @@ for (const [id, name, state] of [
     if (state === "running") {
       await expect(page.getByText(`${name} 的 Runtime 已升级`, { exact: true })).toBeVisible();
       await expect(page.getByText("0.4.0", { exact: true })).toBeVisible();
+      // 0.3.0 仍处于已发布状态，运行中实例完成后仍可切换到其他已发布版本。
+      await expect(page.getByRole("button", { name: "升级 Runtime" })).toBeVisible();
     } else {
       await expect(page.getByText("将在下次启动时生效", { exact: true })).toBeVisible();
       await expect(page.getByText("待生效：0.4.0", { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "升级 Runtime" })).toHaveCount(0);
     }
-    await expect(page.getByRole("button", { name: "升级 Runtime" })).toHaveCount(0);
   });
 }
 
@@ -175,7 +177,11 @@ test("delete requires exact slug and reason then removes tenant access", async (
   await expect
     .poll(() => api.writes.find((w) => w.key === "POST /tenants/acme:delete")?.body)
     .toEqual({ confirm_slug: "acme", reason: "Workspace retired" });
-  await expect(page).toHaveURL(/no-access/);
+  // 宽限期内租户管理员保留只读恢复入口（settings），其余租户页均被重定向回 settings。
+  await expect(page).toHaveURL(/\/t\/acme\/settings$/);
+  await expect(page.getByRole("button", { name: "撤销删除", exact: true })).toBeVisible();
+  await page.goto("./t/acme");
+  await expect(page).toHaveURL(/\/t\/acme\/settings$/);
 });
 
 test("super admin can see deletion deadline and restore tenant", async ({ page }) => {

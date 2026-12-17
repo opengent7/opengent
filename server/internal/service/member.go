@@ -320,7 +320,7 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 		}); err != nil {
 			return err
 		}
-		out = &TenantMember{UserID: userID, Email: m.Email, Name: m.Name, Role: role, Status: status, JoinedAt: m.CreatedAt.Time}
+		out = &TenantMember{UserID: userID, Email: m.Email, Name: m.Name, Role: role, Status: status, LastLoginAt: timePtr(m.LastLoginAt), JoinedAt: m.CreatedAt.Time}
 		stopped, keys := 0, 0
 		if status == "disabled" && m.Status != "disabled" {
 			if stopped, err = s.stops.RequestStop(ctx, q, tx, lifecycle.StopFilter{TenantID: sc.TenantID, OwnerID: userID},

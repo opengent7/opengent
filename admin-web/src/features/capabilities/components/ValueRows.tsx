@@ -168,7 +168,9 @@ export function ValueRows({
                     {placeholder
                       ? t("capabilities:mcp.credentialPlaceholderBlocked")
                       : severity === "block"
-                        ? t("capabilities:mcp.credentialHeaderBlocked")
+                        ? fieldKind === "env"
+                          ? t("capabilities:mcp.credentialEnvBlocked")
+                          : t("capabilities:mcp.credentialHeaderBlocked")
                         : t("capabilities:mcp.credentialWarn")}
                   </span>
                 </span>

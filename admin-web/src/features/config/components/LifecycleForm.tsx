@@ -21,6 +21,8 @@ type LifecycleFormProps = {
   onChange: (settings: LifecycleSettings, valid: boolean) => void;
   fields?: LifecycleField[];
   inherited?: Partial<Record<LifecycleField, unknown>>;
+  boundedByInherited?: boolean;
+  disabled?: boolean;
 };
 
 export function LifecycleForm({
@@ -29,14 +31,17 @@ export function LifecycleForm({
   onChange,
   fields,
   inherited,
+  boundedByInherited = false,
+  disabled = false,
 }: LifecycleFormProps) {
   const { t } = useTranslation("config");
   const [daysText, setDaysText] = useState((value.reclaim_notice_days ?? []).join(", "));
   const shown = LIFECYCLE_FIELDS.filter((f) => !fields || fields.includes(f.key));
+  const bounds = boundedByInherited ? inherited : undefined;
 
   const emit = (next: LifecycleSettings) => {
     const valid = shown.every(
-      (f) => next[f.key] === undefined || fieldError(f, next[f.key]) === null,
+      (f) => next[f.key] === undefined || fieldError(f, next[f.key], bounds) === null,
     );
     onChange(next, valid);
   };
@@ -64,13 +69,20 @@ export function LifecycleForm({
       {shown.map((f) => {
         const isSet = value[f.key] !== undefined;
         const id = `${idPrefix}-${f.key}`;
-        const err = isSet ? fieldError(f, value[f.key]) : null;
+        const err = isSet ? fieldError(f, value[f.key], bounds) : null;
+        const upperLimit =
+          boundedByInherited && typeof inherited?.[f.key] === "number"
+            ? (inherited[f.key] as number)
+            : undefined;
+        const neverBlockedByUpper =
+          f.key === "idle_timeout_minutes" && upperLimit !== undefined && upperLimit > 0;
         return (
           <div key={f.key} className="grid gap-3 py-3 sm:grid-cols-[1fr_16rem] sm:items-center">
             <Field orientation="horizontal">
               <Checkbox
                 id={`${id}-override`}
                 checked={isSet}
+                disabled={disabled}
                 aria-label={t("lifecycle.override", { field: t(`lifecycle.fields.${f.key}`) })}
                 onCheckedChange={(c) => {
                   if (!c) return set(f.key, undefined);
@@ -87,18 +99,25 @@ export function LifecycleForm({
             {!isSet ? (
               <span className="text-xs text-muted-foreground">{inheritedText(f.key)}</span>
             ) : f.kind === "bool" ? (
-              <Field orientation="horizontal">
-                <Switch
-                  id={id}
-                  checked={Boolean(value[f.key])}
-                  onCheckedChange={(c) => set(f.key, c)}
-                  aria-label={t(`lifecycle.fields.${f.key}`)}
-                />
+              <Field data-invalid={err !== null}>
+                <div className="flex items-center">
+                  <Switch
+                    id={id}
+                    disabled={disabled}
+                    checked={Boolean(value[f.key])}
+                    onCheckedChange={(c) => set(f.key, c)}
+                    aria-label={t(`lifecycle.fields.${f.key}`)}
+                  />
+                </div>
+                {err === "aboveUpper" ? (
+                  <FieldError>{t("lifecycle.aboveUpperBool")}</FieldError>
+                ) : null}
               </Field>
             ) : f.kind === "days" ? (
               <Field data-invalid={err !== null}>
                 <Input
                   id={id}
+                  disabled={disabled}
                   aria-label={t(`lifecycle.fields.${f.key}`)}
                   value={daysText}
                   placeholder="7, 1"
@@ -116,7 +135,9 @@ export function LifecycleForm({
                     id={id}
                     type="number"
                     aria-label={t(`lifecycle.fields.${f.key}`)}
-                    disabled={(f.kind === "idle" || f.kind === "off") && value[f.key] === 0}
+                    disabled={
+                      disabled || ((f.kind === "idle" || f.kind === "off") && value[f.key] === 0)
+                    }
                     value={Number.isNaN(value[f.key]) ? "" : String(value[f.key])}
                     onChange={(e) =>
                       set(f.key, e.target.value === "" ? Number.NaN : Number(e.target.value))
@@ -126,8 +147,14 @@ export function LifecycleForm({
                     <Field orientation="horizontal" className="w-auto shrink-0">
                       <Switch
                         id={`${id}-never`}
+                        disabled={disabled || (neverBlockedByUpper && value[f.key] !== 0)}
                         checked={value[f.key] === 0}
-                        onCheckedChange={(c) => set(f.key, c ? 0 : 120)}
+                        onCheckedChange={(c) =>
+                          set(
+                            f.key,
+                            c ? 0 : upperLimit && upperLimit > 0 ? Math.min(120, upperLimit) : 120,
+                          )
+                        }
                       />
                       <FieldLabel htmlFor={`${id}-never`} className="font-normal">
                         {t("lifecycle.never")}
@@ -137,6 +164,7 @@ export function LifecycleForm({
                     <Field orientation="horizontal" className="w-auto shrink-0">
                       <Switch
                         id={`${id}-off`}
+                        disabled={disabled}
                         checked={value[f.key] === 0}
                         onCheckedChange={(c) => set(f.key, c ? 0 : 24)}
                       />
@@ -146,7 +174,13 @@ export function LifecycleForm({
                     </Field>
                   ) : null}
                 </div>
-                {err ? (
+                {err === "aboveUpper" ? (
+                  <FieldError>
+                    {value[f.key] === 0
+                      ? t("lifecycle.aboveUpperNever", { max: upperLimit })
+                      : t("lifecycle.aboveUpper", { max: upperLimit })}
+                  </FieldError>
+                ) : err ? (
                   <FieldError>{t("lifecycle.range", { min: f.min, max: f.max })}</FieldError>
                 ) : null}
               </Field>

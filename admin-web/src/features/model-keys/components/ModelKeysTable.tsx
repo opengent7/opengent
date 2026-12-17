@@ -284,7 +284,8 @@ export function ModelKeysTable({
                   {t("common:actions.edit")}
                 </Button>
               ) : null}
-              {onRotate && row.original.status === "active" ? (
+              {onRotate &&
+              (row.original.status === "active" || row.original.status === "expired") ? (
                 <Button variant="ghost" size="sm" onClick={() => onRotate(row.original)}>
                   {t("modelKeys:rotate.action")}
                 </Button>

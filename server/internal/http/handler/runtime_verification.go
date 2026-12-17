@@ -21,7 +21,7 @@ func (a *API) ListRuntimeVerifications(ctx context.Context, req gen.ListRuntimeV
 	if err != nil {
 		return nil, err
 	}
-	return gen.ListRuntimeVerifications200JSONResponse{Items: mapSlice(page.Items, runtimeVerificationDTO), NextPageToken: &page.NextPageToken}, nil
+	return gen.ListRuntimeVerifications200JSONResponse{Items: mapSlice(page.Items, runtimeVerificationDTO), NextPageToken: optStr(page.NextPageToken)}, nil
 }
 
 func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerification {
@@ -31,11 +31,9 @@ func runtimeVerificationDTO(v service.RuntimeVerificationView) gen.RuntimeVerifi
 		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, FinishedAt: v.FinishedAt,
 		Report: gen.RuntimeVerificationReport{StartedAt: v.Report.StartedAt, DurationMs: v.Report.DurationMS},
 	}
-	if v.Report.Checks != nil {
-		out.Report.Checks = make([]gen.RuntimeVerificationCheck, len(v.Report.Checks))
-		for i, c := range v.Report.Checks {
-			out.Report.Checks[i] = gen.RuntimeVerificationCheck{Name: c.Name, Status: gen.RuntimeVerificationCheckStatus(c.Status), Detail: c.Detail}
-		}
+	out.Report.Checks = make([]gen.RuntimeVerificationCheck, len(v.Report.Checks))
+	for i, c := range v.Report.Checks {
+		out.Report.Checks[i] = gen.RuntimeVerificationCheck{Name: c.Name, Status: gen.RuntimeVerificationCheckStatus(c.Status), Detail: c.Detail}
 	}
 	if v.Report.Coverage != nil {
 		out.Report.Coverage = &gen.RuntimeVerificationCoverage{

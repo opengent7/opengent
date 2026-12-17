@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -56,7 +57,7 @@ func (s *CatalogService) PreviewAgentVersionResolution(ctx context.Context, ref 
 	}
 
 	var out AgentVersionResolutionPreview
-	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		a, err := agentByRef(ctx, q, ref)
 		if err != nil {
 			return err
@@ -161,6 +162,25 @@ func (s *CatalogService) PreviewAgentVersionResolution(ctx context.Context, ref 
 			DefaultStable:   resolveOne("stable", "", ""),
 			DefaultBeta:     resolveOne("beta", "", ""),
 			Tenants:         tenants,
+		}
+		if s.audit != nil {
+			params := map[string]any{
+				"agent_key":    a.Key,
+				"tenant_count": len(tenants),
+			}
+			if rangeOverride != nil {
+				params["range"] = strings.TrimSpace(*rangeOverride)
+			}
+			if channelFilter != "" {
+				params["channel"] = channelFilter
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				ActorRole:    "super_admin",
+				Action:       "previewAgentVersionResolution",
+				ResourceType: "agent",
+				ResourceID:   a.ID,
+				Params:       params,
+			})
 		}
 		return nil
 	})

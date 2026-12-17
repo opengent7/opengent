@@ -21,6 +21,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { meKeys } from "~/features/auth/api";
 import { platformKeys, plansQuery, systemSettingsQuery } from "~/features/platform/api";
 import { suggestSlug } from "~/features/projects/slug";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -47,6 +48,9 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const timeZoneOptions = useTimeZoneOptions(TIME_ZONES);
   const effectiveLocale = locale ?? settings.data?.default_locale ?? "zh-CN";
   const effectiveZone = zone ?? settings.data?.default_timezone ?? DEFAULT_TENANT_TIMEZONE;
+  const effectiveTimeZoneOptions = timeZoneOptions.some((o) => o.value === effectiveZone)
+    ? timeZoneOptions
+    : [{ value: effectiveZone, label: effectiveZone }, ...timeZoneOptions];
   const [email, setEmail] = useState("");
   const [adminName, setAdminName] = useState("");
   const [result, setResult] = useState<Result | null>(null);
@@ -70,7 +74,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
           admin: { email: email.trim(), name: adminName.trim() || undefined },
         },
       }),
-    invalidate: [platformKeys.tenants(), platformKeys.overviewAll()],
+    invalidate: [platformKeys.tenants(), platformKeys.overviewAll(), meKeys.me()],
     success: t("platform:tenants.created"),
     onSuccess: (r) => {
       if (r.admin.initial_password) setResult(r);
@@ -178,7 +182,7 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                   <OptionSelect
                     label={t("platform:tenants.timezone")}
                     value={effectiveZone}
-                    options={timeZoneOptions}
+                    options={effectiveTimeZoneOptions}
                     onChange={setZone}
                   />
                 </Field>

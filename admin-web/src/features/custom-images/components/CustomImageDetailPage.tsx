@@ -15,16 +15,18 @@ import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
-  buildsQuery,
   type CustomImage,
   customImageKeys,
   customImageQuery,
+  recentBuildsQuery,
+  revisionsQuery,
 } from "~/features/custom-images/api";
 import { BuildImageDialog } from "~/features/custom-images/components/BuildImageDialog";
 import { BuildsTab } from "~/features/custom-images/components/BuildsTab";
 import {
   DeprecateImageButton,
   PublishRevisionDialog,
+  revisionPublishable,
 } from "~/features/custom-images/components/PublishActions";
 import { ImageInstancesTab } from "~/features/custom-images/components/ImageInstancesTab";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
@@ -111,7 +113,7 @@ function ImageView({
           <SpecTab tenant={tenant} image={image} canManage={canManage} />
         </TabsContent>
         <TabsContent value="instances" className="pt-4">
-          <ImageInstancesTab tenant={tenant} image={image} />
+          <ImageInstancesTab tenant={tenant} image={image} canViewBuilds={canViewBuilds} />
         </TabsContent>
         <TabsContent value="revisions" className="pt-4">
           <RevisionsTab
@@ -175,12 +177,16 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
   const { t } = useTranslation(["customImages", "common"]);
   const navigate = useNavigate();
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const builds = useQuery({ ...buildsQuery(tenant, image.id), enabled: canManage });
+  const builds = useQuery({ ...recentBuildsQuery(tenant, image.id), enabled: canManage });
+  const revisions = useQuery({ ...revisionsQuery(tenant, image.id), enabled: canManage });
   const [deleting, setDeleting] = useState(false);
   const [publishing, setPublishing] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState<unknown>(null);
-  const latestSucceededRevision = (builds.data?.items ?? [])
-    .filter((b) => b.status === "succeeded")
+  const publishableRevs = new Set(
+    (revisions.data?.items ?? []).filter(revisionPublishable).map((r) => r.revision),
+  );
+  const latestSucceededRevision = (builds.data ?? [])
+    .filter((b) => b.status === "succeeded" && publishableRevs.has(b.revision))
     .reduce<number | null>((max, b) => (max === null || b.revision > max ? b.revision : max), null);
   const readyToPublishRevision =
     latestSucceededRevision !== null &&
@@ -195,7 +201,7 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
       }),
-    invalidate: [customImageKeys.lists(tenant)],
+    invalidate: [customImageKeys.all(tenant)],
     success: t("customImages:deleted"),
     toastError: false,
     onSuccess: () =>

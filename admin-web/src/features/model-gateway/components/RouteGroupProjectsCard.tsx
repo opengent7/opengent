@@ -30,7 +30,11 @@ export function RouteGroupProjectsCard({ tenant, group: g }: RouteGroupProjectsC
         path: { route_group: g.id },
         body: { allowed_project_ids: projects, expected_version: g.draft_version },
       }),
-    invalidate: [modelGatewayKeys.routeGroup(tenant, g.id), modelGatewayKeys.routeGroups(tenant)],
+    invalidate: [
+      modelGatewayKeys.routeGroup(tenant, g.id),
+      modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.globalHealth(tenant),
+    ],
     success: t("modelGateway:projects.saved"),
     toastError: false,
   });

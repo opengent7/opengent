@@ -167,4 +167,50 @@ describe("AlertChannelsCard", () => {
       });
     });
   });
+
+  it("requires replacing or clearing credentials on webhook host change and expands >10 deliveries", async () => {
+    const channelWithCreds: AlertChannel = {
+      ...CHANNELS[0]!,
+      id: "ac_hook",
+      name: "Signed Webhook",
+      channel_type: "webhook",
+      url_host: "hooks.example.com",
+      has_secret: true,
+      header_names: ["Authorization"],
+    };
+    const deliveries = Array.from({ length: 12 }, (_, idx) => ({
+      id: `dlv_${idx + 1}`,
+      channel_id: "ac_hook",
+      event_type: `budget.threshold.${idx + 1}`,
+      status: "delivered" as const,
+      attempt_count: 1,
+      status_code: 200,
+      created_at: `2026-10-20T08:${String(idx).padStart(2, "0")}:00Z`,
+    }));
+    vi.spyOn(api.tenants, "listAlertChannels").mockResolvedValue({ items: [channelWithCreds] });
+    vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: deliveries });
+    const updateSpy = vi.spyOn(api.tenants, "updateAlertChannel");
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
+    expect((await screen.findAllByText("Signed Webhook")).length).toBeGreaterThanOrEqual(1);
+
+    // Only first 10 deliveries visible before expanding.
+    expect(screen.getByText("budget.threshold.10")).toBeVisible();
+    expect(screen.queryByText("budget.threshold.12")).toBeNull();
+    await user.click(
+      screen.getByRole("button", {
+        name: i18n.t("settings:alerts.showAllDeliveries", { count: 12 }),
+      }),
+    );
+    expect(await screen.findByText("budget.threshold.12")).toBeVisible();
+
+    // Editing webhook URL to a different host requires rotating/clearing secret & headers.
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
+    const urlInput = await screen.findByLabelText(i18n.t("settings:alerts.url"));
+    await user.type(urlInput, "https://other.example.net/hook");
+    expect(await screen.findByText(i18n.t("settings:alerts.originChangeNotice"))).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
+    expect(updateSpy).not.toHaveBeenCalled();
+  });
 });

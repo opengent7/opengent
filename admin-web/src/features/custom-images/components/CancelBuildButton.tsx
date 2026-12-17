@@ -6,7 +6,7 @@ import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
 import {
-  buildInProgress,
+  buildCancellable,
   type CustomImageBuild,
   customImageKeys,
 } from "~/features/custom-images/api";
@@ -42,7 +42,7 @@ export function CancelBuildButton({
     success: (b) => (b.status === "cancelled" ? t("cancel.done") : t("cancel.requested")),
     toastError: false,
   });
-  if (!buildInProgress(build.status)) return null;
+  if (!buildCancellable(build.status)) return null;
   return (
     <>
       <Button

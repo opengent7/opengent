@@ -57,6 +57,7 @@ func TestModelGatewayPlatformSettings(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{"effort_rounding": "inherit"}, bearer(w.super)),
 		http.StatusBadRequest, "INVALID_ARGUMENT")
+	beforeAudits := len(pluginAudits(t, "updateModelGatewaySettings", "model_gateway", ""))
 	r = c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{"effort_rounding": "down", "audit_virtual_key_requests": true}, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
 	if r.str("effort_rounding") != "down" || r.body["audit_virtual_key_requests"] != true || r.body["personal_tokens_manage_model_keys"] != false {
@@ -68,7 +69,7 @@ func TestModelGatewayPlatformSettings(t *testing.T) {
 	if r.str("effort_rounding") != "down" || r.body["audit_virtual_key_requests"] != true || r.body["personal_tokens_manage_model_keys"] != true {
 		t.Fatalf("partial patch: %v", r.body)
 	}
-	if a := pluginAudits(t, "updateModelGatewaySettings", "model_gateway", ""); len(a) != 2 || !strings.Contains(a[0], `"effort_rounding": "down"`) {
+	if a := pluginAudits(t, "updateModelGatewaySettings", "model_gateway", "")[beforeAudits:]; len(a) != 2 || !strings.Contains(a[0], `"effort_rounding": "down"`) {
 		t.Fatalf("audits: %v", a)
 	}
 }

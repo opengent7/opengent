@@ -47,6 +47,7 @@ import {
 } from "~/features/settings/components/ModelRestartChangesField";
 import { withSwitchDefaults } from "~/features/settings/components/RuntimeSwitchesFields";
 import { tenantKeys, tenantQuery } from "~/features/tenants/api";
+import { llmUsageKeys } from "~/features/usage/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -158,6 +159,7 @@ export function GatewaySettingsDrawer({
           <GatewaySettingsForm
             key={JSON.stringify(detail.data.security_policy)}
             tenant={tenant}
+            tenantId={detail.data.id}
             policy={detail.data.security_policy}
             focusSection={focusSection}
             onClose={closeNow}
@@ -217,8 +219,15 @@ const D129_FIELD_LABEL_KEYS: Record<string, string> = {
   model_gateway_subscription_providers: "gatewaySwitches:d129.subscriptionProviders",
 };
 
+const SRI_INTEGRITY_RE = /^sha(256|384|512)-[A-Za-z0-9+/=_-]{32,128}$/;
+
+function approvalKey(entry: { spec: string; integrity: string }): string {
+  return `${entry.spec.toLowerCase()}\0${entry.integrity}`;
+}
+
 export function GatewaySettingsForm({
   tenant,
+  tenantId,
   policy,
   focusSection,
   onClose,
@@ -228,6 +237,7 @@ export function GatewaySettingsForm({
   onOpenLegacy,
 }: {
   tenant: string;
+  tenantId?: string;
   policy: Policy;
   focusSection?: GatewaySettingsSection;
   onClose: () => void;
@@ -283,7 +293,12 @@ export function GatewaySettingsForm({
     retry: false,
   });
   const installedPluginOptions = (installedPluginsQuery.data?.items ?? [])
-    .filter((item) => Boolean(item.spec))
+    .filter(
+      (item) =>
+        Boolean(item.spec) &&
+        item.status !== "disabled" &&
+        (item.auth_methods.length === 0 || item.auth_methods.some((m) => m.type === "oauth")),
+    )
     .map((item) => {
       const pinnedSpec =
         item.package_name && item.resolved_version
@@ -293,6 +308,7 @@ export function GatewaySettingsForm({
         value: item.id,
         label: item.display_name ? `${item.display_name} (${pinnedSpec})` : pinnedSpec,
         spec: pinnedSpec,
+        integrity: SRI_INTEGRITY_RE.test(item.package_digest) ? item.package_digest : "",
       };
     });
 
@@ -362,6 +378,17 @@ export function GatewaySettingsForm({
     ],
     success: t("settings:saved"),
     onSuccess: async () => {
+      const disabledCapture =
+        (Boolean(policy.model_gateway_body_capture) && !p.model_gateway_body_capture) ||
+        (Boolean(policy.eval_body_capture) && !p.eval_body_capture) ||
+        (Boolean(policy.model_gateway_pii_audit_records) && !p.model_gateway_pii_audit_records) ||
+        (Boolean(policy.model_gateway_upstream_error_echo) && !p.model_gateway_upstream_error_echo);
+      if (disabledCapture) {
+        if (tenantId) {
+          queryClient.removeQueries({ queryKey: llmUsageKeys.all(tenantId) });
+        }
+        queryClient.removeQueries({ queryKey: llmUsageKeys.all(tenant) });
+      }
       await queryClient.invalidateQueries({
         predicate: (q) =>
           q.queryKey[0] === meKeys.all[0] &&
@@ -602,7 +629,7 @@ export function GatewaySettingsForm({
                 <ul className="mb-3 flex flex-col gap-1.5">
                   {approvals.map((entry) => (
                     <li
-                      key={entry.spec}
+                      key={approvalKey(entry)}
                       className="flex items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5 text-xs"
                     >
                       <div className="min-w-0">
@@ -616,14 +643,15 @@ export function GatewaySettingsForm({
                         variant="ghost"
                         size="sm"
                         disabled={save.isPending}
-                        onClick={() =>
+                        onClick={() => {
+                          const targetKey = approvalKey(entry);
                           setP({
                             ...p,
                             subscription_plugin_approvals: approvals.filter(
-                              (item) => item.spec !== entry.spec,
+                              (item) => approvalKey(item) !== targetKey,
                             ),
-                          })
-                        }
+                          });
+                        }}
                       >
                         {t("gatewaySwitches:d129.subscriptionApprovalsRevoke")}
                       </Button>
@@ -652,6 +680,9 @@ export function GatewaySettingsForm({
                           const found = installedPluginOptions.find((x) => x.value === pluginId);
                           if (!found) return;
                           setApprovalSpec(found.spec);
+                          if (found.integrity) {
+                            setApprovalIntegrity(found.integrity);
+                          }
                           setApprovalDraftError(false);
                         }}
                       />
@@ -716,7 +747,7 @@ export function GatewaySettingsForm({
                       onClick={() => {
                         const spec = approvalSpec.trim();
                         const integrity = approvalIntegrity.trim();
-                        const sriValid = /^sha(256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity);
+                        const sriValid = SRI_INTEGRITY_RE.test(integrity);
                         const hasPinnedVersion =
                           spec.length > 0 &&
                           !spec.includes("*") &&
@@ -726,8 +757,9 @@ export function GatewaySettingsForm({
                           setApprovalDraftError(true);
                           return;
                         }
+                        const candidateKey = approvalKey({ spec, integrity });
                         const next = [
-                          ...approvals.filter((item) => item.spec !== spec),
+                          ...approvals.filter((item) => approvalKey(item) !== candidateKey),
                           { spec, integrity, tos_ack: true },
                         ];
                         setP({ ...p, subscription_plugin_approvals: next });

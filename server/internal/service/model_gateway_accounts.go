@@ -200,6 +200,9 @@ func (s *ModelGatewayService) UpdateAccount(ctx context.Context, providerID, id 
 			return err
 		}
 		if in.APIKey != nil {
+			if cur.AuthKind == domain.AccountAuthOAuthSubscription || cur.AuthKind == domain.AccountAuthDeviceCode {
+				return invalidArgument("api_key", errors.New("OAuth or device-code subscription accounts cannot be rotated with an API key"))
+			}
 			if !cur.row.SecretID.Valid {
 				return invalidArgument("api_key", errors.New("this account has no OpenGent-managed credential"))
 			}

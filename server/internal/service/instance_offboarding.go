@@ -97,6 +97,12 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			return err
 		}
 		if ownerID == inst.OwnerID {
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				Action: "transferInstance", ResourceType: "instance", ResourceID: inst.ID,
+				Params: map[string]any{"owner_id": ownerID, "noop": true},
+			}); err != nil {
+				return err
+			}
 			out = inst
 			return nil
 		}

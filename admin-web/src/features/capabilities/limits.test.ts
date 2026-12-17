@@ -36,6 +36,14 @@ describe("MCP env and header rows", () => {
     ["a prefix over 32 characters", [{ name: "A", secret_id: "s", prefix: "x".repeat(33) }], "env"],
     ["a control character", [{ name: "A", value: "a\nb" }], "env"],
     ["a prefix on a literal", [{ name: "A", value: "x", prefix: "Bearer " }], "header"],
+    ["a forbidden hop-by-hop header", [{ name: "Host", value: "evil.example" }], "header"],
+    [
+      "a forbidden Proxy-Authorization header",
+      [{ name: "Proxy-Authorization", secret_id: "sec_1" }],
+      "header",
+    ],
+    ["a reserved env name", [{ name: "PATH", value: "/tmp" }], "env"],
+    ["a reserved T3CODE_ env prefix", [{ name: "T3CODE_CODEX_LAUNCH_ARGS", value: "x" }], "env"],
   ] as const)("rejects %s", (_, rows, kind) => {
     expect(valueRowsValid([...rows], kind)).toBe(false);
   });

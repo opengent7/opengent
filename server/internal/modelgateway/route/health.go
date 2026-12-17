@@ -105,7 +105,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 		return out
 	}
 	if s == nil {
-		if strategy == StrategyDrain {
+		if strategy == StrategyDrain || strategy == StrategyPaceDrain {
 			if idx := defaultDrainFallbackIndex(specs); idx >= 0 {
 				out[idx].DrainActive = true
 			}
@@ -201,7 +201,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.slowRuns.mu.Unlock()
 
-	if strategy == StrategyDrain && group != "" {
+	if (strategy == StrategyDrain || strategy == StrategyPaceDrain) && group != "" {
 		activeKey := s.drainKey(group)
 		matched := false
 		if activeKey != "" {

@@ -1,12 +1,21 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { InfoIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
@@ -66,12 +75,26 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
         ),
       )
     : undefined;
+  const lockedByTenantAdmin = !admin && Boolean(saved.data?.id) && !saved.data?.bounded;
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("config:lifecycle.projectTitle")}</CardTitle>
+        <CardDescription>
+          {t(
+            admin
+              ? "config:lifecycle.projectDescription"
+              : "config:lifecycle.projectAdminDescription",
+          )}
+        </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-col gap-4">
+        {lockedByTenantAdmin ? (
+          <Alert>
+            <InfoIcon />
+            <AlertDescription>{t("config:lifecycle.lockedByTenantAdmin")}</AlertDescription>
+          </Alert>
+        ) : null}
         {saved.isPending ? (
           <Skeleton className="h-40" />
         ) : saved.isError ? (
@@ -83,13 +106,15 @@ export function ProjectLifecycleTab({ tenant, project, onDirtyChange }: ProjectL
             fields={admin ? undefined : PROJECT_ADMIN_FIELDS}
             value={draft?.settings ?? saved.data.settings}
             inherited={inherited}
+            boundedByInherited={!admin}
+            disabled={lockedByTenantAdmin}
             onChange={(settings, valid) => setDraft({ settings, valid })}
           />
         )}
       </CardContent>
       <CardFooter className="justify-end">
         <Button
-          disabled={!dirty || !draft?.valid || save.isPending}
+          disabled={lockedByTenantAdmin || !dirty || !draft?.valid || save.isPending}
           onClick={() => draft && save.mutate(draft.settings)}
         >
           {save.isPending ? <Spinner data-icon="inline-start" /> : null}

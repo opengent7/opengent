@@ -18,6 +18,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { meKeys } from "~/features/auth/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { platformKeys } from "~/features/platform/api";
 import { useMe } from "~/features/shell/context";
 import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -58,7 +59,7 @@ export function GeneralCard({ tenant }: GeneralCardProps) {
           default_timezone: zone,
         },
       }),
-    invalidate: [tenantKeys.detail(tenant.slug), meKeys.me()],
+    invalidate: [tenantKeys.detail(tenant.slug), meKeys.me(), platformKeys.tenants()],
     success: t("settings:saved"),
     onSuccess: () => setCurrentTimeZone(me.user.timezone, zone),
   });

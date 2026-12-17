@@ -30,8 +30,10 @@ type EgressRequestInput struct {
 }
 
 type EgressDecision struct {
-	Rule     *domain.EgressRule
-	ToTenant bool
+	Rule         *domain.EgressRule
+	ToTenant     bool
+	PortsSet     bool
+	ExpiresAtSet bool
 }
 
 type pendingMail struct {
@@ -316,14 +318,11 @@ func (s *EgressService) decide(ctx context.Context, requestID, status, reason st
 		}
 		params := map[string]any{"project_id": r.ProjectID}
 		if status == "approved" {
-			requestedRule := rule
 			if d.Rule != nil {
-				d.Rule.Action = "allow"
-				if rule, err = d.Rule.Normalize(); err != nil {
-					return egressRuleErr(err)
-				}
-				if !rule.CoveredBy([]domain.EgressRule{requestedRule}, s.clock.Now()) {
-					return invalidArgument("rule", errors.New("approved rule must not expand the requested scope"))
+				var merr error
+				rule, merr = mergeEgressApprovalRule(rule, d, s.clock.Now())
+				if merr != nil {
+					return merr
 				}
 			}
 			projectID := r.ProjectID
@@ -362,6 +361,32 @@ func (s *EgressService) decide(ctx context.Context, requestID, status, reason st
 	}
 	s.sendMails(ctx, mails)
 	return newEgressRuleRequestView(out), nil
+}
+
+func mergeEgressApprovalRule(requestedRule domain.EgressRule, d *EgressDecision, now time.Time) (domain.EgressRule, error) {
+	if d == nil || d.Rule == nil {
+		return requestedRule, nil
+	}
+	merged := *d.Rule
+	if merged.Domain == "" && merged.CIDR == "" {
+		merged.Domain = requestedRule.Domain
+		merged.CIDR = requestedRule.CIDR
+	}
+	if !d.PortsSet && len(merged.Ports) == 0 {
+		merged.Ports = requestedRule.Ports
+	}
+	if !d.ExpiresAtSet && merged.ExpiresAt == nil {
+		merged.ExpiresAt = requestedRule.ExpiresAt
+	}
+	merged.Action = "allow"
+	rule, err := merged.Normalize()
+	if err != nil {
+		return domain.EgressRule{}, egressRuleErr(err)
+	}
+	if !rule.CoveredBy([]domain.EgressRule{requestedRule}, now) {
+		return domain.EgressRule{}, invalidArgument("rule", errors.New("approved rule must not expand the requested scope"))
+	}
+	return rule, nil
 }
 
 func (s *EgressService) notifyRequester(ctx context.Context, q *sqlc.Queries, r sqlc.EgressRuleRequest, rule domain.EgressRule, approved bool, reason string) ([]pendingMail, error) {

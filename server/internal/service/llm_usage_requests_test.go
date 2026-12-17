@@ -26,7 +26,7 @@ func TestLLMUsageRequestRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.App != "claude_code" || got.ClientProtocol != "anthropic" || got.CostUSD != "0.0276" || got.TokensPerSecond == nil ||
+	if got.App != "claude_code" || got.ClientProtocol != "anthropic" || got.CostUSD != "0.0276" || got.CostStatus != "estimated" || got.TokensPerSecond == nil ||
 		*got.TokensPerSecond != 640*1000.0/9000 || got.FirstByteMS == nil || *got.FirstByteMS != 820 || *got.InputTokens != 1200 ||
 		*got.CacheReadTokens != 48000 || !got.OccurredAt.Equal(at) {
 		t.Fatalf("row %+v", got)
@@ -40,7 +40,7 @@ func TestLLMUsageRequestRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.App != "claude_code" || got.ClientProtocol != "" || got.CostUSD != "" || got.TokensPerSecond != nil || got.FirstByteMS != nil ||
+	if got.App != "claude_code" || got.ClientProtocol != "" || got.CostUSD != "" || got.CostStatus != "" || got.TokensPerSecond != nil || got.FirstByteMS != nil ||
 		got.InputTokens != nil || got.OutputTokens != nil {
 		t.Fatalf("substitution row %+v", got)
 	}
@@ -51,8 +51,13 @@ func TestLLMUsageRequestRow(t *testing.T) {
 
 	unpriced := base
 	unpriced.CostStatus, unpriced.CostAmount, unpriced.CostCurrency = text("unpriced"), pgtype.Numeric{}, pgtype.Text{}
-	if got, _ := llmUsageRequest(unpriced); got.CostUSD != "" {
+	if got, _ := llmUsageRequest(unpriced); got.CostUSD != "" || got.CostStatus != "unpriced" {
 		t.Fatalf("unpriced row %+v", got)
+	}
+	subCost := base
+	subCost.CostStatus, subCost.CostAmount, subCost.CostCurrency = text("subscription"), pgtype.Numeric{}, pgtype.Text{}
+	if got, _ := llmUsageRequest(subCost); got.CostUSD != "" || got.CostStatus != "subscription" {
+		t.Fatalf("subscription row %+v", got)
 	}
 	if r, err := numericRat(pgtype.Numeric{Int: big.NewInt(3), Exp: 2, Valid: true}); err != nil || r.Cmp(big.NewRat(300, 1)) != 0 {
 		t.Fatalf("numericRat: %v %v", r, err)

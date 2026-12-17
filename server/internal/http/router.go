@@ -545,7 +545,7 @@ func validateMCPDeliveryModeJSON(
 	writeError func(*gin.Context, *slog.Logger, *errs.Error),
 ) gin.HandlerFunc {
 	routes := map[string]struct{}{}
-	for _, name := range []string{"CreateMcpServer", "UpdateMcpServer", "UpdateMcpServerConfig"} {
+	for _, name := range []string{"CreateMcpServer", "UpdateMcpServer", "UpdateMcpServerConfig", "CreateGatewayMcpServer", "UpdateGatewayMcpServer"} {
 		if op, ok := ops[name]; ok {
 			routes[op.route] = struct{}{}
 		}

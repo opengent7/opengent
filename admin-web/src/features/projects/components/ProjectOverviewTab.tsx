@@ -102,15 +102,18 @@ export function ProjectOverviewTab({
                 />
                 <FieldError errors={[errors.name]} />
               </Field>
-              <Field>
+              <Field data-invalid={Boolean(errors.description)}>
                 <FieldLabel htmlFor="project-edit-description">
                   {t("projects:fields.description")}
                 </FieldLabel>
                 <Textarea
                   id="project-edit-description"
                   rows={3}
+                  maxLength={1000}
+                  aria-invalid={Boolean(errors.description)}
                   {...form.register("description")}
                 />
+                <FieldError errors={[errors.description]} />
               </Field>
             </FieldGroup>
           </CardContent>

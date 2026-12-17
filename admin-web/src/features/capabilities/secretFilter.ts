@@ -36,6 +36,54 @@ const CREDENTIAL_HEADER_NAMES = new Set([
   "api-key",
 ]);
 
+const FORBIDDEN_MCP_HEADERS = new Set([
+  "connection",
+  "upgrade",
+  "proxy-connection",
+  "keep-alive",
+  "transfer-encoding",
+  "te",
+  "trailer",
+  "host",
+  "content-length",
+  "proxy-authorization",
+]);
+
+const CREDENTIAL_ENV_KEYWORDS = [
+  "SECRET",
+  "TOKEN",
+  "PASSWORD",
+  "PASSWD",
+  "API_KEY",
+  "APIKEY",
+  "ACCESS_KEY",
+  "PRIVATE_KEY",
+  "CREDENTIAL",
+  "COOKIE",
+  "AUTH",
+] as const;
+
+const CREDENTIAL_ENV_PREFIXES = [
+  "sk-",
+  "ghp_",
+  "gho_",
+  "ghu_",
+  "ghs_",
+  "github_pat_",
+  "glpat-",
+  "xoxb-",
+  "xoxp-",
+  "xoxa-",
+  "AIza",
+  "AKIA",
+  "ASIA",
+  "ogt_",
+  "ogsa_",
+  "ogvk.",
+  "Bearer ",
+  "Basic ",
+] as const;
+
 const SENSITIVE_NAME_RE = /(authorization|cookie|token|secret|key|password|passwd|credential)/i;
 const SENSITIVE_VALUE_RE = /(^bearer\s+\S|\b(ghp_|github_pat_|sk-|xox[bp]-|AKIA[0-9A-Z]{16}))/i;
 const ENV_PLACEHOLDER_RE = /^\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]*)\}$/;
@@ -49,8 +97,19 @@ export function isReservedEnvName(name: string): boolean {
   return RESERVED_ENV_PREFIXES.some((p) => upper.startsWith(p));
 }
 
+export function isForbiddenMcpHeader(name: string): boolean {
+  return FORBIDDEN_MCP_HEADERS.has(name.trim().toLowerCase());
+}
+
 export function isCredentialHeaderName(name: string): boolean {
   return CREDENTIAL_HEADER_NAMES.has(name.trim().toLowerCase());
+}
+
+export function isCredentialMcpEnv(name: string, value: string): boolean {
+  const upper = name.trim().toUpperCase();
+  if (CREDENTIAL_ENV_KEYWORDS.some((kw) => upper.includes(kw))) return true;
+  const trimmed = value.trim();
+  return CREDENTIAL_ENV_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
 function projectAllowed(
@@ -72,6 +131,12 @@ export function gatewayMcpSecretIds(mcps: readonly McpServer[] | undefined): Set
     for (const h of m.remote?.headers ?? []) {
       if (h.secret_id) ids.add(h.secret_id);
     }
+    if (m.remote?.builtin_web_search?.secret_id) {
+      ids.add(m.remote.builtin_web_search.secret_id);
+    }
+    if (m.remote?.oauth?.client_secret_id) {
+      ids.add(m.remote.oauth.client_secret_id);
+    }
   }
   return ids;
 }
@@ -79,15 +144,17 @@ export function gatewayMcpSecretIds(mcps: readonly McpServer[] | undefined): Set
 /**
  * Matches backend `referencedSecret` for MCP env/header values:
  * excludes `api_key` (model providers only), `file` (mounted files), and user-scoped secrets,
- * and respects `allowed_project_ids` / `project_id` scoping.
+ * and respects `allowed_project_ids` / `project_id` scoping and optional `excludeIds`.
  */
 export function filterMcpSecrets(
   secrets: readonly Secret[] | undefined,
-  opts?: { scope?: "tenant" | "project"; projectId?: string },
+  opts?: { scope?: "tenant" | "project"; projectId?: string; excludeIds?: ReadonlySet<string> },
 ): Secret[] {
   const scope = opts?.scope ?? (opts?.projectId ? "project" : "tenant");
   const projectId = opts?.projectId;
+  const excludeIds = opts?.excludeIds;
   return (secrets ?? []).filter((s) => {
+    if (excludeIds?.has(s.id)) return false;
     if (s.type !== "env") return false;
     const secScope = s.scope ?? "tenant";
     if (secScope === "tenant") {
@@ -140,9 +207,9 @@ export type CredentialSeverity = "none" | "warn" | "block";
 
 /**
  * Classifies a plaintext literal value in an MCP header or env row:
- * - `"block"` for credential headers (matching backend `IsCredentialMCPHeader`: Authorization, Cookie,
- *   Proxy-Authorization, X-Api-Key, X-Auth-Token, Api-Key) or unresolved `${VAR}` placeholder strings.
- * - `"warn"` for env vars or other headers with secret-like names or values matching common token prefixes.
+ * - `"block"` for credential headers (matching backend `IsCredentialMCPHeader`), credential-like
+ *   stdio env vars (matching backend `IsCredentialMCPEnv`), or unresolved `${VAR}` placeholder strings.
+ * - `"warn"` for other headers with secret-like names or values matching common token prefixes.
  */
 export function detectSensitiveCredential(
   name: string,
@@ -153,6 +220,7 @@ export function detectSensitiveCredential(
   if (!trimmed) return "none";
   if (ENV_PLACEHOLDER_RE.test(trimmed)) return "block";
   if (kind === "header" && isCredentialHeaderName(name)) return "block";
+  if (kind === "env" && isCredentialMcpEnv(name, trimmed)) return "block";
   if (SENSITIVE_VALUE_RE.test(trimmed)) return "warn";
   if (SENSITIVE_NAME_RE.test(name.trim())) return "warn";
   return "none";

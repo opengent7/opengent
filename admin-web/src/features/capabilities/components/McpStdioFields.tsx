@@ -37,6 +37,7 @@ export function McpStdioFields({
   env,
   onEnvChange,
   secretOptions,
+  legacyPlaintextKeys,
 }: {
   tenant: string;
   projectId?: string;
@@ -60,6 +61,7 @@ export function McpStdioFields({
   env: ValueRef[];
   onEnvChange: (v: ValueRef[]) => void;
   secretOptions: SecretOption[];
+  legacyPlaintextKeys?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation(["capabilities"]);
 
@@ -228,6 +230,7 @@ export function McpStdioFields({
           projectId={projectId}
           serverName={serverName}
           fieldKind="env"
+          legacyPlaintextKeys={legacyPlaintextKeys}
         />
       </Field>
     </>

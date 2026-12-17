@@ -18,13 +18,14 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { platformKeys, plansQuery } from "~/features/platform/api";
 import { PlanQuotasForm, planQuotasValid } from "~/features/platform/components/PlanQuotasForm";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Plan = components["schemas"]["Plan"];
@@ -75,10 +76,10 @@ function PlanCard({ plan }: PlanCardProps) {
     name !== plan.name ||
     (maxProjects ?? 0) !== (plan.max_projects ?? 0) ||
     JSON.stringify(quotas) !== JSON.stringify(plan.default_quotas);
-  const valid =
-    name.trim() !== "" &&
-    (maxProjects === undefined || (Number.isInteger(maxProjects) && maxProjects >= 0)) &&
-    planQuotasValid(quotas);
+  const nameValid = name.trim() !== "";
+  const maxProjectsValid =
+    maxProjects === undefined || (Number.isInteger(maxProjects) && maxProjects >= 0);
+  const valid = nameValid && maxProjectsValid && planQuotasValid(quotas);
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.updatePlan({
@@ -92,7 +93,7 @@ function PlanCard({ plan }: PlanCardProps) {
           allow_relay: allowRelay,
         },
       }),
-    invalidate: [platformKeys.plans()],
+    invalidate: [platformKeys.plans(), platformKeys.tenants(), tenantKeys.root],
     success: t("platform:plans.saved"),
   });
   return (
@@ -107,16 +108,18 @@ function PlanCard({ plan }: PlanCardProps) {
       <CardContent>
         <FieldGroup>
           <div className="grid gap-3 sm:grid-cols-4">
-            <Field className="sm:col-span-2">
+            <Field className="sm:col-span-2" data-invalid={!nameValid}>
               <FieldLabel htmlFor={`plan-${plan.id}-name`}>{t("platform:plans.name")}</FieldLabel>
               <Input
                 id={`plan-${plan.id}-name`}
                 maxLength={100}
+                aria-invalid={!nameValid}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
+              {!nameValid ? <FieldError>{t("config:validation.required")}</FieldError> : null}
             </Field>
-            <Field>
+            <Field data-invalid={!maxProjectsValid}>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor={`plan-${plan.id}-projects`}>
                   {t("platform:plans.maxProjects")}
@@ -127,12 +130,14 @@ function PlanCard({ plan }: PlanCardProps) {
                 id={`plan-${plan.id}-projects`}
                 type="number"
                 min={0}
+                aria-invalid={!maxProjectsValid}
                 value={maxProjects ?? ""}
                 placeholder={t("config:quotas.unlimited")}
                 onChange={(e) =>
                   setMaxProjects(e.target.value === "" ? undefined : Number(e.target.value))
                 }
               />
+              {!maxProjectsValid ? <FieldError>{t("config:quotas.invalid")}</FieldError> : null}
             </Field>
           </div>
           <PlanQuotasForm idPrefix={`plan-${plan.id}`} value={quotas} onChange={setQuotas} />

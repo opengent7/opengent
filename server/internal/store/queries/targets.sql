@@ -75,6 +75,9 @@ DELETE FROM execution_targets WHERE tenant_id = $1 AND id = $2;
 -- name: CountTargetNodes :one
 SELECT count(*) FROM target_nodes WHERE tenant_id = $1 AND target_id = $2;
 
+-- name: CountTenantTargetEvalTrials :one
+SELECT count(*) FROM eval_trials WHERE tenant_id = $1 AND target_id = $2;
+
 -- name: ListTargetNodes :many
 SELECT * FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id;
 

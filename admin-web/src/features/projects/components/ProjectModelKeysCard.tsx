@@ -31,9 +31,14 @@ export function ProjectModelKeysCard({
 }) {
   const { t } = useTranslation(["gatewaySwitches", "common", "projects"]);
   const canEdit = useCan("project.manage", { projectId: project.id });
+  const isTenantAdmin = useCan("settings.view");
   const tenantRes = useQuery(tenantQuery(tenant));
   const securityPolicy = tenantRes.data?.security_policy;
   const tenantPolicy = securityPolicy?.model_virtual_key_issuers;
+  const canLoosen =
+    isTenantAdmin ||
+    tenantPolicy !== "project_admins" ||
+    Boolean(securityPolicy?.model_virtual_key_project_admins_loosen);
   const saved: Issuers = project.model_key_issuers ?? "inherit";
   const [value, setValue] = useState<Issuers>(saved);
   const dirty = value !== saved;
@@ -86,6 +91,7 @@ export function ProjectModelKeysCard({
                         ? "gatewaySwitches:modelKeys.allMembers"
                         : "gatewaySwitches:modelKeys.projectAdmins",
                     ),
+              disabled: v === "all_members" && !canLoosen && saved !== "all_members",
             }))}
             onChange={(v) => {
               const next = ISSUERS.find((x) => x === v);

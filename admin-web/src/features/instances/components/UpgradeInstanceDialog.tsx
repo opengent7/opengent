@@ -78,18 +78,22 @@ export function UpgradeInstanceDialog({
   const effectiveImageId =
     pendingImg !== undefined ? pendingImg : (instance.custom_image_id ?? null);
   const availableImages = imagesQuery.data?.items ?? [];
-  const showImageField = Boolean(effectiveImageId) || availableImages.length > 0;
+  const canChooseImage = imagesQuery.data?.can_choose ?? false;
+  const canChooseStandard = imagesQuery.data?.can_choose_standard ?? true;
+  const selectableImages = canChooseImage
+    ? availableImages.filter((img) => img.id !== effectiveImageId)
+    : [];
+  const allowStandardSwitch = canChooseImage && canChooseStandard && effectiveImageId !== null;
+  const showImageField = allowStandardSwitch || selectableImages.length > 0;
   const imageOptions = [
     { value: KEEP_IMAGE, label: t("instances:upgrade.keepImage") },
-    ...(effectiveImageId !== null
+    ...(allowStandardSwitch
       ? [{ value: STANDARD_IMAGE, label: t("instances:upgrade.standardImage") }]
       : []),
-    ...availableImages
-      .filter((img) => img.id !== effectiveImageId)
-      .map((img) => ({
-        value: img.id,
-        label: `${img.name} (${img.key})`,
-      })),
+    ...selectableImages.map((img) => ({
+      value: img.id,
+      label: `${img.name} (${img.key})`,
+    })),
   ];
 
   const runtimeChanged = Boolean(

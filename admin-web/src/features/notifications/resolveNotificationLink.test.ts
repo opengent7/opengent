@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveNotificationLink } from "~/features/notifications/resolveNotificationLink";
+import { PLATFORM_POOL_TENANT_ID } from "~/features/audit/auditResourceLink";
 
 type Notification = components["schemas"]["Notification"];
 
@@ -191,6 +192,62 @@ describe("resolveNotificationLink", () => {
       to: "/break-glass/$grantId",
       params: { grantId: "grt_1" },
       search: { tenant: "tnt_acme" },
+    });
+  });
+
+  it("routes platform pool notifications to /platform/pool/$targetId for super admins only", () => {
+    const poolNotice = make({
+      tenant_id: PLATFORM_POOL_TENANT_ID,
+      type: "node.firewall",
+      data: { target_id: "tgt_pool_1" },
+    });
+    expect(resolveNotificationLink(poolNotice, slugs, { isSuperAdmin: true })).toEqual({
+      to: "/platform/pool/$targetId",
+      params: { targetId: "tgt_pool_1" },
+    });
+    expect(resolveNotificationLink(poolNotice, slugs, { isSuperAdmin: false })).toBeNull();
+  });
+
+  it("routes policy_changed notices to security settings and respects canViewInstances", () => {
+    expect(
+      resolveNotificationLink(
+        make({ tenant_id: "tnt_acme", type: "break_glass.policy_changed" }),
+        slugs,
+        { canManageTenant: () => true },
+      ),
+    ).toEqual({
+      to: "/t/$tenantSlug/settings",
+      params: { tenantSlug: "acme" },
+      search: { tab: "security" },
+    });
+    expect(
+      resolveNotificationLink(
+        make({ tenant_id: "tnt_acme", type: "mcp_endpoint.policy_changed" }),
+        slugs,
+        { canManageTenant: () => false },
+      ),
+    ).toBeNull();
+
+    const instNotice = make({
+      tenant_id: "tnt_acme",
+      type: "instance.stopped",
+      data: { instance_id: "ins_1" },
+    });
+    expect(
+      resolveNotificationLink(instNotice, slugs, {
+        canManageTenant: () => false,
+        canViewCustomImages: () => true,
+        canViewInstances: () => false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveNotificationLink(instNotice, slugs, {
+        canManageTenant: () => false,
+        canViewInstances: () => true,
+      }),
+    ).toEqual({
+      to: "/t/$tenantSlug/instances/$instanceId",
+      params: { tenantSlug: "acme", instanceId: "ins_1" },
     });
   });
 

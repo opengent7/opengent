@@ -292,7 +292,7 @@ func upgradeImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, inst 
 	target := inst.CustomImageID.String
 	if in.SetImage {
 		target = in.CustomImageID
-		if target != "" && target != inst.CustomImageID.String {
+		if target != inst.CustomImageID.String {
 			role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{TenantID: inst.TenantID, ProjectID: inst.ProjectID, UserID: p.UserID})
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return upgradeTarget{}, err
@@ -301,15 +301,25 @@ func upgradeImage(ctx context.Context, q *sqlc.Queries, p authz.Principal, inst 
 			if err != nil {
 				return upgradeTarget{}, err
 			}
-			if err := authz.CanChooseCustomImage(p, role, project.MemberImageChoice); err != nil {
-				if errs.From(err).Code == errs.CodeNotFound {
-					return upgradeTarget{}, errs.New(errs.CodePermissionDenied, "the project does not allow members to choose an image").
-						WithDetails(map[string]any{"field": "custom_image_id", "reason": domain.ImageChoiceBlocked})
+			if target == "" {
+				if err := authz.CanChooseStandardImage(p, role, project.MemberImageChoice, project.StandardImageChoice); err != nil {
+					if errs.From(err).Code == errs.CodeNotFound {
+						return upgradeTarget{}, errs.New(errs.CodePermissionDenied, "the project does not allow members to choose the standard image").
+							WithDetails(map[string]any{"field": "custom_image_id", "reason": "standard_image_choice_disabled"})
+					}
+					return upgradeTarget{}, err
 				}
-				return upgradeTarget{}, err
-			}
-			if _, err := loadSelectableImage(ctx, q, p, inst.TenantID, inst.ProjectID, target, "custom_image_id"); err != nil {
-				return upgradeTarget{}, err
+			} else {
+				if err := authz.CanChooseCustomImage(p, role, project.MemberImageChoice); err != nil {
+					if errs.From(err).Code == errs.CodeNotFound {
+						return upgradeTarget{}, errs.New(errs.CodePermissionDenied, "the project does not allow members to choose an image").
+							WithDetails(map[string]any{"field": "custom_image_id", "reason": domain.ImageChoiceBlocked})
+					}
+					return upgradeTarget{}, err
+				}
+				if _, err := loadSelectableImage(ctx, q, p, inst.TenantID, inst.ProjectID, target, "custom_image_id"); err != nil {
+					return upgradeTarget{}, err
+				}
 			}
 		}
 	}

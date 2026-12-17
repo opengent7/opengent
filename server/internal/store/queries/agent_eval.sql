@@ -111,7 +111,7 @@ SET status = $3,
     summary = $4,
     finished_at = now(),
     updated_at = now()
-WHERE tenant_id = $1 AND id = $2
+WHERE tenant_id = $1 AND id = $2 AND status = 'running'
 RETURNING id, tenant_id, suite_id, run_kind, verdict_mode, status, arms, summary, created_by, started_at, finished_at, created_at, updated_at;
 
 -- name: CreateEvalTrial :one
@@ -261,6 +261,7 @@ SET status = $3,
     finished_at = now(),
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2
+  AND (status IN ('queued', 'running') OR (status = 'blocked' AND grader_results = '{}'::jsonb))
 RETURNING id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
           instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
           grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,

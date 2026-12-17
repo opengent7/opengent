@@ -36,6 +36,8 @@ type SimulateRoutingResponse = components["schemas"]["SimulateModelGatewayRoutin
 const ANY = "__any__";
 const MAX_REQUEST_BYTES = 104_857_600;
 const MAX_MESSAGE_CHARS = 10_000_000;
+const MAX_PROMPT_BYTES = 16_384;
+const MAX_MATCHED_KEYWORDS = 16;
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 type PolicySimulatorSheetProps = {
@@ -163,8 +165,19 @@ export function PolicySimulatorSheet({
     const matchedKeywords = keywordsInput
       .split(/[,，]/)
       .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 16);
+      .filter(Boolean);
+    if (matchedKeywords.length > MAX_MATCHED_KEYWORDS) {
+      setSimView(null);
+      setClientErr(t("policies.simulator.validationKeywordsMax", { max: MAX_MATCHED_KEYWORDS }));
+      return;
+    }
+
+    const trimmedPrompt = promptText.trim();
+    if (trimmedPrompt !== "" && new TextEncoder().encode(trimmedPrompt).length > MAX_PROMPT_BYTES) {
+      setSimView(null);
+      setClientErr(t("policies.simulator.validationPromptBytes", { max: MAX_PROMPT_BYTES }));
+      return;
+    }
 
     setSimView(null);
     runMutation.mutate({
@@ -175,7 +188,7 @@ export function PolicySimulatorSheet({
       projectId: projectId.trim() || undefined,
       routeGroupId: routeGroupId.trim() || undefined,
       matchedKeywords,
-      promptText: promptText.trim() || undefined,
+      promptText: trimmedPrompt || undefined,
     });
   };
 
@@ -186,6 +199,12 @@ export function PolicySimulatorSheet({
         ? simView.data
         : null;
   const unified = simView?.kind === "unified" ? simView.data : null;
+  const effectiveDenied = unified
+    ? !unified.effective_outcome.allowed
+    : Boolean(policyResult?.denied);
+  const blockedByRouteProject = Boolean(
+    unified?.overrides.includes("project_not_allowed_on_route_group"),
+  );
 
   return (
     <Sheet
@@ -444,12 +463,16 @@ export function PolicySimulatorSheet({
                 </Badge>
               </div>
 
-              <Alert variant={policyResult.denied ? "destructive" : "default"}>
+              <Alert variant={effectiveDenied ? "destructive" : "default"}>
                 <AlertTitle>
                   {t(
                     policyResult.denied
                       ? "policies.simulator.outcomeDenied"
-                      : "policies.simulator.outcomeAllowed",
+                      : blockedByRouteProject
+                        ? "policies.simulator.outcomeBlockedProject"
+                        : effectiveDenied
+                          ? "policies.simulator.outcomeDenied"
+                          : "policies.simulator.outcomeAllowed",
                   )}
                 </AlertTitle>
                 {policyResult.denied && policyResult.denied_by_policy_name ? (
@@ -458,6 +481,10 @@ export function PolicySimulatorSheet({
                       name: policyResult.denied_by_policy_name,
                       id: policyResult.denied_by_policy_id ?? "",
                     })}
+                  </AlertDescription>
+                ) : blockedByRouteProject ? (
+                  <AlertDescription>
+                    {t("policies.simulator.overrides.project_not_allowed_on_route_group")}
                   </AlertDescription>
                 ) : null}
               </Alert>
@@ -476,7 +503,7 @@ export function PolicySimulatorSheet({
                 </div>
               ) : null}
 
-              {unified && !policyResult.denied ? (
+              {unified && !effectiveDenied ? (
                 <div className="flex flex-col gap-2 border-t border-border pt-3 text-xs">
                   <span className="font-medium text-muted-foreground">
                     {t("policies.simulator.stageOutcome")}
@@ -523,7 +550,7 @@ export function PolicySimulatorSheet({
                 </div>
               ) : null}
 
-              {unified && !policyResult.denied ? (
+              {unified && !effectiveDenied ? (
                 <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-xs">
                   <span className="font-medium text-muted-foreground">
                     {t("policies.simulator.stageContentRoute")}

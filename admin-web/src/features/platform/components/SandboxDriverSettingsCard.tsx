@@ -13,6 +13,7 @@ import {
   QuerySettingsCard,
   SettingsCardForm,
 } from "~/features/platform/components/SettingsCardForm";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["SandboxDriverSettings"];
@@ -70,7 +71,7 @@ export function SandboxDriverSettingsForm({ settings }: SandboxDriverSettingsFor
   const save = useApiMutation({
     mutationFn: () =>
       api.platform.updateSandboxDriverSettings({ body: { hidden_drivers: hidden } }),
-    invalidate: [sandboxDriverSettingsKey()],
+    invalidate: [sandboxDriverSettingsKey(), tenantKeys.root],
     success: t("settings:saved"),
   });
   const renderDriver = (driver: HiddenDriver) => {

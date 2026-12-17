@@ -1,6 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { membershipHasAdminAccess } from "~/features/access/permissions";
 import { meQuery } from "~/features/auth/api";
 import { restoreSession } from "~/features/auth/session";
 import { BreakGlassApprovalPage } from "~/features/breakGlass/components/BreakGlassApprovalPage";
@@ -33,8 +32,13 @@ function BreakGlassApprovalRoute() {
   const { me } = Route.useRouteContext();
   const membership = me.tenants.find((t) => t.id === tenant || t.slug === tenant);
   const canRevokeAsAdmin = me.user.is_super_admin || membership?.role === "tenant_admin";
-  const instanceTenantSlug =
-    membership && membershipHasAdminAccess(membership) ? membership.slug : undefined;
+  const instanceTenantSlug = me.user.is_super_admin
+    ? (membership?.slug ?? (tenant && !tenant.startsWith("tnt_") ? tenant : undefined))
+    : membership &&
+        (membership.role === "tenant_admin" ||
+          (membership.role === "member" && membership.manages_projects === true))
+      ? membership.slug
+      : undefined;
   return (
     <BreakGlassApprovalPage
       key={`${tenant}:${grantId}`}

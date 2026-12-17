@@ -23,6 +23,7 @@ import {
   type PlanQuotas,
   planQuotasValid,
 } from "~/features/platform/components/PlanQuotasForm";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -42,7 +43,7 @@ export function TenantPlanDialog({ tenant, onClose }: TenantPlanDialogProps) {
         path: { tenant: tenant.id },
         body: { plan_id: plan, quota_overrides: overrides },
       }),
-    invalidate: [platformKeys.tenants()],
+    invalidate: [platformKeys.tenants(), tenantKeys.all(tenant.slug)],
     success: t("platform:tenants.planSaved"),
     onSuccess: onClose,
     toastError: false,

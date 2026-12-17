@@ -109,8 +109,17 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={target.nodes_total > 0}
-                title={target.nodes_total > 0 ? t("machines:delete.hasNodes") : undefined}
+                disabled={
+                  target.nodes_total > 0 ||
+                  (target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0)
+                }
+                title={
+                  target.nodes_total > 0
+                    ? t("machines:delete.hasNodes")
+                    : target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0
+                      ? t("machines:delete.hasInstances")
+                      : undefined
+                }
                 onClick={() => setDeleting(target)}
               >
                 <Trash2Icon data-icon="inline-start" />

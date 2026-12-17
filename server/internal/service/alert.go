@@ -345,35 +345,37 @@ func (s *AlertService) UpdateChannel(ctx context.Context, id string, in AlertCha
 			// Always open previous config so custom headers/URL/secret are preserved unless explicitly replaced or cleared.
 			merged := *in.Config
 			secretRotated := merged.Secret != "" || merged.ClearSecret
-			if plain, derr := s.box.Open(cur.ConfigEnc, alertChannelPurpose(sc.TenantID, cur.ID)); derr == nil {
-				var prev domain.AlertChannelConfig
-				if json.Unmarshal(plain, &prev) == nil {
-					originChanged := cur.ChannelType != domain.AlertChannelEmail && prev.URL != "" && merged.URL != "" && !sameRemoteOrigin(prev.URL, merged.URL)
-					if originChanged {
-						if in.Config.Headers == nil && len(prev.Headers) > 0 {
-							clear(plain)
-							return errs.New(errs.CodeConflict, "changing the alert channel URL origin requires replacing or clearing custom headers").
-								WithDetails(map[string]any{"field": "config.headers"})
-						}
-						if !merged.ClearSecret && merged.Secret == "" && prev.Secret != "" {
-							clear(plain)
-							return errs.New(errs.CodeConflict, "changing the alert channel URL origin requires rotating or clearing the signing secret").
-								WithDetails(map[string]any{"field": "config.secret"})
-						}
-					}
-					if merged.ClearSecret {
-						merged.Secret = ""
-					} else if merged.Secret == "" {
-						merged.Secret = prev.Secret
-					}
-					if cur.ChannelType != domain.AlertChannelEmail && merged.URL == "" {
-						merged.URL = prev.URL
-					}
-					if merged.Headers == nil && len(prev.Headers) > 0 {
-						merged.Headers = prev.Headers
-					}
-				}
+			plain, derr := s.box.Open(cur.ConfigEnc, alertChannelPurpose(sc.TenantID, cur.ID))
+			if derr != nil {
+				return fmt.Errorf("open alert channel config %s: %w", cur.ID, derr)
+			}
+			var prev domain.AlertChannelConfig
+			if uerr := json.Unmarshal(plain, &prev); uerr != nil {
 				clear(plain)
+				return fmt.Errorf("decode alert channel config %s: %w", cur.ID, uerr)
+			}
+			clear(plain)
+			originChanged := cur.ChannelType != domain.AlertChannelEmail && prev.URL != "" && merged.URL != "" && !sameRemoteOrigin(prev.URL, merged.URL)
+			if originChanged {
+				if in.Config.Headers == nil && len(prev.Headers) > 0 {
+					return errs.New(errs.CodeConflict, "changing the alert channel URL origin requires replacing or clearing custom headers").
+						WithDetails(map[string]any{"field": "config.headers"})
+				}
+				if !merged.ClearSecret && merged.Secret == "" && prev.Secret != "" {
+					return errs.New(errs.CodeConflict, "changing the alert channel URL origin requires rotating or clearing the signing secret").
+						WithDetails(map[string]any{"field": "config.secret"})
+				}
+			}
+			if merged.ClearSecret {
+				merged.Secret = ""
+			} else if merged.Secret == "" {
+				merged.Secret = prev.Secret
+			}
+			if cur.ChannelType != domain.AlertChannelEmail && merged.URL == "" {
+				merged.URL = prev.URL
+			}
+			if merged.Headers == nil && len(prev.Headers) > 0 {
+				merged.Headers = prev.Headers
 			}
 			cleanCfg, meta, verr := domain.ValidateAlertChannelConfig(cur.ChannelType, merged)
 			if verr != nil {
@@ -504,8 +506,8 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertChannel
 	} else {
 		deliveredAt = ts(time.Now().UTC())
 	}
-	_ = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
-		_, _ = q.InsertAlertDelivery(ctx, sqlc.InsertAlertDeliveryParams{
+	if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.InsertAlertDelivery(ctx, sqlc.InsertAlertDeliveryParams{
 			ID:           deliveryID,
 			TenantID:     sc.TenantID,
 			ChannelID:    ch.ID,
@@ -515,9 +517,11 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertChannel
 			ErrorClass:   errClass,
 			AttemptCount: 1,
 			DeliveredAt:  deliveredAt,
-		})
+		}); err != nil {
+			return fmt.Errorf("insert alert test delivery: %w", err)
+		}
 		if s.audit != nil {
-			_ = s.audit.Record(ctx, q, audit.Entry{
+			return s.audit.Record(ctx, q, audit.Entry{
 				Action:       "testAlertChannel",
 				ResourceType: "alert_channel",
 				ResourceID:   ch.ID,
@@ -525,7 +529,9 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertChannel
 			})
 		}
 		return nil
-	})
+	}); err != nil {
+		return AlertChannelTestResult{}, fmt.Errorf("record alert channel test %s: %w", id, err)
+	}
 
 	return AlertChannelTestResult{
 		OK:         sendErr == nil,

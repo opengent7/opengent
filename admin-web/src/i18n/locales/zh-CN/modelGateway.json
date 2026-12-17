@@ -302,7 +302,7 @@
     "addRule": "添加规则",
     "ruleWhen": "当",
     "ruleAddCondition": "+ 添加条件",
-    "ruleAnyRequest": "任意请求",
+    "ruleAnyRequest": "请至少添加一个条件",
     "ruleRemoveCondition": "移除条件",
     "ruleCondTools": "工具调用",
     "ruleCondImages": "图片 / 文件",
@@ -324,6 +324,7 @@
     "contentRoutingOffDesc": "规则与内容条件可以保存，但当前租户安全策略关闭了内容检查，网关运行时将跳过这些条件（内容检查与 Responses 续接互斥）。",
     "contentRoutingOffHint": "可在页面右上角的「网关设置」中开启。",
     "validationCharRange": "规则「{name}」的最小字数不能大于最大字数。",
+    "validationEmptyRule": "规则「{name}」至少需要配置一个匹配条件。",
     "validationDecisionModel": "已选择决策模型供应商，请选择具体的决策模型。",
     "disabledPublishHint": "已停用的路由组无法直接发布，请先启用。",
     "droppedRulesNotice": "移除成员时同步清理了 {count} 条指向该成员的内容路由规则。",
@@ -643,6 +644,7 @@
     "priceOutput": "输出",
     "priceCacheRead": "缓存读",
     "priceCacheWrite": "缓存写",
+    "priceCacheWrite1h": "缓存写（1 小时）",
     "cachePriceHelp": "缓存价格可留空；留空时有对应缓存 Token 的请求不计价，不按输入价格估算。",
     "disabledReasons": {
       "upstream_missing": "上游已下线，自动停用于 {time}"
@@ -1600,8 +1602,9 @@
       "validationModelSlugs": "模型名或前缀模式仅允许非空 ASCII 字符，最多 32 项，通配符 * 只能出现在末尾且不能单独为 *。",
       "validationListLimit": "单个列表条件或目标连接最多选择 32 项。",
       "validationMessageChars": "最小消息字符数不能大于最大消息字符数，且须为 0–10000000 的整数。",
+      "validationPromptRegexes": "提示词正则最多 8 条，每条不超过 256 个字符且不能包含控制字符。",
       "validationNoAction": "请至少选择一项拒绝或护栏/路由动作。",
-      "validationSystemPromptContent": "已选择系统提示词注入方式，请填写提示词内容。",
+      "validationSystemPromptContent": "已选择系统提示词注入方式，请填写 1–8192 个字符的提示词内容。",
       "validationWindow": "UTC 时间窗的开始小时与结束小时须同时填写且不相同。"
     },
     "simulator": {
@@ -1628,6 +1631,8 @@
       "validationBytes": "请求体大小须为 0–104857600 之间的整数。",
       "validationChars": "消息字符数须为 0–10000000 之间的整数。",
       "validationEvaluatedAt": "模拟时间须为带时区的 RFC 3339 格式（例如 2026-12-07T23:00:00Z）。",
+      "validationKeywordsMax": "命中关键词最多填写 {max} 项。",
+      "validationPromptBytes": "示例提示词长度不能超过 {max} 字节（UTF-8）。",
       "run": "运行模拟",
       "resultHeading": "模拟结果",
       "matchedKeywords": "模拟命中关键词（逗号分隔，仅用于测试内容路由规则，不保存）",
@@ -1656,6 +1661,7 @@
         "project_not_allowed_on_route_group": "所选项目不在该路由组的允许项目范围内，真实网关将返回 404 拒绝请求。"
       },
       "outcomeDenied": "将被拦截（403 POLICY_DENIED）",
+      "outcomeBlockedProject": "将被拒绝（404 — 所选项目不在该路由组允许范围内）",
       "outcomeAllowed": "允许放行",
       "deniedBy": "拦截策略：{name}（{id}）",
       "contentOn": "租户已开启内容结构特征检测",

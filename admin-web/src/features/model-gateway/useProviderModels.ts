@@ -154,7 +154,10 @@ export function useProviderModels({
     const removedDiscoveredIds = new Set<string>();
     for (const m of discoveredModels) {
       const hasExplicitProtoUrl = Boolean(
-        nextUrls.chat.trim() || nextUrls.responses.trim() || nextUrls.anthropic.trim(),
+        nextUrls.chat.trim() ||
+        nextUrls.responses.trim() ||
+        nextUrls.anthropic.trim() ||
+        nextUrls.gemini.trim(),
       );
       const curProtoUrl =
         protocolUrlFromDraft(nextUrls, m.discoveredProtocol) ||

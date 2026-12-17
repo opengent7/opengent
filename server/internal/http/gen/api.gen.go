@@ -8401,12 +8401,16 @@ func (e RuntimeCliOverrideStatus) Valid() bool {
 
 // Defines values for RuntimeFeature.
 const (
-	RuntimeFeatureAcpQwenCode   RuntimeFeature = "acp:qwen-code"
-	RuntimeFeatureAgentPackages RuntimeFeature = "agent-packages"
-	RuntimeFeatureIdeCodeServer RuntimeFeature = "ide:code-server"
-	RuntimeFeatureManagedPolicy RuntimeFeature = "managed_policy"
-	RuntimeFeatureMcpAssertion  RuntimeFeature = "mcp_assertion"
-	RuntimeFeatureTrustedIssuer RuntimeFeature = "trusted_issuer"
+	RuntimeFeatureAcpQwenCode       RuntimeFeature = "acp:qwen-code"
+	RuntimeFeatureAgentPackages     RuntimeFeature = "agent-packages"
+	RuntimeFeatureHermeticEgress    RuntimeFeature = "hermetic_egress"
+	RuntimeFeatureIdeCodeServer     RuntimeFeature = "ide:code-server"
+	RuntimeFeatureManagedPolicy     RuntimeFeature = "managed_policy"
+	RuntimeFeatureMcpAssertion      RuntimeFeature = "mcp_assertion"
+	RuntimeFeaturePrePrGate         RuntimeFeature = "pre_pr_gate"
+	RuntimeFeatureProviderHotReload RuntimeFeature = "provider_hot_reload"
+	RuntimeFeatureRunVerify         RuntimeFeature = "run_verify"
+	RuntimeFeatureTrustedIssuer     RuntimeFeature = "trusted_issuer"
 )
 
 // Valid indicates whether the value is a known member of the RuntimeFeature enum.
@@ -8416,11 +8420,19 @@ func (e RuntimeFeature) Valid() bool {
 		return true
 	case RuntimeFeatureAgentPackages:
 		return true
+	case RuntimeFeatureHermeticEgress:
+		return true
 	case RuntimeFeatureIdeCodeServer:
 		return true
 	case RuntimeFeatureManagedPolicy:
 		return true
 	case RuntimeFeatureMcpAssertion:
+		return true
+	case RuntimeFeaturePrePrGate:
+		return true
+	case RuntimeFeatureProviderHotReload:
+		return true
+	case RuntimeFeatureRunVerify:
 		return true
 	case RuntimeFeatureTrustedIssuer:
 		return true
@@ -18103,6 +18115,9 @@ type ModelGatewayEndpoints struct {
 	// Chat OpenAI Chat Completions 的 Base URL
 	Chat string `json:"chat"`
 
+	// Gemini Native Gemini 的 Base URL（例如 Gemini CLI）
+	Gemini *string `json:"gemini,omitempty"`
+
 	// Responses OpenAI Responses 的 Base URL（例如 Codex）
 	Responses string `json:"responses"`
 }
@@ -21527,6 +21542,7 @@ type RuntimeCliOverrideStatus string
 // 包装脚本支持 Agent 制品（`OPENGENT_AGENT_HOME_<KEY>`），平台设置"Agent CLI 来源"为 `package` 时控制面才为这样的实例
 // 挂载制品（需求文档 §9.7，docs/runtime/arch-platform.md；D-131 Phase 3 起标为废弃）。`managed_policy`：镜像预建
 // 只读 `/etc/t3code/policy.json` 入口，由 `og-init` 在启动 T3 前原子写入 T3Code 原生 `ManagedPolicy`（D-131）。
+// `run_verify`、`hermetic_egress`、`pre_pr_gate`、`provider_hot_reload`：平台验证与热重载扩展能力。
 type RuntimeFeature string
 
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）

@@ -53,6 +53,24 @@ type StartRunDialogProps = {
   onClose: () => void;
 };
 
+function isValidArmAgentVersion(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  if (!/[=@]/.test(trimmed)) return false;
+  let count = 0;
+  for (const part of trimmed.split(",")) {
+    const seg = part.trim();
+    if (!seg) continue;
+    const sep = seg.search(/[=@]/);
+    if (sep <= 0 || sep === seg.length - 1) return false;
+    const key = seg.slice(0, sep).trim();
+    const ver = seg.slice(sep + 1).trim();
+    if (!key || !ver) return false;
+    count++;
+  }
+  return count > 0;
+}
+
 function makeArm(id: number, key: string): ArmDraft {
   return {
     id,
@@ -163,6 +181,10 @@ export function StartRunDialog({ tenant, suiteId, onCreated, onClose }: StartRun
       }
       if (!arm.route_group_id) {
         setValidationError(t("agentEval:validation.routeGroupRequired"));
+        return;
+      }
+      if (!isValidArmAgentVersion(arm.agent_version)) {
+        setValidationError(t("agentEval:validation.agentVersionFormat"));
         return;
       }
     }

@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { RotateCcwIcon, SearchIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -23,8 +24,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "~/components/ui/select";
+import { meKeys } from "~/features/auth/api";
 import { AddProjectMemberDialog } from "~/features/projects/components/AddProjectMemberDialog";
 import { projectKeys, projectMembersQuery } from "~/features/projects/api";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
@@ -44,6 +47,8 @@ export function ProjectMembersTab({ tenant, project }: ProjectMembersTabProps) {
 function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["projects", "common", "shell"]);
+  const queryClient = useQueryClient();
+  const router = useRouter({ warn: false });
   const [q, setQ] = useState<string | undefined>();
   const [cursor, setCursor] = useState<string>();
   const qFilter = useSyncedDebouncedFilter(q, (next) => {
@@ -61,6 +66,16 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
   const invalidate = [projectKeys.members(tenant, project.id), projectKeys.list(tenant)];
+  const handleSelfMembershipChange = async (userId: string) => {
+    const me = queryClient.getQueryData<Awaited<ReturnType<typeof api.me.get>>>(meKeys.me());
+    if (me && me.user.id === userId) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: meKeys.me() }),
+        queryClient.invalidateQueries({ queryKey: tenantKeys.projects(tenant) }),
+      ]);
+      await router?.invalidate();
+    }
+  };
   const setRole = useApiMutation({
     mutationFn: (v: { user: string; role: Role }) =>
       api.projects.updateMember({
@@ -70,6 +85,7 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
       }),
     invalidate,
     success: t("projects:members.updated"),
+    onSuccess: (_, v) => handleSelfMembershipChange(v.user),
   });
   const remove = useApiMutation({
     mutationFn: (user: string) =>
@@ -79,6 +95,7 @@ function ProjectMembersTabInner({ tenant, project }: ProjectMembersTabProps) {
       }),
     invalidate,
     success: t("projects:members.removed"),
+    onSuccess: (_, user) => handleSelfMembershipChange(user),
   });
 
   const roleItems = PROJECT_ROLES.map((r) => ({ value: r, label: t(`shell:roles.${r}`) }));

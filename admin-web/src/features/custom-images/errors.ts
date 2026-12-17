@@ -30,6 +30,12 @@ export function imageErrorMessage(err: unknown, context: ImageErrorContext): str
   if (!isApiError(err)) return errorMessage(err);
   const reason = imageReasonMessage(err);
   if (reason) return reason;
+  if (context === "update" && err.code === "INVALID_ARGUMENT") {
+    const field = typeof err.details.field === "string" ? err.details.field : "";
+    if (field !== "" && !field.startsWith("verification")) {
+      return errorMessage(err);
+    }
+  }
   const key = `customImages:errors.${context}.${err.code}`;
   if (!i18n.exists(key)) return errorMessage(err);
   const instances = err.details.instances;

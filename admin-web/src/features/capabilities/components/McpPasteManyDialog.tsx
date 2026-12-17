@@ -26,7 +26,7 @@ import { AgentPicker, type AgentKind } from "~/features/capabilities/components/
 import type { ValueRef } from "~/features/capabilities/components/ValueRows";
 import { CAPABILITY_NAME_RE, valueRowsValid } from "~/features/capabilities/limits";
 import { type ParsedMcpServer, recordToValueRefs } from "~/features/capabilities/mcpPaste";
-import { detectSensitiveCredential } from "~/features/capabilities/secretFilter";
+import { detectSensitiveCredential, isEnvPlaceholder } from "~/features/capabilities/secretFilter";
 
 type ItemResult = { status: "created" | "failed"; error?: string };
 
@@ -105,14 +105,24 @@ export function McpPasteManyDialog({
           !r.secret_id && detectSensitiveCredential(r.name, r.value ?? "", "header") === "block",
       )
     ) {
-      blockReason = t("capabilities:mcp.pasteMany.plaintextCredential");
+      const hasPlaceholder = headerRes.rows.some(
+        (r) => !r.secret_id && isEnvPlaceholder(r.value ?? ""),
+      );
+      blockReason = hasPlaceholder
+        ? t("capabilities:mcp.pasteMany.unresolvedPlaceholder")
+        : t("capabilities:mcp.pasteMany.plaintextCredential");
     } else if (
       server.kind === "stdio" &&
       envRes.rows.some(
         (r) => !r.secret_id && detectSensitiveCredential(r.name, r.value ?? "", "env") === "block",
       )
     ) {
-      blockReason = t("capabilities:mcp.pasteMany.unresolvedPlaceholder");
+      const hasPlaceholder = envRes.rows.some(
+        (r) => !r.secret_id && isEnvPlaceholder(r.value ?? ""),
+      );
+      blockReason = hasPlaceholder
+        ? t("capabilities:mcp.pasteMany.unresolvedPlaceholder")
+        : t("capabilities:mcp.pasteMany.plaintextCredentialEnv");
     } else if (
       server.kind === "remote"
         ? !valueRowsValid(headerRes.rows, "header")

@@ -72,4 +72,33 @@ describe("SSOCard", () => {
     expect(testBtn).toBeDisabled();
     expect(screen.getByText(/请先保存更改再测试|Save changes before testing/)).toBeVisible();
   });
+
+  it("requires re-entering client_secret when changing OIDC issuer", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "getSSO").mockResolvedValue({
+      protocol: "oidc",
+      issuer: "https://idp.example.com",
+      client_id: "client-1",
+      client_secret_last4: "abcd",
+      groups_claim: "groups",
+      role_mappings: [],
+      default_role: "member",
+      enabled: true,
+      callback_url: "https://app.example.com/api/v1/auth/oidc/acme/callback",
+      login_url: "https://app.example.com/api/v1/auth/oidc/acme/authorize",
+    });
+
+    wrap(<SSOCard tenant={TENANT} />);
+
+    const issuer = await screen.findByLabelText("Issuer");
+    const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
+    expect(saveBtn).toBeEnabled();
+
+    await user.type(issuer, "/v2");
+    expect(saveBtn).toBeDisabled();
+
+    const secretInput = screen.getByLabelText(/Client Secret|应用密钥/);
+    await user.type(secretInput, "new-secret-value");
+    expect(saveBtn).toBeEnabled();
+  });
 });

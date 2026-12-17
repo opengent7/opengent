@@ -117,6 +117,13 @@ export function ModelKeyOnceDialog({ token, endpoints, onClose }: ModelKeyOnceDi
               value={endpoints.chat}
               help={t("modelKeys:endpoints.chatHelp")}
             />
+            {endpoints.gemini ? (
+              <CopyField
+                label={t("modelKeys:endpoints.gemini")}
+                value={endpoints.gemini}
+                help={t("modelKeys:endpoints.geminiHelp")}
+              />
+            ) : null}
           </>
         ) : null}
         <DialogFooter>

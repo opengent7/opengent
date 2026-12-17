@@ -13,13 +13,17 @@ type Invitation = components["schemas"]["Invitation"];
 type Me = Awaited<ReturnType<typeof api.me.get>>;
 type Project = Awaited<ReturnType<typeof api.projects.list>>["items"][number];
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), invalidate: vi.fn() }));
 
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => mocks.navigate }));
+vi.mock("@tanstack/react-router", () => ({
+  useNavigate: () => mocks.navigate,
+  useRouter: () => ({ invalidate: mocks.invalidate }),
+}));
 
 afterEach(() => {
   vi.restoreAllMocks();
   mocks.navigate.mockReset();
+  mocks.invalidate.mockReset();
 });
 
 const ALICE: Member = {

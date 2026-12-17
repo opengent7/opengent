@@ -20,10 +20,10 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { capKeys } from "~/features/capabilities/api";
+import { capKeys, mcpQuery } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
-import { filterMcpSecrets } from "~/features/capabilities/secretFilter";
+import { filterMcpSecrets, gatewayMcpSecretIds } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -56,9 +56,10 @@ export function MarketplaceInstallDialog({
   const secrets = useQuery(
     secretsQuery(tenant, projectId ? { project_id: projectId } : { scope: "tenant" }),
   );
-  const selectableSecrets = filterMcpSecrets(secrets.data?.items, {
-    scope: projectId && item.kind !== "plugin" ? "project" : "tenant",
-    projectId: item.kind !== "plugin" ? projectId : undefined,
+  const existingMcps = useQuery({
+    ...mcpQuery(tenant, projectId),
+    enabled: item.kind === "mcp",
+    retry: false,
   });
 
   const [name, setName] = useState(item.suggested_name);
@@ -70,6 +71,15 @@ export function MarketplaceInstallDialog({
     item.mcp_remote ? "remote" : "stdio",
   );
   const [deliveryMode, setDeliveryMode] = useState<"direct" | "gateway">("gateway");
+  const gwSecretIds = gatewayMcpSecretIds(existingMcps.data?.items);
+  const selectableSecrets = filterMcpSecrets(secrets.data?.items, {
+    scope: projectId && item.kind !== "plugin" ? "project" : "tenant",
+    projectId: item.kind !== "plugin" ? projectId : undefined,
+    excludeIds:
+      item.kind === "mcp" && (mcpTransport === "stdio" || deliveryMode === "direct")
+        ? gwSecretIds
+        : undefined,
+  });
   const [secretChoices, setSecretChoices] = useState<Record<string, string>>({});
   const [literalValues, setLiteralValues] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};

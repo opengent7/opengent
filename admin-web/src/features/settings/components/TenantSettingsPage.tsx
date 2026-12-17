@@ -17,6 +17,7 @@ import { SSOCard } from "~/features/settings/components/SSOCard";
 import { TenantDangerCard } from "~/features/settings/components/TenantDangerCard";
 import { TenantExportCard } from "~/features/settings/components/TenantExportCard";
 import { SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
+import { useCurrentAccess } from "~/features/shell/context";
 import { tenantQuery } from "~/features/tenants/api";
 
 type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
@@ -24,7 +25,9 @@ type TenantSettingsPageProps = { tenant: string; tab: SettingsTab };
 export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
   const { t } = useTranslation(["settings", "nav"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/settings" });
+  const access = useCurrentAccess();
   const query = useQuery(tenantQuery(tenant));
+  const deletingReadOnly = query.data?.status === "deleting" && !access?.isSuperAdmin;
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.settings")} description={t("nav:descriptions.settings")} />
@@ -32,6 +35,8 @@ export function TenantSettingsPage({ tenant, tab }: TenantSettingsPageProps) {
         <Skeleton className="h-64" />
       ) : query.isError ? (
         <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
+      ) : deletingReadOnly ? (
+        <TenantDangerCard tenant={query.data} />
       ) : (
         <Tabs
           value={tab}

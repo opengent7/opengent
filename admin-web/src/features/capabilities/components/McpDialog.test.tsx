@@ -377,4 +377,74 @@ describe("McpDialog Magpie parity features", () => {
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("blocks new plaintext credential env vars on stdio save, but allows unchanged legacy plaintext env on edit", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.mcpServers, "create");
+
+    const { unmount } = renderWithQueryClient(
+      <McpDialog tenant="acme" initial={null} onClose={vi.fn()} />,
+    );
+    await user.type(await screen.findByLabelText("名称"), "creds-stdio");
+    await user.type(screen.getByLabelText("命令"), "npx -y @acme/tool@1.0.0");
+    const envGroup = screen.getByRole("group", { name: "环境变量" });
+    await user.click(envGroup.querySelector("button")!);
+    await user.type(screen.getByLabelText("环境变量第 1 行的名称"), "GITHUB_TOKEN");
+    await user.type(screen.getByLabelText("环境变量第 1 行的值"), "ghp_1234567890abcdef");
+    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    expect(createSpy).not.toHaveBeenCalled();
+    unmount();
+
+    const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue({
+      id: "mcp_legacy",
+      scope: "tenant",
+      name: "legacy-stdio-renamed",
+      description: "",
+      kind: "stdio",
+      stdio: {
+        command: "npx",
+        args: ["-y", "@acme/tool@1.0.0"],
+        env: [{ name: "GITHUB_TOKEN", value: "ghp_legacy_unchanged" }],
+      },
+      applicable_agents: [],
+      status: "active",
+      mode: "default",
+      config_version: 2,
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+
+    renderWithQueryClient(
+      <McpDialog
+        tenant="acme"
+        initial={{
+          id: "mcp_legacy",
+          scope: "tenant",
+          name: "legacy-stdio",
+          description: "",
+          kind: "stdio",
+          stdio: {
+            command: "npx",
+            args: ["-y", "@acme/tool@1.0.0"],
+            env: [{ name: "GITHUB_TOKEN", value: "ghp_legacy_unchanged" }],
+          },
+          applicable_agents: [],
+          status: "active",
+          mode: "default",
+          config_version: 1,
+          created_by: "usr_1",
+          created_at: "",
+          updated_at: "",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const descInput = await screen.findByLabelText("说明");
+    await user.type(descInput, "updated description");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+  });
 });

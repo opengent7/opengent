@@ -10,12 +10,16 @@ import { useShellStore } from "~/features/shell/store";
 export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")({
   validateSearch: instanceSearch.extend({
     tab: z.preprocess(normalizeProjectTab, z.enum(PROJECT_TABS)).default("overview"),
+    oauth: z.enum(["ok", "error"]).optional().catch(undefined),
   }),
   search: { middlewares: [stripSearchParams({ tab: "overview" as const })] },
   beforeLoad: ({ context, params, preload }) => {
     if (!can(context.access, "project.manage", { projectId: params.projectId })) {
       if (!preload) useShellStore.getState().notifyPermissionDenied();
-      throw redirect({ to: "/t/$tenantSlug/projects", params: { tenantSlug: params.tenantSlug } });
+      const target = can(context.access, "projects.view")
+        ? "/t/$tenantSlug/projects"
+        : "/t/$tenantSlug";
+      throw redirect({ to: target, params: { tenantSlug: params.tenantSlug } });
     }
   },
   component: ProjectRoute,
@@ -23,12 +27,13 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/projects/$projectId")(
 
 function ProjectRoute() {
   const { tenantSlug, projectId } = Route.useParams();
-  const { tab, ...instanceFilters } = Route.useSearch();
+  const { tab, oauth, ...instanceFilters } = Route.useSearch();
   return (
     <ProjectDetailPage
       tenant={tenantSlug}
       projectId={projectId}
       tab={tab}
+      oauth={oauth}
       instanceFilters={instanceFilters}
     />
   );

@@ -58,12 +58,9 @@ func (a *API) UpdateDesktopReleasePolicy(ctx context.Context, req gen.UpdateDesk
 }
 
 func desktopReleaseDTO(r service.DesktopReleaseView) gen.DesktopRelease {
-	var files []gen.DesktopReleaseFile
-	if r.Files != nil {
-		files = mapSlice(r.Files, func(f domain.DesktopReleaseFile) gen.DesktopReleaseFile {
-			return gen.DesktopReleaseFile{Name: f.Name, Size: f.Size, Sha512: f.SHA512}
-		})
-	}
+	files := mapSlice(r.Files, func(f domain.DesktopReleaseFile) gen.DesktopReleaseFile {
+		return gen.DesktopReleaseFile{Name: f.Name, Size: f.Size, Sha512: f.SHA512}
+	})
 	return gen.DesktopRelease{
 		Id: r.ID, Version: r.Version, Channel: gen.DesktopChannel(r.Channel), Platform: gen.DesktopReleasePlatform(r.Platform),
 		Arch: r.Arch, Files: files, Sha256: r.SHA256, StagingPercentage: int(r.StagingPercentage), CreatedBy: r.CreatedBy,

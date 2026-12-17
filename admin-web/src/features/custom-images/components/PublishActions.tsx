@@ -71,7 +71,7 @@ export function PublishRevisionDialog({
         path: { custom_image: image.id },
         body: { revision: n, ...(rollout ? { rollout } : {}) },
       }),
-    invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
+    invalidate: [customImageKeys.all(tenant)],
     success: (_img, n) => t("publish.done", { n }),
     toastError: false,
   });
@@ -148,7 +148,7 @@ export function DeprecateImageButton({ tenant, image }: DeprecateImageButtonProp
         headers: { "X-OpenGent-Tenant": tenant },
         path: { custom_image: image.id },
       }),
-    invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
+    invalidate: [customImageKeys.all(tenant)],
     success: t("deprecate.done"),
     toastError: false,
   });

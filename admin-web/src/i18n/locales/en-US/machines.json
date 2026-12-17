@@ -157,6 +157,7 @@
     "title": "Delete machine",
     "description": "This cannot be undone.",
     "hasNodes": "Remove all nodes before deleting the machine.",
+    "hasInstances": "Remove or purge all active instances on this sandbox target before deleting it.",
     "action": "Delete machine",
     "confirmTitle": "Delete machine?",
     "confirmDescription": "This permanently deletes {name}."

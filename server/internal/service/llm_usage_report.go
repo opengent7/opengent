@@ -458,8 +458,9 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		for _, c := range currencies {
 			header = append(header, "estimated_cost_"+c)
 		}
-		header = append(header, "unpriced_request_count")
+		header = append(header, "unpriced_request_count", "subscription_request_count")
 	}
+	header = append(header, "web_search_requests")
 	if err := w.Write(header); err != nil {
 		return nil, nil, fmt.Errorf("write llm usage csv header: %w", err)
 	}
@@ -473,18 +474,26 @@ func (s *LLMUsageService) ExportCSV(ctx context.Context, in LLMUsageReportInput,
 		if r.GroupBy == LLMGroupModel {
 			line = append([]string{csvSafe(row.Key), csvSafe(row.Label), csvSafe(row.RequestedModel), csvSafe(row.ServedModel)}, line[2:]...)
 		}
-		if r.CostVisible && row.Cost != nil {
-			for _, cur := range currencies {
-				amount := ""
-				for _, c := range row.Cost.Estimated {
-					if c.Currency == cur {
-						amount = c.Amount
+		if r.CostVisible {
+			if row.Cost != nil {
+				for _, cur := range currencies {
+					amount := ""
+					for _, c := range row.Cost.Estimated {
+						if c.Currency == cur {
+							amount = c.Amount
+						}
 					}
+					line = append(line, amount)
 				}
-				line = append(line, amount)
+				line = append(line, n(row.Cost.UnpricedRequestCount), n(row.Cost.SubscriptionRequestCount))
+			} else {
+				for range currencies {
+					line = append(line, "")
+				}
+				line = append(line, "0", "0")
 			}
-			line = append(line, n(row.Cost.UnpricedRequestCount))
 		}
+		line = append(line, n(m.WebSearchRequests))
 		if err := w.Write(line); err != nil {
 			return nil, nil, fmt.Errorf("write llm usage csv row: %w", err)
 		}

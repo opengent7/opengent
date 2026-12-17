@@ -446,6 +446,7 @@ func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCus
 		if in.AutoRebuild != nil {
 			arg.AutoRebuild, changed["auto_rebuild"] = pgtype.Bool{Bool: *in.AutoRebuild, Valid: true}, *in.AutoRebuild
 		}
+		checkImg := img
 		if in.AllowedProjectIDs != nil {
 			if img.ProjectID.Valid && len(*in.AllowedProjectIDs) > 0 {
 				return invalidArgument("allowed_project_ids", errors.New("only tenant-wide images have allowed projects"))
@@ -455,15 +456,21 @@ func (s *CustomImageService) Update(ctx context.Context, id string, in UpdateCus
 				return err
 			}
 			arg.AllowedProjectIds, changed["allowed_project_ids"] = allowed, allowed
+			checkImg.AllowedProjectIds = allowed
 		}
 		if in.Verification != nil {
-			if err := checkVerification(ctx, q, a.tenantID, img, *in.Verification); err != nil {
+			if err := checkVerification(ctx, q, a.tenantID, checkImg, *in.Verification); err != nil {
 				return err
 			}
 			if arg.Verification, err = json.Marshal(in.Verification); err != nil {
 				return err
 			}
 			changed["verification"] = *in.Verification
+		} else if in.AllowedProjectIDs != nil && len(img.Verification) > 0 {
+			var existing CustomImageVerification
+			if err := json.Unmarshal(img.Verification, &existing); err == nil && existing.ProjectID != "" && !availableTo(checkImg, existing.ProjectID) {
+				return invalidArgument("verification.project_id", errors.New("existing verification project is no longer allowed; update or clear verification"))
+			}
 		}
 		img, err = q.UpdateCustomImage(ctx, arg)
 		if err != nil {
@@ -816,6 +823,14 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 					return verr
 				}
 			}
+		}
+		if latest, lerr := q.GetLatestImageBuildFor(ctx, sqlc.GetLatestImageBuildForParams{
+			TenantID: a.tenantID, CustomImageID: id, Revision: rev.Revision, RuntimeVersionID: rv.ID, Platform: settings.Platforms[0],
+		}); lerr == nil && domain.BuildInProgress(latest.Status) {
+			return errs.New(errs.CodeConflict, "a build of this revision and runtime is already in progress").
+				WithDetails(map[string]any{"build_id": latest.ID, "revision": rev.Revision, "runtime_version_id": rv.ID})
+		} else if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+			return lerr
 		}
 		b, err := q.CreateCustomImageBuild(ctx, sqlc.CreateCustomImageBuildParams{
 			ID: ids.New(ids.CustomImageBuild), TenantID: a.tenantID, ProjectID: img.ProjectID, CustomImageID: id,

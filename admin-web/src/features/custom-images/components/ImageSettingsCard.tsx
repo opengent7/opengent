@@ -58,7 +58,7 @@ export function ImageSettingsCard({ tenant, image, readOnly = false }: ImageSett
           ...(image.scope === "tenant" ? { allowed_project_ids: v.allowed_project_ids } : {}),
         },
       }),
-    invalidate: [customImageKeys.detail(tenant, image.id), customImageKeys.lists(tenant)],
+    invalidate: [customImageKeys.all(tenant)],
     success: t("customImages:saved"),
     toastError: false,
     onSuccess: (img) =>

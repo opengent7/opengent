@@ -75,3 +75,31 @@ it("hides when virtual keys are disabled at tenant level and project inherits", 
   setup(PROJECT, true, false);
   await waitFor(() => expect(screen.queryByTestId("project-model-keys")).toBeNull());
 });
+
+it("disables loosening to all_members for project admins when tenant restricts issuers and disallows loosening", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(access, "useCan").mockImplementation((action) => action === "project.manage");
+  vi.spyOn(api.tenants, "get").mockResolvedValue({
+    security_policy: {
+      min_sandbox_level: "standard",
+      allow_member_capabilities: true,
+      allow_model_virtual_keys: true,
+      model_virtual_key_issuers: "project_admins",
+      model_virtual_key_project_admins_loosen: false,
+    },
+  } as components["schemas"]["Tenant"]);
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <ProjectModelKeysCard tenant="acme" project={PROJECT} />
+    </QueryClientProvider>,
+  );
+
+  const select = screen.getByRole("combobox", { name: "谁能签发" });
+  await waitFor(() => expect(select).toHaveTextContent("跟随租户策略（只限项目管理员）"));
+  await user.click(select);
+  const allMembersOpt = await screen.findByRole("option", { name: "项目的任何成员（默认）" });
+  expect(allMembersOpt).toHaveAttribute("aria-disabled", "true");
+});

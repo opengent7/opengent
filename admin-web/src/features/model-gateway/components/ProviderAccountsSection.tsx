@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { Badge } from "~/components/ui/badge";
+import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -149,11 +149,7 @@ export function ProviderAccountsSection({
                         </button>
                       </div>
                       <div className="flex items-center gap-1">
-                        <Badge variant={active ? "secondary" : "outline"} className="text-[11px]">
-                          {active
-                            ? t("modelGateway:providerEditor.accountActive")
-                            : t("modelGateway:providerEditor.accountDisabled")}
-                        </Badge>
+                        <StatusBadge kind="gatewayAccount" status={acc.status} />
                         {isSubscriptionProvider ? (
                           <>
                             {onRefreshUsage ? (
@@ -185,7 +181,7 @@ export function ProviderAccountsSection({
                               </Button>
                             ) : null}
                           </>
-                        ) : (
+                        ) : acc.auth_kind === "api_key" || acc.auth_kind === "service_token" ? (
                           <Button
                             type="button"
                             variant="ghost"
@@ -195,7 +191,7 @@ export function ProviderAccountsSection({
                           >
                             <PencilIcon className="size-3.5" />
                           </Button>
-                        )}
+                        ) : null}
                         <Button
                           type="button"
                           variant="ghost"

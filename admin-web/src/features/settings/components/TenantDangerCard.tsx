@@ -38,6 +38,7 @@ type TenantDangerCardProps = { tenant: components["schemas"]["Tenant"] };
 export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
   const { t } = useTranslation("settings");
   const { formatDateTime } = useTimeZoneFormats();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const cancel = useCancelTenantDeletion(tenant, t("danger.cancelSuccess"));
@@ -73,6 +74,7 @@ export function TenantDangerCard({ tenant }: TenantDangerCardProps) {
           confirmLabel={t("danger.cancel")}
           onConfirm={async () => {
             await cancel.mutateAsync();
+            await router.invalidate();
           }}
         />
       </Card>
@@ -106,16 +108,21 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
     mode: "onChange",
     defaultValues: { confirm_slug: "", reason: "" },
   });
-  const remove = useDeleteTenant(tenant, async () => {
-    // Do not refetch resources after access is revoked. Refresh membership before choosing a landing page.
-    queryClient.removeQueries({ queryKey: tenantKeys.all(tenant.slug) });
-    queryClient.removeQueries({ queryKey: tenantKeys.all(tenant.id) });
+  const remove = useDeleteTenant(tenant, async (deleted) => {
+    // Store the updated deleting tenant so route guards see status="deleting" immediately,
+    // and drop tenant-scoped project queries blocked during the grace period.
+    queryClient.setQueryData(tenantKeys.detail(tenant.slug), deleted);
+    queryClient.setQueryData(tenantKeys.detail(tenant.id), deleted);
+    queryClient.removeQueries({ queryKey: tenantKeys.projects(tenant.slug) });
+    queryClient.removeQueries({ queryKey: tenantKeys.projects(tenant.id) });
     setCurrentTenant(undefined);
     queryClient.setQueryData<components["schemas"]["Me"]>(meKeys.me(), (me) =>
       me
         ? {
             ...me,
-            tenants: me.tenants.filter((item) => item.id !== tenant.id),
+            tenants: me.tenants.map((item) =>
+              item.id === tenant.id ? { ...item, status: deleted.status } : item,
+            ),
             last_tenant_id: me.last_tenant_id === tenant.id ? undefined : me.last_tenant_id,
           }
         : me,

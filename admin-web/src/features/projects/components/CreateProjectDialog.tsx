@@ -106,11 +106,18 @@ export function CreateProjectDialog({ tenant, open, onOpenChange }: CreateProjec
               <FieldDescription>{t("projects:create.slugHelp")}</FieldDescription>
               <FieldError errors={[errors.slug]} />
             </Field>
-            <Field>
+            <Field data-invalid={Boolean(errors.description)}>
               <FieldLabel htmlFor="project-description">
                 {t("projects:fields.description")}
               </FieldLabel>
-              <Textarea id="project-description" rows={3} {...form.register("description")} />
+              <Textarea
+                id="project-description"
+                rows={3}
+                maxLength={1000}
+                aria-invalid={Boolean(errors.description)}
+                {...form.register("description")}
+              />
+              <FieldError errors={[errors.description]} />
             </Field>
             <DialogFooter>
               <Button

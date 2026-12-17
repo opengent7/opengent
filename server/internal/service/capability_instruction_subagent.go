@@ -182,6 +182,9 @@ func (s *CapabilityService) UpdateInstruction(ctx context.Context, id string, in
 		if err != nil {
 			return err
 		}
+		if in.Status != nil && *in.Status != "active" && *in.Status != "disabled" {
+			return invalidArgument("status", errors.New("must be active or disabled"))
+		}
 		if err := statusChange(a, cur.Status, in.Status); err != nil {
 			return err
 		}
@@ -475,6 +478,9 @@ func (s *CapabilityService) UpdateSubagent(ctx context.Context, id string, in Su
 		cur, err := loadSubagent(ctx, q, a, id, true)
 		if err != nil {
 			return err
+		}
+		if in.Status != nil && *in.Status != "active" && *in.Status != "disabled" {
+			return invalidArgument("status", errors.New("must be active or disabled"))
 		}
 		if err := statusChange(a, cur.Status, in.Status); err != nil {
 			return err

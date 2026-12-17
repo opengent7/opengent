@@ -67,11 +67,20 @@ const D129_SWITCHES = [
   { key: "allow_subscription_providers", label: "allowSubscriptionProviders" },
 ] as const satisfies readonly { key: D129BoolKey; label: string }[];
 
+const MAX_ALLOWED_PLUGIN_SPECS = 128;
+const PLUGIN_ALLOWLIST_ENTRY_RE =
+  /^(?:\*|@[a-z0-9][a-z0-9._-]*\/\*|github:[A-Za-z0-9_.-]+\/\*|(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:@[0-9A-Za-z._+-]+)?|github:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:#[0-9A-Za-z._/-]+)?)$/;
+
 function parseAllowedSpecs(raw: string): string[] {
   return raw
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function allowedSpecsValid(specs: readonly string[]): boolean {
+  if (specs.length > MAX_ALLOWED_PLUGIN_SPECS) return false;
+  return specs.every((s) => s.length <= 256 && PLUGIN_ALLOWLIST_ENTRY_RE.test(s));
 }
 
 export function ModelGatewaySettingsCard() {
@@ -118,6 +127,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
       parsedRetentionDays >= 1 &&
       parsedRetentionDays <= 30);
   const parsedSpecs = parseAllowedSpecs(allowedSpecsText);
+  const specsValid = allowedSpecsValid(parsedSpecs);
   const specsChanged = JSON.stringify(parsedSpecs) !== JSON.stringify(initialSpecs);
   const maxBytesChanged =
     bodyCaptureOn && maxBytesValid && parsedMaxBytes !== (settings.body_capture_max_bytes ?? 16384);
@@ -125,8 +135,9 @@ function SettingsForm({ settings }: { settings: Settings }) {
     bodyCaptureOn &&
     retentionDaysValid &&
     parsedRetentionDays !== (settings.body_capture_retention_days ?? 7);
+  const { provider_plugin_allowed_specs: _unchangedSpecs, ...basePayload } = value;
   const nextPayload: Settings = {
-    ...value,
+    ...basePayload,
     ...(specsChanged ? { provider_plugin_allowed_specs: parsedSpecs } : {}),
     ...(maxBytesChanged ? { body_capture_max_bytes: parsedMaxBytes } : {}),
     ...(retentionDaysChanged ? { body_capture_retention_days: parsedRetentionDays } : {}),
@@ -147,7 +158,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
   return (
     <>
       <SettingsCardForm
-        canSave={dirty && maxBytesValid && retentionDaysValid}
+        canSave={dirty && maxBytesValid && retentionDaysValid && (!specsChanged || specsValid)}
         saving={save.isPending}
         error={confirmDisableSubs ? null : save.error}
         onSave={() => {
@@ -296,7 +307,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 {t("gatewaySwitches:platformSettings.bodyCaptureOffHint")}
               </p>
             ) : null}
-            <Field className="pt-1">
+            <Field className="pt-1" data-invalid={specsChanged && !specsValid}>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="mgw-d129-plugin-allowlist">
                   {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecs")}
@@ -309,15 +320,22 @@ function SettingsForm({ settings }: { settings: Settings }) {
                 id="mgw-d129-plugin-allowlist"
                 rows={3}
                 className="font-mono text-xs"
+                aria-invalid={specsChanged && !specsValid}
                 placeholder={t(
                   "gatewaySwitches:platformSettings.providerPluginAllowedSpecsPlaceholder",
                 )}
                 value={allowedSpecsText}
                 onChange={(e) => setAllowedSpecsText(e.target.value)}
               />
-              <FieldDescription>
-                {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHint")}
-              </FieldDescription>
+              {specsChanged && !specsValid ? (
+                <FieldError>
+                  {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsInvalid")}
+                </FieldError>
+              ) : (
+                <FieldDescription>
+                  {t("gatewaySwitches:platformSettings.providerPluginAllowedSpecsHint")}
+                </FieldDescription>
+              )}
             </Field>
           </div>
         </FieldGroup>

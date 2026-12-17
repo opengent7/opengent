@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -1000,6 +1001,9 @@ func (s *TargetService) Update(ctx context.Context, targetID string, in TargetUp
 		if err != nil {
 			return conflictOr(err, "a target with this name already exists", "name")
 		}
+		if in.MinSandboxLevel != nil && t.Type == "ssh" && *in.MinSandboxLevel != "standard" {
+			return invalidArgument("min_sandbox_level", errors.New("ssh targets only provide the standard sandbox level"))
+		}
 		if in.Sandbox != nil {
 			prep, err := s.updateSandboxConfig(ctx, q, sc, t, *in.Sandbox, changed, precheckedSandbox)
 			if err != nil {
@@ -1146,8 +1150,40 @@ func (s *TargetService) Delete(ctx context.Context, targetID string) error {
 		if n > 0 {
 			return errs.Wrap(errs.CodeInvalidState, domain.ErrTargetHasNodes.Error(), domain.ErrTargetHasNodes)
 		}
+		var liveInstances int64
+		if sc.tenantID == ids.PoolTenant {
+			liveInstances, err = q.CountLiveInstancesOnTarget(ctx, text(targetID))
+		} else {
+			liveInstances, err = q.CountTargetLiveInstances(ctx, sqlc.CountTargetLiveInstancesParams{TenantID: sc.tenantID, TargetID: text(targetID)})
+		}
+		if err != nil {
+			return err
+		}
+		if liveInstances > 0 {
+			return errs.New(errs.CodeInvalidState, "target still has active instances").
+				WithDetails(map[string]any{"reason": "target_has_instances", "instances": liveInstances})
+		}
+		evalTrials, err := q.CountTenantTargetEvalTrials(ctx, sqlc.CountTenantTargetEvalTrialsParams{TenantID: sc.tenantID, TargetID: targetID})
+		if err != nil {
+			return err
+		}
+		if evalTrials > 0 {
+			return errs.New(errs.CodeInvalidState, "target is referenced by evaluation trials").
+				WithDetails(map[string]any{"reason": "eval_trials_reference", "trials": evalTrials})
+		}
 		rows, err := q.DeleteTarget(ctx, sqlc.DeleteTargetParams{TenantID: sc.tenantID, ID: targetID})
 		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+				if strings.Contains(pgErr.ConstraintName, "eval_trials") || pgErr.TableName == "eval_trials" {
+					return errs.New(errs.CodeInvalidState, "target is referenced by evaluation trials").
+						WithDetails(map[string]any{"reason": "eval_trials_reference"})
+				}
+				if strings.Contains(pgErr.ConstraintName, "agent_instances") || pgErr.TableName == "agent_instances" {
+					return errs.New(errs.CodeInvalidState, "target still has active instances").
+						WithDetails(map[string]any{"reason": "target_has_instances"})
+				}
+			}
 			return err
 		}
 		if rows == 0 {

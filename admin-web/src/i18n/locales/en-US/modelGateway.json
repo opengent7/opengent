@@ -302,7 +302,7 @@
     "addRule": "Add rule",
     "ruleWhen": "When",
     "ruleAddCondition": "+ Add condition",
-    "ruleAnyRequest": "any request",
+    "ruleAnyRequest": "Add at least one condition",
     "ruleRemoveCondition": "Remove condition",
     "ruleCondTools": "Tool calls",
     "ruleCondImages": "Images / files",
@@ -324,6 +324,7 @@
     "contentRoutingOffDesc": "Rules can be saved, but tenant security policy has content inspection disabled, so content-based conditions are skipped at runtime (mutually exclusive with stateful continuations).",
     "contentRoutingOffHint": "Turn it on from Gateway settings at the top of the page.",
     "validationCharRange": "Rule \"{name}\" has min chars greater than max chars.",
+    "validationEmptyRule": "Rule \"{name}\" must configure at least one match condition.",
     "validationDecisionModel": "Select a decision model for the chosen provider.",
     "disabledPublishHint": "Disabled route groups cannot be published directly; enable it first.",
     "droppedRulesNotice": "Removed {count} content routing rule(s) that targeted the deleted member.",
@@ -643,6 +644,7 @@
     "priceOutput": "Output",
     "priceCacheRead": "Cache read",
     "priceCacheWrite": "Cache write",
+    "priceCacheWrite1h": "Cache write (1h)",
     "cachePriceHelp": "Cache prices are optional; when empty, requests with those cache tokens are unpriced rather than estimated from the input price.",
     "disabledReasons": {
       "upstream_missing": "Removed upstream, disabled automatically at {time}"
@@ -1600,8 +1602,9 @@
       "validationModelSlugs": "Model slugs must be up to 32 non-empty ASCII strings with optional trailing * only (bare * is not allowed).",
       "validationListLimit": "Select at most 32 items for each list condition or preferred provider list.",
       "validationMessageChars": "Min message chars must not exceed max message chars, and both must be integers in 0–10000000.",
+      "validationPromptRegexes": "Configure at most 8 regex patterns, each up to 256 characters with no control characters.",
       "validationNoAction": "Configure at least one deny or guardrail/routing action.",
-      "validationSystemPromptContent": "Enter the system prompt content for the selected injection mode.",
+      "validationSystemPromptContent": "Enter the system prompt content (1–8192 characters) for the selected injection mode.",
       "validationWindow": "Provide both UTC start and end hours and ensure they differ."
     },
     "simulator": {
@@ -1628,6 +1631,8 @@
       "validationBytes": "Request bytes must be an integer between 0 and 104857600.",
       "validationChars": "Message characters must be an integer between 0 and 10000000.",
       "validationEvaluatedAt": "Simulated timestamp must be RFC 3339 with timezone (e.g. 2026-12-07T23:00:00Z).",
+      "validationKeywordsMax": "Enter at most {max} matched keywords.",
+      "validationPromptBytes": "Sample prompt must be at most {max} bytes (UTF-8).",
       "run": "Run simulation",
       "resultHeading": "Simulation result",
       "matchedKeywords": "Simulated matched keywords (comma-separated, dry-run only)",
@@ -1656,6 +1661,7 @@
         "project_not_allowed_on_route_group": "The selected project is outside this route group's allowed projects; the live gateway returns 404."
       },
       "outcomeDenied": "Denied (403 POLICY_DENIED)",
+      "outcomeBlockedProject": "Denied (404 — project not allowed on route group)",
       "outcomeAllowed": "Allowed",
       "deniedBy": "Denied by: {name} ({id})",
       "contentOn": "Tenant content inspection enabled",

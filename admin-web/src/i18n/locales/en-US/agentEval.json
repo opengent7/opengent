@@ -341,6 +341,7 @@
     "seedRefRequired": "Enter a seed reference.",
     "armKeyRequired": "Every arm requires a non-empty arm key.",
     "routeGroupRequired": "Select a route group for every arm.",
+    "agentVersionFormat": "Agent version pin must use <agent_key>=<version> (or <agent_key>@<version>), comma-separated for multiple agents.",
     "armRequired": "Select an arm.",
     "targetRequired": "Select an existing tenant target.",
     "promptRequired": "Enter a task prompt.",

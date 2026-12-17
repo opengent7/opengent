@@ -1,4 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -52,6 +53,7 @@ const limitValue = (v: string) => (v.trim() === "" ? undefined : Number(v.trim()
 
 export function AccountDialog({ tenant, providerId, mode, account, onClose }: AccountDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
+  const queryClient = useQueryClient();
   const [error, setError] = useState<unknown>(null);
   const [bulkMode, setBulkMode] = useState(false);
   const [serviceTokenMode, setServiceTokenMode] = useState(account?.auth_kind === "service_token");
@@ -144,20 +146,30 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
         if (keys.length > 1) {
           return (async () => {
             let last: GatewayAccount | null = null;
-            for (let i = 0; i < keys.length; i++) {
-              last = await api.modelGateway.createAccount({
-                headers: { "X-OpenGent-Tenant": tenant },
-                path: { provider: providerId },
-                body: {
-                  account_label: `${v.account_label} #${i + 1}`.slice(0, 100),
-                  auth_kind: "api_key",
-                  api_key: keys[i]!,
-                  status,
-                  limits,
-                },
-              });
+            let created = 0;
+            try {
+              for (let i = 0; i < keys.length; i++) {
+                last = await api.modelGateway.createAccount({
+                  headers: { "X-OpenGent-Tenant": tenant },
+                  path: { provider: providerId },
+                  body: {
+                    account_label: `${v.account_label} #${i + 1}`.slice(0, 100),
+                    auth_kind: "api_key",
+                    api_key: keys[i]!,
+                    status,
+                    limits,
+                  },
+                });
+                created++;
+              }
+              return { account: last!, count: keys.length };
+            } finally {
+              if (created > 0) {
+                void queryClient.invalidateQueries({
+                  queryKey: modelGatewayKeys.accounts(tenant, providerId),
+                });
+              }
             }
-            return { account: last!, count: keys.length };
           })();
         }
         return api.modelGateway
@@ -189,6 +201,7 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
     invalidate: [
       modelGatewayKeys.accounts(tenant, providerId),
       modelGatewayKeys.routeGroups(tenant),
+      modelGatewayKeys.routeGroupDetails(tenant),
       modelGatewayKeys.globalHealth(tenant),
     ],
     success: (result) =>

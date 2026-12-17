@@ -129,6 +129,20 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 			}
 		}
 		if !canBackfill {
+			if err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+				return s.audit.Record(ctx, q, audit.Entry{
+					Action:       "registerRuntimeFromImage",
+					ResourceType: "runtime_version",
+					ResourceID:   existing.ID,
+					Params: map[string]any{
+						"version": existing.Version,
+						"image":   existing.ImageRef,
+						"created": false,
+					},
+				})
+			}); err != nil {
+				return RegisterRuntimeResult{}, err
+			}
 			view, verr := s.runtimeView(ctx, existing, nil)
 			if verr != nil {
 				return RegisterRuntimeResult{}, verr
@@ -285,6 +299,18 @@ func (s *CatalogService) persistRegisteredRuntime(
 				return s.audit.Record(ctx, q, entry)
 			}
 			row, created = existing, false
+			if !system {
+				return s.audit.Record(ctx, q, audit.Entry{
+					Action:       "registerRuntimeFromImage",
+					ResourceType: "runtime_version",
+					ResourceID:   existing.ID,
+					Params: map[string]any{
+						"version": existing.Version,
+						"image":   existing.ImageRef,
+						"created": false,
+					},
+				})
+			}
 			return nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err

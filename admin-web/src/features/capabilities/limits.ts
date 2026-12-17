@@ -1,5 +1,7 @@
 import type { components } from "@opengent/sdk";
 
+import { isForbiddenMcpHeader, isReservedEnvName } from "~/features/capabilities/secretFilter";
+
 type ValueRef = components["schemas"]["SecretValueRef"];
 
 export const CAPABILITY_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -18,6 +20,8 @@ export function valueRowsValid(rows: ValueRef[], kind: "env" | "header"): boolea
   return rows.every((r) => {
     const key = r.name.toLowerCase();
     if (!nameRe.test(r.name) || seen.has(key)) return false;
+    if (kind === "header" && isForbiddenMcpHeader(r.name)) return false;
+    if (kind === "env" && isReservedEnvName(r.name)) return false;
     seen.add(key);
     const value = r.value ?? "";
     const prefix = r.prefix ?? "";

@@ -552,7 +552,7 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 			if !fetched.CheckedAt.IsZero() {
 				checkedAt = fetched.CheckedAt.UTC()
 			}
-			if fetched.BatchCount > 1 && strategy.Strategy == domain.RouteStrategyDrain {
+			if fetched.BatchCount > 1 && (strategy.Strategy == domain.RouteStrategyDrain || strategy.Strategy == domain.RouteStrategyPaceDrain) {
 				reconcileBatchedDrainActive(queryCands, fetched.Candidates, fetched.DrainActiveKey)
 			}
 			for i, ref := range refs {

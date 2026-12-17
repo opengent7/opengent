@@ -50,7 +50,7 @@ type ModelVirtualKeyPolicy struct {
 }
 
 type ModelGatewayEndpoints struct {
-	Anthropic, Chat, Responses string
+	Anthropic, Chat, Responses, Gemini string
 }
 
 type ModelVirtualKeyPage struct {
@@ -91,6 +91,7 @@ func (s *ModelVirtualKeyService) endpoints() *ModelGatewayEndpoints {
 		Anthropic: config.ModelGatewayEndpoint(s.publicURL, "/m/anthropic"),
 		Chat:      config.ModelGatewayEndpoint(s.publicURL, "/m/chat/v1"),
 		Responses: config.ModelGatewayEndpoint(s.publicURL, "/m/responses/v1"),
+		Gemini:    config.ModelGatewayEndpoint(s.publicURL, "/m/gemini"),
 	}
 }
 

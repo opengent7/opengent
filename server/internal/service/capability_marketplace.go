@@ -334,11 +334,41 @@ func buildMarketplaceMCPValues(specs []magpiemarket.ParamSpec, bindings []Market
 }
 
 func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in InstallMarketplaceInput) (InstallMarketplaceResult, error) {
+	scope := strings.TrimSpace(in.Scope)
+	if scope == "" {
+		scope = "tenant"
+	}
+	projectID := strings.TrimSpace(in.ProjectID)
+	if scope != "tenant" && scope != "project" {
+		return InstallMarketplaceResult{}, invalidArgument("scope", errors.New("must be tenant or project"))
+	}
+	if scope == "project" && projectID == "" {
+		return InstallMarketplaceResult{}, invalidArgument("project_id", errors.New("project_id is required for project scope"))
+	}
+	if scope == "tenant" && projectID != "" {
+		return InstallMarketplaceResult{}, invalidArgument("project_id", errors.New("project_id must be empty for tenant scope"))
+	}
+
+	var tenantID string
+	if err := s.withAccess(ctx, func(_ *sqlc.Queries, a capAccess) error {
+		if err := a.canManage(scope, projectID); err != nil {
+			return err
+		}
+		tenantID = a.tenantID
+		return nil
+	}); err != nil {
+		return InstallMarketplaceResult{}, err
+	}
+
 	item, ok := magpiemarket.Get(in.ID)
 	if !ok {
 		if magpiemarket.IsOnlineID(in.ID) {
 			if s.onlineMarketplace == nil {
 				return InstallMarketplaceResult{}, errs.New(errs.CodeInvalidState, "online capability marketplace is disabled on this platform")
+			}
+			if !s.allowOnlineMarket(ctx, tenantID) {
+				return InstallMarketplaceResult{}, errs.New(errs.CodeRateLimited, "too many online capability marketplace requests; please retry shortly").
+					WithDetails(map[string]any{"retry_after_seconds": 10})
 			}
 			resolved, rerr := s.onlineMarketplace.Resolve(ctx, in.ID)
 			if rerr != nil {
@@ -359,21 +389,6 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 	}
 	if !domain.ValidCapabilityName(name) {
 		return InstallMarketplaceResult{}, invalidArgument("name", errors.New("must be 1-64 lowercase letters, digits or hyphens"))
-	}
-
-	scope := strings.TrimSpace(in.Scope)
-	if scope == "" {
-		scope = "tenant"
-	}
-	projectID := strings.TrimSpace(in.ProjectID)
-	if scope != "tenant" && scope != "project" {
-		return InstallMarketplaceResult{}, invalidArgument("scope", errors.New("must be tenant or project"))
-	}
-	if scope == "project" && projectID == "" {
-		return InstallMarketplaceResult{}, invalidArgument("project_id", errors.New("project_id is required for project scope"))
-	}
-	if scope == "tenant" && projectID != "" {
-		return InstallMarketplaceResult{}, invalidArgument("project_id", errors.New("project_id must be empty for tenant scope"))
 	}
 
 	desc := item.Description

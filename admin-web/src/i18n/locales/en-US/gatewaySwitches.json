@@ -45,7 +45,8 @@
     "providerPluginAllowedSpecs": "Approved Magpie provider plugin specs (allowlist)",
     "providerPluginAllowedSpecsHelp": "Platform allowlist (D-134). Empty list denies all plugins even when the switch is on. Supports exact specs (@scope/pkg, @scope/pkg@1.2.3, github:owner/repo), scope/org wildcards (@scope/*, github:owner/*), or * for trusted single-tenant environments.",
     "providerPluginAllowedSpecsPlaceholder": "@opencode/*\ngithub:yetone/magpie-plugin-example",
-    "providerPluginAllowedSpecsHint": "One package spec or wildcard per line (up to 128 entries). Leave empty to block all third-party provider plugin installations."
+    "providerPluginAllowedSpecsHint": "One package spec or wildcard per line (up to 128 entries). Leave empty to block all third-party provider plugin installations.",
+    "providerPluginAllowedSpecsInvalid": "Up to 128 valid specs allowed (*, @scope/*, github:owner/*, npm package, or github:owner/repo)."
   },
   "pluginDefault": {
     "label": "Tenant default",

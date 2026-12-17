@@ -284,6 +284,7 @@
     "syncInstanceResolvedAgentVersions": "同步实例实际解析的 Agent 版本",
     "syncModelGatewayProviderBackendCosts": "同步模型网关后端费用",
     "updateAgent": "更新 Agent 定义",
+    "previewAgentVersionResolution": "预览 Agent 版本解析结果",
     "updateAgentPackageSettings": "更新平台 Agent 制品设置",
     "updateDesktopReleasePolicy": "更新桌面端发布策略",
     "updateImageBuildSettings": "更新平台镜像构建设置",

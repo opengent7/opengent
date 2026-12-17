@@ -60,7 +60,11 @@ import {
   parseMcpJson,
   recordToValueRefs,
 } from "~/features/capabilities/mcpPaste";
-import { detectSensitiveCredential, filterMcpSecrets } from "~/features/capabilities/secretFilter";
+import {
+  detectSensitiveCredential,
+  filterMcpSecrets,
+  gatewayMcpSecretIds,
+} from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -93,7 +97,7 @@ export function McpDialog({
   const [pasteMany, setPasteMany] = useState<ParsedMcpServer[] | null>(null);
   const existingMcps = useQuery({
     ...mcpQuery(tenant, projectId),
-    enabled: pasteMany !== null,
+    retry: false,
   });
 
   const [viewMode, setViewMode] = useState<ViewMode>("form");
@@ -189,9 +193,22 @@ export function McpDialog({
     return s;
   };
   const legacyPlaintextKeys = legacyKeysForOrigin(url);
+  const legacyStdioPlaintextKeys = (() => {
+    const s = new Set<string>();
+    for (const e of initial?.stdio?.env ?? []) {
+      if (!e.secret_id && e.value) s.add(legacyPlaintextKey(e.name, e.value));
+    }
+    return s;
+  })();
+
+  const otherGatewaySecretIds = gatewayMcpSecretIds(
+    (existingMcps.data?.items ?? []).filter((m) => m.id !== initial?.id),
+  );
 
   const secretOptions = (() => {
-    const allowed = filterMcpSecrets(secrets.data?.items, { scope, projectId });
+    const excludeIds =
+      kind === "stdio" || deliveryMode === "direct" ? otherGatewaySecretIds : undefined;
+    const allowed = filterMcpSecrets(secrets.data?.items, { scope, projectId, excludeIds });
     const byId = new Map(allowed.map((s) => [s.id, { id: s.id, name: s.name }]));
     // 保留编辑态已引用的历史密钥标签，避免筛选收紧后下拉显示为空。
     const referencedIds = new Set<string>();
@@ -302,7 +319,8 @@ export function McpDialog({
       (e) =>
         !e.secret_id &&
         Boolean(e.value) &&
-        detectSensitiveCredential(e.name, e.value ?? "", "env") === "block",
+        detectSensitiveCredential(e.name, e.value ?? "", "env") === "block" &&
+        !legacyStdioPlaintextKeys.has(legacyPlaintextKey(e.name, e.value ?? "")),
     );
   };
 
@@ -325,7 +343,8 @@ export function McpDialog({
       );
     }
     if (d.deliveryMode === "gateway" && d.remoteMode === "web_search") {
-      const canonical = webSearchCanonicalUrl(d.wsProvider, d.wsBaseUrl);
+      const effectiveBaseUrl = d.wsProvider === "searxng" ? d.wsBaseUrl : "";
+      const canonical = webSearchCanonicalUrl(d.wsProvider, effectiveBaseUrl);
       if (!isHttpsUrl(canonical)) return false;
       if (d.wsProvider !== "searxng" && d.wsSecretId.trim() === "") return false;
       if (d.wsProvider === "searxng" && !isHttpsUrl(d.wsBaseUrl.trim())) return false;
@@ -543,14 +562,15 @@ export function McpDialog({
 
         const buildGatewayRemote = (): components["schemas"]["McpRemote"] => {
           if (d.remoteMode === "web_search") {
+            const baseUrl = d.wsProvider === "searxng" ? d.wsBaseUrl.trim() : "";
             return {
-              url: webSearchCanonicalUrl(d.wsProvider, d.wsBaseUrl),
+              url: webSearchCanonicalUrl(d.wsProvider, baseUrl),
               transport: "streamable_http",
               headers: [],
               builtin_web_search: {
                 provider: d.wsProvider,
                 ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
-                ...(d.wsBaseUrl.trim() ? { base_url: d.wsBaseUrl.trim() } : {}),
+                ...(baseUrl ? { base_url: baseUrl } : {}),
                 max_results: d.wsMaxResults,
               },
             };
@@ -674,14 +694,15 @@ export function McpDialog({
       if (d.kind === "remote" && d.deliveryMode === "gateway") {
         let gatewayRemote: components["schemas"]["McpRemote"];
         if (d.remoteMode === "web_search") {
+          const baseUrl = d.wsProvider === "searxng" ? d.wsBaseUrl.trim() : "";
           gatewayRemote = {
-            url: webSearchCanonicalUrl(d.wsProvider, d.wsBaseUrl),
+            url: webSearchCanonicalUrl(d.wsProvider, baseUrl),
             transport: "streamable_http",
             headers: [],
             builtin_web_search: {
               provider: d.wsProvider,
               ...(d.wsSecretId ? { secret_id: d.wsSecretId } : {}),
-              ...(d.wsBaseUrl.trim() ? { base_url: d.wsBaseUrl.trim() } : {}),
+              ...(baseUrl ? { base_url: baseUrl } : {}),
               max_results: d.wsMaxResults,
             },
           };
@@ -964,6 +985,7 @@ export function McpDialog({
                   env={env}
                   onEnvChange={setEnv}
                   secretOptions={secretOptions}
+                  legacyPlaintextKeys={legacyStdioPlaintextKeys}
                 />
               ) : (
                 <McpRemoteFields

@@ -17,7 +17,6 @@ export const idempotentWrites: readonly (readonly [string, string])[] = [
   ["POST", "/agents/{agent}/versions/{version}:fetch"],
   ["POST", "/agents/{agent}/versions/{version}:publish"],
   ["POST", "/agents/{agent}/versions/{version}:verify"],
-  ["PUT", "/agents/{agent}/versions/{version}/artifacts/{platform}"],
   ["POST", "/alert-channels"],
   ["DELETE", "/alert-channels/{channel}"],
   ["PATCH", "/alert-channels/{channel}"],

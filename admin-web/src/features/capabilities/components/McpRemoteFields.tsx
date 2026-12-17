@@ -197,7 +197,9 @@ export function McpRemoteFields({
                 onChange={(v) => {
                   const next = v as WebSearchProvider;
                   onWsProviderChange(next);
-                  onUrlChange(webSearchCanonicalUrl(next, wsBaseUrl));
+                  const nextBaseUrl = next === "searxng" ? wsBaseUrl : "";
+                  if (next !== "searxng" && wsBaseUrl) onWsBaseUrlChange("");
+                  onUrlChange(webSearchCanonicalUrl(next, nextBaseUrl));
                 }}
               />
             </Field>
@@ -220,28 +222,32 @@ export function McpRemoteFields({
               />
             </Field>
           </div>
-          <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
-            <Field>
-              <FieldLabel htmlFor="mcp-ws-base-url">
-                {t("capabilities:mcp.webSearch.baseUrl")}
-              </FieldLabel>
-              <Input
-                id="mcp-ws-base-url"
-                className="font-mono"
-                placeholder={
-                  wsProvider === "searxng"
-                    ? "https://search.example.com"
-                    : webSearchCanonicalUrl(wsProvider, "")
-                }
-                value={wsBaseUrl}
-                onChange={(e) => {
-                  const next = e.target.value.trim();
-                  onWsBaseUrlChange(next);
-                  onUrlChange(webSearchCanonicalUrl(wsProvider, next));
-                }}
-              />
-              <FieldDescription>{t("capabilities:mcp.webSearch.baseUrlHelp")}</FieldDescription>
-            </Field>
+          <div
+            className={
+              wsProvider === "searxng"
+                ? "grid gap-3 sm:grid-cols-[1fr_140px]"
+                : "grid gap-3 sm:grid-cols-[140px]"
+            }
+          >
+            {wsProvider === "searxng" ? (
+              <Field>
+                <FieldLabel htmlFor="mcp-ws-base-url">
+                  {t("capabilities:mcp.webSearch.baseUrl")}
+                </FieldLabel>
+                <Input
+                  id="mcp-ws-base-url"
+                  className="font-mono"
+                  placeholder="https://search.example.com"
+                  value={wsBaseUrl}
+                  onChange={(e) => {
+                    const next = e.target.value.trim();
+                    onWsBaseUrlChange(next);
+                    onUrlChange(webSearchCanonicalUrl(wsProvider, next));
+                  }}
+                />
+                <FieldDescription>{t("capabilities:mcp.webSearch.baseUrlHelp")}</FieldDescription>
+              </Field>
+            ) : null}
             <Field>
               <FieldLabel htmlFor="mcp-ws-max-results">
                 {t("capabilities:mcp.webSearch.maxResults")}

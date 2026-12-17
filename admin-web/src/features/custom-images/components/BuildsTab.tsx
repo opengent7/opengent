@@ -9,7 +9,7 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
 import {
-  buildRuntimesQuery,
+  allRuntimesQuery,
   buildsQuery,
   type CustomImage,
   type CustomImageBuild,
@@ -32,7 +32,7 @@ export function BuildsTab({ tenant, image, canManage = true, onBuild }: BuildsTa
   const { formatDateTime } = useTimeZoneFormats();
   const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery(buildsQuery(tenant, image.id, cursor));
-  const runtimes = useQuery(buildRuntimesQuery(tenant));
+  const runtimes = useQuery(allRuntimesQuery(tenant));
   const pagination = useCursorPage(
     cursor,
     setCursor,

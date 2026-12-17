@@ -295,6 +295,22 @@ func (q *Queries) CountTargetPlatformEgressPendingByTargets(ctx context.Context,
 	return items, nil
 }
 
+const countTenantTargetEvalTrials = `-- name: CountTenantTargetEvalTrials :one
+SELECT count(*) FROM eval_trials WHERE tenant_id = $1 AND target_id = $2
+`
+
+type CountTenantTargetEvalTrialsParams struct {
+	TenantID string
+	TargetID string
+}
+
+func (q *Queries) CountTenantTargetEvalTrials(ctx context.Context, arg CountTenantTargetEvalTrialsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countTenantTargetEvalTrials, arg.TenantID, arg.TargetID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createPoolGrant = `-- name: CreatePoolGrant :one
 INSERT INTO target_pool_grants (id, target_id, tenant_id, plan_id, created_by)
 VALUES ($1, $2, $4, $5, $3)

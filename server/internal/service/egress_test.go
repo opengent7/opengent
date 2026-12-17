@@ -281,3 +281,57 @@ func TestSyncTunnelInstanceEgressNowUsesAdvisoryLockAndReverifiesState(t *testin
 		t.Fatal("stopped instance must not receive immediate tunnel egress policy")
 	}
 }
+
+func TestMergeEgressApprovalRulePartialOverrides(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	reqExpiry := now.Add(48 * time.Hour)
+	tighterExpiry := now.Add(12 * time.Hour)
+	requested := domain.EgressRule{
+		Domain:    "*.example.com",
+		Ports:     []int32{80, 443},
+		Action:    "allow",
+		ExpiresAt: &reqExpiry,
+	}
+
+	t.Run("ports-only override preserves requested domain and expiry", func(t *testing.T) {
+		got, err := mergeEgressApprovalRule(requested, &EgressDecision{
+			Rule:     &domain.EgressRule{Ports: []int32{443}},
+			PortsSet: true,
+		}, now)
+		if err != nil {
+			t.Fatalf("mergeEgressApprovalRule: %v", err)
+		}
+		if got.Domain != "*.example.com" || !slices.Equal(got.Ports, []int32{443}) {
+			t.Fatalf("unexpected merged rule: %+v", got)
+		}
+		if got.ExpiresAt == nil || !got.ExpiresAt.Equal(reqExpiry) {
+			t.Fatalf("expected requested expiry preserved, got %v", got.ExpiresAt)
+		}
+	})
+
+	t.Run("expires_at-only override preserves requested domain and ports", func(t *testing.T) {
+		got, err := mergeEgressApprovalRule(requested, &EgressDecision{
+			Rule:         &domain.EgressRule{ExpiresAt: &tighterExpiry},
+			ExpiresAtSet: true,
+		}, now)
+		if err != nil {
+			t.Fatalf("mergeEgressApprovalRule: %v", err)
+		}
+		if got.Domain != "*.example.com" || !slices.Equal(got.Ports, []int32{80, 443}) {
+			t.Fatalf("unexpected merged rule: %+v", got)
+		}
+		if got.ExpiresAt == nil || !got.ExpiresAt.Equal(tighterExpiry) {
+			t.Fatalf("expected tighter expiry %v, got %v", tighterExpiry, got.ExpiresAt)
+		}
+	})
+
+	t.Run("expanding ports beyond requested scope is rejected", func(t *testing.T) {
+		_, err := mergeEgressApprovalRule(requested, &EgressDecision{
+			Rule:     &domain.EgressRule{Ports: []int32{8443}},
+			PortsSet: true,
+		}, now)
+		if err == nil {
+			t.Fatal("expected expanding ports to be rejected")
+		}
+	})
+}

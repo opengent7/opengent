@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
-import { useReducer, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BackLink } from "~/components/BackLink";
@@ -9,6 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { toast } from "~/components/ui/toast";
 import { SecretsTable } from "~/features/config/components/SecretsTable";
 import type { InstanceFilters } from "~/features/instances/api";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
@@ -29,6 +30,7 @@ type ProjectDetailPageProps = {
   tenant: string;
   projectId: string;
   tab: ProjectTab;
+  oauth?: "ok" | "error";
   instanceFilters: InstanceFilters;
 };
 
@@ -45,11 +47,23 @@ export function ProjectDetailPage({
   tenant,
   projectId,
   tab,
+  oauth,
   instanceFilters,
 }: ProjectDetailPageProps) {
-  const { t } = useTranslation(["projects", "nav", "common"]);
+  const { t } = useTranslation(["projects", "nav", "common", "capabilities"]);
   const navigate = useNavigate({ from: "/t/$tenantSlug/projects/$projectId" });
   const query = useQuery(projectQuery(tenant, projectId));
+  useEffect(() => {
+    if (!oauth) return;
+    toast.add({
+      type: oauth === "ok" ? "success" : "error",
+      title:
+        oauth === "ok"
+          ? t("capabilities:mcp.oauth.callbackOk")
+          : t("capabilities:mcp.oauth.callbackError"),
+    });
+    void navigate({ search: (prev) => ({ ...prev, tab, oauth: undefined }), replace: true });
+  }, [oauth, navigate, t, tab]);
   const [dirtySources, dispatchDirty] = useReducer(dirtyReducer, []);
   const hasDirty = dirtySources.length > 0;
   // 通过 useState 初始化器绑定稳定回调引用：即使在未启用 React Compiler 的测试环境下也不会触发子组件 effect 循环。

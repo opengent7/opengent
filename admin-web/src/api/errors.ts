@@ -45,6 +45,7 @@ const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
   "api_key",
   "api_server",
   "applicable_agents",
+  "arm_key",
   "auth_header",
   "auth_kind",
   "auto_promote",
@@ -118,6 +119,7 @@ const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
   "enterprise_host",
   "env_name",
   "error_class",
+  "eval_approval_id",
   "events",
   "expected_config_version",
   "expected_sha256",
@@ -229,6 +231,7 @@ const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
   "project_id",
   "project_ids",
   "prompt",
+  "prompt_text",
   "protocol",
   "protocols",
   "provider",
@@ -244,6 +247,7 @@ const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
   "relay_settings",
   "release",
   "remote",
+  "remote.builtin_web_search.base_url",
   "remote.delivery_mode",
   "remote.headers",
   "remote.oauth",
@@ -449,6 +453,10 @@ export function errorMessage(err: unknown): string {
       if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
     }
     if (err.code === "CONFLICT") {
+      if (reason) {
+        const detailKey = `common:errors.details.conflict.${reason}`;
+        if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
+      }
       if (field === "config.headers" || field === "headers") {
         return i18n.t("common:errors.details.originChangeHeaders");
       }
@@ -462,6 +470,10 @@ export function errorMessage(err: unknown): string {
     if (err.code === "INVALID_ARGUMENT") {
       if (reason === "metadata") {
         return i18n.t("common:errors.codes.ADDRESS_NOT_ALLOWED");
+      }
+      if (reason) {
+        const detailKey = `common:errors.details.invalidArgument.${reason}`;
+        if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
       }
       const envName = detailString(err.details, "env_name");
       if (reason === "managed_model_env") {
@@ -484,6 +496,14 @@ export function errorMessage(err: unknown): string {
         return i18n.t("common:errors.details.pluginInUse", { count });
       }
       const detailKey = `common:errors.details.invalidState.${reason}`;
+      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
+    }
+    if (err.code === "UNAVAILABLE" && reason) {
+      const detailKey = `common:errors.details.unavailable.${reason}`;
+      if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
+    }
+    if (err.code === "IMAGE_APPROVAL_REQUIRED" && reason) {
+      const detailKey = `common:errors.details.imageApprovalRequired.${reason}`;
       if (i18n.exists(detailKey)) return String(i18n.t(detailKey as never));
     }
 

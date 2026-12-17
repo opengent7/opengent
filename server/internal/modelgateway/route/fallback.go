@@ -160,7 +160,7 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 				s.recordSlowStart(c)
 			default:
 				s.failedWithScope(c, class, status, retry, modelScoped)
-				if quotaExhausted && opt.Strategy == StrategyDrain {
+				if quotaExhausted && (opt.Strategy == StrategyDrain || opt.Strategy == StrategyPaceDrain) {
 					s.MarkQuotaExhausted(opt.Group, c, cands)
 				}
 				if isTransientBusy(class, status, quotaExhausted) {

@@ -131,7 +131,19 @@
         "member_image_choice_disabled": "Tenant policy disables member custom image selection. Contact a tenant admin.",
         "standard_image_choice_disabled": "Tenant policy requires the configured custom image and does not allow falling back to the standard image.",
         "member_version_choice_disabled": "Tenant policy disables per-instance Agent version overrides. Contact a tenant admin.",
-        "personal_token": "This endpoint does not accept personal API tokens. Use a console session or service account."
+        "personal_token": "This endpoint does not accept personal API tokens. Use a console session or service account.",
+        "waiver_disabled": "Vulnerability scan waivers are disabled by platform or tenant policy.",
+        "platform_entry_super_admin_only": "Only a platform super admin can configure this platform entry setting.",
+        "relay_not_in_plan": "The tenant's plan does not include public relay access.",
+        "tenant_admin_required": "Only tenant admins can allow every project member to issue model API keys."
+      },
+      "conflict": {
+        "revision_changed": "The published route revision changed. Refresh the health view and try again.",
+        "gateway_instance_changed": "The model gateway replica changed. Refresh the health view and try again."
+      },
+      "invalidArgument": {
+        "custom_image_unsupported": "The selected execution target does not support custom images.",
+        "driver_not_offered": "This sandbox driver is not enabled on this platform."
       },
       "invalidState": {
         "plugin_disabled": "This provider plugin is disabled. Enable it before proceeding.",
@@ -139,7 +151,25 @@
         "plugin_oauth_failed": "Plugin OAuth sign-in failed. Restart sign-in and verify the authorization code.",
         "plugin_apikey_failed": "Plugin API key validation failed. Check the credential and options.",
         "eval_capture_platform_disabled": "Platform gate allow_body_capture (D-129) is off. Ask a super admin to enable it in Platform Settings → Model Gateway.",
-        "eval_capture_tenant_disabled": "Tenant AgentEval body capture (eval_body_capture) is off. Enable it in Models → Gateway Settings first."
+        "eval_capture_tenant_disabled": "Tenant AgentEval body capture (eval_body_capture) is off. Enable it in Models → Gateway Settings first.",
+        "target_has_instances": "This target still has active instances. Remove or purge them first.",
+        "eval_trials_reference": "This target is referenced by existing AgentEval trials and cannot be deleted.",
+        "saas_not_allowed": "The tenant's plan does not allow SaaS-hosted sandbox targets.",
+        "egress_mode_platform": "This target uses platform-managed egress policies, which reconcile automatically.",
+        "egress_platform_unsupported": "This sandbox driver does not support platform-managed egress policies.",
+        "record_backend_cost_disabled": "Recording backend costs is turned off in tenant security settings.",
+        "relay_not_configured": "Public relay entry is not configured on this control plane.",
+        "runtime_variants_unsupported": "The selected runtime version does not support modular provider variants.",
+        "tenant_override_not_allowed": "Platform policy does not allow tenant overrides for this Agent CLI source.",
+        "version_not_verified": "This Agent version must be verified before fetching artifacts."
+      },
+      "unavailable": {
+        "outcome_unknown": "The reset outcome could not be confirmed. Refresh the health view to verify.",
+        "object_storage_disabled": "Object storage is not configured on this platform; Agent artifacts require object storage.",
+        "previews_disabled": "Port previews and web IDE are not enabled on this platform."
+      },
+      "imageApprovalRequired": {
+        "build_before_approval_disabled": "This image revision must be approved by a tenant admin before it can be built."
       }
     },
     "unexpected": "Something went wrong",

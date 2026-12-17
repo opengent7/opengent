@@ -1,4 +1,4 @@
-import type { components } from "@opengent/sdk";
+import { collect, type components } from "@opengent/sdk";
 import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
@@ -89,11 +89,15 @@ export function useChangeTenantPlan(tenant: Tenant, success: string) {
 export const domainsQuery = (tenantId: string) =>
   queryOptions({
     queryKey: settingsKeys.domains(tenantId),
-    queryFn: ({ signal }) =>
-      api.domains.listTenant({
-        headers: { "X-OpenGent-Tenant": tenantId },
-        signal,
-      }),
+    queryFn: async ({ signal }) => ({
+      items: await collect((page_token) =>
+        api.domains.listTenant({
+          headers: { "X-OpenGent-Tenant": tenantId },
+          query: { page_size: 200, page_token },
+          signal,
+        }),
+      ),
+    }),
   });
 
 export function useSaveMaintenanceWindow(tenant: Tenant, success: string) {
@@ -106,7 +110,7 @@ export function useSaveMaintenanceWindow(tenant: Tenant, success: string) {
   });
 }
 
-export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) {
+export function useDeleteTenant(tenant: Tenant, onSuccess: (deleted: Tenant) => Promise<void>) {
   return useApiMutation({
     mutationFn: (body: components["schemas"]["DeleteTenantRequest"]) =>
       api.tenants.delete({ path: { tenant: tenant.slug }, body }),
@@ -118,7 +122,13 @@ export function useDeleteTenant(tenant: Tenant, onSuccess: () => Promise<void>) 
 export function useCancelTenantDeletion(tenant: Tenant, success: string) {
   return useApiMutation({
     mutationFn: () => api.tenants.restore({ path: { tenant: tenant.slug } }),
-    invalidate: [tenantKeys.detail(tenant.slug), platformKeys.tenants(), meKeys.me()],
+    invalidate: [
+      tenantKeys.detail(tenant.slug),
+      tenantKeys.projects(tenant.slug),
+      platformKeys.tenants(),
+      platformKeys.overviewAll(),
+      meKeys.me(),
+    ],
     success,
     toastError: false,
   });

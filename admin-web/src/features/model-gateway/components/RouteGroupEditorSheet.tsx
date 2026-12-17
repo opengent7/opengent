@@ -320,6 +320,11 @@ export function RouteGroupEditorSheet({
       }
       if (strategy !== "manual") {
         const crErr = validateContentRouting(contentRouting);
+        if (crErr?.kind === "emptyRule") {
+          throw new Error(
+            t("modelGateway:routeEditor.validationEmptyRule", { name: crErr.ruleName }),
+          );
+        }
         if (crErr?.kind === "charRange") {
           throw new Error(
             t("modelGateway:routeEditor.validationCharRange", { name: crErr.ruleName }),
@@ -353,7 +358,7 @@ export function RouteGroupEditorSheet({
         members: cleanMembers,
         allowed_project_ids: allowedProjectIds,
         pii_masking_override: piiMaskingOverride,
-        content_routing: contentRouting ?? { rules: [] },
+        ...(strategy !== "manual" ? { content_routing: contentRouting ?? { rules: [] } } : {}),
         publish: publishNow,
       };
 

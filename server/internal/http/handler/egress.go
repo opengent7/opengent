@@ -116,8 +116,10 @@ func (a *API) ApproveEgressRuleRequest(ctx context.Context, req gen.ApproveEgres
 	var d service.EgressDecision
 	if b := req.Body; b != nil {
 		d.ToTenant = deref(b.ToTenant)
-		if b.Domain != nil || b.Cidr != nil {
+		if b.Domain != nil || b.Cidr != nil || b.Ports != nil || b.ExpiresAt != nil {
 			d.Rule = &domain.EgressRule{Domain: deref(b.Domain), CIDR: deref(b.Cidr), Ports: deref(b.Ports), ExpiresAt: b.ExpiresAt}
+			d.PortsSet = b.Ports != nil
+			d.ExpiresAtSet = b.ExpiresAt != nil
 		}
 	}
 	r, err := a.EgressRequests.Approve(ctx, req.EgressRequest, d)

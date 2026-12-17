@@ -95,6 +95,11 @@ var transientProbeOperations = map[string]bool{
 	"SyncAgentUpstreamVersions":            true,
 }
 
+// 大体积流式二进制上传本身按路径键幂等覆盖，跳过内存缓冲与指纹缓存避免单请求占满内存。
+var streamingIdempotentOperations = map[string]bool{
+	"UploadAgentArtifact": true,
+}
+
 func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *slog.Logger, ops map[string]operation,
 	writeError func(*gin.Context, *slog.Logger, *errs.Error),
 ) gin.HandlerFunc {
@@ -112,7 +117,8 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 		meta, ok := byRoute[c.Request.Method+" "+c.FullPath()]
 		key := c.GetHeader(idempotencyHeader)
 		if !ok || !meta.op.write || meta.op.public || instanceManagedIdempotency[meta.name] ||
-			credentialResponseOperations[meta.name] || transientProbeOperations[meta.name] || key == "" {
+			credentialResponseOperations[meta.name] || transientProbeOperations[meta.name] ||
+			streamingIdempotentOperations[meta.name] || key == "" {
 			c.Next()
 			return
 		}

@@ -262,7 +262,8 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
                   </Button>
                 ) : null}
               </>
-            ) : (
+            ) : row.original.auth_kind === "api_key" ||
+              row.original.auth_kind === "service_token" ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -270,7 +271,7 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
               >
                 {t("modelGateway:accounts.rotate")}
               </Button>
-            )}
+            ) : null}
             <Button
               variant="ghost"
               size="sm"

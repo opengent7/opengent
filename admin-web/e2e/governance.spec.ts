@@ -76,6 +76,8 @@ test.describe("dashboard, audit and settings", () => {
     await expect(page.getByRole("button", { name: "添加映射" })).toHaveCount(0);
     await page.getByLabel("App ID").fill("cli_a1");
     await page.getByLabel("限定组织").fill("tk_acme");
+    await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();
+    await page.getByLabel("App Secret").fill("feishu-s3cret");
     await page.getByRole("button", { name: "保存" }).click();
     await expect
       .poll(() => state.writes.filter((w) => w.key === "PUT /tenants/acme/sso").at(-1)?.body)

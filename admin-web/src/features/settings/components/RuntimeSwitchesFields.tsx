@@ -58,10 +58,16 @@ export function switchesDirty(a: Switches, b: Switches): boolean {
 export function galleryURLValid(p: Switches): boolean {
   const s = withSwitchDefaults(p);
   if (s.ide_extension_marketplace !== "custom" && s.ide_extension_gallery_url === "") return true;
+  if (s.ide_extension_gallery_url.length > 2048) return false;
   try {
     const u = new URL(s.ide_extension_gallery_url);
     return (
-      u.protocol === "https:" && u.host !== "" && u.search === "" && u.hash === "" && !u.username
+      u.protocol === "https:" &&
+      u.host !== "" &&
+      u.search === "" &&
+      u.hash === "" &&
+      !u.username &&
+      !u.password
     );
   } catch {
     return false;
@@ -108,7 +114,11 @@ export function RuntimeSwitchesFields({ value, onChange }: RuntimeSwitchesFields
             ]}
             onChange={(x) => {
               if (x === "default" || x === "disabled" || x === "custom")
-                onChange({ ...v, ide_extension_marketplace: x });
+                onChange({
+                  ...v,
+                  ide_extension_marketplace: x,
+                  ...(x !== "custom" ? { ide_extension_gallery_url: "" } : {}),
+                });
             }}
           />
         </Field>

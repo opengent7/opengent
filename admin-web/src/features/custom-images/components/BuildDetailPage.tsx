@@ -13,16 +13,20 @@ import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
+  allRuntimesQuery,
   buildQuery,
-  buildRuntimesQuery,
   type CustomImageBuild,
   customImageKeys,
   customImageQuery,
+  revisionsQuery,
 } from "~/features/custom-images/api";
 import { BuildLogViewer } from "~/features/custom-images/components/BuildLogViewer";
 import { BuildScanTab } from "~/features/custom-images/components/BuildScanTab";
 import { CancelBuildButton } from "~/features/custom-images/components/CancelBuildButton";
-import { PublishRevisionDialog } from "~/features/custom-images/components/PublishActions";
+import {
+  PublishRevisionDialog,
+  revisionPublishable,
+} from "~/features/custom-images/components/PublishActions";
 import { formatDuration } from "~/features/custom-images/format";
 import {
   BUILD_TABS,
@@ -97,16 +101,22 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
   const { t } = useTranslation("customImages");
   const queryClient = useQueryClient();
   const { formatDateTime } = useTimeZoneFormats();
-  const runtimes = useQuery(buildRuntimesQuery(tenant));
+  const runtimes = useQuery(allRuntimesQuery(tenant));
   const image = useQuery(customImageQuery(tenant, b.custom_image_id));
   const [publishing, setPublishing] = useState(false);
   const canManage = useCanManageImage(
     image.data ?? { scope: b.project_id ? "project" : "tenant", project_id: b.project_id },
   );
+  const revisions = useQuery({
+    ...revisionsQuery(tenant, b.custom_image_id),
+    enabled: canManage && b.status === "succeeded",
+  });
+  const matchedRevision = revisions.data?.items.find((r) => r.revision === b.revision);
   const canPublishBuild =
     canManage &&
     b.status === "succeeded" &&
     Boolean(image.data) &&
+    Boolean(matchedRevision && revisionPublishable(matchedRevision)) &&
     (image.data?.published_revision !== b.revision || image.data?.status === "deprecated");
   const runtime = runtimes.data?.find((r) => r.id === b.runtime_version_id)?.version;
   const errorKey = `customImages:buildErrors.${b.error_code}`;

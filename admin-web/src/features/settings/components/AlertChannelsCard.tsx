@@ -14,11 +14,14 @@ import {
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { z } from "zod";
+
 import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -58,6 +61,7 @@ import {
 } from "~/components/ui/table";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
+import { isForbiddenMcpHeader } from "~/features/capabilities/secretFilter";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { alertChannelsQuery, alertDeliveriesQuery, settingsKeys } from "~/features/settings/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -78,6 +82,11 @@ const ALERT_EVENTS: AlertEventType[] = [
   "key_rotation_failed",
 ];
 
+const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,128}$/;
+// oxlint-disable-next-line no-control-regex -- 与后端 controlCharPattern 一致，拒绝控制字符。
+const CONTROL_RE = /[\x00-\x1f\x7f]/;
+const EMAIL_SCHEMA = z.email();
+
 function parseRecipients(raw: string): string[] {
   return [
     ...new Set(
@@ -89,9 +98,20 @@ function parseRecipients(raw: string): string[] {
   ];
 }
 
+function isValidAlertUrl(raw: string): boolean {
+  if (!raw || raw.length > 1024 || /\s/.test(raw) || raw.includes("#")) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && u.host !== "" && !u.username && !u.password && u.hash === "";
+  } catch {
+    return false;
+  }
+}
+
 function parseWebhookHeadersInput(raw: string): {
   headers: Record<string, string> | undefined;
   invalidLines: number[];
+  tooMany: boolean;
 } {
   const lines = raw.split("\n");
   const out: Record<string, string> = {};
@@ -106,15 +126,24 @@ function parseWebhookHeadersInput(raw: string): {
     }
     const k = trimmed.slice(0, idx).trim();
     const v = trimmed.slice(idx + 1).trim();
-    if (!k || !v || k.toLowerCase().startsWith("x-opengent-")) {
+    if (
+      !HEADER_NAME_RE.test(k) ||
+      isForbiddenMcpHeader(k) ||
+      k.toLowerCase().startsWith("x-opengent-") ||
+      !v ||
+      v.length > 1024 ||
+      CONTROL_RE.test(v)
+    ) {
       invalidLines.push(i + 1);
       continue;
     }
     out[k] = v;
   }
+  const count = Object.keys(out).length;
   return {
-    headers: Object.keys(out).length > 0 ? out : undefined,
+    headers: count > 0 ? out : undefined,
     invalidLines,
+    tooMany: count > 10,
   };
 }
 
@@ -129,6 +158,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState<AlertChannelType | undefined>();
   const [deliveryChannelFilter, setDeliveryChannelFilter] = useState<string>("__all__");
+  const [showAllDeliveries, setShowAllDeliveries] = useState(false);
   const items = channels.data?.items ?? [];
   const needle = searchText.trim().toLowerCase();
   const hasChannelFilters = Boolean(needle || typeFilter);
@@ -462,7 +492,10 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                                 </TableCell>
                               </TableRow>
                             ) : null}
-                            {visibleDeliveries.slice(0, 10).map((d) => (
+                            {(showAllDeliveries
+                              ? visibleDeliveries
+                              : visibleDeliveries.slice(0, 10)
+                            ).map((d) => (
                               <TableRow key={d.id}>
                                 <TableCell className="font-mono text-xs text-muted-foreground">
                                   {formatDateTime(d.created_at)}
@@ -498,6 +531,23 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                         </Table>
                       </div>
                     )}
+                    {!deliveries.isPending &&
+                    !deliveries.isError &&
+                    visibleDeliveries.length > 10 ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="self-start text-xs"
+                        onClick={() => setShowAllDeliveries((prev) => !prev)}
+                      >
+                        {showAllDeliveries
+                          ? t("settings:alerts.showFewerDeliveries")
+                          : t("settings:alerts.showAllDeliveries", {
+                              count: visibleDeliveries.length,
+                            })}
+                      </Button>
+                    ) : null}
                   </div>
                 );
               })()
@@ -559,20 +609,56 @@ function AlertChannelDialog({
   const isWebhook = channelType === "webhook";
   const parsedHeaders =
     !isWebhook || clearHeaders
-      ? { headers: undefined, invalidLines: [] as number[] }
+      ? { headers: undefined, invalidLines: [] as number[], tooMany: false }
       : parseWebhookHeadersInput(headersText);
+  const nameTrimmed = name.trim();
+  const nameValid =
+    nameTrimmed.length > 0 && Array.from(nameTrimmed).length <= 80 && !/[\r\n\0]/.test(nameTrimmed);
   const urlTrimmed = url.trim();
   const urlValid = initial
-    ? urlTrimmed === "" || /^https:\/\/\S+$/.test(urlTrimmed)
-    : /^https:\/\/\S+$/.test(urlTrimmed);
-  const nameInvalid = nameTouched && name.trim().length === 0;
-  const recipientsInvalid = recipientsTouched && parseRecipients(recipientsText).length === 0;
+    ? urlTrimmed === "" || isValidAlertUrl(urlTrimmed)
+    : isValidAlertUrl(urlTrimmed);
+  const parsedUrlHost = (() => {
+    if (!urlTrimmed || !isValidAlertUrl(urlTrimmed)) return "";
+    try {
+      return new URL(urlTrimmed).host.toLowerCase();
+    } catch {
+      return "";
+    }
+  })();
+  const originChanged =
+    Boolean(initial) &&
+    !isEmail &&
+    Boolean(parsedUrlHost) &&
+    Boolean(initial?.url_host) &&
+    parsedUrlHost !== initial!.url_host!.toLowerCase();
+  const originNeedsSecretRotation =
+    originChanged && Boolean(initial?.has_secret) && !clearSecret && secret.trim() === "";
+  const originNeedsHeadersReplacement =
+    originChanged &&
+    isWebhook &&
+    (initial?.header_names.length ?? 0) > 0 &&
+    !clearHeaders &&
+    parsedHeaders.headers === undefined;
+  const recipients = parseRecipients(recipientsText);
+  const recipientsValid =
+    recipients.length > 0 &&
+    recipients.length <= 20 &&
+    recipients.every((r) => EMAIL_SCHEMA.safeParse(r).success);
+  const secretTrimmed = secret.trim();
+  const secretValid =
+    clearSecret || (secretTrimmed.length <= 512 && !/[\r\n\0]/.test(secretTrimmed));
+  const nameInvalid = (nameTouched || name !== "") && !nameValid;
+  const recipientsInvalid = (recipientsTouched || recipientsText !== "") && !recipientsValid;
   const urlInvalid = (urlTrimmed !== "" || urlTouched) && !urlValid;
-  const headersInvalid = parsedHeaders.invalidLines.length > 0;
+  const headersInvalid = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
   const valid =
-    name.trim().length > 0 &&
+    nameValid &&
+    secretValid &&
     !headersInvalid &&
-    (isEmail ? parseRecipients(recipientsText).length > 0 : urlValid);
+    !originNeedsSecretRotation &&
+    !originNeedsHeadersReplacement &&
+    (isEmail ? recipientsValid : urlValid);
 
   const handleChannelTypeChange = (next: AlertChannelType) => {
     setChannelType(next);
@@ -681,6 +767,7 @@ function AlertChannelDialog({
                 <FieldLabel htmlFor="alert-name">{t("settings:alerts.name")}</FieldLabel>
                 <Input
                   id="alert-name"
+                  maxLength={80}
                   aria-invalid={nameInvalid}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -718,7 +805,11 @@ function AlertChannelDialog({
                   onBlur={() => setRecipientsTouched(true)}
                 />
                 {recipientsInvalid ? (
-                  <FieldError>{t("settings:alerts.recipientsRequired")}</FieldError>
+                  <FieldError>
+                    {recipients.length === 0
+                      ? t("settings:alerts.recipientsRequired")
+                      : t("settings:alerts.recipientsInvalid")}
+                  </FieldError>
                 ) : null}
               </Field>
             ) : (
@@ -740,12 +831,18 @@ function AlertChannelDialog({
                     <FieldDescription>{t("settings:alerts.urlKeepHint")}</FieldDescription>
                   ) : null}
                 </Field>
+                {originNeedsSecretRotation || originNeedsHeadersReplacement ? (
+                  <Alert>
+                    <AlertDescription>{t("settings:alerts.originChangeNotice")}</AlertDescription>
+                  </Alert>
+                ) : null}
                 {channelType !== "slack" ? (
                   <Field>
                     <FieldLabel htmlFor="alert-secret">{t("settings:alerts.secret")}</FieldLabel>
                     <Input
                       id="alert-secret"
                       type="password"
+                      maxLength={512}
                       className="font-mono"
                       disabled={clearSecret}
                       value={secret}
@@ -794,9 +891,11 @@ function AlertChannelDialog({
                     />
                     {headersInvalid ? (
                       <FieldError>
-                        {t("settings:alerts.headersInvalid", {
-                          lines: parsedHeaders.invalidLines.join(", "),
-                        })}
+                        {parsedHeaders.tooMany
+                          ? t("settings:alerts.headersTooMany")
+                          : t("settings:alerts.headersInvalid", {
+                              lines: parsedHeaders.invalidLines.join(", "),
+                            })}
                       </FieldError>
                     ) : (
                       <FieldDescription>

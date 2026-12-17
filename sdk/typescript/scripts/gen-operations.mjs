@@ -95,6 +95,8 @@ for (const [path, item] of Object.entries(spec.paths)) {
       refreshCookieOps.push([method.toUpperCase(), path]);
     }
     if (method === "get") continue;
+    const isLargeBinaryUpload = Boolean(op.requestBody?.content?.["application/gzip"]);
+    if (isLargeBinaryUpload) continue;
     const params = [...(op.parameters ?? []), ...(item.parameters ?? [])];
     if (params.some((p) => p.$ref === idempotencyKeyRef))
       idempotent.push([method.toUpperCase(), path]);

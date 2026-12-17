@@ -27,7 +27,11 @@ import { can, isTenantAdmin } from "~/features/access/permissions";
 import { useCan } from "~/features/access/useCan";
 import { InstanceBreakGlassCard } from "~/features/breakGlass/components/InstanceBreakGlassCard";
 import { effectivePolicyQuery } from "~/features/config/api";
-import { pendingImageId, projectImagesQuery } from "~/features/custom-images/api";
+import {
+  customImagesQuery,
+  pendingImageId,
+  projectImagesQuery,
+} from "~/features/custom-images/api";
 import {
   InstanceImage,
   InstanceImageAlert,
@@ -111,7 +115,9 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           }),
   });
   const runtimes = useQuery(instanceRuntimesQuery(currentTenant?.id ?? tenant));
-  const imageName = useImageNames(tenant, query.data ? involvesCustomImage(query.data) : false);
+  const needsImages = query.data ? involvesCustomImage(query.data) : false;
+  const imageName = useImageNames(tenant, needsImages);
+  const customImages = useQuery({ ...customImagesQuery(tenant), enabled: needsImages });
 
   const canViewInstances = useCan("instances.view");
   const canViewMachines = useCan("machines.view");
@@ -128,11 +134,9 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     canRun(loadedInst.state, "forceDelete", loadedAdmin, loadedTenantAdmin);
   const effectivePolicy = useQuery({
     ...effectivePolicyQuery(tenant, {
-      project_id: loadedInst?.project_id ?? "",
-      target_id: loadedInst?.target_id ?? undefined,
-      instance_class: loadedInst?.instance_class ?? undefined,
+      instance_id: loadedInst?.id,
     }),
-    enabled: canQueryEffectiveGrace,
+    enabled: canQueryEffectiveGrace && Boolean(loadedInst?.id),
   });
   const canQueryUpgradeImages =
     loadedInst !== undefined && canRun(loadedInst.state, "upgrade", loadedAdmin, loadedTenantAdmin);
@@ -196,9 +200,23 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   );
   const pendingImg = pendingImageId(inst);
   const effectiveImageId = pendingImg !== undefined ? pendingImg : (inst.custom_image_id ?? null);
+  const canChooseImage = projectImages.data?.can_choose ?? false;
+  const canChooseStandard = projectImages.data?.can_choose_standard ?? true;
   const hasImageSwitch =
-    effectiveImageId !== null ||
-    (projectImages.data?.items.some((img) => img.id !== effectiveImageId) ?? false);
+    canChooseImage &&
+    ((effectiveImageId !== null && canChooseStandard) ||
+      (projectImages.data?.items.some((img) => img.id !== effectiveImageId) ?? false));
+  const currentCustomImage = inst.custom_image_id
+    ? customImages.data?.items.find((x) => x.id === inst.custom_image_id)
+    : undefined;
+  const canViewBuild =
+    access !== null &&
+    (tenantAdmin ||
+      (currentCustomImage !== undefined &&
+        can(access, "custom_image.manage", {
+          projectId:
+            currentCustomImage.scope === "project" ? currentCustomImage.project_id : undefined,
+        })));
   const inlineActions = INLINE_LIFECYCLE_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin));
   const primaryAction = inlineActions.find((a) => PRIMARY_CTA_ACTIONS.has(a));
   const canUpgrade =
@@ -481,7 +499,12 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                 </span>
               </Row>
               <Row label={t("instances:fields.image")}>
-                <InstanceImage tenant={tenant} instance={inst} imageName={imageName} showBuild />
+                <InstanceImage
+                  tenant={tenant}
+                  instance={inst}
+                  imageName={imageName}
+                  showBuild={canViewBuild}
+                />
               </Row>
               <Row label={t("instances:fields.desired")}>
                 {t(`instances:desired.${inst.desired_state}`)}
@@ -540,7 +563,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         onRebuildFrom={(snap) => ui.request("rebuild", inst, { snapshotId: snap.id })}
       />
       <InstanceActivityCard key={`activity:${inst.id}`} tenant={tenant} instance={inst} />
-      <InstanceLogsCard key={`logs:${inst.id}`} tenant={tenant} instance={inst} />
+      {admin ? <InstanceLogsCard key={`logs:${inst.id}`} tenant={tenant} instance={inst} /> : null}
       {currentTenant ? (
         <InstanceBreakGlassCard
           key={`${currentTenant.id}:${inst.id}`}

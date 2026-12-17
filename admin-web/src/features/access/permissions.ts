@@ -129,6 +129,9 @@ export function landing(me: Me): { area: "platform" } | { area: "tenant"; slug: 
   const active = me.tenants.filter((t) => t.status === "active");
   const manageable = active.filter(membershipHasAdminAccess);
   const last = manageable.find((t) => t.id === me.last_tenant_id);
-  const pick = last ?? manageable[0] ?? active[0];
+  const deletingAdmin = me.tenants.filter(
+    (t) => t.status === "deleting" && t.role === "tenant_admin",
+  );
+  const pick = last ?? manageable[0] ?? deletingAdmin[0] ?? active[0];
   return pick ? { area: "tenant", slug: pick.slug } : null;
 }

@@ -274,4 +274,24 @@ describe("errorMessage", () => {
     expect(errorMessage(rawMsgErr)).not.toContain("super-secret-xyz");
     expect(errorMessage(rawMsgErr)).not.toContain("pg:");
   });
+
+  it("formats newly added structured reasons and whitelisted fields", () => {
+    const genericState = errorMessage(new OpenGentApiError(409, "INVALID_STATE", "generic"));
+    for (const reason of ["target_has_instances", "eval_trials_reference"]) {
+      expect(
+        errorMessage(new OpenGentApiError(409, "INVALID_STATE", "blocked", { reason })),
+      ).not.toBe(genericState);
+    }
+
+    for (const field of [
+      "arm_key",
+      "eval_approval_id",
+      "prompt_text",
+      "remote.builtin_web_search.base_url",
+    ]) {
+      expect(
+        errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", { field })),
+      ).toContain(field);
+    }
+  });
 });

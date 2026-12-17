@@ -102,7 +102,6 @@ function TenantHeader() {
   const tenantDetail = useQuery({
     ...tenantQuery(currentTenant?.slug ?? ""),
     enabled: Boolean(currentTenant),
-    initialData: currentTenant ?? undefined,
   });
   const tenant = tenantDetail.data ?? currentTenant;
   const branding = useQuery(publicBrandingQuery());
@@ -158,11 +157,7 @@ function PlatformHeader() {
 function TenantNav({ access }: TenantNavProps) {
   const { t } = useTranslation(["nav", "shell"]);
   const { pathname } = useLocation();
-  const currentTenant = useCurrentTenant();
-  const tenantDetail = useQuery({
-    ...tenantQuery(access.tenant.slug),
-    initialData: currentTenant ?? undefined,
-  });
+  const tenantDetail = useQuery(tenantQuery(access.tenant.slug));
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const params = { tenantSlug: access.tenant.slug };
   const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;

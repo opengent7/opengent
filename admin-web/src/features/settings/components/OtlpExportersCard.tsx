@@ -8,6 +8,7 @@ import { api } from "~/api/client";
 import { errorMessage } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -40,6 +41,8 @@ import {
 } from "~/components/ui/table";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
+import { sameOriginUrl } from "~/features/capabilities/components/mcpDialogTypes";
+import { isForbiddenMcpHeader } from "~/features/capabilities/secretFilter";
 import { otlpExportersQuery, settingsKeys } from "~/features/settings/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -47,9 +50,32 @@ import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
 type OtlpExporter = components["schemas"]["TenantOtlpExporter"];
 
+const HEADER_NAME_RE = /^[A-Za-z0-9-]{1,128}$/;
+// oxlint-disable-next-line no-control-regex -- 与后端 controlCharPattern 一致，拒绝控制字符。
+const CONTROL_RE = /[\x00-\x1f\x7f]/;
+
+function isValidOtlpEndpoint(raw: string): boolean {
+  const s = raw.replace(/\/+$/, "");
+  if (!s || s.length > 512 || /\s/.test(s) || s.includes("#") || s.includes("?")) return false;
+  try {
+    const u = new URL(s);
+    return (
+      u.protocol === "https:" &&
+      u.host !== "" &&
+      !u.username &&
+      !u.password &&
+      u.search === "" &&
+      u.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
 function parseHeadersInput(raw: string): {
   headers: Record<string, string> | undefined;
   invalidLines: number[];
+  tooMany: boolean;
 } {
   const lines = raw.split("\n");
   const out: Record<string, string> = {};
@@ -64,15 +90,23 @@ function parseHeadersInput(raw: string): {
     }
     const k = trimmed.slice(0, idx).trim();
     const v = trimmed.slice(idx + 1).trim();
-    if (!k || !v) {
+    if (
+      !HEADER_NAME_RE.test(k) ||
+      isForbiddenMcpHeader(k) ||
+      !v ||
+      v.length > 1024 ||
+      CONTROL_RE.test(v)
+    ) {
       invalidLines.push(i + 1);
       continue;
     }
     out[k] = v;
   }
+  const count = Object.keys(out).length;
   return {
-    headers: Object.keys(out).length > 0 ? out : undefined,
+    headers: count > 0 ? out : undefined,
     invalidLines,
+    tooMany: count > 10,
   };
 }
 
@@ -308,13 +342,24 @@ function OtlpExporterDialog({
   const [error, setError] = useState<unknown>(null);
 
   const parsedHeaders = clearHeaders
-    ? { headers: {}, invalidLines: [] as number[] }
+    ? { headers: {}, invalidLines: [] as number[], tooMany: false }
     : parseHeadersInput(headersText);
-  const hasInvalidHeaderLines = parsedHeaders.invalidLines.length > 0;
+  const hasInvalidHeaderLines = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
+  const nameTrimmed = name.trim();
+  const nameValid =
+    nameTrimmed.length > 0 && Array.from(nameTrimmed).length <= 80 && !/[\r\n\0]/.test(nameTrimmed);
   const endpointTrimmed = endpoint.trim();
-  const endpointInvalid = endpointTrimmed !== "" && !/^https:\/\/\S+$/.test(endpointTrimmed);
+  const endpointValid = isValidOtlpEndpoint(endpointTrimmed);
+  const endpointInvalid = endpointTrimmed !== "" && !endpointValid;
+  const originNeedsHeadersReplacement =
+    Boolean(initial) &&
+    (initial?.header_names.length ?? 0) > 0 &&
+    endpointValid &&
+    !sameOriginUrl(initial!.endpoint, endpointTrimmed) &&
+    !clearHeaders &&
+    parsedHeaders.headers === undefined;
   const valid =
-    name.trim().length > 0 && /^https:\/\/\S+$/.test(endpointTrimmed) && !hasInvalidHeaderLines;
+    nameValid && endpointValid && !hasInvalidHeaderLines && !originNeedsHeadersReplacement;
 
   const save = useApiMutation({
     mutationFn: () => {
@@ -376,9 +421,15 @@ function OtlpExporterDialog({
         <div className="max-h-[65vh] overflow-y-auto pr-1">
           <FieldGroup>
             {error ? <ErrorAlert error={error} /> : null}
-            <Field>
+            <Field data-invalid={name !== "" && !nameValid}>
               <FieldLabel htmlFor="otlp-name">{t("settings:otlp.name")}</FieldLabel>
-              <Input id="otlp-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <Input
+                id="otlp-name"
+                maxLength={80}
+                aria-invalid={name !== "" && !nameValid}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
             </Field>
             <Field data-invalid={endpointInvalid}>
               <FieldLabel htmlFor="otlp-endpoint">{t("settings:otlp.endpoint")}</FieldLabel>
@@ -391,11 +442,16 @@ function OtlpExporterDialog({
                 onChange={(e) => setEndpoint(e.target.value)}
               />
               {endpointInvalid ? (
-                <FieldError>{t("settings:alerts.urlInvalid")}</FieldError>
+                <FieldError>{t("settings:otlp.endpointInvalid")}</FieldError>
               ) : (
                 <FieldDescription>{t("settings:otlp.endpointHelp")}</FieldDescription>
               )}
             </Field>
+            {originNeedsHeadersReplacement ? (
+              <Alert>
+                <AlertDescription>{t("settings:otlp.originChangeNotice")}</AlertDescription>
+              </Alert>
+            ) : null}
             <Field>
               <FieldLabel htmlFor="otlp-headers">{t("settings:otlp.headers")}</FieldLabel>
               {initial && initial.header_names.length > 0 ? (
@@ -418,11 +474,13 @@ function OtlpExporterDialog({
                 onChange={(e) => setHeadersText(e.target.value)}
               />
               {hasInvalidHeaderLines ? (
-                <p className="text-xs text-destructive">
-                  {t("settings:otlp.headersInvalid", {
-                    lines: parsedHeaders.invalidLines.join(", "),
-                  })}
-                </p>
+                <FieldError>
+                  {parsedHeaders.tooMany
+                    ? t("settings:alerts.headersTooMany")
+                    : t("settings:otlp.headersInvalid", {
+                        lines: parsedHeaders.invalidLines.join(", "),
+                      })}
+                </FieldError>
               ) : (
                 <FieldDescription>
                   {initial && initial.header_names.length > 0

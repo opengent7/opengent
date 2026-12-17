@@ -284,6 +284,7 @@
     "syncInstanceResolvedAgentVersions": "Sync resolved instance Agent versions",
     "syncModelGatewayProviderBackendCosts": "Sync gateway backend costs",
     "updateAgent": "Update Agent definition",
+    "previewAgentVersionResolution": "Preview Agent version resolution",
     "updateAgentPackageSettings": "Update Agent package settings",
     "updateDesktopReleasePolicy": "Update desktop release policy",
     "updateImageBuildSettings": "Update image build settings",

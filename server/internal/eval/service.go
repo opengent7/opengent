@@ -172,6 +172,11 @@ func (s *Service) StartRun(ctx context.Context, in StartRunInput) (Run, error) {
 	if err != nil {
 		return Run{}, err
 	}
+	for _, arm := range arms {
+		if _, err := ParseArmAgentVersions(arm, s.provisioner != nil); err != nil {
+			return Run{}, err
+		}
+	}
 	armsJSON, err := json.Marshal(arms)
 	if err != nil {
 		return Run{}, err
@@ -279,25 +284,58 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 		taskSpecJSON = b
 		driveState = DriveStateQueued
 	}
+	validatedArms, err := ValidateArms(RunKindAgentEval, []ArmSpec{in.Arm})
+	if err != nil {
+		return Trial{}, err
+	}
+	arm := validatedArms[0]
 	if _, err := PlanTrialCapacity(ctx, s.targets, s.quotas, in.TenantID, in.ProjectID, in.TargetID, 1); err != nil {
 		return Trial{}, err
 	}
 	approvalID := strings.TrimSpace(in.EvalApprovalID)
 	if approvalID == "" {
-		approvalID = strings.TrimSpace(in.Arm.EvalApprovalID)
+		approvalID = arm.EvalApprovalID
 	}
 	now := s.now().UTC()
 	var out Trial
 	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		runRow, err := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: in.TenantID, ID: in.RunID})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("eval run")
+			}
+			return err
+		}
+		if runRow.Status != RunStatusRunning {
+			return errs.New(errs.CodeInvalidState, fmt.Sprintf("eval run is already terminal (%s)", runRow.Status)).
+				WithDetails(map[string]any{"status": runRow.Status})
+		}
+		if in.SuiteID != "" && runRow.SuiteID != in.SuiteID {
+			return errs.New(errs.CodeInvalidArgument, "eval run does not belong to the specified suite").
+				WithDetails(map[string]any{"field": "suite_id"})
+		}
+		if runModel := mapRunRow(runRow); len(runModel.Arms) > 0 {
+			foundArm := false
+			for _, declared := range runModel.Arms {
+				if declared.ArmKey == arm.ArmKey {
+					foundArm = true
+					break
+				}
+			}
+			if !foundArm {
+				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("arm_key %q is not declared in eval run", arm.ArmKey)).
+					WithDetails(map[string]any{"field": "arm_key"})
+			}
+		}
 		active, err := q.CountActiveEvalTrialsForRoute(ctx, sqlc.CountActiveEvalTrialsForRouteParams{
 			TenantID:     in.TenantID,
-			RouteGroupID: in.Arm.RouteGroupID,
+			RouteGroupID: arm.RouteGroupID,
 		})
 		if err != nil {
 			return err
 		}
-		limit, err := ValidateTrialAdmission(RunKindAgentEval, approvalID, in.Arm.MaxConcurrency, active)
+		limit, err := ValidateTrialAdmission(RunKindAgentEval, approvalID, arm.MaxConcurrency, active)
 		if err != nil {
 			return err
 		}
@@ -317,6 +355,10 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			if appr.RevokedAt.Valid {
 				return errs.New(errs.CodeProviderPluginNotAllowed, "eval plugin approval has been revoked").
 					WithDetails(map[string]any{"reason": domain.EvalBlockReasonApprovalRevoked})
+			}
+			if wantPlugin := strings.TrimSpace(arm.PluginID); wantPlugin != "" && appr.PluginID != wantPlugin {
+				return errs.New(errs.CodeInvalidArgument, "eval_approval_id does not match arm plugin_id").
+					WithDetails(map[string]any{"field": "eval_approval_id"})
 			}
 			plug, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{
 				TenantID: in.TenantID,
@@ -348,7 +390,7 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			}
 			instArg = pgtype.Text{String: instID, Valid: true}
 		} else if s.provisioner != nil {
-			agentVersions, verr := ParseArmAgentVersions(in.Arm, true)
+			agentVersions, verr := ParseArmAgentVersions(arm, true)
 			if verr != nil {
 				return verr
 			}
@@ -375,11 +417,11 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 			RunID:              in.RunID,
 			SuiteID:            in.SuiteID,
 			RunKind:            RunKindAgentEval,
-			ArmKey:             in.Arm.ArmKey,
+			ArmKey:             arm.ArmKey,
 			TargetID:           in.TargetID,
-			RouteGroupID:       in.Arm.RouteGroupID,
-			RequestedModel:     strings.TrimSpace(in.Arm.RequestedModel),
-			AgentVersion:       in.Arm.AgentVersion,
+			RouteGroupID:       arm.RouteGroupID,
+			RequestedModel:     strings.TrimSpace(arm.RequestedModel),
+			AgentVersion:       arm.AgentVersion,
 			InstanceID:         instArg,
 			EvalApprovalID:     approvalArg,
 			EvalApprovalDigest: pinnedDigest,
@@ -474,6 +516,10 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	}); err != nil {
 		return Trial{}, fmt.Errorf("load eval trial %s: %w", in.TrialID, err)
 	}
+	if tr.Status != TrialStatusQueued && tr.Status != TrialStatusRunning {
+		return Trial{}, errs.New(errs.CodeInvalidState, fmt.Sprintf("eval trial is already terminal (%s)", tr.Status)).
+			WithDetails(map[string]any{"status": tr.Status})
+	}
 	if tr.InstanceID != "" && !instanceBound && strings.TrimSpace(in.InfraErr) == "" {
 		// Never execute verify recipes or read ledgers on an instance whose immutable lease does not
 		// prove it is this trial's ephemeral AgentEval sandbox (owner-private red line, D-144).
@@ -505,10 +551,18 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	var out Trial
 	instanceReleased := false
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// Re-load current trial state in case concurrent revocation already transitioned it to blocked.
-		curRow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
+		// Lock and re-load current trial state in case concurrent revocation or completion already transitioned it.
+		curRow, err := q.LockEvalTrial(ctx, sqlc.LockEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.NotFound("eval trial")
+			}
 			return err
+		}
+		unfinalizedBlock := curRow.Status == TrialStatusBlocked && (len(curRow.GraderResults) == 0 || string(curRow.GraderResults) == "{}")
+		if curRow.Status != TrialStatusQueued && curRow.Status != TrialStatusRunning && !unfinalizedBlock {
+			return errs.New(errs.CodeInvalidState, fmt.Sprintf("eval trial is already terminal (%s)", curRow.Status)).
+				WithDetails(map[string]any{"status": curRow.Status})
 		}
 		status := TrialStatusPassed
 		blockReason := ""
@@ -580,6 +634,9 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 			LedgerSummary: ledgerJSON,
 		})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.New(errs.CodeInvalidState, "eval trial is already terminal")
+			}
 			return err
 		}
 		out = mapTrialRow(updated)
@@ -625,6 +682,10 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 				return errs.NotFound("eval run")
 			}
 			return err
+		}
+		if runRow.Status != RunStatusRunning {
+			return errs.New(errs.CodeInvalidState, fmt.Sprintf("eval run is already terminal (%s)", runRow.Status)).
+				WithDetails(map[string]any{"status": runRow.Status})
 		}
 		runModel := mapRunRow(runRow)
 		trialRows, err := q.ListEvalTrialsByRun(ctx, sqlc.ListEvalTrialsByRunParams{
@@ -686,6 +747,18 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 					LedgerSummary: ledgerJSON,
 				})
 				if uerr != nil {
+					if errors.Is(uerr, pgx.ErrNoRows) {
+						if latest, lerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: tr.ID}); lerr == nil {
+							tr = mapTrialRow(latest)
+							trials = append(trials, tr)
+							if tr.Status == TrialStatusBlocked {
+								anyBlocked = true
+							} else {
+								allBlocked = false
+							}
+							continue
+						}
+					}
 					return uerr
 				}
 				tr = mapTrialRow(updated)
@@ -720,6 +793,9 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 			Summary:  summaryJSON,
 		})
 		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errs.New(errs.CodeInvalidState, "eval run is already terminal")
+			}
 			return err
 		}
 		out = mapRunRow(row)

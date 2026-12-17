@@ -355,6 +355,14 @@ func (s *CustomImageService) Rescan(ctx context.Context, buildID string) (Custom
 		if err := checkBuildBeforeApproval(ctx, q, a.tenantID, rev); err != nil {
 			return err
 		}
+		if latest, lerr := q.GetLatestImageBuildFor(ctx, sqlc.GetLatestImageBuildForParams{
+			TenantID: a.tenantID, CustomImageID: src.CustomImageID, Revision: src.Revision, RuntimeVersionID: src.RuntimeVersionID, Platform: src.Platform,
+		}); lerr == nil && domain.BuildInProgress(latest.Status) {
+			return errs.New(errs.CodeConflict, "a build of this revision and runtime is already in progress").
+				WithDetails(map[string]any{"build_id": latest.ID, "revision": src.Revision, "runtime_version_id": src.RuntimeVersionID})
+		} else if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+			return lerr
+		}
 		b, err := q.CreateCustomImageBuild(ctx, sqlc.CreateCustomImageBuildParams{
 			ID: ids.New(ids.CustomImageBuild), TenantID: a.tenantID, ProjectID: src.ProjectID, CustomImageID: src.CustomImageID,
 			Revision: src.Revision, RuntimeVersionID: src.RuntimeVersionID, BaseImageRef: src.BaseImageRef, Platform: src.Platform,

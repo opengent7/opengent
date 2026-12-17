@@ -48,6 +48,7 @@ type LLMUsageRequest struct {
 	MessagesBytes       *int64
 	WebSearchRequests   *int64
 	UsageStatus         string
+	CostStatus          string
 	CostUSD             string
 	TokensPerSecond     *float64
 	FirstByteMS         *int64
@@ -236,7 +237,7 @@ func llmUsageRequest(r sqlc.ListLLMUsageRequestsRow) (LLMUsageRequest, error) {
 		ToolsBytes:         optInt8(r.ToolsBytes),
 		MessagesBytes:      optInt8(r.MessagesBytes),
 		WebSearchRequests:  optPositiveInt8(r.WebSearchRequests),
-		UsageStatus:        r.UsageStatus, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
+		UsageStatus:        r.UsageStatus, CostStatus: r.CostStatus.String, FirstByteMS: optInt8(r.FirstByteMs), LatencyMS: r.LatencyMs,
 		Status: r.Status, ErrorClass: r.ErrorClass, StatusCode: r.StatusCode, AttemptCount: r.AttemptCount,
 	}
 	if r.FailoverCount > 0 {

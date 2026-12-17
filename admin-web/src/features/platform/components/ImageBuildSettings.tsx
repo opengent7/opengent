@@ -28,6 +28,7 @@ import {
   switchRangeErrors,
   withSwitchDefaults,
 } from "~/features/platform/imageBuild";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["ImageBuildSettings"];
@@ -63,7 +64,7 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const dirty = JSON.stringify(v) !== JSON.stringify(saved);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateImageBuildSettings({ body: v }),
-    invalidate: [platformKeys.imageBuild()],
+    invalidate: [platformKeys.imageBuild(), tenantKeys.root],
     success: t("settings:saved"),
     toastError: false,
   });

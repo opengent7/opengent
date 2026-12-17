@@ -43,7 +43,7 @@ export function SandboxCredentialForm({
         path: { target: targetId },
         body: { api_key: apiKey.trim() },
       }),
-    invalidate: [machineKeys.target(tenant, targetId)],
+    invalidate: [machineKeys.target(tenant, targetId), machineKeys.targets(tenant)],
     onSuccess: (c) => {
       setResult(c);
       setApiKey("");

@@ -21,7 +21,8 @@ import {
 } from "~/components/ui/dialog";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Spinner } from "~/components/ui/spinner";
-import { capKeys } from "~/features/capabilities/api";
+import { capKeys, mcpQuery } from "~/features/capabilities/api";
+import { gatewayMcpSecretIds } from "~/features/capabilities/secretFilter";
 import { configKeys, secretsQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -40,7 +41,21 @@ type PluginReviewDialogProps = {
 export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginReviewDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const secrets = useQuery(secretsQuery(tenant, { scope: "tenant" }));
+  const mcps = useQuery({ ...mcpQuery(tenant), retry: false });
   const m = version.manifest;
+  const manifestEnvSet = new Set(m.env);
+  const initialBoundIds = new Set(plugin.secret_refs.map((r) => r.secret_id));
+  const gwSecretIds = gatewayMcpSecretIds(mcps.data?.items);
+  const selectableSecrets = (secrets.data?.items ?? []).filter((s) => {
+    if (initialBoundIds.has(s.id)) return true;
+    const secScope = s.scope ?? "tenant";
+    return (
+      secScope === "tenant" &&
+      s.type !== "api_key" &&
+      (!s.allowed_project_ids || s.allowed_project_ids.length === 0) &&
+      !gwSecretIds.has(s.id)
+    );
+  });
   const [refs, setRefs] = useState<Record<string, string>>(
     Object.fromEntries(plugin.secret_refs.map((r) => [r.env_name, r.secret_id])),
   );
@@ -49,15 +64,15 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
   const missingSecrets = m.env.filter((e) => !refs[e]);
   const approve = useApiMutation({
     mutationFn: async () => {
+      // 首次批准时只保留当前版本清单声明的环境变量引用，丢弃历史遗留的无效引用；
+      // 已有已批准版本时保留旧引用，避免审批前 update 因当前已生效版本缺少 env 报错。
+      const nextSecretRefs = Object.entries(refs)
+        .filter(([envName]) => plugin.current_version > 0 || manifestEnvSet.has(envName))
+        .map(([env_name, secret_id]) => ({ env_name, secret_id }));
       await api.agentPlugins.update({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { plugin: plugin.id },
-        body: {
-          secret_refs: Object.entries(refs).map(([env_name, secret_id]) => ({
-            env_name,
-            secret_id,
-          })),
-        },
+        body: { secret_refs: nextSecretRefs },
       });
       return api.agentPlugins.approveVersion({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -164,7 +179,7 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
                     value={refs[e] ?? NONE}
                     options={[
                       { value: NONE, label: t("capabilities:review.pickSecret") },
-                      ...(secrets.data?.items ?? []).map((s) => ({ value: s.id, label: s.name })),
+                      ...selectableSecrets.map((s) => ({ value: s.id, label: s.name })),
                     ]}
                     onChange={(v) => {
                       const next = { ...refs };

@@ -45,7 +45,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         headers: { "X-OpenGent-Tenant": tenant },
         path: { target: target.id },
       }),
-    invalidate: [machineKeys.target(tenant, target.id)],
+    invalidate: [machineKeys.target(tenant, target.id), machineKeys.targets(tenant)],
     success: t("machines:sandbox.verified"),
   });
   if (!sb) return null;

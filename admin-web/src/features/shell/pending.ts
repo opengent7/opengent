@@ -14,9 +14,12 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
  */
 export function useTenantPendingCounts(access: TenantAccess | null) {
   const tenant = access?.tenant.slug ?? "";
-  const canEgress = Boolean(access && can(access, "config.view"));
-  const canProviderRequests = Boolean(access && isTenantAdmin(access));
-  const canImageApprovals = useCanApproveImages();
+  const deletingRestricted = Boolean(
+    access && access.tenant.status === "deleting" && !access.isSuperAdmin,
+  );
+  const canEgress = Boolean(access && !deletingRestricted && can(access, "config.view"));
+  const canProviderRequests = Boolean(access && !deletingRestricted && isTenantAdmin(access));
+  const canImageApprovals = useCanApproveImages() && !deletingRestricted;
 
   const egressQuery = useQuery({
     ...egressPendingCountQuery(tenant),

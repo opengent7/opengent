@@ -57,7 +57,11 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open });
   const [deliveryFailed, setDeliveryFailed] = useState(false);
   const schema = z.object({
-    email: z.email(t("users:invite.invalidEmail")),
+    email: z
+      .string()
+      .trim()
+      .max(254, t("users:invite.invalidEmail"))
+      .pipe(z.email(t("users:invite.invalidEmail"))),
     role: z.enum(ROLES),
     project_ids: z.array(z.string()),
   });
@@ -126,6 +130,7 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
                 <Input
                   id="invite-email"
                   type="email"
+                  maxLength={254}
                   autoFocus
                   aria-invalid={Boolean(errors.email)}
                   {...form.register("email")}

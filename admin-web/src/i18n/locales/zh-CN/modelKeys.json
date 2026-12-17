@@ -82,7 +82,9 @@
     "responses": "OpenAI Responses 地址",
     "responsesHelp": "例如 Codex 的 base_url（Key 写入 OPENAI_API_KEY）。",
     "chat": "OpenAI Chat Completions 地址",
-    "chatHelp": "OpenAI 兼容客户端的 Base URL。"
+    "chatHelp": "OpenAI 兼容客户端的 Base URL。",
+    "gemini": "Google Gemini API 地址",
+    "geminiHelp": "Google Gemini SDK 与原生 REST 客户端的基础地址（/m/gemini）。"
   },
   "once": {
     "title": "保存模型 API Key",
@@ -99,6 +101,7 @@
     "name": "名称最多 100 个字符。",
     "ttl": "请输入 1 至 {max} 之间的整数天数。",
     "patterns": "最多 20 个模式，每个最多 128 个字符，方括号要成对。",
+    "routeGroupsMax": "最多只能选择 {max} 个路由组。",
     "budget": "请输入不小于 0 的有效上限数值。",
     "concurrency": "最大并发数须为 1 至 1000 之间的整数。"
   },

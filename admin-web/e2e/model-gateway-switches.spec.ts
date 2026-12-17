@@ -139,8 +139,9 @@ test.describe("model gateway switches", () => {
     await page.goto("./t/acme/config/model-gateway?drawer=settings");
     const drawer = page.getByRole("dialog");
     const box = drawer.getByTestId("subscription-plugin-approvals");
+    const validIntegrity = `sha512-${"A".repeat(86)}==`;
     await box.getByLabel("固定版本插件包（spec@version）").fill("opencode-anthropic-auth@*");
-    await box.getByLabel("SRI 完整性摘要").fill("sha512-YWJjZGVm");
+    await box.getByLabel("SRI 完整性摘要").fill(validIntegrity);
     await box.getByRole("button", { name: "添加批准" }).click();
     await expect(box.getByText(/请填写精确固定版本/)).toBeVisible();
 
@@ -155,7 +156,7 @@ test.describe("model gateway switches", () => {
       .toEqual([
         {
           spec: "opencode-anthropic-auth@1.2.3",
-          integrity: "sha512-YWJjZGVm",
+          integrity: validIntegrity,
           tos_ack: true,
         },
       ]);

@@ -427,17 +427,24 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                                 `agentEval:suiteDetail.secretScanStatus.${fix.secret_scan_status}`,
                               )}
                             </Badge>
-                            {fix.secret_scan_findings.length > 0 ? (
-                              <span
-                                className="max-w-[220px] truncate font-mono text-[11px] text-destructive"
-                                title={fix.secret_scan_findings.join(", ")}
-                              >
-                                {t("agentEval:suiteDetail.secretScanFindings", {
-                                  count: fix.secret_scan_findings.length,
-                                  items: fix.secret_scan_findings.slice(0, 3).join(", "),
-                                })}
-                              </span>
-                            ) : null}
+                            {fix.secret_scan_findings.length > 0
+                              ? (() => {
+                                  const formatted = fix.secret_scan_findings.map(
+                                    (f) => `${f.rule} (#${f.turn_index} · ${f.field})`,
+                                  );
+                                  return (
+                                    <span
+                                      className="max-w-[260px] truncate font-mono text-[11px] text-destructive"
+                                      title={formatted.join(", ")}
+                                    >
+                                      {t("agentEval:suiteDetail.secretScanFindings", {
+                                        count: formatted.length,
+                                        items: formatted.slice(0, 3).join(", "),
+                                      })}
+                                    </span>
+                                  );
+                                })()
+                              : null}
                           </div>
                         </TableCell>
                         <TableCell>

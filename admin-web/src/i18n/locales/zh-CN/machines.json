@@ -157,6 +157,7 @@
     "title": "删除机器",
     "description": "删除后不能恢复。",
     "hasNodes": "机器上还有节点，先移除全部节点才能删除。",
+    "hasInstances": "请先移除或清除该沙箱目标上的所有活跃实例，再删除目标。",
     "action": "删除机器",
     "confirmTitle": "删除机器？",
     "confirmDescription": "将永久删除 {name}。"

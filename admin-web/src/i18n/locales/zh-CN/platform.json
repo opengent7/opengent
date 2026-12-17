@@ -497,6 +497,22 @@
         "managed_policy": {
           "label": "托管策略（ManagedPolicy）",
           "help": "镜像预建只读 /etc/t3code/policy.json 入口，由 og-init 在启动 T3 前原子写入以原生强制执行驱动白名单与包装路径锁定。"
+        },
+        "run_verify": {
+          "label": "评测验证执行（run_verify）",
+          "help": "镜像支持经 og-init 执行受限无 Shell 的确定性验证配方与 AgentEval 试炼驱动。"
+        },
+        "hermetic_egress": {
+          "label": "隔离出站（hermetic）",
+          "help": "镜像支持在 AgentEval 确定性裁决期间阻断外呼 HTTP 流量。"
+        },
+        "pre_pr_gate": {
+          "label": "PR 前门禁",
+          "help": "镜像内置 PR 前确定性验证辅助工具。"
+        },
+        "provider_hot_reload": {
+          "label": "模型供应商热更新",
+          "help": "镜像支持在不重启实例的情况下动态应用模型供应商配置变更。"
         }
       }
     },
@@ -611,8 +627,9 @@
       "sha256": "请输入 64 位十六进制 SHA-256 摘要。",
       "staging": "分批比例需为 0–100 之间的整数。",
       "fileName": "文件名仅允许字母、数字、点、下划线与连字符。",
+      "fileNameDuplicate": "同一版本内的产物文件名不能重复。",
       "fileSize": "请输入大于 0 的整数字节数。",
-      "fileSha512": "请输入 Base64 编码的 SHA-512。",
+      "fileSha512": "请输入合法的 88 位 Base64 编码 SHA-512 摘要。",
       "policyMinExceedsRec": "最低版本不能高于推荐版本。"
     },
     "allChannels": "全部通道",

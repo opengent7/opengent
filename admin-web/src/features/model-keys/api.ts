@@ -1,4 +1,4 @@
-import type { components } from "@opengent/sdk";
+import { collect, type components } from "@opengent/sdk";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
@@ -18,10 +18,10 @@ export const modelKeyKeys = {
   mineAll: (user: string, tenant: string) => [...meKeys.all, user, "model-keys", tenant] as const,
   mine: (user: string, tenant: string, cursor?: string) =>
     [...modelKeyKeys.mineAll(user, tenant), cursor ?? ""] as const,
-  mineModels: (tenant: string, projectId: string) =>
-    [...meKeys.all, "model-key-models", tenant, projectId] as const,
-  mineInstances: (tenant: string, projectId: string) =>
-    [...meKeys.all, "model-key-instances", tenant, projectId] as const,
+  mineModels: (user: string, tenant: string, projectId: string) =>
+    [...meKeys.all, user, "model-key-models", tenant, projectId] as const,
+  mineInstances: (user: string, tenant: string, projectId: string) =>
+    [...meKeys.all, user, "model-key-instances", tenant, projectId] as const,
   tenantAll: (tenant: string) => [...tenantKeys.all(tenant), "model-virtual-keys"] as const,
   tenant: (tenant: string, projectId?: string, cursor?: string, userId?: string) =>
     [...modelKeyKeys.tenantAll(tenant), projectId ?? "", userId ?? "", cursor ?? ""] as const,
@@ -38,9 +38,9 @@ export const myModelKeysQuery = (user: string, tenant: string, cursor?: string) 
     placeholderData: keepPreviousData,
   });
 
-export const myModelKeyModelsQuery = (tenant: string, projectId: string) =>
+export const myModelKeyModelsQuery = (tenant: string, projectId: string, user = "") =>
   queryOptions({
-    queryKey: modelKeyKeys.mineModels(tenant, projectId),
+    queryKey: modelKeyKeys.mineModels(user, tenant, projectId),
     queryFn: () =>
       api.modelVirtualKeys.listMyModelKeyModels({
         query: { project_id: projectId },
@@ -49,14 +49,17 @@ export const myModelKeyModelsQuery = (tenant: string, projectId: string) =>
     staleTime: 30_000,
   });
 
-export const myProjectInstancesQuery = (tenant: string, projectId: string) =>
+export const myProjectInstancesQuery = (tenant: string, projectId: string, user = "") =>
   queryOptions({
-    queryKey: modelKeyKeys.mineInstances(tenant, projectId),
-    queryFn: () =>
-      api.instances.list({
-        query: { scope: "mine", project_id: projectId, page_size: 100 },
-        headers: { "X-OpenGent-Tenant": tenant },
-      }),
+    queryKey: modelKeyKeys.mineInstances(user, tenant, projectId),
+    queryFn: async () => ({
+      items: await collect((page_token) =>
+        api.instances.list({
+          query: { scope: "mine", project_id: projectId, page_size: 200, page_token },
+          headers: { "X-OpenGent-Tenant": tenant },
+        }),
+      ),
+    }),
     staleTime: 30_000,
   });
 

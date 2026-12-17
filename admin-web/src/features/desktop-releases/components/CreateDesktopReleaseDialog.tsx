@@ -20,6 +20,7 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { desktopReleaseKeys } from "~/features/desktop-releases/api";
+import { DESKTOP_SEMVER_RE } from "~/features/desktop-releases/schema";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -29,9 +30,10 @@ type Platform = CreateReq["platform"];
 
 type FileDraft = { id: number; name: string; sizeText: string; sha512: string };
 
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const IDENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SHA256_RE = /^[A-Fa-f0-9]{64}$/;
+// 64 字节 SHA-512 经标准 Base64 编码后恒为 88 个字符（86 字符 + "=="）。
+const SHA512_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/;
 const CHANNELS: readonly Channel[] = ["stable", "beta"];
 const PLATFORMS: readonly Platform[] = ["mac", "win", "linux"];
 const ARCHES_BY_PLATFORM: Record<Platform, readonly string[]> = {
@@ -52,7 +54,7 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
   const [files, setFiles] = useState<FileDraft[]>([{ id: 1, name: "", sizeText: "", sha512: "" }]);
   const [submitted, setSubmitted] = useState(false);
 
-  const versionValid = SEMVER_RE.test(version.trim());
+  const versionValid = DESKTOP_SEMVER_RE.test(version.trim());
   const archValid = IDENT_RE.test(arch.trim());
   const sha256Valid = SHA256_RE.test(sha256.trim());
   const stagingTrim = stagingText.trim();
@@ -64,12 +66,20 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
       stagingNum >= 0 &&
       stagingNum <= 100);
 
+  const fileNameCounts = new Map<string, number>();
+  for (const f of files) {
+    const trimmed = f.name.trim();
+    if (trimmed) fileNameCounts.set(trimmed, (fileNameCounts.get(trimmed) ?? 0) + 1);
+  }
   const fileValidity = files.map((f) => {
+    const trimmedName = f.name.trim();
     const sizeNum = Number(f.sizeText.trim());
+    const duplicate = trimmedName !== "" && (fileNameCounts.get(trimmedName) ?? 0) > 1;
     return {
-      name: IDENT_RE.test(f.name.trim()),
+      name: IDENT_RE.test(trimmedName) && !duplicate,
+      duplicate,
       size: /^\d+$/.test(f.sizeText.trim()) && Number.isSafeInteger(sizeNum) && sizeNum >= 1,
-      sha512: f.sha512.trim().length > 0,
+      sha512: SHA512_BASE64_RE.test(f.sha512.trim()),
     };
   });
   const filesValid = files.length > 0 && fileValidity.every((v) => v.name && v.size && v.sha512);
@@ -270,7 +280,11 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
                             onChange={(e) => updateFile(file.id, { name: e.target.value })}
                           />
                           {submitted && !v.name ? (
-                            <FieldError>{t("platform:desktop.validation.fileName")}</FieldError>
+                            <FieldError>
+                              {v.duplicate
+                                ? t("platform:desktop.validation.fileNameDuplicate")
+                                : t("platform:desktop.validation.fileName")}
+                            </FieldError>
                           ) : null}
                         </Field>
                         <Field data-invalid={submitted && !v.size}>

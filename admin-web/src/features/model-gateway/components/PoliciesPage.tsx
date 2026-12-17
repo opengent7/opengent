@@ -125,6 +125,7 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   }
 
   const projects = projectsQuery.data ?? [];
+  const projectNameMap = new Map(projects.map((p) => [p.id, p.name]));
   const providers = providersQuery.data ?? [];
   const routeGroups = routeGroupsQuery.data ?? [];
 
@@ -195,7 +196,7 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
                   </Badge>
                 </TableCell>
                 <TableCell>
-                  <ConditionPills policy={p} />
+                  <ConditionPills policy={p} projectNames={projectNameMap} />
                 </TableCell>
                 <TableCell>
                   <ActionPills policy={p} />
@@ -361,54 +362,66 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   );
 }
 
-function ConditionPills({ policy }: { policy: GatewayPolicy }) {
+function ConditionPills({
+  policy,
+  projectNames,
+}: {
+  policy: GatewayPolicy;
+  projectNames: ReadonlyMap<string, string>;
+}) {
   const { t } = useTranslation("modelGateway");
   const c = policy.conditions;
-  const pills: string[] = [];
+  const pills: { label: string; title?: string }[] = [];
   if (c.caller_kinds?.length) {
-    pills.push(
-      t("policies.summary.caller", {
+    pills.push({
+      label: t("policies.summary.caller", {
         value: c.caller_kinds.map((k) => t(`policies.callerKinds.${k}`)).join(", "),
       }),
-    );
+    });
   }
   if (c.project_ids?.length) {
-    pills.push(t("policies.summary.projects", { count: c.project_ids.length }));
+    pills.push({
+      label: t("policies.summary.projects", { count: c.project_ids.length }),
+      title: c.project_ids.map((id) => projectNames.get(id) ?? id).join(", "),
+    });
   }
   if (c.route_group_ids?.length) {
-    pills.push(t("policies.summary.routeGroups", { count: c.route_group_ids.length }));
+    pills.push({
+      label: t("policies.summary.routeGroups", { count: c.route_group_ids.length }),
+      title: c.route_group_ids.join(", "),
+    });
   }
   if (c.model_slugs?.length) {
-    pills.push(t("policies.summary.models", { value: c.model_slugs.join(", ") }));
+    pills.push({ label: t("policies.summary.models", { value: c.model_slugs.join(", ") }) });
   }
   if (c.protocols?.length) {
-    pills.push(t("policies.summary.protocols", { value: c.protocols.join(", ") }));
+    pills.push({ label: t("policies.summary.protocols", { value: c.protocols.join(", ") }) });
   }
-  if (c.stream === true) pills.push(t("policies.summary.streamYes"));
-  if (c.stream === false) pills.push(t("policies.summary.streamNo"));
+  if (c.stream === true) pills.push({ label: t("policies.summary.streamYes") });
+  if (c.stream === false) pills.push({ label: t("policies.summary.streamNo") });
   if (c.request_bytes_gt !== undefined) {
-    pills.push(t("policies.summary.bytesGt", { bytes: c.request_bytes_gt }));
+    pills.push({ label: t("policies.summary.bytesGt", { bytes: c.request_bytes_gt }) });
   }
   if (c.time_window_utc) {
-    pills.push(
-      t("policies.summary.windowUtc", {
+    pills.push({
+      label: t("policies.summary.windowUtc", {
         start: c.time_window_utc.start_hour,
         end: c.time_window_utc.end_hour,
       }),
-    );
+    });
   }
-  if (c.has_tools === true) pills.push(t("policies.summary.hasToolsYes"));
-  if (c.has_tools === false) pills.push(t("policies.summary.hasToolsNo"));
-  if (c.has_images === true) pills.push(t("policies.summary.hasImagesYes"));
-  if (c.has_images === false) pills.push(t("policies.summary.hasImagesNo"));
+  if (c.has_tools === true) pills.push({ label: t("policies.summary.hasToolsYes") });
+  if (c.has_tools === false) pills.push({ label: t("policies.summary.hasToolsNo") });
+  if (c.has_images === true) pills.push({ label: t("policies.summary.hasImagesYes") });
+  if (c.has_images === false) pills.push({ label: t("policies.summary.hasImagesNo") });
   if (c.min_message_chars !== undefined) {
-    pills.push(t("policies.summary.minChars", { count: c.min_message_chars }));
+    pills.push({ label: t("policies.summary.minChars", { count: c.min_message_chars }) });
   }
   if (c.max_message_chars !== undefined) {
-    pills.push(t("policies.summary.maxChars", { count: c.max_message_chars }));
+    pills.push({ label: t("policies.summary.maxChars", { count: c.max_message_chars }) });
   }
   if (c.prompt_regexes?.length) {
-    pills.push(t("policies.summary.promptRegexes", { count: c.prompt_regexes.length }));
+    pills.push({ label: t("policies.summary.promptRegexes", { count: c.prompt_regexes.length }) });
   }
 
   if (pills.length === 0) {
@@ -416,9 +429,14 @@ function ConditionPills({ policy }: { policy: GatewayPolicy }) {
   }
   return (
     <div className="flex flex-wrap gap-1">
-      {pills.map((label) => (
-        <Badge key={label} variant="outline" className="text-xs font-normal">
-          {label}
+      {pills.map((pill) => (
+        <Badge
+          key={pill.label}
+          variant="outline"
+          className="text-xs font-normal"
+          title={pill.title}
+        >
+          {pill.label}
         </Badge>
       ))}
     </div>

@@ -26,17 +26,31 @@ import { cn } from "~/lib/utils";
 type Project = components["schemas"]["Project"];
 type ProjectLlmBudget = components["schemas"]["ProjectLlmBudget"];
 
+const MIN_BUDGET_USD = 0.0001;
+const MAX_BUDGET_USD_DAILY = 1_000_000;
+const MAX_BUDGET_USD_MONTHLY = 10_000_000;
+const MAX_BUDGET_TOKENS_DAILY = 100_000_000_000;
+
 function formatUsd(v: number): string {
   return v >= 100 ? v.toFixed(0) : v.toFixed(2);
 }
 
-function parseNonNegNumber(raw: string, integer: boolean): number | null {
+function parseBoundedUsd(raw: string, max: number): number | null {
   const s = raw.trim();
   if (!s) return 0;
-  if (integer && !/^\d+$/.test(s)) return null;
   const n = Number(s);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return integer ? Math.trunc(n) : n;
+  if (!Number.isFinite(n) || n < 0 || n > max) return null;
+  if (n > 0 && n < MIN_BUDGET_USD) return null;
+  return n;
+}
+
+function parseBoundedTokens(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return 0;
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isSafeInteger(n) || n < 0 || n > MAX_BUDGET_TOKENS_DAILY) return null;
+  return n;
 }
 
 export function ProjectLlmBudgetCard({
@@ -122,11 +136,11 @@ function ProjectLlmBudgetForm({
 
   const save = useApiMutation({
     mutationFn: () => {
-      const d = parseNonNegNumber(usdDaily, false);
-      const m = parseNonNegNumber(usdMonthly, false);
-      const tok = parseNonNegNumber(tokensDaily, true);
+      const d = parseBoundedUsd(usdDaily, MAX_BUDGET_USD_DAILY);
+      const m = parseBoundedUsd(usdMonthly, MAX_BUDGET_USD_MONTHLY);
+      const tok = parseBoundedTokens(tokensDaily);
       if (d === null || m === null || tok === null) {
-        throw new Error(t("projects:llmBudget.invalidNumber"));
+        throw new Error(t("projects:llmBudget.invalidBounds"));
       }
       return api.projects.updateLlmBudget({
         headers: { "X-OpenGent-Tenant": tenant },
@@ -227,6 +241,7 @@ function ProjectLlmBudgetForm({
               id={`${id}-daily`}
               type="number"
               min={0}
+              max={MAX_BUDGET_USD_DAILY}
               step="0.01"
               className="tabular-nums"
               disabled={!canEdit || save.isPending}
@@ -246,6 +261,7 @@ function ProjectLlmBudgetForm({
               id={`${id}-monthly`}
               type="number"
               min={0}
+              max={MAX_BUDGET_USD_MONTHLY}
               step="0.01"
               className="tabular-nums"
               disabled={!canEdit || save.isPending}
@@ -265,6 +281,7 @@ function ProjectLlmBudgetForm({
               id={`${id}-tokens`}
               type="number"
               min={0}
+              max={MAX_BUDGET_TOKENS_DAILY}
               step={1}
               className="tabular-nums"
               disabled={!canEdit || save.isPending}
@@ -285,11 +302,11 @@ function ProjectLlmBudgetForm({
             type="button"
             disabled={!dirty || save.isPending}
             onClick={() => {
-              const d = parseNonNegNumber(usdDaily, false);
-              const m = parseNonNegNumber(usdMonthly, false);
-              const tok = parseNonNegNumber(tokensDaily, true);
+              const d = parseBoundedUsd(usdDaily, MAX_BUDGET_USD_DAILY);
+              const m = parseBoundedUsd(usdMonthly, MAX_BUDGET_USD_MONTHLY);
+              const tok = parseBoundedTokens(tokensDaily);
               if (d === null || m === null || tok === null) {
-                setValidationError(t("projects:llmBudget.invalidNumber"));
+                setValidationError(t("projects:llmBudget.invalidBounds"));
                 return;
               }
               save.mutate();

@@ -407,6 +407,9 @@ func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePol
 	if in.MessageChars < 0 || in.MessageChars > domain.MaxPolicyMessageChars {
 		return EvaluatePolicyResult{}, errs.New(errs.CodeInvalidArgument, "message_chars out of range")
 	}
+	if len(in.PromptText) > 16384 {
+		return EvaluatePolicyResult{}, invalidArgument("prompt_text", errors.New("prompt_text must be at most 16384 bytes"))
+	}
 	evalAt := s.clock.Now().UTC()
 	if in.EvaluatedAt != nil && !in.EvaluatedAt.IsZero() {
 		evalAt = in.EvaluatedAt.UTC()

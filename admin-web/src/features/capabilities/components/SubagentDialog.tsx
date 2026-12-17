@@ -19,6 +19,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "~/components/ui
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
+import { useCan } from "~/features/access/useCan";
 import { capKeys } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { CAPABILITY_DESCRIPTION_MAX, CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
@@ -49,9 +50,11 @@ function parseToolsText(raw: string): string[] {
 
 export function SubagentDialog({ tenant, projectId, initial, onClose }: SubagentDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const canManageGateway = useCan("model_gateway.manage");
   const modelListId = useId();
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
+    enabled: canManageGateway,
     retry: false,
   });
   const modelSuggestions = [

@@ -384,3 +384,28 @@ func TestResetCooldownExplicitProtocolOnBackendExternalConnector(t *testing.T) {
 		t.Fatal("Anthropic protocol cooldown should be cleared after whole-member reset")
 	}
 }
+
+func TestPaceDrainSnapshotMarksDrainActive(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	reg := NewRegistry(Options{Clock: clk})
+	s := reg.Tenant("tnt_pace_drain")
+
+	specs := []CandidateHealthSpec{
+		{SnapshotIndex: 0, Priority: 1, Usable: true, ProviderID: "mgw_a", AccountID: "acct_a", BackendModel: "m", Protocol: wire.Chat},
+		{SnapshotIndex: 1, Priority: 2, Usable: true, ProviderID: "mgw_b", AccountID: "acct_b", BackendModel: "m", Protocol: wire.Chat},
+	}
+	snaps := s.SnapshotCandidates("mrr_pd", StrategyPaceDrain, specs)
+	if !snaps[0].DrainActive || snaps[1].DrainActive {
+		t.Fatalf("expected first usable candidate active in pace_drain, got %+v", snaps)
+	}
+
+	cands := Candidates([]Member{
+		{SnapshotIndex: 0, HasSnapshotIndex: true, ProviderID: "mgw_a", Protocol: wire.Chat, BackendModel: "m", Accounts: []string{"acct_a"}},
+		{SnapshotIndex: 1, HasSnapshotIndex: true, ProviderID: "mgw_b", Protocol: wire.Chat, BackendModel: "m", Accounts: []string{"acct_b"}},
+	}, nil)
+	s.MarkQuotaExhausted("mrr_pd", cands[0], cands)
+	snaps = s.SnapshotCandidates("mrr_pd", StrategyPaceDrain, specs)
+	if snaps[0].DrainActive || !snaps[1].DrainActive {
+		t.Fatalf("expected pace_drain to advance active candidate after exhaustion, got %+v", snaps)
+	}
+}

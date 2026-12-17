@@ -306,7 +306,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
             {t("modelGateway:routeHealth.refresh")}
           </Button>
 
-          {data.strategy === "drain" ? (
+          {data.strategy === "drain" || data.strategy === "pace_drain" ? (
             <Button
               type="button"
               variant="outline"

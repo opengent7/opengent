@@ -233,6 +233,22 @@ describe("landing", () => {
     };
     expect(landing(m)).toEqual({ area: "tenant", slug: "beta" });
   });
+
+  it("lands a tenant_admin on a deleting tenant for recovery, but not an auditor or member", () => {
+    const adminMe: Me = {
+      ...me(),
+      tenants: [
+        { id: "tnt_d", slug: "del-co", name: "Del", role: "tenant_admin", status: "deleting" },
+      ],
+    };
+    expect(landing(adminMe)).toEqual({ area: "tenant", slug: "del-co" });
+
+    const auditorMe: Me = {
+      ...me(),
+      tenants: [{ id: "tnt_d", slug: "del-co", name: "Del", role: "auditor", status: "deleting" }],
+    };
+    expect(landing(auditorMe)).toBeNull();
+  });
 });
 
 describe("membershipHasAdminAccess", () => {

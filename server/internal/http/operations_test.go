@@ -1,10 +1,25 @@
 package http
 
 import (
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
 	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
 func TestBodyLimits(t *testing.T) {
@@ -246,6 +261,229 @@ func TestPublicAuthEndpointsDeclareRateLimitResponse(t *testing.T) {
 	for id := range nonAuthPublicReads {
 		if !seen[id] {
 			t.Errorf("stale nonAuthPublicReads entry %q", id)
+		}
+	}
+}
+
+// TestAuditResourceTypeMatchesServiceAuditEntries enforces that failure-audit
+// resource types inferred by HTTP middleware match the service/eval success-audit
+// resource types for every write OpenAPI operation whose action ID matches.
+func TestAuditResourceTypeMatchesServiceAuditEntries(t *testing.T) {
+	ops, err := loadOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byAction := map[string]struct {
+		name string
+		op   operation
+	}{}
+	for name, op := range ops {
+		if !op.write || selfAudited[name] {
+			continue
+		}
+		byAction[op.id] = struct {
+			name string
+			op   operation
+		}{name: name, op: op}
+	}
+
+	recorded := map[string]map[string]bool{}
+	addRecorded := func(action, resourceType string) {
+		if action == "" || resourceType == "" {
+			return
+		}
+		if recorded[action] == nil {
+			recorded[action] = map[string]bool{}
+		}
+		recorded[action][resourceType] = true
+	}
+
+	dirs := []string{
+		filepath.Join("..", "service"),
+		filepath.Join("..", "eval"),
+	}
+	fset := token.NewFileSet()
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("read %s: %v", dir, err)
+		}
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".go") || strings.HasSuffix(ent.Name(), "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(fset, filepath.Join(dir, ent.Name()), nil, 0)
+			if err != nil {
+				t.Fatalf("parse %s: %v", ent.Name(), err)
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.CompositeLit:
+					sel, ok := node.Type.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "Entry" {
+						return true
+					}
+					var action, resType string
+					for _, elt := range node.Elts {
+						kv, ok := elt.(*ast.KeyValueExpr)
+						if !ok {
+							continue
+						}
+						ident, ok := kv.Key.(*ast.Ident)
+						if !ok {
+							continue
+						}
+						lit, ok := kv.Value.(*ast.BasicLit)
+						if !ok || lit.Kind != token.STRING {
+							continue
+						}
+						val, err := strconv.Unquote(lit.Value)
+						if err != nil {
+							continue
+						}
+						switch ident.Name {
+						case "Action":
+							action = val
+						case "ResourceType":
+							resType = val
+						}
+					}
+					addRecorded(action, resType)
+				case *ast.CallExpr:
+					sel, ok := node.Fun.(*ast.SelectorExpr)
+					if !ok || sel.Sel.Name != "recordAudit" || len(node.Args) < 6 {
+						return true
+					}
+					actionLit, ok1 := node.Args[4].(*ast.BasicLit)
+					resLit, ok2 := node.Args[5].(*ast.BasicLit)
+					if !ok1 || !ok2 || actionLit.Kind != token.STRING || resLit.Kind != token.STRING {
+						return true
+					}
+					action, err1 := strconv.Unquote(actionLit.Value)
+					resType, err2 := strconv.Unquote(resLit.Value)
+					if err1 == nil && err2 == nil {
+						addRecorded(action, resType)
+					}
+				}
+				return true
+			})
+		}
+	}
+
+	if len(recorded) < 50 {
+		t.Fatalf("expected >= 50 service/eval audit actions, scanned %d", len(recorded))
+	}
+
+	// Grant-scoped break-glass routes carry a grant ID in the HTTP path, so HTTP
+	// failure-audit uses resourceType="break_glass" before the grant is resolved
+	// to its target instance (success audit logs resourceType="instance" with grant_id).
+	intentionalDifferences := map[string]string{
+		"revokeBreakGlassGrant":  "break_glass",
+		"connectBreakGlassGrant": "break_glass",
+	}
+
+	for action, types := range recorded {
+		meta, ok := byAction[action]
+		if !ok {
+			continue
+		}
+		if wantHTTP, exempted := intentionalDifferences[action]; exempted && meta.op.resourceType == wantHTTP {
+			continue
+		}
+		if types[meta.op.resourceType] {
+			continue
+		}
+		want := make([]string, 0, len(types))
+		for rt := range types {
+			want = append(want, rt)
+		}
+		slices.Sort(want)
+		t.Errorf("operation %s (action %q): HTTP failure-audit resourceType=%q does not match service audit ResourceType %v",
+			meta.name, action, meta.op.resourceType, want)
+	}
+}
+
+// TestStreamingUploadsExemptFromBufferedIdempotency enforces that binary
+// octet-stream write endpoints are never buffered in memory by idempotencyWrites.
+func TestStreamingUploadsExemptFromBufferedIdempotency(t *testing.T) {
+	spec, err := gen.GetSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := loadOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range streamingIdempotentOperations {
+		if _, ok := ops[name]; !ok {
+			t.Errorf("stale streamingIdempotentOperations entry %q", name)
+		}
+	}
+	for path, item := range spec.Paths.Map() {
+		for method, op := range item.Operations() {
+			if method == http.MethodGet || method == http.MethodHead || op.RequestBody == nil || op.RequestBody.Value == nil {
+				continue
+			}
+			if op.RequestBody.Value.Content.Get("application/octet-stream") == nil {
+				continue
+			}
+			name := strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
+			if !streamingIdempotentOperations[name] && !credentialResponseOperations[name] && !transientProbeOperations[name] {
+				t.Errorf("%s %s (%s) accepts application/octet-stream and must be exempt from buffered idempotencyWrites", method, path, name)
+			}
+		}
+	}
+}
+
+// TestValidateMCPDeliveryModeCoversGatewayRoutes verifies that both direct and
+// gateway MCP write routes reject explicit null or nested remote.delivery_mode.
+func TestValidateMCPDeliveryModeCoversGatewayRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ops, err := loadOperations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for _, opName := range []string{
+		"CreateMcpServer",
+		"UpdateMcpServer",
+		"UpdateMcpServerConfig",
+		"CreateGatewayMcpServer",
+		"UpdateGatewayMcpServer",
+	} {
+		op, ok := ops[opName]
+		if !ok {
+			t.Fatalf("missing operation %s", opName)
+		}
+		method, path, ok := strings.Cut(op.route, " ")
+		if !ok {
+			t.Fatalf("unexpected route %q for %s", op.route, opName)
+		}
+		r := gin.New()
+		r.Use(validateMCPDeliveryModeJSON(ops, logger, func(c *gin.Context, _ *slog.Logger, e *errs.Error) {
+			c.AbortWithStatusJSON(e.Status(), e.ToBody(""))
+		}))
+		r.Handle(method, path, func(c *gin.Context) {
+			c.Status(http.StatusOK)
+		})
+
+		reqPath := strings.NewReplacer(":mcp", "mcp_1", ":id", "mcp_1").Replace(path)
+		for _, tc := range []struct {
+			name string
+			body string
+			want int
+		}{
+			{"null_delivery_mode", `{"delivery_mode":null}`, http.StatusBadRequest},
+			{"nested_delivery_mode", `{"remote":{"url":"https://example.com","delivery_mode":"gateway"}}`, http.StatusBadRequest},
+			{"valid_body", `{"name":"ok","remote":{"url":"https://example.com"}}`, http.StatusOK},
+		} {
+			req := httptest.NewRequest(method, reqPath, bytes.NewBufferString(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != tc.want {
+				t.Errorf("%s %s: status=%d, want %d (body=%s)", opName, tc.name, w.Code, tc.want, w.Body.String())
+			}
 		}
 	}
 }

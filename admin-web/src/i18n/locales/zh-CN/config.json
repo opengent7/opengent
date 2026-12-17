@@ -52,7 +52,8 @@
     "tenantMinSandboxHelp": "当前租户最低沙箱等级为 {level}。",
     "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。",
     "sandboxOnlyStandardHelp": "托管沙箱平台目标仅接收 standard 等级，不会调度到 gvisor / kata 规格。",
-    "targetsLoadFailed": "机器列表加载失败，无法统计能运行该沙箱级别的机器。"
+    "targetsLoadFailed": "机器列表加载失败，无法统计能运行该沙箱级别的机器。",
+    "defaultLockedHelp": "当前为租户默认规格；如需变更，请在列表中将其他规格设为默认。"
   },
   "lifecycle": {
     "tenantTitle": "租户策略",
@@ -97,6 +98,9 @@
     "yes": "是",
     "no": "否",
     "range": "取值范围 {min} – {max}",
+    "aboveUpper": "不能超过租户生效上限（{max}）",
+    "aboveUpperNever": "租户生效上限为 {max} 分钟，项目管理员不能设为“不自动休眠”",
+    "aboveUpperBool": "租户策略已关闭成员自行调整，项目级不能放开",
     "daysInvalid": "最多 5 个用逗号分隔的天数，每个 1 – 90，例如 7, 1",
     "fields": {
       "idle_timeout_minutes": "存活时间（分钟）",
@@ -130,7 +134,8 @@
     },
     "projectTitle": "项目策略",
     "projectDescription": "覆盖本项目的生命周期策略；未设置的字段继承租户层。",
-    "projectAdminDescription": "项目管理员可以设置存活时间、保持唤醒上限与成员是否可调整，数值不能超过租户的生效值。"
+    "projectAdminDescription": "项目管理员可以设置存活时间、保持唤醒上限与成员是否可调整，数值不能超过租户的生效值。",
+    "lockedByTenantAdmin": "本项目的生命周期策略已由租户管理员配置，项目管理员仅可查看，无法修改。"
   },
   "quotas": {
     "tenantTitle": "租户上限与用量",

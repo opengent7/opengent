@@ -28,7 +28,7 @@ function matches(query: string, ...fields: string[]): boolean {
 }
 
 export function TenantSwitcher() {
-  const { t } = useTranslation("shell");
+  const { t } = useTranslation(["shell", "status"]);
   const me = useMe();
   const tenant = useCurrentTenant();
   const platform = useIsPlatformArea();
@@ -52,9 +52,11 @@ export function TenantSwitcher() {
     setOpen(false);
     setSearch("");
   };
-  const go = (slug: string) => {
+  const go = (slug: string, status?: string) => {
     close();
-    void navigate({ to: tenantSection(pathname), params: { tenantSlug: slug } });
+    const to =
+      !superAdmin && status === "deleting" ? "/t/$tenantSlug/settings" : tenantSection(pathname);
+    void navigate({ to, params: { tenantSlug: slug } });
   };
   const current = platform ? t("tenantSwitcher.platform") : tenant?.name;
   const label = current ?? t("tenantSwitcher.label");
@@ -111,6 +113,7 @@ export function TenantSwitcher() {
               <CommandGroup heading={t("tenantSwitcher.myTenants")}>
                 {myTenants.map((m) => {
                   const clientOnly = !superAdmin && !membershipHasAdminAccess(m);
+                  const canRecoverDeleting = m.status === "deleting" && m.role === "tenant_admin";
                   const roleKey =
                     m.role === "member" && m.manages_projects === true ? "project_admin" : m.role;
                   return (
@@ -118,16 +121,20 @@ export function TenantSwitcher() {
                       key={m.id}
                       value={`mine ${m.id}`}
                       data-checked={!platform && tenant?.id === m.id}
-                      disabled={!superAdmin && (m.status !== "active" || clientOnly)}
-                      onSelect={() => go(m.slug)}
+                      disabled={
+                        !superAdmin && !canRecoverDeleting && (m.status !== "active" || clientOnly)
+                      }
+                      onSelect={() => go(m.slug, m.status)}
                     >
                       <span className="flex-1 truncate">{m.name}</span>
-                      {m.status !== "active" ? (
-                        <Badge variant="outline">{t("tenantSwitcher.suspended")}</Badge>
+                      {m.status === "deleting" ? (
+                        <Badge variant="outline">{t("status:tenant.deleting")}</Badge>
+                      ) : m.status !== "active" ? (
+                        <Badge variant="outline">{t("shell:tenantSwitcher.suspended")}</Badge>
                       ) : clientOnly ? (
-                        <Badge variant="outline">{t("tenantSwitcher.clientOnly")}</Badge>
+                        <Badge variant="outline">{t("shell:tenantSwitcher.clientOnly")}</Badge>
                       ) : (
-                        <Badge variant="secondary">{t(`roles.${roleKey}`)}</Badge>
+                        <Badge variant="secondary">{t(`shell:roles.${roleKey}`)}</Badge>
                       )}
                     </CommandItem>
                   );
@@ -141,11 +148,13 @@ export function TenantSwitcher() {
                     key={x.id}
                     value={`other ${x.id}`}
                     data-checked={!platform && tenant?.id === x.id}
-                    onSelect={() => go(x.slug)}
+                    onSelect={() => go(x.slug, x.status)}
                   >
                     <span className="flex-1 truncate">{x.name}</span>
-                    {x.status !== "active" ? (
-                      <Badge variant="outline">{t("tenantSwitcher.suspended")}</Badge>
+                    {x.status === "deleting" ? (
+                      <Badge variant="outline">{t("status:tenant.deleting")}</Badge>
+                    ) : x.status !== "active" ? (
+                      <Badge variant="outline">{t("shell:tenantSwitcher.suspended")}</Badge>
                     ) : null}
                   </CommandItem>
                 ))}

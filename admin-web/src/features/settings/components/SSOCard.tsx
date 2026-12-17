@@ -18,7 +18,14 @@ import {
   CardHeader,
   CardTitle,
 } from "~/components/ui/card";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "~/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
@@ -79,11 +86,21 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
   const oidc = v.protocol === "oidc";
   const issuer = v.issuer ?? "";
   const issuerValid = /^https:\/\/\S+$/.test(issuer);
+  const agentIdValid = /^\d{1,16}$/.test(v.agent_id ?? "");
   const protocolValid = oidc
     ? issuerValid
-    : v.default_role !== "" && (v.protocol !== "wecom" || /^\d+$/.test(v.agent_id ?? ""));
+    : v.default_role !== "" && (v.protocol !== "wecom" || agentIdValid);
+  const identityChanged =
+    config !== null &&
+    (v.protocol !== config.protocol ||
+      (oidc
+        ? issuer.trim().replace(/\/+$/, "") !== config.issuer.trim().replace(/\/+$/, "")
+        : v.client_id.trim() !== config.client_id));
+  const secretRequired = config === null || identityChanged;
   const valid =
-    protocolValid && v.client_id.trim() !== "" && (config !== null || v.client_secret !== "");
+    protocolValid &&
+    v.client_id.trim() !== "" &&
+    (!secretRequired || (v.client_secret ?? "") !== "");
   const save = useApiMutation({
     mutationFn: () =>
       api.tenants.putSSO({
@@ -196,7 +213,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                 onChange={(e) => setV({ ...v, client_id: e.target.value })}
               />
             </Field>
-            <Field>
+            <Field data-invalid={identityChanged && (v.client_secret ?? "") === ""}>
               <FieldLabel htmlFor="sso-secret">
                 {t(`settings:sso.clientSecretLabel.${v.protocol}`)}
               </FieldLabel>
@@ -205,14 +222,18 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
                 type="password"
                 maxLength={1024}
                 autoComplete="off"
+                aria-invalid={identityChanged && (v.client_secret ?? "") === ""}
                 placeholder={
-                  config
+                  config && !identityChanged
                     ? t("settings:sso.keepSecret", { last4: config.client_secret_last4 })
                     : undefined
                 }
                 value={v.client_secret ?? ""}
                 onChange={(e) => setV({ ...v, client_secret: e.target.value })}
               />
+              {identityChanged && (v.client_secret ?? "") === "" ? (
+                <FieldDescription>{t("settings:sso.secretRequiredOnChange")}</FieldDescription>
+              ) : null}
             </Field>
           </div>
           {v.protocol === "feishu" || v.protocol === "dingtalk" ? (
@@ -231,19 +252,17 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
             </Field>
           ) : null}
           {v.protocol === "wecom" ? (
-            <Field
-              className="w-56"
-              data-invalid={(v.agent_id ?? "") !== "" && !/^\d+$/.test(v.agent_id ?? "")}
-            >
+            <Field className="w-56" data-invalid={(v.agent_id ?? "") !== "" && !agentIdValid}>
               <div className="flex items-center gap-1.5">
                 <FieldLabel htmlFor="sso-agent">{t("settings:sso.agentId")}</FieldLabel>
                 <HelpTip content={t("settings:sso.agentIdHelp")} />
               </div>
               <Input
                 id="sso-agent"
-                maxLength={32}
+                maxLength={16}
                 className="font-mono"
                 inputMode="numeric"
+                aria-invalid={(v.agent_id ?? "") !== "" && !agentIdValid}
                 value={v.agent_id ?? ""}
                 onChange={(e) => setV({ ...v, agent_id: e.target.value.trim() })}
               />

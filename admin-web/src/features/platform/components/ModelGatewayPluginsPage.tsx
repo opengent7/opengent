@@ -29,6 +29,7 @@ import {
   PluginIntegrityAlert,
   PluginTenantDefaultField,
 } from "~/features/platform/components/PluginSwitches";
+import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 export function PlatformModelGatewayPluginsSection() {
@@ -82,7 +83,7 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
       action === "allow"
         ? api.modelGatewayPlugins.allow({ path: { plugin: plugin.id } })
         : api.modelGatewayPlugins.deny({ path: { plugin: plugin.id } }),
-    invalidate: [platformKeys.modelGatewayPlugins()],
+    invalidate: [platformKeys.modelGatewayPlugins(), tenantKeys.root],
     success: (_, action) =>
       t(action === "allow" ? "pluginCatalog.toast.allowed" : "pluginCatalog.toast.denied", {
         name,

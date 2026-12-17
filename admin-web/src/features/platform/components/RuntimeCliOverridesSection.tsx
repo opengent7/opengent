@@ -484,6 +484,7 @@ function AddCliOverrideDialog({
                 <Input
                   id="cli-override-npm"
                   className="font-mono"
+                  maxLength={512}
                   placeholder={`${npmPackage ?? "@scope/cli"}@${version || "2.4.7"}`}
                   aria-invalid={pkgError === "npmSpec"}
                   value={npm}
@@ -520,6 +521,7 @@ function AddCliOverrideDialog({
                     <Input
                       id={`cli-override-bin-${platform}`}
                       className="font-mono"
+                      maxLength={512}
                       placeholder="https://…"
                       aria-label={t("platform:agents.packages.url", { platform })}
                       value={binary[platform].url}
@@ -527,6 +529,7 @@ function AddCliOverrideDialog({
                     />
                     <Input
                       className="font-mono"
+                      maxLength={512}
                       placeholder={t("platform:agents.packages.checksumPlaceholder")}
                       aria-label={t("platform:agents.packages.checksum", { platform })}
                       value={binary[platform].checksum ?? ""}
@@ -534,6 +537,7 @@ function AddCliOverrideDialog({
                     />
                     <Input
                       className="font-mono"
+                      maxLength={512}
                       placeholder={driver === "antigravity" ? "antigravity" : "bin/cli"}
                       aria-label={t("platform:agents.packages.command", { platform })}
                       value={binary[platform].command}

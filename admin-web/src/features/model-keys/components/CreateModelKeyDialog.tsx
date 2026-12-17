@@ -22,6 +22,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/c
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { meQuery } from "~/features/auth/api";
 import {
   type CreatedModelVirtualKey,
   myModelKeyModelsQuery,
@@ -88,12 +89,19 @@ type FormValues = {
 };
 
 const INACTIVE_INSTANCE_STATES = new Set(["archived", "purged", "delete_pending", "deleting"]);
+const MIN_POSITIVE_BUDGET_USD = 0.0001;
+const MAX_BUDGET_USD_DAILY = 1_000_000;
+const MAX_BUDGET_USD_MONTHLY = 10_000_000;
+const MAX_BUDGET_TOKENS_DAILY = 100_000_000_000;
+const MAX_ROUTE_GROUPS = 20;
 
-function parseOptionalPositiveFloat(raw: string): number | undefined | null {
+function parseOptionalPositiveFloat(raw: string, max: number): number | undefined | null {
   const s = raw.trim();
   if (!s) return undefined;
   const n = Number(s);
-  if (!Number.isFinite(n) || n < 0 || n > 1_000_000) return null;
+  if (!Number.isFinite(n) || n < 0 || n > max || (n > 0 && n < MIN_POSITIVE_BUDGET_USD)) {
+    return null;
+  }
   return n === 0 ? undefined : n;
 }
 
@@ -115,6 +123,8 @@ export function CreateModelKeyDialog({
 }: CreateModelKeyDialogProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
   const id = useId();
+  const me = useQuery(meQuery());
+  const userId = me.data?.user.id ?? "";
   const projects = useQuery(tenantProjectsQuery(tenant));
   const [issued, setIssued] = useState<CreatedModelVirtualKey | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -130,18 +140,26 @@ export function CreateModelKeyDialog({
     model_patterns: z
       .string()
       .refine((v) => parseModelPatterns(v) !== null, t("modelKeys:validation.patterns")),
-    route_group_ids: z.array(z.string()),
+    route_group_ids: z
+      .array(z.string())
+      .max(MAX_ROUTE_GROUPS, t("modelKeys:validation.routeGroupsMax", { max: MAX_ROUTE_GROUPS })),
     instance_id: z.string(),
     budget_usd_daily: z
       .string()
-      .refine((v) => parseOptionalPositiveFloat(v) !== null, t("modelKeys:validation.budget")),
+      .refine(
+        (v) => parseOptionalPositiveFloat(v, MAX_BUDGET_USD_DAILY) !== null,
+        t("modelKeys:validation.budget"),
+      ),
     budget_usd_monthly: z
       .string()
-      .refine((v) => parseOptionalPositiveFloat(v) !== null, t("modelKeys:validation.budget")),
+      .refine(
+        (v) => parseOptionalPositiveFloat(v, MAX_BUDGET_USD_MONTHLY) !== null,
+        t("modelKeys:validation.budget"),
+      ),
     budget_tokens_daily: z
       .string()
       .refine(
-        (v) => parseOptionalPositiveInt(v, 1_000_000_000_000) !== null,
+        (v) => parseOptionalPositiveInt(v, MAX_BUDGET_TOKENS_DAILY) !== null,
         t("modelKeys:validation.budget"),
       ),
     max_concurrency: z
@@ -170,11 +188,11 @@ export function CreateModelKeyDialog({
   const currentPatternsRaw = useWatch({ control: form.control, name: "model_patterns" });
   const selectedRouteGroupIds = useWatch({ control: form.control, name: "route_group_ids" });
   const modelsQuery = useQuery({
-    ...myModelKeyModelsQuery(tenant, selectedProjectId),
+    ...myModelKeyModelsQuery(tenant, selectedProjectId, userId),
     enabled: selectedProjectId !== "",
   });
   const instancesQuery = useQuery({
-    ...myProjectInstancesQuery(tenant, selectedProjectId),
+    ...myProjectInstancesQuery(tenant, selectedProjectId, userId),
     enabled: selectedProjectId !== "",
   });
   const { errors, isSubmitting } = form.formState;
@@ -220,13 +238,13 @@ export function CreateModelKeyDialog({
     const next = parsedCurrentPatterns.includes(slug)
       ? parsedCurrentPatterns.filter((p) => p !== slug)
       : [...parsedCurrentPatterns, slug];
-    form.setValue("model_patterns", next.join(", "), { shouldValidate: true });
+    form.setValue("model_patterns", next.join(", "), { shouldValidate: true, shouldDirty: true });
   };
   const toggleRouteGroup = (groupId: string) => {
     const next = selectedRouteGroupIds.includes(groupId)
       ? selectedRouteGroupIds.filter((g) => g !== groupId)
       : [...selectedRouteGroupIds, groupId];
-    form.setValue("route_group_ids", next, { shouldValidate: true });
+    form.setValue("route_group_ids", next, { shouldValidate: true, shouldDirty: true });
   };
   const bindableInstances = (instancesQuery.data?.items ?? []).filter(
     (inst) => !INACTIVE_INSTANCE_STATES.has(inst.state),
@@ -254,11 +272,13 @@ export function CreateModelKeyDialog({
                     values.route_group_ids.length > 0 ? values.route_group_ids : undefined,
                   instance_id: values.instance_id || undefined,
                   budget_usd_daily:
-                    parseOptionalPositiveFloat(values.budget_usd_daily) ?? undefined,
+                    parseOptionalPositiveFloat(values.budget_usd_daily, MAX_BUDGET_USD_DAILY) ??
+                    undefined,
                   budget_usd_monthly:
-                    parseOptionalPositiveFloat(values.budget_usd_monthly) ?? undefined,
+                    parseOptionalPositiveFloat(values.budget_usd_monthly, MAX_BUDGET_USD_MONTHLY) ??
+                    undefined,
                   budget_tokens_daily:
-                    parseOptionalPositiveInt(values.budget_tokens_daily, 1_000_000_000_000) ??
+                    parseOptionalPositiveInt(values.budget_tokens_daily, MAX_BUDGET_TOKENS_DAILY) ??
                     undefined,
                   max_concurrency:
                     parseOptionalPositiveInt(values.max_concurrency, 1000) ?? undefined,

@@ -1013,10 +1013,40 @@ function AgentVersionPolicyCard({
   );
 }
 
+function looksLikeSemverRange(raw: string): boolean {
+  if (!raw) return true;
+  if (raw.length > 128 || /[^0-9A-Za-z.*^~<>=!|+,\-\s]/.test(raw)) return false;
+  const clauses = raw.split("||");
+  for (const clause of clauses) {
+    const trimmed = clause.trim();
+    if (!trimmed) return false;
+    // 跳过仍在输入操作符或尾随点号的未完成约束，避免产生无意义的审计预览请求。
+    if (/(?:>=|<=|!=|[><=^~,.])$/.test(trimmed)) return false;
+    const tokens = trimmed.split(/[\s,]+/).filter(Boolean);
+    for (const tok of tokens) {
+      if (tok === "-" || tok === "*") continue;
+      const body = tok.replace(/^(?:>=|<=|!=|[><=^~])/, "");
+      if (
+        !body ||
+        !/^(?:v?(?:\d+|x|X|\*)(?:\.(?:\d+|x|X|\*)){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.test(
+          body,
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 function AgentResolutionPreviewCard({ agent, draftRange }: { agent: Agent; draftRange: string }) {
   const { t } = useTranslation(["platform", "agents"]);
-  const trimmed = useDebouncedValue(draftRange.trim(), 300);
-  const preview = useQuery(agentResolutionPreviewQuery(agent.key, trimmed));
+  const trimmed = useDebouncedValue(draftRange.trim(), 600);
+  const rangeSyntaxOk = looksLikeSemverRange(trimmed);
+  const preview = useQuery({
+    ...agentResolutionPreviewQuery(agent.key, trimmed),
+    enabled: rangeSyntaxOk,
+  });
   const data = preview.data;
 
   const tenantColumns: ColumnDef<TenantPreview>[] = [

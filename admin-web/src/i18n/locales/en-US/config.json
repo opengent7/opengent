@@ -52,7 +52,8 @@
     "tenantMinSandboxHelp": "The tenant minimum sandbox level is {level}.",
     "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances.",
     "sandboxOnlyStandardHelp": "Managed sandbox platform targets only accept the standard level and will not schedule gvisor or kata classes.",
-    "targetsLoadFailed": "Couldn't load machines, so the number that can run this sandbox level is unknown."
+    "targetsLoadFailed": "Couldn't load machines, so the number that can run this sandbox level is unknown.",
+    "defaultLockedHelp": "This is currently the default class. To change the default, set another class as default from the list."
   },
   "lifecycle": {
     "tenantTitle": "Tenant policy",
@@ -97,6 +98,9 @@
     "yes": "Yes",
     "no": "No",
     "range": "Between {min} and {max}",
+    "aboveUpper": "Cannot exceed the tenant effective limit ({max})",
+    "aboveUpperNever": "Cannot disable hibernation when the tenant limit is {max} minutes",
+    "aboveUpperBool": "Cannot allow member adjustment when disabled by the tenant policy",
     "daysInvalid": "Up to 5 comma-separated days, each 1 – 90, for example 7, 1",
     "fields": {
       "idle_timeout_minutes": "Idle timeout (minutes)",
@@ -130,7 +134,8 @@
     },
     "projectTitle": "Project policy",
     "projectDescription": "Overrides the lifecycle policy for this project; unset fields are inherited from the tenant.",
-    "projectAdminDescription": "Project admins can set the idle timeout, keep-awake limit and whether members may adjust it, up to the tenant's effective values."
+    "projectAdminDescription": "Project admins can set the idle timeout, keep-awake limit and whether members may adjust it, up to the tenant's effective values.",
+    "lockedByTenantAdmin": "This project's lifecycle policy was set by a tenant admin and is read-only for project admins."
   },
   "quotas": {
     "tenantTitle": "Tenant limits and usage",

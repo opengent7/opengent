@@ -114,11 +114,13 @@ it("warns when the configured default was deprecated and can clear it", async ()
   );
 });
 
-it("disables selection and saving when super-admin read-only policy is active", async () => {
+it("remains editable for super admin even when super-admin image read-only policy is active", async () => {
+  const user = userEvent.setup();
   vi.spyOn(api.customImages, "list").mockResolvedValue({ items: IMAGES });
   vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue({
     super_admin_tenant_image_access: "read_only",
   } as never);
+  const update = vi.spyOn(api.tenants, "update").mockResolvedValue(TENANT);
   setup(TENANT, {
     tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
     isSuperAdmin: true,
@@ -127,6 +129,14 @@ it("disables selection and saving when super-admin read-only policy is active", 
     managedProjectIds: [],
   });
   const select = await screen.findByRole("combobox", { name: "默认镜像" });
-  await waitFor(() => expect(select).toBeDisabled());
-  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  expect(select).toBeEnabled();
+  await user.click(select);
+  await user.click(await screen.findByRole("option", { name: "Java 21 (java-21)" }));
+  await user.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({
+      path: { tenant: "acme" },
+      body: { default_custom_image_id: "cim_1" },
+    }),
+  );
 });
