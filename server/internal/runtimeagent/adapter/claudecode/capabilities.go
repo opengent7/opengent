@@ -136,9 +136,73 @@ func nonNil(s []string) []string {
 
 const pluginState = "claude-plugins.json"
 
+func marketplaceIntact(e capsync.Env, desired map[string]string) bool {
+	root := e.Path(MarketplaceDir)
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(marketplace.ManifestPath)))
+	if err != nil || info.IsDir() {
+		return false
+	}
+	for name := range desired {
+		pinfo, perr := os.Stat(filepath.Join(root, "plugins", name, filepath.FromSlash(marketplace.PluginManifest)))
+		if perr != nil || pinfo.IsDir() {
+			return false
+		}
+	}
+	return true
+}
+
+// claudeExplicitlyDisabledPlugins reads .claude/settings.json enabledPlugins once in Go (zero subprocesses).
+// Returns (disabledIDs, settingsReadable). If settings.json is corrupt/unreadable, settingsReadable is false
+// so syncPlugins fails closed and runs claude plugin enable to enforce desired state.
+func claudeExplicitlyDisabledPlugins(e capsync.Env) (map[string]bool, bool) {
+	raw, err := os.ReadFile(e.Path(".claude/settings.json")) //nolint:gosec // Fixed native settings path.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, true
+	}
+	if err != nil {
+		return nil, false
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil, true
+	}
+	var doc struct {
+		EnabledPlugins map[string]any `json:"enabledPlugins"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil, false
+	}
+	disabled := map[string]bool{}
+	for id, v := range doc.EnabledPlugins {
+		if b, ok := v.(bool); ok && !b {
+			disabled[id] = true
+		}
+	}
+	return disabled, true
+}
+
+func anyDesiredPluginDisabled(desired map[string]string, disabled map[string]bool, readable bool) bool {
+	if !readable {
+		return len(desired) > 0
+	}
+	for name := range desired {
+		if disabled[name+"@"+capsync.MarketplaceName] {
+			return true
+		}
+	}
+	return false
+}
+
 func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) error {
 	prev := capsync.LoadPluginState(e, pluginState)
 	if len(plugins) == 0 && len(prev.Installed) == 0 {
+		return nil
+	}
+	desired := make(map[string]string, len(plugins))
+	for _, p := range plugins {
+		desired[p.Name] = p.Tag
+	}
+	disabled, settingsReadable := claudeExplicitlyDisabledPlugins(e)
+	if prev.Registered && maps.Equal(prev.Installed, desired) && marketplaceIntact(e, desired) && !anyDesiredPluginDisabled(desired, disabled, settingsReadable) {
 		return nil
 	}
 	built, err := capsync.BuildMarketplace(e, marketplace, plugins)
@@ -149,7 +213,7 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 	for _, p := range built {
 		want[p.Name] = p.Tag
 	}
-	if prev.Registered && maps.Equal(prev.Installed, want) {
+	if prev.Registered && maps.Equal(prev.Installed, want) && !anyDesiredPluginDisabled(want, disabled, settingsReadable) {
 		return nil
 	}
 	if !e.Runner.Has("claude") {
@@ -174,8 +238,13 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 	names := slices.Sorted(maps.Keys(want))
 	for _, name := range names {
 		id := name + "@" + capsync.MarketplaceName
+		prevTag, had := prev.Installed[name]
+		if prev.Registered && had && prevTag == want[name] && settingsReadable && !disabled[id] {
+			next.Installed[name] = prevTag
+			continue
+		}
 		ok := true
-		switch prevTag, had := prev.Installed[name]; {
+		switch {
 		case !had:
 			ok = run("plugin", "install", id, "--scope", "user")
 		case prevTag != want[name]:
@@ -183,7 +252,7 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		}
 		if ok && enablePlugin(ctx, e, id) {
 			next.Installed[name] = want[name]
-		} else if prevTag, had := prev.Installed[name]; had {
+		} else if had {
 			next.Installed[name] = prevTag
 		}
 	}

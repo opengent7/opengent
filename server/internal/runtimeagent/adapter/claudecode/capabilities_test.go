@@ -257,3 +257,167 @@ func TestPluginFailuresOmitCommandOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncPluginsSkipsRebuildWhenUnchangedAndSkipsEnableForUnchangedPlugin(t *testing.T) {
+	home := t.TempDir()
+	run := &fakeRunner{}
+	rep := &capsync.Report{}
+	e := capsync.Env{Home: home, Runner: run, Report: rep}
+	ctx := context.Background()
+
+	mkPlugin := func(name, tag string) capsync.Plugin {
+		return capsync.Plugin{
+			ID: "plg_" + name, Name: name, Agent: Agent, Tag: tag,
+			Zip: zipOf(t, map[string]string{".claude-plugin/plugin.json": `{"name":"` + name + `","version":"1.0.0"}`}),
+		}
+	}
+
+	plan := capsync.Plan{Plugins: []capsync.Plugin{
+		mkPlugin("alpha", "1.0.0-og.1"),
+		mkPlugin("beta", "1.0.0-og.1"),
+	}}
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Failures) != 0 {
+		t.Fatalf("unexpected failures: %v", rep.Failures)
+	}
+
+	// Sentinel file inside MarketplaceDir would be wiped by capsync.BuildMarketplace's archive.RemoveAll.
+	sentinel := filepath.Join(home, MarketplaceDir, ".keep-sentinel")
+	if err := os.WriteFile(sentinel, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("unchanged plan must not invoke claude CLI: %v", run.calls)
+	}
+	if _, err := os.Stat(sentinel); err != nil {
+		t.Fatalf("unchanged plan must skip BuildMarketplace rebuild (sentinel removed): %v", err)
+	}
+
+	// Update only beta; alpha stays unchanged and must NOT re-run claude plugin enable.
+	plan.Plugins[1] = mkPlugin("beta", "1.0.0-og.2")
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	wantCalls := []string{
+		"claude plugin marketplace add " + filepath.Join(home, MarketplaceDir) + " --scope user",
+		"claude plugin marketplace update opengent",
+		"claude plugin update beta@opengent --scope user",
+		"claude plugin enable beta@opengent --scope user --json",
+	}
+	if strings.Join(run.calls, "\n") != strings.Join(wantCalls, "\n") {
+		t.Fatalf("commands:\n%s\nwant:\n%s", strings.Join(run.calls, "\n"), strings.Join(wantCalls, "\n"))
+	}
+	st := capsync.LoadPluginState(e, pluginState)
+	if !st.Registered || st.Installed["alpha"] != "1.0.0-og.1" || st.Installed["beta"] != "1.0.0-og.2" {
+		t.Fatalf("plugin state lost unchanged plugin or missed update: %+v", st)
+	}
+
+	// Deleting marketplace manifest on disk forces rebuild even when PluginState matches.
+	manifestPath := filepath.Join(home, MarketplaceDir, ".claude-plugin", "marketplace.json")
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(manifestPath); err != nil {
+		t.Fatalf("missing marketplace manifest must be rebuilt: %v", err)
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("rebuilding manifest for unchanged installed plugins must not re-run claude CLI: %v", run.calls)
+	}
+
+	// Deleting an extracted plugin directory forces BuildMarketplace rebuild even when marketplace.json exists.
+	alphaPluginManifest := filepath.Join(home, MarketplaceDir, "plugins", "alpha", ".claude-plugin", "plugin.json")
+	if err := os.Remove(alphaPluginManifest); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(alphaPluginManifest); err != nil {
+		t.Fatalf("missing extracted plugin manifest must be rebuilt: %v", err)
+	}
+
+	// Manually disabling a managed plugin in .claude/settings.json must cause syncPlugins to re-enable it.
+	settingsPath := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(settingsPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settingsPath, []byte(`{"enabledPlugins":{"alpha@opengent":false,"beta@opengent":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	wantReenable := []string{
+		"claude plugin marketplace add " + filepath.Join(home, MarketplaceDir) + " --scope user",
+		"claude plugin marketplace update opengent",
+		"claude plugin enable alpha@opengent --scope user --json",
+	}
+	if strings.Join(run.calls, "\n") != strings.Join(wantReenable, "\n") {
+		t.Fatalf("manually disabled managed plugin must be re-enabled:\n%s\nwant:\n%s", strings.Join(run.calls, "\n"), strings.Join(wantReenable, "\n"))
+	}
+
+	// Empty .claude/settings.json is readable with no disabled entries and preserves the fast-skip path.
+	if err := os.WriteFile(settingsPath, []byte("  \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	if len(run.calls) != 0 {
+		t.Fatalf("empty settings.json must allow unchanged fast-skip: %v", run.calls)
+	}
+
+	// Directory at .claude/settings.json causes ReadFile error with empty bytes; must fail closed and re-enable all managed plugins.
+	if err := os.Remove(settingsPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(settingsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run.calls = nil
+	if err := ApplyCapabilities(ctx, e, plan); err != nil {
+		t.Fatal(err)
+	}
+	wantFailClosed := []string{
+		"claude plugin marketplace add " + filepath.Join(home, MarketplaceDir) + " --scope user",
+		"claude plugin marketplace update opengent",
+		"claude plugin enable alpha@opengent --scope user --json",
+		"claude plugin enable beta@opengent --scope user --json",
+	}
+	if strings.Join(run.calls, "\n") != strings.Join(wantFailClosed, "\n") {
+		t.Fatalf("directory at settings.json must fail closed and re-enable managed plugins:\n%s\nwant:\n%s", strings.Join(run.calls, "\n"), strings.Join(wantFailClosed, "\n"))
+	}
+	if err := os.Remove(settingsPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unreadable .claude/settings.json (EACCES) must fail closed and re-enable all managed plugins.
+	if os.Geteuid() != 0 {
+		if err := os.WriteFile(settingsPath, []byte(`{"enabledPlugins":{"alpha@opengent":true}}`), 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(settingsPath, 0o600) }) //nolint:gosec // restore test file permissions for TempDir cleanup
+		run.calls = nil
+		if err := ApplyCapabilities(ctx, e, plan); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(run.calls, "\n") != strings.Join(wantFailClosed, "\n") {
+			t.Fatalf("unreadable settings.json must fail closed and re-enable managed plugins:\n%s\nwant:\n%s", strings.Join(run.calls, "\n"), strings.Join(wantFailClosed, "\n"))
+		}
+		_ = os.Chmod(settingsPath, 0o600) //nolint:gosec // restore test file permissions
+	}
+}

@@ -258,6 +258,7 @@
     "refreshTokenReuse": "检测到刷新令牌重用",
     "registerRuntimeFromImage": "从镜像自动登记 Runtime 版本",
     "rejectSignupRequest": "拒绝注册申请",
+    "prewarmSandboxTemplate": "预热沙箱镜像模板",
     "removeSandboxTemplate": "清理沙箱镜像模板",
     "removeUnmanagedCapabilities": "移除非托管能力条目",
     "scrubPersonalSubscriptionCredentials": "清理未允许的个人订阅凭据",

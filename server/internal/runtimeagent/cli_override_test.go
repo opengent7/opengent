@@ -104,7 +104,7 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 	preserveBody, _ := json.Marshal(ConfigRequest{PreserveCLIOverrides: true})
 	rec = httptest.NewRecorder()
 	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(preserveBody)))
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("preserve putConfig = %d: %s", rec.Code, rec.Body.String())
 	}
 	for _, r := range stub.reqs {

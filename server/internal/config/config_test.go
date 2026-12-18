@@ -765,3 +765,31 @@ func TestPrivateAllowlistEnvSplitAndLegacyAADWrite(t *testing.T) {
 		t.Fatalf("unexpected gateway config: mg=%+v secrets=%+v", gwCfg.ModelGateway, gwCfg.Secrets)
 	}
 }
+
+func TestLifecycleMetricsAndSandboxPrewarmConfig(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", ModeDevelopment)
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://user:pass@localhost/db")
+	cfg, err := LoadServer("")
+	if err != nil {
+		t.Fatalf("LoadServer defaults: %v", err)
+	}
+	if cfg.Lifecycle.MetricsListenAddr != "" {
+		t.Fatalf("lifecycle metrics must be off by default: %q", cfg.Lifecycle.MetricsListenAddr)
+	}
+	if cfg.Lifecycle.PrewarmSandboxTemplates {
+		t.Fatal("lifecycle.prewarm_sandbox_templates must be off by default")
+	}
+	t.Setenv("OPENGENT_LIFECYCLE__METRICS_LISTEN_ADDR", "9465")
+	if _, err := LoadServer(""); err == nil || !strings.Contains(err.Error(), "lifecycle.metrics_listen_addr") {
+		t.Fatalf("invalid metrics listen addr must fail validation: %v", err)
+	}
+	t.Setenv("OPENGENT_LIFECYCLE__METRICS_LISTEN_ADDR", "127.0.0.1:9465")
+	t.Setenv("OPENGENT_LIFECYCLE__PREWARM_SANDBOX_TEMPLATES", "true")
+	cfg, err = LoadServer("")
+	if err != nil {
+		t.Fatalf("LoadServer with valid lifecycle flags: %v", err)
+	}
+	if cfg.Lifecycle.MetricsListenAddr != "127.0.0.1:9465" || !cfg.Lifecycle.PrewarmSandboxTemplates {
+		t.Fatalf("unexpected lifecycle flags: %+v", cfg.Lifecycle)
+	}
+}

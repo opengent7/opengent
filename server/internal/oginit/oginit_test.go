@@ -22,11 +22,14 @@ import (
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type fakeRuntime struct {
-	env       map[string]string
-	prelaunch []File
-	running   bool
-	starts    int
-	stops     int
+	env          map[string]string
+	prelaunch    []File
+	running      bool
+	restarts     int
+	runRestarts  int
+	lastExitCode *int
+	starts       int
+	stops        int
 }
 
 func (f *fakeRuntime) Start(env map[string]string, prelaunch []File) error {
@@ -35,7 +38,19 @@ func (f *fakeRuntime) Start(env map[string]string, prelaunch []File) error {
 	return nil
 }
 
-func (f *fakeRuntime) Status() Status { return Status{RuntimeRunning: f.running} }
+func (f *fakeRuntime) Status() Status {
+	var code *int
+	if f.lastExitCode != nil {
+		v := *f.lastExitCode
+		code = &v
+	}
+	return Status{
+		RuntimeRunning: f.running,
+		Restarts:       f.restarts,
+		RunRestarts:    f.runRestarts,
+		LastExitCode:   code,
+	}
+}
 
 func (f *fakeRuntime) Stop() {
 	f.running = false
@@ -878,5 +893,112 @@ func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
 	r5 := srv.Handle(ctx, cold)
 	if !r5.OK || r5.Warm || rt.starts != 3 {
 		t.Fatalf("AllowWarm=false must restart runtime: resp=%+v starts=%d", r5, rt.starts)
+	}
+}
+
+func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
+	rt := &fakeRuntime{}
+	ag := &fakeAgent{
+		removed:       []string{"codex mcp personal"},
+		subscriptions: []string{".codex/auth.json"},
+	}
+	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
+	ctx := context.Background()
+
+	mkReq := func(runOpID string, allowWarm bool) Request {
+		return Request{
+			Op:           OpStartRuntime,
+			RunOpID:      runOpID,
+			AllowWarm:    allowWarm,
+			Env:          map[string]string{"FOO": "bar"},
+			Files:        []File{{Path: EnvironmentIDFilePath, Content: "env-1", Mode: 0o600}},
+			Capabilities: json.RawMessage(`{"revision":1,"managed_only":true}`),
+		}
+	}
+
+	// 1. Initial cold start for op_1 records Removed + ScrubbedSubscriptions and Timings.
+	r1 := srv.Handle(ctx, mkReq("op_1", false))
+	if !r1.OK || r1.Warm || rt.starts != 1 || r1.Timings == nil {
+		t.Fatalf("cold start: resp=%+v starts=%d", r1, rt.starts)
+	}
+	if !slices.Equal(r1.Removed, []string{"codex mcp personal"}) || !slices.Equal(r1.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
+		t.Fatalf("cold start audit receipts: removed=%v scrubbed=%v", r1.Removed, r1.ScrubbedSubscriptions)
+	}
+
+	// 2. Retried configure with the SAME RunOpID adopts warm process and replays cached audit receipts.
+	rRetry := srv.Handle(ctx, mkReq("op_1", true))
+	if !rRetry.OK || !rRetry.Warm || rt.starts != 1 || rRetry.Timings == nil {
+		t.Fatalf("same-RunOpID warm retry: resp=%+v starts=%d", rRetry, rt.starts)
+	}
+	if !slices.Equal(rRetry.Removed, []string{"codex mcp personal"}) || !slices.Equal(rRetry.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
+		t.Fatalf("same-RunOpID warm retry must return cached audit receipts: removed=%v scrubbed=%v", rRetry.Removed, rRetry.ScrubbedSubscriptions)
+	}
+	// Mutating returned slices must not corrupt server cache.
+	rRetry.Removed[0] = "mutated"
+	rRetry.ScrubbedSubscriptions[0] = "mutated"
+	rRetry2 := srv.Handle(ctx, mkReq("op_1", true))
+	if !slices.Equal(rRetry2.Removed, []string{"codex mcp personal"}) || !slices.Equal(rRetry2.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
+		t.Fatalf("server cache must return cloned slices: removed=%v scrubbed=%v", rRetry2.Removed, rRetry2.ScrubbedSubscriptions)
+	}
+
+	// 2b. Cold fallback for the SAME RunOpID (AllowWarm=false, e.g. after undrain failure) preserves & unions receipts
+	// even after disk scrub/removal already completed on the first attempt.
+	ag.removed = nil
+	ag.subscriptions = nil
+	rColdFallback := srv.Handle(ctx, mkReq("op_1", false))
+	if !rColdFallback.OK || rColdFallback.Warm || rt.starts != 2 {
+		t.Fatalf("same-RunOpID cold fallback: resp=%+v starts=%d", rColdFallback, rt.starts)
+	}
+	if !slices.Equal(rColdFallback.Removed, []string{"codex mcp personal"}) || !slices.Equal(rColdFallback.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
+		t.Fatalf("same-RunOpID cold fallback must preserve prior audit receipts: removed=%v scrubbed=%v", rColdFallback.Removed, rColdFallback.ScrubbedSubscriptions)
+	}
+
+	// 3. Different RunOpID warm adoption must NOT replay op_1's stale audit receipts.
+	rOther := srv.Handle(ctx, mkReq("op_2", true))
+	if !rOther.OK || !rOther.Warm || rt.starts != 2 {
+		t.Fatalf("different-RunOpID warm adopt: resp=%+v starts=%d", rOther, rt.starts)
+	}
+	if len(rOther.Removed) != 0 || len(rOther.ScrubbedSubscriptions) != 0 {
+		t.Fatalf("different RunOpID must not replay stale audit receipts: removed=%v scrubbed=%v", rOther.Removed, rOther.ScrubbedSubscriptions)
+	}
+
+	// 4. Subsequent warm call with op_1 after op_2 took over must not replay stale op_1 receipts either.
+	rOldAgain := srv.Handle(ctx, mkReq("op_1", true))
+	if !rOldAgain.OK || !rOldAgain.Warm || len(rOldAgain.Removed) != 0 || len(rOldAgain.ScrubbedSubscriptions) != 0 {
+		t.Fatalf("superseded RunOpID must not replay old receipts: %+v", rOldAgain)
+	}
+
+	// 5. Empty RunOpID never replays cached audit receipts even on warm adoption.
+	ag.removed = []string{"claude-code skill personal"}
+	ag.subscriptions = []string{".claude/.credentials.json"}
+	rAnon := srv.Handle(ctx, mkReq("", false))
+	if !rAnon.OK || rAnon.Warm || len(rAnon.Removed) != 1 || len(rAnon.ScrubbedSubscriptions) != 1 {
+		t.Fatalf("anonymous cold start: %+v", rAnon)
+	}
+	rAnonWarm := srv.Handle(ctx, mkReq("", true))
+	if !rAnonWarm.OK || !rAnonWarm.Warm || len(rAnonWarm.Removed) != 0 || len(rAnonWarm.ScrubbedSubscriptions) != 0 {
+		t.Fatalf("empty RunOpID warm adoption must not replay audit receipts: %+v", rAnonWarm)
+	}
+
+	// 6. OpStopRuntime clears warm state completely.
+	if stopResp := srv.Handle(ctx, Request{Op: OpStopRuntime}); !stopResp.OK {
+		t.Fatalf("stop: %+v", stopResp)
+	}
+	d, _, opID, rem, scr := srv.getWarmState()
+	if d != "" || opID != "" || len(rem) != 0 || len(scr) != 0 {
+		t.Fatalf("OpStopRuntime did not clear warm audit cache: digest=%q op=%q rem=%v scr=%v", d, opID, rem, scr)
+	}
+}
+
+func TestOpStatusPropagatesRunRestartsAndLastExitCode(t *testing.T) {
+	exitCode := 76
+	rt := &fakeRuntime{running: false, restarts: 3, runRestarts: 1, lastExitCode: &exitCode}
+	srv := &Server{Runtime: rt, Agent: &fakeAgent{}, Logger: quiet}
+	resp := srv.Handle(context.Background(), Request{Op: OpStatus})
+	if !resp.OK || resp.Status == nil {
+		t.Fatalf("status: %+v", resp)
+	}
+	if resp.Status.Restarts != 3 || resp.Status.RunRestarts != 1 || resp.Status.LastExitCode == nil || *resp.Status.LastExitCode != 76 {
+		t.Fatalf("unexpected status: %+v", resp.Status)
 	}
 }

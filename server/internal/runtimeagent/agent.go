@@ -365,17 +365,18 @@ type ConfigRequest struct {
 const MaxConfigBytes = 160 << 20
 
 type SyncResult struct {
-	RestartRequired         bool                    `json:"restart_required"`
-	SecurityRestartRequired bool                    `json:"security_restart_required,omitempty"`
-	ModelsTrimmed           bool                    `json:"models_trimmed,omitempty"`
-	Warnings                []string                `json:"warnings,omitempty"`
-	Removed                 []string                `json:"removed,omitempty"`
-	ScrubbedSubscriptions   []string                `json:"scrubbed_subscriptions,omitempty"`
-	ACPAgents               []ACPAgentStatus        `json:"acp_agents,omitempty"`
-	CLIOverrides            []ACPAgentStatus        `json:"cli_overrides,omitempty"`
-	AgentPackages           []AgentPackageStatus    `json:"agent_packages,omitempty"`
-	Manifest                *domain.RuntimeManifest `json:"manifest,omitempty"`
-	ManifestError           string                  `json:"manifest_error,omitempty"`
+	RestartRequired         bool                     `json:"restart_required"`
+	SecurityRestartRequired bool                     `json:"security_restart_required,omitempty"`
+	ModelsTrimmed           bool                     `json:"models_trimmed,omitempty"`
+	Warnings                []string                 `json:"warnings,omitempty"`
+	Removed                 []string                 `json:"removed,omitempty"`
+	ScrubbedSubscriptions   []string                 `json:"scrubbed_subscriptions,omitempty"`
+	ACPAgents               []ACPAgentStatus         `json:"acp_agents,omitempty"`
+	CLIOverrides            []ACPAgentStatus         `json:"cli_overrides,omitempty"`
+	AgentPackages           []AgentPackageStatus     `json:"agent_packages,omitempty"`
+	Manifest                *domain.RuntimeManifest  `json:"manifest,omitempty"`
+	ManifestError           string                   `json:"manifest_error,omitempty"`
+	Timings                 *oginit.ConfigureTimings `json:"timings,omitempty"`
 }
 
 // 部分失败仍返回已完成清理结果，防重试丢失审计记录。
@@ -393,6 +394,8 @@ type Secret struct {
 }
 
 func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
+	totalStart := time.Now()
+	timings := &oginit.ConfigureTimings{}
 	var req ConfigRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxConfigBytes)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid config"})
@@ -418,8 +421,8 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
 		return
 	}
-	// 在展开与启动前由本机权威判定 ManagedPolicy 能力（不信任控制面缓存的 /v1/status，避免瞬时读取失败导致静默无策略运行；D-131 R2）。
-	managedPolicy, err := a.resolveManagedPolicy(r.Context())
+	// 在展开与启动前由本机权威判定 ManagedPolicy 能力与当前运行轮次（不信任控制面缓存的 /v1/status，避免瞬时读取失败导致静默无策略运行；D-131 R2）。
+	managedPolicy, statusRunOpID, err := a.resolveInitStatus(r.Context())
 	if err != nil {
 		a.cfg.Logger.Warn("check managed policy capability", "error", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
@@ -428,16 +431,20 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	req.ManagedPolicy = managedPolicy
 	req.ModelBaseURL = a.modelBaseURL()
 	origACPAgents := slices.Clone(req.ACPAgents)
-	canWarm := req.AllowWarm && a.applied != nil &&
+	sameAppliedInstall := a.applied != nil &&
 		slices.EqualFunc(origACPAgents, a.appliedOrigACP, equalACPAgent) &&
 		slices.EqualFunc(req.CLIOverrides, a.applied.CLIOverrides, equalCLIOverride) &&
 		req.PreserveCLIOverrides == a.applied.PreserveCLIOverrides
-	skipInstallCalls := canWarm && len(origACPAgents) == 0 && len(req.CLIOverrides) == 0 && len(a.applied.CLIOverrides) == 0
+	sameRunAdopt := req.RunOpID != "" && req.RunOpID == statusRunOpID
+	allowWarm := req.AllowWarm && (sameAppliedInstall || (a.applied == nil && sameRunAdopt))
+	skipInstallCalls := req.AllowWarm && sameAppliedInstall && len(origACPAgents) == 0 && len(req.CLIOverrides) == 0 && len(a.applied.CLIOverrides) == 0
 	var acpStatuses []ACPAgentStatus
 	if skipInstallCalls {
 		req.ACPAgents = nil
 	} else {
+		acpStart := time.Now()
 		req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), origACPAgents, req.Env)
+		timings.ACPInstallMS = oginit.MSPtr(time.Since(acpStart))
 	}
 	ex, err := Expand(req)
 	if err != nil {
@@ -462,10 +469,17 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		defer unlockDrain()
 	}
-	var cliStatuses []ACPAgentStatus
+	var (
+		cliStatuses []ACPAgentStatus
+		cliElapsed  time.Duration
+		cliSynced   bool
+	)
 	if !skipInstallCalls {
 		// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
+		cliStart := time.Now()
 		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+		cliElapsed += time.Since(cliStart)
+		cliSynced = true
 	}
 	if installedCLIs := a.resolveInstalledCLIs(r.Context(), cliStatuses, pkgStatuses, req.PreserveCLIOverrides); installedCLIs != nil {
 		req.InstalledCLIs = installedCLIs
@@ -502,29 +516,52 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		CapabilityBaseline:   rawBaseline,
 		ManagedPolicy:        ex.ManagedPolicy,
 		PersonalLoginDrivers: ex.PersonalLoginDrivers,
-		AllowWarm:            canWarm,
+		AllowWarm:            allowWarm,
 	}
 	resp, err := a.cfg.Init.Do(r.Context(), startReq)
 	if err == nil && resp != nil && resp.OK && !resp.Stale && !resp.Warm && skipInstallCalls {
 		// og-init 因配置摘要变化执行了冷重启：补做一次空 CLI 覆盖同步以确保清理任何残留。
+		cliStart := time.Now()
 		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+		cliElapsed += time.Since(cliStart)
+		cliSynced = true
 	}
+	var warmRemoved, warmScrubbed []string
 	if err == nil && resp != nil && resp.OK && !resp.Stale && resp.Warm {
 		if werr := a.verifyAndUndrainWarmRuntime(r.Context()); werr != nil {
 			a.cfg.Logger.Warn("warm runtime undrain or readiness check failed; falling back to cold restart", "error", werr)
+			warmRemoved = slices.Clone(resp.Removed)
+			warmScrubbed = slices.Clone(resp.ScrubbedSubscriptions)
 			if skipInstallCalls {
+				cliStart := time.Now()
 				cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
+				cliElapsed += time.Since(cliStart)
+				cliSynced = true
 			}
 			startReq.AllowWarm = false
 			resp, err = a.cfg.Init.Do(r.Context(), startReq)
 		}
 	}
+	if cliSynced {
+		timings.CLIOverrideMS = oginit.MSPtr(cliElapsed)
+	}
 	res := SyncResult{Warnings: ex.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
 	if resp != nil {
 		res.Warnings = append(res.Warnings, resp.Warnings...)
-		res.Removed = resp.Removed
-		res.ScrubbedSubscriptions = resp.ScrubbedSubscriptions
+		res.Removed = mergeUniqueStrings(warmRemoved, resp.Removed)
+		res.ScrubbedSubscriptions = mergeUniqueStrings(warmScrubbed, resp.ScrubbedSubscriptions)
+		if resp.Timings != nil {
+			timings.ScrubMS = resp.Timings.ScrubMS
+			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
+			timings.CapSyncMS = resp.Timings.CapSyncMS
+			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
+		}
+	} else {
+		res.Removed = warmRemoved
+		res.ScrubbedSubscriptions = warmScrubbed
 	}
+	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+	res.Timings = timings
 	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeSyncError(w, err, res)
@@ -554,11 +591,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
 		"acp_agents", len(ex.ACPAgents))
-	if len(res.Removed) > 0 || len(res.ScrubbedSubscriptions) > 0 || len(res.ACPAgents) > 0 || len(res.CLIOverrides) > 0 || len(res.AgentPackages) > 0 {
-		writeJSON(w, http.StatusOK, res)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, res)
 }
 
 // resolveInstalledCLIs 结合镜像只读清单、已就绪的通道 C / 旧版包覆盖及 /usr/local/bin 真实二进制（支持租户经 spec.npm 在 base 上自装 CLI），
@@ -706,22 +739,40 @@ func (a *Agent) logWarnings(ws []string) {
 	}
 }
 
-// 由 runtime-agent 直接向 og-init 核对 ManagedPolicy 能力，确保瞬时状态故障或镜像声明冲突时 fail closed（D-131 R2）。
-func (a *Agent) resolveManagedPolicy(ctx context.Context) (bool, error) {
+// 由 runtime-agent 直接向 og-init 核对 ManagedPolicy 能力与当前运行轮次，确保瞬时状态故障或镜像声明冲突时 fail closed（D-131 R2）。
+func (a *Agent) resolveInitStatus(ctx context.Context) (managedPolicy bool, runOpID string, err error) {
 	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStatus})
 	if err != nil || resp == nil || !resp.OK || resp.Status == nil {
 		if err != nil {
-			return false, fmt.Errorf("check managed policy status: %w", err)
+			return false, "", fmt.Errorf("check managed policy status: %w", err)
 		}
-		return false, errors.New("check managed policy status: unavailable")
+		return false, "", errors.New("check managed policy status: unavailable")
 	}
 	if resp.Status.ManagedPolicy {
-		return true, nil
+		return true, resp.Status.RunOpID, nil
 	}
 	if a.manifest != nil && domain.RuntimeSupportsManagedPolicy(a.manifest.Features) {
-		return false, errors.New("runtime manifest declares managed_policy but og-init reports it unavailable")
+		return false, "", errors.New("runtime manifest declares managed_policy but og-init reports it unavailable")
 	}
-	return false, nil
+	return false, resp.Status.RunOpID, nil
+}
+
+func mergeUniqueStrings(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, v := range list {
+			if _, ok := seen[v]; ok {
+				continue
+			}
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 type pairingRequest struct {
@@ -818,6 +869,8 @@ type StatusResponse struct {
 	Ready           bool   `json:"ready"`
 	RuntimeRunning  bool   `json:"runtime_running"`
 	Restarts        int    `json:"restarts"`
+	RunRestarts     int    `json:"run_restarts,omitempty"`
+	LastExitCode    *int   `json:"last_exit_code,omitempty"`
 	Version         string `json:"version"`
 	Identity        bool   `json:"identity"`
 	CredentialProxy string `json:"credential_proxy,omitempty"`
@@ -868,6 +921,11 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
 		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
+		out.RunRestarts = resp.Status.RunRestarts
+		if resp.Status.LastExitCode != nil {
+			code := *resp.Status.LastExitCode
+			out.LastExitCode = &code
+		}
 		out.ManagedPolicy = resp.Status.ManagedPolicy
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
@@ -896,9 +954,17 @@ func (a *Agent) runtimeAnswers() bool {
 		return false
 	}
 	// T3 returns 503 until handlers attach (rejectRequestsUntilServing); not ready yet.
-	line, _ := bufio.NewReader(c).ReadString('\n')
+	// Strictly require HTTP/1.0 or HTTP/1.1 with a 3-digit 2xx-4xx status code (reject 1xx, 5xx, and malformed lines).
+	line, err := bufio.NewReader(c).ReadString('\n')
+	if err != nil {
+		return false
+	}
 	status := strings.Fields(line)
-	return line != "" && (len(status) < 2 || status[1] != "503")
+	if len(status) < 2 || (status[0] != "HTTP/1.1" && status[0] != "HTTP/1.0") || len(status[1]) != 3 {
+		return false
+	}
+	code, err := strconv.Atoi(status[1])
+	return err == nil && code >= 200 && code < 500
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

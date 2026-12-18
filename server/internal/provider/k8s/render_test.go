@@ -386,3 +386,60 @@ func TestAdmissionPoliciesManifestAndRenderedPods(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderPodImagePullPolicyIfNotPresent(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ephemeral bool
+		image     string
+	}{
+		{
+			name:      "durable digest ref",
+			ephemeral: false,
+			image:     "registry.example/opengent/runtime@sha256:" + strings.Repeat("a", 64),
+		},
+		{
+			name:      "durable latest with digest ref",
+			ephemeral: false,
+			image:     "registry.example/opengent/runtime:latest@sha256:" + strings.Repeat("a", 64),
+		},
+		{
+			name:      "ephemeral digest ref",
+			ephemeral: true,
+			image:     "registry.example/opengent/runtime@sha256:" + strings.Repeat("a", 64),
+		},
+		{
+			name:      "ephemeral latest with digest ref",
+			ephemeral: true,
+			image:     "registry.example/opengent/runtime:latest@sha256:" + strings.Repeat("a", 64),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ai := sample()
+			ai.Spec.Ephemeral = tc.ephemeral
+			ai.Spec.Image = tc.image
+			out, err := RenderInstance(ai)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var spec corev1.PodSpec
+			if tc.ephemeral {
+				spec = out.Pod.Spec
+			} else {
+				spec = out.StatefulSet.Spec.Template.Spec
+			}
+			if len(spec.InitContainers) != 1 || spec.InitContainers[0].Name != "prepare-runtime-dirs" {
+				t.Fatalf("initContainers = %+v, want single prepare-runtime-dirs container", spec.InitContainers)
+			}
+			if got := spec.InitContainers[0].ImagePullPolicy; got != corev1.PullIfNotPresent {
+				t.Fatalf("initContainer prepare-runtime-dirs ImagePullPolicy = %q, want %q", got, corev1.PullIfNotPresent)
+			}
+			if len(spec.Containers) != 1 || spec.Containers[0].Name != "runtime" {
+				t.Fatalf("containers = %+v, want single runtime container", spec.Containers)
+			}
+			if got := spec.Containers[0].ImagePullPolicy; got != corev1.PullIfNotPresent {
+				t.Fatalf("container runtime ImagePullPolicy = %q, want %q", got, corev1.PullIfNotPresent)
+			}
+		})
+	}
+}

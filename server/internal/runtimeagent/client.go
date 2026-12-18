@@ -323,6 +323,8 @@ type Check = oginit.Check
 
 type LogTail = oginit.LogTail
 
+type ConfigureTimings = oginit.ConfigureTimings
+
 // 旧版无此接口返回 404 *StatusError。
 func (c *Client) Logs(ctx context.Context, tail int) (LogTail, error) {
 	var out LogTail

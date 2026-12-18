@@ -17,6 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -112,6 +115,13 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 		}
 		defer stop()
 		enrollErr = errc
+	}
+	if addr := cfg.Lifecycle.MetricsListenAddr; addr != "" && built.Lifecycle.StartupMetrics != nil {
+		stopMetrics, err := serveLifecycleMetrics(built.Lifecycle.StartupMetrics, addr, logger.With("component", "lifecycle-metrics"))
+		if err != nil {
+			return err
+		}
+		defer stopMetrics()
 	}
 	if err := built.Lifecycle.Runner.Start(ctx); err != nil {
 		return fmt.Errorf("start lifecycle workers: %w", err)
@@ -638,6 +648,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	})
 	instances.SetSandboxCapabilities(targets.SandboxCapabilities)
 	instances.SetSandboxWakeKind(targets.SandboxWakeKind)
+	lc.Controller.SetSandboxWakeKind(targets.SandboxWakeKind)
 	registrySvc.SetSandboxTemplateCleaner(targets.SweepSandboxTemplates)
 	mcpEndpoints.SetInstances(instances)
 	if snapshotStorage != nil {
@@ -686,7 +697,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			npmBuilder, logger.With("component", "agent-artifacts")))
 		lc.Controller.SetAgentArtifactCollector(service.NewAgentArtifactGC(db, rec, clk, artifactGC, logger.With("component", "agent-artifact-gc")))
 	}
+	onRuntimeDefault := func(ctx context.Context, rv sqlc.RuntimeVersion) {
+		if cfg.Lifecycle.PrewarmSandboxTemplates {
+			targets.PrepareDefaultRuntimeTemplates(context.WithoutCancel(ctx), rv)
+		}
+	}
 	onRuntimePublished := func(ctx context.Context, rv sqlc.RuntimeVersion) {
+		if rv.IsDefault {
+			onRuntimeDefault(ctx, rv)
+		}
 		n, err := runtimeRollouts.QueueRuntimeRebuilds(context.WithoutCancel(ctx), rv)
 		if err != nil {
 			logger.ErrorContext(ctx, "queue custom image rebuilds for the published runtime", "runtime_version_id", rv.ID, "error", err)
@@ -706,6 +725,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		})
 	})
 	catalog.SetRuntimePublishedHook(onRuntimePublished)
+	catalog.SetRuntimeDefaultHook(onRuntimeDefault)
 	runtimeVerifications := service.NewRuntimeVerificationService(db, rec, instances, lc.Controller)
 	runtimeVerifications.SetGateBRunner(&service.ScriptedGateBRunner{
 		Driver:         service.NewRuntimeAgentGateBDriver(lc.Controller),
@@ -971,22 +991,27 @@ func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.
 }
 
 type Lifecycle struct {
-	Controller   *lifecycle.Controller
-	Queue        *lifecycle.Queue
-	Runner       *lifecycle.Runner
-	Nodes        tunnel.NodeControl
-	Sandboxes    *sandbox.Router
-	NodeProvider *k8s.APIBootstrap
-	TargetTypes  *targetTypes
+	Controller     *lifecycle.Controller
+	Queue          *lifecycle.Queue
+	Runner         *lifecycle.Runner
+	Nodes          tunnel.NodeControl
+	Sandboxes      *sandbox.Router
+	NodeProvider   *k8s.APIBootstrap
+	TargetTypes    *targetTypes
+	StartupMetrics *lifecycle.StartupMetrics
 }
 
 func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.Recorder, config lifecycle.ConfigSource,
 	tunnelBootstrap func(context.Context, sqlc.AgentInstance, bool) (map[string]string, error), logger *slog.Logger,
 ) (*Lifecycle, error) {
+	var startupMetrics *lifecycle.StartupMetrics
+	if cfg.Lifecycle.MetricsListenAddr != "" {
+		startupMetrics = lifecycle.NewStartupMetrics()
+	}
 	opts := lifecycle.Options{
 		Logger: logger.With("component", "lifecycle"), Store: db, Audit: rec, Nodes: offlineNodes{}, Config: config,
-		TunnelBootstrap: tunnelBootstrap,
-		EnsureTimeout:   cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
+		TunnelBootstrap: tunnelBootstrap, Metrics: startupMetrics,
+		EnsureTimeout: cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
 		ScheduleTimeout: cfg.Lifecycle.ScheduleTimeout, IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
 	}
 	if ca != nil {
@@ -1033,6 +1058,12 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		}
 		return router
 	}
+	opts.TargetTypeFor = func(ctx context.Context, inst sqlc.AgentInstance) string {
+		if !inst.TargetID.Valid {
+			return ""
+		}
+		return types.typeOf(ctx, inst.TenantID, inst.TargetID.String)
+	}
 	opts.SandboxLimits = router.LimitsFor
 	opts.SandboxCapabilities = router.CapabilitiesOf
 	opts.SandboxShape = router.ShapeMismatch
@@ -1046,7 +1077,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	if err != nil {
 		return nil, err
 	}
-	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes, Sandboxes: router, NodeProvider: nodes, TargetTypes: types}, nil
+	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes, Sandboxes: router, NodeProvider: nodes, TargetTypes: types, StartupMetrics: startupMetrics}, nil
 }
 
 // 目标类型创建后不可变，进程内缓存无失效问题。
@@ -1354,4 +1385,32 @@ func buildRegistry(cfg *config.Server, db *store.Store, box *secret.Box, rec *au
 		client = registry.NewClient(u, nil)
 	}
 	return attachLimiters(service.NewRegistryService(db, box, rec, clk, rc, signer, client, logger)), signer, nil
+}
+
+func serveLifecycleMetrics(m *lifecycle.StartupMetrics, addr string, logger *slog.Logger) (func(), error) {
+	reg := prometheus.NewRegistry()
+	if err := m.Register(reg); err != nil {
+		return nil, fmt.Errorf("register lifecycle startup metrics: %w", err)
+	}
+	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+	lis, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", addr, err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	go func() {
+		logger.Info("lifecycle metrics listening", "addr", lis.Addr().String())
+		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Warn("lifecycle metrics listener stopped", "error", err)
+		}
+	}()
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := appshutdown.ShutdownHTTP(ctx, srv); err != nil {
+			logger.Warn("lifecycle metrics http shutdown incomplete", "error", err)
+		}
+	}, nil
 }

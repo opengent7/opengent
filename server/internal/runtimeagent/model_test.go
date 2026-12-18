@@ -86,7 +86,7 @@ func TestModelEndpointSubstitutesCredentials(t *testing.T) {
 	defer http.DefaultClient.CloseIdleConnections()
 	_, ctl := a.Addrs()
 	body, _ := json.Marshal(ConfigRequest{ModelProviders: providers})
-	if code := do(t, platform, http.MethodPut, "https://"+ctl+"/v1/config", body); code != http.StatusNoContent {
+	if code := do(t, platform, http.MethodPut, "https://"+ctl+"/v1/config", body); code != http.StatusOK {
 		t.Fatalf("put config: %d", code)
 	}
 	init.mu.Lock()

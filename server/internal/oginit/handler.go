@@ -72,20 +72,64 @@ type Server struct {
 	warmMu               sync.Mutex
 	lastWarmDigest       string
 	lastWarmRestarts     int
+	lastWarmRunOpID      string
+	lastWarmRemoved      []string
+	lastWarmScrubbed     []string
 	revokeMu             sync.Mutex
 }
 
-func (s *Server) setWarmState(digest string, restarts int) {
+func (s *Server) setWarmState(digest string, restarts int, runOpID string, removed, scrubbed []string) {
 	s.warmMu.Lock()
 	s.lastWarmDigest = digest
 	s.lastWarmRestarts = restarts
+	s.lastWarmRunOpID = runOpID
+	s.lastWarmRemoved = slices.Clone(removed)
+	s.lastWarmScrubbed = slices.Clone(scrubbed)
 	s.warmMu.Unlock()
 }
 
-func (s *Server) getWarmState() (string, int) {
+// clearWarmDigest 仅清除热复用摘要，保留同 RunOpID 审计回执供冷回退与重试续传。
+func (s *Server) clearWarmDigest() {
+	s.warmMu.Lock()
+	s.lastWarmDigest = ""
+	s.lastWarmRestarts = 0
+	s.warmMu.Unlock()
+}
+
+func (s *Server) clearWarmState() {
+	s.setWarmState("", 0, "", nil, nil)
+}
+
+func (s *Server) setRunReceipts(runOpID string, removed, scrubbed []string) {
+	s.warmMu.Lock()
+	s.lastWarmRunOpID = runOpID
+	s.lastWarmRemoved = slices.Clone(removed)
+	s.lastWarmScrubbed = slices.Clone(scrubbed)
+	s.warmMu.Unlock()
+}
+
+func (s *Server) getWarmState() (digest string, restarts int, runOpID string, removed, scrubbed []string) {
 	s.warmMu.Lock()
 	defer s.warmMu.Unlock()
-	return s.lastWarmDigest, s.lastWarmRestarts
+	return s.lastWarmDigest, s.lastWarmRestarts, s.lastWarmRunOpID, slices.Clone(s.lastWarmRemoved), slices.Clone(s.lastWarmScrubbed)
+}
+
+func mergeSortedUnique(a, b []string) []string {
+	if len(a) == 0 && len(b) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	out := make([]string, 0, len(a)+len(b))
+	for _, list := range [][]string{a, b} {
+		for _, v := range list {
+			if _, ok := seen[v]; ok {
+				continue
+			}
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Server) setPersonalLoginDrivers(drivers []string) {
@@ -258,7 +302,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	}
 	switch req.Op {
 	case OpStopRuntime:
-		s.setWarmState("", 0)
+		s.clearWarmState()
 		s.Runtime.Stop()
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
@@ -274,6 +318,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		return Response{OK: true, CapabilityBaseline: s.getCapabilityBaseline()}
 	case OpStartRuntime:
+		opStart := time.Now()
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
 		}
@@ -307,72 +352,134 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return Response{OK: true, Stale: true}
 		}
 		digest := warmStartDigest(req, personalLoginDrivers)
+		prevDigest, prevRestarts, prevRunOpID, prevRemoved, prevScrubbed := s.getWarmState()
 		if req.AllowWarm {
-			prevDigest, prevRestarts := s.getWarmState()
 			rtStatus := s.Runtime.Status()
 			if prevDigest != "" && prevDigest == digest && rtStatus.RuntimeRunning && rtStatus.Restarts == prevRestarts {
 				s.setPersonalLoginDrivers(personalLoginDrivers)
 				s.drain.ResetForRun(runOpID)
 				s.setCapabilityBaseline(req.CapabilityBaseline)
+				var removed, scrubbed []string
+				if req.RunOpID != "" && req.RunOpID == prevRunOpID {
+					removed = slices.Clone(prevRemoved)
+					scrubbed = slices.Clone(prevScrubbed)
+				} else {
+					s.setWarmState(prevDigest, prevRestarts, req.RunOpID, nil, nil)
+				}
 				s.Logger.Info("runtime warm-resumed", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
-				return Response{OK: true, Warm: true}
+				return Response{
+					OK:                    true,
+					Warm:                  true,
+					Removed:               removed,
+					ScrubbedSubscriptions: scrubbed,
+					Timings:               &ConfigureTimings{TotalMS: MSPtr(time.Since(opStart))},
+				}
 			}
 		}
-		s.setWarmState("", 0)
-		scrubbed, err := s.migrateSubscriptionState(ctx, personalLoginDrivers)
+		var carryRemoved, carryScrubbed []string
+		if req.RunOpID != "" && req.RunOpID == prevRunOpID {
+			carryRemoved = prevRemoved
+			carryScrubbed = prevScrubbed
+			s.clearWarmDigest()
+		} else {
+			s.clearWarmState()
+		}
+		timings := &ConfigureTimings{}
+		scrubStart := time.Now()
+		scrubbedNow, err := s.migrateSubscriptionState(ctx, personalLoginDrivers)
+		timings.ScrubMS = MSPtr(time.Since(scrubStart))
+		scrubbed := mergeSortedUnique(carryScrubbed, scrubbedNow)
+		if req.RunOpID != "" {
+			s.setRunReceipts(req.RunOpID, carryRemoved, scrubbed)
+		}
 		if err != nil {
+			timings.TotalMS = MSPtr(time.Since(opStart))
 			response := fail(err)
+			response.Removed = carryRemoved
 			response.ScrubbedSubscriptions = scrubbed
+			response.Timings = timings
 			return response
 		}
 		s.setPersonalLoginDrivers(personalLoginDrivers)
+		filesSecretsStart := time.Now()
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
+			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
+			timings.TotalMS = MSPtr(time.Since(opStart))
 			response := fail(err)
+			response.Removed = carryRemoved
 			response.ScrubbedSubscriptions = scrubbed
+			response.Timings = timings
 			return response
 		}
 		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
+			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
+			timings.TotalMS = MSPtr(time.Since(opStart))
 			response := fail(err)
+			response.Removed = carryRemoved
 			response.ScrubbedSubscriptions = scrubbed
+			response.Timings = timings
 			return response
 		}
+		timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
 		// 适配器安装失败不阻止 T3 启动；协议、配置与执行错误仍阻止实例就绪。
+		capSyncStart := time.Now()
 		report, syncErr := s.syncCapabilities(ctx, req.Capabilities)
+		timings.CapSyncMS = MSPtr(time.Since(capSyncStart))
+		removed := mergeSortedUnique(carryRemoved, report.Removed)
+		if req.RunOpID != "" {
+			s.setRunReceipts(req.RunOpID, removed, scrubbed)
+		}
 		var applyErr *CapabilityApplyError
 		if syncErr != nil && !errors.As(syncErr, &applyErr) {
+			timings.TotalMS = MSPtr(time.Since(opStart))
 			response := fail(syncErr)
-			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, report.Removed, scrubbed
+			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
+			response.Timings = timings
 			return response
 		}
 		if len(req.ManagedPolicy) > 0 {
 			if err := writeManagedPolicyFile(s.ManagedPolicyPath, req.ManagedPolicy); err != nil {
+				timings.TotalMS = MSPtr(time.Since(opStart))
 				response := fail(err)
-				response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, report.Removed, scrubbed
+				response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
+				response.Timings = timings
 				return response
 			}
 		}
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
+		startRuntimeStart := time.Now()
 		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
+			timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
+			timings.TotalMS = MSPtr(time.Since(opStart))
 			s.appliedPlan = ""
 			response := fail(err)
-			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, report.Removed, scrubbed
+			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
+			response.Timings = timings
 			return response
 		}
+		timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 		s.drain.ResetForRun(runOpID)
 		s.setCapabilityBaseline(req.CapabilityBaseline)
 		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
 		if applyErr == nil {
 			s.appliedPlan = planDigest(req.Capabilities)
-			s.setWarmState(digest, s.Runtime.Status().Restarts)
+			s.setWarmState(digest, s.Runtime.Status().Restarts, req.RunOpID, removed, scrubbed)
 		}
 		if applyErr != nil {
 			report.Warnings = append(report.Warnings, applyErr.Error())
 			s.Logger.Warn("runtime started with capability failures", "failures", len(applyErr.Failures))
 		}
+		timings.TotalMS = MSPtr(time.Since(opStart))
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
-		return Response{OK: true, Warnings: report.Warnings, Removed: report.Removed, ScrubbedSubscriptions: scrubbed}
+		return Response{
+			OK:                    true,
+			Warnings:              report.Warnings,
+			Removed:               removed,
+			ScrubbedSubscriptions: scrubbed,
+			Timings:               timings,
+		}
 	case OpSyncCapabilities:
 		if len(req.Capabilities) == 0 {
 			return fail(errors.New("capabilities are required"))
@@ -382,7 +489,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if s.acceptCapabilityRevision(req.Capabilities) {
 			return Response{OK: true, Stale: true}
 		}
-		s.setWarmState("", 0)
+		s.clearWarmDigest()
 		report, err := s.syncCapabilities(ctx, req.Capabilities)
 		// 相同计划也会清理同步间隙新增的个人条目，已加载的会话必须重新读取配置。
 		if len(report.Removed) > 0 {
@@ -403,7 +510,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
-		s.setWarmState("", 0)
+		s.clearWarmDigest()
 		// T3 监听 settings.json 变更并自动重建 Provider，无需重载信号或重启。
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
@@ -418,7 +525,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
-		s.setWarmState("", 0)
+		s.clearWarmDigest()
 		s.setPersonalLoginDrivers(allowed)
 		scrubbed, err := s.migrateSubscriptionState(ctx, allowed)
 		if err != nil {
@@ -531,7 +638,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		res := s.Agent.InstallACP(ctx, req.ACP, req.Env)
 		for _, r := range res {
 			if !r.OK || !r.Cached {
-				s.setWarmState("", 0)
+				s.clearWarmDigest()
 			}
 			if r.OK {
 				s.Logger.Info("acp agent installed", "agent", r.Key, "version", r.Version, "cached", r.Cached)
@@ -550,7 +657,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		res := s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
 		for _, r := range res {
 			if !r.OK || !r.Cached {
-				s.setWarmState("", 0)
+				s.clearWarmDigest()
 			}
 			if r.OK {
 				s.Logger.Info("cli override installed", "cli", r.Key, "version", r.Version, "cached", r.Cached)

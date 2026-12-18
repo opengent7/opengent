@@ -43,7 +43,7 @@ func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, ins
 			}
 			if outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle {
 				// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
-				return c.setPhase(ctx, op, phaseStop, 0)
+				return c.setPhaseFor(ctx, op, inst, phaseStop, 0)
 			}
 		case OpHibernate:
 			outcome, n, err := c.verifyIdleHibernateBeforeStop(ctx, op, inst, phaseDrainBeforeStop)
@@ -52,7 +52,7 @@ func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, ins
 			}
 			if outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle {
 				// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
-				return c.setPhase(ctx, op, phaseStop, 0)
+				return c.setPhaseFor(ctx, op, inst, phaseStop, 0)
 			}
 		}
 	}
@@ -60,7 +60,7 @@ func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, ins
 	if op.Type == OpHibernate {
 		c.recordNextScheduledRunBeforeHibernate(ctx, op, inst)
 	}
-	return c.setPhase(ctx, op, phaseStop, 0)
+	return c.setPhaseFor(ctx, op, inst, phaseStop, 0)
 }
 
 func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, retryPhase string) (autoRestartVerifyOutcome, next, error) {
@@ -354,6 +354,7 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 			// 远端调用期间版本已推进，保留新版并重跑。
 			return proceed, nil
 		}
+		c.observePhaseCompleted(ctx, op, inst, nextPhase)
 		c.o.Logger.InfoContext(ctx, "runtime sessions revoked", "instance_id", inst.ID, "count", revoked)
 		return proceed, nil
 	}
@@ -369,15 +370,15 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 	if errors.Is(err, tunnel.ErrNodeOffline) || runtimeKnownInactive(inst.ActualState) {
 		c.o.Logger.InfoContext(ctx, "skip pre-stop session revocation retry: runtime tunnel offline; pending marker retained for next startup",
 			"instance_id", inst.ID, "actual_state", inst.ActualState, "error", err)
-		return c.setPhase(ctx, op, phaseStopWithPendingRevoke, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseStopWithPendingRevoke, 0)
 	}
 	attempt := op.PhaseAttempts + 1
 	c.o.Logger.WarnContext(ctx, "revoke runtime sessions before stop", "instance_id", inst.ID, "attempt", attempt, "error", err)
 	if int(attempt) >= c.o.MaxAttempts {
 		c.o.Logger.ErrorContext(ctx, "runtime sessions remain pending revocation after stop", "instance_id", inst.ID)
-		return c.setPhase(ctx, op, phaseStopWithPendingRevoke, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseStopWithPendingRevoke, 0)
 	}
-	if _, setErr := c.setPhase(ctx, op, phaseRevokeBeforeStop, attempt); setErr != nil {
+	if _, setErr := c.setPhaseFor(ctx, op, inst, phaseRevokeBeforeStop, attempt); setErr != nil {
 		return next{}, setErr
 	}
 	return waitFor(min(time.Duration(1<<min(attempt, 6))*time.Second, time.Minute)), nil
@@ -386,7 +387,7 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	// 标记可能在 ensure 与 configure 之间由授权事务写入，配置 T3 前必须再次检查。
 	if inst.SessionRevokeVersion > 0 {
-		return c.setPhase(ctx, op, phaseRevokeBeforeConfigure, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseRevokeBeforeConfigure, 0)
 	}
 	opts, ready, err := c.configOptions(ctx, inst)
 	if err != nil || !ready {
@@ -419,17 +420,29 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
-	cfg.AllowWarm = op.Type == OpWake &&
-		!inst.ModelRestartRequiredAt.Valid &&
+	sameRunAdopt := opts.DrainRunID != "" && opts.DrainRunID == op.ID
+	cfg.AllowWarm = !inst.ModelRestartRequiredAt.Valid &&
 		!inst.CapabilityRestartRequiredAt.Valid &&
-		c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm)
+		(sameRunAdopt || (op.Type == OpWake && c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm)))
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
+	putStart := timeNow()
 	res, err := c.agent(inst).PutConfigWithResult(cctx, cfg)
-	if auditErr := errors.Join(
-		c.auditRemovedCapabilities(ctx, inst, res.Removed),
-		c.auditScrubbedSubscriptions(ctx, inst, res.ScrubbedSubscriptions),
-	); auditErr != nil {
+	uncommittedRemoved, uncommittedScrubbed := c.filterUncommittedOpAudits(op.ID, res.Removed, res.ScrubbedSubscriptions)
+	var removedAuditErr, scrubAuditErr error
+	if len(uncommittedRemoved) > 0 {
+		removedAuditErr = c.auditRemovedCapabilities(ctx, inst, uncommittedRemoved)
+		if removedAuditErr == nil {
+			c.markCommittedOpAudits(op.ID, uncommittedRemoved, nil)
+		}
+	}
+	if len(uncommittedScrubbed) > 0 || c.hasPendingScrubAudit(inst) {
+		scrubAuditErr = c.auditScrubbedSubscriptions(ctx, inst, uncommittedScrubbed)
+		if scrubAuditErr == nil && len(uncommittedScrubbed) > 0 {
+			c.markCommittedOpAudits(op.ID, nil, uncommittedScrubbed)
+		}
+	}
+	if auditErr := errors.Join(removedAuditErr, scrubAuditErr); auditErr != nil {
 		return next{}, errors.Join(err, auditErr)
 	}
 	if err != nil {
@@ -442,6 +455,33 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		c.o.Logger.DebugContext(ctx, "runtime agent not reachable yet", "instance_id", inst.ID, "error", err)
 		return waitFor(c.startupPollInterval(op)), nil
+	}
+	c.o.Metrics.ObserveConfigureStep("put_config", timeNow().Sub(putStart))
+	if res.Timings != nil {
+		t := res.Timings
+		logAttrs := make([]any, 0, 18)
+		logAttrs = append(logAttrs, "operation_id", op.ID, "instance_id", inst.ID)
+		for _, step := range []struct {
+			name   string
+			logKey string
+			ms     *int64
+		}{
+			{"acp_install", "acp_install_ms", t.ACPInstallMS},
+			{"cli_override", "cli_override_ms", t.CLIOverrideMS},
+			{"scrub", "scrub_ms", t.ScrubMS},
+			{"files_secrets", "files_secrets_ms", t.FilesSecretsMS},
+			{"cap_sync", "cap_sync_ms", t.CapSyncMS},
+			{"start_runtime", "start_runtime_ms", t.StartRuntimeMS},
+			{"total", "total_ms", t.TotalMS},
+		} {
+			if step.ms != nil && *step.ms >= 0 {
+				c.o.Metrics.ObserveConfigureStep(step.name, time.Duration(*step.ms)*time.Millisecond)
+				logAttrs = append(logAttrs, step.logKey, *step.ms)
+			}
+		}
+		if c.o.Logger != nil {
+			c.o.Logger.InfoContext(ctx, "runtime configure timings", logAttrs...)
+		}
 	}
 	c.reportACPAgents(ctx, inst, res.ACPAgents)
 	c.reportAgentPackages(ctx, inst, cfg.AgentPackageSkips, res.AgentPackages)
@@ -477,9 +517,10 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	}); err != nil {
 		return next{}, fmt.Errorf("record delivered direct MCP state for %s: %w", inst.ID, err)
 	}
-	next, err := c.setPhase(ctx, op, phaseAwaitReady, 0)
+	next, err := c.setPhaseFor(ctx, op, inst, phaseAwaitReady, 0)
 	if err == nil {
 		c.clearConfig(op.ID)
+		c.clearCommittedOpAudits(op.ID)
 	}
 	return next, err
 }
@@ -501,12 +542,51 @@ func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance)
 	return ConfigOptions{UserIsolation: isolation, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
 }
 
+const (
+	t3ExitCodeIncompatibleDatabase = 76
+	startupMaxBootRestarts         = 3
+)
+
+// detectStartupCrash reports whether the current operation's runtime generation has hit an
+// unrecoverable startup crash. Messages are fixed and sanitized (never echo stderr or env).
+func detectStartupCrash(opID, drainRunID string, runRestarts int, lastExitCode *int) (bool, string) {
+	if opID == "" || drainRunID == "" || drainRunID != opID {
+		return false, ""
+	}
+	if lastExitCode != nil {
+		switch *lastExitCode {
+		case t3ExitCodeIncompatibleDatabase:
+			return true, "the runtime exited with an unrecoverable database error"
+		case 126, 127:
+			return true, "the runtime executable failed to start"
+		}
+	}
+	if runRestarts >= startupMaxBootRestarts {
+		return true, "the runtime crashed repeatedly during startup"
+	}
+	return false, ""
+}
+
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	st, err := c.agent(inst).Status(sctx)
-	if err == nil && st.Ready {
-		return c.running(ctx, op, inst)
+	if err == nil {
+		if st.DrainRunID != "" && st.DrainRunID != op.ID {
+			if c.o.Logger != nil {
+				c.o.Logger.DebugContext(ctx, "ignoring stale-generation runtime readiness",
+					"operation_id", op.ID, "instance_id", inst.ID, "drain_run_id", st.DrainRunID)
+			}
+		} else if st.Ready {
+			return c.running(ctx, op, inst)
+		} else if fatal, msg := detectStartupCrash(op.ID, st.DrainRunID, st.RunRestarts, st.LastExitCode); fatal {
+			if c.o.Logger != nil {
+				c.o.Logger.WarnContext(ctx, "failing startup operation early after runtime crash",
+					"operation_id", op.ID, "instance_id", inst.ID,
+					"run_restarts", st.RunRestarts, "last_exit_code", st.LastExitCode)
+			}
+			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
+		}
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime did not become ready in time")
@@ -519,6 +599,7 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	if op.Type == OpWake && inst.TargetID.Valid {
 		wakeKind = c.wakeKindFor(ctx, inst)
 	}
+	status := OpStatusSucceeded
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
@@ -528,7 +609,8 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err != nil {
 			return err
 		}
-		status, code, msg, err := snapshotOutcome(ctx, q, op)
+		var code, msg string
+		status, code, msg, err = snapshotOutcome(ctx, q, op)
 		if err != nil {
 			return err
 		}
@@ -571,7 +653,14 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s running: %w", inst.ID, err)
 	}
-	c.o.Logger.InfoContext(ctx, "instance running", "instance_id", inst.ID, "operation_id", op.ID)
+	if wakeKind != "" && !op.WakeKind.Valid {
+		op.WakeKind = pgtype.Text{String: wakeKind, Valid: true}
+	}
+	c.observePhaseCompleted(ctx, op, inst, status)
+	c.observeStartupCompleted(ctx, op, inst, status)
+	if c.o.Logger != nil {
+		c.o.Logger.InfoContext(ctx, "instance running", "instance_id", inst.ID, "operation_id", op.ID)
+	}
 	return finished, nil
 }
 
@@ -616,10 +705,12 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			if err != nil {
 				return next{}, fmt.Errorf("set phase %s of %s: %w", phaseEnsure, op.ID, err)
 			}
+			c.observePhaseCompleted(ctx, op, inst, phaseEnsure)
 			return proceed, nil
 		}
-		return c.setPhase(ctx, op, phaseEnsure, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseEnsure, 0)
 	}
+	status := OpStatusSucceeded
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var to domain.InstanceState
 		switch op.Type {
@@ -646,7 +737,9 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		status, code, msg, err := snapshotOutcome(ctx, q, op)
+		var code, msg string
+		var err error
+		status, code, msg, err = snapshotOutcome(ctx, q, op)
 		if err != nil {
 			return err
 		}
@@ -674,7 +767,10 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s stopped: %w", inst.ID, err)
 	}
-	c.o.Logger.InfoContext(ctx, "instance compute released", "instance_id", inst.ID, "operation_id", op.ID, "type", op.Type)
+	c.observePhaseCompleted(ctx, op, inst, status)
+	if c.o.Logger != nil {
+		c.o.Logger.InfoContext(ctx, "instance compute released", "instance_id", inst.ID, "operation_id", op.ID, "type", op.Type)
+	}
 	return finished, nil
 }
 
@@ -719,7 +815,10 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s purged: %w", inst.ID, err)
 	}
-	c.o.Logger.InfoContext(ctx, "instance purged", "instance_id", inst.ID, "operation_id", op.ID)
+	c.observePhaseCompleted(ctx, op, inst, OpStatusSucceeded)
+	if c.o.Logger != nil {
+		c.o.Logger.InfoContext(ctx, "instance purged", "instance_id", inst.ID, "operation_id", op.ID)
+	}
 	return finished, nil
 }
 
@@ -746,6 +845,7 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 	extra func(q *sqlc.Queries) error,
 ) (next, error) {
 	c.clearConfig(op.ID)
+	c.clearCommittedOpAudits(op.ID)
 	c.forgetStartupPause(op.ID)
 	var deferredHolders []sqlc.DeferCapabilityRestartDrainHoldersByRestartOpRow
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -827,13 +927,18 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 				"instance_id", inst.ID, "operation_id", op.ID, "error", rerr)
 		}
 	}
-	c.o.Logger.WarnContext(ctx, "instance operation failed", "instance_id", inst.ID, "operation_id", op.ID,
-		"type", op.Type, "reason", code, "message", msg)
+	c.observePhaseCompleted(ctx, op, inst, OpStatusFailed)
+	c.observeStartupCompleted(ctx, op, inst, OpStatusFailed)
+	if c.o.Logger != nil {
+		c.o.Logger.WarnContext(ctx, "instance operation failed", "instance_id", inst.ID, "operation_id", op.ID,
+			"type", op.Type, "reason", code, "message", msg)
+	}
 	return finished, nil
 }
 
 func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, code, msg string) (next, error) {
 	c.clearConfig(op.ID)
+	c.clearCommittedOpAudits(op.ID)
 	c.forgetStartupPause(op.ID)
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if isSystemDrainTrackedOp(op) {
@@ -851,6 +956,8 @@ func (c *Controller) finishOp(ctx context.Context, op sqlc.Operation, status, co
 	if err != nil {
 		return next{}, fmt.Errorf("finish operation %s: %w", op.ID, err)
 	}
+	c.observePhaseCompleted(ctx, op, sqlc.AgentInstance{}, status)
+	c.observeStartupCompleted(ctx, op, sqlc.AgentInstance{}, status)
 	return finished, nil
 }
 

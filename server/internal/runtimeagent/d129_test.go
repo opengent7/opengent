@@ -131,7 +131,7 @@ func TestPutModelsPersonalLoginTightenTriggersOpSyncAndSecurityRestart(t *testin
 		},
 		PersonalLoginDrivers: []string{domain.ProviderDriverClaudeAgent, domain.ProviderDriverAntigravity},
 	}
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("putConfig: %d %s", rec.Code, rec.Body)
 	}
 
@@ -226,7 +226,7 @@ func TestPutModelsPreservesScrubbedAndSecurityRestartOnExpandError(t *testing.T)
 		ModelProviders:       []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
 		PersonalLoginDrivers: []string{domain.ProviderDriverClaudeAgent},
 	})
-	if rec.Code != http.StatusNoContent {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("putConfig failed: HTTP %d %s", rec.Code, rec.Body)
 	}
 

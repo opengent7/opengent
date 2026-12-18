@@ -24,7 +24,10 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-const InstanceTunnelTokenTTL = 30 * time.Minute
+const (
+	InstanceTunnelTokenTTL    = 30 * time.Minute
+	defaultOperationWakeDelay = 40 * time.Millisecond
+)
 
 // 删除流程中的实例证书视为已吊销，拒绝隧道接入。
 var tunnelClosedStates = []string{string(domain.StateDeletePending), string(domain.StateDeleting), string(domain.StatePurged)}
@@ -49,8 +52,9 @@ type InstanceTunnelService struct {
 	install InstallInfo
 	logger  *slog.Logger
 	// 实例隧道连上后立即触发出站策略同步（收到策略前出站默认拒绝）。
-	egressSync    func(ctx context.Context) error
-	operationWake func(ctx context.Context, operationID string)
+	egressSync         func(ctx context.Context) error
+	operationWake      func(ctx context.Context, operationID string)
+	operationWakeDelay time.Duration
 }
 
 func (s *InstanceTunnelService) SetEgressSync(f func(ctx context.Context) error) { s.egressSync = f }
@@ -152,8 +156,8 @@ func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string
 		return "", "", nil, tunnel.ErrInvalidToken
 	}
 	var (
-		instanceID, targetID string
-		cert                 *x509.Certificate
+		tenantID, instanceID, targetID string
+		cert                           *x509.Certificate
 	)
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		t, err := q.LockInstanceTunnelTokenByHash(ctx, auth.HashToken(token))
@@ -184,13 +188,48 @@ func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string
 		if err := q.MarkInstanceTunnelTokenUsed(ctx, sqlc.MarkInstanceTunnelTokenUsedParams{ID: t.ID, UsedAt: ts(s.clock.Now())}); err != nil {
 			return err
 		}
-		instanceID, targetID = inst.ID, inst.TargetID.String
+		tenantID, instanceID, targetID = inst.TenantID, inst.ID, inst.TargetID.String
 		return nil
 	})
 	if err != nil {
 		return "", "", nil, err
 	}
+	// Docker/K8s 等直连实例不建立隧道（不回调 InstanceConnected），兑换证书后异步延迟唤醒等待中的 configure 操作，等待 runtime-agent 将证书落盘到 tmpfs。
+	s.wakeActiveOperation(tenantID, instanceID, s.wakeDelay())
 	return instanceID, targetID, cert, nil
+}
+
+func (s *InstanceTunnelService) wakeDelay() time.Duration {
+	if s.operationWakeDelay > 0 {
+		return s.operationWakeDelay
+	}
+	return defaultOperationWakeDelay
+}
+
+func (s *InstanceTunnelService) wakeActiveOperation(tenantID, instanceID string, delay time.Duration) {
+	if s.operationWake == nil || tenantID == "" || instanceID == "" {
+		return
+	}
+	wake := s.operationWake
+	if delay < 0 {
+		delay = 0
+	}
+	time.AfterFunc(delay, func() {
+		wctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		var opID string
+		if qerr := s.store.WithScope(wctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			ops, err := q.ListInstanceOperationsPage(wctx, sqlc.ListInstanceOperationsPageParams{
+				TenantID: tenantID, InstanceID: instanceID, PageLimit: 1,
+			})
+			if err == nil && len(ops) > 0 && (ops[0].Status == lifecycle.OpStatusPending || ops[0].Status == lifecycle.OpStatusRunning) {
+				opID = ops[0].ID
+			}
+			return nil
+		}); qerr == nil && opID != "" {
+			wake(wctx, opID)
+		}
+	})
 }
 
 func (s *InstanceTunnelService) InstanceConnected(ctx context.Context, instanceID, serial string) error {
@@ -207,27 +246,8 @@ func (s *InstanceTunnelService) InstanceConnected(ctx context.Context, instanceI
 			s.logger.WarnContext(ctx, "trigger egress policy sync", "instance_id", instanceID, "error", err)
 		}
 	}
-	if s.operationWake != nil {
-		// InstanceConnected 在 Hub 登记会话前瞬间回调，异步延迟查询并唤醒，既不阻塞会话注册又确保拨号时会话已就位。
-		wake := s.operationWake
-		tenantID := inst.TenantID
-		time.AfterFunc(40*time.Millisecond, func() {
-			wctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			var opID string
-			if qerr := s.store.WithScope(wctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-				ops, err := q.ListInstanceOperationsPage(wctx, sqlc.ListInstanceOperationsPageParams{
-					TenantID: tenantID, InstanceID: instanceID, PageLimit: 1,
-				})
-				if err == nil && len(ops) > 0 && (ops[0].Status == lifecycle.OpStatusPending || ops[0].Status == lifecycle.OpStatusRunning) {
-					opID = ops[0].ID
-				}
-				return nil
-			}); qerr == nil && opID != "" {
-				wake(wctx, opID)
-			}
-		})
-	}
+	// InstanceConnected 在 Hub 登记会话前瞬间回调，异步延迟查询并唤醒，既不阻塞会话注册又确保拨号时会话已就位。
+	s.wakeActiveOperation(inst.TenantID, instanceID, s.wakeDelay())
 	return nil
 }
 

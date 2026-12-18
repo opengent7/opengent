@@ -385,6 +385,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			}
 		}
 		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
+		if err == nil {
+			inst.TargetID = text(chosen.TargetID)
+			inst.NodeID = pgtype.Text{String: chosen.NodeID, Valid: chosen.NodeID != ""}
+		}
 		return err
 	})
 	if errors.Is(err, errCancelRequested) {
@@ -412,6 +416,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 	if err != nil {
 		return next{}, fmt.Errorf("schedule %s: %w", inst.ID, err)
 	}
+	c.observePhaseCompleted(ctx, op, inst, phaseEnsure)
 	return proceed, nil
 }
 

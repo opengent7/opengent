@@ -283,6 +283,11 @@ func (c *Controller) capabilitiesFor(ctx context.Context, inst sqlc.AgentInstanc
 }
 
 func (c *Controller) wakeKindFor(ctx context.Context, inst sqlc.AgentInstance) string {
+	if !inst.NodeID.Valid && inst.TargetID.Valid {
+		if wk := c.sandboxWakeKindNoDecrypt(ctx, inst); wk != "" {
+			return wk
+		}
+	}
 	p := c.providerFor(ctx, inst)
 	tc, ok := p.(TargetCapabilities)
 	if !ok {

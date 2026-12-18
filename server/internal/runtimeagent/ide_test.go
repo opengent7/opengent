@@ -26,7 +26,7 @@ func TestStartIDE(t *testing.T) {
 	body, _ := json.Marshal(ConfigRequest{Env: map[string]string{
 		"OPENAI_API_KEY": "sk-test", "HTTPS_PROXY": "http://egress:3128", "OPENGENT_AGENT_HOME_CLAUDE_CODE": agentHome,
 	}})
-	if code := do(t, platform, http.MethodPut, base+"/v1/config", body); code != http.StatusNoContent {
+	if code := do(t, platform, http.MethodPut, base+"/v1/config", body); code != http.StatusOK {
 		t.Fatalf("put config: %d", code)
 	}
 	for i, wantStarted := range []bool{true, false} {

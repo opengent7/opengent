@@ -423,6 +423,11 @@ type Lifecycle struct {
 	StopGrace time.Duration `koanf:"stop_grace"`
 	// IdleCheckInterval 是空闲休眠检查的间隔。
 	IdleCheckInterval time.Duration `koanf:"idle_check_interval"`
+	// MetricsListenAddr 非空时在该地址（host:port）提供生命周期启动指标的 /metrics（Prometheus），默认关闭，不要对外开放。
+	MetricsListenAddr string `koanf:"metrics_listen_addr"`
+	// PrewarmSandboxTemplates 默认关闭；开启后，当 Runtime 版本设为平台默认版本（含自动晋升为默认）时，
+	// 异步在活跃租户的就绪沙箱目标上预热默认规格模板（遵循 D-151：仅预热模板，绝不预建成员实例）。
+	PrewarmSandboxTemplates bool `koanf:"prewarm_sandbox_templates"`
 }
 
 // Tunnel 是节点接入配置（需求文档 §7.5、§8.4.1；M1a 任务 B1、B2）。控制面提供注册服务（用注册令牌换节点证书），
@@ -706,6 +711,8 @@ var serverDefaults = map[string]any{
 	"lifecycle.schedule_timeout":             "10m",
 	"lifecycle.stop_grace":                   "60s",
 	"lifecycle.idle_check_interval":          "1m",
+	"lifecycle.metrics_listen_addr":          "",
+	"lifecycle.prewarm_sandbox_templates":    false,
 	"sandbox.e2b_session_cap":                "24h",
 	"sandbox.session_restart_window":         "30m",
 	"sandbox.session_force_margin":           "5m",
@@ -1264,6 +1271,11 @@ func (c *Server) Validate() error {
 		errs = append(errs, errors.New("lifecycle: workers and timeouts must be positive"))
 	} else if c.Lifecycle.ScheduleTimeout >= c.Lifecycle.EnsureTimeout {
 		errs = append(errs, errors.New("lifecycle.schedule_timeout must be shorter than lifecycle.ensure_timeout: waiting for a pod to be scheduled counts towards starting it"))
+	}
+	if a := c.Lifecycle.MetricsListenAddr; a != "" {
+		if _, _, err := net.SplitHostPort(a); err != nil {
+			errs = append(errs, fmt.Errorf("lifecycle.metrics_listen_addr must be host:port: %w", err))
+		}
 	}
 	if err := c.ObjectStore.validate(); err != nil {
 		errs = append(errs, err)

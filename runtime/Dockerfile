@@ -159,6 +159,10 @@ RUN mkdir -p /etc/t3code && chown root:root /etc/t3code && chmod 0755 /etc/t3cod
 # T3 Runtime（高频变更层）：使用 BuildKit bind mount 挂载 .build/t3-archive/ 避免死层写入镜像；无归档时退回上游 npm（仅限本地开发）。
 # 同一 RUN 层内裁剪平台模式无用资产：/opt/t3/client（用户 Web 由 Gateway /opt/opengent/web 提供）、无头 Linux 不可用的 Vulkan 语音库
 # @transcribe-cpp（t3code 平台模式已门控 voiceTranscription=false）与 glibc 镜像中无用的 musl 二进制；保留 @cursor/sdk（D-129 一等 Driver）。
+# 构建期预热 V8 compile cache：t3 --version / t3 serve --help 均早于 import("../server.ts") 退出，须以 agent 实际拉起 t3 serve
+# 并轮询 /.well-known/t3/desktop-readiness 返回非 000/503 后优雅 SIGTERM，仅拷贝 compile-cache 并清理临时目录（零 SQLite/密钥残留）。
+# 注：构建期 /etc/t3code/policy.json 为指向尚未创建的 /run/opengent/t3code-policy.json 的悬空软链，t3code 的 readManagedPolicyFile
+# 经 fs.exists(access) 视其为无策略，与 T3CODE_OPENGENT_PLATFORM=1 兼容；环境变量在 su 内部 export 防止 util-linux su 将 HOME 重置回 /home/agent。
 # ARG 紧贴使用层声明，仅改动 og-init / runtime-agent 时本层同样命中缓存。
 ARG T3_VERSION=0.1.16
 RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
@@ -173,14 +177,73 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
       npm install -g "t3@${T3_VERSION}" && npm cache clean --force \
       && mkdir -p /opt/t3 && echo "npm t3@${T3_VERSION}" > /opt/t3/SOURCE; \
     fi; \
-    mkdir -p /tmp/t3-cache-seed && chown agent:agent /tmp/t3-cache-seed \
-    && XDG_CACHE_HOME=/tmp/t3-cache-seed su -s /bin/sh agent -c 't3 --version && t3 serve --help >/dev/null' \
+    trap 'rm -rf /tmp/t3-cache-seed /tmp/t3-ephemeral-home' EXIT; \
+    trap 'rm -rf /tmp/t3-cache-seed /tmp/t3-ephemeral-home; exit 130' INT; \
+    trap 'rm -rf /tmp/t3-cache-seed /tmp/t3-ephemeral-home; exit 143' TERM; \
+    mkdir -p /tmp/t3-cache-seed /tmp/t3-ephemeral-home/tmp \
+    && chown -R agent:agent /tmp/t3-cache-seed /tmp/t3-ephemeral-home \
+    && su -s /bin/sh agent -c ' \
+         set -eu; \
+         export HOME=/tmp/t3-ephemeral-home \
+                XDG_CACHE_HOME=/tmp/t3-cache-seed \
+                T3CODE_HOME=/tmp/t3-ephemeral-home/.t3 \
+                TMPDIR=/tmp/t3-ephemeral-home/tmp \
+                T3CODE_OPENGENT_PLATFORM=1 \
+                T3CODE_SERVER_BROWSER_SANDBOX=0 \
+                T3CODE_TELEMETRY_ENABLED=false; \
+         cd /tmp/t3-ephemeral-home; \
+         t3 --version; \
+         pid=""; \
+         stop_seed() { \
+           if [ -n "$pid" ]; then \
+             if kill -0 "$pid" 2>/dev/null; then \
+               kill -TERM "$pid" 2>/dev/null || true; \
+               j=0; \
+               while [ "$j" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do \
+                 sleep 0.5; \
+                 j=$((j + 1)); \
+               done; \
+               if kill -0 "$pid" 2>/dev/null; then \
+                 kill -KILL "$pid" 2>/dev/null || true; \
+               fi; \
+             fi; \
+             wait "$pid" 2>/dev/null || true; \
+             pid=""; \
+           fi; \
+         }; \
+         trap stop_seed EXIT; \
+         trap "stop_seed; exit 130" INT; \
+         trap "stop_seed; exit 143" TERM; \
+         t3 serve --host 127.0.0.1 --port 3773 --no-browser >/dev/null 2>&1 & \
+         pid=$!; \
+         ready=0; died=0; code=000; i=0; \
+         while [ "$i" -lt 90 ]; do \
+           if ! kill -0 "$pid" 2>/dev/null; then \
+             died=1; break; \
+           fi; \
+           code="$(curl --noproxy "*" -s -o /dev/null -w "%{http_code}" --connect-timeout 1 --max-time 2 http://127.0.0.1:3773/.well-known/t3/desktop-readiness 2>/dev/null || true)"; \
+           case "$code" in \
+             [234][0-9][0-9]) ready=1; break ;; \
+             *) ;; \
+           esac; \
+           sleep 0.5; \
+           i=$((i + 1)); \
+         done; \
+         stop_seed; \
+         if [ "$died" -eq 1 ]; then \
+           echo "WARN: t3 compile-cache seed exited before readiness (last HTTP ${code:-000}); keeping partial compile cache if present" >&2; \
+         elif [ "$ready" -ne 1 ]; then \
+           echo "WARN: t3 compile-cache seed timed out after 45s (last HTTP ${code:-000}); keeping partial compile cache if present" >&2; \
+         fi \
+       ' \
     && if [ -d /tmp/t3-cache-seed/t3code/compile-cache ]; then \
          mkdir -p /opt/t3/compile-cache-seed \
          && cp -a /tmp/t3-cache-seed/t3code/compile-cache/. /opt/t3/compile-cache-seed/ \
+         && python3 -c 'import hashlib, pathlib, stat; root = pathlib.Path("/opt/t3/compile-cache-seed"); entries = [f"{eng.name}/{f.name}:{f.lstat().st_size}\n" for eng in sorted(root.iterdir(), key=lambda p: p.name) if eng.is_dir() and not eng.name.startswith(".") for f in sorted(eng.iterdir(), key=lambda p: p.name) if not f.name.startswith(".") and not f.is_symlink() and stat.S_ISREG(f.lstat().st_mode)]; entries and (root / ".seed-digest").write_text(hashlib.sha256("".join(entries).encode()).hexdigest() + "\n")' \
+         && chown -R root:root /opt/t3/compile-cache-seed \
          && chmod -R a+rX /opt/t3/compile-cache-seed; \
        fi \
-    && rm -rf /tmp/t3-cache-seed
+    && rm -rf /tmp/t3-cache-seed /tmp/t3-ephemeral-home
 COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
 # 镜像自描述元数据（D-131、D-143）：base 的 runtime.json 仅声明空 clis，各 Provider CLI 层通过 /opt/opengent/runtime.d/cli/<key>.json 独立补充。
 ARG RUNTIME_VERSION=""

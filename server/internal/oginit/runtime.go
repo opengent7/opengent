@@ -25,8 +25,13 @@ func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
 }
 
 func (r *T3Runtime) Status() Status {
-	running, restarts := r.Proc.State()
-	return Status{RuntimeRunning: running, Restarts: restarts}
+	running, restarts, runRestarts, lastExitCode := r.Proc.RunState()
+	return Status{
+		RuntimeRunning: running,
+		Restarts:       restarts,
+		RunRestarts:    runRestarts,
+		LastExitCode:   lastExitCode,
+	}
 }
 
 func (r *T3Runtime) Stop() { r.Proc.Stop(r.Grace) }

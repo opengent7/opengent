@@ -153,8 +153,9 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 	}
+	c.observePhaseCompleted(ctx, op, inst, awaitPhase)
 	if awaitPhase == phaseAwaitEnsure || awaitPhase == phaseAwaitSnapshotEnsure {
-		return waitFor(min(c.o.PollInterval, fastStartupPollInterval)), nil
+		return waitFor(c.startupPollInterval(sqlc.Operation{})), nil
 	}
 	return waitFor(c.o.PollInterval), nil
 }
@@ -335,7 +336,7 @@ func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.
 		if runtimeKnownInactive(inst.ActualState) {
 			return c.sendStopCommand(ctx, op, inst, phaseStopWithPendingRevoke, phaseAwaitStopPendingRevoke)
 		}
-		return c.setPhase(ctx, op, phaseRevokeBeforeStop, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseRevokeBeforeStop, 0)
 	}
 	return c.sendStopCommand(ctx, op, inst, phaseStop, phaseAwaitStop)
 }
@@ -458,7 +459,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			if phaseAttempts > 0 {
 				phaseAttempts--
 			}
-			if _, err := c.setPhase(ctx, op, phaseEnsure, phaseAttempts); err != nil {
+			if _, err := c.setPhaseFor(ctx, op, inst, phaseEnsure, phaseAttempts); err != nil {
 				return next{}, err
 			}
 			c.logStartupPaused(ctx, op, inst, "node rejected instance startup because host firewall is unhealthy")
@@ -805,7 +806,7 @@ func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sq
 				if derr != nil || outcome == autoRestartVerifyDeferred {
 					return n, derr
 				}
-				return c.setPhase(ctx, op, sendPhase, 0)
+				return c.setPhaseFor(ctx, op, inst, sendPhase, 0)
 			}
 		}
 		return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, reason)
@@ -839,7 +840,7 @@ func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sq
 	if int(op.PhaseAttempts) >= c.o.MaxAttempts && op.Type != OpPurge && !mustConfirmStop {
 		return c.fail(ctx, op, inst, code, msg)
 	}
-	if _, err := c.setPhase(ctx, op, retryPhase, op.PhaseAttempts); err != nil {
+	if _, err := c.setPhaseFor(ctx, op, inst, retryPhase, op.PhaseAttempts); err != nil {
 		return next{}, err
 	}
 	backoff := min(time.Duration(1<<min(op.PhaseAttempts, 6))*time.Second, time.Minute)
@@ -876,10 +877,14 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		return next{}, err
 	}
 	if op.Type == OpRebuild && inst.State == string(domain.StateRebuilding) {
-		return c.setPhase(ctx, op, phaseRestore, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseRestore, 0)
 	}
 	if op.Type == OpRestore && inst.State == string(domain.StateProvisioning) {
-		return c.setPhase(ctx, op, phaseRestore, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseRestore, 0)
+	}
+	nextPhase := phaseConfigure
+	if inst.SessionRevokeVersion > 0 {
+		nextPhase = phaseRevokeBeforeConfigure
 	}
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if inst.State == string(domain.StateProvisioning) {
@@ -889,16 +894,13 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		nextPhase := phaseConfigure
-		if inst.SessionRevokeVersion > 0 {
-			nextPhase = phaseRevokeBeforeConfigure
-		}
 		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
 		return err
 	})
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s started: %w", inst.ID, err)
 	}
+	c.observePhaseCompleted(ctx, op, inst, nextPhase)
 	return proceed, nil
 }
 

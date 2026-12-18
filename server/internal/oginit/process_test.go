@@ -322,6 +322,130 @@ func TestRunOnceAndStopCleanUpLingeringProcessGroupDescendants(t *testing.T) {
 	})
 }
 
+func TestProcRunStateRecordsExitCodeImmediatelyAndResetsOnRun(t *testing.T) {
+	p := NewProc("t3", io.Discard, quiet)
+	p.skipCredentials = true
+	// Long backoff proves RunRestarts and LastExitCode are visible BEFORE backoff finishes.
+	p.initialBackoff = 5 * time.Second
+	p.outputDrainGrace = 20 * time.Millisecond
+	p.groupCleanupGrace = 20 * time.Millisecond
+
+	p.Run(ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exit 76"}}, 50*time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	var running bool
+	var restarts, runRestarts int
+	var lastExitCode *int
+	for time.Now().Before(deadline) {
+		running, restarts, runRestarts, lastExitCode = p.RunState()
+		if runRestarts >= 1 && lastExitCode != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.False(t, running)
+	require.Equal(t, 0, restarts, "cumulative restarts only increments after backoff completes")
+	require.Equal(t, 1, runRestarts, "runRestarts must increment immediately on exit before backoff")
+	require.NotNil(t, lastExitCode)
+	require.Equal(t, 76, *lastExitCode)
+
+	// Mutating returned pointer must not affect internal Proc state.
+	*lastExitCode = 999
+	_, _, _, checkCode := p.RunState()
+	require.NotNil(t, checkCode)
+	require.Equal(t, 76, *checkCode)
+
+	// Crash-loop with short backoff increments both runRestarts and cumulative restarts.
+	p.initialBackoff = 15 * time.Millisecond
+	p.Run(ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exit 0"}}, 50*time.Millisecond)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, restarts, runRestarts, lastExitCode = p.RunState()
+		if restarts >= 2 && runRestarts >= 2 && lastExitCode != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.GreaterOrEqual(t, restarts, 2)
+	require.GreaterOrEqual(t, runRestarts, 2)
+	require.NotNil(t, lastExitCode)
+	require.Equal(t, 0, *lastExitCode)
+
+	// Next Proc.Run resets runRestarts=0 and lastExitCode=nil while keeping cumulative restarts.
+	prevRestarts := restarts
+	p.Run(ProcSpec{Path: "/bin/sh", Args: []string{"-c", "exec sleep 30"}}, 50*time.Millisecond)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		running, restarts, runRestarts, lastExitCode = p.RunState()
+		if running {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.True(t, running)
+	require.GreaterOrEqual(t, restarts, prevRestarts, "cumulative restarts must remain monotonic across Run")
+	require.Equal(t, 0, runRestarts, "Proc.Run must reset runRestarts")
+	require.Nil(t, lastExitCode, "Proc.Run must reset lastExitCode")
+
+	// Clean Stop must not record a crash exit or increment runRestarts.
+	p.Stop(100 * time.Millisecond)
+	running, _, runRestarts, lastExitCode = p.RunState()
+	require.False(t, running)
+	require.Equal(t, 0, runRestarts)
+	require.Nil(t, lastExitCode)
+}
+
+func TestT3RuntimeStartEnforcesBeforeStartAndReportsExitStatus(t *testing.T) {
+	binDir := t.TempDir()
+	sleepScript := binDir + "/t3-sleep"
+	require.NoError(t, os.WriteFile(sleepScript, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700)) //nolint:gosec // test executable
+	exit76Script := binDir + "/t3-exit76"
+	require.NoError(t, os.WriteFile(exit76Script, []byte("#!/bin/sh\nexit 76\n"), 0o700)) //nolint:gosec // test executable
+
+	p := NewProc("t3", io.Discard, quiet)
+	p.skipCredentials = true
+	p.initialBackoff = 5 * time.Second
+	p.outputDrainGrace = 20 * time.Millisecond
+	p.groupCleanupGrace = 20 * time.Millisecond
+	t.Cleanup(func() { p.Stop(100 * time.Millisecond) })
+
+	// 1. D-118: T3Runtime.Start must ALWAYS enforce BeforeStart (re-writing environment-id) even on cold start.
+	rt := &T3Runtime{
+		Proc:  p,
+		Agent: &AgentExec{Home: t.TempDir(), T3Home: t.TempDir(), T3Bin: sleepScript, Self: "/nonexistent/og-init-self"},
+		Grace: 50 * time.Millisecond,
+	}
+	prelaunch := []File{{Path: EnvironmentIDFilePath, Content: "env-1\n", Mode: 0o600}}
+	require.NoError(t, rt.Start(nil, prelaunch))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if rt.Status().RunRestarts >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	st := rt.Status()
+	require.False(t, st.RuntimeRunning, "cold start must enforce BeforeStart before launching T3 (D-118)")
+	require.GreaterOrEqual(t, st.RunRestarts, 1)
+	require.Nil(t, st.LastExitCode, "BeforeStart failure must not fabricate a child exit code")
+
+	// 2. Fatal exit code propagates through T3Runtime.Status().
+	p.Stop(50 * time.Millisecond)
+	rt.Agent.T3Bin = exit76Script
+	require.NoError(t, rt.Start(nil, nil))
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st = rt.Status()
+		if st.RunRestarts >= 1 && st.LastExitCode != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.False(t, st.RuntimeRunning)
+	require.Equal(t, 1, st.RunRestarts)
+	require.NotNil(t, st.LastExitCode)
+	require.Equal(t, 76, *st.LastExitCode)
+}
+
 type delayedRetryInHandler struct {
 	delay   time.Duration
 	mu      sync.Mutex

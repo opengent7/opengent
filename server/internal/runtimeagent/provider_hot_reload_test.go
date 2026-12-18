@@ -176,7 +176,7 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		DriverPolicyEnforced: true,
 		DriverPolicies:       policies,
 	}
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("putConfig: %d %s", rec.Code, rec.Body)
 	}
 	if !strings.Contains(a.runEnv["NO_PROXY"], "127.0.0.1") {
@@ -282,7 +282,7 @@ func TestPutModelsHotInstallsAndDisablesACPAgent(t *testing.T) {
 		EntryModelEnv:    true,
 		ModelProviders:   []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
 	}
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("putConfig: %d %s", rec.Code, rec.Body)
 	}
 

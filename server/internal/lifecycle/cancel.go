@@ -53,7 +53,7 @@ func effectiveWithdrawReason(op sqlc.Operation, inst sqlc.AgentInstance) string 
 }
 
 // 单事务内按 agent_instances → operations 锁序重读状态，消除与 step 只读快照的竞态。
-func (c *Controller) cancelWaiting(ctx context.Context, op sqlc.Operation, _ sqlc.AgentInstance) (bool, next, error) {
+func (c *Controller) cancelWaiting(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
 	switch op.Type {
 	case OpCreate, OpRetry, OpStart, OpWake:
 	default:
@@ -128,10 +128,17 @@ func (c *Controller) cancelWaiting(ctx context.Context, op sqlc.Operation, _ sql
 	}
 	if handled {
 		c.clearConfig(op.ID)
+		if !withdrew {
+			c.clearCommittedOpAudits(op.ID)
+		}
 		c.forgetStartupPause(op.ID)
 		if !withdrew && res.done {
-			c.o.Logger.InfoContext(ctx, "operation cancelled while waiting for capacity",
-				"operation_id", op.ID, "instance_id", op.InstanceID, "type", op.Type, "state", finalState)
+			c.observePhaseCompleted(ctx, op, inst, "cancelled")
+			c.observeStartupCompleted(ctx, op, inst, "cancelled")
+			if c.o.Logger != nil {
+				c.o.Logger.InfoContext(ctx, "operation cancelled while waiting for capacity",
+					"operation_id", op.ID, "instance_id", op.InstanceID, "type", op.Type, "state", finalState)
+			}
 		}
 	}
 	return handled, res, nil
@@ -196,6 +203,7 @@ func cancelTargetState(opType, curDesired string) (to domain.InstanceState, reas
 
 func (c *Controller) cancelled(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	c.clearConfig(op.ID)
+	c.clearCommittedOpAudits(op.ID)
 	c.forgetStartupPause(op.ID)
 	var finalState domain.InstanceState
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -218,7 +226,11 @@ func (c *Controller) cancelled(ctx context.Context, op sqlc.Operation, inst sqlc
 	if err != nil {
 		return next{}, fmt.Errorf("cancel operation %s: %w", op.ID, err)
 	}
-	c.o.Logger.InfoContext(ctx, "operation cancelled while waiting for capacity",
-		"operation_id", op.ID, "instance_id", inst.ID, "type", op.Type, "state", finalState)
+	c.observePhaseCompleted(ctx, op, inst, "cancelled")
+	c.observeStartupCompleted(ctx, op, inst, "cancelled")
+	if c.o.Logger != nil {
+		c.o.Logger.InfoContext(ctx, "operation cancelled while waiting for capacity",
+			"operation_id", op.ID, "instance_id", inst.ID, "type", op.Type, "state", finalState)
+	}
 	return finished, nil
 }

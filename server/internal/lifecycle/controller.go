@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,7 @@ type Options struct {
 	Audit                 *audit.Recorder
 	Nodes                 tunnel.NodeControl
 	ProviderFor           func(context.Context, sqlc.AgentInstance) Provider
+	TargetTypeFor         func(context.Context, sqlc.AgentInstance) string
 	SandboxLimits         func(t sandbox.Target, checked *provider.ResourceLimits) provider.ResourceLimits
 	SandboxCapabilities   func(t sandbox.Target) provider.Capabilities
 	SandboxShape          func(t sandbox.Target, res provider.Resources) (string, bool)
@@ -119,6 +121,7 @@ type Options struct {
 	PlatformCAPEM         string
 	Config                ConfigSource
 	Snapshots             SnapshotStorage
+	Metrics               *StartupMetrics
 
 	EnsureTimeout     time.Duration
 	ReadyTimeout      time.Duration
@@ -127,6 +130,7 @@ type Options struct {
 	StopGrace         time.Duration
 	MaxAttempts       int
 	PollInterval      time.Duration
+	PollJitter        func(time.Duration) time.Duration
 	IdleCheckInterval time.Duration
 	// 回滚排空模式：仅消费 v2 与自动能力重启队列，不注册周期清扫也不消费 default。
 	DrainV2Only bool
@@ -205,11 +209,24 @@ type Controller struct {
 	notifier                 *notify.Notifier
 	hibernateGrace           func(context.Context, sqlc.AgentInstance) (time.Duration, error)
 	lifecyclePolicy          func(context.Context, sqlc.AgentInstance) (domain.Lifecycle, error)
+	sandboxWakeKind          func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)
 	stuckCursorMu            sync.Mutex
 	stuckAfterStateChangedAt pgtype.Timestamptz
 	stuckAfterID             pgtype.Text
 	scrubAuditMu             sync.Mutex
 	pendingScrubAudit        map[string]pendingScrubAuditEvent
+	committedOpAudits        map[string]committedOpAudit
+}
+
+type committedOpAudit struct {
+	removed  map[string]struct{}
+	scrubbed map[string]struct{}
+	at       time.Time
+}
+
+// SetSandboxWakeKind 注入零解密的沙箱唤醒类型查询（TargetService.SandboxWakeKind），避免指标与启动判断解密凭据。
+func (c *Controller) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)) {
+	c.sandboxWakeKind = fn
 }
 
 type pendingScrubAuditEvent struct {
@@ -381,11 +398,14 @@ func NewController(o Options) *Controller {
 
 // 配置快照仅驻留进程内存（严禁落盘），重试时复用以避免重复解密 Key 与重复记审计。
 func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error) {
+	// DrainRunID 不参与 ConfigSource 构建；同轮次重试期间 DrainRunID 从空变为 op.ID 时不得失效缓存。
+	cacheOpts := opts
+	cacheOpts.DrainRunID = ""
 	c.configMu.Lock()
 	if c.configByOp == nil {
 		c.configByOp = make(map[string]*configEntry)
 	}
-	if entry, ok := c.configByOp[opID]; ok && entry.opts != opts {
+	if entry, ok := c.configByOp[opID]; ok && entry.opts != cacheOpts {
 		delete(c.configByOp, opID)
 		if entry.timer != nil {
 			entry.timer.Stop()
@@ -400,11 +420,11 @@ func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.Agent
 			return runtimeagent.ConfigRequest{}, ctx.Err()
 		}
 	}
-	entry := &configEntry{ready: make(chan struct{}), opts: opts}
+	entry := &configEntry{ready: make(chan struct{}), opts: cacheOpts}
 	c.configByOp[opID] = entry
 	c.configMu.Unlock()
 
-	cfg, err := c.o.Config(ctx, inst, opts)
+	cfg, err := c.o.Config(ctx, inst, cacheOpts)
 	if err == nil {
 		cfg.RunOpID = opID
 		cfg.Files = append(cfg.Files, runtimeagent.EnvironmentIDFile(envid.ForInstance(inst.ID)))
@@ -481,6 +501,14 @@ func (c *Controller) clearConfig(opID string) {
 	c.configMu.Unlock()
 }
 
+// clearCommittedOpAudits 仅在操作离开 configure 阶段或彻底终结时释放同操作审计去重记录，
+// 避免配置缓存因 ErrStaleConfiguration / 防火墙暂停失效后误删去重状态导致重复审计与重复通知。
+func (c *Controller) clearCommittedOpAudits(opID string) {
+	c.scrubAuditMu.Lock()
+	delete(c.committedOpAudits, opID)
+	c.scrubAuditMu.Unlock()
+}
+
 type next struct {
 	done bool
 	wait time.Duration
@@ -494,13 +522,48 @@ var (
 const (
 	fastStartupPollInterval = 250 * time.Millisecond
 	fastStartupPollWindow   = 30 * time.Second
+	tailStartupPollCap      = 5 * time.Second
+	minJitterPollInterval   = 50 * time.Millisecond
 )
 
-func (c *Controller) startupPollInterval(op sqlc.Operation) time.Duration {
-	if !op.PhaseStartedAt.Valid || timeNow().Sub(op.PhaseStartedAt.Time) < fastStartupPollWindow {
+func (c *Controller) startupPollBase(op sqlc.Operation) time.Duration {
+	if !op.PhaseStartedAt.Valid {
 		return min(c.o.PollInterval, fastStartupPollInterval)
 	}
-	return c.o.PollInterval
+	age := timeNow().Sub(op.PhaseStartedAt.Time)
+	if age < fastStartupPollWindow {
+		return min(c.o.PollInterval, fastStartupPollInterval)
+	}
+	tailAge := age - fastStartupPollWindow
+	steps := min(int(tailAge/fastStartupPollWindow), 3)
+	capInterval := max(c.o.PollInterval, tailStartupPollCap)
+	base := c.o.PollInterval << steps
+	if base <= 0 || base > capInterval {
+		base = capInterval
+	}
+	return base
+}
+
+func (c *Controller) startupPollInterval(op sqlc.Operation) time.Duration {
+	base := c.startupPollBase(op)
+	if c.o.PollJitter != nil {
+		return c.o.PollJitter(base)
+	}
+	if c.o.PollInterval < minJitterPollInterval {
+		return base
+	}
+	return jitterDuration(base)
+}
+
+func jitterDuration(base time.Duration) time.Duration {
+	if base <= 0 {
+		return base
+	}
+	spread := base / 4
+	if spread <= 0 {
+		return base
+	}
+	return (base - spread) + rand.N(2*spread+1) //nolint:gosec // poll jitter does not require cryptographic randomness
 }
 
 func waitFor(d time.Duration) next { return next{wait: d} }
@@ -577,6 +640,7 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.clearConfig(operationID)
+		c.clearCommittedOpAudits(operationID)
 		c.forgetStartupPause(operationID)
 		c.o.Logger.WarnContext(ctx, "operation not found", "operation_id", operationID)
 		return finished, nil
@@ -586,6 +650,7 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	}
 	if op.Status == OpStatusSucceeded || op.Status == OpStatusFailed {
 		c.clearConfig(op.ID)
+		c.clearCommittedOpAudits(op.ID)
 		c.forgetStartupPause(op.ID)
 		return finished, nil
 	}
@@ -693,7 +758,7 @@ func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc
 	}
 	c.clearConfig(op.ID)
 	c.forgetStartupPause(op.ID)
-	n, err := c.setPhase(ctx, op, phaseStop, 0)
+	n, err := c.setPhaseFor(ctx, op, inst, phaseStop, 0)
 	return true, n, err
 }
 
@@ -747,7 +812,7 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 				phaseAttempts--
 			}
 		}
-		if _, err := c.setPhase(ctx, op, phaseEnsure, phaseAttempts); err != nil {
+		if _, err := c.setPhaseFor(ctx, op, inst, phaseEnsure, phaseAttempts); err != nil {
 			return true, next{}, err
 		}
 		c.clearConfig(op.ID)
@@ -760,7 +825,7 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 	hasNode := c.placed(ctx, inst)
 	switch op.Type {
 	case OpCreate:
-		return c.setPhase(ctx, op, phaseSchedule, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseSchedule, 0)
 	case OpRetry:
 		if !hasNode {
 			var placed bool
@@ -777,27 +842,27 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 				return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 			}
 		}
-		return c.setPhase(ctx, op, phaseSchedule, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseSchedule, 0)
 	case OpStart, OpWake:
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 		}
-		return c.setPhase(ctx, op, phaseSchedule, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseSchedule, 0)
 	case OpRestart:
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
 		}
-		return c.setPhase(ctx, op, phaseDrainBeforeStop, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseDrainBeforeStop, 0)
 	case OpStop, OpDelete, OpHibernate:
 		if !hasNode {
 			return c.stopped(ctx, op, inst)
 		}
-		return c.setPhase(ctx, op, phaseDrainBeforeStop, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseDrainBeforeStop, 0)
 	case OpPurge:
 		if !hasNode {
 			return c.purged(ctx, op, inst)
 		}
-		return c.setPhase(ctx, op, phaseDelete, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseDelete, 0)
 	case OpSnapshot:
 		if !hasNode {
 			return c.snapshotFailed(ctx, op, inst, "the node holding this instance has been removed")
@@ -811,12 +876,16 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 		if op.SnapshotID.Valid && hasNode && op.ResumeState != string(domain.StateUnavailable) {
 			return c.beginSnapshotCapture(ctx, op)
 		}
-		return c.setPhase(ctx, op, phaseRebuildDelete, 0)
+		return c.setPhaseFor(ctx, op, inst, phaseRebuildDelete, 0)
 	}
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation type "+op.Type)
 }
 
 func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase string, phaseAttempts int32) (next, error) {
+	return c.setPhaseFor(ctx, op, sqlc.AgentInstance{}, phase, phaseAttempts)
+}
+
+func (c *Controller) setPhaseFor(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, phase string, phaseAttempts int32) (next, error) {
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
 			TenantID: op.TenantID, ID: op.ID, Phase: phase, PhaseAttempts: phaseAttempts,
@@ -829,5 +898,102 @@ func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase stri
 	if err != nil {
 		return next{}, fmt.Errorf("set phase %s of %s: %w", phase, op.ID, err)
 	}
+	c.observePhaseCompleted(ctx, op, inst, phase)
 	return proceed, nil
+}
+
+func (c *Controller) observePhaseCompleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, nextPhase string) {
+	if op.Phase == "" || !op.PhaseStartedAt.Valid {
+		return
+	}
+	elapsed := max(timeNow().Sub(op.PhaseStartedAt.Time), 0)
+	if c.o.Metrics != nil {
+		c.o.Metrics.ObservePhase(op.Phase, op.Type, c.metricsTargetType(ctx, inst), c.metricsWakeKind(ctx, op, inst), elapsed)
+	}
+	if c.o.Logger != nil {
+		instanceID := op.InstanceID
+		if instanceID == "" {
+			instanceID = inst.ID
+		}
+		c.o.Logger.InfoContext(ctx, "lifecycle phase completed",
+			"operation_id", op.ID,
+			"instance_id", instanceID,
+			"op_type", op.Type,
+			"phase", op.Phase,
+			"next_phase", nextPhase,
+			"elapsed_ms", elapsed.Milliseconds(),
+		)
+	}
+}
+
+func (c *Controller) observeStartupCompleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, outcome string) {
+	if c.o.Metrics == nil || !isStartupOp(op.Type) || !op.CreatedAt.Valid {
+		return
+	}
+	elapsed := max(timeNow().Sub(op.CreatedAt.Time), 0)
+	c.o.Metrics.ObserveStartup(op.Type, c.metricsTargetType(ctx, inst), c.metricsWakeKind(ctx, op, inst), outcome, elapsed)
+}
+
+func (c *Controller) metricsTargetType(ctx context.Context, inst sqlc.AgentInstance) string {
+	if c.o.TargetTypeFor != nil && inst.TargetID.Valid {
+		if tt := c.o.TargetTypeFor(ctx, inst); tt != "" {
+			return tt
+		}
+	}
+	if inst.NodeID.Valid {
+		return "node"
+	}
+	if inst.TargetID.Valid {
+		if p := c.providerFor(ctx, inst); p != nil && !p.Capabilities().Nodes {
+			return "sandbox"
+		}
+	}
+	return labelUnknown
+}
+
+func (c *Controller) metricsWakeKind(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) string {
+	if op.Type != OpWake {
+		return labelNone
+	}
+	if op.WakeKind.Valid && op.WakeKind.String != "" {
+		return op.WakeKind.String
+	}
+	if inst.NodeID.Valid {
+		return domain.SandboxWakeCold
+	}
+	if inst.ID != "" && inst.TargetID.Valid {
+		if c.o.TargetTypeFor != nil {
+			if tt := c.o.TargetTypeFor(ctx, inst); tt != "" && tt != "sandbox" {
+				return domain.SandboxWakeCold
+			}
+		}
+		if wk := c.sandboxWakeKindNoDecrypt(ctx, inst); wk != "" {
+			return wk
+		}
+		// 仅对无需解密凭据的静态能力提供方（如测试替身）回退，严禁在指标路径触发 Router.CapabilitiesFor 凭据解密。
+		if p := c.providerFor(ctx, inst); p != nil {
+			if _, needsLookup := p.(TargetCapabilities); !needsLookup {
+				if wk := domain.WakeKind(p.Capabilities()); wk != "" {
+					return wk
+				}
+			}
+		}
+	}
+	return labelUnknown
+}
+
+func (c *Controller) sandboxWakeKindNoDecrypt(ctx context.Context, inst sqlc.AgentInstance) string {
+	if c.sandboxWakeKind == nil || c.o.Store == nil || !inst.TargetID.Valid || inst.TenantID == "" {
+		return ""
+	}
+	var wk string
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var qerr error
+		wk, qerr = c.sandboxWakeKind(ctx, q, inst.TenantID, inst.TargetID.String)
+		return qerr
+	})
+	if err != nil {
+		return ""
+	}
+	return wk
 }

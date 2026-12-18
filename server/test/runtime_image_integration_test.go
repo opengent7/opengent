@@ -89,7 +89,7 @@ func TestRealRuntimeImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("put config: %d", resp.StatusCode)
 	}
 	deadline := time.Now().Add(90 * time.Second)

@@ -212,7 +212,7 @@ func TestPutModelsPropagatesDriverPolicyChangesAndTrimsDisabledDriver(t *testing
 			gatewayEntry(adapter.GatewayAnthropic, "claude-a", "claude-b"),
 		},
 	}
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
 	}
 

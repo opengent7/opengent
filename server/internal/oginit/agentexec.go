@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -376,45 +378,143 @@ func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
 	return nil
 }
 
-const DefaultT3CompileCacheSeedDir = "/opt/t3/compile-cache-seed"
+const (
+	DefaultT3CompileCacheSeedDir = "/opt/t3/compile-cache-seed"
+	compileCacheSeedMarker       = ".seeded"
+	compileCacheSeedDigestFile   = ".seed-digest"
+)
 
-// 将镜像构建期预热的 V8 编译缓存补齐到持久卷家目录（K8s PVC / systemd 绑定挂载 / 既有卷均会遮蔽镜像内的 /home/agent/.cache）。
-func seedT3CompileCache(home, seedDir string) {
+type compileCacheSeedEngine struct {
+	name  string
+	files []string
+}
+
+func seedEngineDirs(seedDir string) ([]string, bool) {
 	engines, err := os.ReadDir(seedDir)
 	if err != nil {
-		return
+		return nil, false
 	}
-	dstRoot := filepath.Join(home, ".cache", "t3code", "compile-cache")
+	var names []string
+	for _, eng := range engines {
+		if !eng.IsDir() || strings.HasPrefix(eng.Name(), ".") {
+			continue
+		}
+		names = append(names, eng.Name())
+	}
+	return names, len(names) > 0
+}
+
+func allSeedEngineDirsPresent(dstRoot string, engineNames []string) bool {
+	for _, name := range engineNames {
+		info, err := os.Stat(filepath.Join(dstRoot, name))
+		if err != nil || !info.IsDir() {
+			return false
+		}
+	}
+	return len(engineNames) > 0
+}
+
+// 仅做 stat 摘要（不读文件内容），用于旧镜像缺少 .seed-digest 时判断持久卷是否已按当前镜像种子目录补齐。
+func t3CompileCacheSeedFingerprint(seedDir string) (string, []compileCacheSeedEngine, bool) {
+	engines, err := os.ReadDir(seedDir)
+	if err != nil {
+		return "", nil, false
+	}
+	h := sha256.New()
+	var list []compileCacheSeedEngine
 	for _, eng := range engines {
 		if !eng.IsDir() || strings.HasPrefix(eng.Name(), ".") {
 			continue
 		}
 		srcEngine := filepath.Join(seedDir, eng.Name())
-		files, err := os.ReadDir(srcEngine)
+		entries, err := os.ReadDir(srcEngine)
 		if err != nil {
 			continue
 		}
-		dstEngine := filepath.Join(dstRoot, eng.Name())
-		createdDir := false
-		for _, f := range files {
-			if !f.Type().IsRegular() || strings.HasPrefix(f.Name(), ".") {
+		var files []string
+		for _, f := range entries {
+			if strings.HasPrefix(f.Name(), ".") || f.Type()&os.ModeSymlink != 0 {
 				continue
 			}
-			dstFile := filepath.Join(dstEngine, f.Name())
+			info, err := f.Info()
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			files = append(files, f.Name())
+			_, _ = fmt.Fprintf(h, "%s/%s:%d\n", eng.Name(), f.Name(), info.Size())
+		}
+		if len(files) > 0 {
+			list = append(list, compileCacheSeedEngine{name: eng.Name(), files: files})
+		}
+	}
+	if len(list) == 0 {
+		return "", nil, false
+	}
+	return hex.EncodeToString(h.Sum(nil)), list, true
+}
+
+// 将镜像构建期预热的 V8 编译缓存补齐到持久卷家目录（K8s PVC / systemd 绑定挂载 / 既有卷均会遮蔽镜像内的 /home/agent/.cache）。
+func seedT3CompileCache(home, seedDir string) {
+	dstRoot := filepath.Join(home, ".cache", "t3code", "compile-cache")
+	markerPath := filepath.Join(dstRoot, compileCacheSeedMarker)
+	// 构建期生成的 .seed-digest 使稳态快速路径仅需读两个小文件并核对顶层引擎目录，避免遍历数百个缓存文件。
+	var precomputedDigest string
+	if rawDigest, err := os.ReadFile(filepath.Join(seedDir, compileCacheSeedDigestFile)); err == nil { //nolint:gosec // 只读镜像固定种子目录
+		if d := strings.TrimSpace(string(rawDigest)); d != "" {
+			precomputedDigest = d
+			if rawMarker, merr := os.ReadFile(markerPath); merr == nil && strings.TrimSpace(string(rawMarker)) == d { //nolint:gosec // 固定家目录缓存标记路径
+				if engineNames, ok := seedEngineDirs(seedDir); ok && allSeedEngineDirsPresent(dstRoot, engineNames) {
+					return
+				}
+			}
+		}
+	}
+	fp, engines, ok := t3CompileCacheSeedFingerprint(seedDir)
+	if !ok {
+		return
+	}
+	if precomputedDigest != "" {
+		fp = precomputedDigest
+	}
+	if raw, err := os.ReadFile(markerPath); err == nil && strings.TrimSpace(string(raw)) == fp { //nolint:gosec // 固定家目录缓存标记路径
+		engineNames := make([]string, len(engines))
+		for i, eng := range engines {
+			engineNames[i] = eng.name
+		}
+		if allSeedEngineDirsPresent(dstRoot, engineNames) {
+			return
+		}
+	}
+	complete := true
+	for _, eng := range engines {
+		srcEngine := filepath.Join(seedDir, eng.name)
+		dstEngine := filepath.Join(dstRoot, eng.name)
+		createdDir := false
+		for _, name := range eng.files {
+			dstFile := filepath.Join(dstEngine, name)
 			if _, err := os.Lstat(dstFile); err == nil {
 				continue
 			}
 			if !createdDir {
 				if err := os.MkdirAll(dstEngine, 0o700); err != nil {
+					complete = false
 					break
 				}
 				createdDir = true
 			}
-			data, err := os.ReadFile(filepath.Join(srcEngine, f.Name())) //nolint:gosec // 只读镜像固定种子目录
+			data, err := os.ReadFile(filepath.Join(srcEngine, name)) //nolint:gosec // 只读镜像固定种子目录
 			if err != nil {
+				complete = false
 				continue
 			}
-			_ = writeAtomicFile(dstFile, data, 0o600)
+			if err := writeAtomicFile(dstFile, data, 0o600); err != nil {
+				complete = false
+			}
+		}
+	}
+	if complete {
+		if err := os.MkdirAll(dstRoot, 0o700); err == nil {
+			_ = writeAtomicFile(markerPath, []byte(fp), 0o600)
 		}
 	}
 }

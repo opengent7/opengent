@@ -64,15 +64,17 @@ type Proc struct {
 	initialBackoff    time.Duration
 	skipCredentials   bool
 
-	mu       sync.Mutex
-	gen      int
-	stopCh   chan struct{}
-	cmd      *exec.Cmd
-	pgid     int
-	spec     ProcSpec
-	running  bool
-	restarts int
-	exited   chan struct{}
+	mu           sync.Mutex
+	gen          int
+	stopCh       chan struct{}
+	cmd          *exec.Cmd
+	pgid         int
+	spec         ProcSpec
+	running      bool
+	restarts     int
+	runRestarts  int
+	lastExitCode *int
+	exited       chan struct{}
 
 	outMu   sync.Mutex
 	outBusy chan struct{}
@@ -93,6 +95,8 @@ func (p *Proc) Run(spec ProcSpec, grace time.Duration) {
 	gen := p.gen
 	stopCh := make(chan struct{})
 	p.stopCh = stopCh
+	p.runRestarts = 0
+	p.lastExitCode = nil
 	p.mu.Unlock()
 	go p.loop(gen, stopCh, spec)
 }
@@ -105,11 +109,13 @@ func (p *Proc) loop(gen int, stopCh <-chan struct{}, spec ProcSpec) {
 	backoff := baseBackoff
 	for {
 		started := time.Now()
-		err := p.runOnce(gen, spec)
+		exitCode, err := p.runOnceExit(gen, spec)
 		p.mu.Lock()
 		current := p.gen == gen
 		if current {
 			p.running = false
+			p.lastExitCode = exitCode
+			p.runRestarts++
 		}
 		p.mu.Unlock()
 		if !current {
@@ -141,11 +147,16 @@ func (p *Proc) loop(gen int, stopCh <-chan struct{}, spec ProcSpec) {
 }
 
 func (p *Proc) runOnce(gen int, spec ProcSpec) error {
+	_, err := p.runOnceExit(gen, spec)
+	return err
+}
+
+func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	if spec.BeforeStart != nil {
 		p.mu.Lock()
 		if p.gen != gen {
 			p.mu.Unlock()
-			return nil
+			return nil, nil
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		p.cancelLaunch = cancel
@@ -158,14 +169,14 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 		p.mu.Unlock()
 		cancel()
 		if err != nil {
-			return fmt.Errorf("prepare %s: %w", p.name, err)
+			return nil, fmt.Errorf("prepare %s: %w", p.name, err)
 		}
 	}
 	p.mu.Lock()
 	stale := p.gen != gen
 	p.mu.Unlock()
 	if stale {
-		return nil
+		return nil, nil
 	}
 	cmd := exec.Command(spec.Path, spec.Args...) //nolint:gosec // 规格来自 og-init 内部，不来自外部输入
 	cmd.Env = spec.Env
@@ -182,12 +193,12 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	p.mu.Lock()
 	if p.gen != gen {
 		p.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		p.mu.Unlock()
-		return err
+		return nil, err
 	}
 	cmd.Stdout = stdoutW
 	cmd.Stderr = stdoutW
@@ -195,7 +206,7 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 		p.mu.Unlock()
 		_ = stdoutW.Close()
 		_ = stdout.Close()
-		return err
+		return nil, err
 	}
 	_ = stdoutW.Close()
 	pgid := cmd.Process.Pid
@@ -213,6 +224,17 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	}()
 
 	waitErr := cmd.Wait()
+	var exitCode *int
+	if waitErr == nil {
+		code := 0
+		exitCode = &code
+	} else {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			code := exitErr.ExitCode()
+			exitCode = &code
+		}
+	}
 	p.mu.Lock()
 	if p.gen == gen && p.cmd == cmd {
 		p.cmd, p.running = nil, false
@@ -247,7 +269,7 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	}
 	p.mu.Unlock()
 	close(exited)
-	return errors.Join(outputErr, waitErr)
+	return exitCode, errors.Join(outputErr, waitErr)
 }
 
 func (p *Proc) cleanupProcessGroup(pgid int, spec ProcSpec, grace time.Duration) {
@@ -457,6 +479,17 @@ func (p *Proc) State() (bool, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.running, p.restarts
+}
+
+func (p *Proc) RunState() (running bool, restarts int, runRestarts int, lastExitCode *int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var code *int
+	if p.lastExitCode != nil {
+		v := *p.lastExitCode
+		code = &v
+	}
+	return p.running, p.restarts, p.runRestarts, code
 }
 
 var Stdout io.Writer = os.Stdout

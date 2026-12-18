@@ -1,7 +1,7 @@
 # K8s / K3s 执行目标运维
 
 > 状态：有效
-> 最后核对：2026-12-16（补充 kubelet `podPidsLimit` 基线、ValidatingAdmissionPolicy 静态准入护栏与 L1 `hostUsers: false` 指南）
+> 最后核对：2026-12-18（补充 K8s 容器显式 `IfNotPresent` 拉取策略与 L3 Kata 宿主机调优与冷启动基准指南）
 > 关联代码：`server/internal/provider/k8s/`、`server/internal/operator/`、`server/internal/service/`、`deploy/helm/opengent-operator/`、`deploy/k8s/admission-policies.yaml`、`deploy/k8s/admission-policies.static.yaml`
 
 接入步骤（模式 A：Operator；模式 B：API 直连）见 `guide-admin-tenant.md`，两种模式的原理与资源映射见 `arch-k8s.md`，Operator Chart 的参数见 `ops-deploy-helm.md`"执行目标集群：Operator"。本文记录集群侧需要管理员完成的配置与排障。
@@ -129,4 +129,36 @@ kubectl -n og-<租户>-<项目> describe pod ins-<实例 ULID>-0
 - **验证：**
   - 以 `runtimeClassName: kata-qemu` 运行一个 busybox Pod，`uname -r` 显示 Kata 客户机内核，与主机内核不同。
   - 2026-10-20 在办公测试机（Debian 13、K3s 1.36、Kata 4.2.0）上验证：实例 Pod 以 `kata-qemu` 运行，`ogctl e2e-m1a m5` 的真实 Runtime 检查（成员凭据兑换、受控访问只读与吊销）通过。
-- **用作镜像构建机：** rootless BuildKit 在 Kata 中还需要 virtiofsd `--xattr` 与 `emptydir_mode = "block-plain"`（只影响落盘的 emptyDir，实例不受影响），见 `ops-image-build.md`"准备 K8s / K3s 构建机"第 4 步；2026-10-26 在同一测试机上验收通过。
+- **用作镜像构建机：** rootless BuildKit 在 Kata 中还需要 virtiofsd `--xattr` 与 `emptydir_mode = "block-plain"`（影响落盘的 emptyDir：`durable` 实例不受影响，`ephemeral` 临时实例同样受益），见 `ops-image-build.md`"准备 K8s / K3s 构建机"第 4 步；2026-10-26 在同一测试机上验收通过。
+
+### 宿主机调优与冷启动基准（L3 实例工作节点）
+
+默认 `overlayfs` + `virtio-fs` 下，T3 Runtime 启动阶段对 `/opt/t3/node_modules` 的大量小文件冷读会放大 FUSE 往返开销。对于专用或高频调度 L3（`kata`）实例的工作节点，可按以下宿主机侧配置优化 I/O 与冷启动延迟（均位于节点 containerd 与 Kata `config.d/` 片段，无需改动平台代码）：
+
+- **containerd `devmapper` thin-pool 快照器**：将容器根文件系统以块设备直接透传进 Kata 客户机，避开 `virtio-fs` 对只读镜像层的逐文件元数据往返。
+  - **强制开启块清零（多租户安全红线）**：创建 LVM thin-pool 与配置 containerd `devmapper` 插件时，**严禁设置 `skip_block_zeroing`**（即保持 LVM 默认块清零开启），防止释放后的 thin 块残留旧租户/旧实例数据。
+  - **空间耗尽快速失败**：在 LVM thin-pool 开启 `--errorwhenfull y`（`lvchange --errorwhenfull y <vg>/<thinpool>`），并在 containerd `devmapper` 插件中设置 `error_if_no_space = true`（若使用 containerd 对应选项/内核 dm-thin 策略），避免 thin-pool 写满时 IO 静默挂起拖垮节点。
+- **`block_device_cache_direct = true`（`O_DIRECT`）**：在所选 Kata handler 的 `config.d/` 片段中为 hypervisor 开启直通块设备 `O_DIRECT`，避免同一镜像块同时在客户机页缓存与宿主机页缓存双重记账，防止节点 cgroup 内存压力下 OOM 杀掉 Kata shim。
+- **`emptydir_mode = "block-plain"`**：在 `[runtime]` 段启用块设备模式挂载落盘 `emptyDir`。OpenGent 的 `ephemeral` 临时实例将 `/home/agent` 与 `/workspace` 渲染为无 `subPath` 的独立磁盘 `emptyDir`，可直接受益于块设备 I/O 加速；内存型 `emptyDir`（tmpfs）与 PVC 不受此项影响。
+
+Kata `config.d/` 示例（以 `kata-qemu` 为例，文件路径 `/opt/kata/share/defaults/kata-containers/runtimes/qemu/config.d/50-opengent-kata-tuning.toml`；新 Pod 生效，无需重启节点）：
+
+```toml
+[hypervisor.qemu]
+# 对 devmapper 直通块设备启用 O_DIRECT，防止宿主机与客户机双重页缓存记账导致 shim OOM
+block_device_cache_direct = true
+
+[runtime]
+# 加速 ephemeral 实例的落盘 emptyDir（/home/agent、/workspace 均不使用 subPath）
+emptydir_mode = "block-plain"
+```
+
+> **警告：切勿在调度 `durable` 实例的工作节点上设置 `shared_fs = "none"`。** OpenGent 的 `durable` 实例 Pod 通过 `subPath`（`home` / `workspace`）挂载 `volumeMode: Filesystem` 的 PVC，该挂载路径依赖 `virtio-fs`；设置 `shared_fs = "none"` 会导致 `durable` 实例 Pod 启动失败。
+
+#### L3 冷启动基准对比步骤
+
+在将上述调优推广到生产 L3 节点池前，建议在同一硬件节点（或同规格对照节点）按以下步骤做前后基准对比：
+
+1. **控制变量与预拉镜像**：在待测节点预先拉取同一 digest 固定的 Runtime 镜像（实例 Pod 已显式配置 `imagePullPolicy: IfNotPresent`，消除镜像拉取耗时干扰），并在每轮测试前执行 `sync && echo 3 > /proc/sys/vm/drop_caches` 清空宿主机页缓存，确保测量真实冷读。
+2. **采集对照组（默认 `virtio-fs`）与实验组（`devmapper` + `O_DIRECT` + `block-plain`）**：使用同一 L3（`kata`）实例规格，各连续执行 ≥ 10 次**冷创建**（`POST /instances` → `Ready`）与**休眠唤醒**（`stop` → `start` → `Ready`）；同时记录实例内 `t3 serve` 启动到 `/.well-known/t3/desktop-readiness` 返回 HTTP `200`–`499`（就绪后常见为 `200`/`404`，非 `5xx`）的耗时（直接反映 T3 `node_modules` 冷读与 V8 加载开销）。
+3. **汇总指标与功能核验**：对比两组样本的冷创建与唤醒 **P50 / P95** 延迟，以及启动期间宿主机 `containerd-shim-kata-v2` 进程 RSS 峰值（确认开启 `block_device_cache_direct = true` 后无双重页缓存膨胀）；最后各验证一个 `durable`（PVC `subPath`）与一个 `ephemeral`（`emptyDir`）实例均可正常读写 `/home/agent` 与 `/workspace` 并通过就绪探测。

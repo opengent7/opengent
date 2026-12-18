@@ -258,6 +258,7 @@
     "refreshTokenReuse": "Refresh token reuse detected",
     "registerRuntimeFromImage": "Auto-register Runtime version from image",
     "rejectSignupRequest": "Reject signup request",
+    "prewarmSandboxTemplate": "Prewarm sandbox image template",
     "removeSandboxTemplate": "Remove sandbox image template",
     "removeUnmanagedCapabilities": "Remove unmanaged capabilities",
     "scrubPersonalSubscriptionCredentials": "Scrub personal subscription credentials",

@@ -29,6 +29,7 @@ type CatalogService struct {
 	audit              *audit.Recorder
 	clock              clock.Clock
 	onRuntimePublished func(ctx context.Context, rv sqlc.RuntimeVersion)
+	onRuntimeDefault   func(ctx context.Context, rv sqlc.RuntimeVersion)
 	artifactObjects    ArtifactObjects
 	enqueueArtifacts   func(context.Context) error
 	runtimeInspector   func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)
@@ -38,6 +39,10 @@ type CatalogService struct {
 
 func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
 	s.onRuntimePublished = fn
+}
+
+func (s *CatalogService) SetRuntimeDefaultHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
+	s.onRuntimeDefault = fn
 }
 
 func (s *CatalogService) SetRuntimeInspector(fn func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)) {
@@ -459,6 +464,9 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 	})
 	if err == nil && op == "publish" && s.onRuntimePublished != nil {
 		s.onRuntimePublished(ctx, out)
+	}
+	if err == nil && op == "set-default" && s.onRuntimeDefault != nil {
+		s.onRuntimeDefault(ctx, out)
 	}
 	return s.runtimeView(ctx, out, err)
 }

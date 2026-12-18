@@ -73,7 +73,7 @@ func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 			gatewayEntry(adapter.GatewayResponses, "gpt-a"),
 		},
 	}
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
 	}
 	runEnv := a.runEnv
@@ -117,7 +117,7 @@ func TestPutModelsUpdatesModelListsWhileRunning(t *testing.T) {
 	}
 
 	start.ModelGatewayOnly = false
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
 	}
 	starts = init.count()
@@ -138,7 +138,7 @@ func TestPutModelsApplyRemovals(t *testing.T) {
 			gatewayEntry(adapter.GatewayResponses, "gpt-a"),
 		},
 	}
-	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, start); rec.Code != http.StatusOK {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
 	}
 	runEnv := a.runEnv
@@ -203,7 +203,7 @@ func TestPutModelsApplyRemovals(t *testing.T) {
 	}
 
 	pending := ConfigRequest{Env: map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "pending"}, ModelGatewayOnly: true}
-	if rec := callJSON(t, a.putConfig, pending); rec.Code != http.StatusNoContent {
+	if rec := callJSON(t, a.putConfig, pending); rec.Code != http.StatusOK {
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
 	}
 	starts = init.count()

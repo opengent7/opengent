@@ -1,0 +1,498 @@
+package service
+
+import (
+	"context"
+	"crypto/x509"
+	"errors"
+	"io"
+	"log/slog"
+	"math/big"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tunnel"
+)
+
+type fakeInstanceTunnelDB struct {
+	mu           sync.Mutex
+	tokens       map[string]*sqlc.InstanceTunnelToken
+	instances    map[string]*sqlc.GetInstanceTunnelIdentityRow
+	ops          map[string][]sqlc.Operation // key: tenantID + "/" + instanceID
+	opQueryCount int
+	opQueried    chan struct{}
+}
+
+func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	switch {
+	case strings.Contains(query, "-- name: SetInstanceTunnelCertSerial "):
+		tenantID := args[0].(string)
+		instID := args[1].(string)
+		serial := args[2].(string)
+		inst, ok := db.instances[instID]
+		if !ok || inst.TenantID != tenantID {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		}
+		inst.TunnelCertSerial = serial
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	case strings.Contains(query, "-- name: MarkInstanceTunnelTokenUsed "):
+		tokenID := args[0].(string)
+		usedAt := args[1].(pgtype.Timestamptz)
+		for _, tok := range db.tokens {
+			if tok.ID == tokenID {
+				tok.UsedAt = usedAt
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			}
+		}
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	default:
+		return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
+	}
+}
+
+func (db *fakeInstanceTunnelDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(query, "-- name: ListInstanceOperationsPage ") {
+		tenantID := args[0].(string)
+		instanceID := args[1].(string)
+		limit := int(args[4].(int32))
+		db.mu.Lock()
+		db.opQueryCount++
+		src := db.ops[tenantID+"/"+instanceID]
+		var out []sqlc.Operation
+		if len(src) > 0 && limit > 0 {
+			out = append(out, src[:min(len(src), limit)]...)
+		}
+		ch := db.opQueried
+		db.mu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+		return &fakeTunnelOpRows{ops: out, idx: -1}, nil
+	}
+	return nil, errors.New("unexpected query: " + query)
+}
+
+func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	switch {
+	case strings.Contains(query, "-- name: LockInstanceTunnelTokenByHash "):
+		hash := args[0].(string)
+		tok, ok := db.tokens[hash]
+		if !ok {
+			return errRow{err: pgx.ErrNoRows}
+		}
+		cp := *tok
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = cp.ID
+			*dest[1].(*string) = cp.TenantID
+			*dest[2].(*string) = cp.InstanceID
+			*dest[3].(*string) = cp.TokenHash
+			*dest[4].(*pgtype.Timestamptz) = cp.ExpiresAt
+			*dest[5].(*pgtype.Timestamptz) = cp.UsedAt
+			*dest[6].(*pgtype.Timestamptz) = cp.CreatedAt
+			*dest[7].(*pgtype.Timestamptz) = cp.UpdatedAt
+			return nil
+		}}
+	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "):
+		instID := args[0].(string)
+		inst, ok := db.instances[instID]
+		if !ok {
+			return errRow{err: pgx.ErrNoRows}
+		}
+		cp := *inst
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = cp.ID
+			*dest[1].(*string) = cp.TenantID
+			*dest[2].(*pgtype.Text) = cp.TargetID
+			*dest[3].(*string) = cp.State
+			*dest[4].(*string) = cp.TunnelCertSerial
+			return nil
+		}}
+	default:
+		return errRow{err: errors.New("unexpected queryrow: " + query)}
+	}
+}
+
+type fakeTunnelOpRows struct {
+	pgx.Rows
+	ops []sqlc.Operation
+	idx int
+}
+
+func (*fakeTunnelOpRows) Close()     {}
+func (*fakeTunnelOpRows) Err() error { return nil }
+func (r *fakeTunnelOpRows) Next() bool {
+	r.idx++
+	return r.idx < len(r.ops)
+}
+
+func (r *fakeTunnelOpRows) Scan(dest ...any) error {
+	op := r.ops[r.idx]
+	*dest[0].(*string) = op.ID
+	*dest[1].(*string) = op.TenantID
+	*dest[2].(*string) = op.ProjectID
+	*dest[3].(*string) = op.InstanceID
+	*dest[4].(*string) = op.Type
+	*dest[5].(*string) = op.Status
+	return nil
+}
+
+type fakeInstanceTunnelStore struct {
+	db     *fakeInstanceTunnelDB
+	mu     sync.Mutex
+	scopes []store.Scope
+}
+
+func (s *fakeInstanceTunnelStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
+func (s *fakeInstanceTunnelStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
+	return fn(sqlc.New(s.db))
+}
+
+func (s *fakeInstanceTunnelStore) WithScope(_ context.Context, sc store.Scope, fn func(q *sqlc.Queries) error) error {
+	s.mu.Lock()
+	s.scopes = append(s.scopes, sc)
+	s.mu.Unlock()
+	return fn(sqlc.New(s.db))
+}
+
+func (s *fakeInstanceTunnelStore) WithScopeTx(_ context.Context, sc store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	s.mu.Lock()
+	s.scopes = append(s.scopes, sc)
+	s.mu.Unlock()
+	return fn(sqlc.New(s.db), nil)
+}
+
+func (s *fakeInstanceTunnelStore) recordedScopes() []store.Scope {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]store.Scope, len(s.scopes))
+	copy(out, s.scopes)
+	return out
+}
+
+func newTestTunnelSetup(now time.Time, rawToken string, tok sqlc.InstanceTunnelToken, inst sqlc.GetInstanceTunnelIdentityRow, ops []sqlc.Operation) (*InstanceTunnelService, *fakeInstanceTunnelStore, *fakeInstanceTunnelDB) {
+	hash := auth.HashToken(rawToken)
+	tok.TokenHash = hash
+	db := &fakeInstanceTunnelDB{
+		tokens:    map[string]*sqlc.InstanceTunnelToken{hash: &tok},
+		instances: map[string]*sqlc.GetInstanceTunnelIdentityRow{inst.ID: &inst},
+		ops:       map[string][]sqlc.Operation{inst.TenantID + "/" + inst.ID: ops},
+		opQueried: make(chan struct{}, 4),
+	}
+	st := &fakeInstanceTunnelStore{db: db}
+	svc := NewInstanceTunnelService(st, fixedClock(now), InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	svc.operationWakeDelay = time.Millisecond
+	return svc, st, db
+}
+
+func testCertSigner(serial int64) func(string) (*x509.Certificate, error) {
+	return func(_ string) (*x509.Certificate, error) {
+		return &x509.Certificate{SerialNumber: big.NewInt(serial)}, nil
+	}
+}
+
+func TestInstanceTunnelWakeDelayDefault(t *testing.T) {
+	svc := NewInstanceTunnelService(nil, fixedClock(time.Now()), InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if got := svc.wakeDelay(); got != defaultOperationWakeDelay {
+		t.Fatalf("default wakeDelay() = %v, want %v", got, defaultOperationWakeDelay)
+	}
+	svc.operationWakeDelay = 5 * time.Millisecond
+	if got := svc.wakeDelay(); got != 5*time.Millisecond {
+		t.Fatalf("configured wakeDelay() = %v, want 5ms", got)
+	}
+}
+
+func TestRedeemInstanceWakesActiveOperation(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	for _, status := range []string{lifecycle.OpStatusPending, lifecycle.OpStatusRunning} {
+		t.Run("status_"+status, func(t *testing.T) {
+			rawToken := tunnel.InstanceTokenPrefix + "validtoken_" + status
+			svc, st, _ := newTestTunnelSetup(
+				now,
+				rawToken,
+				sqlc.InstanceTunnelToken{
+					ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+					ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+				},
+				sqlc.GetInstanceTunnelIdentityRow{
+					ID: "ins_1", TenantID: "tnt_1", TargetID: pgtype.Text{String: "tgt_docker_1", Valid: true},
+					State: string(domain.StateProvisioning),
+				},
+				[]sqlc.Operation{{ID: "op_active_1", TenantID: "tnt_1", InstanceID: "ins_1", Status: status}},
+			)
+
+			woken := make(chan string, 1)
+			svc.SetOperationWake(func(ctx context.Context, opID string) {
+				if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+					t.Errorf("operationWake context must have a bounded deadline")
+				}
+				woken <- opID
+			})
+
+			instID, targetID, cert, err := svc.RedeemInstance(context.Background(), rawToken, testCertSigner(0x1a2b))
+			if err != nil {
+				t.Fatalf("RedeemInstance: %v", err)
+			}
+			if instID != "ins_1" || targetID != "tgt_docker_1" || cert == nil {
+				t.Fatalf("unexpected RedeemInstance result: inst=%q target=%q cert=%v", instID, targetID, cert)
+			}
+
+			select {
+			case gotOpID := <-woken:
+				if gotOpID != "op_active_1" {
+					t.Fatalf("woken operation = %q, want op_active_1", gotOpID)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("timed out waiting for operationWake after RedeemInstance")
+			}
+
+			scopes := st.recordedScopes()
+			var sawReadOnlyTenantScope bool
+			for _, sc := range scopes {
+				if sc.TenantID == "tnt_1" && sc.ReadOnly {
+					sawReadOnlyTenantScope = true
+				}
+			}
+			if !sawReadOnlyTenantScope {
+				t.Fatalf("expected read-only tenant scope for wake lookup, got scopes: %+v", scopes)
+			}
+		})
+	}
+}
+
+func TestRedeemInstanceNoActiveOpOrNilWake(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	t.Run("no_operations", func(t *testing.T) {
+		rawToken := tunnel.InstanceTokenPrefix + "noops"
+		svc, _, db := newTestTunnelSetup(
+			now,
+			rawToken,
+			sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning),
+			},
+			nil,
+		)
+		woken := make(chan string, 1)
+		svc.SetOperationWake(func(_ context.Context, opID string) { woken <- opID })
+
+		if _, _, _, err := svc.RedeemInstance(context.Background(), rawToken, testCertSigner(0x11)); err != nil {
+			t.Fatalf("RedeemInstance: %v", err)
+		}
+		select {
+		case <-db.opQueried:
+		case <-time.After(time.Second):
+			t.Fatal("expected wake helper to query operations")
+		}
+		select {
+		case opID := <-woken:
+			t.Fatalf("unexpected operationWake(%q) when no operations exist", opID)
+		case <-time.After(25 * time.Millisecond):
+		}
+	})
+
+	t.Run("latest_operation_terminal", func(t *testing.T) {
+		rawToken := tunnel.InstanceTokenPrefix + "terminalop"
+		svc, _, db := newTestTunnelSetup(
+			now,
+			rawToken,
+			sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateRunning),
+			},
+			[]sqlc.Operation{{ID: "op_done", TenantID: "tnt_1", InstanceID: "ins_1", Status: lifecycle.OpStatusSucceeded}},
+		)
+		woken := make(chan string, 1)
+		svc.SetOperationWake(func(_ context.Context, opID string) { woken <- opID })
+
+		if _, _, _, err := svc.RedeemInstance(context.Background(), rawToken, testCertSigner(0x12)); err != nil {
+			t.Fatalf("RedeemInstance: %v", err)
+		}
+		select {
+		case <-db.opQueried:
+		case <-time.After(time.Second):
+			t.Fatal("expected wake helper to query operations")
+		}
+		select {
+		case opID := <-woken:
+			t.Fatalf("unexpected operationWake(%q) for terminal operation", opID)
+		case <-time.After(25 * time.Millisecond):
+		}
+	})
+
+	t.Run("nil_operation_wake", func(t *testing.T) {
+		rawToken := tunnel.InstanceTokenPrefix + "nilwake"
+		svc, _, db := newTestTunnelSetup(
+			now,
+			rawToken,
+			sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateProvisioning),
+			},
+			[]sqlc.Operation{{ID: "op_1", TenantID: "tnt_1", InstanceID: "ins_1", Status: lifecycle.OpStatusRunning}},
+		)
+		if _, _, _, err := svc.RedeemInstance(context.Background(), rawToken, testCertSigner(0x13)); err != nil {
+			t.Fatalf("RedeemInstance with nil operationWake: %v", err)
+		}
+		select {
+		case <-db.opQueried:
+			t.Fatal("must not query operations when operationWake is nil")
+		case <-time.After(25 * time.Millisecond):
+		}
+	})
+}
+
+func TestRedeemInstanceFailureDoesNotWake(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name      string
+		callToken string
+		storedTok sqlc.InstanceTunnelToken
+		instState string
+		signErr   error
+	}{
+		{
+			name:      "invalid_prefix",
+			callToken: "badprefix_token",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			instState: string(domain.StateProvisioning),
+		},
+		{
+			name:      "unknown_token",
+			callToken: tunnel.InstanceTokenPrefix + "does_not_exist",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			instState: string(domain.StateProvisioning),
+		},
+		{
+			name:      "already_used_token",
+			callToken: tunnel.InstanceTokenPrefix + "stored_token",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+				UsedAt:    pgtype.Timestamptz{Time: now.Add(-time.Minute), Valid: true},
+			},
+			instState: string(domain.StateProvisioning),
+		},
+		{
+			name:      "expired_token",
+			callToken: tunnel.InstanceTokenPrefix + "stored_token",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(-time.Second), Valid: true},
+			},
+			instState: string(domain.StateProvisioning),
+		},
+		{
+			name:      "closed_instance",
+			callToken: tunnel.InstanceTokenPrefix + "stored_token",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			instState: string(domain.StateDeleting),
+		},
+		{
+			name:      "signer_error",
+			callToken: tunnel.InstanceTokenPrefix + "stored_token",
+			storedTok: sqlc.InstanceTunnelToken{
+				ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			instState: string(domain.StateProvisioning),
+			signErr:   errors.New("ca unavailable"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			storedRaw := tunnel.InstanceTokenPrefix + "stored_token"
+			svc, _, db := newTestTunnelSetup(
+				now,
+				storedRaw,
+				tc.storedTok,
+				sqlc.GetInstanceTunnelIdentityRow{ID: "ins_1", TenantID: "tnt_1", State: tc.instState},
+				[]sqlc.Operation{{ID: "op_1", TenantID: "tnt_1", InstanceID: "ins_1", Status: lifecycle.OpStatusRunning}},
+			)
+			woken := make(chan string, 1)
+			svc.SetOperationWake(func(_ context.Context, opID string) { woken <- opID })
+
+			signer := testCertSigner(0x22)
+			if tc.signErr != nil {
+				signer = func(string) (*x509.Certificate, error) { return nil, tc.signErr }
+			}
+			_, _, _, err := svc.RedeemInstance(context.Background(), tc.callToken, signer)
+			if err == nil {
+				t.Fatal("expected RedeemInstance to fail")
+			}
+			select {
+			case opID := <-woken:
+				t.Fatalf("failed RedeemInstance must not wake operation %q", opID)
+			case <-db.opQueried:
+				t.Fatal("failed RedeemInstance must not query active operations")
+			case <-time.After(25 * time.Millisecond):
+			}
+		})
+	}
+}
+
+func TestInstanceConnectedWakesActiveOperation(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	rawToken := tunnel.InstanceTokenPrefix + "connected"
+	svc, _, _ := newTestTunnelSetup(
+		now,
+		rawToken,
+		sqlc.InstanceTunnelToken{ID: "itt_1", TenantID: "tnt_1", InstanceID: "ins_1"},
+		sqlc.GetInstanceTunnelIdentityRow{
+			ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateProvisioning), TunnelCertSerial: "deadbeef",
+		},
+		[]sqlc.Operation{{ID: "op_sandbox_1", TenantID: "tnt_1", InstanceID: "ins_1", Status: lifecycle.OpStatusRunning}},
+	)
+	woken := make(chan string, 1)
+	svc.SetOperationWake(func(_ context.Context, opID string) { woken <- opID })
+
+	if err := svc.InstanceConnected(context.Background(), "ins_1", "deadbeef"); err != nil {
+		t.Fatalf("InstanceConnected: %v", err)
+	}
+	select {
+	case got := <-woken:
+		if got != "op_sandbox_1" {
+			t.Fatalf("woken operation = %q, want op_sandbox_1", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for operationWake after InstanceConnected")
+	}
+}

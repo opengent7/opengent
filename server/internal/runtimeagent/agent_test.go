@@ -30,10 +30,12 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 type directRuntime struct {
 	running bool
+	starts  int
 }
 
 func (r *directRuntime) Start(map[string]string, []oginit.File) error {
 	r.running = true
+	r.starts++
 	return nil
 }
 
@@ -118,15 +120,18 @@ func (d directInit) Do(ctx context.Context, req oginit.Request) (*oginit.Respons
 }
 
 type fakeInit struct {
-	mu         sync.Mutex
-	reqs       []oginit.Request
-	running    bool
-	tokens     int
-	staleStart bool
-	ideStarts  int
-	drain      oginit.DrainTracker
-	baseline   json.RawMessage
-	scrubbed   map[string][]string
+	mu           sync.Mutex
+	reqs         []oginit.Request
+	running      bool
+	restarts     int
+	runRestarts  int
+	lastExitCode *int
+	tokens       int
+	staleStart   bool
+	ideStarts    int
+	drain        oginit.DrainTracker
+	baseline     json.RawMessage
+	scrubbed     map[string][]string
 }
 
 func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, error) {
@@ -164,7 +169,18 @@ func (f *fakeInit) Do(_ context.Context, req oginit.Request) (*oginit.Response, 
 	case oginit.OpSelfCheck:
 		return &oginit.Response{OK: true, Checks: []oginit.Check{{Name: "t3", Status: "pass", Detail: "1.0.0"}}}, nil
 	case oginit.OpStatus:
-		return &oginit.Response{OK: true, Status: &oginit.Status{RuntimeRunning: f.running, RunOpID: f.drain.RunOpID()}}, nil
+		var code *int
+		if f.lastExitCode != nil {
+			v := *f.lastExitCode
+			code = &v
+		}
+		return &oginit.Response{OK: true, Status: &oginit.Status{
+			RuntimeRunning: f.running,
+			Restarts:       f.restarts,
+			RunRestarts:    f.runRestarts,
+			LastExitCode:   code,
+			RunOpID:        f.drain.RunOpID(),
+		}}, nil
 	case oginit.OpSyncModels:
 		if len(req.CapabilityBaseline) > 0 {
 			f.baseline = append(json.RawMessage(nil), req.CapabilityBaseline...)
@@ -221,7 +237,7 @@ func TestCapabilityFailureDoesNotBlockReadyAndHotSyncRecovers(t *testing.T) {
 	}
 	recorder := httptest.NewRecorder()
 	agent.putConfig(recorder, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
-	if recorder.Code != http.StatusNoContent || !runtime.running {
+	if recorder.Code != http.StatusOK || !runtime.running {
 		t.Fatalf("capability failure blocked startup: status=%d body=%s running=%v", recorder.Code, recorder.Body.String(), runtime.running)
 	}
 	recorder = httptest.NewRecorder()
@@ -286,7 +302,24 @@ func start(t *testing.T) *harness {
 			if err != nil {
 				return
 			}
-			go func() { _, _ = io.Copy(c, c); _ = c.Close() }()
+			go func() {
+				defer func() { _ = c.Close() }()
+				buf := make([]byte, 256)
+				n, err := c.Read(buf)
+				if n > 0 {
+					if bytes.HasPrefix(buf[:n], []byte("GET ")) {
+						_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+						return
+					}
+					if _, werr := c.Write(buf[:n]); werr != nil {
+						return
+					}
+				}
+				if err != nil {
+					return
+				}
+				_, _ = io.Copy(c, c)
+			}()
 		}
 	}()
 	h := &harness{ca: ca, init: &fakeInit{}}
@@ -387,7 +420,7 @@ func TestControlAPI(t *testing.T) {
 		t.Fatalf("node pairing: %d", code)
 	}
 
-	if code := do(t, platform, http.MethodPut, base+"/v1/config", body); code != http.StatusNoContent {
+	if code := do(t, platform, http.MethodPut, base+"/v1/config", body); code != http.StatusOK {
 		t.Fatalf("platform put config: %d", code)
 	}
 	h.init.mu.Lock()
@@ -496,7 +529,10 @@ func TestReadinessWaitsForT3ToServe(t *testing.T) {
 		{"serving", http.StatusOK, true},
 		{"redirect", http.StatusFound, true},
 		{"trimmed static client (non-static route 404)", http.StatusNotFound, true},
+		{"internal server error", http.StatusInternalServerError, false},
+		{"bad gateway", http.StatusBadGateway, false},
 		{"listening before handlers attach", http.StatusServiceUnavailable, false},
+		{"gateway timeout", http.StatusGatewayTimeout, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -509,6 +545,220 @@ func TestReadinessWaitsForT3ToServe(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReadinessRejectsMalformedAndEmptyResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		response string
+	}{
+		{name: "empty response", response: ""},
+		{name: "single token", response: "MALFORMED\r\n"},
+		{name: "non-HTTP prefix", response: "GET /.well-known/t3/desktop-readiness HTTP/1.1\r\n"},
+		{name: "invalid HTTP version", response: "HTTP/invalid 200 OK\r\n"},
+		{name: "informational 100", response: "HTTP/1.1 100 Continue\r\n\r\n"},
+		{name: "non-numeric status", response: "HTTP/1.1 abc OK\r\n"},
+		{name: "signed 3-char status", response: "HTTP/1.1 +20 OK\r\n"},
+		{name: "four-digit status", response: "HTTP/1.1 0200 OK\r\n"},
+		{name: "incomplete line without newline", response: "HTTP/1.1 200 OK"},
+		{name: "raw 500", response: "HTTP/1.1 500 Internal Server Error\r\n\r\n"},
+		{name: "raw 502", response: "HTTP/1.1 502 Bad Gateway\r\n\r\n"},
+		{name: "raw 503", response: "HTTP/1.1 503 Service Unavailable\r\n\r\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lis, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = lis.Close() }()
+			go func() {
+				c, err := lis.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = c.Close() }()
+				// Read request headers briefly before replying.
+				buf := make([]byte, 256)
+				_, _ = c.Read(buf)
+				if tc.response != "" {
+					_, _ = io.WriteString(c, tc.response)
+				}
+			}()
+			a := &Agent{cfg: Config{RuntimeAddr: lis.Addr().String(), Logger: quiet}}
+			if a.runtimeAnswers() {
+				t.Fatalf("runtimeAnswers() = true for %q, want false", tc.response)
+			}
+		})
+	}
+}
+
+func TestStatusPropagatesRunRestartsAndLastExitCode(t *testing.T) {
+	exitCode := 76
+	init := &fakeInit{
+		running:      false,
+		restarts:     4,
+		runRestarts:  2,
+		lastExitCode: &exitCode,
+	}
+	a := &Agent{cfg: Config{Init: init, Version: "test", Logger: quiet}}
+	rec := httptest.NewRecorder()
+	a.status(rec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got StatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Restarts != 4 || got.RunRestarts != 2 || got.LastExitCode == nil || *got.LastExitCode != 76 {
+		t.Fatalf("unexpected status response: %+v", got)
+	}
+}
+
+type timedInit struct {
+	fakeInit
+	timings *oginit.ConfigureTimings
+}
+
+func (t *timedInit) Do(ctx context.Context, req oginit.Request) (*oginit.Response, error) {
+	if req.Op == oginit.OpInstallCLI {
+		time.Sleep(5 * time.Millisecond)
+		return &oginit.Response{OK: true}, nil
+	}
+	resp, err := t.fakeInit.Do(ctx, req)
+	if req.Op == oginit.OpStartRuntime && resp != nil && t.timings != nil {
+		cp := *t.timings
+		resp.Timings = &cp
+	}
+	return resp, err
+}
+
+func TestPutConfigReturnsMergedConfigureTimings(t *testing.T) {
+	ms := func(v int64) *int64 { return &v }
+	init := &timedInit{
+		timings: &oginit.ConfigureTimings{
+			ScrubMS:        ms(3),
+			FilesSecretsMS: ms(7),
+			CapSyncMS:      ms(11),
+			StartRuntimeMS: ms(13),
+			TotalMS:        ms(34),
+		},
+	}
+	a := &Agent{cfg: Config{Init: init, Version: "test", Logger: quiet}}
+	body, err := json.Marshal(ConfigRequest{Env: map[string]string{"FOO": "bar"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var res SyncResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Timings == nil {
+		t.Fatalf("expected Timings in SyncResult, got %+v", res)
+	}
+	if res.Timings.ScrubMS == nil || *res.Timings.ScrubMS != 3 ||
+		res.Timings.FilesSecretsMS == nil || *res.Timings.FilesSecretsMS != 7 ||
+		res.Timings.CapSyncMS == nil || *res.Timings.CapSyncMS != 11 ||
+		res.Timings.StartRuntimeMS == nil || *res.Timings.StartRuntimeMS != 13 {
+		t.Fatalf("oginit timings not merged: %+v", res.Timings)
+	}
+	if res.Timings.CLIOverrideMS == nil || *res.Timings.CLIOverrideMS < 1 || res.Timings.TotalMS == nil || *res.Timings.TotalMS < *res.Timings.CLIOverrideMS {
+		t.Fatalf("runtimeagent timings not measured: %+v", res.Timings)
+	}
+}
+
+func TestPutConfigSameRunAdoptWhenAppliedNilAndFallbackPreservesReceipts(t *testing.T) {
+	t.Run("cold-start retry adopts warm og-init state even when a.applied is nil", func(t *testing.T) {
+		t3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer t3.Close()
+		rt := &directRuntime{}
+		capAgent := &directCapabilityAgent{removed: []string{"codex mcp personal"}}
+		initSrv := &oginit.Server{Runtime: rt, Agent: capAgent, Logger: quiet}
+		init := directInit{server: initSrv}
+
+		// Simulate Attempt 1: og-init finished OpStartRuntime (removing capability & setting RunOpID),
+		// but runtime-agent never populated a.applied (e.g. request timed out or runtime-agent restarted).
+		firstAgent := &Agent{cfg: Config{Init: init, RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"), Logger: quiet}}
+		body, _ := json.Marshal(ConfigRequest{
+			RunOpID:      "op_same_1",
+			Env:          map[string]string{"FOO": "bar"},
+			Capabilities: &Capabilities{Revision: 1, ManagedOnly: true},
+		})
+		rec1 := httptest.NewRecorder()
+		firstAgent.putConfig(rec1, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+		if rec1.Code != http.StatusOK || rt.starts != 1 {
+			t.Fatalf("attempt 1: code=%d starts=%d body=%s", rec1.Code, rt.starts, rec1.Body.String())
+		}
+
+		// Simulate Attempt 2 on a fresh Agent (a.applied == nil) with AllowWarm=true and matching RunOpID.
+		capAgent.removed = nil
+		freshAgent := &Agent{cfg: Config{Init: init, RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"), Logger: quiet}}
+		body2, _ := json.Marshal(ConfigRequest{
+			RunOpID:      "op_same_1",
+			AllowWarm:    true,
+			Env:          map[string]string{"FOO": "bar"},
+			Capabilities: &Capabilities{Revision: 1, ManagedOnly: true},
+		})
+		rec2 := httptest.NewRecorder()
+		freshAgent.putConfig(rec2, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body2)))
+		if rec2.Code != http.StatusOK || rt.starts != 1 {
+			t.Fatalf("attempt 2 must warm-adopt without restarting T3: code=%d starts=%d body=%s", rec2.Code, rt.starts, rec2.Body.String())
+		}
+		var res2 SyncResult
+		if err := json.Unmarshal(rec2.Body.Bytes(), &res2); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(res2.Removed, []string{"codex mcp personal"}) {
+			t.Fatalf("attempt 2 lost removed audit receipts: %+v", res2.Removed)
+		}
+	})
+
+	t.Run("warm readiness failure cold-fallback preserves receipts", func(t *testing.T) {
+		// Unreachable RuntimeAddr forces verifyAndUndrainWarmRuntime to fail and fall back to cold restart.
+		rt := &directRuntime{}
+		capAgent := &directCapabilityAgent{removed: []string{"claude-code skill personal"}}
+		initSrv := &oginit.Server{Runtime: rt, Agent: capAgent, Logger: quiet}
+		init := directInit{server: initSrv}
+		a := &Agent{cfg: Config{Init: init, RuntimeAddr: "127.0.0.1:1", Logger: quiet}}
+
+		body1, _ := json.Marshal(ConfigRequest{
+			RunOpID:      "op_fallback_1",
+			Env:          map[string]string{"FOO": "bar"},
+			Capabilities: &Capabilities{Revision: 1, ManagedOnly: true},
+		})
+		rec1 := httptest.NewRecorder()
+		a.putConfig(rec1, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body1)))
+		if rec1.Code != http.StatusOK || rt.starts != 1 {
+			t.Fatalf("attempt 1: code=%d starts=%d", rec1.Code, rt.starts)
+		}
+
+		capAgent.removed = nil
+		body2, _ := json.Marshal(ConfigRequest{
+			RunOpID:      "op_fallback_1",
+			AllowWarm:    true,
+			Env:          map[string]string{"FOO": "bar"},
+			Capabilities: &Capabilities{Revision: 1, ManagedOnly: true},
+		})
+		rec2 := httptest.NewRecorder()
+		a.putConfig(rec2, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body2)))
+		if rec2.Code != http.StatusOK || rt.starts != 2 {
+			t.Fatalf("warm fallback must cold-restart T3: code=%d starts=%d body=%s", rec2.Code, rt.starts, rec2.Body.String())
+		}
+		var res2 SyncResult
+		if err := json.Unmarshal(rec2.Body.Bytes(), &res2); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(res2.Removed, []string{"claude-code skill personal"}) {
+			t.Fatalf("cold fallback lost removed audit receipts: %+v", res2.Removed)
+		}
+	})
 }
 
 func TestManagedOnlyCapabilityResultsReachControlPlane(t *testing.T) {

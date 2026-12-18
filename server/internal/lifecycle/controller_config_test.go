@@ -131,8 +131,13 @@ func TestConfigForAddsEnvironmentIDFile(t *testing.T) {
 }
 
 func TestStartupPollIntervalAdaptsToPhaseAge(t *testing.T) {
-	now := timeNow()
-	c := NewController(Options{PollInterval: time.Second})
+	origNow := timeNow
+	t.Cleanup(func() { timeNow = origNow })
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	timeNow = func() time.Time { return now }
+
+	identity := func(d time.Duration) time.Duration { return d }
+	c := NewController(Options{PollInterval: time.Second, PollJitter: identity})
 	if got := c.startupPollInterval(sqlc.Operation{}); got != fastStartupPollInterval {
 		t.Fatalf("unset phase start = %v, want %v", got, fastStartupPollInterval)
 	}
@@ -144,13 +149,79 @@ func TestStartupPollIntervalAdaptsToPhaseAge(t *testing.T) {
 	if got := c.startupPollInterval(sqlc.Operation{
 		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-fastStartupPollWindow - 5*time.Second), Valid: true},
 	}); got != time.Second {
-		t.Fatalf("aged phase = %v, want %v", got, time.Second)
+		t.Fatalf("tail phase 35s = %v, want %v", got, time.Second)
+	}
+	if got := c.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-65 * time.Second), Valid: true},
+	}); got != 2*time.Second {
+		t.Fatalf("tail phase 65s = %v, want 2s", got)
+	}
+	if got := c.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-95 * time.Second), Valid: true},
+	}); got != 4*time.Second {
+		t.Fatalf("tail phase 95s = %v, want 4s", got)
+	}
+	if got := c.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-150 * time.Second), Valid: true},
+	}); got != tailStartupPollCap {
+		t.Fatalf("tail phase 150s = %v, want cap %v", got, tailStartupPollCap)
 	}
 
-	fastTestController := NewController(Options{PollInterval: 50 * time.Millisecond})
-	if got := fastTestController.startupPollInterval(sqlc.Operation{
-		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Second), Valid: true},
-	}); got != 50*time.Millisecond {
-		t.Fatalf("smaller configured PollInterval = %v, want 50ms", got)
+	// Larger configured PollInterval (> 5s) must never shrink below PollInterval in the tail.
+	slowCtrl := NewController(Options{PollInterval: 10 * time.Second, PollJitter: identity})
+	if got := slowCtrl.startupPollInterval(sqlc.Operation{
+		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-150 * time.Second), Valid: true},
+	}); got != 10*time.Second {
+		t.Fatalf("slow PollInterval tail = %v, want 10s", got)
+	}
+
+	// Tiny test PollInterval (< 50ms) skips default jitter so fast unit tests remain deterministic.
+	tinyCtrl := NewController(Options{PollInterval: 25 * time.Millisecond})
+	for range 20 {
+		if got := tinyCtrl.startupPollInterval(sqlc.Operation{
+			PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Second), Valid: true},
+		}); got != 25*time.Millisecond {
+			t.Fatalf("tiny PollInterval = %v, want exact 25ms without jitter", got)
+		}
+	}
+
+	// Default jitter for PollInterval >= 50ms stays strictly within ±25% and varies across samples.
+	jitterCtrl := NewController(Options{PollInterval: time.Second})
+	for _, tc := range []struct {
+		name string
+		op   sqlc.Operation
+		base time.Duration
+	}{
+		{
+			name: "fast window",
+			op:   sqlc.Operation{PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Second), Valid: true}},
+			base: fastStartupPollInterval,
+		},
+		{
+			name: "tail initial",
+			op:   sqlc.Operation{PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-35 * time.Second), Valid: true}},
+			base: time.Second,
+		},
+		{
+			name: "tail capped",
+			op:   sqlc.Operation{PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-180 * time.Second), Valid: true}},
+			base: tailStartupPollCap,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			minWant := tc.base - tc.base/4
+			maxWant := tc.base + tc.base/4
+			seen := make(map[time.Duration]struct{})
+			for range 100 {
+				got := jitterCtrl.startupPollInterval(tc.op)
+				if got < minWant || got > maxWant {
+					t.Fatalf("startupPollInterval() = %v, want within [%v, %v]", got, minWant, maxWant)
+				}
+				seen[got] = struct{}{}
+			}
+			if len(seen) < 2 {
+				t.Fatalf("jitter produced constant interval %v across 100 samples", tc.base)
+			}
+		})
 	}
 }

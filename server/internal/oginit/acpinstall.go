@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/egress"
@@ -207,17 +208,39 @@ func receiptFor(in ACPInstall) acpReceiptFile {
 	return r
 }
 
+const maxConcurrentACPInstalls = 4
+
 func (i *ACPInstaller) InstallAll(ctx context.Context, in []ACPInstall) []ACPInstallResult {
-	out := make([]ACPInstallResult, 0, len(in))
-	for _, a := range in {
-		cached, err := i.Install(ctx, a)
-		r := ACPInstallResult{Key: a.Key, Version: a.Version, OK: err == nil, Cached: cached}
-		if err != nil {
-			r.Error = shortError(err)
+	out := make([]ACPInstallResult, len(in))
+	if len(in) <= 1 {
+		for idx, a := range in {
+			out[idx] = i.installOne(ctx, a)
 		}
-		out = append(out, r)
+		return out
 	}
+	sem := make(chan struct{}, maxConcurrentACPInstalls)
+	var wg sync.WaitGroup
+	for idx, a := range in {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(idx int, a ACPInstall) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			out[idx] = i.installOne(ctx, a)
+		}(idx, a)
+	}
+	wg.Wait()
 	return out
+}
+
+func (i *ACPInstaller) installOne(ctx context.Context, a ACPInstall) ACPInstallResult {
+	cached, err := i.Install(ctx, a)
+	r := ACPInstallResult{Key: a.Key, Version: a.Version, OK: err == nil, Cached: cached}
+	if err != nil {
+		// 升级下载瞬时失败时保留当前可用的覆盖版本（不删除已有 current），仅对已移出期望列表的条目执行清理（D-131 Y2）。
+		r.Error = shortError(err)
+	}
+	return r
 }
 
 func shortError(err error) string {
@@ -812,17 +835,7 @@ func (i *ACPInstaller) SyncAll(ctx context.Context, in []ACPInstall, sync bool) 
 			}
 		}
 	}
-	out := make([]ACPInstallResult, 0, len(in))
-	for _, a := range in {
-		cached, err := i.Install(ctx, a)
-		r := ACPInstallResult{Key: a.Key, Version: a.Version, OK: err == nil, Cached: cached}
-		if err != nil {
-			// 升级下载瞬时失败时保留当前可用的覆盖版本（不删除已有 current），仅对已移出期望列表的条目执行清理（D-131 Y2）。
-			r.Error = shortError(err)
-		}
-		out = append(out, r)
-	}
-	return out
+	return i.InstallAll(ctx, in)
 }
 
 func InstallCLIFromStdin(ctx context.Context, home string) error {

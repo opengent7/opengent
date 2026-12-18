@@ -167,6 +167,21 @@ type File struct {
 	ModelLists map[string][]string `json:"model_lists,omitempty"`
 }
 
+type ConfigureTimings struct {
+	ACPInstallMS   *int64 `json:"acp_install_ms,omitempty"`
+	CLIOverrideMS  *int64 `json:"cli_override_ms,omitempty"`
+	ScrubMS        *int64 `json:"scrub_ms,omitempty"`
+	FilesSecretsMS *int64 `json:"files_secrets_ms,omitempty"`
+	CapSyncMS      *int64 `json:"cap_sync_ms,omitempty"`
+	StartRuntimeMS *int64 `json:"start_runtime_ms,omitempty"`
+	TotalMS        *int64 `json:"total_ms,omitempty"`
+}
+
+func MSPtr(d time.Duration) *int64 {
+	v := max(d.Milliseconds(), 0)
+	return &v
+}
+
 type Response struct {
 	OK                    bool               `json:"ok"`
 	Error                 string             `json:"error,omitempty"`
@@ -189,6 +204,7 @@ type Response struct {
 	CapabilityBaseline    json.RawMessage    `json:"capability_baseline,omitempty"`
 	Warm                  bool               `json:"warm,omitempty"`
 	Verify                *VerifyResult      `json:"verify,omitempty"`
+	Timings               *ConfigureTimings  `json:"timings,omitempty"`
 }
 
 type LogTail struct {
@@ -215,6 +231,8 @@ type Status struct {
 	RestoreProtocol string `json:"restore_protocol,omitempty"`
 	RuntimeRunning  bool   `json:"runtime_running"`
 	Restarts        int    `json:"restarts"`
+	RunRestarts     int    `json:"run_restarts,omitempty"`
+	LastExitCode    *int   `json:"last_exit_code,omitempty"`
 	RunOpID         string `json:"run_op_id,omitempty"`
 	ManagedPolicy   bool   `json:"managed_policy,omitempty"`
 }

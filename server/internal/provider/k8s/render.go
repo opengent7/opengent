@@ -356,8 +356,9 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 		corev1.VolumeMount{Name: "secrets", MountPath: "/run/opengent/secrets"},
 	)
 	container := corev1.Container{
-		Name:  "runtime",
-		Image: s.Image,
+		Name:            "runtime",
+		Image:           s.Image,
+		ImagePullPolicy: corev1.PullIfNotPresent,
 		Ports: []corev1.ContainerPort{
 			{Name: "forward", ContainerPort: ForwardPort, Protocol: corev1.ProtocolTCP},
 			{Name: "control", ContainerPort: ControlPort, Protocol: corev1.ProtocolTCP},
@@ -387,8 +388,9 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 		initMem = mem.DeepCopy()
 	}
 	prepInit := corev1.Container{
-		Name:  "prepare-runtime-dirs",
-		Image: s.Image,
+		Name:            "prepare-runtime-dirs",
+		Image:           s.Image,
+		ImagePullPolicy: corev1.PullIfNotPresent,
 		Command: []string{
 			"/bin/sh", "-c",
 			"chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime && " +

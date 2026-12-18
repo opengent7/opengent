@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -1031,7 +1034,66 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 	return out, err
 }
 
-const sandboxPrepareTimeout = 30 * time.Minute
+const (
+	sandboxPrepareTimeout            = 30 * time.Minute
+	sandboxPublishPrepareConcurrency = 4
+	sandboxPublishPrepareMaxTargets  = 64
+	sandboxPublishTenantBatch        = 200
+)
+
+type sandboxPrepareKey struct {
+	svc       *TargetService
+	tenantID  string
+	targetID  string
+	imageRef  string
+	cpuMillis int64
+	memBytes  int64
+	diskBytes int64
+}
+
+var (
+	sandboxPrepareFlightMu sync.Mutex
+	sandboxPrepareInFlight = map[sandboxPrepareKey]struct{}{}
+)
+
+func (s *TargetService) acquireSandboxPrepareFlight(tenantID, targetID, imageRef string, res provider.Resources) (func(), bool) {
+	key := sandboxPrepareKey{
+		svc:       s,
+		tenantID:  tenantID,
+		targetID:  targetID,
+		imageRef:  imageRef,
+		cpuMillis: res.CPUMillis,
+		memBytes:  res.MemoryBytes,
+		diskBytes: res.DiskBytes,
+	}
+	sandboxPrepareFlightMu.Lock()
+	if _, exists := sandboxPrepareInFlight[key]; exists {
+		sandboxPrepareFlightMu.Unlock()
+		return nil, false
+	}
+	sandboxPrepareInFlight[key] = struct{}{}
+	sandboxPrepareFlightMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			sandboxPrepareFlightMu.Lock()
+			delete(sandboxPrepareInFlight, key)
+			sandboxPrepareFlightMu.Unlock()
+		})
+	}, true
+}
+
+func (s *TargetService) prepareSandboxTemplateOnce(ctx context.Context, p sandbox.TemplatePreparer, t sandbox.Target, image string, res provider.Resources) error {
+	if strings.TrimSpace(image) == "" {
+		return nil
+	}
+	release, acquired := s.acquireSandboxPrepareFlight(t.TenantID, t.ID, image, res)
+	if !acquired {
+		return nil
+	}
+	defer release()
+	return p.Prepare(ctx, t, image, res)
+}
 
 func (s *TargetService) prepareSandboxTemplate(ctx context.Context, targetID string) {
 	sc, ok := tenant.FromContext(ctx)
@@ -1077,7 +1139,350 @@ func (s *TargetService) PrepareSandboxTemplate(ctx context.Context, tenantID, ta
 	if err != nil {
 		return err
 	}
-	return p.Prepare(ctx, t, image, res)
+	if err := s.prepareSandboxTemplateOnce(ctx, p, t, image, res); err != nil {
+		return sandbox.RedactError(err, t.APIKey)
+	}
+	return nil
+}
+
+type sandboxPrewarmTarget struct {
+	tenantID string
+	targetID string
+}
+
+func (s *TargetService) canPrepareDefaultRuntime(rv sqlc.RuntimeVersion) bool {
+	if s == nil || s.store == nil || s.box == nil || !s.box.Configured() {
+		return false
+	}
+	if strings.TrimSpace(rv.ImageRef) == "" || rv.Status != domain.RuntimePublished || !rv.IsDefault {
+		return false
+	}
+	for _, d := range s.sandboxDrivers {
+		if _, ok := d.(sandbox.TemplatePreparer); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *TargetService) hasOfferedTemplatePreparer(offering domain.SandboxDriverSettings) bool {
+	for name, d := range s.sandboxDrivers {
+		if !offering.Offered(name) {
+			continue
+		}
+		if _, ok := d.(sandbox.TemplatePreparer); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// PrepareDefaultRuntimeTemplates 在 Runtime 版本成为平台默认版本且部署显式开启 lifecycle.prewarm_sandbox_templates 时，
+// 异步预热活跃租户就绪沙箱目标的默认规格模板（遵循 D-151：仅预热模板，绝不预建成员实例）。
+func (s *TargetService) PrepareDefaultRuntimeTemplates(ctx context.Context, rv sqlc.RuntimeVersion) {
+	if !s.canPrepareDefaultRuntime(rv) {
+		return
+	}
+	bgCtx := context.WithoutCancel(ctx)
+	go func() {
+		s.prepareDefaultRuntimeTemplates(bgCtx, rv)
+	}()
+}
+
+func (s *TargetService) prepareDefaultRuntimeTemplates(ctx context.Context, rv sqlc.RuntimeVersion) int {
+	if !s.canPrepareDefaultRuntime(rv) {
+		return 0
+	}
+	targets := s.loadDefaultRuntimePrepareTargets(ctx, rv)
+	if len(targets) == 0 {
+		return 0
+	}
+	sem := make(chan struct{}, sandboxPublishPrepareConcurrency)
+	var (
+		wg       sync.WaitGroup
+		prepared atomic.Int64
+		budget   atomic.Int64
+	)
+	budget.Store(sandboxPublishPrepareMaxTargets)
+loop:
+	for _, ref := range targets {
+		if budget.Load() <= 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			break loop
+		case sem <- struct{}{}:
+		}
+		if budget.Load() <= 0 {
+			<-sem
+			break
+		}
+		wg.Add(1)
+		go func(ref sandboxPrewarmTarget) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if s.runDefaultRuntimeTemplatePrepare(ctx, rv, ref, &budget) {
+				prepared.Add(1)
+			}
+		}(ref)
+	}
+	wg.Wait()
+	count := int(prepared.Load())
+	if count > 0 {
+		s.log().InfoContext(ctx, "prepared sandbox templates for default runtime",
+			"runtime_version_id", rv.ID, "image_ref", rv.ImageRef, "prepared", count, "candidates", len(targets))
+	}
+	return count
+}
+
+// 仅加载随机公平抽样后的 (tenantID, targetID) 标识，不提前缓存凭据密文或目标配置；每个 worker 获取并发槽后实时复验状态再解密。
+func (s *TargetService) loadDefaultRuntimePrepareTargets(ctx context.Context, rv sqlc.RuntimeVersion) []sandboxPrewarmTarget {
+	var (
+		offering        domain.SandboxDriverSettings
+		targetsByTenant map[string][]string
+		activeTenants   []string
+	)
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		rawSettings, err := q.GetSandboxDriverSettings(ctx)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("load sandbox driver settings: %w", err)
+		}
+		if err == nil {
+			offering = domain.ParseSandboxDriverSettings(rawSettings)
+		}
+		if !s.hasOfferedTemplatePreparer(offering) {
+			return nil
+		}
+		rows, err := q.ListPlatformTargetHealthRows(ctx)
+		if err != nil {
+			return fmt.Errorf("list platform target health rows: %w", err)
+		}
+		targetsByTenant = make(map[string][]string)
+		for _, row := range rows {
+			if row.Type != "sandbox" || !row.HasSandboxCfg || row.TenantID == "" || row.TenantID == ids.PoolTenant {
+				continue
+			}
+			if domain.SandboxTargetStatus(row.SandboxKeyLast4 != "", row.SandboxHealthy) != domain.TargetReady {
+				continue
+			}
+			targetsByTenant[row.TenantID] = append(targetsByTenant[row.TenantID], row.ID)
+		}
+		if len(targetsByTenant) == 0 {
+			return nil
+		}
+		tenantIDs := make([]string, 0, len(targetsByTenant))
+		for tenantID := range targetsByTenant {
+			tenantIDs = append(tenantIDs, tenantID)
+		}
+		slices.Sort(tenantIDs)
+		activeSet := make(map[string]struct{}, len(tenantIDs))
+		for start := 0; start < len(tenantIDs); start += sandboxPublishTenantBatch {
+			end := min(start+sandboxPublishTenantBatch, len(tenantIDs))
+			batch := tenantIDs[start:end]
+			tenants, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
+				Status:    text(domain.TenantActive),
+				Ids:       batch,
+				PageLimit: sandboxPublishTenantBatch,
+			})
+			if err != nil {
+				return fmt.Errorf("list active tenants for sandbox template preparation: %w", err)
+			}
+			for _, tn := range tenants {
+				if tn.Status == domain.TenantActive {
+					activeSet[tn.ID] = struct{}{}
+				}
+			}
+		}
+		for _, tenantID := range tenantIDs {
+			if _, ok := activeSet[tenantID]; ok {
+				slices.Sort(targetsByTenant[tenantID])
+				targetsByTenant[tenantID] = slices.Compact(targetsByTenant[tenantID])
+				activeTenants = append(activeTenants, tenantID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.log().WarnContext(ctx, "discover sandbox targets for default runtime template preparation",
+			"runtime_version_id", rv.ID, "image_ref", rv.ImageRef, "error", err)
+		return nil
+	}
+	if len(activeTenants) == 0 {
+		return nil
+	}
+	// 随机打乱租户与目标顺序后按轮询收集，避免按字典序固定截断导致尾部租户长期饥饿。
+	rand.Shuffle(len(activeTenants), func(i, j int) { activeTenants[i], activeTenants[j] = activeTenants[j], activeTenants[i] }) //nolint:gosec // 非安全场景，仅用于公平抽样避免租户饥饿
+	total := 0
+	for _, tenantID := range activeTenants {
+		ids := targetsByTenant[tenantID]
+		rand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] }) //nolint:gosec // 非安全场景，仅用于公平抽样避免目标饥饿
+		total += len(ids)
+	}
+	out := make([]sandboxPrewarmTarget, 0, total)
+	for round := 0; len(out) < total; round++ {
+		progressed := false
+		for _, tenantID := range activeTenants {
+			ids := targetsByTenant[tenantID]
+			if round >= len(ids) {
+				continue
+			}
+			progressed = true
+			out = append(out, sandboxPrewarmTarget{tenantID: tenantID, targetID: ids[round]})
+		}
+		if !progressed {
+			break
+		}
+	}
+	return out
+}
+
+func (s *TargetService) runDefaultRuntimeTemplatePrepare(ctx context.Context, rv sqlc.RuntimeVersion, ref sandboxPrewarmTarget, budget *atomic.Int64) bool {
+	var (
+		offering domain.SandboxDriverSettings
+		liveOK   bool
+	)
+	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		curRV, err := q.GetDefaultRuntimeVersion(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("reload default runtime version: %w", err)
+		}
+		if curRV.ID != rv.ID || curRV.Status != domain.RuntimePublished || !curRV.IsDefault || curRV.ImageRef != rv.ImageRef {
+			return nil
+		}
+		rawSettings, err := q.GetSandboxDriverSettings(ctx)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("load sandbox driver settings: %w", err)
+		}
+		if err == nil {
+			offering = domain.ParseSandboxDriverSettings(rawSettings)
+		}
+		tenants, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
+			Status:    text(domain.TenantActive),
+			Ids:       []string{ref.tenantID},
+			PageLimit: 1,
+		})
+		if err != nil {
+			return fmt.Errorf("check active tenant: %w", err)
+		}
+		for _, tn := range tenants {
+			if tn.ID == ref.tenantID && tn.Status == domain.TenantActive {
+				liveOK = true
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.log().WarnContext(ctx, "verify live state before default runtime template preparation",
+			"runtime_version_id", rv.ID, "tenant_id", ref.tenantID, "target_id", ref.targetID, "error", err)
+		return false
+	}
+	if !liveOK {
+		return false
+	}
+
+	var (
+		cfg      sqlc.TargetSandboxConfig
+		preparer sandbox.TemplatePreparer
+		res      provider.Resources
+		eligible bool
+	)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: ref.tenantID}, func(q *sqlc.Queries) error {
+		got, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
+			TenantID: ref.tenantID,
+			TargetID: ref.targetID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("load target sandbox config: %w", err)
+		}
+		if len(got.CredentialEnc) == 0 || domain.SandboxTargetStatus(true, got.Healthy) != domain.TargetReady {
+			return nil
+		}
+		if !offering.Offered(got.Driver) {
+			return nil
+		}
+		p, ok := s.sandboxDrivers[got.Driver].(sandbox.TemplatePreparer)
+		if !ok {
+			return nil
+		}
+		if err := seedInstanceClasses(ctx, q, ref.tenantID); err != nil {
+			return fmt.Errorf("seed instance classes: %w", err)
+		}
+		cls, err := q.GetDefaultInstanceClass(ctx, ref.tenantID)
+		if err != nil {
+			return fmt.Errorf("default instance class: %w", err)
+		}
+		cfg, preparer = got, p
+		res = provider.Resources{CPUMillis: cls.CpuMillis, MemoryBytes: cls.MemoryBytes, DiskBytes: cls.DiskBytes}
+		eligible = true
+		return nil
+	})
+	if err != nil {
+		s.log().WarnContext(ctx, "load tenant sandbox target for default runtime template preparation",
+			"runtime_version_id", rv.ID, "tenant_id", ref.tenantID, "target_id", ref.targetID, "error", err)
+		return false
+	}
+	if !eligible {
+		return false
+	}
+
+	release, acquired := s.acquireSandboxPrepareFlight(cfg.TenantID, cfg.TargetID, rv.ImageRef, res)
+	if !acquired {
+		return false
+	}
+	defer release()
+	if budget != nil && budget.Add(-1) < 0 {
+		return false
+	}
+
+	key, err := s.box.Open(cfg.CredentialEnc, sandboxCredentialPurpose(cfg.TenantID, cfg.TargetID))
+	if err != nil {
+		s.log().WarnContext(ctx, "decrypt sandbox credential for default runtime template preparation",
+			"runtime_version_id", rv.ID, "tenant_id", cfg.TenantID, "target_id", cfg.TargetID, "driver", cfg.Driver, "error", err)
+		return false
+	}
+	t := sandboxConfigTarget(cfg, string(key))
+	clear(key)
+
+	tctx, cancel := context.WithTimeout(ctx, sandboxPrepareTimeout)
+	defer cancel()
+	prepErr := preparer.Prepare(tctx, t, rv.ImageRef, res)
+	outcome := "succeeded"
+	auditResult := audit.ResultSuccess
+	if prepErr != nil {
+		outcome = "failed"
+		auditResult = audit.ResultFailure
+		prepErr = sandbox.RedactError(prepErr, t.APIKey)
+		s.log().WarnContext(ctx, "prepare sandbox template for default runtime",
+			"runtime_version_id", rv.ID, "tenant_id", cfg.TenantID, "target_id", cfg.TargetID,
+			"driver", cfg.Driver, "image_ref", rv.ImageRef, "error", prepErr)
+	}
+	if s.audit != nil {
+		if aerr := s.store.WithScope(ctx, store.Scope{TenantID: cfg.TenantID}, func(q *sqlc.Queries) error {
+			return s.audit.Record(ctx, q, audit.Entry{
+				TenantID: cfg.TenantID, ActorType: audit.ActorSystem, ActorID: "runtime-prewarm",
+				Action: "prewarmSandboxTemplate", ResourceType: "target", ResourceID: cfg.TargetID,
+				Result: auditResult,
+				Params: map[string]any{
+					"runtime_version_id": rv.ID,
+					"image_ref":          rv.ImageRef,
+					"driver":             cfg.Driver,
+					"outcome":            outcome,
+				},
+			})
+		}); aerr != nil {
+			s.log().WarnContext(ctx, "audit sandbox template prewarm",
+				"runtime_version_id", rv.ID, "tenant_id", cfg.TenantID, "target_id", cfg.TargetID, "error", aerr)
+		}
+	}
+	return prepErr == nil
 }
 
 func (s *TargetService) RecordSandboxTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
@@ -1114,7 +1519,9 @@ func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID st
 	if err != nil {
 		return sandbox.Target{}, fmt.Errorf("decrypt sandbox credential of %s: %w", targetID, err)
 	}
-	return sandboxConfigTarget(cfg, string(key)), nil
+	out := sandboxConfigTarget(cfg, string(key))
+	clear(key)
+	return out, nil
 }
 
 const sandboxTemplateCleanupRetry = 24 * time.Hour

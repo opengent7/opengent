@@ -1164,6 +1164,77 @@ func (c *Controller) auditScrubbedSubscriptions(ctx context.Context, inst sqlc.A
 	return nil
 }
 
+func (c *Controller) hasPendingScrubAudit(inst sqlc.AgentInstance) bool {
+	key := scrubAuditKey(inst)
+	c.scrubAuditMu.Lock()
+	defer c.scrubAuditMu.Unlock()
+	cur, ok := c.pendingScrubAudit[key]
+	return ok && len(cur.files) > 0
+}
+
+func (c *Controller) filterUncommittedOpAudits(opID string, removed, scrubbed []string) (remOut, scrOut []string) {
+	scrubbed = oginit.SanitizeScrubbedSubscriptionPaths(scrubbed)
+	if opID == "" || (len(removed) == 0 && len(scrubbed) == 0) {
+		return removed, scrubbed
+	}
+	c.scrubAuditMu.Lock()
+	defer c.scrubAuditMu.Unlock()
+	rec, ok := c.committedOpAudits[opID]
+	if !ok {
+		return removed, scrubbed
+	}
+	for _, r := range removed {
+		if _, done := rec.removed[r]; !done {
+			remOut = append(remOut, r)
+		}
+	}
+	for _, s := range scrubbed {
+		if _, done := rec.scrubbed[s]; !done {
+			scrOut = append(scrOut, s)
+		}
+	}
+	return remOut, scrOut
+}
+
+func (c *Controller) markCommittedOpAudits(opID string, removed, scrubbed []string) {
+	if opID == "" || (len(removed) == 0 && len(scrubbed) == 0) {
+		return
+	}
+	now := timeNow()
+	c.scrubAuditMu.Lock()
+	defer c.scrubAuditMu.Unlock()
+	if c.committedOpAudits == nil {
+		c.committedOpAudits = make(map[string]committedOpAudit)
+	}
+	if len(c.committedOpAudits) >= 4096 {
+		ttl := max(c.o.ReadyTimeout, 5*time.Minute)
+		for k, v := range c.committedOpAudits {
+			if now.Sub(v.at) > ttl {
+				delete(c.committedOpAudits, k)
+			}
+		}
+	}
+	rec := c.committedOpAudits[opID]
+	rec.at = now
+	if len(removed) > 0 {
+		if rec.removed == nil {
+			rec.removed = make(map[string]struct{}, len(removed))
+		}
+		for _, r := range removed {
+			rec.removed[r] = struct{}{}
+		}
+	}
+	if len(scrubbed) > 0 {
+		if rec.scrubbed == nil {
+			rec.scrubbed = make(map[string]struct{}, len(scrubbed))
+		}
+		for _, s := range scrubbed {
+			rec.scrubbed[s] = struct{}{}
+		}
+	}
+	c.committedOpAudits[opID] = rec
+}
+
 func scrubAuditKey(inst sqlc.AgentInstance) string {
 	return inst.TenantID + ":" + inst.ID
 }

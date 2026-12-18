@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -557,4 +559,70 @@ func TestACPInstallVerifiesPlatformPackagesSHA512(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "integrity mismatch")
 	require.Empty(t, capturedInstallArgs, "npm install must not execute when platform package sha512 mismatches")
+}
+
+func TestInstallAllParallelBoundedConcurrencyAndDeterministicOrder(t *testing.T) {
+	payload := tarGz(t, map[string]string{"bin/agent": "#!/bin/sh\necho ok\n"}, nil)
+	sum := sha256Hex(payload)
+
+	var inFlight atomic.Int32
+	var maxInFlight atomic.Int32
+	twoConcurrent := make(chan struct{})
+	var signaled atomic.Bool
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if cur >= 2 && signaled.CompareAndSwap(false, true) {
+			close(twoConcurrent)
+		}
+		defer inFlight.Add(-1)
+
+		// Hold earlier items longer so completions arrive out of order and overlap cleanly.
+		switch r.URL.Path {
+		case "/agent-0.tgz":
+			select {
+			case <-twoConcurrent:
+			case <-time.After(time.Second):
+			}
+			time.Sleep(40 * time.Millisecond)
+		case "/agent-1.tgz":
+			select {
+			case <-twoConcurrent:
+			case <-time.After(time.Second):
+			}
+			time.Sleep(25 * time.Millisecond)
+		default:
+			time.Sleep(15 * time.Millisecond)
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	in := make([]ACPInstall, 6)
+	for idx := range in {
+		key := fmt.Sprintf("agent-%d", idx)
+		in[idx] = ACPInstall{
+			Key:     key,
+			Version: fmt.Sprintf("1.0.%d", idx),
+			Binary:  &ACPBinary{URL: fmt.Sprintf("%s/%s.tgz", srv.URL, key), SHA256: sum, Command: "bin/agent"},
+		}
+	}
+
+	installer := &ACPInstaller{Root: t.TempDir(), HTTP: srv.Client()}
+	out := installer.InstallAll(context.Background(), in)
+	require.Len(t, out, len(in))
+	for idx, r := range out {
+		require.Equal(t, fmt.Sprintf("agent-%d", idx), r.Key, "output slice must preserve input order")
+		require.Equal(t, fmt.Sprintf("1.0.%d", idx), r.Version)
+		require.True(t, r.OK, "install %d failed: %s", idx, r.Error)
+		require.False(t, r.Cached)
+	}
+	require.GreaterOrEqual(t, maxInFlight.Load(), int32(2), "InstallAll must execute installs concurrently")
+	require.LessOrEqual(t, maxInFlight.Load(), int32(maxConcurrentACPInstalls), "InstallAll must cap concurrency")
 }
