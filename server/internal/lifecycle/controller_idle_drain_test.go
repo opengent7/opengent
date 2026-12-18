@@ -56,6 +56,7 @@ type idleDrainStore struct {
 	touchedAt           []time.Time
 	deletedSnapshots    []string
 	modelRestartCleared bool
+	desiredStateUpdates []string
 	beginCommandCalls   int
 	finishedCode        string
 	finishedStatus      string
@@ -147,6 +148,11 @@ func (s *idleDrainStore) Exec(_ context.Context, query string, args ...any) (pgc
 	case strings.Contains(query, "ClearInstanceModelPlatformRestarted"):
 		s.modelRestartCleared = true
 		return pgconn.NewCommandTag("UPDATE 1"), nil
+	case strings.Contains(query, "SetInstanceDesiredState"):
+		desired := args[0].(string)
+		s.inst.DesiredState = desired
+		s.desiredStateUpdates = append(s.desiredStateUpdates, desired)
+		return pgconn.NewCommandTag("UPDATE 1"), nil
 	default:
 		return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
 	}
@@ -201,6 +207,11 @@ func (s *idleDrainStore) QueryRow(_ context.Context, query string, args ...any) 
 		s.op.Status = s.finishedStatus
 		s.op.ErrorCode = s.finishedCode
 		return structScanRow{val: s.op}
+	case strings.Contains(query, "CreateOperation"):
+		return structScanRow{val: sqlc.Operation{
+			ID: args[0].(string), TenantID: args[1].(string), ProjectID: args[2].(string),
+			InstanceID: args[3].(string), Type: args[4].(string), Status: args[5].(string),
+		}}
 	default:
 		return structScanRow{err: errors.New("unexpected query row: " + query)}
 	}
@@ -710,4 +721,79 @@ func TestIdleSnapshotDrainBeforeCaptureAbortsWhenBusy(t *testing.T) {
 	if len(st.deletedSnapshots) != 1 || st.deletedSnapshots[0] != "snp_1" {
 		t.Fatalf("deletedSnapshots = %v, want [snp_1]", st.deletedSnapshots)
 	}
+}
+
+func TestStoppedOpHibernateUpdatesDesiredState(t *testing.T) {
+	t.Run("idle auto-hibernate sets desired_state to hibernated on completion", func(t *testing.T) {
+		inst := sqlc.AgentInstance{
+			ID: "ins_idle_done", TenantID: "tnt_1", ProjectID: "prj_1",
+			State: string(domain.StateHibernating), DesiredState: "running",
+		}
+		op := sqlc.Operation{
+			ID: "op_idle_done", TenantID: "tnt_1", InstanceID: "ins_idle_done",
+			Type: OpHibernate, ActorType: "system", Status: OpStatusRunning, Phase: phaseAwaitStop,
+		}
+		st := newIdleDrainStore(inst, op)
+		c := newIdleDrainController(t, st, nil)
+
+		n, err := c.stopped(context.Background(), op, inst)
+		if err != nil {
+			t.Fatalf("stopped() err = %v", err)
+		}
+		if !n.done || st.finishedStatus != OpStatusSucceeded {
+			t.Fatalf("next=%+v finishedStatus=%q", n, st.finishedStatus)
+		}
+		if st.inst.State != string(domain.StateHibernated) || st.inst.DesiredState != string(domain.StateHibernated) {
+			t.Fatalf("state=%q desired_state=%q, want hibernated/hibernated", st.inst.State, st.inst.DesiredState)
+		}
+		if len(st.desiredStateUpdates) != 1 || st.desiredStateUpdates[0] != string(domain.StateHibernated) {
+			t.Fatalf("desiredStateUpdates = %v, want [hibernated]", st.desiredStateUpdates)
+		}
+	})
+
+	t.Run("manual hibernate already hibernated skips redundant desired_state update", func(t *testing.T) {
+		inst := sqlc.AgentInstance{
+			ID: "ins_man_done", TenantID: "tnt_1", ProjectID: "prj_1",
+			State: string(domain.StateHibernating), DesiredState: string(domain.StateHibernated),
+		}
+		op := sqlc.Operation{
+			ID: "op_man_done", TenantID: "tnt_1", InstanceID: "ins_man_done",
+			Type: OpHibernate, ActorType: "user", Status: OpStatusRunning, Phase: phaseAwaitStop,
+		}
+		st := newIdleDrainStore(inst, op)
+		c := newIdleDrainController(t, st, nil)
+
+		if _, err := c.stopped(context.Background(), op, inst); err != nil {
+			t.Fatalf("stopped() err = %v", err)
+		}
+		if st.inst.State != string(domain.StateHibernated) || st.inst.DesiredState != string(domain.StateHibernated) {
+			t.Fatalf("state=%q desired_state=%q, want hibernated/hibernated", st.inst.State, st.inst.DesiredState)
+		}
+		if len(st.desiredStateUpdates) != 0 {
+			t.Fatalf("desiredStateUpdates = %v, want none", st.desiredStateUpdates)
+		}
+	})
+
+	t.Run("concurrent stop during hibernate preserves stopped desired_state and transitions to stopped", func(t *testing.T) {
+		inst := sqlc.AgentInstance{
+			ID: "ins_stop_race", TenantID: "tnt_1", ProjectID: "prj_1",
+			State: string(domain.StateHibernating), DesiredState: "stopped",
+		}
+		op := sqlc.Operation{
+			ID: "op_stop_race", TenantID: "tnt_1", InstanceID: "ins_stop_race",
+			Type: OpHibernate, ActorType: "system", Status: OpStatusRunning, Phase: phaseAwaitStop,
+		}
+		st := newIdleDrainStore(inst, op)
+		c := newIdleDrainController(t, st, nil)
+
+		if _, err := c.stopped(context.Background(), op, inst); err != nil {
+			t.Fatalf("stopped() err = %v", err)
+		}
+		if st.inst.DesiredState != "stopped" || st.inst.State != string(domain.StateStopped) {
+			t.Fatalf("state=%q desired_state=%q, want stopped/stopped", st.inst.State, st.inst.DesiredState)
+		}
+		if len(st.desiredStateUpdates) != 0 {
+			t.Fatalf("desiredStateUpdates = %v, want none", st.desiredStateUpdates)
+		}
+	})
 }

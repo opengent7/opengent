@@ -563,19 +563,22 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 			if op, inst, err = s.beginRunning(ctx, q, tx, inst, opType, to, actor, opts.IdempotencyKey); err != nil {
 				return err
 			}
-		case domain.ActionHibernate, domain.ActionRestart:
-			opType, to := lifecycle.OpHibernate, domain.StateHibernating
-			if action == domain.ActionRestart {
-				opType, to = lifecycle.OpRestart, domain.StateRestarting
+		case domain.ActionHibernate:
+			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, DesiredState: string(domain.StateHibernated),
+			}); err != nil {
+				return err
 			}
+			if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpHibernate, domain.StateHibernating, actor, opts.IdempotencyKey); err != nil {
+				return err
+			}
+		case domain.ActionRestart:
 			rebuilt := false
-			if action == domain.ActionRestart {
-				if op, inst, rebuilt, err = s.restartAsRebuild(ctx, q, tx, inst, actor, opts.IdempotencyKey); err != nil {
-					return err
-				}
+			if op, inst, rebuilt, err = s.restartAsRebuild(ctx, q, tx, inst, actor, opts.IdempotencyKey); err != nil {
+				return err
 			}
 			if !rebuilt {
-				if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, opType, to, actor, opts.IdempotencyKey); err != nil {
+				if op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting, actor, opts.IdempotencyKey); err != nil {
 					return err
 				}
 			}

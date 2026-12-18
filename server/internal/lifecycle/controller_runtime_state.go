@@ -725,6 +725,14 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
+		if op.Type == OpHibernate && cur.DesiredState == "running" {
+			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
+				TenantID: inst.TenantID, ID: inst.ID, DesiredState: string(domain.StateHibernated),
+			}); err != nil {
+				return err
+			}
+			cur.DesiredState = string(domain.StateHibernated)
+		}
 		var code, msg string
 		var err error
 		status, code, msg, err = snapshotOutcome(ctx, q, op)
