@@ -185,7 +185,6 @@ describe("mcpPaste", () => {
     expect(missing.unresolvedSecretNames).toEqual(["missing"]);
     expect(missing.ambiguousSecretNames).toEqual(["dup"]);
 
-    // Duplicate visible secret names serialize to secret ID so JSON round-trip never traps the user.
     const dupJson = formatMcpJson({
       name: "linear",
       kind: "remote",

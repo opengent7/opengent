@@ -117,7 +117,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 	choice := g.Int(0, 5)
 	switch choice {
 	case 0:
-		// Run with immediate BeforeStart -> spawns a new live generation.
 		return proptest.Action{
 			Name: "RunReady",
 			Run: func(t *testing.T) {
@@ -140,8 +139,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 1:
-		// Run with controllable BeforeStart gate, Stop while blocked, then release late BeforeStart.
-		// Late BeforeStart after Stop MUST NEVER spawn a child!
 		return proptest.Action{
 			Name: "RunGatedThenStop",
 			Run: func(t *testing.T) {
@@ -165,7 +162,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 					t.Fatal("timed out waiting for gated BeforeStart entry")
 				}
 
-				// Stop must return immediately without waiting for release.
 				stopped := make(chan struct{})
 				go func() {
 					m.proc.Stop(100 * time.Millisecond)
@@ -178,14 +174,12 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 					t.Fatal("Stop blocked on gated BeforeStart")
 				}
 
-				// Release the late BeforeStart; stale gen check must prevent spawning.
 				close(release)
 				select {
 				case <-finished:
 				case <-time.After(2 * time.Second):
 					t.Fatal("gated BeforeStart did not return after release")
 				}
-				// Brief yield so runOnce finishes stale-gen return cleanly.
 				time.Sleep(15 * time.Millisecond)
 
 				if !ctxCanceled.Load() {
@@ -203,7 +197,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 2:
-		// Stop: terminates any running generation and guarantees 0 active children.
 		return proptest.Action{
 			Name: "Stop",
 			Run: func(t *testing.T) {
@@ -218,8 +211,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 3:
-		// Overlapping Stop + Run via stopHook: old Stop MUST ONLY kill old gen and
-		// NEVER signal or unregister the newer generation PID!
 		if !m.wantRunning || m.currentPID == 0 {
 			return proptest.Action{
 				Name: "RunAfterIdle",
@@ -252,7 +243,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 				if nextPID <= 0 || nextPID == oldPID {
 					t.Fatalf("next generation failed to start: old=%d next=%d", oldPID, nextPID)
 				}
-				// Verify old Stop NEVER sent SIGTERM/SIGKILL to nextPID.
 				m.sigMu.Lock()
 				recent := append([]signalEvent(nil), m.sigEvents[sigIdxBefore:]...)
 				m.sigMu.Unlock()
@@ -270,7 +260,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 4:
-		// Simulate unexpected child crash -> supervisor restarts into a fresh PID.
 		if !m.wantRunning || m.currentPID == 0 {
 			return proptest.Action{
 				Name: "StopIdempotent",
@@ -301,7 +290,6 @@ func (m *procPropMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	default:
-		// Failing BeforeStart on attempt 1, then succeeding on attempt 2 (tests backoff retry).
 		return proptest.Action{
 			Name: "RunWithTransientBeforeStartErr",
 			Run: func(t *testing.T) {
@@ -381,7 +369,6 @@ func TestACPInstallNpmErrorCodeNoCredentialLeakProp(t *testing.T) {
 		proxyURL := fmt.Sprintf("http://proxy_%s:%s@10.20.30.40:3128", user, pass)
 
 		var lines []string
-		// Mix noise, credentialed URLs, near-miss poisoned lines, and valid npm code lines.
 		nLines := g.Int(1, 24)
 		wantLastCode := ""
 		for range nLines {
@@ -391,7 +378,6 @@ func TestACPInstallNpmErrorCodeNoCredentialLeakProp(t *testing.T) {
 			case 1:
 				lines = append(lines, "npm ERR! proxy "+proxyURL+" Authorization: Bearer "+token)
 			case 2:
-				// Near-miss lines that embed credentials after "code" MUST NOT match!
 				lines = append(lines, "npm error code "+credURL)
 				lines = append(lines, "npm ERR! code E401 "+pass)
 				lines = append(lines, "npm error code lower_case_secret_"+pass)
@@ -431,7 +417,6 @@ func TestACPInstallNpmErrorCodeNoCredentialLeakProp(t *testing.T) {
 			t.Fatalf("npmErrorCode = %q, want %q (stderr=%q)", got, wantLastCode, string(stderr))
 		}
 
-		// Also verify artifactDownloadError never leaks credentialed URLs through Error() / shortError().
 		uErr := &url.Error{Op: "Get", URL: credURL, Err: errors.New("connection reset")}
 		wrapped := fmt.Errorf("download: %w", &artifactDownloadError{cause: uErr})
 		msg := shortError(wrapped)

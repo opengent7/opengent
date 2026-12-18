@@ -138,7 +138,6 @@ describe("merged navigation entries", () => {
     );
     expect(platformKeys).not.toContain("tenantManagement");
 
-    // Merged sub-views remain searchable via command aliases with permission guards.
     expect(visibleCommandAliases(TENANT_COMMAND_ALIASES, () => true).map((a) => a.key)).toEqual(
       expect.arrayContaining([
         "modelGatewayHealth",

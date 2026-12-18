@@ -25,7 +25,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 修改平台单例中继设置并在测试结束恢复默认，避免污染其他测试。
 func putRelaySettings(t *testing.T, c *client, super, chooser, renewal string) response {
 	t.Helper()
 	r := c.do(http.MethodPut, "/platform/relay-settings", map[string]any{"platform_entry_chooser": chooser, "cert_renewal": renewal}, bearer(super))

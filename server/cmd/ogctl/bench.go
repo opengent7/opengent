@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// 客户端总耗时用本机时钟，阶段拆分仅用服务端时间戳相减以避免时钟偏差。
 type benchSample struct {
 	Trigger   string  `json:"trigger"`
 	Hibernate float64 `json:"hibernate_s"`

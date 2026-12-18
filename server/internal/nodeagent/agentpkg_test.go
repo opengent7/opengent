@@ -220,7 +220,6 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{}); len(m) != 0 {
 		t.Fatalf("default wait: %+v", m)
 	}
-	// 等后台下载结束再返回，防与 t.TempDir 清理竞争报 directory not empty。
 	waitCached(t, c, pkgs)
 }
 

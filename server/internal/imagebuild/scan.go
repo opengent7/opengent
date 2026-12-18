@@ -151,7 +151,7 @@ func TrivyArgs(input, output, cacheDir string, timeout time.Duration, javaDB boo
 		"--timeout", timeout.String(),
 	}
 	if !javaDB {
-		// 无 Java 索引库时 Trivy 遇到 jar 会失败，须跳过并在报告注明 java_db=false。
+		// external: Trivy fails on JAR files when no offline Java DB is present.
 		for _, g := range []string{"**/*.jar", "**/*.war", "**/*.ear", "**/*.par"} {
 			args = append(args, "--skip-files", g)
 		}
@@ -234,7 +234,6 @@ func DiffIDs(img v1.Image) ([]string, error) {
 	return out, nil
 }
 
-// 非安全边界，仅用于在 agent 用户无网络环境下发现损坏镜像。
 func SmokeScript(envNames []string) string {
 	var b strings.Builder
 	b.WriteString(`fail=0
@@ -287,7 +286,6 @@ func SpecEnvNames(spec []byte) []string {
 	return out
 }
 
-// 产物必须以基础镜像的全部层开头。
 func ImageLayers(img v1.Image, baseLayers []string) ([]Layer, int64, int, error) {
 	mf, err := img.Manifest()
 	if err != nil {

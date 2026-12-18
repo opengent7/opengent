@@ -136,7 +136,6 @@ func TestScanMCPStdio(t *testing.T) {
 			})
 		}
 
-		// Ensure script flags after a positional script or python -m do not false-positive.
 		for _, tc := range []struct {
 			cmd  string
 			args []string

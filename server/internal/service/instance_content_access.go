@@ -17,7 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// InstanceContentAccess 是 W1 只读内容访问核验结果（plan-client-instance-environment.md §6.13 W1）。
 type InstanceContentAccess struct {
 	Access    string
 	Scopes    []string
@@ -34,8 +33,6 @@ type InstanceContentAccessInstance struct {
 	EnvironmentIDPending bool
 }
 
-// GetContentAccess 只读判定当前成员在当前租户下对实例的内容访问权限（仅 owner 或 share）。
-// 不调用 WakeForAccess / InstanceReachable / TouchActivity；无权、跨租户、delete_pending/deleting、break_glass 一律返回 404 NOT_FOUND。
 func (s *InstanceService) GetContentAccess(ctx context.Context, instanceID string, gate EnvironmentGate) (*InstanceContentAccess, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

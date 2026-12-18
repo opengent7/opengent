@@ -45,7 +45,7 @@ func ValidateLocale(locale string) error {
 	return ErrInvalidLocale
 }
 
-// 拒绝 "Local"（依赖宿主机时区，Go time.LoadLocation 默认放行）。
+// external: Go time.LoadLocation accepts "Local" (host timezone), which must be rejected for multi-tenant configs.
 func ValidateTimezone(tz string) error {
 	if tz == "" || tz == "Local" {
 		return ErrInvalidTimezone

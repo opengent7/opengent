@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 真实上游手动验收（默认跳过）：需设 OPENGENT_REAL_UPSTREAM_PROVIDERS、OPENGENT_CLIPROXYAPI_REAL_URL 与
-// OPENGENT_CLIPROXYAPI_REAL_KEY_FILE（0600），运行 go test -tags=integration -run RealCLIProxyAPIUpstream。
 func TestRealCLIProxyAPIUpstreamInference(t *testing.T) {
 	raw := os.Getenv("OPENGENT_CLIPROXYAPI_REAL_URL")
 	if raw == "" {

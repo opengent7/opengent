@@ -219,7 +219,6 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
     });
     expect(submit).toBeDisabled();
 
-    // Collapsing clears hidden offline inputs from validation and payload.
     await user.click(toggle);
     expect(submit).toBeEnabled();
     await user.click(submit);

@@ -64,7 +64,6 @@ func (w *MaintenanceWindow) Contains(now time.Time, timezone string) bool {
 		return false
 	}
 	local := now.In(loc)
-	// A window is at most twelve hours; only today's and yesterday's starts can contain now.
 	for offset := 0; offset >= -1; offset-- {
 		day := local.AddDate(0, 0, offset)
 		for _, d := range w.Days {

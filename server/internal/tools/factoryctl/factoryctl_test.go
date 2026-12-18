@@ -23,7 +23,6 @@ func repoRootForTest(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("getwd: %v", err)
 	}
-	// server/internal/tools/factoryctl -> repo root is 4 levels up.
 	return filepath.Clean(filepath.Join(wd, "..", "..", "..", ".."))
 }
 
@@ -82,7 +81,6 @@ func TestLiveRepositoryFactorySpecValid(t *testing.T) {
 	if !strings.HasPrefix(loaded.Digest, "sha256:") {
 		t.Fatalf("expected sha256 digest, got %q", loaded.Digest)
 	}
-	// P1-08: ensure factory self-improvement cannot autonomously edit factory control-plane stages.
 	for _, area := range loaded.Manifest.XOpengent.SelfImprovement.AllowedAreas {
 		if area == "factory-stages" {
 			t.Fatalf("factory-stages must not be in allowedAreas")
@@ -380,7 +378,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("load fixture: %v", err)
 	}
 
-	// 1. Fresh machine with no V1 file returns clean no_v1_ledger status.
 	freshDir := filepath.Join(t.TempDir(), "fresh-ledger")
 	freshRes, err := MigrateV1Ledger(loaded, freshDir, "proj-1", false)
 	if err != nil {
@@ -390,7 +387,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("expected no_v1_ledger, got %+v", freshRes)
 	}
 
-	// 2. Dry-run parity: invalid V1 record (missing threadId or credential URL) must fail in BOTH dry-run and real run.
 	badDir := filepath.Join(t.TempDir(), "bad-v1")
 	_ = os.MkdirAll(badDir, 0o700)
 	badV1 := `{"timestamp":"2026-12-11T16:33:00Z","threadId":"","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"c1"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"},"resolved":true,"prUrl":"https://user:secretpass@github.com/opengent7/opengent/pull/1"}` + "\n"
@@ -399,7 +395,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("dry-run must reject missing threadId and credential URL")
 	}
 
-	// 3. Valid V1 records covering PR ref, commit ref, resolved-without-URL, and bare vs prefixed threadIds.
 	ledgerDir := filepath.Join(t.TempDir(), "v1-ledger")
 	_ = os.MkdirAll(ledgerDir, 0o700)
 	v1Lines := strings.Join([]string{
@@ -434,7 +429,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("expected 8 events (5 tasks + 3 findings) and backup, got %+v", res1)
 	}
 
-	// Mutate scorer.md rubric digest and re-run migration: must be 100% idempotent (0 new events, no reopen)!
 	effPath := filepath.Join(root, ".factory", "scorers", "efficiency", "scorer.md")
 	effRaw, _ := os.ReadFile(effPath)
 	_ = os.WriteFile(effPath, append(effRaw, []byte("\n<!-- rubric edit -->\n")...), 0o600)
@@ -453,7 +447,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("re-migration must keep win_pkg in pr_open without triggering: %+v", res2.State.Findings["win_pkg"])
 	}
 
-	// P1-01: SelectCandidates AND RecordJudgeScores must block re-scoring the 3 already-resolved V1 runs!
 	candThreads := []T3ThreadSummary{
 		{ThreadID: "thread:project:proj-1:51474d05-1a48-4e05-be81-759b48dfb793", ProjectID: "proj-1", Status: "completed", LatestRunID: "run:old:1", UpdatedAt: "2026-12-11T12:00:00.123Z"},
 		{ThreadID: "8f1abaf0-69bd-4dde-8b4c-878a9d6bb547", ProjectID: "proj-1", Status: "completed", LatestRunID: "run:old:2", UpdatedAt: "2026-12-11T16:33:00Z"},
@@ -473,7 +466,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("SelectCandidates must reject JSON missing 'threads' array")
 	}
 
-	// P1-01: Direct RecordJudgeScores on historical V1 thread with old finishedAt must be rejected EVEN WITH --supersede!
 	for _, sup := range []bool{false, true} {
 		if _, _, err := RecordJudgeScores(loadedUpdated, ledgerDir, JudgeInput{
 			ProjectID:      "proj-1",
@@ -491,7 +483,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		}
 	}
 
-	// P1-04: Bumping scorer version to 2 and re-migrating must succeed with 0 conflicts and 0 new events!
 	effRaw2, _ := os.ReadFile(effPath)
 	_ = os.WriteFile(effPath, []byte(strings.Replace(string(effRaw2), "version: 1", "version: 2", 1)), 0o600)
 	loadedV2Scorer, err := LoadAndValidateFactory(root)
@@ -503,7 +494,6 @@ func TestV1MigrationWatermarkDryRunParityAndFrozenIdentity(t *testing.T) {
 		t.Fatalf("re-migration after scorer version bump must append 0 events without conflict: err=%v res=%+v", err, res3)
 	}
 
-	// P1-03: V1 PR migrated as pr_open can cleanly close without merge via pr_closed, reopening win_pkg!
 	_, stAfterClose, err := RecordFindingTransition(loadedV2Scorer, ledgerDir, FindingInput{
 		ProjectID:  "proj-1",
 		RecordedAt: "2026-12-12T01:00:00Z",
@@ -546,7 +536,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 		}, "rev1", "antigravity", "gemini-4-neon")
 	}
 
-	// 1. Score 3 tasks failing cause_a -> gate triggers.
 	_, _, err = record("t1", "r1", "2026-12-12T01:00:00Z", "mostly_inefficient", "cause_a", false)
 	if err != nil {
 		t.Fatal(err)
@@ -563,17 +552,14 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 		t.Fatalf("expected gate triggered with 3 unresolved, got %+v", st.Gate)
 	}
 
-	// 2. P1-02: Conflicting re-submission without supersede MUST error (never return unsaved passed event!).
 	if _, _, err := record("t3", "r1", "2026-12-12T03:05:00Z", "highly_efficient", "pass", false); err == nil {
 		t.Fatalf("expected conflicting score for same task+rubric without supersede to fail")
 	}
-	// Exact idempotent replay returns the stored event cleanly.
 	ev3Replay, _, err := record("t3", "r1", "2026-12-12T03:06:00Z", "mostly_inefficient", "cause_a", false)
 	if err != nil || ev3Replay.EventID != ev3.EventID {
 		t.Fatalf("idempotent replay failed: err=%v id=%q want=%q", err, ev3Replay.EventID, ev3.EventID)
 	}
 
-	// P1-02: Partial scorer subset {efficiency} without --supersede must ALSO be rejected!
 	if _, _, err := RecordJudgeScores(loaded, ledgerDir, JudgeInput{
 		ProjectID:    "proj-1",
 		RecordedAt:   "2026-12-12T03:07:00Z",
@@ -586,12 +572,10 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	}, "rev1", "antigravity", "gemini-4-neon"); err == nil {
 		t.Fatalf("partial scorer subset conflict without --supersede must be rejected")
 	}
-	// P1-01: --supersede on a brand-new never-scored task must be rejected!
 	if _, _, err := record("brand-new-never-scored", "r1", "2026-12-12T03:08:00Z", "highly_efficient", "pass", true); err == nil {
 		t.Fatalf("--supersede without prior task_scored event must be rejected")
 	}
 
-	// 3. P1-02: Superseding all 3 failed tasks to passing clears allFailedTasks and stops gate!
 	for _, tid := range []string{"t1", "t2", "t3"} {
 		_, st, err = record(tid, "r1", "2026-12-12T04:00:00Z", "highly_efficient", "pass", true)
 		if err != nil {
@@ -602,14 +586,12 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 		t.Fatalf("after superseding all 3 tasks to passing, gate must clear: gate=%+v metrics=%+v", st.Gate, st.Metrics["efficiency"])
 	}
 
-	// 4. P1-03: Finding lifecycle transition guards & per-ref coverage isolation.
 	for i, tid := range []string{"f1", "f2", "f3"} {
 		_, _, err = record(tid, "r1", "2026-12-12T05:0"+string(rune('0'+i))+":00Z", "mostly_inefficient", "cause_b", false)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Direct verification_completed without pr_merged must be rejected.
 	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
 		ProjectID: "proj-1",
 		Event:     "verification_completed",
@@ -617,7 +599,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("verification_completed from observed must be rejected")
 	}
-	// pr_opened without valid PR URL must be rejected.
 	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
 		ProjectID: "proj-1",
 		Event:     "pr_opened",
@@ -625,7 +606,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("pr_opened with empty URL must be rejected")
 	}
-	// Open and merge PR #10 covering f1, f2, f3.
 	_, _, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
 		ProjectID:  "proj-1",
 		RecordedAt: "2026-12-12T06:00:00Z",
@@ -655,7 +635,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 		t.Fatalf("expected monitoring with 0 unresolved, err=%v finding=%+v", err, st.Findings["cause_b"])
 	}
 
-	// Post-merge recurrence f4 reopens cause_b!
 	_, st, err = record("f4", "r1", "2026-12-12T08:00:00Z", "mostly_inefficient", "cause_b", false)
 	if err != nil {
 		t.Fatal(err)
@@ -664,7 +643,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 		t.Fatalf("post-merge recurrence must reopen with 1 unresolved, got %+v", st.Findings["cause_b"])
 	}
 
-	// Open PR #11 covering f4; closing unrelated PR #99 must fail; closing PR #11 must ONLY un-cover f4 (keeping f1..f3 covered by PR #10)!
 	_, _, err = RecordFindingTransition(loaded, ledgerDir, FindingInput{
 		ProjectID:  "proj-1",
 		RecordedAt: "2026-12-12T09:00:00Z",
@@ -708,8 +686,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 		t.Fatalf("closing PR #11 must preserve PR #10 coverage of f1..f3 leaving exactly 1 unresolved (f4), got %+v", st.Findings["cause_b"])
 	}
 
-	// 5. P1-03: Implicit pr_opened (no taskKeys) must NEVER swallow future post-merge failures,
-	// and fractional-second timestamp 18:00:00.500Z after 18:00:00Z must properly reopen!
 	_, _, err = record("c1", "r1", "2026-12-12T17:00:00Z", "mostly_inefficient", "cause_future", false)
 	if err != nil {
 		t.Fatal(err)
@@ -759,7 +735,6 @@ func TestLedgerRescoreSupersedeConflictAndStateMachine(t *testing.T) {
 	if st.Findings["cause_future"].UnresolvedCount != 3 || !st.Gate.Triggered {
 		t.Fatalf("implicit pr_opened must not swallow 3 post-merge failures: finding=%+v gate=%+v", st.Findings["cause_future"], st.Gate)
 	}
-	// Non-existent taskKey and unrelated refUrl on finding_reopened must be rejected!
 	if _, _, err := RecordFindingTransition(loaded, ledgerDir, FindingInput{
 		ProjectID:  "proj-1",
 		RecordedAt: "2026-12-12T18:15:00Z",
@@ -783,7 +758,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("load fixture: %v", err)
 	}
 
-	// 1. P1-05: Unterminated tail line refuses append instead of silently swallowing new events.
 	corruptDir := filepath.Join(t.TempDir(), "corrupt-tail")
 	_ = os.MkdirAll(corruptDir, 0o700)
 	_ = os.WriteFile(filepath.Join(corruptDir, eventsV2Name), []byte(`{"schemaVersion":2,"event":"partial`), 0o600)
@@ -799,7 +773,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("expected unterminated last line error, got: %v", err)
 	}
 
-	// 2. P1-05: `{}` and `null` lines are counted as corruptLines, NOT valid events.
 	badJSONDir := filepath.Join(t.TempDir(), "invalid-objs")
 	_ = os.MkdirAll(badJSONDir, 0o700)
 	_ = os.WriteFile(filepath.Join(badJSONDir, eventsV2Name), []byte("{}\nnull\n"), 0o600)
@@ -808,7 +781,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("expected 0 valid events and 2 corrupt lines for {}/null, got evs=%d corrupt=%d err=%v", len(evs), corrupt, err)
 	}
 
-	// 3. P1-06: Symlink events-v2.jsonl pointing outside ledgerDir must be rejected.
 	symDir := filepath.Join(t.TempDir(), "sym-ledger")
 	_ = os.MkdirAll(symDir, 0o700)
 	outside := filepath.Join(t.TempDir(), "outside-events.jsonl")
@@ -826,7 +798,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("expected symlinked events-v2.jsonl to be rejected")
 	}
 
-	// 4. P1-06: Pre-existing 0644 lock file is tightened to 0600 on lock acquire.
 	lockDir := filepath.Join(t.TempDir(), "lock-perm")
 	_ = os.MkdirAll(lockDir, 0o700)
 	_ = os.WriteFile(filepath.Join(lockDir, lockFileName), nil, 0o644) //nolint:gosec // intentional loose mode fixture
@@ -837,7 +808,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("expected lock file tightened to 0600, got %o (err=%v)", info.Mode().Perm(), err)
 	}
 
-	// 5. P1-06: Secret detector catches short Bearer/Basic, quoted JSON password, query param, fine-grained PAT, PKCS#8, JWT; allows safe redacted text & normal refs.
 	mustReject := []string{
 		"Authorization header had Bearer abc",
 		"Basic dXNlcjpw",
@@ -868,8 +838,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		}
 	}
 
-	// 6. P1-06 end-to-end: writing "secret: <REDACTED>" in Summary must succeed without HTML-escape false positive,
-	// and error on credentialed invalid PR URL must NOT echo the credential!
 	okDir := filepath.Join(t.TempDir(), "redacted-ok")
 	if _, _, err := RecordJudgeScores(loaded, okDir, JudgeInput{
 		ProjectID:    "proj-1",
@@ -894,8 +862,6 @@ func TestLedgerTailCorruptionSymlinkAndSecretGuards(t *testing.T) {
 		t.Fatalf("credentialed URL must fail WITHOUT echoing password, got: %v", err)
 	}
 
-	// 7. P1-05: Raw JSON line missing required `passed` field must be counted as corrupt (NOT zero-filled false!),
-	// and oversized `kind` must be rejected on write!
 	missingFieldDir := filepath.Join(t.TempDir(), "missing-passed")
 	_ = os.MkdirAll(missingFieldDir, 0o700)
 	badScoreLine := `{"schemaVersion":2,"event":"task_scored","eventId":"evt_111111111111111111111111","recordedAt":"2026-12-12T00:00:00Z","projectId":"proj-1","source":"live","task":{"rootThreadId":"th1","runId":"r1","status":"completed"},"scores":{"efficiency":{"version":1,"rubricDigest":"sha256:12345678","label":"highly_efficient","score":1,"passingScore":0.5,"applicable":true,"category":"pass"}},"evidenceComplete":true}` + "\n"
@@ -924,7 +890,6 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatalf("load fixture: %v", err)
 	}
 
-	// 1. Cross-project isolation (P2-03): 2 failures in proj-a + 1 in proj-b must NOT combine into >=3!
 	ledgerDir := filepath.Join(t.TempDir(), "multi-proj")
 	for _, item := range []struct{ proj, th string }{{"proj-a", "a1"}, {"proj-a", "a2"}, {"proj-b", "b1"}} {
 		_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
@@ -950,7 +915,6 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatalf("failures across different projects must not combine to trigger gate: %+v", stMulti.Gate)
 	}
 
-	// 2. P2-03: evidence_pending keyed by full task key (scoring run-2 must not clear pending run-1).
 	evFalse := false
 	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
 		ProjectID:        "proj-a",
@@ -976,7 +940,6 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatalf("scoring run-2 must not clear evidence_pending on run-1, got %v", stAfterRun2.EvidencePending)
 	}
 
-	// 3. P1-08 & P1-05: Unset newTasks (nil), newTasks=0, report-only, AND corruptLines>0 MUST all block ProposalAllowed!
 	_, _, err = RecordJudgeScores(loaded, ledgerDir, JudgeInput{
 		ProjectID:    "proj-a",
 		RootThreadID: "a3",
@@ -1011,8 +974,6 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatalf("mode=report-only must block ProposalAllowed: %+v", stRO.Gate)
 	}
 
-	// 4. P2-03: 40-task window ingested NEWEST-FIRST sorts chronologically by finishedAt (never inverted!),
-	// and zero applicable samples in latest 20 renders N/A instead of 0.0% / -100.0pp!
 	winDir := filepath.Join(t.TempDir(), "win-na")
 	baseDay := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	for i := 39; i >= 0; i-- {
@@ -1056,7 +1017,6 @@ func TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA(t *testing.
 		t.Fatalf("expected N/A trend for zero applicable samples, got:\n%s", md.String())
 	}
 
-	// 5. P2-03: ObservationPool must NOT duplicate categories already in EligibleCategories when volume gate triggers!
 	volDir := filepath.Join(t.TempDir(), "vol-gate")
 	for i := 0; i < 9; i++ {
 		_, _, err = RecordJudgeScores(loaded, volDir, JudgeInput{
@@ -1098,7 +1058,6 @@ func TestSchedulePlanStrictMatchingWeekdaysAndDynamicStage(t *testing.T) {
 		t.Fatalf("load fixture: %v", err)
 	}
 
-	// 1. Missing 'tasks' field ({}) must error!
 	if _, err := BuildSchedulePlan(loaded, &T3ScheduledTaskList{}, ""); err == nil {
 		t.Fatalf("expected error when tasks array is missing")
 	}
@@ -1111,7 +1070,6 @@ func TestSchedulePlanStrictMatchingWeekdaysAndDynamicStage(t *testing.T) {
 		t.Fatalf("expected 2 schedule entries, got %d", len(planNoLive.Expected))
 	}
 
-	// 2. P1-11: Missing ID must report missing even if a task has the exact same title; title drift must report drift!
 	liveTasks := []T3ScheduledTask{
 		{
 			ScheduledTaskID: "scheduled-task:wrong-id",
@@ -1130,7 +1088,7 @@ func TestSchedulePlanStrictMatchingWeekdaysAndDynamicStage(t *testing.T) {
 	liveTasks[0].Schedule.TimeOfDay = planNoLive.Expected[0].LocalTimeOfDay
 	liveTasks[1].Schedule.Type = "fixed_time"
 	liveTasks[1].Schedule.TimeOfDay = planNoLive.Expected[1].LocalTimeOfDay
-	liveTasks[1].Schedule.Weekdays = []int{0, 1, 2, 3, 4, 5, 6} // should normalize to daily (nil) without spurious weekday diff!
+	liveTasks[1].Schedule.Weekdays = []int{0, 1, 2, 3, 4, 5, 6}
 
 	planDiff, err := BuildSchedulePlan(loaded, &T3ScheduledTaskList{Tasks: &liveTasks}, "")
 	if err != nil {
@@ -1146,7 +1104,6 @@ func TestSchedulePlanStrictMatchingWeekdaysAndDynamicStage(t *testing.T) {
 		t.Fatalf("full 7-day weekdays must normalize to daily without drift, got %+v", planDiff.Diffs[1].Differences)
 	}
 
-	// 3. P1-11: Changing t3-sync target stage to measure must dynamically update generated thinPrompt!
 	t3Path := filepath.Join(root, ".factory", "automations", "t3-sync", "automation.md")
 	t3Raw, _ := os.ReadFile(t3Path)
 	_ = os.WriteFile(t3Path, []byte(strings.Replace(string(t3Raw), "stage: sync", "stage: measure", 1)), 0o600)
@@ -1166,7 +1123,6 @@ func TestSchedulePlanStrictMatchingWeekdaysAndDynamicStage(t *testing.T) {
 		}
 	}
 
-	// 4. P2-02: Cross-day weekday range conversion (UTC 20:30 Mon-Fri -> Asia/Shanghai 04:30 Tue-Sat).
 	shanghaiLoc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
 		t.Fatalf("load Asia/Shanghai: %v", err)
@@ -1207,7 +1163,6 @@ func TestCLISubcommandsAndValidateResult(t *testing.T) {
 		t.Fatalf("unexpected plan output: %s", out.String())
 	}
 
-	// P2-04: validate-result enforces cross-field invariants (rejects empty checks, approved+blocker, measure newTasks=0 + proposalAllowed=true).
 	out.Reset()
 	validMeasure := `{"stage":"measure","factoryDigest":"sha256:abcdef12","newTasksScored":2,"gateTriggered":false,"proposalAllowed":false}`
 	if err := run([]string{"validate-result", "--repo", root, "--input", "-"}, strings.NewReader(validMeasure), &out); err != nil {
@@ -1224,7 +1179,6 @@ func TestCLISubcommandsAndValidateResult(t *testing.T) {
 			t.Fatalf("validate-result must reject %s", bad)
 		}
 	}
-	// P1-08: negative --new-tasks on CLI must return error!
 	out.Reset()
 	if err := run([]string{"report", "--repo", root, "--ledger-dir", t.TempDir(), "--new-tasks", "-2"}, strings.NewReader(""), &out); err == nil {
 		t.Fatalf("report with --new-tasks -2 must return error")
@@ -1234,7 +1188,6 @@ func TestCLISubcommandsAndValidateResult(t *testing.T) {
 func TestRound3AdditionalEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	// 1. Permissive contract schemas ({} or true) must be rejected by LoadAndValidateFactory.
 	for _, tc := range []struct {
 		file    string
 		content string
@@ -1249,7 +1202,6 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 		}
 	}
 
-	// 2. Webhook X-Gitlab-Token / X-Hub-Signature-256 (with valid schema!) and invalid benchmark configuration worker must fail.
 	rootWh := copyFactoryFixture(t)
 	_ = os.MkdirAll(filepath.Join(rootWh, ".factory", "webhooks"), 0o750)
 	whPath := filepath.Join(rootWh, ".factory", "webhooks", "gl.yaml")
@@ -1272,7 +1224,6 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 		t.Fatalf("expected unknown configurations[].workers[].worker to be rejected")
 	}
 
-	// 3. Rubric rollback A -> B -> A: ScoredSnapshots reflects effective B only, and re-scoring A succeeds cleanly!
 	rootRB := copyFactoryFixture(t)
 	loadedA, err := LoadAndValidateFactory(rootRB)
 	if err != nil {
@@ -1306,7 +1257,6 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Roll back to rubric A: SelectCandidates MUST re-select th1 because effective snapshot is B, not A!
 	threadsRB := []T3ThreadSummary{{ThreadID: "th1", ProjectID: "proj-rb", Status: "completed", LatestRunID: "r1"}}
 	selRB, err := SelectCandidates(loadedA, *stB, T3ThreadListInput{ProjectID: "proj-rb", Threads: &threadsRB}, "", "")
 	if err != nil || selRB.SelectedCount != 1 {
@@ -1323,8 +1273,6 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 		t.Fatalf("rubric rollback re-scoring A failed: err=%v ev=%+v metrics=%+v", err, evBackA, stBackA.Metrics)
 	}
 
-	// 4. V1 migration strictness: missing state.json without --project-id, missing score, blank failed category,
-	// secret in V1 reason before backup, truncated backup detection, and duplicate conflicting V1 thread in dry-run!
 	rootM := copyFactoryFixture(t)
 	loadedM, err := LoadAndValidateFactory(rootM)
 	if err != nil {
@@ -1368,13 +1316,11 @@ func TestRound3AdditionalEdgeCases(t *testing.T) {
 	if err != nil || bcRes.State.Findings["efficiency:mostly_inefficient"].Status != "pr_open" || bcRes.State.Gate.UnresolvedUniqueTasks != 0 {
 		t.Fatalf("failed resolved V1 task with blank category must synthesize fallback category and cover it: err=%v res=%+v", err, bcRes)
 	}
-	// Truncate backup file to 0 bytes -> re-migration must detect SHA-256 mismatch!
 	_ = os.WriteFile(bcRes.BackupPath, nil, 0o600)
 	if _, err := MigrateV1Ledger(loadedM, blankCatDir, "proj-1", false); err == nil || !strings.Contains(err.Error(), "SHA-256 mismatch") {
 		t.Fatalf("truncated V1 backup must fail SHA-256 verification, got: %v", err)
 	}
 
-	// 5. Cron @every, schedule weekday=8 drift, missing projectId drift, and cross-page duplicate thread dedupe.
 	if err := validateStandardCron("@every 1h"); err != nil {
 		t.Fatalf("@every 1h must pass validateStandardCron: %v", err)
 	}
@@ -1432,7 +1378,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		v1Line   = `{"timestamp":"2026-12-11T18:00:00Z","threadId":"first","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true}`
 	)
 
-	// 1. Overly restrictive contract schema {"not":{}} rejected; nonexistent gitlink via symlinked ancestor rejected.
 	for _, file := range []string{"stage-result.schema.json", "ledger-event.schema.json"} {
 		r := copyFactoryFixture(t)
 		_ = os.WriteFile(filepath.Join(r, ".factory", "contracts", file), []byte(`{"not":{}}`), 0o600)
@@ -1449,7 +1394,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("expected ancestor symlink escape rejection, got: %v", err)
 	}
 
-	// 2. Inline stage prompt generates non-empty blueprint reference in schedule-plan.
 	rInline := copyFactoryFixture(t)
 	fyInPath := filepath.Join(rInline, ".factory", "factory.yaml")
 	fyInRaw, _ := os.ReadFile(fyInPath)
@@ -1469,7 +1413,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. SelectCandidates NeedsRunTimestampCheck flag & live runId="legacy" reserved rejection & pending+supersede rejection.
 	dirW := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dirW, v1ScoresName), []byte(v1Line+"\n"), 0o600)
 	migW, err := MigrateV1Ledger(loaded, dirW, "proj", false)
@@ -1499,7 +1442,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("evidence_pending with supersede=true must be rejected")
 	}
 
-	// 4. P1-A: Idempotent replay of 3rd failing task returns triggered=false & persisted proposalAllowed=false.
 	dirReplay := t.TempDir()
 	for _, th := range []string{"one", "two", "three"} {
 		_, _, err = RecordJudgeScores(loaded, dirReplay, JudgeInput{
@@ -1523,8 +1465,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("persisted state-v2.json must remain default-closed: err=%v gate=%+v", err, persisted.Gate)
 	}
 
-	// 5. P1-B: Implicit merge before pass->fail rescore & duplicate pr_merged must NOT swallow failures;
-	// finding_reopened mismatched ref rejected; legacy no-URL reopen releases coverage; multiple V1 PRs close independently.
 	dirRescore := t.TempDir()
 	_, _, err = RecordJudgeScores(loaded, dirRescore, JudgeInput{
 		ProjectID: "proj", RootThreadID: "prior", RunID: "run", Status: "completed", RecordedAt: tsBefore,
@@ -1580,7 +1520,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("duplicate pr_merged on already-merged ref must be rejected")
 	}
 
-	// Legacy no-URL reopen releases coverage.
 	_, stLegacyReopen, err := RecordFindingTransition(loaded, dirW, FindingInput{
 		ProjectID: "proj", Event: "finding_reopened", RecordedAt: tsAfter,
 		Finding: LedgerFinding{Category: "cause"},
@@ -1589,7 +1528,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("reopening legacy no-URL finding must release coverage: err=%v finding=%+v", err, stLegacyReopen)
 	}
 
-	// Multiple V1 PRs on one cause close independently.
 	dirMultiPR := t.TempDir()
 	l1 := strings.TrimSuffix(strings.Replace(v1Line, "first", "old-0", 1), "}") + `,"prUrl":"` + prURL + `0"}`
 	l2 := strings.TrimSuffix(strings.Replace(v1Line, "first", "old-1", 1), "}") + `,"prUrl":"` + prURL + `1"}`
@@ -1612,8 +1550,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("closing second V1 PR must succeed leaving 2 unresolved: err=%v st=%+v", err, stClose2)
 	}
 
-	// 6. P1-D, P1-E, P1-F: 64 KiB single-line write limit, backup 0444->0600 tightening, dry-run backup SHA check,
-	// nested JSON secret in V1 reason, single-userinfo V1 URL, non-echo on all input fields, and 5 integrity damages.
 	large := JudgeInput{
 		ProjectID: "proj", RootThreadID: "big", RunID: "r1", Status: "completed",
 		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "highly_efficient", Category: "pass"}},
@@ -1652,7 +1588,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("single-userinfo V1 prUrl must be rejected")
 	}
 
-	// Non-echo check across label/slug/taskKey/refType/category.
 	credMarker := "non-echo-marker"
 	credURL := "https://u:" + credMarker + "@github.com/o/r/pull/1"
 	if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
@@ -1668,7 +1603,6 @@ func TestRound4HardeningRegressions(t *testing.T) {
 		t.Fatalf("category secret must reject without echo: %v", err)
 	}
 
-	// 5 ledger integrity damages close proposalAllowed.
 	for _, damage := range []string{"unterminated", "invalidFinishedAt", "conflictingEventID", "inconsistentPassed", "oversizeDigest"} {
 		dDir := t.TempDir()
 		for _, th := range []string{"one", "two", "three"} {
@@ -1735,7 +1669,6 @@ func TestRound5FinalRegressions(t *testing.T) {
 		v1Entry = `{"timestamp":"2026-12-11T18:00:00Z","threadId":"first","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true}`
 	)
 
-	// 1. P2 mutation killer: verification_completed on monitoring PR A must reject unrelated PR B and accept PR A.
 	dirVer := t.TempDir()
 	_, _, err = RecordJudgeScores(loaded, dirVer, JudgeInput{
 		ProjectID: "proj", RootThreadID: "t1", RunID: "r1", Status: "completed", RecordedAt: ts1,
@@ -1777,7 +1710,6 @@ func TestRound5FinalRegressions(t *testing.T) {
 		t.Fatalf("verification_completed with matching PR A should succeed: err=%v st=%+v", err, stVerOK)
 	}
 
-	// 2. P1-D: Non-HTTP credential URIs (postgresql://, redis://) rejected in score-record & V1 migration before backup!
 	for _, scheme := range []string{"postgresql", "redis", "https"} {
 		marker := "synthetic-uri-marker"
 		uri := scheme + "://review:" + marker + "@example.invalid/sample"
@@ -1798,7 +1730,6 @@ func TestRound5FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P1-C: Multi-PR on same cause: merging or reopening PR 101 while PR 100 remains open keeps status=pr_open & blocks duplicate proposal!
 	for _, action := range []string{"pr_closed", "pr_merged", "finding_reopened"} {
 		dirMulti := t.TempDir()
 		l0 := strings.TrimSuffix(strings.Replace(v1Entry, "first", "old-0", 1), "}") + `,"prUrl":"` + prA + `0"}`
@@ -1831,7 +1762,6 @@ func TestRound5FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P1-B: Trailing-slash variant and post-reopen duplicate pr_merged on same PR URL are both rejected!
 	for _, scenario := range []string{"trailing-slash", "reopened"} {
 		dirDup := t.TempDir()
 		_, _, err = RecordJudgeScores(loaded, dirDup, JudgeInput{
@@ -1875,7 +1805,6 @@ func TestRound5FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P1-E: Semantic damages on disk (incomplete task_scored, live runId=legacy, score-label mismatch, duplicate-time eventId, invalid finding refUrl) mark corrupt & close gate!
 	for _, damage := range []string{"incomplete", "legacy-live", "score-label", "duplicate-time", "invalid-finding"} {
 		dDir := t.TempDir()
 		for _, th := range []string{"one", "two", "three"} {
@@ -1921,7 +1850,6 @@ func TestRound5FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2: Combined multi-dimension replay after single-dimension supersede returns effective passed=true!
 	dirComb := t.TempDir()
 	_, _, err = RecordJudgeScores(loaded, dirComb, JudgeInput{
 		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: ts1,
@@ -1965,8 +1893,6 @@ func TestRound6FinalRegressions(t *testing.T) {
 		prURL = "https://github.com/opengent7/opengent/pull/10"
 	)
 
-	// 1. P1-D: RFC 3986 URI userinfo guard (apostrophe `'`, 1-char scheme, >20-char scheme, quoted Bearer)
-	// blocks score-record (zero echo) AND V1 dry/real migration (zero backup written), without false positives.
 	for _, tc := range []struct {
 		name, scheme, join string
 	}{
@@ -2019,7 +1945,6 @@ func TestRound6FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-B: Canonical ref identity blocks fragment, query, percent-encoded path, host case, default :443, and owner case duplicate merges.
 	for _, variant := range []struct{ name, url string }{
 		{"trailing-slash", prURL + "/"},
 		{"upper-host", "https://GitHub.com/opengent7/opengent/pull/10"},
@@ -2068,7 +1993,6 @@ func TestRound6FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 3. Live pr_merged with refType=legacy (empty or bogus URL) and dot-segment URLs must be rejected.
 	dirLiveLegacy := t.TempDir()
 	for _, th := range []string{"a", "b", "c"} {
 		_, _, err := RecordJudgeScores(loaded, dirLiveLegacy, JudgeInput{
@@ -2092,7 +2016,6 @@ func TestRound6FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P1-C: Duplicate categories in finding_reopened without refUrl must NOT close multiple open PRs!
 	dirMulti := t.TempDir()
 	v1Multi := strings.Join([]string{
 		`{"timestamp":"2026-12-11T18:00:00Z","threadId":"old-0","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":true,"prUrl":"https://github.com/opengent7/opengent/pull/100"}`,
@@ -2123,8 +2046,6 @@ func TestRound6FinalRegressions(t *testing.T) {
 		t.Fatalf("duplicate categories must close at most one open ref: finding=%+v gate=%+v", stMulti.Findings["cause"], stMulti.Gate)
 	}
 
-	// 5. P1-E: Disk semantic replay catches removed finding.categories, live applicable=false,
-	// frozen passingScore/passed tampering, frozen label-polarity tampering, and omitted source + runId=legacy!
 	for _, kind := range []string{"missing-cat", "dup-cat", "live-applicable", "frozen-threshold", "frozen-polarity", "no-source-legacy"} {
 		t.Run("semantic-replay-"+kind, func(t *testing.T) {
 			dDir := t.TempDir()
@@ -2207,8 +2128,6 @@ func TestRound6FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 6. P2-1: Multi-dimension idempotent replay anchors on latest appended contributing event across
-	// later-second, fractional-second (.500Z), and same-second supersede timestamps!
 	for _, sc := range []struct{ name, stamp string }{
 		{"later-second", ts3},
 		{"fractional-second", ts2},
@@ -2262,9 +2181,6 @@ func TestRound7FinalRegressions(t *testing.T) {
 		v1Fixture = `{"timestamp":"2026-12-11T17:00:00Z","threadId":"original","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
 	)
 
-	// 1. P1-D: OpenGent gateway credentials (og_ticket, og_gw, X-OpenGent-Authorization, __Host-*),
-	// percent-encoded query param names (?%74oken=...), and nested percent-encoded redirect credentials
-	// are blocked across score-record & V1 migration, while REDACTED placeholders remain allowed.
 	marker := "ogt_FixtureFixtureFixtureZ"
 	for _, tc := range []struct {
 		name, text string
@@ -2314,7 +2230,6 @@ func TestRound7FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 2. P1-D: select-candidates sanitizes credentials in titles/links for BOTH selected and skipped threads.
 	for _, status := range []string{"completed", "running"} {
 		t.Run("select-sanitize-"+status, func(t *testing.T) {
 			threads := []T3ThreadSummary{{
@@ -2337,7 +2252,6 @@ func TestRound7FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 3. P1-B: Numeric port normalization (:0443 == :443 == default) and long/short Git commit SHA equivalence (both directions).
 	for _, tc := range []struct{ name, first, next string }{
 		{"padded-0443", prURL, "https://github.com:0443/opengent7/opengent/pull/10"},
 		{"long-then-short-commit", commit40, commit8},
@@ -2381,7 +2295,6 @@ func TestRound7FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 4. P1-E: Append-order referential integrity catches missing/passed finding.taskKeys and missing/cross-task supersedesEventId.
 	for _, badTK := range []string{"proj|one|typo", "proj|passed|r1"} {
 		t.Run("replay-taskkey-"+badTK, func(t *testing.T) {
 			dir := t.TempDir()
@@ -2460,7 +2373,6 @@ func TestRound7FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 5. P1-E: Strict v1_migration constraints reject migrated finding_reopened, wrong runId, and missing frozen scorer.
 	for _, kind := range []string{"reopen-instead-of-merge", "wrong-run", "missing-score"} {
 		t.Run("v1-migration-damage-"+kind, func(t *testing.T) {
 			dir := t.TempDir()
@@ -2510,8 +2422,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
 	)
 
-	// 1. P1-D: og_pv, ogt_/ogvk. tokens, JSON array values under sensitive keys, parens before %74oken,
-	// 4-level embedded JSON, excessive nesting fail-closed, AND safe [REDACTED] brackets.
 	marker := "SyntheticMarkerValue1234567890abcd"
 	for _, tc := range []struct {
 		name, text string
@@ -2531,7 +2441,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 			if (err != nil) != tc.reject {
 				t.Fatalf("checkNoSecrets(%s) reject=%v got err=%v", tc.name, tc.reject, err)
 			}
-			// Also verify select-candidates redacts without leaking.
 			threads := []T3ThreadSummary{{ProjectID: "proj", ThreadID: "c1", LatestRunID: "r1", Status: "completed", Title: tc.text, Link: tc.text}}
 			inRaw, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &threads})
 			var out bytes.Buffer
@@ -2544,7 +2453,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 2. P1-D: Duplicate JSON object member in V1 line cannot mask earlier secret from backup.
 	dupDir := t.TempDir()
 	dupLine := strings.Replace(v1Base, `"score":0.4`, `"score":0.4,"reason":"Cookie: og_gw=dup_secret_val","reason":"safe"`, 1)
 	_ = os.WriteFile(filepath.Join(dupDir, v1ScoresName), []byte(dupLine+"\n"), 0o600)
@@ -2558,7 +2466,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 		t.Fatalf("rejected duplicate-key V1 migration must not write backup")
 	}
 
-	// 3. P1-E: Mutating v1_migration recordedAt away from finishedAt marks corrupt and blocks replay/scoring.
 	wmDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(wmDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
 	if _, err := MigrateV1Ledger(loaded, wmDir, "proj", false); err != nil {
@@ -2580,7 +2487,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 		t.Fatalf("tampered v1 recordedAt must mark corrupt & close gate: corrupt=%d", corruptWM)
 	}
 
-	// 4. P1-E: Conflicting task_scored revision requires explicit supersedesEventId matching revised scorer (not empty or another scorer).
 	for _, mode := range []string{"missing", "wrong-scorer"} {
 		t.Run("r8-supersede-"+mode, func(t *testing.T) {
 			sDir := t.TempDir()
@@ -2629,7 +2535,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 5. P1-E: Removing finding.refType on migrated PR/commit event must mark corrupt.
 	rtDir := t.TempDir()
 	v1PR := strings.Replace(v1Base, `"resolved":false`, `"resolved":true,"prUrl":"https://github.com/org/repo/pull/1"`, 1)
 	_ = os.WriteFile(filepath.Join(rtDir, v1ScoresName), []byte(v1PR+"\n"), 0o600)
@@ -2648,7 +2553,6 @@ func TestRound8FinalRegressions(t *testing.T) {
 		t.Fatalf("missing finding.refType on migrated pr_opened must mark corrupt")
 	}
 
-	// 6. P1-B: Ambiguous short commit SHA in V1 migration must be deterministically rejected regardless of order.
 	prefix := "https://github.com/org/repo/commit/1234567"
 	makeLine := func(th, u string) string {
 		l := strings.Replace(v1Base, `"threadId":"old"`, `"threadId":"`+th+`"`, 1)
@@ -2688,8 +2592,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
 	)
 
-	// 1. P1-D: Platform tokens (ogps2.), AWS/provider compound keys, serialized http.Cookie{Name:og_pv},
-	// and apostrophe query value followed by encoded token are all rejected across checkNoSecrets/select-candidates/V1.
 	marker := strings.Repeat("TestOnly", 5)
 	for _, tc := range []struct {
 		name, text string
@@ -2712,7 +2614,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 2. P1-E: Order-independent V1 watermark blocks live-before-migration overlap and tampered/missing live finishedAt.
 	for _, mode := range []string{"live-before-migration", "damaged-finished-at", "missing-finished-at"} {
 		t.Run("r9-watermark-"+mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -2764,7 +2665,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 3. P1-E: Duplicate projectId in V1 state.json must be rejected without creating backup or events.
 	stDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(stDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(stDir, v1StateName), []byte(`{"projectId":"proj","projectId":"other"}`), 0o600)
@@ -2778,7 +2678,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 		t.Fatalf("rejected duplicate state.json must not write backup")
 	}
 
-	// 4. P1-E: Split-predecessor multi-dimension revision splits cleanly by predecessor and catches tampering/deletion!
 	splitDir := t.TempDir()
 	_, _, _ = RecordJudgeScores(loaded, splitDir, JudgeInput{
 		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsBefore,
@@ -2801,7 +2700,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 	if err != nil || written.SupersedesEventID != tqEv.EventID || stSplit.TotalEvents != 4 {
 		t.Fatalf("split-predecessor revision must emit per-predecessor events cleanly: err=%v total=%d sup=%s want=%s", err, stSplit.TotalEvents, written.SupersedesEventID, tqEv.EventID)
 	}
-	// Deleting the first predecessor event (row 0) must mark the ledger corrupt!
 	rawSplit, _ := os.ReadFile(filepath.Join(splitDir, eventsV2Name))
 	splitLines := strings.Split(strings.TrimSuffix(string(rawSplit), "\n"), "\n")
 	_ = os.WriteFile(filepath.Join(splitDir, eventsV2Name), []byte(strings.Join(splitLines[1:], "\n")+"\n"), 0o600)
@@ -2809,7 +2707,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 		t.Fatalf("deleting first predecessor of split revision must mark ledger corrupt")
 	}
 
-	// 5. P1-B: Unified 3-state ref resolver rejects ambiguous short SHA in verification, reopen, and replay!
 	ambDir := t.TempDir()
 	shortRef := "https://example.invalid/owner/repo/commit/1234567"
 	refA := shortRef + strings.Repeat("a", 33)
@@ -2835,7 +2732,6 @@ func TestRound9FinalRegressions(t *testing.T) {
 		t.Fatalf("finding_reopened must reject ambiguous short commit SHA")
 	}
 
-	// 6. P2: Nested query scanning must scale linearly O(d), not exponentially O(2^d)!
 	nestedURL := "https://example.invalid/end?ok=1"
 	for range 12 {
 		nestedURL = "https://example.invalid/r?next=" + nestedURL
@@ -2863,7 +2759,6 @@ func TestRound10FinalRegressions(t *testing.T) {
 		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
 	)
 
-	// 1. P1-01: Global merged select-candidates with 50+ rows succeeds without exhausting per-candidate scan budget.
 	rows := make([]T3ThreadSummary, 60)
 	for i := range rows {
 		rows[i] = T3ThreadSummary{
@@ -2881,7 +2776,6 @@ func TestRound10FinalRegressions(t *testing.T) {
 		t.Fatalf("unexpected 60-row selection result: err=%v res=%+v", err, selRes)
 	}
 
-	// 2. P1-02: X-Hub-Signature-256, SPA hash-route query, ?key=, and log-prefixed JSON Cookie/Env objects are blocked.
 	marker := strings.Repeat("a1", 32)
 	for _, tc := range []struct{ name, text string }{
 		{"hub-sig", "X-Hub-Signature-256: sha256=" + marker},
@@ -2898,7 +2792,6 @@ func TestRound10FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 3. P1-03: Prior short SHA followed by V1 migration with two distinct full SHAs sharing that prefix must fail.
 	shortDir := t.TempDir()
 	shortRef := "https://example.invalid/owner/repo/commit/1234567"
 	refA := shortRef + strings.Repeat("a", 33)
@@ -2925,7 +2818,6 @@ func TestRound10FinalRegressions(t *testing.T) {
 		t.Fatalf("prior short SHA + two full SHAs sharing prefix must fail migration")
 	}
 
-	// 4. P1-04: Case-insensitive duplicate projectId/projectID in V1 state.json must be rejected.
 	caseDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(caseDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(caseDir, v1StateName), []byte(`{"projectId":"proj","projectID":"different"}`), 0o600)
@@ -2936,7 +2828,6 @@ func TestRound10FinalRegressions(t *testing.T) {
 		t.Fatalf("case-folded duplicate projectId/projectID must fail migration")
 	}
 
-	// 5. P1-05: Deleting finishedAt on a live revision of a V1-migrated thread must mark corrupt on replay.
 	revDir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(revDir, v1ScoresName), []byte(v1Base+"\n"), 0o600)
 	if _, err := MigrateV1Ledger(loaded, revDir, "proj", false); err != nil {
@@ -2968,7 +2859,6 @@ func TestRound10FinalRegressions(t *testing.T) {
 		t.Fatalf("live revision of V1 thread with missing finishedAt must mark corrupt on replay")
 	}
 
-	// 6. P1-06: Injecting an unchanged scorer from a different predecessor into a revision event must mark corrupt.
 	mixDir := t.TempDir()
 	effEv, _, _ := RecordJudgeScores(loaded, mixDir, JudgeInput{
 		ProjectID: "proj", RootThreadID: "th", RunID: "r1", Status: "completed", RecordedAt: tsBefore,
@@ -3014,7 +2904,6 @@ func TestRound11FinalRegressions(t *testing.T) {
 		v1Base   = `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1},"resolved":false}`
 	)
 
-	// 1. P1-02: X-Management-Key header/JSON and slog.TextHandler escaped cookie JSON are rejected.
 	marker := strings.Repeat("sampleOnly", 4)
 	for _, tc := range []struct{ name, text string }{
 		{"management-header", "X-Management-Key: " + marker},
@@ -3028,7 +2917,6 @@ func TestRound11FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 2. P1-04: Unicode SimpleFold duplicate JSON keys (time\u017ftamp, \u017fupersede) are rejected.
 	foldDir := t.TempDir()
 	foldV1 := strings.Replace(v1Base, `"threadId":`, `"time\u017ftamp":"`+tsBefore+`","threadId":`, 1)
 	_ = os.WriteFile(filepath.Join(foldDir, v1ScoresName), []byte(foldV1+"\n"), 0o600)
@@ -3042,7 +2930,6 @@ func TestRound11FinalRegressions(t *testing.T) {
 		t.Fatalf("Unicode folded duplicate key \\u017fupersede must fail score-record")
 	}
 
-	// 3. P1-03: Short SHA merge -> full SHA A verification -> conflicting sibling full SHA B reopen is rejected on write & replay.
 	shortRef := "https://example.invalid/owner/repo/commit/1234567"
 	refA := shortRef + strings.Repeat("a", 33)
 	refB := shortRef + strings.Repeat("b", 33)
@@ -3080,7 +2967,6 @@ func TestRound11FinalRegressions(t *testing.T) {
 	}); err == nil {
 		t.Fatalf("conflicting full SHA B must not reopen commit refined to full SHA A")
 	}
-	// Reopening with matching full SHA A succeeds, and mutating on disk to refB marks corrupt!
 	if _, _, err := RecordFindingTransition(loaded, lifeDir, FindingInput{
 		ProjectID: "proj", RecordedAt: tsEnd, Event: "finding_reopened",
 		Finding: LedgerFinding{Category: "cause", RefType: "commit", RefURL: refA},
@@ -3099,7 +2985,6 @@ func TestRound11FinalRegressions(t *testing.T) {
 		t.Fatalf("mutating finding_reopened to conflicting full SHA B must mark ledger corrupt")
 	}
 
-	// 4. P1-04: select-candidates rejects case-folded duplicate keys in candidate rows (projectId/projectID, scheduledTaskId/scheduledTaskID).
 	for _, member := range []string{
 		`"projectId":"other","projectID":"proj"`,
 		`"scheduledTaskId":"scheduled-task:b474e089-2766-4544-8cde-aa107c24ead7","scheduledTaskID":""`,
@@ -3118,8 +3003,6 @@ func TestRound12FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. P1-01: OpenGent pairing credentials (pairing_credential, pairing.credential, slog escaped JSON) rejected across all boundaries,
-	// while [REDACTED] controls stay accepted!
 	marker := strings.Repeat("Q7R", 4)
 	asSlog := func(key, val string) string {
 		var buf bytes.Buffer
@@ -3176,8 +3059,6 @@ func TestRound12FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-02: Delayed overnight scoring of a pre-merge task must NOT falsely reopen a monitoring finding,
-	// whereas a post-merge task MUST reopen and block verification_completed.
 	for _, tc := range []struct {
 		name       string
 		finishedAt string
@@ -3234,7 +3115,6 @@ func TestRound12FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 3. P2-01 & R16 P2-07: SelectCandidates enforces project scope across envelope projectId AND qualified thread:project:<P>:<id> prefixes.
 	for _, tc := range []struct {
 		name, cliProj, envProj, rowProj, prefix string
 		wantErr                                 bool
@@ -3258,7 +3138,6 @@ func TestRound12FinalRegressions(t *testing.T) {
 			t.Fatalf("%s: expected 0 selected, got %d (%+v)", tc.name, res.SelectedCount, res.Selected)
 		}
 	}
-	// Also verify direct score-record rejects mismatched thread:project:<other>: prefix!
 	if _, _, err := RecordJudgeScores(loaded, t.TempDir(), JudgeInput{
 		ProjectID: "proj", RootThreadID: "thread:project:other:id-0", RunID: "r1", Status: "completed", RecordedAt: "2026-12-11T12:00:00Z",
 		Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
@@ -3266,7 +3145,6 @@ func TestRound12FinalRegressions(t *testing.T) {
 		t.Fatalf("score-record must reject thread:project:other: under projectId=proj")
 	}
 
-	// 4. P2-02: validate-result rejects duplicate and Unicode-folded duplicate JSON keys.
 	measureDup := `{"stage":"measure","factoryDigest":"` + loaded.Digest + `","gateTriggered":true,"proposalAllowed":true,"newTasksScored":0,"newTasksScored":1}`
 	reviewDup := `{"stage":"review","reviewedRevision":"` + gitHeadSHA(repoRootForTest(t)) + `","verdict":"changes_requested","findings":[{"severity":"blocker","category":"x","evidence":"y","requiredAction":"z"}],"verdict":"approved","findings":[]}`
 	for _, payload := range []string{measureDup, reviewDup} {
@@ -3283,8 +3161,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. P1-1: Platform signing_key, master_key, and OAuth PKCE code_verifier rejected across score-record/select-candidates/V1 migration,
-	// while [REDACTED] controls stay accepted!
 	seed := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
 	for _, tc := range []struct {
 		name, key, val     string
@@ -3327,7 +3203,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-2: schedule-plan sanitizes credentials in drifted titles and report/migrate-v1/schedule-plan reject credential projectId without echo!
 	planBase, err := BuildSchedulePlan(loaded, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -3365,8 +3240,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P1-3: Live pr_merged requires explicit authentic merge timestamp (finding.mergedAt or recordedAt),
-	// and uses finding.mergedAt (not delayed inspection recordedAt) for recurrence & verification gating!
 	clockDir := t.TempDir()
 	_, _, err = RecordJudgeScores(loaded, clockDir, JudgeInput{
 		ProjectID: "proj", RootThreadID: "t0", RunID: "r1", Status: "completed",
@@ -3385,13 +3258,11 @@ func TestRound13FinalRegressions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Missing BOTH mergedAt and recordedAt on live pr_merged must be rejected (keeps pr_open)!
 	if _, _, err := RecordFindingTransition(loaded, clockDir, FindingInput{
 		ProjectID: "proj", Event: "pr_merged", Finding: prRef,
 	}); err == nil {
 		t.Fatalf("live pr_merged without mergedAt or recordedAt must be rejected")
 	}
-	// Explicit finding.mergedAt = 02:12:28Z recorded much later at 20:11:37Z MUST still classify 03:12:28Z failure as post-merge recurrence!
 	prMergedRef := prRef
 	prMergedRef.MergedAt = "2026-12-12T02:12:28Z"
 	if _, _, err := RecordFindingTransition(loaded, clockDir, FindingInput{
@@ -3419,7 +3290,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		t.Fatalf("verification_completed must be rejected on reopened finding")
 	}
 
-	// 4. P2-1: Foreign thread:project:<other>: prefix rejected in BOTH V1 migration (before backup) and V2 replay!
 	migForeignDir := t.TempDir()
 	v1Foreign := `{"timestamp":"2026-12-11T10:00:00Z","threadId":"thread:project:outside:item0","efficiency":{"score":0.4,"category":"cause","reason":"slow"},"testQuality":{"score":1.0,"category":"pass"}}` + "\n"
 	_ = os.WriteFile(filepath.Join(migForeignDir, v1ScoresName), []byte(v1Foreign), 0o600)
@@ -3451,8 +3321,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		t.Fatalf("tampered foreign project prefix in V2 replay must mark 3 corrupt lines and block proposals, got corrupt=%d allowed=%v", corruptF, stF.Gate.ProposalAllowed)
 	}
 
-	// 5. P2-2 & P2-3: Ordinary non-V1 threads falling back to updatedAt MUST set NeedsRunTimestampCheck=true,
-	// and bound self-improvement threadIds passed via ScheduledTasks/--schedules/ExcludeThreadIDs are excluded even when renamed!
 	selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 	ordinaryRows := []T3ThreadSummary{
 		{ThreadID: "ord-updated-only", ProjectID: "proj", LatestRunID: "r1", Title: "normal", Status: "completed", UpdatedAt: "2026-12-12T13:00:00Z"},
@@ -3475,7 +3343,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		t.Fatalf("renamed bound self-improvement thread must be skipped via boundThreadId: %+v", selRes.Skipped)
 	}
 
-	// 6. P2-4: schedule-plan distinguishes omitted prompt (status="incomplete") from matching ("in_sync") and changed ("drift").
 	for _, mode := range []string{"summary", "full", "changed"} {
 		tasks := make([]map[string]any, 0, len(planBase.Expected))
 		for _, e := range planBase.Expected {
@@ -3523,7 +3390,6 @@ func TestRound13FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. P2-5: validate-result rejects gateTriggered=false with proposalAllowed=true while accepting consistent envelopes!
 	for _, tc := range []struct {
 		gate, prop bool
 		newTasks   int
@@ -3557,8 +3423,6 @@ func TestRound14FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. P1-1: YAML env name/value entries and slog.TextHandler name/value pairs rejected for platform keys,
-	// while valueFrom.secretKeyRef and [REDACTED] controls stay accepted!
 	marker := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x54}, 32))
 	var slogBuf bytes.Buffer
 	slog.New(slog.NewTextHandler(&slogBuf, nil)).Info("env", "name", "OPENGENT_AUTH__SIGNING_KEY", "value", marker)
@@ -3577,7 +3441,6 @@ func TestRound14FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-2: Delayed pr_merged reconciliation rejects post-merge taskKeys on write AND excludes post-merge tasks on supersede replay!
 	for _, mode := range []string{"state_keys_rejected", "supersede_corrected_after_merge"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
@@ -3647,7 +3510,6 @@ func TestRound14FinalRegressions(t *testing.T) {
 		})
 	}
 
-	// 3. P1-3: schedule-plan rejects credential-bearing expected displayName without echoing it (with or without --current).
 	rootBad := copyFactoryFixture(t)
 	autoFile := filepath.Join(rootBad, ".factory", "automations", "self-improvement", "automation.md")
 	origAuto, _ := os.ReadFile(autoFile)
@@ -3658,7 +3520,6 @@ func TestRound14FinalRegressions(t *testing.T) {
 		t.Fatalf("schedule-plan must reject credential in expected displayName without echo: err=%v out=%s", err, outBad.String())
 	}
 
-	// 4. P2-2: verification_completed enforces full post-merge observation window (0 & 19 rejected, 20 accepted) and replay guards premature verification.
 	for _, n := range []int{0, 19, 20} {
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -3688,8 +3549,6 @@ func TestRound14FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-3: evidence_pending is retryable for BOTH V1-migrated and fresh threads (missing finishedAt -> later finishedAt -> scored),
-	// while explicit historical finishedAt <= V1 cutoff is still rejected!
 	for _, th := range []string{"old", "fresh"} {
 		dir := t.TempDir()
 		v1 := `{"timestamp":"2026-12-11T10:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause","reason":"slow"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"}}` + "\n"
@@ -3717,7 +3576,6 @@ func TestRound14FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2-5: Unbound schedule candidates carry NeedsScheduleOriginCheck=true and structured FirstMessageID skips exact self-improvement task!
 	selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 	unboundRows := []T3ThreadSummary{
 		{ThreadID: "renamed-self", ProjectID: "proj", Title: "renamed", Status: "completed", LatestRunID: "r1", FirstMessageID: "scheduled-task-message:" + selfTaskID + ":1765500000000:scheduled"},
@@ -3726,7 +3584,7 @@ func TestRound14FinalRegressions(t *testing.T) {
 	}
 	selUnbound, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{
 		ProjectID:      "proj",
-		ScheduledTasks: []T3ScheduledTask{{ScheduledTaskID: selfTaskID, ProjectID: "proj"}}, // BoundThreadID empty (unbound!)
+		ScheduledTasks: []T3ScheduledTask{{ScheduledTaskID: selfTaskID, ProjectID: "proj"}},
 		Threads:        &unboundRows,
 	}, "", "")
 	if err != nil {
@@ -3746,8 +3604,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. P1-1: YAML flow mappings (`{name: K, value: V}`, `env: [{...}]`) and `slog.Group` dotted attributes rejected,
-	// while flow-redacted, secretKeyRef, and masked group controls stay accepted.
 	marker := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x52}, 32))
 	key := "OPENGENT_AUTH__SIGNING_KEY"
 	var grpBuf, maskedBuf bytes.Buffer
@@ -3768,7 +3624,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-2: Invalid manifest diagnostics (stage, cron, timeZone, duplicate scheduledTaskId) redact secret markers across check and schedule-plan.
 	unsafe := key + "=" + marker
 	for _, tc := range []struct {
 		name, file, before, after string
@@ -3790,7 +3645,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P2-1 & P2-2: V1 migration timestamps do not inflate confirmed postMergeTasks; backdated and premature replay verifications are rejected/ignored.
 	dirWin := t.TempDir()
 	v1Batch := `{"timestamp":"2026-12-12T20:38:49Z","threadId":"v1-batch","efficiency":{"label":"mostly_efficient","score":0.8,"category":"pass"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"}}` + "\n"
 	_ = os.WriteFile(filepath.Join(dirWin, v1ScoresName), []byte(v1Batch), 0o600)
@@ -3823,20 +3677,17 @@ func TestRound15FinalRegressions(t *testing.T) {
 		}
 	}
 	verRef := LedgerFinding{Category: "cause", RefType: "pr", RefURL: prRef.RefURL}
-	// Backdated verification (02:15 < 10:00 observations) MUST be rejected!
 	if _, _, err := RecordFindingTransition(loaded, dirWin, FindingInput{
 		ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-12T02:15:00Z", Finding: verRef,
 	}); err == nil {
 		t.Fatalf("backdated verification_completed before observations must be rejected")
 	}
-	// Timely verification (11:00 >= 10:00) succeeds!
 	if _, stOK, err := RecordFindingTransition(loaded, dirWin, FindingInput{
 		ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-12T11:00:00Z", Finding: verRef,
 	}); err != nil || stOK.Findings["cause"].Status != "verified" {
 		t.Fatalf("timely verification_completed failed: err=%v status=%s", err, stOK.Findings["cause"].Status)
 	}
 
-	// 4. P2-3: Supersede without finishedAt updates BOTH effectiveTime and activeFailed consistently!
 	dirCov := t.TempDir()
 	for _, id := range []string{"seed", "e0", "e1", "e2"} {
 		if _, _, err := RecordJudgeScores(loaded, dirCov, JudgeInput{
@@ -3866,7 +3717,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 		t.Fatalf("no-finish-fallback supersede across merge must reopen with 3 unresolved: err=%v finding=%+v", err, stCov.Findings["cause"])
 	}
 
-	// 5. P2-4: Stale evidence_pending rejected after scoring, and confirmed historical V1 pending dismissed cleanly via evidence_dismissed!
 	dirPend := t.TempDir()
 	v1Old := `{"timestamp":"2026-12-11T12:00:00Z","threadId":"old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"cause"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"}}` + "\n"
 	_ = os.WriteFile(filepath.Join(dirPend, v1ScoresName), []byte(v1Old), 0o600)
@@ -3879,7 +3729,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 	}, "rev", "drv", "mdl"); err != nil {
 		t.Fatal(err)
 	}
-	// Dismiss confirmed historical V1 pending run without scoring it!
 	_, stDismiss, err := RecordJudgeScores(loaded, dirPend, JudgeInput{
 		ProjectID: "proj", RootThreadID: "old", RunID: "r1", Status: "completed",
 		TaskFinishedAt: "2026-12-11T10:00:00Z", DismissReason: "covered_by_v1_legacy_cutoff",
@@ -3887,7 +3736,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 	if err != nil || len(stDismiss.EvidencePending) != 0 || stDismiss.TotalTasksScored != 1 {
 		t.Fatalf("historical dismissal must clear pending without scoring: err=%v pending=%v scored=%d", err, stDismiss.EvidencePending, stDismiss.TotalTasksScored)
 	}
-	// Stale pending retry on fully scored fresh task must be rejected!
 	if _, _, err := RecordJudgeScores(loaded, dirPend, JudgeInput{
 		ProjectID: "proj", RootThreadID: "fresh", RunID: "r1", Status: "completed",
 		RecordedAt: "2026-12-11T13:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
@@ -3905,8 +3753,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 		t.Fatalf("stale evidence_pending on already fully scored task must be rejected")
 	}
 
-	// 6. P2-5 & P2-6: --scored-in-cycle enforces cycle budget, foreign binding keeps local origin check,
-	// whitespace scheduledTaskId is normalized, and duplicate rows propagate self-exclusion regardless of order!
 	selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 	bfRows := make([]T3ThreadSummary, 25)
 	for i := range bfRows {
@@ -3920,7 +3766,6 @@ func TestRound15FinalRegressions(t *testing.T) {
 	if err != nil || bfSel.SelectedCount != 16 {
 		t.Fatalf("AlreadyScoredInCycle=4 must cap selection to 16 (remaining of 20), got err=%v count=%d", err, bfSel.SelectedCount)
 	}
-	// Foreign binding in "other" keeps NeedsScheduleOriginCheck=true on local "proj" threads.
 	foreignBindRows := []T3ThreadSummary{
 		{ThreadID: "local-unknown", ProjectID: "proj", LatestRunID: "r1", Status: "completed", UpdatedAt: "2026-12-11T13:00:00Z"},
 	}
@@ -3954,8 +3799,6 @@ func TestRound16FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. P1-1: YAML aliases (*auth, *field), YAML merge keys (<<: *base), and quoted slog.Group keys ("service config") rejected,
-	// while aliased [REDACTED] and masked quoted groups stay accepted.
 	marker := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x51}, 32))
 	key := "OPENGENT_AUTH__SIGNING_KEY"
 	logLine := func(group, val string) string {
@@ -3979,7 +3822,6 @@ func TestRound16FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-2: check / check --json / plan reject credentials in manifest name, blueprint displayName, and edge conditions without echoing.
 	unsafe := key + "=" + marker
 	for _, tc := range []struct{ name, before, after string }{
 		{"name", "name: opengent", "name: " + unsafe},
@@ -3999,8 +3841,6 @@ func TestRound16FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P2-1: Superseding a verified task below wSize invalidates verification in-place so late arrival does NOT revive old verification
-	// and a subsequent legitimate verification_completed succeeds!
 	dirVer := t.TempDir()
 	_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
 		ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
@@ -4027,7 +3867,6 @@ func TestRound16FinalRegressions(t *testing.T) {
 	}, "rev", "drv", "mdl"); err != nil || stCor.Findings["cause"].Status != "monitoring" {
 		t.Fatalf("correction must invalidate verification: err=%v status=%s", err, stCor.Findings["cause"].Status)
 	}
-	// Late arrival finishing at 13:30 (before old 14:00 verification) must NOT auto-revive old verification!
 	if _, stLate, err := RecordJudgeScores(loaded, dirVer, JudgeInput{
 		ProjectID: "proj", RootThreadID: "replacement", RunID: "r1", Status: "completed",
 		RecordedAt: "2026-12-11T16:00:00Z", TaskFinishedAt: "2026-12-11T13:30:00Z",
@@ -4035,14 +3874,11 @@ func TestRound16FinalRegressions(t *testing.T) {
 	}, "rev", "drv", "mdl"); err != nil || stLate.Findings["cause"].Status != "monitoring" {
 		t.Fatalf("late replacement must stay monitoring until new verification: err=%v status=%s", err, stLate.Findings["cause"].Status)
 	}
-	// Subsequent valid verification at 17:00 MUST succeed and update status & lastTransitionAt!
 	if _, stVer2, err := RecordFindingTransition(loaded, dirVer, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T17:00:00Z", Finding: verRef}); err != nil ||
 		stVer2.Findings["cause"].Status != "verified" || stVer2.Findings["cause"].LastTransitionAt != "2026-12-11T17:00:00Z" {
 		t.Fatalf("second valid verification failed: err=%v finding=%+v", err, stVer2.Findings["cause"])
 	}
 
-	// 4. P2-2 & P2-3: Dismissal is terminal (blocks stale pending supplements and contradictory reasons),
-	// and replay rejects historical dismissal lacking a matching V1 cutoff!
 	dirDis := t.TempDir()
 	evFalse := false
 	if _, _, err := RecordJudgeScores(loaded, dirDis, JudgeInput{
@@ -4066,8 +3902,6 @@ func TestRound16FinalRegressions(t *testing.T) {
 		t.Fatalf("contradictory dismissReason must be rejected")
 	}
 
-	// 5. P2-4, P2-5 & P2-6: SelectCandidates surfaces PendingDismissals, rejects negative/conflicting AlreadyScoredInCycle,
-	// and rejects whitespace-padded configured scheduledTaskId!
 	rowsNeg := []T3ThreadSummary{{ThreadID: "t1", ProjectID: "proj", LatestRunID: "r1", Status: "completed"}}
 	if _, err := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", AlreadyScoredInCycle: -1, Threads: &rowsNeg}, "", ""); err == nil {
 		t.Fatalf("negative AlreadyScoredInCycle must be rejected")
@@ -4096,8 +3930,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 	marker := "R17SYNTHMARKER987654321"
 	signKey := "OPENGENT_AUTH__SIGNING_KEY"
 
-	// 1. P1-01: Auth schemes across ALL Go regexp \s ASCII separators (' ', \t, \n, \r, \f),
-	// Unicode case folds (\u017f, \u212a), and output sinks (score-record, check --json, plan).
 	for _, scheme := range []string{"Bearer", "Basic"} {
 		for _, sep := range []struct {
 			name string
@@ -4120,7 +3952,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 			t.Fatalf("P1-01: checkNoSecrets missed Unicode fold %q", fold)
 		}
 	}
-	// Verify form-feed Bearer in score-record & manifest name / displayName / edge.
 	{
 		dir := t.TempDir()
 		rawScore, _ := json.Marshal(JudgeInput{
@@ -4151,7 +3982,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-02: Multi-document YAML streams, doc-2 merge keys, Markdown fenced YAML, and safe controls.
 	yamlRejects := map[string]string{
 		"doc2_alias": "---\nkind: ConfigMap\n---\nref: &k " + signKey + "\nenv:\n  - name: *k\n    value: " + marker + "\n",
 		"doc2_merge": "---\nkind: ConfigMap\n---\nbase: &b\n  name: " + signKey + "\nenv:\n  - <<: *b\n    value: " + marker + "\n",
@@ -4173,7 +4003,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P1-03: Actual slog.NewTextHandler outputs with literal leading apostrophe in group or message.
 	{
 		var buf1 bytes.Buffer
 		slog.New(slog.NewTextHandler(&buf1, nil)).WithGroup("'ops").WithGroup("env").Info("cfg", "name", signKey, "value", marker)
@@ -4197,8 +4026,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P1-04 & P1-05: Real compiled subprocess stderr checks for %q-escaped tab/newline/ff flag errors,
-	// spec worker/stage diagnostics, --help safety, and unsafe --ledger-dir / backupPath rejection.
 	{
 		bin := filepath.Join(t.TempDir(), "factoryctl-test-bin")
 		buildCmd := exec.Command("go", "build", "-o", bin, ".")
@@ -4225,7 +4052,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 				t.Fatalf("P1-04: subprocess leaked marker for %v\nstdout=%s\nstderr=%s", args, stdout.String(), stderr.String())
 			}
 		}
-		// Verify --help outputs safe usage text cleanly.
 		helpCmd := exec.Command(bin, "check", "--help")
 		var helpOut, helpErr bytes.Buffer
 		helpCmd.Stdout = &helpOut
@@ -4235,7 +4061,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 			t.Fatalf("P1-04: --help lost safe usage output: %s", helpErr.String())
 		}
 
-		// Spec diagnostics: invalid root blueprint worker and dead-end stage name containing Bearer\t<marker>.
 		rootBadWorker := copyFactoryFixture(t)
 		fpW := filepath.Join(rootBadWorker, ".factory", "factory.yaml")
 		origW, _ := os.ReadFile(fpW)
@@ -4273,7 +4098,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// P1-05: Unsafe ledger directory containing signing-key assignment must be rejected before backup creation.
 		unsafeLedgerDir := filepath.Join(t.TempDir(), signKey+"="+marker)
 		if err := os.MkdirAll(unsafeLedgerDir, 0o700); err != nil {
 			t.Fatal(err)
@@ -4295,8 +4119,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-01: Retracted recurrence restores monitoring for merged ref so a fresh verification succeeds,
-	// while explicit finding_reopened remains reopened.
 	{
 		dir := t.TempDir()
 		_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
@@ -4317,7 +4139,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T14:00:00Z", Finding: verRef}); err != nil {
 			t.Fatal(err)
 		}
-		// Change verified task ok-0 to failure -> reopened, and new verification rejected while failing!
 		_, stFail, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "ok-0", RunID: "r1", Status: "completed", Supersede: true,
 			RecordedAt: "2026-12-11T15:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
@@ -4329,7 +4150,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T15:30:00Z", Finding: verRef}); err == nil {
 			t.Fatalf("P2-01: verification must fail while recurrence is active")
 		}
-		// Supersede ok-0 back to pass -> must restore monitoring (NOT reopened and NOT silently verified)!
 		_, stRetract, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "ok-0", RunID: "r1", Status: "completed", Supersede: true,
 			RecordedAt: "2026-12-11T16:00:00Z", TaskFinishedAt: "2026-12-11T13:00:00Z",
@@ -4338,20 +4158,16 @@ func TestRound17FinalRegressions(t *testing.T) {
 		if err != nil || stRetract.Findings["cause"].Status != "monitoring" || stRetract.Findings["cause"].PostMergeTasks != 20 {
 			t.Fatalf("P2-01: retracted recurrence must restore monitoring: err=%v finding=%+v", err, stRetract.Findings["cause"])
 		}
-		// Fresh verification MUST succeed now!
 		_, stVer2, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T17:00:00Z", Finding: verRef})
 		if err != nil || stVer2.Findings["cause"].Status != "verified" || stVer2.Findings["cause"].LastTransitionAt != "2026-12-11T17:00:00Z" {
 			t.Fatalf("P2-01: fresh verification after retraction failed: err=%v finding=%+v", err, stVer2.Findings["cause"])
 		}
-		// Explicit finding_reopened stays reopened!
 		_, stExpReopen, err := RecordFindingTransition(loaded, dir, FindingInput{ProjectID: "proj", Event: "finding_reopened", RecordedAt: "2026-12-11T18:00:00Z", Finding: verRef})
 		if err != nil || stExpReopen.Findings["cause"].Status != "reopened" {
 			t.Fatalf("P2-01: explicit finding_reopened failed: err=%v finding=%+v", err, stExpReopen.Findings["cause"])
 		}
 	}
 
-	// 6. P2-02: Dismissed attempts stay skipped in SelectCandidates, cannot be scored (even 3x),
-	// padded runId cannot append contradictory dismissal, and tampered replay marks corrupt!
 	{
 		dir := t.TempDir()
 		evFalse := false
@@ -4365,13 +4181,11 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
 		}
-		// Padded runId contradictory dismissal must fail!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "d-1", RunID: " r1 ", Status: "completed", DismissReason: "not_applicable",
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("P2-02: padded runId contradictory dismissal must be rejected")
 		}
-		// Scoring a dismissed attempt must fail!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "d-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T15:00:00Z", TaskFinishedAt: "2026-12-11T15:00:00Z",
@@ -4379,7 +4193,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("P2-02: scoring a dismissed attempt must be rejected")
 		}
-		// Unenriched SelectCandidates must skip dismissed attempt!
 		evs, corr, _ := readLedgerEvents(dir, loaded)
 		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
 		rows := []T3ThreadSummary{{ThreadID: "d-1", ProjectID: "proj", LatestRunID: "r1", Status: "completed", UpdatedAt: "2026-12-11T15:00:00Z"}}
@@ -4387,8 +4200,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		if serr != nil || sel.SelectedCount != 0 || sel.SkippedCount != 1 || sel.Skipped[0].Reason != "dismissed:excluded_self_improvement" {
 			t.Fatalf("P2-02: dismissed attempt must be skipped by SelectCandidates: err=%v sel=%+v", serr, sel)
 		}
-		// Tampered replay appending schema-valid task_scored after dismissal must mark corrupt
-		// (verified against a positive control without dismissal that produces corrupt=0)!
 		evTrue := true
 		tamperedEv := LedgerEvent{
 			SchemaVersion: 2, Event: "task_scored", EventID: "evt-tamper-dismiss-score",
@@ -4404,7 +4215,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 			t.Fatalf("P2-02 test bug: tamperedEv must pass schema validation: %v", verr)
 		}
 		rawLine, _ := marshalJSONNoEscape(tamperedEv)
-		// Control without dismissal: exact same event MUST be accepted with corrupt=0!
 		dirCtrl := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dirCtrl, eventsV2Name), append(rawLine, '\n'), 0o600)
 		ctrlEvs, ctrlCorr, _ := readLedgerEvents(dirCtrl, loaded)
@@ -4420,8 +4230,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. P2-03 & Suggestion (missing-cutoff replay): Rejected conflicting V1 event at 14:00 must NOT advance
-	// validator's cutoff from 12:00, so a subsequent 13:00 historical dismissal is ALSO rejected as corrupt!
 	{
 		dir := t.TempDir()
 		v1Line := `{"timestamp":"2026-12-11T12:00:00Z","threadId":"t-v1","link":"https://example.invalid/t/1","title":"ok","efficiency":{"label":"mostly_efficient","score":0.8,"category":"pass","reason":"ok"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass","reason":"ok"},"resolved":false,"prUrl":""}` + "\n"
@@ -4442,7 +4250,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 			RecordedAt: "2026-12-11T12:30:00Z", ProjectID: "proj", Source: "live",
 			Task: &LedgerTaskRef{RootThreadID: "t-v1", RunID: "r2", Status: "completed"}, EvidenceComplete: &evFalse,
 		}
-		// Schema-valid conflicting V1 event on same taskKey (t-v1|legacy) with changed score and NO supersedesEventId, dated 14:00!
 		v1Conflict := v1Valid
 		v1Conflict.EventID = "evt-v1-14-conflict"
 		v1Conflict.RecordedAt = "2026-12-11T14:00:00Z"
@@ -4477,7 +4284,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		if len(evs) != 2 || corr != 2 || len(st.EvidencePending) != 1 || st.LegacyCutoffs[legacyCutoffKey("proj", "t-v1")] != "2026-12-11T12:00:00Z" {
 			t.Fatalf("P2-03: rejected V1 event leaked cutoff into validator! evs=%d corrupt=%d pending=%v cutoff=%s", len(evs), corr, st.EvidencePending, st.LegacyCutoffs[legacyCutoffKey("proj", "t-v1")])
 		}
-		// Missing-cutoff replay check (Suggestion): only pendingEv + dismiss13 without v1Valid -> corrupt=1, pending=1!
 		dirMissing := t.TempDir()
 		var bufM bytes.Buffer
 		for _, e := range []LedgerEvent{pendingEv, dismiss13} {
@@ -4493,7 +4299,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. P2-04, P2-07, P2-08, & conflicting positive cycle counts:
 	{
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		st := LedgerStateV2{
@@ -4508,13 +4313,9 @@ func TestRound17FinalRegressions(t *testing.T) {
 			},
 		}
 		rows := []T3ThreadSummary{
-			// Newer run-new of proven self-improvement thread must STILL surface pending hint for run-old, even when in excludeThreadIds!
 			{ThreadID: "t-self-msg", ProjectID: "proj", LatestRunID: "run-new", Status: "completed", FirstMessageID: "scheduled-task-message:" + selfTaskID + ":1:scheduled", LastRunCompletedAt: "2026-12-11T13:00:00Z"},
-			// Bound thread ALSO in excludeThreadIds must surface pending hint for run-b1!
 			{ThreadID: "t-bound", ProjectID: "proj", LatestRunID: "run-b1", Status: "completed", LastRunCompletedAt: "2026-12-11T13:00:00Z"},
-			// Historical V1 thread ALSO in excludeThreadIds with explicit completedAt <= cutoff must surface run-specific hint!
 			{ThreadID: "t-hist", ProjectID: "proj", LatestRunID: "run-h1", Status: "completed", LastRunCompletedAt: "2026-12-11T11:00:00Z"},
-			// Generic excluded thread with NO self/V1 proof must NOT emit a dismissal hint!
 			{ThreadID: "t-generic", ProjectID: "proj", LatestRunID: "run-g1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T13:00:00Z"},
 		}
 		sel, err := SelectCandidates(loaded, st, T3ThreadListInput{
@@ -4540,7 +4341,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// P2-07: Conflicting CLI --project-id vs envelope projectId must be rejected even when rows carry CLI project (bare and qualified)!
 		rowsConflict := []T3ThreadSummary{
 			{ThreadID: "plain-1", ProjectID: "proj", LatestRunID: "r1", Status: "completed"},
 			{ThreadID: "thread:project:proj:qual-1", ProjectID: "proj", LatestRunID: "r1", Status: "completed"},
@@ -4549,15 +4349,12 @@ func TestRound17FinalRegressions(t *testing.T) {
 			t.Fatalf("P2-07: conflicting CLI projectId and envelope projectId must be rejected")
 		}
 
-		// Conflicting positive --scored-in-cycle vs JSON alreadyScoredInCycle must be rejected!
 		var conflictOut bytes.Buffer
 		rawConflict, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", AlreadyScoredInCycle: 4, Threads: &rowsConflict})
 		if err := run([]string{"select-candidates", "--repo", repo, "--ledger-dir", t.TempDir(), "--project-id", "proj", "--scored-in-cycle", "2"}, bytes.NewReader(rawConflict), &conflictOut); err == nil {
 			t.Fatalf("conflicting positive --scored-in-cycle and JSON alreadyScoredInCycle must be rejected")
 		}
 
-		// P2-08: 20 unreadable pending attempts + 1 fresh candidate: excluding the 20 via --exclude-attempt
-		// selects the 21st fresh candidate without dismissing the 20 or charging cycle budget, and next cycle retries the 20!
 		dirStarve := t.TempDir()
 		evFalse := false
 		var starveRows []T3ThreadSummary
@@ -4572,7 +4369,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		}
 		starveRows = append(starveRows, T3ThreadSummary{ThreadID: "fresh-21", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T15:05:00Z"})
 		rawStarve, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &starveRows})
-		// With --exclude-attempt for the 20 unreadable attempts -> selects fresh-21 without consuming batchSize or dismissing the 20!
 		argsBackfill := append([]string{"select-candidates", "--repo", repo, "--ledger-dir", dirStarve, "--project-id", "proj"}, excludeArgs...)
 		var bfOut bytes.Buffer
 		if err := run(argsBackfill, bytes.NewReader(rawStarve), &bfOut); err != nil {
@@ -4585,7 +4381,6 @@ func TestRound17FinalRegressions(t *testing.T) {
 		if bfRes.SelectedCount != 1 || bfRes.Selected[0].RootThreadID != "fresh-21" || bfRes.DeferredCount != 0 {
 			t.Fatalf("P2-08 expected fresh-21 selected with 0 deferred, got %+v", bfRes)
 		}
-		// Next cycle (no --exclude-attempt): fresh-21 is prioritized first, and pending attempts fill remaining slots & stay retryable!
 		var nextOut bytes.Buffer
 		if err := run([]string{"select-candidates", "--repo", repo, "--ledger-dir", dirStarve, "--project-id", "proj"}, bytes.NewReader(rawStarve), &nextOut); err != nil {
 			t.Fatalf("P2-08 next-cycle select failed: %v", err)
@@ -4614,7 +4409,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 	marker := "R18SYNTHMARKER555444333"
 	signKey := "OPENGENT_AUTH__SIGNING_KEY"
 
-	// 1. P1-01: Prose before AND after YAML (with anchor/alias & merge), plus Markdown blockquote fenced YAML!
 	yamlRejects := map[string]string{
 		"prose_wrap_alias": "Before prose line\nref: &k " + signKey + "\nenv:\n  - name: *k\n    value: " + marker + "\nAfter prose line\n",
 		"prose_wrap_merge": "Before prose line\nbase: &b\n  name: " + signKey + "\nenv:\n  - <<: *b\n    value: " + marker + "\nAfter prose line\n",
@@ -4640,7 +4434,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 			t.Fatalf("P1-01/%s persisted marker in events-v2.jsonl", name)
 		}
 	}
-	// Safe controls in blockquote/prose-wrapped YAML must remain accepted!
 	for name, payload := range map[string]string{
 		"blockquote_redacted": "> ```yaml\n> ref: &k " + signKey + "\n> env:\n>   - name: *k\n>     value: \"[REDACTED]\"\n> ```\n",
 		"prose_valueFrom":     "Before\nenv:\n  - name: " + signKey + "\n    valueFrom:\n      secretKeyRef:\n        name: app-secrets\n        key: signing_key\nAfter\n",
@@ -4650,14 +4443,11 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-02, P1-03, P2-07 & P2-09: Subprocess tests for spoofed " for flag -" values, quiet Makefile targets,
-	// explicit empty --ledger-dir / FACTORY_LEDGER_DIR, and API_KEY=[REDACTED] dry-run + live parity!
 	{
 		bin := filepath.Join(t.TempDir(), "factoryctl-r18-bin")
 		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
 			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
 		}
-		// P1-02: Invalid flag values embedding " for flag -<marker>" must NEVER echo marker in stderr!
 		for _, args := range [][]string{
 			{"check", "--repo", repo, "--json=x for flag -" + marker},
 			{"report", "--repo", repo, "--ledger-dir", t.TempDir(), "--new-tasks=x for flag -" + marker},
@@ -4673,7 +4463,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// P2-07: Explicit empty --ledger-dir "" MUST fail without writing to $HOME default ledger!
 		isoHome := t.TempDir()
 		rawScore, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-empty-dir", RunID: "r1", Status: "completed",
@@ -4690,7 +4479,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 			t.Fatalf("P2-07: explicit empty --ledger-dir touched default $HOME ledger!")
 		}
 
-		// P1-03 & P2-07 via real Makefile recipes (using quiet @ recipes & origin check)!
 		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
 		goCacheOut, _ := exec.Command("go", "env", "GOCACHE").Output()
 		baseMakeEnv := append(os.Environ(),
@@ -4717,7 +4505,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 			t.Fatalf("P2-07: make FACTORY_LEDGER_DIR='' created default $HOME ledger!")
 		}
 
-		// P2-09: Masked directory name API_KEY=[REDACTED] must fail consistently in BOTH dry-run and real migration BEFORE creating any backup!
 		maskedDir := filepath.Join(t.TempDir(), "API_KEY=[REDACTED]")
 		if err := os.MkdirAll(maskedDir, 0o700); err != nil {
 			t.Fatal(err)
@@ -4738,8 +4525,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P2-01: After verification + 3 same-cause post-merge recurrences, proposal_created transitions status
-	// to "proposed" on replay and updates lastTransitionAt!
 	{
 		dir := t.TempDir()
 		_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
@@ -4777,8 +4562,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P2-02: Partial score (1 of 2 scorers) + pending + dismissal stays backward-compatible (corrupt=0),
-	// allows executing SelectCandidates dismissal hints, and blocks subsequent writes on that attempt while allowing other tasks!
 	{
 		dir := t.TempDir()
 		evFalse := false
@@ -4803,7 +4586,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		if corr != 0 || len(evs) != 3 {
 			t.Fatalf("P2-02 backward-compatible partial+dismissal must have corrupt=0: corr=%d evs=%d", corr, len(evs))
 		}
-		// Other tasks can still be written cleanly!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "other-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:00:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
@@ -4811,7 +4593,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatalf("P2-02 other task write must not be blocked: %v", err)
 		}
-		// Further scoring on partial-1 after terminal dismissal is blocked!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "partial-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -4821,7 +4602,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-03: Legacy ledger with space-padded projectId (" proj ") normalizes cleanly across state, selection, and scoring!
 	{
 		dir := t.TempDir()
 		evFalse := false
@@ -4845,7 +4625,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2-04: Unscoped row with same bare threadId in projects A and B (only A bound) emits ONLY A's hint (with ProjectID="A")!
 	{
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		st := LedgerStateV2{
@@ -4867,8 +4646,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. P2-05: Duplicate rows for the same pending run with conflicting timestamps (13:00 vs 11:00 around 12:00 V1 cutoff)
-	// must NEVER both select and recommend dismissal, and MUST produce identical results in both row orders!
 	{
 		st := LedgerStateV2{
 			LegacyCutoffs:   map[string]string{legacyCutoffKey("proj", "t-dup"): "2026-12-11T12:00:00Z"},
@@ -4888,7 +4665,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. P2-06: Re-scoring 1 of 3 existing failing tasks under a changed rubric returns newTasksDelta=0 & newTaskScored=false!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -4913,7 +4689,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 				t.Fatalf("P2-06 brand-new task must return newTaskScored=true delta=1, got %+v", parsed)
 			}
 		}
-		// Change rubric digest on a copied repo fixture and rescore fail-0 -> MUST return newTasksDelta=0!
 		rootNewRubric := copyFactoryFixture(t)
 		effPath := filepath.Join(rootNewRubric, ".factory", "scorers", "efficiency", "scorer.md")
 		origEff, _ := os.ReadFile(effPath)
@@ -4941,8 +4716,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 9. P2-08: 220 unreadable pending attempts + 1 fresh readable candidate at index 221:
-	// fresh-221 is selected immediately on call 1, AND circular --pending-offset advances fairly across all 220 pending attempts!
 	{
 		var pendingKeys []string
 		var rows []T3ThreadSummary
@@ -4960,7 +4733,6 @@ func TestRound18FinalRegressions(t *testing.T) {
 		if sel1.SelectedCount != 20 || sel1.Selected[0].RootThreadID != "fresh-221" || sel1.PendingTotal != 220 || sel1.NextPendingOffset != 19 {
 			t.Fatalf("P2-08 fresh-221 starved behind 220 pending attempts: %+v", sel1)
 		}
-		// Now remove fresh-221 (simulate scored) and advance across all 220 pending attempts in 11 bounded passes using NextPendingOffset!
 		pendingOnly := rows[:220]
 		visited := map[string]bool{}
 		offset := 0
@@ -4989,7 +4761,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 	marker := "R19SYNTHMARKER777888999"
 	signKey := "OPENGENT_AUTH__SIGNING_KEY"
 
-	// 1. P1-01: Leading prose containing a colon ("Build failed at 10:30 UTC.") before YAML alias/merge + trailing prose.
 	for name, payload := range map[string]string{
 		"colon_prose_alias":          "Build failed at 10:30 UTC.\nref: &k " + signKey + "\nenv:\n  - name: *k\n    value: " + marker + "\nAfter prose.\n",
 		"colon_prose_both_sides":     "Build failed at 10:30 UTC.\nbase: &b\n  name: " + signKey + "\nenv:\n  - <<: *b\n    value: " + marker + "\nDone at 10:45 UTC.\n",
@@ -5013,8 +4784,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-03 & P2-07: Make -n / Bash syntax error must NEVER expose FACTORY_LEDGER_DIR;
-	// stray positional args or omitted flag values must NEVER redirect writes to $HOME!
 	{
 		isoHome := t.TempDir()
 		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
@@ -5026,14 +4795,12 @@ func TestRound19FinalRegressions(t *testing.T) {
 		)
 		secretDir := "/tmp/" + signKey + "=" + marker
 		for _, target := range []string{"factory-migrate", "factory-report"} {
-			// make -n must NOT print secretDir!
 			mkDry := exec.Command("make", "-n", "-C", repo, target, "FACTORY_LEDGER_DIR="+secretDir)
 			mkDry.Env = baseEnv
 			outDry, _ := mkDry.CombinedOutput()
 			if bytes.Contains(outDry, []byte(marker)) {
 				t.Fatalf("P1-03: make -n %s leaked FACTORY_LEDGER_DIR: %s", target, string(outDry))
 			}
-			// Syntax error in FACTORY_ARGS must NOT echo secretDir!
 			mkSyn := exec.Command("make", "-C", repo, target, "FACTORY_LEDGER_DIR="+secretDir, "FACTORY_ARGS=--project-id ui (test)")
 			mkSyn.Env = baseEnv
 			outSyn, errSyn := mkSyn.CombinedOutput()
@@ -5042,7 +4809,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// P2-07: Stray positional argument or omitted --judge-driver value must reject BEFORE resolving ledger (never touch $HOME)!
 		bin := filepath.Join(t.TempDir(), "factoryctl-r19-bin")
 		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
 			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
@@ -5070,8 +4836,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P2-02a: Rubric rollback (A -> B -> pending + dismiss -> restore A) keeps corruptLines=0,
-	// preserves dismissal, and allows writes to another project!
 	{
 		dir := t.TempDir()
 		rootB := copyFactoryFixture(t)
@@ -5082,7 +4846,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Fully score under rubric A.
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj-A", RootThreadID: "t-roll", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5093,7 +4856,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
 		}
-		// Under rubric B, record pending + dismissal.
 		evFalse := false
 		if _, _, err := RecordJudgeScores(loadedB, dir, JudgeInput{
 			ProjectID: "proj-A", RootThreadID: "t-roll", RunID: "r1", Status: "completed", EvidenceComplete: &evFalse,
@@ -5105,7 +4867,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
 		}
-		// Restore rubric A (loaded): replay MUST stay corrupt=0, dismissal intact, and another project can write!
 		evs, corr, rerr := readLedgerEvents(dir, loaded)
 		if rerr != nil || corr != 0 || len(evs) != 3 {
 			t.Fatalf("P2-02a rubric rollback corrupted valid history: err=%v corr=%d evs=%d", rerr, corr, len(evs))
@@ -5123,7 +4884,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P2-02b: Dismissed partial scores MUST be excluded from effective failures, metrics, gate, and verification windows!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -5141,7 +4901,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// One fresh passing task MUST see 0 unresolved failures and proposalAllowed=false!
 		_, stGate, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "fresh-pass", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:00:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
@@ -5154,7 +4913,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 			t.Fatalf("P2-02b dismissed partial failures leaked into gate/metrics: total=%d gate=%+v", stGate.TotalTasksScored, stGate.Gate)
 		}
 
-		// Verification window check: 19 real post-merge tasks + 1 dismissed partial task MUST NOT satisfy 20-task window!
 		dirVer := t.TempDir()
 		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
 			ProjectID: "proj", RootThreadID: "seed", RunID: "r1", Status: "completed",
@@ -5170,7 +4928,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_efficient", Category: "pass"}},
 			}, "rev", "drv", "mdl")
 		}
-		// 20th task is partially scored then dismissed!
 		_, _, _ = RecordJudgeScores(loaded, dirVer, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pm-dismissed", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T13:30:00Z", TaskFinishedAt: "2026-12-11T13:30:00Z",
@@ -5185,7 +4942,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-03: Legacy finding event with space-padded projectId (" proj ") and canonical taskKey ("proj|t1|r1") replays cleanly!
 	{
 		dir := t.TempDir()
 		evTrue := true
@@ -5226,7 +4982,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2-04: Unscoped binding with pending runs in projects A & B AND scoped rows supplied for BOTH projects -> 0 hints!
 	{
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		st := LedgerStateV2{
@@ -5251,7 +5006,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. P2-06: 19 rubric rescores yield scoredOpsDelta=1, newTasksDelta=0; backfill with --scored-in-cycle 19 caps at 1 remaining!
 	{
 		dir := t.TempDir()
 		rootB := copyFactoryFixture(t)
@@ -5311,8 +5065,6 @@ func TestRound19FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. P2-08: 220 pending runs, 2 passes per cycle, accumulating attemptedRuns within each cycle
-	// AND carrying nextPendingOffset across cycles -> visits ALL 220 of 220 pending runs without skipping chunks!
 	{
 		var pendingKeys []string
 		var rows []T3ThreadSummary
@@ -5364,8 +5116,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 	marker := "R20SYNTHMARKER314159265"
 	signKey := "OPENGENT_AUTH__SIGNING_KEY"
 
-	// 1. P1-01: Indented YAML (2-space & 4-space Markdown) after prose, 13 timestamped prose lines,
-	// and fail-closed on exhausted retry cap (40 colon-space prose lines before YAML credential cue), plus safe controls!
 	thirteenTimestamps := strings.Repeat("Build failed at 10:30 UTC.\n", 13)
 	fortyColonProse := strings.Repeat("Note: check step output\n", 40)
 	for name, payload := range map[string]string{
@@ -5405,8 +5155,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-03 & P2-07: Raw FACTORY_ARGS transport never exposes sensitive args in make -n or syntax errors,
-	// --args-from-env allowlists ONLY FACTORY_ARGS, and equals-form / repeated consumed flags NEVER touch $HOME!
 	{
 		isoHome := t.TempDir()
 		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
@@ -5438,13 +5186,11 @@ func TestRound20FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Disallow arbitrary env var probing via --args-from-env.
 		var envOut bytes.Buffer
 		if err := run([]string{"check", "--repo", repo, "--args-from-env", "AWS_SECRET_ACCESS_KEY"}, nil, &envOut); err == nil {
 			t.Fatalf("P1-03: --args-from-env must reject non-allowlisted env var")
 		}
 
-		// P2-07: Equals-form consumed flags and repeated flags MUST fail BEFORE touching $HOME!
 		bin := filepath.Join(t.TempDir(), "factoryctl-r20-bin")
 		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
 			t.Fatalf("build subprocess binary: %v\n%s", berr, string(out))
@@ -5471,7 +5217,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		if _, statErr := os.Stat(filepath.Join(isoHome, ".opengent", "factory-self-improvement")); !os.IsNotExist(statErr) {
 			t.Fatalf("P2-07: equals-form/repeated consumed flag redirected write to default $HOME ledger!")
 		}
-		// Control: stdin sentinel "-" still works cleanly!
 		okCmd := exec.Command(bin, "score-record", "--repo", repo, "--ledger-dir", rehDir, "--input", "-", "--judge-driver", "drv", "--judge-model", "mdl")
 		okCmd.Stdin = bytes.NewReader(rawScore)
 		okCmd.Env = baseEnv
@@ -5480,11 +5225,8 @@ func TestRound20FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P2-02b-1: Dismissing a partially scored task removes it from scoredThreads (reverting to prior valid run!)
-	// and reports taskKey + effectiveTasksDelta=-1 so cycle task-key tracking subtracts it cleanly!
 	{
 		dir := t.TempDir()
-		// Thread th-multi has an earlier valid run r1, then a partial run r2 that gets dismissed -> scoredThreads["th-multi"] must revert to "r1"!
 		_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "th-multi", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
@@ -5503,7 +5245,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 				},
 			}, "rev", "drv", "mdl")
 		}
-		// Cycle begins: track NEW_TASK_KEYS_IN_CYCLE via score-record JSON output!
 		newKeys := map[string]bool{}
 		runScoreJSON := func(in JudgeInput, extraArgs ...string) struct {
 			TaskKey             string `json:"taskKey"`
@@ -5548,7 +5289,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		if len(newKeys) != 0 {
 			t.Fatalf("P2-02b-1 expected 0 net new tasks after same-cycle dismissal")
 		}
-		// Report with len(newKeys) == 0 -> proposalAllowed MUST be false AND scoredThreads["th-multi"] MUST revert to "r1"!
 		var repOut bytes.Buffer
 		if err := run([]string{"report", "--repo", repo, "--ledger-dir", dir, "--project-id", "proj", "--new-tasks", fmt.Sprint(len(newKeys)), "--format", "json"}, nil, &repOut); err != nil {
 			t.Fatal(err)
@@ -5560,9 +5300,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P2-02b-2: Backward-compatible replay of historical pr_opened (from bef73abc) citing a dismissed partial taskKey
-	// stays corruptLines=0, pr_open, excludes dismissed task from effective failures/coverage, allows writes to unrelated project,
-	// while newly submitted finding-event citing a dismissed task is rejected!
 	{
 		dir := t.TempDir()
 		for i := range 4 {
@@ -5575,7 +5312,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "f-0", RunID: "r1", Status: "completed", DismissReason: "excluded_self_improvement",
 		}, "rev", "drv", "mdl")
-		// Live write citing dismissed f-0 MUST be rejected!
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "pr_opened", RecordedAt: "2026-12-11T11:00:00Z",
 			Finding: LedgerFinding{
@@ -5586,7 +5322,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("P2-02b-2 live finding-event citing dismissed taskKey must be rejected")
 		}
-		// Historical ledger event written by bef73abc citing all 4 taskKeys MUST replay cleanly with corrupt=0 & pr_open!
 		histPR := LedgerEvent{
 			SchemaVersion: 2, Event: "pr_opened", EventID: "evt-hist-bef73abc-pr",
 			RecordedAt: "2026-12-11T11:00:00Z", ProjectID: "proj", Source: "live",
@@ -5608,7 +5343,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		if st.Findings["cause"].Status != "pr_open" || len(st.Findings["cause"].UniqueTaskKeys) != 3 {
 			t.Fatalf("P2-02b-2 expected pr_open with 3 effective taskKeys (excluding dismissed f-0), got %+v", st.Findings["cause"])
 		}
-		// Unrelated project writes remain unblocked!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj-other", RootThreadID: "o-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T12:00:00Z",
@@ -5618,7 +5352,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-04: Ambiguous unscoped binding must NOT suppress needsScheduleOriginCheck AND must preserve ProjectID on candidates!
 	{
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		st := LedgerStateV2{
@@ -5653,8 +5386,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2-06: Split-predecessor rubric rescores report exact appended event count (scoredOpsDelta=2)
-	// AND --remaining-budget rejects multi-event appends exceeding remaining write budget BEFORE writing!
 	{
 		dir := t.TempDir()
 		rootB := copyFactoryFixture(t)
@@ -5663,7 +5394,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 			orig, _ := os.ReadFile(p)
 			_ = os.WriteFile(p, append(orig, []byte("\n<!-- R20 bump -->\n")...), 0o600)
 		}
-		// Seed 11 split-predecessor tasks (efficiency and test-quality in separate events).
 		for i := range 11 {
 			tid := fmt.Sprintf("split-%02d", i)
 			_, _, _ = RecordJudgeScores(loaded, dir, JudgeInput{
@@ -5677,7 +5407,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 				Judgments: map[string]JudgeScoreItem{"test-quality": {Label: "well_tested", Category: "pass"}},
 			}, "rev", "drv", "mdl")
 		}
-		// Ordinary rubric rescore (NO --supersede) on split-00 with --remaining-budget 1 MUST be rejected BEFORE appending!
 		rawSplit0, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "split-00", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5695,7 +5424,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		if len(afterRejEvs) != len(beforeEvs) {
 			t.Fatalf("P2-06: rejected over-budget write still appended events! before=%d after=%d", len(beforeEvs), len(afterRejEvs))
 		}
-		// Now run 10 split-predecessor rescores with remaining budget tracked -> exact 20 writes, scoredOps=20!
 		scoredOps := 0
 		for i := range 10 {
 			rawS, _ := json.Marshal(JudgeInput{
@@ -5724,7 +5452,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		if scoredOps != 20 {
 			t.Fatalf("P2-06 expected scoredOps=20, got %d", scoredOps)
 		}
-		// Backfill after 20 appended writes MUST select 0!
 		rows := []T3ThreadSummary{{ThreadID: "split-10", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
 		rawRows, _ := json.Marshal(T3ThreadListInput{ProjectID: "proj", Threads: &rows})
 		var selOut bytes.Buffer
@@ -5736,7 +5463,6 @@ func TestRound20FinalRegressions(t *testing.T) {
 		if selRes.SelectedCount != 0 {
 			t.Fatalf("P2-06 backfill after 20 appended writes must select 0, got %d", selRes.SelectedCount)
 		}
-		// --remaining-budget 0 MUST reject any new write, while still permitting a 0-write idempotent replay!
 		rawSplit10, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "split-10", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T12:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5765,8 +5491,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 	canary := "R21CANARY987654321"
 	signKey := "OPENGENT_AUTH__SIGNING_KEY"
 
-	// 1. P1-01: YAML block scalars (log: | and data.config.yaml: |) conceal embedded credentials -> MUST reject,
-	// while safe controls (value: "[REDACTED]" and valueFrom) inside block scalars MUST pass!
 	for name, payload := range map[string]string{
 		"log_block_alias":  "log: |\n  ref: &k " + signKey + "\n  env:\n    - name: *k\n      value: " + canary + "\n",
 		"data_config_yaml": "data:\n  config.yaml: |\n    base: &b\n      name: " + signKey + "\n    env:\n      - <<: *b\n        value: " + canary + "\n",
@@ -5795,7 +5519,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-02: Structured credential values bypassing old 16-item cap (JSON, YAML sequence, validate-result, & V1 migration backup)!
 	{
 		vals17 := make([]string, 0, 17)
 		for range 16 {
@@ -5819,7 +5542,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 				bytes.Contains(out.Bytes(), []byte(canary)) || strings.Contains(err.Error(), canary) {
 				t.Fatalf("P1-02/%s accepted or leaked: err=%v out=%s", name, err, out.String())
 			}
-			// V1 migration MUST reject before creating any backup file!
 			migDir := t.TempDir()
 			v1Rec, _ := json.Marshal(map[string]any{
 				"timestamp": "2026-12-11T10:00:00Z", "threadId": "v1-t",
@@ -5835,8 +5557,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 				t.Fatalf("P1-02/%s V1 migration wrote backup despite secret: %v", name, matches)
 			}
 		}
-		// validate-result decoded container value > 16 items MUST reject with credential-specific error,
-		// while an identical schema-valid envelope with masked values MUST pass!
 		safeVals := make([]string, 20)
 		for i := range safeVals {
 			safeVals[i] = "[REDACTED]"
@@ -5872,8 +5592,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P1-03 & P2-02: GNU Make MUST NOT evaluate $(warning ...), $(shell ...), or $alpha in CLI or ENV
-	// FACTORY_ARGS / FACTORY_LEDGER_DIR, AND duplicate singleton flags MUST be rejected!
 	{
 		isoHome := t.TempDir()
 		goPathOut, _ := exec.Command("go", "env", "GOPATH").Output()
@@ -5885,7 +5603,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		)
 		d1 := t.TempDir()
 		d2 := t.TempDir()
-		// Make warning / shell injection via CLI assignment on FACTORY_ARGS & FACTORY_LEDGER_DIR:
 		warnArgs := `--project-id $(warning ` + signKey + `=` + canary + `)proj --format json`
 		mkWarn := exec.Command("make", "-C", repo, "factory-report", "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+warnArgs)
 		mkWarn.Env = baseEnv
@@ -5907,7 +5624,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if errDollar != nil || !bytes.Contains(outDollar, []byte(`"projectId": "project$alpha"`)) {
 			t.Fatalf("P1-03 CLI $alpha mangled: err=%v out=%s", errDollar, string(outDollar))
 		}
-		// Inherited ENV with $(warning ...) and $alpha:
 		mkEnv := exec.Command("make", "-C", repo, "factory-report")
 		mkEnv.Env = append(append([]string{}, baseEnv...), "FACTORY_LEDGER_DIR="+d1, "FACTORY_ARGS="+dollarArgs)
 		outEnv, errEnv := mkEnv.CombinedOutput()
@@ -5920,7 +5636,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if errEnvWarn == nil || bytes.Contains(outEnvWarn, []byte(canary)) {
 			t.Fatalf("P1-03 ENV $(warning ...) leaked canary: err=%v out=%s", errEnvWarn, string(outEnvWarn))
 		}
-		// P2-02: Duplicate --ledger-dir across FACTORY_LEDGER_DIR and FACTORY_ARGS MUST fail without mutating either dir!
 		for _, ldVal := range []string{d1, ""} {
 			mkDup := exec.Command("make", "-C", repo, "factory-migrate", "FACTORY_LEDGER_DIR="+ldVal, "FACTORY_ARGS=--ledger-dir "+d2)
 			mkDup.Env = baseEnv
@@ -5931,7 +5646,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 				t.Fatalf("P2-02 duplicate --ledger-dir mutated d2")
 			}
 		}
-		// P2-02: Duplicate --remaining-budget MUST fail!
 		rawSimpleScore, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-dup-b", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -5941,7 +5655,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if err := run([]string{"score-record", "--repo", repo, "--ledger-dir", d1, "--remaining-budget=0", "--remaining-budget=1", "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(rawSimpleScore), &dupBudgetOut); err == nil {
 			t.Fatalf("P2-02 duplicate --remaining-budget must be rejected")
 		}
-		// P2-01: Flag-shaped inline value AND misspelled unknown flag value MUST fail BEFORE creating $HOME/.opengent!
 		bin := filepath.Join(t.TempDir(), "factoryctl-r21-bin")
 		if out, berr := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); berr != nil {
 			t.Fatalf("build factoryctl: %v (%s)", berr, string(out))
@@ -5962,8 +5675,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P1-04: Space-separated CLI credential flags rejected in score-record, redacted in select-candidates,
-	// and blocked before backup in migrate-v1 (with safe controls accepted)!
 	for name, cliLine := range map[string]string{
 		"kubectl_token": "kubectl --token " + canary + " get ns",
 		"api_key_quote": `cli --api-key "` + canary + `"`,
@@ -5999,8 +5710,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-03: State-file preflight prevents partial commit when state-v2.json is a directory,
-	// AND --cycle-baseline-events durably enforces batchSize even after a simulated post-append crash!
 	{
 		dir := t.TempDir()
 		for i := range 19 {
@@ -6012,7 +5721,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Replace state-v2.json with a directory -> task 20 MUST fail BEFORE appending to events-v2.jsonl!
 		statePath := filepath.Join(dir, stateV2Name)
 		_ = os.Remove(statePath)
 		if err := os.Mkdir(statePath, 0o700); err != nil {
@@ -6031,7 +5739,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if len(evsAfterFail) != 19 {
 			t.Fatalf("P2-03: state-file preflight must prevent appending before state failure, got %d events", len(evsAfterFail))
 		}
-		// Remove blocking dir and retry task 20 -> succeeds with scoredOpsDelta=1 and ledgerScoredEvents=20!
 		_ = os.Remove(statePath)
 		var ok20Out bytes.Buffer
 		if err := run([]string{"score-record", "--repo", repo, "--ledger-dir", dir, "--remaining-budget", "1", "--cycle-baseline-events", "0", "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(raw20), &ok20Out); err != nil {
@@ -6045,7 +5752,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		if resp20.ScoredOpsDelta != 1 || resp20.LedgerScoredEvents != 20 {
 			t.Fatalf("P2-03 expected scoredOpsDelta=1 ledgerScoredEvents=20, got %+v", resp20)
 		}
-		// Even if caller lost stdout and still passed --remaining-budget 1, --cycle-baseline-events 0 blocks task 21!
 		raw21, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "b-20", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:10:00Z", TaskFinishedAt: "2026-12-11T10:10:00Z",
@@ -6057,7 +5763,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2-04: Unscoped self-exclusion evidence with schedule scoped to B must NEVER dismiss pending A|same|rA!
 	{
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		st := LedgerStateV2{EvidencePending: []string{taskKeyFor("A", "same", "rA")}}
@@ -6077,7 +5782,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. P2-05: Pending -> partial failing score -> pending retry preserves pending & dismissal eligibility!
 	{
 		dir := t.TempDir()
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
@@ -6091,7 +5795,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 			}, "rev", "drv", "mdl"); err != nil {
 				t.Fatal(err)
 			}
-			// Partial failing efficiency score (test-quality still missing).
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: tid, RunID: "r1", Status: "completed",
 				RecordedAt: "2026-12-11T10:05:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -6099,7 +5802,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 			}, "rev", "drv", "mdl"); err != nil {
 				t.Fatal(err)
 			}
-			// Retry original pending request.
 			_, stRetry, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: tid, RunID: "r1", Status: "completed", EvidenceComplete: &evFalse,
 				RecordedAt: "2026-12-11T10:10:00Z",
@@ -6134,7 +5836,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. P2-06: Composite task keys MUST reject reserved '|' delimiter across ingress and replay!
 	{
 		dir := t.TempDir()
 		for name, in := range map[string]JudgeInput{
@@ -6155,7 +5856,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 				t.Fatalf("P2-06/%s must reject reserved '|' delimiter", name)
 			}
 		}
-		// Replay of raw line with '|' inside rootThreadId MUST be counted as corrupt!
 		rawCorrupt := `{"schemaVersion":2,"event":"task_scored","eventId":"evt-pipe-test-0001","recordedAt":"2026-12-11T10:00:00Z","projectId":"A","source":"live","task":{"rootThreadId":"B|thread","runId":"run","status":"completed"},"scores":{"efficiency":{"version":1,"rubricDigest":"d","label":"mostly_efficient","score":0.8,"passingScore":0.5,"passed":true,"applicable":true,"category":"pass"}},"evidenceComplete":true}` + "\n"
 		_ = os.WriteFile(filepath.Join(dir, eventsV2Name), []byte(rawCorrupt), 0o600)
 		evs, corr, _ := readLedgerEvents(dir, loaded)
@@ -6164,8 +5864,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 9. P2-07: Missing completion timestamps MUST NOT falsely verify remediation; preserved pending timestamps
-	// AND backfilling missing taskFinishedAt on identical replay MUST take effect!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -6191,7 +5889,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Score all 20 previously pending tasks at 11:02Z WITHOUT resupplying taskFinishedAt -> MUST inherit 09:00Z!
 		for i := range 20 {
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: fmt.Sprintf("pre-pend-%02d", i), RunID: "r1", Status: "completed",
@@ -6201,7 +5898,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Also score 20 brand-new tasks at 11:02Z WITHOUT taskFinishedAt (unconfirmed!) -> MUST NOT count toward verification!
 		for i := range 20 {
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: fmt.Sprintf("unconf-%02d", i), RunID: "r1", Status: "completed",
@@ -6217,7 +5913,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("P2-07: verification_completed MUST fail when only pre-merge pending or unconfirmed-timestamp tasks exist")
 		}
-		// Replaying identical judgments WITH authentic earlier taskFinishedAt on unconf-00 MUST append a backfill event!
 		evBackfill, stBackfill, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "unconf-00", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:04:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
@@ -6228,8 +5923,6 @@ func TestRound21FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 10. P2-08 & P2-09: Missing threadId/runId MUST be quarantined (never starving valid #21 or synthesizing "latest"),
-	// and measure.md MUST initialize BATCH_SIZE and BASELINE_SCORED_EVENTS!
 	{
 		rows := make([]T3ThreadSummary, 0, 22)
 		for i := range 20 {
@@ -6275,7 +5968,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 	canary := "TestOnlyR22Fixture9911"
 	signKey := "OPENGENT_AUTH__SIGNING_KEY"
 
-	// 1. R21 P1-01: Colon-free folded YAML scalar AND >32KB comment-padded alias YAML block MUST fail closed!
 	{
 		foldedScalar := ">-\n  tool --password\n  " + canary + "\n"
 		quotedMulti := "\"tool --password\n  " + canary + "\"\n"
@@ -6291,7 +5983,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			if err := checkNoSecrets(payload); err == nil {
 				t.Fatalf("R21 P1-01/%s checkNoSecrets accepted secret", name)
 			}
-			// V1 migration MUST reject before creating any backup file!
 			migDir := t.TempDir()
 			v1Rec, _ := json.Marshal(map[string]any{
 				"timestamp": "2026-12-11T10:00:00Z", "threadId": "v1-r22",
@@ -6306,7 +5997,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 				t.Fatalf("R21 P1-01/%s V1 migration created backup despite secret: %v", name, matches)
 			}
 		}
-		// Score-record test for folded scalar (within maxSummaryLen):
 		dir := t.TempDir()
 		rawFold, _ := json.Marshal(JudgeInput{
 			ProjectID: "proj", RootThreadID: "t-fold", RunID: "r1", Status: "completed",
@@ -6320,8 +6010,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R21 P1-02: Token-aware CLI credential detection (quoted flags, adjacent flags, Markdown wrappers,
-	// JSON/YAML argv arrays) AND safe unquoted `${TOKEN}` placeholder!
 	{
 		badCases := map[string]string{
 			"quoted_flag":     `tool "--password" "` + canary + `"`,
@@ -6349,7 +6037,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 				t.Fatalf("R21 P1-02/%s score-record accepted or leaked: err=%v out=%s", name, err, out.String())
 			}
 		}
-		// JSON argv array directly inside validate-result envelope MUST also reject, while `${TOKEN}` passes!
 		badArgvVR, _ := json.Marshal(map[string]any{
 			"stage": "measure", "factoryDigest": "sha256:0123456789abcdef", "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
 			"argv": []string{"kubectl", "--token", canary, "get", "ns"},
@@ -6378,8 +6065,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R21 P1-03: --project-id A MUST NOT emit cross-project dismissal for A|same|runA when B owns schedule+rows,
-	// AND scoped+bare duplicates MUST NEVER put one attempt in BOTH selected and pendingDismissals!
 	{
 		dir := t.TempDir()
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
@@ -6408,7 +6093,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P1-03 --project-id A emitted cross-project dismissal: %+v", sel.PendingDismissals)
 		}
 
-		// Scoped + bare duplicates for single project A: NEVER both selected and pendingDismissals!
 		dirDup := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dirDup, JudgeInput{
 			ProjectID: "A", RootThreadID: "t-both", RunID: "r1", Status: "completed", EvidenceComplete: &evFalse,
@@ -6432,8 +6116,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R21 P1-04: Adding test-quality with conflicting 11:00Z timestamp without --supersede MUST fail;
-	// AND later judgment without timestamp MUST inherit authorized 11:00Z correction (not stale 09:00Z pending)!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -6459,7 +6141,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			}, "rev", "drv", "mdl"); err != nil {
 				t.Fatal(err)
 			}
-			// Adding test-quality with conflicting 11:00Z timestamp without --supersede MUST be rejected!
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: tid, RunID: "r1", Status: "completed",
 				RecordedAt: "2026-12-11T11:05:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
@@ -6468,14 +6149,12 @@ func TestRound22FinalRegressions(t *testing.T) {
 				t.Fatalf("R21 P1-04 adding test-quality with conflicting 11:00Z timestamp without --supersede must fail")
 			}
 		}
-		// Verification MUST still fail!
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T11:10:00Z",
 			Finding: LedgerFinding{Category: "cause", RefType: "pr", RefURL: prURL},
 		}); err == nil {
 			t.Fatalf("R21 P1-04 verification_completed must fail")
 		}
-		// Pending(09:00Z) -> efficiency(09:00Z) -> --supersede(11:00Z) -> test-quality(no timestamp) MUST inherit 11:00Z!
 		dirCorr := t.TempDir()
 		evFalse := false
 		_, _, _ = RecordJudgeScores(loaded, dirCorr, JudgeInput{
@@ -6502,9 +6181,7 @@ func TestRound22FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R21 P2-05, P2-06, P2-11, P2-13, P2-14, P2-15:
 	{
-		// P2-05: Frozen V1 legacy record must NOT generate dismissal hint on later self-scheduled run!
 		dirV1 := t.TempDir()
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		v1Line := `{"timestamp":"2026-12-11T12:00:00Z","threadId":"v1-t","efficiency":{"label":"mostly_efficient","score":0.8,"category":"pass"},"testQuality":{"label":"well_tested","score":1.0,"category":"pass"}}` + "\n"
@@ -6519,7 +6196,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-05 V1 legacy record generated impossible dismissal hint: err=%v hints=%+v", err, selV1.PendingDismissals)
 		}
 
-		// P2-14: V1 migrated thread with missing completion and absent/older updatedAt routes through enrichment!
 		uncertainRows := []T3ThreadSummary{
 			{ThreadID: "v1-t", ProjectID: "A", LatestRunID: "run-absent", Status: "completed"},
 			{ThreadID: "v1-t", ProjectID: "A", LatestRunID: "run-older", Status: "completed", UpdatedAt: "2026-12-11T11:00:00Z"},
@@ -6541,7 +6217,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-14 enriched post-cutoff V1 thread should be selected: err=%v sel=%+v", err, selEnr)
 		}
 
-		// P2-06: Synthetic "latest" rejected in evidence_pending & evidence_dismissed replay!
 		dirLat := t.TempDir()
 		rawLat := `{"schemaVersion":2,"event":"evidence_pending","eventId":"evt-lat-pend-001","recordedAt":"2026-12-11T10:00:00Z","projectId":"A","source":"live","task":{"rootThreadId":"t1","runId":"latest","status":"completed"},"evidenceComplete":false}` + "\n" +
 			`{"schemaVersion":2,"event":"evidence_dismissed","eventId":"evt-lat-dism-001","recordedAt":"2026-12-11T10:01:00Z","projectId":"A","source":"live","task":{"rootThreadId":"t2","runId":"latest","status":"completed"},"evidenceComplete":false,"dismissReason":"not_applicable"}` + "\n"
@@ -6551,7 +6226,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-06 replay must reject runId 'latest' in pending & dismissed events: evs=%d corr=%d", len(evsLat), corrLat)
 		}
 
-		// P2-11: Migration dry-run rejects directory or symlink at state-v2.json!
 		dirDry := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dirDry, v1ScoresName), []byte(v1Line), 0o600)
 		if err := os.Mkdir(filepath.Join(dirDry, stateV2Name), 0o700); err != nil {
@@ -6561,7 +6235,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-11 migrate-v1 --dry-run must reject directory at state-v2.json")
 		}
 
-		// P2-13: Omitted, explicit empty, and whitespace judge attribution MUST fail!
 		rawScoreOK, _ := json.Marshal(JudgeInput{
 			ProjectID: "A", RootThreadID: "t-judge", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -6578,7 +6251,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// P2-15: schedule-plan with --project-id A detects B-owned schedules as drift, and measure.md requires --project-id!
 		planBase, _ := BuildSchedulePlan(loaded, nil, "")
 		bTasks := make([]map[string]any, 0, len(planBase.Expected))
 		for _, e := range planBase.Expected {
@@ -6608,10 +6280,7 @@ func TestRound22FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R21 P2-07, P2-08, P2-09, P2-12: Unwritable candidates quarantined, durable --since-event-count proposal accounting,
-	// repeatable --exclude-thread unioned with currentThreadId, AND 201+ attemptedRuns bounded rollover!
 	{
-		// P2-07: 20 legacy/unwritable rows + 1 valid row -> valid row selected!
 		var uwRows []T3ThreadSummary
 		for i := range 5 {
 			uwRows = append(uwRows, T3ThreadSummary{ThreadID: fmt.Sprintf("leg-%d", i), ProjectID: "proj", LatestRunID: "legacy", Status: "completed"})
@@ -6625,7 +6294,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-07 unwritable rows starved valid candidate: err=%v sel=%+v", err, selUW)
 		}
 
-		// P2-09: Repeatable --exclude-thread=a --exclude-thread=b unioned with envelope currentThreadId="current"!
 		exRows := []T3ThreadSummary{
 			{ThreadID: "a", ProjectID: "proj", LatestRunID: "r1", Status: "completed"},
 			{ThreadID: "b", ProjectID: "proj", LatestRunID: "r1", Status: "completed"},
@@ -6643,8 +6311,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-09 expected only 'keep' selected (a, b, current all excluded), got %+v", exSel)
 		}
 
-		// P2-12 & R23 P2-03: 205 attemptedRuns MUST NOT fail selection AND must exclude all 205 without repeating,
-		// selecting ONLY the remaining eligible candidate fresh-206!
 		var att205 []AttemptedRunRef
 		var attRows []T3ThreadSummary
 		for i := range 205 {
@@ -6658,7 +6324,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 			t.Fatalf("R21 P2-12 / R23 P2-03 205 attemptedRuns must select only fresh-206 without repeating: err=%v sel=%+v", err, sel205)
 		}
 
-		// P2-08: Durable --since-event-count accurately handles lost stdout on BOTH 3rd failing score AND dismissal!
 		dirDur := t.TempDir()
 		for i := range 2 {
 			_, _, _ = RecordJudgeScores(loaded, dirDur, JudgeInput{
@@ -6667,8 +6332,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 				Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "dur_cause"}},
 			}, "rev", "drv", "mdl")
 		}
-		// Cycle start: baseline = 2 total events.
-		// Commit 3rd failure (imagine stdout lost!):
 		_, _, _ = RecordJudgeScores(loaded, dirDur, JudgeInput{
 			ProjectID: "proj", RootThreadID: "cyc-f-3", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -6683,7 +6346,6 @@ func TestRound22FinalRegressions(t *testing.T) {
 		if stOpen.CycleNewTasks == nil || *stOpen.CycleNewTasks != 1 || !stOpen.Gate.ProposalAllowed {
 			t.Fatalf("R21 P2-08 lost-stdout 3rd failure must still open gate via --since-event-count: cycleNew=%v gate=%+v", stOpen.CycleNewTasks, stOpen.Gate)
 		}
-		// Now dismiss cyc-f-3 (imagine dismissal stdout lost!):
 		_, _, _ = RecordJudgeScores(loaded, dirDur, JudgeInput{
 			ProjectID: "proj", RootThreadID: "cyc-f-3", RunID: "r1", Status: "completed",
 			DismissReason: "excluded_self_improvement",
@@ -6708,9 +6370,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 	}
 	canary := "R23SYNTHCANARY918273"
 
-	// 1. P1-01 & P1-02: Colon-free YAML forms (standalone dashes, escaped/multiline quoted scalars, plain folded scalars,
-	// >32KB comment-padded colon-free YAML), embedded argv arrays, Markdown backtick/bold splits, and shell line continuations
-	// MUST be rejected across ALL four credential-sensitive commands (score-record, select-candidates, validate-result, migrate-v1)!
 	{
 		yamlPayloads := map[string]string{
 			"standalone_dash_seq":    "-\n  tool\n-\n  --password\n-\n  " + canary + "\n",
@@ -6727,7 +6386,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 			"shell_line_cont_spaced": "tool --password \\\n" + canary,
 		}
 		for name, payload := range yamlPayloads {
-			// score-record
 			dirSR := t.TempDir()
 			if _, _, serr := RecordJudgeScores(loaded, dirSR, JudgeInput{
 				ProjectID: "proj", RootThreadID: "th-" + name, RunID: "r1", Status: "completed",
@@ -6736,7 +6394,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 			}, "rev", "drv", "mdl"); serr == nil {
 				t.Fatalf("R22 P1-01/02 score-record accepted %s", name)
 			}
-			// select-candidates (summary title sanitized, metadata fields rejected)
 			selRows := []T3ThreadSummary{{ThreadID: "th-" + name, ProjectID: "proj", LatestRunID: "r1", Status: "completed", Title: payload, LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
 			selRes, selErr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &selRows}, "proj", "")
 			if selErr == nil && (len(selRes.Selected) == 0 || strings.Contains(selRes.Selected[0].Title, canary)) {
@@ -6746,7 +6403,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 			if _, berr := SelectCandidates(loaded, LedgerStateV2{}, T3ThreadListInput{ProjectID: "proj", Threads: &badRows}, "proj", ""); berr == nil {
 				t.Fatalf("R22 P1-01/02 select-candidates accepted %s in metadata field", name)
 			}
-			// validate-result (schema-valid baseline first, then assert explicit credential rejection!)
 			baseVR, _ := json.Marshal(map[string]any{
 				"schemaVersion": "0.1", "stage": "measure", "status": "completed",
 				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
@@ -6765,7 +6421,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 			if verr := run([]string{"validate-result", "--repo", repo, "--input", "-"}, bytes.NewReader(vrJSON), &vrOut); verr == nil || !strings.Contains(verr.Error(), "payload rejected:") {
 				t.Fatalf("R22 P1-01/02 validate-result did not reject %s with credential error: %v", name, verr)
 			}
-			// migrate-v1 (must fail AND create zero backup files!)
 			dirMig := t.TempDir()
 			v1Line, _ := json.Marshal(map[string]any{
 				"threadId": "v1-" + name, "timestamp": "2026-12-11T09:00:00Z",
@@ -6785,7 +6440,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. P1-03: Top-level envelope "projectId":"A" MUST NOT override B-owned schedule or B-owned duplicate rows!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -6816,7 +6470,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 				t.Fatalf("R22 P1-03 order %d expected A|same|runA selected, got %+v", idx, sel)
 			}
 		}
-		// Ordinary B-owned duplicate row + bare duplicate under envelope "projectId":"A" MUST NOT select under A!
 		dupRows := []T3ThreadSummary{
 			{ThreadID: "dup-b", ProjectID: "B", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"},
 			{ThreadID: "dup-b", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"},
@@ -6827,10 +6480,8 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. P1-04: Confirmed pending timestamps MUST be enforced on write AND replay; rewriting requires explicit --supersede!
 	{
 		dir := t.TempDir()
-		// Seed 3 pre-merge failures + pr_merged at 10:00Z
 		for i := range 3 {
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: fmt.Sprintf("pre-%d", i), RunID: "r1", Status: "completed",
@@ -6846,7 +6497,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// 19 legitimate post-merge tasks at 11:00Z
 		for i := range 19 {
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: fmt.Sprintf("post-%02d", i), RunID: "r1", Status: "completed",
@@ -6856,7 +6506,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// 1 pending task confirmed at 09:00Z (pre-merge!)
 		evFalse := false
 		pendingEv, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pend-09", RunID: "r1", Status: "completed",
@@ -6865,21 +6514,18 @@ func TestRound23FinalRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Verification MUST fail at 19/20
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T12:00:00Z",
 			Finding: LedgerFinding{Categories: []string{"win_bug"}, RefType: "pr", RefURL: "https://example.invalid/org/repo/pull/901"},
 		}); err == nil {
 			t.Fatalf("R22 P1-04 verification must fail at 19/20")
 		}
-		// Second evidence_pending at 11:00Z MUST be rejected!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pend-09", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:06:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z", EvidenceComplete: &evFalse,
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("R22 P1-04 conflicting second evidence_pending must be rejected")
 		}
-		// Scoring pend-09 at 11:00Z WITHOUT --supersede MUST be rejected!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pend-09", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:10:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
@@ -6887,7 +6533,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("R22 P1-04 silent rewrite of confirmed pending timestamp without --supersede must be rejected")
 		}
-		// Raw injected task_scored(11:00Z) without supersedesEventId MUST fail replay (corruptLines == 1)!
 		evPath := filepath.Join(dir, eventsV2Name)
 		origRaw, _ := os.ReadFile(evPath)
 		evTrue := true
@@ -6905,7 +6550,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		if corrT != 1 {
 			t.Fatalf("R22 P1-04 tampered task_scored contradicting pending timestamp must fail replay (corrupt=1), got %d", corrT)
 		}
-		// Restore clean ledger and perform EXPLICIT --supersede correction -> succeeds, links pendingEv, replays clean!
 		_ = os.WriteFile(evPath, origRaw, 0o600)
 		supEv, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pend-09", RunID: "r1", Status: "completed",
@@ -6921,7 +6565,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. P1-05: Contradictory V1 cutoff dismissal MUST be rejected across selection, write, AND replay!
 	{
 		dir := t.TempDir()
 		v1Line := `{"threadId":"v1th","timestamp":"2026-12-11T10:00:00Z","efficiency":{"score":1.0,"label":"highly_efficient","category":"pass"},"testQuality":{"score":1.0,"label":"well_tested","category":"pass"}}` + "\n"
@@ -6929,7 +6572,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		if _, err := MigrateV1Ledger(loaded, dir, "proj", false); err != nil {
 			t.Fatal(err)
 		}
-		// Partial live failure confirmed at 11:00Z (after 10:00Z V1 cutoff)
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "v1th", RunID: "r-live", Status: "completed",
 			RecordedAt: "2026-12-11T11:05:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
@@ -6939,20 +6581,17 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 		evs, corr, _ := readLedgerEvents(dir, loaded)
 		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
-		// Selection with contradictory 09:00Z timestamp emits 0 dismissal hints and quarantines as conflicting_ledger_timestamp!
 		rows := []T3ThreadSummary{{ThreadID: "v1th", ProjectID: "proj", LatestRunID: "r-live", Status: "completed", LastRunCompletedAt: "2026-12-11T09:00:00Z"}}
 		sel, serr := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", Threads: &rows}, "proj", "")
 		if serr != nil || len(sel.PendingDismissals) != 0 || sel.SelectedCount != 0 || len(sel.Skipped) != 1 || sel.Skipped[0].Reason != "conflicting_ledger_timestamp" {
 			t.Fatalf("R22 P1-05 selection must block contradictory V1 dismissal hint: err=%v sel=%+v", serr, sel)
 		}
-		// Direct write dismissal with 09:00Z MUST be rejected!
 		if _, _, derr := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "v1th", RunID: "r-live", Status: "completed",
 			TaskFinishedAt: "2026-12-11T09:00:00Z", DismissReason: "covered_by_v1_legacy_cutoff",
 		}, "rev", "drv", "mdl"); derr == nil {
 			t.Fatalf("R22 P1-05 live write must reject contradictory V1 dismissal timestamp")
 		}
-		// Raw injected evidence_dismissed(09:00Z) MUST fail replay (corruptLines == 1)!
 		evPath := filepath.Join(dir, eventsV2Name)
 		origRaw, _ := os.ReadFile(evPath)
 		evFalse := false
@@ -6970,7 +6609,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. P2-06 & P2-07: V1 migration events excluded from CountEffectiveNewTasksSince AND raw JSON emits explicit cycleNewTasks:0 & cycleNewTaskKeys:[]!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -7000,7 +6638,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		if st.Gate.ProposalAllowed {
 			t.Fatalf("R22 P2-06 V1 migration alone must NOT set proposalAllowed=true: %+v", st.Gate)
 		}
-		// Without --since-event-count, both cycle fields stay omitted.
 		var repNoSince bytes.Buffer
 		if err := run([]string{"report", "--repo", repo, "--ledger-dir", dir, "--project-id", "proj", "--format", "json"}, nil, &repNoSince); err != nil {
 			t.Fatal(err)
@@ -7015,7 +6652,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. P2-08: 201 unreadable pending attempts terminate finitely with zero repeats AND resume cleanly on next cycle!
 	{
 		var pendingKeys []string
 		var rows []T3ThreadSummary
@@ -7056,12 +6692,10 @@ func TestRound23FinalRegressions(t *testing.T) {
 		if !terminated {
 			t.Fatalf("R22 P2-08 201 unreadable pending attempts did not terminate finitely")
 		}
-		// Next cycle starting at returned offset (200) immediately visits u200!
 		selNext, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", PendingOffset: offset, Threads: &rows}, "proj", "")
 		if err != nil || selNext.SelectedCount == 0 || selNext.Selected[0].RootThreadID != "u200" {
 			t.Fatalf("R22 P2-08 next cycle must resume at u200: err=%v sel=%+v", err, selNext)
 		}
-		// Even feeding all 201 + duplicate u000 at end retains newest occurrence and returns 0 selected!
 		att202 := make([]AttemptedRunRef, 0, 202)
 		for i := range 201 {
 			att202 = append(att202, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("u%03d", i), RunID: "r1"})
@@ -7073,7 +6707,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. P2-09: Foreign, current, excluded, terminally dismissed, and already-scored rows NEVER set needsRunTimestampCheck!
 	{
 		allSnaps := []string{}
 		for _, slug := range sortedKeys(loaded.Scorers) {
@@ -7115,7 +6748,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. P2-10: pr_opened citing ONLY a dismissed failure MUST be rejected on replay AND must NOT suppress active failures!
 	{
 		dir := t.TempDir()
 		for i := range 4 {
@@ -7148,14 +6780,12 @@ func TestRound23FinalRegressions(t *testing.T) {
 		if corr != 1 {
 			t.Fatalf("R22 P2-10 pr_opened citing only dismissed failure must fail replay (corrupt=1), got %d", corr)
 		}
-		// Defense-in-depth: even if ComputeLedgerState is handed the event directly, it must NOT create a pr_open suppressing f-1..f-3!
 		stDirect := ComputeLedgerState(loaded, append(evs, badPR), 0, "proj", nil)
 		if stDirect.Findings["cause_p210"].Status == "pr_open" || stDirect.Findings["cause_p210"].UnresolvedCount != 3 {
 			t.Fatalf("R22 P2-10 zero-coverage pr_opened must not suppress 3 active failures: %+v", stDirect.Findings["cause_p210"])
 		}
 	}
 
-	// 9. P2-11: Multi-project shared ledger preserves A's open finding in persisted state-v2.json after B writes!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -7173,7 +6803,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Project B writes a score
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "B", RootThreadID: "b-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:00:00Z", TaskFinishedAt: "2026-12-11T11:00:00Z",
@@ -7194,7 +6823,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 10. P2-12: Safe CLI controls pass; adversarial lookalikes still fail!
 	{
 		for _, safe := range []string{
 			"tool --password ***",
@@ -7218,7 +6846,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 11. P2-13: Canonical project A schedule bound to thread:project:B:foreign or nested prefix MUST report drift!
 	{
 		basePlan, err := BuildSchedulePlan(loaded, nil, "A")
 		if err != nil || len(basePlan.Expected) == 0 {
@@ -7270,7 +6897,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 12. P2-14: Invalid RFC3339 offsets +24:00 and +01:60 rejected across selection, write, and replay!
 	{
 		for _, badTS := range []string{"2026-12-11T10:00:00+24:00", "2026-12-11T10:00:00+01:60", "2026-12-11T10:00:00-24:00"} {
 			if _, perr := parseTimestamp(badTS); perr == nil {
@@ -7297,7 +6923,6 @@ func TestRound23FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 13. P2-15: 20 nested thread:project:A:thread:project:B:badNN IDs MUST be quarantined BEFORE batch allocation!
 	{
 		rows := make([]T3ThreadSummary, 0, 21)
 		for i := range 20 {
@@ -7337,9 +6962,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 	}
 	canary := "R24SYNTHCANARY847261"
 
-	// 1. R23 P1-01, P1-02 & P2-06: Blockquote colon-free YAML, CR-only YAML, YAML arrays nested inside invalid
-	// outer brackets, Markdown underline/strikethrough CLI, and quote/backslash-spliced CLI flags MUST be rejected
-	// across ALL 4 CLI commands with explicit credential error (on a verified schema-valid baseline)!
 	{
 		baseVR, _ := json.Marshal(map[string]any{
 			"schemaVersion": "0.1", "stage": "measure", "status": "completed",
@@ -7407,7 +7029,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 				}
 			}
 		}
-		// Safe controls MUST pass!
 		for _, safe := range []string{
 			"tool --pa'ss'word ***",
 			"tool --pa'ss'word=${TOKEN}",
@@ -7420,8 +7041,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R23 P1-03: Explicit projectId=A with B-owned schedule ID is quarantined without dismissing A's failure,
-	// AND two bare duplicates (only one tagged with B's schedule ID) NEVER select the untagged duplicate under A in either order!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -7444,7 +7063,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		if err != nil || len(selC.PendingDismissals) != 0 || selC.SelectedCount != 0 || len(selC.Skipped) != 1 || selC.Skipped[0].Reason != "conflicting_schedule_project" {
 			t.Fatalf("R23 P1-03 explicit A + B-schedule conflict must quarantine without dismissing A: err=%v sel=%+v", err, selC)
 		}
-		// Part 2: Two bare duplicates (one carrying B's schedule ID, one bare untagged) under envelope A -> 0 selected in both orders!
 		bareTagged := T3ThreadSummary{ThreadID: "bare-b", LatestRunID: "r1", Status: "completed", ScheduledTaskID: selfTaskID, LastRunCompletedAt: "2026-12-11T10:00:00Z"}
 		barePlain := T3ThreadSummary{ThreadID: "bare-b", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"}
 		for idx, rows := range [][]T3ThreadSummary{{bareTagged, barePlain}, {barePlain, bareTagged}} {
@@ -7456,7 +7074,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R23 P1-04: Replay MUST reject reusing a stale evidence_pending predecessor after a --supersede correction!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -7491,7 +7108,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Correct timestamp from 11:00 -> 09:00 via explicit --supersede on efficiency
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "pend-stale", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:10:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z", Supersede: true,
@@ -7499,7 +7115,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
 		}
-		// Tamper: inject test-quality referencing stale pendEv to rewrite timestamp back to 11:00Z!
 		evTrue := true
 		tqBuilt, _ := buildValidatedScore(loaded.Scorers["test-quality"], JudgeScoreItem{Label: "well_tested", Category: "pass"})
 		tamper := LedgerEvent{
@@ -7524,7 +7139,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R23 P2-01: First --supersede correcting a pending timestamp counts identically whether combined or split!
 	{
 		for _, split := range []bool{false, true} {
 			dir := t.TempDir()
@@ -7544,7 +7158,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 			}, "rev", "drv", "mdl"); err != nil {
 				t.Fatal(err)
 			}
-			// Baseline = 3 events (2 pre-cycle scored + 1 pending)
 			if !split {
 				_, st1, err := RecordJudgeScores(loaded, dir, JudgeInput{
 					ProjectID: "proj", RootThreadID: "pend-new", RunID: "r1", Status: "completed",
@@ -7587,8 +7200,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R23 P2-02: Late evidence_pending confirming finishedAt immediately updates existing partial score's
-	// effectiveTime, finding status (monitoring vs reopened), AND postMergeTasks / verification window!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -7606,7 +7217,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Partial failure scored at 11:00 WITHOUT taskFinishedAt -> temporarily reopened
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "late-fail", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:00:00Z",
@@ -7614,7 +7224,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
 		}
-		// Late evidence_pending confirms actual completion at 09:00 (pre-merge!) -> immediately restores monitoring!
 		evFalse := false
 		if _, stAfterPend, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "late-fail", RunID: "r1", Status: "completed",
@@ -7622,7 +7231,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil || stAfterPend.Findings["p202_bug"].Status != "monitoring" {
 			t.Fatalf("R23 P2-02 late pending 09:00 must immediately restore monitoring: err=%v finding=%+v", err, stAfterPend.Findings["p202_bug"])
 		}
-		// Reverse direction: 19 confirmed post-merge tasks + 1 partial passing task confirmed late at 11:00 -> 20/20 verified!
 		for i := range 19 {
 			if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 				ProjectID: "proj", RootThreadID: fmt.Sprintf("pm-%02d", i), RunID: "r1", Status: "completed",
@@ -7653,8 +7261,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R23 P2-03: 201 deferred fresh tasks + 1 writable task reaches the 202nd task without looping,
-	// AND 240 pending items with alreadyScoredInCycle=1 (remainingLimit=19) caps strictly at 200 attempts (never 209)!
 	{
 		rows := make([]T3ThreadSummary, 0, 202)
 		for i := range 201 {
@@ -7681,7 +7287,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 			t.Fatalf("R23 P2-03 failed to reach writable-last after 201 deferred fresh tasks")
 		}
 
-		// Part 2: 240 pending items, alreadyScoredInCycle=1 (remainingLimit=19) -> total pending attempts MUST be <= 200 (exact 200)!
 		pKeys := make([]string, 0, 240)
 		pRows := make([]T3ThreadSummary, 0, 240)
 		for i := range 240 {
@@ -7715,7 +7320,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. R23 P2-04: Excluded V1 pending run MUST skip as attempted_in_cycle with needsRunTimestampCheck=false!
 	{
 		st := LedgerStateV2{
 			LegacyCutoffs:   map[string]string{"proj|v1-item": "2026-12-11T10:00:00Z"},
@@ -7733,7 +7337,6 @@ func TestRound24FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. R23 P2-05: Multi-project finding keys MUST NOT collide across ("A", "B:defect") vs ("A:B", "defect")!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -7781,9 +7384,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 	}
 	canary := "R25SYNTHCANARY629104"
 
-	// 1. R24 P1-01..P1-04: Embedded Markdown YAML, combined Markdown+shell quoting, nested assignment-only commands,
-	// redirection literal/structured bypasses, and quoted redaction prefix + plaintext suffix MUST all be rejected
-	// across ALL 4 CLI boundaries on a verified schema-valid baseline, while preserving benign controls!
 	{
 		baseVR, _ := json.Marshal(map[string]any{
 			"schemaVersion": "0.1", "stage": "measure", "status": "completed",
@@ -7881,7 +7481,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R24 P1-05: Identical writer & replay predecessor tracking across same-timestamp supersedes AND late pending confirmation!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -7908,7 +7507,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// E1 at 09:00, then same-timestamp supersede E2 at 09:00
 		e1, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "same-ts", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:01:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
@@ -7925,7 +7523,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Snapshot ledger before adding test-quality to test BOTH stale E1 (rejected) AND current E2 (accepted)!
 		evPath := filepath.Join(dir, eventsV2Name)
 		snapRaw, _ := os.ReadFile(evPath)
 		evTrue := true
@@ -7945,7 +7542,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		if corrStale != 1 || stStale.Findings["p105_bug"].PostMergeTasks != 19 {
 			t.Fatalf("R24 P1-05 stale E1 predecessor must be rejected (corrupt=1, post=19), got corrupt=%d post=%d", corrStale, stStale.Findings["p105_bug"].PostMergeTasks)
 		}
-		// Restore snapshot and run legitimate RecordJudgeScores --supersede -> picks E2, replays with corrupt=0 & post=20!
 		_ = os.WriteFile(evPath, snapRaw, 0o600)
 		e3, stE3, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "same-ts", RunID: "r1", Status: "completed",
@@ -7957,7 +7553,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 				err, e3.SupersedesEventID, e2.EventID, stE3.CorruptLines, stE3.Findings["p105_bug"].PostMergeTasks)
 		}
 
-		// Also verify late pending confirmation: E1 (no fin) -> P1 (09:00) -> E2 (tq, 11:03, --supersede) uses P1 and replays clean!
 		dirLate := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dirLate, JudgeInput{
 			ProjectID: "proj", RootThreadID: "late-p", RunID: "r1", Status: "completed",
@@ -7987,7 +7582,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R24 P1-06: Conflicting threadId/id and runId aliases MUST preserve project isolation and block dismissal!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -8020,7 +7614,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R24 P1-07: Duplicate schedule IDs and contradictory boundThreadId MUST be rejected before owner derivation!
 	{
 		selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 		validB := T3ScheduledTask{ScheduledTaskID: selfTaskID, ProjectID: "B"}
@@ -8033,7 +7626,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R24 P2-01: Rubric rollback preserves late pending timestamp consistency across rubric A and synthetic rubric B!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -8060,7 +7652,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Fully score task #20 WITHOUT finishedAt under rubric A
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "rb-20", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:02:00Z",
@@ -8071,7 +7662,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatal(err)
 		}
-		// Switch to synthetic rubric B (different factory Digest + efficiency RubricDigest) and submit late pending confirmation at 11:04
 		loadedB := *loaded
 		loadedB.Digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		loadedB.Scorers = make(map[string]*ScorerDef, len(loaded.Scorers))
@@ -8095,7 +7685,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		// Rollback to rubric A -> MUST STILL report 20 postMergeTasks, verified, corrupt=0, and NOT pending!
 		evsA, corrA, err := readLedgerEvents(dir, loaded)
 		if err != nil || corrA != 0 {
 			t.Fatalf("R24 P2-01 replay under rubric A failed: err=%v corr=%d", err, corrA)
@@ -8106,7 +7695,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R24 P2-02: Late pending confirmation of a post-merge recurrence permanently invalidates old verification!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -8118,7 +7706,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		// Unconfirmed partial failure recorded at 09:59 (before merge at 10:00, no finishedAt!)
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "ambig-fail", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T09:59:00Z",
@@ -8147,7 +7734,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}); err != nil || stVer.Findings["p202_inv"].Status != "verified" {
 			t.Fatalf("R24 P2-02 initial verification failed: err=%v finding=%+v", err, stVer.Findings["p202_inv"])
 		}
-		// Late pending confirmation reveals ambig-fail actually finished at 10:01 (post-merge recurrence!)
 		evFalse := false
 		if _, stReopen, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "ambig-fail", RunID: "r1", Status: "completed",
@@ -8155,7 +7741,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil || stReopen.Findings["p202_inv"].Status != "reopened" {
 			t.Fatalf("R24 P2-02 late pending 10:01 must reopen finding: err=%v finding=%+v", err, stReopen.Findings["p202_inv"])
 		}
-		// Retracting the failure to passing MUST restore monitoring (NEVER resurrect the invalidated verified status)!
 		if _, stRetract, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "ambig-fail", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T11:07:00Z", TaskFinishedAt: "2026-12-11T10:01:00Z", Supersede: true,
@@ -8165,13 +7750,11 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. R24 P2-03: Pending cycle budget stays independent of changing pool membership AND caps uncertain V1 pending enrichments!
 	{
 		allSnaps := []string{}
 		for _, slug := range sortedKeys(loaded.Scorers) {
 			allSnaps = append(allSnaps, slug+":"+loaded.Scorers[slug].RubricDigest)
 		}
-		// Sub-case A: 240 pending runs + 200 attempted IDs; 1st attempted run is now fully scored (239 remain pending) -> 0 selected!
 		pKeys239 := make([]string, 0, 239)
 		rows240 := make([]T3ThreadSummary, 0, 240)
 		att200 := make([]AttemptedRunRef, 0, 200)
@@ -8194,7 +7777,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 			t.Fatalf("R24 P2-03 scoring 1 of 200 attempted pending runs must NOT select a 201st: err=%v sel=%+v", err, selA)
 		}
 
-		// Sub-case B & C: 240 uncertain V1 pending rows with 200 attempts -> 0 enrichments; with 0 attempts -> at most 20 enrichments!
 		v1Keys240 := make([]string, 0, 240)
 		v1Cutoffs := make(map[string]string, 240)
 		v1Rows240 := make([]T3ThreadSummary, 0, 240)
@@ -8233,7 +7815,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. R24 P2-04: Finding eventIds MUST NOT collide across ["A","B"] vs ["A,B"] while remaining idempotent!
 	{
 		dir := t.TempDir()
 		for idx, cat := range []string{"A", "B", "A,B"} {
@@ -8261,7 +7842,6 @@ func TestRound25FinalRegressions(t *testing.T) {
 			t.Fatalf("R24 P2-04 pr_merged ['A,B'] collided or failed: err=%v evAB=%s evComma=%s finding=%+v",
 				err, evAB.EventID, evComma.EventID, stComma.Findings["A,B"])
 		}
-		// Verify legacy comma-free EventID stability: ["A","B"] keeps exact deterministicEventID("finding",...,"A,B",...)
 		wantLegacyID := deterministicEventID("finding", "pr_merged", "proj", "A,B", prURL, "2026-12-11T10:00:00Z")
 		if evAB.EventID != wantLegacyID {
 			t.Fatalf("R24 P2-04 comma-free categories changed historical EventID: got=%s want=%s", evAB.EventID, wantLegacyID)
@@ -8277,8 +7857,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 	}
 	selfTaskID := loaded.Automations["self-improvement"].XOpengent.ScheduledTaskID
 
-	// 1. R25 P1-01..P1-04: Secret detection across all 4 CLI boundaries (score-record, select-candidates, validate-result, migrate-v1)
-	//    plus safe controls!
 	{
 		const canary = "FAKEVAL9257"
 		var thirtyThreeQuotes strings.Builder
@@ -8346,7 +7924,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 				}
 			}
 		}
-		// Safe controls (including P1-03 `gh auth login --with-token <"token.txt"` and 40 benign quotes)
 		var fortySafeQuotes strings.Builder
 		for i := range 40 {
 			fmt.Fprintf(&fortySafeQuotes, "> benign status %d\n\n", i)
@@ -8370,7 +7947,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R25 P1-05: Malformed sibling alias (`id="bad|alias"` or swapped) MUST NOT drop valid alias's project ownership!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -8422,7 +7998,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R25 P1-06: Tampered live task_scored events claiming current Factory Digest MUST be rejected on replay!
 	{
 		makeBaseDir := func() string {
 			d := t.TempDir()
@@ -8492,7 +8067,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 				t.Fatalf("R25 P1-06/%s must block proposalAllowed on tampered events: %+v", tc.name, st.Gate)
 			}
 		}
-		// Positive control: historical factory digest with retired scorer & valid judge attribution replays cleanly!
 		dHist := t.TempDir()
 		evTrue := true
 		histEv := LedgerEvent{
@@ -8512,7 +8086,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R25 P1-07: V1 inline `projectId` mismatch aborts migration BEFORE backup or append!
 	{
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, v1StateName), []byte(`{"projectId":"A"}`+"\n"), 0o600)
@@ -8528,7 +8101,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 				t.Fatalf("R25 P1-07 must not create backup or events on conflict, found %s", ent.Name())
 			}
 		}
-		// Matching inline projectId succeeds
 		dirOK := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dirOK, v1StateName), []byte(`{"projectId":"A"}`+"\n"), 0o600)
 		v1OK := `{"timestamp":"2026-12-10T09:00:00Z","projectId":"A","threadId":"v0","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n"
@@ -8538,7 +8110,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R25 P2-01: Unified cycle budget across fresh uncertain V1 rows AND completed pending V1 checks!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -8555,7 +8126,7 @@ func TestRound26FinalRegressions(t *testing.T) {
 		for i := range 25 {
 			rows = append(rows, T3ThreadSummary{
 				ThreadID: fmt.Sprintf("fv1-%02d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed",
-				UpdatedAt: "2026-12-10T08:00:00Z", // unconfirmed pre-cutoff
+				UpdatedAt: "2026-12-10T08:00:00Z",
 			})
 		}
 		for _, tc := range []struct {
@@ -8577,7 +8148,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Scenario 2: 199 attemptedRuns + 2 pending uncertain V1 runs (v0, v1) -> enriching v0 pre-cutoff caps v1 to 0!
 		dir2 := t.TempDir()
 		v1Two := `{"timestamp":"2026-12-10T09:00:00Z","threadId":"pv0","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n" +
 			`{"timestamp":"2026-12-10T09:00:00Z","threadId":"pv1","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n"
@@ -8617,7 +8187,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		if c1 != 1 {
 			t.Fatalf("R25 P2-01 pass 1 with 199 attempts must request exactly 1 check, got %d", c1)
 		}
-		// Pass 2a: enrich pv0 with confirmed pre-cutoff timestamp (even BEFORE adding pv0 to attemptedRuns!)
 		pRows2 := []T3ThreadSummary{
 			{ThreadID: "pv0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", LastRunCompletedAt: "2026-12-10T08:00:00Z"},
 			{ThreadID: "pv1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T08:00:00Z"},
@@ -8638,7 +8207,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R25 P2-02: Multi-category PR transition with partial taskKeys MUST be rejected atomically!
 	{
 		dir := t.TempDir()
 		for _, tc := range []struct{ id, cat string }{{"tA", "catA"}, {"tB", "catB"}} {
@@ -8657,7 +8225,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("R25 P2-02 must reject multi-category pr_opened whose taskKeys omit catB")
 		}
-		// Full coverage succeeds atomically and closes cleanly with the same category set
 		if _, stOpen, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "pr_opened", RecordedAt: "2026-12-11T10:00:00Z",
 			Finding: LedgerFinding{Categories: []string{"catA", "catB"}, TaskKeys: []string{"proj|tA|r1", "proj|tB|r1"}, RefType: "pr", RefURL: prURL},
@@ -8672,7 +8239,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. R25 P2-03: Out-of-order merge backfill MUST align activeRefUrl, latestMergedAt, and verification target by authentic mergedAt!
 	{
 		pr1 := "https://example.invalid/org/repo/pull/101"
 		pr2 := "https://example.invalid/org/repo/pull/102"
@@ -8730,7 +8296,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. R25 P2-04: Same-second repeated lifecycle transitions (`pr_opened -> pr_closed -> pr_opened`) must append distinct events!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -8766,7 +8331,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 9. R25 P2-05: Enforce configured `selfImprovement.statuses` on live `score-record` AND replay; reserve `legacy` for V1!
 	{
 		dir := t.TempDir()
 		for _, badStatus := range []string{"cancelled", "rolled_back", "legacy"} {
@@ -8777,7 +8341,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 			}, "rev", "drv", "mdl"); err == nil {
 				t.Fatalf("R25 P2-05 score-record must reject status %q", badStatus)
 			}
-			// Replay check on raw tampered line
 			dirReplay := t.TempDir()
 			evTrue := true
 			badEv := LedgerEvent{
@@ -8798,7 +8361,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 10. R25 P2-06: Reject hard-linked V1 backup AND hard-linked events-v2.jsonl without mutating original/external file!
 	{
 		dirV1 := t.TempDir()
 		rawV1 := []byte(`{"timestamp":"2026-12-10T09:00:00Z","threadId":"hl-1","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n")
@@ -8820,7 +8382,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 			t.Fatalf("R25 P2-06 original V1 file permissions must remain 0640, got %v (err=%v)", st.Mode().Perm(), err)
 		}
 
-		// Hard-linked events-v2.jsonl to file outside ledgerDir
 		outerDir := t.TempDir()
 		extPath := filepath.Join(outerDir, "external.txt")
 		_ = os.WriteFile(extPath, nil, 0o644) //nolint:gosec // test fixture verifies hard-link guard preserves 0644 external permissions
@@ -8844,7 +8405,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 11. R25 P2-07: V1 `resolved=true` with valid issue URL migrates cleanly to informational `finding_observed`!
 	{
 		dir := t.TempDir()
 		issueURL := "https://github.com/opengent7/opengent/issues/123"
@@ -8863,7 +8423,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 12. R25 P3-01 & P3-02: Multi-project `scoredThreads` scoping AND explicit `nextPendingOffset: 0` JSON serialization!
 	{
 		dir := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
@@ -8890,7 +8449,6 @@ func TestRound26FinalRegressions(t *testing.T) {
 			t.Fatalf("R25 P3-01 single-project scoredThreads must keep compatible bare key, got %+v", stA.ScoredThreads)
 		}
 
-		// P3-02: Wrap-around to 0 explicitly serialized as `"nextPendingOffset":0`!
 		dirWrap := t.TempDir()
 		evFalse := false
 		for i := range 2 {
@@ -8944,7 +8502,6 @@ func copyFactorySpec(t *testing.T) string {
 	}); err != nil {
 		t.Fatalf("copy .factory spec: %v", err)
 	}
-	// Copy CODEOWNERS + .agents/skills/opengent-ops + docs referenced by factory.yaml if validated.
 	for _, relFile := range []string{
 		".github/CODEOWNERS",
 		".agents/skills/opengent-ops/SKILL.md",
@@ -8970,10 +8527,8 @@ func TestRound27FinalRegressions(t *testing.T) {
 		t.Fatalf("LoadAndValidateFactory: %v", err)
 	}
 
-	// 1. R26 P1-01: Narrowing selfImprovement.statuses MUST NOT corrupt historical events or lock the shared ledger!
 	{
 		dir := t.TempDir()
-		// Write 3 legitimate `interrupted` events: task_scored, evidence_pending, evidence_dismissed
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "projA", RootThreadID: "int-scored", RunID: "r1", Status: "interrupted",
 			RecordedAt: "2026-12-11T09:00:00Z", TaskFinishedAt: "2026-12-11T09:00:00Z",
@@ -9017,7 +8572,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		if err != nil || corr != 0 || len(evs) != 3 {
 			t.Fatalf("R26 P1-01 historical interrupted events must replay cleanly after narrowing statuses: err=%v corr=%d evs=%d", err, corr, len(evs))
 		}
-		// New completed write for unrelated project B MUST succeed!
 		if _, _, err := RecordJudgeScores(loadedNarrow, dir, JudgeInput{
 			ProjectID: "projB", RootThreadID: "ok-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -9025,7 +8579,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatalf("R26 P1-01 new completed write must succeed after narrowing statuses: %v", err)
 		}
-		// New interrupted write under narrowed spec MUST still be rejected!
 		if _, _, err := RecordJudgeScores(loadedNarrow, dir, JudgeInput{
 			ProjectID: "projB", RootThreadID: "bad-int", RunID: "r1", Status: "interrupted",
 			RecordedAt: "2026-12-11T10:01:00Z", TaskFinishedAt: "2026-12-11T10:01:00Z",
@@ -9033,7 +8586,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("R26 P1-01 new interrupted write under narrowed spec must be rejected")
 		}
-		// Tampered event claiming CURRENT narrowed digest with `interrupted` MUST be rejected on replay!
 		dirTamper := t.TempDir()
 		evTrue := true
 		tamperEv := LedgerEvent{
@@ -9053,8 +8605,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R26 P2-01: Selected uncertain V1 fallback timestamps (`updatedAt > cutoff`) MUST honor 200-attempt cap
-	//    while preserving selection of confirmed fresh work!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -9108,7 +8658,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R26 P2-02: Fresh V1 enrichment MUST NOT starve ready pending work AND >200 fresh V1 rows must make cross-cycle progress!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -9129,7 +8678,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		evs, corr, _ := readLedgerEvents(dir, loaded)
 		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
 
-		// Fixture A: 200 fresh uncertain V1 rows + 1 ready pending run -> ready-pend MUST be selected immediately!
 		rowsA := make([]T3ThreadSummary, 0, 201)
 		for i := range 200 {
 			rowsA = append(rowsA, T3ThreadSummary{ThreadID: fmt.Sprintf("fv-%03d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T08:00:00Z"})
@@ -9139,7 +8687,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		if err != nil || selA.SelectedCount != 1 || selA.Selected[0].RootThreadID != "ready-pend" {
 			t.Fatalf("R26 P2-02 ready pending run must NOT be starved by 200 fresh V1 rows: err=%v sel=%+v", err, selA)
 		}
-		// Confirm pre-cutoff on fv-000 -> emits ConfirmedV1Cutoffs hint -> persisting it permanently skips fv-000!
 		rowsConfirm := []T3ThreadSummary{
 			{ThreadID: "fv-000", ProjectID: "proj", LatestRunID: "r2", Status: "completed", LastRunCompletedAt: "2026-12-10T08:00:00Z"},
 		}
@@ -9155,7 +8702,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 			t.Fatalf("R26 P2-02 persisting ConfirmedV1Cutoffs dismissal failed: %v", err)
 		}
 
-		// Fixture B: 201 fresh uncertain V1 rows (without dismissing) -> Cycle 1 advances offset to 200; Cycle 2 reaches row #201!
 		rows201 := make([]T3ThreadSummary, 0, 201)
 		for i := range 201 {
 			rows201 = append(rows201, T3ThreadSummary{ThreadID: fmt.Sprintf("fv-%03d", i), ProjectID: "proj", LatestRunID: "r3", Status: "completed", UpdatedAt: "2026-12-10T08:00:00Z"})
@@ -9184,7 +8730,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		if len(seen201) != 200 || offset != 200 {
 			t.Fatalf("R26 P2-02 cycle 1 must check 200 rows and advance nextPendingOffset=200, got seen=%d offset=%d", len(seen201), offset)
 		}
-		// Cycle 2 resumes at offset=200 with empty cycle attempts -> MUST immediately check row #201 (`fv-200`)!
 		selC2, err := SelectCandidates(loaded, stB, T3ThreadListInput{ProjectID: "proj", PendingOffset: offset, Threads: &rows201}, "proj", "")
 		if err != nil {
 			t.Fatal(err)
@@ -9200,7 +8745,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R26 P2-03: Historical multi-category PR event covering only one of two declared categories MUST NOT replay partially!
 	{
 		dir := t.TempDir()
 		for _, tc := range []struct{ id, cat string }{{"tA", "alpha"}, {"tB", "beta"}} {
@@ -9236,7 +8780,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R26 P2-04: Order-independent mixed PR merge/close AND preserving verification on older merge backfill!
 	{
 		pr1 := "https://example.invalid/org/repo/pull/241"
 		pr2 := "https://example.invalid/org/repo/pull/242"
@@ -9281,7 +8824,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Reproduction B: Verified PR 102 (11:00) MUST remain verified after backfilling older PR 101 (10:00)!
 		dirB := t.TempDir()
 		pr101 := "https://example.invalid/org/repo/pull/101"
 		pr102 := "https://example.invalid/org/repo/pull/102"
@@ -9321,7 +8863,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R26 P2-05: Exact retries of chained finding events (`1 -> 2 -> 1 -> 1`) AND immediate `pr_opened`/`pr_closed` retries MUST be idempotent!
 	{
 		dir := t.TempDir()
 		sameTS := "2026-12-11T10:00:00Z"
@@ -9342,7 +8883,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		if corr != 0 || len(evs) != 3 || ids[2] != ids[3] || ids[0] == ids[2] {
 			t.Fatalf("R26 P2-05 1->2->1->1 must produce 3 events with 4th retrying 3rd chained ID: len=%d corr=%d ids=%v", len(evs), corr, ids)
 		}
-		// Immediate exact retries of pr_opened and pr_closed MUST also be idempotent!
 		prURL := "https://example.invalid/org/repo/pull/205"
 		evOpen1, _, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "pr_opened", RecordedAt: sameTS,
@@ -9374,7 +8914,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. R26 P2-06: Scorer with `samplingRate: 0` MUST NOT be mandatory; partial sampling rates (e.g. 50) rejected!
 	{
 		zeroRepo := copyFactorySpec(t)
 		tqPath := filepath.Join(zeroRepo, ".factory", "scorers", "test-quality", "scorer.md")
@@ -9403,7 +8942,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		if err != nil || !slices.Equal(sel.RequiredScorers, []string{"efficiency"}) || sel.SelectedCount != 0 {
 			t.Fatalf("R26 P2-06 disabled scorer must not be mandatory: err=%v req=%v selected=%d", err, sel.RequiredScorers, sel.SelectedCount)
 		}
-		// Partial samplingRate: 50 MUST be rejected during check!
 		tqHalf := strings.Replace(string(tqRaw), "samplingRate: 100", "samplingRate: 50", 1)
 		_ = os.WriteFile(tqPath, []byte(tqHalf), 0o600)
 		if _, err := LoadAndValidateFactory(zeroRepo); err == nil {
@@ -9411,7 +8949,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. R26 P2-07: Concurrent projects in a shared ledger MUST NOT consume each other's scoring budgets!
 	{
 		dir := t.TempDir()
 		for i := range 20 {
@@ -9424,19 +8961,16 @@ func TestRound27FinalRegressions(t *testing.T) {
 			}
 		}
 		evs, corr, _ := readLedgerEvents(dir, loaded)
-		// Report for A: project-scoped ledgerScoredEvents == 0, global ledgerEventsTotal == 20!
 		stA := ComputeLedgerState(loaded, evs, corr, "A", nil)
 		if stA.TotalEvents != 0 || stA.LedgerEventsTotal != 20 || stA.LedgerScoredEvents != 0 {
 			t.Fatalf("R26 P2-07 project A report baseline mismatch: total=%d global=%d scored=%d", stA.TotalEvents, stA.LedgerEventsTotal, stA.LedgerScoredEvents)
 		}
-		// CLI select-candidates path computes unfiltered state then filters by --project-id A!
 		stUnfiltered := ComputeLedgerState(loaded, evs, corr, "", nil)
 		rowsA := []T3ThreadSummary{{ThreadID: "a-00", ProjectID: "A", LatestRunID: "r1", Status: "completed", LastRunCompletedAt: "2026-12-11T10:00:00Z"}}
 		selA, err := SelectCandidates(loaded, stUnfiltered, T3ThreadListInput{ProjectID: "A", Threads: &rowsA}, "A", "")
 		if err != nil || selA.LedgerEventsTotal != 20 || selA.LedgerScoredEvents != 0 {
 			t.Fatalf("R26 P2-07 select-candidates for A must report project-scoped ledgerScoredEvents=0 (global=20): err=%v sel=%+v", err, selA)
 		}
-		// Project A first score with cycleBaselineEvents=0, remainingBudget=20 MUST succeed!
 		base0, rem20 := 0, 20
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "A", RootThreadID: "a-00", RunID: "r1", Status: "completed",
@@ -9446,7 +8980,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err != nil {
 			t.Fatalf("R26 P2-07 project A score with baseline=0 must succeed despite project B's 20 scores: %v", err)
 		}
-		// Project B 21st score with cycleBaselineEvents=0 MUST fail!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "B", RootThreadID: "b-20", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:01:00Z", TaskFinishedAt: "2026-12-11T10:01:00Z",
@@ -9457,7 +8990,6 @@ func TestRound27FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 9. R26 P3-01: Valid scored taskKey up to 3*256+2 (e.g. 185+184+184+2 = 555 bytes) MUST be accepted in finding.taskKeys[]!
 	{
 		dir := t.TempDir()
 		proj185 := strings.Repeat("p", 185)
@@ -9497,10 +9029,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. R27 P1-01 & P1-02: Undelimited env-var / camelCase credential names (PGPASSWORD, dbPassword, apiToken, MYSQL_PWD)
-	//    AND curl `-u` / `--user` / `--proxy-user` credentials (both shell lines AND JSON/YAML argv arrays) MUST be rejected/redacted
-	//    across score-record, select-candidates, validate-result, and migrate-v1, while safe controls (valueFrom, username-only,
-	//    redacted values, docker uid:gid, date -u, functionSignature) remain accepted!
 	{
 		secretPayloads := []struct {
 			name    string
@@ -9531,7 +9059,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			{"yaml-argv-short-u", "args:\n  - curl\n  - -u\n  - alice:YAML_ARGV_R28\n", "YAML_ARGV_R28"},
 		}
 		for _, tc := range secretPayloads {
-			// Boundary 1: score-record CLI (both embedded in summary AND structured JSON)
 			inScore, _ := marshalJSONNoEscape(JudgeInput{
 				ProjectID: "proj", RootThreadID: "t-sec", RunID: "r1", Status: "completed",
 				RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -9541,7 +9068,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			if err := run([]string{"score-record", "--repo", repoRootForTest(t), "--ledger-dir", t.TempDir(), "--judge-driver", "drv", "--judge-model", "mdl"}, bytes.NewReader(inScore), &outScore); err == nil || strings.Contains(err.Error(), tc.marker) {
 				t.Fatalf("R27 P1 score-record must reject %s without echoing marker: err=%v", tc.name, err)
 			}
-			// Boundary 2: select-candidates CLI (title must be redacted, zero marker echo)
 			inSel, _ := marshalJSONNoEscape(T3ThreadListInput{
 				ProjectID: "proj",
 				Threads: &[]T3ThreadSummary{{
@@ -9556,7 +9082,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			if strings.Contains(outSel.String(), tc.marker) || !strings.Contains(outSel.String(), "[REDACTED: contained potential credential]") {
 				t.Fatalf("R27 P1 select-candidates must redact %s without echoing marker: %s", tc.name, outSel.String())
 			}
-			// Boundary 3: validate-result CLI (schema-valid measure result + positive control!)
 			validMeasure := map[string]any{
 				"stage": "measure", "status": "completed", "next": "handoff",
 				"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
@@ -9567,7 +9092,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			if err := run([]string{"validate-result", "--repo", repoRootForTest(t)}, bytes.NewReader(inVal), &outVal); err == nil || strings.Contains(err.Error(), tc.marker) || !strings.Contains(err.Error(), "payload rejected:") {
 				t.Fatalf("R27 P1 validate-result must reject %s with credential error (no echo): err=%v", tc.name, err)
 			}
-			// Boundary 4: migrate-v1 CLI (must reject before creating backup)
 			dirMig := t.TempDir()
 			encReason, _ := json.Marshal(tc.payload)
 			v1Line := fmt.Sprintf(`{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1-sec","efficiency":{"label":"highly_efficient","score":1,"category":"pass","reason":%s},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}`+"\n", string(encReason))
@@ -9577,7 +9101,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Positive control for schema-valid measure result MUST pass validate-result!
 		posCtrl, _ := marshalJSONNoEscape(map[string]any{
 			"stage": "measure", "status": "completed", "next": "handoff",
 			"factoryDigest": loaded.Digest, "newTasksScored": 0, "gateTriggered": false, "proposalAllowed": false,
@@ -9588,7 +9111,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			t.Fatalf("R28 P3-01 positive-control measure result must pass validate-result: %v", err)
 		}
 
-		// Direct structured top-level / nested JSON properties & argv in schema-valid measure result!
 		basePrefix := fmt.Sprintf(`{"stage":"measure","status":"completed","next":"handoff","factoryDigest":%q,"newTasksScored":0,"gateTriggered":false,"proposalAllowed":false,"summary":"ok","artifacts":`, loaded.Digest)
 		for _, artJSON := range []string{
 			`{"PGPASSWORD":"DIRECT_PG_R28"}`,
@@ -9605,7 +9127,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Safe benign controls MUST remain accepted!
 		safePayloads := []string{
 			`{"name":"PGPASSWORD","valueFrom":{"secretKeyRef":{"name":"pg-creds","key":"password"}}}`,
 			`{"name":"PGPASSWORD","value":"${PGPASSWORD}"}`,
@@ -9632,8 +9153,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R27 P2-01: Successful post-cutoff V1 enrichment MUST NOT permit a 201st timestamp check
-	//    (both via explicit --checked-run / checkedRuns AND automatically on immediate Pass 2 rerun)!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -9650,7 +9169,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		for i := range 199 {
 			atts199 = append(atts199, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("att-%03d", i), RunID: "r1"})
 		}
-		// Pass 1: 199 attempts + 2 unconfirmed V1 fallbacks -> requests exactly 1 check (f-0), defers f-1!
 		rowsP1 := []T3ThreadSummary{
 			{ThreadID: "f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
 			{ThreadID: "f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
@@ -9659,7 +9177,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		if err != nil || selP1.SelectedCount != 1 || selP1.Selected[0].RootThreadID != "f-0" || !selP1.Selected[0].NeedsRunTimestampCheck {
 			t.Fatalf("R27 P2-01 Pass 1 expected 1 check on f-0, got err=%v sel=%+v", err, selP1)
 		}
-		// Pass 2A (with explicit --checked-run / CheckedRuns): f-0 enriched post-cutoff -> f-0 selected AND 0 checks on f-1!
 		rowsP2 := []T3ThreadSummary{
 			{ThreadID: "f-0", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
 			{ThreadID: "f-1", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
@@ -9673,7 +9190,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		if err != nil || selP2Checked.SelectedCount != 1 || selP2Checked.Selected[0].RootThreadID != "f-0" || selP2Checked.Selected[0].NeedsRunTimestampCheck || !selP2Checked.PendingCycleComplete {
 			t.Fatalf("R27 P2-01 Pass 2A (checkedRuns) must select confirmed f-0 and cap f-1 at 0 checks: err=%v sel=%+v", err, selP2Checked)
 		}
-		// Pass 2B (EVEN without checkedRuns): confirmed post-cutoff V1 f-0 still charges its 1 check so f-1 cannot become check #201!
 		selP2Auto, err := SelectCandidates(loaded, st, T3ThreadListInput{
 			ProjectID:     "proj",
 			AttemptedRuns: atts199,
@@ -9682,7 +9198,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		if err != nil || selP2Auto.SelectedCount != 1 || selP2Auto.Selected[0].RootThreadID != "f-0" || !selP2Auto.PendingCycleComplete {
 			t.Fatalf("R27 P2-01 Pass 2B (auto) must select confirmed f-0 and cap f-1 at 0 checks: err=%v sel=%+v", err, selP2Auto)
 		}
-		// Pass 3 (CLI --checked-run flag after f-0 is scored): f-0 becomes already_scored, checkedRuns preserves 200 budget -> f-1 still 0 checks!
 		if _, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "f-0", RunID: "r2", Status: "completed",
 			RecordedAt: "2026-12-10T10:05:00Z", TaskFinishedAt: "2026-12-10T10:00:00Z",
@@ -9704,7 +9219,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R27 P2-02: Late V1 fallbacks (`updatedAt > cutoff`) MUST NOT starve ready pending runs AND MUST rotate across 201 rows!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -9725,7 +9239,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		evs, corr, _ := readLedgerEvents(dir, loaded)
 		st := ComputeLedgerState(loaded, evs, corr, "proj", nil)
 
-		// Case A: 201 late V1 fallbacks (`updatedAt: 10:00 > cutoff 09:00`) + 1 ready pending -> ready-pend MUST be Selected[0]!
 		rowsWithPend := make([]T3ThreadSummary, 0, 202)
 		for i := range 201 {
 			rowsWithPend = append(rowsWithPend, T3ThreadSummary{ThreadID: fmt.Sprintf("lf-%03d", i), ProjectID: "proj", LatestRunID: "r2", Status: "completed", UpdatedAt: "2026-12-10T10:00:00Z"})
@@ -9735,7 +9248,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		if err != nil || selA.SelectedCount != 20 || selA.Selected[0].RootThreadID != "ready-pend" {
 			t.Fatalf("R27 P2-02A ready-pend must be prioritized ahead of late V1 fallbacks: err=%v sel0=%+v count=%d", err, selA.Selected, selA.SelectedCount)
 		}
-		// Case B: 199 attempts -> the 1 remaining slot MUST go to ready-pend, NOT a speculative late V1 fallback!
 		atts199 := make([]AttemptedRunRef, 0, 199)
 		for i := range 199 {
 			atts199 = append(atts199, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("a-%03d", i), RunID: "r1"})
@@ -9744,7 +9256,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		if err != nil || selB.SelectedCount != 1 || selB.Selected[0].RootThreadID != "ready-pend" {
 			t.Fatalf("R27 P2-02B 199 attempts must give the 1 remaining slot to ready-pend: err=%v sel=%+v", err, selB)
 		}
-		// Case C: 201 late V1 fallbacks only -> 10 passes check 200 rows (offset=200), pass 11 completes cycle, cycle 2 reaches lf-200!
 		rowsOnlyLate := rowsWithPend[:201]
 		var checked []AttemptedRunRef
 		offset := 0
@@ -9780,8 +9291,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R27 P2-03: Multi-category PR replay where one category already merged PR #1 MUST NOT partially apply
-	//    to the other category OR mutate lastImprovementRef (both via readLedgerEvents AND ComputeLedgerState directly)!
 	{
 		dir := t.TempDir()
 		pr1 := "https://example.invalid/org/repo/pull/1"
@@ -9802,7 +9311,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		baseEvs, _, _ := readLedgerEvents(dir, loaded)
-		// Test BOTH pr_opened and pr_merged referencing already-merged pr1 for ["alpha", "beta"] with valid taskKeys for both!
 		for _, badKind := range []string{"pr_opened", "pr_merged"} {
 			badEv := LedgerEvent{
 				SchemaVersion: 2, Event: badKind, EventID: "evt-r27-p203-" + badKind,
@@ -9817,13 +9325,11 @@ func TestRound28FinalRegressions(t *testing.T) {
 			if badKind == "pr_merged" {
 				badEv.Finding.MergedAt = "2026-12-11T11:00:00Z"
 			}
-			// Direct ComputeLedgerState replay must leave beta=observed (zero partial apply)!
 			stDirect := ComputeLedgerState(loaded, append(append([]LedgerEvent{}, baseEvs...), badEv), 0, "proj", nil)
 			if stDirect.Findings["alpha"].Status != "monitoring" || stDirect.Findings["beta"].Status != "observed" {
 				t.Fatalf("R27 P2-03 direct ComputeLedgerState (%s) must not partially apply beta: alpha=%+v beta=%+v",
 					badKind, stDirect.Findings["alpha"], stDirect.Findings["beta"])
 			}
-			// Disk replay via readLedgerEvents must flag corrupt=1 and leave beta=observed!
 			dCopy := t.TempDir()
 			orig, _ := os.ReadFile(filepath.Join(dir, eventsV2Name)) //nolint:gosec // temp ledger fixture
 			hb, _ := marshalJSONNoEscape(badEv)
@@ -9837,7 +9343,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 				t.Fatalf("R27 P2-03 disk replay (%s) must leave beta=observed: alpha=%+v beta=%+v", badKind, stR.Findings["alpha"], stR.Findings["beta"])
 			}
 		}
-		// Invalid pr_merged (post-merge taskKey failing coverage preflight) MUST NOT mutate lastImprovementRef!
 		badRefEv := LedgerEvent{
 			SchemaVersion: 2, Event: "pr_merged", EventID: "evt-r27-p203-badref",
 			RecordedAt: "2026-12-11T11:00:00Z", ProjectID: "proj", Source: "live",
@@ -9846,7 +9351,7 @@ func TestRound28FinalRegressions(t *testing.T) {
 				TaskKeys:   []string{"proj|tB|r1"},
 				RefType:    "pr",
 				RefURL:     prBad,
-				MergedAt:   "2026-12-11T08:00:00Z", // before tB finishedAt 09:00!
+				MergedAt:   "2026-12-11T08:00:00Z",
 			},
 		}
 		stNoMut := ComputeLedgerState(loaded, append(append([]LedgerEvent{}, baseEvs...), badRefEv), 0, "proj", nil)
@@ -9856,8 +9361,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R27 P2-04: CLI `score-record --dismiss-reason covered_by_v1_legacy_cutoff --task-finished-at ...` MUST work
-	//    and MUST reject conflicting JSON vs CLI --task-finished-at!
 	{
 		dir := t.TempDir()
 		v1Line := `{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1-cli","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n"
@@ -9875,7 +9378,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}, strings.NewReader(inDismiss), &outDismiss); err != nil {
 			t.Fatalf("R27 P2-04 documented --task-finished-at flag failed: %v", err)
 		}
-		// Conflicting JSON taskFinishedAt vs --task-finished-at flag MUST fail!
 		inConflict := `{"projectId":"proj","rootThreadId":"v1-cli","runId":"r2","status":"completed","evidenceComplete":false,"taskFinishedAt":"2026-12-10T08:00:00Z"}`
 		var outConflict bytes.Buffer
 		if err := run([]string{
@@ -9888,8 +9390,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R27 P2-05: Disabled automatic scorers (`samplingRate: 0`) MUST be rejected on score-record
-	//    AND historical failures from a now-disabled scorer MUST NOT trigger thresholdMet / proposalAllowed!
 	{
 		zeroRepo := copyFactorySpec(t)
 		tqPath := filepath.Join(zeroRepo, ".factory", "scorers", "test-quality", "scorer.md")
@@ -9903,7 +9403,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			t.Fatal(err)
 		}
 		dir := t.TempDir()
-		// Live write including disabled scorer MUST fail!
 		if _, _, err := RecordJudgeScores(loadedZero, dir, JudgeInput{
 			ProjectID: "proj", RootThreadID: "d-1", RunID: "r1", Status: "completed",
 			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
@@ -9914,8 +9413,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}, "rev", "drv", "mdl"); err == nil {
 			t.Fatalf("R27 P2-05 score-record must reject disabled samplingRate=0 scorer")
 		}
-		// Historical ledger with 3 failures recorded while test-quality was enabled MUST still replay with corrupt=0
-		// under loadedZero, AND MUST NOT trigger thresholdMet or proposalAllowed once test-quality is disabled!
 		dirHist := t.TempDir()
 		for i := range 3 {
 			if _, _, err := RecordJudgeScores(loaded, dirHist, JudgeInput{
@@ -9940,7 +9437,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. R27 P2-06: Empty scorer set (`scorers: []` + empty or missing `scorers/` dir) MUST fail `factoryctl check`!
 	{
 		for _, removeDir := range []bool{false, true} {
 			emptyRepo := copyFactorySpec(t)
@@ -9967,7 +9463,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. R27 P2-07: Legacy no-URL verification MUST reject any explicit unrelated PR URL (and succeed only with empty refUrl)!
 	{
 		dir := t.TempDir()
 		v1ResolvedNoURL := `{"timestamp":"2026-12-10T09:00:00Z","threadId":"leg-1","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"legacy_cat"},"testQuality":{"label":"well_tested","score":1,"category":"pass"},"resolved":true}` + "\n"
@@ -9985,7 +9480,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 			}
 		}
 		evsBefore, _, _ := readLedgerEvents(dir, loaded)
-		// Explicit unrelated PR URL on legacy no-URL merged ref MUST be rejected without appending!
 		if _, _, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T12:00:00Z",
 			Finding: LedgerFinding{
@@ -10000,7 +9494,6 @@ func TestRound28FinalRegressions(t *testing.T) {
 		if len(evsAfterReject) != len(evsBefore) {
 			t.Fatalf("R27 P2-07 rejected verification must not append event (before=%d after=%d)", len(evsBefore), len(evsAfterReject))
 		}
-		// Empty refUrl on legacy no-URL merged ref MUST succeed and transition monitoring -> verified!
 		if _, stOK, err := RecordFindingTransition(loaded, dir, FindingInput{
 			ProjectID: "proj", Event: "verification_completed", RecordedAt: "2026-12-11T12:00:00Z",
 			Finding: LedgerFinding{Categories: []string{"legacy_cat"}},
@@ -10016,10 +9509,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. R28 P1-01 & P1-02: Delimiter-prefixed assignment values (PGPASSWORD=,Q28Demo, PGPASSWORD={Q28Demo},
-	//    ["env","PGPASSWORD={Q28Demo}","psql"]) AND attached/bundled/numeric curl credentials (-ualice:Q28Demo==,
-	//    -Ualice:Q28Demo==, -sSualice:Q28Demo, -4u alice:Q28Demo, ["curl","-u1234:987654"]) MUST fail across
-	//    all 4 CLI boundaries without echoing secrets, with schema-valid validate-result positive control!
 	{
 		posCtrl, _ := marshalJSONNoEscape(map[string]any{
 			"stage": "measure", "status": "completed", "next": "handoff",
@@ -10092,7 +9581,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 			}
 		}
 
-		// Structured JSON argv directly in validate-result artifacts!
 		basePrefix := fmt.Sprintf(`{"stage":"measure","status":"completed","next":"handoff","factoryDigest":%q,"newTasksScored":0,"gateTriggered":false,"proposalAllowed":false,"summary":"ok","artifacts":`, loaded.Digest)
 		for _, art := range []string{
 			`{"argv":["env","PGPASSWORD={Q28Demo}","psql"]}`,
@@ -10105,7 +9593,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 				t.Fatalf("R28 P1 structured validate-result must reject %s: err=%v", art, err)
 			}
 		}
-		// Benign controls remain accepted!
 		for _, safe := range []string{
 			`{"password": {"nested": "***"}}`,
 			`{"password": {}}`,
@@ -10121,7 +9608,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 2. R28 P2-01: Unified 200-check budget covers ordinary + V1 enrichment AND does NOT double-charge confirmed ordinary pending retries!
 	{
 		dir := t.TempDir()
 		v1 := `{"timestamp":"2026-12-10T09:00:00Z","threadId":"v1-mix","efficiency":{"label":"highly_efficient","score":1,"category":"pass"},"testQuality":{"label":"well_tested","score":1,"category":"pass"}}` + "\n"
@@ -10142,7 +9628,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		for i := range 199 {
 			atts199 = append(atts199, AttemptedRunRef{ProjectID: "proj", RootThreadID: fmt.Sprintf("a-%03d", i), RunID: "r1"})
 		}
-		// 199 attempts + 1 ordinary unconfirmed fresh + 1 V1 unconfirmed fallback -> AT MOST 1 total enrichment request!
 		rowsMix := []T3ThreadSummary{
 			{ThreadID: "ord-fresh", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
 			{ThreadID: "v1-mix", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
@@ -10160,13 +9645,11 @@ func TestRound29FinalRegressions(t *testing.T) {
 		if enrichCount != 1 {
 			t.Fatalf("R28 P2-01 mixed ordinary+V1 with 199 attempts must emit at most 1 enrichment request, got %d sel=%+v", enrichCount, selMix)
 		}
-		// With 200 checked runs, ordinary unconfirmed candidate MUST NOT request enrichment!
 		chk200 := append(append([]AttemptedRunRef{}, atts199...), AttemptedRunRef{ProjectID: "proj", RootThreadID: "a-199", RunID: "r1"})
 		selCap, err := SelectCandidates(loaded, st, T3ThreadListInput{ProjectID: "proj", CheckedRuns: chk200, Threads: &rowsMix}, "proj", "")
 		if err != nil || selCap.SelectedCount != 0 || !selCap.PendingCycleComplete {
 			t.Fatalf("R28 P2-01 200 checkedRuns must block ordinary unconfirmed enrichment: err=%v sel=%+v", err, selCap)
 		}
-		// 199 attempts + ordinary pending retry enriched to confirmed + --checked-run ord-pend|r1 MUST select ord-pend (not double-charged)!
 		rowsOrdPend := []T3ThreadSummary{
 			{ThreadID: "ord-pend", ProjectID: "proj", LatestRunID: "r1", Status: "completed", FirstMessageID: "ordinary", LastRunCompletedAt: "2026-12-10T10:00:00Z"},
 			{ThreadID: "v1-mix", ProjectID: "proj", LatestRunID: "r2", Status: "completed", FirstMessageID: "ordinary", UpdatedAt: "2026-12-10T10:00:00Z"},
@@ -10182,7 +9665,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 3. R28 P2-02: Nonzero --pending-offset MUST NOT defeat ready-pending priority over 201 late V1 fallbacks!
 	{
 		dir := t.TempDir()
 		var v1Buf strings.Builder
@@ -10221,8 +9703,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. R28 P2-03: Invalid multi-category finding_reopened, unrelated pr_merged while open PR exists, and mixed pre/post-merge taskKeys
-	//    MUST be rejected atomically in BOTH replayIntegrityState (corrupt=1) AND ComputeLedgerState (zero mutation)!
 	{
 		dir := t.TempDir()
 		pr1 := "https://example.invalid/org/repo/pull/1"
@@ -10296,7 +9776,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 5. R28 P2-07: Historical verification referencing an OLDER backfilled PR while active merge is legacy no-URL MUST fail replay integrity!
 	{
 		dir := t.TempDir()
 		v1 := `{"timestamp":"2026-12-10T10:00:00Z","threadId":"leg-old","efficiency":{"label":"mostly_inefficient","score":0.4,"category":"leg_cause"},"testQuality":{"label":"well_tested","score":1,"category":"pass"},"resolved":true}` + "\n"
@@ -10334,10 +9813,7 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 6. R28 P2-08: Valid sequences (late evidence_pending timestamp backfill -> pr_merged, AND pr_opened -> empty-ref finding_reopened -> pr_opened)
-	//    MUST succeed on write AND replay with 0 corrupt lines!
 	{
-		// Subcase A: partial failure at 12:00 without finishedAt -> evidence_pending confirming 09:00 -> pr_merged at 10:00 with explicit taskKeys!
 		dirA := t.TempDir()
 		if _, _, err := RecordJudgeScores(loaded, dirA, JudgeInput{
 			ProjectID: "p", RootThreadID: "late-ts", RunID: "r1", Status: "completed",
@@ -10369,7 +9845,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 			t.Fatalf("R28 P2-08A replay must have 0 corrupt lines: err=%v corr=%d", err, corr)
 		}
 
-		// Subcase B: pr_opened PR 1 -> finding_reopened without explicit refUrl -> pr_opened PR 1 again!
 		dirB := t.TempDir()
 		pr1 := "https://example.invalid/org/repo/pull/209"
 		if _, _, err := RecordJudgeScores(loaded, dirB, JudgeInput{
@@ -10402,7 +9877,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 7. R28 P2-09: Removing a retired scorer from .factory/scorers/ MUST NOT reactivate its historical failures!
 	{
 		dir := t.TempDir()
 		for i := range 3 {
@@ -10444,7 +9918,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 8. R28 P3-02: Scorer slug containing a colon (`team:tests`) MUST clear evidencePending once all active scorers complete!
 	{
 		colonRepo := copyFactorySpec(t)
 		oldDir := filepath.Join(colonRepo, ".factory", "scorers", "test-quality")
@@ -10479,7 +9952,6 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 
-	// 9. R28 P3-03: DST-observing timeZone (e.g. America/New_York) MUST be rejected by check AND schedule-plan!
 	{
 		dstRepo := copyFactorySpec(t)
 		fyPath := filepath.Join(dstRepo, ".factory", "factory.yaml")

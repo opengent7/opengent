@@ -36,10 +36,8 @@ func DefaultEgressProbes() []EgressProbe {
 	}
 }
 
-// ProbeTimeoutMS controls the fallback Node.js probe timeout in milliseconds (default 5000ms).
 var ProbeTimeoutMS = 5000
 
-// 禁止包含单引号：嵌入 sh 的单引号参数中执行。
 const probeJS = `const [kind, host, portText, sniArg] = process.argv.slice(1);
 const port = Number(portText); const net = require("net"); const tls = require("tls"); const dgram = require("dgram");
 let done = false; const out = (r, d) => { if (!done) { done = true; console.log(r + " " + String(d || "").replace(/\s+/g, " ").slice(0, 200)); process.exit(0); } };

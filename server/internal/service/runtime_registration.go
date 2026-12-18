@@ -119,7 +119,6 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 		}
 	}
 
-	// 同 digest 已存在且无需补齐缺失的 installed_clis / cli_order 时直接幂等返回，避免无意义的网络访问。
 	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
 		missingMeta := isEmptyJSONObject(existing.InstalledClis) || len(existing.CliOrder) == 0
 		canBackfill := false
@@ -156,7 +155,6 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 		return RegisterRuntimeResult{}, fmt.Errorf("lookup runtime by image: %w", err)
 	}
 
-	// 在数据库事务外解析镜像自描述清单，避免网络 I/O 占用连接与锁。
 	var (
 		manifest domain.RuntimeManifest
 		source   string
@@ -186,7 +184,6 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 	return s.persistRegisteredRuntime(ctx, imageRef, manifest, source, in.AgentConstraints, in.AutoVerify, id.UserID, false)
 }
 
-// BootstrapRuntime 在控制面启动时按部署配置幂等登记默认 Runtime 版本（系统作用域，不要求登录态）。
 func (s *CatalogService) BootstrapRuntime(ctx context.Context, in BootstrapRuntimeInput) (RegisterRuntimeResult, error) {
 	imageRef := strings.TrimSpace(in.Image)
 	if imageRef == "" {

@@ -153,15 +153,12 @@ type persistedOpState struct {
 	TombstoneOrder    []string                     `json:"tombstone_order,omitempty"`
 }
 
-// 变更前两阶段回滚日志（.tx）：1 写未提交备份+syncDir → 2 Rename 主 WAL+syncDir → 3 原地 fsync 标记提交。
-// 重启见未提交或损坏 .tx 须先还原主 WAL+syncDir 再删 .tx，任意失败锁存 corrupted=true。
 type walTxBackup struct {
 	Committed bool            `json:"committed"`
 	HadPrev   bool            `json:"had_prev"`
 	Prev      json.RawMessage `json:"prev,omitempty"`
 }
 
-// 实例级单调围栏、变更前两阶段 WAL 与待重放结果追踪器（确认原容器停机前不淘汰运行代次）。
 type opTracker struct {
 	mu                sync.Mutex
 	statePath         string
@@ -171,11 +168,10 @@ type opTracker struct {
 	order             []string
 	deletedTombstones map[string]deletedTombstone
 	tombstoneOrder    []string
-	// 进程内在途 Provider.Stop（instanceID -> opID），防止并发 Reconcile 抢先确认。
-	inFlightStops map[string]string
-	fs            walFS
-	syncDirFn     func(string) error
-	commitTxFn    func(string) error
+	inFlightStops     map[string]string
+	fs                walFS
+	syncDirFn         func(string) error
+	commitTxFn        func(string) error
 }
 
 func newOpTracker() *opTracker {
@@ -309,9 +305,6 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 	}
 	var mut recordMutation
 	if len(t.order) >= maxTrackedInstances {
-		// 1) 优先淘汰最久未更新的已删除且无待重放/未决停机记录并迁入 deletedTombstones；
-		// 2) 若无已删除槽位，再淘汰仅含派发前拒收（无活跃运行历史）的未知实例记录（优先已送达），防 4096 槽位永久卡死；
-		// 绝不淘汰存活实例。
 		evictIdx := -1
 		var (
 			evictTomb    deletedTombstone
@@ -424,7 +417,6 @@ func advanceLastOpBaseLocked(rec *instanceOpRecord, opID string, authoritativeNe
 	rec.LastOpBase = base
 }
 
-// 无 fence_seq 时仅比 ULID 毫秒戳，绝不用随机低 80 位判定跨副本因果序。
 func predatesReferenceOp(incomingBase string, refs ...string) (string, bool) {
 	if incomingBase == "" {
 		return "", false

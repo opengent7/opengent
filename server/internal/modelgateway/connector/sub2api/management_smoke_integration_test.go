@@ -22,7 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 手动冒烟（默认跳过）：验证 inference 管理读取，启动与环境变量同 TestRealSub2APISmoke。
 func TestRealSub2APIManagementSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -62,7 +61,6 @@ func TestRealSub2APIManagementSmoke(t *testing.T) {
 		t.Errorf("Sub2API reported version %q (locked %s)", q.BackendVersion, sub2api.BackendVersion)
 	}
 	today := time.Now().UTC().Truncate(24 * time.Hour)
-	// the usage record is written after the reply and the per-key statistics may be cached for a while: poll
 	var u modelgateway.BackendUsage
 	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(3 * time.Second) {
 		if u, err = conn.ReadUsage(ctx, target, modelgateway.UsageRange{From: today.AddDate(0, 0, -6), To: today}); err != nil {

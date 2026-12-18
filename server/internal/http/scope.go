@@ -76,7 +76,6 @@ var poolTenantOperations = map[string]bool{
 	"CordonNode": true, "UncordonNode": true, "DrainNode": true,
 }
 
-// 由业务层自行审计或只读/匿名限流（防刷写审计表）的公开接口，HTTP 层不补记失败审计。
 var selfAudited = map[string]bool{
 	"Login": true, "RefreshToken": true, "Logout": true, "ExchangeNativeAuthorization": true,
 	"PreviewInvitation": true, "GetOIDCVerificationInfo": true, "CompleteOIDCLogin": true,
@@ -85,7 +84,6 @@ var selfAudited = map[string]bool{
 	"PreviewDeleteInstances": true, "SimulateModelGatewayRouting": true,
 }
 
-// 须位于认证之后防匿名刷写审计表；失败补记审计，成功漏记则报错。
 func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 		op := ops[operationID]
@@ -96,7 +94,6 @@ func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operat
 			ctx, tracker := audit.WithTracker(c.Request.Context())
 			c.Request = c.Request.WithContext(ctx)
 			resp, err := next(c, req)
-			// 内层中间件替换过 c.Request，此时的 context 带有租户作用域。
 			ctx = c.Request.Context()
 			success, failure := tracker.Recorded()
 			switch {
@@ -105,7 +102,6 @@ func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operat
 					return resp, err
 				}
 				e := errs.From(err)
-				// 锁定/限流期间不补记审计，防被盗令牌高频刷写审计表。
 				if operationID == "ChangeMyPassword" && (e.Code == errs.CodeRateLimited || e.Code == errs.CodeAccountLocked) {
 					return resp, err
 				}

@@ -31,7 +31,6 @@ func (a *API) DeleteInstanceSnapshot(ctx context.Context, req gen.DeleteInstance
 	return gen.DeleteInstanceSnapshot204Response{}, nil
 }
 
-// 严禁对外暴露对象键与封装数据密钥。
 func snapshotDTO(s service.SnapshotView) gen.Snapshot {
 	return gen.Snapshot{
 		Id: s.ID, InstanceId: s.InstanceID, ProjectId: s.ProjectID, OwnerId: s.OwnerID,

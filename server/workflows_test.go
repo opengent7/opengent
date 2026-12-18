@@ -12,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// GitHub Actions context availability rules per official documentation:
+// external: GitHub Actions context availability rules per official GitHub Actions documentation.
 // https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/accessing-contextual-information-about-workflow-runs
 var (
 	jobIfAllowedContexts  = []string{"github", "needs", "vars", "inputs"}
@@ -24,7 +24,6 @@ var (
 		"join": true, "toJSON": true, "fromJSON": true, "hashFiles": true,
 		"success": true, "always": true, "cancelled": true, "failure": true,
 		"true": true, "false": true, "null": true,
-		// Logical keywords if written in word form (though GHA uses && || !):
 	}
 
 	identChainRe = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*`)
@@ -213,7 +212,6 @@ func validateWorkflowYAML(file string, raw []byte) []string {
 		return errs
 	}
 
-	// Scan all scalar strings in the YAML AST for balanced ${{ ... }} expressions.
 	checkYAMLNodeExpressions(file, &root, &errs)
 
 	jobOutputs := make(map[string]map[string]bool, len(doc.Jobs))
@@ -240,7 +238,6 @@ func validateWorkflowYAML(file string, raw []byte) []string {
 		jobNeeds[jobID] = needs
 	}
 
-	// Detect cycles in job dependencies.
 	for jobID := range doc.Jobs {
 		if hasNeedsCycle(jobID, jobNeeds, map[string]int{}) {
 			errs = append(errs, fmt.Sprintf("%s: jobs.%s is part of a dependency cycle", file, jobID))
@@ -260,7 +257,6 @@ func validateWorkflowYAML(file string, raw []byte) []string {
 			}
 		}
 		for k, v := range job.Env {
-			// Job-level env cannot reference 'steps' (steps have not run yet).
 			jobEnvContexts := []string{"github", "needs", "strategy", "matrix", "vars", "secrets", "inputs"}
 			for _, expr := range extractBracedExpressions(v) {
 				validateExpression(file, fmt.Sprintf("jobs.%s.env.%s", jobID, k), expr, jobEnvContexts, nil, needsSet, jobOutputs, &errs)
@@ -389,7 +385,7 @@ func findExpressionClose(s string) (int, error) {
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\'' {
 			if inSingleQuote && i+1 < len(s) && s[i+1] == '\'' {
-				i++ // escaped single quote ''
+				i++
 				continue
 			}
 			inSingleQuote = !inSingleQuote
@@ -428,8 +424,6 @@ func extractIfExpressions(raw string) []string {
 	return []string{trimmed}
 }
 
-// stripSingleQuotedLiterals removes '...' string literals from a GitHub Actions expression
-// so identifiers inside string literals are not mistaken for context references.
 func stripSingleQuotedLiterals(expr string) (string, error) {
 	var b strings.Builder
 	inQuote := false
@@ -485,7 +479,6 @@ func validateExpression(
 	matches := identChainRe.FindAllStringIndex(cleaned, -1)
 	for _, span := range matches {
 		chain := cleaned[span[0]:span[1]]
-		// Ignore property chains immediately preceded by '.' or ']' (e.g. fromJSON(...).foo).
 		if span[0] > 0 && (cleaned[span[0]-1] == '.' || cleaned[span[0]-1] == ']') {
 			continue
 		}
@@ -493,7 +486,6 @@ func validateExpression(
 		rawRoot := parts[0]
 		root := strings.ToLower(rawRoot)
 
-		// Built-in function call or boolean/null literal.
 		afterIdx := span[1]
 		for afterIdx < len(cleaned) && cleaned[afterIdx] == ' ' {
 			afterIdx++

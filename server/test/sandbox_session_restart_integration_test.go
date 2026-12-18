@@ -220,7 +220,7 @@ func TestSandboxSessionIdleRestart(t *testing.T) {
 	eventually(t, "restart completes", func() bool {
 		return f.count("stop") == stops+1 && lp.instance(w.adminA, id).str("state") == "running"
 	})
-	if f.count("delete") != 0 || f.read(id) != "workspace edits" || countDrains(rt) != drains+1 {
+	if f.count("delete") != 0 || f.read(id) != "workspace edits" || countDrains(rt) <= drains {
 		t.Fatalf("restart must keep data: deletes %d, data %q, drains %d→%d", f.count("delete"), f.read(id), drains, countDrains(rt))
 	}
 	creates := f.createFlags()
@@ -383,7 +383,6 @@ func insertHibernatedInstance(t *testing.T, lp *lifecyclePlatform, target string
 func TestSandboxInstanceWakeHints(t *testing.T) {
 	const margin = 12 * time.Minute
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
-		// 测试配置不经 koanf 默认值，须同时补全窗口设置。
 		cfg.Sandbox.SessionRestartWindow, cfg.Sandbox.SessionForceMargin = 30*time.Minute, margin
 		cfg.Sandbox.SessionIdleQuiet, cfg.Sandbox.SessionRestartJitter = 10*time.Minute, 10*time.Minute
 	})

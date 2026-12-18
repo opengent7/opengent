@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// Exceeding cap releases the stream instead of buffering unbounded memory.
 const maxPreambleBytes = 64 << 10
 
 const (
@@ -21,7 +20,6 @@ const (
 	gateTimedOut int32 = 2
 )
 
-// Single atomic state guarantees timeout cancel and preamble release have one winner — a released stream is never canceled.
 type firstTokenGate struct {
 	timer *time.Timer
 	state atomic.Int32
@@ -47,7 +45,6 @@ func (g *firstTokenGate) stop() {
 	}
 }
 
-// Returns true if the timer already won and canceled upstream — caller must NOT flush a truncated stream.
 func (g *firstTokenGate) disarm() bool {
 	if g == nil || g.timer == nil {
 		return false
@@ -118,12 +115,10 @@ func holdUntilFirstContent(
 			}
 		}
 		if err == io.EOF {
-			// Finalize the sniffer ONLY at EOF so fragmented SSE lines are never discarded mid-stream.
 			if probe.Failed() {
 				clear(preamble.Bytes())
 				return nil, time.Time{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, status, nil)
 			}
-			// Preamble-only EOF (no content, no terminal event) fails over as retryable before writing bytes.
 			if !probe.HasContent() && !probe.Whole() {
 				clear(preamble.Bytes())
 				return nil, time.Time{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, status, nil)

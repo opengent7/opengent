@@ -44,7 +44,6 @@ export function KeyRotationCard({ tenant, provider }: KeyRotationCardProps) {
   const finished = op.data && !operationInProgress(op.data.status) ? op.data : null;
   useEffect(() => {
     if (!finished) return;
-    // exact：连接本身（推理凭据末 4 位）与操作列表；不重读后端上报的数据。
     void qc.invalidateQueries({
       queryKey: modelGatewayKeys.provider(tenant, provider.id),
       exact: true,

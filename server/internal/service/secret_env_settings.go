@@ -11,8 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// T3CODE_ 前缀默认保留，仅超级管理员可从候选集放行，租户不可放宽。
-
 func secretEnvSettings(ctx context.Context, q *sqlc.Queries) (domain.SecretEnvSettings, error) {
 	ps, err := q.GetPlatformSettings(ctx)
 	if err != nil {

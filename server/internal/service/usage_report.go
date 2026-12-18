@@ -32,8 +32,7 @@ var usageGroups = map[string]bool{
 type UsageMetrics struct {
 	InstanceRunningSeconds, VCPUSeconds, MemoryGiBSeconds, StorageGiBHours, WakeCount float64
 	SnapshotStorageGiBHours                                                           float64
-	// ImageBuildSeconds 包含自动重建耗时。
-	ImageBuildSeconds, ImageStorageGiBHours float64
+	ImageBuildSeconds, ImageStorageGiBHours                                           float64
 }
 
 func (m *UsageMetrics) add(metric string, v float64) {
@@ -313,7 +312,6 @@ func (s *UsageService) ExportCSV(ctx context.Context, in UsageReportInput, now t
 	return buf.Bytes(), r, nil
 }
 
-// 防电子表格公式注入（CSV injection）。
 func csvSafe(s string) string {
 	if s != "" && (s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@' || s[0] == '\t' || s[0] == '\r') {
 		return "'" + s

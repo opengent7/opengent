@@ -24,10 +24,6 @@ export function trialTotalTokens(trial: Pick<EvalTrial, "ledger_summary">): numb
   );
 }
 
-/**
- * Parses a command string into argv tokens for declarative OpRunVerify recipes.
- * Supports one token per line or whitespace-separated tokens with single/double quotes.
- */
 export function parseCommandArgs(raw: string): string[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -72,10 +68,6 @@ export function parseCommandArgs(raw: string): string[] {
   return tokens;
 }
 
-/**
- * Computes a live Trial-level A/B arm breakdown while a run is still in progress.
- * Once the run is finished, callers should prefer the authoritative run.summary.arms from the server.
- */
 export function computeLiveArmComparisons(
   arms: readonly EvalArmSpec[],
   trials: readonly EvalTrial[],

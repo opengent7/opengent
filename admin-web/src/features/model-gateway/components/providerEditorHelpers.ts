@@ -280,14 +280,12 @@ export async function syncProviderCatalogModels(opts: {
           });
           opts.committedCatalog.add(m.id);
         } catch (err) {
-          // Reconcile server state on 409 instead of swallowing it in case a concurrent admin created it differently.
           if (
             typeof err === "object" &&
             err !== null &&
             "code" in err &&
             (err as { code?: unknown }).code === "CONFLICT"
           ) {
-            // Save local overrides before reconciliation PATCH so a failed PATCH + refetch cannot revert chosen protocols.
             opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
             opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
             const freshEntries = await opts.fetchFreshCatalog();

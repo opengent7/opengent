@@ -142,7 +142,6 @@ def test_no_retry_without_idempotency() -> None:
 
 
 def test_one_time_credential_writes_are_not_retried() -> None:
-    # 服务端不重放返回一次性凭据的接口：不加幂等键，即使调用方显式提供也不重试（与 Go、TypeScript SDK 相同）。
     calls: list[httpx.Request] = []
 
     def handler(r: httpx.Request) -> httpx.Response:
@@ -349,7 +348,6 @@ def test_stream_events_resets_backoff_on_mid_body_transport_error(monkeypatch: p
     with contextlib.closing(client(handler).stream_events()) as stream:
         assert next(stream).id == "1"
         assert next(stream).id == "2"
-    # Attempt 1 -> 0.5s, Attempt 2 -> 1.0s, Attempt 3 delivered event 1 then raised ReadError -> reset to 0.5s!
     assert sleeps == [0.5, 1.0, 0.5]
 
 
@@ -494,7 +492,6 @@ def test_reset_model_route_group_cooldown_request_rejects_unknown_keys() -> None
     assert resp.cleared_cooldowns == 1
     assert captured == [{"expected_revision_id": "mrr_1", "member_id": "mrm_1"}]
 
-    # Omitting optional body must work in both sync and async clients (sends {}).
     resp_empty = client(handler).model_route_groups.reset_cooldown("mrg_1")
     assert resp_empty.cleared_cooldowns == 1
     assert captured[-1] == {}
@@ -525,16 +522,10 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
         UpdateMcpServerRequest,
     )
 
-    # v0.1.12 positional constructor compatibility:
-    # 1) McpRemote(url, transport, headers) binds the 3rd arg to headers.
     pos_remote = McpRemote("https://mcp.example.com/sse", McpRemoteTransport.SSE, []).to_dict()
     assert pos_remote == {"url": "https://mcp.example.com/sse", "transport": "sse", "headers": []}
-    # 2) UpdateMcpServerRequest(description, stdio, remote, applicable_agents, status)
-    # binds the 4th positional arg to applicable_agents.
     pos_update = UpdateMcpServerRequest(UNSET, UNSET, UNSET, [AgentKind.CODEX]).to_dict()
     assert pos_update == {"applicable_agents": ["codex"]}
-    # 3) CreateMcpServerRequest(scope, name, kind, project_id, description, stdio, remote, applicable_agents, mode)
-    # keeps exact v0.1.12 positional slots and appends optional delivery_mode="direct" at the end.
     pos_create = CreateMcpServerRequest(
         CreateMcpServerRequestScope.TENANT,
         "legacy-pos",
@@ -557,7 +548,6 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
             }
         )
 
-    # Omitting optional lists and delivery_mode must keep them UNSET (not serialized as "direct" or []).
     create_gw = CreateGatewayMcpServerRequest.from_dict(
         {
             "scope": "tenant",
@@ -573,7 +563,6 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     assert "applicable_agents" not in patch_gw_omitted
     assert "headers" not in patch_gw_omitted["remote"]
 
-    # Explicit empty applicable_agents=[] MUST be preserved so callers can intentionally widen scope to all agents.
     patch_gw_empty = UpdateGatewayMcpServerRequest.from_dict(
         {
             "remote": {"url": "https://mcp.linear.app/mcp", "transport": "streamable_http"},
@@ -582,8 +571,6 @@ def test_mcp_gateway_patch_models_preserve_unset_fields() -> None:
     ).to_dict()
     assert patch_gw_empty["applicable_agents"] == []
 
-    # Legacy UpdateMcpServerRequest and versioned UpdateMcpServerConfigRequest accept optional top-level
-    # delivery_mode="direct"; omitting optional fields keeps UNSET, while delivery_mode="gateway" is rejected.
     patch_legacy = UpdateMcpServerRequest.from_dict(
         {
             "description": "updated",
@@ -668,7 +655,6 @@ def test_model_codec_nullable_wire_names_maps_and_enums() -> None:
     assert str(ModelRouteAffinityMode.OFF) == "off"
     assert SnapshotFormatVersion.VALUE_2 == 2
 
-    # Explicit None on nullable PATCH fields must serialize as null, while omitted fields stay UNSET.
     upd = TenantUpdate.from_dict({"default_custom_image_id": None, "maintenance_window": None})
     assert upd.default_custom_image_id is None
     assert upd.maintenance_window is None
@@ -676,12 +662,10 @@ def test_model_codec_nullable_wire_names_maps_and_enums() -> None:
     assert upd.to_dict() == {"default_custom_image_id": None, "maintenance_window": None}
     assert TenantUpdate.from_dict({}).to_dict() == {}
 
-    # Python reserved-word field names map back to JSON wire keys.
     sync_req = SyncBackendCostsRequest.from_dict({"from": "2026-12-01", "to": "2026-12-07"})
     assert sync_req.from_ == datetime.date(2026, 12, 1)
     assert sync_req.to_dict() == {"from": "2026-12-01", "to": "2026-12-07"}
 
-    # Typed additionalProperties map round-trips nested models and supports dict access.
     bins = AgentPackagesBinary.from_dict(
         {"linux-x64": {"url": "https://cdn.example/a.tgz", "sha256": "abc", "command": "codex"}}
     )

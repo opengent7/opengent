@@ -26,7 +26,6 @@ type GatewayPresetRegion struct {
 	RecommendedModels []string
 }
 
-// 仅收录多租户 API Key 公网 HTTPS 端点，严禁收录回环服务、个人订阅 OAuth 或推广参数。
 type GatewayPreset struct {
 	ID                string
 	Name              string

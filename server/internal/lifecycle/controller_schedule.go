@@ -125,7 +125,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		class, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
 			TenantID: inst.TenantID, Key: inst.InstanceClass,
 		})
-		// 规格删除后已放置实例沿用原资源与目标继续启动，未放置实例无目标依据直接失败。
 		classDeleted := errors.Is(err, pgx.ErrNoRows)
 		if classDeleted && !inst.NodeID.Valid && !placedSandbox {
 			return errInstanceClassDeleted
@@ -150,7 +149,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			}
 			level := domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel)
 			if t.TenantID == ids.PoolTenant {
-				// 平台资源池由多租户共享，至少要求 gVisor（接入已校验，此处兜底）。
 				runtimes[t.ID] = domain.SandboxRuntimeFor(domain.PoolSandboxLevel(level))
 				poolIDs = append(poolIDs, t.ID)
 				continue
@@ -172,7 +170,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 		}
 		var poolNodes []sqlc.ListSchedulablePoolNodesRow
 		if len(poolIDs) > 0 {
-			// 资源池节点的容量跨租户共享：按目标加锁后再汇总已分配资源。
 			if err := q.LockPoolTargets(ctx, poolIDs); err != nil {
 				return err
 			}
@@ -199,12 +196,10 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 					NodeID: n.ID, TargetID: n.TargetID, Cordoned: n.Cordoned, Draining: n.Draining,
 					Ready:       domain.NodeStatus(timePtr(n.LastHeartbeatAt), now) == domain.NodeReady,
 					CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
-					// 正在 schedule 等待容量的实例已由查询排除，勿重复扣减自身。
 					AllocatedCPU: n.AllocatedCpuMillis + external.CPUMillis, AllocatedMemory: n.AllocatedMemoryBytes + external.MemoryBytes,
 					SandboxRuntimes: n.SandboxRuntimes, Members: members,
 				}
 				if op.Type == OpRetry && inst.NodeID.Valid && inst.NodeID.String == n.ID {
-					// K8s 重试时未退出旧 Pod 仍计入成员节点 requested，已放置实例仅核对集群总量。
 					cand.Members = nil
 				}
 				if rt := runtimes[n.TargetID]; rt != "" && !slices.Contains(n.SandboxRuntimes, rt) {
@@ -218,7 +213,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return out
 		}
 		cands := candsForArch(imageArch)
-		// 按 agent_instances → operations 锁序复核未取消，与 CancelOperation 严格串行。
 		var lockedInst sqlc.AgentInstance
 		lockForSchedule := func() error {
 			var err error
@@ -235,7 +229,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			}
 			return nil
 		}
-		// 已放置实例回原节点/沙箱启动，封锁（cordon）仅阻止新放置不阻止原节点启动。
 		if op.Type == OpStart || op.Type == OpWake {
 			if inst.NodeID.Valid {
 				if inst.TargetID.Valid && !slices.Contains(poolIDs, inst.TargetID.String) {
@@ -283,7 +276,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			if err := lockForSchedule(); err != nil {
 				return err
 			}
-			// 停机/休眠期间实例已从节点出站策略移除，启动/唤醒时必须立即触发同步，避免身份注册等待 30s 周期任务。
 			if c.egress != nil && c.queue != nil {
 				if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
 					return err
@@ -378,7 +370,6 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 				return err
 			}
 		}
-		// 放置后立即触发出站同步，确保容器启动前规则已就位。
 		if c.egress != nil && c.queue != nil {
 			if err := c.queue.EnqueueEgressSync(ctx, tx); err != nil {
 				return err

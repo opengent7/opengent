@@ -34,7 +34,6 @@ func TestProjectLifecycle(t *testing.T) {
 	expect(t, create(w.super, map[string]any{"name": "Web 2", "slug": "web"}), http.StatusConflict, "CONFLICT")
 	expect(t, create(w.adminA, map[string]any{"name": "Bad", "slug": "Bad Slug"}), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// Super admin operating via Tenant View has no membership row in tenant A; creation must succeed without FK failure.
 	superProj := create(w.super, map[string]any{"name": "Super Created", "slug": "super-created"})
 	expect(t, superProj, http.StatusCreated, "")
 	superProjID := superProj.str("id")
@@ -294,7 +293,6 @@ func TestUpdateAndDisableTenantMembers(t *testing.T) {
 	}
 }
 
-// 须在平台作用域执行：无作用域时 RLS 会使 UPDATE 静默影响 0 行。
 func execPlatform(t *testing.T, stmt string, args ...any) {
 	t.Helper()
 	ctx := context.Background()

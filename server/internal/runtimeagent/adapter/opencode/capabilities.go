@@ -12,17 +12,13 @@ import (
 const Agent = "opencode"
 
 const (
-	// OpenCode 全局用户 Skill 默认目录（XDG_CONFIG_HOME 未覆写时为 ~/.config/opencode/skills）。
-	SkillsDir = ".config/opencode/skills"
-	// SharedSkillsDir 为 OpenCode 兼容扫描的通用用户 Skill 目录。
+	SkillsDir        = ".config/opencode/skills"
 	SharedSkillsDir  = ".agents/skills"
 	InstructionsFile = ".config/opencode/AGENTS.md"
 	SubagentsDir     = ".config/opencode/agents"
-	// UserConfig 为 OpenCode 用户级配置文件（包含 mcp 节，与 OPENCODE_CONFIG_CONTENT 深度合并）。
-	UserConfig = ".config/opencode/opencode.json"
+	UserConfig       = ".config/opencode/opencode.json"
 )
 
-// legacySkillDirs 为 OpenCode 兼容或历史扫描的单数/家目录 Skill 路径，仅托管模式下同步清理。
 var legacySkillDirs = []string{
 	".config/opencode/skill",
 	".opencode/skills",
@@ -87,7 +83,6 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	return errors.Join(errs...)
 }
 
-// OpenCode 配置使用 {env:VAR} 引用环境变量，不落盘明文密钥。
 func mcpValue(v capsync.Value) string {
 	if v.Var != "" {
 		return "{env:" + v.Var + "}"

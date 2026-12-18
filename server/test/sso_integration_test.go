@@ -222,7 +222,6 @@ func TestSSOConfiguration(t *testing.T) {
 	if r = c.do(http.MethodPut, path, body, bearer(w.adminA)); r.str("client_secret_last4") != "1234" || r.str("client_id") != "opengent-2" {
 		t.Fatalf("update without secret: %v", r.body)
 	}
-	// H3: 变更 issuer 或 protocol 但不重新提供 client_secret 须拒绝，防旧密钥发往新 IdP。
 	swapIssuer := map[string]any{"issuer": "https://evil-idp.example", "client_id": "opengent-2", "role_mappings": []any{}, "enabled": true}
 	expect(t, c.do(http.MethodPut, path, swapIssuer, bearer(w.adminA)), http.StatusBadRequest, "INVALID_ARGUMENT")
 	var raw []byte
@@ -601,7 +600,7 @@ func seedOIDCVerification(t *testing.T, tenantID, issuer, subject, email, token 
 	err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		return q.CreateOIDCVerification(ctx, sqlc.CreateOIDCVerificationParams{
 			TokenHash: auth.HashToken(token), TenantID: tenantID, Issuer: issuer, Subject: subject,
-			Email: email, Name: email, Groups: []byte("[]"), ReturnTo: returnPath,
+			Email: email, Name: email, Groups: []byte("[]"), ReturnTo: returnPath, FlowVersion: 1,
 			ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(10 * time.Minute), Valid: true},
 		})
 	})

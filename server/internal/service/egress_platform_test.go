@@ -280,7 +280,6 @@ func (s *fakePlatformEgressStore) WithScopeTx(_ context.Context, _ store.Scope, 
 	return fn(sqlc.New(s.db), nil)
 }
 
-// 回归测试：切回 tunnel 删除状态行 → 迟到写入宽松策略 → 首次失效 UPSERT 超时失败 → River 重试（force=true）强制恢复最小策略。
 func TestPlatformEgressForceRetryRestoresMinimalAfterTunnelDeleteAndInvalidateTimeout(t *testing.T) {
 	now := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	db := &fakePlatformEgressDB{
@@ -288,7 +287,6 @@ func TestPlatformEgressForceRetryRestoresMinimalAfterTunnelDeleteAndInvalidateTi
 		failNextInvalidate: true,
 	}
 	drv := &fakePlatformEgressDriver{}
-	// 模拟僵尸副本 B 正在远端下发策略期间：目标切回 tunnel 且新副本 A 已删除状态行。
 	drv.onApply = func(_ provider.NativeEgress) error {
 		if db.egressMode == domain.SandboxEgressModePlatform {
 			db.egressMode = domain.SandboxEgressModeTunnel
@@ -302,7 +300,6 @@ func TestPlatformEgressForceRetryRestoresMinimalAfterTunnelDeleteAndInvalidateTi
 		return PlatformAddrs{Enroll: "https://api.opengent.example"}, nil
 	})
 
-	// 1) 首次运行（Attempt 1, force=false）：远端写入后 fenced commit 0 行，失效 UPSERT 遇 DB 锁超时失败 -> 必须向 River 报错以触发重试。
 	if _, err := svc.SyncPlatformEgressInstance(context.Background(), "tnt_1", "ins_1", now, false); err == nil {
 		t.Fatal("expected error when invalidateOnLeaseLoss fails so River retries")
 	}
@@ -313,7 +310,6 @@ func TestPlatformEgressForceRetryRestoresMinimalAfterTunnelDeleteAndInvalidateTi
 		t.Fatalf("expected state row still absent after failed invalidate UPSERT, got %+v", db.row)
 	}
 
-	// 2) River 重试（Attempt 2, force=true）：即使目标已是 tunnel 且无状态行，仍必须绕过过滤并强制在远端恢复最小策略，随后清除状态行。
 	retry, err := svc.SyncPlatformEgressInstance(context.Background(), "tnt_1", "ins_1", now.Add(time.Second), true)
 	if err != nil {
 		t.Fatalf("force retry failed: %v", err)

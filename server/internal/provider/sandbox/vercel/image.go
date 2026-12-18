@@ -19,7 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// VCR 仅支持 linux/amd64（不跑 ENTRYPOINT），以 team ID/Access Token 认证；原样保 digest 实现幂等同步。
+// external: Vercel Container Registry only supports linux/amd64 and does not run ENTRYPOINT.
 
 const DefaultRegistry = "vcr.vercel.com"
 
@@ -27,14 +27,12 @@ const RuntimeRepository = "opengent-runtime"
 
 const CustomRepository = "opengent-images"
 
-// VCR 路径用 team slug/project name，REST 接口用 ID。
 type account struct {
 	TeamSlug    string
 	ProjectName string
 	Plan        string
 }
 
-// team 的 billing.plan 可能为 null。
 func (d *Driver) account(ctx context.Context, t sandbox.Target) (account, error) {
 	var team struct {
 		Slug    string `json:"slug"`
@@ -92,7 +90,6 @@ func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, _ 
 	return err
 }
 
-// 经 singleflight 同步 amd64 镜像至 VCR；机器人凭据仅在控制面拉源镜像，不发给 Vercel。
 func (d *Driver) syncImage(ctx context.Context, t sandbox.Target, image string, auth *provider.RegistryAuth) (string, error) {
 	ch := d.syncs.DoChan(t.ID+"|"+t.Options[OptionProjectID]+"|"+image, func() (any, error) {
 		return d.doSyncImage(ctx, t, image, auth)
@@ -178,7 +175,6 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 			return "", err
 		}
 		if err := remote.Write(dstTag, img, d.remoteOptions(ctx, auth)...); err != nil {
-			// 推送会延迟读取源镜像层，源仓库的错误可能回显机器人凭据。
 			if srcAuth != nil {
 				err = sandbox.RedactError(err, srcAuth.Password, srcAuth.Token)
 			}
@@ -195,7 +191,6 @@ func (d *Driver) doSyncImage(ctx context.Context, t sandbox.Target, image string
 	return acct.TeamSlug + "/" + acct.ProjectName + "/" + repository + "@" + dg.String(), nil
 }
 
-// 仅删 opengent-images 中的自定义镜像副本（沙箱由快照恢复不依赖原镜像），不删 Runtime 镜像。
 func (d *Driver) RemoveTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
 	repository, tag, ok := strings.Cut(tpl.Name, ":")
 	if !ok || repository != CustomRepository || !strings.HasPrefix(tag, "ci-") {
@@ -233,7 +228,6 @@ func registryNotFound(err error) bool {
 	return errors.As(err, &te) && te.StatusCode == http.StatusNotFound
 }
 
-// ready/unoptimized 均可用；状态接口不可读时不阻塞，交由创建时遇 image_not_ready 重试。
 func (d *Driver) waitImageReady(ctx context.Context, t sandbox.Target, repository, tag string, rec sandbox.Template) error {
 	path := "/v1/vcr/repository/" + url.PathEscape(repository) + "/tags/" + url.PathEscape(tag)
 	q := url.Values{"projectId": {t.Options[OptionProjectID]}}
@@ -276,7 +270,6 @@ func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Templ
 }
 
 func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error) error {
-	// 此记录先于 Router 的错误脱敏写入数据库，必须在这里清除平台回显的凭据。
 	err = sandbox.RedactError(err, t.APIKey)
 	rec.Status, rec.Error = "failed", err.Error()
 	d.record(ctx, t, rec)

@@ -20,8 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 实时读取后端数据不入账不缓存，仅租户管理员可见，审计仅记能力/分类/数量。
-
 type ModelManagementReader interface {
 	ManageModelConnection(ctx context.Context, req gateway.ManagementRequest) (gateway.ManagementResult, error)
 }
@@ -39,7 +37,6 @@ func (s *ModelGatewayService) WithPluginCatalog(entries []catalog.Entry) *ModelG
 	return s
 }
 
-// 设置平台自带 Sub2API 地址；指向这些地址的连接禁止使用 dedicated 管理级别。
 func (s *ModelGatewayService) WithBundledBackends(urls []string) *ModelGatewayService {
 	s.bundledKeys = nil
 	for _, u := range urls {
@@ -69,7 +66,6 @@ func connectionHostKeys(p sqlc.ModelGatewayProvider) []string {
 	return out
 }
 
-// Returns boolean only in read-only platform scope to avoid cross-tenant leak (best-effort on URL key).
 func (s *ModelGatewayService) backendShared(ctx context.Context, tenantID string, keys []string) (bool, error) {
 	if len(keys) == 0 {
 		return false, nil
@@ -179,7 +175,6 @@ type ExternalUsageFilter struct {
 }
 
 func (s *ModelGatewayService) ExternalUsage(ctx context.Context, id string, from, to *time.Time, f ExternalUsageFilter) (gateway.ManagementResult, error) {
-	// the caller's role first: a member gets 403 / an outsider 404 whatever the range
 	_, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
 		return gateway.ManagementResult{}, err
@@ -240,7 +235,6 @@ func (s *ModelGatewayService) externalCall(ctx context.Context, req gateway.Mana
 	return s.externalCallAs(ctx, store.Scope{TenantID: sc.TenantID, UserID: pr.UserID}, req, id)
 }
 
-// Precondition: caller is already authorized for scope.TenantID (used by system periodic sync without a principal).
 func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Scope, req gateway.ManagementRequest, id string) (externalCallResult, error) {
 	op := req.Op
 	var err error
@@ -269,7 +263,6 @@ func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Sc
 	}); err != nil {
 		return externalCallResult{}, fmt.Errorf("model gateway: %w", err)
 	}
-	// Re-check cross-tenant uniqueness on every read using a dedicated credential; any conflict blocks it.
 	dedicated := slices.Contains(caps.AvailableTiers, domain.GatewayTierDedicated) && capability.Status == domain.GatewayCapabilitySupported &&
 		(capability.Tier == domain.GatewayTierDedicated || capability.Tier == domain.GatewayTierSelf ||
 			(op == domain.GatewayManageUsageRead && reconcile.Status == domain.GatewayCapabilitySupported && reconcile.Tier == domain.GatewayTierDedicated))
@@ -299,7 +292,6 @@ func (s *ModelGatewayService) externalCallAs(ctx context.Context, scope store.Sc
 	return externalCallResult{res: res, scope: scope, shared: shared}, nil
 }
 
-// Audit metadata whitelist only: never include figures, model/group names, request IDs, addresses, or credentials.
 func externalReadParams(op string, res gateway.ManagementResult) map[string]any {
 	params := map[string]any{"capability": op, "ok": res.OK}
 	if res.ErrorClass != "" {
@@ -358,7 +350,6 @@ func (s *ModelGatewayService) offeredTiers(pluginKey string) []string {
 	return out
 }
 
-// Must exceed Gateway's 10s probe timeout.
 const managementProbeTimeout = 15 * time.Second
 
 func (s *ModelGatewayService) probeAfterSave(ctx context.Context, v *GatewayProvider) (*GatewayProvider, error) {
@@ -398,7 +389,6 @@ func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*
 		if p.ManagementScope != domain.GatewayManagementScopeDedicated {
 			return nil
 		}
-		// the global credential is not decrypted for a probe while the platform disallows dedicated management
 		row, err := q.GetTenantModelGatewayPluginState(ctx, sqlc.GetTenantModelGatewayPluginStateParams{TenantID: tenantID, PluginKey: p.PluginKey})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -424,9 +414,7 @@ func (s *ModelGatewayService) CheckManagement(ctx context.Context, id string) (*
 	return s.GetProvider(ctx, id)
 }
 
-// Probes via Gateway and CAS-writes only if unchanged; stores backend user ID only (never name).
 func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.Scope, tenantID, id string, strict bool) error {
-	// A committed save still needs its probe result; an explicit re-check follows the caller's cancellation.
 	if !strict {
 		ctx = context.WithoutCancel(ctx)
 	}
@@ -479,7 +467,6 @@ func (s *ModelGatewayService) probeManagement(ctx context.Context, scope store.S
 		default:
 			result = domain.ManagementProbeFailure(res.ErrorClass)
 		}
-		// Extra probe-confirmed perms (e.g. New API PAT api_key:reveal) are stored only with a confirmed scope.
 		if result == domain.GatewayManagementProbeOK && res.Identity != nil {
 			for _, g := range res.Identity.Grants {
 				if g == modelgateway.GrantTokenIssue && !slices.Contains(grants, g) {

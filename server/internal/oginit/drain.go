@@ -12,7 +12,6 @@ const BootRunPrefix = "boot:"
 
 var bootRandReader = rand.Reader
 
-// 熵源失败时返回错误，绝不回退全零 ID。
 func ResolveRunOpID(runOpID string) (string, error) {
 	if runOpID != "" {
 		return runOpID, nil
@@ -24,7 +23,6 @@ func ResolveRunOpID(runOpID string) (string, error) {
 	return BootRunPrefix + hex.EncodeToString(b[:]), nil
 }
 
-// 保存在 og-init 进程中，使 runtime-agent 单独重启时不丢失存活 T3 的 run_op_id 与排空持有者，避免误回 204。
 type DrainTracker struct {
 	mu            sync.Mutex
 	runOpID       string

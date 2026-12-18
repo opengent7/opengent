@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// Continuation 仅存响应 ID 哈希，按调用方隔离且仅允许单上游账户亲和的插件/连接登记。
 var (
 	ErrContinuationNotFound      = errors.New("model continuation not found")
 	ErrContinuationRevoked       = errors.New("model continuation revoked")
@@ -41,13 +40,11 @@ type ContinuationBinding struct {
 }
 
 type ContinuationResolver interface {
-	// 同一响应哈希已有绑定时幂等忽略，不覆盖。
 	RecordContinuation(ctx context.Context, c ContinuationCaller, b ContinuationBinding) error
 	LookupContinuation(ctx context.Context, c ContinuationCaller, responseHash string, now time.Time) (ContinuationBinding, error)
 	ResolveContinuationRoute(ctx context.Context, caller Upstream, model string, b ContinuationBinding) (ModelRoute, error)
 }
 
-// 虚拟 Key 调用按 Key 隔离，即使绑定了实例也不与实例证书共享。
 func (c ModelCaller) continuationCaller() ContinuationCaller {
 	return ContinuationCaller{
 		TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.callerKind(),
@@ -80,7 +77,6 @@ func (g *ModelGateway) continuationRoute(ctx context.Context, p *CredentialProxy
 	return rt, nil
 }
 
-// 未确认单账户的外部后端会跨渠道调度（CLIProxyAPI 还会转 Chat），禁止启用有状态 continuation。
 func keepsContinuations(plugin modelgateway.Plugin, singleAccount bool) bool {
 	m := plugin.Manifest()
 	if m.CapabilityStatus(modelgateway.CapabilityResponsesContinuation) == modelgateway.CapabilitySupported {
@@ -96,7 +92,6 @@ func (rt ModelRoute) memberIndex(member int) int {
 	return member
 }
 
-// 脱离请求取消登记绑定；日志严禁包含响应 ID 或哈希。
 func (g *ModelGateway) recordContinuation(ctx context.Context, p *CredentialProxy, caller ContinuationCaller, rt ModelRoute, c route.Candidate, id string) {
 	if g.Continuations == nil || id == "" {
 		return
@@ -121,7 +116,6 @@ func (g *ModelGateway) recordContinuation(ctx context.Context, p *CredentialProx
 	}
 }
 
-// 在写出终止事件前先登记绑定，消除客户端立即续写查不到绑定的竞态。
 type continuationWriter struct {
 	http.ResponseWriter
 	onEnd      func(responseID string)

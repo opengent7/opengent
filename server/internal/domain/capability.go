@@ -21,10 +21,8 @@ const (
 
 	ModeDefault  = "default"
 	ModeOptional = "optional"
-	// 仅限项目层，用于禁用租户公用条目。
 	ModeDisabled = "disabled"
-	// 取消项目层覆盖，不落库。
-	ModeInherit = "inherit"
+	ModeInherit  = "inherit"
 
 	CapabilityActive   = "active"
 	CapabilityDisabled = "disabled"
@@ -40,7 +38,6 @@ var (
 
 var ErrInvalidCapability = errors.New("invalid capability")
 
-// 约束名称可安全用作实例目录名与 MCP 配置键。
 func ValidCapabilityName(name string) bool { return capabilityNamePattern.MatchString(name) }
 
 func NormalizeAgents(agents []string) ([]string, error) {
@@ -77,7 +74,6 @@ func DefaultMode(capabilityType string) string {
 	return ModeDefault
 }
 
-// 不校验条目状态与发布状态（需另用 InstanceVisible）。
 func EffectiveMode(e CapabilityEntry, projectID string, m CapabilityModes) string {
 	if e.Scope == "project" {
 		if e.ProjectID != projectID {
@@ -98,7 +94,6 @@ func EffectiveMode(e CapabilityEntry, projectID string, m CapabilityModes) strin
 	return DefaultMode(e.Type)
 }
 
-// 项目管理员可见已停用的租户条目以便恢复；状态与发布由调用方校验。
 func MemberVisibleInProject(e CapabilityEntry, projectID string, m CapabilityModes, projectManager bool) bool {
 	if e.Scope == "project" && e.ProjectID != projectID {
 		return false
@@ -110,7 +105,6 @@ func InstanceVisible(e CapabilityEntry, projectID string, m CapabilityModes) boo
 	return e.Status == CapabilityActive && e.Published && EffectiveMode(e, projectID, m) != ModeDisabled
 }
 
-// 成员设置优先（管理员不可强制覆盖），不可见条目一律不启用。
 func InstanceEnabled(e CapabilityEntry, projectID string, m CapabilityModes, memberSetting *bool) bool {
 	if !InstanceVisible(e, projectID, m) {
 		return false

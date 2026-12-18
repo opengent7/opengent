@@ -34,7 +34,6 @@ type stubGateBDriver struct {
 
 func (d *stubGateBDriver) ExecuteStep(ctx context.Context, inst sqlc.AgentInstance, cli, step string) error {
 	d.stepsRan = append(d.stepsRan, cli+":"+step)
-	// On stream_output step, send a real deterministic request through the replay plugin.
 	if step == GateBStepStreamOutput {
 		certID := inst.TunnelCertSerial
 		if certID == "" {
@@ -105,7 +104,7 @@ func TestRuntimeGateBEphemeralAndUnifiedRequiredGateEvaluator(t *testing.T) {
 		FixtureVersion:     "gate-b-v1",
 		FixtureID:          "gate-b-full-variant",
 		Protocol:           wire.Chat,
-		RequiredT3Restarts: 2, // 1 per declared CLI (claude + codex)
+		RequiredT3Restarts: 2,
 		Steps: []replay.Step{
 			{
 				Seq:                   0,
@@ -173,9 +172,7 @@ func TestRuntimeGateBEphemeralAndUnifiedRequiredGateEvaluator(t *testing.T) {
 		t.Fatalf("expected %d steps across 2 CLIs, ran %d", len(MandatoryGateBSteps)*2, len(driver.stepsRan))
 	}
 
-	// Verify unified required-gate evaluator in requireRuntimeVerification & maybeAutoPromoteRuntime!
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		// 1. Store a report with selfcheck=passed, gate_b=not_run.
 		repAOnly, _ := json.Marshal(RuntimeVerificationReport{
 			Checks:   []runtimeagent.Check{{Name: "t3", Status: "pass"}},
 			Coverage: &domain.RuntimeVerificationCoverage{SelfCheck: domain.GateCoveragePassed, GateB: domain.GateCoverageNotRun},
@@ -190,7 +187,6 @@ func TestRuntimeGateBEphemeralAndUnifiedRequiredGateEvaluator(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		// Require [selfcheck, gate_b]: MUST block release when gate_b is not_run!
 		strictSettings := domain.RuntimeRegistrationSettings{
 			AutoVerifyOnRegister: true,
 			AutoPromote:          domain.RuntimeAutoPromoteOnVerified,
@@ -203,7 +199,6 @@ func TestRuntimeGateBEphemeralAndUnifiedRequiredGateEvaluator(t *testing.T) {
 			t.Fatalf("requireRuntimeVerification with gate_b=not_run err = %v, want INVALID_STATE", err)
 		}
 
-		// 2. Update verification with gate_b=passed -> unified evaluator now allows BOTH release AND auto-promote!
 		repFull := RuntimeVerificationReport{
 			Checks:   []runtimeagent.Check{{Name: "t3", Status: "pass"}},
 			Coverage: &domain.RuntimeVerificationCoverage{SelfCheck: domain.GateCoveragePassed, GateB: domain.GateCoveragePassed},

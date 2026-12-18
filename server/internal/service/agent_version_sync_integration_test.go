@@ -90,13 +90,11 @@ func TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration(t *testing.T) {
 	}))
 	adminCtx := auth.WithIdentity(ctx, auth.Identity{UserID: adminID, IsSuperAdmin: true})
 
-	// 1. Seeded antigravity definition reports no npm_package and UpstreamSyncSupported=true.
 	agy, err := cat.GetAgent(adminCtx, "antigravity")
 	require.NoError(t, err)
 	assert.Empty(t, agy.NPMPackage)
 	assert.True(t, agy.UpstreamSyncSupported)
 
-	// 2. Binary-only enforcement rejects npm packages for antigravity.
 	_, err = cat.CreateAgentVersion(adminCtx, "antigravity", CreateAgentVersionInput{
 		Version: "1.5.26",
 		Packages: domain.AgentPackages{
@@ -108,7 +106,6 @@ func TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration(t *testing.T) {
 	require.ErrorAs(t, err, &argErr)
 	assert.Equal(t, errs.CodeInvalidArgument, argErr.Code)
 
-	// 3. Enable auto_discover + auto_publish=beta with 24h cooldown on antigravity.
 	autoDiscover := true
 	autoPublish := domain.AgentAutoPublishBeta
 	cooldown := 24
@@ -125,7 +122,6 @@ func TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration(t *testing.T) {
 	assert.True(t, updatedAgy.VersionPolicy.AutoDiscover)
 	assert.Equal(t, domain.AgentAutoPublishBeta, updatedAgy.VersionPolicy.AutoPublish)
 
-	// 4. First sync discovers 1.5.27 as discovered (cooldown not elapsed yet).
 	res, err := cat.SyncAgentUpstreamVersions(adminCtx, "antigravity")
 	require.NoError(t, err)
 	assert.Equal(t, "antigravity", res.AgentKey)
@@ -142,7 +138,6 @@ func TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration(t *testing.T) {
 	assert.Equal(t, armSHA512, vers[0].Packages.Binary["linux-arm64"].SHA512)
 	assert.Equal(t, "antigravity", vers[0].Packages.Binary["linux-x64"].Command)
 
-	// 5. Advance clock past 24h cooldown and run periodic sweep -> auto-publishes to beta.
 	clk.now = clk.now.Add(25 * time.Hour)
 	require.NoError(t, syncer.SweepAgentVersions(ctx))
 
@@ -152,7 +147,6 @@ func TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration(t *testing.T) {
 	assert.Equal(t, domain.AgentVersionPublished, vers[0].Status)
 	assert.Equal(t, "beta", vers[0].Channel)
 
-	// 6. Take 1.5.27 offline (deprecated tombstone) -> subsequent sync never re-discovers or republishes.
 	_, err = cat.ChangeAgentVersion(adminCtx, "antigravity", "1.5.27", AgentVersionOp{Op: "deprecate"})
 	require.NoError(t, err)
 	res2, err := cat.SyncAgentUpstreamVersions(adminCtx, "antigravity")

@@ -20,12 +20,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// Ensure/Stop/Delete 须按 AttemptID 幂等，异步回报写回 operations.node_result。
 type Provider interface {
 	Ensure(ctx context.Context, r provider.EnsureRequest) error
 	Stop(ctx context.Context, r provider.StopRequest) error
 	Delete(ctx context.Context, r provider.DeleteRequest) error
-	// ctx 仅约束建连过程，不绑定已建立连接的生命周期。
 	Dial(ctx context.Context, inst provider.Instance, port uint32) (net.Conn, error)
 	Capabilities() provider.Capabilities
 }
@@ -34,17 +32,14 @@ type TargetCapabilities interface {
 	CapabilitiesFor(ctx context.Context, inst provider.Instance) (provider.Capabilities, error)
 }
 
-// 只读确认外部实例已停；未知或失败绝不下发 Stop 也不误写 running。
 type StopStateInspector interface {
 	IsStopped(ctx context.Context, inst provider.Instance) (stopped, known bool, err error)
 }
 
-// supported 为真但读取失败时拒绝派发无围栏重启 Stop。
 type RunInspector interface {
 	CurrentRunID(ctx context.Context, inst provider.Instance) (runID string, supported, ok bool, err error)
 }
 
-// false 时首笔 Stop 未决前绝不叠加第二笔 Stop/Ensure。
 type StopFenceCapability interface {
 	StopGenerationFenced(ctx context.Context, inst provider.Instance) bool
 }
@@ -59,8 +54,6 @@ var (
 	_ provider.EphemeralAbsenceVerifier = (*sandbox.Router)(nil)
 )
 
-// EphemeralCleanupProvider matches service.EphemeralCleanupProvider structurally so
-// lifecycle.Controller can adapt any placed or unplaced instance target without cyclic imports.
 type EphemeralCleanupProvider interface {
 	Delete(ctx context.Context, r provider.DeleteRequest) error
 	VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error)
@@ -169,7 +162,6 @@ func (n nodeEphemeralProvider) VerifyEphemeralAbsent(ctx context.Context, inst p
 	return false, nil
 }
 
-// EphemeralCleanupProvider adapts the real target provider for crash-safe ephemeral reclamation (D-144).
 func (c *Controller) EphemeralCleanupProvider(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider {
 	if !c.placed(ctx, inst) {
 		return unplacedEphemeralProvider{}
@@ -233,7 +225,6 @@ func (c *Controller) providerCurrentRunID(ctx context.Context, inst sqlc.AgentIn
 
 func (c *Controller) providerStopGenerationFenced(ctx context.Context, inst sqlc.AgentInstance) bool {
 	if inst.NodeID.Valid {
-		// 存量实例缺少 last_ensure_op_id，无法确认容器代次，拒绝无围栏自动 Stop。
 		if !inst.LastEnsureOpID.Valid || inst.LastEnsureOpID.String == "" {
 			return false
 		}
@@ -265,7 +256,6 @@ func (c *Controller) nodeSupportsDurableStopAck(ctx context.Context, inst sqlc.A
 	return err == nil && supported
 }
 
-// 读目标失败时 fail-closed 将 UserIsolation 置 false（仅允许凭据代换）。
 func (c *Controller) capabilitiesFor(ctx context.Context, inst sqlc.AgentInstance) provider.Capabilities {
 	p := c.providerFor(ctx, inst)
 	tc, ok := p.(TargetCapabilities)
@@ -352,7 +342,6 @@ func (c *Controller) RecordProviderResult(ctx context.Context, attemptID string,
 	return nil
 }
 
-// 跨副本 Stop 围栏：核对 attemptID 仍为当前 await_stop，防迟到副本停掉已恢复沙箱。
 func (c *Controller) IsStopAttemptActive(ctx context.Context, tenantID, attemptID string) (bool, error) {
 	if c == nil || c.o.Store == nil || tenantID == "" || attemptID == "" {
 		return true, nil

@@ -39,8 +39,6 @@ var (
 	}
 )
 
-// ModelGatewayDefaultModels maps agent protocol lanes to preferred model slugs.
-// Anthropic -> ClaudeCode, Responses -> Codex, Chat -> ACP.
 type ModelGatewayDefaultModels struct {
 	ClaudeCode string `json:"claude_code,omitempty"`
 	Codex      string `json:"codex,omitempty"`
@@ -92,7 +90,6 @@ func (m ModelGatewayDefaultModels) JSON() []byte {
 	return raw
 }
 
-// ForProtocol returns the preferred model slug for an instance gateway protocol lane.
 func (m ModelGatewayDefaultModels) ForProtocol(protocol string) string {
 	switch protocol {
 	case GatewayProtocolAnthropic:
@@ -106,7 +103,6 @@ func (m ModelGatewayDefaultModels) ForProtocol(protocol string) string {
 	}
 }
 
-// Merge overlays non-empty values from override on top of base (project > tenant).
 func (m ModelGatewayDefaultModels) Overlay(override ModelGatewayDefaultModels) ModelGatewayDefaultModels {
 	out := m
 	if override.ClaudeCode != "" {

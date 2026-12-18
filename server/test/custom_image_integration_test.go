@@ -133,7 +133,7 @@ func TestCustomImages(t *testing.T) {
 	}
 	expect(t, do(http.MethodPost, w.memberA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": spec2}, hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, do(http.MethodPost, w.memberB, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": spec2}, hB), http.StatusNotFound, "NOT_FOUND")
-	expect(t, do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": map[string]any{"version": 2}}, hA), http.StatusBadRequest, "IMAGE_SPEC_INVALID")
+	expect(t, do(http.MethodPost, w.adminA, "/custom-images/"+tenantImage+"/revisions", map[string]any{"spec": map[string]any{"version": 99}}, hA), http.StatusBadRequest, "IMAGE_SPEC_INVALID")
 	r = do(http.MethodGet, w.adminA, "/custom-images/"+tenantImage+"/revisions", nil, hA)
 	expect(t, r, http.StatusOK, "")
 	if items := r.body["items"].([]any); len(items) != 2 || items[0].(map[string]any)["revision"] != float64(2) {
@@ -250,7 +250,6 @@ func TestCustomImages(t *testing.T) {
 	if r.body["error"].(map[string]any)["details"].(map[string]any)["instances"] != float64(1) {
 		t.Fatalf("in use: %v", r.body)
 	}
-	// 实例进入 purged 态后，即便保留历史行且原字段与外键仍指向镜像/构建/pending_image，也不应再阻断删除自定义镜像。
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE custom_images SET published_revision = 1 WHERE id = $1`, projImage); err != nil {
 			return err
@@ -315,7 +314,6 @@ func TestCustomImageStoredSettingsForwardCompatible(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// platform_settings 是全局单行，测试结束后恢复，避免影响其他用例。
 	var original []byte
 	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		ps, err := q.GetPlatformSettings(ctx)

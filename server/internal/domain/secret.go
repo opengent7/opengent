@@ -12,22 +12,19 @@ const (
 	SecretScopeProject = "project"
 	SecretScopeUser    = "user"
 
-	SecretTypeEnv  = "env"
-	SecretTypeFile = "file"
-	// 仅租户级模型供应商引用，禁止绑定到实例。
+	SecretTypeEnv    = "env"
+	SecretTypeFile   = "file"
 	SecretTypeAPIKey = "api_key"
 
 	MaxSecretValueBytes = 64 << 10
 )
 
 var (
-	secretNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
-	envNamePattern    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
-	// 禁止密钥覆盖平台/T3/链接加载变量，防篡改 Runtime 或绕过隔离。
+	secretNamePattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	envNamePattern      = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
 	reservedEnvNames    = []string{"PATH", "HOME", "USER", "SHELL", "PWD", "LANG", "TERM", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS"}
 	reservedEnvPrefixes = []string{"OPENGENT_", "T3CODE_", "OG_"}
-	// Qwen Code 变量带 OPENGENT_ 前缀，已由保留前缀阻断。
-	modelEnvNames = []string{
+	modelEnvNames       = []string{
 		"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
 		"OPENAI_BASE_URL", "OPENAI_API_KEY",
 	}
@@ -47,7 +44,6 @@ func ModelEnvType(name string) string {
 
 var ErrManagedModelEnv = errors.New("the environment variable is managed by the platform model configuration")
 
-// 禁止覆盖平台托管模型变量，防绕过网关计量或向平台端点发自带 Key。
 func ValidBindingEnvName(name string, managedTypes []string) error {
 	if t := ModelEnvType(name); t != "" && slices.Contains(managedTypes, t) {
 		return ErrManagedModelEnv

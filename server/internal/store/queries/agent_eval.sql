@@ -236,6 +236,10 @@ WHERE tenant_id = $1
   AND id = $2
   AND status IN ('queued', 'running');
 
+-- name: LockEvalRouteAdmission :exec
+-- 串行化同一路由的试验准入，使计数与插入之间不被并发认领穿插。
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.eval_route:' || sqlc.arg('tenant_id')::text || ':' || sqlc.arg('route_group_id')::text, 0));
+
 -- name: CountActiveEvalTrialsForRoute :one
 SELECT count(*)::bigint
 FROM eval_trials

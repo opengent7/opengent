@@ -64,7 +64,6 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 		}))
 	}
 
-	// 1. Seed a legacy (non-modular) published runtime and a modular published runtime (with cli_order).
 	legacyVer := "legacy-" + ids.New(ids.RuntimeVersion)[4:]
 	r := c.do(http.MethodPost, "/runtimes", map[string]any{"version": legacyVer, "image": fakeDigestImage(), "t3_version": "0.1.15"}, bearer(w.super))
 	expect(t, r, http.StatusCreated, "")
@@ -80,7 +79,6 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 		modID, []string{"claude-code", "codex", "opencode", "pi", "antigravity"})
 	expect(t, c.do(http.MethodPost, "/runtimes/"+modID+":publish", nil, bearer(w.super)), http.StatusOK, "")
 
-	// 2. Create Spec v2 custom image with providers=["codex"] and another with providers=[] (0-provider base).
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{
 		"key": "runtime-codex", "name": "Runtime Codex",
 		"spec": map[string]any{"version": 2, "providers": []string{"codex"}},
@@ -95,7 +93,6 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	baseImgID := r.str("id")
 
-	// Verify GET revisions preserves empty providers [] (not nil/omitted).
 	r = c.do(http.MethodGet, "/custom-images/"+baseImgID+"/revisions", nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	revs := r.body["items"].([]any)
@@ -106,18 +103,15 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	require.True(t, hasProv, "empty providers [] must be preserved in API response")
 	require.Empty(t, provRaw.([]any))
 
-	// 3. Building Spec v2 custom providers against legacy runtime fails synchronously with 409 runtime_variants_unsupported.
 	r = c.do(http.MethodPost, "/custom-images/"+codexImgID+":build", map[string]any{"runtime_version_id": legacyID}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusConflict, "INVALID_STATE")
 	details := r.body["error"].(map[string]any)["details"].(map[string]any)
 	require.Equal(t, "runtime_variants_unsupported", details["reason"])
 
-	// 4. Queue build on modular runtime -> succeeds and awaits variant synthesis at dispatch time.
 	r = c.do(http.MethodPost, "/custom-images/"+codexImgID+":build", map[string]any{"runtime_version_id": modID}, bearer(w.adminA), hA)
 	expect(t, r, http.StatusAccepted, "")
 	build1ID := r.str("id")
 
-	// Seed an online builder node in platform-pool so SweepImageBuilds can claim and send RunImageBuild.
 	builderTargetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "var-builder-" + w.slugA, "type": "docker"}, bearer(w.super), ph).str("id")
 	require.NotEmpty(t, builderTargetID)
 	expect(t, c.do(http.MethodPatch, "/targets/"+builderTargetID, map[string]any{"role": "builder"}, bearer(w.super), ph), http.StatusOK, "")
@@ -166,12 +160,10 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	require.NotNil(t, nodes.sent[0].BaseAuth)
 	require.NotEmpty(t, nodes.sent[0].BaseAuth.Token)
 
-	// Confirm persisted build row now points to the synthesized variant digest.
 	r = c.do(http.MethodGet, "/custom-image-builds/"+build1ID, nil, bearer(w.adminA), hA)
 	expect(t, r, http.StatusOK, "")
 	require.Equal(t, wantVariantRef, r.str("base_image_ref"))
 
-	// 5. A second custom image requesting providers=["codex"] hits runtime_version_variants cache immediately at POST :build!
 	r = c.do(http.MethodPost, "/custom-images", map[string]any{
 		"key": "runtime-codex-2", "name": "Runtime Codex 2",
 		"spec": map[string]any{"version": 2, "providers": []string{"codex"}},
@@ -183,8 +175,6 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	require.Equal(t, wantVariantRef, r.str("base_image_ref"), "second build should hit runtime_version_variants cache synchronously")
 	require.Equal(t, int32(1), synthCalls.Load(), "synthesizer must not be called again on cache hit")
 
-	// 6. Verify backoff + max retry failure on transient synthesis errors and immediate failure on permanent errors.
-	// Clear prior active builds for tenantA so MaxConcurrentPerTenant=1 does not block dispatch.
 	exec(`UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status IN ('queued', 'preparing')`, w.tenantA)
 	fakeClk := &mutableClock{now: time.Now().UTC()}
 	refreshNodeHeartbeat := func() {
@@ -200,15 +190,12 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	expect(t, r, http.StatusAccepted, "")
 	baseBuildID := r.str("id")
 
-	// Attempt 1 fails transiently -> stays queued, backoff 30s.
 	refreshNodeHeartbeat()
 	require.NoError(t, retryBuildSvc.SweepImageBuilds(ctx, fakeClk.Now()))
 	require.Equal(t, int32(1), transientCalls.Load())
-	// Immediately sweeping again within backoff must NOT re-call synthesizer.
 	require.NoError(t, retryBuildSvc.SweepImageBuilds(ctx, fakeClk.Now()))
 	require.Equal(t, int32(1), transientCalls.Load())
 
-	// Advance clock across attempts 2..5 -> attempt 5 marks the build failed!
 	for i := 2; i <= 5; i++ {
 		fakeClk.advance(6 * time.Minute)
 		refreshNodeHeartbeat()
@@ -220,7 +207,6 @@ func TestCustomImageModularRuntimeVariants(t *testing.T) {
 	require.Equal(t, domain.BuildFailed, r.str("status"))
 	require.Equal(t, domain.BuildErrPrepareFailed, r.str("error_code"))
 
-	// Permanent ErrRuntimeVariantsUnsupported fails on the very first dispatch attempt.
 	permSvc := service.NewImageBuildService(db, audit.NewRecorder(fakeClk), fakeClk, service.ImageBuildConfig{RequireSandbox: true}, nodes, regSvc, nil, nil)
 	permSvc.SetRuntimeVariantResolver(service.NewRuntimeVariantResolver(db, func(_ context.Context, _, _ string, _ []string) (registry.SynthesizedVariant, error) {
 		return registry.SynthesizedVariant{}, registry.ErrRuntimeVariantsUnsupported

@@ -103,17 +103,14 @@ describe("ProjectDetailPage unsaved changes guard", () => {
     await user.clear(nameInput);
     await user.type(nameInput, "Core Renamed");
 
-    // Attempt switching to Members tab -> blocked
     await user.click(screen.getByRole("tab", { name: "成员" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
 
-    // Cancel keeps edit intact on overview tab
     await user.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
     expect(screen.getByLabelText("名称")).toHaveValue("Core Renamed");
     expect(router.state.location.search.tab).not.toBe("members");
 
-    // Confirm discard proceeds to Members tab
     await user.click(screen.getByRole("tab", { name: "成员" }));
     await user.click(await screen.findByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(router.state.location.search.tab).toBe("members"));

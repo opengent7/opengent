@@ -26,7 +26,6 @@ var (
 	choicesBytes      = []byte(`"choices"`)
 )
 
-// ApplyRequestHeaders sets Copilot inference headers on an outgoing request.
 func ApplyRequestHeaders(h http.Header, sessionToken string, body []byte) {
 	h.Set("Authorization", "Bearer "+sessionToken)
 	setCopilotEditorHeaders(h)
@@ -86,12 +85,10 @@ func lastRole(body []byte) string {
 	return items[len(items)-1].Role
 }
 
-// IsQuotaExhausted402 reports whether Copilot answered HTTP 402 indicating quota exhaustion.
 func IsQuotaExhausted402(status int) bool {
 	return status == http.StatusPaymentRequired
 }
 
-// FetchModels fetches the chat/responses/anthropic models enabled for the Copilot session.
 func FetchModels(ctx context.Context, client *http.Client, apiBase, sessionToken, planType, accessSKU string) ([]modelgateway.UpstreamModel, error) {
 	base := strings.TrimRight(strings.TrimSpace(apiBase), "/")
 	if base == "" {
@@ -214,7 +211,7 @@ func safeModelText(s string, limit int) bool {
 	return true
 }
 
-// BackfillChatSSEChunkObject injects "object":"chat.completion.chunk" into a Copilot Chat SSE data line
+// external: GitHub Copilot Chat SSE chunks sometimes omit top-level "object":"chat.completion.chunk" while containing "choices".
 // when the JSON payload has a "choices" array and omits top-level "object" (Magpie 8229ebf / #7115, #8298).
 // All other lines are returned byte-for-byte unchanged.
 func BackfillChatSSEChunkObject(line []byte) []byte {
@@ -242,7 +239,6 @@ func BackfillChatSSEChunkObject(line []byte) []byte {
 	if len(choicesRaw) == 0 || choicesRaw[0] != '[' {
 		return line
 	}
-	// Preserve existing bytes by splicing `"object":"chat.completion.chunk",` right after `{`.
 	out := make([]byte, 0, len(line)+len(`"object":"chat.completion.chunk",`))
 	out = append(out, "data: "...)
 	out = append(out, '{')
@@ -252,8 +248,6 @@ func BackfillChatSSEChunkObject(line []byte) []byte {
 	return out
 }
 
-// NewChatObjectBackfillReader wraps a Copilot Chat SSE stream and backfills missing "object" fields
-// line by line without buffering across complete events.
 func NewChatObjectBackfillReader(r io.Reader) io.Reader {
 	return &chatObjectBackfillReader{r: r}
 }

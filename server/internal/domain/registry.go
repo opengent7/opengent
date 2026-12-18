@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// 仓库隔离：<namespace>/t-<ULID>/<key> 仅本租户可读（push 仅由控制面签发给 publish），<namespace>/platform/… 全租户只读。
-// Docker token 协议约定：越权仓库在令牌中直接省略（由仓库返回 denied）。
+// external: Docker Registry token auth omits unauthorized repositories from access claims so the registry returns denied.
 
 const (
 	RegistryActionPull   = "pull"
@@ -67,7 +66,6 @@ func RegistryTenantRepository(namespace, tenantID, key string) (string, error) {
 	return prefix + key, nil
 }
 
-// 兼容 OAuth2 空格分隔多 scope，按首尾冒号切分以容忍仓库名含冒号。
 func ParseRegistryScopes(values []string) ([]RegistryAccess, error) {
 	var out []RegistryAccess
 	for _, v := range values {
@@ -113,7 +111,6 @@ func GrantRegistryPull(namespace, tenantID string, requested []RegistryAccess) [
 	return out
 }
 
-// 仅由控制面为 publish 步骤内部签发，token 接口永不授予 push。
 func RegistryPushAccess(namespace, tenantID, key string) (RegistryAccess, error) {
 	repo, err := RegistryTenantRepository(namespace, tenantID, key)
 	if err != nil {
@@ -158,7 +155,6 @@ func ParsePlatformRegistryImage(ref, host, namespace string) (RegistryImage, err
 	return RegistryImage{Repository: repo, Digest: digest}, nil
 }
 
-// 纵深防御：仅放行本租户与平台仓库，跨租户仓库一律报错拒签凭据。
 func RegistryPullAccessFor(namespace, tenantID string, img RegistryImage) (RegistryAccess, error) {
 	g := GrantRegistryPull(namespace, tenantID, []RegistryAccess{{
 		Type: RegistryResourceRepository, Name: img.Repository, Actions: []string{RegistryActionPull},
@@ -186,11 +182,9 @@ func ImageStorageExceeded(usedBytes, addBytes int64, limitGiB *int64) bool {
 	if limitGiB == nil {
 		return false
 	}
-	// 负增量不得扣减已用量以绕过配额。
 	if addBytes < 0 {
 		addBytes = 0
 	}
-	// 防止 usedBytes+addBytes 溢出回绕为负数从而绕过配额。
 	if addBytes > 0 && usedBytes > math.MaxInt64-addBytes {
 		return true
 	}
@@ -208,7 +202,6 @@ func ImageStorageHeadroom(usedBytes, limitGiB int64) int64 {
 	return limitBytes - usedBytes
 }
 
-// 饱和转换，防大配额左移溢出为零或负值。
 func imageStorageLimitBytes(limitGiB int64) int64 {
 	if limitGiB > math.MaxInt64>>30 {
 		return math.MaxInt64

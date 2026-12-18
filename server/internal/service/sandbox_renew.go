@@ -18,10 +18,9 @@ import (
 )
 
 type SandboxRenewer struct {
-	store   Store
-	drivers []string
-	renew   func(ctx context.Context, inst provider.Instance) error
-	// 默认 5 分钟，须明显短于驱动 TTL。
+	store    Store
+	drivers  []string
+	renew    func(ctx context.Context, inst provider.Instance) error
 	Interval time.Duration
 	logger   *slog.Logger
 }
@@ -186,7 +185,6 @@ func markSandboxHibernatedFenced(ctx context.Context, s Store, tenantID, instanc
 			return nil
 		}
 		if fence != nil && !fence.matches(inst) {
-			// 实例在 renew 期间已进入新修订或新运行代次：拒绝用旧轮次的 ErrSandboxPaused 覆写活跃运行。
 			return nil
 		}
 		if _, err := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: tenantID, InstanceID: instanceID}); err == nil {

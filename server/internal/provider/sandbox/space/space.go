@@ -22,7 +22,7 @@ var (
 	ErrPauseSupersededRun = e2bwire.ErrPauseSupersededRun
 )
 
-// Perplexity SPACE 构建 OCI 模板会覆盖 /etc/passwd 与 /etc/group，启动脚本需补齐 agent/og-runtime 账号。
+// external: Perplexity SPACE OCI template builds overwrite /etc/passwd and /etc/group, so bootstrap recreates agent/og-runtime users.
 const accountScript = `
 og_account() {
   getent group "$1" >/dev/null 2>&1 || getent group "$2" >/dev/null 2>&1 || echo "$1:x:$2:" >>/etc/group
@@ -71,7 +71,7 @@ func (d *Driver) wire() *e2bwire.Client {
 	}
 }
 
-// Perplexity SPACE ECW 拒绝 fromImageRegistry（400），模板镜像仅支持公开 Docker Hub 或预登记 AWS ECR，不支持自定义镜像。
+// external: Perplexity SPACE ECW rejects fromImageRegistry (400) and only allows public Docker Hub or pre-registered AWS ECR.
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
@@ -135,7 +135,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return w.RunScript(ctx, t, sess, startScript, r.Env, eg.Pins, e2bwire.RouteHost)
 }
 
-// Perplexity SPACE 暂停提交后旧 Pod 回收期可能返 503 并短暂从列表消失，容忍轮询等待 paused。
+// external: Perplexity SPACE can return 503 and briefly hide a sandbox from listings while recycling the old pod during pause.
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	return d.wire().Stop(ctx, t, r, &d.stopGate, true)
 }
@@ -173,7 +173,7 @@ func (d *Driver) template(ctx context.Context, t sandbox.Target, image string, r
 	w := d.wire()
 	name, cpus, memMB := TemplateName(image, res)
 	rec := sandbox.Template{Name: name, Image: image, CPUCount: cpus, MemoryMB: memMB}
-	// SPACE 无 GET /templates/{id} 接口；别名查询仅在模板已发布时返 200，构建中或失败返 404。
+	// external: Perplexity SPACE has no GET /templates/{id}; alias lookup returns 200 only once published and 404 while building or failed.
 	var alias struct {
 		TemplateID string `json:"templateID"`
 	}

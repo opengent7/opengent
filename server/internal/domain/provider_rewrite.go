@@ -78,7 +78,6 @@ type ProviderRewriteInput struct {
 	AuthMethodID string
 }
 
-// ReorderRewriteModels 将 defaultModel 置顶并标记 Default=true；不修改原切片。
 func ReorderRewriteModels(models []ProviderRewriteModel, defaultModel string) []ProviderRewriteModel {
 	if len(models) == 0 {
 		return nil
@@ -118,7 +117,6 @@ func PiModelSlug(slug string) string {
 	return PiProviderID + "/" + slug
 }
 
-// QwenCodeACPModelID 须与 runtimeagent/adapter/qwencode 的格式保持一致。
 func QwenCodeACPModelID(slug, authMethodID string) string {
 	if authMethodID == "" {
 		authMethodID = QwenCodeAuthMethodID
@@ -126,7 +124,7 @@ func QwenCodeACPModelID(slug, authMethodID string) string {
 	return "$runtime|" + authMethodID + "|" + slug + "(" + authMethodID + ")"
 }
 
-// OpenCodeBaseURL 适配 @ai-sdk/anthropic（自动拼 /messages 而非 /v1/messages）、@ai-sdk/google（/v1beta/models/...）与 @ai-sdk/openai-compatible（/v1/chat/completions）。
+// external: @ai-sdk/anthropic appends /messages (not /v1/messages), @ai-sdk/google appends /v1beta/models/..., and @ai-sdk/openai-compatible appends /v1/chat/completions.
 func OpenCodeBaseURL(protocol, baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
 	if trimmed == "" {
@@ -145,7 +143,6 @@ func OpenCodeBaseURL(protocol, baseURL string) string {
 	return trimmed
 }
 
-// OpenCodeConfigContent 生成不含明文密钥的 OpenCode 内联 JSON 配置（密钥经 {env:OPENGENT_OPENCODE_API_KEY} 引用）。
 func OpenCodeConfigContent(protocol, baseURL string, models []ProviderRewriteModel) string {
 	npmPkg := "@ai-sdk/openai-compatible"
 	switch protocol {
@@ -186,7 +183,6 @@ func OpenCodeConfigContent(protocol, baseURL string, models []ProviderRewriteMod
 	return string(b)
 }
 
-// PiModelsJSON 生成不含明文密钥的 Pi models.json 内容（密钥经 $OPENGENT_PI_API_KEY 环境变量引用）。
 func PiModelsJSON(protocol, baseURL string, models []ProviderRewriteModel) string {
 	api := "openai-completions"
 	switch protocol {
@@ -220,7 +216,6 @@ func PiModelsJSON(protocol, baseURL string, models []ProviderRewriteModel) strin
 	return string(b) + "\n"
 }
 
-// BuildProviderRewriteSpec 构造声明式改写清单（仅含占位符，不含真实密钥或主机地址），供远端与桌面本地端统一消费。
 func BuildProviderRewriteSpec(in ProviderRewriteInput) (ProviderRewriteSpec, bool) {
 	def, ok := LookupProviderDefinition(in.Driver)
 	if !ok {
@@ -352,7 +347,6 @@ func BuildProviderRewriteSpec(in ProviderRewriteInput) (ProviderRewriteSpec, boo
 		spec.InstanceID = QwenCodeKey
 		spec.LocalInstanceID = "opengent-" + QwenCodeKey
 		if len(models) > 0 {
-			// Qwen Code 仅支持单模型环境变量，保留首项并标出 ACP 内部格式 ID。
 			first := models[0]
 			first.DisplaySlug = QwenCodeACPModelID(first.Slug, authMethod)
 			models = []ProviderRewriteModel{first}

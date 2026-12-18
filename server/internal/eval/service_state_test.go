@@ -129,6 +129,13 @@ func (db *stateFakeDB) QueryRow(_ context.Context, query string, _ ...any) pgx.R
 	return stateFakeRow{scan: func(...any) error { return errors.New("unexpected query: " + query) }}
 }
 
+func (db *stateFakeDB) Exec(_ context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(query, "-- name: LockEvalRouteAdmission ") {
+		return pgconn.CommandTag{}, nil
+	}
+	return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
+}
+
 func (db *stateFakeDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
 	if strings.Contains(query, "-- name: ListEvalTrialsByRun ") {
 		return &emptyEvalRows{}, nil
@@ -265,7 +272,20 @@ func TestClaimTrialStateAndContractGuards(t *testing.T) {
 			EvalApprovalID: "pea_1",
 			Arm:            ArmSpec{ArmKey: "baseline", RouteGroupID: "mrg_1", PluginID: "mpp_1"},
 		})
-		if e := errs.From(err); e.Code != errs.CodeInvalidArgument || e.Details["field"] != "eval_approval_id" {
+		if e := errs.From(err); e.Code != errs.CodeInvalidArgument || e.Details["field"] != "eval_approval_id" ||
+			!strings.Contains(err.Error(), "does not match arm plugin_id") {
+			t.Fatalf("got code=%s details=%v err=%v", e.Code, e.Details, err)
+		}
+	})
+
+	t.Run("rejects arm fields that differ from the declared arm", func(t *testing.T) {
+		st := &stateFakeStore{db: &stateFakeDB{runRow: baseRun}}
+		svc := NewService(Options{Store: st, Targets: stubTargets{}, Quotas: stubQuotas{}})
+		_, err := svc.ClaimTrial(context.Background(), ClaimTrialInput{
+			TenantID: "tnt_1", ProjectID: "prj_1", SuiteID: "evs_1", RunID: "evr_1", TargetID: "tgt_1", ActorID: "usr_1",
+			Arm: ArmSpec{ArmKey: "baseline", RouteGroupID: "mrg_forged", MaxConcurrency: 8},
+		})
+		if e := errs.From(err); e.Code != errs.CodeInvalidArgument || e.Details["field"] != "arm.route_group_id" {
 			t.Fatalf("got code=%s details=%v err=%v", e.Code, e.Details, err)
 		}
 	})

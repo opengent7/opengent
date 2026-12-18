@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// 控制面内部 mTLS 探测端点：Key 仅内存解密，响应正文限量丢弃且不回显。
 const ModelProviderTestPath = "/internal/model-providers/test"
 
 var ErrModelProviderNotFound = errors.New("model provider not found")
@@ -67,7 +66,6 @@ func (p *CredentialProxy) probeModelProvider(ctx context.Context, up Upstream, p
 		end := p.now()
 		return ConnectionTestResult{OK: class == "", ErrorClass: class, LatencyMS: max(end.Sub(start).Milliseconds(), 0), CheckedAt: end.UTC()}
 	}
-	// 阻断红线地址（云元数据/链路本地），回环与内网地址同 /p/ 允许以支持私有化部署。
 	if up.BaseURL == nil || egress.CheckURL(up.BaseURL) != nil {
 		return done(domain.GatewayTestNoAddress)
 	}

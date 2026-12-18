@@ -504,8 +504,6 @@ func TestReenqueueOperationClearsLegacyCompletedUniqueMask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate a pre-upgrade V2 job inserted with River's default unique_states bitmask
-	// (which includes JobStateCompleted) and finalized as completed while the operation stayed active.
 	legacyOpts := &river.InsertOpts{
 		Queue:       QueueOperationV2,
 		MaxAttempts: 10,
@@ -547,7 +545,6 @@ func TestReenqueueOperationClearsLegacyCompletedUniqueMask(t *testing.T) {
 		t.Fatal("ReenqueueOperation was blocked by legacy completed job unique mask")
 	}
 
-	// A concurrent reenqueue while the newly inserted job is still available must deduplicate.
 	tx2, err := db.Pool().Begin(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -33,37 +33,32 @@ import (
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
-// 统一 404，不区分路由组不存在或无权限，防跨项目枚举。
 var ErrModelRouteNotFound = errors.New("model route not found")
 
 var errAttemptNotPersisted = errors.New("model attempt not persisted")
 
 type AttemptRecorder interface {
-	// 调用上游前先写 dispatching 记录；失败时禁止调用上游。
 	StartAttempt(ctx context.Context, a ModelAttempt) error
-	// 仅更新 dispatching/unknown 尝试；末次尝试通常随终态事件同事务提交。
 	FinishAttempt(ctx context.Context, r ModelAttemptResult) error
 }
 
-// 仅含尝试元数据，严禁包含正文、头与凭据。
 type ModelAttempt struct {
-	AttemptID      string
-	RequestID      string
-	AttemptNo      int
-	TenantID       string
-	ProjectID      string
-	UserID         string
-	InstanceID     string
-	CallerKind     string
-	VirtualKeyID   string
-	TargetScope    string
-	RouteGroupID   string
-	RevisionID     string
-	ProviderID     string
-	AccountID      string
-	RequestedModel string
-	StartedAt      time.Time
-	// true 时 RevisionID 为绑定快照版本而非当前发布版本。
+	AttemptID              string
+	RequestID              string
+	AttemptNo              int
+	TenantID               string
+	ProjectID              string
+	UserID                 string
+	InstanceID             string
+	CallerKind             string
+	VirtualKeyID           string
+	TargetScope            string
+	RouteGroupID           string
+	RevisionID             string
+	ProviderID             string
+	AccountID              string
+	RequestedModel         string
+	StartedAt              time.Time
 	Continuation           bool
 	MatchedPolicyIDs       []string
 	ContentRouteSource     string
@@ -83,11 +78,9 @@ type ModelAttemptResult struct {
 	LatencyMS      int64
 	FinishedAt     time.Time
 	BackendTraceID string
-	// 仅在失败切换被替换时设置；末次尝试用量记在终态事件上，避免重复计费。
-	Usage *ModelAttemptUsage
+	Usage          *ModelAttemptUsage
 }
 
-// UsageStatus 为 unknown 时账本存 NULL，绝不当作 0。
 type ModelAttemptUsage struct {
 	ServedModel                       string
 	UsageStatus                       string
@@ -105,8 +98,6 @@ type ModelAlertEmitter interface {
 	EmitAlert(ctx context.Context, tenantID string, payload notify.AlertPayload)
 }
 
-// EvalTrialPayloadEvent carries scrubbed request/response previews and all 3 D-142/D-144
-// capture epochs pinned at request start for an mTLS ephemeral agent_eval instance.
 type EvalTrialPayloadEvent struct {
 	TenantID                   string
 	SuiteID                    string
@@ -124,46 +115,42 @@ type EvalTrialPayloadEvent struct {
 	OccurredAt                 time.Time
 }
 
-// EvalPayloadSink persists envelope-encrypted Eval trial payloads under D-142/D-144 epoch fencing.
 type EvalPayloadSink interface {
 	RecordEvalTrialPayload(ctx context.Context, ev EvalTrialPayloadEvent) (bool, error)
 }
 
 type ModelGateway struct {
-	Limits                 wire.Limits
-	Routes                 ModelRouteResolver
-	Plugins                map[string]modelgateway.Plugin
-	Registry               *route.Registry
-	MaxAttempts            int
-	AccountLimits          route.Limits
-	Attempts               AttemptRecorder
-	Connections            ModelConnectionResolver
-	TestTimeout            time.Duration
-	Management             ModelManagementResolver
-	ManagementTimeout      time.Duration
-	KeyRotations           ModelKeyRotationStore
-	RotationVerifyWindow   time.Duration
-	breaker                managementBreaker
-	Metrics                *ModelGatewayMetrics
-	Continuations          ContinuationResolver
-	RevisionFencer         RouteRevisionFencer
-	ContinuationTTL        time.Duration
-	PIIRegistry            *pii.Registry
-	Budget                 BudgetChecker
-	Alerts                 ModelAlertEmitter
-	MagpiePlugins          *magpieplugin.Manager
-	CredentialUpdater      ModelCredentialUpdater
-	SubscriptionOps        SubscriptionAccountOps
-	ChatGPTEndpoints       chatgpt.Endpoints
-	CopilotEndpoints       copilot.Endpoints
-	SessionHMACKey         []byte
-	ProbeClient            *http.Client
-	SavedNativeProbeClient *http.Client
-	// D-144: server-side ephemeral lease resolver for RV replay locking and Eval trial attribution.
-	EphemeralLeases EphemeralLeaseResolver
-	// D-144 M4: envelope-encrypted Eval trial body capture sink (independent of model_gateway_body_capture).
-	EvalPayloads EvalPayloadSink
-	// 仅供测试放行 httptest 回环地址，生产永不启用。
+	Limits                        wire.Limits
+	Routes                        ModelRouteResolver
+	Plugins                       map[string]modelgateway.Plugin
+	Registry                      *route.Registry
+	MaxAttempts                   int
+	AccountLimits                 route.Limits
+	Attempts                      AttemptRecorder
+	Connections                   ModelConnectionResolver
+	TestTimeout                   time.Duration
+	Management                    ModelManagementResolver
+	ManagementTimeout             time.Duration
+	KeyRotations                  ModelKeyRotationStore
+	RotationVerifyWindow          time.Duration
+	breaker                       managementBreaker
+	Metrics                       *ModelGatewayMetrics
+	Continuations                 ContinuationResolver
+	RevisionFencer                RouteRevisionFencer
+	ContinuationTTL               time.Duration
+	PIIRegistry                   *pii.Registry
+	Budget                        BudgetChecker
+	Alerts                        ModelAlertEmitter
+	MagpiePlugins                 *magpieplugin.Manager
+	CredentialUpdater             ModelCredentialUpdater
+	SubscriptionOps               SubscriptionAccountOps
+	ChatGPTEndpoints              chatgpt.Endpoints
+	CopilotEndpoints              copilot.Endpoints
+	SessionHMACKey                []byte
+	ProbeClient                   *http.Client
+	SavedNativeProbeClient        *http.Client
+	EphemeralLeases               EphemeralLeaseResolver
+	EvalPayloads                  EvalPayloadSink
 	AllowLoopbackProbe            bool
 	InstanceID                    string
 	instanceIDOnce                sync.Once
@@ -189,8 +176,6 @@ func (g *ModelGateway) instanceID() string {
 	return g.autoInstanceID
 }
 
-// Close drains background ModelGateway workers (such as the bounded async Eval payload queue)
-// up to ctx deadline and closes plugin host processes. Safe to call multiple times.
 func (g *ModelGateway) Close(ctx context.Context) error {
 	if g == nil {
 		return nil
@@ -224,13 +209,11 @@ type ModelRouteResolver interface {
 }
 
 type ModelRoute struct {
-	RouteGroupID string
-	// continuation_model_mismatch=ignore 时仍以此发布 slug 匹配策略。
-	ModelSlug  string
-	RevisionID string
-	Strategy   string
-	Members    []route.Member
-	// 成员在 members_snapshot 中的序号（供 continuation 绑定定位），为空时取 Members 下标。
+	RouteGroupID          string
+	ModelSlug             string
+	RevisionID            string
+	Strategy              string
+	Members               []route.Member
 	MemberIndexes         []int
 	BaseURLs              map[string]*url.URL
 	ProviderURLs          map[string]map[wire.Protocol]ResolvedUpstreamURL
@@ -289,7 +272,6 @@ func (g *ModelGateway) attempts() int {
 	return g.MaxAttempts
 }
 
-// ProviderURLs 命中 providerID 时为权威来源，缺失协议绝不回退到 BaseURLs。
 func (rt ModelRoute) upstreamURL(providerID string, proto wire.Protocol) (ResolvedUpstreamURL, bool) {
 	if byProto, hasMap := rt.ProviderURLs[providerID]; hasMap {
 		if u, ok := byProto[proto]; ok && u.URL != nil {
@@ -313,7 +295,6 @@ func candidateProtocol(plugin modelgateway.Plugin, conversion string, client, fa
 	return fallback, false
 }
 
-// 正文与上游 Key 仅驻留内存不入日志/事件；调用上游前先写 dispatching 尝试记录。
 func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
 	seg, path, _ := strings.Cut(rest, "/")
 	proto, ok := wire.ParseProtocol(seg)
@@ -322,7 +303,6 @@ func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !wire.AllowedEndpoint(proto, r.Method, path) {
-		// 仅放行推理端点：batches/files/fine-tuning 会触及共享上游账户中其他成员的数据，鉴权前即拒绝。
 		p.ModelGateway.Metrics.endpointBlocked(p.Logger, proto, r.Method, path, entryInstance, instanceID)
 		writeEndpointNotFound(w, proto)
 		return
@@ -401,7 +381,6 @@ func resolveStickyAndTurnWith(
 		return "", false
 	}
 	scope := in.caller.stickyScope() + "|" + in.revisionID
-	// 先尝试从请求头推导会话键；命中时避免扫描正文计算前缀哈希。
 	sticky = route.SessionKey(scope, in.headers, "")
 	if sticky == "" {
 		if prefixHash := prefixHashFn(in.proto, in.body); prefixHash != "" {
@@ -449,7 +428,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			finishPendingSpend = nil
 		}
 		if !recorded && rec.gateway.FinalAttempt != nil {
-			// 终态事件未写入时仍须关闭末次尝试，否则将残留 dispatching 被判 unknown。
 			g.finishAttempt(r.Context(), p, rec.gateway.FinalAttempt)
 		}
 		p.Logger.InfoContext(r.Context(), "model gateway request",
@@ -489,7 +467,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"the request must not contain duplicate or non-canonical JSON fields")
 		return
 	}
-	// D-144: resolve server-side ephemeral lease ONLY for mTLS instance callers (NEVER virtual keys).
 	var ephLease *EphemeralLeaseBinding
 	if g.EphemeralLeases != nil && mc.callerKind() == domain.LLMCallerInstance && instanceID != "" {
 		l, lerr := g.EphemeralLeases.ResolveEphemeralLease(r.Context(), caller.TenantID, instanceID)
@@ -501,8 +478,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		ephLease = l
 	}
 	if isRuntimeVerificationLease(mc, ephLease) {
-		// Hard-lock runtime_verification instances to the deterministic replay plugin ONLY:
-		// zero real routes, zero upstream credentials, zero body capture (D-144 M2).
 		res, rerr := g.dispatchRuntimeVerificationReplay(r.Context(), cw, r, proto, path, body, mc, ephLease)
 		wrote = res.Wrote
 		status = res.StatusCode
@@ -517,13 +492,11 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if ephLease != nil && ephLease.OwnerKind == domain.EphemeralOwnerAgentEval && ephLease.EvalApprovalID != "" && !ephLease.EvalApprovalActive {
-		// D-144 M3: immediately block trial requests if #31 eval approval was revoked or digest drifted.
 		g.Metrics.RecordInvariantViolation(telemetry.InvariantSubscriptionDriftBlock)
 		fail(http.StatusForbidden, domain.LLMStatusDenied, domain.LLMErrorDenied, errs.CodeProviderPluginNotAllowed,
 			"eval subscription plugin approval has been revoked or its digest has changed")
 		return
 	}
-	// 单遍零分配扫描顶层 JSON 字段，供 ReadRequestMeta / measureContextSegments / ReadResponsesState 共享。
 	var topBacking [32]wire.TopLevelField
 	var topFields []wire.TopLevelField
 	topOK := false
@@ -591,7 +564,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	case g.Routes == nil || !domain.VirtualKeyAllowsModel(mc.ModelPatterns, meta.Model):
 		err = ErrModelRouteNotFound
 	case continuation:
-		// the bound connection and revision only: no other candidate, never the newest revision
 		rt, err = g.continuationRoute(r.Context(), p, mc, meta.Model, rs.PreviousResponseID)
 	default:
 		rt, err = g.Routes.ResolveModelRoute(r.Context(), caller, meta.Model)
@@ -683,7 +655,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		if !continuation {
 			return up == proto || translate.Supported(proto, up)
 		}
-		// Continuation 须同协议直通且插件保证单上游账户亲和，禁止跨协议翻译。
 		if up != proto {
 			return false
 		}
@@ -694,7 +665,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		return true
 	})
 	for i := range cands {
-		// 外部后端（如 Sub2API）可能按协议拒绝同一 Key，因此 403 仅冷却当前协议维度。
 		if plugin := g.Plugins[cands[i].PluginKey]; plugin.Manifest().Kind == modelgateway.KindExternalConnector {
 			cands[i].ProtocolScope, _ = candidateProtocol(plugin, cands[i].Conversion, proto, cands[i].Protocol)
 		}
@@ -725,11 +695,9 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	enforcedRegexPolicyActive := rt.D129.PolicyRegex && mgpolicy.AnyEnforcedNeedsRegexFor(
 		rt.Policies, mc.callerKind(), caller.ProjectID, rt.RouteGroupID, policyModelSlug, string(proto),
 	)
-	// Enforce-mode structured content policies AND D-129 prompt_regexes guardrails are mutually exclusive with stateful continuation.
 	enforcedContentPolicyActive := enforcedStructuredPolicyActive || enforcedRegexPolicyActive
 	routePIIMasking := domain.EffectiveRoutePIIMasking(rt.PIIMasking, rt.PIIMaskingOverride, false)
 	if continuation && (routePIIMasking || contentRoutingActive || enforcedContentPolicyActive) {
-		// PII 脱敏、内容路由及内容/正则检测策略与有状态 continuation 互斥。
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationPhase3ConflictMessage)
 		return
 	}
@@ -802,7 +770,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"no upstream is available for this model")
 		return
 	}
-	// 仅在放行派发后记录本轮实际生效的非拒绝策略动作。
 	for _, m := range policyRes.Enforced {
 		eff := m.Actions
 		if !isInferencePath {
@@ -814,7 +781,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		recordPolicyMatch(m, eff.ActionNames())
 	}
-	// 须在 PII 脱敏与 CapMaxTokens 改写前计算粘连键与回合标志，保证跨轮会话粘连一致。
 	affinityMode := effectiveAffinityMode(rt.AffinityMode)
 	sticky, origIsNewUserTurn := resolveStickyAndTurn(stickyPreprocessInput{
 		proto:                proto,
@@ -829,7 +795,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	})
 	origReqTokens := int64(len(body) / 4)
 
-	// PII 脱敏须先于内容路由/决策模型执行，确保决策摘录不含明文敏感信息。
 	effectivePIIMasking := domain.EffectiveRoutePIIMasking(rt.PIIMasking, rt.PIIMaskingOverride, policyRes.RequirePIIRedaction)
 	reqBody := body
 	var piiSess *pii.Session
@@ -869,7 +834,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	contentAppliedEffort := false
 	var contentRouteRes contentRouteOutcome
 	if continuation {
-		// 有状态 continuation 禁止重试或故障切换，仅尝试绑定候选一次。
 		ordered, budget = cands[:1], 1
 	} else {
 		if isInferencePath && contentRoutingActive {
@@ -935,7 +899,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 
 	var respCapture *boundedBodyCapture
 	if rt.D129.BodyCapture || evalCaptureActive {
-		// Reserve a 4096-byte lookahead beyond BodyCaptureMaxBytes so ScrubPreview can redact secrets straddling the truncation boundary.
 		respCapture = &boundedBodyCapture{limit: rt.D129.BodyCaptureMaxBytes + 4096}
 		defer func() { clear(respCapture.buf) }()
 	}
@@ -943,7 +906,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		cred, err := g.loadProbeCredential(ctx, caller.TenantID, c.ProviderID, c.AccountID, rt.ProviderUpdatedAt[c.ProviderID])
 		switch {
 		case errors.Is(err, ErrCredentialDenied):
-			// 凭据已被停用或并发改址版本不匹配时切下一个候选；先前尝试仍保留为 FinalAttempt 供终态事件计费。
 			return false, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		case err != nil:
 			p.Logger.ErrorContext(ctx, "load model gateway credential", "tenant_id", caller.TenantID,
@@ -958,7 +920,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				"provider_id", c.ProviderID, "account_id", c.AccountID)
 			return false, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		}
-		// 首字节前切换时先关闭上次尝试并落库其用量，避免终态事件覆盖导致漏计。
 		if prev := rec.gateway.FinalAttempt; prev != nil {
 			prev.Usage = lastUsage
 			g.finishAttempt(ctx, p, prev)
@@ -1040,7 +1001,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			piiRW = pii.NewResponseWriter(dst, proto, piiSess)
 			dst = piiRW
 		}
-		// Place captureResponseWriter ABOVE piiRW so D-129 body capture records the PII-masked upstream output, never restored raw PII.
 		if respCapture != nil {
 			respCapture.reset()
 			dst = &captureResponseWriter{ResponseWriter: dst, cap: respCapture}
@@ -1080,7 +1040,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			EchoUpstreamError: rt.D129.UpstreamErrorEcho,
 		}
 		res, err := plugin.Call(ctx, callReq, dst)
-		// Single forced refresh + retry on ChatGPT 401 token_expired before any response bytes were written.
 		if err != nil && !res.Wrote && resolved.UpstreamProvider == domain.UpstreamChatGPT &&
 			modelgateway.IsTokenExpired(err) && g.SubscriptionOps != nil && c.AccountID != "" {
 			staleAccess := ""
@@ -1114,7 +1073,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			for _, w := range res.ObservedQuota {
 				if w.UsedPercent >= 100 && !w.HasCredits && !w.Unlimited && !w.Aside && w.ResetsAt != "" {
 					if resetAt, perr := time.Parse(time.RFC3339, w.ResetsAt); perr == nil && resetAt.After(now) {
-						// Record to apply after DispatchWithOptions so Served(c) on a 200 response does not clear it.
 						quotaExhaustedRest = append(quotaExhaustedRest, struct {
 							cand  route.Candidate
 							until time.Time
@@ -1201,7 +1159,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 	}
 	usageOf(&rec.gateway, last)
 	if proto == wire.Responses {
-		// Responses ID 可从上游读回正文，账本一律只存哈希（含 store=false）。
 		rec.gateway.BackendRequestID = domain.ContinuationRef(rec.gateway.BackendRequestID)
 	}
 	if notPersisted && errors.Is(out.Err, errAttemptNotPersisted) {
@@ -1238,7 +1195,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			TenantUpstreamErrorEchoEpoch:   rt.D129.TenantUpstreamErrorEchoEpoch,
 		}
 		if rt.D129.BodyCapture {
-			// Capture reqBody (post-PII masking when enabled) instead of unmasked raw body.
 			pl.RequestBodyPreview, pl.RequestTruncated = native.ScrubPreview(reqBody, rt.D129.BodyCaptureMaxBytes)
 			if respCapture != nil {
 				pl.ResponseBodyPreview, pl.ResponseTruncated = native.ScrubPreview(respCapture.buf, rt.D129.BodyCaptureMaxBytes)
@@ -1342,7 +1298,6 @@ func (g *ModelGateway) startAttempt(ctx context.Context, p *CredentialProxy, a M
 	return g.Attempts.StartAttempt(ctx, a)
 }
 
-// 脱离请求取消写终态以记录客户端中止；失败留待周期任务标为 unknown。
 func (g *ModelGateway) finishAttempt(ctx context.Context, p *CredentialProxy, r *ModelAttemptResult) {
 	if g.Attempts == nil || r == nil {
 		return

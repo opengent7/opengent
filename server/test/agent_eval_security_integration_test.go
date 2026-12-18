@@ -29,7 +29,6 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 		digest     = "sha512-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB="
 	)
 
-	// Enable two-layer #31 admission for tenant A.
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_provider_plugins":                    true,
 		"allow_tenant_subscription_plugin_approval": true,
@@ -42,7 +41,6 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 		},
 	}, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// Seed installed plugin + runtime version + tenant project + target + suite + run.
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	pluginID := ids.New(ids.ProviderPlugin)
 	prjID := ids.New(ids.Project)
@@ -119,12 +117,10 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. :approve-eval requires tos_ack=true.
 	expect(t, c.do(http.MethodPost, "/model-gateway/provider-plugins/"+pluginID+":approve-eval", map[string]any{
 		"tos_ack": false,
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 2. :approve-eval with tos_ack=true creates an append-only digest-pinned approval.
 	apprResp := c.do(http.MethodPost, "/model-gateway/provider-plugins/"+pluginID+":approve-eval", map[string]any{
 		"tos_ack": true,
 	}, bearer(w.adminA), hA)
@@ -134,7 +130,6 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 		t.Fatalf("unexpected approval digest: %v", apprResp.body)
 	}
 
-	// Helper: create an ephemeral instance + lease + running eval_trial pinned to approvalID.
 	seedTrialAndLease := func(appr string) (instID, trialID string) {
 		t.Helper()
 		instID = ids.New(ids.Instance)
@@ -192,14 +187,12 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 
 	inst1, trial1 := seedTrialAndLease(approvalID)
 
-	// 3. DBEphemeralLeaseResolver sees active approval & exact digest before revocation.
 	resolver := service.NewDBEphemeralLeaseResolver(db)
 	b, err := resolver.ResolveEphemeralLease(ctx, w.tenantA, inst1)
 	if err != nil || b == nil || !b.EvalApprovalActive || b.TrialID != trial1 || b.EvalApprovalDigest != digest {
 		t.Fatalf("expected active eval binding, got (%+v, %v)", b, err)
 	}
 
-	// 4. :revoke-eval revokes approval AND blocks in-flight trial in the SAME transaction.
 	revResp := c.do(http.MethodPost, "/model-gateway/provider-plugins/"+pluginID+":revoke-eval", map[string]any{
 		"reason": "approval_revoked",
 	}, bearer(w.adminA), hA)
@@ -208,7 +201,6 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 		t.Fatalf("expected revoked_approvals=1 blocked_trials=1, got %v", revResp.body)
 	}
 
-	// Trial is immediately blocked in DB and Gateway live resolver immediately reports EvalApprovalActive=false.
 	bAfter, err := resolver.ResolveEphemeralLease(ctx, w.tenantA, inst1)
 	if err != nil || bAfter == nil || bAfter.EvalApprovalActive {
 		t.Fatalf("expected EvalApprovalActive=false after :revoke-eval, got (%+v, %v)", bAfter, err)
@@ -226,8 +218,6 @@ func TestAgentEvalPluginApprovalRevocationAndLiveLeaseResolution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 5. Re-approve, start trial #2, then toggle OFF platform allow_tenant_subscription_plugin_approval:
-	// same-transaction revocation must ALSO invalidate the active eval approval and block trial #2!
 	appr2Resp := c.do(http.MethodPost, "/model-gateway/provider-plugins/"+pluginID+":approve-eval", map[string]any{
 		"tos_ack": true,
 	}, bearer(w.adminA), hA)

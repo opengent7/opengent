@@ -22,8 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 真实 CLIProxyAPI v8.0.36 冒烟（默认跳过）：设 OPENGENT_CLIPROXYAPI_SMOKE_URL（假上游经 host.docker.internal:18431，可用
-// OPENGENT_CLIPROXYAPI_SMOKE_UPSTREAM 覆盖），运行 go test -tags=integration -run RealCLIProxyAPI。
 func TestRealCLIProxyAPISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_URL")
 	if raw == "" {

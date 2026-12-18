@@ -15,9 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// fencedSandbox simulates a stateful compute runtime guarded by monotonic FenceSeq
-// and AttemptGate, verifying that dropped/duplicated/reordered Stop/Ensure calls and
-// DrainTracker holder transitions never violate lifecycle safety invariants (Track C3 Model #1).
 type fencedSandbox struct {
 	mu           sync.Mutex
 	running      bool
@@ -89,7 +86,6 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 		fw := New(sb, clk, g.Uint64())
 		var drain oginit.DrainTracker
 
-		// Reference state for differential checking.
 		var (
 			fenceSeq           uint64
 			currentRun         string
@@ -105,7 +101,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 		for step := range 25 {
 			action := g.Int(0, 7)
 			switch action {
-			case 0: // Start / Ensure new run generation (only permitted if no unacked stop is pending).
+			case 0:
 				if unackedStopPending {
 					continue
 				}
@@ -123,7 +119,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 					t.Fatalf("step %d: Ensure failed: %v", step, err)
 				}
 
-			case 1: // Acquire drain holder and verify AlreadyHeld differential invariant.
+			case 1:
 				h := holders[g.Int(0, len(holders)-1)]
 				sb.mu.Lock()
 				running := sb.running
@@ -140,7 +136,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 					refHolders[h] = true
 				}
 
-			case 2: // Rollback only a freshly acquired holder (never rollback when AlreadyHeld=true).
+			case 2:
 				h := holders[g.Int(0, len(holders)-1)]
 				sb.mu.Lock()
 				running := sb.running
@@ -152,7 +148,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 					t.Fatalf("step %d: DrainRollback StillHeld=%v want %v", step, resp.Drain, wantStillHeld)
 				}
 
-			case 3: // Dispatch Stop with injected fault (pass / duplicate / drop / ErrStopNotDispatched).
+			case 3:
 				if currentRun == "" {
 					continue
 				}
@@ -169,7 +165,6 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 				faultKind := g.Int(0, 3)
 				switch faultKind {
 				case 0:
-					// normal pass
 				case 1:
 					fw.AddRule(Rule{Op: OpStop, Action: ActionDuplicate, Remaining: 1})
 				case 2:
@@ -180,7 +175,6 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 				}
 				err := fw.Stop(ctx, req)
 				if errors.Is(err, provider.ErrStopNotDispatched) {
-					// Confirmed NOT dispatched: unacked stop is NOT created.
 					if faultKind != 3 {
 						t.Fatalf("step %d: unexpected ErrStopNotDispatched", step)
 					}
@@ -192,7 +186,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 					refUncond = false
 				}
 
-			case 4: // Replay a stale Stop from an older generation against a newer running generation!
+			case 4:
 				if len(staleStops) == 0 || currentRun == "" {
 					continue
 				}
@@ -204,9 +198,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 				wasRunning := sb.running
 				beforeRun := sb.activeRunID
 				sb.mu.Unlock()
-				// 1) Exact duplicate attempt ID must NEVER touch the newer generation (memoized or fenced).
 				_ = fw.Stop(ctx, old)
-				// 2) A late retry with a fresh attempt ID carrying the stale FenceSeq MUST return ErrStaleStop.
 				late := old
 				late.AttemptID = fmt.Sprintf("%s.late.%d", old.AttemptID, step)
 				err := fw.Stop(ctx, late)
@@ -220,7 +212,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 				}
 				sb.mu.Unlock()
 
-			case 5: // Resolve pending dropped Stop via explicit fenced reconciliation.
+			case 5:
 				if !unackedStopPending {
 					continue
 				}
@@ -238,7 +230,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 				clear(refHolders)
 				refUncond = false
 
-			case 6: // Stale DrainAcquire with wrong RunOpID must report Stale=true and never mutate holders.
+			case 6:
 				sb.mu.Lock()
 				running := sb.running
 				sb.mu.Unlock()
@@ -247,7 +239,7 @@ func TestLifecycleDrainToStopFencingModel(t *testing.T) {
 					t.Fatalf("step %d: stale DrainAcquire must report Stale=true, got %+v", step, resp)
 				}
 
-			case 7: // Advance fake clock & shuffle queued node results.
+			case 7:
 				clk.Advance(time.Duration(g.Int(1, 30)) * time.Second)
 				fw.EnqueueNodeResult(NodeResultEvent{AttemptID: fmt.Sprintf("op_%d.1", step), FenceSeq: fenceSeq})
 				fw.ShufflePendingResults()

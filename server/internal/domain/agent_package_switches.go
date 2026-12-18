@@ -88,7 +88,6 @@ func (u TenantAgentPackagePolicyUpdate) Apply(prev TenantAgentPackagePolicy) Ten
 	return out.withDefaults()
 }
 
-// 保持原值或切回 inherit 不受平台收回覆盖权及对象存储限制。
 func (p TenantAgentPackagePolicy) CheckChange(prev TenantAgentPackagePolicy, platform AgentPackageSettings, objectStorage bool) error {
 	if p.CLISource == prev.CLISource || p.CLISource == TenantAgentCLISourceInherit {
 		return nil
@@ -175,7 +174,6 @@ func ResolveBuiltinAgentVersion(versions []AgentVersionRef, memberVersion, pinne
 	return BuiltinAgentVersion(versions, pinnedID, channel)
 }
 
-// 按 semver 版本号取通道中兼容的最大已发布版本（D-146）；beta 无兼容发布时回退 stable。
 func CompatibleChannelVersion(versions []AgentVersionRef, channel string, compatible func(AgentVersionRef) bool) AgentVersionRef {
 	pick := func(ch string) (AgentVersionRef, bool) {
 		var best AgentVersionRef
@@ -214,8 +212,6 @@ const (
 	MemberVersionNotAppliedTarget  = "target_unsupported"
 )
 
-// 判断顺序须与 AgentPackageDelivery / CLIOverrideDelivery 一致；空串表示生效。
-// cli_source=managed 经通道 C 安装，适用于全部执行目标与 Runtime。
 func MemberVersionNotApplied(cliSource string, objectStorage bool, runtimeFeatures []string, targetType string) string {
 	if cliSource == AgentCLISourceManaged {
 		return ""

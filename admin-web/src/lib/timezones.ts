@@ -34,7 +34,6 @@ export type TimeZoneDescription = { name: string; offset: string };
 
 const descriptions = new Map<string, TimeZoneDescription>();
 
-/** 结果按语言缓存（避免重复构造 ~400 个 Intl 格式器）；偏移量取首次计算值，跨 DST 切换需刷新。 */
 export function describeTimeZone(zone: string, locale: string): TimeZoneDescription {
   const key = `${locale}\u0000${zone}`;
   const cached = descriptions.get(key);

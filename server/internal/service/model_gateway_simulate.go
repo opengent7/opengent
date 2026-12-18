@@ -140,7 +140,6 @@ func (s *ModelGatewayPolicyService) SimulateRouting(ctx context.Context, in Simu
 			return err
 		}
 
-		// Resolve published route group by slug (matching runtime GetPublishedModelRoute).
 		var (
 			rgID            string
 			rgName          string
@@ -247,11 +246,6 @@ type simulatePipelineArgs struct {
 	promptText         string
 }
 
-// simulateRoutingPipeline mirrors gateway/modelgateway.go dispatch precedence exactly:
-// 1. Policy evaluation (deny / cap_max_tokens / prefer_provider_ids / set_reasoning_effort / require_pii_redaction)
-// 2. Route group candidates -> content routing rules promotion
-// 3. Policy prefer_provider_ids promotion (runs AFTER content routing in modelgateway.go)
-// 4. Effective reasoning effort: policy > content rule > selected member
 func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 	polRes := mgpolicy.Evaluate(a.policies, mgpolicy.Input{
 		CallerKind:        a.callerKind,
@@ -288,7 +282,6 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 		out.Strategy = ""
 	}
 
-	// Build enabled candidate list in snapshot order.
 	candidates := make([]SimulatedRouteCandidateView, 0, len(a.members))
 	for idx, m := range a.members {
 		if !m.IsEnabled() {
@@ -311,7 +304,6 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 		})
 	}
 
-	// If strategy == manual, put manual member first.
 	if a.strategy.EffectiveStrategy() == domain.RouteStrategyManual && a.strategy.ManualMemberRef != "" {
 		if idx := slices.IndexFunc(candidates, func(c SimulatedRouteCandidateView) bool {
 			return c.MemberID == a.strategy.ManualMemberRef
@@ -339,7 +331,6 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 		return out
 	}
 
-	// Stage 2: Content routing.
 	cr := a.strategy.ContentRouting
 	crHasRules := cr != nil && len(cr.Rules) > 0
 	crHasDecision := cr != nil && cr.DecisionModel != nil && cr.DecisionModel.ProviderID != ""
@@ -388,7 +379,6 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 		}
 	}
 
-	// Stage 3: Policy prefer_provider_ids (runs AFTER content routing in modelgateway.go:646).
 	if len(polRes.PreferProviderIDs) > 0 && len(candidates) > 0 {
 		rank := make(map[string]int, len(polRes.PreferProviderIDs))
 		for i, pid := range polRes.PreferProviderIDs {
@@ -419,7 +409,6 @@ func simulateRoutingPipeline(a simulatePipelineArgs) SimulateRoutingResult {
 
 	out.CandidateOrder = candidates
 
-	// Stage 4: Effective outcome & reasoning effort precedence (policy > content_rule > member).
 	effectivePII := domain.EffectiveRoutePIIMasking(a.secPolicy.ModelGatewayPIIMasking, a.piiMaskingOverride, polRes.RequirePIIRedaction)
 	if polRes.RequirePIIRedaction && a.piiMaskingOverride == domain.RoutePIIBypass {
 		out.Overrides = append(out.Overrides, "policy_pii_overrides_route_bypass")

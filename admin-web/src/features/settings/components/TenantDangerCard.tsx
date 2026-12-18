@@ -109,8 +109,6 @@ function DeleteTenantDialog({ tenant, onClose }: DeleteTenantDialogProps) {
     defaultValues: { confirm_slug: "", reason: "" },
   });
   const remove = useDeleteTenant(tenant, async (deleted) => {
-    // Store the updated deleting tenant so route guards see status="deleting" immediately,
-    // and drop tenant-scoped project queries blocked during the grace period.
     queryClient.setQueryData(tenantKeys.detail(tenant.slug), deleted);
     queryClient.setQueryData(tenantKeys.detail(tenant.id), deleted);
     queryClient.removeQueries({ queryKey: tenantKeys.projects(tenant.slug) });

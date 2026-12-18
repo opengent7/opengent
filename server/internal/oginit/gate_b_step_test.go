@@ -40,7 +40,6 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 		t.Fatalf("%s must be executable (0755), got mode %v", scriptPath, info.Mode())
 	}
 
-	// 1. Mock T3 loopback HTTP server serving /.well-known/t3/environment and /api/orchestration/shell.
 	t3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/.well-known/t3/environment":
@@ -59,7 +58,6 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 	}))
 	defer t3Srv.Close()
 
-	// 2. Real replay.Plugin behind loopback model proxy validating Bearer placeholder token + exact canonical digest.
 	fixture := replay.DefaultGateBFixtureForCLIs([]string{"t3"})
 	fixtureDigest, err := fixture.Digest()
 	if err != nil {
@@ -95,8 +93,6 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 	}))
 	defer modelSrv.Close()
 
-	// 3. Fake t3 and claude binaries on PATH so `t3 auth session issue` and `--cli claude-code`
-	// binary mapping succeed, and a real supervised process respawns on SIGTERM.
 	tmp := t.TempDir()
 	fakeT3 := filepath.Join(tmp, "t3")
 	if err := os.WriteFile(fakeT3, []byte("#!/bin/sh\necho tok-gateb-123\n"), 0o755); err != nil { //nolint:gosec // test helper script
@@ -142,7 +138,6 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 	})
 	<-started
 
-	// 4. Execute all 8 PRD §9.4 steps sequentially using the actual runtime/bin/og-gate-b-step script!
 	steps := []string{
 		"thread_create",
 		"stream_output",
@@ -190,7 +185,6 @@ func TestOgGateBStepScriptEndToEndAllEightSteps(t *testing.T) {
 		t.Fatalf("replay.ValidateCompletion failed after og-gate-b-step run: %v (state=%+v)", err, st)
 	}
 
-	// 5. Verify D-143 CLI key mapping (`claude-code` -> `claude` binary on PATH).
 	ccCmd := exec.Command(scriptPath, "--cli", "claude-code", "--step", "thread_create") //nolint:gosec // repo script path
 	ccCmd.Env = append(os.Environ(),
 		"HOME="+tmp,

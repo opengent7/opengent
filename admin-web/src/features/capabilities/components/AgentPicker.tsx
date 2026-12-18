@@ -23,9 +23,7 @@ export type AgentKind = (typeof AGENT_KINDS)[number];
 
 type TenantProvider = components["schemas"]["TenantProvider"];
 
-/** 实例侧支持自动同步 MCP Server 的 Agent；已覆盖全部 AGENT_KINDS。 */
 const MCP_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set(AGENT_KINDS);
-/** 实例侧支持自动同步托管子代理文件的 Agent（见 server/internal/runtimeagent/capsync/instructions_subagents.go）。 */
 const SUBAGENT_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set([
   "claude-code",
   "codex",
@@ -116,7 +114,6 @@ export function AgentPicker({
         unsupportedEnabledNames.push(item.display_name || item.driver);
       }
     }
-    // 保留历史上已勾选但未出现在策略列表中的 Agent，避免编辑时丢失。
     for (const kind of value) {
       if (!seen.has(kind)) {
         seen.add(kind);

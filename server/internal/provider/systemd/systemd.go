@@ -44,8 +44,7 @@ type Options struct {
 	Chown              func(name string, uid, gid int) error
 	NetNS              NetNS
 	Egress             EgressEntries
-	// 默认置于 <DataDir>/runtimes/.agent-packages，与 rootfs 共享 SELinux bin_t 且被 GC 跳过。
-	AgentPackageDir string
+	AgentPackageDir    string
 }
 
 type NetNS interface {
@@ -97,9 +96,8 @@ func systemdImageFlightKey(image, registryToken string) string {
 }
 
 type Provider struct {
-	o  Options
-	mu sync.Mutex
-	// Ensure 拉取至记录引用持读锁，rootfs 回收持写锁；inFlightPulls 在持读锁时同步递增，防止后台脱离取消的拉取与 PruneImages 冲突。
+	o             Options
+	mu            sync.Mutex
 	pullMu        sync.RWMutex
 	pullFlightMu  sync.Mutex
 	pullFlights   map[string]*pullFlight
@@ -152,7 +150,6 @@ func New(o Options) (*Provider, error) {
 			if !ok {
 				f = &pullFlight{done: make(chan struct{})}
 				p.pullFlights[key] = f
-				// 在调用方仍持 pullMu.RLock 时同步登记，保证 PruneImages 持写锁看到 inFlightPulls>0 时不清理 .pull-* 临时目录。
 				p.inFlightPulls.Add(1)
 				go func() {
 					defer func() {
@@ -264,7 +261,6 @@ func shortName(instanceID string) string {
 	return "og-" + s
 }
 
-// 已在运行的实例仅更新配置与单元文件，不重启。
 func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 	if len(spec.Cmd) > 0 {
 		return errors.New("custom commands are not supported on SSH targets")
@@ -308,7 +304,6 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 		name  string
 		group bool
 	}{{"passwd", false}, {"group", true}} {
-		// 自定义镜像中的账户文件可能是符号链接，读取也必须受 rootfs 边界约束。
 		src, err := root.ReadFile(filepath.Join("etc", f.name))
 		if err != nil {
 			return fmt.Errorf("read %s from the runtime image: %w", f.name, err)
@@ -515,7 +510,6 @@ func (p *Provider) InstanceAddr(_ context.Context, instanceID, _ string) (netip.
 	return clientKey(r.Slot), nil
 }
 
-// 重启后重建既有实例的 netns 与出站入口，不重启运行中单元。
 func (p *Provider) RestoreEgress() error {
 	p.mu.Lock()
 	recs := make(map[string]record, len(p.recs))
@@ -624,12 +618,11 @@ func (p *Provider) VolumeUsage(ctx context.Context) ([]docker.VolumeUsage, error
 
 var ErrNoncompliantImage = errors.New("image structure is not compliant: the agent package mount point escapes the image rootfs")
 
-// 须在共享 rootfs 预建挂载点（SELinux 下 systemd 无法在 bin_t 内自建）；strict 时越界返 ErrNoncompliantImage。
+// external: Under SELinux bin_t, systemd cannot create mount points inside the shared rootfs.
 func (p *Provider) agentPackageBinds(rootfs string, mounts []docker.AgentPackageMount, strict bool) ([]ReadOnlyBind, error) {
 	if p.o.AgentPackageDir == "" || len(mounts) == 0 {
 		return nil, nil
 	}
-	// 经 os.Root 建挂载点，防自定义镜像符号链接逃逸在宿主机建目录。
 	root, err := os.OpenRoot(rootfs)
 	if err != nil {
 		return nil, fmt.Errorf("open rootfs: %w", err)

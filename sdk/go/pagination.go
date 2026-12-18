@@ -5,7 +5,6 @@ import (
 	"iter"
 )
 
-// Paginate 自动跟随 next_page_token 逐项遍历分页接口，fetch 返回空 token 结束，出错产出 (零值, err) 并终止。
 func Paginate[T any](ctx context.Context, fetch func(ctx context.Context, pageToken *string) ([]T, *string, error)) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		var token *string

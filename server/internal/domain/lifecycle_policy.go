@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// 合并优先级递增：平台默认 < 租户 < 项目 < 执行目标 < 实例规格 < 实例。
 type PolicyLevel string
 
 const (
@@ -159,7 +158,6 @@ func PlatformLifecycleDefaults() Lifecycle {
 	return l
 }
 
-// Bounded 为真时（项目管理员设置）仅可覆盖三项且不得宽松于上级。
 type PolicyLayer struct {
 	Level    PolicyLevel
 	Settings LifecycleSettings
@@ -296,7 +294,6 @@ func CheckPolicyWrite(w PolicyWriter, level PolicyLevel, s LifecycleSettings, up
 			return fmt.Errorf("%s: %w", f, ErrPolicyFieldNotHere)
 		}
 	}
-	// 无论写入者是谁，!MemberAdjustable 时禁止写实例层（合并时会静默忽略）。
 	if level == PolicyInstance && s.IdleTimeoutMinutes != nil && !upper.MemberAdjustable {
 		return ErrPolicyNotAdjustable
 	}

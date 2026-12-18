@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 控制面无外部出站路径且不持有上游凭据，连接测试与目录拉取均经 Gateway 执行。
 type ModelConnectionTester interface {
 	TestModelConnection(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
 	ListUpstreamModels(ctx context.Context, tenantID, providerID string) (gateway.ModelDiscoveryResult, error)
@@ -66,7 +65,6 @@ func (l *PGProbeLimiter) AllowN(ctx context.Context, tenantID string, cost int) 
 	var allowed bool
 	var retry time.Duration
 	err := l.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		// Ensure the tenant bucket row exists first so concurrent first-ever requests serialize on FOR UPDATE.
 		if err := q.EnsureModelGatewayProbeBucket(ctx, sqlc.EnsureModelGatewayProbeBucketParams{
 			TenantID:    tenantID,
 			WindowStart: ts(time.Unix(0, 0).UTC()),
@@ -174,7 +172,6 @@ func (s *ModelGatewayService) recordProviderAudit(ctx context.Context, scope sto
 	return nil
 }
 
-// 审计严禁含凭据与上游信息；上游失败经结果返回，仅网关不可达报错。
 func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gateway.ConnectionTestResult, error) {
 	var out gateway.ConnectionTestResult
 	tenantID, scope, _, err := s.beforeGatewayCall(ctx, id)
@@ -195,7 +192,6 @@ func (s *ModelGatewayService) TestProvider(ctx context.Context, id string) (gate
 	return out, nil
 }
 
-// 审计严禁含模型 ID、凭据与上游信息；上游失败经 ErrorClass 返回。
 func (s *ModelGatewayService) ListUpstreamModels(ctx context.Context, id string) (gateway.ModelDiscoveryResult, error) {
 	var out gateway.ModelDiscoveryResult
 	tenantID, scope, prov, err := s.beforeGatewayCall(ctx, id)
@@ -300,7 +296,6 @@ func (s *ModelGatewayService) prepareTransientProbe(
 			if prov.Status != domain.GatewayStatusActive {
 				return errs.New(errs.CodeInvalidState, "the provider is disabled; enable it or provide a transient api_key")
 			}
-			// D-150: 无论交互会话还是 API Token，复用已存只写凭据执行探测均须严格受限于原已授权目标集合。
 			if reqUp != "" && reqUp != prov.UpstreamProvider {
 				return errs.New(errs.CodeCredentialRebindRequired, "cannot override upstream_provider while reusing saved credentials; provide a transient api_key").
 					WithDetails(map[string]any{"fields": []string{"api_key"}, "reason": "destination_changed"})
@@ -317,7 +312,6 @@ func (s *ModelGatewayService) prepareTransientProbe(
 	return scope, prober, nil
 }
 
-// 瞬态 API Key 仅在内存中转发给 Gateway，严禁落盘或写入日志/审计；按租户限流。
 func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.ProtocolDetectRequest) (gateway.ProtocolDetectResult, error) {
 	cost := 1
 	if req.PerModel && len(req.Models) > 0 {
@@ -372,7 +366,6 @@ func (s *ModelGatewayService) DetectProtocols(ctx context.Context, req gateway.P
 	return out, nil
 }
 
-// 瞬态 API Key 仅在内存中转发给 Gateway，严禁落盘或写入日志/审计；按租户限流。
 func (s *ModelGatewayService) FetchUpstreamModels(ctx context.Context, req gateway.FetchModelsRequest) (gateway.ModelDiscoveryResult, error) {
 	scope, prober, err := s.prepareTransientProbe(
 		ctx, req.ProviderID, req.APIKey,
@@ -512,7 +505,6 @@ func probeDestinationAuthorized(
 		}
 		return true
 	}
-	// 逐个校验显式与合并后的 URL（包括 base_url 推导路径、按协议 URL 与自定义 models_url）。
 	for _, raw := range []string{effBase, effChat, effResp, effAnth, effGem} {
 		if !addDest(raw, false) {
 			return false
@@ -521,7 +513,6 @@ func probeDestinationAuthorized(
 	if !addDest(effModels, true) {
 		return false
 	}
-	// 同时校验合并后整体规格的最终有效目标（捕获清空全部 URL 后回落至官方/云默认端点的场景）。
 	effSet := domain.SavedProviderURLSet{
 		UpstreamProvider: prov.UpstreamProvider,
 		UpstreamBaseURL:  effBase,

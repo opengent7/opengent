@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// T3 Code ProviderDriverKind 权威常量，须与 t3code/apps/server/src/policy/managedProviders.ts 的 KNOWN_DRIVERS 1:1 对齐。
+// external: Must stay 1:1 with upstream t3code/apps/server/src/policy/managedProviders.ts KNOWN_DRIVERS.
 const (
 	ProviderDriverCodex       = "codex"
 	ProviderDriverClaudeAgent = "claudeAgent"
@@ -47,8 +47,7 @@ type ProviderDefinition struct {
 	WrapperPath           string
 	LockFields            []string
 	SupportsPersonalLogin bool
-	// GVisorSupported 标记该驱动在强制 gVisor（L2+）的平台资源池上是否兼容（PRD §8.6.2 / §18.1）。
-	GVisorSupported bool
+	GVisorSupported       bool
 }
 
 var (
@@ -260,13 +259,11 @@ func LookupProviderDefinition(driver string) (ProviderDefinition, bool) {
 	return ProviderDefinition{}, false
 }
 
-// ProviderSupportsGVisor 返回该驱动是否兼容平台资源池强制 gVisor 沙箱（PRD §8.6.2 / §18.1）。
 func ProviderSupportsGVisor(driver string) bool {
 	def, ok := LookupProviderDefinition(driver)
 	return ok && def.GVisorSupported
 }
 
-// GVisorUnsupportedDrivers 返回在平台资源池强制 gVisor 沙箱上自动禁用的驱动列表。
 func GVisorUnsupportedDrivers() []string {
 	var out []string
 	for _, d := range providerCatalog {
@@ -277,7 +274,6 @@ func GVisorUnsupportedDrivers() []string {
 	return out
 }
 
-// ProviderDriverForAgentKey 将旧版 agent_key 映射到统一的 (driver, acpKey)。
 func ProviderDriverForAgentKey(agentKey string) (driver, acpKey string, ok bool) {
 	key := strings.TrimSpace(agentKey)
 	for _, d := range providerCatalog {
@@ -301,7 +297,6 @@ func AgentKeyForProvider(driver, acpKey string) string {
 	return ""
 }
 
-// SelectableRuntimeCLIs 返回默认预装在完整版 Runtime 镜像中、可按需勾选的 CLI key 列表（字典序，D-143）。
 func SelectableRuntimeCLIs() []string {
 	var keys []string
 	for _, d := range providerCatalog {
@@ -313,7 +308,6 @@ func SelectableRuntimeCLIs() []string {
 	return keys
 }
 
-// NormalizeSelectedRuntimeCLIs 校验并规范化自定义镜像勾选的 Runtime Provider CLI 集合（去重、字典序，空切片返回非 nil []string{}）。
 func NormalizeSelectedRuntimeCLIs(raw []string) ([]string, error) {
 	allowed := SelectableRuntimeCLIs()
 	seen := make(map[string]bool, len(raw))
@@ -333,7 +327,6 @@ func NormalizeSelectedRuntimeCLIs(raw []string) ([]string, error) {
 	return out, nil
 }
 
-// RuntimeVariantKey 由已规范化的 CLI key 集合生成稳定变体标识：空集合 -> "base"，全量预装 -> "full"，其余按 '+' 拼接。
 func RuntimeVariantKey(selected []string) string {
 	if len(selected) == 0 {
 		return RuntimeVariantBase
@@ -405,7 +398,6 @@ func ValidateTenantProviderChange(def ProviderDefinition, acpKey string, wasEnab
 	return nil
 }
 
-// ResolveProviderProtocol 按租户覆盖 -> 默认协议 -> 首个可用协议解析生效的模型网关协议。
 func ResolveProviderProtocol(def ProviderDefinition, override string, availableProtocols []string) string {
 	if override != "" && slices.Contains(def.SupportedProtocols, override) {
 		return override

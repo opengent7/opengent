@@ -69,35 +69,30 @@ func (b Branding) JSON() []byte {
 }
 
 type SecurityPolicy struct {
-	MinSandboxLevel         string `json:"min_sandbox_level"`
-	AllowMemberCapabilities bool   `json:"allow_member_capabilities"`
-	AllowDirectModelKeys    bool   `json:"allow_direct_model_keys"`
-	BreakGlassApproval      string `json:"break_glass_approval"`
-	AllowMCPEndpoint        bool   `json:"allow_mcp_endpoint"`
-	InstanceModelGateway    bool   `json:"instance_model_gateway"`
-	// 关闭时拒用已有 Key 但不吊销/删记录，重开后恢复。
-	AllowModelVirtualKeys     bool `json:"allow_model_virtual_keys"`
-	ModelVirtualKeyMaxTTLDays int  `json:"model_virtual_key_max_ttl_days"`
+	MinSandboxLevel           string `json:"min_sandbox_level"`
+	AllowMemberCapabilities   bool   `json:"allow_member_capabilities"`
+	AllowDirectModelKeys      bool   `json:"allow_direct_model_keys"`
+	BreakGlassApproval        string `json:"break_glass_approval"`
+	AllowMCPEndpoint          bool   `json:"allow_mcp_endpoint"`
+	InstanceModelGateway      bool   `json:"instance_model_gateway"`
+	AllowModelVirtualKeys     bool   `json:"allow_model_virtual_keys"`
+	ModelVirtualKeyMaxTTLDays int    `json:"model_virtual_key_max_ttl_days"`
 	ModelKeySwitches
 	ModelContinuationSwitches
 	ModelRestartSwitches
 	BackendCostSwitches
-	ModelGatewayLoopGuard          bool `json:"model_gateway_loop_guard"`
-	ModelGatewayStreamContinuation bool `json:"model_gateway_stream_continuation"`
-	// 纯内存规则 PII 脱敏回填，与有状态 continuation 互斥。
-	ModelGatewayPIIMasking bool              `json:"model_gateway_pii_masking"`
-	ModelGatewayPIIConfig  *PIIMaskingConfig `json:"model_gateway_pii_config,omitempty"`
-	// 与有状态 continuation 互斥。
-	ModelGatewayContentRouting bool `json:"model_gateway_content_routing"`
+	ModelGatewayLoopGuard          bool              `json:"model_gateway_loop_guard"`
+	ModelGatewayStreamContinuation bool              `json:"model_gateway_stream_continuation"`
+	ModelGatewayPIIMasking         bool              `json:"model_gateway_pii_masking"`
+	ModelGatewayPIIConfig          *PIIMaskingConfig `json:"model_gateway_pii_config,omitempty"`
+	ModelGatewayContentRouting     bool              `json:"model_gateway_content_routing"`
 	ModelGatewayRoutingDefaults
 	RuntimeSwitches
 	SandboxSwitches
 	VisibilitySwitches
 	ProviderPolicySwitches
 	ModelGatewayD129Switches
-	// D-134: Skill 安全扫描发现 high 风险时的处置动作（warn 默认仅告警，block 阻断发布与实例下发）。
-	SkillScanHighAction string `json:"skill_scan_high_action,omitempty"`
-	// D-134: stdio MCP Server 静态安全扫描发现 high 风险时的独立处置动作（warn 默认仅告警，block 阻断保存与实例下发）。
+	SkillScanHighAction    string `json:"skill_scan_high_action,omitempty"`
 	MCPStdioScanHighAction string `json:"mcp_stdio_scan_high_action,omitempty"`
 }
 
@@ -141,7 +136,6 @@ const (
 	ModelSourceNone      InstanceModelSource = "none"
 )
 
-// 开启 instance_model_gateway 后严格 fail closed（不回退模型供应商、不解密其 Key），未就绪返回 ModelSourceNone。
 func InstanceModelSourceFor(p SecurityPolicy, deploymentEnabled, runtimeReady bool) InstanceModelSource {
 	switch {
 	case !p.InstanceModelGateway:

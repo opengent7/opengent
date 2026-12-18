@@ -18,14 +18,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// 构建 Pod 按 status.podUID 仅建一次，消失后绝不重建；结束后保留待隧道读完日志后删除 ImageBuild。
 type BuildReconciler struct {
 	Client client.Client
 	Reader client.Reader
 	Now    func() time.Time
 }
 
-// 未装 ImageBuild CRD 时不可将其加入 manager 缓存，否则 REST 映射失败阻塞实例调和。
 func ImageBuildsInstalled(cfg *rest.Config) (bool, error) {
 	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
 	if err != nil {
@@ -119,7 +117,6 @@ func (r *BuildReconciler) Reconcile(ctx context.Context, req reconcile.Request) 
 	return reconcile.Result{RequeueAfter: obs.Requeue}, nil
 }
 
-// 缓存未命中但 status 已记录 podUID 时直连 API 核对，防刚创建的 Pod 尚未进缓存误判已删。
 func (r *BuildReconciler) pod(ctx context.Context, ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 	name, err := BuildName(ib.Spec.BuildID)
 	if err != nil {
@@ -195,7 +192,6 @@ func (r *BuildReconciler) setStatus(ctx context.Context, ib *v1alpha1.ImageBuild
 
 var _ reconcile.Reconciler = (*BuildReconciler)(nil)
 
-// 已存在时不改动，避免覆盖 Operator Chart 写入的 Helm 归属标签导致 helm upgrade 失败。
 func EnsureBuildNamespace(ctx context.Context, c client.Client) error {
 	if err := c.Create(ctx, RenderBuildNamespace()); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("create namespace %s: %w", BuildNamespace, err)

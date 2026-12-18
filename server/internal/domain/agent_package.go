@@ -11,24 +11,21 @@ import (
 )
 
 const (
-	AgentCLISourceImage = "image"
-	// 按版本挂载制品，任一步失败均回退镜像 CLI（旧版通道 B，已废弃）。
+	AgentCLISourceImage   = "image"
 	AgentCLISourcePackage = "package"
-	// 按 D-146 版本范围解析并经通道 C 启动期安装（全执行目标通用）。
 	AgentCLISourceManaged = "managed"
 )
 
 type AgentPackageSettings struct {
-	CLISource             string `json:"cli_source"`
-	AutoFetchOnPublish    bool   `json:"auto_fetch_on_publish"`
-	AllowTenantOverride   bool   `json:"allow_tenant_override"`
-	StartWait             string `json:"start_wait"`
-	StartWaitSeconds      int    `json:"start_wait_seconds"`
-	CompatibleFallback    bool   `json:"compatible_fallback"`
-	GCUnreferencedObjects bool   `json:"gc_unreferenced_objects"`
-	FetchVerifiedOnly     bool   `json:"fetch_verified_only"`
-	// 为真时 SSH 挂载点越出 rootfs 直接令启动失败（默认跳过制品改用镜像 CLI）。
-	FailOnNoncompliantImage bool `json:"fail_on_noncompliant_image"`
+	CLISource               string `json:"cli_source"`
+	AutoFetchOnPublish      bool   `json:"auto_fetch_on_publish"`
+	AllowTenantOverride     bool   `json:"allow_tenant_override"`
+	StartWait               string `json:"start_wait"`
+	StartWaitSeconds        int    `json:"start_wait_seconds"`
+	CompatibleFallback      bool   `json:"compatible_fallback"`
+	GCUnreferencedObjects   bool   `json:"gc_unreferenced_objects"`
+	FetchVerifiedOnly       bool   `json:"fetch_verified_only"`
+	FailOnNoncompliantImage bool   `json:"fail_on_noncompliant_image"`
 }
 
 const (
@@ -128,7 +125,6 @@ var ErrAgentPackagesNeedObjectStorage = errors.New("agent packages need object s
 
 const AgentPackagesIneffectiveNoObjectStorage = "object_storage_not_configured"
 
-// 已是 package 时对象存储移除后仍允许改其他字段，但禁止新切到 package。
 func (s AgentPackageSettings) CheckChange(prev AgentPackageSettings, objectStorage bool) error {
 	if s.PackageMode() && !prev.PackageMode() && !objectStorage {
 		return ErrAgentPackagesNeedObjectStorage
@@ -143,7 +139,6 @@ func (s AgentPackageSettings) Effective(objectStorage bool) (bool, string) {
 	return true, ""
 }
 
-// 声明镜像支持 OPENGENT_AGENT_HOME_<KEY>，未声明的旧镜像回退镜像 CLI。
 const RuntimeFeatureAgentPackages = "agent-packages"
 
 var AgentPackageAgents = []string{"claude-code", "codex"}
@@ -163,12 +158,10 @@ const (
 	AgentPackageNotInstalled = "not_installed"
 )
 
-// 尚未发布版本且未固定版本时 no_version 静默回退镜像 CLI，避免每次启动误告警。
 func AgentPackageSkipWarns(reason string, tenantPinned bool) bool {
 	return reason != AgentPackageNoVersion || tenantPinned
 }
 
-// 按 semver 版本号取最大已发布版本（D-146）；已下线（deprecated）与拉黑（blocked）版本退出候选。
 func BuiltinAgentVersion(versions []AgentVersionRef, pinnedID, channel string) AgentVersionRef {
 	if pinnedID != "" {
 		for _, v := range versions {

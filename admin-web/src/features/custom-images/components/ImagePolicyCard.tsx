@@ -46,7 +46,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type ImagePolicyCardProps = {
   tenant: string;
-  /** 表单是否存在未保存修改（用于外层抽屉的草稿保护）。 */
   onDirtyChange?: (dirty: boolean) => void;
 };
 
@@ -106,7 +105,6 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
   );
   const [error, setError] = useState<unknown>(null);
   const dirty = JSON.stringify(p) !== JSON.stringify(saved);
-  // 未保存修改以「打开时（已按平台底线收敛）的表单值」为基线，保存成功后更新基线。
   const [baseline, setBaseline] = useState(() => JSON.stringify(p));
   const unsaved = JSON.stringify(p) !== baseline;
   useEffect(() => {

@@ -185,7 +185,6 @@ func TestCheckLogsSeedAndRethrowsPanic(t *testing.T) {
 }
 
 func TestCheckReproduceBySeedAndIter(t *testing.T) {
-	// Capture iteration 4 output under normal run.
 	var wantVal uint64
 	ftbNormal := &fakeTB{name: "TestSampleRepro"}
 	_ = runIsolated(func() {
@@ -199,7 +198,6 @@ func TestCheckReproduceBySeedAndIter(t *testing.T) {
 		})
 	})
 
-	// Reproducing by PROPTEST_ITER=4 must execute exactly once with identical generator output.
 	var gotIterVal uint64
 	iterCalls := 0
 	ftbIter := &fakeTB{name: "TestSampleRepro"}
@@ -213,7 +211,6 @@ func TestCheckReproduceBySeedAndIter(t *testing.T) {
 		t.Fatalf("PROPTEST_ITER replay: calls=%d val=%#x, want calls=1 val=%#x", iterCalls, gotIterVal, wantVal)
 	}
 
-	// Reproducing by PROPTEST_SEED must execute exactly once with that exact seed.
 	s1, s2 := seedFor("TestSampleRepro")
 	seedEnv := fmt.Sprintf("%#x,%#x", iterSeed1(s1, 4), iterSeed2(s2, 4))
 	var gotSeedVal uint64

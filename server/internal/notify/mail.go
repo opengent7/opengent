@@ -78,7 +78,6 @@ func (m *SMTPMailer) Send(ctx context.Context, msg Message) error {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
-	// smtp.Client 不支持 context，取消时直接关连接以中断阻塞握手或命令。
 	stopCancel := make(chan struct{})
 	go func() {
 		select {

@@ -20,7 +20,6 @@ type EnvironmentRolloutResult struct {
 	Affected      int64
 }
 
-// 切到 complete 时在行锁事务内重置所有实例为 confirming 并更新水位，作废混跑期确认结果。
 func SetEnvironmentIDRollout(ctx context.Context, db *store.Store, rec *audit.Recorder, target, source string) (EnvironmentRolloutResult, error) {
 	if target != domain.EnvironmentIDRolloutComplete && target != domain.EnvironmentIDRolloutPending {
 		return EnvironmentRolloutResult{}, fmt.Errorf("unknown rollout state %q", target)

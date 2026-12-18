@@ -70,7 +70,6 @@ func (c *vertexTokenCache) set(key, token string, expiry, now time.Time) {
 		c.entries = make(map[string]vertexTokenEntry)
 	}
 	if len(c.entries) >= 256 {
-		// First evict expired entries instead of clearing the entire cache (avoids thundering herd).
 		for k, v := range c.entries {
 			if now.Add(5 * time.Minute).After(v.expiry) {
 				delete(c.entries, k)
@@ -107,7 +106,6 @@ func (p *Plugin) sendCloud(ctx context.Context, method string, up modelgateway.U
 	}
 }
 
-// sendAzure routes OpenAI Chat / Responses / Models requests onto Azure OpenAI resource endpoints with api-version & api-key auth.
 func (p *Plugin) sendAzure(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
@@ -162,7 +160,6 @@ func (p *Plugin) sendAzure(ctx context.Context, method string, up modelgateway.U
 	}
 	target.RawQuery = q.Encode()
 
-	// Azure defaults to api-key header unless operator explicitly configured bearer.
 	azUp := up
 	if strings.TrimSpace(azUp.Credential.Header) == "" {
 		azUp.Credential.Header = HeaderAPIKey
@@ -188,7 +185,6 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 	}
 	cleanRest := strings.Trim(rest, "/")
 
-	// Model listing / health probe: GET /foundation-models on bedrock control endpoint.
 	if method == http.MethodGet && strings.HasSuffix(cleanRest, "models") {
 		target := &url.URL{
 			Scheme:   "https",
@@ -207,7 +203,6 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 			return nil, err
 		}
 		if res.StatusCode == http.StatusOK {
-			// Adapt Bedrock foundation-models JSON -> OpenAI-like {"data":[{"id":...}]} for ListModels reuse.
 			raw, _ := io.ReadAll(io.LimitReader(res.Body, maxModelsBody))
 			_ = res.Body.Close()
 			var bf struct {
@@ -276,7 +271,6 @@ func (p *Plugin) sendBedrock(ctx context.Context, method string, up modelgateway
 	if res.StatusCode >= http.StatusBadRequest || !stream {
 		return res, nil
 	}
-	// Convert AWS EventStream binary chunks to standard Anthropic SSE stream so passthrough/translation/sniffer all work seamlessly.
 	res.Body = newBedrockEventStreamSSEReader(res.Body)
 	res.Header.Set("Content-Type", "text/event-stream")
 	return res, nil
@@ -378,7 +372,6 @@ func transformAnthropicToBedrock(body []byte, in http.Header) ([]byte, error) {
 	return json.Marshal(root)
 }
 
-// signAWSV4 computes AWS Signature Version 4 headers using pure Go stdlib crypto.
 func signAWSV4(req *http.Request, body []byte, creds awsSigV4Creds, region, service string, now time.Time) {
 	amzDate := now.Format("20060102T150405Z")
 	dateStamp := now.Format("20060102")
@@ -454,7 +447,7 @@ func signAWSV4(req *http.Request, body []byte, creds awsSigV4Creds, region, serv
 }
 
 func awsCanonicalURI(u *url.URL) string {
-	// For non-S3 AWS services (including Bedrock), each path segment is URI-encoded twice if already escaped once in RawPath.
+	// external: AWS SigV4 for non-S3 services (including Bedrock) double-URI-encodes each path segment.
 	escaped := u.EscapedPath()
 	if escaped == "" {
 		return "/"
@@ -516,7 +509,6 @@ func hmacSHA256(key []byte, data string) []byte {
 	return m.Sum(nil)
 }
 
-// newBedrockEventStreamSSEReader decodes AWS application/vnd.amazon.eventstream frames into Anthropic SSE frames.
 func newBedrockEventStreamSSEReader(src io.ReadCloser) io.ReadCloser {
 	pr, pw := io.Pipe()
 	go func() {
@@ -550,7 +542,6 @@ func newBedrockEventStreamSSEReader(src io.ReadCloser) io.ReadCloser {
 				_ = pw.CloseWithError(err)
 				return
 			}
-			// Verify trailing 4-byte message CRC32 covering prelude + headers + payload.
 			msgCRCHash := crc32.NewIEEE()
 			_, _ = msgCRCHash.Write(prelude[:])
 			_, _ = msgCRCHash.Write(frame[:restLen-4])
@@ -621,28 +612,28 @@ func parseEventStreamHeaders(b []byte) map[string]string {
 		valType := b[0]
 		b = b[1:]
 		switch valType {
-		case 0, 1: // bool true/false (0 extra bytes)
-		case 2: // byte
+		case 0, 1:
+		case 2:
 			if len(b) < 1 {
 				return out
 			}
 			b = b[1:]
-		case 3: // int16
+		case 3:
 			if len(b) < 2 {
 				return out
 			}
 			b = b[2:]
-		case 4: // int32
+		case 4:
 			if len(b) < 4 {
 				return out
 			}
 			b = b[4:]
-		case 5, 8: // int64 / timestamp
+		case 5, 8:
 			if len(b) < 8 {
 				return out
 			}
 			b = b[8:]
-		case 6, 7: // bytes / string
+		case 6, 7:
 			if len(b) < 2 {
 				return out
 			}
@@ -655,7 +646,7 @@ func parseEventStreamHeaders(b []byte) map[string]string {
 				out[name] = string(b[:n])
 			}
 			b = b[n:]
-		case 9: // uuid
+		case 9:
 			if len(b) < 16 {
 				return out
 			}
@@ -731,7 +722,6 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 	}
 	cleanRest := strings.Trim(rest, "/")
 
-	// Health / ValidateConnection probe on Vertex verifies OAuth2 token or API key cleanly.
 	if method == http.MethodGet && strings.HasSuffix(cleanRest, "models") {
 		if projectID == "" {
 			base.Path = prefix + "/v1/publishers/google/models"
@@ -774,7 +764,7 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 		}
 		sendBody = stripVertexGeminiFields(body)
 		if projectID == "" {
-			// Vertex Express Mode (API key without project_id): /v1/publishers/google/models/{model}:{action}
+			// external: Vertex Express Mode (API key without project_id) uses /v1/publishers/google/models/{model}:{action}.
 			base.Path = fmt.Sprintf("%s/v1/publishers/google/models/%s:%s", prefix, url.PathEscape(modelID), action)
 		} else {
 			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/google/models/%s:%s",
@@ -802,7 +792,7 @@ func (p *Plugin) sendVertex(ctx context.Context, method string, up modelgateway.
 			root["anthropic_version"], _ = json.Marshal(vertexAnthropicVersion)
 		}
 		if strings.HasSuffix(cleanRest, "count_tokens") {
-			// Vertex Anthropic count-tokens keeps "model" in body and posts to count-tokens:rawPredict.
+			// external: Vertex Anthropic count-tokens requires keeping "model" in the body and posting to count-tokens:rawPredict.
 			sendBody, _ = json.Marshal(root)
 			base.Path = fmt.Sprintf("%s/v1/projects/%s/locations/%s/publishers/anthropic/models/count-tokens:rawPredict",
 				prefix, url.PathEscape(projectID), url.PathEscape(location))
@@ -886,10 +876,8 @@ func (p *Plugin) vertexAccessToken(ctx context.Context, tenantID, rawCred string
 	if tokenURI == "" {
 		tokenURI = vertexDefaultTokenURI
 	} else if !allowedVertexTokenURI(tokenURI) {
-		// Pin token_uri to Google OAuth2 endpoints so tenant-supplied service accounts cannot exfiltrate assertions.
 		return "", modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 	}
-	// Cache key binds BOTH tenantID and the full credential JSON (including private key), preventing cross-tenant cache poisoning.
 	cacheKey := sha256Hex([]byte(tenantID + "\x00" + trimmed))
 	now := p.clock.Now().UTC()
 	if tok, ok := p.vertexTokens.get(cacheKey, now); ok {

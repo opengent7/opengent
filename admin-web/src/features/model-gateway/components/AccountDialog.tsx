@@ -212,7 +212,6 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
           : t("modelGateway:accounts.keySaved", { last4: result.account.credential_last4 }),
     toastError: false,
     onSuccess: () => {
-      // 不在内存中保留明文：清空表单再关闭。
       form.reset({
         account_label: "",
         api_key: "",

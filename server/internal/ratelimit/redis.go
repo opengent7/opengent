@@ -21,22 +21,18 @@ const (
 	redisWarnMinInterval = 30 * time.Second
 )
 
-// WindowStore 是共享固定窗口限流后端抽象（由 internal/cache.Redis 实现，遵循 depguard 仅由 internal/cache 封装 Redis 客户端）。
 type WindowStore interface {
 	WindowAllow(ctx context.Context, key string, limit int, period time.Duration, cost int) (allowed bool, retry time.Duration, err error)
 	WindowBlocked(ctx context.Context, key string, limit int) (blocked bool, retry time.Duration, err error)
 	WindowReset(ctx context.Context, key string) error
 }
 
-// Config 控制限流器工厂的存储后端。Driver 为空或 memory 时使用进程内窗口；
-// 为 redis 时所有限流器共享同一 Redis/Valkey 连接池，并在瞬断时自动降级到本地内存窗口。
 type Config struct {
 	Driver    string
 	RedisURL  string
 	KeyPrefix string
 }
 
-// Factory 复用单一共享缓存连接创建按命名空间隔离的固定窗口限流器。
 type Factory struct {
 	store  WindowStore
 	closer func() error
@@ -81,8 +77,6 @@ func NewFactory(cfg Config, clk clock.Clock, logger *slog.Logger) (*Factory, err
 	}
 }
 
-// NewFactoryFromCache 复用调用方已建立并负责关闭的 cache.Cache（例如 Gateway 的隧道归属 Redis 连接）。
-// 当 c 不支持 WindowStore（例如内存缓存或 nil）时自动使用进程内限流器。
 func NewFactoryFromCache(c cache.Cache, keyPrefix string, clk clock.Clock, logger *slog.Logger) *Factory {
 	if clk == nil {
 		clk = clock.Real{}
@@ -121,7 +115,6 @@ func (f *Factory) Close() error {
 	return f.closer()
 }
 
-// Shared 是基于 WindowStore（如 Redis/Valkey Lua 脚本）的跨副本固定窗口限流器，后端异常时退化到本地内存窗口保可用。
 type Shared struct {
 	store    WindowStore
 	prefix   string

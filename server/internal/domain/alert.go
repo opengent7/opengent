@@ -65,7 +65,6 @@ func NormalizeAlertEvents(events []string) ([]string, error) {
 	return out, nil
 }
 
-// AlertChannelConfig is envelope-encrypted before database persistence; never logged or echoed.
 type AlertChannelConfig struct {
 	URL         string            `json:"url,omitempty"`
 	Secret      string            `json:"secret,omitempty"`
@@ -74,7 +73,6 @@ type AlertChannelConfig struct {
 	Recipients  []string          `json:"recipients,omitempty"`
 }
 
-// AlertChannelMeta holds non-secret summary metadata safe to return in list/get APIs.
 type AlertChannelMeta struct {
 	URLHost     string   `json:"url_host,omitempty"`
 	HasSecret   bool     `json:"has_secret"`
@@ -121,7 +119,6 @@ func ValidateAlertChannelConfig(channelType string, cfg AlertChannelConfig) (Ale
 		return clean, meta, nil
 	}
 
-	// Webhook / Slack / Feishu / DingTalk require a public HTTPS URL.
 	u, err := url.Parse(clean.URL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || len(clean.URL) > 1024 {
 		return AlertChannelConfig{}, AlertChannelMeta{}, errors.New("url must be a valid https URL without embedded credentials")

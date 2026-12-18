@@ -93,7 +93,6 @@ func TestSanitizeEphemeralErrorRedactsAndPreservesUTF8(t *testing.T) {
 		t.Fatalf("expected redaction marker in %q", got)
 	}
 
-	// handleFailure on retryable attempt must also redact returned errors containing secrets (R1-01/F-02).
 	var logBuf bytes.Buffer
 	sweeper := &EphemeralLeaseSweeper{
 		maxAttempts: 5,
@@ -160,7 +159,6 @@ func (db *auditCapturingDB) Exec(_ context.Context, query string, args ...any) (
 func (db *auditCapturingDB) QueryRow(_ context.Context, _ string, _ ...any) pgx.Row {
 	db.queryRowCount++
 	return fakeSingleRow{scanFn: func(...any) error {
-		// CreateModelGatewaySecret / RotateModelGatewaySecret / SetInstanceResolvedAgentVersions return a row; zero values suffice.
 		return nil
 	}}
 }
@@ -175,7 +173,6 @@ func TestGatewaySecretAuditRecordsTenantIDWithoutRequestScope(t *testing.T) {
 	db := &auditCapturingDB{}
 	q := sqlc.New(db)
 
-	// Bare background context with no tenant.Scope simulates background sweepers (A-09).
 	ctx := context.Background()
 	secID, err := svc.newGatewaySecretWithLast4(ctx, q, "tnt_bg", "", "acct_1", domain.SecretPurposeUpstreamOAuth, `{"access_token":"tok"}`, "1234", "subscription:chatgpt")
 	if err != nil {
@@ -202,7 +199,6 @@ func TestPersistResolvedAgentVersionsAuditsAndRollsBackOnError(t *testing.T) {
 	rec := audit.NewRecorder(clk)
 	inst := sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1"}
 
-	// 1. Unchanged versions must be a no-op (no DB write, no audit).
 	dbNoop := &auditCapturingDB{}
 	qNoop := sqlc.New(dbNoop)
 	if err := persistResolvedAgentVersions(context.Background(), qNoop, rec, inst, "agent_package",
@@ -213,7 +209,6 @@ func TestPersistResolvedAgentVersionsAuditsAndRollsBackOnError(t *testing.T) {
 		t.Fatalf("no-op wrote queryRows=%d audits=%d, want 0/0", dbNoop.queryRowCount, len(dbNoop.auditActions))
 	}
 
-	// 2. Changed versions must update the row and record a system audit entry in the same tx.
 	db := &auditCapturingDB{}
 	q := sqlc.New(db)
 	if err := persistResolvedAgentVersions(context.Background(), q, rec, inst, "agent_package",
@@ -240,7 +235,6 @@ func TestPersistResolvedAgentVersionsAuditsAndRollsBackOnError(t *testing.T) {
 		t.Fatalf("params.source = %v, want agent_package", params["source"])
 	}
 
-	// 3. Audit failure must propagate an error so the enclosing WithScope transaction rolls back.
 	auditBoom := errors.New("audit insert failed")
 	dbFail := &auditCapturingDB{auditErr: auditBoom}
 	qFail := sqlc.New(dbFail)

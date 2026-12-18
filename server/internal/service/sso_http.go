@@ -23,7 +23,6 @@ func validateOIDCURL(raw string, development bool) error {
 	if err != nil || u.User != nil {
 		return domain.ErrInvalidIssuer
 	}
-	// 红线：保存时即拒绝云元数据、链路本地等地址字面量与元数据主机名（连接时另有只连公网地址的检查）。
 	if err := egress.CheckURL(u); err != nil {
 		return fmt.Errorf("issuer must not point to a cloud metadata or link-local address: %w", err)
 	}
@@ -38,9 +37,7 @@ type oidcTransport struct {
 	development bool
 }
 
-// 每跳（含重定向）均校验目标地址并限制响应大小。
 func (t oidcTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// OAuth token URLs may have a query; all destinations still undergo dial-time checks.
 	u := *req.URL
 	u.RawQuery, u.Fragment = "", ""
 	if err := validateOIDCURL(u.String(), t.development); err != nil {

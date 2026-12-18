@@ -460,7 +460,6 @@ func TestCredentialProxyRecordsModelRequests(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// 保持上游流阻塞至记账完成，否则 httptest 正常返回会写出 0\r\n\r\n 让 ReverseProxy 误判为完整响应。
 			hold := make(chan struct{})
 			var closeHold sync.Once
 			releaseUpstream := func() { closeHold.Do(func() { close(hold) }) }

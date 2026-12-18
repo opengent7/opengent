@@ -30,7 +30,6 @@ function responseCookie(response: Response, name: string) {
 
 const upstreamServiceHost = /(^|\.)(posthog\.com|clerk\.accounts\.dev|t3\.codes|t3\.chat)$/i;
 
-// Credentials stay in the 0600 ogctl state file; never attach it to test reports.
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 const state = statePath ? (readPrivateJSON(statePath) as RecoveryState) : undefined;
 test.skip(!state, "E2E_STATE_FILE is not set");
@@ -221,7 +220,6 @@ test("member Web on a real Runtime, including P5, CSP and no upstream T3 service
     await expect(dialog.getByText(secretName, { exact: false })).toHaveCount(0);
     await page.keyboard.press("Escape");
 
-    // Send browser auth only to the platform ticket endpoint; instance requests carry only og_gw.
     const authorization = platformAuthorization;
     if (!authorization)
       throw new Error("Browser platform authorization was not observed (value omitted)");

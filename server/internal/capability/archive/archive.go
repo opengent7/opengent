@@ -46,7 +46,6 @@ func CleanPath(p string) (string, error) {
 	return c, nil
 }
 
-// 拒绝符号链接、路径穿越及超限内容（按解压后实际字节计，防压缩炸弹）。
 func FromZip(b []byte) (Files, error) {
 	if len(b) > MaxPackageBytes {
 		return nil, Invalid("package is larger than %d bytes", MaxPackageBytes)
@@ -140,7 +139,6 @@ func (fs Files) Has(p string) bool {
 	return ok
 }
 
-// 确定性打包（排序、固定时间与权限），保证同内容得同 SHA-256。
 func (fs Files) Zip() ([]byte, string, error) {
 	names := make([]string, 0, len(fs))
 	for p := range fs {
@@ -159,7 +157,7 @@ func (fs Files) Zip() ([]byte, string, error) {
 		}
 		h.SetMode(0)
 		h.ExternalAttrs = (0o100000 | mode) << 16
-		h.CreatorVersion = 3 << 8 // Unix，使权限位生效
+		h.CreatorVersion = 3 << 8
 		w, err := zw.CreateHeader(h)
 		if err != nil {
 			return nil, "", err
@@ -178,7 +176,6 @@ func (fs Files) Zip() ([]byte, string, error) {
 	return buf.Bytes(), hex.EncodeToString(sum[:]), nil
 }
 
-// 经 os.Root 写入空目录（只读文件 0444/0555），阻断目录内符号链接逃逸。
 func (fs Files) Extract(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 托管目录需要 Agent 读取
 		return err
@@ -207,7 +204,6 @@ func (fs Files) Extract(dir string) error {
 	return nil
 }
 
-// 托管文件为只读，删除前须先恢复写权限。
 func RemoveAll(dir string) error {
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && d.Type()&os.ModeSymlink == 0 {

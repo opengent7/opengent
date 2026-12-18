@@ -3,11 +3,9 @@ import type { components } from "@opengent/sdk";
 type Me = components["schemas"]["Me"];
 type Membership = components["schemas"]["TenantMembership"];
 
-/** 租户访问上下文；前端仅用于显隐，真正鉴权在后端。 */
 export type TenantAccess = {
   tenant: { id: string; slug: string; name: string; status: Membership["status"] };
   isSuperAdmin: boolean;
-  /** 租户角色；超级管理员以租户视图进入非成员租户时为 null。 */
   tenantRole: Membership["role"] | null;
   viaPlatform: boolean;
   managedProjectIds: readonly string[];
@@ -119,7 +117,6 @@ export function tenantAccess(
   };
 }
 
-/** 旧版服务端省略 manages_projects 时放行，交由进入租户后的访问上下文最终判定。 */
 export function membershipHasAdminAccess(m: Membership): boolean {
   return m.role !== "member" || m.manages_projects !== false;
 }

@@ -12,8 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// Daytona 按去协议仓库前缀匹配并隐藏密码，凭据轮换通过用户名变化识别并 PATCH。
-
 type registryEntry struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`

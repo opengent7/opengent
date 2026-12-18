@@ -25,12 +25,17 @@ export type BlockedRuntimeAction = TenantImageSwitches["blocked_runtime_action"]
 export type UpgradeWhenImageNotReady = TenantImageSwitches["upgrade_when_image_not_ready"];
 export type RevisionRollout = TenantImageSwitches["revision_rollout"];
 
-/** 在线验证频率，从宽松到严格（与服务端 verificationModeRank 一致）。 */
 export const VERIFICATION_MODES = [
   "never",
   "first_build_per_revision",
   "every_build",
 ] as const satisfies readonly VerificationMode[];
+
+const VERIFICATION_MODE_RANK: Record<VerificationMode, number> = {
+  never: 0,
+  first_build_per_revision: 1,
+  every_build: 2,
+};
 export const SECRET_SCAN_SCOPES = [
   "files_env_run",
   "files_only",
@@ -51,7 +56,7 @@ export const REVISION_ROLLOUTS = [
 export const GRACE_HOURS_RANGE = [1, 720] as const;
 
 export function verificationAllowed(mode: VerificationMode, floor: VerificationMode): boolean {
-  return VERIFICATION_MODES.indexOf(mode) >= VERIFICATION_MODES.indexOf(floor);
+  return VERIFICATION_MODE_RANK[mode] >= VERIFICATION_MODE_RANK[floor];
 }
 
 export function maxGraceHours(floor: ImagePolicySwitchFloor): number {
@@ -75,7 +80,6 @@ export function switchesOf(v: TenantImagePolicyView): TenantImageSwitches {
   };
 }
 
-/** 平台限制收紧后以收紧值为表单起点，避免保存被 INVALID_ARGUMENT 拒绝。 */
 export function clampSwitchesToFloor<T extends TenantImageSwitches>(
   s: T,
   floor: ImagePolicySwitchFloor,

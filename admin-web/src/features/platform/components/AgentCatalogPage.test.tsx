@@ -167,7 +167,6 @@ describe("AgentCatalogPage", () => {
     const user = userEvent.setup();
     renderWithQueryClient(<AgentCatalogPage onSelectAgent={onSelectAgent} />);
 
-    // Default tab is the first agent (Claude Code)
     expect(await screen.findByTestId("agent-tab-claude-code")).toBeVisible();
     expect(
       screen.getByText(
@@ -177,11 +176,9 @@ describe("AgentCatalogPage", () => {
         }),
       ),
     ).toBeVisible();
-    // Live resolution preview displays resolved versions and tenant breakdown
     expect(await screen.findByText("2.1.340")).toBeVisible();
     expect(screen.getByText("Acme")).toBeVisible();
 
-    // Switch to Qwen Code tab
     await user.click(screen.getByRole("tab", { name: /Qwen Code/ }));
     expect(onSelectAgent).toHaveBeenCalledWith("qwen-code");
     expect(await screen.findByTestId("agent-tab-qwen-code")).toBeVisible();
@@ -371,19 +368,16 @@ describe("AgentCatalogPage", () => {
     expect(input).toHaveValue("Claude Code");
     expect(saveBtn).toBeDisabled();
 
-    // Whitespace-only input is rejected.
     await user.clear(input);
     await user.type(input, "   ");
     expect(dialog.getByText(i18n.t("platform:agents.rename.invalid"))).toBeVisible();
     expect(saveBtn).toBeDisabled();
 
-    // >100 Unicode characters (including surrogate-pair emoji) is rejected.
     await user.clear(input);
     await user.type(input, "🚀".repeat(101));
     expect(dialog.getByText(i18n.t("platform:agents.rename.invalid"))).toBeVisible();
     expect(saveBtn).toBeDisabled();
 
-    // Valid trimmed input sends only { display_name }. First failure renders inline without error toast.
     await user.clear(input);
     await user.type(input, "  Claude Code Pro  ");
     expect(saveBtn).not.toBeDisabled();
@@ -396,7 +390,6 @@ describe("AgentCatalogPage", () => {
       body: { display_name: "Claude Code Pro" },
     });
 
-    // Retry succeeds and closes dialog.
     await user.click(saveBtn);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(updateAgent).toHaveBeenCalledTimes(2);
@@ -431,7 +424,6 @@ describe("AgentCatalogPage", () => {
     ).toBeVisible();
     expect(saveBtn).toBeDisabled();
 
-    // Switching auto_publish back to off disables the cooldown input and must unlock Save.
     await user.click(autoPublishSelect);
     await user.click(
       await screen.findByRole("option", {
@@ -491,7 +483,6 @@ describe("AgentCatalogPage", () => {
     await user.click(syncBtn);
     await waitFor(() => expect(syncSpy).toHaveBeenCalledWith({ path: { agent: "antigravity" } }));
 
-    // AddVersionDialog for Antigravity locks distribution to binary and accepts 128-char sha512.
     await user.click(
       within(agyTab).getByRole("button", { name: i18n.t("platform:agents.addVersion") }),
     );
@@ -532,7 +523,6 @@ describe("AgentCatalogPage", () => {
       }),
     );
 
-    // Cursor CLI has upstream_sync_supported=false -> sync controls stay disabled.
     await user.click(screen.getByRole("tab", { name: /Cursor CLI/ }));
     const cursorPolicy = await screen.findByTestId("agent-policy-cursor");
     expect(

@@ -6,9 +6,6 @@ import (
 	"strings"
 )
 
-// 镜像结构检查用于保证平台组件完整可运行，而非防恶意作者的硬边界（作者代码本就可以 root 运行）。
-
-// 基础镜像已有文件不可改删遮盖，但允许同目录下新增文件（如 npm -g）。
 var ImageProtectedRoots = []string{
 	"/opt/opengent", "/opt/t3", "/opt/code-server", "/usr/local/bin", "/usr/local/lib/node_modules",
 	"/usr/bin/tini", "/usr/bin/envd", "/etc/qwen-code", "/etc/t3code",
@@ -58,7 +55,6 @@ func imageProtectedAncestor(p string) bool {
 	return false
 }
 
-// 路径须为绝对路径，whiteout 已还原为被删目标路径。
 type ImageLayerEntry struct {
 	Path             string
 	Whiteout, Opaque bool
@@ -79,7 +75,7 @@ func CleanImagePath(name string) string {
 	return p
 }
 
-// BuildKit 新增子文件时会带入受保护父目录条目，类型/权限/属主不变即放行。
+// external: BuildKit emits ancestor directory entries when adding child files in a layer.
 func CheckImageLayerEntry(e ImageLayerEntry, base ImageBaseIndex) *ImageViolation {
 	p := e.Path
 	bad := func(msg string) *ImageViolation {
@@ -118,7 +114,6 @@ type ImageConfigView struct {
 	Healthcheck          string
 }
 
-// 重设 ENTRYPOINT 会清空继承的 CMD 故允许 built.Cmd 为空；规范变量走 profile.d 不改镜像 Env。
 func CheckImageConfig(base, built ImageConfigView) []ImageViolation {
 	var out []ImageViolation
 	add := func(field string) {
@@ -215,7 +210,6 @@ func accountLines(content string) map[string]string {
 	return out
 }
 
-// 规范化剥离 setuid/setgid（保留 sticky），与 SSH 展平一致且实例启用 no_new_privs。
 const imageSpecialBits = 0o6000
 
 const ImageCapabilityXattr = "security.capability"

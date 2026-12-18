@@ -53,10 +53,6 @@ import { useThemeStore } from "~/stores/theme";
 
 const GROUP_PREFIX = /^(page|tenant|theme|timezone|language|account)\s+/;
 
-/**
- * 双语命令面板匹配器：按空白拆词做严格子串交集匹配，避免 cmdk 默认模糊打分把
- * `"sso"` 误匹配到含 `s...o` 的无关条目（如 `dashboard` / `workspace`）。
- */
 function filterCommand(value: string, search: string, keywords?: string[]): number {
   const query = search.trim().toLowerCase();
   if (!query) return 1;

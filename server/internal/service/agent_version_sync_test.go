@@ -14,7 +14,6 @@ import (
 func TestSortCLIOverridesBySemverDesc(t *testing.T) {
 	t0 := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 	rows := []sqlc.RuntimeCliOverride{
-		// 2.1.300 added AFTER 2.1.337; semver ordering must place 2.1.337 first!
 		{ID: "clo_2", Driver: domain.ProviderDriverClaudeAgent, Version: "2.1.300", Status: domain.CLIOverrideStatusPublished, CreatedAt: pgtype.Timestamptz{Time: t0.Add(time.Hour), Valid: true}},
 		{ID: "clo_1", Driver: domain.ProviderDriverClaudeAgent, Version: "2.1.337", Status: domain.CLIOverrideStatusPublished, CreatedAt: pgtype.Timestamptz{Time: t0, Valid: true}},
 		{ID: "clo_3", Driver: domain.ProviderDriverCodex, Version: "0.174.0", Status: domain.CLIOverrideStatusBlocked, CreatedAt: pgtype.Timestamptz{Time: t0, Valid: true}},
@@ -28,7 +27,6 @@ func TestSortCLIOverridesBySemverDesc(t *testing.T) {
 
 	active := activeOverrideVersionByKey(rows)
 	assert.Equal(t, "2.1.337", active["claude-code"])
-	// Highest codex override is blocked -> must NOT resurrect older 0.162.1 (D-131 Y4).
 	_, hasCodex := active["codex"]
 	assert.False(t, hasCodex)
 }
@@ -98,7 +96,6 @@ func TestTenantAgentViewUsesSemverRangeAndImageFallback(t *testing.T) {
 	assert.Equal(t, ">=2.1.300 <3.0.0", view.PlatformRange)
 	assert.Equal(t, "2.1.300", view.ImageVersion)
 
-	// Narrowing tenant range to =2.1.300 resolves directly to image CLI (no install needed).
 	narrow, err := tenantAgentView(a, sqlc.TenantAgent{
 		Enabled:      true,
 		Channel:      "stable",

@@ -270,7 +270,6 @@ func TestModelProxyPreservesMCPQuerySemicolonsAndEscapedPaths(t *testing.T) {
 		t.Fatalf("credential endpoint saw %+v, want path=%q query=%q auth=%q", s, wantPath, wantQuery, "")
 	}
 
-	// /m/gemini accepts X-Goog-Api-Key and ?key= placeholder auth and strips both before forwarding.
 	for _, tc := range []struct {
 		name      string
 		target    string

@@ -1,4 +1,3 @@
-// 零 I/O、零正则（防 ReDoS），按 (priority ASC, id ASC) 单趟纯内存评估，绝不记录或持久化正文。
 package policy
 
 import (
@@ -44,9 +43,7 @@ type MatchedPolicy struct {
 }
 
 type Result struct {
-	// 全部命中策略（含 audit_only 及被 deny 短路的规则），供模拟器展示。
-	Matched []MatchedPolicy
-	// 仅含实际生效的 enforce 策略与贡献动作（被 deny 清除的不计入），供指标与日志使用。
+	Matched                []MatchedPolicy
 	Enforced               []MatchedPolicy
 	SkippedContentPolicies int
 	Denied                 bool
@@ -124,7 +121,6 @@ func AnyEnforcedNeedsRegexFor(policies []domain.ModelGatewayPolicy, callerKind, 
 	return false
 }
 
-// 按静态范围收敛，避免无关内容策略误伤 Responses continuation。
 func AnyEnforcedNeedsContentFor(policies []domain.ModelGatewayPolicy, callerKind, projectID, routeGroupID, modelSlug, protocol string) bool {
 	for _, p := range policies {
 		if p.Enabled && p.Mode == domain.PolicyModeEnforce && p.Conditions.RequiresContentInspection() &&
@@ -170,7 +166,6 @@ func comparePolicyOrder(a, b domain.ModelGatewayPolicy) int {
 	return strings.Compare(a.ID, b.ID)
 }
 
-// 合并语义（仅 mode=enforce）：deny 立即短路；cap_max_tokens 取最小；set_reasoning_effort / prefer_provider_ids 首条胜出；require_pii_redaction 逻辑或。
 func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 	if len(policies) == 0 {
 		return Result{}
@@ -369,7 +364,6 @@ const (
 	fieldExceedsCap
 )
 
-// 单趟 O(n) 零大数分配解析 RFC 8259 数值，免疫 big.Rat O(n^2) CPU 放大；非法/非数字返回 fieldNonNumber 原样保留。
 func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -424,7 +418,6 @@ func classifyTokenField(raw []byte, capTokens int) tokenFieldState {
 			i++
 		}
 		expStart := i
-		// 远超 128 MiB 请求体且乘 10 远小于 MaxInt64，防止 int64 指数溢出回绕。
 		const maxAbsExp int64 = 1_000_000_000_000
 		for i < n && trimmed[i] >= '0' && trimmed[i] <= '9' {
 			d := int64(trimmed[i] - '0')
@@ -549,7 +542,6 @@ type foldedFieldInfo struct {
 	needsCanonRaw   []byte
 }
 
-// 汇总全部 EqualFold 别名与重复键，防止后置 null 覆盖或解析器差异绕过封顶。
 func analyzeFoldedField(obj wire.TopLevelObject, target string, capTokens int) foldedFieldInfo {
 	var info foldedFieldInfo
 	info.exactLastState = fieldAbsent
@@ -592,7 +584,6 @@ func analyzeFoldedField(obj wire.TopLevelObject, target string, capTokens int) f
 		info.effectiveState = fieldNonPositive
 		info.needsRewriteCap = true
 	case info.anyNonNumber:
-		// 非数字值（如字符串 "999999"）可能被宽松上游强转为整数绕过封顶，fail-closed 一律改写为 cap。
 		info.effectiveState = fieldNonNumber
 		info.needsRewriteCap = true
 	case info.hasExact && info.exactLastState == fieldNull:
@@ -630,7 +621,6 @@ func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObje
 	return wire.ParseTopLevelObject(body)
 }
 
-// 绝不抬高已有合法上限，非法非数字（含数字字符串）亦 fail-closed 覆写为 capTokens；Chat 保留显式 null 兄弟不双设；Anthropic 联动调整 thinking.budget_tokens。
 func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool) {
 	if capTokens <= 0 || len(body) == 0 {
 		return body, false
@@ -733,7 +723,7 @@ func CapMaxTokens(proto wire.Protocol, body []byte, capTokens int) ([]byte, bool
 
 const anthropicMinThinkingBudget = 1024
 
-// Anthropic 要求 max_tokens > thinking.budget_tokens >= 1024，不满足则移除 thinking。
+// external: Anthropic requires max_tokens > thinking.budget_tokens >= 1024.
 func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wire.SpliceOp) []wire.SpliceOp {
 	var rewrittenRaw []byte
 	rewrittenOpIdx := -1
@@ -792,7 +782,6 @@ func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wi
 			ops = append(ops, wire.SpliceOp{Kind: wire.SpliceReplaceIndex, Index: idx, Key: "thinking", RawValue: encoded})
 		}
 	}
-	// If a folded alias was rewritten to canonical "thinking", ensure no duplicate exact "thinking" remains.
 	if rewrittenOpIdx >= 0 && rewrittenRaw != nil {
 		targetIdx := ops[rewrittenOpIdx].Index
 		for idx := range obj.Fields {
@@ -804,7 +793,6 @@ func appendAnthropicThinkingOps(obj wire.TopLevelObject, capTokens int, ops []wi
 	return ops
 }
 
-// 重排时严格保留 RoomySplit 上下文窗口分区与健康/冷却分区（不把过小或冷却候选提至前面）。
 func PreferProviders(cands []route.Candidate, preferredProviderIDs []string, reqTokens int64, isResting func(route.Candidate) bool) []route.Candidate {
 	if len(cands) <= 1 || len(preferredProviderIDs) == 0 {
 		return cands

@@ -181,7 +181,6 @@ func TestAgentPackageSettingsAndDelivery(t *testing.T) {
 	}
 }
 
-// 临时弃用共享目录中的发布版本并在 Cleanup 恢复（测试间串行共享数据库）。
 func hidePublishedAgentVersions(t *testing.T, agentKey string) func() {
 	t.Helper()
 	ctx := context.Background()
@@ -228,6 +227,8 @@ func TestAgentPackagesInstanceFlow(t *testing.T) {
 	}
 	put("package")
 	t.Cleanup(func() { put("image") })
+	hidePublishedAgentVersions(t, "claude-code")
+	hidePublishedAgentVersions(t, "codex")
 
 	r := c.do(http.MethodPost, "/runtimes", map[string]any{
 		"version": "test-" + ids.New(ids.RuntimeVersion)[4:16], "image": fakeDigestImage(), "t3_version": "test", "features": []string{"agent-packages"},

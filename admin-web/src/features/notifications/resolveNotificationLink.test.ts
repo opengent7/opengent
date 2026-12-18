@@ -162,7 +162,6 @@ describe("resolveNotificationLink", () => {
         nonAdmin,
       ),
     ).toBeNull();
-    // Project admins with custom_images.view retain access to build & image detail links.
     expect(
       resolveNotificationLink(
         make({
@@ -177,7 +176,6 @@ describe("resolveNotificationLink", () => {
       to: "/t/$tenantSlug/config/custom-images/builds/$buildId",
       params: { tenantSlug: "acme", buildId: "bld_1" },
     });
-    // Break-glass approval page remains accessible to instance owners regardless of tenant role.
     expect(
       resolveNotificationLink(
         make({

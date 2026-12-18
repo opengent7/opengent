@@ -45,7 +45,6 @@ type SystemStatusView struct {
 	CheckedAt time.Time
 }
 
-// 租户隔离约束：仅返回 platform 汇总项及本租户相关状态，不在租户区暴露底层基础设施明细。
 type SystemStatusService struct {
 	db      DBPinger
 	queue   QueueChecker

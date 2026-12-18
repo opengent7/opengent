@@ -19,7 +19,6 @@ import (
 
 var reRFC8259Number = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$`)
 
-// Exact rational reference oracle for classifyTokenField over RFC 8259 numbers with bounded exponents.
 func oracleClassifyTokenField(raw []byte, capTokens int) tokenFieldState {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -42,12 +41,9 @@ func oracleClassifyTokenField(raw []byte, capTokens int) tokenFieldState {
 	return fieldWithinCap
 }
 
-// Differential proof: classifyTokenField matches exact math/big.Rat semantics on boundary mantissas,
-// exponents, multi-precision tails (>20 significant digits), and non-RFC-8259 tokens.
 func TestInvariantClassifyTokenFieldDifferentialBigRat(t *testing.T) {
 	caps := []int{1, 2, 9, 10, 99, 100, 128, 512, 1024, 999999, 2147483647, math.MaxInt}
 
-	// Deterministic boundary suite around every cap value.
 	for _, capVal := range caps {
 		capStr := strconv.Itoa(capVal)
 		samples := []string{
@@ -77,7 +73,6 @@ func TestInvariantClassifyTokenFieldDifferentialBigRat(t *testing.T) {
 			capStr + "0000000000000000000001e-22",
 			"0." + strings.Repeat("0", 25) + capStr + fmt.Sprintf("e+%d", 25+len(capStr)),
 			"0." + strings.Repeat("0", 25) + capStr + "1" + fmt.Sprintf("e+%d", 25+len(capStr)),
-			// Non-RFC-8259 rejections.
 			"+" + capStr,
 			"01",
 			"-01",
@@ -109,7 +104,6 @@ func TestInvariantClassifyTokenFieldDifferentialBigRat(t *testing.T) {
 			next := strconv.Itoa(capVal + 1)
 			samples = append(samples, next, next+".0", next+"e0")
 		} else {
-			// MaxInt + 1 in decimal (9223372036854775808 on 64-bit).
 			nextBig := new(big.Int).Add(big.NewInt(int64(capVal)), big.NewInt(1))
 			samples = append(samples, nextBig.String(), nextBig.String()+".0")
 		}
@@ -123,7 +117,6 @@ func TestInvariantClassifyTokenFieldDifferentialBigRat(t *testing.T) {
 		}
 	}
 
-	// Huge saturating exponents beyond big.Rat practical precision (checked analytically).
 	for _, tc := range []struct {
 		raw  string
 		want tokenFieldState
@@ -140,7 +133,6 @@ func TestInvariantClassifyTokenFieldDifferentialBigRat(t *testing.T) {
 		}
 	}
 
-	// Seeded differential fuzzing: 3,000 random valid RFC 8259 numbers with 1..35 digits and exponents -40..+40.
 	rng := rand.New(rand.NewPCG(20261207, 1337)) //nolint:gosec // deterministic PRNG for differential proof
 	const digits = "0123456789"
 	for i := range 3000 {
@@ -186,11 +178,6 @@ func TestInvariantClassifyTokenFieldDifferentialBigRat(t *testing.T) {
 	}
 }
 
-// Algebraic proof of Evaluate:
-// 1. Permutation invariance across all 5! = 120 permutations and random shuffles with tied priorities.
-// 2. Deny-overrides clears all non-deny enforced actions and keeps only the earliest winning deny rule.
-// 3. audit_only non-interference: adding arbitrary audit_only policies never alters any enforcement outcome.
-// 4. Non-deny merge laws: CapMaxTokens = min, SetReasoningEffort / PreferProviderIDs = first wins, RequirePIIRedaction = OR.
 func TestInvariantPolicyEvaluationAlgebra(t *testing.T) {
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 	in := Input{
@@ -233,7 +220,6 @@ func TestInvariantPolicyEvaluationAlgebra(t *testing.T) {
 		}
 		want := Evaluate(base, in)
 
-		// Exhaustive Heap's algorithm over all 120 permutations.
 		work := slices.Clone(base)
 		c := make([]int, len(work))
 		checked := 1
@@ -297,7 +283,6 @@ func TestInvariantPolicyEvaluationAlgebra(t *testing.T) {
 					Actions: domain.ModelGatewayPolicyActions{Deny: true},
 				},
 			}
-			// Ensure deterministic winner by ID on equal priority: "pol_deny_later" < "pol_deny_win" lexicographically!
 			wantDenyID := "pol_deny_later"
 			rng.Shuffle(len(policies), func(i, j int) { policies[i], policies[j] = policies[j], policies[i] })
 
@@ -367,7 +352,6 @@ func TestInvariantPolicyEvaluationAlgebra(t *testing.T) {
 			rBase := Evaluate(base, in)
 			rComb := Evaluate(combined, in)
 
-			// Enforcement outcome must be strictly identical despite arbitrary audit_only rules.
 			if rBase.Denied != rComb.Denied ||
 				rBase.DeniedByPolicyID != rComb.DeniedByPolicyID ||
 				rBase.DeniedByPolicyName != rComb.DeniedByPolicyName ||
@@ -379,7 +363,6 @@ func TestInvariantPolicyEvaluationAlgebra(t *testing.T) {
 				t.Fatalf("trial %d: audit_only interfered with enforcement:\n base: %+v\n comb: %+v", trial, rBase, rComb)
 			}
 
-			// When not denied, verify exact merge laws and single-winner CapMaxTokens attribution in Enforced.
 			if !rBase.Denied {
 				sorted := make([]domain.ModelGatewayPolicy, 0, len(base))
 				for _, p := range base {

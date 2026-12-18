@@ -28,8 +28,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 真实 New API v1.0.0-rc.44 冒烟（默认跳过）：关闭 DEBUG/ERROR_LOG_ENABLED 且 --log-dir=，设
-// OPENGENT_NEWAPI_SMOKE_URL 与 OPENGENT_NEWAPI_SMOKE_CONTAINER，运行 go test -tags=integration -run RealNewAPI。
 func TestRealNewAPISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_SMOKE_URL")
 	if raw == "" {
@@ -37,7 +35,7 @@ func TestRealNewAPISmoke(t *testing.T) {
 	}
 	listen := envOr("OPENGENT_NEWAPI_SMOKE_UPSTREAM", "0.0.0.0:18432")
 	upstreamURL := envOr("OPENGENT_NEWAPI_SMOKE_UPSTREAM_URL", "http://host.docker.internal:18432")
-	const upstreamKey = "sk-upstreamSMOKEFAKE" // no "-": the fake upstream is a New API too
+	const upstreamKey = "sk-upstreamSMOKEFAKE"
 	upstream := newapitest.New(t, newapitest.Options{Tokens: []string{upstreamKey}, Models: []string{"upstream-claude", "upstream-gpt"}, Addr: listen})
 	base, err := url.Parse(raw)
 	if err != nil {

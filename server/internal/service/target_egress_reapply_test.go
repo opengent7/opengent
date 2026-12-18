@@ -47,7 +47,6 @@ func TestTargetServiceReapplyRespectsTargetHostingCapability(t *testing.T) {
 
 	insts := []sqlc.AgentInstance{{ID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", Name: "dev", State: "running"}}
 
-	// Self-hosted E2B must report top-level Supported=false without invoking the driver or decrypting credentials.
 	selfHostedCfg := sqlc.TargetSandboxConfig{
 		TenantID:   "tnt_1",
 		TargetID:   "tgt_self",
@@ -66,7 +65,6 @@ func TestTargetServiceReapplyRespectsTargetHostingCapability(t *testing.T) {
 		t.Fatalf("unexpected self-hosted E2B result: %+v", view.Results)
 	}
 
-	// SaaS E2B reports Supported=true and applies cleanly.
 	encKey, err := box.Seal([]byte("e2b-live-key"), sandboxCredentialPurpose("tnt_1", "tgt_saas"))
 	if err != nil {
 		t.Fatal(err)

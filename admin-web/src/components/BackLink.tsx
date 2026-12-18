@@ -21,10 +21,6 @@ type BackLinkProps = {
   className?: string;
 };
 
-/**
- * 详情页返回列表链接：默认复用用户离开该列表页时保留的筛选 / 分页 query，
- * 避免查看单条详情后返回丢失筛选条件。
- */
 export function BackLink({ to, params, search, children, className }: BackLinkProps) {
   const resolved = resolvePath(to, params).replace(/\/$/, "") || "/";
   const savedSearchStr = useShellStore((s) => s.listSearchByPath[resolved]);

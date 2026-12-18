@@ -31,7 +31,6 @@ func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
 	root := filepath.Join(t.TempDir(), ".opengent", "cli")
 	inst := &ACPInstaller{Root: root, HTTP: srv.Client()}
 
-	// 1. Install v1 override.
 	v1 := ACPInstall{
 		Key:     "claude-code",
 		Version: "2.1.305",
@@ -46,13 +45,11 @@ func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
 		t.Fatalf("expected installed entry: %v", err)
 	}
 
-	// 2. Second sync with same version hits cache.
 	res = inst.SyncAll(context.Background(), []ACPInstall{v1}, true)
 	if len(res) != 1 || !res[0].OK || !res[0].Cached {
 		t.Fatalf("cached sync = %+v, want OK cached=true", res)
 	}
 
-	// 3. Upgrade to v2 fails transiently -> keep working v1 intact while reporting failure (Y2).
 	v2Bad := ACPInstall{
 		Key:     "claude-code",
 		Version: "2.1.306",
@@ -67,7 +64,6 @@ func TestCLIInstallerSyncPrunesRemovedAndFailedUpgrades(t *testing.T) {
 		t.Fatalf("working v1 must be preserved after transient upgrade failure, got current=%q err=%v", cur, err)
 	}
 
-	// 4. Sync empty desired list (override deleted/blocked) -> prunes directory cleanly.
 	res = inst.SyncAll(context.Background(), nil, true)
 	if len(res) != 0 {
 		t.Fatalf("empty sync results = %+v", res)
@@ -112,7 +108,6 @@ func TestListInstalledCLIOverrides(t *testing.T) {
 	if got := ListInstalledCLIOverrides(home); len(got) != 0 {
 		t.Fatalf("empty home overrides = %v, want empty", got)
 	}
-	// Valid executable entry for codex.
 	codexDir := filepath.Join(home, filepath.FromSlash(CLIRoot), "codex", "current")
 	if err := os.MkdirAll(codexDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -120,7 +115,6 @@ func TestListInstalledCLIOverrides(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(codexDir, acpEntry), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // test executable CLI override entry
 		t.Fatal(err)
 	}
-	// Non-executable entry for claude-code must be ignored.
 	claudeDir := filepath.Join(home, filepath.FromSlash(CLIRoot), "claude-code", "current")
 	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
 		t.Fatal(err)

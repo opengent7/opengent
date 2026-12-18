@@ -69,7 +69,6 @@ func loadView(ctx context.Context, q *sqlc.Queries, tenantID string) (*TenantVie
 	return newTenantView(t, plan)
 }
 
-// 非有效成员（且非超管）返回 NOT_FOUND；停用后仅超管可进，删除宽限期内仅租户管理员可进以撤销删除。
 func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref string) (tenant.Scope, error) {
 	scope := store.Scope{UserID: id.UserID}
 	if id.IsSuperAdmin {
@@ -108,7 +107,6 @@ func (s *TenantService) Resolve(ctx context.Context, id auth.Identity, ref strin
 		return tenant.Scope{}, errs.NotFound("tenant")
 	}
 	if id.IsServiceAccount() {
-		// Stale memberships from old invitations must not expand a service account's immutable owning tenant.
 		err := s.store.WithScope(ctx, store.Scope{TenantID: t.ID, UserID: id.UserID}, func(q *sqlc.Queries) error {
 			_, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: t.ID, ID: id.UserID})
 			return err
@@ -434,7 +432,6 @@ func (s *TenantService) Create(ctx context.Context, in CreateTenantInput) (*Crea
 	if adminName, err = domain.NormalizeName(adminName); err != nil {
 		return nil, invalidArgument("admin.name", err)
 	}
-	// 初始密码在事务外生成与哈希，避免 Argon2 计算期间持有事务；账号已存在时不使用。
 	password, err := randomPassword()
 	if err != nil {
 		return nil, fmt.Errorf("generate tenant admin initial password: %w", err)

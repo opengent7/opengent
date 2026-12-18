@@ -35,8 +35,6 @@ const (
 	defaultDurableLeaseCacheMax = 10000
 )
 
-// EphemeralInstanceInput is the internal constructor input used strictly by
-// RuntimeVerification and AgentEval (never exposed on the public Create Instance API).
 type EphemeralInstanceInput struct {
 	TenantID         string
 	ProjectID        string
@@ -54,8 +52,6 @@ type EphemeralInstanceInput struct {
 	ForkSnapshotID   string
 }
 
-// CreateEphemeralInTx creates a data_class='ephemeral' instance and its immutable lease
-// atomically within the caller's database transaction (D-144).
 func (s *InstanceService) CreateEphemeralInTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -117,12 +113,6 @@ func (s *InstanceService) CreateEphemeralInTx(
 	return out, nil
 }
 
-// ReleaseEphemeralInTx force-deletes an ephemeral instance owned by an internal workflow
-// (RuntimeVerification / AgentEval) inside the caller's transaction. It refuses anything whose
-// immutable lease does not match (ownerKind, ownerRefID), so it can never touch durable,
-// member-private instances. It returns released=false without error when the instance is already
-// deleting/purged, gone, or busy with another operation (the EphemeralLeaseSweeper reclaims it
-// after max_lifetime).
 func (s *InstanceService) ReleaseEphemeralInTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -162,23 +152,17 @@ func (s *InstanceService) ReleaseEphemeralInTx(
 	return true, nil
 }
 
-// EphemeralCleanupProvider abstracts provider compute/volume deletion and positive
-// absence verification required by D-144 before marking an ephemeral lease purged.
 type EphemeralCleanupProvider interface {
 	Delete(ctx context.Context, r provider.DeleteRequest) error
 	VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error)
 }
 
-// EphemeralLeaseSweeper enforces hard max_lifetime and crash-safe two-phase cleanup
-// of ephemeral instances (D-144).
 type EphemeralLeaseSweeper struct {
-	store       Store
-	audit       *audit.Recorder
-	providerFor func(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider
-	logger      *slog.Logger
-	maxAttempts int32
-	// testHookBeforePurgeCommit is an internal fault-injection hook invoked after Provider
-	// Delete + Absence verification and immediately before committing state='purged'.
+	store                     Store
+	audit                     *audit.Recorder
+	providerFor               func(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider
+	logger                    *slog.Logger
+	maxAttempts               int32
 	testHookBeforePurgeCommit func(lease sqlc.EphemeralInstanceLease) error
 }
 
@@ -229,13 +213,6 @@ func (s *EphemeralLeaseSweeper) Sweep(ctx context.Context, now time.Time) error 
 	return firstErr
 }
 
-// ReclaimLease executes the D-144 crash-safe ephemeral purge protocol:
-//  1. Commit state='deleting' + provider_handle + delete_requested_at BEFORE any Provider Delete call.
-//  2. Call Provider Delete.
-//  3. Require positive proof of absence (VerifyEphemeralAbsent == true); Delete returning nil alone
-//     is never treated as proof of purge.
-//  4. Commit state='purged' with purge_verified_at=now() only after absence is confirmed, or transition
-//     to cleanup_required (retaining quota) once attempts reach maxAttempts.
 func (s *EphemeralLeaseSweeper) ReclaimLease(
 	ctx context.Context,
 	tenantID, instanceID, providerHandle string,
@@ -245,7 +222,6 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		lease sqlc.EphemeralInstanceLease
 		inst  sqlc.AgentInstance
 	)
-	// Phase 1: Write deleting intent FIRST before contacting Provider.
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var qerr error
 		inst, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
@@ -290,7 +266,6 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		DataClass: inst.DataClass,
 	}
 
-	// Phase 2: Invoke Provider Delete (idempotent across retries).
 	attemptID := fmt.Sprintf("op_epl_%s.%d", lease.ID, lease.DeleteAttempts)
 	delErr := p.Delete(ctx, provider.DeleteRequest{
 		AttemptID: attemptID,
@@ -300,7 +275,6 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		return s.handleFailure(ctx, scope, lease, delErr)
 	}
 
-	// Phase 3: Positive proof of absence — Delete returning nil is NOT enough by itself.
 	absent, verifyErr := p.VerifyEphemeralAbsent(ctx, ref, lease.ProviderHandle)
 	if verifyErr != nil {
 		return s.handleFailure(ctx, scope, lease, fmt.Errorf("verify ephemeral absence: %w", verifyErr))
@@ -315,7 +289,6 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		}
 	}
 
-	// Phase 4: Commit purged state with purge_verified_at=now() (enforced by DB CHECK constraint).
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var qerr error
 		lease, qerr = q.MarkEphemeralLeasePurged(ctx, sqlc.MarkEphemeralLeasePurgedParams{
@@ -390,7 +363,6 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 	if lease.DeleteAttempts < s.maxAttempts {
 		return lease, safeCause
 	}
-	// Bounded retry limit reached: mark cleanup_required and retain instance + quota (never fake-release).
 	var updated sqlc.EphemeralInstanceLease
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var qerr error
@@ -472,7 +444,6 @@ type durableLeaseKey struct {
 	instanceID string
 }
 
-// EphemeralLeaseCacheStats exposes observability counters for DBEphemeralLeaseResolver.
 type EphemeralLeaseCacheStats struct {
 	DurableHits          uint64
 	DurableMisses        uint64
@@ -481,17 +452,6 @@ type EphemeralLeaseCacheStats struct {
 	CachedDurableEntries int
 }
 
-// DBEphemeralLeaseResolver implements gateway.EphemeralLeaseResolver backed by PostgreSQL RLS-enforced
-// ephemeral_instance_leases + eval_trials + plugin_eval_approvals (D-144 M2/M3/M4).
-//
-// Caching invariant:
-//   - ONLY immutable durable negative results (pgx.ErrNoRows, i.e., data_class='durable', enforced immutable
-//     by the prevent_agent_instance_data_class_update DB trigger) are cached in a bounded TTL map, eliminating
-//     per-request DB queries for steady-state durable /m/ traffic (0 allocs on hit).
-//   - Ephemeral bindings (runtime_verification & agent_eval) are NEVER cached so #31 approval revocation,
-//     D-142/D-144 capture toggles/epochs, and replay session fixture pinning take effect immediately with
-//     zero stale window.
-//   - Transient DB errors are NEVER cached (Gateway fails closed).
 type DBEphemeralLeaseResolver struct {
 	store      Store
 	lookupFn   func(ctx context.Context, tenantID, instanceID string) (*gateway.EphemeralLeaseBinding, error)
@@ -522,8 +482,6 @@ func NewDBEphemeralLeaseResolver(st Store) *DBEphemeralLeaseResolver {
 	return r
 }
 
-// WithDurableCache configures the immutable-durable negative cache TTL and entry cap.
-// Setting ttl <= 0 or maxEntries <= 0 disables caching (every request queries PostgreSQL).
 func (r *DBEphemeralLeaseResolver) WithDurableCache(ttl time.Duration, maxEntries int) *DBEphemeralLeaseResolver {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -537,7 +495,6 @@ func (r *DBEphemeralLeaseResolver) WithDurableCache(ttl time.Duration, maxEntrie
 	return r
 }
 
-// WithClock overrides the clock used for TTL calculations (intended for deterministic tests).
 func (r *DBEphemeralLeaseResolver) WithClock(now func() time.Time) *DBEphemeralLeaseResolver {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -549,7 +506,6 @@ func (r *DBEphemeralLeaseResolver) WithClock(now func() time.Time) *DBEphemeralL
 	return r
 }
 
-// CacheStats returns a snapshot of cache counters and live entry count.
 func (r *DBEphemeralLeaseResolver) CacheStats() EphemeralLeaseCacheStats {
 	r.mu.RLock()
 	entries := len(r.durable)
@@ -583,8 +539,6 @@ func (r *DBEphemeralLeaseResolver) ResolveEphemeralLease(ctx context.Context, te
 		r.putDurableCache(key, r.clockNow())
 		return nil, nil
 	}
-	// Never cache ephemeral leases: #31 revocation, D-142/D-144 capture toggles, and RV fixture pins
-	// must be observed immediately on every /m/ request.
 	r.ephemeralLive.Add(1)
 	r.deleteDurableCache(key)
 	return b, nil

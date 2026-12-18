@@ -19,9 +19,7 @@ import (
 const OptionSessionCap = domain.SandboxOptionSessionCap
 
 var (
-	// ErrSandboxMissing 在禁止补建空沙箱时列表未查到实例沙箱返回。
-	ErrSandboxMissing = e2bwire.ErrSandboxMissing
-	// ErrPauseSupersededRun 在已发 /pause 后观测到更新的 startedAt 时返回。
+	ErrSandboxMissing     = e2bwire.ErrSandboxMissing
 	ErrPauseSupersededRun = e2bwire.ErrPauseSupersededRun
 )
 
@@ -98,7 +96,7 @@ func (d *Driver) policyPlatform(policy *provider.NativeEgress, env map[string]st
 	return sandbox.PlatformAddrs(env, d.Allow)
 }
 
-// E2B PUT 整体替换网络策略，省略字段会被清除（仅列域名时默认放行 8.8.8.8）。
+// external: E2B PUT replaces the entire network policy and auto-allows 8.8.8.8 whenever domains are listed.
 func (d *Driver) updateNetwork(ctx context.Context, t sandbox.Target, sandboxID string, allow []string, policy *provider.NativeEgress) error {
 	if err := d.wire().Do(ctx, t, http.MethodPut, "/sandboxes/"+url.PathEscape(sandboxID)+"/network", e2bwire.Network(allow, policy), nil); err != nil {
 		return fmt.Errorf("e2b: update the network of sandbox %s: %w", sandboxID, err)
@@ -151,7 +149,6 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	var sess e2bwire.Session
 	var eg e2bwire.PlatformEgress
 	if s != nil {
-		// tunnel 恢复不重发规则（/etc/hosts 补写失败不阻断）；platform 须先于 og-init 替换策略且失败即中止。
 		sess, err = w.Connect(ctx, t, s.SandboxID)
 		if err != nil {
 			return err

@@ -35,7 +35,6 @@ func NewSecretService(s Store, rec *audit.Recorder, box *secret.Box) *SecretServ
 
 func (s *SecretService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
-// 信封加密用途绑定：aad_version=0 绑定租户与密钥 ID；aad_version=1 额外绑定授权目标集合（D-150）。
 func secretPurpose(tenantID, id string) string { return "secret:" + tenantID + ":" + id }
 
 func secretPurposeBound(tenantID, id, boundDest string) string {
@@ -107,7 +106,6 @@ func (s *SecretService) access(ctx context.Context, q *sqlc.Queries, tenantID st
 
 func (a secretAccess) visible(s sqlc.Secret) bool {
 	if !domain.SecretSelectable(s.Purpose) {
-		// 模型网关用途密钥仅由模型网关接口维护，普通密钥接口一律隐藏。
 		return false
 	}
 	switch s.Scope {
@@ -187,7 +185,6 @@ func (a secretAccess) visibleWithGateway(s sqlc.Secret, gwSecrets map[string]boo
 	if !gwSecrets[s.ID] {
 		return true
 	}
-	// Gateway MCP 专用密钥仅对对应层级管理员可见，普通成员及跨级项目管理员不可发现。
 	if a.tenantAdmin {
 		return true
 	}
@@ -488,7 +485,6 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			if err != nil {
 				return err
 			}
-			// 撤销放行后，已有的密钥仍可以修改名称与描述（变量名不变），只是不能再绑定与注入。
 			allowedT3 = set.BindableT3CodeEnvNames
 			if spec.EnvName == cur.EnvName {
 				allowedT3 = append(allowedT3, cur.EnvName)
@@ -610,7 +606,6 @@ type SecretBinding struct {
 	Usable bool
 }
 
-// 仅实例所有者可管理密钥：管理员非所有者返回 403，其他不可见返回 404。
 func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
 	if err != nil {
@@ -707,7 +702,6 @@ func (s *SecretService) SetBindings(ctx context.Context, instanceID string, secr
 	return out, nil
 }
 
-// 不可用/不存在统一 INVALID_ARGUMENT 防泄露；allowPersonal=false 防服务账号越权绑定成员个人密钥；托管模型禁绑受保护环境变量。
 func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, secretIDs []string, allowPersonal bool) error {
 	ids := slices.Clone(secretIDs)
 	slices.Sort(ids)
@@ -803,7 +797,6 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		// 平台撤销 T3CODE_ 放行后直接跳过，既不注入环境变量也不写密钥文件。
 		if !ok || (r.Type == domain.SecretTypeEnv && domain.ReservedT3EnvName(r.EnvName, allowedT3)) {
 			skipped = append(skipped, r.ID)
 			continue

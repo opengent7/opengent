@@ -436,7 +436,7 @@ func TestRebuildUnavailableChecksRunningQuota(t *testing.T) {
 				return funcRow{scan: func(dest ...any) error { *dest[0].(*[]byte) = []byte(`{}`); return nil }}
 			case strings.Contains(query, "-- name: InstanceUsage "):
 				return funcRow{scan: func(dest ...any) error {
-					*dest[11].(*int64) = 1 // already at running_instances limit=1
+					*dest[11].(*int64) = 1
 					return nil
 				}}
 			case strings.Contains(query, "-- name: SnapshotUsage "):
@@ -458,7 +458,6 @@ func TestRebuildUnavailableChecksRunningQuota(t *testing.T) {
 	}
 }
 
-// 回归验证 AUTHZ-03：管理员既不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时将其转给其他受控账号。
 func TestTransferRejectsActiveOwnerAndSelfTransfer(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	const gib = int64(1) << 30

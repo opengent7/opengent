@@ -19,7 +19,6 @@ var podFailureReasons = map[string]bool{
 
 const DefaultScheduleTimeout = 10 * time.Minute
 
-// 控制面与隧道按此前缀识别调度等待/超时，变更会破坏兼容。
 const (
 	MessageWaitingForScheduling = provider.DetailWaitingForScheduling
 	MessageUnschedulable        = "unschedulable: "
@@ -29,7 +28,6 @@ func (r Result) Unschedulable() bool {
 	return r.Phase == v1alpha1.PhaseFailed && strings.HasPrefix(r.Message, MessageUnschedulable)
 }
 
-// Running 要求 Pod 就绪且属于当前模板 revision，防止模板更新期间误将旧 Pod 就绪当作本次结果。
 func observePhase(spec v1alpha1.AgentInstanceSpec, sts *appsv1.StatefulSet, pod *corev1.Pod, now time.Time, scheduleTimeout time.Duration) (phase, message string) {
 	if sts == nil {
 		return v1alpha1.PhasePending, "creating resources"
@@ -52,7 +50,6 @@ func observePhase(spec v1alpha1.AgentInstanceSpec, sts *appsv1.StatefulSet, pod 
 	return observePodStatus(pod, now, scheduleTimeout)
 }
 
-// observeEphemeralPhase 观察无 StatefulSet 的轻量临时实例裸 Pod 阶段。
 func observeEphemeralPhase(spec v1alpha1.AgentInstanceSpec, wantSpecHash string, pod *corev1.Pod, now time.Time, scheduleTimeout time.Duration) (phase, message string) {
 	if !spec.Running {
 		if pod == nil {

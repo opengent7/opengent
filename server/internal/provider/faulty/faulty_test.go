@@ -36,7 +36,6 @@ func TestFaultyWrapperDropDuplicateDelayErrorAndReorder(t *testing.T) {
 	w := New(inner, clk, 42)
 	ctx := context.Background()
 
-	// 1. Drop Ensure
 	w.AddRule(Rule{Op: OpEnsure, Action: ActionDrop, Remaining: 1})
 	if err := w.Ensure(ctx, provider.EnsureRequest{AttemptID: "op_1.1", Instance: provider.Instance{ID: "ins_1"}, FenceSeq: 1}); err != nil {
 		t.Fatal(err)
@@ -45,7 +44,6 @@ func TestFaultyWrapperDropDuplicateDelayErrorAndReorder(t *testing.T) {
 		t.Fatalf("dropped Ensure invoked inner %d times", inner.ensures)
 	}
 
-	// 2. Duplicate Stop
 	w.AddRule(Rule{Op: OpStop, Action: ActionDuplicate, Remaining: 1})
 	if err := w.Stop(ctx, provider.StopRequest{AttemptID: "op_2.1", Instance: provider.Instance{ID: "ins_1"}, FenceSeq: 2}); err != nil {
 		t.Fatal(err)
@@ -54,7 +52,6 @@ func TestFaultyWrapperDropDuplicateDelayErrorAndReorder(t *testing.T) {
 		t.Fatalf("duplicated Stop invoked inner %d times, want 2", inner.stops)
 	}
 
-	// 3. Delay Delete via fake clock (zero wall sleep)
 	before := clk.Now()
 	w.AddRule(Rule{Op: OpDelete, Action: ActionDelay, Delay: 30 * time.Second, Remaining: 1})
 	if err := w.Delete(ctx, provider.DeleteRequest{AttemptID: "op_3.1", Instance: provider.Instance{ID: "ins_1"}, FenceSeq: 3}); err != nil {
@@ -64,13 +61,11 @@ func TestFaultyWrapperDropDuplicateDelayErrorAndReorder(t *testing.T) {
 		t.Fatalf("delay delete: elapsed=%v deletes=%d", clk.Now().Sub(before), inner.deletes)
 	}
 
-	// 4. Injected ErrStaleStop
 	w.AddRule(Rule{Op: OpStop, Action: ActionError, Err: provider.ErrStaleStop, Remaining: 1})
 	if err := w.Stop(ctx, provider.StopRequest{AttemptID: "op_4.1", Instance: provider.Instance{ID: "ins_1"}, FenceSeq: 1}); !errors.Is(err, provider.ErrStaleStop) {
 		t.Fatalf("expected ErrStaleStop, got %v", err)
 	}
 
-	// 5. Reorder async node_results
 	var delivered []string
 	w.OnNodeResult = func(_ context.Context, ev NodeResultEvent) error {
 		delivered = append(delivered, ev.AttemptID)

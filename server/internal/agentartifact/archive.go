@@ -153,7 +153,6 @@ func Inspect(r io.Reader) (Manifest, error) {
 	return st.finish()
 }
 
-// 经 os.Root 解压到空目录 dir（0644/0755，非 root 实例用户只读）；失败时残余由调用方清理。
 func Extract(r io.Reader, dir string) (Manifest, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -193,7 +192,6 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 				err = fmt.Errorf("entry %q is truncated", name)
 			}
 			if err == nil {
-				// umask 可能去掉了权限位。
 				err = root.Chmod(name, perm)
 			}
 			return err
@@ -216,8 +214,6 @@ func Extract(r io.Reader, dir string) (Manifest, error) {
 
 const maxLinkHops = 40
 
-// 按内核方式逐段解析符号链接，防链路组合越出制品目录或成环（字面单链检查无法捕获 x/y/s->../../x + t->s/../..）。
-// 同时禁止文件/链接的上级目录为符号链接，确保解压目标与清单路径一致。
 func checkTree(files map[string]bool, links map[string]string) error {
 	if len(links) == 0 {
 		return nil

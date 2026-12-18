@@ -1,4 +1,4 @@
 import { z } from "zod";
 
-// Admin Web 使用不允许 unsafe-eval 的 CSP；在任何 schema 解析前关闭 Zod 的 JIT 探测。
+// external: Zod 4 JIT compilation probes Function(), which violates strict CSP without unsafe-eval.
 z.config({ jitless: true });

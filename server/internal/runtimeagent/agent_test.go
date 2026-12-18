@@ -577,7 +577,6 @@ func TestReadinessRejectsMalformedAndEmptyResponses(t *testing.T) {
 					return
 				}
 				defer func() { _ = c.Close() }()
-				// Read request headers briefly before replying.
 				buf := make([]byte, 256)
 				_, _ = c.Read(buf)
 				if tc.response != "" {
@@ -683,8 +682,6 @@ func TestPutConfigSameRunAdoptWhenAppliedNilAndFallbackPreservesReceipts(t *test
 		initSrv := &oginit.Server{Runtime: rt, Agent: capAgent, Logger: quiet}
 		init := directInit{server: initSrv}
 
-		// Simulate Attempt 1: og-init finished OpStartRuntime (removing capability & setting RunOpID),
-		// but runtime-agent never populated a.applied (e.g. request timed out or runtime-agent restarted).
 		firstAgent := &Agent{cfg: Config{Init: init, RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"), Logger: quiet}}
 		body, _ := json.Marshal(ConfigRequest{
 			RunOpID:      "op_same_1",
@@ -697,7 +694,6 @@ func TestPutConfigSameRunAdoptWhenAppliedNilAndFallbackPreservesReceipts(t *test
 			t.Fatalf("attempt 1: code=%d starts=%d body=%s", rec1.Code, rt.starts, rec1.Body.String())
 		}
 
-		// Simulate Attempt 2 on a fresh Agent (a.applied == nil) with AllowWarm=true and matching RunOpID.
 		capAgent.removed = nil
 		freshAgent := &Agent{cfg: Config{Init: init, RuntimeAddr: strings.TrimPrefix(t3.URL, "http://"), Logger: quiet}}
 		body2, _ := json.Marshal(ConfigRequest{
@@ -721,7 +717,6 @@ func TestPutConfigSameRunAdoptWhenAppliedNilAndFallbackPreservesReceipts(t *test
 	})
 
 	t.Run("warm readiness failure cold-fallback preserves receipts", func(t *testing.T) {
-		// Unreachable RuntimeAddr forces verifyAndUndrainWarmRuntime to fail and fall back to cold restart.
 		rt := &directRuntime{}
 		capAgent := &directCapabilityAgent{removed: []string{"claude-code skill personal"}}
 		initSrv := &oginit.Server{Runtime: rt, Agent: capAgent, Logger: quiet}
@@ -905,19 +900,16 @@ func TestPutConfigWarmResumeUndrainsAndFallsBackOnFailure(t *testing.T) {
 		}
 	}
 
-	// 1. Cold start.
 	put("op_1", false)
 	if rt.starts != 1 || undrainCalls != 0 {
 		t.Fatalf("after cold start: starts=%d undrainCalls=%d", rt.starts, undrainCalls)
 	}
 
-	// 2. Warm wake keeps T3 alive and calls DELETE /api/opengent/drain.
 	put("op_2", true)
 	if rt.starts != 1 || undrainCalls != 1 {
 		t.Fatalf("after warm wake: starts=%d (want 1) undrainCalls=%d (want 1)", rt.starts, undrainCalls)
 	}
 
-	// 3. If undrain fails, runtime-agent automatically falls back to cold restart.
 	failUndrain = true
 	put("op_3", true)
 	if rt.starts != 2 || undrainCalls != 2 {
@@ -1002,7 +994,6 @@ func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
 
 	mgr := newAccessManager(init, strings.TrimPrefix(rt.URL, "http://"))
 
-	// 1. Fast loopback pairing issues 1 cached admin token and skips CLI fallback.
 	p, err := mgr.issuePairing(context.Background(), nil, "")
 	if err != nil || p.ID != "lp-1" || p.Credential != "lp-cred" {
 		t.Fatalf("loopback pairing = (%+v, %v)", p, err)
@@ -1011,7 +1002,6 @@ func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
 		t.Fatalf("tokens=%d fallbackPairs=%d", init.adminTokens, init.fallbackPairs)
 	}
 
-	// 2. Expired/rejected admin token renews once automatically on 401.
 	mu.Lock()
 	validToken = "adm-2"
 	mu.Unlock()
@@ -1020,8 +1010,6 @@ func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
 		t.Fatalf("renewed pairing = (%+v, %v), tokens=%d", p2, err, init.adminTokens)
 	}
 
-	// 3. Mid-flight full revocations coalesce into 1 follow-up pass so sessions created after
-	// an active pass started are still revoked before mid-flight callers return.
 	mu.Lock()
 	gateEnabled = true
 	mu.Unlock()
@@ -1060,7 +1048,6 @@ func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
 		t.Fatalf("loopbackRevs=%d (want 2: 1 active + 1 coalesced follow-up), fallbackRevs=%d (want 0)", loopbackRevs, init.fallbackRevs)
 	}
 
-	// 4. Older Runtime image returning 404 seamlessly falls back to og-init CLI.
 	mu.Lock()
 	return404 = true
 	gateEnabled = false
@@ -1074,8 +1061,6 @@ func TestAccessManagerLoopbackPairingRevokeAndFallback(t *testing.T) {
 		t.Fatalf("404 fallback revoke = (%d, %v), fallbackRevs=%d", rev3, err, init.fallbackRevs)
 	}
 
-	// 5. SocketInit.Do returns (&Response{OK:false}, err) when og-init/T3 lacks issue_admin_session;
-	// accessManager must still fall back to CLI pairing/revoke rather than aborting.
 	legacyInit := &stubAccessInit{failAdminWithErr: true}
 	legacyMgr := newAccessManager(legacyInit, strings.TrimPrefix(rt.URL, "http://"))
 	p4, err := legacyMgr.issuePairing(context.Background(), nil, "")

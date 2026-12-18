@@ -56,7 +56,6 @@ function formatDuration(sec: number): string {
   return remM > 0 ? `${h}h ${remM}m` : `${h}h`;
 }
 
-/** 独立倒计时叶子组件，复用全局单 1s tick，避免每个倒计时各开 interval 或触发总览表格重渲染。 */
 function CooldownCountdown({
   checkedAt,
   remainingSeconds,

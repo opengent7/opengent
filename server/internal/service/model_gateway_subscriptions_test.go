@@ -33,12 +33,10 @@ func TestToRouteAccountQuota(t *testing.T) {
 	if !ok || !q.Known || !q.IsSubscription || !q.FreeQuota {
 		t.Fatalf("unexpected quota metadata: %+v ok=%v", q, ok)
 	}
-	// Should ignore Aside=true and prefer the longer budget window (7d, 60% used) when 5h is not saturated.
 	if q.UsedPercent != 60 || !q.ResetsAt.Equal(reset7d) {
 		t.Fatalf("UsedPercent=%v ResetsAt=%v, want 60 / %v", q.UsedPercent, q.ResetsAt, reset7d)
 	}
 
-	// Unlimited-only snapshot yields Known=true, UsedPercent=0.
 	unlim := &domain.SubscriptionQuotaSnapshot{
 		Windows: []domain.SubscriptionQuotaWindow{
 			{Name: "chat", UsedPercent: 0, Unlimited: true},
@@ -49,7 +47,6 @@ func TestToRouteAccountQuota(t *testing.T) {
 		t.Fatalf("unlimited quota = %+v ok=%v", uq, ok)
 	}
 
-	// Saturated 5h window (100%) overrides unsaturated 7d window.
 	saturated := &domain.SubscriptionQuotaSnapshot{
 		Windows: []domain.SubscriptionQuotaWindow{
 			{Name: "5h", UsedPercent: 100, WindowSeconds: 5 * 3600, ResetsAt: reset5h.Format(time.RFC3339)},

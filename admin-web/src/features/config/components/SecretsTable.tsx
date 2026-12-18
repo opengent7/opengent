@@ -41,7 +41,6 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
     invalidate: [configKeys.secrets(tenant), configKeys.providers(tenant)],
     success: t("config:secrets.deleted"),
   });
-  // 指定 project_id 时接口返回该项目可用的全部密钥（含租户级），这里只列本作用域的。
   const scopedRows = query.data?.items.filter(
     (s) => s.scope === scope && (scope === "tenant" || s.project_id === projectId),
   );

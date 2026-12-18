@@ -23,7 +23,6 @@ var allowedBeforePasswordChange = map[string]bool{
 	"GetMe": true, "ChangeMyPassword": true, "Logout": true,
 }
 
-// 仅限登录会话：Token/服务账号调用返回 403 而非 401，避免客户端误判登录失效。
 var sessionOnlyOperations = map[string]bool{
 	"ListMySessions": true, "ListMyAPITokens": true,
 	"CreateMyAPIToken": true, "RevokeMyAPIToken": true, "ChangeMyPassword": true, "Logout": true,
@@ -54,7 +53,6 @@ type RateLimiter interface {
 func authenticate(authn Authenticator, serviceAccounts RateLimiter, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 		if ops[operationID].public {
-			// Logout 为公开接口，但客户端可能仅携带 Bearer 会话令牌登出（AUTH-04）：尽力解析有效登录会话供吊销会话族。
 			if operationID == "Logout" && authn != nil {
 				return func(c *gin.Context, req any) (any, error) {
 					if token, ok := bearerToken(c.GetHeader("Authorization")); ok {

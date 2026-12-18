@@ -244,7 +244,6 @@ describe("AgentsPage (tenant)", () => {
     const drawer = await screen.findByTestId("agent-versions-qwen-code");
     expect(within(drawer).getByText("@qwen-code/qwen-code@0.5.0")).toBeVisible();
     expect(within(drawer).queryByRole("switch")).toBeNull();
-    // 页面上只剩 Provider 行上的启用开关（抽屉打开时背景对辅助技术隐藏）。
     expect(
       screen.getAllByRole("switch", {
         name: i18n.t("agents:providers.enableAria", { name: "Qwen Code" }),

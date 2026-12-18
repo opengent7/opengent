@@ -65,7 +65,6 @@ func (s *RegistryService) SetSandboxTemplateCleaner(fn func(ctx context.Context,
 	s.templates = fn
 }
 
-// SetLimiters 注入共享的每 IP 请求限流与每 IP/每凭据鉴权失败限流器。
 func (s *RegistryService) SetLimiters(ip Limiter, fail FailureLimiter) {
 	if ip != nil {
 		s.ipLimiter = ip
@@ -116,10 +115,8 @@ type RegistryToken struct {
 	Access    []domain.RegistryAccess
 }
 
-// 统一认证失败错误，不区分用户不存在、密码错、已吊销或过期。
 var errRegistryAuth = errs.New(errs.CodeUnauthenticated, "invalid registry credentials")
 
-// 仅授予本租户/平台仓库 pull（绝不授 push）；越权 scope 按 Registry 协议省略，由仓库返回 denied。
 func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenRequest) (*RegistryToken, error) {
 	ip := clientinfo.From(ctx).IP
 	if s.ipLimiter != nil {
@@ -208,7 +205,6 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 		return nil, err
 	}
 	if auditIssue {
-		// 默认关闭因 kubelet 每次拉取都会签发；开启后审计失败即拒绝签发（fail-closed）。
 		if err := s.auditTokenIssue(ctx, tenantID, robotID, targetID, granted); err != nil {
 			return nil, err
 		}
@@ -290,19 +286,16 @@ func (s *RegistryService) PullAuthForInstance(ctx context.Context, inst sqlc.Age
 		if err != nil {
 			return nil, err
 		}
-		// Scope 供沙箱平台（如 Daytona 组织镜像仓库）按前缀关联租户镜像。
 		return &provider.RegistryAuth{
 			Server: s.cfg.Host, Username: user, Password: pass, Scope: s.cfg.Host + "/" + strings.TrimSuffix(prefix, "/"),
 		}, nil
 	}
 }
 
-// 绑定租户、目标与凭据 ID，防密文跨记录挪用。
 func registryRobotPurpose(tenantID, targetID, robotID string) string {
 	return "registry_robot:" + tenantID + ":" + targetID + ":" + robotID
 }
 
-// 轮换不吊销旧凭据（同目标其他 K8s 命名空间仍持有直至下次 Ensure），旧凭据自然过期；明文仅存内存。
 func (s *RegistryService) RobotCredential(ctx context.Context, tenantID, targetID string) (username, password string, err error) {
 	if !s.Enabled() {
 		return "", "", errs.New(errs.CodeUnavailable, "the platform registry is not enabled")
@@ -358,7 +351,6 @@ func (s *RegistryService) RobotCredential(ctx context.Context, tenantID, targetI
 	return username, password, err
 }
 
-// 仅限内部构建发布调用，授予单仓库 push+pull；公开 token 接口绝不授予 push。
 func (s *RegistryService) IssuePushToken(tenantID, imageKey, buildID string, ttl time.Duration) (string, time.Time, error) {
 	if !s.Enabled() {
 		return "", time.Time{}, errs.New(errs.CodeUnavailable, "the platform registry is not enabled")
@@ -467,7 +459,6 @@ func (s *RegistryService) ScanDBPullToken(repos []string, buildID string, ttl ti
 	return tok, err
 }
 
-// 先标 pruned（阻断实例选用）再删远端 manifest；底层 blob 由仓库自身 garbage-collect 回收。
 func (s *RegistryService) SweepImageGC(ctx context.Context, now time.Time) error {
 	if !s.Enabled() {
 		return nil
@@ -514,7 +505,6 @@ func (s *RegistryService) pruneBuild(ctx context.Context, b sqlc.ListPrunableIma
 	if s.client == nil {
 		return nil
 	}
-	// 重新扫描的构建与源构建共用产物：仍有未回收的构建引用同一 manifest 时只标记，不删除。
 	var live int64
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
 		var err error
@@ -535,7 +525,6 @@ func (s *RegistryService) pruneBuild(ctx context.Context, b sqlc.ListPrunableIma
 	if err != nil {
 		return err
 	}
-	// 删除失败时构建已是 pruned，manifest 留在仓库中，需要运维按日志手动删除。
 	return s.client.DeleteManifest(ctx, img.Repository, img.Digest, tok)
 }
 

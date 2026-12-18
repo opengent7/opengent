@@ -262,7 +262,6 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
             value={search.builder}
             options={[
               ...builders.map((x) => ({ value: x.id, label: x.name })),
-              // 链接中的构建机不在资源池构建机中（例如租户的兼作构建机）时也保留为可选项。
               ...(search.builder && !builders.some((x) => x.id === search.builder)
                 ? [{ value: search.builder, label: search.builder }]
                 : []),

@@ -218,7 +218,6 @@ func TestPullRootfsPinnedDigestReusesLocalRootfsWithoutNetwork(t *testing.T) {
 		t.Fatal("unverified directory must not satisfy pinned digest fast path")
 	}
 
-	// 带凭据的租户私有镜像必须继续访问远端鉴权，防共享节点跨租户免鉴权复用。
 	beforeAuthPull := requests.Load()
 	if _, err := pullRootfs(t.Context(), dir, pinnedRef, "tenant-token", nil); err != nil {
 		t.Fatal(err)

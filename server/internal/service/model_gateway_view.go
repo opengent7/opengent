@@ -8,8 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 严禁暴露加密 Key、密钥 ID 或主机密钥（仅限末 4 位）。
-
 type GatewayProvider struct {
 	ID                        string
 	PluginKey                 string
@@ -146,7 +144,6 @@ func newGatewaySubscriptionSignin(r sqlc.ModelGatewaySubscriptionSignin) *Gatewa
 		AccountID: r.AccountID.String, ErrorCode: r.ErrorCode,
 		ExpiresAt: r.ExpiresAt.Time.UTC(), CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
 	}
-	// Only expose interactive user_code / authorize_url while waiting; wiped once completed/cancelled/expired.
 	if r.Status == domain.SigninStatusWaiting {
 		out.UserCode = r.UserCode
 		out.AuthorizeURL = r.AuthorizeUrl

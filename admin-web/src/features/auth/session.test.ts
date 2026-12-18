@@ -181,7 +181,6 @@ describe("signOutAndRedirect", () => {
     let restoredDuringLoginLoad: boolean | undefined;
     let cachedMeDuringLoginLoad: unknown = "sentinel";
     const navigate = vi.fn(async () => {
-      // Simulate /login beforeLoad checking restoreSession() while navigating after failed logout.
       cachedMeDuringLoginLoad = qc.getQueryData(meKey);
       restoredDuringLoginLoad = await restoreSession();
     });
@@ -199,12 +198,10 @@ describe("signOutAndRedirect", () => {
     expect(mocks.refreshToken).not.toHaveBeenCalled();
     expect(isSigningOut()).toBe(false);
 
-    // Offline logout persists opengent:logged-out so reload stays signed out even when network returns.
     expect(isLocallyLoggedOut()).toBe(true);
     await expect(restoreSession()).resolves.toBe(false);
     expect(mocks.refreshToken).not.toHaveBeenCalled();
 
-    // Once another tab explicitly signs in (clearing logged-out flag), restoreSession recovers User B without reading User A's cache.
     clearLocallyLoggedOut();
     await expect(restoreSession()).resolves.toBe(true);
     expect(qc.getQueryData(meKey)).toBeUndefined();
@@ -230,7 +227,6 @@ describe("signOutAndRedirect", () => {
     });
 
     const staleRestore = restoreSession();
-    // Allow serialized queue microtask to start refreshToken before signOut.
     await Promise.resolve();
     const qc = new QueryClient();
     await signOutAndRedirect(
@@ -244,7 +240,6 @@ describe("signOutAndRedirect", () => {
     expect(mocks.setTokens).toHaveBeenCalledTimes(1);
     expect(mocks.setTokens).toHaveBeenLastCalledWith({ accessToken: "token_user_b" });
 
-    // Even if the late resolver fires afterwards, staleRestore stays false and never overwrites B.
     resolveStaleRefresh({ access_token: "token_user_a_stale", must_change_password: false });
     await expect(staleRestore).resolves.toBe(false);
     expect(mocks.setTokens).toHaveBeenCalledTimes(1);
@@ -301,7 +296,6 @@ describe("signOutAndRedirect", () => {
         .mockImplementationOnce(() => {
           wireOrder.push("start:A");
           loginAStarted();
-          // Intentionally ignore signal to verify strict FIFO cookie serialization even when A completes on the wire.
           return new Promise((r) => {
             resolveLoginA = (v) => {
               wireOrder.push("end:A");
@@ -311,7 +305,6 @@ describe("signOutAndRedirect", () => {
         })
         .mockImplementationOnce(async () => {
           wireOrder.push("start:B");
-          // While login B is pending, restoreSession must immediately return false without sending /auth/refresh.
           await expect(restoreSession()).resolves.toBe(false);
           wireOrder.push("end:B");
           return { access_token: "token_b", must_change_password: false };
@@ -321,15 +314,11 @@ describe("signOutAndRedirect", () => {
       await loginAReady;
 
       const loginB = signIn("b@acme.test", "pw-b");
-      // Login B must NOT hit the wire until Login A finishes (guaranteeing Set-Cookie B is strictly last).
       await Promise.resolve();
       expect(wireOrder).toEqual(["start:A"]);
 
-      // A mutation starting while login B is pending captures this mid-login epoch.
       const midLoginEpoch = getSessionEpoch();
 
-      // Now Login A settles on the wire: it must be rejected as stale without accepting token A,
-      // and ONLY THEN does Login B hit the wire, set cookie B last, clear cache, and advance epoch again.
       resolveLoginA({ access_token: "token_a_stale", must_change_password: false });
       await expect(loginA).rejects.toBeInstanceOf(StaleAuthAttemptError);
       await expect(loginB).resolves.toEqual({ mustChangePassword: false });
@@ -338,7 +327,6 @@ describe("signOutAndRedirect", () => {
       expect(mocks.refreshToken).not.toHaveBeenCalled();
       expect(mocks.setTokens).toHaveBeenCalledTimes(1);
       expect(mocks.setTokens).toHaveBeenLastCalledWith({ accessToken: "token_b" });
-      // Accepting login B rotated sessionEpoch again, invalidating any mutation started mid-login.
       expect(getSessionEpoch()).toBeGreaterThan(midLoginEpoch);
       expect(qc.getQueryData(meKey)).toBeUndefined();
     } finally {
@@ -364,11 +352,8 @@ describe("signOutAndRedirect", () => {
     const loginPromise = signIn("b@acme.test", "wrong-pw");
     await loginReady;
 
-    // A stale mutation starting mid-login captures midLoginEpoch.
     const midLoginEpoch = getSessionEpoch();
 
-    // Background 401 triggers session expired handler while login is in flight:
-    // cache epoch advances immediately, yet active login is NOT aborted.
     const handler = createSessionExpiredHandler(
       {
         state: {
@@ -382,7 +367,6 @@ describe("signOutAndRedirect", () => {
     handler();
     expect(getSessionEpoch()).toBeGreaterThan(midLoginEpoch);
 
-    // Login fails with real INVALID_CREDENTIALS (not swallowed as StaleAuthAttemptError).
     const badCreds = new OpenGentApiError(401, "INVALID_CREDENTIALS", "wrong password");
     rejectLogin(badCreds);
     await expect(loginPromise).rejects.toBe(badCreds);
@@ -451,7 +435,6 @@ describe("signOutAndRedirect", () => {
       const restorePromise = restoreSession();
       await refreshReady;
 
-      // Simulate direct SDK client.login(B): invalidates SDK epoch immediately and queues behind restoreSession.
       mockSession.invalidateSession();
       const directLoginB = mockSession.runCookieAuth(async () => {
         wireOrder.push("start:direct-login-b");
@@ -471,7 +454,6 @@ describe("signOutAndRedirect", () => {
         "start:direct-login-b",
         "end:direct-login-b",
       ]);
-      // restoreSession(A) must NEVER call api.setTokens(A) after SDK epoch changed.
       expect(mocks.setTokens).not.toHaveBeenCalled();
       expect(mockSession.accessToken).toBe("token_b");
     } finally {
@@ -504,7 +486,6 @@ describe("signOutAndRedirect", () => {
 
       await expect(signIn("c@acme.test", "wrong-pw")).rejects.toBe(badCreds);
       expect(mockSession.accessToken).toBeUndefined();
-      // Called once at beginAuthTransition() and once on failed-signIn finally for the active attempt.
       expect(invalidateSpy).toHaveBeenCalledTimes(2);
     } finally {
       mockSession.accessToken = origAccessToken;
@@ -524,11 +505,8 @@ describe("signOutAndRedirect", () => {
     expect(mocks.logout).toHaveBeenCalledWith(
       expect.objectContaining({ body: { expected_sid: "ses_a" } }),
     );
-    // D-151 §9.19: 409 SESSION_CHANGED means another tab already switched to a newer valid login;
-    // the stale tab must NOT leave a globally-blocking locally-logged-out sentinel.
     expect(isLocallyLoggedOut()).toBe(false);
 
-    // AUTH-04: logout without a revocable session returns 401 UNAUTHENTICATED; signOut treats it as already signed out.
     clearLocallyLoggedOut();
     mocks.logout.mockRejectedValueOnce(
       new OpenGentApiError(401, "UNAUTHENTICATED", "no active session"),
@@ -536,15 +514,12 @@ describe("signOutAndRedirect", () => {
     await expect(signOut()).resolves.toBeUndefined();
     expect(isLocallyLoggedOut()).toBe(true);
 
-    // startSSOLogin writes initiator_nonce and returns URL with initiator_nonce query param & v1 return_to nonce.
     const url = await startSSOLogin("acme", "/admin/t/acme/instances");
     const nonce = readSSOInitiatorNonce();
     expect(nonce).toBeTruthy();
     expect(url).toContain(`initiator_nonce=${encodeURIComponent(nonce!)}`);
     expect(decodeURIComponent(url)).toContain(`_og_sso_nonce=${nonce!}`);
 
-    // SSO v1 controlled return: matching _og_sso_nonce in location bypasses the pre-logout sentinel once
-    // and commits the new loginGen so the new session recovers cleanly.
     const beforeV1Gen = readLoginGen();
     window.history.replaceState(null, "", `/admin/t/acme/instances?_og_sso_nonce=${nonce!}`);
     mocks.refreshToken.mockResolvedValueOnce({
@@ -557,7 +532,6 @@ describe("signOutAndRedirect", () => {
     expect(readLoginGen()).toBe(beforeV1Gen + 1);
     mockSession.accessToken = undefined;
 
-    // completeOIDCLogin clears initiator_nonce, clears logged-out flag, bumps loginGen, and sets tokens.
     const prevGen = readLoginGen();
     mocks.completeOIDCLogin.mockResolvedValueOnce({
       access_token: makeJwt("usr_b", "ses_b"),
@@ -572,7 +546,6 @@ describe("signOutAndRedirect", () => {
     expect(isLocallyLoggedOut()).toBe(false);
     expect(readLoginGen()).toBe(prevGen + 1);
 
-    // createSessionChangedHandler clears cache and invokes reload once.
     const qc = new QueryClient();
     qc.setQueryData(meQuery().queryKey, {
       user: {
@@ -621,10 +594,8 @@ describe("signOutAndRedirect", () => {
           mocks.verifySignup.mockRejectedValueOnce(bodyErr);
           await expect(verifySignup("ogs_b")).rejects.toBe(bodyErr);
         }
-        // Failed auth transition evicted account A's cached profile.
         expect(qc.getQueryData(meKey)).toBeUndefined();
 
-        // Even if a stale cache entry were repopulated before restoreSession(), restoring B evicts it before accepting B.
         qc.setQueryData(meKey, cachedA);
         mocks.refreshToken.mockResolvedValueOnce({
           access_token: "token_b",
@@ -645,7 +616,6 @@ describe("signOutAndRedirect", () => {
     mocks.login.mockResolvedValueOnce({ access_token: tokenA, must_change_password: false });
     await signIn("a@example.com", "pw");
     const genA = readLoginGen();
-    // Tab B commits genA + 1 and then logs out offline (leaving sentinel = gen:(genA + 1)).
     localStorage.setItem("opengent:login-gen", String(genA + 1));
     localStorage.setItem("opengent:logged-out", `gen:${genA + 1}`);
     mocks.logout.mockClear();
@@ -665,9 +635,6 @@ describe("signOutAndRedirect", () => {
     await signIn("a@example.com", "pw");
     const gen1 = readLoginGen();
 
-    // Controlled interleaving (Codex P0-5): Tab A reads loginGen (gen1), then pauses BEFORE setItem;
-    // Tab B commits gen2 and logs out offline (writing opengent:logged-out:gen:(gen1+1));
-    // then Tab A resumes writing its own gen1 sentinel and clears only gen1 inside the lock.
     const gen2 = gen1 + 1;
     let interleaved = false;
     const origGetItem = Storage.prototype.getItem;
@@ -695,8 +662,6 @@ describe("signOutAndRedirect", () => {
     expect(readLoginGen()).toBe(gen2);
     expect(isLocallyLoggedOut()).toBe(true);
 
-    // Codex P2-3: With empty memory + existing offline logout sentinel (even at loginGen = 0!),
-    // signIn and startSSOLogin MUST still attempt pre-logout and propagate unconfirmedPreviousLogout on 500!
     const { api } = await import("~/api/client");
     (api.session as { accessToken?: string }).accessToken = undefined;
     clearLocallyLoggedOut();
@@ -711,7 +676,6 @@ describe("signOutAndRedirect", () => {
     expect(res.unconfirmedPreviousLogout).toBe(true);
     expect(isLocallyLoggedOut()).toBe(false);
 
-    // Same check for startSSOLogin -> stores sessionStorage notice for SSOCompletePage!
     (api.session as { accessToken?: string }).accessToken = undefined;
     const ssoGen = readLoginGen();
     markLocallyLoggedOut(ssoGen);

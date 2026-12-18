@@ -214,7 +214,6 @@ func TestImageSwitchesSpecAndApproval(t *testing.T) {
 	hA := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	policyPath := "/tenants/" + w.slugA + "/image-policy"
-	// 假基础镜像无构建机可执行，结束时取消以免阻塞后续测试的构建机。
 	t.Cleanup(func() {
 		f2exec(t, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE tenant_id = $1 AND status = 'queued'`, w.tenantA)
 	})
@@ -279,7 +278,6 @@ func TestImageSwitchesVerification(t *testing.T) {
 	})
 	c, w := lp.c, lp.w
 	hA, ph := tenantHeader(w.slugA), tenantHeader("platform-pool")
-	// 构建队列跨租户共享，先取消共享库残留的不可执行排队构建。
 	f2exec(t, `UPDATE custom_image_builds SET status = 'cancelled', finished_at = now() WHERE status = 'queued'`)
 	pushTestRuntime(t, reg, c, w.super)
 	builder := c.do(http.MethodPost, "/targets", map[string]any{"name": "builder-sw-" + w.slugA, "type": "docker"}, bearer(w.super), ph).str("id")
@@ -349,7 +347,6 @@ func TestImageSwitchesInstances(t *testing.T) {
 	preserveImageBuildSettings(t)
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
 		cfg.ImageBuild.Enabled = true
-		// 构建服务需要平台仓库；仓库地址与模拟镜像（registry.test）不同，模拟节点拉取时不需要令牌。
 		cfg.Registry = newRegistryEnv(t, "images.switches.test", "").cfg
 		cfg.Lifecycle.IdleCheckInterval = time.Hour
 	})
@@ -414,7 +411,6 @@ func TestImageSwitchesInstances(t *testing.T) {
 	require.Nil(t, r.body["operation"], "a waiting upgrade does not restart the instance")
 	require.Equal(t, rtB, instOf(r)["pending_runtime_version_id"])
 	require.Equal(t, "running", lp.instance(w.memberA, id).str("state"))
-	// 不断言状态：共享库中其他测试的构建机可能已接手该构建。
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM custom_image_builds WHERE custom_image_id = $1 AND runtime_version_id = $2
 	    AND trigger = 'runtime_published'`, img, rtB))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM audit_logs WHERE action = 'upgradeInstance' AND resource_id = $1 AND params_digest->>'waiting_image' = 'true'`, id))

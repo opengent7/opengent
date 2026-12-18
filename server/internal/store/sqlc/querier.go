@@ -1010,6 +1010,8 @@ type Querier interface {
 	LockAuthSessionFamily(ctx context.Context, familyID string) error
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
 	LockEphemeralLeaseByInstance(ctx context.Context, arg LockEphemeralLeaseByInstanceParams) (EphemeralInstanceLease, error)
+	// 串行化同一路由的试验准入，使计数与插入之间不被并发认领穿插。
+	LockEvalRouteAdmission(ctx context.Context, arg LockEvalRouteAdmissionParams) error
 	// D-144 M4: Eval 3-level encrypted body capture, D-142 epoch-fenced purge, and tenant-private recorded fixtures.
 	LockEvalSuiteForCapture(ctx context.Context, arg LockEvalSuiteForCaptureParams) (EvalSuite, error)
 	LockEvalTrial(ctx context.Context, arg LockEvalTrialParams) (EvalTrial, error)

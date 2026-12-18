@@ -13,7 +13,6 @@ export type ModelKeyModel = components["schemas"]["ModelKeyModel"];
 
 const PAGE_SIZE = 50;
 
-/** 本人 Key 归属 me+用户+租户；租户列表归属 tenantKeys，切换租户不串缓存。 */
 export const modelKeyKeys = {
   mineAll: (user: string, tenant: string) => [...meKeys.all, user, "model-keys", tenant] as const,
   mine: (user: string, tenant: string, cursor?: string) =>

@@ -87,7 +87,6 @@ func TestWriteLocalizedErrorFallbackAndSanitized5xxLogging(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tr := i18n.MustNew()
 
-	// Unrecognized error code must fall back to localized generic message and never echo e.Message.
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
 	rec := httptest.NewRecorder()

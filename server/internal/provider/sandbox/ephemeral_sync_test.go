@@ -96,7 +96,6 @@ func TestRouterDeleteEphemeralSyncAndAbsenceSupport(t *testing.T) {
 		t.Fatalf("VerifyEphemeralAbsent = (%v, %v), want (true, nil)", absent, err)
 	}
 
-	// Secret redaction on synchronous delete errors.
 	verifiable.deleteErr = errors.New("boom")
 	err = router.DeleteEphemeralSync(ctx, provider.DeleteRequest{AttemptID: "op_epl_1.2", Instance: instChecked})
 	if err == nil || strings.Contains(err.Error(), "sk-super-secret-value-12345") {

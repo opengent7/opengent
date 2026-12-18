@@ -31,12 +31,10 @@ func TestRunVerifyMetadataOnlyAndHermeticEgress(t *testing.T) {
 	if !strings.HasPrefix(res.RecipeDigest, "sha256:") || len(res.RecipeDigest) != 71 {
 		t.Fatalf("unexpected recipe digest: %q", res.RecipeDigest)
 	}
-	// Metadata-only check: raw output MUST NEVER appear in serialized VerifyResult.
 	rawResp, _ := json.Marshal(res)
 	if strings.Contains(string(rawResp), "SECRET_MARKER_MUST_STAY_LOCAL") {
 		t.Fatalf("raw stdout leaked into VerifyResult JSON: %s", string(rawResp))
 	}
-	// Raw output must be preserved locally at LogPath with hermetic proxy active.
 	logBytes, err := os.ReadFile(res.LogPath)
 	if err != nil {
 		t.Fatalf("read local log %s: %v", res.LogPath, err)

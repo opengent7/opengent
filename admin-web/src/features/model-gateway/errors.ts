@@ -52,7 +52,6 @@ export function isVersionConflict(err: unknown): boolean {
   return isApiError(err, "CONFLICT");
 }
 
-/** 冷却重置在 Gateway 侧可能已部分生效（如多批重置中途失败或传输超时）：面板应立即刷新运行态视图并提示核对。 */
 export function isResetOutcomeUnknown(err: unknown): boolean {
   return (
     isApiError(err, "UNAVAILABLE") &&

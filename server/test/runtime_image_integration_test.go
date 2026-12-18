@@ -155,7 +155,6 @@ func TestRealRuntimeImage(t *testing.T) {
 		t.Fatalf("R11: outside MCP client session exchange must not be registered when T3CODE_MCP_ENDPOINT is unset: status=%d", status)
 	}
 
-	// 仅 archive 构建含防凭据日志改动，npm 上游包镜像跳过。
 	if source, _ := dockerOutput("exec", name, "cat", "/opt/t3/SOURCE"); bytes.HasPrefix(source, []byte("archive")) {
 		out, _ := dockerOutput("exec", "-u", "10001", name, "sh", "-c",
 			`d=$(mktemp -d); T3CODE_OPENGENT_PLATFORM=1 T3CODE_HOME="$d" timeout 25 t3 serve --host 127.0.0.1 --port 3999 --no-browser 2>&1; true`)

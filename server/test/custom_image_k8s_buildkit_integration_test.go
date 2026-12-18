@@ -55,8 +55,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 真实 K8s 模式 B 构建端到端测试：设 OPENGENT_TEST_K8S_BUILDKIT=1、OPENGENT_TEST_KUBECONTEXT（与本机 Docker 共用镜像，如 OrbStack）、
-// OPENGENT_TEST_STEP_IMAGE、OPENGENT_TEST_EGRESS_IMAGE；本机另需 debian:trixie-slim、registry:2 与 moby/buildkit:v0.25.1-rootless。
 func TestCustomImageBuildOnKubernetesRealBuildKit(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_K8S_BUILDKIT") != "1" {
 		t.Skip("set OPENGENT_TEST_K8S_BUILDKIT=1 (with OPENGENT_TEST_KUBECONTEXT and the test images) to run a real K8s build")

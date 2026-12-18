@@ -95,7 +95,6 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, tenantID, runtimeV
 			return nil, errs.New(errs.CodeInvalidArgument, fmt.Sprintf("%s %s is not published", key, version)).
 				WithDetails(map[string]any{"field": "agent_versions", "agent": key, "version": version, "status": v.Status})
 		}
-		// 成员选择的版本须与实际下发（managedOverridesForConfig / AgentPackageDelivery）执行完全一致的策略与兼容约束（D-146 §4）。
 		policy, _ := domain.ParseAgentVersionPolicy(a.VersionPolicy)
 		tenantRange, pinnedID, channel := "", "", "stable"
 		if ta, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: a.ID}); taErr == nil {
@@ -157,7 +156,6 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 		}); err != nil {
 			return err
 		}
-		// 成员显式选版同步写入 resolved_agent_versions；清除先前手选版本时同步移除对应保留记录，恢复跟随通道/范围（D-146 §4）。
 		prevMember := domain.ParseMemberAgentVersions(inst.AgentVersions)
 		resolved := domain.ParseMemberAgentVersions(out.ResolvedAgentVersions)
 		nextResolved := maps.Clone(resolved)
@@ -187,7 +185,6 @@ func (s *InstanceService) SetAgentVersions(ctx context.Context, instanceID strin
 	return newInstanceView(out), nil
 }
 
-// UpgradeAgentVersions 清除实例已保留的 Agent 版本（指定 agentKeys 或全部），下次启动时升级到有效范围内的最大版本（D-146 §4）。
 func (s *InstanceService) UpgradeAgentVersions(ctx context.Context, instanceID string, agentKeys []string) (InstanceView, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

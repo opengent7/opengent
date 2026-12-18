@@ -1,7 +1,3 @@
-// 从 server/api/openapi.yaml 生成资源命名空间与方法表（src/gen/operations.ts），以及错误码常量（src/gen/errorCodes.ts）。
-// 命名规则（AGENTS.md §7）：命名空间取 tag 的 camelCase；方法名取 operationId 去掉资源名词后的部分
-// （createInstance → instances.create，keepInstanceAwake → instances.keepAwake），去掉后为空或同名冲突时保留 operationId。
-// 只收录 JSON 响应的接口；事件流与二进制响应由手写封装提供。
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -31,12 +27,11 @@ for (const [path, item] of Object.entries(spec.paths)) {
     if (!op) continue;
     const ok = Object.entries(op.responses ?? {}).find(([code]) => code.startsWith("2"));
     const content = ok?.[1]?.content ?? (ok?.[1]?.$ref ? { "application/json": {} } : undefined);
-    if (!ok || (content && !("application/json" in content))) continue; // 重定向、事件流、图片
+    if (!ok || (content && !("application/json" in content))) continue;
     const tag = op.tags?.[0] ?? "default";
     const plural = pascal(tag);
     let name = op.operationId;
     for (const noun of [plural, pascal(singular(tag))]) {
-      // 名词必须是完整的词：后面是结尾或大写字母（避免 oidcAuthorize 中的 Auth）。
       const m = new RegExp(`${noun}(?=[A-Z]|$)`).exec(name);
       const i = m ? m.index : -1;
       if (i > 0) {
@@ -69,13 +64,9 @@ for (const ns of [...namespaces.keys()].sort()) {
 out += "} as const;\n";
 writeFileSync(`${root}src/gen/operations.ts`, out);
 
-// 契约声明了 Idempotency-Key（操作级或路径级参数）的写操作：服务端只对这些请求提供幂等重放，客户端只为它们附加幂等键并重试
-// （与 Go SDK 的 operationTable.Idempotent 同一规则）。返回一次性凭据的操作与公开写操作不声明。
 const idempotencyKeyRef = "#/components/parameters/IdempotencyKey";
 const idempotent = [];
-// 契约声明了 security: [] 的公开/无会话操作：返回 401 时绝不自动刷新会话或触发 onSessionExpired。
 const publicOps = [];
-// 契约声明通过 Set-Cookie 写入或清除 __Host-og_refresh 的认证操作：统一纳入 FIFO Cookie 队列，防止跨账号覆盖 Cookie。
 const refreshCookieOps = [];
 for (const [path, item] of Object.entries(spec.paths)) {
   for (const method of ["get", "post", "put", "patch", "delete"]) {

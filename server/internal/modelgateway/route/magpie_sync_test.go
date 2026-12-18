@@ -114,7 +114,6 @@ func TestRestUntilCooldownAndNeverShortens(t *testing.T) {
 	if !r1.Until.Equal(now.Add(3 * time.Hour)) {
 		t.Fatalf("unexpected rest until: %v", r1.Until)
 	}
-	// Shorter rest must not shorten active longer cooldown.
 	r2 := st.RestUntil(c, modelgateway.ErrorRateLimited, now.Add(10*time.Minute), "quota_window")
 	if !r2.Until.Equal(now.Add(3 * time.Hour)) {
 		t.Fatalf("shorter RestUntil shortened existing cooldown: %v", r2.Until)

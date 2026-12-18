@@ -76,6 +76,6 @@ describe("InstanceSnapshotsCard pagination", () => {
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /加载更多|Load more/ })).not.toBeInTheDocument(),
     );
-    expect(screen.getAllByRole("row")).toHaveLength(3); // header + 2 snapshots
+    expect(screen.getAllByRole("row")).toHaveLength(3);
   });
 });

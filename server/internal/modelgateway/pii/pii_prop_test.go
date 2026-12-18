@@ -80,7 +80,6 @@ func genCNID(g *proptest.Gen) string {
 }
 
 func genCreditCard(g *proptest.Gen) string {
-	// Valid major IIN prefixes: Visa (4), MC (5, 2), Amex (3), Discover (6).
 	first := proptest.OneOf(g, 2, 3, 4, 5, 6)
 	totalLen := proptest.OneOf(g, 13, 15, 16, 19)
 	digits := make([]int, totalLen)
@@ -96,7 +95,6 @@ func genCreditCard(g *proptest.Gen) string {
 	if allSame {
 		digits[1] = (first + 1) % 10
 	}
-	// Compute Luhn check digit at digits[totalLen-1].
 	sum := 0
 	alt := true
 	for i := totalLen - 2; i >= 0; i-- {
@@ -166,8 +164,8 @@ type piiBundle struct {
 	secret           string
 	secretEmail      string
 	innerSecret      string
-	escapedEmail     string // decoded form (alice@corp.example)
-	escapedEmailJSON string // raw JSON escaped form (alice\u0040corp.example)
+	escapedEmail     string
+	escapedEmailJSON string
 }
 
 func genPIIBundle(g *proptest.Gen) piiBundle {
@@ -221,9 +219,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 		var reqBytes []byte
 		switch proto {
 		case wire.Anthropic:
-			// Embed PII across system, text blocks (including conflicting type aliases),
-			// document.source.data, document.source.content, tool_use.input, tool_result,
-			// and a \u0040-escaped email.
 			conflictBlock := `{"type":"text","text":` + jsonString("Email "+b.email+" and "+b.cardWithWord) + `}`
 			if g.Bool() {
 				conflictBlock = `{"type":"text","TYPE":"thinking","Type":"redacted_thinking","text":` + jsonString("Email "+b.email+" and "+b.cardWithWord) + `}`
@@ -241,8 +236,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 			reqBytes = []byte(reqStr)
 
 		case wire.Chat:
-			// Embed PII across string content, array text blocks (including conflicting type aliases),
-			// tool_calls.function.arguments, and a \u0040-escaped email.
 			conflictBlock := `{"type":"text","text":` + jsonString("Phone "+b.phone+" "+b.cardWithWord) + `}`
 			if g.Bool() {
 				conflictBlock = `{"type":"text","TYPE":"reasoning","text":` + jsonString("Phone "+b.phone+" "+b.cardWithWord) + `}`
@@ -256,9 +249,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 			reqBytes = []byte(reqStr)
 
 		case wire.Responses:
-			// Embed PII across instructions, message text, function_call.arguments,
-			// tool_search_call.arguments (object), tool_search_output.output,
-			// function_call_output arrays, custom_tool_call.input, and \u0040-escaped email.
 			fcBlock := `{"type":"function_call","call_id":"fc1","name":"lookup","arguments":` + jsonString(`{"secret":"`+b.secret+`"}`) + `}`
 			if g.Bool() {
 				fcBlock = `{"type":"function_call","TYPE":"reasoning","call_id":"fc1","name":"lookup","arguments":` + jsonString(`{"secret":"`+b.secret+`"}`) + `}`
@@ -294,8 +284,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 			t.Fatalf("generated invalid %s request JSON: %s", proto, reqBytes)
 		}
 
-		// Run multiple times with fresh sessions for the same tenant to verify 100% determinism
-		// (zero Go map-iteration nondeterminism).
 		var firstOut []byte
 		for run := range 5 {
 			sess := reg.NewSession("tnt_prop_zero_leak")
@@ -309,7 +297,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 				t.Fatalf("proto=%s run=%d: MaskRequestBody produced invalid JSON:\nout=%s", proto, run, masked)
 			}
 
-			// Zero raw PII markers may remain in output JSON.
 			maskedStr := string(masked)
 			for _, marker := range b.rawMarkers() {
 				if strings.Contains(maskedStr, marker) {
@@ -317,7 +304,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 					t.Fatalf("proto=%s run=%d: raw PII marker %q leaked in output:\nout=%s", proto, run, marker, maskedStr)
 				}
 			}
-			// Session map must never store nested session-issued placeholders.
 			for tok, orig := range sess.orig {
 				for otherTok := range sess.orig {
 					if strings.Contains(orig, otherTok) {
@@ -329,7 +315,6 @@ func TestPropMaskRequestBodyThreeProtocolsZeroLeakAndDeterminism(t *testing.T) {
 
 			if run == 0 {
 				firstOut = bytes.Clone(masked)
-				// Restoring masked JSON must recover every original decoded PII marker.
 				restored := string(restoreJSONBody(masked, sess))
 				for _, want := range []string{b.email, b.phone, b.ssn, b.cnID, b.card, b.secret, b.secretEmail, b.escapedEmail} {
 					if !strings.Contains(restored, want) {
@@ -397,13 +382,11 @@ func TestPropMaskRestoreBijectionRandomized(t *testing.T) {
 
 		masked, _ := MaskText(orig, sess)
 
-		// 1. Direct RestoreText bijection: RestoreText(MaskText(s)) == s.
 		restored := RestoreText(masked, sess)
 		if restored != orig {
 			t.Fatalf("bijection violated:\n  orig:     %q\n  masked:   %q\n  restored: %q", orig, masked, restored)
 		}
 
-		// 2. Streaming replacer chunk-split bijection: chunking masked text arbitrarily restores identically to s.
 		chunks := g.ChunkSplit([]byte(masked), 1, 16)
 		rep := streamReplacer{sess: sess}
 		var streamOut strings.Builder
@@ -415,7 +398,6 @@ func TestPropMaskRestoreBijectionRandomized(t *testing.T) {
 			t.Fatalf("streamReplacer bijection violated:\n  orig:   %q\n  masked: %q\n  stream: %q", orig, masked, streamOut.String())
 		}
 
-		// 3. No nested session-issued placeholders in session map.
 		for tok, val := range sess.orig {
 			for otherTok := range sess.orig {
 				if strings.Contains(val, otherTok) {

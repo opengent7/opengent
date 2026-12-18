@@ -23,8 +23,7 @@ type Rule struct {
 	Ports     []uint16     `json:"ports,omitempty"`
 	Action    string       `json:"action"`
 	ExpiresAt time.Time    `json:"expires_at,omitzero"`
-	// 仅控制面标记平台自有端点（允许解析到私网）；旧版代理忽略该字段并继续拒绝私网。
-	Platform bool `json:"platform,omitempty"`
+	Platform  bool         `json:"platform,omitempty"`
 }
 
 func (r Rule) Validate() error {
@@ -97,7 +96,6 @@ func matchDomainSlow(pattern, host string) bool {
 	return host == p
 }
 
-// *.example.com 仅匹配子域名，不匹配 example.com 本身。
 func (r Rule) matchDomain(host string) bool {
 	p := r.Domain
 	if p == "" {
@@ -160,7 +158,6 @@ func (p Policy) Validate() error {
 	return nil
 }
 
-// 拒绝优先；port==0 仅匹配域名（DNS 阶段）。
 func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
 	host = NormalizeHost(host)
 	if host == "" || isMetadataNormalized(host) {
@@ -182,7 +179,6 @@ func (p Policy) DomainAllowed(host string, port uint16, now time.Time) bool {
 	return allowed
 }
 
-// CanonicalPrefix 将前缀规范化为掩码形态，并将 ::ffff:0:0/96（bits >= 96）映射前缀还原为等价的 IPv4 前缀。
 func CanonicalPrefix(p netip.Prefix) netip.Prefix {
 	if !p.IsValid() {
 		return p
@@ -198,7 +194,6 @@ func prefixContainsDirect(cidr netip.Prefix, addr netip.Addr) bool {
 	return CanonicalPrefix(cidr).Contains(addr)
 }
 
-// denyPrefixMatchesAddr 匹配拒绝 CIDR（已规范化映射前缀、覆盖 ::ffff:0:0/96 的 IPv6 超网，以及 IPv6 过渡地址中内嵌的 IPv4）。
 func denyPrefixMatchesAddr(cidr netip.Prefix, addr netip.Addr, v4s *[4]netip.Addr, v4n int) bool {
 	c := CanonicalPrefix(cidr)
 	if !c.IsValid() {
@@ -225,7 +220,6 @@ func denyPrefixMatchesAddr(cidr netip.Prefix, addr netip.Addr, v4s *[4]netip.Add
 	return false
 }
 
-// 云元数据永不放行；拒绝优先；私网须显式 CIDR 允许；公网在 viaDomain 或命中 CIDR 允许时放行。
 func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now time.Time) bool {
 	if !addr.IsValid() {
 		return false
@@ -274,7 +268,6 @@ func (p Policy) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now
 	return viaDomain
 }
 
-// 仅放行平台端点解析出的 RFC1918/CGNAT/ULA 私网地址；红线/回环/链路本地与拒绝规则仍拒绝，公网走 AddressAllowed。
 func (p Policy) PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool {
 	if !addr.IsValid() {
 		return false
@@ -382,15 +375,15 @@ func validDomainPattern(p string) error {
 }
 
 var metadataPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("169.254.0.23/32"),    // 腾讯云
-	netip.MustParsePrefix("169.254.169.254/32"), // AWS / GCP / Azure / OpenStack
-	netip.MustParsePrefix("169.254.170.2/32"),   // AWS ECS 任务元数据
-	netip.MustParsePrefix("169.254.170.23/32"),  // AWS EKS Pod Identity
-	netip.MustParsePrefix("192.0.0.192/32"),     // Oracle Compute Cloud Classic
-	netip.MustParsePrefix("100.100.100.200/32"), // 阿里云
-	netip.MustParsePrefix("fd00:ec2::254/128"),  // AWS IPv6
-	netip.MustParsePrefix("fd00:ec2::23/128"),   // AWS EKS Pod Identity IPv6
-	netip.MustParsePrefix("fd20:ce::254/128"),   // GCP IPv6
+	netip.MustParsePrefix("169.254.0.23/32"),
+	netip.MustParsePrefix("169.254.169.254/32"),
+	netip.MustParsePrefix("169.254.170.2/32"),
+	netip.MustParsePrefix("169.254.170.23/32"),
+	netip.MustParsePrefix("192.0.0.192/32"),
+	netip.MustParsePrefix("100.100.100.200/32"),
+	netip.MustParsePrefix("fd00:ec2::254/128"),
+	netip.MustParsePrefix("fd00:ec2::23/128"),
+	netip.MustParsePrefix("fd20:ce::254/128"),
 }
 
 var forbiddenOrLoopbackPrefixes = []netip.Prefix{
@@ -419,7 +412,6 @@ func coversMetadataHost(pattern string) bool {
 		if !wildcard && isMetadataHostNormalized(pattern, host) {
 			return true
 		}
-		// 仅拒绝落在元数据命名空间内的通配；更宽通配（如 *.com）允许，由 DomainAllowed 在匹配时排除元数据域名。
 		if wildcard && isMetadataHostNormalized(suffix, host) {
 			return true
 		}
@@ -636,7 +628,6 @@ func embeddedIPv4Overlaps(p netip.Prefix, targets []netip.Prefix) bool {
 		}
 		b := p.Addr().As16()
 		k := p.Bits() - 96
-		// 64:ff9b:1::/96（b[6..11] 全零）仅按 /96 提取。
 		if b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
 			v4 := netip.PrefixFrom(netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), k).Masked()
 			return overlapsAnyIPv4(v4, targets)
@@ -693,7 +684,6 @@ func OverlapsForbiddenOrLoopback(p netip.Prefix) bool {
 	return OverlapsMetadata(p)
 }
 
-// 沙箱平台无法在匹配时排除元数据域名，故覆盖元数据或其子域名的通配不可翻译；includeApex 表示平台通配含顶级域（如 Daytona）。
 func WildcardMatchesMetadataHost(suffix string, includeApex bool) bool {
 	suffix = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(suffix)), ".")
 	for _, host := range metadataHosts {
@@ -720,7 +710,6 @@ func OverlapsPrivate(p netip.Prefix) bool {
 	return OverlapsMetadata(p)
 }
 
-// 刻意不将 IPv6 过渡前缀判为 WithinPrivate：沙箱平台翻译会省略 WithinPrivate 拒绝规则，而平台红线不覆盖过渡前缀。
 func WithinPrivate(p netip.Prefix) bool {
 	if !p.IsValid() {
 		return false
@@ -740,8 +729,6 @@ func WithinPrivate(p netip.Prefix) bool {
 
 func MetadataPrefixes() []netip.Prefix { return slices.Clone(metadataPrefixes) }
 
-// ParsePrivateAllowlist 解析平台级模型网关私网放行白名单条目（支持 CIDR、IP 字面量、主机名或 http(s) URL）。
-// 严禁放行云元数据、链路本地、未指定、组播或回环地址/网段。
 func ParsePrivateAllowlist(entries []string) ([]netip.Prefix, []string, error) {
 	var cidrs []netip.Prefix
 	var hosts []string

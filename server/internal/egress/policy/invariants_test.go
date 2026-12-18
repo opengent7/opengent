@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// lastPrefixAddr returns the highest address contained in p (all host bits set to 1).
 func lastPrefixAddr(p netip.Prefix) netip.Addr {
 	p = p.Masked()
 	if p.Addr().Is4() {
@@ -47,7 +46,6 @@ func lastPrefixAddr(p netip.Prefix) netip.Addr {
 	return netip.AddrFrom16(b)
 }
 
-// patternAddr fills the host bits of p with the repeating byte pat.
 func patternAddr(p netip.Prefix, pat byte) netip.Addr {
 	p = p.Masked()
 	if p.Addr().Is4() {
@@ -128,8 +126,6 @@ type independentV4Codec struct {
 	invert     bool
 }
 
-// independentCodecs is deliberately defined separately from embeddedV4Spaces so
-// TestFormalPrefixBoundaryInvariants verifies implementation against an independent spec.
 var independentCodecs = []independentV4Codec{
 	{container: netip.MustParsePrefix("::ffff:0:0/96"), byteOffset: 12, bitOffset: 96},
 	{container: netip.MustParsePrefix("::ffff:0:0:0/96"), byteOffset: 12, bitOffset: 96},
@@ -144,8 +140,6 @@ var independentCodecs = []independentV4Codec{
 	{container: netip.MustParsePrefix("::200:5efe:0:0/96"), byteOffset: 12, bitOffset: 96},
 }
 
-// synthesizeCandidates generates concrete addresses inside p targeting every prefix in targets
-// directly and through every IPv6 transition encoding.
 func synthesizeCandidates(p netip.Prefix, targets []netip.Prefix) []netip.Addr {
 	p = p.Masked()
 	cands := samplePrefixAddrs(p)
@@ -160,7 +154,6 @@ func synthesizeCandidates(p netip.Prefix, targets []netip.Prefix) []netip.Addr {
 		}
 		return cands
 	}
-	// IPv6 direct targets.
 	for _, t := range targets {
 		if !t.Addr().Is6() {
 			continue
@@ -169,7 +162,6 @@ func synthesizeCandidates(p netip.Prefix, targets []netip.Prefix) []netip.Addr {
 			cands = append(cands, inter.Addr(), lastPrefixAddr(inter))
 		}
 	}
-	// Fixed-offset IPv6 transition spaces (independent spec).
 	for _, sp := range independentCodecs {
 		q, ok := intersectPrefixes(p, sp.container)
 		if !ok {
@@ -207,7 +199,6 @@ func synthesizeCandidates(p netip.Prefix, targets []netip.Prefix) []netip.Addr {
 			}
 		}
 	}
-	// Local NAT64 (64:ff9b:1::/48) across /48, /56, /64, /96 layouts.
 	if q, ok := intersectPrefixes(p, nat64Local); ok {
 		if q.Bits() <= 96 {
 			for _, t := range targets {
@@ -226,7 +217,6 @@ func synthesizeCandidates(p netip.Prefix, targets []netip.Prefix) []netip.Addr {
 		} else {
 			qb := q.Addr().As16()
 			k := q.Bits() - 96
-			// /96 slice intersection.
 			v4Q := netip.PrefixFrom(netip.AddrFrom4([4]byte{qb[12], qb[13], qb[14], qb[15]}), k).Masked()
 			for _, t := range targets {
 				if !t.Addr().Is4() {
@@ -243,7 +233,6 @@ func synthesizeCandidates(p netip.Prefix, targets []netip.Prefix) []netip.Addr {
 					}
 				}
 			}
-			// /64 slice intersection (only byte 12 varies with k bits).
 			if qb[8] == 0 && (qb[6] != 0 || qb[7] != 0 || qb[9] != 0 || qb[10] != 0 || qb[11] != 0) {
 				v4Q64 := netip.PrefixFrom(netip.AddrFrom4([4]byte{qb[9], qb[10], qb[11], qb[12]}), 24+min(k, 8)).Masked()
 				for _, t := range targets {
@@ -275,7 +264,6 @@ func findWitness(p netip.Prefix, targets []netip.Prefix, pred func(netip.Addr) b
 	return netip.Addr{}, false
 }
 
-// buildBoundaryPrefixCorpus enumerates boundary prefixes across all IPv4, IPv6, and transition spaces.
 func buildBoundaryPrefixCorpus() []netip.Prefix {
 	seen := make(map[netip.Prefix]struct{})
 	add := func(p netip.Prefix) {
@@ -311,7 +299,6 @@ func buildBoundaryPrefixCorpus() []netip.Prefix {
 		addTargetBoundaries(t)
 	}
 
-	// Exhaustive IPv4 /8 sweep and /9../12 around RFC1918/CGNAT/link-local/metadata.
 	for i := range 256 {
 		add(netip.PrefixFrom(netip.AddrFrom4([4]byte{byte(i), 0, 0, 0}), 8))
 	}
@@ -349,7 +336,6 @@ func buildBoundaryPrefixCorpus() []netip.Prefix {
 		add(netip.MustParsePrefix(raw))
 	}
 
-	// Transition-embedded boundary prefixes for key IPv4 addresses.
 	keyV4 := []netip.Addr{
 		netip.MustParseAddr("0.0.0.0"),
 		netip.MustParseAddr("0.0.0.1"),
@@ -377,7 +363,6 @@ func buildBoundaryPrefixCorpus() []netip.Prefix {
 	for _, v4 := range keyV4 {
 		b := v4.As4()
 		inv := [4]byte{^b[0], ^b[1], ^b[2], ^b[3]}
-		// Fixed-offset spaces.
 		addAncestors(netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, b[0], b[1], b[2], b[3]}), 94)
 		addAncestors(netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0, b[0], b[1], b[2], b[3]}), 94)
 		addAncestors(netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0, b[0], b[1], b[2], b[3]}), 94)
@@ -386,12 +371,9 @@ func buildBoundaryPrefixCorpus() []netip.Prefix {
 		addAncestors(netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]}), 94)
 		addAncestors(netip.AddrFrom16([16]byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]}), 94)
 		addAncestors(netip.AddrFrom16([16]byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]}), 94)
-		// 6to4.
 		addAncestors(netip.AddrFrom16([16]byte{0x20, 0x02, b[0], b[1], b[2], b[3], 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}), 14)
-		// Teredo server (with public client ^8.8.8.8 = f7f7f7f7) & client (with public server 8.8.8.8).
 		addAncestors(netip.AddrFrom16([16]byte{0x20, 0x01, 0, 0, b[0], b[1], b[2], b[3], 0, 0, 0, 0, 0xf7, 0xf7, 0xf7, 0xf7}), 30)
 		addAncestors(netip.AddrFrom16([16]byte{0x20, 0x01, 0, 0, 8, 8, 8, 8, 0, 0, 0, 0, inv[0], inv[1], inv[2], inv[3]}), 94)
-		// Local NAT64: /96, /48, /56, /64 (with zero & public suffixes, plus u=1).
 		addAncestors(netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, 0, 0, 0, 0, 0, 0, b[0], b[1], b[2], b[3]}), 94)
 		addAncestors(netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, b[0], b[1], 0, b[2], b[3], 0, 0, 0, 0, 0}), 95)
 		addAncestors(netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, b[0], b[1], 0, b[2], b[3], 0, 8, 8, 8, 8}), 95)
@@ -407,18 +389,11 @@ func buildBoundaryPrefixCorpus() []netip.Prefix {
 	return out
 }
 
-// Invariant 1, 2, 3:
-//   - OverlapsMetadata(P) <=> exists a in P: IsMetadata(a)
-//   - OverlapsPrivate(P)  <=> exists a in P: IsPrivate(a)
-//   - IsMetadata(a)       =>  IsPrivate(a)
-//   - OverlapsMetadata(P) =>  OverlapsPrivate(P)
-//   - WithinPrivate(P)    =>  forall a in P: IsPrivate(a)
 func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 	corpus := buildBoundaryPrefixCorpus()
 	allPrivateTargets := append(slices.Clone(privatePrefixes), metadataPrefixes...)
 
 	for _, p := range corpus {
-		// Unmasked host-bit invariance.
 		unmasked := netip.PrefixFrom(lastPrefixAddr(p), p.Bits())
 		if OverlapsMetadata(unmasked) != OverlapsMetadata(p) {
 			t.Fatalf("OverlapsMetadata not mask-invariant for %s vs %s", unmasked, p)
@@ -430,7 +405,6 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 			t.Fatalf("WithinPrivate not mask-invariant for %s vs %s", unmasked, p)
 		}
 
-		// Invariant 1: OverlapsMetadata(P) <=> exists a in P: IsMetadata(a).
 		gotMeta := OverlapsMetadata(p)
 		wMeta, hasMeta := findWitness(p, metadataPrefixes, IsMetadata)
 		if gotMeta && !hasMeta {
@@ -440,7 +414,6 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 			t.Fatalf("COMPLETENESS VIOLATION: OverlapsMetadata(%s) = false, but witness %s has IsMetadata=true", p, wMeta)
 		}
 
-		// Invariant 2: OverlapsPrivate(P) <=> exists a in P: IsPrivate(a).
 		gotPriv := OverlapsPrivate(p)
 		wPriv, hasPriv := findWitness(p, allPrivateTargets, IsPrivate)
 		if gotPriv && !hasPriv {
@@ -450,12 +423,10 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 			t.Fatalf("COMPLETENESS VIOLATION: OverlapsPrivate(%s) = false, but witness %s has IsPrivate=true", p, wPriv)
 		}
 
-		// Implication: OverlapsMetadata => OverlapsPrivate.
 		if gotMeta && !gotPriv {
 			t.Fatalf("MONOTONICITY VIOLATION: OverlapsMetadata(%s) = true, but OverlapsPrivate = false", p)
 		}
 
-		// Invariant 3: WithinPrivate(P) => forall a in P: IsPrivate(a).
 		if WithinPrivate(p) {
 			if !gotPriv {
 				t.Fatalf("WithinPrivate(%s) = true, but OverlapsPrivate = false", p)
@@ -467,7 +438,6 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 			}
 		}
 
-		// Monotonicity on immediate parent prefix: P subset parent(P).
 		if p.Bits() > 0 {
 			parent := netip.PrefixFrom(p.Addr(), p.Bits()-1).Masked()
 			if gotMeta && !OverlapsMetadata(parent) {
@@ -481,7 +451,6 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 			}
 		}
 
-		// Pointwise IsMetadata(a) => IsPrivate(a) across samples.
 		for _, a := range samplePrefixAddrs(p) {
 			if IsMetadata(a) && !IsPrivate(a) {
 				t.Fatalf("METADATA-PRIVATE VIOLATION: IsMetadata(%s)=true, IsPrivate(%s)=false", a, a)
@@ -489,7 +458,6 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 		}
 	}
 
-	// Verify non-link-local transition prefixes are never WithinPrivate (sandbox red-line translation invariant).
 	for _, raw := range []string{
 		"64:ff9b::10.0.0.0/104",
 		"64:ff9b:1::10.0.0.0/104",
@@ -506,21 +474,15 @@ func TestFormalPrefixBoundaryInvariants(t *testing.T) {
 		}
 	}
 
-	// Invalid prefix must fail closed to false on all prefix predicates.
 	if OverlapsMetadata(netip.Prefix{}) || OverlapsPrivate(netip.Prefix{}) || WithinPrivate(netip.Prefix{}) {
 		t.Fatal("invalid prefix must return false for prefix predicates")
 	}
 }
 
-// Invariant 4: Transition-address equivalence across ALL encodings:
-// v4-mapped, v4-compat, SIIT, NAT64 wk+local, 6to4, Teredo (server & client), ISATAP, inet_aton.
 func TestFormalTransitionAddressEquivalence(t *testing.T) {
 	addrs := []string{
-		// Cloud metadata (all 5 IPv4 endpoints)
 		"169.254.169.254", "169.254.0.23", "169.254.170.2", "192.0.0.192", "100.100.100.200",
-		// thisNetwork 0.0.0.0/8
 		"0.0.0.0", "0.0.0.1", "0.0.0.2", "0.1.2.3", "0.255.255.255",
-		// RFC1918, CGNAT, loopback, link-local, multicast, reserved
 		"10.0.0.0", "10.0.0.1", "10.255.255.255",
 		"100.64.0.0", "100.64.0.1", "100.127.255.255",
 		"127.0.0.0", "127.0.0.1", "127.255.255.255",
@@ -528,7 +490,6 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 		"172.16.0.0", "172.16.0.1", "172.31.255.255",
 		"192.168.0.1", "192.168.255.255",
 		"224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255",
-		// Public boundary neighbors
 		"1.0.0.0", "1.1.1.1", "8.0.0.0", "8.8.8.8", "9.255.255.255", "11.0.0.0",
 		"100.63.255.255", "100.128.0.0", "126.255.255.255", "128.0.0.0",
 		"169.253.255.255", "169.255.0.0", "172.15.255.255", "172.32.0.0",
@@ -549,7 +510,6 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 			t.Fatalf("IsMetadata(%s) = true but IsPrivate = false", v4)
 		}
 
-		// Exact-equivalence IPv6 transition encodings.
 		exactEncodings := []struct {
 			name string
 			addr netip.Addr
@@ -584,7 +544,6 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 			if got := ForbiddenAddr(enc.addr); got != wantForb {
 				t.Errorf("%s(%s)=%s: ForbiddenAddr=%v, want %v", enc.name, v4, enc.addr, got, wantForb)
 			}
-			// Host-level equivalence (with brackets and zone stripping).
 			bracketed := "[" + enc.addr.String() + "]"
 			if got := ForbiddenHost(bracketed); got != wantForb {
 				t.Errorf("%s(%s): ForbiddenHost(%q)=%v, want %v", enc.name, v4, bracketed, got, wantForb)
@@ -597,8 +556,6 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 			}
 		}
 
-		// Link-local ISATAP (outer fe80::/10 is link-local, so IsPrivate & ForbiddenAddr are always true;
-		// IsMetadata & IsLoopbackAddr match the embedded IPv4 exactly).
 		for _, enc := range []struct {
 			name string
 			addr netip.Addr
@@ -617,12 +574,9 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 			}
 		}
 
-		// Local NAT64 /48, /56, /64 layouts (fail-closed: any forbidden/metadata/private/loopback v4 stays blocked,
-		// including 0.x.y.z in non-/96 layouts).
 		localLayouts := []struct {
 			name string
 			addr netip.Addr
-			// skipSuffixCollision is true when the address is bit-for-bit identical to a public /96 address.
 			skip bool
 		}{
 			{"nat64-local-48-zero", netip.AddrFrom16([16]byte{0, 0x64, 0xff, 0x9b, 0, 1, b[0], b[1], 0, b[2], b[3], 0, 0, 0, 0, 0}), false},
@@ -650,7 +604,6 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 			}
 		}
 
-		// inet_aton legacy spellings (decimal, hex, octal, 2-part, 3-part, mixed).
 		n := binary.BigEndian.Uint32(b[:])
 		spellings := []string{
 			v4.String(),
@@ -679,7 +632,6 @@ func TestFormalTransitionAddressEquivalence(t *testing.T) {
 	}
 }
 
-// Invariant 5: NormalizeHost idempotence, IPv6 literal non-corruption, and metadata host + trailing dot + port.
 func TestFormalNormalizeHostInvariants(t *testing.T) {
 	corpus := []string{
 		"", " ", ".", "..", ":", "::", "::1", "2001:db8::1", "fd00:ec2::254", "fd20:ce::254",
@@ -705,7 +657,6 @@ func TestFormalNormalizeHostInvariants(t *testing.T) {
 		}
 	}
 
-	// IPv6 literals and malformed multi-colon / invalid-port inputs must never be corrupted into valid hostnames.
 	mustBeEmpty := []string{
 		"2001:db8::1", "fd00:ec2::254", "fd20:ce::254", "fe80::1", "fe80::1%eth0",
 		"::1", "::", "::ffff:169.254.169.254", "::ffff:8.8.8.8", "64:ff9b::10.0.0.1",
@@ -721,7 +672,6 @@ func TestFormalNormalizeHostInvariants(t *testing.T) {
 		}
 	}
 
-	// All metadata hosts (and subdomains, mixed case) with trailing dot + port must normalize cleanly and be blocked.
 	wide := Policy{Rules: []Rule{
 		{Domain: "*.com", Action: ActionAllow, Ports: []uint16{1, 80, 443, 8080, 65535}},
 		{Domain: "*.internal", Action: ActionAllow, Ports: []uint16{1, 80, 443, 8080, 65535}},
@@ -758,12 +708,9 @@ func TestFormalNormalizeHostInvariants(t *testing.T) {
 	}
 }
 
-// Invariant 6: Policy deny-dominance (including IPv4 deny blocking transition IPv6 & IPv4-mapped CIDR deny)
-// and absolute metadata immunity.
 func TestFormalPolicyDenyDominanceAndMetadataImmunity(t *testing.T) {
 	at := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 
-	// 6a. Metadata immunity even under maximally permissive (unvalidated) allow policies.
 	allMetaAddrs := []string{
 		"169.254.169.254", "169.254.0.23", "169.254.170.2", "192.0.0.192", "100.100.100.200",
 		"fd00:ec2::254", "fd20:ce::254", "fd00:ec2::254%eth0",
@@ -797,7 +744,6 @@ func TestFormalPolicyDenyDominanceAndMetadataImmunity(t *testing.T) {
 		}
 	}
 
-	// 6b. IPv4 deny rules (including ::ffff:-mapped CIDRs and supernets) dominate allows across ALL transition encodings.
 	v4Target := netip.MustParseAddr("198.51.100.7")
 	b := v4Target.As4()
 	inv := [4]byte{^b[0], ^b[1], ^b[2], ^b[3]}
@@ -837,14 +783,12 @@ func TestFormalPolicyDenyDominanceAndMetadataImmunity(t *testing.T) {
 				}
 			}
 		}
-		// Unrelated public IPv6 must remain allowed for all these deny rules.
 		pol := Policy{Rules: []Rule{deny}}
 		if !pol.AddressAllowed(netip.MustParseAddr("2001:db8::1"), 443, true, at) {
 			t.Fatalf("deny=%s unexpectedly blocked unrelated IPv6 2001:db8::1", deny.CIDR)
 		}
 	}
 
-	// 6c. PlatformAddressAllowed deny-dominance across transition encodings of denied private IPv4.
 	privTarget := netip.MustParseAddr("10.66.1.1")
 	pb := privTarget.As4()
 	pinv := [4]byte{^pb[0], ^pb[1], ^pb[2], ^pb[3]}
@@ -872,7 +816,6 @@ func TestFormalPolicyDenyDominanceAndMetadataImmunity(t *testing.T) {
 		}
 	}
 
-	// 6d. IPv4 / v4-mapped allow CIDR never allows outer IPv6 transition addresses (only v4 and ::ffff:v4).
 	for _, allowCIDR := range []string{"10.20.0.0/16", "::ffff:10.20.0.0/112"} {
 		pol := Policy{Rules: []Rule{
 			{CIDR: netip.MustParsePrefix(allowCIDR), Action: ActionAllow, Ports: []uint16{22}},
@@ -894,8 +837,6 @@ func TestFormalPolicyDenyDominanceAndMetadataImmunity(t *testing.T) {
 		}
 	}
 
-	// 6e. Monotone tightening: adding any active deny rule never loosens a decision,
-	// and port-scoped deny only affects its configured ports (not other ports).
 	basePol := Policy{Rules: []Rule{
 		{CIDR: netip.MustParsePrefix("10.20.0.0/16"), Action: ActionAllow, Ports: []uint16{80, 443}},
 		{Domain: "enroll.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true},
@@ -927,14 +868,12 @@ func TestFormalPolicyDenyDominanceAndMetadataImmunity(t *testing.T) {
 			}
 		}
 	}
-	// Port scoping: denying 198.51.100.0/24 on 443 must not deny port 80.
 	if !tighter.AddressAllowed(netip.MustParseAddr("64:ff9b::198.51.100.7"), 80, true, at) {
 		t.Fatal("port-443 deny unexpectedly blocked port 80 on NAT64 address")
 	}
 	if tighter.AddressAllowed(netip.MustParseAddr("64:ff9b::198.51.100.7"), 443, true, at) {
 		t.Fatal("port-443 deny failed to block port 443 on NAT64 address")
 	}
-	// Expired deny must not block.
 	expiredDeny := Policy{Rules: []Rule{
 		{CIDR: netip.MustParsePrefix("::ffff:8.8.8.8/128"), Action: ActionDeny, Ports: []uint16{443}, ExpiresAt: at.Add(-time.Second)},
 	}}

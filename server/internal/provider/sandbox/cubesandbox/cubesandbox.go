@@ -23,7 +23,7 @@ var (
 	ErrPauseSupersededRun = e2bwire.ErrPauseSupersededRun
 )
 
-// CubeSandbox 公开 API 不注入 envd，模板须以镜像自带 envd 为主进程待 /health 就绪后冻结。
+// external: CubeSandbox public API does not inject envd, so templates must run the image-bundled envd until /health is ready.
 var cubeEnvdCommand = []string{"/usr/bin/envd"}
 
 type Driver struct {
@@ -228,7 +228,7 @@ func (d *Driver) waitTemplate(ctx context.Context, t sandbox.Target, templateID 
 	}
 }
 
-// CubeSandbox 默认按 https 拉取，开发/测试回环仓库须补 http:// 前缀。
+// external: CubeSandbox defaults to HTTPS pulls, so local/test loopback registries need an explicit http:// prefix.
 func cubeImageRef(image string) string {
 	host, _, _ := strings.Cut(image, "/")
 	h, _, err := net.SplitHostPort(host)

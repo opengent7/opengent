@@ -97,7 +97,6 @@ func (s *AuditLogService) List(ctx context.Context, f AuditLogFilter, pageSize i
 	return &page, nil
 }
 
-// 指定租户时将查询审计记在该租户下，使租户管理员可见。
 func (s *AuditLogService) ListPlatform(ctx context.Context, f AuditLogFilter, pageSize int, pageToken string) (*AuditLogPage, error) {
 	id, ok := auth.FromContext(ctx)
 	if !ok {
@@ -125,7 +124,6 @@ func (s *AuditLogService) ListPlatform(ctx context.Context, f AuditLogFilter, pa
 			return err
 		}
 		if f.TenantID != "" {
-			// 不存在的租户 ID 不能写入审计（外键）；查询结果本身为空，因此只在租户存在时记在该租户下。
 			switch _, err := q.GetTenant(ctx, f.TenantID); {
 			case errors.Is(err, pgx.ErrNoRows):
 				f.TenantID = ""
@@ -145,7 +143,6 @@ func (s *AuditLogService) ListPlatform(ctx context.Context, f AuditLogFilter, pa
 	return &page, nil
 }
 
-// 生成的服务端不校验查询参数枚举，须手动校验。
 func (f AuditLogFilter) validate() error {
 	switch f.Result {
 	case "", audit.ResultSuccess, audit.ResultFailure:

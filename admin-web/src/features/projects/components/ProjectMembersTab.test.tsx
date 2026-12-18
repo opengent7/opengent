@@ -48,7 +48,6 @@ describe("ProjectMembersTab", () => {
     renderWithQueryClient(<ProjectMembersTab tenant="acme" project={PROJECT} />);
     expect(await screen.findByText("Alice")).toBeVisible();
 
-    // Advance to page 2 first to verify searching resets page_token.
     await user.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
     await waitFor(() =>
       expect(listMembers).toHaveBeenCalledWith(

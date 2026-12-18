@@ -198,7 +198,6 @@ func TestRandomPasswordFromPropagatesEntropyFailure(t *testing.T) {
 	}
 }
 
-// 回归验证 AUTH-03：账号锁定期间 Refresh 必须被拒绝，防止被盗会话触发全局锁定后继续刷新存活。
 func TestRefreshRejectsLockedAccount(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	rt, _, err := auth.NewRefreshToken()
@@ -263,7 +262,6 @@ func TestRefreshRejectsLockedAccount(t *testing.T) {
 	}
 }
 
-// 回归验证 AUTH-04：仅带 Bearer 会话身份调用 Logout 时必须吊销对应会话族并记审计。
 func TestBearerOnlyLogoutRevokesSessionFamily(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 
@@ -324,7 +322,6 @@ func TestBearerOnlyLogoutRevokesSessionFamily(t *testing.T) {
 	})
 }
 
-// 回归验证 AUTH-03：Authenticate 与 Refresh/Login 对账号全局锁（users.locked_until）语义保持一致。
 func TestAuthenticateRejectsLockedAccount(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	seed, err := auth.GenerateSeed()
@@ -365,7 +362,6 @@ func TestAuthenticateRejectsLockedAccount(t *testing.T) {
 	}
 }
 
-// 回归验证 AUTH-03：ChangePassword 连续输错旧密码仅触发独立失败节流（429），不得写入 users.locked_until。
 func TestChangePasswordThrottleDoesNotTouchGlobalLock(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	hasher, err := auth.NewHasher(auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen: 16, KeyLen: 32})
@@ -423,7 +419,6 @@ func TestChangePasswordThrottleDoesNotTouchGlobalLock(t *testing.T) {
 	if errs.From(err).Code != errs.CodeRateLimited {
 		t.Fatalf("4th attempt err = %v, want RATE_LIMITED", err)
 	}
-	// Another legitimate session of the same user must NOT be throttled by the stolen session's failures.
 	otherSession := auth.Identity{UserID: "usr_1", SessionID: "ses_other", Email: "u@example.com"}
 	err = svc.ChangePassword(context.Background(), otherSession, "WrongOldPassword-123!", "BrandNewPass-456!")
 	if errs.From(err).Code != errs.CodeInvalidCurrentPassword {
@@ -431,7 +426,6 @@ func TestChangePasswordThrottleDoesNotTouchGlobalLock(t *testing.T) {
 	}
 }
 
-// 回归验证 AUTH-01 / AUTHZ-01 / AUTHZ-04：服务层独立拒绝 API Token / Service Account 调用高危治理写操作（不依赖 HTTP 中间件）。
 func TestGovernanceServicesRejectAPITokensDirectly(t *testing.T) {
 	ctx := auth.WithIdentity(context.Background(), auth.Identity{
 		UserID: "usr_admin", Email: "admin@example.com", IsSuperAdmin: true,

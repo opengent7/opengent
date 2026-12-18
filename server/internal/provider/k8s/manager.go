@@ -53,8 +53,7 @@ func RunPlatformReconciler(ctx context.Context, cfg *rest.Config, leaderNamespac
 			ByObject:         byObject,
 			DefaultTransform: cache.TransformStripManagedFields(),
 		},
-		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
-		// 同一进程中为多个集群各运行一个 manager：控制器名称不需要全局唯一。
+		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: ctrlconfig.Controller{SkipNameValidation: ptr(true)},
 	})
 	if err != nil {

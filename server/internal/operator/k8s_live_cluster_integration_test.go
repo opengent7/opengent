@@ -97,8 +97,6 @@ func assertSystemPodsUnchanged(ctx context.Context, t *testing.T, kube kubernete
 	}
 }
 
-// Phase 1+2: Top 1 hotspots (field selector pagination, TransformStripManagedFields, O(1) direct Get)
-// + live N-1 CRD behavior (hostUsers=false DryRunAll fail-closed + ephemeral Warn-pruned atomic fallback).
 func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	cfg := liveKubeConfig(t)
 	ctx := context.Background()
@@ -106,7 +104,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	beforeSys := snapshotSystemPods(ctx, t, kube)
 	t.Cleanup(func() { assertSystemPodsUnchanged(context.Background(), t, kube, beforeSys) })
 
-	// 1A. Real ClusterInfo.podRequests fieldSelector + limit=5 pagination on live K3s v1.37.3.
 	var mu sync.Mutex
 	var podListQueries []string
 	var aiListCount, aiGetCount int
@@ -159,7 +156,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	t.Logf("PASS Top1A ClusterInfo: %d nodes, %d paginated field-filtered pod LIST calls, external cpu=%dm mem=%dMi",
 		len(ni.GetCluster().GetNodes()), len(queries), ni.GetExternal().GetCpuMillis(), ni.GetExternal().GetMemoryBytes()>>20)
 
-	// 1B. Real TransformStripManagedFields on controller-runtime cache.
 	rawPods, err := kube.CoreV1().Pods(k8s.SystemNamespace).List(ctx, metav1.ListOptions{})
 	if err != nil || len(rawPods.Items) == 0 {
 		t.Fatalf("list raw opengent-system pods: %v (len=%d)", err, len(rawPods.Items))
@@ -192,7 +188,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	t.Logf("PASS Top1B TransformStripManagedFields: pod %s raw managedFields=%d -> cached managedFields=%d",
 		samplePod.Name, len(samplePod.ManagedFields), len(cachedPod.ManagedFields))
 
-	// Check whether current live CRD is N-1 (lacks hostUsers / ephemeral).
 	dyn := dynamic.NewForConfigOrDie(cfg)
 	crdGVR := schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
 	crdObj, err := dyn.Resource(crdGVR).Get(ctx, "agentinstances.opengent.io", metav1.GetOptions{})
@@ -206,7 +201,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 		return
 	}
 
-	// 2A. Real N-1 CRD: hostUsers=false MUST fail closed via DryRunAll with ZERO CR written!
 	tenantID, projectID, instUserNS := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)
 	nsName, err := k8s.NamespaceName(tenantID, projectID)
 	if err != nil {
@@ -235,7 +229,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	}
 	t.Log("PASS N-1 CRD hostUsers=false: real K3s v1.37.3 DryRunAll caught silent Warn pruning, returned ErrUserNamespacesUnsupported with ZERO CR written")
 
-	// 2B. Real N-1 CRD: Ephemeral=true silently pruned -> atomic AnnotationEphemeralDesired + Fallback -> retry succeeds + O(1) direct Get!
 	instEph := ids.New(ids.Instance)
 	ephSpec := k8s.EnsureSpec{
 		AttemptID:  "op_n1_eph.1",
@@ -263,7 +256,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	if retried.Spec.Ephemeral {
 		t.Fatalf("retried N-1 fallback CR unexpectedly flipped Ephemeral=true")
 	}
-	// Reset counters and verify FindDirect + Delete + WaitGone do ZERO cluster-wide AgentInstance LISTs.
 	mu.Lock()
 	aiListCount, aiGetCount = 0, 0
 	mu.Unlock()
@@ -287,9 +279,6 @@ func TestLiveK8sTop1HotspotsAndN1CRD(t *testing.T) {
 	t.Logf("PASS N-1 CRD Ephemeral fallback + Top1C O(1) Direct Get: retry succeeded, lists=%d, directGets=%d", lists, gets)
 }
 
-// Phase 3+4+5: Live VAP status.typeChecking + enforcement, KEP-5793 .static.k8s.io rejection,
-// real ephemeral bare Pod + ResourceQuota + L1 hostUsers=false Pod on work1/work2 (Linux 6.12 + containerd 2.3),
-// additive CRD CEL immutability, and Mode B WarningEphemeralPodCreate.
 func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	cfg := liveKubeConfig(t)
 	ctx := context.Background()
@@ -305,7 +294,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 
 	repoRoot := filepath.Join("..", "..", "..")
 
-	// 3A. Verify KEP-5793 static manifest (.static.k8s.io) is rejected on regular API server apply (proving 3-way split necessity).
 	staticRaw, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "k8s", "admission-policies.static.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -325,7 +313,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		t.Logf("PASS KEP-5793 static suffix check: regular API rejected %s as expected: %v", staticVAP.Name, err)
 	}
 
-	// 3B. Apply deploy/k8s/admission-policies.yaml (real shipped manifest!) and inspect status.typeChecking!
 	apiRaw, err := os.ReadFile(filepath.Join(repoRoot, "deploy", "k8s", "admission-policies.yaml"))
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +361,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		}
 	}
 
-	// Poll until K3s v1.37.3 background CEL type-checker populates status.typeChecking (or verify 0 warnings).
 	for _, name := range createdPolicies {
 		var p *admissionregistrationv1.ValidatingAdmissionPolicy
 		deadline := time.Now().Add(20 * time.Second)
@@ -394,7 +380,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		t.Logf("PASS VAP %s real K3s v1.37.3 typeChecking: observedGen=%d warnings=0 (typeChecking=%+v)", name, p.Status.ObservedGeneration, p.Status.TypeChecking)
 	}
 
-	// 3C. Real VAP enforcement tests (guardrails + scope with impersonated opengent-operator SA!).
 	tenantID, projectID := ids.New(ids.Tenant), ids.New(ids.Project)
 	nsRes, err := k8s.RenderNamespace(tenantID, projectID, k8s.NamespaceQuota{
 		Instances: 2, CPUMillis: 4000, MemoryBytes: 8 << 30, DiskBytes: 20 << 30,
@@ -413,10 +398,8 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		t.Fatalf("create ResourceQuota: %v", err)
 	}
 
-	// Wait briefly for VAP binding informer inside kube-apiserver to sync.
 	time.Sleep(1500 * time.Millisecond)
 
-	// Impersonated opengent-operator client to verify opengent-scope LIVE on kube-apiserver!
 	impCfg := rest.CopyConfig(cfg)
 	impCfg.Impersonate = rest.ImpersonationConfig{
 		UserName: "system:serviceaccount:opengent-system:opengent-operator",
@@ -424,7 +407,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}
 	impKube := kubernetes.NewForConfigOrDie(impCfg)
 
-	// Scope DENY 1a: opengent-operator has cluster-wide RBAC for statefulsets create, so kube-apiserver reaches VAP and opengent-scope MUST deny kube-system!
 	if _, err := impKube.AppsV1().StatefulSets("kube-system").Create(ctx, &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "og-scope-probe", Namespace: "kube-system"},
 		Spec: appsv1.StatefulSetSpec{
@@ -437,7 +419,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "opengent-scope") {
 		t.Fatalf("opengent-operator CREATE statefulset in kube-system: err=%v, want denied by opengent-scope", err)
 	}
-	// Scope DENY 1b: even when granted cluster-wide pods create (e.g. after chart upgrade), opengent-scope MUST deny pods in kube-system!
 	impAdminPodCfg := rest.CopyConfig(cfg)
 	impAdminPodCfg.Impersonate = rest.ImpersonationConfig{
 		UserName: "system:serviceaccount:opengent-system:opengent-operator",
@@ -451,21 +432,17 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		t.Fatalf("opengent-operator CREATE pod in kube-system (with pods create): err=%v, want denied by opengent-scope", err)
 	}
 
-	// Scope DENY 2: opengent-operator creating arbitrary secret in og-* must be denied!
 	if _, err := impKube.CoreV1().Secrets(ns).Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "arbitrary-secret", Namespace: ns},
 	}, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "opengent-scope") {
 		t.Fatalf("opengent-operator CREATE arbitrary secret in og-*: err=%v, want denied by opengent-scope", err)
 	}
 
-	// Scope DENY 3: opengent-operator patching og-* namespace labels (removing tenant-id / downgrading PSA to privileged) MUST be denied!
-	// Note: operator ClusterRole grants namespaces: patch, and PATCH reaches ValidatingAdmissionPolicy as operation=UPDATE.
 	tamperPatch := []byte(`{"metadata":{"labels":{"opengent.io/tenant-id":null,"pod-security.kubernetes.io/enforce":"privileged"}}}`)
 	if _, err := impKube.CoreV1().Namespaces().Patch(ctx, ns, types.MergePatchType, tamperPatch, metav1.PatchOptions{DryRun: []string{metav1.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "opengent-scope") {
 		t.Fatalf("opengent-operator label tampering PATCH on og-* namespace: err=%v, want denied by opengent-scope", err)
 	}
 
-	// Scope ALLOW: opengent-operator creating ins-*-bootstrap & og-registry in og-*.
 	instEphID := ids.New(ids.Instance)
 	bootSec, err := k8s.RenderBootstrapSecret(tenantID, projectID, instEphID, map[string]string{"OPENGENT_INSTANCE_ID": instEphID})
 	if err != nil {
@@ -476,7 +453,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}
 	t.Log("PASS VAP opengent-scope LIVE: denied kube-system pod, arbitrary secret, & og-* label tampering; allowed bootstrap secret")
 
-	// Guardrails DENY: projected serviceAccountToken bypass & SYS_MODULE capability & hostPort in og-*.
 	imgRuntime := "registry.cn-hangzhou.aliyuncs.com/opengent/runtime@sha256:5f3ecbfa13d7c19cef4f980da3caabd1fc65f6a006fbbcf3c910f238bfcde272"
 	ephAI := &v1alpha1.AgentInstance{
 		ObjectMeta: metav1.ObjectMeta{Name: mustInstanceName(instEphID), Namespace: ns},
@@ -505,7 +481,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	if _, err := kube.CoreV1().Pods(ns).Create(ctx, badProj, metav1.CreateOptions{DryRun: []string{metav1.DryRunAll}}); err == nil || !strings.Contains(err.Error(), "opengent-instance-guardrails") {
 		t.Fatalf("projected serviceAccountToken bypass: err=%v, want denied by opengent-instance-guardrails", err)
 	}
-	// NET_BIND_SERVICE is allowed by PSA baseline, proving opengent-instance-guardrails enforces its tighter capability allowlist!
 	badCap := renderedEph.Pod.DeepCopy()
 	badCap.Name = "bad-cap"
 	badCap.Spec.Containers[0].SecurityContext.Capabilities.Add = append(badCap.Spec.Containers[0].SecurityContext.Capabilities.Add, "NET_BIND_SERVICE")
@@ -514,8 +489,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}
 	t.Log("PASS VAP opengent-instance-guardrails LIVE: denied projected serviceAccountToken bypass and non-allowlisted capability NET_BIND_SERVICE")
 
-	// 4A. REAL Ephemeral Bare Pod + Shared NetworkPolicy + L1 User Namespaces (hostUsers=false) execution on work1/work2!
-	// Use cached busybox with RenderInstance's exact securityContext, volumes, mounts, initContainer (prepare-runtime-dirs), and hostUsers=false!
 	if _, err := kube.NetworkingV1().NetworkPolicies(ns).Create(ctx, renderedEph.NetworkPolicy, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("create shared opengent-ephemeral NetworkPolicy: %v", err)
 	}
@@ -526,8 +499,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Run a real container command inside the exact rendered securityContext + hostUsers=false + 4 tmpfs + 2 disk emptyDirs
-	// to prove Linux 6.12 + containerd 2.3.7 idmapped mounts + prepare-runtime-dirs CHOWN/FOWNER + runtime SETUID/SETGID work end-to-end!
 	podUserNS := renderedUserNS.Pod.DeepCopy()
 	podUserNS.Spec.Containers[0].Command = []string{
 		"/bin/sh", "-c",
@@ -549,12 +520,10 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		t.Fatalf("read pod logs: %v", err)
 	}
 	uidMapLine := strings.Split(strings.TrimSpace(string(logBytes)), "\n")[0]
-	// In a real User Namespace, container UID 0 maps to a non-zero host UID (e.g., "0 65536 65536"), NOT "0 0 4294967295"!
 	fields := strings.Fields(uidMapLine)
 	if len(fields) < 3 || fields[0] != "0" || fields[1] == "0" {
 		t.Fatalf("pod uid_map %q does NOT show non-root host UID mapping (user namespace not active!)", uidMapLine)
 	}
-	// Verify ResourceQuota count/pods tracked the bare pod!
 	rq, err := kube.CoreV1().ResourceQuotas(ns).Get(ctx, "opengent-project", metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +531,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	t.Logf("PASS Real Ephemeral + L1 hostUsers=false Pod on node=%s: uid_map=%q, ResourceQuota count/pods used=%v/%v",
 		runningPod.Spec.NodeName, uidMapLine, rq.Status.Used["count/pods"], rq.Spec.Hard["count/pods"])
 
-	// 4A-2. Real pods/ephemeralcontainers UPDATE through live K3s v1.37.3 VAP!
 	debugOK := runningPod.DeepCopy()
 	debugOK.Spec.EphemeralContainers = append(debugOK.Spec.EphemeralContainers, corev1.EphemeralContainer{
 		EphemeralContainerCommon: corev1.EphemeralContainerCommon{
@@ -598,7 +566,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}
 	t.Log("PASS Real pods/ephemeralcontainers LIVE: default debug allowed, privileged & allowPrivilegeEscalation=true denied")
 
-	// 4B. REAL Durable Pod with local-path PVC + hostUsers=false on work1/work2!
 	instDurID := ids.New(ids.Instance)
 	durBoot, err := k8s.RenderBootstrapSecret(tenantID, projectID, instDurID, map[string]string{"OPENGENT_INSTANCE_ID": instDurID})
 	if err != nil {
@@ -650,7 +617,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}
 	t.Logf("PASS Real Durable local-path PVC + L1 hostUsers=false Pod on node=%s: uid_map=%q", durRunning.Spec.NodeName, durUIDMap)
 
-	// 4C. ResourceQuota count/pods=2 MUST reject a 3rd pod in the same namespace!
 	thirdPod := podUserNS.DeepCopy()
 	thirdPod.Name = "ins-quota-overflow-0"
 	if _, err := kube.CoreV1().Pods(ns).Create(ctx, thirdPod, metav1.CreateOptions{}); err == nil || !apierrors.IsForbidden(err) {
@@ -658,8 +624,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	}
 	t.Log("PASS ResourceQuota count/pods=2 blocked 3rd pod (closing ephemeral quota bypass)")
 
-	// 5A. Additive CRD upgrade -> verify REAL K3s v1.37.3 server-side CEL transition rule + hostUsers persistence,
-	// then restore original CRD cleanly in cleanup!
 	origCRDPath := os.Getenv("OPENGENT_TEST_ORIG_CRD_BACKUP")
 	if origCRDPath != "" {
 		newCRDRaw, err := os.ReadFile(filepath.Join(repoRoot, "server", "internal", "provider", "k8s", "crd", "opengent.io_agentinstances.yaml"))
@@ -702,8 +666,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 			_, _ = dyn.Resource(crdGVR).Update(bg, origCRD, metav1.UpdateOptions{})
 		})
 
-		// Verify real K3s v1.37.3 CRD CEL rejects durable -> ephemeral AND ephemeral -> durable,
-		// and preserves spec.hostUsers: false!
 		celInstID := ids.New(ids.Instance)
 		celAI := &v1alpha1.AgentInstance{
 			ObjectMeta: metav1.ObjectMeta{Name: mustInstanceName(celInstID), Namespace: ns},
@@ -760,7 +722,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 		t.Log("PASS Upgraded CRD LIVE CEL transition rule: rejected true->false and false->true; preserved spec.hostUsers=false")
 	}
 
-	// 5B. Live Mode B Check() with a restricted SA lacking cluster-wide pods create -> OK()=true + WarningEphemeralPodCreate!
 	saName := "og-live-check-sa"
 	if _, err := kube.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: saName}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
@@ -780,7 +741,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 			APIGroups: []string{p.Group}, Resources: []string{full}, Verbs: []string{p.Verb},
 		})
 	}
-	// Grant all RequiredPermissions (cluster-wide + opengent-system) EXCEPT cluster-wide pods create!
 	if _, err := kube.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: crName},
 		Rules: append(policyRules,
@@ -822,7 +782,6 @@ func TestLiveK8sVAPRealPodsAndCRDCEL(t *testing.T) {
 	if !hasEphWarn {
 		t.Fatalf("live Mode B Check() missing WarningEphemeralPodCreate, got warnings=%+v", checkRes.Warnings)
 	}
-	// Verify SSAR explicitly reports allowed=false for pods create on this SA.
 	saKube := kubernetes.NewForConfigOrDie(saCfg)
 	ssar, err := saKube.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
 		Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{Resource: "pods", Verb: "create"}},

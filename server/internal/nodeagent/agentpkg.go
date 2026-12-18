@@ -24,18 +24,15 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 按 SHA-256 缓存只读 Agent 制品；下载走宿主机网络（不经实例出站），超时转后台并回退镜像 CLI。
 type PackageCache struct {
-	Dir          string
-	HTTP         *http.Client
-	Logger       *slog.Logger
-	Wait         time.Duration
-	FetchTimeout time.Duration
-	// 仅 HTTP 为 nil 时生效，防对象存储丢包长期阻塞 TCP。
+	Dir            string
+	HTTP           *http.Client
+	Logger         *slog.Logger
+	Wait           time.Duration
+	FetchTimeout   time.Duration
 	ConnectTimeout time.Duration
 	HeaderTimeout  time.Duration
-	// 为真时复用前按 <sha>.tree 重检目录摘要（防损坏/误改，不防宿主机 root）。
-	Reverify bool
+	Reverify       bool
 
 	mu       sync.Mutex
 	inflight map[string]*packageFetch
@@ -124,7 +121,6 @@ func (c *PackageCache) waitTimer(o PrepareOptions) *time.Timer {
 	return time.NewTimer(wait)
 }
 
-// 异常制品跳过并记日志（严禁输出预签名 URL）。
 func (c *PackageCache) Prepare(ctx context.Context, pkgs []*tunnelv1.AgentPackage, opts PrepareOptions) []docker.AgentPackageMount {
 	if c == nil || len(pkgs) == 0 {
 		return nil
@@ -270,7 +266,7 @@ func (c *PackageCache) fetch(ctx context.Context, m docker.AgentPackageMount, fi
 	}
 	if err := os.Rename(unpacked, filepath.Join(c.Dir, m.SHA256)); err != nil && !os.IsExist(err) {
 		if st, serr := os.Stat(filepath.Join(c.Dir, m.SHA256)); serr == nil && st.IsDir() {
-			return nil // 另一个进程已完成
+			return nil
 		}
 		return err
 	}
@@ -347,7 +343,6 @@ func treeDigest(root string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// 返回错误不得含预签名 URL（等同凭据）。
 func (c *PackageCache) download(ctx context.Context, rawURL, dst, want string, size int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -400,7 +395,6 @@ func (c *PackageCache) touch(sha string) {
 	}
 }
 
-// inUse 为 nil 表示枚举失败，此时 fail-closed 不删任何制品。
 func (c *PackageCache) Sweep(inUse map[string]bool, maxIdle time.Duration, now time.Time) []string {
 	if c == nil || inUse == nil {
 		return nil

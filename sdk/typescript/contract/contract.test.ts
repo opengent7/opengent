@@ -1,5 +1,3 @@
-// 契约测试：对运行中的平台执行 sdk/testdata/contract.json 中的用例（AGENTS.md §7）。
-// 需要环境变量 OPENGENT_BASE_URL 与 OPENGENT_CONTRACT_STATE（e2e 状态文件路径）；未设置时跳过。
 import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vite-plus/test";
@@ -25,7 +23,6 @@ const cases = (
   }
 ).cases;
 
-// operationId → 命名空间与方法名。
 const byOperationId = new Map<string, [string, string]>();
 for (const [ns, methods] of Object.entries(operations)) {
   for (const [name, def] of Object.entries(methods)) byOperationId.set(def.operationId, [ns, name]);

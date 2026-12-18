@@ -27,7 +27,8 @@ const (
 func AgentCommand(script string, env map[string]string) map[string]any {
 	cmd := map[string]any{"command": "runuser", "args": []string{"-u", "agent", "--", "/bin/sh", "-c", script}}
 	if env != nil {
-		cmd["env"] = env // Vercel 拒绝 "env": null（400）
+		// external: Vercel API rejects "env": null with HTTP 400.
+		cmd["env"] = env
 	}
 	return cmd
 }

@@ -17,7 +17,6 @@ export const tenantQuery = (slug: string) =>
     staleTime: 60_000,
   });
 
-/** 调用者可见的全部项目（含 my_role）。租户头显式传入，不依赖当前租户的全局设置。 */
 export const tenantProjectsQuery = (slug: string) =>
   queryOptions({
     queryKey: tenantKeys.projects(slug),

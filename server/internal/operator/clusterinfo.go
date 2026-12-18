@@ -69,7 +69,6 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 		if podOK {
 			cn.Requested = requested[cn.GetName()]
 		} else if alloc := cn.GetAllocatable(); alloc != nil {
-			// 首次分页采集失败且无可用快照时按保守容量上报（满额已占），防调度器高估可用资源。
 			cn.Requested = &tunnelv1.Resources{CpuMillis: alloc.GetCpuMillis(), MemoryBytes: alloc.GetMemoryBytes()}
 		}
 		n.Cluster.Nodes = append(n.Cluster.Nodes, cn)
@@ -128,7 +127,6 @@ func (c *ClusterInfo) NodeInfo(ctx context.Context) *tunnelv1.NodeInfo {
 			n.SandboxRuntimes = append(n.SandboxRuntimes, rc.Handler)
 		}
 	}
-	// 调度统一识别 kata-runtime，集群仅有 kata-qemu 等 handler 时补报并在建实例时映射。
 	if !seen["kata-runtime"] && domain.PreferredKataHandler(n.SandboxRuntimes) != "" {
 		n.SandboxRuntimes = append(n.SandboxRuntimes, "kata-runtime")
 	}
@@ -144,8 +142,6 @@ func (c *ClusterInfo) podListPageSize() int64 {
 }
 
 func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[string]*tunnelv1.Resources, ok bool) {
-	// 优先按 status.phase 过滤终态 Pod 并分页拉取，削减大集群 kube-apiserver 单次全量 LIST 内存峰值。
-	// 任一页失败绝不返回半截累加值，改用最后一次完整快照或由调用方保守降级。
 	useFieldSelector := true
 	retriedExpired := false
 	pageSize := c.podListPageSize()
@@ -164,7 +160,6 @@ func (c *ClusterInfo) podRequests(ctx context.Context) (requested, external map[
 			pods := &corev1.PodList{}
 			if err := c.Reader.List(ctx, pods, opts...); err != nil {
 				if useFieldSelector && cont == "" && isUnsupportedFieldSelectorError(err) {
-					// 兼容不支持 != 字段选择器的替身客户端或代理，降级为无过滤分页 LIST。
 					useFieldSelector = false
 					retry = true
 					break
@@ -253,7 +248,7 @@ func accumulatePodRequests(items []corev1.Pod, requested, external map[string]*t
 	}
 }
 
-// 按 K8s 调度口径：max(容器+边车 init 之和, 普通 init 峰值, Pod 级请求) + RuntimeClass overhead。
+// external: Matches Kubernetes scheduler pod request formula: max(containers+sidecars, init max, pod) + RuntimeClass overhead.
 func podRequest(p *corev1.Pod) (cpuMillis, memoryBytes int64) {
 	var initCPU, initMem int64
 	for _, c := range p.Spec.InitContainers {

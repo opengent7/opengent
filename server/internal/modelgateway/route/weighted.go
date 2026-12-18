@@ -7,8 +7,6 @@ import (
 	"sync"
 )
 
-// NGINX smooth WRR at member level (weight ignores account count; active accounts rotate within winner); affinity charges the member that answered via weightedKept.
-
 type rounds struct {
 	mu sync.Mutex
 	m  map[string]*wrrRound

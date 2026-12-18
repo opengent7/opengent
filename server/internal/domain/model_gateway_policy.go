@@ -13,13 +13,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 声明式策略红线：禁任意代码执行、禁正则（防 ReDoS）、禁外部 I/O。
 const (
 	PolicyModeEnforce   = "enforce"
 	PolicyModeAuditOnly = "audit_only"
 
-	MaxModelGatewayPoliciesPerTenant = 100
-	// 数值越小越先匹配。
+	MaxModelGatewayPoliciesPerTenant  = 100
 	DefaultModelGatewayPolicyPriority = 100
 	MaxModelGatewayPolicyPriority     = 10000
 
@@ -52,7 +50,6 @@ func (e *PolicyFieldError) Unwrap() error { return ErrInvalidModelGatewayPolicy 
 
 func policyErr(field, msg string) error { return &PolicyFieldError{Field: field, Msg: msg} }
 
-// UTC 整点半开区间 [StartHour, EndHour)；StartHour > EndHour 表示跨零点。
 type PolicyTimeWindowUTC struct {
 	StartHour int `json:"start_hour"`
 	EndHour   int `json:"end_hour"`
@@ -66,7 +63,6 @@ func (w PolicyTimeWindowUTC) ContainsUTC(t time.Time) bool {
 	return h >= w.StartHour || h < w.EndHour
 }
 
-// 跨字段 AND、数组内 OR；结构特征条件仅纯内存评估，严禁记录或落盘。
 type ModelGatewayPolicyConditions struct {
 	CallerKinds     []string             `json:"caller_kinds,omitempty"`
 	ProjectIDs      []string             `json:"project_ids,omitempty"`
@@ -83,13 +79,10 @@ type ModelGatewayPolicyConditions struct {
 	PromptRegexes   []string             `json:"prompt_regexes,omitempty"`
 }
 
-// RequiresStructuredContentInspection reports whether the policy inspects structured message features
-// gated by model_gateway_content_routing (tools, images, message character counts).
 func (c ModelGatewayPolicyConditions) RequiresStructuredContentInspection() bool {
 	return c.HasTools != nil || c.HasImages != nil || c.MinMessageChars != nil || c.MaxMessageChars != nil
 }
 
-// RequiresPromptRegexInspection reports whether the policy inspects prompt text via D-129 prompt_regexes.
 func (c ModelGatewayPolicyConditions) RequiresPromptRegexInspection() bool {
 	return len(c.PromptRegexes) > 0
 }
@@ -112,7 +105,6 @@ type ModelGatewayPolicyActions struct {
 	InjectSystemPrompt  *PolicySystemPromptAction `json:"inject_system_prompt,omitempty"`
 }
 
-// 仅返回固定枚举名供指标与审计使用，严禁包含用户输入。
 func (a ModelGatewayPolicyActions) ActionNames() []string {
 	var out []string
 	if a.Deny {

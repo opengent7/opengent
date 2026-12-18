@@ -54,7 +54,6 @@ func (s *SocketInit) Do(ctx context.Context, req oginit.Request) (*oginit.Respon
 	return &resp, nil
 }
 
-// 关闭连接时撤销 AfterFunc 回调，防长生命周期父 ctx 泄漏。
 type contextConn struct {
 	net.Conn
 	stop func() bool

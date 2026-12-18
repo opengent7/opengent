@@ -81,7 +81,6 @@ func (rl *redline) raw(path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()
 	rl.c.h.ServeHTTP(rec, req)
-	// 只记录路径：查询串是测试自己发出的（授权码等）。
 	route, _, _ := strings.Cut(path, "?")
 	rl.record("GET "+route, rec.Header(), rec.Body.String())
 	return rec
@@ -529,12 +528,10 @@ current-context: x
 		}
 		raw, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		// /p/ 透传上游正文不计入泄露检查；/m/ 错误由 Gateway 生成，须检查。
 		if strings.HasPrefix(p, "/m/") {
 			rl.record(fmt.Sprintf("instance %s → %d", p, resp.StatusCode), resp.Header, string(raw))
 		}
 	}
-	// 账本等异步写入落库。
 	time.Sleep(500 * time.Millisecond)
 
 	if len(rl.markers) < 60 {
@@ -574,7 +571,6 @@ current-context: x
 		len(rl.markers), len(controlLogs.String()), len(gatewayLogs.String()), len(rl.responses), rows, len(tables), len(dump))
 }
 
-// bytea 按 escape 编码，使可打印明文原样暴露以便全库扫描。
 func dumpDatabase(t *testing.T) (string, map[string]bool, int) {
 	t.Helper()
 	ctx := context.Background()

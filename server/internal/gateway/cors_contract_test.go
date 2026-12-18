@@ -22,13 +22,6 @@ func parseCommaHeaderSet(raw string) map[string]bool {
 	return out
 }
 
-// TestDesktopOriginAndHeadersCORSContract locks the cross-repo CORS contract between:
-//   - Desktop main-process Origin preservation (t3code/apps/desktop/src/opengent/OpengentPlatformAuth.ts &
-//     t3code/apps/desktop/src/window/RemoteRequestHeaders.ts),
-//   - Platform SDK / auth headers (sdk/typescript & t3code/packages/opengent-auth),
-//   - Instance Gateway fetch & T3 Runtime CORS headers (t3code/apps/web/src/opengent/gateway.ts &
-//     t3code/apps/server/src/httpCors.ts),
-//   - Gateway apiCORS (gateway.go) and instanceProxy.preflight (instance.go).
 func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 	allowedOrigins := []string{"https://opengent.example.com", "t3code://app", "t3code-dev://app"}
 
@@ -70,7 +63,6 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 			}
 		}
 
-		// Regression guard for 2026-12-10 desktop bug: if Electron strips Origin, apiCORS must return 403.
 		stripped := httptest.NewRequest(http.MethodOptions, "https://opengent.example.com/api/v1/me", nil)
 		stripped.Header.Set("Access-Control-Request-Method", http.MethodGet)
 		stripped.Header.Set("Access-Control-Request-Headers", "authorization")
@@ -128,7 +120,6 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 			}
 		}
 
-		// Empty Origin (stripped by Electron if shouldPreserveOrigin fails) is rejected with 403.
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodOptions, instanceURL, nil)
 		req.Header.Set("Access-Control-Request-Method", http.MethodGet)
@@ -150,7 +141,6 @@ func TestDesktopOriginAndHeadersCORSContract(t *testing.T) {
 		}
 		src := string(raw)
 
-		// Extract browserApiCorsAllowedHeaders array block and verify every literal header is allowed by Gateway.
 		blockRe := regexp.MustCompile(`browserApiCorsAllowedHeaders\s*=\s*\[(?s:(.*?))\]`)
 		strRe := regexp.MustCompile(`"([^"]+)"`)
 		m := blockRe.FindStringSubmatch(src)

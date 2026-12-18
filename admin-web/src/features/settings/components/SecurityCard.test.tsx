@@ -113,7 +113,6 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     const toggle = await screen.findByRole("switch", { name: "实例经模型网关使用模型" });
     expect(toggle).toBeChecked();
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
-    // Virtual key TTL and sub-switches stay hidden while allow_model_virtual_keys is off.
     expect(screen.queryByLabelText("模型 API Key 最长有效期（天）")).toBeNull();
     await user.click(screen.getByRole("switch", { name: "允许签发模型 API Key" }));
     expect(screen.getByLabelText("模型 API Key 最长有效期（天）")).toBeVisible();
@@ -161,7 +160,6 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     });
     render(<RouterProvider router={router} />);
 
-    // Expand advanced section and toggle off allow_direct_model_keys.
     const advancedBtn = (await screen.findByTestId("security-advanced-section")).querySelector(
       "button",
     )!;

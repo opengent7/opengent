@@ -35,7 +35,6 @@ func TestPluginOAuthSessionTokenBinding(t *testing.T) {
 		t.Fatalf("unexpected claims: sess=%q gw=%q", rawSess, gwInst)
 	}
 
-	// Cross-tenant & cross-plugin rejection.
 	if _, _, err := unwrapPluginOAuthSession(box, "ten_b", "mpp_1", tok, now.Add(time.Minute)); err == nil {
 		t.Fatalf("expected cross-tenant unwrap to fail")
 	}
@@ -43,12 +42,10 @@ func TestPluginOAuthSessionTokenBinding(t *testing.T) {
 		t.Fatalf("expected cross-plugin unwrap to fail")
 	}
 
-	// Expiry rejection.
 	if _, _, err := unwrapPluginOAuthSession(box, "ten_a", "mpp_1", tok, now.Add(20*time.Minute)); err == nil {
 		t.Fatalf("expected expired token unwrap to fail")
 	}
 
-	// Tampered signature rejection.
 	tampered := tok[:len(tok)-1] + "X"
 	if tampered == tok {
 		tampered = tok[:len(tok)-1] + "Y"
@@ -57,7 +54,6 @@ func TestPluginOAuthSessionTokenBinding(t *testing.T) {
 		t.Fatalf("expected tampered token unwrap to fail")
 	}
 
-	// Legacy unwrapped token still passes through cleanly without expected replica ID.
 	legSess, legGW, err := unwrapPluginOAuthSession(box, "ten_a", "mpp_1", "legacy_sess_1", now)
 	if err != nil || legSess != "legacy_sess_1" || legGW != "" {
 		t.Fatalf("unexpected legacy unwrap: sess=%q gw=%q err=%v", legSess, legGW, err)

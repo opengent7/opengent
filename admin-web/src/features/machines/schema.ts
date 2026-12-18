@@ -9,7 +9,6 @@ const validationKey = {
   fingerprint: "machines:sshInstall.validation.fingerprint",
 } as const;
 
-/** 经 SSH 安装表单；凭据字段只校验是否存在，不修改其原始内容。 */
 export const sshInstallSchema = z
   .object({
     host: z

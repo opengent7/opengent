@@ -77,7 +77,6 @@ import (
 func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) error {
 	ctx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
-	// 应用角色由迁移创建，必须先迁移再打开切换到该角色的连接池。
 	if cfg.Database.MigrateOnStart {
 		if err := store.Migrate(ctx, cfg.Database.URL, logger); err != nil {
 			return err
@@ -106,7 +105,6 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	}
 	defer built.Bus.Close()
 	defer func() { _ = built.Close() }()
-	// 注册服务异常退出时连带终止进程，避免 HTTP 仍健康而节点无法接入。
 	var enrollErr <-chan error
 	if cfg.Tunnel.EnrollListenAddr != "" {
 		stop, errc, err := serveEnrollment(cfg, built, logger)
@@ -151,7 +149,6 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	return waitServerShutdown(ctx, srv, cfg.HTTP.ShutdownTimeout, built.Lifecycle.Runner.Stop, errCh, enrollErr, logger)
 }
 
-// 先排空 HTTP 与生命周期 worker，再由 RunServer 取消其 context。
 func waitServerShutdown(ctx context.Context, srv *http.Server, timeout time.Duration,
 	stopWorkers func(context.Context) error, httpErr, enrollErr <-chan error, logger *slog.Logger,
 ) error {
@@ -223,7 +220,6 @@ type Server struct {
 	closeLimiters         func() error
 }
 
-// Close 释放控制面持有的共享限流器等外部连接。
 func (s *Server) Close() error {
 	if s == nil || s.closeLimiters == nil {
 		return nil
@@ -450,7 +446,6 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		WithCredentialProxy(cfg.Tunnel.CredentialPublicAddr != "")
 	secretsSvc := service.NewSecretService(db, rec, box)
 	var credClient *gateway.ConnectionTestClient
-	// 供应商、远程 MCP 与模型网关的内部探测统一复用同一个动态证书 ConnectionTestClient。
 	if cfg.Tunnel.CredentialAddr != "" && ca != nil {
 		dynCert, err := pki.NewDynamicPlatformClientCert(ca, gateway.ControlPlaneComponent, 90*24*time.Hour)
 		if err != nil {
@@ -510,7 +505,6 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			return cfg, err
 		}
 		if ovs, ovErr := cliOverrides.InstanceOverridesForConfig(ctx, inst, cfg); ovErr != nil {
-			// 查询 CLI 覆盖目录失败时不阻断实例启动，并置 PreserveCLIOverrides 防止误删已安装覆盖（D-131 Y7）。
 			logger.WarnContext(ctx, "load runtime cli overrides failed; preserving existing overrides", "instance_id", inst.ID, "error", ovErr)
 			cfg.PreserveCLIOverrides = true
 		} else {
@@ -594,7 +588,6 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 	}
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	// 拒绝云元数据、链路本地与域名解析至回环，生产模式同时拒绝本机回环并禁止自动跟随重定向；可按平台配置拒绝私网；SaaS 驱动强制走公网直连传输。
 	sandboxSelfHostedHTTP := &http.Client{
 		Transport: egress.GuardTransportWithOptions(nil, nil, egress.GuardOptions{
 			BlockLoopback:       cfg.Mode == config.ModeProduction,
@@ -623,7 +616,6 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		targetDrivers[name] = d
 	}
 	targets.SetSandboxDrivers(targetDrivers)
-	// E2B 家族（E2B / CubeSandbox / SPACE）与 Vercel 均需定期续期，防沙箱到期自动暂停或停止。
 	renewer := service.NewSandboxRenewer(db, []string{
 		domain.SandboxDriverE2B, domain.SandboxDriverCubeSandbox, domain.SandboxDriverSpace, domain.SandboxDriverVercel,
 	}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
@@ -1046,8 +1038,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		VerifyStopAttempt: func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error) {
 			return c.IsStopAttemptActive(ctx, inst.TenantID, attemptID)
 		},
-		Logger: logger.With("component", "sandbox"),
-		// 与 EnsureTimeout 一致：首次在 E2B 启动某 Runtime 需先构建模板。
+		Logger:  logger.With("component", "sandbox"),
 		Timeout: cfg.Lifecycle.EnsureTimeout,
 	}
 	nodes := &k8s.APIBootstrap{NodeProvider: node.New(opts.Nodes)}
@@ -1080,7 +1071,6 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 	return &Lifecycle{Controller: c, Queue: q, Runner: runner, Nodes: opts.Nodes, Sandboxes: router, NodeProvider: nodes, TargetTypes: types, StartupMetrics: startupMetrics}, nil
 }
 
-// 目标类型创建后不可变，进程内缓存无失效问题。
 type targetTypes struct {
 	db    *store.Store
 	mu    sync.Mutex
@@ -1145,7 +1135,6 @@ func serveEnrollment(cfg *config.Server, built *Server, logger *slog.Logger) (fu
 	return stop, errc, nil
 }
 
-// 初始密码仅写 0600 文件或 development 日志，production 严禁输出日志。
 func bootstrapSuperAdmin(ctx context.Context, cfg *config.Server, authSvc *service.AuthService, logger *slog.Logger) error {
 	b := cfg.Bootstrap
 	in := service.BootstrapInput{Email: b.AdminEmail, Name: b.AdminName, Password: b.AdminPassword}
@@ -1165,7 +1154,6 @@ func bootstrapSuperAdmin(ctx context.Context, cfg *config.Server, authSvc *servi
 	res, err := authSvc.EnsureSuperAdmin(ctx, in)
 	if err != nil {
 		if written {
-			// 事务未提交时删除密码文件，确保下次启动可重新生成。
 			_ = os.Remove(b.InitialPasswordFile)
 		}
 		return err
@@ -1184,7 +1172,6 @@ func bootstrapSuperAdmin(ctx context.Context, cfg *config.Server, authSvc *servi
 	return nil
 }
 
-// 以 0600 独占新建，已存在即报错，防止覆盖尚未读取的旧密码。
 func writeSecretFile(path, content string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: 路径来自运维配置而非用户输入
 	if err != nil {
@@ -1230,7 +1217,6 @@ func idpEndpoints(c config.IDP) idp.Endpoints {
 	return ep
 }
 
-// 任一账本失败不中断其余账本，合并报错供 River 重试。
 type usageRollers []lifecycle.UsageRoller
 
 func (rs usageRollers) RollupUsage(ctx context.Context, now time.Time) error {
@@ -1276,7 +1262,6 @@ func bootstrapRuntime(ctx context.Context, cfg config.RuntimeConfig, catalog *se
 	res, err := catalog.BootstrapRuntime(bootCtx, input)
 	cancel()
 	if err != nil {
-		// 显式指定本地清单文件时属于部署期配置错误，启动即阻断；远端镜像仓库不可达时仅告警，避免阻断已有实例控制面启动。
 		if strings.TrimSpace(cfg.BootstrapManifestFile) != "" {
 			return nil, fmt.Errorf("bootstrap runtime %s: %w", cfg.BootstrapImageRef, err)
 		}

@@ -58,7 +58,6 @@ func TestRecordVariantFailSkippedAfterConcurrentCancel(t *testing.T) {
 	tok := svc.variantRetries.Begin(b.ID)
 	defer svc.variantRetries.End(b.ID, tok)
 
-	// CancelBuild runs while synthesis is in flight.
 	svc.clearVariantFail(b.ID)
 
 	outcome := svc.recordVariantFailIfQueued(context.Background(), b, tok, variantretry.State{
@@ -88,7 +87,6 @@ func TestRecordVariantFailDoesNotInsertOnStatusQueryError(t *testing.T) {
 	}
 	svc.variantRetries.Seed("cib_existing", existing)
 
-	// Unknown status for a build without an entry must NOT insert a new record (prevents cross-replica cancel leak).
 	bNew := sqlc.CustomImageBuild{ID: "cib_new", TenantID: "tnt_1"}
 	tokNew := svc.variantRetries.Begin(bNew.ID)
 	defer svc.variantRetries.End(bNew.ID, tokNew)
@@ -105,7 +103,6 @@ func TestRecordVariantFailDoesNotInsertOnStatusQueryError(t *testing.T) {
 		t.Fatalf("variantRetries must not insert entry when queued status could not be confirmed")
 	}
 
-	// Unknown status for a build that already has backoff state must preserve the existing state.
 	bExisting := sqlc.CustomImageBuild{ID: "cib_existing", TenantID: "tnt_1"}
 	tokExisting := svc.variantRetries.Begin(bExisting.ID)
 	defer svc.variantRetries.End(bExisting.ID, tokExisting)

@@ -25,7 +25,6 @@ const (
 
 var ErrEndpointNotAllowed = errors.New("management endpoint not in the connector allowlist")
 
-// 方法与路径精确匹配（不含查询串）；`{id}` 段仅匹配 1–19 位十进制数字。
 type Endpoint struct {
 	Method string
 	Path   string
@@ -70,14 +69,11 @@ func numericID(s string) bool {
 	return true
 }
 
-// 限制同 host:port 连续 401 次数防上游封禁 IP：达 Limit-1 后仅放行新凭据，达 Limit 暂停至重启或 Cooldown（仅清本地计数）。
-// 发送前占名额（含在途），收到状态码即记账释放，保证并发不越界。
 type AuthFailureLimit struct {
 	Limit    int
 	Cooldown time.Duration
 }
 
-// 与 CLIProxyAPI IP 封禁时长一致。
 const (
 	DefaultAuthFailureCooldown = 30 * time.Minute
 	defaultMaxBreakerEntries   = 4096
@@ -85,7 +81,6 @@ const (
 
 type breakerTenantKey struct{}
 
-// WithTenant 将 ManagementClient 的认证失败熔断表限定到指定租户，防止跨租户地址洪泛驱逐或重置其他租户的熔断状态。
 func WithTenant(ctx context.Context, tenantID string) context.Context {
 	return context.WithValue(ctx, breakerTenantKey{}, tenantID)
 }
@@ -115,7 +110,6 @@ type ManagementOps struct {
 	RevokeToken  func(ctx context.Context, c *ManagementClient, t modelgateway.ManagementTarget, ref modelgateway.BackendTokenRef) error
 }
 
-// 仅发白名单请求、不跟随重定向、不读取/包装错误体，跨请求仅存按租户与地址隔离的失败计数与凭据摘要。
 type ManagementClient struct {
 	http       *http.Client
 	allow      []Endpoint
@@ -125,14 +119,12 @@ type ManagementClient struct {
 	limit      AuthFailureLimit
 	maxEntries int
 	mu         sync.Mutex
-	// tenant -> address -> *hostFailures
-	failures map[string]map[string]*hostFailures
+	failures   map[string]map[string]*hostFailures
 }
 
 type hostFailures struct {
-	count int
-	last  time.Time
-	// changed 在有在途请求结束时 close 以广播唤醒等待者。
+	count    int
+	last     time.Time
 	inflight int
 	changed  chan struct{}
 	digests  map[string]struct{}
@@ -148,7 +140,6 @@ const (
 
 var ErrAuthFailureLimit = errors.New("management requests to this backend address are paused after repeated rejected credentials")
 
-// Header 仅放认证头与前置条件（如 If-Match）；Body 为写操作 JSON，不记录、不进入错误。
 type ManagementRequest struct {
 	Method string
 	Path   string
@@ -201,7 +192,6 @@ func (c *ManagementClient) hasActiveFailuresLocked(e *hostFailures, now time.Tim
 func (c *ManagementClient) pruneBucketLocked(bucket map[string]*hostFailures) map[string]*hostFailures {
 	capPerTenant := c.maxBreakerEntries()
 	now := c.clock()
-	// 先清理本租户健康或冷却已过期的空闲条目，保留有在途请求及活跃失败计数的条目；绝不触碰其他租户。
 	kept := make(map[string]*hostFailures, min(len(bucket), capPerTenant))
 	for a, e := range bucket {
 		if e.inflight > 0 || c.hasActiveFailuresLocked(e, now) {
@@ -211,7 +201,6 @@ func (c *ManagementClient) pruneBucketLocked(bucket map[string]*hostFailures) ma
 	if len(kept) < capPerTenant {
 		return kept
 	}
-	// 本租户自身活跃失败条目已满上限：仅重置本租户空闲条目控内存，仍严格保留所有在途请求条目。
 	inflightOnly := make(map[string]*hostFailures)
 	for a, e := range kept {
 		if e.inflight > 0 {
@@ -314,7 +303,6 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 			return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
 		}
 	}
-	// the outcome is recorded once the status is known (a slow body must not clear failures counted meanwhile)
 	settle := func(o authOutcome) {
 		if hold != nil {
 			c.settle(hold, digest, o)
@@ -346,7 +334,6 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
 		}
-		// not wrapped: a *url.Error names the backend's address
 		return ManagementResponse{}, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, nil)
 	}
 	defer func() { _ = res.Body.Close() }()
@@ -354,7 +341,6 @@ func (c *ManagementClient) Do(ctx context.Context, base *url.URL, req Management
 	case res.StatusCode == http.StatusUnauthorized:
 		settle(authRejected)
 	case res.StatusCode >= 200 && res.StatusCode < 300:
-		// 仅成功鉴权清零计数（与 CLIProxyAPI 一致）；403（已封禁/缺权限/禁远程）及其他状态均不动计数。
 		settle(authAccepted)
 	default:
 		settle(authUnknown)
@@ -397,7 +383,6 @@ func ClassifyManagementStatus(status int) modelgateway.ErrorClass {
 	}
 }
 
-// 管理 API 在后端根路径：剥离推理地址常见的末尾 /v1（保留其他反代前缀），并拒绝含 . / .. 的 path。
 func managementURL(base *url.URL, path string, query url.Values) (*url.URL, bool) {
 	if base == nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" || !strings.HasPrefix(path, "/") {
 		return nil, false
@@ -441,7 +426,6 @@ func VersionMatches(observed string, locked []string) bool {
 
 var ErrVersionMismatch = errors.New("backend version is not a locked version")
 
-// 写操作版本门：仅后端版本匹配锁定列表时放行，否则返回 backend_precondition。
 func WriteAllowed(observed string, locked []string) error {
 	if VersionMatches(observed, locked) {
 		return nil

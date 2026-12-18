@@ -26,7 +26,6 @@ const (
 	exportPage             = 1000
 )
 
-// 导出租户元数据与审计日志 ZIP，不含密钥、会话内容与 Workspace 文件。
 type TenantExportService struct {
 	store Store
 	audit *audit.Recorder
@@ -57,7 +56,6 @@ type ExportManifest struct {
 	AuditTruncated bool `json:"audit_truncated"`
 }
 
-// Export 把当前租户的数据写成 ZIP（租户管理员或超级管理员），写审计 exportTenantData。返回清单与文件名用的 slug。
 func (s *TenantExportService) Export(ctx context.Context, in TenantExportInput, w io.Writer) (*ExportManifest, error) {
 	sc, _, err := tenantAuth(ctx, authz.TenantUpdate)
 	if err != nil {

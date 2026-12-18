@@ -184,7 +184,6 @@ func (s *ProviderPolicyService) UpdatePlatformProviderPolicy(ctx context.Context
 		}); err != nil {
 			return err
 		}
-		// 平台总闸门关闭或移除了此前放行的驱动时，立即扇出同步给所有活跃租户，驱动运行中实例立即清理并重启（D-131 B1）。
 		tightened := (cur.AllowPersonalProviderLogin && !out.AllowPersonalProviderLogin) ||
 			(cur.AllowPersonalProviderLogin && domain.PersonalLoginDriversShrank(cur.AllowedPersonalLoginDrivers, out.AllowedPersonalLoginDrivers))
 		if tightened && s.instanceSync != nil {
@@ -285,7 +284,6 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 	}
 	var out TenantProviderView
 	err = withGatewayChange(ctx, s.store, s.instanceSync, authz.AgentManage, func(q *sqlc.Queries, tenantID, userID string) error {
-		// 先锁租户行，防止并发局部 PATCH 相互覆盖。
 		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
 			return err
 		}
@@ -321,7 +319,6 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 				overrides = cur.ConfigOverrides
 			}
 		} else if acpAgent != nil {
-			// 未写入过 tenant_providers 时继承旧表 tenant_agents 的启用状态。
 			ta, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: acpAgent.ID})
 			if taErr == nil {
 				enabled = ta.Enabled
@@ -388,7 +385,6 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			return err
 		}
 
-		// ACP 条目与旧表 tenant_agents 保持双向同步，确保既有 /tenant-agents 接口与下发链路一致。
 		if acpAgent != nil {
 			curTA, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: acpAgent.ID})
 			channel := "stable"
@@ -524,7 +520,6 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 				continue
 			}
 			anyEnabled = true
-			// 与实例侧 resolveInstanceProviderPolicy 保持一致：仅将同时处于启用状态的驱动计入生效个人登录列表（D-131 M4）。
 			if slices.Contains(effPersonal, def.Driver) {
 				out.PersonalLoginAllowedDrivers = append(out.PersonalLoginAllowedDrivers, def.Driver)
 			}
@@ -786,8 +781,6 @@ type driverWarnTarget struct {
 	protocol string
 }
 
-// resolveInstanceProviderPolicy 汇总租户已启用的网关型 T3 Provider、ACP 协议需求与生效 D-129 个人登录驱动，供实例配置与热同步使用。
-// 当实例运行在强制 gVisor 的平台资源池（onPool=true）时，自动禁用不兼容 gVisor 的驱动并记录原因供告警展示（PRD §18.1）。
 func resolveInstanceProviderPolicy(ctx context.Context, q *sqlc.Queries, tenantID string, availableProtocols []string, onPool bool) (instanceProviderPolicy, error) {
 	state, err := loadTenantProviderState(ctx, q, tenantID)
 	if err != nil {
@@ -871,7 +864,6 @@ func poolGVisorIncompatibleWarning(drivers []string) map[string]any {
 	}
 }
 
-// syncTenantProviderForACP 在旧接口 UpdateTenantAgent 修改 ACP 开关时同步写入 tenant_providers。
 func syncTenantProviderForACP(ctx context.Context, q *sqlc.Queries, tenantID, acpKey string, enabled bool, userID string) error {
 	cur, err := q.GetTenantProvider(ctx, sqlc.GetTenantProviderParams{
 		TenantID: tenantID, Driver: domain.ProviderDriverACPRegistry, AcpKey: acpKey,

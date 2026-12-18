@@ -23,8 +23,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 外部后端费用独立于 llm_usage_events 与小时汇总，不写回后端、不改成员可见数字，仅租户管理员可见。
-
 const backendCostSyncActor = "backend-cost-sync"
 
 const (
@@ -115,7 +113,6 @@ func (s *ModelGatewayService) requireBackendCostRecording(ctx context.Context, s
 	})
 }
 
-// 调用方须已完成鉴权，scope 为连接所属租户。
 func (s *ModelGatewayService) syncBackendCosts(ctx context.Context, scope store.Scope, id string, start, end, now time.Time) (*BackendCostSync, error) {
 	since, until, backendUntil := reconcileWindow(start, end, now)
 	var opts domain.ConnectionManagementOptions
@@ -173,7 +170,7 @@ func (s *ModelGatewayService) syncBackendCosts(ctx context.Context, scope store.
 			done := make(map[string]bool, len(attempts))
 			for _, a := range attempts {
 				if done[a.BackendTraceID] {
-					continue // two attempts reporting the same backend request: the first one carries the cost
+					continue
 				}
 				done[a.BackendTraceID] = true
 				if err := upsertBackendCost(ctx, q, scope.TenantID, id, a, records[a.BackendTraceID], br.Unit, qpu, now); err != nil {

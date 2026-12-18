@@ -94,7 +94,6 @@ export function useProviderDraftGuard() {
     keyBindingRef.current = res.state.keyBinding;
     if (res.clearedKeys) {
       clearDraftKeysUi();
-      // Arm one-shot click guard only for pointer-caused blur; keyboard Tab clears the key without swallowing Enter.
       if (clickedBtn) {
         blurClearedTargetRef.current = clickedBtn;
         blurClearedKeysRef.current = true;

@@ -127,11 +127,9 @@ function SkillCreateDialog({
   const [tab, setTab] = useState<SkillCreateTab>(defaultTab);
   const [marketQuery, setMarketQuery] = useState("");
 
-  // Shared delivery settings for URL / Zip / Manual tabs.
   const [agents, setAgents] = useState<AgentKind[]>([]);
   const [mode, setMode] = useState<"default" | "optional">("default");
 
-  // --- URL / Git tab state ---
   const [gitInput, setGitInput] = useState("");
   const [gitSecretId, setGitSecretId] = useState<string>("");
   const [gitProbe, setGitProbe] = useState<ProbeSkillResponse | null>(null);
@@ -140,7 +138,6 @@ function SkillCreateDialog({
   const [gitResults, setGitResults] = useState<Record<string, ImportItemResult>>({});
   const [gitError, setGitError] = useState<unknown>(null);
 
-  // --- Zip tab state ---
   const zipInputRef = useRef<HTMLInputElement>(null);
   const [zipDragging, setZipDragging] = useState(false);
   const [zipFile, setZipFile] = useState<File | null>(null);
@@ -150,7 +147,6 @@ function SkillCreateDialog({
   const [zipResults, setZipResults] = useState<Record<string, ImportItemResult>>({});
   const [zipError, setZipError] = useState<unknown>(null);
 
-  // --- Manual tab state ---
   const [manualName, setManualName] = useState("");
   const [manualDesc, setManualDesc] = useState("");
   const [manualContent, setManualContent] = useState("");
@@ -440,7 +436,6 @@ function SkillCreateDialog({
             <TabsTrigger value="manual">{t("capabilities:skill.tabs.manual")}</TabsTrigger>
           </TabsList>
 
-          {/* Tab 1: URL / Git */}
           <TabsContent value="url" className="pt-4">
             <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
               {gitError ? <ErrorAlert error={gitError} /> : null}
@@ -583,7 +578,6 @@ function SkillCreateDialog({
             </div>
           </TabsContent>
 
-          {/* Tab 2: Upload Zip */}
           <TabsContent value="zip" className="pt-4">
             <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
               {zipError ? <ErrorAlert error={zipError} /> : null}
@@ -686,7 +680,6 @@ function SkillCreateDialog({
             </div>
           </TabsContent>
 
-          {/* Tab 3: Marketplace Search */}
           <TabsContent value="market" className="pt-4">
             <CapabilityDiscoverSection
               tenant={tenant}
@@ -698,7 +691,6 @@ function SkillCreateDialog({
             />
           </TabsContent>
 
-          {/* Tab 4: Manual Create */}
           <TabsContent value="manual" className="pt-4">
             <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto pr-1">
               <FieldGroup>

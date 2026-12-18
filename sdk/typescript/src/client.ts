@@ -7,43 +7,22 @@ import type { paths } from "./gen/schema";
 import type { Resources } from "./types";
 import { SDK_VERSION } from "./version";
 
-/** 新的令牌（登录或刷新后）。 */
 export type Tokens = { accessToken: string; refreshToken?: string };
 
 export type ClientOptions = {
-  /** 平台地址（不含 /api/v1）；默认读取环境变量 OPENGENT_BASE_URL。 */
   baseUrl?: string;
-  /** 服务账号的 API Key（作为 Bearer 发送，不刷新）；默认读取 OPENGENT_API_KEY。 */
   apiKey?: string;
-  /** 用户的 Access Token。 */
   accessToken?: string;
-  /** Refresh Token（`refresh_token_delivery: body` 时由客户端自行保存）。 */
   refreshToken?: string;
-  /** 浏览器中 Refresh Token 在 HttpOnly Cookie 中时设为 "include"，刷新请求会携带 Cookie。 */
   credentials?: RequestCredentials;
-  /** 当前租户（ID 或 slug），注入 X-OpenGent-Tenant；可以是函数（例如从路由读取）。默认读取 OPENGENT_TENANT。 */
   tenant?: string | (() => string | undefined);
-  /** 请求语言（注入 Accept-Language）；可以是函数（例如从应用内 i18n 状态读取）。 */
   acceptLanguage?: string | (() => string | undefined);
-  /** 登录或刷新得到新令牌时回调，用于持久化。 */
   onTokens?: (tokens: Tokens) => void;
-  /** 刷新失败（会话已失效）时回调。 */
   onSessionExpired?: () => void;
-  /** 跨标签页或外部切换了同源会话（409 SESSION_CHANGED 或 (sub, sid) 漂移）时回调；未提供时回退到 onSessionExpired。 */
   onSessionChanged?: () => void;
-  /** 浏览器跨标签页互斥锁（如 navigator.locks("opengent:platform-refresh")），包裹 SDK 内部 401 自动刷新。 */
   withRefreshLock?: <T>(fn: () => Promise<T>) => Promise<T>;
-  /** 自定义 fetch（测试或特殊运行环境）。 */
   fetch?: typeof fetch;
-  /**
-   * 重试：网络错误与 429 / 502 / 503 / 504，只对 GET / HEAD，或契约声明了 Idempotency-Key 且带着它的写请求。
-   */
   retry?: { attempts?: number; baseDelayMs?: number; maxDelayMs?: number };
-  /**
-   * 为契约声明了 Idempotency-Key 的已认证写请求自动生成幂等键（默认开启），重试时复用同一个，写请求不会重复执行。公开写接口
-   * 与返回一次性凭据的接口（个人 API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）不声明，服务端不
-   * 重放它们：不附加幂等键，即使调用方显式提供也不自动重试。
-   */
   autoIdempotency?: boolean;
 };
 
@@ -70,10 +49,8 @@ function apiPathOf(urlStr: string): string | undefined {
   return pathname.slice(i + API_PREFIX.length);
 }
 
-/** 契约声明了 security: [] 的全部公开/无会话操作：返回 401 时绝不自动刷新会话或触发 onSessionExpired。 */
 const PUBLIC_OPERATIONS = compileOperationMatchers(publicOperations);
 const IDEMPOTENT_WRITES = compileOperationMatchers(idempotentWrites);
-/** 契约声明通过 Set-Cookie 写入或清除 __Host-og_refresh 的认证操作（含 POST 与 GET OIDC 回调）。 */
 const REFRESH_COOKIE_OPERATIONS = compileOperationMatchers(refreshCookieOperations);
 
 function isPublicOperation(req: Request): boolean {
@@ -116,10 +93,8 @@ const sleep = (ms: number, signal?: AbortSignal | null) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-/** JWT payload 中的主体与会话族标识（无签名校验，仅用于客户端防串号；真实鉴权完全由服务端负责）。 */
 export type JwtIdentity = { sub?: string; sid?: string };
 
-/** 从无签名校验的 JWT payload 读取 (sub, sid)，仅用于同会话防串号。 */
 export function jwtIdentity(token: string | undefined): JwtIdentity {
   if (!token) return {};
   const parts = token.split(".");
@@ -192,7 +167,6 @@ export class Session {
     return this.tokenEpoch;
   }
 
-  /** 作废当前会话代数并立即中止在途自动刷新，阻止旧会话继续触发刷新或写回令牌。 */
   invalidateSession(): number {
     this.tokenEpoch += 1;
     this.refreshing = undefined;
@@ -216,10 +190,6 @@ export class Session {
     return `${this.cookieLockSeq}:${Math.random().toString(36).slice(2)}:${Date.now().toString(36)}`;
   }
 
-  /**
-   * 串行执行写入共享 HttpOnly Refresh Cookie 的认证操作（含 SDK 401 自动刷新与显式登录/验证/退出/恢复），
-   * 保证不会因响应乱序导致旧 Set-Cookie 覆盖新会话 Cookie。回调参数提供内部重入锁头，供内层认证请求透传（发出前自动剥离）。
-   */
   runCookieAuth<T>(fn: (cookieHeaders: Record<string, string>) => Promise<T>): Promise<T> {
     return this.enqueueCookieAuth(fn, false);
   }
@@ -264,16 +234,10 @@ export class Session {
 
   setTokens(tokens: Tokens): void {
     this.accessToken = tokens.accessToken;
-    // 切换或设置新 accessToken 时同步覆盖/清空旧 body refreshToken，防止上一账号的 refreshToken 残留导致反向串号。
     this.refreshToken = tokens.refreshToken;
     this.options.onTokens?.(tokens);
   }
 
-  /**
-   * 仅在同一会话身份 `(sub, sid)` 内提交刷新后的新 Access Token，不推进 `tokenEpoch`，
-   * 避免与本客户端并发在途的 SDK 请求发生 `tokenEpoch` 自失效（D-151 §9.19）。
-   * 若当前不存在同身份会话则回退为 `setTokens`。
-   */
   commitRefreshedToken(tokens: Tokens): void {
     const next = tokens.accessToken;
     if (
@@ -295,12 +259,9 @@ export class Session {
   private canRefresh(usedToken: string | undefined): boolean {
     if (this.options.apiKey) return false;
     if (this.refreshToken) return true;
-    // 浏览器共享 HttpOnly Cookie 模式下，仅当请求发出时已持有内存 accessToken（存在会话身份）才允许 401 自动刷新；
-    // 防止未登录或切换账号过渡期发出的无令牌请求被浏览器残留/新提交 Cookie 自动刷新并冒用另一账号重放。
     return this.options.credentials === "include" && Boolean(usedToken);
   }
 
-  /** 补充认证、租户与客户端标识。已显式设置的请求头不覆盖；tenantOverride / tokenOverride 传入时固定使用请求发起时的快照，防止重试跨租户或跨账号漂移。 */
   decorate(req: Request, tenantOverride?: string | null, tokenOverride?: string | null): Request {
     const headers = new Headers(req.headers);
     headers.delete(Session.COOKIE_LOCK_HEADER);
@@ -312,7 +273,7 @@ export class Session {
     if (acceptLanguage && !headers.has("Accept-Language")) {
       headers.set("Accept-Language", acceptLanguage);
     }
-    // 浏览器禁止设置 User-Agent，改用自定义头标识 SDK。
+    // external: Browsers forbid setting the User-Agent header in Fetch requests.
     headers.set("X-OpenGent-Client", `opengent-sdk-typescript/${SDK_VERSION}`);
     if (typeof (globalThis as { window?: unknown }).window === "undefined") {
       headers.set("User-Agent", `opengent-sdk-typescript/${SDK_VERSION}`);
@@ -320,7 +281,6 @@ export class Session {
     return new Request(req, { headers, credentials: this.options.credentials ?? req.credentials });
   }
 
-  /** 发送请求：写入共享 Cookie 的认证请求自动纳入 FIFO 队列并中止在途刷新；其余请求按需刷新令牌并对幂等请求按退避重试。 */
   async send(request: Request): Promise<Response> {
     const lock = request.headers.get(Session.COOKIE_LOCK_HEADER);
     const holdsCookieLock = lock !== null && lock === this.activeCookieLock;
@@ -331,8 +291,6 @@ export class Session {
     if (isRefreshCookieOperation(request) && !holdsCookieLock) {
       let outbound = request;
       if (isLogoutOp) {
-        // AUTH-04: 清空内存令牌前捕获本次登出所需的 Bearer / Refresh 凭据快照，
-        // 避免无 Cookie 场景发出空凭据登出请求（401）导致服务端会话未吊销，同时立刻阻止后续并发请求复用旧令牌。
         const logoutAccessToken = this._accessToken;
         const logoutRefreshToken = this.refreshToken;
         if (logoutAccessToken && !outbound.headers.has("Authorization")) {
@@ -355,16 +313,12 @@ export class Session {
               });
             }
           } catch {
-            // 非 JSON 请求体保持原样透传。
           }
         }
       }
       if (!isRefreshOp) {
-        // 进入队列前立即清空旧账号内存令牌并中止在途自动刷新，即使后续锁生成或重定向落地页失败也不会残留旧身份。
         this.accessToken = undefined;
       }
-      // 退出与 GET OIDC 重定向端点在等待前置操作结束拿到队列所有权后、生成锁 nonce 之前再次清空令牌，
-      // 防止前置排队 login(B) 刚写入的令牌因后续锁 nonce 生成抛错或重定向落地页失败而滞留内存。
       const clearOnAcquire = !isRefreshOp && (isLogoutOp || method === "GET");
       return this.enqueueCookieAuth(() => this.sendDirect(outbound), clearOnAcquire);
     }
@@ -372,7 +326,6 @@ export class Session {
   }
 
   private async sendDirect(request: Request): Promise<Response> {
-    // 在请求首次发出前固定租户与会话代数快照，确保 5xx/网络重试与 401 刷新重试不会因中途切租户或切账号而漂移。
     const pinnedTenant: string | null = request.headers.get(TENANT_HEADER) ?? this.tenant() ?? null;
     const idempotentSupported = supportsIdempotency(request);
     const method = request.method.toUpperCase();
@@ -387,10 +340,7 @@ export class Session {
     const original = hasAuth ? this.withIdempotencyKey(request, idempotentSupported) : request;
     const hasExplicitAuth = request.headers.has("Authorization");
     const used = this.accessToken;
-    // 调用方显式传入 Authorization、访问契约声明 security: [] 的公开接口，或 Cookie 模式下请求本身未携带 accessToken 时，
-    // 401 绝不自动刷新共享会话或触发会话过期。
     const canRetryAuth = !isPublicOperation(original) && !hasExplicitAuth && this.canRefresh(used);
-    // 第一次发送会消耗请求体，保留一份用于刷新令牌后的重试。
     const spare = canRetryAuth ? original.clone() : undefined;
     const sendEpoch = this.tokenEpoch;
     const res = await this.withRetry(
@@ -401,8 +351,6 @@ export class Session {
       sendEpoch,
       hasExplicitAuth ? null : (used ?? null),
     );
-    // 非刷新 Cookie 写端点一旦收到 2xx/3xx/opaqueredirect 响应头（浏览器此时已提交 Set-Cookie），
-    // 在调用方读取响应体之前立即清空旧内存令牌，避免响应体解析抛错时残留旧账号身份。
     if (
       isRefreshCookieOp &&
       !isRefreshOp &&
@@ -510,9 +458,6 @@ export class Session {
     }
   }
 
-  // 并发 401 共用单次刷新，且与显式认证请求共用 authCookieQueue 串行化 Set-Cookie；
-  // 若会话已被外部清空/切换（tokenEpoch 变化）、服务端返回 409 SESSION_CHANGED 或跨标签页 Cookie 切换到不同 (sub, sid)，
-  // 则绝不以新会话身份重放原请求，立即中止并触发 onSessionChanged / onSessionExpired。
   private refresh(used: string | undefined, reqEpoch: number): Promise<boolean> {
     if (this.tokenEpoch !== reqEpoch) return Promise.resolve(false);
     const usedId = jwtIdentity(used);
@@ -570,7 +515,6 @@ export class Session {
                   const errBody = (await res.clone().json()) as { error?: { code?: unknown } };
                   if (typeof errBody?.error?.code === "string") errorCode = errBody.error.code;
                 } catch {
-                  // ignore non-JSON error body
                 }
               }
               void res.body?.cancel().catch(() => undefined);
@@ -637,19 +581,13 @@ type CallInit = {
   signal?: AbortSignal;
 };
 
-/** OpenGent 平台客户端。 */
 export type OpenGentClient = Resources & {
-  /** 底层的 openapi-fetch 客户端（已带认证、租户与重试）。 */
   readonly raw: Client<paths>;
-  /** 内部会话（令牌与租户），供封装层使用。 */
   readonly session: Session;
-  /** 以邮箱与密码登录（令牌以响应体下发并保存在客户端中）。 */
   login(email: string, password: string, device?: string): Promise<Tokens>;
-  /** 设置令牌（例如从持久化存储恢复）。 */
   setTokens(tokens: Tokens): void;
 };
 
-/** 创建客户端。 */
 export function createClient(options: ClientOptions = {}): OpenGentClient {
   const session = new Session(options);
   const raw = createFetchClient<paths>({
@@ -683,7 +621,6 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
     session,
     setTokens: (t: Tokens) => session.setTokens(t),
     async login(email: string, password: string, device?: string): Promise<Tokens> {
-      // 登录启动即清空旧内存令牌并作废旧会话代数，避免响应头已提交 Cookie 但响应体读取抛错时残留旧账号身份。
       session.accessToken = undefined;
       return session.runCookieAuth(async (cookieHeaders) => {
         const res = (await call("post", operations.auth.login.path, {
@@ -696,8 +633,6 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
           },
         })) as { access_token: string; refresh_token?: string };
         const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
-        // runCookieAuth 保证写 Cookie 认证请求严格按 FIFO 串行执行：当前请求在锁内成功更新了 Cookie，
-        // 必须同步写入内存令牌（即使后续排队登录失败返回 401，内存仍与最新生效的 Cookie 保持一致，绝不回退到旧账号）。
         session.setTokens(tokens);
         return tokens;
       });

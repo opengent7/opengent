@@ -102,7 +102,6 @@ func TestModelGatewayMagpieParityMigration(t *testing.T) {
 	must(exec(`INSERT INTO model_route_groups (id, tenant_id, name, model_slug, status, strategy, draft_version)
 		VALUES ($1, $2, 'draft', 'draft-slug', 'draft', 'order', 1)`, draftGroup, tenantA))
 
-	// 降权为 NOSUPERUSER NOBYPASSRLS 以使 PG 真正对表所有者强制执行 FORCE RLS。
 	must(exec(`CREATE ROLE opengent_migrator LOGIN PASSWORD 'migpass' NOSUPERUSER NOBYPASSRLS`))
 	must(exec(`GRANT USAGE, CREATE ON SCHEMA public TO opengent_migrator`))
 	for _, tbl := range []string{

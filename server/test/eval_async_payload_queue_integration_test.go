@@ -68,15 +68,6 @@ func gatherMetricValue(t *testing.T, reg *prometheus.Registry, metricName string
 	return 0
 }
 
-// TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain proves against real PostgreSQL,
-// real mTLS Gateway (app.NewCredentialProxy), and real Prometheus metrics:
-//  1. Production NewCredentialProxy wires *gateway.AsyncEvalPayloadQueue + shared InvariantMetrics.
-//  2. Async capture persists scrubbed, encrypted payloads for an ephemeral agent_eval instance.
-//  3. When suite capture is disabled (purging payloads) and even RE-ENABLED while a /m/ request is
-//     in flight, the late async write carrying the pre-toggle epoch is strictly fenced (0 resurrected
-//     rows) and increments opengent_invariant_violation_total{name="body_capture_epoch_fence"} and
-//     opengent_model_gateway_eval_payload_events_total{outcome="fenced"}.
-//  4. proxy.Close(drainCtx) deterministically flushes buffered payloads to PostgreSQL before returning.
 func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) {
 	const evalMasterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
@@ -98,7 +89,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	adminID := mustUserID(t, c, w.adminA)
 
-	// Controllable upstream: lets us pause request #2 mid-flight after Gateway has pinned the 3 epochs.
 	var (
 		upMu       sync.Mutex
 		pauseNext  bool
@@ -130,7 +120,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 	}))
 	t.Cleanup(upstream.Close)
 
-	// Seed provider, account, model, and published route group pointing to our fake upstream.
 	gwProvResp := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key": "opengent", "name": "eval-async-gw-" + uniqueSlug("gw"),
 		"upstream_provider": "openai", "upstream_base_url": "https://upstream.example.com",
@@ -155,7 +144,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 		w.tenantA, gwProvID, upstream.URL)
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gwProvID)
 
-	// Enable all 3 capture gates (platform + tenant eval_body_capture + suite).
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_body_capture": true,
 	}, bearer(w.super)), http.StatusOK, "")
@@ -199,7 +187,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 	evalInstID := trialResp.str("instance_id")
 	lp.waitState(t, evalInstID, "running")
 
-	// Build real production CredentialProxy and verify AsyncEvalPayloadQueue + Metrics wiring.
 	discard := slog.New(slog.DiscardHandler)
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{ServerName: "localhost", NodeCertTTL: time.Hour},
@@ -241,7 +228,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 	}
 	t.Cleanup(closeCredAndProxy)
 
-	// Enroll ephemeral trial instance mTLS identity.
 	install := service.InstallInfo{
 		EnrollAddr:    lp.enrollAddr,
 		ServerName:    "localhost",
@@ -273,7 +259,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	}
 
-	// 1. Baseline turn: async worker persists payload to PostgreSQL.
 	sendTurn("baseline-turn-1")
 	eventually(t, "baseline async payload persisted", func() bool {
 		return asyncQueue.Stats().Persisted == 1
@@ -282,9 +267,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 	expect(t, p1, http.StatusOK, "")
 	require.Len(t, items(p1), 1)
 
-	// 2. Race test: pause request #2 AFTER Gateway pinned pre-toggle epochs, then toggle suite capture
-	//    OFF (purging baseline payload + bumping epoch) AND BACK ON (bumping epoch again while live gate is ON),
-	//    then release request #2. Async worker MUST fence request #2 -> 0 rows resurrected + metrics incremented!
 	inUpstream = make(chan struct{})
 	releaseUp = make(chan struct{})
 	upMu.Lock()
@@ -302,7 +284,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 		t.Fatal("request #2 did not reach upstream")
 	}
 
-	// Disable capture (purges baseline payload + bumps suite capture_epoch) then re-enable it.
 	offResp := c.do(http.MethodPut, "/eval/suites/"+suiteID+"/capture", map[string]any{"capture_enabled": false}, bearer(w.adminA), hA)
 	expect(t, offResp, http.StatusOK, "")
 	require.Equal(t, float64(1), offResp.body["purged_payload_rows"])
@@ -329,7 +310,6 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 		"outcome": "fenced",
 	}))
 
-	// 3. Fresh turn under the new epoch + immediate graceful Close drain: NO polling needed after Close()!
 	sendTurn("fresh-after-reenable")
 	closeCredAndProxy()
 

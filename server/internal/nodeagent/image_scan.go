@@ -19,8 +19,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// Trivy 库按 NextUpdate 刷新并只读挂载给无网容器；离线可预置 db/、java-db/ 到 trivy/ 并将来源置空。
-
 const DefaultTrivyImage = imagebuild.DefaultTrivyImage
 
 type Scanner interface {
@@ -144,7 +142,6 @@ func (r *buildRunner) scanDBVolume(ctx context.Context, k scanDBKind, dir string
 	return vol, r.opts.Scanner.EnsureScanDB(ctx, docker.ScanDBSpec{Kind: k.Kind, Volume: vol, Dir: dir, HelperImage: r.opts.TrivyImage})
 }
 
-// 扫描失败返回 ok=false 交控制面阻断，仅取消时返回 error。
 func (r *buildRunner) scanImage(ctx context.Context, m *tunnelv1.RunImageBuild, imageTar string, baseDiffIDs []string, log io.Writer) (*tunnelv1.ImageScanResult, error) {
 	failed := func(msg string) *tunnelv1.ImageScanResult {
 		_, _ = fmt.Fprintf(log, "[scan] scan failed: %s\n", msg)

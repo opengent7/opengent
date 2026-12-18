@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// RuntimeVariantSynthesizerFunc 将模块化 full Runtime 镜像按需拼装为指定平台与 Provider 子集的变体基座（D-143）。
 type RuntimeVariantSynthesizerFunc func(ctx context.Context, fullImageRef, platform string, selectedCLIs []string) (registry.SynthesizedVariant, error)
 
 type keyedLockEntry struct {
@@ -67,8 +66,6 @@ func (r *RuntimeVariantResolver) acquireKeyLock(key string) func() {
 	}
 }
 
-// ResolveOrSynthesize 返回 (rv, selectedCLIs, platform) 对应的不可变基座 digest 引用；
-// 优先命中 runtime_version_variants 缓存，未命中时在数据库事务外按需合成并写入缓存（D-143）。
 func (r *RuntimeVariantResolver) ResolveOrSynthesize(ctx context.Context, rv sqlc.RuntimeVersion, selectedCLIs []string, platform string) (string, error) {
 	norm, err := domain.NormalizeSelectedRuntimeCLIs(selectedCLIs)
 	if err != nil {

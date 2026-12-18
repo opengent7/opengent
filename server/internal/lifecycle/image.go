@@ -161,7 +161,6 @@ type PendingResult struct {
 	Waiting bool
 }
 
-// 调用方须持有实例行锁或处于实例操作中。
 func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, PendingResult, error) {
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
 	if err != nil {
@@ -212,7 +211,6 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 	return cur, PendingResult{Applied: true}, nil
 }
 
-// 只读预演 Ensure 实际采用的镜像与架构，避免调度等待取消时提前抹除待生效标记。
 func EffectiveEnsureInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, string, error) {
 	eff := inst
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
@@ -271,7 +269,6 @@ func EffectiveEnsureInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.Age
 	return eff, imageArch, nil
 }
 
-// verifying 验证实例固定构建，禁止跨架构切换。
 func ResolveInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, platforms []string) (domain.ImageBuildCandidate, bool, error) {
 	if inst.NodeID.Valid || !inst.CustomImageID.Valid || len(platforms) == 0 {
 		return domain.ImageBuildCandidate{}, false, nil

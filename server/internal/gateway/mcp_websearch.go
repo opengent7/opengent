@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// MCPBuiltinWebSearchUpstream 仅驻留 Gateway 内存；APIKey 严禁写入日志或响应。
 type MCPBuiltinWebSearchUpstream struct {
 	Provider   string
 	APIKey     string
@@ -53,7 +52,6 @@ func (p *CredentialProxy) serveBuiltinWebSearchMCP(w http.ResponseWriter, r *htt
 	}()
 
 	if r.Method == http.MethodGet || r.Method == http.MethodDelete {
-		// Streamable HTTP allows GET/DELETE for optional SSE / session close; acknowledge cleanly.
 		cw.WriteHeader(http.StatusNoContent)
 		return
 	}

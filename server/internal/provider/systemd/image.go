@@ -119,8 +119,6 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 			return "", fmt.Errorf("parse image %q: %w", image, err)
 		}
 	}
-	// 无私有凭据的平台镜像（固定单架构或多架构 index digest）命中本地已校验 rootfs 时直接复用，
-	// 免去每次启动/唤醒向远端镜像仓库请求 manifest；带凭据的租户自定义镜像仍经远端鉴权防共享节点跨租户复用。
 	if registryToken == "" {
 		if pinned, ok := ref.(name.Digest); ok {
 			if rootfs, hit := resolveCachedPinnedRootfs(dir, pinned.DigestStr()); hit {
@@ -141,7 +139,6 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 	rootfs := filepath.Join(final, "rootfs")
 	if _, err := os.Stat(filepath.Join(final, completeMarker)); err == nil {
 		recordIndexDigestAlias(dir, ref, digest.String())
-		// 之前展平的 rootfs 可能缺少挂载点（旧版本），补齐是幂等的。
 		return rootfs, ensureMountPoints(rootfs)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // 只读 rootfs 的父目录
@@ -166,7 +163,6 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 	if err := os.WriteFile(filepath.Join(tmp, completeMarker), []byte(digest.String()+"\n"), 0o644); err != nil { //nolint:gosec // 非机密标记
 		return "", err
 	}
-	// 并发拉取时原子 rename 不覆盖非空完整目录，复用已发布结果，绝不可删运行中单元挂载的目录。
 	if err := os.Rename(tmp, final); err != nil {
 		marker, readErr := os.ReadFile(filepath.Join(final, completeMarker)) //nolint:gosec // 固定缓存目录与镜像 digest，不含用户路径
 		if readErr == nil && strings.TrimSpace(string(marker)) == digest.String() {
@@ -179,7 +175,6 @@ func pullRootfs(ctx context.Context, dir, image, registryToken string, insecure 
 	return rootfs, nil
 }
 
-// 经 os.Root 写入防镜像符号链接逃逸，跳过设备/FIFO 并清除 setuid/setgid。
 func extract(ctx context.Context, r io.Reader, dst string) error {
 	root, err := os.OpenRoot(dst)
 	if err != nil {
@@ -254,7 +249,6 @@ func extract(ctx context.Context, r io.Reader, dst string) error {
 			return err
 		}
 		if h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeDir {
-			// Lchown 可能改写权限位，须在属主修改后再 Chmod。
 			_ = root.Chmod(p, mode|map[bool]fs.FileMode{true: fs.ModeDir}[h.Typeflag == tar.TypeDir])
 		}
 	}
@@ -266,7 +260,6 @@ func ensureMountPoints(rootfs string) error {
 		return fmt.Errorf("open rootfs for mount points: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	// 镜像中的父目录可能是符号链接；挂载点补齐与解包必须使用相同的 rootfs 边界。
 	for _, d := range mountPointDirs {
 		if _, err := root.Lstat(d); err == nil {
 			continue
@@ -288,7 +281,7 @@ func ensureMountPoints(rootfs string) error {
 		}
 		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if errors.Is(err, fs.ErrExist) {
-			continue // 同一 rootfs 可被多个实例同时补齐，已有挂载点不能截断。
+			continue
 		}
 		if err != nil {
 			return fmt.Errorf("create mount point %s: %w", name, err)

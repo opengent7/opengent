@@ -17,7 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// Never copies upstream error bodies; LatencyMS is populated only when OK is true.
 type ProtocolProbeResult struct {
 	Protocol         wire.Protocol
 	BaseURL          string
@@ -49,9 +48,6 @@ func detectProbeRetryHints(raw []byte) probeRetryHints {
 	}
 }
 
-// Minimal probe; retries sibling /v1 on 404/405 and bounded protocol compat variants
-// (max_completion_tokens on reasoning Chat models, stream:true on stream-only endpoints,
-// string input fallback on legacy Responses relays) without ever echoing error bodies.
 func (p *Plugin) ProbeProtocol(ctx context.Context, up modelgateway.Upstream, model string) ProtocolProbeResult {
 	res := p.probeCompat(ctx, up, model)
 	if res.OK || (res.StatusCode != http.StatusNotFound && res.StatusCode != http.StatusMethodNotAllowed) {
@@ -79,7 +75,7 @@ func (p *Plugin) probeCompat(ctx context.Context, up modelgateway.Upstream, mode
 	if res.StatusCode != http.StatusBadRequest && res.StatusCode != http.StatusUnprocessableEntity {
 		return res
 	}
-	// Retry once with max_completion_tokens for OpenAI/Azure reasoning models on Chat.
+	// external: OpenAI/Azure reasoning models reject max_tokens and require max_completion_tokens on Chat Completions.
 	if up.Protocol == wire.Chat && hints.wantMaxCompletionTokens {
 		opts.maxCompletionTokens = true
 		res, hints = p.probeOnce(ctx, up, model, opts)
@@ -87,7 +83,6 @@ func (p *Plugin) probeCompat(ctx context.Context, up modelgateway.Upstream, mode
 			return res
 		}
 	}
-	// Retry once with plain string input if a legacy Responses relay rejects item-array input.
 	if up.Protocol == wire.Responses && !opts.responsesStringIn && hints.wantStringInput {
 		opts.responsesStringIn = true
 		res, hints = p.probeOnce(ctx, up, model, opts)
@@ -95,7 +90,7 @@ func (p *Plugin) probeCompat(ctx context.Context, up modelgateway.Upstream, mode
 			return res
 		}
 	}
-	// Retry once with stream:true for stream-only endpoints (e.g. Codex / CRS / Sub2API Responses relays).
+	// external: Stream-only Responses relays (e.g. Codex / CRS / Sub2API) reject non-streaming probes.
 	if !opts.stream && (res.StatusCode == http.StatusBadRequest || res.StatusCode == http.StatusUnprocessableEntity) && hints.wantStream {
 		opts.stream = true
 		res, _ = p.probeOnce(ctx, up, model, opts)
@@ -184,7 +179,6 @@ func (p *Plugin) probeOnce(ctx context.Context, up modelgateway.Upstream, model 
 		out.LatencyMS = max(p.clock.Now().Sub(start).Milliseconds(), 0)
 		return out, probeRetryHints{}
 	}
-	// Reject HTML or pseudo-200 error pages (e.g. a marketing/gateway page answering 200 to POST).
 	if pe := pseudo200JSONError(raw, resp.Header.Get("Retry-After"), p.clock); pe != nil {
 		if pe.StatusCode >= http.StatusBadRequest {
 			out.StatusCode = pe.StatusCode
@@ -298,8 +292,6 @@ func wantsStringInput(raw []byte) bool {
 	return strings.Contains(low, "input") && (strings.Contains(low, "string") || strings.Contains(low, "unmarshal"))
 }
 
-// validateProtocolSSE inspects streamed SSE events up to the first valid content/completion event
-// (or stream-level error), never echoing upstream error text.
 func validateProtocolSSE(proto wire.Protocol, r io.Reader, retryAfter string, clk clock.Clock) (ok bool, errClass string, errStatus int) {
 	sc := bufio.NewScanner(io.LimitReader(r, 256<<10))
 	sc.Buffer(make([]byte, 0, 16*1024), 256<<10)

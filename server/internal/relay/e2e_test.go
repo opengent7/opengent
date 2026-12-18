@@ -521,7 +521,6 @@ func TestRelayPassthroughEndToEnd(t *testing.T) {
 				t.Fatalf("upstream %s connections: %d", serviceLabel(svc), h.ups[svc].count())
 			}
 			h.waitResult(svc, resultForwarded, 1)
-			// 等待中继完成转发（含异步 TLS 1.3 close_notify 24B），避免与字节计数指标竞态。
 			h.waitIdle(svc)
 		})
 	}
@@ -867,7 +866,6 @@ func TestRelayAllowCIDRs(t *testing.T) {
 }
 
 func TestRelayCertificateRenewal(t *testing.T) {
-	// NotBefore 回拨 5m，2m 有效期剩余不足总时长 7m 的 1/3，建连即触发续期。
 	h := newHarness(t, harnessOpts{certTTL: 2 * time.Minute})
 	before := h.certs.Leaf()
 	if !h.certs.NeedsRenewal(time.Now()) {

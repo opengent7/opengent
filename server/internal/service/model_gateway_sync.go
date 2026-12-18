@@ -195,7 +195,6 @@ func (s *ModelGatewayService) SweepModelSync(ctx context.Context, now time.Time)
 	return nil
 }
 
-// Gateway 网络请求在事务外执行，避免持锁等待 I/O；读取失败不改动任何目录条目。
 func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id string, scope store.Scope, system bool) (*ModelSyncView, error) {
 	res, callErr := s.tester.ListUpstreamModels(ctx, tenantID, id)
 	switch {
@@ -263,7 +262,6 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 				return err
 			}
 			disabled = append(disabled, SyncDisabledEntry{ID: e.ID, BackendModel: e.BackendModel, ModelSlug: e.ModelSlug})
-			// 自动停用由系统执行（手动触发的同步也一样），审计主体为系统。
 			if err := s.audit.Record(ctx, q, audit.Entry{
 				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: modelSyncActor, Action: "autoDisableModelCatalogEntry",
 				ResourceType: "model_catalog_entry", ResourceID: e.ID,

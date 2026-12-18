@@ -24,35 +24,29 @@ const ControlPort = 7444
 
 const ForwardPort = 7443
 
-// 实例已接受更新的能力计划，调用方须重建完整配置重试。
 var ErrStaleConfiguration = errors.New("stale runtime configuration")
 
-// 过期热同步被 og-init 忽略，调用方不得据此覆写重启标记。
 var ErrStaleCapabilities = errors.New("stale runtime capabilities")
 
 var ErrStaleRunOp = errors.New("stale runtime run operation")
 
-// 经隧道访问实例控制 API：服务端自签名（身份由隧道路径保证），客户端以平台证书 mTLS 认证。
 type Client struct {
 	Dial                 func(ctx context.Context) (net.Conn, error)
 	Cert                 tls.Certificate
 	GetClientCertificate func(*tls.CertificateRequestInfo) (*tls.Certificate, error)
-	// ReuseConnections 仅应在调用方会复用同一 Client 并显式 defer Close() 的循环场景中开启。
-	ReuseConnections bool
+	ReuseConnections     bool
 
 	once   sync.Once
 	tr     *http.Transport
 	client *http.Client
 }
 
-// Close 释放已建立的空闲隧道连接（配合 ReuseConnections 使用）。
 func (c *Client) Close() {
 	if c.tr != nil {
 		c.tr.CloseIdleConnections()
 	}
 }
 
-// 一次性配对凭据，不得写入日志。
 type Pairing struct {
 	ID         string   `json:"id"`
 	Credential string   `json:"credential"`
@@ -78,8 +72,6 @@ func (c *Client) http() *http.Client {
 			MaxIdleConnsPerHost: 4,
 			IdleConnTimeout:     30 * time.Second,
 			TLSHandshakeTimeout: 10 * time.Second,
-			// 不设全局 ResponseHeaderTimeout：PUT /v1/config 同步执行 ACP 安装与启动（预算最高 8m）、SelfCheck 75s，
-			// 完成前不发响应头，统一由调用方 context deadline 控制超时。
 			DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				raw, err := c.Dial(ctx)
 				if err != nil {
@@ -128,7 +120,6 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// 未发生清理的完整配置及旧版 Runtime Agent 仍返回 204。
 	if path == "/v1/config" && resp.StatusCode == http.StatusNoContent {
 		return nil
 	}
@@ -139,7 +130,6 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, wan
 		}
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 		if result, ok := out.(*SyncResult); ok {
-			// 部分适配器失败时，成功执行的清理仍必须返回给控制面审计。
 			var partial SyncResult
 			if json.Unmarshal(msg, &partial) == nil {
 				*result = partial
@@ -212,7 +202,6 @@ func (c *Client) IssuePairing(ctx context.Context) (Pairing, error) {
 	return out, err
 }
 
-// 仅限只读范围；旧版 Runtime Agent 会忽略请求体签发成员凭据，调用方必须核对返回范围。
 func (c *Client) IssueBreakGlassPairing(ctx context.Context, scopes []string, label string) (Pairing, error) {
 	var out Pairing
 	err := c.do(ctx, http.MethodPost, "/v1/pairing", map[string]any{"scopes": scopes, "label": label}, &out, http.StatusOK)
@@ -241,15 +230,12 @@ func (c *Client) Activity(ctx context.Context) (Activity, error) {
 	return out, err
 }
 
-// settled=false 表示超时但 T3 仍保持排空，调用方照常停止。
 func (c *Client) Drain(ctx context.Context) (DrainResult, error) {
 	return c.DrainFor(ctx, "", "")
 }
 
-// ErrDrainIfIdleUnsupported 表示旧版 Runtime Agent 尚未提供 POST /v1/drain-if-idle。
 var ErrDrainIfIdleUnsupported = errors.New("runtime agent does not support conditional idle drain")
 
-// runOpID 失配报 ErrStaleRunOp；所有 holder 释放且无无条件排空时才解除。
 func (c *Client) DrainFor(ctx context.Context, holder, runOpID string) (DrainResult, error) {
 	path := drainQueryPath("/v1/drain", holder, runOpID)
 	var out DrainResult
@@ -257,7 +243,6 @@ func (c *Client) DrainFor(ctx context.Context, holder, runOpID string) (DrainRes
 	return out, err
 }
 
-// DrainIfIdleFor 仅在实例完全无运行中任务时原子关闭排空门闸；旧版 Runtime Agent 返回 ErrDrainIfIdleUnsupported。
 func (c *Client) DrainIfIdleFor(ctx context.Context, holder, runOpID string) (DrainIfIdleResult, error) {
 	path := drainQueryPath("/v1/drain-if-idle", holder, runOpID)
 	var out DrainIfIdleResult
@@ -325,7 +310,6 @@ type LogTail = oginit.LogTail
 
 type ConfigureTimings = oginit.ConfigureTimings
 
-// 旧版无此接口返回 404 *StatusError。
 func (c *Client) Logs(ctx context.Context, tail int) (LogTail, error) {
 	var out LogTail
 	path := "/v1/logs"
@@ -344,7 +328,6 @@ func (c *Client) SelfCheck(ctx context.Context) ([]Check, error) {
 
 const EnvironmentDescriptorPath = "/.well-known/t3/environment"
 
-// 描述符来自成员可控实例，仅暴露固定分类与状态码，严禁将底层 err 写入日志或任务队列。
 type DescriptorError struct {
 	Category string
 	Status   int
@@ -360,7 +343,6 @@ func (e *DescriptorError) Error() string {
 
 func (e *DescriptorError) Unwrap() error { return e.err }
 
-// Dial 必须连 ForwardPort；禁跟随重定向，仅接受直接 200。
 func (c *Client) EnvironmentID(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://runtime-agent"+EnvironmentDescriptorPath, nil)
 	if err != nil {

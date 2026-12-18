@@ -30,7 +30,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// OpenSandbox（Docker 后端）上的快照与重建端到端测试，设置 OPENGENT_TEST_OPENSANDBOX=1 时运行。
 func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
 		t.Skip("set OPENGENT_TEST_OPENSANDBOX=1 to run against a local OpenSandbox (Docker backend)")
@@ -118,7 +117,6 @@ func TestInstanceSnapshotAndRebuildOnOpenSandbox(t *testing.T) {
 	lp.hub.SetEgress(tunnelEgress)
 	lp.built.InstanceTunnels.SetEgressSync(lp.built.Lifecycle.Queue.EnqueueEgressSyncNow)
 
-	// 测试用 Runtime 镜像没有 tini，直接以 og-init 为入口。
 	driver := &opensandbox.Driver{Allow: []string{enrollPublic, hubPublic}, Entrypoint: []string{"/opt/opengent/runtime/og-init"}}
 	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = driver
 	lp.built.Targets.SetSandboxDrivers(map[string]service.SandboxDriver{"opensandbox": driver})

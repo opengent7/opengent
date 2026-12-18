@@ -309,7 +309,6 @@ func TestDedicatedIsolation(t *testing.T) {
 	}
 }
 
-// 与集成测试 TestModelGatewayDedicatedMigration 同步比对 SQL 函数 og_backend_host_key。
 var backendHostKeyCases = map[string]string{ //nolint:gosec // G101: URLs with a fake userinfo, not credentials
 	"https://API.Example.com/v1":             "api.example.com:443",
 	"https://api.example.com.:8443/x":        "api.example.com:8443",

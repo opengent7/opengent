@@ -19,7 +19,6 @@ func (id Identity) IsServiceAccount() bool {
 	return strings.HasPrefix(id.UserID, "sa_")
 }
 
-// 登录会话（TokenID 为空）不受 Scope 限制。
 func (id Identity) HasScope(scope string) bool {
 	if id.TokenID == "" {
 		return true

@@ -728,7 +728,6 @@ func TestNodeAgentStopAmbiguousTimeoutAndStatePersistFailure(t *testing.T) {
 func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. DurableStopAck advertisement & late Ensure / stale Stop fencing.
 	f := newFake()
 	h := newNodeHarness(t, f, t.TempDir())
 	if !h.a.NodeInfo().GetDurableStopAck() {
@@ -749,7 +748,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertResOK(t, h.run(stopOp(op4+".2", inst1, op4, false, 0)), "", "same-op rollback Stop(op4.2)")
 	assertResErr(t, h.run(ensureOp(op4+".1", inst1, "", 0)), "ATTEMPT_SUPERSEDED", "delayed Ensure(op4.1) after rollback Stop(op4.2)")
 
-	// 2. Corrupt WAL payloads fail closed without touching container or modifying file.
 	for _, tc := range []struct {
 		name, inst, op, expected string
 		payload                  []byte
@@ -773,7 +771,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		}
 	}
 
-	// 3. Capacity pressure, failed eviction rollback, and deleted-slot eviction + tombstone reload.
 	genOps := newOrderedOps(2)
 	opOldGen, opNewGen := genOps[0], genOps[1]
 	fCap := newFake()
@@ -829,7 +826,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("live ins_cap_0001 must remain tracked after evicting deleted ins_cap_0000")
 	}
 
-	// 4. Pending stop overrides last stop on restart Reconcile.
 	fRec := newFake()
 	const instRec = "ins_pending_over_last"
 	fRec.instances[instRec] = docker.StateRunning
@@ -841,7 +837,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertStopConfirmed(t, hRec2.reconcileOne("pending over last"), "", "op_seq.4", "Reconcile stopped_attempt")
 	assertResOK(t, next(t, hRec2.ch).GetResult(), "op_seq.4", "Reconcile replayed result")
 
-	// 5. Delayed pre-Stop Ensure B after acknowledged Stop C.
 	fOrd := newFake()
 	const instOrd = "ins_delayed_ensure_after_stop"
 	ordOps := newOrderedOps(3)
@@ -852,7 +847,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertResErr(t, hOrd2.run(ensureOp(ordOps[1]+".1", instOrd, "", 0)), "ATTEMPT_SUPERSEDED", "pre-Stop Ensure B after Stop C")
 	fOrd.assertState(t, instOrd, docker.StateStopped, "after rejected delayed Ensure B")
 
-	// 6. Same-node rebuild: Ensure .1 -> Delete .2 -> Ensure .3, reject stale .1.
 	fRB := newFake()
 	hRB := newNodeHarness(t, fRB, t.TempDir())
 	opRB, instRB := ids.New(ids.Operation), "ins_rebuild_same_node"
@@ -862,7 +856,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fRB.assertState(t, instRB, docker.StateRunning, "rebuilt container")
 	assertResErr(t, hRB.run(ensureOp(opRB+".1", instRB, "img:1", 0)), "ATTEMPT_SUPERSEDED", "stale Ensure .1 after rebuild .3")
 
-	// 7. Rollback/reupgrade runtime token change fences stale Stop and permits user Stop.
 	fRoll := newFaultyFake()
 	const instRoll = "ins_rollback_reupgrade"
 	opRollA, opRollB, opRollStale, opRollUserStop := ids.New(ids.Operation), ids.New(ids.Operation), ids.New(ids.Operation), ids.New(ids.Operation)
@@ -876,7 +869,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertResOK(t, hRoll2.run(stopOp(opRollUserStop+".1", instRoll, opRollB, false, 0)), "", "user Stop(expected=B) after N-1 rollback")
 	fRoll.assertState(t, instRoll, docker.StateStopped, "post-rollback user Stop")
 
-	// 8. Same-millisecond fence sequence & cross-replica Stop ordering.
 	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 当前时间戳必为正数
 	fSameMs := newFake()
 	const instSameMs = "ins_same_ms_fence"
@@ -906,7 +898,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		fXR.assertState(t, tc.instance, docker.StateStopped, tc.name)
 	}
 
-	// 9. Reload evicted capacity WAL: purged tombstone blocks replayed Ensure, never-seen earlier ULID allowed.
 	hEvR := hCap.reload(fCap)
 	fCap.setState("ins_cap_0000", "")
 	assertResErr(t, hEvR.run(ensureOp(opNewGen+".1", "ins_cap_0000", "", 1)), "ATTEMPT_SUPERSEDED", "replayed Ensure on evicted purged instance")
@@ -916,7 +907,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertResOK(t, hEvR.run(ensureOp(opOldGen+".1", "ins_never_seen_earlier_op", "", 1)), "", "first Ensure for never-seen unrelated instance")
 	fCap.assertState(t, "ins_never_seen_earlier_op", docker.StateRunning, "never-seen unrelated instance")
 
-	// 10. Late Delete .2 after replacement Ensure .3 (fenced & legacy seq=0).
 	for _, tc := range []struct {
 		name, inst        string
 		s1, s2, s3, sLate uint64
@@ -937,7 +927,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		}
 	}
 
-	// 11. Protected Stop preflight Status error & empty expected_run_op_id.
 	fP4 := newFaultyFake()
 	hP4 := newNodeHarness(t, fP4, t.TempDir())
 	const instP4 = "ins_protected_inspect_err"
@@ -953,7 +942,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop empty expected_run_op_id stopCalls=%d, want 0", fP4.getStopCalls())
 	}
 
-	// 12. Post-Ensure Inspect failure recovery with immutable container ID, and missing WAL token replacement (non-ID provider).
 	fP5 := newIDAwareFake()
 	hP5 := newNodeHarness(t, fP5, t.TempDir())
 	const instP5 = "ins_post_ensure_inspect_fail"
@@ -983,7 +971,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertResErr(t, hP5NoID.run(stopOp(ids.New(ids.Operation)+".1", instP5NoID, opP5B, true, 2)), provider.CodeStopNotDispatched, "unrecorded WAL token against replacement C")
 	assertNotStopped(t, fP5NoID, instP5NoID, "replacement container C when WAL lacked B ID")
 
-	// 13. Stop TIMEOUT followed by successful retry .2.
 	fP6 := newFaultyFake()
 	hP6 := newNodeHarness(t, fP6, t.TempDir())
 	const instP6 = "ins_stop_timeout_retry"
@@ -999,7 +986,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("after Stop(.2) retry: stopCalls=%d state=%q, want (2, stopped)", fP6.getStopCalls(), fP6.stateOf(instP6))
 	}
 
-	// 14. Non-terminal Docker states withhold confirmation; exited confirms and replays.
 	for _, transientDetail := range []string{"created", "paused", "restarting"} {
 		fNT := newFake()
 		instNT := "ins_non_terminal_" + transientDetail
@@ -1020,7 +1006,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		assertResOK(t, next(t, hNT.ch).GetResult(), "op_nt.1", transientDetail+"->exited replay")
 	}
 
-	// 15. Full tombstone boundary (4096 deleted + 65536 tombstones): rollback & eviction.
 	fTomb := newFake()
 	hTomb1 := newNodeHarness(t, fTomb, t.TempDir())
 	for i := range maxTrackedInstances {
@@ -1060,7 +1045,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	assertResErr(t, hTomb2.run(ensureOp(opNewGen+".1", "ins_del_active_0000", "", 100000)), "ATTEMPT_SUPERSEDED", "replayed Ensure on evicted deleted instance")
 
-	// 16. Missing container with pending stop confirms StateMissing and clears PendingStopOpID.
 	fMiss := newFake()
 	const instMiss = "ins_missing_after_pending_stop"
 	hMiss1 := newNodeHarness(t, fMiss, t.TempDir())
@@ -1072,7 +1056,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("PendingStopOpID not cleared after missing confirmation: %q", hMiss2.a.ops.instances[instMiss].PendingStopOpID)
 	}
 
-	// 17. WAL dir sync failures: transient restore vs persistent uncertain commit.
 	fSync := newIDAwareFake()
 	hSync := newNodeHarness(t, fSync, t.TempDir())
 	const instSync = "ins_wal_dir_sync"
@@ -1117,7 +1100,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fSync.setState(instSync, docker.StateStopped)
 	hSyncR2.expectNoConfirmNoAcks("persistent dir sync restart")
 
-	// 18. Post-rename sync + read-only restore failure (.tx rollback on RO vs RW restart).
 	txFailDir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(txFailDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	fTxFail := newIDAwareFake()
@@ -1152,7 +1134,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	hTxRW.expectNoConfirmNoAcks("RW restart")
 
-	// 19. No name fallback when expected_run_op_id lacks exact container binding.
 	fNF := newIDAwareFake()
 	hNF := newNodeHarness(t, fNF, "")
 	const instNF = "ins_no_name_fallback"
@@ -1167,7 +1148,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("protected Stop without binding mutated state: stopCalls=%d lastCID=%q state=%q", fNF.getStopCalls(), fNF.lastStoppedCID(), fNF.stateOf(instNF))
 	}
 
-	// 20. STALE_STOP retires PendingStopOpID & never promotes; retiring rejected .2 restores unresolved .1.
 	fStale := newIDAwareFake()
 	hStale := newNodeHarness(t, fStale, t.TempDir())
 	const instStale = "ins_stale_stop_no_promote"
@@ -1211,7 +1191,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("reconcileStopped must certify preserved .1, got tag=%q promoted=%+v", tag, prom)
 	}
 
-	// 21. Systemd deactivating/inactive/unknown/failed terminal confirmation rules.
 	sshDir := t.TempDir()
 	const instSSH = "ins_ssh_systemd"
 	hSSH1 := newNodeHarness(t, newFake(), sshDir)
@@ -1234,7 +1213,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertStopConfirmed(t, hSSH2.reconcileOne("systemd failed"), "", "op_ssh_failed.1", "systemd failed")
 	assertResOK(t, next(t, hSSH2.ch).GetResult(), "op_ssh_failed.1", "systemd failed replay")
 
-	// 22. Reconcile shared deadline budget and tight-budget partial scan retention.
 	fBudget := &budgetObservingProvider{fakeProvider: newFake()}
 	aBudget := New(fBudget, "test", quiet)
 	for _, id := range []string{"ins_budget_1", "ins_budget_2", "ins_budget_3"} {
@@ -1280,7 +1258,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("next reconcile pass must drain all retained pending stops, remaining=%v", still)
 	}
 
-	// 23. In-flight Stop is not certified prematurely during concurrent Reconcile.
 	inFlightStarted, inFlightRelease := make(chan struct{}), make(chan struct{})
 	fInFlight := &blockingStopProvider{
 		idAwareFakeProvider: newIDAwareFake(),
@@ -1307,7 +1284,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("LastStoppedOpID after ErrStaleStop = %q, want empty", got)
 	}
 
-	// 24. Replay of rejected Stop .1 (same process & post-restart) stays rejected; fresh .2 succeeds.
 	fRR := newIDAwareFake()
 	hRR := newNodeHarness(t, fRR, t.TempDir())
 	const instRR = "ins_replay_rejected_stop"
@@ -1323,7 +1299,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertNotStopped(t, fRR.faultyStatusStopFakeProvider, instRR, "replaying rejected .1")
 	assertResOK(t, hRR2.run(stopOp(opRRStop+".2", instRR, opRREnsure, true, 3)), "", "fresh attempt .2 after rejected .1")
 
-	// 25. Exited replacement container cannot confirm original Stop TIMEOUT.
 	fRepl := newIDAwareFake()
 	hRepl := newNodeHarness(t, fRepl, "")
 	const instRepl = "ins_replacement_cannot_confirm"
@@ -1346,7 +1321,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	assertStopNotConfirmed(t, hRepl.reconcileOne("exited replacement ctr-new"), "Reconcile with exited replacement ctr-new")
 
-	// 26. Post-Provider record() failure on STALE_STOP latches corrupted=true without leaking or overwriting WAL.
 	postFailDir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(postFailDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	fPostFail := newIDAwareFake()
@@ -1386,7 +1360,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	hPostFail.reload(fPostFail).expectNoConfirmNoAcks("post-record fail restart")
 
-	// 27. Legacy d5f8b65e WAL normalizes stale PendingStopOpID on load.
 	legacyDir := t.TempDir()
 	const legacyWAL = `{
   "instances": {
@@ -1412,7 +1385,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	assertResErr(t, next(t, hLegacy.ch).GetResult(), provider.CodeStaleStop, "normalized d5f8b65e WAL replay")
 
-	// 28. Round-robin cursor prevents starvation across reconcile passes.
 	fStarve := &starvationFakeProvider{
 		fakeProvider: newFake(),
 		hangIDs:      map[string]bool{"ins_rr_1": true, "ins_rr_2": true, "ins_rr_3": true},
@@ -1443,7 +1415,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	}
 	assertResOK(t, next(t, hStarve.ch).GetResult(), "op_ins_rr_4.1", "pass 2 ReplayResults")
 
-	// 29. Unpersisted preflight rejection + protected Stop while corrupted=true.
 	unpDir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(unpDir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	fUnp := newIDAwareFake()
@@ -1461,7 +1432,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	_ = os.Chmod(unpDir, 0o700) //nolint:gosec // 恢复测试临时目录权限
 	assertResErr(t, hTxRO.run(stopOp(makeULIDOpAt(nowMS+20, 0xA2)+".1", instTxFail, opTxEnsure, true, 4)), "STATE_PERSIST_ERROR", "protected Stop while corrupted=true")
 
-	// 30. Protected Stop against deleted tombstone & disconnected pre-dispatch rejection replay.
 	fTombStop := newIDAwareFake()
 	hTombStop := newNodeHarness(t, fTombStop, "")
 	const instTS = "ins_tomb_stop"
@@ -1491,7 +1461,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("replayed disconnected pre-dispatch rejection = %+v, want %s for %s.1", replayed, provider.CodeStopNotDispatched, opDiscStop)
 	}
 
-	// 31. N-1 empty expectedRunOpID after container replacement & unprotected newer-run Stop.
 	fLegacyStop := newIDAwareFake()
 	hLegacyStop := newNodeHarness(t, fLegacyStop, "")
 	const instLS = "ins_empty_expected_reconcile"
@@ -1517,7 +1486,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fUnpB.setState(instUB, docker.StateStopped)
 	assertStopConfirmed(t, hUnpB.reconcileOne("unprotected newer-run Stop"), "", opUBStop+".1", "unprotected Stop for run B")
 
-	// 32. Stage-3 commitTx failure rollback & corrupted tracker dirty-memory isolation.
 	fStg3 := newIDAwareFake()
 	hStg3 := newNodeHarness(t, fStg3, t.TempDir())
 	const instStg3 = "ins_tx_stage3"
@@ -1566,7 +1534,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("corrupted tracker must not expose dirty runtime token")
 	}
 
-	// 33. STALE_STOP never clobbers undelivered Ensure PendingResult or delivered LastResult.
 	hSC := newNodeHarness(t, newFake(), "")
 	hSC.disconnect()
 	const instSC = "ins_stale_no_clobber"
@@ -1582,7 +1549,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("old STALE_STOP clobbered delivered LastResult: %+v", got)
 	}
 
-	// 34. Pre-dispatch rejection with post-rename syncDir failure does not leak across restart.
 	fPreTx := newIDAwareFake()
 	hPreTx := newNodeHarness(t, fPreTx, t.TempDir())
 	const instPT = "ins_pre_tx_rollback"
@@ -1603,7 +1569,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("restarted node leaked rolled-back pre-dispatch rejection: %+v", prev)
 	}
 
-	// 35. Same-stop retry .2 preserves LastStoppedToken; older STALE_STOP fence does not clobber newer LastResult.
 	fRS := newIDAwareFake()
 	hRS := newNodeHarness(t, fRS, "")
 	const instRS = "ins_same_stop_retry"
@@ -1633,7 +1598,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("older STALE_STOP (fence=22) clobbered newer LastResult (fence=25): %+v", got)
 	}
 
-	// 36. Top-level null .tx latches corrupted=true without deleting main WAL.
 	nullTxDir := t.TempDir()
 	aNullTx := New(newFake(), "test", quiet)
 	aNullTx.SetStateDir(nullTxDir)
@@ -1648,7 +1612,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("intact main WAL was deleted on null .tx: %v", err)
 	}
 
-	// 37. R4: same-stop retry validation, transient Status non-caching, persist rollback, multi-phase & markDelivered guards.
 	fR4 := newIDAwareFake()
 	hR4 := newNodeHarness(t, fR4, t.TempDir())
 	const instR4 = "ins_r4_same_stop"
@@ -1708,7 +1671,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("matching Ok=true markDelivered should clear PendingResult, got %+v", pr)
 	}
 
-	// 38. R5: replaced-container same-stop retry, checkStop-before-Status, and CompletedStops pinning.
 	fR5 := newIDAwareFake()
 	hR5 := newNodeHarness(t, fR5, "")
 	const instR5 = "ins_r5_replaced"
@@ -1743,11 +1705,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R5-4: putCompletedStopLocked evicted active LastStoppedOpID %s.1", opR5Stop)
 	}
 
-	// 39. R6-R11 regression suite sharing fR6/hR6.
 	fR6 := newIDAwareFake()
 	hR6 := newNodeHarness(t, fR6, t.TempDir())
 
-	// R6-2: replaced-container op.2 STALE_STOP replaces PendingResult while op.1 stays pinned.
 	const instR6A = "ins_r6_same_op_retry"
 	opR6AE, opR6AS := makeULIDOpAt(nowMS, 0xA1), makeULIDOpAt(nowMS+5, 0xA2)
 	fR6.setToken(instR6A, "ctr-r6a-1")
@@ -1764,7 +1724,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R6-2: op.1 must remain pinned in CompletedStops: ok=%v sr=%+v", ok, sr)
 	}
 
-	// R6-3: retry Stop S1.2 after N-1 same-CID Ensure B with transient stop error on .1.
 	const instR6B = "ins_r6_same_cid_n1"
 	opR6BEA, opR6BEB, opR6BS1 := makeULIDOpAt(nowMS, 0xB1), makeULIDOpAt(nowMS+5, 0xB2), makeULIDOpAt(nowMS+10, 0xB3)
 	fR6.setToken(instR6B, "ctr-r6b-same")
@@ -1775,7 +1734,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setErrs(nil, nil)
 	assertResOK(t, hR6.run(stopOp(opR6BS1+".2", instR6B, opR6BEB, false, 12)), opR6BS1+".2", "R6-3 retry Stop S1.2")
 
-	// R6-4: user Stop for clock-skewed N-1 replaced container.
 	const instR6C = "ins_r6_skewed_n1"
 	opR6CEA, opR6CEB, opR6CS := makeULIDOpAt(nowMS+20, 0xC1), makeULIDOpAt(nowMS+15, 0xC2), makeULIDOpAt(nowMS+25, 0xC3)
 	fR6.setToken(instR6C, "ctr-r6c-1")
@@ -1783,7 +1741,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setToken(instR6C, "ctr-r6c-2")
 	assertResOK(t, hR6.run(stopOp(opR6CS+".1", instR6C, opR6CEB, false, 11)), opR6CS+".1", "R6-4 clock-skewed N-1 Stop")
 
-	// R6-1: Reconcile must not leak OperationResult ahead of ReconcileReport before reconcileMu.Unlock().
 	listStarted, listRelease := make(chan struct{}), make(chan struct{})
 	hOrdR6 := newNodeHarness(t, &blockingListProvider{fakeProvider: newFake(), started: listStarted, release: listRelease}, t.TempDir())
 	recDone := make(chan *tunnelv1.ReconcileReport, 1)
@@ -1822,7 +1779,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R6-1: expected opOrdEnsure delivered once, got %d", seenOpOrd)
 	}
 
-	// R7-P1-1: unconfirmed pending-stop TIMEOUT with Status failure not leaked by snapshotReplay/OnConnected; Reconcile promotes Ok.
 	const instR7A = "ins_r7_pending_stop_no_poison"
 	opR7AE, opR7AS := makeULIDOpAt(nowMS+40, 0xE1), makeULIDOpAt(nowMS+45, 0xE2)
 	fR6.setToken(instR7A, "ctr-r7a-1")
@@ -1852,7 +1808,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("R7-P1-1: Reconcile did not promote and replay Ok=true for stopped container")
 	}
 
-	// R7-P1-2: user Stop for clock-skewed N-1 Ensure after prior Stop.
 	const instR7B = "ins_r7_post_stop_skew_n1"
 	opR7BEA, opR7BS1, opR7BEB, opR7BS2 := makeULIDOpAt(nowMS+60, 0xE3), makeULIDOpAt(nowMS+62, 0xE4), makeULIDOpAt(nowMS+55, 0xE5), makeULIDOpAt(nowMS+65, 0xE6)
 	fR6.setToken(instR7B, "ctr-r7b-1")
@@ -1862,7 +1817,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setToken(instR7B, "ctr-r7b-2")
 	assertResOK(t, hR6.run(stopOp(opR7BS2+".1", instR7B, opR7BEB, false, 12)), opR7BS2+".1", "R7-P1-2 skewed N-1 Stop after prior Stop")
 
-	// R7-P2-2: higher-attempt .2 STALE_STOP clears PendingStopOpID and records replayable STALE_STOP.
 	const instR7C = "ins_r7_pending_higher_attempt"
 	opR7CE, opR7CS := makeULIDOpAt(nowMS+70, 0xE7), makeULIDOpAt(nowMS+75, 0xE8)
 	fR6.setToken(instR7C, "ctr-r7c-1")
@@ -1878,7 +1832,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R7-P2-2: expected cleared PendingStopOpID and replayable op.2 STALE_STOP, got rec=%+v", rec)
 	}
 
-	// R7-P2-3: reportOperation delivers even when op ctx is already expired.
 	expiredCtx, expiredCancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
 	defer expiredCancel()
 	hR6.drain()
@@ -1886,7 +1839,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.a.reportOperation(expiredCtx, instR7B, &tunnelv1.OperationResult{OperationId: opR7BS2 + ".1", Ok: true})
 	assertResOK(t, next(t, hR6.ch).GetResult(), opR7BS2+".1", "R7-P2-3 reportOperation on expired ctx")
 
-	// R8-1a/1b: reportOperation upgrades stale TIMEOUT to promoted Ok=true (live Status & Status-down completedStop).
 	const instR8A = "ins_r8_report_upgrade"
 	opR8AE, opR8AS := makeULIDOpAt(nowMS+80, 0xF1), makeULIDOpAt(nowMS+85, 0xF2)
 	fR6.setToken(instR8A, "ctr-r8a-1")
@@ -1909,7 +1861,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	assertResOK(t, next(t, hR6.ch).GetResult(), opR8AS+".1", "R8-1b reportOperation upgraded via completedStop")
 	fR6.setStatusErr(nil)
 
-	// R8-2: delayed unfenced N-1 Ensure cannot restart stopped instance.
 	const instR8B = "ins_r8_retire_n1_run"
 	opR8BEB, opR8BS := makeULIDOpAt(nowMS+95, 0xF3), makeULIDOpAt(nowMS+90, 0xF4)
 	fR6.setState(instR8B, docker.StateRunning)
@@ -1917,7 +1868,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.exec(stopOp(opR8BS+".1", instR8B, opR8BEB, false, 10))
 	assertResErr(t, hR6.run(ensureOp(opR8BEB+".1", instR8B, "", 0)), "ATTEMPT_SUPERSEDED", "R8-2 delayed unfenced N-1 Ensure")
 
-	// R9-P1: reportOperation withholds unconfirmed TIMEOUT while Status failed; Reconcile promotes Ok after recovery.
 	const instR9A = "ins_r9_status_err_withhold"
 	opR9AE, opR9AS := makeULIDOpAt(nowMS+100, 0xF5), makeULIDOpAt(nowMS+105, 0xF6)
 	fR6.setToken(instR9A, "ctr-r9a-1")
@@ -1937,7 +1887,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal("R9-P1: Reconcile did not promote and replay Ok=true after daemon recovered")
 	}
 
-	// R9-P2: user Stop after same-op rollback + N-1 skewed Ensure.
 	const instR9B = "ins_r9_same_op_rollback"
 	opR9BX, opR9BY, opR9BZ := makeULIDOpAt(nowMS+120, 0xF7), makeULIDOpAt(nowMS+115, 0xF8), makeULIDOpAt(nowMS+125, 0xF9)
 	fR6.setToken(instR9B, "ctr-r9b-1")
@@ -1947,7 +1896,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setToken(instR9B, "ctr-r9b-2")
 	assertResOK(t, hR6.run(stopOp(opR9BZ+".1", instR9B, opR9BY, false, 12)), opR9BZ+".1", "R9-P2 Stop after same-op rollback + N-1 skewed Ensure")
 
-	// R10-P2-1 & R10-P2-2: strictly newer fenceSeq Stop after N-1 same-CID skewed Ensure; STOP_NOT_DISPATCHED keeps Deleted=false.
 	const instR10A = "ins_r10_reuse_cid_skew"
 	opR10AX, opR10AY, opR10AZ := makeULIDOpAt(nowMS+140, 0xA3), makeULIDOpAt(nowMS+130, 0xA4), makeULIDOpAt(nowMS+145, 0xA5)
 	fR6.setToken(instR10A, "ctr-r10-same")
@@ -1965,7 +1913,6 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("R10-P2-2: STOP_NOT_DISPATCHED on upgraded live instance set Deleted=true: %+v", rec)
 	}
 
-	// R11-P1 & R11-P2: Reconcile repeatedly re-emits StateMissing [stopped_attempt=...]; STOP_NOT_DISPATCHED clears pre-existing Deleted=true.
 	const instR11A = "ins_r11_missing_reemit"
 	opR11AE, opR11AS := makeULIDOpAt(nowMS+160, 0xB7), makeULIDOpAt(nowMS+165, 0xB8)
 	fR6.setToken(instR11A, "ctr-r11a-1")

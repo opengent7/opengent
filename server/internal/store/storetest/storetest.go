@@ -16,7 +16,6 @@ import (
 
 const defaultPostgresImage = "postgres:18-alpine"
 
-// 可用 OPENGENT_TEST_PG_IMAGE 覆盖（如回归 PG 15/16）。
 func PostgresImage() string {
 	if v := strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_IMAGE")); v != "" {
 		return v
@@ -24,8 +23,6 @@ func PostgresImage() string {
 	return defaultPostgresImage
 }
 
-// 返回超级用户连接串供迁移；应用查询须经 store.Open 切换 opengent_app 才触发 RLS。
-// 若显式设置 OPENGENT_TEST_DATABASE_URL（例如无本地 Docker 守护进程的纯 K8s 节点执行编译好的集成测试），直接复用该库。
 func StartPostgres(ctx context.Context) (url string, terminate func(), err error) {
 	if ext := strings.TrimSpace(os.Getenv("OPENGENT_TEST_DATABASE_URL")); ext != "" {
 		return ext, func() {}, nil

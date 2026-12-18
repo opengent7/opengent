@@ -157,12 +157,10 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		assert.Equal(t, 1, createdCount)
 		assert.Equal(t, 1, verifyCount)
 
-		// Calling StartIfConfigured while verification is still pending must succeed with empty ID (no aborted tx).
 		vid, err := verifications.StartIfConfigured(t.Context(), runtimeID, "runtime-bootstrap", true)
 		require.NoError(t, err)
 		assert.Empty(t, vid)
 
-		// Registering a different digest with the same version must return CONFLICT.
 		mConflict := manifestA.Clone()
 		_, err = catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
 			Image:    digestB,
@@ -190,7 +188,6 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		assert.True(t, res.Created)
 		assert.Empty(t, res.VerificationID)
 
-		// Bootstrap with manifest file for already-registered digest returns Created=false.
 		manifestPath := filepath.Join(t.TempDir(), "runtime.json")
 		raw, err := json.Marshal(mB)
 		require.NoError(t, err)
@@ -213,11 +210,9 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, domain.RuntimeAutoPromoteOnVerified, saved.AutoPromote)
 
-		// Publish v0.2.1 (created earlier) as an older published non-default runtime.
 		_, err = catalog.ChangeRuntime(adminCtx, "v0.2.1", "publish", "")
 		require.NoError(t, err)
 
-		// Ensure v0.2.2 has a strictly newer created_at timestamp than v0.2.0 / v0.2.1.
 		time.Sleep(15 * time.Millisecond)
 
 		mC := domain.RuntimeManifest{
@@ -234,7 +229,6 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		require.True(t, resC.Created)
 		require.NotEmpty(t, resC.VerificationID)
 
-		// Finish verification for newer testing runtime v0.2.2 -> requires both selfcheck and gate_b under default promotion_requires.
 		fullPassedReport := RuntimeVerificationReport{
 			Coverage: &domain.RuntimeVerificationCoverage{
 				SelfCheck: domain.GateCoveragePassed,
@@ -247,7 +241,6 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			// Selfcheck-only / missing gate_b coverage must NOT auto-promote under default ["selfcheck", "gate_b"].
 			notPromoted, err := verifications.maybeAutoPromoteRuntime(t.Context(), q, v, RuntimeVerificationReport{})
 			if err != nil {
 				return err
@@ -261,8 +254,6 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		assert.Equal(t, domain.RuntimePublished, promotedC.Status)
 		assert.True(t, promotedC.IsDefault)
 
-		// Now manually verify the OLDER published runtime v0.2.1 and finish it as passed.
-		// Default runtime MUST stay v0.2.2!
 		rtOldPub, err := db.Queries().GetRuntimeVersion(t.Context(), "v0.2.1")
 		require.NoError(t, err)
 		vidOldPub, err := verifications.StartIfConfigured(t.Context(), rtOldPub.ID, adminID, false)
@@ -285,8 +276,6 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, resC.Runtime.ID, curDef.ID, "re-verifying older published runtime must not revert default")
 
-		// Now finish the lagging pending verification of OLDER testing runtime v0.2.0 (created before v0.2.2).
-		// Default runtime MUST STILL stay v0.2.2!
 		rtOlderTesting, err := db.Queries().GetRuntimeVersion(t.Context(), "v0.2.0")
 		require.NoError(t, err)
 		var promotedOlderTesting *sqlc.RuntimeVersion
@@ -305,7 +294,6 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, resC.Runtime.ID, curDef.ID, "lagging older testing runtime must not downgrade newer default")
 
-		// Register an even NEWER runtime v0.2.3 via BootstrapRuntime (with manifest file), verify, and confirm it promotes!
 		time.Sleep(15 * time.Millisecond)
 		mD := domain.RuntimeManifest{
 			Schema:    1,

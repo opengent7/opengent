@@ -22,7 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 真实供应商 JSON 数组文件路径，权限须为 0600。
 const EnvProviders = "OPENGENT_REAL_UPSTREAM_PROVIDERS"
 
 const (
@@ -110,7 +109,6 @@ func AddSecret(s string) {
 	}
 }
 
-// 同时脱敏密钥原文与末 8 位（部分供应商会回显脱敏后的尾部）。
 func Redact(s string) string {
 	secretsMu.Lock()
 	defer secretsMu.Unlock()

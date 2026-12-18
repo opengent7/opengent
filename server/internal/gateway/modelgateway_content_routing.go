@@ -49,7 +49,6 @@ type contentRouteOutcome struct {
 	Confidence string
 }
 
-// 严禁将轮次路由决策或提示摘录落库或记日志；仅返回规则 ID 与固定置信度枚举等纯元数据（D-133）。
 func (g *ModelGateway) applyContentRouting(
 	ctx context.Context,
 	p *CredentialProxy,
@@ -92,7 +91,6 @@ func (g *ModelGateway) applyContentRouting(
 	}
 	var nextOrdered []route.Candidate
 	if fits, tooSmall := route.RoomySplit(ordered, reqTokens); len(tooSmall) > 0 {
-		// 保持上下文窗口分区：仅在能容纳本次请求的候选子集内提升目标成员，绝不将明确过小的候选提回首位。
 		promoted := contentroute.PromoteMember(fits, rt.MemberIndexes, dec.MemberIndex)
 		nextOrdered = make([]route.Candidate, 0, len(ordered))
 		nextOrdered = append(nextOrdered, promoted...)

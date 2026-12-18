@@ -16,7 +16,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 跨副本转发标记：收到后仅在本地 Hub 处理，防止归属过期/不一致时循环转发。
 const forwardedKey = "x-opengent-forwarded"
 
 type forwardedCtxKey struct{}
@@ -65,7 +64,6 @@ func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port
 	return peer.OpenStream(metadata.AppendToOutgoingContext(ctx, forwardedKey, "1"), nodeID, instanceID, port)
 }
 
-// 无记录、指向自身或归属表不可用均返回 ErrNodeOffline 供调用方重试。
 func (r *Router) peer(ctx context.Context, nodeID string) (NodeControl, error) {
 	if r.Peers == nil {
 		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
@@ -125,8 +123,6 @@ func (p *PeerClients) idleTTL() time.Duration {
 	return defaultPeerClientIdleTTL
 }
 
-// evictStaleLocked detaches idle peer clients with no active RPCs or open streams (e.g. terminated K8s Pods);
-// callers must Close the returned clients outside p.mu.
 func (p *PeerClients) evictStaleLocked(now time.Time, keepAddr string) []*ControlClient {
 	ttl := p.idleTTL()
 	var stale []*ControlClient
@@ -216,7 +212,6 @@ func (p *PeerClients) acquire(e *peerClientEntry) (*peerClientEntry, error) {
 		return e, nil
 	}
 	p.mu.Unlock()
-	// Entry was evicted between Get and Send/OpenStream; transparently obtain a fresh entry.
 	for range 2 {
 		fresh, err := p.getEntry(e.addr)
 		if err != nil {

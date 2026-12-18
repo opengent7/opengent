@@ -19,7 +19,6 @@ export type NativeLoginRequest = {
   state?: string;
 };
 
-/** 桌面端 PKCE 授权确认页：不自动签发授权码，须用户确认账号，避免把浏览器已有会话误授给客户端。 */
 export function NativeLoginPage({ request }: { request: NativeLoginRequest }) {
   const { t } = useTranslation(["auth", "common"]);
   const queryClient = useQueryClient();

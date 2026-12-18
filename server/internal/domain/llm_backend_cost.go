@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// 后端实费仅租户管理员可见且不分摊到成员；报表覆盖目录估算但不删原账本记录。
-
 const (
 	BackendCostDefaultDays = 7
 	BackendCostMaxDays     = 30
@@ -46,8 +44,7 @@ func BackendCostDayRange(from, to *time.Time, now time.Time) (time.Time, time.Ti
 }
 
 type BackendCostAmounts struct {
-	Unit, Currency string
-	// Actual 为实扣（Sub2API 美元 / New API 额度点数），Standard 为 Sub2API 标准美元价，ActualUSD 为折算美元。
+	Unit, Currency              string
 	Actual, Standard, ActualUSD string
 	QuotaPerUnit                string
 }

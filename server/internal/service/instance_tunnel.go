@@ -29,7 +29,6 @@ const (
 	defaultOperationWakeDelay = 40 * time.Millisecond
 )
 
-// 删除流程中的实例证书视为已吊销，拒绝隧道接入。
 var tunnelClosedStates = []string{string(domain.StateDeletePending), string(domain.StateDeleting), string(domain.StatePurged)}
 
 const (
@@ -40,18 +39,16 @@ const (
 	EnvTunnelToken         = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // 环境变量名，不是凭据
 	EnvCredentialEndpoint  = sandbox.CredentialEnv
 	EnvInstanceTunnel      = "OPENGENT_INSTANCE_TUNNEL"
-	// 仅设为 platform 时注入，使 Runtime Agent 跳过本地代理/DNS 改由平台原生策略控制。
-	EnvEgressMode = "OPENGENT_EGRESS_MODE"
+	EnvEgressMode          = "OPENGENT_EGRESS_MODE"
 )
 
 var errInstanceTunnelClosed = errors.New("instance tunnel is closed")
 
 type InstanceTunnelService struct {
-	store   Store
-	clock   clock.Clock
-	install InstallInfo
-	logger  *slog.Logger
-	// 实例隧道连上后立即触发出站策略同步（收到策略前出站默认拒绝）。
+	store              Store
+	clock              clock.Clock
+	install            InstallInfo
+	logger             *slog.Logger
 	egressSync         func(ctx context.Context) error
 	operationWake      func(ctx context.Context, operationID string)
 	operationWakeDelay time.Duration
@@ -79,7 +76,6 @@ var (
 	_ tunnel.InstanceHandler  = (*InstanceTunnelService)(nil)
 )
 
-// 一次性引导令牌仅存哈希；沙箱出站放行创建时固化，故沿用已记录入口直至重建或恢复归档。
 func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.AgentInstance, tunneled bool) (map[string]string, error) {
 	i := s.install
 	if i.EnrollAddr == "" || i.ServerName == "" || i.CAFingerprint == "" {
@@ -194,7 +190,6 @@ func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string
 	if err != nil {
 		return "", "", nil, err
 	}
-	// Docker/K8s 等直连实例不建立隧道（不回调 InstanceConnected），兑换证书后异步延迟唤醒等待中的 configure 操作，等待 runtime-agent 将证书落盘到 tmpfs。
 	s.wakeActiveOperation(tenantID, instanceID, s.wakeDelay())
 	return instanceID, targetID, cert, nil
 }
@@ -246,7 +241,6 @@ func (s *InstanceTunnelService) InstanceConnected(ctx context.Context, instanceI
 			s.logger.WarnContext(ctx, "trigger egress policy sync", "instance_id", instanceID, "error", err)
 		}
 	}
-	// InstanceConnected 在 Hub 登记会话前瞬间回调，异步延迟查询并唤醒，既不阻塞会话注册又确保拨号时会话已就位。
 	s.wakeActiveOperation(inst.TenantID, instanceID, s.wakeDelay())
 	return nil
 }

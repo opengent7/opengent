@@ -39,8 +39,6 @@ const (
 	proxyDialTimeout       = 15 * time.Second
 )
 
-// egressProxy 为 Magpie 插件子进程提供受 Go egress.GuardPublicTransport 保护的出站代理（优先 Unix Domain Socket，
-// 配合 bwrap --unshare-all 空网络命名空间彻底阻断插件绕过代理直连宿主机回环/内网/云元数据）。
 type egressProxy struct {
 	srv           *http.Server
 	ln            net.Listener
@@ -60,7 +58,6 @@ func startEgressProxy(allowLoopback bool) (*egressProxy, error) {
 	}
 	token := hex.EncodeToString(tokBytes)
 
-	// Prefer a short private Unix socket path well under the 104/108-byte sun_path limit.
 	tmpRoot := ""
 	if len(filepath.Join(os.TempDir(), "ogp-1234567890", "p.sock")) > 95 {
 		tmpRoot = "/tmp"
@@ -161,7 +158,6 @@ func (p *egressProxy) checkTargetURL(raw string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, errors.New("userinfo not allowed in upstream URL")
 	}
-	// Always block cloud metadata addresses, even when allowLoopback is enabled for local tests.
 	host := strings.ToLower(strings.Trim(u.Hostname(), "[]"))
 	if egresspolicy.ForbiddenHost(host) {
 		return nil, errors.New("blocked cloud metadata host")

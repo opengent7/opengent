@@ -94,7 +94,6 @@ func TestTenantSubscriptionPluginApprovalRequiresPlatformDelegationProp(t *testi
 			t.Fatalf("expected ViaTenantApproval=true when admitted solely via tenant approval")
 		}
 
-		// Bare (unpinned) spec must NEVER be admitted via tenant delegation.
 		bareRes := EvaluateProviderPluginAdmission(base, validIntegrity, plat, ten)
 		if bareRes.Allowed {
 			t.Fatalf("unpinned community plugin %q must never be admitted via tenant approval: %+v", base, bareRes)

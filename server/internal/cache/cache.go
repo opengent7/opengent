@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-// 要求 ttl > 0；CompareAnd* 须保证原子语义。
 type Cache interface {
 	Get(ctx context.Context, key string) (value string, ok bool, err error)
 	Set(ctx context.Context, key, value string, ttl time.Duration) error

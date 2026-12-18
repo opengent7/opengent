@@ -39,8 +39,6 @@ import {
 
 /* eslint-disable no-await-in-loop -- Wizard steps and polling depend on the preceding UI state. */
 
-// Opt-in live spec (E2E_DESKTOP_LOCAL_MODELS=1 + E2E_DESKTOP_ROOT + E2E_STATE_FILE + E2E_MODEL_PROVIDERS; never on CI).
-// Move ~/Library/Application Support/opengent-dev aside first; never override HOME (macOS safeStorage needs login keychain).
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 const desktopRoot = process.env.E2E_DESKTOP_ROOT;
 test.skip(!statePath, "E2E_STATE_FILE is not set");
@@ -206,7 +204,6 @@ async function localTurn(page: Page, project: string, agent: PlatformAgent, slug
     await send(page, replyPrompt(reply));
     const text = await localReply(page, reply);
     if (text.includes(reply)) return reply;
-    // Retry once on upstream character-drop typos while still recording the deviation.
     test.info().annotations.push({
       type: `${agent} reply deviation`,
       description: `the reply did not contain the ${reply.length}-character marker`,
@@ -452,7 +449,6 @@ test.describe("member desktop local mode on the platform's models (D-098)", () =
     profile = mkdtempSync(join(tmpdir(), "og-desktop-lm-"));
     workspace = join(profile, "workspace");
     mkdirSync(workspace, { recursive: true });
-    // Missing CODEX_HOME makes Codex report "Unavailable"; pre-create isolated CLI dirs.
     mkdirSync(join(profile, "claude"), { recursive: true });
     mkdirSync(join(profile, "codex"), { recursive: true });
     t3Home = join(profile, "t3");
@@ -495,7 +491,6 @@ test.describe("member desktop local mode on the platform's models (D-098)", () =
     await openProviders(window);
   });
 
-  // Opt-in local debug screenshot (off by default to avoid leaking account details); path must be outside the repo.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixture callbacks require object destructuring.
   test.afterEach(async ({}, testInfo) => {
     const path = process.env.E2E_DESKTOP_DEBUG_SCREENSHOT;

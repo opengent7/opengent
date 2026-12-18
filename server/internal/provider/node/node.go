@@ -57,7 +57,6 @@ func registryAuthProto(a *provider.RegistryAuth) *tunnelv1.RegistryAuth {
 	return &tunnelv1.RegistryAuth{Server: a.Server, Token: a.Token, Username: a.Username, Password: a.Password}
 }
 
-// 仅明确收到 ErrExplicitRejection 时标记 ErrStopNotDispatched；普通断连/超时保持不确定语义，防提前开门闸。
 func (p *Provider) Stop(ctx context.Context, r provider.StopRequest) error {
 	err := p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Stop{Stop: &tunnelv1.StopInstance{
 		OperationId:           r.AttemptID,

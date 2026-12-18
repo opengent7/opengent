@@ -29,7 +29,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 含包安装耗时，River worker 超时须覆盖此预算。
 const runtimeConfigureTimeout = 8 * time.Minute
 
 const (
@@ -89,11 +88,9 @@ type Store interface {
 type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error)
 
 type ConfigOptions struct {
-	Substitute bool
-	// false 时禁止直接向实例注入模型 Key。
-	UserIsolation bool
-	ModelGateway  bool
-	// 旧版 Runtime 不支持时跳过代理型 MCP，绝不回退明文凭据。
+	Substitute        bool
+	UserIsolation     bool
+	ModelGateway      bool
 	MCPGateway        bool
 	ManagedPolicy     bool
 	ProviderHotReload bool
@@ -132,8 +129,7 @@ type Options struct {
 	PollInterval      time.Duration
 	PollJitter        func(time.Duration) time.Duration
 	IdleCheckInterval time.Duration
-	// 回滚排空模式：仅消费 v2 与自动能力重启队列，不注册周期清扫也不消费 default。
-	DrainV2Only bool
+	DrainV2Only       bool
 }
 
 type ReclaimSweeper interface {
@@ -224,7 +220,6 @@ type committedOpAudit struct {
 	at       time.Time
 }
 
-// SetSandboxWakeKind 注入零解密的沙箱唤醒类型查询（TargetService.SandboxWakeKind），避免指标与启动判断解密凭据。
 func (c *Controller) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)) {
 	c.sandboxWakeKind = fn
 }
@@ -329,8 +324,6 @@ type EgressRetrySyncer interface {
 	SyncEgressRetry(ctx context.Context, now time.Time) (time.Duration, error)
 }
 
-// PlatformEgressSyncer 把耗时较长的外部平台原生出站策略同步（20s 级远端 API 调用）与本地节点/主动隧道出站同步拆分，
-// 使 egressSyncWorker 能在释放 egress_sync advisory lock 后再执行外部平台同步，避免阻塞 SyncTunnelInstanceEgressNow。
 type PlatformEgressSyncer interface {
 	SyncPlatformEgress(ctx context.Context, now time.Time) (time.Duration, error)
 }
@@ -340,8 +333,6 @@ type PlatformEgressTarget struct {
 	InstanceID string
 }
 
-// PlatformInstanceEgressSyncer 按实例拆分外部平台原生出站策略同步，
-// 避免全局锁或大批量串行/定宽并发导致单台慢实例拖延其余实例的 60s 收紧回退窗口。
 type PlatformInstanceEgressSyncer interface {
 	ListPlatformEgressTargets(ctx context.Context) ([]PlatformEgressTarget, error)
 	SyncPlatformEgressInstance(ctx context.Context, tenantID, instanceID string, now time.Time, force bool) (time.Duration, error)
@@ -396,9 +387,7 @@ func NewController(o Options) *Controller {
 	return &Controller{o: o, configByOp: make(map[string]*configEntry), nodeProvider: node.New(o.Nodes)}
 }
 
-// 配置快照仅驻留进程内存（严禁落盘），重试时复用以避免重复解密 Key 与重复记审计。
 func (c *Controller) configFor(ctx context.Context, opID string, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error) {
-	// DrainRunID 不参与 ConfigSource 构建；同轮次重试期间 DrainRunID 从空变为 op.ID 时不得失效缓存。
 	cacheOpts := opts
 	cacheOpts.DrainRunID = ""
 	c.configMu.Lock()
@@ -501,8 +490,6 @@ func (c *Controller) clearConfig(opID string) {
 	c.configMu.Unlock()
 }
 
-// clearCommittedOpAudits 仅在操作离开 configure 阶段或彻底终结时释放同操作审计去重记录，
-// 避免配置缓存因 ErrStaleConfiguration / 防火墙暂停失效后误删去重状态导致重复审计与重复通知。
 func (c *Controller) clearCommittedOpAudits(opID string) {
 	c.scrubAuditMu.Lock()
 	delete(c.committedOpAudits, opID)
@@ -732,12 +719,10 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	return c.fail(ctx, op, inst, "INTERNAL", "unknown operation phase "+op.Phase)
 }
 
-// 在途 Ensure 须等待结算后再转 Stop，确保单调命令序号不乱序。
 func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
 	if inst.DesiredState != "stopped" && inst.DesiredState != "hibernated" {
 		return false, next{}, nil
 	}
-	// 重建/恢复在数据写入前不可停机，否则新卷为空却停在 Stopped。
 	if (op.Type == OpRebuild || op.Type == OpRestore) && (op.Phase == phaseEnsure || op.Phase == phaseAwaitEnsure) {
 		return false, next{}, nil
 	}
@@ -762,8 +747,6 @@ func (c *Controller) redirectStartupForDesiredState(ctx context.Context, op sqlc
 	return true, n, err
 }
 
-// 防火墙异常时挂起启动，若容器可能已被节点停止则退回 Ensure 以免配置未受保护容器；
-// Stop/Delete 永不调用此守卫。
 func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
 	switch op.Phase {
 	case phaseEnsure, phaseAwaitEnsure, phaseRevokeBeforeConfigure, phaseConfigure, phaseAwaitReady:
@@ -794,12 +777,10 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 		return false, next{}, nil
 	}
 	if op.Phase == phaseAwaitEnsure && op.NodeResult == "" {
-		// 在途指令不可重置序号，否则迟到回报会被误认为新指令结果。
 		return true, waitFor(c.o.PollInterval), nil
 	}
 	if op.Phase == phaseAwaitEnsure && op.NodeResult == "error" &&
 		nodeErrorCode(op.NodeError) != ReasonHostFirewallUnhealthy {
-		// Provider 失败照常消耗重试预算，交由 awaitNode 结算后于下次 Ensure 再按防火墙暂停。
 		return false, next{}, nil
 	}
 
@@ -808,7 +789,6 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 		if op.Phase == phaseAwaitEnsure {
 			phaseAttempts = op.PhaseAttempts
 			if phaseAttempts > 0 {
-				// 防火墙安全拒收不消耗 Provider 重试预算。
 				phaseAttempts--
 			}
 		}
@@ -970,7 +950,6 @@ func (c *Controller) metricsWakeKind(ctx context.Context, op sqlc.Operation, ins
 		if wk := c.sandboxWakeKindNoDecrypt(ctx, inst); wk != "" {
 			return wk
 		}
-		// 仅对无需解密凭据的静态能力提供方（如测试替身）回退，严禁在指标路径触发 Router.CapabilitiesFor 凭据解密。
 		if p := c.providerFor(ctx, inst); p != nil {
 			if _, needsLookup := p.(TargetCapabilities); !needsLookup {
 				if wk := domain.WakeKind(p.Capabilities()); wk != "" {

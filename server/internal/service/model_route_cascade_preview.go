@@ -45,7 +45,6 @@ type RouteGroupDeletePreview struct {
 	FailClosedVirtualKeysCount int
 }
 
-// computeProviderPolicyDeleteImpact mirrors cleanupPoliciesForDeletedProviderTx without mutating state.
 func computeProviderPolicyDeleteImpact(policies []sqlc.ModelGatewayPolicy, providerID string) []DeletePreviewPolicyImpact {
 	out := make([]DeletePreviewPolicyImpact, 0)
 	for _, row := range policies {
@@ -76,7 +75,6 @@ func computeProviderPolicyDeleteImpact(policies []sqlc.ModelGatewayPolicy, provi
 	return out
 }
 
-// computeRouteGroupPolicyDeleteImpact mirrors cleanupReferencesForDeletedRouteGroupTx for policies.
 func computeRouteGroupPolicyDeleteImpact(policies []sqlc.ModelGatewayPolicy, groupID string) []DeletePreviewPolicyImpact {
 	out := make([]DeletePreviewPolicyImpact, 0)
 	for _, row := range policies {
@@ -105,7 +103,6 @@ func computeRouteGroupPolicyDeleteImpact(policies []sqlc.ModelGatewayPolicy, gro
 	return out
 }
 
-// computeRouteGroupVirtualKeyDeleteImpact mirrors cleanupReferencesForDeletedRouteGroupTx for virtual keys.
 func computeRouteGroupVirtualKeyDeleteImpact(keys []sqlc.ModelVirtualKey, groupID string) (updatedCount, failClosedCount int) {
 	for _, k := range keys {
 		if !slices.Contains(k.RouteGroupIds, groupID) {
@@ -126,7 +123,6 @@ func computeRouteGroupVirtualKeyDeleteImpact(keys []sqlc.ModelVirtualKey, groupI
 	return updatedCount, failClosedCount
 }
 
-// PreviewDeleteProvider computes read-only D-137 cascade impacts for deleting a model gateway provider.
 func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id string) (*ProviderDeletePreview, error) {
 	out := &ProviderDeletePreview{
 		ProviderID:          id,
@@ -175,8 +171,6 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 				}
 			}
 
-			// Match routeGroupAffected prefilter in detachFromRouteGroupsTx so unrelated groups
-			// with stale content-routing references or priority gaps are never reported as affected.
 			if !draftMemberMatched && !decisionCleared && !publishedAffected {
 				continue
 			}
@@ -241,7 +235,6 @@ func (s *ModelGatewayService) PreviewDeleteProvider(ctx context.Context, id stri
 	return out, nil
 }
 
-// PreviewDelete computes read-only D-137 cascade impacts for deleting a model route group.
 func (s *ModelRouteGroupService) PreviewDelete(ctx context.Context, id string) (*RouteGroupDeletePreview, error) {
 	out := &RouteGroupDeletePreview{
 		RouteGroupID:     id,

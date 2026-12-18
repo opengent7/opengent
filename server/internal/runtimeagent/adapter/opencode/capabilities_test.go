@@ -68,7 +68,6 @@ func TestApplyCapabilitiesDisabledToolsOverridesUserTrue(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	// Member pre-writes tools.git_delete_branch = true trying to bypass tenant policy.
 	if err := os.WriteFile(cfgPath, []byte(`{"tools":{"git_delete_branch":true,"user_custom":true}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

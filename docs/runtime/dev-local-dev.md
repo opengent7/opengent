@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-12-14（对齐根 `package.json` Node ≥ 26 / pnpm 11.10.0 与 `t3code/` 26.14.0 工具链口径）
+> 最后核对：2026-12-18（基线提交 211d970d；补充 `make lint` 包含 `factory-check`）
 > 关联代码：`Makefile`、`scripts/go-fuzz.sh`、`scripts/harness-audit.mjs`、`scripts/deadcode-report.mjs`、`.github/workflows/harness-weekly.yml`、`server/internal/provider/faulty/`、`server/internal/eval/`、`server/test/`、`server/internal/config/config.go`
 
 ## 工具链
@@ -21,7 +21,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `make gen` | `oapi-codegen` + `sqlc` + `buf` + `controller-gen`（K8s CRD）+ 模型网关插件摘要 + `server/internal/config/REFERENCE.md` + TypeScript / Python SDK 生成（CI 检查生成后无 diff） |
-| `make lint` | `golangci-lint` + `admin-web` 类型检查 / `vp lint` / 格式检查 / i18n 键一致性 + 文档链接与抬头检查（`scripts/check-doc-links.mjs`）+ `actionlint` |
+| `make lint` | `golangci-lint` + `admin-web` 类型检查 / `vp lint` / 格式检查 / i18n 键一致性 + 文档链接与抬头检查（`scripts/check-doc-links.mjs`）+ `actionlint` + Software Factory 规范检查（`make factory-check`） |
 | `make harness-fast` | 离线秒级验证门禁（`scripts/harness-audit.mjs --mode fast`：文档链接、Skill 符号链接、`conventions`/`domain`/`doccontract`/`proptest`、`migrations.sum` 不可变与 Gateway 凭据剥离对等；可选 `BASE=<ref>` 叠加 git 迁移 diff 检查） |
 | `make harness-changed` / `make harness-inventory` | 按当前变更路由到受影响双轨不变量与内循环命令（`BASE=<ref>`），或输出 Code/Product 双轨客观事实盘点（详见 `.agents/skills/opengent-harness/SKILL.md`） |
 | `make harness-int PROFILE=...` | 按风险 Profile（`security` / `provider` / `recovery` / `runtime`）跑白名单集成测试并解析 `go test -json` 防零匹配假绿（`DRY_RUN=1` 仅预览；明确区分 Fake 与真实环境） |

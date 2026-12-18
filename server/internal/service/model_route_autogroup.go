@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// AutoGroupReconciler triggers automatic route-group reconciliation after provider,
-// catalog, or tenant security-policy changes when model_gateway_auto_groups is enabled.
 type AutoGroupReconciler interface {
 	ReconcileAutoGroupsIfEnabled(ctx context.Context) (*AutoGroupReconcileResult, error)
 	ReconcileAutoGroupsForTenant(ctx context.Context, tenantID string) (*AutoGroupReconcileResult, error)
@@ -41,19 +39,14 @@ type autoGroupCandidate struct {
 	scopeConflict   bool
 }
 
-// ReconcileAutoGroups reconciles managed_mode='auto' route groups against enabled catalog entries
-// across active providers (Magpie Auto-Groups parity). Returns INVALID_STATE when the tenant toggle is off.
-// Manual route groups are never modified or overwritten.
 func (s *ModelRouteGroupService) ReconcileAutoGroups(ctx context.Context) (*AutoGroupReconcileResult, error) {
 	return s.reconcileAutoGroups(ctx, true)
 }
 
-// ReconcileAutoGroupsIfEnabled silently skips when model_gateway_auto_groups is disabled.
 func (s *ModelRouteGroupService) ReconcileAutoGroupsIfEnabled(ctx context.Context) (*AutoGroupReconcileResult, error) {
 	return s.reconcileAutoGroups(ctx, false)
 }
 
-// ReconcileAutoGroupsForTenant reconciles auto-groups for a tenant from background jobs (no user principal in ctx).
 func (s *ModelRouteGroupService) ReconcileAutoGroupsForTenant(ctx context.Context, tenantID string) (*AutoGroupReconcileResult, error) {
 	res := &AutoGroupReconcileResult{}
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -169,7 +162,6 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 			continue
 		}
 
-		// Lock existing auto group in standard lock order before updating/publishing.
 		cur, lerr := s.loadRouteGroupForUpdate(ctx, q, tenantID, existing.ID)
 		if lerr != nil {
 			return false, lerr
@@ -206,7 +198,6 @@ func (s *ModelRouteGroupService) reconcileAutoGroupsTx(ctx context.Context, q *s
 		anyChanged = true
 	}
 
-	// Disable auto groups whose providers dropped below minProvs (deterministic sorted lock order).
 	autoKeys := make([]string, 0, len(autoByKey))
 	for k := range autoByKey {
 		autoKeys = append(autoKeys, k)
@@ -328,7 +319,6 @@ func canonicalAutoGroupKey(backendModel, modelSlug string) string {
 }
 
 func bestAutoGroupProtocol(e sqlc.ListEnabledCatalogEntriesForAutoGroupsRow) string {
-	// Prefer native protocol affinity: anthropic for claude*, responses for gpt*/o1/o3/o4, gemini for gemini*, otherwise chat -> responses -> anthropic -> gemini.
 	low := strings.ToLower(e.BackendModel)
 	order := []string{domain.GatewayProtocolChat, domain.GatewayProtocolResponses, domain.GatewayProtocolAnthropic, domain.GatewayProtocolGemini}
 	switch {
@@ -358,8 +348,6 @@ func bestAutoGroupProtocol(e sqlc.ListEnabledCatalogEntriesForAutoGroupsRow) str
 	return ""
 }
 
-// intersectAllowedProjects computes the intersection of two project allowlists (empty slice = all projects).
-// Returns (merged, true) if both are restricted and have zero overlap.
 func intersectAllowedProjects(a, b []string) ([]string, bool) {
 	if len(a) == 0 {
 		out := slices.Clone(b)

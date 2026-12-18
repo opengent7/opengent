@@ -26,7 +26,6 @@ func (s *TargetService) SetNotifier(n *notify.Notifier, logger *slog.Logger) {
 
 func (s *TargetService) SetCustomImagesEnabled(enabled bool) { s.customImages = enabled }
 
-// 多副本并发校验仅在健康状态发生翻转的那一次写审计并通知；校验期间若凭据被并发更换则放弃覆写并沿用库中状态。
 func (s *TargetService) RecheckK8sCredential(ctx context.Context, row sqlc.ListK8sAPITargetsRow, p *k8s.Parsed) (bool, error) {
 	res := s.checkK8s(ctx, p)
 	check, err := json.Marshal(res)

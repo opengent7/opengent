@@ -31,11 +31,9 @@ describe("ConfirmDialog", () => {
     const confirmBtn = screen.getByRole("button", { name: "删除" });
     expect(confirmBtn).toBeDisabled();
 
-    // Wrong name remains blocked.
     fireEvent.change(input, { target: { value: "Modelflare" } });
     expect(confirmBtn).toBeDisabled();
 
-    // Leading/trailing space + collapsed single space + NBSP + zero-width char unlocks delete.
     fireEvent.change(input, { target: { value: " \u200BModelflare\u00A0(OpenAI) " } });
     expect(confirmBtn).not.toBeDisabled();
 
@@ -108,7 +106,6 @@ describe("ConfirmDialog", () => {
     rejectConfirm(new Error("boom"));
     await waitFor(() => expect(cancelBtn).not.toBeDisabled());
     expect(onOpenChange).not.toHaveBeenCalled();
-    // 调用方使用 useApiMutation toast 时不重复渲染内联 alert。
     expect(screen.queryByRole("alert")).toBeNull();
   });
 

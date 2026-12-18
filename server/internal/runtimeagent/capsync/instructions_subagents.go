@@ -35,7 +35,6 @@ func rejectSymlink(path string) error {
 	return nil
 }
 
-// SyncInstructions 将平台托管的 Instructions 合并到目标 Markdown/MDC 文件的托管区块，保留区块外成员手写内容。
 func SyncInstructions(e Env, relPath string, items []Instruction) error {
 	target := e.Path(relPath)
 	if err := rejectSymlink(filepath.Dir(target)); err != nil {
@@ -116,7 +115,6 @@ func stripManagedBlock(src string) string {
 	eIdx := strings.Index(src[s:], managedInstructionEnd)
 	var after string
 	if eIdx < 0 {
-		// Corrupt/truncated managed block without END marker: strip from START to EOF safely.
 		after = ""
 	} else {
 		end := s + eIdx + len(managedInstructionEnd)
@@ -146,7 +144,6 @@ func replaceManagedBlock(src, block string) string {
 			}
 			return out
 		}
-		// Corrupt block missing END marker: replace from START to EOF cleanly instead of duplicating blocks.
 		out := src[:s] + block + "\n"
 		return out
 	}
@@ -172,7 +169,6 @@ func subagentFileExt(agent string) (string, bool) {
 	}
 }
 
-// SyncSubagents 将平台托管的 Subagents 按各 Agent 原生格式写入子代理目录（Codex 为 <name>.toml，其他支持的 Agent 为 <name>.md + YAML frontmatter），并按需清理废弃/非托管条目。
 func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bool) error {
 	ext, ok := subagentFileExt(agent)
 	if !ok {
@@ -204,7 +200,6 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 
 	want := make(map[string]Subagent, len(items))
 	for _, it := range items {
-		// Defense-in-depth against path traversal even if caller did not pre-validate Name.
 		if !domain.ValidCapabilityName(it.Name) {
 			if e.Report != nil {
 				e.Report.Warn("%s subagent skipped due to invalid name %q", agent, it.Name)
@@ -296,8 +291,6 @@ func SyncSubagents(e Env, dirRel, agent string, items []Subagent, managedOnly bo
 	return writeAtomicFile(manifestPath, mraw, 0o644)
 }
 
-// renderSubagentTOML renders a Codex agent role file (.codex/agents/<name>.toml).
-// Aligned with Codex codex-rs/agent-roles and Magpie library.codexRole.
 func renderSubagentTOML(a Subagent) (string, error) {
 	desc := strings.TrimSpace(a.Description)
 	if desc == "" {
@@ -311,7 +304,6 @@ func renderSubagentTOML(a Subagent) (string, error) {
 		DeveloperInstructions string `toml:"developer_instructions,multiline"`
 	}
 	effort := strings.TrimSpace(a.Effort)
-	// Codex ReasoningEffort caps at "xhigh"; downgrade Claude Code's "max" cleanly.
 	if effort == "max" {
 		effort = "xhigh"
 	}
@@ -329,12 +321,10 @@ func renderSubagentTOML(a Subagent) (string, error) {
 }
 
 func renderSubagentMarkdown(agent string, a Subagent) (string, error) {
-	// Use yaml.v3 encoder instead of fmt.Fprintf so special characters/newlines in description, model, or tools can never inject frontmatter keys.
 	var fmBytes []byte
 	var err error
 	switch agent {
 	case "opencode":
-		// OpenCode expects mode: subagent and tools as a map of tool -> true.
 		type openCodeFrontmatter struct {
 			Description string          `yaml:"description,omitempty"`
 			Mode        string          `yaml:"mode"`
@@ -356,7 +346,6 @@ func renderSubagentMarkdown(agent string, a Subagent) (string, error) {
 		}
 		fmBytes, err = yaml.Marshal(fm)
 	case "antigravity", "qwen-code":
-		// Antigravity / Gemini / Qwen expect tools as a YAML string list.
 		type listToolsFrontmatter struct {
 			Name        string   `yaml:"name"`
 			Description string   `yaml:"description,omitempty"`
@@ -371,7 +360,6 @@ func renderSubagentMarkdown(agent string, a Subagent) (string, error) {
 		}
 		fmBytes, err = yaml.Marshal(fm)
 	default:
-		// Claude Code & Cursor expect comma-separated tools string; Claude Code also supports reasoning effort.
 		type claudeFrontmatter struct {
 			Name        string `yaml:"name"`
 			Description string `yaml:"description,omitempty"`
@@ -404,7 +392,6 @@ func renderSubagentMarkdown(agent string, a Subagent) (string, error) {
 	return b.String(), nil
 }
 
-// writeAtomicFile creates an exclusive random temp file in the target directory (refusing pre-planted symlinks) and renames atomically.
 func writeAtomicFile(path string, data []byte, perm os.FileMode) error {
 	if err := rejectSymlink(path); err != nil {
 		return err

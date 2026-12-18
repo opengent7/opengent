@@ -77,13 +77,9 @@ func (l *fixedProbeLimiter) AllowN(_ context.Context, _ string, cost int) (bool,
 	return true, 0, nil
 }
 
-// waitForBlockedSQL 等待 PostgreSQL 中出现至少 want 个正在等行锁且匹配 sqlPattern 的会话，
-// 替代不确定的 sleep，直接证明并发写事务已停在目标锁点上。
 func waitForBlockedSQL(t *testing.T, sqlPattern string, want int) {
 	t.Helper()
 	ctx := t.Context()
-	// db.Pool() 在 AfterConnect 中执行了 SET ROLE opengent_app，非超级用户无法读取其他会话的 pg_stat_activity 明细；
-	// 这里以测试库原始连接串直连一次（不切换角色）以准确观测锁等待与 SQL 文本。
 	conn, err := pgx.Connect(ctx, db.Pool().Config().ConnString())
 	if err != nil {
 		t.Fatalf("connect observer for pg_stat_activity: %v", err)
@@ -158,12 +154,10 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"daytona":     countingSandboxDriver{calls: &calls, allow: &allow, warnings: []string{"daytona_registry_permission"}, strictWarn: "daytona_registry_permission"},
 	})
 
-	// 合法 API 路径前缀必须被保留。
 	e2bCfg := map[string]any{
 		"driver": "e2b", "hosting": "self-hosted", "endpoint": "http://10.0.0.5:3000/v1",
 		"sandbox_url": "http://10.0.0.5:3002", "max_concurrency": 5,
 	}
-	// 非租户管理员无权调用预检；平台资源池 HTTP 白名单不开放沙箱预检（返回 404）。
 	expect(t, c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 		"sandbox": e2bCfg, "credential": map[string]any{"api_key": "bad-key"},
 	}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
@@ -171,14 +165,12 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"sandbox": e2bCfg, "credential": map[string]any{"api_key": "bad-key"},
 	}, bearer(w.super), tenantHeader("platform-pool")), http.StatusNotFound, "NOT_FOUND")
 
-	// 携带 query 或 fragment 的地址在入口即被拒绝，绝不探测、绝不入库或记入审计。
 	for _, badURL := range []string{"http://10.0.0.5:3000?leak=1", "http://10.0.0.5:3000#frag"} {
 		expect(t, c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 			"sandbox":    map[string]any{"driver": "e2b", "hosting": "self-hosted", "endpoint": badURL, "max_concurrency": 5},
 			"credential": map[string]any{"api_key": "good-secret-key-9xYz"},
 		}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
-	// 全空白 API Key 在预检、一步创建与轮换入口均被拒绝。
 	expect(t, c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 		"sandbox": e2bCfg, "credential": map[string]any{"api_key": "   \t "},
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -187,7 +179,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"sandbox_credential": map[string]any{"api_key": "   "},
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 云元数据地址被拒绝且不触发探测。
 	expect(t, c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 		"sandbox": map[string]any{
 			"driver": "e2b", "hosting": "self-hosted", "endpoint": "http://169.254.169.254", "max_concurrency": 5,
@@ -198,7 +189,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("invalid/metadata requests must not probe upstream, got %d calls", calls.Load())
 	}
 
-	// 套餐未开放 SaaS 时预检直接返回 INVALID_STATE。
 	expect(t, c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 		"sandbox": map[string]any{
 			"driver": "e2b", "hosting": "saas", "endpoint": "https://api.e2b.app", "max_concurrency": 5,
@@ -207,7 +197,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"credential": map[string]any{"api_key": "good-secret-key-9xYz"},
 	}, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 
-	// 预检失败：返回 200 ok=false、不创建目标、不泄露 Key。
 	const secretKey = "good-secret-key-9xYz"
 	const badKey = "bad-secret-key-0000"
 	idem := func(k string) opt { return func(r *http.Request) { r.Header.Set("Idempotency-Key", k) } }
@@ -222,7 +211,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("pre-check must not create targets, got %v", list.body["items"])
 	}
 
-	// 同一 Idempotency-Key 下切为可用：transientProbeOperations 禁止缓存旧结果，应实时返回 ok=true 与私网入口警告。
 	allow.Store(true)
 	r = c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 		"sandbox": e2bCfg, "credential": map[string]any{"api_key": secretKey},
@@ -239,7 +227,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatal("checkSandboxDriver must be audited")
 	}
 
-	// 原子创建失败（错误 Key）：返回 400 + 结构化 details.check（含 ok=false）、写脱敏审计且列表为空。
 	callsBefore := calls.Load()
 	failCreate := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "e2b-fail", "type": "sandbox",
@@ -263,7 +250,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatal("failed atomic create probe must leave an audit entry")
 	}
 
-	// 跨租户项目可见范围：在探测前即拒绝 404，零探测、零目标。
 	callsBefore = calls.Load()
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "e2b-cross-tenant", "type": "sandbox",
@@ -275,7 +261,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("cross-tenant visibility must fail before probing, got %d probes", calls.Load()-callsBefore)
 	}
 
-	// 原子创建成功：1 次探测，一次写入目标 + 加密凭据 + 项目可见范围 + 审计，且保留合法路径前缀 /v1。
 	callsBefore = calls.Load()
 	okCreate := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "e2b-atomic", "type": "sandbox",
@@ -304,7 +289,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatal("create response must never echo plaintext api_key")
 	}
 
-	// 同名重复创建应在探测前直接返回 409 CONFLICT，不浪费上游探测。
 	callsBefore = calls.Load()
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "e2b-atomic", "type": "sandbox",
@@ -315,7 +299,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("duplicate name must fail before probing, got %d probes", calls.Load()-callsBefore)
 	}
 
-	// PUT 轮换空白 Key 拒绝；PUT 轮换失败返回完整 DTO（含 ok=false）并保留原健康 Key。
 	expect(t, c.do(http.MethodPut, "/targets/"+targetID+"/sandbox-credential", map[string]any{
 		"api_key": "   ",
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
@@ -328,7 +311,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("PUT rotation failure must map SandboxCheck DTO: %v", rotDetails)
 	}
 
-	// 并发复检与换密竞态：旧 Key 的 verify 阻塞在探测中，期间轮换为新 Key 成功；旧 Key 随后返回失败，绝不能覆写新 Key 的健康状态。
 	probeEntered = make(chan struct{})
 	probeRelease = make(chan struct{})
 	blockKeyMu.Lock()
@@ -343,7 +325,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		verifyResp = c.do(http.MethodPost, "/targets/"+targetID+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
 	}()
 	<-probeEntered
-	// 旋转为新健康 Key（不阻塞）
 	rotOK := c.do(http.MethodPut, "/targets/"+targetID+"/sandbox-credential", map[string]any{
 		"api_key": "rotated-good-key-7788",
 	}, bearer(w.adminA), h)
@@ -351,7 +332,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 	if rotOK.str("key_last4") != "7788" {
 		t.Fatalf("expected rotated key_last4 7788, got %v", rotOK.body)
 	}
-	// 使旧探测以失败返回
 	allow.Store(false)
 	close(probeRelease)
 	wg.Wait()
@@ -359,7 +339,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 	blockOnKey = ""
 	blockKeyMu.Unlock()
 	expect(t, verifyResp, http.StatusOK, "")
-	// 验证目标仍保持新 Key 且健康（未被旧 Key 探测覆写）。
 	afterRace := c.do(http.MethodGet, "/targets/"+targetID, nil, bearer(w.adminA), h)
 	expect(t, afterRace, http.StatusOK, "")
 	afterSB := afterRace.body["sandbox"].(map[string]any)
@@ -368,7 +347,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 	}
 	allow.Store(true)
 
-	// 审计日志中绝不能出现 API Key 或 query 参数。
 	var leaked int
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE params_digest::text LIKE '%secret-key%' OR params_digest::text LIKE '%rotated-good-key%' OR params_digest::text LIKE '%leak=1%'`).Scan(&leaked)
@@ -379,7 +357,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("audit_logs leaked secret or query param (%d rows)", leaked)
 	}
 
-	// 严格账号校验一致性 + SaaS 详情编辑修改地域/处理方需重新确认数据处理。
 	var planID string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT plan_id FROM tenants WHERE id = $1`, w.tenantA).Scan(&planID)
@@ -408,7 +385,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"sandbox_credential": map[string]any{"api_key": secretKey},
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 创建一个 SaaS 目标，修改 region 未传 acknowledge_data_processing=true 时必须拒绝；传入后成功。
 	saasCreate := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "e2b-saas", "type": "sandbox",
 		"sandbox": map[string]any{
@@ -426,13 +402,11 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"sandbox": map[string]any{"region": "eu-west", "acknowledge_data_processing": true},
 	}, bearer(w.adminA), h), http.StatusOK, "")
 
-	// 平台资源池目标不允许设置 visibility。
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "pool-bad-vis", "type": "docker",
 		"visibility": map[string]any{"mode": "projects", "project_ids": []string{w.p1}},
 	}, bearer(w.super), tenantHeader("platform-pool")), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 租户探测限流生效：超额返回 429 RATE_LIMITED，且修改已配置凭据目标的 sandbox.options 也受同一探测预算约束。
 	built.Targets.SetProbeLimiter(&fixedProbeLimiter{limit: 1})
 	expect(t, c.do(http.MethodPost, "/sandbox-drivers:check", map[string]any{
 		"sandbox": e2bCfg, "credential": map[string]any{"api_key": secretKey},
@@ -444,7 +418,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		"sandbox": map[string]any{"options": map[string]any{"session_cap": "12h"}},
 	}, bearer(w.adminA), h), http.StatusTooManyRequests, "RATE_LIMITED")
 
-	// 放开预算后：并发 verify 与 options 修改（凭据密文不变）时，旧 verify 结果绝不能覆盖新 options 对应的健康结果。
 	built.Targets.SetProbeLimiter(nil)
 	probeEntered = make(chan struct{})
 	probeRelease = make(chan struct{})
@@ -459,14 +432,12 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		optVerifyResp = c.do(http.MethodPost, "/targets/"+targetID+"/sandbox-credential:verify", nil, bearer(w.adminA), h)
 	}()
 	<-probeEntered
-	// 放开 hook 对新 options 的探测阻塞，先更新 options 并通过校验
 	blockKeyMu.Lock()
 	blockOnKey = ""
 	blockKeyMu.Unlock()
 	expect(t, c.do(http.MethodPatch, "/targets/"+targetID, map[string]any{
 		"sandbox": map[string]any{"options": map[string]any{"session_cap": "12h"}},
 	}, bearer(w.adminA), h), http.StatusOK, "")
-	// 让旧 options 下的 verify 返回失败，不应覆盖新健康态
 	allow.Store(false)
 	close(probeRelease)
 	wg.Wait()
@@ -478,9 +449,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 	}
 	allow.Store(true)
 
-	// 并发 options 更新与端点变更+换密竞态：
-	// 请求 A 携带原 endpoint + 新 options（与前端 SandboxConfigEditor 提交形态一致）并在事务外探测中阻塞；
-	// 期间请求 B 修改 endpoint 并写入新健康凭据；请求 A 恢复进入写事务时必须立刻返回 409，绝不回滚 endpoint 或误清新凭据。
 	probeEntered = make(chan struct{})
 	probeRelease = make(chan struct{})
 	blockKeyMu.Lock()
@@ -520,10 +488,6 @@ func TestSandboxPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("stale options PATCH overwrote concurrent endpoint/credential update: %v", afterDestRace.body)
 	}
 
-	// 初始无凭据目标的并发 options PATCH 竞态：
-	// 目标最初未配置凭据（endpoint = 10.0.0.5），事务 B 持配置行锁更新 endpoint 为 10.0.0.9 并写入健康凭据（尚未提交）；
-	// 同时请求 A 携带旧 endpoint + 新 options 进来，在 precheck 读取已提交的无凭据快照后阻塞在写事务的行锁上；
-	// 事务 B 提交后请求 A 必须立刻返回 409，绝不能误判 destChanged 回滚 endpoint 或清空刚写入的健康凭据。
 	credlessCreate := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "e2b-credless-race", "type": "sandbox", "sandbox": e2bCfg,
 	}, bearer(w.adminA), h)
@@ -606,7 +570,6 @@ func TestPGTargetProbeBudgetMultiReplica(t *testing.T) {
 	})
 	w := setupWorld(t, c)
 	clk := clocktest.New(time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC))
-	// 两个独立实例模拟多副本 API 共享同一个 PostgreSQL 预算。
 	replicaA := service.NewPGTargetProbeBudget(db, clk)
 	replicaB := service.NewPGTargetProbeBudget(db, clk)
 	ctx := context.Background()
@@ -626,7 +589,6 @@ func TestPGTargetProbeBudgetMultiReplica(t *testing.T) {
 		}
 		releases = append(releases, rel)
 	}
-	// 跨副本总并发已达 4，第 5 个请求在任一副本均应返回 RATE_LIMITED。
 	if _, err := replicaA.Acquire(ctx, w.tenantA); err == nil {
 		t.Fatal("expected cross-replica concurrency cap on 5th probe")
 	} else {
@@ -635,14 +597,12 @@ func TestPGTargetProbeBudgetMultiReplica(t *testing.T) {
 			t.Fatalf("expected RATE_LIMITED, got %v", err)
 		}
 	}
-	// 另一租户配额独立。
 	relB, err := replicaB.Acquire(ctx, w.tenantB)
 	if err != nil {
 		t.Fatalf("tenant B should not be blocked by tenant A: %v", err)
 	}
 	relB()
 
-	// 释放全部租约后，继续跨副本消耗至 20 次/分上限，第 21 次被限流。
 	for _, rel := range releases {
 		rel()
 	}
@@ -660,7 +620,6 @@ func TestPGTargetProbeBudgetMultiReplica(t *testing.T) {
 	if _, err := replicaB.Acquire(ctx, w.tenantA); err == nil {
 		t.Fatal("expected cross-replica minute rate limit on 21st probe")
 	}
-	// 推进时钟跨过 1 分钟窗口后立即恢复。
 	clk.Advance(61 * time.Second)
 	relAfter, err := replicaA.Acquire(ctx, w.tenantA)
 	if err != nil {
@@ -668,10 +627,6 @@ func TestPGTargetProbeBudgetMultiReplica(t *testing.T) {
 	}
 	relAfter()
 
-	// 生产默认 DB 时钟在持锁后再单独读取 clock_timestamp()：
-	// 先持桶行锁并观测 Acquire 已阻塞在 FOR UPDATE 上，再额外保持锁 1 秒（使其事务开始时间 now() 落后锁释放时间 >= 1 秒），
-	// 锁释放前用独立原生 SQL `SELECT clock_timestamp()` 采样参考时间（不复用生产 sqlc helper，避免同源退化漏测），
-	// 锁释放后校验落库 lease 的 expires_at 相对于锁释放时刻仍保有完整 45 秒租期。
 	prodBudget := service.NewPGTargetProbeBudget(db, nil)
 	lockHeld := make(chan struct{})
 	releaseLock := make(chan struct{})
@@ -802,7 +757,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 
-	// 1. 接入前 GET /k8s-rbac：普通成员拒绝、平台资源池 HTTP 白名单隔离（404）、租户管理员直接拿到清单且无需目标。
 	expect(t, c.do(http.MethodGet, "/k8s-rbac", nil, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodGet, "/k8s-rbac", nil, bearer(w.super), tenantHeader("platform-pool")), http.StatusNotFound, "NOT_FOUND")
 	rbac := c.do(http.MethodGet, "/k8s-rbac", nil, bearer(w.adminA), h)
@@ -812,14 +766,11 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 	}
 
 	cred := map[string]any{"kind": "token", "api_server": api.URL, "ca_pem": caPEM, "token": token}
-	// 2. 预检先鉴权再解析（普通成员传入畸形 kubeconfig 也必须返回 403，而不是 400）；校验精确字段错误与 query 拒绝。
 	expect(t, c.do(http.MethodPost, "/k8s-credential:check", map[string]any{
 		"kind": "kubeconfig", "kubeconfig": "{not-yaml",
 	}, bearer(w.memberA), h), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/k8s-credential:check", cred, bearer(w.super), tenantHeader("platform-pool")), http.StatusNotFound, "NOT_FOUND")
-	// 生产模式默认禁止 api_server 指向控制面本机回环地址（SSRF 防护）。
 	expect(t, c.do(http.MethodPost, "/k8s-credential:check", cred, bearer(w.adminA), h), http.StatusBadRequest, "ADDRESS_NOT_ALLOWED")
-	// 放开本机测试回环限制后，校验字段错误、拒绝 insecure_skip_tls_verify=true 并完成本地 TLS 桩探测闭环。
 	built.Targets.SetBlockLoopback(false)
 	expectInvalidField(t, c.do(http.MethodPost, "/k8s-credential:check", map[string]any{
 		"kind": "token", "api_server": api.URL + "?token=leak", "ca_pem": caPEM, "token": token,
@@ -841,7 +792,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("unexpected missing permissions: %v", missing)
 	}
 
-	// 3. 原子创建在缺权限时返回 400 + details.check 且不留目标。
 	failCreate := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "k8s-direct-fail", "type": "kubernetes", "access_mode": "api",
 		"k8s_credential": cred,
@@ -856,7 +806,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("failed atomic k8s create must not leave orphan targets: %v", list.body["items"])
 	}
 
-	// 4. 补齐权限后：同一 Idempotency-Key 预检返回 ok=true（附 custom_image_pull_secret 告警），原子创建立即发出 1 次站内通知，且后台复检不重复通知。
 	allowAll.Store(true)
 	chk2 := c.do(http.MethodPost, "/k8s-credential:check", cred, bearer(w.adminA), h, idem("k8s-probe"))
 	expect(t, chk2, http.StatusOK, "")
@@ -877,7 +826,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 	if okCreate.str("status") != "pending" || okCreate.str("visibility") != "projects" || okCreate.str("access_mode") != "api" {
 		t.Fatalf("unexpected atomic k8s target: %v", okCreate.body)
 	}
-	// 首次创建自带 custom_image_pull_secret 告警时，在开启自定义镜像构建下必须立即触发一次通知。
 	countWarnNotices := func() int {
 		n := 0
 		for _, typ := range notificationTypes(t, c, w.adminA) {
@@ -890,7 +838,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 	if got := countWarnNotices(); got != 1 {
 		t.Fatalf("expected 1 initial custom_image_pull_secret notification on atomic create, got %d", got)
 	}
-	// 后台复检不应重复通知同一持续告警。
 	var k8sRow sqlc.ListK8sAPITargetsRow
 	if err := db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ListK8sAPITargets(ctx)
@@ -918,7 +865,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("recheck must not duplicate initial warning notification, got %d", got)
 	}
 
-	// 5. PUT 轮换失败（不可达/鉴权失败）必须映射完整 K8sCredentialCheck DTO（missing 为 [] 而非省略），防止前端渲染崩溃。
 	rotFail := c.do(http.MethodPut, "/targets/"+targetID+"/k8s-credential", map[string]any{
 		"kind": "token", "api_server": api.URL, "ca_pem": caPEM, "token": "wrong-token-0000",
 	}, bearer(w.adminA), h)
@@ -928,7 +874,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("PUT rotation failure must return full K8sCredentialCheck DTO with non-nil arrays: %v", rotCheck)
 	}
 
-	// 6. 并发 K8s 复检与换密竞态：旧 token 的 verify 阻塞中，换密为新 token 成功后，旧 verify 返回失败绝不能覆写新凭据健康状态。
 	k8sProbeEntered = make(chan struct{})
 	k8sProbeRelease = make(chan struct{})
 	blockMu.Lock()
@@ -964,12 +909,10 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("stale k8s verify overwrote rotated credential health: %v", gotCred.body)
 	}
 
-	// 非 API 目标传 k8s_credential 应被拒绝。
 	expect(t, c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "k8s-agent-bad", "type": "kubernetes", "access_mode": "agent", "k8s_credential": cred,
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// 审计中记录了 checkK8sCredential 且绝不泄露 token。
 	if auditCount(t, "checkK8sCredential", "", "success") < 2 {
 		t.Fatal("checkK8sCredential must be audited")
 	}
@@ -983,10 +926,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("audit_logs leaked k8s token (%d rows)", leaked)
 	}
 
-	// 7. 并发首次 PUT 保护（空目标上提交阶段真实竞态）：
-	// 事务 A 持目标行锁并插入未提交的健康凭据；同时失败 PUT 完成事务外探测并进入写事务。
-	// 若没有父目标行锁，失败 PUT 会在空表读到 ErrNoRows、等主键锁释放后用 ON CONFLICT DO UPDATE 覆盖健康凭据；
-	// 加父目标行锁后，失败 PUT 必被串行阻塞直到事务 A 提交，再读到健康行并返回 400 拒绝覆盖。
 	emptyTarget := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "k8s-empty-race", "type": "kubernetes", "access_mode": "api",
 	}, bearer(w.adminA), h)
@@ -1036,7 +975,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 			"kind": "token", "api_server": api.URL, "ca_pem": caPEM, "token": "bad-token-race-0000",
 		}, bearer(w.adminA), h)
 	}()
-	// 直接在 PostgreSQL pg_stat_activity 中观测失败 PUT 已完成探测并阻塞在父目标行锁 LockTarget 上。
 	waitForBlockedSQL(t, "%-- name: LockTarget%FOR UPDATE%", 1)
 	releaseK8sTx()
 	<-txDone
@@ -1051,8 +989,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("concurrent first PUT left unhealthy credential: %v", finalEmpty.body)
 	}
 
-	// 另一空目标上两笔健康带告警 PUT：先用外部事务持父目标行锁拦截在写事务入口，
-	// 观测到两笔请求全部完成探测并同时停在 LockTarget 后再放行，确保两笔写事务在空表上真正同时竞争，首次告警通知严格只发 1 次。
 	emptyTarget2 := c.do(http.MethodPost, "/targets", map[string]any{
 		"name": "k8s-empty-warn-race", "type": "kubernetes", "access_mode": "api",
 	}, bearer(w.adminA), h)
@@ -1104,7 +1040,6 @@ func TestK8sPreCheckAndAtomicCreate(t *testing.T) {
 		t.Fatalf("concurrent first healthy PUTs duplicated warning notifications: got %d, want 1", got)
 	}
 
-	// 8. 并发手动 verify：告警从无到有时先用行锁拦截在写回入口，确认两笔均已完成探测并同时阻塞在条件更新行锁后再放行，严格只发 1 次通知。
 	tunnelSecret.Store(true)
 	expect(t, c.do(http.MethodPost, "/targets/"+emptyID2+"/k8s-credential:verify", nil, bearer(w.adminA), h), http.StatusOK, "")
 	noticesBefore := countWarnNotices()

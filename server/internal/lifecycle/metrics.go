@@ -123,10 +123,6 @@ var allowedStartupOutcomes = map[string]struct{}{
 	"cancelled":       {},
 }
 
-// StartupMetrics exposes metadata-only, bounded-cardinality Prometheus histograms
-// for lifecycle operation phase timing, configure sub-steps, and end-to-end startup latency.
-// All label values are normalized against strict finite allowlists; instance, tenant, and
-// operation IDs must never appear in Prometheus labels.
 type StartupMetrics struct {
 	phaseDuration         *prometheus.HistogramVec
 	configureStepDuration *prometheus.HistogramVec

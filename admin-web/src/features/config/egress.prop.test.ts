@@ -8,9 +8,7 @@ const VALID_EDGE_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01
 const HEX_CHARS = "0123456789abcdefABCDEF";
 
 const validLabelArb = arb.oneOf(
-  // Single-char non-hyphen label (letters, digits, underscore)
   arb.string({ minLength: 1, maxLength: 1, alphabet: VALID_EDGE_CHARS }),
-  // Standard multi-char label (1..63 chars, no leading/trailing hyphen)
   arb.map(
     arb.tuple(
       arb.string({ minLength: 1, maxLength: 1, alphabet: VALID_EDGE_CHARS }),
@@ -19,12 +17,10 @@ const validLabelArb = arb.oneOf(
     ),
     ([first, mid, last]) => `${first}${mid}${last}`,
   ),
-  // Underscore DNS label (e.g. _dmarc, _acme-challenge)
   arb.map(
     arb.string({ minLength: 1, maxLength: 12, alphabet: "abcdefghijklmnopqrstuvwxyz0123456789_" }),
     (rest) => `_${rest}`,
   ),
-  // Punycode label (xn--...)
   arb.map(
     arb.string({ minLength: 2, maxLength: 12, alphabet: "abcdefghijklmnopqrstuvwxyz0123456789" }),
     (body) => `xn--${body}`,
@@ -41,7 +37,6 @@ const validDomainArb = arb.filter(
   ),
   (d) => {
     const bare = d.replace(/^\*\./, "");
-    // Exclude strings that match the IPv4 regex so we verify valid non-IPv4 domains cleanly.
     return bare.length <= 253 && !/^(\d{1,3}\.){3}\d{1,3}$/.test(bare);
   },
 );
@@ -160,21 +155,15 @@ describe("egress validators property tests (F10)", () => {
 
   it("classifyTarget rejects malformed domains (overlong labels, leading/trailing hyphen, inner wildcard, trailing dot)", () => {
     const invalidDomainArb = arb.oneOf(
-      // Label > 63 chars
       arb.map(arb.integer(64, 80), (n) => `${"a".repeat(n)}.example.com`),
-      // Total > 253 chars (63*4 + 4 dots + >=1 = >=257)
       arb.map(
         arb.integer(1, 20),
         (extra) =>
           `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.${"d".repeat(63)}.${"e".repeat(extra)}`,
       ),
-      // Leading hyphen in label
       arb.map(validDomainArb, (d) => `-${d.replace(/^\*\./, "")}`),
-      // Trailing hyphen in label
       arb.map(validDomainArb, (d) => `${d.replace(/^\*\./, "")}-`),
-      // Inner wildcard
       arb.map(validLabelArb, (l) => `${l}.*.example.com`),
-      // Bare wildcard or trailing dot
       arb.constantFrom("*.", "*", "example.com.", ".example.com", "a..b.com", "bad host.com"),
     );
 
@@ -249,7 +238,6 @@ describe("egress validators property tests (F10)", () => {
       { numRuns: 250, seed: 209 },
     );
 
-    // > 32 valid ports -> null
     forAll(
       arb.array(validPortArb, { minLength: 33, maxLength: 48 }),
       (tooMany) => {
@@ -258,7 +246,6 @@ describe("egress validators property tests (F10)", () => {
       { numRuns: 80, seed: 210 },
     );
 
-    // Out-of-range, non-integer, or non-numeric entries -> null
     const badPortTokenArb = arb.oneOf(
       arb.constant("0"),
       arb.map(arb.integer(-1000, -1), String),

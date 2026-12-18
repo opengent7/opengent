@@ -1020,7 +1020,6 @@ function looksLikeSemverRange(raw: string): boolean {
   for (const clause of clauses) {
     const trimmed = clause.trim();
     if (!trimmed) return false;
-    // 跳过仍在输入操作符或尾随点号的未完成约束，避免产生无意义的审计预览请求。
     if (/(?:>=|<=|!=|[><=^~,.])$/.test(trimmed)) return false;
     const tokens = trimmed.split(/[\s,]+/).filter(Boolean);
     for (const tok of tokens) {

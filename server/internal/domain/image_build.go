@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// publish 推 staging 后的瞬时状态（同事务推进），仅历史遗留构建可能停留。
 const BuildBuilt = "built"
 
 const (
@@ -39,7 +38,6 @@ func BuildDispatched(status string) bool {
 	return false
 }
 
-// 仅指构建机侧工作结束，不含控制面终态 succeeded。
 func BuildFinished(phase string) bool {
 	switch phase {
 	case BuildBuilt, BuildFailed, BuildRejected, BuildCancelled:
@@ -52,7 +50,6 @@ var ErrInvalidBuildTransition = errors.New("invalid build status transition")
 
 var buildPhaseOrder = map[string]int{BuildPreparing: 1, BuildBuilding: 2, BuildScanning: 3, BuildPublishing: 4}
 
-// 进行中阶段单调前进（重扫可跳过 building/publishing），排队与终态拒收回报。
 func NextBuildStatus(current, reported string) (string, error) {
 	if !BuildDispatched(current) {
 		return current, fmt.Errorf("%w: build is %s", ErrInvalidBuildTransition, current)
@@ -70,7 +67,6 @@ func NextBuildStatus(current, reported string) (string, error) {
 	return reported, nil
 }
 
-// 仅用于排查，实例与后续步骤必须按 digest 引用。
 func StagingTag(buildID string) string { return "staging-" + strings.ToLower(buildID) }
 
 func (s ImageBuildSettings) BuildDeadline(dispatched time.Time) time.Time {
@@ -83,7 +79,6 @@ func (s ImageBuildSettings) BuildStepTimeout() time.Duration {
 
 func (s ImageBuildSettings) LogLimitBytes() int64 { return int64(s.LogMiB) << 20 }
 
-// 须与 custom_image_build_logs 的 CHECK 约束一致。
 const MaxBuildLogChunk = 64 << 10
 
 type BuilderMember struct {
@@ -116,7 +111,7 @@ type BuilderRequirements struct {
 
 var kataRuntimes = []string{"kata", "kata-runtime", "kata-qemu", "kata-clh", "kata-fc", "io.containerd.kata.v2"}
 
-// Docker 构建机禁 Kata：virtiofsd 按原始 UID 鉴权会导致 rootless BuildKit 无法读子 UID 文件（K8s 走 emptyDir 无此问题）。
+// external: virtiofsd enforces original host UIDs under Kata, preventing rootless BuildKit from reading sub-UID files.
 func BuilderSandboxRuntime(targetType string, runtimes []string, require bool) (string, bool) {
 	if slices.Contains(runtimes, "runsc") {
 		return "runsc", true
@@ -139,7 +134,6 @@ func archOf(platform string) string {
 	return arch
 }
 
-// Docker 仅设 cgroup 上限至少 1 槽位；K8s Pod 申请完整 requests，不足 1 份为 0。
 func BuilderSlots(n BuilderNode, cpuMillis, memoryBytes int64) int {
 	return builderSlotsForPlatform(n, "", cpuMillis, memoryBytes)
 }
@@ -192,7 +186,6 @@ func SelectBuilder(nodes []BuilderNode, req BuilderRequirements) (BuilderNode, s
 		found   bool
 	)
 	for _, n := range nodes {
-		// 资源池执行全租户不可信 Dockerfile，始终强制沙箱（RequireSandbox 仅放宽租户自建机）。
 		requireSandbox := req.RequireSandbox
 		switch {
 		case n.Role == "builder" && n.TenantID == req.PoolTenantID:
@@ -255,14 +248,12 @@ func BuilderPlatformHasSlot(
 	return false
 }
 
-// Runtime 自动重建与重扫只计量不扣构建分钟配额。
 func BuildCountsTowardQuota(trigger string) bool {
 	return trigger == BuildTriggerManual || trigger == BuildTriggerRevision
 }
 
 func BuildMinutesExceeded(usedSeconds int64, limitMinutes *int64) bool {
 	if limitMinutes == nil || *limitMinutes > math.MaxInt64/60 {
-		// 换算后溢出 int64 时任何已用秒数都不可能超限。
 		return false
 	}
 	return usedSeconds >= *limitMinutes*60

@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// /p/ 凭据代换路径不读正文，usage_status 一律为 unknown。
 const (
 	LLMStatusSucceeded = "succeeded"
 	LLMStatusFailed    = "failed"
@@ -14,7 +13,6 @@ const (
 	LLMStatusAborted   = "aborted"
 )
 
-// 仅协议级错误分类，严禁携带正文、请求头或上游错误详情。
 const (
 	LLMErrorNone                = "none"
 	LLMErrorDenied              = "denied"
@@ -28,7 +26,6 @@ const (
 	LLMErrorLoopDetected        = "loop_detected"
 )
 
-// 仅按协议归类，不记录完整路径（可能含资源 ID）。
 const (
 	LLMPathMessages        = "messages"
 	LLMPathChatCompletions = "chat_completions"
@@ -39,7 +36,6 @@ const (
 	LLMPathModelGateway    = "model_gateway"
 )
 
-// unknown 时 Token 列必须为 NULL 而非 0。
 const (
 	LLMUsageUnknown  = "unknown"
 	LLMUsagePartial  = "partial"
@@ -150,7 +146,6 @@ func ValidateLLMRequest(status, errorClass, method, protocolPath, targetScope st
 	return nil
 }
 
-// 调用前写 dispatching，超时标 unknown（待对账，严禁重放或当作未消费）。
 const (
 	LLMAttemptDispatching = "dispatching"
 	LLMAttemptUnknown     = "unknown"

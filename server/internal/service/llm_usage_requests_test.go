@@ -63,7 +63,6 @@ func TestLLMUsageRequestRow(t *testing.T) {
 		t.Fatalf("numericRat: %v %v", r, err)
 	}
 
-	// D-133 expanded metadata fields.
 	rich := base
 	rich.CacheWriteTokens = pgtype.Int8{Int64: 3200, Valid: true}
 	rich.CacheWrite1hTokens = pgtype.Int8{Int64: 1600, Valid: true}

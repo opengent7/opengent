@@ -21,7 +21,6 @@ import (
 
 const DefaultNPMRegistry = "https://registry.npmjs.org/"
 
-// 凭据不单独下发，由 Runtime Agent 从同类型模型供应商派生认证变量。
 type ACPDelivery struct {
 	store    Store
 	audit    *audit.Recorder
@@ -55,12 +54,10 @@ func (d *ACPDelivery) SetAudit(a *audit.Recorder) {
 
 func (d *ACPDelivery) Registry() string { return d.registry }
 
-// 已启用但不可下发时不阻塞启动；旧镜像不含该 Agent 时仅记日志不发警告。
 func (d *ACPDelivery) InstanceAgents(ctx context.Context, inst sqlc.AgentInstance, providerTypes []string) ([]adapter.ACPAgent, error) {
 	return d.instanceAgents(ctx, inst, providerTypes, nil)
 }
 
-// 网关专用模式下仅匹配同协议网关条目（openai 的 responses 条目不服务 chat 协议）。
 func (d *ACPDelivery) InstanceAgentsForConfig(ctx context.Context, inst sqlc.AgentInstance, cfg runtimeagent.ConfigRequest) ([]adapter.ACPAgent, error) {
 	if !cfg.ModelGatewayOnly {
 		return d.instanceAgents(ctx, inst, TypesOf(cfg.ModelProviders), nil)

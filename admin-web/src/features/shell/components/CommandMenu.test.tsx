@@ -191,7 +191,6 @@ describe("CommandMenu merged sub-view aliases", () => {
 
     const input = await screen.findByRole("combobox");
     await user.type(input, "sso");
-    // 严格词项匹配：输入 sso 不得模糊命中无关页面（如概览/dashboard）。
     expect(screen.queryByRole("option", { name: "概览" })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "企业单点登录（SSO）" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({

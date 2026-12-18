@@ -119,7 +119,6 @@ func (p *Provider) runToCompletion(ctx context.Context, name string, timeout tim
 	return exit, err
 }
 
-// 等待与日志流共享取消信号；ContainerKill 失败不得阻塞调用者退出。
 func (p *Provider) waitContainer(ctx context.Context, name string, log io.Writer) (int64, error) {
 	ioctx, cancel := context.WithCancel(ctx)
 	logsDone := make(chan struct{})
@@ -144,7 +143,7 @@ func (p *Provider) waitContainer(ctx context.Context, name string, log io.Writer
 	select {
 	case <-ctx.Done():
 		cancel()
-		// Docker 客户端的 Result 是无缓冲通道，取消与响应同时到达时也要接收，避免发送方泄漏。
+		// external: Docker SDK ContainerWait Result channel is unbuffered and must still be drained on cancel to avoid leaking its goroutine.
 		select {
 		case <-wait.Result:
 		case <-wait.Error:
@@ -260,7 +259,7 @@ func (p *Provider) RunScan(ctx context.Context, spec ScanSpec, _ io.Writer) ([]b
 	}
 }
 
-// /scan 须用匿名卷（gVisor 退出后无法 docker cp 根文件系统）。
+// external: gVisor cannot docker cp from container rootfs after exit, so /scan uses an anonymous volume.
 func scanMounts(dbVolume, javaDBVolume string) []mount.Mount {
 	mounts := []mount.Mount{
 		{Type: mount.TypeVolume, Target: "/scan"},

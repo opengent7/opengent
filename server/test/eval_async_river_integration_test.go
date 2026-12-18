@@ -48,7 +48,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 
 	require.True(t, lp.built.Lifecycle.Controller.HasEvalTrialDriver(), "production server must wire EvalTrialDriver onto River controller")
 
-	// Raise quotas and enable Model Gateway mode on tenant A.
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.tenantA+"/plan", map[string]any{
 		"plan_id": "pln_default",
 		"quota_overrides": map[string]any{
@@ -77,7 +76,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 		return err
 	}))
 
-	// Multi-turn fake upstream LLM: Turn 1 reads hello.txt, Turn 2 edits BROKEN -> FIXED_BY_AGENT, Turn 3 finishes.
 	var upstreamTurns atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		bodyBytes, _ := io.ReadAll(r.Body)
@@ -123,7 +121,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 		w.tenantA, gwProvID, upstream.URL)
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gwProvID)
 
-	// Start real mTLS credential proxy / Model Gateway.
 	credAddr := freeLocalAddr(t)
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
@@ -145,7 +142,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 		return derr == nil
 	})
 
-	// Create real git seed repo containing hello.txt = "BROKEN\n".
 	seedRepo := t.TempDir()
 	runGit := func(args ...string) string {
 		cmd := exec.CommandContext(ctx, "git", args...)
@@ -192,7 +188,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	expect(t, runResp, http.StatusCreated, "")
 	runID := runResp.str("id")
 
-	// Guard rail: passing task_prompt without auto_drive=true must fail fast with 400.
 	expect(t, c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"target_id":   targetID,
 		"task_prompt": "missing auto_drive",
@@ -201,8 +196,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 		},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// Prepare lazy mTLS credential client for the claimed trial instance so River's async
-	// og-eval-run execution immediately hits the REAL mTLS Gateway /m/ proxy.
 	var (
 		trialInstID  atomic.Value
 		trialClaimed = make(chan struct{})
@@ -290,9 +283,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	}
 	fn.rt.mu.Unlock()
 
-	// =========================================================================
-	// SCENARIO 1: Claim with auto_drive=true + coding_agent_loop (ZERO manual :drive/:complete calls!)
-	// =========================================================================
 	claimResp := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"target_id":    targetID,
 		"auto_drive":   true,
@@ -312,9 +302,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	trialInstID.Store(claimResp.str("instance_id"))
 	close(trialClaimed)
 
-	// Wait for River's eval_trial_v1 worker to automatically wait for sandbox startup, check out
-	// the git seed, run the 3-turn coding_agent_loop over real Gateway /m/, grade hello.txt,
-	// aggregate the 3-request L5 ledger, and release the ephemeral sandbox!
 	var finalTrial map[string]any
 	eventually(t, "async River multi-turn trial passes automatically", func() bool {
 		r := c.do(http.MethodGet, "/eval/trials/"+trialID, nil, bearer(w.adminA), hA)
@@ -344,15 +331,10 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	instState, _ := finalTrial["instance_state"].(string)
 	require.Contains(t, []string{"deleting", "purged"}, instState, "ephemeral sandbox must be released automatically")
 
-	// Verify workspace file was truly modified by multi-turn tool loop.
 	editedHello, err := os.ReadFile(filepath.Join(trialWorkspace, "hello.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "FIXED_BY_AGENT\n", string(editedHello))
 
-	// =========================================================================
-	// SCENARIO 2: POST :drive {async: true} on pending sandbox -> snoozes in waiting_sandbox
-	// (0 attempts consumed) -> wakes up on sandbox failure -> auto-reconciles infra_error!
-	// =========================================================================
 	pendingClaim := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"target_id": unplacedTarget,
 		"arm": map[string]any{
@@ -374,7 +356,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	expect(t, queueResp, http.StatusOK, "")
 	require.Equal(t, "queued", queueResp.str("drive_state"))
 
-	// River worker picks up the job, sees pending instance, marks waiting_sandbox, and snoozes without incrementing drive_attempts.
 	eventually(t, "async worker snoozes in waiting_sandbox", func() bool {
 		r := c.do(http.MethodGet, "/eval/trials/"+pendingTrialID, nil, bearer(w.adminA), hA)
 		return r.status == http.StatusOK && r.str("drive_state") == "waiting_sandbox"
@@ -386,7 +367,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(snap.raw()), &snapMap))
 	require.Nil(t, snapMap["drive_attempts"], "snoozing while waiting_sandbox must not consume drive_attempts")
 
-	// Simulate sandbox entering failed state -> snoozed River job wakes up and fails closed cleanly.
 	execSQL(t, store.Scope{TenantID: w.tenantA},
 		`UPDATE agent_instances SET state = 'failed', state_changed_at = now() WHERE tenant_id = $1 AND id = $2`,
 		w.tenantA, pendingInstID)
@@ -409,7 +389,6 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	})
 	require.Equal(t, "trial_sandbox_failed", failedTrial["drive_last_error"])
 
-	// Verify audit_logs never recorded plaintext task_prompt (D-144 privacy red line).
 	var leakedAuditCount int
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
@@ -419,10 +398,8 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 	}))
 	require.Equal(t, 0, leakedAuditCount, "audit_logs must never record plaintext task_prompt")
 
-	// Verify periodic reconciliation sweeper runs cleanly against real PG RLS.
 	require.NoError(t, lp.built.Evals.SweepPendingAsyncDrives(ctx, time.Now().UTC()))
 
-	// Finish run and confirm both trials are reflected cleanly in run summary.
 	finResp := c.do(http.MethodPost, "/eval/runs/"+runID+":finish", nil, bearer(w.adminA), hA)
 	expect(t, finResp, http.StatusOK, "")
 	require.Equal(t, "completed", finResp.str("status"))

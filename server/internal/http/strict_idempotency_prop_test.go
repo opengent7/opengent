@@ -18,7 +18,6 @@ import (
 )
 
 func flipKeyCase(g *proptest.Gen, key string) string {
-	// Include Unicode case-folding variants (ſ -> s, K -> k) that encoding/json matches by default.
 	if g.Bool() {
 		if strings.ContainsRune(key, 's') {
 			return strings.Replace(key, "s", "\u017f", 1)
@@ -73,27 +72,23 @@ func TestPropValidateStrictJSONObjectMutations(t *testing.T) {
 			return []byte(sb.String())
 		}
 
-		// Baseline valid object must pass.
 		valid := buildObj(chosen)
 		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](valid, allowed); err != nil {
 			t.Fatalf("valid JSON rejected: %s -> %v", valid, err)
 		}
 
-		// Mutation 1: unknown field.
 		unknownKey := "unk_" + strings.ToLower(g.AlphaNum(3, 8))
 		withUnknown := buildObj(append(append([]fieldEntry(nil), chosen...), fieldEntry{unknownKey, `"x"`}))
 		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withUnknown, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("unknown field accepted: %s -> %v", withUnknown, err)
 		}
 
-		// Mutation 2: duplicate key.
 		dupTarget := chosen[g.Int(0, len(chosen)-1)]
 		withDup := buildObj(append(append([]fieldEntry(nil), chosen...), dupTarget))
 		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withDup, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
 			t.Fatalf("duplicate key accepted: %s -> %v", withDup, err)
 		}
 
-		// Mutation 3: folded-case key (ASCII upper or Unicode Kelvin/long-s fold).
 		folded := append([]fieldEntry(nil), chosen...)
 		idx := g.Int(0, len(folded)-1)
 		folded[idx].key = flipKeyCase(g, folded[idx].key)
@@ -102,7 +97,6 @@ func TestPropValidateStrictJSONObjectMutations(t *testing.T) {
 			t.Fatalf("folded-case key accepted: %s -> %v", withFolded, err)
 		}
 
-		// Mutation 4: explicit null value.
 		nulled := append([]fieldEntry(nil), chosen...)
 		nulled[g.Int(0, len(nulled)-1)].val = "null"
 		withNull := buildObj(nulled)
@@ -110,7 +104,6 @@ func TestPropValidateStrictJSONObjectMutations(t *testing.T) {
 			t.Fatalf("explicit null accepted: %s -> %v", withNull, err)
 		}
 
-		// Mutation 5: trailing JSON tokens.
 		trailer := proptest.OneOf(g, "{}", " []", " true", " 123", ` "extra"`, " null")
 		withTrailing := append(append([]byte(nil), valid...), []byte(trailer)...)
 		if err := validateStrictJSONObject[gen.ResetModelRouteGroupCooldownRequest](withTrailing, allowed); err == nil || err.Code != errs.CodeInvalidArgument {
@@ -141,32 +134,24 @@ func TestPropValidateStrictNestedJSONMutations(t *testing.T) {
 			t.Fatalf("valid nested JSON rejected: %s -> %v", valid, err)
 		}
 
-		// Adversarial nested mutations.
 		mutKind := g.Int(0, 6)
 		var mutated string
 		switch mutKind {
 		case 0:
-			// Unknown nested key in conditions
 			mutated = strings.Replace(valid, `"model_slugs":`, fmt.Sprintf(`"extra_%s":1,"model_slugs":`, g.AlphaNum(2, 5)), 1)
 		case 1:
-			// Duplicate nested key in actions
 			mutated = strings.Replace(valid, fmt.Sprintf(`"cap_max_tokens":%d`, capTok), fmt.Sprintf(`"cap_max_tokens":%d,"cap_max_tokens":%d`, capTok, capTok+1), 1)
 		case 2:
-			// Folded-case nested key
 			folded := flipKeyCase(g, "model_slugs")
 			mutated = strings.Replace(valid, `"model_slugs"`, fmt.Sprintf("%q", folded), 1)
 		case 3:
-			// Folded-case leaf key inside time_window_utc
 			folded := flipKeyCase(g, "start_hour")
 			mutated = strings.Replace(valid, `"start_hour"`, fmt.Sprintf("%q", folded), 1)
 		case 4:
-			// Explicit null inside array
 			mutated = strings.Replace(valid, fmt.Sprintf(`[%q]`, slug), fmt.Sprintf(`[%q,null]`, slug), 1)
 		case 5:
-			// Missing required nested field (end_hour)
 			mutated = strings.Replace(valid, fmt.Sprintf(`,"end_hour":%d`, endH), "", 1)
 		case 6:
-			// Trailing JSON object
 			mutated = valid + proptest.OneOf(g, "{}", " null", " 0")
 		}
 		if err := validateStrictNestedJSON[gen.CreateModelGatewayPolicyRequest]([]byte(mutated), reqType, required); err == nil || err.Code != errs.CodeInvalidArgument {
@@ -189,7 +174,6 @@ func TestPropRegateEnvironmentPrecisionAndIdempotence(t *testing.T) {
 		var payload map[string]any
 		switch kind {
 		case 0:
-			// Top-level Instance DTO.
 			payload = map[string]any{
 				"id":            instID,
 				"desired_state": proptest.OneOf(g, "running", "stopped"),
@@ -205,7 +189,6 @@ func TestPropRegateEnvironmentPrecisionAndIdempotence(t *testing.T) {
 				payload["environment_id_pending"] = false
 			}
 		case 1:
-			// Wrapped {instance: Instance, ...}.
 			inst := map[string]any{
 				"id":            instID,
 				"desired_state": "running",
@@ -223,7 +206,6 @@ func TestPropRegateEnvironmentPrecisionAndIdempotence(t *testing.T) {
 				},
 			}
 		case 2:
-			// Non-instance map containing ins_* inside labels/nested objects.
 			payload = map[string]any{
 				"id":   "prj_" + g.AlphaNum(8, 12),
 				"name": g.AlphaNum(3, 10),
@@ -240,14 +222,12 @@ func TestPropRegateEnvironmentPrecisionAndIdempotence(t *testing.T) {
 				},
 			}
 		case 3:
-			// Object with id="ins_..." but NO desired_state (not an Instance DTO).
 			payload = map[string]any{
 				"id":     instID,
 				"status": "ok",
 				"labels": map[string]any{"desired_state": "running"},
 			}
 		case 4:
-			// {instance: non-instance object} (wrong id prefix).
 			payload = map[string]any{
 				"instance": map[string]any{
 					"id":            "usr_" + g.AlphaNum(8, 12),
@@ -265,12 +245,10 @@ func TestPropRegateEnvironmentPrecisionAndIdempotence(t *testing.T) {
 		out1 := regateEnvironment(in)
 		out2 := regateEnvironment(out1)
 
-		// Universal idempotence: f(f(x)) == f(x).
 		if out1.Status != out2.Status || !bytes.Equal(out1.Body, out2.Body) || !reflect.DeepEqual(out1.Header, out2.Header) {
 			t.Fatalf("regateEnvironment not idempotent:\nout1=%s\nout2=%s", out1.Body, out2.Body)
 		}
 
-		// Error responses and non-instance payloads MUST remain byte-identical.
 		isMutatable := status < http.StatusBadRequest && (kind == 0 || kind == 1)
 		if !isMutatable {
 			if !bytes.Equal(out1.Body, in.Body) {
@@ -279,7 +257,6 @@ func TestPropRegateEnvironmentPrecisionAndIdempotence(t *testing.T) {
 			return
 		}
 
-		// Real Instance positions MUST be regated, while nested labels/metadata remain untouched.
 		if out1.Header.Get("Content-Length") != "" {
 			t.Fatalf("Content-Length was not stripped after mutation")
 		}

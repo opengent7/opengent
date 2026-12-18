@@ -35,19 +35,6 @@ type DriveTrialInput struct {
 	fromAsyncWorker bool
 }
 
-// DriveTrial automates one claimed AgentEval trial once its ephemeral sandbox is running (or, when
-// Async=true, persists the declarative task spec and enqueues a background River job):
-//  1. Verifies immutable lease binding (owner_kind=agent_eval && owner_ref_id=trial_id) and live
-//     sandbox readiness (409 INVALID_STATE with instance_state while starting; fail-closed infra_error
-//     if failed/purged/unbound).
-//  2. Materializes the suite seed:
-//     - git_ref: executes /opt/opengent/bin/og-eval-seed inside the sandbox via mTLS OpRunVerify
-//     and enforces seed_digest match (fail-closed on mismatch).
-//     - fork_snapshot_ro: verifies the D-058 one-time restore grant was consumed on this sandbox.
-//  3. Optionally runs a declarative task_recipe, single-turn prompt, or multi-turn Coding Agent
-//     (/opt/opengent/bin/og-eval-run) targeted strictly at the Arm's model/route group.
-//  4. Unless auto_complete=false, immediately runs CompleteTrial (verify_recipe + L5 ledger +
-//     same-tx ephemeral sandbox release + metadata-only OTLP export).
 func (s *Service) DriveTrial(ctx context.Context, in DriveTrialInput) (Trial, error) {
 	if in.Async {
 		return s.QueueTrialDrive(ctx, in)
@@ -147,7 +134,6 @@ func (s *Service) DriveTrial(ctx context.Context, in DriveTrialInput) (Trial, er
 		return failTrial(reason)
 	}
 
-	// Step 1: Materialize or verify suite seed inside the running ephemeral sandbox.
 	if tr.SeedStatus != SeedStatusReady {
 		switch suite.SeedKind {
 		case SeedKindGitRef:
@@ -209,7 +195,6 @@ func (s *Service) DriveTrial(ctx context.Context, in DriveTrialInput) (Trial, er
 		}
 	}
 
-	// Step 2: Execute optional task recipe, single-turn prompt, or multi-turn Coding Agent inside the sandbox.
 	if spec.TaskRecipe != nil && len(spec.TaskRecipe.Command) > 0 {
 		if s.verifier == nil {
 			return failTrial("verify_executor_unavailable_for_task")
@@ -294,8 +279,6 @@ func (s *Service) DriveTrial(ctx context.Context, in DriveTrialInput) (Trial, er
 	return tr, nil
 }
 
-// QueueTrialDrive persists the declarative task spec on an active trial and enqueues a background
-// River job in the same transaction so the trial automatically waits for sandbox readiness and runs.
 func (s *Service) QueueTrialDrive(ctx context.Context, in DriveTrialInput) (Trial, error) {
 	if s.driveQueue == nil {
 		return Trial{}, errs.New(errs.CodeUnavailable, "async eval trial driver queue is not configured")
@@ -362,16 +345,12 @@ func (s *Service) QueueTrialDrive(ctx context.Context, in DriveTrialInput) (Tria
 	return out, nil
 }
 
-// StepAsyncDrive implements lifecycle.EvalTrialDriver for the River background worker.
-// It inspects sandbox readiness inside a short transaction (snoozing via retryAfter > 0 without
-// consuming retry attempts while pending/provisioning/starting), releases the DB transaction before
-// running mTLS sandbox verification/agent execution, and fails closed on terminal sandbox/lease faults.
 func (s *Service) StepAsyncDrive(ctx context.Context, tenantID, trialID string) (time.Duration, error) {
 	now := s.now().UTC()
 	var (
 		projectID  string
 		spec       TrialTaskSpec
-		action     string // "done", "snooze", "fail", "run"
+		action     string
 		failReason string
 		retryAfter time.Duration
 	)
@@ -530,7 +509,6 @@ func (s *Service) StepAsyncDrive(ctx context.Context, tenantID, trialID string) 
 		return 0, err
 	}
 
-	// Execute seed checkout + optional task/agent + optional grading outside any DB transaction.
 	res, err := s.DriveTrial(ctx, DriveTrialInput{
 		TenantID:        tenantID,
 		ProjectID:       projectID,
@@ -553,7 +531,6 @@ func (s *Service) StepAsyncDrive(ctx context.Context, tenantID, trialID string) 
 				}
 				return 0, nil
 			case errs.CodeInvalidArgument:
-				// Permanent configuration/spec error (e.g., missing Arm model slug): fail closed once.
 				_, ferr := s.CompleteTrial(ctx, CompleteTrialInput{
 					TenantID:  tenantID,
 					ProjectID: projectID,
@@ -584,8 +561,6 @@ func (s *Service) StepAsyncDrive(ctx context.Context, tenantID, trialID string) 
 	return 0, nil
 }
 
-// SweepPendingAsyncDrives implements lifecycle.EvalTrialDriver periodic reconciliation,
-// re-enqueuing any active async trial whose River job may have been delayed or lost.
 func (s *Service) SweepPendingAsyncDrives(ctx context.Context, now time.Time) error {
 	if s.driveQueue == nil {
 		return nil

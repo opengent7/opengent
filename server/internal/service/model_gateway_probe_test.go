@@ -196,7 +196,6 @@ func TestProviderBackendChangedStrictPerProtocolAndModelsURL(t *testing.T) {
 		t.Fatal("clearing equivalent models_url with unused legacy upstream_base_url must NOT count as backend change")
 	}
 
-	// Legacy single-URL provider migrated via protocol detection to equivalent per-protocol URLs on the exact same backend.
 	legacyRelay := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,
@@ -289,7 +288,6 @@ func TestProbeDestinationAuthorizedAndSameModelProviderEndpoint(t *testing.T) {
 		t.Fatal("foreign models_url override must be rejected")
 	}
 
-	// Cloudflare AI Gateway path-tenanted isolation: same host, different tenant path prefix must be rejected.
 	cfProv := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,
@@ -309,7 +307,6 @@ func TestProbeDestinationAuthorizedAndSameModelProviderEndpoint(t *testing.T) {
 		t.Fatal("Cloudflare models_url pointing to another account path prefix must be rejected")
 	}
 
-	// Cloud templated destination changes (Vertex project / Azure host) must be rejected.
 	vertexProv := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,
@@ -331,7 +328,6 @@ func TestProbeDestinationAuthorizedAndSameModelProviderEndpoint(t *testing.T) {
 		t.Fatal("Azure resource host change must be rejected")
 	}
 
-	// Clearing custom URL on an openai provider falls back to api.openai.com, which is a different destination.
 	relayOpenAI := sqlc.ModelGatewayProvider{
 		PluginKey:        domain.GatewayPluginOpenGent,
 		ProviderKind:     domain.GatewayKindNative,

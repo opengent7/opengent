@@ -146,9 +146,6 @@ func enforceSkillScanHighPolicy(ctx context.Context, q *sqlc.Queries, tenantID s
 		})
 }
 
-// createSkillWithPackage validates & zips files outside the transaction (applying src.NameOverride
-// to SKILL.md frontmatter before hashing), then atomically inserts the Skill, v1, mode assignment,
-// and audit entry in a single transaction so failures never leave empty shells or orphan deletes.
 func (s *CapabilityService) createSkillWithPackage(
 	ctx context.Context,
 	in SkillInput,
@@ -408,7 +405,6 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 			if err != nil {
 				return err
 			}
-			// 若上一版本来自同一 Git 仓库（归一化比较）并设置了 name_override，后续更新默认沿用该改名以防上游 SKILL.md 覆写。
 			if in.Git.NameOverride == "" && cur.CurrentVersionID.Valid {
 				if vers, verr := q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id}); verr == nil && len(vers) > 0 {
 					if prev, perr := parsePackageSource(vers[0].Source); perr == nil && prev.NameOverride != "" && sameNormalizedGitURL(prev.URL, in.Git.URL) {
@@ -417,7 +413,6 @@ func (s *CapabilityService) CreateSkillVersion(ctx context.Context, id string, i
 				}
 			}
 		} else if len(in.Zip) > 0 && cur.CurrentVersionID.Valid {
-			// 若上一版本通过 zip 批量改名导入，后续重新上传 zip 时同样沿用 name_override。
 			if vers, verr := q.ListSkillVersions(ctx, sqlc.ListSkillVersionsParams{TenantID: a.tenantID, SkillID: id}); verr == nil && len(vers) > 0 {
 				if prev, perr := parsePackageSource(vers[0].Source); perr == nil && prev.Type == "upload" && prev.NameOverride != "" {
 					carriedOverride = prev.NameOverride
@@ -727,7 +722,7 @@ type BatchImportSkillsInput struct {
 type ImportSkillItemResult struct {
 	Path      string
 	Name      string
-	Status    string // created | exists | failed
+	Status    string
 	SkillID   string
 	VersionID string
 	Error     string
@@ -833,7 +828,6 @@ func (s *CapabilityService) BatchImportSkills(ctx context.Context, in BatchImpor
 		if strings.TrimSpace(in.Git.Commit) == "" {
 			return nil, invalidArgument("source.commit", errors.New("is required (use the commit returned by probe)"))
 		}
-		// Git 批量导入同样执行完整 clone，与 probe 共用每租户限流桶以防跳过 probe 绕过限流。
 		if err := s.allowSkillProbe(ctx, tenantID); err != nil {
 			return nil, err
 		}
@@ -887,7 +881,6 @@ func (s *CapabilityService) BatchImportSkills(ctx context.Context, in BatchImpor
 			results = append(results, res)
 			continue
 		}
-		// 复制一份文件映射，避免同一路径被多个条目复用时互相修改 SKILL.md。
 		cloned := make(capability.Files, len(pkgFiles))
 		for k, v := range pkgFiles {
 			cloned[k] = v

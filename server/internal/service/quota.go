@@ -226,7 +226,6 @@ func (s *QuotaService) Project(ctx context.Context, projectID string) (*ScopeQuo
 	return out, err
 }
 
-// 允许各项目配额之和超卖租户上限，实际调度时以租户上限兜底。
 func (s *QuotaService) SetProject(ctx context.Context, projectID string, l domain.Limits) (*ScopeQuota, error) {
 	if err := l.Validate(); err != nil {
 		return nil, invalidArgument("limits", err)

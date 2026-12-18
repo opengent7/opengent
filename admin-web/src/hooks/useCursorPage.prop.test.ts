@@ -62,7 +62,6 @@ describe("useCursorPage property tests (F10)", () => {
       cursor: string | undefined;
       cursorParam: (typeof CURSOR_PARAM_NAMES)[number];
       reverseOrder: boolean;
-      // Mirrors sessionStorage prev map per canonical filter scope: scopeKey -> (token -> prevToken | "")
       historyByScope: Map<string, Map<string, string>>;
     };
     type Real = {
@@ -74,7 +73,6 @@ describe("useCursorPage property tests (F10)", () => {
     };
 
     const cmdArb: ReturnType<typeof arb.oneOf<Command<Model, Real>>> = arb.oneOf(
-      // Advance to next page token
       arb.map(arb.tuple(tokenArb, cursorParamArb), ([nextToken, paramName]) => ({
         name: `next(${nextToken})`,
         run(model: Model, real: Real) {
@@ -88,7 +86,6 @@ describe("useCursorPage property tests (F10)", () => {
             false,
           );
           if (nextToken === model.cursor) {
-            // Self-referential next token must be disabled and a no-op.
             expect(page.hasNext).toBe(false);
             page.onNext();
             expect(real.cursor).toBe(model.cursor);
@@ -111,7 +108,6 @@ describe("useCursorPage property tests (F10)", () => {
         },
       })),
 
-      // Clicking Next while keepPreviousData holds stale placeholder data is always blocked
       arb.map(tokenArb, (staleNext) => ({
         name: `nextPlaceholder(${staleNext})`,
         run(model: Model, real: Real) {
@@ -131,7 +127,6 @@ describe("useCursorPage property tests (F10)", () => {
         },
       })),
 
-      // Step backward via onPrev
       arb.constant<Command<Model, Real>>({
         name: "prev",
         run(model, real) {
@@ -156,7 +151,6 @@ describe("useCursorPage property tests (F10)", () => {
                 ? undefined
                 : rawPrev;
             expect(real.cursor).toBe(expected);
-            // Invariant: onPrev must NEVER loop back to the current cursor.
             expect(real.cursor).not.toBe(model.cursor);
             model.cursor = expected;
           }
@@ -164,7 +158,6 @@ describe("useCursorPage property tests (F10)", () => {
         },
       }),
 
-      // Switch filter view (resetting cursor to first page, matching UI filter change)
       arb.map(arb.tuple(filterArb, arb.boolean()), ([nextFilter, reverseOrder]) => ({
         name: `changeFilter(${canonicalScopeKey(nextFilter)})`,
         run(model: Model, real: Real) {
@@ -176,7 +169,6 @@ describe("useCursorPage property tests (F10)", () => {
         },
       })),
 
-      // URL roundtrip: permute filter query param order & swap cursor param name, then verify prevOf matches model
       arb.map(arb.tuple(cursorParamArb, arb.boolean()), ([paramName, reverseOrder]) => ({
         name: `urlRoundtrip(${paramName},${reverseOrder ? "rev" : "fwd"})`,
         run(model: Model, real: Real) {
@@ -195,7 +187,6 @@ describe("useCursorPage property tests (F10)", () => {
         },
       })),
 
-      // Jump to an arbitrary filter+cursor (simulating opening a shared link or switching back to another tab)
       arb.map(arb.tuple(filterArb, tokenArb), ([targetFilter, targetCursor]) => ({
         name: `jumpTo(${canonicalScopeKey(targetFilter)}#${targetCursor})`,
         run(model: Model, real: Real) {
@@ -247,13 +238,10 @@ describe("useCursorPage property tests (F10)", () => {
 
         rememberPrev(token, prev, scope1);
         if (prev === token) {
-          // Self-reference is ignored
           expect(prevOf(token, scope2)).toBeUndefined();
         } else {
-          // Key order and undefined properties normalize identically
           expect(prevOf(token, scope2)).toBe(prev);
         }
-        // Distinct filter scope never sees another scope's link
         expect(prevOf(token, { tenant: a, state: `${b}_other` })).toBeUndefined();
       },
       { numRuns: 200, seed: 402 },
@@ -274,7 +262,6 @@ describe("useCursorPage property tests (F10)", () => {
           string
         >;
         expect(Object.keys(stored).length).toBeLessThanOrEqual(200);
-        // Most recent entries survive; oldest evicted.
         expect(prevOf(`tok_${count}`, scope)).toBe(`tok_${count - 1}`);
         expect(prevOf("tok_2", scope)).toBeUndefined();
       },

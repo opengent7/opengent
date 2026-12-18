@@ -36,7 +36,6 @@ var errIdempotentReplayedFailure = errors.New("replayed cached failure response"
 
 type IdempotencyStore interface {
 	Reserve(ctx context.Context, tenantID, userID, key, fingerprint string) (*service.CachedHTTPResponse, error)
-	// 持久化加密响应成功后才可发往客户端。
 	Complete(ctx context.Context, tenantID, userID, key, fingerprint string, response service.CachedHTTPResponse) error
 	RecordReplay(ctx context.Context, tenantID, userID string, entry audit.Entry) error
 }
@@ -47,9 +46,8 @@ var instanceManagedIdempotency = map[string]bool{
 	"RestartInstance": true, "KeepInstanceAwake": true,
 }
 
-// 返回一次性凭据或非幂等瞬态探测的操作禁止幂等缓存，防重放再次泄露凭据或复用过时结果。
 var credentialResponseOperations = map[string]bool{
-	"CreateTenant":                          true, // 可能返回初始密码
+	"CreateTenant":                          true,
 	"ConnectInstance":                       true,
 	"CreateGatewayTicket":                   true,
 	"CreateRegistrationToken":               true,
@@ -58,18 +56,17 @@ var credentialResponseOperations = map[string]bool{
 	"CreateServiceAccountKey":               true,
 	"ConnectBreakGlassGrant":                true,
 	"CreateMcpConnection":                   true,
-	"OpenInstancePreview":                   true, // 含一次性票据
-	"OpenInstanceIde":                       true, // 含一次性票据
+	"OpenInstancePreview":                   true,
+	"OpenInstanceIde":                       true,
 	"CreateMyModelKey":                      true,
 	"RotateMyModelKey":                      true,
-	"DetectModelGatewayProtocols":           true, // 可能含未保存 api_key
-	"FetchModelGatewayUpstreamModels":       true, // 可能含未保存 api_key
-	"EvaluateModelGatewayPolicies":          true, // 实时策略干跑
-	"FinishModelGatewayProviderPluginOAuth": true, // 含一次性 OAuth code
-	"AddModelGatewayProviderPluginAPIKey":   true, // 含明文 api_key
+	"DetectModelGatewayProtocols":           true,
+	"FetchModelGatewayUpstreamModels":       true,
+	"EvaluateModelGatewayPolicies":          true,
+	"FinishModelGatewayProviderPluginOAuth": true,
+	"AddModelGatewayProviderPluginAPIKey":   true,
 }
 
-// 实时连通性/凭据探测与短时一次性登录操作不复用历史缓存结果（保留 OpenAPI 契约中的可选 Idempotency-Key 头）。
 var transientProbeOperations = map[string]bool{
 	"TestMcpServer":                        true,
 	"DiscoverMcpServerOAuth":               true,
@@ -95,7 +92,6 @@ var transientProbeOperations = map[string]bool{
 	"SyncAgentUpstreamVersions":            true,
 }
 
-// 大体积流式二进制上传本身按路径键幂等覆盖，跳过内存缓冲与指纹缓存避免单请求占满内存。
 var streamingIdempotentOperations = map[string]bool{
 	"UploadAgentArtifact": true,
 }
@@ -179,7 +175,6 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 			}
 			writeCached(c, regateEnvironment(*cached))
 			if cached.Status >= http.StatusBadRequest {
-				// 通知外层审计中间件标记失败写入；响应已写完，不会覆写缓存响应体。
 				_ = c.Error(errIdempotentReplayedFailure)
 			}
 			c.Abort()
@@ -207,7 +202,6 @@ func idempotencyWrites(store IdempotencyStore, fingerprintKey []byte, logger *sl
 	}
 }
 
-// 用 HMAC-SHA256 而非裸 SHA-256，防止读库者离线穷举请求体中的弱口令/凭据。
 func requestFingerprint(key []byte, r *http.Request, body []byte) string {
 	h := hmac.New(sha256.New, key)
 	_, _ = io.WriteString(h, r.Method+"\n"+r.URL.EscapedPath()+"\n"+r.URL.RawQuery+"\n")
@@ -305,7 +299,6 @@ func (w *bufferedResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 var _ gin.ResponseWriter = (*bufferedResponseWriter)(nil)
 
-// 防幂等重放返回过期环境状态：仅将顶层 instance 改写为 confirming/pending 并补齐旧缓存 environment_id。
 func regateEnvironment(resp service.CachedHTTPResponse) service.CachedHTTPResponse {
 	if resp.Status >= http.StatusBadRequest || !bytes.Contains(resp.Body, []byte(`"ins_`)) {
 		return resp

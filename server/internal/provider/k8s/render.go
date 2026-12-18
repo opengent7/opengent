@@ -23,31 +23,26 @@ import (
 )
 
 const (
-	LabelManagedBy             = "app.kubernetes.io/managed-by"
-	ManagedBy                  = "opengent"
-	LabelInstance              = "opengent.io/instance-id"
-	LabelTenant                = "opengent.io/tenant-id"
-	LabelProject               = "opengent.io/project-id"
-	LabelComponent             = "app.kubernetes.io/component"
-	ComponentInstance          = "instance"
-	ComponentEphemeralInstance = "ephemeral-instance"
-	EphemeralNetworkPolicyName = "opengent-ephemeral"
-	AnnotationBootstrapAttempt = "opengent.io/attempt-id"
-	// 记录数据库单调围栏序号（放注解免改 CRD Schema），供多副本时钟偏差下判因果先后。
-	AnnotationFenceSeq = "opengent.io/fence-seq"
-	// 记录临时实例裸 Pod 的模板摘要，检测镜像/资源/出站代理等配置变更并重建 Pod。
-	AnnotationPodSpecHash = "opengent.io/pod-spec-hash"
-	// 记录临时实例裸 Pod 所属的启动尝试代次（非密文），确保新尝试/Secret 轮换/终态重试重建新 Pod。
-	AnnotationPodAttempt = "opengent.io/pod-attempt-id"
-	// 标记旧 CRD 降级到 StatefulSet 的临时实例，避免后续重试触发 spec.ephemeral 不可变冲突。
+	LabelManagedBy              = "app.kubernetes.io/managed-by"
+	ManagedBy                   = "opengent"
+	LabelInstance               = "opengent.io/instance-id"
+	LabelTenant                 = "opengent.io/tenant-id"
+	LabelProject                = "opengent.io/project-id"
+	LabelComponent              = "app.kubernetes.io/component"
+	ComponentInstance           = "instance"
+	ComponentEphemeralInstance  = "ephemeral-instance"
+	EphemeralNetworkPolicyName  = "opengent-ephemeral"
+	AnnotationBootstrapAttempt  = "opengent.io/attempt-id"
+	AnnotationFenceSeq          = "opengent.io/fence-seq"
+	AnnotationPodSpecHash       = "opengent.io/pod-spec-hash"
+	AnnotationPodAttempt        = "opengent.io/pod-attempt-id"
 	AnnotationEphemeralFallback = "opengent.io/ephemeral-fallback"
-	// 在首次 Create 时原子记录原始 ephemeral 意图（核心 ObjectMeta 注解不被旧 CRD 裁剪），防 Warn 裁剪后补标失败或崩溃丢失降级标记。
-	AnnotationEphemeralDesired = "opengent.io/ephemeral-desired"
+	AnnotationEphemeralDesired  = "opengent.io/ephemeral-desired"
 
 	SystemNamespace = "opengent-system"
 	EgressProxyApp  = "opengent-egress"
 
-	// 代理 Pod 实际监听的非特权端口；NetworkPolicy 须按 Pod 端口而非 Service 端口匹配。
+	// external: Kubernetes NetworkPolicy matches target Pod ports rather than Service ports.
 	EgressDNSPort         = 5353
 	EgressHTTPPort        = 8080
 	EgressHTTPSPort       = 8443
@@ -61,7 +56,7 @@ const (
 	agentUID = 10001
 )
 
-// 去前缀拼为 56 字符（< K8s 63 字符 DNS-1123 上限）。
+// external: Kubernetes DNS-1123 label limit is 63 characters; stripping the prefix yields 56 characters.
 func NamespaceName(tenantID, projectID string) (string, error) {
 	t, err := ulidOf(tenantID, "tnt_")
 	if err != nil {
@@ -104,8 +99,7 @@ type Instance struct {
 	Service         *corev1.Service
 	NetworkPolicy   *networkingv1.NetworkPolicy
 	StatefulSet     *appsv1.StatefulSet
-	// Pod 仅在 spec.ephemeral=true 时非空（D-144 轻量临时路径，直接由 AgentInstance 管辖）。
-	Pod *corev1.Pod
+	Pod             *corev1.Pod
 }
 
 func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
@@ -173,7 +167,6 @@ func RenderInstance(ai *v1alpha1.AgentInstance) (*Instance, error) {
 	return &Instance{BootstrapSecret: secretName, PVC: pvc, Service: svc, NetworkPolicy: np, StatefulSet: sts}, nil
 }
 
-// 仅接受约定名字（为空时亦然），防集群用户借 CR spec 将 og-registry 等其他 Secret 注入实例。
 func bootstrapSecretRef(s v1alpha1.AgentInstanceSpec) (string, error) {
 	want, err := BootstrapSecretName(s.InstanceID)
 	if err != nil {
@@ -189,7 +182,6 @@ func RenderBootstrapSecret(tenantID, projectID, instanceID string, env map[strin
 	return RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, "", env)
 }
 
-// 序号仅写入 metadata.annotations，不写入 Data（避免注入容器环境变量）。
 func RenderBootstrapSecretForAttempt(tenantID, projectID, instanceID, attemptID string, env map[string]string) (*corev1.Secret, error) {
 	name, err := BootstrapSecretName(instanceID)
 	if err != nil {
@@ -327,7 +319,7 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 	var dataMounts []corev1.VolumeMount
 	var dataVolumes []corev1.Volume
 	if s.Ephemeral {
-		// 临时实例跳过 PVC，使用两个带 sizeLimit 的独立 emptyDir（禁用 subPath 以兼容 Kata block-plain）；
+		// external: Ephemeral pods use two emptyDir volumes without subPath to stay compatible with Kata block-plain.
 		// 同时在容器 ephemeral-storage 配额中约束总磁盘上限为 1× DiskBytes，便于调度器记账并防双卷叠加超额。
 		disk := *resource.NewQuantity(s.Resources.DiskBytes, resource.BinarySI)
 		limits[corev1.ResourceEphemeralStorage] = disk
@@ -438,7 +430,6 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 	if s.RuntimeClassName != "" {
 		pod.RuntimeClassName = &s.RuntimeClassName
 	} else if s.HostUsers != nil && !*s.HostUsers {
-		// 仅对 L1（runc，未设置 RuntimeClass）应用 User Namespaces；gVisor / Kata 保持自身隔离边界。
 		pod.HostUsers = &f
 	}
 	if s.ImagePullSecret != "" {
@@ -468,7 +459,7 @@ type Namespace struct {
 	ResourceQuota *corev1.ResourceQuota
 }
 
-// Pod Security 须为 baseline：og-init 需 SETUID/SETGID，不满足 restricted。
+// external: og-init requires SETUID/SETGID, which satisfies Kubernetes baseline Pod Security but not restricted.
 func RenderNamespace(tenantID, projectID string, q NamespaceQuota) (*Namespace, error) {
 	name, err := NamespaceName(tenantID, projectID)
 	if err != nil {

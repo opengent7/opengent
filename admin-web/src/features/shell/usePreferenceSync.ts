@@ -15,7 +15,6 @@ export function usePreferenceSync(): void {
   const prefs = me.user.preferences;
   const locale = me.user.locale;
 
-  // 每个用户只应用一次（先于下面的订阅注册，不会触发写回）；之后账号数据的刷新不覆盖本次会话中的修改。
   const appliedFor = useRef<string | null>(null);
   useEffect(() => {
     if (appliedFor.current === userID) return;

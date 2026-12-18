@@ -131,7 +131,6 @@ func TestSandboxSchedulingLimits(t *testing.T) {
 	if got := lp.waitState(t, id, "running"); got.str("target_id") != target {
 		t.Fatalf("placement within limits: %v", got.body)
 	}
-	// 清除：续期等跨租户的测试只应看到自己的运行中实例。
 	expect(t, c.do(http.MethodDelete, "/instances/"+id+"?force=true", nil, bearer(w.adminA), h), http.StatusAccepted, "")
 	eventually(t, "instance purged", func() bool { return lp.instance(w.adminA, id).status == http.StatusNotFound })
 }

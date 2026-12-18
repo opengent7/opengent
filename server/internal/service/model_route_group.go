@@ -102,7 +102,6 @@ func (s *ModelRouteGroupService) change(ctx context.Context, fn func(q *sqlc.Que
 	return nil
 }
 
-// 仅 fn 返回 needsSync=true 时推送实例同步，避免纯策略/权重调整抖动全部沙箱。
 func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) (bool, error)) error {
 	if err := withTenantTx(ctx, s.store, authz.RouteGroupManage, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
 		if err := q.LockTenantModelRouteAutoGroups(ctx, sc.TenantID); err != nil {
@@ -127,7 +126,6 @@ func (s *ModelRouteGroupService) changeConditional(ctx context.Context, fn func(
 
 func (s *ModelRouteGroupService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
-// 须与 sqlc LockModelRouteGroup 锁键一致，串行化同一路由组的修改/删除/发布与冷却重置。
 func routeGroupLockKey(tenantID, id string) string {
 	return "opengent.model_route_group:" + tenantID + ":" + id
 }
@@ -157,7 +155,6 @@ func routeGroupLockTimeoutMS(ctx context.Context, base time.Duration) int32 {
 	return int32(ms) //nolint:gosec // bounded to [1, 300000]
 }
 
-// 保留更短的原 lock_timeout，按固定锁序先取 advisory lock 再取 FOR UPDATE，取锁后精确恢复 lock_timeout；超时（55P03）映射为 503。
 func lockRouteGroupForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, id string, baseTimeout time.Duration) (sqlc.ModelRouteGroup, error) {
 	var g sqlc.ModelRouteGroup
 	prevSetting, err := q.GetLocalLockTimeout(ctx)
@@ -252,8 +249,6 @@ func revisionView(r sqlc.ModelRouteRevision) (*RouteRevision, error) {
 	return newRouteRevision(r, strategy, members), nil
 }
 
-// 缺失或跨租户连接统一按 INVALID_ARGUMENT 处理，不泄露跨租户存在性。
-// 以 FOR SHARE 锁住关联供应商与目录条目行，防止并发改址/删减协议级联（model_route_cascade.go）发生写偏斜。
 func lookupCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, m domain.RouteMember) (sqlc.ModelGatewayProvider, *sqlc.ModelCatalogEntry, error) {
 	p, err := q.GetModelGatewayProviderForShare(ctx, sqlc.GetModelGatewayProviderForShareParams{TenantID: tenantID, ID: m.ProviderID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -729,7 +724,6 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 			} else if len(cur.ContentRouting) > 0 {
 				crToCheck, _ = domain.ParseContentRouting(cur.ContentRouting)
 			}
-			// 若本次删掉了旧 manual_member_ref 指向的成员且未显式传入新的 manual_member_ref，清空失效引用而非报错。
 			if in.ManualMemberRef == nil && manualToCheck != "" {
 				mapped := manualToCheck
 				if m, ok := idMap[manualToCheck]; ok {
@@ -780,7 +774,6 @@ func (s *ModelRouteGroupService) Update(ctx context.Context, id string, in Route
 			}
 			arg.ManagedMode, changed["managed_mode"] = text(mode), mode
 		} else if cur.ManagedMode == domain.RouteGroupManagedAuto && (draftContentChanged || surfaceChanged) {
-			// 手工修改自动编组的路由组后，自动脱离自动编组（转为 manual），避免下次调和覆盖管理员改动。
 			arg.ManagedMode, changed["managed_mode"] = text(domain.RouteGroupManagedManual), domain.RouteGroupManagedManual
 		}
 
@@ -857,7 +850,6 @@ func (s *ModelRouteGroupService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// 写时复制发布：同事务写入不可变快照（不含凭据）并切换发布指针，不影响已绑定旧版本的 continuation 请求。
 func (s *ModelRouteGroupService) Publish(ctx context.Context, id string, expectedVersion int64) (*RouteGroup, *RouteRevision, error) {
 	var out *RouteGroup
 	var rev *RouteRevision
@@ -977,7 +969,6 @@ func snapshotSurfaceSignature(raw []byte) []string {
 	return memberSurfaceSignature(members)
 }
 
-// 包含连接与模型以确保仅替换成员供应商（协议不变）时也触发实例同步。
 func memberSurfaceSignature(members []domain.RouteMember) []string {
 	out := make([]string, 0, len(members))
 	for _, m := range members {

@@ -31,7 +31,6 @@ func normalizeTenantDomain(value string) (string, error) {
 			return "", errors.New("last DNS label must be alphabetic")
 		}
 	}
-	// Reject shared public/private registry boundaries (e.g. co.uk) that pass label syntax alone.
 	if suffix, _ := publicsuffix.PublicSuffix(name); suffix == name {
 		return "", errors.New("domain must not be a public suffix")
 	}

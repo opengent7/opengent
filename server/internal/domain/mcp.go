@@ -98,8 +98,6 @@ func BuiltinWebSearchCanonicalURL(provider, baseURL string) string {
 	}
 }
 
-// MCPOAuthConfigFingerprint returns a stable SHA-256 fingerprint binding stored OAuth tokens
-// to the MCP server's remote origin and OAuth endpoint/client configuration.
 func MCPOAuthConfigFingerprint(remoteURL string, oa *MCPRemoteOAuth) string {
 	if oa == nil {
 		return ""
@@ -169,8 +167,6 @@ type MCPConfig struct {
 
 const mcpGatewayConfigSentinel = "gateway_v1"
 
-// Gateway 代理型远程 MCP 故意使用旧版解码器必拒的格式，防止混部/回滚时旧 worker 忽略 delivery_mode 并将密钥按直连明文下发实例（fail closed）。
-// Stdio 与直连远程 MCP 保持原结构向后兼容。
 func (c MCPConfig) MarshalJSON() ([]byte, error) {
 	if c.Remote != nil && c.Remote.IsGatewayProxied() {
 		return json.Marshal(struct {
@@ -395,7 +391,6 @@ const (
 	MaxMCPDisabledToolNameLen = 128
 )
 
-// NormalizeMCPDisabledTools validates, trims, deduplicates, and sorts disabled MCP tool names.
 func NormalizeMCPDisabledTools(tools []string) ([]string, error) {
 	if len(tools) == 0 {
 		return nil, nil
@@ -454,7 +449,6 @@ func IsForbiddenMCPHeader(name string) bool {
 	}
 }
 
-// IsCredentialMCPHeader 标识必须通过平台密钥（secret_id）而非明文字面值配置的敏感请求头。
 func IsCredentialMCPHeader(name string) bool {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "authorization", "cookie", "proxy-authorization", "x-api-key", "x-auth-token", "api-key":
@@ -464,8 +458,6 @@ func IsCredentialMCPHeader(name string) bool {
 	}
 }
 
-// IsCredentialMCPEnv 标识疑似凭据的 stdio 环境变量（名称含凭据关键词或值命中常见密钥前缀），
-// 须引用平台密钥（secret_id）而非明文字面值。
 func IsCredentialMCPEnv(name, value string) bool {
 	upper := strings.ToUpper(strings.TrimSpace(name))
 	for _, kw := range []string{"SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL", "COOKIE", "AUTH"} {
@@ -482,7 +474,6 @@ func IsCredentialMCPEnv(name, value string) bool {
 	return false
 }
 
-// RedactMCPConfigForViewer 对无管理权限的普通成员脱敏 MCP 配置中的明文字面量（保留键名与 secret_id）。
 func RedactMCPConfigForViewer(cfg MCPConfig) MCPConfig {
 	if cfg.Stdio != nil {
 		stdio := *cfg.Stdio
@@ -590,7 +581,6 @@ func ValidMCPProxyStatus(s string) bool {
 	}
 }
 
-// 显式区分下游取消（clientGone）与上游断流（upstreamStreamErr），避免误将上游故障记为客户端中止。
 func MCPProxyOutcome(statusCode int, proxyFailed, upstreamStreamErr, panicked, clientGone bool) (status, errClass string) {
 	switch {
 	case clientGone:

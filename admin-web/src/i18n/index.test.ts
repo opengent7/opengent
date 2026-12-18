@@ -70,7 +70,6 @@ describe("chooseLocale ordering", () => {
     try {
       const p1 = chooseLocale("en-US");
       await firstChangeStarted;
-      // Resolve first changeLanguage and immediately request zh-CN before awaiting microtasks.
       resolveFirstChange(await origChange("en-US"));
       events.push("request:zh-CN");
       const p2 = chooseLocale("zh-CN");

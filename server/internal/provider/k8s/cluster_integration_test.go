@@ -34,7 +34,6 @@ import (
 
 const pauseImage = "docker.io/rancher/mirrored-pause:3.6@sha256:74c4244427b7312c5b901fe0f67cbc53683d06f4f24c6faee65d4182bf0fa893"
 
-// 需设置 OPENGENT_TEST_KUBECONTEXT 在真实集群运行。
 func TestClusterLifecycleOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)

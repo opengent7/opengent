@@ -53,13 +53,11 @@ func dialSSH(ctx context.Context, addr string, cfg *ssh.ClientConfig) (*ssh.Clie
 }
 
 func dialSSHWithOptions(ctx context.Context, addr string, cfg *ssh.ClientConfig, opts sshDialOptions) (*ssh.Client, error) {
-	// ssh.NewClientConn ignores ClientConfig.Timeout; bound TCP + banner/auth handshake manually.
 	if cfg.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, cfg.Timeout)
 		defer cancel()
 	}
-	// 连接前校验解析地址：拒绝云元数据、链路本地与 DNS 回环重绑定；生产模式下额外拒绝本机回环，可按平台配置拒绝私网。
 	d := egress.GuardedDialer{
 		BlockLoopback:       opts.blockLoopback,
 		BlockDNSLoopback:    true,
@@ -77,7 +75,6 @@ func dialSSHWithOptions(ctx context.Context, addr string, cfg *ssh.ClientConfig,
 		close(closed)
 	})
 	c, chans, reqs, err := ssh.NewClientConn(conn, addr, cfg)
-	// Detach handshake cancellation & deadline once established; install session owns the client.
 	if !stop() {
 		<-closed
 	}
@@ -123,7 +120,6 @@ func (in *SSHInstallInput) validate() error {
 	return nil
 }
 
-// 凭据加密暂存至安装结束；一次性注册令牌仅在内存中经 SSH stdin 传入，不落盘不进参数。
 func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in SSHInstallInput) (SSHInstallView, error) {
 	if err := requireHumanSession(ctx); err != nil {
 		return SSHInstallView{}, err
@@ -160,7 +156,6 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 		}
 		fingerprint := in.HostKeyFingerprint
 		if fingerprint == "" {
-			// 之前对同一主机记录过指纹时沿用（首次信任之后不再接受变化）。
 			if fp, err := q.LatestSSHInstallFingerprint(ctx, sqlc.LatestSSHInstallFingerprintParams{
 				TenantID: sc.tenantID, TargetID: t.ID, Host: in.Host, Port: int32(in.Port), //nolint:gosec // 已校验范围
 			}); err == nil {
@@ -169,7 +164,6 @@ func (s *TargetService) StartSSHInstall(ctx context.Context, targetID string, in
 				return err
 			}
 		}
-		// 首次信任（TOFU）只用于本地开发：生产中 DNS 或路由被劫持时，注册令牌会经 SSH 会话交给冒充的主机。
 		if fingerprint == "" && !s.install.Development {
 			return invalidArgument("host_key_fingerprint",
 				errors.New("host_key_fingerprint is required in production mode (run ssh-keygen -lf on the host's public key)"))
@@ -238,7 +232,6 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 	})
 	out := &lockedBuffer{token: token}
 	finish := func(err error) {
-		// 安装超时后仍需记录失败并清除不保留的凭据；收尾使用独立、有界的上下文。
 		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), sshInstallFinishTimeout)
 		defer finishCancel()
 		status, msg := "succeeded", ""
@@ -292,7 +285,6 @@ func (s *TargetService) runSSHInstall(parent context.Context, rec sqlc.TargetSsh
 		return
 	}
 	defer func() { _ = client.Close() }()
-	// NewSession 等待远端确认通道，尚未进入下面的 select；超时必须关闭整个连接才能解除等待。
 	stopClose := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stopClose()
 	run := func(script string) error {
@@ -357,7 +349,6 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 	defer b.mu.Unlock()
 	n := len(p)
 	for len(p) > 0 {
-		// 限制单次脱敏的临时分配，避免一次大 Write 绕过内存上限。
 		size := min(len(p), sshInstallOutputMB)
 		data := b.pending + string(p[:size])
 		p = p[size:]
@@ -372,7 +363,6 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 				b.appendTail("[token]")
 				data = data[i+len(b.token):]
 			}
-			// 未完成的令牌前缀必须留到下次 Write；先截断原始流会泄漏令牌尾部。
 			for size := min(len(data), len(b.token)-1); size > 0; size-- {
 				if strings.HasSuffix(data, b.token[:size]) {
 					b.pending = strings.Clone(data[len(data)-size:])
@@ -386,7 +376,6 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// 须持有 mu，且入参须已脱敏。
 func (b *lockedBuffer) appendTail(s string) {
 	if len(s) >= sshInstallOutputMB {
 		b.buf.Reset()
@@ -404,7 +393,6 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 	text := b.buf.String()
 	if b.pending != "" {
-		// 超时可能在令牌尚未写完时取快照，不能暴露未决前缀。
 		text += "[token]"
 	}
 	if len(text) > sshInstallOutputMB {
@@ -413,7 +401,6 @@ func (b *lockedBuffer) String() string {
 	return text
 }
 
-// sanitizeSSHConnectError 将底层 TCP/SSH 建连失败折叠为粗粒度类别，防止通过安装记录区分内网端口开放/拒绝/协议类型。
 func sanitizeSSHConnectError(err error) error {
 	switch {
 	case err == nil:

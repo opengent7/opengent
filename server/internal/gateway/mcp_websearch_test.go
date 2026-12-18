@@ -47,7 +47,6 @@ func TestBuiltinWebSearchMCPInitializeListAndCall(t *testing.T) {
 		},
 	}
 
-	// 1. tools/list
 	listReq := httptest.NewRequest(http.MethodPost, "/mcp/"+up.MCPServerID, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 	listRec := httptest.NewRecorder()
 	p.serveBuiltinWebSearchMCP(listRec, listReq, up, "ins_1", up.MCPServerID, time.Now())
@@ -55,7 +54,6 @@ func TestBuiltinWebSearchMCPInitializeListAndCall(t *testing.T) {
 		t.Fatalf("tools/list failed: code=%d body=%s", listRec.Code, listRec.Body.String())
 	}
 
-	// 2. tools/call -> web_search
 	callBody := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"web_search","arguments":{"query":"opengent","max_results":3}}}`
 	callReq := httptest.NewRequest(http.MethodPost, "/mcp/"+up.MCPServerID, bytes.NewBufferString(callBody))
 	callRec := httptest.NewRecorder()

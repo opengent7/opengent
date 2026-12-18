@@ -22,13 +22,11 @@ const (
 	routeDetachActionDraftUpdated = "draft_updated"
 )
 
-// DetachedRouteGroup describes how a route group was updated when a referenced
-// provider or model catalog entry was deleted (Magpie-aligned auto-detach).
 type DetachedRouteGroup struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	ModelSlug string `json:"model_slug"`
-	Action    string `json:"action"` // republished | disabled | draft_updated
+	Action    string `json:"action"`
 }
 
 type prunedRouteDraft struct {
@@ -87,7 +85,6 @@ func pruneRouteGroupDraft(
 				manualPickRemoved = true
 			}
 		} else if _, ok := idToNewIdx[newManualRef]; !ok && membersChanged {
-			// Fallback for legacy refs that no longer match any surviving member after pruning.
 			newManualRef = ""
 			manualRefChanged = true
 			if strategy == domain.RouteStrategyManual {
@@ -95,7 +92,6 @@ func pruneRouteGroupDraft(
 			}
 		}
 	} else if strategy == domain.RouteStrategyManual {
-		// When strategy=manual has no explicit manual_member_ref, the first enabled member is the active pick.
 		for _, m := range members {
 			if !m.IsEnabled() {
 				continue
@@ -212,14 +208,6 @@ func isPublishFallbackErr(err error) bool {
 	return e.Code == errs.CodeInvalidState || e.Code == errs.CodeInvalidArgument
 }
 
-// detachFromRouteGroupsTx removes all references to a deleted provider or catalog entry from
-// every route group in the tenant inside the caller's transaction:
-//   - Draft members, manual_member_ref, and content_routing rules/decision_model are pruned cleanly.
-//   - Published route groups with usable surviving members (and whose manual pick was not removed)
-//     are seamlessly republished as a new revision so traffic stays uninterrupted.
-//   - Published route groups left without usable members, whose manual pick was removed, whose
-//     auto-group provider count dropped below min_providers, or whose draft cannot be published
-//     are automatically transitioned to disabled instead of blocking deletion.
 func detachFromRouteGroupsTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -229,7 +217,6 @@ func detachFromRouteGroupsTx(
 	matchMember func(domain.RouteMember) bool,
 	matchDecision func(*domain.DecisionModelConfig) bool,
 ) ([]DetachedRouteGroup, error) {
-	// Deterministic lock order matching ReconcileAutoGroups: auto-group lock -> scan -> sorted group IDs.
 	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
 		return nil, err
 	}
@@ -241,7 +228,6 @@ func detachFromRouteGroupsTx(
 		return nil, nil
 	}
 
-	// Pre-filter affected groups before taking per-group locks so unaffected groups are untouched.
 	var candidateIDs []string
 	anyAuto := false
 	for _, g := range groups {

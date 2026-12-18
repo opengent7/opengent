@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// ExtractPromptText 从请求体纯内存中提取有界文本供 D-129 受限 RE2 策略匹配，严禁日志或落盘。
 func ExtractPromptText(proto wire.Protocol, body []byte, maxBytes int) string {
 	if len(body) == 0 {
 		return ""
@@ -97,7 +96,6 @@ func ExtractPromptText(proto wire.Protocol, body []byte, maxBytes int) string {
 	return b.String()
 }
 
-// ApplySystemPrompt 按协议在纯内存中向请求体注入系统提示词（仅 D-129 双层开启时调用）。
 func ApplySystemPrompt(proto wire.Protocol, body []byte, action *domain.PolicySystemPromptAction) ([]byte, bool) {
 	if action == nil || strings.TrimSpace(action.Content) == "" || len(body) == 0 {
 		return body, false
@@ -134,7 +132,7 @@ func mergeSystemText(existing, addition, mode string) string {
 			return addition
 		}
 		return existing + "\n\n" + addition
-	default: // prepend
+	default:
 		if strings.TrimSpace(existing) == "" {
 			return addition
 		}

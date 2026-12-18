@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { expect } from "@playwright/test";
 import type { Locator, Page, TestInfo } from "@playwright/test";
 
-// T3 downloads ~100 MB headless Chrome on first browser tab and returns 503 until installed.
 const PREVIEW_START_TIMEOUT_MS = Number(process.env.E2E_PREVIEW_START_TIMEOUT_MS ?? 15 * 60_000);
 
 /* eslint-disable no-await-in-loop -- Stream samples must be sent and observed in order. */
@@ -156,7 +155,6 @@ const terminalFocused = (page: Page) =>
 
 async function focusSurface(page: Page, surface: Locator) {
   await surface.evaluate((element) => element.setAttribute("data-e2e-terminal-surface", ""));
-  // New draft auto-focuses composer after render; re-click until terminal holds focus.
   for (let attempt = 0; attempt < 5; attempt++) {
     await surface.click();
     await page.waitForTimeout(750);
@@ -171,7 +169,6 @@ async function ensureTerminalOpen(page: Page): Promise<Locator> {
   const toggle = page.getByRole("button", { name: "Toggle terminal drawer" });
   await toggle.click();
   terminalsOpened.add(page);
-  // T3 ignores the drawer toggle until session scopes load (e.g., cached thread after rebuild); retry while closed.
   await expect
     .poll(
       async () => {
@@ -261,7 +258,6 @@ export async function runTerminalCommand(
 
   const [first, second] = splitMarker(marker);
   const line = `{ ${command}; } && printf '%s%s\\n' ${shellQuote(first)} ${shellQuote(second)}`;
-  // Confirm text arrives in a terminal.write frame before pressing Enter in case focus slipped to composer.
   let startIndex = recorder.events.length;
   for (let attempt = 0; ; attempt++) {
     startIndex = recorder.events.length;
@@ -584,7 +580,6 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
       await expect
         .poll(
           async () => {
-            // Client stops retrying after a few 503s during browser install and shows Reconnect.
             const reconnect = page.getByRole("button", { name: "Reconnect", exact: true });
             if (!(await url.isEnabled()) && (await reconnect.isVisible().catch(() => false))) {
               await reconnect.click().catch(() => {});
@@ -603,7 +598,6 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
         )
         .toBe(true);
     } catch {
-      // Only bounded diagnostics: never report stream URLs, tickets, or payloads.
       throw new Error(
         `Preview control unavailable after ${PREVIEW_START_TIMEOUT_MS / 1000}s: sockets=${previewSocketCount}, ticketedSockets=${ticketedSocketCount}, handshake=${handshakeStatus ?? "pending"}, controlMessages=${controlMessages}, canOperate=${canOperate ?? "unknown"}, hasControl=${hasControl ?? "unknown"}, closed=${socketClosed}, socketError=${socketError}, failures=${[...socketFailures].join(",") || "none"}, frames=${received.length}`,
       );
@@ -614,7 +608,6 @@ export async function checkBrowserPreview(page: Page, testInfo: TestInfo): Promi
     await url.press("Enter");
     await expect(url).toHaveValue(servedURL);
     await expect.poll(() => received.length, { timeout: 60_000 }).toBeGreaterThan(0);
-    // Blank tab keeps its canvas hidden under an empty-state overlay until first navigation.
     const surface = await browserPreviewSurface(page);
     await expect
       .poll(() => received.some((frame) => !framesBeforeNavigation.has(frame.fingerprint)), {

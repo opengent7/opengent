@@ -313,7 +313,6 @@ func TestCapabilities(t *testing.T) {
 			t.Fatalf("assignment audit for %s did not use capability_assignment resource type", id)
 		}
 	}
-	// 后续断言依赖 p1 恢复为租户层方式、p2 保持停用。
 	for _, item := range []struct {
 		typ, id string
 	}{

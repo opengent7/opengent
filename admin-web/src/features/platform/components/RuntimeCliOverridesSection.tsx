@@ -74,11 +74,6 @@ export type RuntimeCliOverridesSectionProps = {
   title?: string;
   description?: string;
   invalidateKeys?: readonly (readonly unknown[])[];
-  /**
-   * 该驱动对应 Agent 的上游 npm 包名，取自后端 AgentDefinition.npm_package（与后端 CLI 覆盖规格同源）。
-   * string：校验 npm 规格必须是该包；null：该 Agent 没有 npm 来源，只能登记二进制；
-   * undefined：没有 Agent 上下文，包名交由后端校验。
-   */
   npmPackage?: string | null;
 };
 
@@ -372,7 +367,6 @@ function AddCliOverrideDialog({
     "linux-arm64": { url: "", checksum: "", command: "" },
   });
 
-  // 包名只对传入它的锁定驱动生效；其他情况不在前端猜测包名，交由后端 NormalizeCLIOverride 校验。
   const knownPackage = lockedDriver && driver === lockedDriver ? npmPackageProp : undefined;
   const binaryOnly = knownPackage === null;
   const npmPackage = knownPackage ?? undefined;

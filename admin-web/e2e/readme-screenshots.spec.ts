@@ -4,7 +4,6 @@ import { expect, test } from "@playwright/test";
 
 import { mockApi } from "./mockApi";
 
-// 生成 README 截图：README_SCREENSHOTS=1 pnpm e2e readme-screenshots（平时 e2e 跳过）。
 const OUT =
   process.env.README_SCREENSHOTS_DIR ??
   fileURLToPath(new URL("../../.github/assets/", import.meta.url));

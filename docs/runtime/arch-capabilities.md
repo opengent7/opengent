@@ -1,7 +1,7 @@
 # 能力中心、Runtime 镜像目录与 Provider 策略架构
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 118fece6；默认 `promotion_requires` 切换为 `["selfcheck", "gate_b"]`，同步 D-144 Gate B 34 套 D-143 Replay 夹具与 `AgentEval` 双向硬隔离）
+> 最后核对：2026-12-18（基线提交 211d970d；修正 Runtime 自描述登记与 MCP 探测接口路径）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/eval/`、`server/internal/runtimeagent/`、`server/internal/gateway/`、`server/internal/oginit/`
 
 本文沉淀 OpenGent 两套紧密耦合的能力治理子系统：
@@ -43,7 +43,7 @@
    - 实例侧仅拿到 Gateway 代理地址（`/mcp/{mcp_server_id}`）与受保护占位凭证（`OG_GATEWAY_MCP_AUTH`），经实例回环代理与 mTLS 证书流式转发至 Gateway 代换监听。
    - **按次鉴权、SSRF 防护与安全 SSE 改写**：Gateway 每次请求实时校验实例证书/运行态、MCP `active` 状态、项目可见性与密钥可用性，本地限流 `429` 使用独立有界上下文落审计；转发上游使用 `egress.GuardPublicTransport`（禁环境代理、禁重定向、禁私网/回环/云元数据与 DNS 重绑定）；SSE 仅接受无编码 / 单一 `identity` / 单一 `gzip`，仅对 `event: endpoint` 做同源校验并改写为绑定 `(instanceID, mcpID, upstreamOrigin, configVersion, rawEscapedPath, query)` 的 HMAC 端点 `/mcp/{mcp_id}/__ep/{sig}...`，普通 `event: message` 零缓冲直通。
    - **元数据审计账本（遵守 D-076）**：`mcp_proxy_requests`（`FORCE RLS`，保留 30 天）仅记录归属、传输方式、HTTP 方法、结果分类、状态码、耗时与字节数，绝不保存请求/响应正文、工具参数、URL 或请求头明文。
-   - 控制面提供只读探测 `POST /api/v1/tenants/{tenant_id}/mcp-servers/{id}:test`，通过标准 JSON-RPC `initialize` → `notifications/initialized` → `tools/list` 发现工具列表（最多返回 `256` 个工具，单条描述清洗截断至 `240` 字符）。
+   - 控制面提供只读探测 `POST /api/v1/mcp-servers/{mcp_server}:test`（租户经 `X-OpenGent-Tenant` 请求头），通过标准 JSON-RPC `initialize` → `notifications/initialized` → `tools/list` 发现工具列表（最多返回 `256` 个工具，单条描述清洗截断至 `240` 字符）。
 2. **`disabled_tools` 的强制与尽力边界**：
    - 每个 MCP Server 最多配置 `256` 个禁用工具名（单名 `1..128` 可打印字符）。
    - **Gateway 代理模式（强制生效）**：Gateway 在转发 `tools/list` 响应（JSON / SSE / gzip）时自动过滤被禁用工具，并在 `tools/call` 请求阶段直接拦截被禁用工具调用，返回 JSON-RPC 错误（`tool disabled by tenant policy`），不发往上游 MCP Server。
@@ -62,7 +62,7 @@ Runtime 镜像构建时写入双份自描述清单：
 - **容器内清单元数据**：`/opt/opengent/runtime.json`。
 
 控制面支持两种自动化登记路径：
-1. `POST /api/v1/platform/runtimes:register-from-image`（或 `ogctl platform runtimes register-from-image`）：拉取镜像 OCI Labels 或读取离线 `--manifest-file`，要求镜像引用必须固定为 `@sha256:<64 hex>` digest，自动生成或更新 `runtimes` 记录（`manifest_source` 为 `image_labels` / `manifest` / `bootstrap` / `manual`）。
+1. `POST /api/v1/runtimes:register-from-image`（或 `ogctl platform runtime register --from-image <ref@sha256> [--manifest-file]`）：拉取镜像 OCI Labels 或读取离线 `--manifest-file`，要求镜像引用必须固定为 `@sha256:<64 hex>` digest，自动生成或更新 `runtimes` 记录（`manifest_source` 为 `image_labels` / `manifest` / `bootstrap` / `manual`）。
 2. **平台登记策略（`platform_settings.runtime_registration`）**：
    - `auto_verify_on_register`：默认 `true`，登记后自动触发验证流水线。
    - `auto_promote`：默认 `manual`（可设为 `on_verified`），防止未经人工确认自动切换全平台默认 Runtime。

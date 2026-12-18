@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// 429 accounts sink behind non-sunk candidates (earliest-sunk first) so traffic rotates after cooldown instead of re-tripping vendor risk control.
-
 type sinking struct {
 	at time.Time
 	n  uint64

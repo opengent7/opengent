@@ -1,6 +1,5 @@
 //go:build integration
 
-// 真实二进制验证模型网关升级与回滚：由 scripts/verify-model-gateway-upgrade.sh 设 OPENGENT_TEST_MG_UPGRADE=1 运行（old/mid/preimg/new）。
 package mgupgrade
 
 import (
@@ -272,7 +271,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	step("3: new version with modelGateway unset: old data intact, /m/ 404 (\"404 page not found\"), /p/ 200 with one ledger event")
 
 	h.stopAll()
-	// 回滚窗口（step 4-7 将演练 goose down-to mid）：开启 legacy_aad_write 避免产生旧版无法解密的 AAD v1 密钥。
 	h.startServer("new", boolp(true), "OPENGENT_SECRETS__LEGACY_AAD_WRITE=true")
 	h.startGateway("new", boolp(true))
 	adminTok = a.login("admin@acme.test", "Admin-Pass-123456")
@@ -368,7 +366,6 @@ func TestModelGatewayUpgradeRollback(t *testing.T) {
 	}
 	checkData("rollback A")
 	h.stopAll()
-	// 回滚窗口（step 4-7 将演练 goose down-to mid）：开启 legacy_aad_write 避免产生旧版无法解密的 AAD v1 密钥。
 	h.startServer("new", boolp(true), "OPENGENT_SECRETS__LEGACY_AAD_WRITE=true")
 	h.startGateway("new", boolp(true))
 	if s, raw = call("/m/anthropic/v1/messages", mgBody); s != http.StatusOK || !strings.Contains(raw, "message_stop") {
@@ -493,7 +490,6 @@ func configureGateway(t *testing.T, a api, d sqlDB, tok, upstreamURL, name, key 
 		"plugin_key": "opengent", "name": name, "upstream_provider": "anthropic", "upstream_base_url": "https://upstream.example.com",
 	}, tok, "acme")
 	providerID = p.str("id")
-	// D-150: 创建账户前先将供应商地址改指向本机测试桩，确保账户凭据按真实测试地址完成目标绑定。
 	d.exec(`UPDATE model_gateway_providers SET upstream_base_url = $1 WHERE id = $2`, upstreamURL, providerID)
 	a.must(http.StatusCreated, http.MethodPost, "/model-gateway/providers/"+providerID+"/accounts",
 		map[string]any{"account_label": "primary", "auth_kind": "api_key", "api_key": key}, tok, "acme")

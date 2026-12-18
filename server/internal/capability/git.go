@@ -41,7 +41,6 @@ type GitSource struct {
 
 var ErrFetch = errors.New("git fetch failed")
 
-// 仅允许 HTTPS 并在建连时校验解析 IP（拒绝私网/回环/元数据），防 SSRF 与 DNS 重绑定。
 type Fetcher struct {
 	Timeout    time.Duration
 	allowLocal bool
@@ -81,7 +80,6 @@ func (f *quotaFilesystem) TempFile(dir, prefix string) (billy.File, error) {
 	return f.wrap(file, err)
 }
 
-// 子目录与原文件系统共享配额，防止 Chroot 重置容量限制。
 func (f *quotaFilesystem) Chroot(path string) (billy.Filesystem, error) {
 	fs, err := f.Filesystem.Chroot(path)
 	if err != nil {
@@ -137,8 +135,6 @@ func publicDialer() func(ctx context.Context, network, addr string) (net.Conn, e
 	return d.DialContext
 }
 
-// NewPublicHTTPClient returns an HTTPS-only HTTP client bound to publicDialer
-// with proxy disabled and cross-host redirects rejected (SSRF-safe for outbound registry/catalog calls).
 func NewPublicHTTPClient(timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 5 * time.Second
@@ -161,7 +157,6 @@ func NewPublicHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// 覆写 go-git 全局 https 传输（进程内仅本包使用 go-git）。
 func installHTTPS() {
 	installClient.Do(func() {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -197,8 +192,6 @@ func (f *Fetcher) Fetch(ctx context.Context, src GitSource, agent string) (Files
 	return f.fetch(ctx, src, agent, 0)
 }
 
-// Probe clones the repository once (shallow when no fixed commit requires full history)
-// and discovers all SKILL.md candidates under src.Path (or filtered by src.SkillID).
 func (f *Fetcher) Probe(ctx context.Context, src GitSource) ([]SkillCandidate, string, bool, error) {
 	if !f.allowLocal {
 		if _, err := ValidateGitURL(src.URL); err != nil {
@@ -233,15 +226,11 @@ func (f *Fetcher) Probe(ctx context.Context, src GitSource) ([]SkillCandidate, s
 	return candidates, commit, truncated, nil
 }
 
-// FetchedPath holds either the extracted files for one requested path or a per-path extraction error.
 type FetchedPath struct {
 	Files Files
 	Err   error
 }
 
-// FetchMulti clones the repository once at src (typically pinned to a commit from Probe)
-// and extracts the file sets for each requested directory path. Per-path extraction failures
-// are recorded in the returned map instead of aborting healthy sibling paths.
 func (f *Fetcher) FetchMulti(ctx context.Context, src GitSource, paths []string) (map[string]FetchedPath, string, error) {
 	if !f.allowLocal {
 		if _, err := ValidateGitURL(src.URL); err != nil {
@@ -313,7 +302,7 @@ func (f *Fetcher) fetch(ctx context.Context, src GitSource, agent string, hops i
 			if hops > 0 {
 				return nil, "", invalid("plugin %q points to another marketplace entry", src.Plugin)
 			}
-			next.Token = "" // 令牌只用于登记时指定的仓库
+			next.Token = ""
 			return f.fetch(ctx, *next, agent, hops+1)
 		}
 		dir = sub
@@ -387,14 +376,12 @@ func (f *Fetcher) clone(ctx context.Context, src GitSource) (*object.Tree, strin
 	var repo *git.Repository
 	switch {
 	case src.Commit != "":
-		// 先尝试浅克隆（命中 probe 刚解析的 HEAD 时秒级完成且无需全历史）；若远端分支已前移再共享同一 ctx 回退全量拉取。
 		if r, serr := cloneShallow(src.Ref); serr == nil {
 			if h, herr := headCommitHash(r); herr == nil && h.String() == src.Commit {
 				repo = r
 			}
 		}
 		if repo == nil {
-			// 远端不一定支持按 SHA 直接拉取，固定提交回退为拉取全部分支与标签。
 			opts.Tags = git.AllTags
 			repo, err = git.CloneContext(ctx, newStorage(), nil, opts)
 		}
@@ -509,7 +496,6 @@ func treeFiles(tree *object.Tree, dir string) (Files, error) {
 	return out, nil
 }
 
-// 指向外部仓库时最多跟随一次。
 func marketplaceEntry(tree *object.Tree, agent, name string) (*GitSource, string, error) {
 	candidates := []string{".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"}
 	if agent == "codex" {
@@ -575,7 +561,6 @@ func resolveSource(raw json.RawMessage) (*GitSource, string, error) {
 
 const maxSkillDiscoveryDepth = 6
 
-// discoverSkillsInTree lists SKILL.md candidates in a git tree, reading at most 64 KiB of each SKILL.md.
 func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCandidate, bool, error) {
 	want := strings.TrimSpace(skillID)
 	rawDirs := []string{}
@@ -650,8 +635,6 @@ func discoverSkillsInTree(tree *object.Tree, baseDir, skillID string) ([]SkillCa
 	return out, truncated, nil
 }
 
-// findSkillDir discovers a SKILL.md matching skillID up to depth 6 (skipping .git and node_modules),
-// matching Magpie's skill discovery semantics: frontmatter name takes priority over parent directory name.
 func findSkillDir(tree *object.Tree, skillID string) (string, error) {
 	want := strings.TrimSpace(skillID)
 	if want == "" {

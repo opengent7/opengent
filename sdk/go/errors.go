@@ -6,15 +6,11 @@ import (
 	"net/http"
 )
 
-// APIError 是平台 API 返回的错误。以 Code 判断错误类型（CodeXxx 常量），不要解析 Message。
 type APIError struct {
-	Status int
-	// Code 是错误码；可能是更新版本服务端新增的错误码。
-	Code string
-	// Message 是服务端按请求语言返回的错误说明，不用于程序判断。
-	Message string
-	Details map[string]any
-	// RequestID 用于关联服务端日志，优先取响应体，其次取 X-Request-Id。
+	Status    int
+	Code      string
+	Message   string
+	Details   map[string]any
 	RequestID string
 }
 

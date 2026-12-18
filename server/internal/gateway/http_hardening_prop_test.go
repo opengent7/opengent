@@ -38,12 +38,10 @@ func TestPropGatewayCredentialAndCookieScrubbing(t *testing.T) {
 		targetURL := "https://" + instID + ".env.example.com/app/" + g.AlphaNum(1, 8) + "?" + q.Encode()
 		in := httptest.NewRequest(method, targetURL, nil)
 
-		// Inject X-OpenGent-Authorization with random casing/token.
 		if g.Bool() {
 			in.Header.Set(AuthorizationHeader, "Bearer secret_"+g.AlphaNum(12, 24))
 		}
 
-		// Mix user cookies with case-varied og_gw / og_pv cookies.
 		var cookieParts []string
 		wantUserCookies := map[string]string{}
 		for range g.Int(0, 3) {
@@ -63,7 +61,6 @@ func TestPropGatewayCredentialAndCookieScrubbing(t *testing.T) {
 		cookieParts = proptest.Shuffle(g, cookieParts)
 		in.Header.Set("Cookie", strings.Join(cookieParts, "; "))
 
-		// Random Upgrade / Connection combinations.
 		upgradeMode := g.Int(0, 4)
 		switch upgradeMode {
 		case 1:
@@ -107,13 +104,11 @@ func TestPropGatewayCredentialAndCookieScrubbing(t *testing.T) {
 			}
 		}
 
-		// Check instanceProxy.rewrite.
 		inInst := in.Clone(context.WithValue(context.Background(), routeKey{}, Route{InstanceID: instID}))
 		outInst := inInst.Clone(context.Background())
 		ip.rewrite(&httputil.ProxyRequest{In: inInst, Out: outInst})
 		checkOut("instanceProxy", outInst)
 
-		// Check previewProxy.rewrite.
 		inPrev := in.Clone(context.WithValue(context.Background(), previewRouteKey{}, previewRoute{
 			Route: Route{InstanceID: instID}, port: port,
 		}))
@@ -130,7 +125,6 @@ func TestPropGatewayFailClosedSetCookieStripping(t *testing.T) {
 	proptest.Check(t, 300, func(t *testing.T, g *proptest.Gen) {
 		h := make(http.Header)
 
-		// Benign user cookies that MUST survive.
 		var benign []string
 		for range g.Int(0, 4) {
 			name := "app_" + strings.ToLower(g.AlphaNum(2, 8))
@@ -140,7 +134,6 @@ func TestPropGatewayFailClosedSetCookieStripping(t *testing.T) {
 			h.Add("Set-Cookie", hdr)
 		}
 
-		// Hostile gateway cookie overwrite attempts (valid + malformed/control-char fail-closed).
 		hostile := []string{
 			"og_gw=forged; Path=/; HttpOnly",
 			"OG_GW=forged; Path=/",
@@ -173,7 +166,6 @@ func TestPropGatewayFailClosedSetCookieStripping(t *testing.T) {
 					t.Fatalf("gateway cookie survived stripGatewayCookie: %q", v)
 				}
 			} else {
-				// Any surviving unparseable header must still have a valid visible-ASCII token name before '='.
 				pair, _, _ := strings.Cut(v, ";")
 				rawName, _, hasEq := strings.Cut(pair, "=")
 				trimmed := strings.TrimSpace(rawName)
@@ -224,7 +216,6 @@ func TestPropGatewaySingleHeaderCORSAllowlist(t *testing.T) {
 			)
 		}
 
-		// Test modifyResponse against upstream trying to widen CORS with multiple/wildcard headers.
 		req := httptest.NewRequest(http.MethodGet, "https://ins_1.env.example.com/api", nil)
 		if origin != "" {
 			req.Header.Set("Origin", origin)
@@ -273,7 +264,6 @@ func TestPropGatewaySingleHeaderCORSAllowlist(t *testing.T) {
 			}
 		}
 
-		// Test apiCORS middleware: NEVER returns Allow-Credentials, rejects disallowed preflights with 403.
 		apiHandler := apiCORS(allowed, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
 		}))
@@ -356,7 +346,6 @@ func TestPropPreviewSameOriginAndCookieAuthHardening(t *testing.T) {
 
 		blocked := previewCrossOriginForScheme(req, scheme)
 
-		// Compute oracle expectation.
 		var wantBlocked bool
 		if needsSameOrigin {
 			switch sfs {
@@ -373,7 +362,6 @@ func TestPropPreviewSameOriginAndCookieAuthHardening(t *testing.T) {
 				method, hasUpgrade, sfs, origin, host, scheme, blocked, wantBlocked)
 		}
 
-		// Verify og_gw cookie auth on instanceProxy strictly rejects state-changing methods and ANY Upgrade header.
 		key := []byte("0123456789abcdef0123456789abcdef")
 		instID := ids.New(ids.Instance)
 		now := time.Unix(1_700_000_000, 0)
@@ -391,7 +379,6 @@ func TestPropPreviewSameOriginAndCookieAuthHardening(t *testing.T) {
 			}
 		}
 
-		// Verify safeReturnTo rejects open-redirect smuggling payloads.
 		for _, bad := range []string{
 			"", "//evil.com", "/\\evil.com", "https://evil.com", "/a\tb", "/a\rb", "/a\nb",
 		} {

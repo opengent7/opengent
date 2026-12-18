@@ -294,20 +294,25 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 			t.Fatalf("run %d: migrated %d, want %d (%v)", i, n, want, err)
 		}
 	}
-	var secretID string
+	var secretID, boundDest string
+	var aadVersion int16
 	var value, legacyValue []byte
 	var legacyLast4 string
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT s.id, s.value_enc, p.api_key_enc, p.api_key_last4
+		return tx.QueryRow(ctx, `SELECT s.id, s.value_enc, s.bound_destination, s.aad_version, p.api_key_enc, p.api_key_last4
 			FROM model_providers p JOIN secrets s ON s.id = p.secret_id
 			WHERE p.id = $1 AND s.type = 'api_key' AND s.scope = 'tenant'`, providerID).
-			Scan(&secretID, &value, &legacyValue, &legacyLast4)
+			Scan(&secretID, &value, &boundDest, &aadVersion, &legacyValue, &legacyLast4)
 	}); err != nil {
 		t.Fatalf("provider must reference a tenant api_key secret: %v", err)
 	}
-	plain, err := box.Open(value, "secret:"+w.tenantA+":"+secretID)
+	purpose := "secret:" + w.tenantA + ":" + secretID
+	if aadVersion == 1 && boundDest != "" {
+		purpose += ":dest:" + boundDest
+	}
+	plain, err := box.Open(value, purpose)
 	if err != nil || string(plain) != "sk-legacy-abcd" {
-		t.Fatalf("migrated value: %q %v", plain, err)
+		t.Fatalf("migrated value: %q %v (aad=%d dest=%q)", plain, err, aadVersion, boundDest)
 	}
 	legacyPlain, err := box.Open(legacyValue, "model_provider:"+w.tenantA+":"+providerID)
 	if err != nil || string(legacyPlain) != "sk-legacy-abcd" || legacyLast4 != "abcd" {
@@ -328,7 +333,7 @@ func TestMigrateLegacyProviderKeys(t *testing.T) {
 	}
 
 	secretOnly := "sk-secret-only-ijkl"
-	secretOnlyEnc, err := box.Seal([]byte(secretOnly), "secret:"+w.tenantA+":"+secretID)
+	secretOnlyEnc, err := box.Seal([]byte(secretOnly), purpose)
 	if err != nil {
 		t.Fatal(err)
 	}

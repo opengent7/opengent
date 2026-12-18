@@ -41,7 +41,6 @@ func (s *TargetService) SetSandboxDrivers(drivers map[string]SandboxDriver) {
 	s.sandboxDrivers = drivers
 }
 
-// 严禁含 API Key（仅末 4 位）。
 type SandboxTargetView struct {
 	Driver                 string
 	Hosting                string
@@ -250,7 +249,6 @@ func syntheticSandboxConfig(tenantID string, in domain.SandboxTarget) (sqlc.Targ
 	}, nil
 }
 
-// CheckSandboxDriver 在不创建目标、不落库凭据且不预热模板的前提下执行一次实时连接与授权预检。
 func (s *TargetService) CheckSandboxDriver(ctx context.Context, cfg domain.SandboxTarget, apiKey string) (*provider.SandboxCheck, error) {
 	if strings.TrimSpace(apiKey) == "" || len(apiKey) > 4096 {
 		return nil, invalidArgument("credential.api_key", errors.New("api_key is required"))
@@ -335,7 +333,6 @@ func (s *TargetService) createSandboxConfig(ctx context.Context, q *sqlc.Queries
 	return nil
 }
 
-// e2b 的非零 session_cap 必须长于该窗口，否则实例启动即进入重启窗口。
 func (s *TargetService) SetSessionRestartWindow(d time.Duration) { s.sessionWindow = d }
 
 func (s *TargetService) validateSandboxInput(in *domain.SandboxTarget) error {
@@ -412,7 +409,6 @@ type precheckedSandboxUpdate struct {
 	raw     provider.SandboxCheck
 }
 
-// precheckSandboxUpdate 在进入写事务前采样沙箱配置快照；若仅修改选项且已存凭据，则在事务外经探测预算执行检查，避免持锁等待上游。
 func (s *TargetService) precheckSandboxUpdate(ctx context.Context, targetID string, in SandboxTargetUpdate) (*precheckedSandboxUpdate, error) {
 	var (
 		cfg      sqlc.TargetSandboxConfig
@@ -536,8 +532,6 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return false, err
 	}
-	// 进入写事务前已采样配置快照（并在需要时完成事务外探测）；锁定行后先在一切分支之前校验快照未漂移，
-	// 无论目标原本有无凭据，均防止并发修改端点/凭据时被旧请求回写覆盖或误清新凭据。
 	if prechecked != nil && !sandboxPrecheckMatches(prechecked.origCfg, cfg) {
 		return false, errs.New(errs.CodeConflict, "sandbox target changed while updating configuration; please retry")
 	}
@@ -715,7 +709,6 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 
 	prepareTemplate := false
 	if destChanged {
-		// 变更驱动、托管方式或上游端点时强制清空原凭据，防止通过替换 URL 将只写 API Key 发送到第三方端点。
 		if len(updated.CredentialEnc) > 0 || updated.KeyLast4 != "" || updated.Healthy || updated.CheckedAt.Valid {
 			if _, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
 				TenantID: sc.tenantID, TargetID: t.ID, CredentialEnc: nil, KeyLast4: "",
@@ -726,7 +719,6 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 			sbAudit["credential_cleared"] = true
 		}
 	} else if !maps.Equal(prevOpts, nextOpts) && len(updated.CredentialEnc) > 0 && s.box != nil && s.box.Configured() {
-		// 选项变更触发的探测已移出事务并纳入探测预算；提交时确认已完成预检且配置未并发变化。
 		if prechecked == nil || !prechecked.probed || !sandboxPrecheckMatches(prechecked.origCfg, cfg) {
 			return false, errs.New(errs.CodeConflict, "sandbox target changed while checking updated options; please retry")
 		}
@@ -850,7 +842,6 @@ func (s *TargetService) checkSandbox(ctx context.Context, cfg sqlc.TargetSandbox
 	return res
 }
 
-// 首次保存校验失败仍允许落库；替换健康 Key 时新 Key 须先通过校验（在事务外探测并在短事务内加行锁提交）。
 func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiKey string) (*SandboxCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -897,7 +888,6 @@ func (s *TargetService) SetSandboxCredential(ctx context.Context, targetID, apiK
 		if err != nil {
 			return err
 		}
-		// 保存驱动的原始结果（严格账号校验在读取时按当前设置判断，设置可以随时改回），healthy 按当前设置。
 		check, _ := json.Marshal(raw)
 		row, err := q.SetTargetSandboxCredential(ctx, sqlc.SetTargetSandboxCredentialParams{
 			TenantID: sc.tenantID, TargetID: targetID, CredentialEnc: enc, KeyLast4: secret.Last4(apiKey), CheckResult: check,
@@ -988,7 +978,6 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 			SandboxUrl: cfg.SandboxUrl, PlatformEntry: cfg.PlatformEntry, Options: cfg.Options, Settings: cfg.Settings,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			// 探测期间凭据已被并发轮换、清空或配置已变更：绝不覆写新结果，记审计后返回当前状态。
 			cur, curErr := sandboxTarget(ctx, q, sc.tenantID, targetID, false)
 			if curErr != nil {
 				return curErr
@@ -1177,8 +1166,6 @@ func (s *TargetService) hasOfferedTemplatePreparer(offering domain.SandboxDriver
 	return false
 }
 
-// PrepareDefaultRuntimeTemplates 在 Runtime 版本成为平台默认版本且部署显式开启 lifecycle.prewarm_sandbox_templates 时，
-// 异步预热活跃租户就绪沙箱目标的默认规格模板（遵循 D-151：仅预热模板，绝不预建成员实例）。
 func (s *TargetService) PrepareDefaultRuntimeTemplates(ctx context.Context, rv sqlc.RuntimeVersion) {
 	if !s.canPrepareDefaultRuntime(rv) {
 		return
@@ -1236,7 +1223,6 @@ loop:
 	return count
 }
 
-// 仅加载随机公平抽样后的 (tenantID, targetID) 标识，不提前缓存凭据密文或目标配置；每个 worker 获取并发槽后实时复验状态再解密。
 func (s *TargetService) loadDefaultRuntimePrepareTargets(ctx context.Context, rv sqlc.RuntimeVersion) []sandboxPrewarmTarget {
 	var (
 		offering        domain.SandboxDriverSettings
@@ -1311,7 +1297,6 @@ func (s *TargetService) loadDefaultRuntimePrepareTargets(ctx context.Context, rv
 	if len(activeTenants) == 0 {
 		return nil
 	}
-	// 随机打乱租户与目标顺序后按轮询收集，避免按字典序固定截断导致尾部租户长期饥饿。
 	rand.Shuffle(len(activeTenants), func(i, j int) { activeTenants[i], activeTenants[j] = activeTenants[j], activeTenants[i] }) //nolint:gosec // 非安全场景，仅用于公平抽样避免租户饥饿
 	total := 0
 	for _, tenantID := range activeTenants {
@@ -1501,7 +1486,6 @@ func (s *TargetService) log() *slog.Logger {
 	return slog.Default()
 }
 
-// 每次平台调用前实时解密读取 API Key，不缓存明文。
 func (s *TargetService) SandboxTarget(ctx context.Context, tenantID, targetID string) (sandbox.Target, error) {
 	var cfg sqlc.TargetSandboxConfig
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

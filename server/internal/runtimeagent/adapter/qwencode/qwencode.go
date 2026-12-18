@@ -4,7 +4,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// 与 runtime/bin/qwen 及预置 agent_definitions 一致。
 const (
 	Key          = "qwen-code"
 	InstanceID   = "qwen-code"
@@ -26,7 +25,6 @@ func Configure(a adapter.ACPAgent, p adapter.ModelProvider) adapter.ACPOutput {
 		baseURL = defaultBaseURL
 	}
 	env := map[string]string{EnvBaseURL: baseURL, EnvAPIKey: p.APIKey}
-	// Qwen Code 仅支持 OPENAI_MODEL 单模型，customModels 须写其 ACP 内部 ID 而非供应商模型名。
 	models := []string{}
 	if len(p.Models) > 0 && p.Models[0].Slug != "" {
 		env[EnvModel] = p.Models[0].Slug
@@ -63,7 +61,6 @@ func Configure(a adapter.ACPAgent, p adapter.ModelProvider) adapter.ACPOutput {
 	}
 }
 
-// Qwen Code 0.26.3 ACP 强制格式 "$runtime|<auth>|<model>(<auth>)"，不符会拒建会话（升级须复核）。
 func acpModelID(model string) string {
 	return "$runtime|" + defaultAuthMethodID + "|" + model + "(" + defaultAuthMethodID + ")"
 }

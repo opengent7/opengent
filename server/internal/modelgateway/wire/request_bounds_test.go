@@ -269,21 +269,18 @@ func TestPooledDecodersSafeAfterErrorsAndConcurrentUse(t *testing.T) {
 			validComp := compress(enc, validPayload)
 			bombComp := compress(enc, bytes.Repeat([]byte("a"), 4096))
 
-			// 1. Corrupt stream returns 400.
 			rBad := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader([]byte("not-compressed-data")))
 			rBad.Header.Set("Content-Encoding", enc)
 			if _, status, err := ReadRequestBody(httptest.NewRecorder(), rBad, Limits{Body: 1024}); err == nil || status != http.StatusBadRequest {
 				t.Fatalf("corrupt %s: status=%d err=%v", enc, status, err)
 			}
 
-			// 2. Oversized bomb returns 413.
 			rBomb := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(bombComp))
 			rBomb.Header.Set("Content-Encoding", enc)
 			if _, status, err := ReadRequestBody(httptest.NewRecorder(), rBomb, Limits{Body: 512}); err == nil || status != http.StatusRequestEntityTooLarge {
 				t.Fatalf("bomb %s: status=%d err=%v", enc, status, err)
 			}
 
-			// 3. Subsequent valid stream succeeds cleanly from the same pool.
 			for range 8 {
 				rOK := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(validComp))
 				rOK.Header.Set("Content-Encoding", enc)

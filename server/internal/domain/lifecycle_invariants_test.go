@@ -6,10 +6,6 @@ import (
 	"testing"
 )
 
-// TestLifecycleStateGraphInvariants performs an exhaustive graph verification
-// (forward BFS, reverse BFS, absorbing-state uniqueness, transitional exit
-// liveness, and full CheckAction/CanTransition/CountsAsRunning consistency)
-// over all 19 InstanceState values.
 func TestLifecycleStateGraphInvariants(t *testing.T) {
 	t.Parallel()
 
@@ -26,7 +22,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		stateSet[s] = struct{}{}
 	}
 
-	// Build adjacency and reverse-adjacency lists directly from CanTransition.
 	adj := make(map[InstanceState][]InstanceState, len(AllInstanceStates))
 	rev := make(map[InstanceState][]InstanceState, len(AllInstanceStates))
 	totalEdges := 0
@@ -43,7 +38,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Ensure internal transition table contains no unlisted states.
 	for from, targets := range instanceTransitions {
 		if _, ok := stateSet[from]; !ok {
 			t.Fatalf("instanceTransitions contains unlisted source state %q", from)
@@ -55,7 +49,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Invariant 1: Every one of the 19 states is reachable from StatePending (forward BFS).
 	fwdDist := bfsDistances(StatePending, adj)
 	for _, s := range AllInstanceStates {
 		if _, ok := fwdDist[s]; !ok {
@@ -63,7 +56,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Invariant 2: Every non-terminal state can reach StatePurged (reverse BFS — zero non-terminal traps/deadlocks).
 	revDist := bfsDistances(StatePurged, rev)
 	for _, s := range AllInstanceStates {
 		if _, ok := revDist[s]; !ok {
@@ -71,7 +63,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Invariant 3: StatePurged is the unique absorbing state (out-degree 0, every action rejected).
 	for _, s := range AllInstanceStates {
 		outDeg := len(adj[s])
 		if s == StatePurged {
@@ -96,7 +87,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Invariant 4: Every transitional state can exit to a non-transitional state (no transitional-only trap).
 	for _, s := range AllInstanceStates {
 		if !s.IsTransitional() {
 			continue
@@ -106,7 +96,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Invariant 5: Exhaustive CanTransition / CanTransitionOnCancel / CheckAction / CountsAsRunning consistency.
 	expectedActionTargets := map[InstanceAction]func(InstanceState) []InstanceState{
 		ActionStart:     func(InstanceState) []InstanceState { return []InstanceState{StateStarting} },
 		ActionHibernate: func(InstanceState) []InstanceState { return []InstanceState{StateHibernating} },
@@ -140,7 +129,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 
 	checkedActionTuples := 0
 	for _, s := range AllInstanceStates {
-		// Counting invariants.
 		if s.CountsAsRunning() && !s.CountsAsInstance() {
 			t.Fatalf("state %q has CountsAsRunning=true but CountsAsInstance=false", s)
 		}
@@ -153,19 +141,16 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 			adminErr := CheckAction(s, action, true)
 			checkedActionTuples += 2
 
-			// Privilege monotonicity: if a member is allowed, an admin must also be allowed.
 			if memberErr == nil && adminErr != nil {
 				t.Fatalf("privilege inversion on (%s, %s): member=nil, admin=%v", s, action, adminErr)
 			}
 
-			// Transitional states reject all non-pin/non-connect actions with ErrOperationInProgress.
 			if s.IsTransitional() && action != ActionPin && action != ActionUnpin && action != ActionConnect {
 				if !errors.Is(memberErr, ErrOperationInProgress) || !errors.Is(adminErr, ErrOperationInProgress) {
 					t.Fatalf("transitional state %q action %q: member=%v admin=%v, want ErrOperationInProgress", s, action, memberErr, adminErr)
 				}
 			}
 
-			// Connect semantics align with running/waking/stopped states.
 			if action == ActionConnect {
 				switch s {
 				case StateRunning:
@@ -187,12 +172,10 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 				}
 			}
 
-			// Transfer is strictly forbidden while counting as running (protects live sessions).
 			if action == ActionTransfer && s.CountsAsRunning() && (memberErr == nil || adminErr == nil) {
 				t.Fatalf("ActionTransfer must be rejected on running-counted state %q", s)
 			}
 
-			// Every permitted state-changing action must correspond to valid CanTransition edge(s).
 			if targetFn, ok := expectedActionTargets[action]; ok && (memberErr == nil || adminErr == nil) {
 				for _, target := range targetFn(s) {
 					if !CanTransition(s, target) {
@@ -203,8 +186,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Cancel transition invariants: every CanTransitionOnCancel edge exits a transitional state
-	// to a stable, non-running, non-purged state.
 	cancelEdges := 0
 	for _, from := range AllInstanceStates {
 		for _, to := range AllInstanceStates {
@@ -221,8 +202,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Abort transition invariants: every CanTransitionOnAbort edge exits a transitional state
-	// reachable from running back to running, and never opens a path out of StatePurged.
 	for _, from := range AllInstanceStates {
 		for _, to := range AllInstanceStates {
 			if !CanTransitionOnAbort(from, to) {
@@ -237,7 +216,6 @@ func TestLifecycleStateGraphInvariants(t *testing.T) {
 		}
 	}
 
-	// Verify RunningStates() and CountedStates() match predicate evaluations over AllInstanceStates.
 	runningSet := RunningStates()
 	countedSet := CountedStates()
 	for _, s := range AllInstanceStates {

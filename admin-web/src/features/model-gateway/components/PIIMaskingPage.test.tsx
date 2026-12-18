@@ -81,17 +81,14 @@ describe("PIIMaskingPage", () => {
   it("loads tenant PII config, adds a custom term, runs live dry-test, and saves", async () => {
     renderPage();
 
-    // Existing custom & allowlist terms render.
     expect(await screen.findByText("ProjectOmega")).toBeInTheDocument();
     expect(screen.getByText("safe@example.com")).toBeInTheDocument();
 
-    // Add a new custom term.
     const customInput = screen.getByPlaceholderText(/输入词条|Enter a literal term/);
     fireEvent.change(customInput, { target: { value: "SecretPhoenix" } });
     fireEvent.keyDown(customInput, { key: "Enter" });
     expect(screen.getByText("SecretPhoenix")).toBeInTheDocument();
 
-    // Run live Try-It dry run with the unsaved custom term included.
     const sampleInput = screen.getByPlaceholderText(/alice@example.com/);
     fireEvent.change(sampleInput, {
       target: { value: "Reach alice@example.com about SecretPhoenix" },
@@ -107,12 +104,10 @@ describe("PIIMaskingPage", () => {
       "SecretPhoenix",
     ]);
     expect(await screen.findByText(/__OG_PII_CUSTOM_abcdef123456__/)).toBeInTheDocument();
-    // categories_hit keys from the backend are rendered as localized labels, not raw enum keys.
     expect(screen.queryByText("emails")).not.toBeInTheDocument();
     expect(screen.queryByText("custom_terms")).not.toBeInTheDocument();
     expect(screen.getByText(/^(自定义脱敏词|Custom terms)$/)).toBeInTheDocument();
 
-    // Save updated PII configuration.
     const saveBtn = screen.getByRole("button", { name: /保存|Save/ });
     fireEvent.click(saveBtn);
     await waitFor(() => {

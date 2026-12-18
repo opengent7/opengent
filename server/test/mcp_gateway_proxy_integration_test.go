@@ -291,7 +291,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, projMcpResp, http.StatusCreated, "")
 	projMcpID := projMcpResp.str("id")
 
-	// H2: 项目管理员不能用 Gateway MCP 绕过租户出网审批；需先由租户管理员放行目标域名。
 	expect(t, c.do(http.MethodPost, "/mcp-proxy/servers", map[string]any{
 		"scope": "project", "project_id": w.p2, "name": "p2-gw-unapproved",
 		"remote": map[string]any{
@@ -302,7 +301,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		"domain": "mcp.example.com", "ports": []int{443}, "action": "allow", "description": "allow mcp gateway for p2",
 	}, bearer(w.adminA), hA), http.StatusCreated, "")
 
-	// H1: 普通成员/项目管理员不可发现租户级 Gateway MCP 专用密钥，也不能跨模式复用或借不同 origin 窃取。
 	expect(t, c.do(http.MethodGet, "/secrets/"+secID, nil, bearer(w.memberA), hA), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "direct-steal-gw-secret", "kind": "remote",
@@ -349,7 +347,6 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 	expect(t, instResp, http.StatusAccepted, "")
 	instID := instOf(instResp)["id"].(string)
 	lp.waitState(t, instID, "running")
-	// H1: 实例禁止绑定 Gateway MCP 专用密钥。
 	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secret-bindings", map[string]any{"secret_ids": []string{secID}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	expect(t, c.do(http.MethodPut, "/instances/"+instID+"/secret-bindings", map[string]any{"secret_ids": []string{projSecResp.str("id")}}, bearer(w.memberA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
@@ -844,7 +841,6 @@ func TestMCPCapabilityRestartRequiredLifecycle(t *testing.T) {
 	}, bearer(w.adminA), h)
 	expect(t, legacySec, http.StatusCreated, "")
 	legacySecID := legacySec.str("id")
-	// H1: 已升级为 gateway 的 secID 不允许再被直连 MCP 引用。
 	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "legacy-direct-mcp-forbidden", "kind": "remote", "mode": "default",
 		"remote": map[string]any{
@@ -1340,7 +1336,6 @@ func TestMCPCapabilityAutoRestartConditionalDrain(t *testing.T) {
 	eventually(t, "deferred commit rollback releases drain gate", func() bool {
 		return f.rt.pushes.Load() > beforeRollbackPush && f.rt.undrains.Load() > beforeRollbackUndrains && !f.rt.draining.Load()
 	})
-	// 切回忙碌后再移除延迟约束触发器，确保 River 对失败任务的重试不会在校验前自动重启实例。
 	f.rt.activity.Store(&busy)
 	dropDeferredTrigger()
 	if err := lp.built.DB.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {

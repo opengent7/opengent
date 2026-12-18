@@ -15,7 +15,10 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND user_id = sqlc.arg('user_id') AND id
 
 -- name: CompleteHTTPIdempotency :execrows
 UPDATE http_idempotency_records
-SET status = 'completed', response_ciphertext = sqlc.arg('response_ciphertext'), updated_at = now()
+SET status = 'completed',
+    response_ciphertext = sqlc.arg('response_ciphertext'),
+    authorization_fingerprint = COALESCE(NULLIF(sqlc.arg('authorization_fingerprint')::text, ''), authorization_fingerprint),
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND user_id = sqlc.arg('user_id')
   AND idempotency_key = sqlc.arg('idempotency_key') AND request_fingerprint = sqlc.arg('request_fingerprint')
   AND status = 'pending';

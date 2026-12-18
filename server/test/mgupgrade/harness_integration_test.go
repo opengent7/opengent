@@ -88,7 +88,6 @@ func (h *harness) baseEnv() []string {
 	return env
 }
 
-// modelGateway 为 nil 时不设置该环境变量（旧版本不认识）。
 func (h *harness) startServer(version string, modelGateway *bool, extraEnv ...string) {
 	h.t.Helper()
 	env := append(h.baseEnv(),

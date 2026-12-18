@@ -9,9 +9,6 @@ import { PENDING_COUNT_STALE_MS } from "~/features/dashboard/api";
 import { platformOverviewQuery } from "~/features/platform/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
-/**
- * 统一读取租户侧待审批计数，供侧边栏角标、SectionTabs 角标与仪表盘待办卡片共享同一缓存。
- */
 export function useTenantPendingCounts(access: TenantAccess | null) {
   const tenant = access?.tenant.slug ?? "";
   const deletingRestricted = Boolean(
@@ -68,9 +65,6 @@ export function useTenantPendingCounts(access: TenantAccess | null) {
   };
 }
 
-/**
- * 复用平台概览聚合查询（30s 刷新且不触发跨租户列表审计），供平台侧边栏与 SectionTabs 展示注册待审角标。
- */
 export function usePlatformPendingCounts(enabled: boolean) {
   const { timeZone } = useTimeZoneFormats();
   const overview = useQuery({

@@ -76,9 +76,7 @@ export function EmailDomainsCard({ tenantId, tenantSlug }: EmailDomainsCardProps
                   try {
                     await mutations.add.mutateAsync(trimmedDomain);
                     setDomain("");
-                  } catch {
-                    /* Mutation displays the API error. */
-                  }
+                  } catch {}
                 }}
               >
                 {t("common:actions.add")}

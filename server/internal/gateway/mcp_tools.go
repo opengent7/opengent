@@ -27,7 +27,6 @@ const (
 	mcpDisabledToolRPCReason = "tool disabled by tenant policy"
 )
 
-// MCPToolSummary is read-only metadata returned by POST /mcp-servers/{id}:test (D-133 #1).
 type MCPToolSummary struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -135,7 +134,6 @@ func (p *CredentialProxy) probeMCPStreamableTools(ctx context.Context, client *h
 		applyMCPUpstreamHeaders(req.Header, up.Headers)
 		return client.Do(req)
 	}
-	// Best-effort initialized notification; some servers require it before tools/list.
 	if initResp, err := send(mcpProbeInitializedBody); err == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(initResp.Body, 4<<10))
 		_ = initResp.Body.Close()
@@ -164,13 +162,10 @@ func (p *CredentialProxy) probeMCPStreamableTools(ctx context.Context, client *h
 	return nil, false
 }
 
-// probeMCPSSETools attempts read-only tools/list discovery over a legacy SSE MCP connection.
-// Any failure or timeout returns nil tools without failing the connectivity check.
 func (p *CredentialProxy) probeMCPSSETools(ctx context.Context, client *http.Client, up MCPUpstream, sseBody io.Reader) ([]MCPToolSummary, bool) {
 	subCtx, cancel := context.WithTimeout(ctx, mcpSSEProbeToolsTimeout)
 	defer cancel()
 
-	// Read SSE stream on a helper goroutine so context cancellation never hangs.
 	type sseEvt struct {
 		event string
 		data  string
@@ -275,9 +270,6 @@ func (p *CredentialProxy) probeMCPSSETools(ctx context.Context, client *http.Cli
 	}
 }
 
-// inspectMCPRequestBody strictly parses JSON-RPC 2.0 single or batch requests when disabled_tools is active.
-// It rejects malformed JSON, trailing data, duplicate keys, or case-folded variants of method/params/name/id
-// so case-sensitive upstream MCP servers cannot be bypassed via Go's case-insensitive encoding/json struct matching.
 func inspectMCPRequestBody(body []byte, disabled []string) (blocked bool, blockedID json.RawMessage, isToolsList bool, invalid bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -353,10 +345,6 @@ func inspectMCPRequestBody(body []byte, disabled []string) (blocked bool, blocke
 	return checkOne(trimmed)
 }
 
-// parseStrictJSONObject decodes a single top-level JSON object while rejecting:
-// - trailing bytes after the object,
-// - duplicate keys (exact or case-folded for JSON-RPC control keys),
-// - non-lowercase case variants of JSON-RPC control keys (method, params, name, id).
 func parseStrictJSONObject(raw []byte) (map[string]json.RawMessage, bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
@@ -487,9 +475,6 @@ func filterMCPToolsListJSON(body []byte, disabled []string) ([]byte, bool) {
 
 var errMCPSSEEventTooLarge = errors.New("mcp sse event exceeds filter limit")
 
-// sseToolsListFilter wraps an MCP SSE response stream, framing complete WHATWG SSE events
-// (supporting \r\n, \n, and standalone \r line endings as well as multi-line data: blocks)
-// and filtering disabled tools out of any tools/list JSON-RPC payload.
 type sseToolsListFilter struct {
 	src        io.ReadCloser
 	br         *bufio.Reader
@@ -544,7 +529,6 @@ func (f *sseToolsListFilter) Read(p []byte) (int, error) {
 	return f.pending.Read(p)
 }
 
-// readSSELine reads one SSE line terminated by \r\n, \n, or standalone \r, bounded by mcpToolsFilterMaxBytes.
 func (f *sseToolsListFilter) readSSELine() (line []byte, eol []byte, err error) {
 	var buf []byte
 	for {

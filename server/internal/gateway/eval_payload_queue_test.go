@@ -93,7 +93,6 @@ func TestAsyncEvalPayloadQueueDetachedContextAndGracefulDrain(t *testing.T) {
 		WriteTimeout: 2 * time.Second,
 	})
 
-	// Simulate an HTTP client that already disconnected right after response EOF.
 	reqCtx, cancelReq := context.WithCancel(context.Background())
 	cancelReq()
 
@@ -116,7 +115,6 @@ func TestAsyncEvalPayloadQueueDetachedContextAndGracefulDrain(t *testing.T) {
 		closeDone <- q.Close(drainCtx)
 	}()
 
-	// Close must wait for the in-flight item to finish draining.
 	select {
 	case err := <-closeDone:
 		t.Fatalf("Close returned early before drain finished: %v", err)
@@ -189,13 +187,11 @@ func TestAsyncEvalPayloadQueueBackpressureItemAndByteCaps(t *testing.T) {
 			Workers:  1,
 		})
 
-		// Event 1 occupies the sole worker.
 		if !q.Enqueue(sampleEvalPayloadEvent("req_1", "body-1", "resp-1")) {
 			t.Fatal("req_1 should enqueue")
 		}
 		<-workerBusy
 
-		// Events 2 and 3 fill the 2-slot buffer.
 		if !q.Enqueue(sampleEvalPayloadEvent("req_2", "body-2", "resp-2")) {
 			t.Fatal("req_2 should enqueue")
 		}
@@ -206,7 +202,6 @@ func TestAsyncEvalPayloadQueueBackpressureItemAndByteCaps(t *testing.T) {
 			t.Fatalf("queue_depth = %v, want 2", v)
 		}
 
-		// Event 4 must drop immediately (fail-closed, never block inference) and never log body plaintext.
 		if q.Enqueue(sampleEvalPayloadEvent("req_4", "SUPER_SECRET_BODY_DO_NOT_LOG", "RESP_SECRET_DO_NOT_LOG")) {
 			t.Fatal("req_4 should have been dropped because queue is full")
 		}
@@ -246,21 +241,17 @@ func TestAsyncEvalPayloadQueueBackpressureItemAndByteCaps(t *testing.T) {
 			Workers:  1,
 		})
 
-		// Event 1 occupies worker (10 bytes, immediately dequeued).
 		if !q.Enqueue(sampleEvalPayloadEvent("req_b1", "12345", "67890")) {
 			t.Fatal("req_b1 should enqueue")
 		}
 		<-workerBusy
 
-		// Event 2 buffers 20 bytes (<= 32).
 		if !q.Enqueue(sampleEvalPayloadEvent("req_b2", "1234567890", "1234567890")) {
 			t.Fatal("req_b2 should enqueue")
 		}
-		// Event 3 adds 20 bytes -> 40 > 32, must drop even though item count (1) < capacity (10).
 		if q.Enqueue(sampleEvalPayloadEvent("req_b3", "1234567890", "1234567890")) {
 			t.Fatal("req_b3 should drop due to MaxBytes cap")
 		}
-		// Event 4 adds 12 bytes -> 32 <= 32, fits!
 		if !q.Enqueue(sampleEvalPayloadEvent("req_b4", "123456", "789012")) {
 			t.Fatal("req_b4 should fit within exact MaxBytes cap")
 		}
@@ -284,7 +275,6 @@ func TestAsyncEvalPayloadQueueEpochFencingAndVirtualKeyExclusion(t *testing.T) {
 	q := NewAsyncEvalPayloadQueue(AsyncEvalPayloadQueueOptions{
 		Sink: funcEvalPayloadSink(func(_ context.Context, ev EvalTrialPayloadEvent) (bool, error) {
 			sinkCalls.Add(1)
-			// Simulate D-142/D-144 epoch fence: suite capture was turned off while queued.
 			if ev.SuiteCaptureEpoch == 1 {
 				return false, nil
 			}
@@ -295,7 +285,6 @@ func TestAsyncEvalPayloadQueueEpochFencingAndVirtualKeyExclusion(t *testing.T) {
 		Workers:  1,
 	})
 
-	// Virtual key caller MUST be rejected before touching queue or spawning workers.
 	vkEv := sampleEvalPayloadEvent("req_vk", "prompt", "resp")
 	vkEv.CallerKind = domain.LLMCallerVirtualKey
 	if q.Enqueue(vkEv) {
@@ -305,7 +294,6 @@ func TestAsyncEvalPayloadQueueEpochFencingAndVirtualKeyExclusion(t *testing.T) {
 		t.Fatalf("sink called %d times for virtual key", sinkCalls.Load())
 	}
 
-	// Enqueue one stale-epoch event (fenced) and one current-epoch event (persisted).
 	stale := sampleEvalPayloadEvent("req_stale", "prompt", "resp")
 	stale.SuiteCaptureEpoch = 1
 	fresh := sampleEvalPayloadEvent("req_fresh", "prompt", "resp")
@@ -332,7 +320,6 @@ func TestAsyncEvalPayloadQueueEpochFencingAndVirtualKeyExclusion(t *testing.T) {
 func TestAsyncEvalPayloadQueueCloseTimeoutAndLazyStart(t *testing.T) {
 	t.Parallel()
 
-	// Unused queue closes immediately with zero workers started.
 	unused := NewAsyncEvalPayloadQueue(AsyncEvalPayloadQueueOptions{
 		Sink: funcEvalPayloadSink(func(context.Context, EvalTrialPayloadEvent) (bool, error) {
 			t.Error("unused queue sink should not be called")
@@ -346,7 +333,6 @@ func TestAsyncEvalPayloadQueueCloseTimeoutAndLazyStart(t *testing.T) {
 		t.Fatal("Enqueue after Close must return false")
 	}
 
-	// Active worker blocked on slow sink: Close(shortCtx) must cancel worker ctx and return DeadlineExceeded.
 	inSink := make(chan struct{})
 	sinkCanceled := make(chan struct{})
 	var sinkCalls atomic.Int64
@@ -371,7 +357,6 @@ func TestAsyncEvalPayloadQueueCloseTimeoutAndLazyStart(t *testing.T) {
 		t.Fatal("req_slow_1 should enqueue")
 	}
 	<-inSink
-	// Buffer 2 more events behind the stuck worker.
 	if !q.Enqueue(sampleEvalPayloadEvent("req_slow_2", "a", "b")) || !q.Enqueue(sampleEvalPayloadEvent("req_slow_3", "a", "b")) {
 		t.Fatal("buffered events should enqueue")
 	}
@@ -387,7 +372,6 @@ func TestAsyncEvalPayloadQueueCloseTimeoutAndLazyStart(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Close timeout did not cancel in-flight worker context")
 	}
-	// Wait for worker teardown via second idempotent Close call.
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer waitCancel()
 	if err := q.Close(waitCtx); err != nil {
@@ -442,7 +426,6 @@ func TestAsyncEvalPayloadQueueConcurrentRaceAndErrorNoBodyLeak(t *testing.T) {
 		}(g)
 	}
 
-	// Close mid-stream to exercise Enqueue vs Close synchronization under -race.
 	time.Sleep(2 * time.Millisecond)
 	closeErr := q.Close(context.Background())
 	producers.Wait()
@@ -471,7 +454,6 @@ func TestModelGatewayAsyncEvalCaptureNonBlockingAndPreservesEpochs(t *testing.T)
 		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"reply with sk-ant-secret1234567890"}],"usage":{"input_tokens":5,"output_tokens":3}}`)
 	})
 
-	// Configure D-129/D-144 3-level capture epochs on route + ephemeral eval lease.
 	e.proxy.ModelGateway.Routes = evalCaptureRouteWrapper{
 		ModelRouteResolver: e.proxy.ModelGateway.Routes,
 		d129: domain.EffectiveModelGatewayD129{
@@ -515,7 +497,6 @@ func TestModelGatewayAsyncEvalCaptureNonBlockingAndPreservesEpochs(t *testing.T)
 	})
 	e.proxy.ModelGateway.EvalPayloads = q
 
-	// Send /m/ request: HTTP response MUST finish while the async DB sink is STILL blocked!
 	reqBody := `{"model":"claude-slug","max_tokens":16,"messages":[{"role":"user","content":"prompt with sk-proj-secret1234567890"}]}`
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		e.srv.URL+"/m/anthropic/v1/messages", strings.NewReader(reqBody))
@@ -533,7 +514,6 @@ func TestModelGatewayAsyncEvalCaptureNonBlockingAndPreservesEpochs(t *testing.T)
 		t.Fatalf("status = %d, want 200; body=%s", resp.StatusCode, string(body))
 	}
 
-	// Wait until worker is inside the blocked sink — proves response returned BEFORE DB persistence completed!
 	select {
 	case <-sinkStarted:
 	case <-time.After(2 * time.Second):

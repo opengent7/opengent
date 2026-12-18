@@ -28,8 +28,7 @@ const (
 	defaultSACAFile    = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
 )
 
-// egressKubernetes 使用标准库直连集群内 Kubernetes REST/Watch API，避免仅因读取 1 个 Service 与 watch 1 个 ConfigMap
-// 引入整套 k8s.io/client-go 导致 opengent-egress 二进制膨胀 ~45 MB（镜像双份 ~90 MB）。
+// external: Using net/http directly against the Kubernetes REST/Watch API avoids pulling k8s.io/client-go (~45 MB binary bloat).
 type egressKubernetes struct {
 	baseURL   string
 	tokenFile string
@@ -120,7 +119,6 @@ type k8sWatchEvent struct {
 	Object json.RawMessage `json:"object"`
 }
 
-// Service 与 DaemonSet 同 Helm release 创建，启动初期 ClusterIP 可能尚未分配，需重试。
 func (k *egressKubernetes) serviceIP(ctx context.Context, ref string, logger *slog.Logger) (netip.Addr, error) {
 	ns, name, err := splitRef(ref)
 	if err != nil {

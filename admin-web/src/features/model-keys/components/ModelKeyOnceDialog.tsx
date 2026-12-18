@@ -77,7 +77,6 @@ function CopyField({ label, value, help, secret = false }: CopyFieldProps) {
   );
 }
 
-/** 只显示一次的模型 API Key 与推理入口地址；关闭后调用方丢弃令牌（不进入 Query 缓存）。 */
 export function ModelKeyOnceDialog({ token, endpoints, onClose }: ModelKeyOnceDialogProps) {
   const { t } = useTranslation(["modelKeys", "common"]);
   const [dismissed, setDismissed] = useState(false);

@@ -1,4 +1,3 @@
-// Privacy invariant: per-tenant HMAC keys and request maps stay in bounded memory only; never log, persist, or audit original PII or masking counts.
 package pii
 
 import (
@@ -59,7 +58,6 @@ func (r *Registry) NewSession(tenantID string) *Session {
 	return &Session{key: r.Key(tenantID)}
 }
 
-// AuditRecord 是 D-129 开启 pii_audit_records 时生成的脱敏对照元数据（严禁包含 SECRET 类或未掩码原文）。
 type AuditRecord struct {
 	Category       string `json:"category"`
 	Placeholder    string `json:"placeholder"`
@@ -67,7 +65,6 @@ type AuditRecord struct {
 	Count          int    `json:"count"`
 }
 
-// Callers must defer Session.Clear() to wipe plaintext PII from memory.
 type Session struct {
 	key    [32]byte
 	orig   map[string]string
@@ -111,14 +108,12 @@ func (s *Session) placeholder(kind, value string) string {
 			s.kinds[token] = kind
 			s.counts[token] = 1
 		}
-		// 达到会话映射上限时仍返回占位符（fail-closed 脱敏），仅停止记录原文以避免内存无界增长。
 	} else {
 		s.counts[token]++
 	}
 	return token
 }
 
-// AuditRecords 返回本次会话的 PII 脱敏对照元数据（严格排除 SECRET 类别，且原文经过掩码处理）。
 func (s *Session) AuditRecords() []AuditRecord {
 	if s == nil || len(s.orig) == 0 {
 		return nil

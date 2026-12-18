@@ -572,7 +572,6 @@ func (c *swapPodBeforeDeleteClient) Delete(ctx context.Context, obj client.Objec
 		c.once = true
 		c.onDeletePod(ctx)
 	}
-	// fakeClient 不校验 Preconditions.UID，此处补齐。
 	delOpts := &client.DeleteOptions{}
 	delOpts.ApplyOptions(opts)
 	if pod, ok := obj.(*corev1.Pod); ok && delOpts.Preconditions != nil && delOpts.Preconditions.UID != nil {
@@ -858,7 +857,6 @@ func TestFindDirectAndWaitStoppedUseGetInsteadOfClusterList(t *testing.T) {
 		t.Fatalf("expected direct O(1) Get calls for FindDirect/WaitStopped/WaitGone, got %d", gotGets)
 	}
 
-	// Cold Cluster with warm informer cache resolves key from cache and performs 0 API LISTs.
 	spec2 := ensureSpec("", false)
 	spec2.AttemptID = "op_cold.1"
 	ai2, err := NewCluster(live).Ensure(ctx, spec2)
@@ -904,7 +902,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 	if err != nil || res.RequeueAfter == 0 {
 		t.Fatalf("first ephemeral reconcile = (%+v, %v), want pending requeue", res, err)
 	}
-	// Verify ZERO StatefulSet / PVC / Service objects were created.
 	stsList := &appsv1.StatefulSetList{}
 	if err := fc.List(ctx, stsList); err != nil || len(stsList.Items) != 0 {
 		t.Fatalf("ephemeral reconcile created StatefulSets: %v %v", len(stsList.Items), err)
@@ -917,7 +914,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 	if err := fc.List(ctx, svcList); err != nil || len(svcList.Items) != 0 {
 		t.Fatalf("ephemeral reconcile created Services: %v %v", len(svcList.Items), err)
 	}
-	// Shared NetworkPolicy exists without single-instance OwnerReference.
 	np := &networkingv1.NetworkPolicy{}
 	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: EphemeralNetworkPolicyName}, np); err != nil {
 		t.Fatalf("missing shared ephemeral NetworkPolicy: %v", err)
@@ -925,7 +921,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 	if len(np.OwnerReferences) != 0 {
 		t.Fatalf("shared ephemeral NetworkPolicy must not have single-instance OwnerReferences: %+v", np.OwnerReferences)
 	}
-	// Bare Pod exists with OwnerReference to AgentInstance and hostUsers=false.
 	pod := &corev1.Pod{}
 	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, pod); err != nil {
 		t.Fatalf("missing ephemeral bare Pod: %v", err)
@@ -938,7 +933,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 	}
 	origHash := pod.Annotations[AnnotationPodSpecHash]
 
-	// Mark Pod Ready -> Running.
 	pod.Status.Phase = corev1.PodRunning
 	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 	if err := fc.Status().Update(ctx, pod); err != nil {
@@ -953,7 +947,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 		t.Fatalf("liveAI after ready = (%+v, %v)", liveAI, err)
 	}
 
-	// Update image -> Reconciler deletes stale pod, next reconcile recreates with new spec hash.
 	specUpd := spec
 	specUpd.AttemptID = "op_eph.2"
 	specUpd.Image = "registry.example.com/t/img@sha256:def"
@@ -977,7 +970,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 		t.Fatal("recreated ephemeral pod did not update spec hash")
 	}
 
-	// Stop -> Reconciler deletes pod, next reconcile settles Stopped.
 	if _, err := cl.Stop(ctx, instance, "op_stop_eph.1", 5*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -992,7 +984,6 @@ func TestReconcileEphemeralLifecycle(t *testing.T) {
 		t.Fatalf("stopped ephemeral AI = (%+v, %v)", stoppedAI, err)
 	}
 
-	// Forbidden pod creation fails cleanly without infinite retry.
 	forbidPods := interceptor.NewClient(fc.(client.WithWatch), interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			if _, ok := obj.(*corev1.Pod); ok {
@@ -1027,7 +1018,6 @@ func TestEnsureRejectsEphemeralImmutabilityAndHandlesOldCRD(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Flipping durable -> ephemeral must be rejected BEFORE overwriting the bootstrap Secret.
 	flip := durable
 	flip.AttemptID = "op_imm.2"
 	flip.Ephemeral = true
@@ -1044,8 +1034,6 @@ func TestEnsureRejectsEphemeralImmutabilityAndHandlesOldCRD(t *testing.T) {
 			string(sec.Data["OPENGENT_TUNNEL_TOKEN"]), sec.Annotations)
 	}
 
-	// Strict old CRD rejecting spec.ephemeral falls back to StatefulSet with fallback marker,
-	// and subsequent Ensure(Ephemeral=true) retries keep succeeding instead of failing with ErrImmutableField.
 	s := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(s)
 	_ = v1alpha1.AddToScheme(s)
@@ -1083,8 +1071,6 @@ func TestEnsureRejectsEphemeralImmutabilityAndHandlesOldCRD(t *testing.T) {
 		t.Fatalf("retried fallback instance = spec=%+v ann=%v", retried.Spec, retried.Annotations)
 	}
 
-	// Silent Warn-mode pruning of spec.ephemeral STILL recovers even if follow-up Patch fails,
-	// because AnnotationEphemeralDesired is persisted atomically on the initial Create.
 	pruningEphemeralPatchFails := fake.NewClientBuilder().WithScheme(s).WithInterceptorFuncs(interceptor.Funcs{
 		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
 			if ai, ok := obj.(*v1alpha1.AgentInstance); ok {
@@ -1115,8 +1101,6 @@ func TestEnsureRejectsEphemeralImmutabilityAndHandlesOldCRD(t *testing.T) {
 		t.Fatalf("retry after warn-pruned ephemeral create (even when follow-up patch failed) must succeed, got %v", err)
 	}
 
-	// Explicit L1 User Namespaces (hostUsers=false) MUST fail closed via DryRunAll BEFORE mutating etcd
-	// on Create, Patch (Stopped CR), AND Patch (Running CR).
 	specUserNS := ensureSpec("", false)
 	specUserNS.AttemptID = "op_userns.1"
 	specUserNS.HostUsers = ptr(false)
@@ -1177,7 +1161,6 @@ func TestEnsureRejectsEphemeralImmutabilityAndHandlesOldCRD(t *testing.T) {
 	if err := warnPruneUserNS.Get(ctx, client.ObjectKey{Namespace: nsName, Name: instName}, &v1alpha1.AgentInstance{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("warn-pruned Create must leave no CR behind, got err=%v", err)
 	}
-	// Existing Stopped AND already-Running CR patched with hostUsers=false pruned -> DryRunAll rejects with ZERO real Patch calls!
 	for _, initiallyRunning := range []bool{false, true} {
 		existingCR := &v1alpha1.AgentInstance{
 			ObjectMeta: metav1.ObjectMeta{Name: instName, Namespace: nsName, Labels: map[string]string{LabelManagedBy: ManagedBy, LabelInstance: instance}},
@@ -1226,7 +1209,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Mark pod Failed on op_retry.1.
 	pod := &corev1.Pod{}
 	if err := fc.Get(ctx, client.ObjectKey{Namespace: ai.Namespace, Name: ai.Name + "-0"}, pod); err != nil {
 		t.Fatal(err)
@@ -1246,7 +1228,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 	if gotAI.Status.Phase != v1alpha1.PhaseFailed {
 		t.Fatalf("same-attempt failed pod phase = %q, want Failed", gotAI.Status.Phase)
 	}
-	// Idempotent replay of the SAME attempt does NOT delete the pod.
 	if _, err := rec.Reconcile(ctx, clientObjectKeyRequest(ai)); err != nil {
 		t.Fatal(err)
 	}
@@ -1254,7 +1235,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 		t.Fatalf("same-attempt reconcile must keep pod: %v", err)
 	}
 
-	// New attempt (op_retry.2) with identical image/spec MUST delete old failed pod and recreate fresh pod.
 	spec2 := spec
 	spec2.AttemptID = "op_retry.2"
 	spec2.Env = map[string]string{"OPENGENT_INSTANCE_ID": instance, "OPENGENT_TUNNEL_TOKEN": "tok-2"}
@@ -1282,8 +1262,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 		t.Fatalf("fresh pod attempt = %q, want op_retry.2", freshPod.Annotations[AnnotationPodAttempt])
 	}
 
-	// Stop precedes start-resource writes: use full DefaultStopGrace (120s) so Stop leaves the Pod for Reconciler,
-	// and intercept Apply (not Patch) on NetworkPolicy to prove Stop succeeds even when NetworkPolicy Apply is forbidden.
 	if _, err := cl.Stop(ctx, instance, "op_stop_first.1", DefaultStopGrace*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -1305,7 +1283,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 		t.Fatalf("stop reconcile must delete pod even when NetworkPolicy Apply would fail, err=%v", err)
 	}
 
-	// Foreign-owned pod (e.g., owned by a StatefulSet) must NEVER be adopted or deleted by Reconciler, Stop, or Withdraw.
 	foreignPod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      ai.Name + "-0",
@@ -1335,7 +1312,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 	if foreignAI.Status.Phase != v1alpha1.PhaseFailed || !strings.Contains(foreignAI.Status.Message, "owned by another resource") {
 		t.Fatalf("foreign pod conflict AI = %+v, want PhaseFailed ownership error", foreignAI.Status)
 	}
-	// Short-grace Stop and WithdrawAttempt must ALSO refuse to delete the foreign-owned ephemeral pod.
 	if _, err := cl.Stop(ctx, instance, "op_foreign_stop.1", 5*time.Second); err == nil || !strings.Contains(err.Error(), "owned by another resource") {
 		t.Fatalf("short-grace Stop on foreign ephemeral pod err = %v, want ownership error", err)
 	}
@@ -1356,7 +1332,6 @@ func TestReconcileEphemeralAttemptRetryFencingAndOwnership(t *testing.T) {
 	}
 	_ = fc.Delete(ctx, foreignPod)
 
-	// Stale cached CR with Running=true must NOT create a pod if live CR has DeletionTimestamp.
 	liveAI, _ := cl.FindDirect(ctx, instance)
 	staleCacheAI := liveAI.DeepCopy()
 	staleCache := fakeCluster(t, false, staleCacheAI)
@@ -1395,12 +1370,10 @@ func TestWaitGoneWaitsForLingeringPodAndPVCAndReportsResidualIDs(t *testing.T) {
 	if err := fc.Create(ctx, pod); err != nil {
 		t.Fatal(err)
 	}
-	// Delete CR while Pod still lingers (e.g., background delete or GC race).
 	if err := fc.Delete(ctx, ai); err != nil {
 		t.Fatal(err)
 	}
 
-	// Residual lister and HasInstanceResources both detect the lingering Pod even after CR is gone.
 	ids, err := cl.ListResidualInstanceIDs(ctx)
 	if err != nil || len(ids) != 1 || ids[0] != instance {
 		t.Fatalf("ListResidualInstanceIDs = (%v, %v), want [%s]", ids, err, instance)
@@ -1422,8 +1395,6 @@ func TestWaitGoneWaitsForLingeringPodAndPVCAndReportsResidualIDs(t *testing.T) {
 		t.Fatalf("WaitGone after pod deleted = %v, want nil", err)
 	}
 
-	// Cold Cluster (no cached key) MUST also check lingering PVC (e.g., old-CRD fallback) in Mode A,
-	// while Mode B (WithTunnelOnly(true)) skips PVC reads.
 	pvc := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: ai.Name + "-home", Namespace: ai.Namespace,
@@ -1464,7 +1435,6 @@ func TestClusterKeyCacheIdentityLRUAndLabelMismatchRejection(t *testing.T) {
 		Spec: v1alpha1.AgentInstanceSpec{InstanceID: instance, TenantID: tenant, ProjectID: project, AttemptID: "op_real.1"},
 	}
 
-	// 1. Stale informer holds wrong namespace -> live Get 404 is non-authoritative -> falls back to live label LIST and finds realAI!
 	wrongNSAI := realAI.DeepCopy()
 	wrongNSAI.Namespace = "og-stale-wrong-namespace"
 	wrongNSAI.Spec.TenantID = "tnt_01m53qq6ecc85a2rp0000000zz"
@@ -1480,7 +1450,6 @@ func TestClusterKeyCacheIdentityLRUAndLabelMismatchRejection(t *testing.T) {
 		t.Fatalf("FindDirect returned %s/%s (%s), want %s/%s", got.Namespace, got.Name, got.Spec.AttemptID, realNS, instName)
 	}
 
-	// 2. Cached non-canonical key whose resource name was reused by another instance must fail identity check and fall back.
 	otherID := "ins_01m53qq6ecc85a2rp0000000dd"
 	reusedOther := &v1alpha1.AgentInstance{
 		ObjectMeta: metav1.ObjectMeta{
@@ -1500,7 +1469,6 @@ func TestClusterKeyCacheIdentityLRUAndLabelMismatchRejection(t *testing.T) {
 		t.Fatalf("identity mismatch on cached key must fall back to real instance, got (%+v, %v)", found, err)
 	}
 
-	// 3. Final label LIST must ALSO reject an object whose LabelInstance disagrees with Spec.InstanceID.
 	mismatched := &v1alpha1.AgentInstance{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "mismatched-obj", Namespace: "default",
@@ -1513,7 +1481,6 @@ func TestClusterKeyCacheIdentityLRUAndLabelMismatchRejection(t *testing.T) {
 		t.Fatalf("findByLabel must reject object with mismatched Spec.InstanceID, got (%+v, %v)", gotBad, err)
 	}
 
-	// 4. Bounded LRU removes forgotten entries immediately so create/delete churn never grows keysLRU unboundedly.
 	lruCl := NewCluster(live)
 	for i := range 200 {
 		aiCopy := realAI.DeepCopy()

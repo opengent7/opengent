@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// 实例请求直连 Gateway 并覆写 Host 为实例域名，避免依赖 *.env_domain DNS 或被系统代理拦截。
 type client struct {
 	base string
 	http *http.Client
@@ -93,7 +92,6 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 	if err != nil {
 		return response{err: fmt.Errorf("create request: %w", redactRequestURL(err))}
 	}
-	// 会话建立路径含 og_ticket；错误中只保留路径，不能附带查询参数。
 	requestPath := req.URL.EscapedPath()
 	if body != nil {
 		req.Header.Set("Content-Type", contentType)
@@ -116,7 +114,6 @@ func (c *client) do(method, path string, body any, opts ...opt) response {
 	out := response{status: resp.StatusCode, header: resp.Header, raw: raw}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &out.body); err != nil {
-			// do 也用于 Runtime 的 HTML/纯文本响应；控制面 call 会提升为错误。
 			out.decodeErr = fmt.Errorf("decode %s %s response: %w", method, requestPath, err)
 		}
 	}

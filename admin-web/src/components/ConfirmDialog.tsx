@@ -93,7 +93,6 @@ export function ConfirmDialog({
       setCopied(false);
       onOpenChange(false);
     } catch {
-      // 调用方负责通过 toast（useApiMutation）或显式 error prop 提示错误，避免重复提示；弹窗保持打开以便重试。
     } finally {
       setBusy(false);
     }
@@ -105,9 +104,7 @@ export function ConfirmDialog({
       setCopied(true);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // 剪贴板不可用时忽略，用户仍可手动输入。
-    }
+    } catch {}
   };
 
   return (

@@ -101,12 +101,10 @@ func TestPropertySubscriptionConcurrencyAndRVExclusion(t *testing.T) {
 		active := int64(g.Int(0, 5))
 		approvalID := fmt.Sprintf("pea_%06d", g.Int(1, 999999))
 
-		// Property 1: runtime_verification + non-empty approval ALWAYS rejected.
 		if _, err := ValidateTrialAdmission(RunKindRuntimeVerification, approvalID, reqConc, 0); !errors.Is(err, ErrRVRejectsEvalApproval) {
 			t.Fatalf("RV must reject approval %q, got %v", approvalID, err)
 		}
 
-		// Property 2: #31 subscription plugins ALWAYS cap concurrency to 1 and block when active >= 1.
 		limit, err := ValidateTrialAdmission(RunKindAgentEval, approvalID, reqConc, active)
 		if limit != 1 {
 			t.Fatalf("subscription plugin limit = %d, want 1 (requested=%d)", limit, reqConc)

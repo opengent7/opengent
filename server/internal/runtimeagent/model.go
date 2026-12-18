@@ -24,7 +24,6 @@ const (
 	CredentialProxyPending = "pending"
 )
 
-// 与证书同存 tmpfs：容器生命周期内生成一次，Runtime Agent 重启后沿用以匹配 T3 已有环境。
 const placeholderFile = "placeholder"
 
 const PlaceholderPrefix = "og-ph-"
@@ -47,7 +46,6 @@ func (i *Identity) Placeholder() (string, error) {
 	return v, nil
 }
 
-// 实例回环代理（/p/、/m/、/mcp/）：验占位凭据后以 mTLS 转发至 Gateway，仅流式转发不记录正文。
 type modelProxy struct {
 	a  *Agent
 	mu sync.Mutex
@@ -74,7 +72,7 @@ func (a *Agent) ModelBaseURL() string {
 
 func (a *Agent) modelBaseURL() string { return a.ModelBaseURL() }
 
-// Claude 自拼 /v1/messages；Codex/OpenAI SDK 拼 /responses 或 /chat/completions，故 OpenAI 路径带 /v1。
+// external: Claude SDK appends /v1/messages while Codex/OpenAI SDKs append /responses or /chat/completions.
 func gatewayPath(protocol string) (string, bool) {
 	switch protocol {
 	case adapter.GatewayAnthropic:
@@ -232,14 +230,12 @@ func (m *modelProxy) proxy(id *Identity) (*httputil.ReverseProxy, error) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = "https", endpoint
 			pr.Out.Host = endpoint
-			// ReverseProxy 在 Rewrite 前会剔除含分号参数，破坏 MCP SSE 签名查询串；仅在 /mcp/ 原样保留，/m/ 与 /p/ 剥离 key/api_key 占位凭据。
 			if strings.HasPrefix(pr.In.URL.Path, "/mcp/") {
 				pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			} else {
 				pr.Out.URL.RawQuery = stripPlaceholderQueryKeys(pr.In.URL.RawQuery)
 			}
 			pr.Out.URL.RawPath = pr.In.URL.RawPath
-			// 占位凭据不离开实例；真实认证头由代换端点或远程 MCP Gateway 代理写入。
 			pr.Out.Header.Del("Authorization")
 			pr.Out.Header.Del("X-Api-Key")
 			pr.Out.Header.Del("X-Goog-Api-Key")
@@ -291,9 +287,6 @@ func isPlaceholderQueryKey(rawKey string) bool {
 	return false
 }
 
-// stripPlaceholderQueryKeys removes `key` and `api_key` parameters (case-insensitive,
-// raw or percent-encoded) while preserving original `&` and `;` separators byte-for-byte
-// on all remaining query parameters (keeping `/p/` passthrough queries like `?q=a;b` intact).
 func stripPlaceholderQueryKeys(rawQuery string) string {
 	if rawQuery == "" {
 		return ""
@@ -348,7 +341,6 @@ func stripPlaceholderQueryKeys(rawQuery string) string {
 	return b.String()
 }
 
-// 回环加进大写 NO_PROXY 防截走本地模型端点（og-init 仅接大写，Node.js/Rust 均读取）。
 func noProxyLoopback(env map[string]string) {
 	parts := []string{"127.0.0.1", "localhost"}
 	if v := env["NO_PROXY"]; v != "" {
@@ -357,7 +349,6 @@ func noProxyLoopback(env map[string]string) {
 	env["NO_PROXY"] = strings.Join(parts, ",")
 }
 
-// 匹配 Node.js v26 NO_PROXY 语义：不把 CIDR（127.0.0.0/8）或前缀（127.0.0.10）当作 127.0.0.1。
 func hasNoProxyEntry(raw, host string) bool {
 	for _, entry := range strings.Split(raw, ",") {
 		e := strings.TrimSpace(entry)
@@ -371,7 +362,6 @@ func hasNoProxyEntry(raw, host string) bool {
 	return false
 }
 
-// 管理员已设代理优先；设 NODE_USE_ENV_PROXY=1 使 Node.js fetch（下载 headless chrome）走代理。
 func agentProxyEnv(env map[string]string, proxy string) {
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY"} {
 		if env[k] == "" {

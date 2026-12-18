@@ -33,7 +33,6 @@ const (
 	SourceHybrid  = "hybrid"
 )
 
-// ParamSpec describes a required or optional env var / header for an MCP server.
 type ParamSpec struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
@@ -43,23 +42,20 @@ type ParamSpec struct {
 	Default     string `json:"default,omitempty"`
 }
 
-// MCPRemoteSpec holds normalized remote MCP metadata from Magpie's market_servers.json.
 type MCPRemoteSpec struct {
 	URL       string      `json:"url"`
-	Transport string      `json:"transport"` // streamable_http | sse
+	Transport string      `json:"transport"`
 	Headers   []ParamSpec `json:"headers,omitempty"`
 }
 
-// MCPStdioSpec holds normalized stdio MCP launch metadata from Magpie's market_servers.json.
 type MCPStdioSpec struct {
-	RegistryType string      `json:"registry_type"` // npm | pypi
+	RegistryType string      `json:"registry_type"`
 	Package      string      `json:"package"`
 	Command      string      `json:"command"`
 	Args         []string    `json:"args,omitempty"`
 	Env          []ParamSpec `json:"env,omitempty"`
 }
 
-// GitSpec points to a GitHub repository / subdir for a Skill or Plugin.
 type GitSpec struct {
 	URL    string `json:"url"`
 	Ref    string `json:"ref,omitempty"`
@@ -69,10 +65,9 @@ type GitSpec struct {
 	Repo   string `json:"repo,omitempty"`
 }
 
-// Item is a unified marketplace catalog entry normalized from Magpie's bundled JSONs.
 type Item struct {
 	ID            string         `json:"id"`
-	Kind          string         `json:"kind"` // mcp | skill | plugin
+	Kind          string         `json:"kind"`
 	SuggestedName string         `json:"suggested_name"`
 	Title         string         `json:"title"`
 	Description   string         `json:"description"`
@@ -87,7 +82,7 @@ type Item struct {
 	Git           *GitSpec       `json:"git,omitempty"`
 	SkillID       string         `json:"skill_id,omitempty"`
 	Match         bool           `json:"match,omitempty"`
-	Origin        string         `json:"origin,omitempty"` // bundled | online
+	Origin        string         `json:"origin,omitempty"`
 	addrs         []string
 	searchBlob    string
 }
@@ -190,7 +185,6 @@ var (
 	githubRepoRefRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$`)
 )
 
-// SlugifyName converts any upstream Magpie name into a valid OpenGent capability name (^[a-z0-9][a-z0-9-]{0,63}$).
 func SlugifyName(raw string) string {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	if i := strings.LastIndex(s, "/"); i >= 0 && i+1 < len(s) {
@@ -479,7 +473,6 @@ func loadPlugins(c *catalog) {
 	}
 	for _, p := range raw.Plugins {
 		if p.Strict != nil && !*p.Strict {
-			// Skip non-strict entries (e.g. LSP-only stubs) that lack .claude-plugin/plugin.json.
 			continue
 		}
 		name := strings.TrimSpace(p.Name)
@@ -518,7 +511,6 @@ func parseClaudePluginSource(raw json.RawMessage) *GitSpec {
 	if trimmed == "" {
 		return nil
 	}
-	// Relative path inside anthropics/claude-plugins-official
 	if strings.HasPrefix(trimmed, "\"") {
 		var rel string
 		if err := json.Unmarshal(raw, &rel); err != nil {
@@ -549,8 +541,6 @@ func parseClaudePluginSource(raw json.RawMessage) *GitSpec {
 	if strings.Contains(subPath, "..") {
 		return nil
 	}
-	// External url/github/git-subdir entries point directly at a standalone plugin repo or subdir;
-	// never set Plugin here, because git.go treats Plugin as a .claude-plugin/marketplace.json lookup.
 	return &GitSpec{
 		URL:    u,
 		Ref:    strings.TrimSpace(src.Ref),
@@ -568,28 +558,22 @@ func truncateText(s string, maxRunes int) string {
 	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
 }
 
-// Get looks up a single marketplace item by its stable ID (e.g. "mcp:...", "skill:...", "plugin:...").
 func Get(id string) (Item, bool) {
 	item, ok := loadCatalog().byID[strings.TrimSpace(id)]
 	return item, ok
 }
 
-// SearchResult carries filtered marketplace items together with address-detection prefill
-// and online/offline source telemetry.
 type SearchResult struct {
 	Items    []Item
 	Custom   *CustomMCP
 	Degraded bool
-	Source   string // offline | online | hybrid
+	Source   string
 }
 
-// Query filters bundled marketplace items by kind, optional category, and query (keyword or address).
 func Query(kind, category, q string) []Item {
 	return Search(context.Background(), kind, category, q, nil).Items
 }
 
-// Search filters bundled items and (when online != nil and q has >=2 runes) merges live upstream
-// results from skills.sh / registry.modelcontextprotocol.io, degrading gracefully to offline on error.
 func Search(ctx context.Context, kind, category, q string, online *OnlineClient) SearchResult {
 	cat := loadCatalog()
 	var pool []Item
@@ -676,7 +660,6 @@ func Search(ctx context.Context, kind, category, q string, online *OnlineClient)
 					matched = append(matched, scoredItem{item: it, score: score*1000 + boolInt(!isOnline)})
 					continue
 				}
-				// Fallback to derived address terms (like Magpie) without marking exact Match.
 				terms := AddrTerms(addr)
 				hit := false
 				for _, term := range terms {
@@ -749,7 +732,6 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// Categories returns the sorted distinct categories for a given kind.
 func Categories(kind string) []string {
 	pool := loadCatalog().byKind[kind]
 	seen := map[string]bool{}
@@ -764,7 +746,6 @@ func Categories(kind string) []string {
 	return out
 }
 
-// Counts returns total counts per marketplace kind.
 func Counts() (mcpCount, skillCount, pluginCount int) {
 	c := loadCatalog()
 	return len(c.byKind[KindMCP]), len(c.byKind[KindSkill]), len(c.byKind[KindPlugin])

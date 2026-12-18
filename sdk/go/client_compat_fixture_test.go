@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/sdk/go/gen"
 )
 
-// baselineOnlyClient implements gen.ClientInterface without gen.ClientInterfaceExtended.
 type baselineOnlyClient struct{ gen.ClientInterface }
 
 var (
@@ -18,8 +17,6 @@ var (
 	_ gen.ClientInterfaceExtended              = (*gen.ClientWithResponses)(nil)
 	_ gen.ClientWithResponsesInterfaceExtended = (*gen.ClientWithResponses)(nil)
 
-	// Compile-time guard: published Go SDK resource Connect methods must keep legacy no-params signatures
-	// while exposing *WithOptions variants for callers passing optional query parameters.
 	_ func(context.Context, gen.InstancePath, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)                             = (*InstancesResource)(nil).Connect
 	_ func(context.Context, gen.InstancePath, *gen.ConnectInstanceParams, ...gen.RequestEditorFn) (*gen.ConnectResponse, error) = (*InstancesResource)(nil).ConnectWithOptions
 	_ func(context.Context, string, ...gen.RequestEditorFn) (*gen.ConnectResponse, error)                                       = (*BreakGlassResource)(nil).ConnectGrant
@@ -60,7 +57,6 @@ func TestPublishedGoClientInterfacesPreserved(t *testing.T) {
 		t.Fatalf("gen.ClientWithResponsesInterfaceExtended method count = %d, expected extended methods", got)
 	}
 
-	// Wrapping a baseline ClientInterface in ClientWithResponses must return a clean error (never panic) on extended ops.
 	wrapped := &gen.ClientWithResponses{ClientInterface: baselineOnlyClient{}}
 	if _, err := wrapped.CreateGatewayMcpServerWithResponse(context.Background(), nil, gen.CreateGatewayMcpServerJSONRequestBody{}); err == nil {
 		t.Fatalf("expected error when calling extended op on baseline ClientInterface implementation")
@@ -92,8 +88,6 @@ func assertInterfaceMatches(t *testing.T, label string, iface reflect.Type, want
 	}
 }
 
-// baselineClientMethods freezes every f9d5b303 (v0.1.12) method name and exact Go reflect
-// parameter signature on gen.ClientInterface and gen.ClientWithResponsesInterface.
 const baselineClientMethods = `
 AcceptInvitation gen.AcceptInvitationRequest
 AcceptInvitationWithBody string, io.Reader

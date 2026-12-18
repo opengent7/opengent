@@ -19,31 +19,26 @@ func TestAddressAndCustomAt(t *testing.T) {
 		t.Fatalf("Address(@pkg) = %q", got)
 	}
 
-	// Remote HTTPS endpoint -> remote streamable_http
 	c := CustomAt("https://mcp.acme.dev/v1/mcp", nil)
 	if c == nil || c.Kind != "remote" || c.Transport != "streamable_http" || c.Name != "acme" || c.URL != "https://mcp.acme.dev/v1/mcp" {
 		t.Fatalf("CustomAt(https) = %+v", c)
 	}
 
-	// Remote SSE endpoint -> remote sse
 	cSSE := CustomAt("https://mcp.acme.dev/sse", nil)
 	if cSSE == nil || cSSE.Kind != "remote" || cSSE.Transport != "sse" {
 		t.Fatalf("CustomAt(sse) = %+v", cSSE)
 	}
 
-	// Scoped npm package -> stdio npx
 	cNPM := CustomAt("@acme/mcp-tools", nil)
 	if cNPM == nil || cNPM.Kind != "stdio" || cNPM.Command != "npx" || len(cNPM.Args) != 2 || cNPM.Args[1] != "@acme/mcp-tools" {
 		t.Fatalf("CustomAt(npm) = %+v", cNPM)
 	}
 
-	// PyPI package URL -> stdio uvx
 	cPy := CustomAt("https://pypi.org/project/mcp-server-git/", nil)
 	if cPy == nil || cPy.Kind != "stdio" || cPy.Command != "uvx" || len(cPy.Args) != 1 || cPy.Args[0] != "mcp-server-git" {
 		t.Fatalf("CustomAt(pypi) = %+v", cPy)
 	}
 
-	// When an exact match already exists in found, CustomAt returns nil.
 	if got := CustomAt("https://mcp.acme.dev/v1/mcp", []Item{{ID: "mcp:acme", Match: true}}); got != nil {
 		t.Fatalf("expected nil CustomAt when match exists, got %+v", got)
 	}
@@ -66,7 +61,6 @@ func TestOnlineClientSearchCacheDegradeAndResolve(t *testing.T) {
 
 	client := newOnlineClientForTest(skillsSrv.Client(), skillsSrv.URL, mcpSrv.URL)
 
-	// SearchSkills merges online results and caches by query.
 	res1 := Search(context.Background(), KindSkill, "", "my-live-skill", client)
 	if res1.Degraded || res1.Source == SourceOffline || len(res1.Items) == 0 {
 		t.Fatalf("unexpected online skill search: %+v", res1)
@@ -79,7 +73,6 @@ func TestOnlineClientSearchCacheDegradeAndResolve(t *testing.T) {
 		t.Fatalf("expected cached search (1 upstream hit), got %d", skillHits)
 	}
 
-	// Resolve online skill & MCP strictly server-side.
 	sk, err := client.Resolve(context.Background(), "sk:acme/kit/my-live-skill")
 	if err != nil || sk.Git == nil || sk.Git.URL != "https://github.com/acme/kit.git" || sk.SkillID != "my-live-skill" {
 		t.Fatalf("Resolve(sk) = (%+v, %v)", sk, err)
@@ -88,7 +81,6 @@ func TestOnlineClientSearchCacheDegradeAndResolve(t *testing.T) {
 		t.Fatal("expected traversal skill id to be rejected")
 	}
 
-	// Unpinned reg:<name> prefers _meta.isLatest=true over earlier non-latest versions.
 	mcpLatest, err := client.Resolve(context.Background(), "reg:io.example/live-mcp")
 	if err != nil || mcpLatest.MCPRemote == nil || mcpLatest.MCPRemote.URL != "https://live.example.com/mcp" {
 		t.Fatalf("Resolve(reg latest) = (%+v, %v)", mcpLatest, err)
@@ -98,7 +90,6 @@ func TestOnlineClientSearchCacheDegradeAndResolve(t *testing.T) {
 		t.Fatalf("Resolve(reg pinned 1.0.0) = (%+v, %v)", mcpPinned, err)
 	}
 
-	// Cache order stays strictly in sync with cache map across expirations and refreshes.
 	now := time.Now()
 	client.now = func() time.Time { return now }
 	client.cacheSet("k1", nil)
@@ -111,7 +102,6 @@ func TestOnlineClientSearchCacheDegradeAndResolve(t *testing.T) {
 		t.Fatalf("cacheOrder len=%d diverged from cache len=%d", len(client.cacheOrder), len(client.cache))
 	}
 
-	// Upstream failure degrades gracefully to offline without returning error.
 	deadClient := newOnlineClientForTest(&http.Client{Timeout: 50 * time.Millisecond}, "http://127.0.0.1:1", "http://127.0.0.1:1")
 	resDegraded := Search(context.Background(), KindSkill, "", "nonexistent-xyz-query", deadClient)
 	if !resDegraded.Degraded || resDegraded.Source != SourceOffline {

@@ -215,7 +215,6 @@ func (f *fakeCube) serveStart(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	// CubeProxy 强制校验 Host: 49983-<sandboxID>.<domain>，直接通过 Host 路由不应先发一次失败请求。
 	host, _, _ := strings.Cut(r.Host, ".")
 	port, sid, ok := strings.Cut(host, "-")
 	if !ok || port != "49983" {
@@ -308,7 +307,6 @@ func TestCubeSandboxBuildLifecycleAndHostRouting(t *testing.T) {
 	assert.Equal(t, "49983-sb2.cube.app", f.starts[0].host)
 	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
 
-	// 模板复用与休眠/恢复/续期/删除。
 	f.buildBody = nil
 	req2 := req
 	req2.Instance.ID = "ins_b"
@@ -345,7 +343,6 @@ func TestCubeSandboxCustomImageCredentialsAndRedaction(t *testing.T) {
 	assert.Equal(t, "tnt_1.rrc_a", f.buildBody["registryUsername"])
 	assert.Equal(t, "ogr_secret_password", f.buildBody["registryPassword"])
 
-	// 凭据回显脱敏。
 	rec := &recorder{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

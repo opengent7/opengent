@@ -54,7 +54,7 @@ func MustNew() *Translator {
 }
 
 func (t *Translator) T(id string, data map[string]any, prefs ...string) (string, bool) {
-	// 先按本包规则选定语言（无可信匹配回退 zh-CN），避免 go-i18n 将未知语言回退英文。
+	// external: go-i18n falls back to English for unknown locales, so resolve against our default zh-CN first.
 	lang := Resolve(prefs...)
 	loc := t.localizers[lang]
 	if loc == nil {

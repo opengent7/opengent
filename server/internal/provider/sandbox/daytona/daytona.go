@@ -57,7 +57,6 @@ const (
 
 var RequiredPermissions = []string{"write:sandboxes", "delete:sandboxes", "write:snapshots", "delete:snapshots"}
 
-// 占位 Daytona 的 entrypoint session，确保 og-init 仅由驱动经 Toolbox 携带本次引导环境启动。
 var snapshotEntrypoint = []string{"sleep", "infinity"}
 
 var sandboxLimits = provider.ResourceLimits{MaxCPUMillis: 4000, MaxMemoryBytes: 8 << 30, MaxDiskBytes: 10 << 30}
@@ -224,8 +223,7 @@ type apiKeyInfo struct {
 }
 
 type organization struct {
-	ID string `json:"id"`
-	// 为 true 表示组织处于 Tier 1/2 限制，沙箱级网络设置无法覆盖。
+	ID                          string  `json:"id"`
 	SandboxLimitedNetworkEgress *bool   `json:"sandboxLimitedNetworkEgress"`
 	Suspended                   bool    `json:"suspended"`
 	SuspensionReason            string  `json:"suspensionReason"`
@@ -467,16 +465,16 @@ func (d *Driver) discard(ctx context.Context, t sandbox.Target, s *sandboxInfo, 
 	return cause
 }
 
-// 无平台地址时必须显式阻断全出站（空 allow list 等于不限制）；
+// external: Daytona treats an empty network allow list as unrestricted and persists creation-time env vars in its API.
 // 不在创建体传 env：Daytona 会持久化并在接口返回创建期环境变量。
 func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest, snapshot string, eg platformEgress) map[string]any {
 	body := map[string]any{
 		"name":     SandboxName(r.Instance.ID),
 		"snapshot": snapshot,
-		// 不设 user：仅作 Daytona 侧标注，容器实际按镜像用户（root）运行。
+		// external: Daytona user field is metadata-only; the container still runs as the image root user.
 		"labels": map[string]string{LabelInstance: r.Instance.ID, LabelTenant: r.Instance.TenantID},
 		"public": false,
-		// 0 = 不自动停止：Daytona 只把 Toolbox、预览与 SSH 计为活动，后台进程与实例隧道的流量都不算。
+		// external: Daytona auto-stop only counts Toolbox, preview, and SSH activity, ignoring background processes and tunnel traffic.
 		"autoStopInterval":    0,
 		"autoArchiveInterval": autoArchiveMinutes,
 		"autoDeleteInterval":  -1,
@@ -650,7 +648,6 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 		if r.AllowAbsent {
 			return nil
 		}
-		// 已发 /stop 后确认读 404：不可返 nil 也不可附带 ErrStopNotDispatched（保留已派发不确定语义）。
 		return fmt.Errorf("%w (%s)", ErrSandboxMissing, r.Instance.ID)
 	}
 	return nil
@@ -706,7 +703,7 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 }
 
 type platformEgress struct {
-	// Daytona networkAllowList 仅接受 IPv4 CIDR，最多 10 条。
+	// external: Daytona networkAllowList only accepts IPv4 CIDRs and allows at most 10 entries.
 	allow []string
 	pins  []string
 }
@@ -715,7 +712,6 @@ var hostnameRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,252})$`)
 
 const maxAllowList = 10
 
-// 主机名在控制面解首个公网 IPv4 并固定 /etc/hosts；无可用 IPv4 即失败，绝不放行域名或更宽网段。
 func (d *Driver) platformEgress(ctx context.Context, addrs []string) (platformEgress, error) {
 	var eg platformEgress
 	add := func(list *[]string, v string) {
@@ -782,7 +778,7 @@ func (d *Driver) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 	return out, err
 }
 
-// /run 非 tmpfs，须核对 pid 命令行防编号复用；cat 覆写 /etc/hosts 保留 bind mount；
+// external: Daytona /run is not tmpfs and persists files into 7-day archive storage, so mount tmpfs for keys and verify PID cmdline.
 // 私钥目录挂 tmpfs 防停止/7天归档时落盘至 Daytona 对象存储（冷启动用新令牌重注册），setsid 脱离 Toolbox 会话。
 const startScript = `if [ "$#" -gt 0 ]; then
   { grep -v ' # opengent-platform$' /etc/hosts 2>/dev/null; for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done; } >/etc/hosts.opengent || exit 1
@@ -803,7 +799,6 @@ if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- 
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
 echo $! >"$p"`
 
-// 令牌经环境变量传入，不得拼入命令文本。
 const tokenEnv = "OG_BOOTSTRAP_TOKEN" //nolint:gosec // 环境变量名，不是凭据
 
 var tokenScript = fmt.Sprintf(`d=%s
@@ -883,7 +878,6 @@ func (d *Driver) exec(ctx context.Context, t sandbox.Target, s *sandboxInfo, com
 	return last
 }
 
-// API Key 会发往 Toolbox 地址，故仅允许 https（http 仅限测试同主机）。
 func (d *Driver) toolboxBase(ctx context.Context, t sandbox.Target, s *sandboxInfo) (string, error) {
 	raw := s.ToolboxProxyURL
 	if raw == "" {
@@ -915,7 +909,7 @@ type snapshotInfo struct {
 	ErrorReason string `json:"errorReason"`
 }
 
-// Daytona 资源由 snapshot 决定且名称组织内唯一但仅存于创建区域，须将规格与区域一并计入摘要。
+// external: Daytona snapshot names are org-unique but region-scoped and determine sandbox resources.
 func SnapshotName(image, region string, res provider.Resources) (name string, cpus, memGiB, diskGiB int64) {
 	cpus = max((res.CPUMillis+999)/1000, 1)
 	memGiB = max((res.MemoryBytes+(1<<30)-1)>>30, 1)
@@ -942,7 +936,6 @@ func validImage(image string) error {
 	return nil
 }
 
-// 超出单沙箱上限的规格静默跳过（此类实例不会调度到 Daytona）。
 func (d *Driver) Prepare(ctx context.Context, t sandbox.Target, image string, res provider.Resources) error {
 	if exceedsLimits(res) {
 		return nil
@@ -1081,7 +1074,6 @@ func (d *Driver) record(ctx context.Context, t sandbox.Target, rec sandbox.Templ
 }
 
 func (d *Driver) recordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error, secrets ...string) error {
-	// 此记录先于 Router 的错误脱敏写入数据库，必须在这里清除平台回显的凭据。
 	err = sandbox.RedactError(err, append([]string{t.APIKey}, secrets...)...)
 	rec.Status, rec.Error = "failed", err.Error()
 	d.record(ctx, t, rec)

@@ -65,7 +65,6 @@ function sameProtocols(a: readonly string[], b: readonly string[]): boolean {
   return [...a].sort().every((p, i) => p === sortedB[i]);
 }
 
-/** 当前合并后的模型视图与「服务端目录 + 复制模板」基线相比是否有差异（只关心会被保存的字段）。 */
 function modelsDiffer(
   merged: ProviderDraftModel[],
   catalog: CatalogEntry[],
@@ -129,7 +128,6 @@ export function useProviderModels({
   const [fetchModels, setFetchModels] = useState(initialFetchModels);
   const [fetchError, setFetchError] = useState<unknown>(null);
   const [autoPublishRoutes, setAutoPublishRoutes] = useState(!editing && defaultAutoPublishRoutes);
-  // 初始化后的快照：用于判断「模型」区是否存在未保存修改。
   const [baseline] = useState(() => ({
     fetchModels: initialFetchModels,
     autoPublishRoutes: !editing && defaultAutoPublishRoutes,

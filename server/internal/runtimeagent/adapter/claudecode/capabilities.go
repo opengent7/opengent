@@ -88,7 +88,6 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	return errors.Join(errs...)
 }
 
-// 密钥仅以 ${VAR} 引用，由 Claude Code 连接 MCP 时从进程环境展开。
 func value(v capsync.Value) string {
 	if v.Var != "" {
 		return "${" + v.Var + "}"
@@ -151,9 +150,6 @@ func marketplaceIntact(e capsync.Env, desired map[string]string) bool {
 	return true
 }
 
-// claudeExplicitlyDisabledPlugins reads .claude/settings.json enabledPlugins once in Go (zero subprocesses).
-// Returns (disabledIDs, settingsReadable). If settings.json is corrupt/unreadable, settingsReadable is false
-// so syncPlugins fails closed and runs claude plugin enable to enforce desired state.
 func claudeExplicitlyDisabledPlugins(e capsync.Env) (map[string]bool, bool) {
 	raw, err := os.ReadFile(e.Path(".claude/settings.json")) //nolint:gosec // Fixed native settings path.
 	if errors.Is(err, os.ErrNotExist) {
@@ -220,7 +216,6 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		e.Report.Fail("claude is not installed; managed plugin state was not applied")
 		return nil
 	}
-	// CLI 输出可能包含成员配置或凭据；同步报告只保留命令与退出错误。
 	run := func(args ...string) bool {
 		_, err := e.Runner.Run(ctx, "claude", args...)
 		if err != nil {
@@ -285,7 +280,6 @@ func enablePlugin(ctx context.Context, e capsync.Env, id string) bool {
 	return false
 }
 
-// Claude separates installed vs enabled state; explicit false disables plugins lacking a preference.
 func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
 	var managed []string
 	for _, plugin := range plugins {
@@ -308,7 +302,6 @@ func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
 	if err := capsync.DisableUnmanagedPlugins(e, ".claude/settings.json", "json", "enabledPlugins", "", Agent, slices.Sorted(maps.Keys(state.Plugins)), managed); err != nil {
 		return err
 	}
-	// Visit only Claude-recorded project roots (overrides user settings); never scan workspace files.
 	projects := map[string]bool{}
 	for _, records := range state.Plugins {
 		for _, record := range records {
@@ -346,8 +339,6 @@ func disableUnmanagedPlugins(e capsync.Env, plugins []capsync.Plugin) error {
 
 const claudeMCPDenyState = ".opengent/state/claude-mcp-tools-deny.json"
 
-// syncDisabledMCPTools merges managed mcp__<server>__<tool> entries into .claude/settings.json permissions.deny,
-// preserving any user-authored deny entries.
 func syncDisabledMCPTools(e capsync.Env, servers []capsync.MCP) error {
 	want := make([]string, 0)
 	seen := map[string]struct{}{}

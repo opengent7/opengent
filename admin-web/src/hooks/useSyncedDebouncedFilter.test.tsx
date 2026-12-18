@@ -25,7 +25,6 @@ describe("useSyncedDebouncedFilter", () => {
     act(() => vi.advanceTimersByTime(300));
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith("claude");
-    // Input keeps trailing space without jumping cursor.
     expect(result.current.text).toBe("claude ");
   });
 
@@ -39,7 +38,6 @@ describe("useSyncedDebouncedFilter", () => {
     act(() => result.current.onChange("bob"));
     expect(result.current.text).toBe("bob");
 
-    // External navigation (e.g. clicking sidebar link or browser Back) resets URL to undefined.
     rerender({ url: undefined });
     expect(result.current.text).toBe("");
 
@@ -77,11 +75,9 @@ describe("useSyncedDebouncedFilter", () => {
     act(() => vi.advanceTimersByTime(300));
     expect(onCommit).toHaveBeenCalledWith("ab");
 
-    // Before async navigation updates the URL prop, the user keeps typing "c".
     act(() => result.current.onChange("abc"));
     expect(result.current.text).toBe("abc");
 
-    // Now the earlier "ab" commit lands in the URL; it must NOT clobber "abc" or cancel its commit.
     rerender({ url: "ab" });
     expect(result.current.text).toBe("abc");
 

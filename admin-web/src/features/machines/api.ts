@@ -29,7 +29,6 @@ export const machineKeys = {
 
 export const POOL_TENANT = "platform-pool";
 
-/** 显式传租户头而非读全局租户，使平台资源池页（无全局租户）可复用查询与向导。 */
 export const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
 
 const isSSHInstallTerminal = (status: string | undefined) =>
@@ -146,7 +145,6 @@ export function useAllNodes(
     | { id: string; name: string; type?: string; capabilities?: { nodes?: boolean } }[]
     | undefined,
 ) {
-  // 跳过无节点概念的目标（如 Sandbox / capabilities.nodes === false），消除无效 N+1 轮询。
   const nodeTargets = (targets ?? []).filter(
     (t) => t.capabilities?.nodes !== false && t.type !== "sandbox",
   );

@@ -28,7 +28,6 @@ type TestPIIMaskingResult struct {
 	CategoriesHit    []string
 }
 
-// TestPIIMasking proxies a dry-run PII masking sample to the Gateway over mTLS so plaintext never runs on the control plane.
 func (s *ModelRouteGroupService) TestPIIMasking(ctx context.Context, textSample string, cfgOverride *domain.PIIMaskingConfig) (TestPIIMaskingResult, error) {
 	if textSample == "" {
 		return TestPIIMaskingResult{}, invalidArgument("text", errors.New("text is required"))
@@ -76,7 +75,6 @@ func (s *ModelRouteGroupService) TestPIIMasking(ctx context.Context, textSample 
 		return TestPIIMaskingResult{}, errs.Wrap(errs.CodeUnavailable, "model gateway is unavailable for PII masking test", err)
 	}
 
-	// Audit metadata only (never log textSample or resp.MaskedText).
 	if err := withGatewayAction(ctx, s.store, authz.RouteGroupManage, func(q *sqlc.Queries, _, _ string) error {
 		if s.audit == nil {
 			return nil

@@ -33,7 +33,6 @@ const MCPGatewayUnsupportedMessage = "This instance is running an older Runtime 
 
 const NoModelRouteMessage = "No published model route group is available for this Agent; ask a tenant administrator to publish a route group."
 
-// data 严禁包含密钥。
 func EmitInstanceWarning(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, data map[string]any) error {
 	payload := make(map[string]any, len(data)+1)
 	for k, v := range data {

@@ -44,8 +44,7 @@ type fakePlatformRegistry struct {
 	mu         sync.Mutex
 	subjects   []string
 	setSigner  func(*registry.Signer)
-	// token 接口须与仓库同址（ggcr 拒绝指向私有地址的外部 realm）。
-	api atomic.Value
+	api        atomic.Value
 }
 
 func startFakePlatformRegistry(t *testing.T) *fakePlatformRegistry {

@@ -115,21 +115,18 @@ func TestPropAgentArtifactAdversarialArchiveConfinement(t *testing.T) {
 		var archive []byte
 		switch attackKind {
 		case 0:
-			// Multi-hop symlink chain escape: a/b/s -> ../../a, t -> a/b/s/../..
 			entries := append(baseEntries,
 				tarSpecEntry{name: segA + "/" + segB + "/s", typeflag: tar.TypeSymlink, mode: 0o777, linkname: "../../" + segA},
 				tarSpecEntry{name: "escape", typeflag: tar.TypeSymlink, mode: 0o777, linkname: segA + "/" + segB + "/s/../.."},
 			)
 			archive = buildTarGz(t, proptest.Shuffle(g, entries))
 		case 1:
-			// Direct parent traversal in file or symlink name.
 			badName := proptest.OneOf(g, "../canary.txt", segA+"/../../canary.txt", "../../outside")
 			entries := append(baseEntries,
 				tarSpecEntry{name: badName, typeflag: tar.TypeReg, mode: 0o644, body: []byte("pwned")},
 			)
 			archive = buildTarGz(t, entries)
 		case 2:
-			// Absolute path in file name or symlink target.
 			if g.Bool() {
 				entries := append(baseEntries,
 					tarSpecEntry{name: "/etc/passwd", typeflag: tar.TypeReg, mode: 0o644, body: []byte("pwned")},
@@ -142,14 +139,12 @@ func TestPropAgentArtifactAdversarialArchiveConfinement(t *testing.T) {
 				archive = buildTarGz(t, entries)
 			}
 		case 3:
-			// Entry placed beneath a symlink directory.
 			entries := append(baseEntries,
 				tarSpecEntry{name: segA, typeflag: tar.TypeSymlink, mode: 0o777, linkname: segB},
 				tarSpecEntry{name: segA + "/nested.txt", typeflag: tar.TypeReg, mode: 0o644, body: []byte("under-link")},
 			)
 			archive = buildTarGz(t, proptest.Shuffle(g, entries))
 		case 4:
-			// Symlink cycle of length 2..5.
 			cycleLen := g.Int(2, 5)
 			entries := append([]tarSpecEntry(nil), baseEntries...)
 			for i := range cycleLen {
@@ -161,7 +156,6 @@ func TestPropAgentArtifactAdversarialArchiveConfinement(t *testing.T) {
 			}
 			archive = buildTarGz(t, proptest.Shuffle(g, entries))
 		case 5:
-			// Over-deep symlink chain (> maxLinkHops = 40).
 			entries := append([]tarSpecEntry(nil), baseEntries...)
 			chainLen := maxLinkHops + g.Int(2, 10)
 			for i := range chainLen {
@@ -173,14 +167,12 @@ func TestPropAgentArtifactAdversarialArchiveConfinement(t *testing.T) {
 			}
 			archive = buildTarGz(t, entries)
 		case 6:
-			// Unsupported entry type (hardlink / FIFO).
 			tf := proptest.OneOf(g, byte(tar.TypeLink), byte(tar.TypeFifo))
 			entries := append(baseEntries,
 				tarSpecEntry{name: segA + "/bad", typeflag: tf, mode: 0o644, linkname: entryPath},
 			)
 			archive = buildTarGz(t, entries)
 		case 7:
-			// Zip archive (wrong format / disguised container) must fail cleanly without creating files outside target.
 			var zbuf bytes.Buffer
 			zw := zip.NewWriter(&zbuf)
 			fw, err := zw.Create("../canary.txt")
@@ -192,7 +184,6 @@ func TestPropAgentArtifactAdversarialArchiveConfinement(t *testing.T) {
 			archive = zbuf.Bytes()
 		}
 
-		// Both Inspect and Extract must reject every adversarial archive.
 		if _, err := Inspect(bytes.NewReader(archive)); err == nil {
 			t.Fatalf("Inspect accepted adversarial archive (kind=%d)", attackKind)
 		}
@@ -231,7 +222,6 @@ func TestPropAgentArtifactValidArchiveRoundTripAndConfinement(t *testing.T) {
 			{name: entryPath, typeflag: tar.TypeReg, mode: 0o755, body: entryBody},
 		}
 
-		// Add random valid regular files in nested dirs.
 		usedPaths := map[string]bool{ManifestName: true, entryPath: true, EntryLink: true}
 		nFiles := g.Int(1, 6)
 		var filePaths []string
@@ -252,7 +242,6 @@ func TestPropAgentArtifactValidArchiveRoundTripAndConfinement(t *testing.T) {
 			entries = append(entries, tarSpecEntry{name: name, typeflag: tar.TypeReg, mode: mode, body: body})
 		}
 
-		// Add 1..2 valid internal relative symlinks pointing to existing files.
 		wantLinks := map[string]string{}
 		for i := range g.Int(1, 2) {
 			if len(filePaths) == 0 {
@@ -287,7 +276,6 @@ func TestPropAgentArtifactValidArchiveRoundTripAndConfinement(t *testing.T) {
 			t.Fatalf("manifest entry mismatch: inspected=%q extracted=%q want=%q", inspected.Entry, extracted.Entry, entryPath)
 		}
 
-		// Verify all files round-tripped intact.
 		for rel, wantBody := range wantFiles {
 			gotBody, err := os.ReadFile(filepath.Join(target, filepath.FromSlash(rel)))
 			if err != nil {
@@ -298,7 +286,6 @@ func TestPropAgentArtifactValidArchiveRoundTripAndConfinement(t *testing.T) {
 			}
 		}
 
-		// Verify EntryLink and every symlink resolves strictly inside target.
 		realTarget, err := filepath.EvalSymlinks(target)
 		if err != nil {
 			t.Fatal(err)

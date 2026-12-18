@@ -49,7 +49,6 @@ func newRelayListeners(cfg *config.Gateway) relayListeners {
 	return l
 }
 
-// 避免把类型化的 nil *relay.Listener 装进 net.Listener 接口。
 func extra(l *relay.Listener) []net.Listener {
 	if l == nil {
 		return nil
@@ -101,7 +100,6 @@ func startRelayConnector(ctx context.Context, cfg *config.Gateway, ca *pki.CA, d
 			}
 		}()
 	}
-	// 独立 cancel，避免 RunGateway 提前因错返回时停止函数卡死。
 	cctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -145,7 +143,6 @@ type RelaySigned struct {
 	Issued        relay.CertificateIssued
 }
 
-// 仅按 name 签发 opengent://relay/<name> URI SAN，忽略 CSR 主题。
 func signRelayCSR(ca *pki.CA, name string, csrPEM []byte, ttl time.Duration) (RelaySigned, error) {
 	if !pki.ValidRelayName(name) {
 		return RelaySigned{}, fmt.Errorf("invalid relay name %q: use lowercase letters, digits and '-' (at most 63)", name)
@@ -174,7 +171,6 @@ func signRelayCSR(ca *pki.CA, name string, csrPEM []byte, ttl time.Duration) (Re
 	}, nil
 }
 
-// 审计写入失败时不输出证书。
 func SignRelay(ctx context.Context, cfg *config.Server, name string, csrPEM []byte, ttl time.Duration) (RelaySigned, error) {
 	if ttl <= 0 {
 		ttl = relay.DefaultRelayCertTTL

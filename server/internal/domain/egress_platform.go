@@ -38,14 +38,13 @@ const (
 	LossPlainHTTPUnsupported = "plain_http_unsupported"
 	LossCIDRPorts            = "cidr_ports"
 	LossDenyNotExpressible   = "deny_not_expressible"
-	// Daytona 等平台 `*.x.com` 会同时放行 apex，接受并标注放宽。
 	LossWildcardIncludesApex = "wildcard_includes_apex"
 	LossWildcardUnsupported  = "wildcard_unsupported"
 	LossDomainUnsupported    = "domain_unsupported"
 	LossPrivateNotSupported  = "private_not_supported"
 	LossIPv6Unsupported      = "ipv6_unsupported"
 	LossMetadataHost         = "metadata_host"
-	// E2B 列出域名时会完全放行 8.8.8.8，存在 DNS 外传风险。
+	// external: E2B unconditionally allows 8.8.8.8 whenever allowlist domains are configured, enabling DNS exfiltration.
 	LossDNSResolverOpen = "dns_resolver_open"
 	LossRuleInvalid     = "rule_invalid"
 )
@@ -56,7 +55,6 @@ type EgressLoss struct {
 	Rules   []string
 }
 
-// 强制红线拒绝：链路本地/RFC1918/回环/0.0.0.0/8/CGNAT(含阿里云元数据)/IPv6 ULA(含 AWS IMDS)/Oracle 元数据 192.0.0.192。
 var redLineDeny = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -75,12 +73,9 @@ func RedLineDenyPrefixes() []netip.Prefix { return slices.Clone(redLineDeny) }
 type platformDomain struct {
 	pattern string
 	label   string
-	// 仅在规则最终保留时记入损失，被拒绝丢弃时不报。
-	soft []string
+	soft    []string
 }
 
-// 失败即收紧：无法保障红线阻断时报错；CIDR 放行不分端口一律丢弃；
-// 无法挖洞的拒绝规则丢弃对应放行，公网 CIDR 拒绝无法优先于域名放行时丢弃全部域名放行。
 func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec provider.EgressSpec) (provider.NativeEgress, []EgressLoss, error) {
 	canDenyFirst := spec.DenyCIDRs && spec.DenyOverridesAllow
 	if !spec.PrivateDenied && !canDenyFirst {
@@ -124,7 +119,6 @@ func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec p
 			case canDenyFirst && (!isV6 || spec.IPv6):
 				out.DenyCIDRs = append(out.DenyCIDRs, d.CIDR.Masked().String())
 			default:
-				// 任何域名放行都可能解析到这个网段，平台的放行又优先于拒绝：丢弃全部域名放行。
 				for _, a := range allows {
 					if !dropDomains[a.pattern] {
 						dropDomains[a.pattern] = true
@@ -141,7 +135,6 @@ func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec p
 			covered := denyCoversAllow(d.Domain, a.pattern, spec.WildcardIncludesApex) && portsCover(d.Ports, spec)
 			switch {
 			case covered:
-				// 拒绝完全覆盖这条放行：去掉放行与 Gateway 判定一致，不算损失。
 				dropDomains[a.pattern] = true
 			case spec.DenyDomains && spec.DenyOverridesAllow:
 				if !slices.Contains(out.DenyDomains, d.Domain) {
@@ -331,7 +324,6 @@ func ruleLabel(r egress.Rule) string {
 	return s + ":" + strings.Join(parts, ",")
 }
 
-// allow 按 includeApex 解释，OpenGent 拒绝通配永远不含 apex。
 func domainSetsIntersect(allow string, includeApex bool, deny string) bool {
 	as, aw := strings.CutPrefix(allow, "*.")
 	ds, dw := strings.CutPrefix(deny, "*.")

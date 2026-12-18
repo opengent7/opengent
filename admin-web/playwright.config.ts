@@ -7,7 +7,7 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  // GitHub 私有仓库的 runner 只有 2 个 vCPU，默认（核数一半）只开 1 个 worker；用例都走页面级 mock，可以并行。
+  // external: GitHub private-repo runners provide only 2 vCPUs, so Playwright's default half-CPU worker count drops to 1.
   workers: process.env.CI ? 2 : undefined,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {

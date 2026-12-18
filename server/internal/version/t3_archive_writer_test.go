@@ -146,7 +146,6 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
         sys.settrace(call_tracer)
 `
 
-	// 构建一次只读 t3code 假仓库供并行子测试符号链接复用。
 	sharedT3Repo := filepath.Join(t.TempDir(), "t3code")
 	if err := os.MkdirAll(filepath.Join(sharedT3Repo, "apps", "server"), 0o750); err != nil {
 		t.Fatal(err)
@@ -666,7 +665,6 @@ sys.exit(1)
 			t.Fatalf("fetch release archive failed: %v (%s)", err, out)
 		}
 
-		// docker 驱动缺少 containerd snapshotter 应拒绝；启用 containerd snapshotter 应放行。
 		noSnap := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15", "--runtime-version", "v0.1.15", "--dry-run")
 		noSnap.Dir = fx.dir
 		noSnap.Env = append(append([]string{}, fx.baseEnv...), "T3_REV="+shortRev, "MOCK_BUILDX_DRIVER=docker")
@@ -681,7 +679,6 @@ sys.exit(1)
 			t.Fatalf("expected docker driver with containerd snapshotter to succeed: %v (%s)", err, out)
 		}
 
-		// --update-bootstrap 与 --register 均要求 --push。
 		for _, flag := range []string{"--update-bootstrap", "--register"} {
 			bad := exec.Command("bash", "scripts/build-runtime-multiarch.sh", "--image", "registry.example.com/opengent/runtime:v0.1.15", "--runtime-version", "v0.1.15", flag, "--dry-run")
 			bad.Dir = fx.dir
@@ -691,7 +688,6 @@ sys.exit(1)
 			}
 		}
 
-		// 准备 Helm values.yaml、Compose .env.example 与 mock ogctl。
 		helmDir := filepath.Join(fx.dir, "deploy", "helm", "opengent")
 		composeDir := filepath.Join(fx.dir, "deploy", "compose")
 		for _, d := range []string{helmDir, composeDir} {
@@ -981,7 +977,6 @@ sys.exit(1)
 		}
 		fx.assertNoStrayBuildFiles(t)
 
-		// Modifying runtime/t3/build.Dockerfile must invalidate the local cache and invoke docker build.
 		if err := os.WriteFile(filepath.Join(fx.dir, "runtime", "t3", "build.Dockerfile"), []byte("FROM scratch\n# updated\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1017,7 +1012,6 @@ sys.exit(1)
 		}
 		fx.assertNoStrayBuildFiles(t)
 
-		// 设置 T3_FORCE_FETCH=1 时应绕过本地缓存重新拉取。
 		forcedFetch := exec.Command("bash", "scripts/fetch-t3-runtime.sh")
 		forcedFetch.Dir = fx.dir
 		forcedFetch.Env = append(append([]string{}, fx.baseEnv...),
@@ -1098,7 +1092,6 @@ sys.exit(1)
 			t.Fatalf("expected only 1 docker invocation (imagetools inspect), got %d", count)
 		}
 
-		// When remote artifact exists with a STALE recipe label, publish must NOT skip (P2 #30).
 		stalePublish := exec.Command("bash", "scripts/publish-t3-runtime.sh")
 		stalePublish.Dir = fx.dir
 		stalePublish.Env = append(envWithoutForce, "T3_PUBLISH_SKIP_SDK_CHECK=1", "MOCK_ARTIFACT_EXISTS=1", "MOCK_ARTIFACT_RECIPE=stale0000000")

@@ -184,7 +184,6 @@ func (f *matrixFixture) body(o matrixOp) any {
 	case "rejectEgressRuleRequest", "rejectCustomImageRevision", "waiveCustomImageBuildScan", "archiveInstance":
 		return map[string]any{"reason": "matrix probe"}
 	case "createSSHInstall":
-		// TEST-NET-1：即使越权通过也不会连到真实主机。
 		return map[string]any{"host": "192.0.2.10", "port": 22, "username": "root", "password": "matrix-password"}
 	}
 	if o.example != nil {
@@ -198,7 +197,6 @@ type matrixResponse struct {
 	raw string
 }
 
-// 附带单请求超时，防止认证通过后的事件流阻塞探测。
 func matrixDo(c *client, method, path string, body any, opts ...opt) matrixResponse {
 	c.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -508,7 +506,6 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 		t.Fatalf("seed notification: %v", err)
 	}
 
-	// Trial claims provision an ephemeral sandbox owned by the claiming admin, who must be a project member.
 	if err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		_, err := q.AddProjectMember(ctx, sqlc.AddProjectMemberParams{ProjectID: w.p1, TenantID: w.tenantA, UserID: adminA, Role: "project_member"})
 		return err
@@ -571,7 +568,6 @@ var userScopedOps = map[string]bool{
 	"createNativeAuthorization": true, "listProviderDefinitions": true,
 }
 
-// 路径参数为平台目录键而非租户资源 ID，租户 B 访问同键成功属预期。
 var platformKeyed = map[string]bool{
 	"enableModelGatewayPlugin": true, "disableModelGatewayPlugin": true, "updateTenantAgent": true, "upgradeTenantAgentInstances": true, "updateTenantProvider": true, "setEgressPreset": true,
 }
@@ -596,7 +592,6 @@ var auditorReadable = map[string]bool{
 	"listModelGatewayPolicies": true, "getModelGatewayPolicy": true, "evaluateModelGatewayPolicies": true, "simulateModelGatewayRouting": true,
 }
 
-// 可见条目无维护权返 403，不可见调用者须同随机 ID 返 404（防泄露存在性）。
 var capabilityEntryOps = map[string]bool{
 	"updateSkill": true, "deleteSkill": true, "createSkillVersion": true,
 	"updateMcpServer": true, "updateMcpServerConfig": true, "updateGatewayMcpServer": true, "deleteMcpServer": true,
@@ -604,7 +599,6 @@ var capabilityEntryOps = map[string]bool{
 	"discoverMcpServerOAuth": true, "getMcpServerOAuthStatus": true, "revokeMcpServerOAuthToken": true,
 }
 
-// 成员可见资源缺权限返 403（随机 ID 返 404）；deleteEgressRule 不可列但删仍返 403。
 var tenantScoped403 = map[string]bool{
 	"deleteEgressRule": true, "getTarget": true, "listTargetNodes": true,
 	"updateProject": true, "archiveProject": true, "unarchiveProject": true, "deleteProject": true, "removeProjectMember": true,
@@ -614,14 +608,12 @@ var tenantScoped403 = map[string]bool{
 
 var platformKeys = []string{"runtime_version", "agent_version", "gw_plugin", "rollout", "signup_request", "pool_grant", "renewal", "asset", "plan"}
 
-// 未启用能力时先返 503，真/随机 ID 响应一致不泄露存在性。
 var configBeforeLookup = map[string]bool{
 	"createRegistrationToken": true, "createSSHInstall": true, "openInstanceIde": true, "openInstancePreview": true,
 	"listModelGatewayProviderUpstreamModels": true, "syncModelGatewayProviderModels": true, "testModelGatewayProvider": true,
 	"authorizeMcpServerOAuth": true,
 }
 
-// D-129 平台开关关闭时在资源查找前统一返 403，真/随机 ID 响应一致不泄露存在性。
 var switchBeforeLookup = map[string]bool{
 	"startModelGatewayDeviceSignin": true, "completeModelGatewayDeviceSigninCallback": true, "refreshModelGatewayAccountUsage": true,
 }
@@ -705,7 +697,6 @@ func TestAuthzMatrix(t *testing.T) {
 	}
 	counts := map[string]int{}
 
-	// 必须在带 ID 探测之前执行：后续跨租户探测的失败审计会合法记录请求过的 ID，导致审计列表误报泄露。
 	for _, o := range ops {
 		if o.public || !o.header || o.hasIDParam() {
 			continue
@@ -1037,7 +1028,6 @@ func TestAuthzMatrix(t *testing.T) {
 		fail("memberA's session was revoked by another user: %s", outcomeOf(r.response))
 	}
 
-	// 删除类放最后，避免破坏前面接口复用的夹具。
 	hA := tenantHeader(w.slugA)
 	for _, sc := range []struct {
 		method, path, token string

@@ -27,8 +27,7 @@ type DispatchOptions struct {
 }
 
 type Outcome struct {
-	Last Candidate
-	// 发往上游的尝试次数（排队被拒不计入）。
+	Last  Candidate
 	Tried int
 	Wrote bool
 	Err   error
@@ -47,7 +46,6 @@ type retryEntry struct {
 	readyAt time.Time
 }
 
-// 首轮遵守 budget；仅当全部失败均为临时限流/满载/过载时在 patience 窗口内按 Retry-After 重试（绝不重试认证失败/额度耗尽/慢启动/不可达）。
 func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt DispatchOptions, try TryWithTimeoutFunc) Outcome {
 	budget := opt.Budget
 	if budget <= 0 {
@@ -130,7 +128,6 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 			totalOut.Tried++
 			totalOut.Last = c
 
-			// 仅非末尾候选启用首内容超时，末尾候选始终等待。
 			ftTimeout := time.Duration(0)
 			if opt.FirstTokenTimeout > 0 && i < len(cands)-1 && triedThisPass < passBudget {
 				ftTimeout = opt.FirstTokenTimeout

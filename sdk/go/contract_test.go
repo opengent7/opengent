@@ -1,7 +1,5 @@
 package opengent
 
-// 需设置 OPENGENT_BASE_URL 与 OPENGENT_CONTRACT_STATE（未设时跳过），执行 sdk/testdata/contract.json。
-
 import (
 	"context"
 	"encoding/json"

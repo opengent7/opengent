@@ -82,8 +82,6 @@ function SignInBody({
     (p) => p.upstream_provider === "magpie_plugin" && p.upstream_config?.plugin_id === plugin.id,
   );
 
-  // Keep SignInForm mounted whenever providers data is already loaded or an OAuth/API-key mutation is
-  // in flight so background provider-list refetch errors never unmount the form or re-enable Escape/Cancel.
   if (!busy && matchingProviders.length === 0) {
     return (
       <DialogContent className="sm:max-w-lg">
@@ -154,8 +152,6 @@ function SignInForm({
 }) {
   const { t, i18n } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
-  // Pin the default provider on mount so live background provider list refetches/reorders
-  // never silently switch the active OAuth or API-key target provider.
   const [selectedProviderId, setSelectedProviderId] = useState<string>(initialProviderId);
   const [oauthState, setOAuthState] = useState<{
     session: ProviderPluginOAuthStart;
@@ -191,7 +187,6 @@ function SignInForm({
     return m.labels?.[lang] ?? m.labels?.[base] ?? m.label;
   };
 
-  // Merge visible select-prompt defaults so unchanged dropdowns are still submitted to the plugin.
   const resolvedInputs: Record<string, string> = {};
   for (const pr of activeMethod.prompts ?? []) {
     if (pr.type === "select" && pr.options && pr.options.length > 0) {

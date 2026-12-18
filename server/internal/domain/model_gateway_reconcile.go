@@ -7,14 +7,10 @@ import (
 	"time"
 )
 
-// 只读比对账本与后端记录，严禁篡改账本或回写后端。
-
 const (
-	MaxReconcileDays       = 7
-	ReconcileRetentionDays = 30
-	// 后端在请求结束时落库，末尾多读此宽限以匹配跨边界开始的尝试。
-	ReconcileGrace = 10 * time.Minute
-	// 读时刻前此窗口内的尝试可能尚未落库，不判为后端缺失。
+	MaxReconcileDays        = 7
+	ReconcileRetentionDays  = 30
+	ReconcileGrace          = 10 * time.Minute
 	ReconcileSettleDelay    = 2 * time.Minute
 	MaxReconcileLedger      = 5000
 	MaxReconcileDifferences = 200
@@ -77,9 +73,8 @@ type ReconcileInput struct {
 	LedgerTruncated  bool
 	Backend          []ReconcileBackendRecord
 	BackendTruncated bool
-	// 租户账本另有记录的请求 ID（跨范围或同租户其他连接），计入 NotCompared 而非 OpenGent 缺失。
-	KnownTraceIDs  map[string]bool
-	CostComparable bool
+	KnownTraceIDs    map[string]bool
+	CostComparable   bool
 }
 
 type ReconcileCounts struct {
@@ -95,7 +90,6 @@ type ReconcileFigures struct {
 	Cost, ActualCost                                             string
 }
 
-// 仅含不透明请求/尝试 ID，严禁暴露成员、项目或实例归属。
 type ReconcileDifference struct {
 	Kind             string
 	BackendRequestID string
@@ -174,7 +168,6 @@ func Reconcile(in ReconcileInput) ReconcileReport {
 			continue
 		}
 		if consumed[a.TraceID] {
-			// Duplicate backend request ID: treat the second attempt as missing.
 			rep.Counts.NotCompared++
 			continue
 		}
@@ -203,7 +196,7 @@ func Reconcile(in ReconcileInput) ReconcileReport {
 	}
 	for _, b := range in.Backend {
 		if b.CreatedAt.Before(in.Since) || !b.CreatedAt.Before(in.Until) {
-			continue // grace window is match-only; unmatched rows belong to next range
+			continue
 		}
 		rep.Counts.BackendRecords++
 		if consumed[b.RequestID] {
@@ -251,7 +244,7 @@ func backendFigures(b ReconcileBackendRecord) *ReconcileFigures {
 	return f
 }
 
-// Input matches exact or +cache (New API bundles cache into Anthropic prompt); cache is checked only when backend reports it separately (Sub2API).
+// external: New API bundles Anthropic cache tokens into prompt tokens, whereas Sub2API reports cache tokens separately.
 func tokensMatch(a ReconcileLedgerAttempt, b ReconcileBackendRecord) bool {
 	val := func(p *int64) int64 {
 		if p == nil {

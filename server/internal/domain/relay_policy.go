@@ -8,8 +8,7 @@ import (
 const (
 	PlatformEntryChooserTenantAdmin    = "tenant_admin"
 	PlatformEntryChooserSuperAdminOnly = "super_admin_only"
-	// 套餐 allow_relay 可选 relay；切回 direct 始终允许（中继带宽由平台承担）。
-	PlatformEntryChooserByPlan = "by_plan"
+	PlatformEntryChooserByPlan         = "by_plan"
 )
 
 const (
@@ -45,7 +44,6 @@ func (s RelaySettings) Validate() error {
 	return nil
 }
 
-// 宽松读取已存设置（无效/缺失/未知取值回退默认值），兼容滚动升级与回退。
 func ParseRelaySettings(raw []byte) RelaySettings {
 	out := DefaultRelaySettings()
 	var v map[string]any

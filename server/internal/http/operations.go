@@ -36,7 +36,6 @@ type specMetadata struct {
 	limits map[string]int64
 }
 
-// 内嵌 OpenAPI 规范只读不变，进程内仅解码一次；调用方不得修改返回的映射。
 var cachedSpecMetadata = sync.OnceValues(loadSpecMetadata)
 
 func loadSpecMetadata() (specMetadata, error) {
@@ -49,7 +48,6 @@ func loadSpecMetadata() (specMetadata, error) {
 	for path, item := range spec.Paths.Map() {
 		ginP := BaseURL + ginPath(path)
 		for method, op := range item.Operations() {
-			// 内嵌文档中的 operationId 已被生成器改为首字母大写，这里还原为契约中的 camelCase。
 			name := strings.ToUpper(op.OperationID[:1]) + op.OperationID[1:]
 			route := method + " " + ginP
 			o := operation{
@@ -219,7 +217,6 @@ func auditResourceType(tag, operationID string) string {
 	case "ListTenantOtlpExporters", "CreateTenantOtlpExporter", "GetTenantOtlpExporter", "UpdateTenantOtlpExporter", "DeleteTenantOtlpExporter", "TestTenantOtlpExporter":
 		return "otlp_exporter"
 	case "ListModelGatewayProviderPluginCatalog", "ListModelGatewayProviderPlugins", "InstallModelGatewayProviderPlugin", "GetModelGatewayProviderPlugin", "UpdateModelGatewayProviderPlugin", "DeleteModelGatewayProviderPlugin", "SyncModelGatewayProviderPlugin", "ApproveModelGatewayProviderPluginEval", "RevokeModelGatewayProviderPluginEval", "CreateProviderFromMagpiePlugin", "StartModelGatewayProviderPluginOAuth", "FinishModelGatewayProviderPluginOAuth", "AddModelGatewayProviderPluginAPIKey":
-		// Magpie 供应商插件与平台级模型网关插件共用 model-gateway-plugins 标签，但服务端成功审计使用不同资源类型。
 		return "model_gateway_provider_plugin"
 	}
 	switch tag {

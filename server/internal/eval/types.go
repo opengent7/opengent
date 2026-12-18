@@ -55,14 +55,11 @@ const (
 	MaxAgentMaxTurns     = 25
 )
 
-// Store abstracts scoped database access so internal/eval stays decoupled from internal/service.
 type Store interface {
 	WithScope(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error
 	WithScopeTx(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error
 }
 
-// TenantTarget represents an already-existing tenant execution target (D-144 / PRD §18.2 #28-#30).
-// AgentEval NEVER provisions, auto-scales, or deletes Compute Fleet hosts/disks.
 type TenantTarget struct {
 	ID         string
 	TenantID   string
@@ -70,36 +67,27 @@ type TenantTarget struct {
 	Ready      bool
 }
 
-// TargetLookup resolves existing tenant execution targets only.
 type TargetLookup interface {
 	LookupTenantTarget(ctx context.Context, tenantID, projectID, targetID string) (TenantTarget, error)
 }
 
-// QuotaChecker validates existing tenant instance/compute quota without triggering Fleet scaling.
 type QuotaChecker interface {
 	CheckTenantQuota(ctx context.Context, tenantID, projectID string, requestedTrials int) error
 }
 
-// VerifyExecutor executes bounded declarative verification recipes inside an ephemeral sandbox
-// and returns strictly metadata (never raw stdout/stderr; D-144 R2).
 type VerifyExecutor interface {
 	RunVerify(ctx context.Context, tenantID, instanceID string, req oginit.VerifyRequest) (*oginit.VerifyResult, error)
 }
 
-// TelemetryRecorder exports strictly metadata-only GenAI SemConv events (satisfied by *telemetry.Exporter).
 type TelemetryRecorder interface {
 	Emit(ev telemetry.LLMSpanEvent) bool
 }
 
-// TrialDriveEnqueuer enqueues background River jobs to drive async AgentEval trials once their
-// ephemeral sandboxes reach running state (satisfied by *lifecycle.Queue).
 type TrialDriveEnqueuer interface {
 	EnqueueEvalTrialDriveTx(ctx context.Context, tx pgx.Tx, tenantID, trialID string) error
 	EnqueueEvalTrialDrive(ctx context.Context, tenantID, trialID string) error
 }
 
-// TrialTaskSpec persists the declarative task configuration used by the background River
-// async trial driver (D-144). Never serialized into audit logs or gateway responses.
 type TrialTaskSpec struct {
 	AgentDriver  string                `json:"agent_driver,omitempty"`
 	MaxTurns     int                   `json:"max_turns,omitempty"`
@@ -126,7 +114,6 @@ type Suite struct {
 	UpdatedAt      time.Time            `json:"updated_at"`
 }
 
-// ArmSpec defines one arm in a Trial-level A/B comparison (D-144 (e): NO /m/ shadow traffic).
 type ArmSpec struct {
 	ArmKey          string            `json:"arm_key"`
 	RouteGroupID    string            `json:"route_group_id"`
@@ -186,22 +173,18 @@ type Trial struct {
 	UpdatedAt          time.Time     `json:"updated_at"`
 }
 
-// MutationSummary holds bounded diff-scoped mutation test metadata (L3).
 type MutationSummary struct {
 	MutantsTotal  int  `json:"mutants_total"`
 	MutantsKilled int  `json:"mutants_killed"`
 	Skipped       bool `json:"skipped,omitempty"`
 }
 
-// ContractCheckSummary holds bounded contract/static verification counts (L2/L6).
 type ContractCheckSummary struct {
 	ChecksTotal  int `json:"checks_total"`
 	ChecksPassed int `json:"checks_passed"`
 	ChecksFailed int `json:"checks_failed"`
 }
 
-// GraderResults stores strictly deterministic metadata from in-sandbox L2/L3/L6 checks.
-// Raw command stdout/stderr NEVER crosses into control-plane storage (D-144 R2).
 type GraderResults struct {
 	Passed        bool                  `json:"passed"`
 	Verify        *oginit.VerifyResult  `json:"verify,omitempty"`
@@ -210,7 +193,6 @@ type GraderResults struct {
 	FailureReason string                `json:"failure_reason,omitempty"`
 }
 
-// LedgerSummary aggregates L5 /m/ request metadata strictly for caller_kind='instance'.
 type LedgerSummary struct {
 	RequestCount    int64  `json:"request_count"`
 	AttemptCount    int64  `json:"attempt_count"`

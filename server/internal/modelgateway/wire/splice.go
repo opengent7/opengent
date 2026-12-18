@@ -8,8 +8,6 @@ import (
 
 const maxJSONDepth = 10000
 
-// jsonStrStop[c] != 0 for bytes that terminate or require special handling inside a JSON string:
-// control characters (< 0x20), closing quote '"', and backslash '\\'.
 var jsonStrStop = func() [256]uint8 {
 	var t [256]uint8
 	for i := range 0x20 {
@@ -34,13 +32,11 @@ var jsonHexDigit = func() [256]bool {
 	return t
 }()
 
-// Span is a [Start, End) raw byte offset range inside a JSON buffer.
 type Span struct {
 	Start int
 	End   int
 }
 
-// TopLevelField records the raw byte spans of one key/value member of a JSON object.
 type TopLevelField struct {
 	KeyStart    int
 	KeyEnd      int
@@ -50,12 +46,10 @@ type TopLevelField struct {
 	HasNonASCII bool
 }
 
-// ValRaw returns the raw JSON value slice without copying.
 func (f TopLevelField) ValRaw(src []byte) []byte {
 	return src[f.ValStart:f.ValEnd]
 }
 
-// KeyEquals reports whether the decoded key equals target (zero-alloc when unescaped).
 func (f TopLevelField) KeyEquals(src []byte, target string) bool {
 	if !f.HasEscape {
 		return string(src[f.KeyStart+1:f.KeyEnd-1]) == target
@@ -67,8 +61,6 @@ func (f TopLevelField) KeyEquals(src []byte, target string) bool {
 	return s == target
 }
 
-// KeyEqualFold reports whether strings.EqualFold(decodedKey, asciiLowerTarget) is true.
-// asciiLowerTarget must be pure lowercase ASCII.
 func (f TopLevelField) KeyEqualFold(src []byte, asciiLowerTarget string) bool {
 	if !f.HasEscape && !f.HasNonASCII {
 		return equalFoldASCIIBytes(src[f.KeyStart+1:f.KeyEnd-1], asciiLowerTarget)
@@ -82,7 +74,6 @@ func (f TopLevelField) KeyEqualFold(src []byte, asciiLowerTarget string) bool {
 	return strings.EqualFold(s, asciiLowerTarget)
 }
 
-// TopLevelObject holds the top-level member spans of a validated single JSON object.
 type TopLevelObject struct {
 	Src    []byte
 	Open   int
@@ -90,7 +81,6 @@ type TopLevelObject struct {
 	Fields []TopLevelField
 }
 
-// SpliceOpKind specifies how Splice transforms matching top-level fields.
 type SpliceOpKind uint8
 
 const (
@@ -102,8 +92,6 @@ const (
 	SpliceReplaceIndex
 )
 
-// SpliceOp describes a single top-level field mutation applied by TopLevelObject.Splice.
-// For Folded ops, Key must be pure lowercase ASCII.
 type SpliceOp struct {
 	Kind     SpliceOpKind
 	Index    int
@@ -111,15 +99,10 @@ type SpliceOp struct {
 	RawValue []byte
 }
 
-// ParseTopLevelObject validates that src is a single RFC 8259 JSON object and indexes its top-level spans.
 func ParseTopLevelObject(src []byte) (TopLevelObject, bool) {
 	return ParseTopLevelObjectBuf(src, make([]TopLevelField, 0, 12))
 }
 
-// ScanTopLevelFields validates that src is a single RFC 8259 JSON object and writes its top-level
-// field spans into dst without escaping dst to the heap. If the object has more than len(dst)
-// fields, overflow is true (and ok still reflects full JSON validity); callers can then fall back
-// to ParseTopLevelObject.
 func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bool, ok bool) {
 	n := len(src)
 	pos := skipJSONSpace(src, 0)
@@ -178,9 +161,6 @@ func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bo
 	}
 }
 
-// VisitArraySpans validates that src is a single JSON array and invokes fn with each element's
-// [start, end) byte span inside src without allocating. Returning false from fn stops early
-// (returning true because scanning stopped cleanly before end).
 func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
 	n := len(src)
 	pos := skipJSONSpace(src, 0)
@@ -220,8 +200,6 @@ func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
 	}
 }
 
-// ScanArraySpans validates that src is a single JSON array and writes element spans into dst
-// without escaping dst to the heap.
 func ScanArraySpans(src []byte, dst []Span) (count int, overflow bool, ok bool) {
 	n := len(src)
 	pos := skipJSONSpace(src, 0)
@@ -264,7 +242,6 @@ func ScanArraySpans(src []byte, dst []Span) (count int, overflow bool, ok bool) 
 	}
 }
 
-// ParseTopLevelObjectBuf is like ParseTopLevelObject, appending fields into backing to avoid heap allocations.
 func ParseTopLevelObjectBuf(src []byte, backing []TopLevelField) (TopLevelObject, bool) {
 	n := len(src)
 	pos := skipJSONSpace(src, 0)
@@ -328,7 +305,6 @@ func ParseTopLevelObjectBuf(src []byte, backing []TopLevelField) (TopLevelObject
 	}
 }
 
-// Splice applies top-level field mutations while copying untouched field bytes verbatim.
 func (o TopLevelObject) Splice(ops ...SpliceOp) []byte {
 	if len(ops) == 0 {
 		return o.Src
@@ -388,7 +364,6 @@ func (o TopLevelObject) Splice(ops ...SpliceOp) []byte {
 		op := &ops[matchedOp]
 		switch op.Kind {
 		case SpliceDeleteExact, SpliceDeleteFolded, SpliceDeleteIndex:
-			// Drop this field.
 		case SpliceSetExact, SpliceSetFolded, SpliceReplaceIndex:
 			if !emitted[matchedOp] {
 				if wrote {
@@ -423,7 +398,6 @@ func (o TopLevelObject) Splice(ops ...SpliceOp) []byte {
 	return out
 }
 
-// ScanArraySpansBuf validates that src is a single JSON array and returns raw element spans.
 func ScanArraySpansBuf(src []byte, backing []Span) ([]Span, bool) {
 	n := len(src)
 	pos := skipJSONSpace(src, 0)
@@ -462,8 +436,6 @@ func ScanArraySpansBuf(src []byte, backing []Span) ([]Span, bool) {
 	}
 }
 
-// ForEachArrayElement iterates elements of a JSON array, stopping early if fn returns true.
-// Returns false only if a syntax error is encountered before stopping.
 func ForEachArrayElement(src []byte, fn func(elem []byte) bool) bool {
 	n := len(src)
 	pos := skipJSONSpace(src, 0)
@@ -501,8 +473,6 @@ func ForEachArrayElement(src []byte, fn func(elem []byte) bool) bool {
 	}
 }
 
-// DecodeJSONStringValue returns the unquoted string value of a raw JSON string token.
-// On unescaped strings it returns a zero-copy subslice with hasEscape=false.
 func DecodeJSONStringValue(raw []byte) (unquoted []byte, hasEscape bool, ok bool) {
 	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 		return nil, false, false
@@ -514,7 +484,6 @@ func DecodeJSONStringValue(raw []byte) (unquoted []byte, hasEscape bool, ok bool
 	return raw[1 : len(raw)-1], hasEsc, true
 }
 
-// JSONStringEquals reports whether a raw JSON string token decodes to want (zero-alloc when unescaped).
 func JSONStringEquals(raw []byte, want string) bool {
 	if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 		return false
@@ -529,7 +498,6 @@ func JSONStringEquals(raw []byte, want string) bool {
 	return s == want
 }
 
-// AppendJSONString appends s encoded as a JSON string without HTML escaping.
 func AppendJSONString(dst []byte, s string) []byte {
 	simple := true
 	for i := range len(s) {

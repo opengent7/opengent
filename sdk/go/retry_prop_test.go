@@ -67,11 +67,10 @@ func TestPropRetryBackoffRecurrenceNeverOverflows(t *testing.T) {
 	}
 
 	for iter := range 300 {
-		attempts := rng.IntN(1001) // 0..1000
+		attempts := rng.IntN(1001)
 		base := pickDuration()
 		maxDelay := pickDuration()
 
-		// Mirror transport.withRetry normalization & recurrence.
 		effAttempts := attempts
 		if effAttempts <= 0 {
 			effAttempts = 3
@@ -90,7 +89,6 @@ func TestPropRetryBackoffRecurrenceNeverOverflows(t *testing.T) {
 				t.Fatalf("iter %d attempt %d: invalid delay %v (base=%v max=%v)", iter, attempt, delay, base, maxDelay)
 			}
 
-			// Evaluate Retry-After override against adversarial headers.
 			hdr := adversarialRetryAfter[rng.IntN(len(adversarialRetryAfter))]
 			waitDelay := delay
 			if s, err := strconv.Atoi(hdr); err == nil && s > 0 {
@@ -112,8 +110,6 @@ func TestPropRetryBackoffRecurrenceNeverOverflows(t *testing.T) {
 func TestPropWithRetryLiveAttemptsAndAdversarialRetryAfter(t *testing.T) {
 	rng := rand.New(rand.NewPCG(0xdeadbeef, 0xcafebabe)) //nolint:gosec // deterministic PRNG for property testing
 
-	// Part A: Execute live transport.withRetry across random attempt counts (including up to 1000)
-	// and huge BaseDelay values with tiny MaxDelay, plus non-positive/date/garbage Retry-After headers.
 	nonPositiveOrGarbage := []string{
 		"",
 		"0",
@@ -142,7 +138,7 @@ func TestPropWithRetryLiveAttemptsAndAdversarialRetryAfter(t *testing.T) {
 	for i := range 24 {
 		attempts := attemptSamples[i%len(attemptSamples)]
 		if i >= len(attemptSamples) {
-			attempts = rng.IntN(65) // 0..64 random attempts
+			attempts = rng.IntN(65)
 		}
 		wantCalls := attempts
 		if wantCalls <= 0 {
@@ -181,8 +177,6 @@ func TestPropWithRetryLiveAttemptsAndAdversarialRetryAfter(t *testing.T) {
 		}
 	}
 
-	// Part B: Huge positive integer Retry-After headers and huge MaxDelay MUST NOT overflow
-	// to a negative duration (which would trigger an instant timer firing and a 2nd attempt).
 	hugeRetryAfters := []string{
 		"1",
 		"60",
@@ -221,7 +215,6 @@ func TestPropWithRetryLiveAttemptsAndAdversarialRetryAfter(t *testing.T) {
 		}
 	}
 
-	// Part C: Huge BaseDelay + huge MaxDelay must also wait without overflowing to negative duration.
 	for _, maxD := range []time.Duration{1 << 62, time.Duration(math.MaxInt64 - 1), time.Duration(math.MaxInt64)} {
 		var calls int
 		c, err := New(Options{

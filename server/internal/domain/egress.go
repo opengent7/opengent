@@ -20,7 +20,6 @@ var (
 	ErrEgressMetadata    = errors.New("cloud metadata addresses can never be allowed")
 )
 
-// 按字符计，须与 OpenAPI schema 一致。
 const (
 	MaxEgressRuleDomainLength      = 253
 	MaxEgressRuleCIDRLength        = 64
@@ -55,11 +54,9 @@ type EgressRule struct {
 	Ports     []int32
 	Action    string
 	ExpiresAt *time.Time
-	// 仅标记平台自有端点，允许其域名解析到内网地址。
-	Platform bool
+	Platform  bool
 }
 
-// 仅用于写入路径校验（含字段上限与元数据地址拒绝）；已存规则读取不重检上限。
 func (r EgressRule) Normalize() (EgressRule, error) {
 	r.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Domain)), ".")
 	r.CIDR = strings.TrimSpace(r.CIDR)
@@ -141,7 +138,6 @@ func effectivePorts(ports []int32) []int32 {
 	return ports
 }
 
-// 项目管理员添加被已有允许规则覆盖的规则免审批；非允许规则恒返回 true。
 func (r EgressRule) CoveredBy(allows []EgressRule, now time.Time) bool {
 	if r.Action != egress.ActionAllow {
 		return true
@@ -204,7 +200,6 @@ const PresetAgentPackages = "agent_packages"
 var EgressPresets = []EgressPreset{
 	{Key: PresetModelProviders},
 	{Key: PresetAgentPackages},
-	// 仅放行 opengent.com，严禁加入 Agent 遥测/登录端点（模型调用走 model_providers）。
 	{Key: "agent_endpoints", Domains: []string{"opengent.com", "*.opengent.com"}},
 	{Key: "git_hosting", Domains: []string{
 		"github.com", "*.github.com", "*.githubusercontent.com", "gitlab.com", "*.gitlab.com", "bitbucket.org", "*.bitbucket.org",
@@ -240,7 +235,6 @@ const (
 	DeliverNone       = "none"
 )
 
-// substitute 仅在允许直注且目标支持用户隔离时回退直注，否则不下发。
 func ModelProviderDelivery(mode string, canSubstitute, directAllowed bool) string {
 	preferDirect := mode == CredentialDirect
 	switch {
@@ -274,7 +268,7 @@ func ModelProviderDomain(providerType, baseURL string) string {
 		return ""
 	}
 	if _, err := netip.ParseAddr(u.Hostname()); err == nil {
-		return "" // IP 供应商须配显式 CIDR 规则
+		return ""
 	}
 	return strings.ToLower(u.Hostname())
 }
@@ -300,7 +294,6 @@ func BuildEgressPolicy(rules []EgressRule, presetDomains []string, now time.Time
 	return out
 }
 
-// 同时放行 path-style 与 virtual-host-style（bucket.endpoint），域名标 Platform 以允许解析内网。
 func ObjectStoreEgressRules(endpoint string, secure bool, bucket string) []EgressRule {
 	scheme := "http://"
 	port := int32(80)
@@ -393,7 +386,6 @@ func EgressTargetStatus(t EgressTarget, rules []EgressRule, now time.Time) strin
 		}
 	}
 	target := t.Rule()
-	// 这里只判断当前是否可达，不要求临时允许规则覆盖一个永久授权。
 	target.ExpiresAt = &now
 	if target.CoveredBy(rules, now) {
 		return EgressAllowed

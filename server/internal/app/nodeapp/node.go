@@ -106,7 +106,6 @@ const (
 	HostFirewallOff      = "off"
 )
 
-// 路由实例网络模式下先恢复宿主机防火墙，再连接控制面对账恢复实例。
 func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	st, ca, certs, err := nodeagent.Load(opts.StateDir)
 	if err != nil {
@@ -152,7 +151,6 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	default:
 		return fmt.Errorf("unknown egress mode %q", opts.Egress)
 	}
-	// 须在初始化 Provider 或建网前于同一 nft 事务内对旧池路由网络恢复默认拒绝。
 	inspector, err := docker.New(docker.Options{})
 	if err != nil {
 		return err
@@ -164,7 +162,6 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		return fmt.Errorf("enumerate routed instance networks: %w", err)
 	}
 	if firewall != nil {
-		// Docker 不支持路由模式时先退出，避免残留默认拒绝表阻断后续改用 host-firewall=off 的 internal 网络。
 		if err := inspector.CheckRoutedEgressSupport(); err != nil {
 			_ = inspector.Close()
 			return err
@@ -180,7 +177,6 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 			)
 		}
 	} else if len(routedSubnets) > 0 {
-		// 禁止在残留路由实例网络时切到 off/open：先恢复默认拒绝再拒绝启动，不改动任何 Docker 资源。
 		emergency := &nodeagent.HostFirewall{Pools: routedSubnets}
 		if err := emergency.Apply(ctx, nil); err != nil {
 			logger.ErrorContext(ctx, "protect existing routed instance networks", "error", err)
@@ -191,7 +187,6 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		_ = inspector.Close()
 		return errors.New("existing routed instance networks require the nftables host firewall; stop and migrate those instances before disabling it")
 	} else {
-		// 无路由网络时移除残留 nft 表，否则其整池默认拒绝会阻断 internal 网络中实例访问出站代理。
 		if err := (&nodeagent.HostFirewall{}).Remove(ctx); err != nil {
 			logger.WarnContext(ctx, "remove leftover host firewall table", "error", err)
 		} else {
@@ -231,11 +226,9 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 		if firewall != nil {
 			agent.SetFirewallHealth(collector.FirewallHealth)
 		} else {
-			// internal 网络无宿主机路由需防护；仅在网络校验通过后显式上报，旧版未上报回调仍为 unknown。
 			agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 		}
 	} else if firewall == nil {
-		// open 模式已过开发开关与无路由网络校验，标记调度门禁满足（不表示装有 nftables）。
 		agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	}
 	agent.SetBuilder(nodeagent.BuildOptions{
@@ -293,7 +286,6 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 		return errors.New("ssh mode always enforces egress rules (instances run in isolated network namespaces); --egress=open is not supported")
 	}
 	hostEgress := systemd.NewHostEgress(logger.With("component", "egress"))
-	// 默认与展平 rootfs 同放 runtimes/ 下，复用 SELinux bin_t 上下文以允许实例执行其中 CLI。
 	pkgDir := opts.AgentPackageDir
 	if pkgDir == "" {
 		dataDir := opts.DataDir
@@ -313,7 +305,6 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 		logger.WarnContext(ctx, "restore egress entries of existing instances", "error", err)
 	}
 	writer := &nodeagent.EgressWriter{Dir: opts.EgressDir, Addr: prov}
-	// 控制面下发首份策略前先写空策略（全拒绝），避免代理反复报文件不存在。
 	if _, err := writer.Render(ctx, &tunnelv1.EgressPolicy{}); err != nil {
 		return fmt.Errorf("write the initial egress policy: %w", err)
 	}

@@ -64,8 +64,6 @@ export function PluginReviewDialog({ tenant, plugin, version, onClose }: PluginR
   const missingSecrets = m.env.filter((e) => !refs[e]);
   const approve = useApiMutation({
     mutationFn: async () => {
-      // 首次批准时只保留当前版本清单声明的环境变量引用，丢弃历史遗留的无效引用；
-      // 已有已批准版本时保留旧引用，避免审批前 update 因当前已生效版本缺少 env 报错。
       const nextSecretRefs = Object.entries(refs)
         .filter(([envName]) => plugin.current_version > 0 || manifestEnvSet.has(envName))
         .map(([env_name, secret_id]) => ({ env_name, secret_id }));

@@ -266,7 +266,6 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
         return api.modelGateway.updateModelCatalogEntry({
           headers: { "X-OpenGent-Tenant": tenant },
           path: { provider: provider.id, model: initial.id },
-          // 0 表示未知（清空上下文长度）；price 未改动时省略，避免误覆写已有价格；关闭价格时用 clear_price 删除。
           body: {
             ...common,
             backend_model: v.backend_model,

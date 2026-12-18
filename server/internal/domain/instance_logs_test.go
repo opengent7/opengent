@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// 运行时拼接假密钥，避免触发仓库密钥扫描。
 func fake(prefix string, n int) string { return prefix + strings.Repeat("A1b2", n/4+1)[:n] }
 
 func TestRedactSecrets(t *testing.T) {
@@ -129,7 +128,6 @@ func manyRedactLines() []string {
 	return lines
 }
 
-// Generous time bound avoids CI flakes; use BenchmarkRedactSecrets for throughput.
 func TestRedactSecretsLargeInput(t *testing.T) {
 	start := time.Now()
 	for _, c := range largeRedactInputs() {

@@ -42,7 +42,6 @@ type PreviewOptions struct {
 	WebSocketReauthorizeInterval time.Duration
 }
 
-// 与 og_gw 独立派生，防止两类 Cookie 互换使用。
 func DerivePreviewCookieKey(seed []byte) []byte {
 	h := hmac.New(sha256.New, seed)
 	_, _ = h.Write([]byte("opengent/gateway/og_pv/v1"))
@@ -96,7 +95,6 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		ModifyResponse: func(resp *http.Response) error {
 			stripResponseCookie(resp.Header, PreviewCookie)
 			stripResponseCookie(resp.Header, SessionCookie)
-			// 禁止预览内应用通过带凭据的跨源 CORS 响应向其他预览子域或站点暴露受保护响应。
 			if resp.Request != nil && !previewRequestSameOrigin(resp.Request, p.o.PublicScheme) {
 				resp.Header.Del("Access-Control-Allow-Credentials")
 				resp.Header.Del("Access-Control-Allow-Origin")
@@ -217,7 +215,6 @@ func (p *previewProxy) monitorWebSocket(ctx context.Context, cancel context.Canc
 	}
 }
 
-// 仅放行所有者：受控访问与只读分享禁止打开端口预览。
 func owner(route Route, err error) (Route, error) {
 	if err != nil {
 		return Route{}, err
@@ -228,8 +225,6 @@ func owner(route Route, err error) (Route, error) {
 	return route, nil
 }
 
-// 不同实例/端口预览子域同属一站点，SameSite=Lax 无法防跨子域 CSRF，
-// 故凭 og_pv Cookie 的状态变更与 WS 升级必须通过 previewCrossOrigin 同源校验。
 func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id string, port int, c Credentials) (Route, error) {
 	if c.AccessToken != "" {
 		return owner(p.o.Authorizer.AuthorizeToken(r.Context(), c.AccessToken, id, true))
@@ -254,7 +249,6 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 	return route, nil
 }
 
-// 仅校验变更方法与协议升级；缺 Sec-Fetch-Site 与 Origin 视为非浏览器放行；Origin 必须校验协议与主机。
 func previewCrossOrigin(r *http.Request) bool {
 	scheme := "https"
 	if r.TLS == nil && strings.EqualFold(r.URL.Scheme, "http") {
@@ -338,7 +332,7 @@ func (p *previewProxy) setCookie(w http.ResponseWriter, route Route, port int) {
 	})
 }
 
-// Host 改为 localhost:{port}，避免 Vite 等开发服务器拒绝外部域名。
+// external: Dev servers such as Vite reject requests whose Host header is an external domain.
 func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	route, _ := pr.In.Context().Value(previewRouteKey{}).(previewRoute)
 	pr.SetURL(&url.URL{Scheme: "https", Host: route.InstanceID + ":" + strconv.Itoa(route.port)})
@@ -350,7 +344,6 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	scrubInstanceForwardRequest(pr.In, pr.Out)
 }
 
-// 以 ALPN 声明预览、SNI 传端口；旧版 Runtime Agent 不协商预览协议时拒绝，防误送到 T3。
 func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	route, ok := ctx.Value(previewRouteKey{}).(previewRoute)
 	if !ok {
@@ -385,7 +378,7 @@ func (p *previewProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) 
 	return tc, nil
 }
 
-// 防止实例内服务覆盖伪造 og_pv / og_gw Cookie；解析失败时按 RFC 6265 §5.2 失败关闭。
+// external: Fail closed per RFC 6265 §5.2 when Set-Cookie parsing fails so instance responses cannot overwrite og_pv/og_gw.
 func stripResponseCookie(h http.Header, name string) {
 	values := h.Values("Set-Cookie")
 	if len(values) == 0 {

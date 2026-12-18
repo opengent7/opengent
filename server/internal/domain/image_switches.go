@@ -15,7 +15,6 @@ var verificationModeRank = map[string]int{VerificationModeNever: 0, Verification
 
 func ValidVerificationMode(m string) bool { _, ok := verificationModeRank[m]; return ok }
 
-// 文件内容始终检测，仅 env/run 可由租户关闭。
 const (
 	SecretScanFilesEnvRun = "files_env_run" //nolint:gosec // 检测范围的取值，不是凭据
 	SecretScanFilesOnly   = "files_only"
@@ -92,7 +91,6 @@ func (g NodeImageGC) RootfsTTL() time.Duration {
 	return time.Duration(g.RootfsUnreferencedHours) * time.Hour
 }
 
-// 读取已存策略时未知枚举回退默认值以兼容滚动升级（API 写入仍严格校验）。
 func (p *ImagePolicy) normalizeSwitches() {
 	def := DefaultImagePolicy()
 	if !ValidSecretScanScope(p.SecretScanScope) {
@@ -133,7 +131,6 @@ func (p ImagePolicy) ValidateSwitches() (field string, err error) {
 	return "", nil
 }
 
-// 读取已存设置时未知枚举回退默认值以兼容滚动升级，越界数值仍由 Validate 拒绝。
 func (s *ImageBuildSettings) normalizeSwitches() {
 	def := DefaultImageBuildSettings()
 	if !ValidVerificationMode(s.VerificationMinMode) {

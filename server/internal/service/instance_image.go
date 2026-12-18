@@ -439,7 +439,6 @@ func (s *RuntimeRolloutService) imageDecision(ctx context.Context, q *sqlc.Queri
 		return "", "", err
 	}
 	if !img.PublishedRevision.Valid && !ok {
-		// 没有已发布修订的镜像（例如镜像验证实例）不能重建：只能等待（拉黑时回退）。
 		st.LatestStatus = domain.BuildFailed
 	}
 	var policy domain.BlockedImagePolicy

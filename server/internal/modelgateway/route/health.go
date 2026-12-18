@@ -16,9 +16,8 @@ const (
 )
 
 type CandidateHealthSpec struct {
-	SnapshotIndex int
-	Priority      int32
-	// false 时不匹配也不回退为 DrainActive。
+	SnapshotIndex     int
+	Priority          int32
 	Usable            bool
 	ProviderID        string
 	AccountID         string
@@ -68,8 +67,7 @@ type ResetTarget struct {
 	Protocol          wire.Protocol
 	ExternalConnector bool
 	Conversion        string
-	// 为 true 时仅清指定协议的 403 冷却，不展开清其他协议、整账户冷却或沉底。
-	ProtocolExplicit bool
+	ProtocolExplicit  bool
 }
 
 func (t ResetTarget) Who() string { return t.ProviderID + "/" + t.AccountID }
@@ -81,7 +79,6 @@ type ResetResult struct {
 	DrainReset        bool
 }
 
-// 只读查找且不分配条目，防止健康轮询导致空闲租户内存增长。
 func (r *Registry) PeekTenant(tenantID string) *State {
 	if r == nil || tenantID == "" {
 		return nil
@@ -98,7 +95,6 @@ func (s *State) DrainActiveKey(group string) string {
 	return s.drainKey(group)
 }
 
-// 各子系统独立加锁不嵌套（防死锁），且不修改热路径状态；s==nil 时返回零值快照。
 func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHealthSpec) []CandidateHealthSnapshot {
 	out := make([]CandidateHealthSnapshot, len(specs))
 	if len(specs) == 0 {
@@ -137,7 +133,6 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.lanes.mu.Unlock()
 
-	// 排除未来预约时间戳（at > now）且不修改底层切片。
 	cutoff := now.Add(-rpmWindow)
 	s.rpms.mu.Lock()
 	if s.rpms.m != nil {
@@ -298,7 +293,6 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 	return best, partial
 }
 
-// 锁序 rests.mu → sunk.mu / slowRuns.mu，防与并发 429 或慢启动升级交错产生残留冷却/缺失沉底。
 func (s *State) ResetCooldowns(group string, targets []ResetTarget, resetDrain bool) ResetResult {
 	var res ResetResult
 	if s == nil {

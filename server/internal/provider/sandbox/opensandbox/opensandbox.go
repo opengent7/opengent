@@ -30,10 +30,10 @@ const (
 	ephemeralStorage = "ephemeral-v1"
 )
 
-// OpenSandbox 1.1.1 无公开删卷接口，严禁在持久卷仍残留时误报彻底清除。
+// external: OpenSandbox 1.1.1 has no public volume-delete API.
 var ErrDataCleanupRequired = errors.New("opensandbox: DATA_CLEANUP_REQUIRED: persistent volumes are retained; verified backend volume cleanup is required")
 
-// OpenSandbox 创建时必须显式提供入口以便前置注入 execd。
+// external: OpenSandbox requires an explicit entrypoint on create so it can prepend execd.
 var defaultEntrypoint = []string{"tini", "--", "/opt/opengent/runtime/og-init"}
 
 type Driver struct {
@@ -159,14 +159,11 @@ func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 	case errors.As(err, &e) && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden):
 		return provider.SandboxCheck{Reachable: true, Error: "the API key was rejected"}
 	case errors.As(err, &e):
-		// 不回显上游原始 HTTP 状态或响应体，也不在非认证响应上暴露 reachable=true（SSRF-04）。
 		return provider.SandboxCheck{Error: "unexpected response from sandbox endpoint"}
 	}
-	// 折叠底层拨号/DNS/TLS 报错，防止连通性检查沦为内网端口与协议探测 Oracle（SSRF-04）。
 	return provider.SandboxCheck{Error: "cannot reach sandbox endpoint"}
 }
 
-// 须包含 Stopping 态沙箱（仍持有卷，不可误判缺失）；发现重复活跃沙箱时拒绝任何变更。
 func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) (*sandboxInfo, error) {
 	var found *sandboxInfo
 	for number := 1; number <= 1000; number++ {
@@ -198,7 +195,6 @@ func (d *Driver) find(ctx context.Context, t sandbox.Target, instanceID string) 
 	return nil, errors.New("opensandbox: sandbox listing exceeded the safe pagination limit")
 }
 
-// 等暂停时若 Pausing 后回落 Running 即判失败（K8s 后端镜像提交失败无原因字段，立即中止）。
 func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) error {
 	interval := d.PollInterval
 	if interval <= 0 {
@@ -230,7 +226,6 @@ func (d *Driver) wait(ctx context.Context, t sandbox.Target, id, want string) er
 	}
 }
 
-// 仅独立保留卷的失败计算可替换；普通恢复缺失卷时绝不新建。
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -276,7 +271,6 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return d.wait(ctx, t, created.ID, "Running")
 }
 
-// 经 execd 写入 TokenFile，供 K8s 后端重建容器恢复时重注册（Docker 后端不读，下次启动清除）。
 func (d *Driver) deliverToken(ctx context.Context, t sandbox.Target, id, token string) error {
 	if token == "" {
 		return nil
@@ -342,7 +336,7 @@ func VolumeName(instanceID string, generation int32, name string) string {
 	return "og-" + vol + "-" + name
 }
 
-// ClusterEgress 时不下发网络策略：OpenSandbox 的 gVisor 运行时拒绝网络策略。
+// external: OpenSandbox gVisor runtime rejects network policies.
 func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest) map[string]any {
 	ephemeral := r.Instance.IsEphemeral()
 	storageTag := retainedStorage
@@ -402,7 +396,6 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 	})
 }
 
-// AllowAbsent=false 时未查到沙箱绝不返 nil（防瞬态空列表误报停机）。
 var ErrSandboxMissing = errors.New("opensandbox: the instance's sandbox was not found")
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
@@ -420,7 +413,6 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	case "Paused":
 		return nil
 	case "Pausing":
-		// 本次未发 POST /pause，只读等待失败须标 ErrStopNotDispatched 并保留底层错误。
 		if err := d.wait(ctx, t, s.ID, "Paused"); err != nil {
 			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 		}
@@ -463,7 +455,6 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 	}
 }
 
-// 须等旧计算彻底终止后，新沙箱才能挂载保留卷。
 func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string) error {
 	if err := d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(id), nil, nil); err != nil && !notFound(err) {
 		return err
@@ -489,7 +480,6 @@ func (d *Driver) deleteCompute(ctx context.Context, t sandbox.Target, id string)
 	}
 }
 
-// pauseKnown 直接按已定位的沙箱 ID 暂停计算资源并确认状态，禁止经 AllowAbsent 二次列表查询把瞬态缺失误判为已停机。
 func (d *Driver) pauseKnown(ctx context.Context, t sandbox.Target, s *sandboxInfo) error {
 	switch s.Status.State {
 	case "Paused", "Terminated", "Failed":
@@ -509,10 +499,6 @@ func (d *Driver) pauseKnown(ctx context.Context, t sandbox.Target, s *sandboxInf
 	return d.wait(ctx, t, s.ID, "Paused")
 }
 
-// 重建仅删计算资源；彻底销毁 durable 实例因无法删卷返 ErrDataCleanupRequired；
-// ephemeral 实例（D-144）采用 deleteOnSandboxTermination=true + opengent.storage=ephemeral-v1，
-// 删后必须实证核验 Get==NotFound 且 ephemeral-v1 列表为空，未确认则返 ErrDataCleanupRequired。
-// KeepData 仅删独立保留卷的计算，旧式非独立卷沙箱原样保留并拒删。
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	s, err := d.find(ctx, t, r.Instance.ID)
 	if err != nil {
@@ -549,8 +535,6 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 	if s != nil {
 		if !r.Rebuild && s.Metadata[metaStorage] == retainedStorage {
-			// 立即删除（默认零宽限）直接进入 phaseDelete；在返回 ErrDataCleanupRequired 保留卷供 D-068
-			// 核验清理前必须直接按已知 ID 暂停运行中的计算资源，避免控制面释放配额后沙箱继续运行。
 			if err := d.pauseKnown(ctx, t, s); err != nil {
 				return err
 			}
@@ -566,9 +550,6 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	return nil
 }
 
-// VerifyEphemeralAbsent performs D-144 positive proof of absence for ephemeral OpenSandbox
-// instances: checks BOTH GET /sandboxes/{providerHandle} == NotFound/Terminated AND that
-// listing metadata opengent.storage=ephemeral-v1 returns zero active entries for inst.ID.
 func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
 	if providerHandle != "" {
 		var s sandboxInfo

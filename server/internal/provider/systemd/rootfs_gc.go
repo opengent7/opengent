@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// 展平 rootfs 的引用计数回收：回收持 pullMu 写锁、Ensure 持读锁互斥，绝不删除被实例单元（含保留卷实例）引用的目录。
-
 const RootfsUnreferencedTTL = 24 * time.Hour
 
 func (p *Provider) SetRootfsUnreferencedTTL(d time.Duration) {
@@ -72,7 +70,6 @@ func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, erro
 		dir := filepath.Join(p.runtimesDir(), name)
 		if strings.HasPrefix(name, ".pull-") {
 			if p.inFlightPulls.Load() > 0 {
-				// 后台仍有脱离调用方取消的共享拉取在解包，跳过清理，留待下次无在途拉取时回收。
 				continue
 			}
 			if err := removeTree(dir); err != nil {
@@ -118,7 +115,6 @@ func (p *Provider) PruneImages(_ context.Context, now time.Time) ([]string, erro
 	return removed, nil
 }
 
-// 先恢复目录写权限，避免镜像中的只读目录导致非 root 删除失败。
 func removeTree(dir string) error {
 	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.IsDir() && d.Type()&fs.ModeSymlink == 0 {

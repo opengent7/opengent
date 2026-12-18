@@ -21,7 +21,6 @@ import (
 
 func TestVercelSandboxTarget(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) {
-		// Vercel 只能按域名放行平台地址：测试平台以主机名公布（替身中的 Runtime Agent 连接实际的监听地址）。
 		cfg.Tunnel.EnrollPublicAddr, cfg.Tunnel.HubPublicAddr = "platform.opengent.test:8443", "platform.opengent.test:8444"
 	})
 	c, w := lp.c, lp.w

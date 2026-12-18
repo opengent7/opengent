@@ -120,10 +120,6 @@ function projectAllowed(
   return Boolean(projectId && allowedProjectIds.includes(projectId));
 }
 
-/**
- * Collects secret IDs referenced by Gateway-proxied remote MCP servers so Git token selectors
- * can hide them upfront (matching backend `gatewayMcpSecretSet`).
- */
 export function gatewayMcpSecretIds(mcps: readonly McpServer[] | undefined): Set<string> {
   const ids = new Set<string>();
   for (const m of mcps ?? []) {
@@ -141,11 +137,6 @@ export function gatewayMcpSecretIds(mcps: readonly McpServer[] | undefined): Set
   return ids;
 }
 
-/**
- * Matches backend `referencedSecret` for MCP env/header values:
- * excludes `api_key` (model providers only), `file` (mounted files), and user-scoped secrets,
- * and respects `allowed_project_ids` / `project_id` scoping and optional `excludeIds`.
- */
 export function filterMcpSecrets(
   secrets: readonly Secret[] | undefined,
   opts?: { scope?: "tenant" | "project"; projectId?: string; excludeIds?: ReadonlySet<string> },
@@ -168,11 +159,6 @@ export function filterMcpSecrets(
   });
 }
 
-/**
- * Matches backend `gitToken` for Git repo tokens:
- * excludes `api_key`, Gateway MCP secrets, reserved/model env names, and disallowed project secrets;
- * allows tenant, target project, and user-scoped secrets, and preserves an already-selected legacy secret ID.
- */
 export function filterGitTokenSecrets(
   secrets: readonly Secret[] | undefined,
   opts?: {
@@ -205,12 +191,6 @@ export function filterGitTokenSecrets(
 
 export type CredentialSeverity = "none" | "warn" | "block";
 
-/**
- * Classifies a plaintext literal value in an MCP header or env row:
- * - `"block"` for credential headers (matching backend `IsCredentialMCPHeader`), credential-like
- *   stdio env vars (matching backend `IsCredentialMCPEnv`), or unresolved `${VAR}` placeholder strings.
- * - `"warn"` for other headers with secret-like names or values matching common token prefixes.
- */
 export function detectSensitiveCredential(
   name: string,
   value: string,

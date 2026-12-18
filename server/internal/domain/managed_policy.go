@@ -20,9 +20,8 @@ const (
 	ManagedPolicySchemaVersion       = 1
 	DefaultManagedPolicyOrganization = "OpenGent"
 	MaxManagedPolicyBytes            = 64 << 10
-	// Linux 下 T3Code 固定读取的只读策略路径；镜像中将其符号链接至每实例独立 tmpfs，兼容只读根文件系统。
-	ManagedPolicySystemPath  = "/etc/t3code/policy.json"
-	ManagedPolicyRuntimePath = "/run/opengent/t3code-policy.json"
+	ManagedPolicySystemPath          = "/etc/t3code/policy.json"
+	ManagedPolicyRuntimePath         = "/run/opengent/t3code-policy.json"
 )
 
 var (
@@ -30,8 +29,7 @@ var (
 	managedPolicyEnvNameRegex = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 )
 
-// ManagedPolicyDocument 严格对齐 t3code/packages/contracts/src/managedPolicy.ts（onExcessProperty: "error"）。
-// 严禁新增上游 schema 未声明的字段，否则 T3 启动将直接以 SERVER_EXIT_CODE_MANAGED_POLICY 退出。
+// external: Upstream T3Code validates policy.json with onExcessProperty: "error" and exits on unknown fields.
 type ManagedPolicyDocument struct {
 	SchemaVersion int                  `json:"schemaVersion"`
 	Organization  string               `json:"organization"`
@@ -53,7 +51,6 @@ type ManagedPolicyLimits struct {
 }
 
 type ManagedProviderLimits struct {
-	// Schema 要求 NonEmptyArray：租户全禁用所有 Provider 时必须省略本字段（不得写空数组）。
 	AllowedDrivers []string                           `json:"allowedDrivers,omitempty"`
 	Instances      map[string]ManagedProviderInstance `json:"instances,omitempty"`
 }
@@ -76,8 +73,6 @@ type ManagedUpdatesPolicy struct {
 	AllowNightly *bool  `json:"allowNightly,omitempty"`
 }
 
-// ManagedPolicyInput 描述构造实例只读 ManagedPolicy 所需的非敏感输入。
-// 严禁向 DriverEnv 传入任何密钥、API Key 或回环占位凭据（policy.json 权限为 0644）。
 type ManagedPolicyInput struct {
 	Organization   string
 	EnabledDrivers []string
@@ -101,7 +96,6 @@ func driverSupportsManagedLaunchArgs(driver string) bool {
 	return slices.Contains(def.LockFields, "config.launchArgs")
 }
 
-// SafeManagedPolicyURL 仅允许不含凭据和查询串的 HTTP(S) URL 写入只读 policy.json。
 func SafeManagedPolicyURL(raw string) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -114,8 +108,6 @@ func SafeManagedPolicyURL(raw string) bool {
 	return u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
-// SafeManagedPolicyLoopbackURL 仅允许无凭据/查询串的回环 HTTP 网关 URL（如 http://127.0.0.1:7447/m/anthropic），
-// 防止非网关直连上游 URL 路径中携带的令牌泄露到 0644 只读 policy.json。
 func SafeManagedPolicyLoopbackURL(raw string) bool {
 	if !SafeManagedPolicyURL(raw) {
 		return false
@@ -128,11 +120,6 @@ func SafeManagedPolicyLoopbackURL(raw string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// BuildManagedPolicyDocument 构造可被 T3Code 严格校验通过的只读 ManagedPolicyDocument。
-// 注意：
-//   - 全禁用所有驱动时不写空 allowedDrivers（避免违反 NonEmptyArray 导致 T3 崩溃）；
-//   - 仅对实际启用且支持 binaryPath 的驱动写入 instances 锁定（避免 auto-materialize 已禁用驱动，也不对 acpRegistry 写 binaryPath）；
-//   - 绝不写入任何密钥或占位凭据。
 func BuildManagedPolicyDocument(in ManagedPolicyInput) ManagedPolicyDocument {
 	org := strings.TrimSpace(in.Organization)
 	if org == "" {
@@ -311,7 +298,6 @@ func ValidateManagedPolicyJSON(raw []byte) error {
 	if len(trimmed) > MaxManagedPolicyBytes {
 		return fmt.Errorf("%w: exceeds %d bytes", ErrInvalidManagedPolicy, MaxManagedPolicyBytes)
 	}
-	// 先校验 allowedDrivers 是否被显式写成空数组（json.Unmarshal 会让 nil 与 [] 区分，提前保留语义）。
 	var doc ManagedPolicyDocument
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()

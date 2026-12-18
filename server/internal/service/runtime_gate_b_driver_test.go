@@ -75,7 +75,6 @@ func TestRuntimeAgentGateBDriverHonestBlockedAndRestartProof(t *testing.T) {
 			t.Fatalf("expected hard failure when restart counter did not increase, got %v", err)
 		}
 
-		// Now simulate a genuine restart increment during run_verify.
 		drv2 := NewRuntimeAgentGateBDriver(&fakeGateBInstanceClient{
 			runVerify: func(context.Context, sqlc.AgentInstance, oginit.VerifyRequest) (*oginit.VerifyResult, error) {
 				restarts++
@@ -120,7 +119,6 @@ func TestRuntimeAgentGateBDriverHonestBlockedAndRestartProof(t *testing.T) {
 			t.Fatalf("expected scenario status blocked, got %+v", ev.Scenarios)
 		}
 
-		// Privacy violation (non-zero payload rows) must ALWAYS produce GateCoverageFailed even when blocked.
 		blockedRunner.CountBodies = func(context.Context, string, string) (int64, int64, error) { return 1, 0, nil }
 		_, cov, err = blockedRunner.RunGateB(ctx, v, rv, inst)
 		if cov != domain.GateCoverageFailed || err == nil {

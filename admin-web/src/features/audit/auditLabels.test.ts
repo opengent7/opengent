@@ -103,7 +103,6 @@ function parseOpenApiWriteOps(specText: string): { opIds: string[]; tags: Set<st
   return { opIds, tags };
 }
 
-// Mirrors server/internal/http/operations.go auditResourceType tag fallback.
 function tagToAuditResourceType(tag: string): string {
   switch (tag) {
     case "domains":
@@ -127,7 +126,6 @@ function tagToAuditResourceType(tag: string): string {
   }
 }
 
-// System / dynamically built audit actions recorded outside HTTP write operationIds.
 const DYNAMIC_SYSTEM_ACTIONS = [
   "agentArtifactFailed",
   "agentArtifactReady",

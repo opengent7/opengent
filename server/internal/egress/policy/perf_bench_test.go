@@ -18,20 +18,17 @@ func buildBenchPolicy(n int) Policy {
 	for i := range n {
 		switch i % 5 {
 		case 0:
-			// Exact domain allow
 			rules = append(rules, Rule{
 				Domain: fmt.Sprintf("svc-%04d.prod.example.net", i),
 				Action: ActionAllow,
 				Ports:  []uint16{80, 443},
 			})
 		case 1:
-			// Wildcard domain allow
 			rules = append(rules, Rule{
 				Domain: fmt.Sprintf("*.team-%04d.corp.example.org", i),
 				Action: ActionAllow,
 			})
 		case 2:
-			// Domain deny or expiring rule
 			if i%10 == 2 {
 				rules = append(rules, Rule{
 					Domain: fmt.Sprintf("blocked-%04d.team-%04d.corp.example.org", i, i-1),
@@ -46,7 +43,6 @@ func buildBenchPolicy(n int) Policy {
 				})
 			}
 		case 3:
-			// IPv4 CIDR allow
 			b1 := byte(10 + (i/256)%10)
 			b2 := byte(i % 256)
 			rules = append(rules, Rule{
@@ -55,7 +51,6 @@ func buildBenchPolicy(n int) Policy {
 				Ports:  []uint16{443, 5432},
 			})
 		case 4:
-			// IPv4/IPv6 CIDR deny
 			if i%20 == 4 {
 				rules = append(rules, Rule{
 					CIDR:   netip.PrefixFrom(netip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, byte(i >> 8), byte(i), 0, 0}), 48),
@@ -73,7 +68,6 @@ func buildBenchPolicy(n int) Policy {
 			}
 		}
 	}
-	// Ensure realistic target rules at the tail so linear scans pay full cost.
 	if n >= 10 {
 		rules[n-3] = Rule{Domain: "api.github.com", Action: ActionAllow, Ports: []uint16{443}}
 		rules[n-2] = Rule{Domain: "*.githubusercontent.com", Action: ActionAllow}

@@ -240,7 +240,6 @@ describe("TenantProvidersSection", () => {
     expect(screen.getByText("acpRegistry/qwen-code")).toBeVisible();
     expect(screen.queryByTestId("all-providers-disabled-alert")).toBeNull();
 
-    // Fixed single-protocol provider displays protocol badge instead of a protocol select.
     const claudeRow = screen.getByTestId("provider-row-claudeAgent");
     expect(
       within(claudeRow).getByText(i18n.t("agents:providers.protocols.anthropic")),
@@ -251,7 +250,6 @@ describe("TenantProvidersSection", () => {
       }),
     ).toBeNull();
 
-    // Non-gateway drivers start collapsed and reveal read-only details on expand.
     expect(screen.queryByTestId("non-gateway-provider-antigravity")).toBeNull();
     const expandBtn = screen.getByRole("button", {
       name: i18n.t("agents:providers.nonGateway.expand"),
@@ -626,7 +624,6 @@ describe("TenantProvidersSection", () => {
       within(warning).getByRole("link", { name: i18n.t("agents:providers.manageRouteGroups") }),
     ).toBeVisible();
 
-    // Disabled unavailable provider does not display the enabled-unavailable warning alert.
     expect(screen.queryByTestId("provider-unavailable-opencode")).toBeNull();
   });
 
@@ -649,7 +646,6 @@ describe("TenantProvidersSection", () => {
     });
     setup(providers);
 
-    // Non-gateway section auto-expands when at least one non-gateway driver allows personal login.
     const agyRow = await screen.findByTestId("non-gateway-provider-antigravity");
     expect(within(agyRow).getByText(i18n.t("agents:providers.personalLoginAllowed"))).toBeVisible();
     expect(agyRow).toHaveTextContent("oauth2.googleapis.com, cloudcode-pa.googleapis.com");
@@ -667,7 +663,6 @@ describe("TenantProvidersSection", () => {
       }),
     );
 
-    // Disallowed non-gateway driver stays read-only without a switch.
     const cursorRow = screen.getByTestId("non-gateway-provider-cursor");
     expect(within(cursorRow).queryByRole("switch")).toBeNull();
     expect(
@@ -679,7 +674,6 @@ describe("TenantProvidersSection", () => {
       within(cursorRow).getByText(i18n.t("agents:providers.nonGateway.statusReadOnly")),
     ).toBeVisible();
 
-    // Non-gateway provider with an agent_key (Antigravity) exposes the AgentVersionsSheet button.
     vi.spyOn(api.agents, "list").mockResolvedValue({
       items: [
         {

@@ -23,7 +23,6 @@ type Quotas struct {
 
 var ErrInvalidQuotas = errors.New("invalid quotas")
 
-// 忽略未知键以兼容滚动升级与回退，切勿改为严格解码。
 func ParseQuotas(raw []byte) (Quotas, error) {
 	var q Quotas
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -35,7 +34,6 @@ func ParseQuotas(raw []byte) (Quotas, error) {
 	return q, q.Validate()
 }
 
-// 单独存于 plans.image_quotas 以兼容旧版对 default_quotas 的严格解析；后续新配额项直接放 default_quotas。
 var imageQuotaKeys = []string{"custom_images", "image_storage_gib", "image_build_minutes"}
 
 func ParsePlanQuotas(defaults, images []byte) (Quotas, error) {
@@ -249,7 +247,6 @@ func checkScope(scope string, l Limits, u ScopeUsage, c InstanceClass, creating 
 	return nil
 }
 
-// 快照打包前大小未知，仅校验当前三级存储未达上限，完成后再计入。
 func CheckSnapshotQuota(tenant, project, member Limits, u InstanceUsage) error {
 	const gib = 1 << 30
 	for _, sc := range []struct {
@@ -264,7 +261,6 @@ func CheckSnapshotQuota(tenant, project, member Limits, u InstanceUsage) error {
 	return nil
 }
 
-// Overflow-safe check for current+increment > limit*factor (no int64 wrap).
 func exceedsLimit(limit, current, increment, factor int64) bool {
 	if limit < 0 || current < 0 || increment < 0 || factor < 0 {
 		return true

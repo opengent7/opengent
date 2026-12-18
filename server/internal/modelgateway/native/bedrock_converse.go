@@ -21,8 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// mantleWrongRouteRE matches Bedrock Mantle's 4xx refusal when a model is requested at the
-// wrong OpenAI prefix (/v1 vs /openai/v1), matching Magpie's internal/gateway/mantle.go.
 var mantleWrongRouteRE = regexp.MustCompile(`(?i)(?:isn't|is not|not) supported on this route`)
 
 type mantleRouteCache struct {
@@ -64,8 +62,6 @@ func isBedrockMantle(up modelgateway.Upstream) bool {
 	return up.BaseURL != nil && isMantleHost(up.BaseURL.Hostname())
 }
 
-// bedrockClosedGPT reports whether model is an OpenAI closed GPT model on Bedrock
-// (served at Mantle's /openai/v1 prefix), excluding open gpt-oss models (served at /v1).
 func bedrockClosedGPT(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
 	return strings.Contains(m, "openai.gpt-") && !strings.Contains(m, "gpt-oss")
@@ -83,9 +79,6 @@ func mantleAPIPrefix(model string, flipped bool) string {
 	return "/v1"
 }
 
-// sendBedrockMantle forwards Chat, Responses, Anthropic Messages, and GET /v1/models requests
-// to Amazon Bedrock's Mantle endpoint (https://bedrock-mantle.{region}.api.aws), signing with
-// AWS SigV4 service "bedrock-mantle" or Bearer API key and auto-learning /v1 vs /openai/v1 routes.
 func (p *Plugin) sendBedrockMantle(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
@@ -171,7 +164,6 @@ func (p *Plugin) sendBedrockMantle(ctx context.Context, method string, up modelg
 	if modelID == "" || res.StatusCode < http.StatusBadRequest || res.StatusCode >= http.StatusInternalServerError {
 		return res, nil
 	}
-	// Check if Mantle rejected the model on this route prefix; if so, retry once on the alternate prefix.
 	firstBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 	_ = res.Body.Close()
 	if !mantleWrongRouteRE.Match(firstBody) {
@@ -197,7 +189,6 @@ func (p *Plugin) sendBedrockMantle(ctx context.Context, method string, up modelg
 		again.Body = io.NopCloser(bytes.NewReader(altBody))
 		return again, nil
 	}
-	// Neither prefix serves the model: keep previous guess and return first refusal.
 	clear(altBody)
 	res.Body = io.NopCloser(bytes.NewReader(firstBody))
 	return res, nil
@@ -255,9 +246,6 @@ func extractJSONStringField(body []byte, key string) string {
 	return strings.TrimSpace(s)
 }
 
-// sendBedrockConverse adapts OpenAI Chat Completions requests onto AWS Bedrock's native
-// Converse / ConverseStream runtime API, enabling non-Claude models (Nova, Llama, Mistral,
-// DeepSeek, Qwen, etc.) and Claude models on Bedrock Runtime over Chat wire protocol.
 func (p *Plugin) sendBedrockConverse(ctx context.Context, up modelgateway.Upstream, query string,
 	extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
@@ -715,8 +703,6 @@ func transformBedrockConverseToChat(raw []byte, modelID string) ([]byte, error) 
 	return json.Marshal(out)
 }
 
-// newBedrockConverseSSEReader decodes AWS Bedrock ConverseStream EventStream binary frames
-// into OpenAI Chat Completions SSE chunks so passthrough, translation, and metering work uniformly.
 func newBedrockConverseSSEReader(src io.ReadCloser, modelID string) io.ReadCloser {
 	pr, pw := io.Pipe()
 	go func() {

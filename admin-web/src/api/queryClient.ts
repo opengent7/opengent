@@ -12,7 +12,6 @@ export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: { retry: shouldRetry, staleTime: 15_000, refetchOnWindowFocus: false },
-      // 写操作禁止在离线时静默挂起等待重连，防止切换租户后在错误租户上下文中延迟重放。
       mutations: { retry: false, networkMode: "always" },
     },
   });

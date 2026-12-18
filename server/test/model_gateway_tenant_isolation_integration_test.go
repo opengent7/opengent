@@ -453,7 +453,6 @@ func TestModelGatewayExternalTenantIsolation(t *testing.T) {
 		}
 		return string(raw)
 	}
-	// every call has its own prompt: no session affinity carries one call's choice to the next
 	messages := func(slug string) string {
 		return `{"model":"` + slug + `","stream":true,"max_tokens":16,"messages":[{"role":"user","content":"SECRET_PROMPT ` +
 			ids.New(ids.ModelRequest) + `"}]}`

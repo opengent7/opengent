@@ -73,7 +73,6 @@ func (s *SnapshotScheduleService) SweepSnapshots(ctx context.Context, now time.T
 
 func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInstance, now time.Time) error {
 	scope := store.Scope{TenantID: inst.TenantID}
-	// 先回收多余的定时快照（删除需要实例上没有进行中的操作），再判断是否开始新的快照。
 	var (
 		excess    []sqlc.Snapshot
 		curInst   sqlc.AgentInstance
@@ -97,7 +96,6 @@ func (s *SnapshotScheduleService) check(ctx context.Context, inst sqlc.AgentInst
 		found = true
 		curInst = cur
 		curPolicy = policy
-		// 只在开启定时快照时按份数回收；关闭后已有的定时快照保留，由成员或管理员手动删除。
 		if enabled = policy.SnapshotIntervalHours > 0; !enabled {
 			return nil
 		}

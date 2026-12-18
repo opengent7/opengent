@@ -14,22 +14,17 @@ import (
 )
 
 type Event struct {
-	// ID 是续传位置；resync 事件没有 ID。
-	ID string
-	// Type 是 instance.updated、instance.warning、operation.updated 或 resync。
+	ID   string
 	Type string
 	Data map[string]any
 }
 
 type StreamOptions struct {
-	// Scope 是 mine（默认）或 tenant。
 	Scope         string
 	LastEventID   string
 	MaxRetryDelay time.Duration
 }
 
-// StreamEvents 订阅实例事件并按 Last-Event-ID 自动续传；收到 resync 须重拉列表并分页重载告警（遇 403/404 清空缓存）。
-// 非 429 的 4xx 不重连，产出 *APIError 后结束；取消 ctx 结束订阅。
 func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Event, error] {
 	if o.Scope == "" {
 		o.Scope = "mine"
@@ -37,7 +32,6 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 	if o.MaxRetryDelay <= 0 {
 		o.MaxRetryDelay = 30 * time.Second
 	}
-	// 事件流是长连接，不使用整体超时。
 	hc := *c.http
 	hc.Timeout = 0
 	return func(yield func(Event, error) bool) {
@@ -104,7 +98,6 @@ func (c *Client) StreamEvents(ctx context.Context, o StreamOptions) iter.Seq2[Ev
 			if stop {
 				return
 			}
-			// 收到有效事件或稳定连接才重置退避；瞬断即使收到事件也至少等待 initialDelay，防 0ms 紧循环。
 			elapsed := time.Since(connectedAt)
 			if receivedEvent || elapsed >= initialDelay {
 				delay = initialDelay

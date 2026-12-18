@@ -37,19 +37,14 @@ const defaultAnthropicVersion = "2023-06-01"
 const copyChunk = 32 << 10
 
 type Options struct {
-	// 不应设 Timeout（流式回复靠 ctx 控制）；nil 时使用不跟随重定向的默认客户端。
-	Client *http.Client
-	Clock  clock.Clock
-	// 仅记录协议、状态码、错误分类与耗时，严禁记录正文或凭据。
-	Logger       *slog.Logger
-	ProbeTimeout time.Duration
-	UserAgent    string
-	// 仅追加不透明关联头（不含正文或凭据，认证头会被 setAuth 覆盖）。
-	RequestHeaders func(req modelgateway.CallRequest) http.Header
-	TraceHeader    string
-	// Magpie / OpenCode v1 供应商插件运行时（可选，nil 时返回 ErrUnsupported）。
-	MagpieHost MagpiePluginRunner
-	// 原生订阅上游端点覆盖（仅测试使用；零值走官方端点）。
+	Client           *http.Client
+	Clock            clock.Clock
+	Logger           *slog.Logger
+	ProbeTimeout     time.Duration
+	UserAgent        string
+	RequestHeaders   func(req modelgateway.CallRequest) http.Header
+	TraceHeader      string
+	MagpieHost       MagpiePluginRunner
 	ChatGPTEndpoints chatgpt.Endpoints
 	CopilotEndpoints copilot.Endpoints
 }
@@ -422,7 +417,7 @@ handleOK:
 		if errPayload != nil {
 			gate.stop()
 			clear(buffered)
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError)
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError, up.Credential.Value)
 		}
 		if empty && isInferencePath(up.Protocol, method, req.Path) {
 			gate.stop()
@@ -458,7 +453,7 @@ handleOK:
 		bodyReader = io.MultiReader(bytes.NewReader(peeked), streamBody)
 	}
 	if sse && !req.Meta.Stream && up.UpstreamProvider == domain.UpstreamChatGPT && up.Protocol == wire.Responses && isInferencePath(up.Protocol, method, req.Path) {
-		// ChatGPT Codex backend always forces stream=true; collect SSE back into JSON for non-streaming Responses callers.
+		// external: ChatGPT Codex backend always forces stream=true, so non-streaming callers require collecting SSE back into JSON.
 		ir, perr := translate.ParseRequest(wire.Responses, req.Body)
 		if perr != nil {
 			ir = &translate.Request{Model: up.Model}
@@ -538,7 +533,6 @@ handleOK:
 		return out, modelgateway.NewError(modelgateway.ErrorLoopDetected, res.StatusCode, nil)
 	}
 	if cerr != nil && delivered && !out.StreamFailed {
-		// Full reply + usage already flushed before client closed (e.g. Codex after response.completed); treat as complete, not abort.
 		cerr = nil
 		out.Complete = true
 	} else {
@@ -572,7 +566,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		ir.Stream = req.Meta.Stream
 	}
 	stream := ir.Stream
-	ir.Stream = true // a whole reply is collected from the stream, one decoder for both
+	ir.Stream = true
 	ir.EffortRoundDown = up.EffortRoundDown
 	model := up.Model
 	if model == "" {
@@ -596,9 +590,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		defer gate.stop()
 	}
 	upPath, upQuery := translate.UpstreamPathAndQuery(up.Protocol, model, true, req.Query)
-	// the client's own anthropic-* headers are for its protocol, not the upstream's
 	res, err := p.send(ctx, http.MethodPost, up, upPath, upQuery, nil, p.extra(req), body, true)
-	// Do not clear(body): RoundTripper may still read body/GetBody after returning headers.
 	if err != nil {
 		if gate.expired() {
 			return modelgateway.CallResult{}, slowStartError(0)
@@ -656,7 +648,6 @@ handleTranslatedOK:
 	}
 	if !sse {
 		gate.stop()
-		// Upstream ignored stream:true; check pseudo-200 JSON error before writing bytes.
 		peeked, _ := io.ReadAll(io.LimitReader(streamBody, maxErrorBody))
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
 			clear(peeked)
@@ -679,7 +670,7 @@ handleTranslatedOK:
 	if errPayload != nil {
 		gate.stop()
 		clear(buffered)
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError)
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError, up.Credential.Value)
 	}
 	if empty {
 		gate.stop()
@@ -836,7 +827,6 @@ func (p *Plugin) extra(req modelgateway.CallRequest) http.Header {
 	return p.headers(req)
 }
 
-// Security invariant: forwards only upstream credential, anthropic-version/beta, and plugin extra headers; never client auth/cookies/fingerprints.
 func (p *Plugin) send(ctx context.Context, method string, up modelgateway.Upstream, rest, query string,
 	in, extra http.Header, body []byte, stream bool,
 ) (*http.Response, error) {
@@ -865,7 +855,6 @@ func (p *Plugin) sendDirect(ctx context.Context, method string, up modelgateway.
 	if target == nil || (target.Scheme != "https" && target.Scheme != "http") || target.Host == "" {
 		return nil, modelgateway.NewError(modelgateway.ErrorBadRequest, 0, nil)
 	}
-	// Canonicalize target so the wire path never diverges from validated decoded Path (strips RawPath/Fragment/User).
 	cleanTarget := *target
 	cleanTarget.RawPath, cleanTarget.Fragment, cleanTarget.User = "", "", nil
 	var rd io.Reader
@@ -909,7 +898,6 @@ func (p *Plugin) sendDirect(ctx context.Context, method string, up modelgateway.
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return nil, modelgateway.NewError(modelgateway.ErrorClientAborted, 0, context.Canceled)
 		}
-		// not wrapped: a *url.Error names the upstream's address
 		return nil, modelgateway.NewError(modelgateway.ErrorUpstreamUnreachable, 0, unreachable(err))
 	}
 	return res, nil
@@ -922,7 +910,6 @@ func unreachable(err error) error {
 	return nil
 }
 
-// "versioned" preserves vendor path prefixes (/api/paas/v4, /v1beta/openai) by stripping leading "v1/" on chat/responses when base has a path.
 func joinEndpoint(base *url.URL, proto wire.Protocol, pathStyle, rest, query string) (*url.URL, bool) {
 	if pathStyle != "versioned" {
 		return joinUnder(base, rest, query)
@@ -979,7 +966,6 @@ func joinUnder(base *url.URL, rest, query string) (*url.URL, bool) {
 	return &u, true
 }
 
-// delivered is true only when settled became true on a chunk flushed while ctx was still active.
 func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled func() bool, guard *loopguard.Guard) (delivered, looped bool, err error) {
 	rc := http.NewResponseController(w)
 	buf := make([]byte, copyChunk)

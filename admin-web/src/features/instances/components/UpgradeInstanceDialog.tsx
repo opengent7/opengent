@@ -68,7 +68,6 @@ export function UpgradeInstanceDialog({
     versions[0]?.id;
   const keepRuntimeId = instance.pending_runtime_version_id || instance.runtime_version_id;
   const keepRuntimePublished = versions.some((rt) => rt.id === keepRuntimeId);
-  // 只换镜像且未显式选择版本时保持当前（或待生效）Runtime，避免附带升级到平台默认版本。
   const chosen =
     selected ??
     (imageChoice !== KEEP_IMAGE && keepRuntimePublished ? keepRuntimeId : defaultChosen);
@@ -206,7 +205,6 @@ export function UpgradeInstanceDialog({
           confirmLabel={t("common:actions.confirm")}
           onConfirm={async () => {
             await onConfirm({
-              // 后端省略 runtime_version_id 时会升级到平台默认版本，因此始终显式传入所选（或保持的）版本。
               runtimeVersionId: version?.id ?? keepRuntimeId,
               ...(imageChanged ? { customImageId } : {}),
             });

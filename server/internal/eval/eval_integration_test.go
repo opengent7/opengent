@@ -4,6 +4,7 @@ package eval
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -91,7 +93,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Append-only plugin_eval_approvals trigger forbids mutating core fields.
 	err = db.WithScopeTx(ctx, store.Scope{TenantID: tnt1}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE plugin_eval_approvals SET integrity_digest = 'sha256-tampered000000000000000000000000000000000000' WHERE id = $1`, apprID)
 		return err
@@ -100,7 +101,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatalf("expected append-only immutability error on plugin_eval_approvals, got %v", err)
 	}
 
-	// 2. Service runs Trial-level A/B strictly on existing tenant target & quota (zero Fleet scaling).
 	targets := &stubTargetLookup{targets: map[string]TenantTarget{tnt1 + ":" + tgt1: {ID: tgt1, TenantID: tnt1, Ready: true}}}
 	quotas := &stubQuotaChecker{remaining: 5}
 	otlp := &captureTelemetry{}
@@ -146,7 +146,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatalf("default verdict_mode = %q, want advisory", run.VerdictMode)
 	}
 
-	// 3. DB CHECK enforces run_kind='runtime_verification' => eval_approval_id IS NULL.
 	err = db.WithScopeTx(ctx, store.Scope{TenantID: tnt1}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO eval_trials (id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, eval_approval_id, eval_approval_digest)
@@ -158,7 +157,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatalf("expected DB CHECK eval_trials_rv_no_eval_approval_check violation, got %v", err)
 	}
 
-	// 4. Claim arm-a trial with #31 approval -> concurrency capped to 1; second concurrent claim on same route MUST fail!
 	trA, err := svc.ClaimTrial(ctx, ClaimTrialInput{
 		TenantID: tnt1, ProjectID: prj1, RunID: run.ID, SuiteID: suite.ID, ActorID: usr1,
 		Arm: run.Arms[0], TargetID: tgt1, InstanceID: instA, EvalApprovalID: apprID,
@@ -176,8 +174,67 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatal("second concurrent trial on #31 route must be rejected by concurrency=1 cap")
 	}
 
-	// 5. Seed ephemeral lease binding + L5 llm_usage_events + llm_attempts: 1 real mTLS instance call AND 1 virtual_key call with same instance_id.
-	// SummarizeInstanceLLMLedgerForEval MUST count ONLY caller_kind='instance' and exclude virtual_key!
+	forged := run.Arms[0]
+	forged.RouteGroupID = "mrg_forged"
+	if _, err := svc.ClaimTrial(ctx, ClaimTrialInput{
+		TenantID: tnt1, ProjectID: prj1, RunID: run.ID, SuiteID: suite.ID, ActorID: usr1,
+		Arm: forged, TargetID: tgt1, InstanceID: ids.New(ids.Instance),
+	}); errs.From(err).Code != errs.CodeInvalidArgument {
+		t.Fatalf("forged route must be rejected, got %v", err)
+	}
+	relaxed := run.Arms[0]
+	relaxed.EvalApprovalID, relaxed.MaxConcurrency = "", 8
+	if _, err := svc.ClaimTrial(ctx, ClaimTrialInput{
+		TenantID: tnt1, ProjectID: prj1, RunID: run.ID, SuiteID: suite.ID, ActorID: usr1,
+		Arm: relaxed, TargetID: tgt1, InstanceID: ids.New(ids.Instance),
+	}); !errors.Is(err, ErrConcurrencyLimitReached) {
+		t.Fatalf("relaxed arm claim must hit declared route cap, got %v", err)
+	}
+
+	raceRun, err := svc.StartRun(ctx, StartRunInput{
+		TenantID: tnt1, SuiteID: suite.ID, ActorID: usr1,
+		Arms: []ArmSpec{{ArmKey: "arm-race", RouteGroupID: "mrg_race", AgentVersion: "1.0", EvalApprovalID: apprID, MaxConcurrency: 4}},
+	})
+	if err != nil {
+		t.Fatalf("StartRun race: %v", err)
+	}
+	instRace := ids.New(ids.Instance)
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level, data_class)
+			SELECT $1, tenant_id, project_id, owner_id, 'eval-race', state, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level, data_class
+			FROM agent_instances WHERE id = $2`, instRace, instA)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const racers = 8
+	results := make(chan error, racers)
+	start := make(chan struct{})
+	for range racers {
+		go func() {
+			<-start
+			_, err := svc.ClaimTrial(ctx, ClaimTrialInput{
+				TenantID: tnt1, ProjectID: prj1, RunID: raceRun.ID, SuiteID: suite.ID, ActorID: usr1,
+				Arm: raceRun.Arms[0], TargetID: tgt1, InstanceID: instRace, EvalApprovalID: apprID,
+			})
+			results <- err
+		}()
+	}
+	close(start)
+	succeeded := 0
+	for range racers {
+		err := <-results
+		switch {
+		case err == nil:
+			succeeded++
+		case !errors.Is(err, ErrConcurrencyLimitReached):
+			t.Fatalf("unexpected parallel claim error: %v", err)
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("parallel claims on cap=1 route: %d succeeded, want exactly 1", succeeded)
+	}
+
 	now := time.Now().UTC()
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tnt1}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
@@ -227,7 +284,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatalf("virtual_key leaked or failover miscounted in L5 ledger: %+v", doneA.LedgerSummary)
 	}
 
-	// Arm B fails deterministic contract check.
 	trB, err := svc.ClaimTrial(ctx, ClaimTrialInput{
 		TenantID: tnt1, ProjectID: prj1, RunID: run.ID, SuiteID: suite.ID, ActorID: usr1,
 		Arm: run.Arms[1], TargetID: tgt1, InstanceID: instB,
@@ -266,7 +322,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatalf("expected 2 metadata-only OTLP events, got %+v", otlp.events)
 	}
 
-	// 6. Strict RLS cross-tenant isolation: tenant 2 MUST see 0 rows across all 4 M3 tables.
 	if err := db.WithScope(ctx, store.Scope{TenantID: tnt2}, func(q *sqlc.Queries) error {
 		if _, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tnt1, ID: suite.ID}); err == nil {
 			t.Fatal("RLS violation: tenant 2 read tenant 1 eval_suite")
@@ -282,7 +337,6 @@ func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 7. Revoking an approval once works; attempting to un-revoke or mutate it afterwards fails trigger.
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: tnt1}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		revoked, err := q.RevokeActivePluginEvalApprovalsForPlugin(ctx, sqlc.RevokeActivePluginEvalApprovalsForPluginParams{
 			TenantID: tnt1, PluginID: plugID, RevokedBy: usr1, RevokeReason: domain.EvalBlockReasonApprovalRevoked,

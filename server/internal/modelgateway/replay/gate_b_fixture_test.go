@@ -16,7 +16,6 @@ func TestDefaultGateBFixturesDeterministicAndReplayable(t *testing.T) {
 		t.Fatalf("expected 34 standard D-143 + legacy variant fixtures, got %d", len(fixtures))
 	}
 
-	// Normalization & order invariance.
 	f1 := DefaultGateBFixtureForCLIs([]string{"codex", "claude", "codex"})
 	f2 := DefaultGateBFixtureForCLIs([]string{"claude", "codex"})
 	d1, err := f1.Digest()
@@ -39,7 +38,6 @@ func TestDefaultGateBFixturesDeterministicAndReplayable(t *testing.T) {
 	key := SessionKey{TenantID: "tnt_1", VerificationRunID: "ver_1", InstanceCertID: "cert_1"}
 	ctx := WithSessionContext(context.Background(), SessionContext{Key: key, FixtureDigest: d1})
 
-	// Unmatched payload must fail closed with 502 and never advance.
 	wBad := httptest.NewRecorder()
 	if _, err := p.Call(ctx, modelgateway.CallRequest{
 		Protocol: wire.Chat, Method: http.MethodPost, Path: "v1/chat/completions",
@@ -48,7 +46,6 @@ func TestDefaultGateBFixturesDeterministicAndReplayable(t *testing.T) {
 		t.Fatalf("expected 502 on unmatched payload, got status=%d err=%v", wBad.Code, err)
 	}
 
-	// Fresh session replays both steps deterministically and satisfies ValidateCompletion after restarts.
 	key2 := SessionKey{TenantID: "tnt_1", VerificationRunID: "ver_2", InstanceCertID: "cert_2"}
 	ctx2 := WithSessionContext(context.Background(), SessionContext{Key: key2, FixtureDigest: d1})
 	if _, err := store.EnsureSession(ctx2, key2, d1, len(f1.Steps)); err != nil {

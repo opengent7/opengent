@@ -49,7 +49,6 @@ func conflictOr(err error, msg string, field ...string) error {
 	return e
 }
 
-// requireHumanSession 在服务层独立拒绝个人 API Token 与 Service Account 令牌（纵深防御，不依赖 HTTP 层的 sessionOnlyOperations 清单）。
 func requireHumanSession(ctx context.Context) error {
 	if id, ok := auth.FromContext(ctx); ok {
 		return requireHumanIdentity(id)

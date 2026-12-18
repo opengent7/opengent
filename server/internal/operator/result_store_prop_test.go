@@ -26,7 +26,7 @@ const propOperatorCap = 4
 
 type propReplaySender struct {
 	mu        sync.Mutex
-	failAfter int // < 0 means never fail
+	failAfter int
 	sent      []*tunnelv1.OperationResult
 }
 
@@ -59,7 +59,7 @@ type operatorResultStoreMachine struct {
 	t         *testing.T
 	k8sCli    *uidAssigningClient
 	leaders   []*propLeader
-	activeIdx int // -1 when no leader holds current ConfigMap fence
+	activeIdx int
 	cmExists  bool
 	cmEpoch   int64
 	cmFenceID string
@@ -71,7 +71,7 @@ type operatorResultStoreMachine struct {
 	nextSeq     uint64
 	nextFence   uint64
 	evictSeq    int
-	activeRunOp map[string]string // instanceID -> active Ensure opBase on active leader
+	activeRunOp map[string]string
 }
 
 func newOperatorResultStoreMachine(t *testing.T, g *proptest.Gen) *operatorResultStoreMachine {
@@ -132,7 +132,6 @@ func (m *operatorResultStoreMachine) isFenced(l *propLeader) bool {
 func (m *operatorResultStoreMachine) leaderLoad(t *testing.T, idx int) {
 	t.Helper()
 	l := m.leaders[idx]
-	// Re-elect leader with a fresh leader context & fresh Agent instance.
 	if l.cancel != nil {
 		l.cancel()
 	}
@@ -172,7 +171,6 @@ func (m *operatorResultStoreMachine) leaderLoad(t *testing.T, idx int) {
 }
 
 func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
-	// Ensure at least one leader loads first so state space is rich.
 	if m.activeIdx < 0 && g.Int(0, 3) != 0 {
 		idx := g.Int(0, len(m.leaders)-1)
 		return proptest.Action{
@@ -190,7 +188,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 1:
-		// ReportEnsure on active (or random loaded) leader.
 		idx := m.activeIdx
 		if idx < 0 {
 			idx = g.Int(0, len(m.leaders)-1)
@@ -225,7 +222,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 2:
-		// ReportStop (targeted or untargeted, durable or non-durable, on active OR fenced leader!).
 		idx := g.Int(0, len(m.leaders)-1)
 		if m.activeIdx >= 0 && g.Bool() {
 			idx = m.activeIdx
@@ -242,7 +238,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 			m.nextFence++
 			fence = m.nextFence
 		}
-		// Deliberately test negative clock skew (-1h) when targeting an active Ensure!
 		var overrideSkew *int64
 		if expectedRun != "" && g.Bool() {
 			neg := -int64(time.Hour / time.Millisecond)
@@ -260,13 +255,11 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 					res.Message = g.UTF8(0, 40)
 				}
 
-				// Snapshot ConfigMap before call to prove fenced leader never overwrites.
 				beforePayload, beforeUID, beforeExists, err := readConfigMapPayload(context.Background(), m.k8sCli)
 				if err != nil {
 					t.Fatalf("read CM before ReportStop: %v", err)
 				}
 
-				// Check if active leader has an undelivered Ensure matching expectedRun before call.
 				var hadMatchingUndeliveredEnsure bool
 				var ensureFence uint64
 				if idx == m.activeIdx && expectedRun != "" {
@@ -285,11 +278,9 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 					switch {
 					case l.canceled:
 						if !errors.Is(rerr, context.Canceled) && rerr != nil {
-							// Can return nil if !canPend before Save, otherwise context.Canceled.
 							t.Fatalf("canceled leader durable Stop err=%v, want context.Canceled", rerr)
 						}
 					case m.isFenced(l):
-						// Fenced leader must NEVER succeed in persisting!
 						if rerr != nil && !errors.Is(rerr, ErrResultStoreFenced) && !errors.Is(rerr, ErrResultStoreQuotaExceeded) {
 							t.Fatalf("fenced leader %d durable Stop err=%v, want ErrResultStoreFenced", idx, rerr)
 						}
@@ -306,7 +297,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 						}
 					default:
 						if errors.Is(rerr, ErrResultStoreQuotaExceeded) {
-							// Allowed only when capLimit slots are full of other undelivered durable pending entries.
 							l.agent.mu.Lock()
 							durPend := 0
 							for id, pr := range l.agent.pendingResults {
@@ -326,9 +316,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 					t.Fatalf("non-durable ReportStop unexpected err: %v", rerr)
 				}
 
-				// Clock-skew independence invariant: targeted Stop for active expectedRunOpID
-				// MUST replace undelivered Ensure regardless of ULID timestamp ordering
-				// (unless blocked by strictly higher fenceSeq or durable cap quota).
 				if idx == m.activeIdx && hadMatchingUndeliveredEnsure && !errors.Is(rerr, ErrResultStoreQuotaExceeded) &&
 					(fence == 0 || ensureFence == 0 || fence >= ensureFence) && !m.isFenced(l) {
 					if !rec {
@@ -349,7 +336,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 3:
-		// Explicit Save attempt from either a fenced leader or the active leader.
 		idx := g.Int(0, len(m.leaders)-1)
 		return proptest.Action{
 			Name: fmt.Sprintf("Save(L%d)", idx),
@@ -394,13 +380,11 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 					}
 					return
 				}
-				// Active leader: best-effort persist of current bounded snapshot.
 				l.agent.persistPendingBestEffort(l.ctx)
 			},
 		}
 
 	case 4:
-		// Delete ConfigMap (and optionally recreate via another leader's Load).
 		recreate := g.Bool()
 		nextLeader := g.Int(0, len(m.leaders)-1)
 		return proptest.Action{
@@ -424,7 +408,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 5:
-		// SimulateClockSkew within ±1h.
 		deltaMS := g.Int64(-int64(time.Hour/time.Millisecond), int64(time.Hour/time.Millisecond))
 		return proptest.Action{
 			Name: fmt.Sprintf("SimulateClockSkew(%dms)", deltaMS),
@@ -434,7 +417,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 6:
-		// EvictLastResults: burst non-durable Ensures to exercise cap eviction tiers.
 		burst := g.Int(propOperatorCap, propOperatorCap+4)
 		return proptest.Action{
 			Name: fmt.Sprintf("EvictLastResults(burst=%d)", burst),
@@ -443,7 +425,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 					return
 				}
 				l := m.leaders[m.activeIdx]
-				// Capture all durable entries before burst: non-durable Ensures must NEVER evict them!
 				durableBefore := map[string]string{}
 				l.agent.mu.Lock()
 				for id, pr := range l.agent.pendingResults {
@@ -490,7 +471,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	case 7:
-		// ReconnectReplay on active leader (either full success or partial disconnect).
 		includeLast := g.Bool()
 		failAfter := -1
 		if g.Int(0, 3) == 0 {
@@ -508,8 +488,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 				l.agent.ReplayResults(l.ctx, includeLast)
 
 				if failAfter < 0 {
-					// Full replay succeeded: pendingResults must be empty (for non-ambiguous items)
-					// and ConfigMap.Pending must be empty!
 					l.agent.mu.Lock()
 					remPending := 0
 					anyStoreHasPending := false
@@ -540,7 +518,6 @@ func (m *operatorResultStoreMachine) Step(g *proptest.Gen) proptest.Action {
 		}
 
 	default:
-		// Cancel a non-active (or random) leader's context to test lease loss handling.
 		idx := g.Int(0, len(m.leaders)-1)
 		return proptest.Action{
 			Name: fmt.Sprintf("CancelLeaderCtx(L%d)", idx),
@@ -562,7 +539,6 @@ func (m *operatorResultStoreMachine) Check(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 
-	// 1. ConfigMap fencing ground truth.
 	payload, uid, exists, err := readConfigMapPayload(ctx, m.k8sCli)
 	if err != nil {
 		t.Fatalf("readConfigMapPayload: %v", err)
@@ -580,12 +556,10 @@ func (m *operatorResultStoreMachine) Check(t *testing.T) {
 		}
 	}
 
-	// 2. Active leader store/memory coherence invariants.
 	if m.activeIdx >= 0 {
 		l := m.leaders[m.activeIdx]
 		assertAgentStoreInvariants(ctx, t, l.agent, m.k8sCli, propOperatorCap, fmt.Sprintf("L%d", l.id))
 
-		// Explicit storeHasPending == false => persisted Pending is empty check.
 		l.agent.mu.Lock()
 		anyStorePendingFlag := len(l.agent.storePendingIDs) > 0
 		for _, pr := range l.agent.pendingResults {
@@ -623,8 +597,6 @@ func TestOperatorClockSkewTargetedStopProp(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Generate Ensure with arbitrary timestamp T_ensure and Stop with timestamp
-		// skewed up to ±2 hours (specifically often much OLDER than Ensure!).
 		baseMS := uint64(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).UnixMilli())
 		skewMS := g.Int64(-int64(2*time.Hour/time.Millisecond), int64(2*time.Hour/time.Millisecond))
 		makeULID := func(ms uint64) string {
@@ -641,14 +613,11 @@ func TestOperatorClockSkewTargetedStopProp(t *testing.T) {
 		var ensureFence, stopFence uint64
 		switch g.Int(0, 2) {
 		case 0:
-			// N-1 compatibility mode: both without fenceSeq.
 			ensureFence, stopFence = 0, 0
 		case 1:
-			// Equal or higher fenceSeq.
 			ensureFence = uint64(g.Int(1, 100))           //nolint:gosec // positive
 			stopFence = ensureFence + uint64(g.Int(0, 5)) //nolint:gosec // non-negative
 		default:
-			// Mixed: Ensure had fence, Stop is N-1 without fence (or vice versa).
 			if g.Bool() {
 				ensureFence, stopFence = uint64(g.Int(1, 50)), 0 //nolint:gosec // positive
 			} else {
@@ -684,7 +653,6 @@ func TestTruncateUTF8Prop(t *testing.T) {
 
 	proptest.Check(t, 500, func(t *testing.T, g *proptest.Gen) {
 		s := g.UTF8(0, 120)
-		// Mix 1/2/3/4-byte runes intentionally around truncation boundaries.
 		if g.Bool() {
 			s += "aé中🚀🔒境" + g.UTF8(0, 40)
 		}
@@ -706,7 +674,6 @@ func TestTruncateUTF8Prop(t *testing.T) {
 				t.Fatalf("truncateUTF8(%q, %d) = %q is not a prefix of input", s, n, got)
 			}
 			if len(got) < len(s) {
-				// Maximality: adding the very next rune from s must exceed n bytes.
 				_, nextRuneLen := utf8.DecodeRuneInString(s[len(got):])
 				if len(got)+nextRuneLen <= n {
 					t.Fatalf("truncateUTF8(%q, %d) = %q (len=%d) stopped early; next rune is %d bytes",
@@ -715,7 +682,6 @@ func TestTruncateUTF8Prop(t *testing.T) {
 			}
 		}
 
-		// Also verify toStoredOperatorResult always caps Message cleanly at maxStoredMessageBytes.
 		longMsg := strings.Repeat(s+"🚀中", 10)
 		stored := toStoredOperatorResult(&tunnelv1.OperationResult{
 			OperationId: "op_msg.1",

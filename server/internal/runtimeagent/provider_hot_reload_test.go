@@ -75,7 +75,6 @@ func TestExpandEntryModelEnvKeepsProcessEnvInvariantAndProtectsSecrets(t *testin
 	if err != nil {
 		t.Fatalf("Expand full: %v", err)
 	}
-	// Process-level env must be identical between 0 protocols and 3 protocols + ACP!
 	if !sameEnvExceptDefaults(exEmpty.Env, exFull.Env) {
 		t.Fatalf("process env changed with EntryModelEnv:\nempty=%v\nfull=%v", exEmpty.Env, exFull.Env)
 	}
@@ -156,7 +155,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 	a := newModelAgent(t, &init.fakeInit)
 	a.cfg.Init = init
 
-	// GET /v1/status advertises provider_hot_reload when model proxy is active.
 	stRec := httptest.NewRecorder()
 	a.status(stRec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
 	var st StatusResponse
@@ -164,7 +162,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("status provider_hot_reload = %+v, err=%v", st, err)
 	}
 
-	// Boot with EntryModelEnv=true, ManagedPolicy=true, 0 protocols initially (pending).
 	policies := []adapter.DriverPolicy{
 		{Driver: domain.ProviderDriverClaudeAgent, Protocol: adapter.GatewayAnthropic},
 		{Driver: domain.ProviderDriverCodex, Protocol: adapter.GatewayResponses},
@@ -183,7 +180,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("NO_PROXY must pre-include loopback under EntryModelEnv, got %q", a.runEnv["NO_PROXY"])
 	}
 
-	// 1. Hot-add anthropic protocol -> NO restart!
 	rec := callJSON(t, a.putModels, ModelsRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       policies,
@@ -194,7 +190,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("hot-add anthropic: %d %s", rec.Code, rec.Body)
 	}
 
-	// 2. Hot-add responses protocol (Codex) -> syncs config.toml via OpSyncCapabilities + OpSyncModels, NO restart!
 	rec = callJSON(t, a.putModels, ModelsRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       policies,
@@ -211,7 +206,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("expected CodexProvider hot-synced via OpSyncCapabilities, capSyncs=%d provider=%+v", init.capSyncs, init.lastPlan.CodexProvider)
 	}
 
-	// 3. Subsequent PUT /v1/capabilities stays restart-free (NO_PROXY baseline matches!).
 	capBody, _ := json.Marshal(Capabilities{Revision: 2})
 	capRec := httptest.NewRecorder()
 	a.putCapabilities(capRec, httptest.NewRequest(http.MethodPut, "/v1/capabilities", bytes.NewReader(capBody)))
@@ -220,7 +214,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("putCapabilities after hot-add: %d %s", capRec.Code, capRec.Body)
 	}
 
-	// 4. Hot-remove responses protocol -> clears CodexProvider via OpSyncCapabilities + removes codex entry, NO restart!
 	rec = callJSON(t, a.putModels, ModelsRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies:       policies,
@@ -234,8 +227,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("expected CodexProvider cleared after responses removal, got %+v", init.lastPlan.CodexProvider)
 	}
 
-	// 5. If OpSyncModels fails because the caller's context is cancelled, .codex/config.toml STILL
-	// rolls back cleanly via context.WithoutCancel instead of failing on the cancelled request ctx.
 	cancelCtx, cancelReq := context.WithCancel(context.Background())
 	defer cancelReq()
 	init.failNextModels = context.Canceled
@@ -258,7 +249,6 @@ func TestPutModelsHotReloadsProtocolsAndManagedPolicyAndCapabilities(t *testing.
 		t.Fatalf("expected CodexProvider rolled back to nil even after ctx cancellation, lastPlan=%+v a.provider=%+v", init.lastPlan.CodexProvider, a.provider)
 	}
 
-	// 6. Disabling a driver in DriverPolicies changes ManagedPolicy -> MUST still require restart and trim!
 	rec = callJSON(t, a.putModels, ModelsRequest{
 		ApplyRemovals:        true,
 		DriverPolicyEnforced: true,
@@ -288,7 +278,6 @@ func TestPutModelsHotInstallsAndDisablesACPAgent(t *testing.T) {
 
 	qwen := qwenAgent()
 
-	// 1. Hot-enable qwen-code ACP + chat protocol -> invokes OpInstallACP + OpSyncModels, NO restart!
 	rec := callJSON(t, a.putModels, ModelsRequest{
 		ModelProviders: []adapter.ModelProvider{
 			gatewayEntry(adapter.GatewayAnthropic, "claude-a"),
@@ -312,7 +301,6 @@ func TestPutModelsHotInstallsAndDisablesACPAgent(t *testing.T) {
 		t.Fatalf("expected qwen-code with entry-level env in OpSyncModels: %+v", lastReq)
 	}
 
-	// 2. Re-syncing the same ACP agent reuses the already-installed agent without re-calling OpInstallACP.
 	rec = callJSON(t, a.putModels, ModelsRequest{
 		ModelProviders: []adapter.ModelProvider{
 			gatewayEntry(adapter.GatewayAnthropic, "claude-a"),
@@ -329,7 +317,6 @@ func TestPutModelsHotInstallsAndDisablesACPAgent(t *testing.T) {
 		t.Fatalf("expected cached ACP without re-install: installs=%d statuses=%+v", init.acpInstalls, res.ACPAgents)
 	}
 
-	// 3. Hot-disable qwen-code ACP -> removed from settings.json immediately, NO restart!
 	rec = callJSON(t, a.putModels, ModelsRequest{
 		ModelProviders: []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
 		ACPAgentsSet:   true,
@@ -346,7 +333,6 @@ func TestPutModelsHotInstallsAndDisablesACPAgent(t *testing.T) {
 		t.Fatalf("expected claude-a intact: %+v", a.applied.ModelProviders)
 	}
 
-	// 4. When restart is already required (e.g. personalShrank), skip wasted live OpInstallACP.
 	a.applied.PersonalLoginDrivers = []string{domain.ProviderDriverClaudeAgent}
 	installsBefore := init.acpInstalls
 	rec = callJSON(t, a.putModels, ModelsRequest{

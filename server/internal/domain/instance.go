@@ -55,7 +55,6 @@ func (s InstanceState) CountsAsRunning() bool {
 	return false
 }
 
-// 归档实例已释放计算与卷资源不计入总数，恢复时按新建校验配额。
 func (s InstanceState) CountsAsInstance() bool {
 	return s != StatePurged && s != StateDeleting && s != StateArchived
 }
@@ -141,7 +140,6 @@ var actionRules = map[InstanceAction]rule{
 	ActionUndelete: {allowed: []InstanceState{StateDeletePending}},
 	ActionRestore:  {allowed: []InstanceState{StateArchived}},
 	ActionArchive:  {adminOnly: []InstanceState{StateHibernated, StateStopped}},
-	// 仅允许非运行态转移，确保无在线 T3 会话且原所有者会话在下次启动前清除。
 	ActionTransfer: {adminOnly: []InstanceState{StateHibernated, StateStopped, StateFailed, StateArchived}},
 }
 
@@ -182,7 +180,6 @@ func CheckAction(s InstanceState, a InstanceAction, admin bool) error {
 	return ErrInvalidState
 }
 
-// 仅含常规边；等待容量取消与条件排空回退的受限边分别见 CanTransitionOnCancel / CanTransitionOnAbort，不可向常规 Complete 开放。
 var instanceTransitions = map[InstanceState][]InstanceState{
 	StatePending:       {StateProvisioning, StateFailed},
 	StateProvisioning:  {StateStarting, StateFailed},
@@ -220,7 +217,6 @@ func CanTransitionOnCancel(from, to InstanceState) bool {
 	return false
 }
 
-// CanTransitionOnAbort 允许空闲休眠或自动重启在停机前条件排空复核失败时安全回退至 running。
 func CanTransitionOnAbort(from, to InstanceState) bool {
 	switch from {
 	case StateHibernating, StateRestarting, StateSnapshotting:
@@ -248,7 +244,6 @@ type SeedInstanceClass struct {
 	Default bool
 }
 
-// 默认涵盖全部目标类型，防止接入非 Docker 目标后静默无法调度。
 func DefaultAllowedTargetTypes() []string {
 	return []string{"docker", "kubernetes", "ssh", "sandbox"}
 }
@@ -344,8 +339,7 @@ type NodeCandidate struct {
 	AllocatedCPU    int64
 	AllocatedMemory int64
 	SandboxRuntimes []string
-	// K8s 成员节点剩余资源；非空时须能放入单个成员，防止总量够但碎片化致 Pod 不可调度。
-	Members []Resources
+	Members         []Resources
 }
 
 type Resources struct {
@@ -495,7 +489,6 @@ func PickSandboxTarget(cands []SandboxCandidate, spec SandboxSpec) (string, erro
 	return best.TargetID, nil
 }
 
-// 按优先级列举通用 Kata CRI handler；机密计算/GPU/Firecracker 变体需专有硬件或快照器，不自动选用。
 var kataHandlers = []string{
 	"kata-runtime", "kata", "kata-qemu", "kata-clh", "kata-qemu-runtime-rs", "kata-clh-runtime-rs", "kata-dragonball",
 }

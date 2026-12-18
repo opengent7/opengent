@@ -66,7 +66,6 @@ export function ProjectDetailPage({
   }, [oauth, navigate, t, tab]);
   const [dirtySources, dispatchDirty] = useReducer(dirtyReducer, []);
   const hasDirty = dirtySources.length > 0;
-  // 通过 useState 初始化器绑定稳定回调引用：即使在未启用 React Compiler 的测试环境下也不会触发子组件 effect 循环。
   const [dirtyCallbacks] = useState(() => ({
     overview: (dirty: boolean) => dispatchDirty({ source: "overview", dirty }),
     modelDefaults: (dirty: boolean) => dispatchDirty({ source: "modelDefaults", dirty }),

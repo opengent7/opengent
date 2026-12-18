@@ -200,7 +200,6 @@ func TestSeedT3CompileCacheFastPathAndReSeedOnSeedChange(t *testing.T) {
 	dstEngine := filepath.Join(dstRoot, engineName)
 	markerPath := filepath.Join(dstRoot, compileCacheSeedMarker)
 
-	// 1. Initial seed populates cache and writes .seeded marker (0600).
 	seedT3CompileCache(home, seed)
 	firstFP, err := os.ReadFile(markerPath) //nolint:gosec // 测试临时目录中的文件
 	require.NoError(t, err)
@@ -208,13 +207,11 @@ func TestSeedT3CompileCacheFastPathAndReSeedOnSeedChange(t *testing.T) {
 	require.FileExists(t, filepath.Join(dstEngine, "a1b2c3d4"))
 	require.FileExists(t, filepath.Join(dstEngine, "e5f60718"))
 
-	// 2. Repeat call with matching .seeded and existing engine dir skips re-copying.
 	require.NoError(t, os.Remove(filepath.Join(dstEngine, "e5f60718")))
 	seedT3CompileCache(home, seed)
 	_, err = os.Stat(filepath.Join(dstEngine, "e5f60718"))
 	require.ErrorIs(t, err, os.ErrNotExist, "repeat call with matching .seeded must skip re-walking/re-copying")
 
-	// 3. Changing seed dir (e.g. upgraded Runtime image) invalidates .seeded, re-seeds, and updates marker.
 	require.NoError(t, os.WriteFile(filepath.Join(srcEngine, "99aabbcc"), []byte("seed-c-upgraded"), 0o600))
 	seedT3CompileCache(home, seed)
 	secondFP, err := os.ReadFile(markerPath) //nolint:gosec // 测试临时目录中的文件
@@ -227,7 +224,6 @@ func TestSeedT3CompileCacheFastPathAndReSeedOnSeedChange(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "seed-c-upgraded", string(gotC))
 
-	// 4. If seeded engine directory was deleted, matching .seeded alone does not skip re-seeding.
 	require.NoError(t, os.RemoveAll(dstEngine))
 	seedT3CompileCache(home, seed)
 	require.FileExists(t, filepath.Join(dstEngine, "a1b2c3d4"))
@@ -248,20 +244,17 @@ func TestSeedT3CompileCachePrecomputedDigestFastPath(t *testing.T) {
 	dstEngine := filepath.Join(dstRoot, engineName)
 	markerPath := filepath.Join(dstRoot, compileCacheSeedMarker)
 
-	// 1. Initial seed writes .seeded matching .seed-digest.
 	seedT3CompileCache(home, seed)
 	gotMarker, err := os.ReadFile(markerPath) //nolint:gosec // 测试临时目录中的文件
 	require.NoError(t, err)
 	require.Equal(t, "precomputed-digest-v1", strings.TrimSpace(string(gotMarker)))
 	require.FileExists(t, filepath.Join(dstEngine, "a1b2c3d4"))
 
-	// 2. Repeat call with matching .seed-digest skips file walk/copy completely.
 	require.NoError(t, os.Remove(filepath.Join(dstEngine, "a1b2c3d4")))
 	seedT3CompileCache(home, seed)
 	_, err = os.Stat(filepath.Join(dstEngine, "a1b2c3d4"))
 	require.ErrorIs(t, err, os.ErrNotExist, "matching .seed-digest must skip walking and copying")
 
-	// 3. Updating .seed-digest invalidates .seeded and triggers re-seeding.
 	require.NoError(t, os.WriteFile(digestPath, []byte("precomputed-digest-v2\n"), 0o600))
 	seedT3CompileCache(home, seed)
 	require.FileExists(t, filepath.Join(dstEngine, "a1b2c3d4"))
@@ -383,8 +376,6 @@ func TestProviderReloadFileStaysInT3Home(t *testing.T) {
 }
 
 func TestWriteSecretsAlwaysInvokesAgentHelper(t *testing.T) {
-	// Even with empty secrets, og-init must delegate to the agent-UID helper rather than
-	// reading 0700 agent-owned paths as root (which fails under CapDrop: ALL).
 	a := &AgentExec{Home: t.TempDir(), Self: "/nonexistent/og-init-self"}
 	require.Error(t, a.WriteSecrets(context.Background(), nil))
 	require.Error(t, a.WriteSecrets(context.Background(), []SecretFile{}))
@@ -393,7 +384,6 @@ func TestWriteSecretsAlwaysInvokesAgentHelper(t *testing.T) {
 func TestInstallCLISyncEmptyAlwaysInvokesAgentHelper(t *testing.T) {
 	a := &AgentExec{Home: t.TempDir(), Self: "/nonexistent/og-init-self"}
 	require.Nil(t, a.InstallCLI(context.Background(), nil, false, nil))
-	// sync=true with empty installs invokes the agent-UID helper (fail() returns empty non-nil slice when Self is missing).
 	res := a.InstallCLI(context.Background(), nil, true, nil)
 	require.NotNil(t, res)
 	require.Empty(t, res)

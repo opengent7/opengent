@@ -39,7 +39,6 @@ type TenantProvidersSectionProps = {
   tenant: string;
 };
 
-/** 协议自动模式选项的哨兵值（含前导空格，避免与服务端 trim 后的真实值冲突）。 */
 const AUTO_PROTOCOL = " auto";
 
 function providerRowKey(item: Pick<TenantProvider, "driver" | "acp_key">): string {
@@ -63,7 +62,6 @@ function buildPatchBody(
 export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) {
   const { t } = useTranslation("agents");
   const providers = useQuery(tenantProvidersQuery(tenant));
-  // 只有能管理模型网关的人才拉路由组作为默认模型候选；其他人退回纯文本输入。
   const canManageGateway = useCan("model_gateway.manage");
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
@@ -335,10 +333,6 @@ function GatewayProviderRow({
   );
 }
 
-/**
- * 默认模型：有已发布路由组候选时用 Combobox（输入即筛选，选中即保存，也可手填任意 slug 后保存）；
- * 没有候选（无模型网关管理权限或尚无已发布路由组）时退回纯文本输入。
- */
 function DefaultModelControl({
   displayName,
   saved,

@@ -325,7 +325,6 @@ func (s *OTLPExporterService) Update(ctx context.Context, id string, in TenantOT
 			if err != nil {
 				return invalidArgument("endpoint", err)
 			}
-			// Prevent redirecting encrypted auth headers to a different collector origin without explicit replacement/clear.
 			if !sameRemoteOrigin(cur.Endpoint, endpoint) && in.Headers == nil && len(cur.HeadersEnc) > 0 {
 				return errs.New(errs.CodeConflict, "changing the OTLP exporter endpoint origin requires replacing or clearing custom headers").
 					WithDetails(map[string]any{"field": "headers"})
@@ -347,8 +346,6 @@ func (s *OTLPExporterService) Update(ctx context.Context, id string, in TenantOT
 		if in.IncludeBodies != nil {
 			includeBodies = *in.IncludeBodies
 		}
-		// Re-verify platform OTLP body export gates whenever include_bodies is enabled (either newly turned on or kept on an active exporter),
-		// while still allowing admins to disable an existing exporter or turn include_bodies off.
 		if includeBodies && (enabled || !cur.IncludeBodies) {
 			plat, perr := modelGatewaySettings(ctx, q)
 			if perr != nil {
@@ -503,8 +500,6 @@ func (s *OTLPExporterService) Test(ctx context.Context, id string) (TenantOTLPEx
 	}, nil
 }
 
-// LoadTenantOTLPTargets implements telemetry.TenantTargetLoader for the Gateway background OTLP worker.
-// Body export requires four-way opt-in (D-134): platform allow_otlp_body_export && platform allow_body_capture && tenant body capture && exporter include_bodies.
 func (s *OTLPExporterService) LoadTenantOTLPTargets(ctx context.Context, tenantID string) ([]telemetry.Target, error) {
 	var out []telemetry.Target
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

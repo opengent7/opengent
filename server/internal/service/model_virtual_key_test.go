@@ -32,7 +32,6 @@ func (m fullMockStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sq
 	return fn(m.q, nil)
 }
 
-// 回归验证 AUTHZ-02：个人 API Token 在 personal_tokens_manage_model_keys=false 时不得通过租户管理端 UpdateTenant/RevokeTenant 绕过限制。
 func TestModelVirtualKeyTenantAdminRejectsPersonalAPIToken(t *testing.T) {
 	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
 	settingsJSON := func(allow bool) []byte {
@@ -77,13 +76,11 @@ func TestModelVirtualKeyTenantAdminRejectsPersonalAPIToken(t *testing.T) {
 		t.Fatalf("RevokeTenant err = %v (code=%q details=%v), want PERMISSION_DENIED reason=personal_token", err, e.Code, e.Details)
 	}
 
-	// 开启开关后个人 API Token 应通过前置策略校验（落入查库 NOT_FOUND 而非 PERMISSION_DENIED）。
 	svcAllowed := makeSvc(true)
 	if _, err := svcAllowed.RevokeTenant(personalTokenCtx, "mvk_01j9z3k6x8q2w5e7r9t1y3u5i7"); errs.From(err).Code != errs.CodeNotFound {
 		t.Fatalf("RevokeTenant when personal_tokens_manage_model_keys=true got err=%v, want NOT_FOUND past policy guard", err)
 	}
 
-	// 服务账号 Key（sa_）不受 personal_tokens_manage_model_keys 限制。
 	saCtx := auth.WithIdentity(context.Background(), auth.Identity{
 		UserID:  "sa_01j9z3k6x8q2w5e7r9t1y3u5i7",
 		TokenID: "sak_01j9z3k6x8q2w5e7r9t1y3u5i7",

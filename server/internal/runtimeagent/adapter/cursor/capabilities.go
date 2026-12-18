@@ -11,14 +11,11 @@ import (
 const Agent = "cursor"
 
 const (
-	// Cursor 全局用户 Skill 目录。
-	SkillsDir = ".cursor/skills"
-	// SharedSkillsDir 为 Cursor 兼容扫描的通用用户 Skill 目录，仅托管模式下同步清理。
+	SkillsDir        = ".cursor/skills"
 	SharedSkillsDir  = ".agents/skills"
 	InstructionsFile = ".cursor/rules/opengent-managed.mdc"
 	SubagentsDir     = ".cursor/agents"
-	// MCPConfig 为 Cursor 全局用户 MCP 配置文件。
-	MCPConfig = ".cursor/mcp.json"
+	MCPConfig        = ".cursor/mcp.json"
 )
 
 func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
@@ -60,7 +57,6 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	return errors.Join(errs...)
 }
 
-// Cursor 原生使用 ${env:VAR} 引用进程环境变量，不落盘明文密钥。
 func mcpValue(v capsync.Value) string {
 	if v.Var != "" {
 		return "${env:" + v.Var + "}"

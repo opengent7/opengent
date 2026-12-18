@@ -98,7 +98,7 @@ func (a *API) OidcCallback(ctx context.Context, req gen.OidcCallbackRequestObjec
 	p := req.Params
 	code := deref(p.Code)
 	if code == "" {
-		code = deref(p.AuthCode) // 钉钉
+		code = deref(p.AuthCode)
 	}
 	res, err := a.SSO.Callback(ctx, req.TenantSlug, code, deref(p.State), deref(p.Error), deref(p.UnderscoreUnderscoreHostOgSso))
 	if err != nil {
@@ -144,7 +144,6 @@ func (a *API) CompleteOIDCLogin(ctx context.Context, req gen.CompleteOIDCLoginRe
 	}, nil
 }
 
-// 仅传预定义错误枚举，不向跳转 URL 泄露内部错误细节。
 func (a *API) ssoErrorURL(err error) string {
 	reason := "internal"
 	var se *service.SSOError

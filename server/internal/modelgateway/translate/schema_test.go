@@ -7,7 +7,6 @@ import (
 )
 
 func TestObjectSchemaCyclicAndDAGDefsDoNotBlowUp(t *testing.T) {
-	// Self-referential $defs with high branching factor (formerly O(B^8) CPU hang).
 	cyclic := []byte(`{
 		"$defs": {
 			"d": {
@@ -26,7 +25,6 @@ func TestObjectSchemaCyclicAndDAGDefsDoNotBlowUp(t *testing.T) {
 		t.Fatalf("cyclic $defs took %v, expected bounded fast completion", elapsed)
 	}
 
-	// Non-cyclic exponential DAG with shared properties map (formerly mutated $defs in place and exploded memory).
 	dag := []byte(`{
 		"$defs": {
 			"d7": {"type": "object", "properties": {"x": {"type": "string"}}},
@@ -48,7 +46,6 @@ func TestObjectSchemaCyclicAndDAGDefsDoNotBlowUp(t *testing.T) {
 		t.Fatalf("DAG schema expanded to %d bytes", len(out))
 	}
 
-	// Verify normal nested union still flattens without mutating $defs in place.
 	normal := []byte(`{
 		"$defs": {
 			"a": {"type": "object", "properties": {"x": {"type": "string"}}, "required": ["x"]},

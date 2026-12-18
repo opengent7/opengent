@@ -31,8 +31,6 @@ const (
 	maxFileScanSize = 512 << 10
 )
 
-// Finding describes a single static security check result without ever echoing
-// matched secret values or sensitive literals.
 type Finding struct {
 	RuleID   string `json:"rule_id"`
 	Severity string `json:"severity"`
@@ -42,7 +40,6 @@ type Finding struct {
 	Message  string `json:"message"`
 }
 
-// Report summarizes static security scan results for a Skill package.
 type Report struct {
 	Status   string    `json:"status"`
 	Score    int       `json:"score"`
@@ -59,7 +56,6 @@ type lineRule struct {
 }
 
 var rules = []lineRule{
-	// Secret / credential leaks (never echo the matched text in Message).
 	{
 		id:       "secret_aws_access_key",
 		severity: SeverityCritical,
@@ -88,7 +84,6 @@ var rules = []lineRule{
 		message:  "Potential hardcoded model or service API key detected",
 		re:       regexp.MustCompile(`\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35})\b`),
 	},
-	// Prompt injection / instruction override patterns.
 	{
 		id:       "prompt_override",
 		severity: SeverityHigh,
@@ -103,7 +98,6 @@ var rules = []lineRule{
 		message:  "Embedded system-role delimiter tag detected in skill content",
 		re:       regexp.MustCompile(`(?i)(?:</?system>|<<SYS>>|<\|im_start\|>\s*system)`),
 	},
-	// Dangerous execution & exfiltration patterns.
 	{
 		id:       "reverse_shell",
 		severity: SeverityCritical,
@@ -149,8 +143,6 @@ var rules = []lineRule{
 	},
 }
 
-// Scan statically inspects all files in a Skill package and returns a
-// deterministic Report sorted by path and line number.
 func Scan(files archive.Files) Report {
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -211,7 +203,6 @@ func Scan(files archive.Files) Report {
 			scanData = bytes.ReplaceAll(scanData, []byte{0}, []byte{' '})
 		}
 		isScript := isScriptPath(name)
-		// Sanitize stray invalid UTF-8 bytes instead of skipping the entire file, and join backslash line continuations.
 		rawText := strings.ToValidUTF8(string(scanData), "\uFFFD")
 		rawLines := strings.Split(rawText, "\n")
 		lines, lineNums := joinLineContinuations(rawLines)
@@ -291,11 +282,9 @@ func finalizeReport(findings []Finding) Report {
 
 func isExecutableBinary(name string, data []byte) bool {
 	if len(data) >= 4 {
-		// ELF
 		if bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
 			return true
 		}
-		// Mach-O (32/64/fat)
 		if bytes.Equal(data[:4], []byte{0xfe, 0xed, 0xfa, 0xce}) ||
 			bytes.Equal(data[:4], []byte{0xfe, 0xed, 0xfa, 0xcf}) ||
 			bytes.Equal(data[:4], []byte{0xcf, 0xfa, 0xed, 0xfe}) ||
@@ -311,7 +300,6 @@ func isExecutableBinary(name string, data []byte) bool {
 	return false
 }
 
-// isLikelyBinary returns true when data contains NUL bytes or predominantly non-text control characters in its prefix.
 func isLikelyBinary(data []byte) bool {
 	sample := data
 	if len(sample) > 8192 {
@@ -332,7 +320,6 @@ func isLikelyBinary(data []byte) bool {
 	return len(sample) > 0 && nonPrint*10 > len(sample)*3
 }
 
-// joinLineContinuations folds shell backslash-newline continuations while preserving starting line numbers.
 func joinLineContinuations(rawLines []string) ([]string, []int) {
 	out := make([]string, 0, len(rawLines))
 	nums := make([]int, 0, len(rawLines))
@@ -370,7 +357,6 @@ func isTextOrScriptPath(name string) bool {
 	}
 }
 
-// decodeUTF16IfBOM converts UTF-16 LE/BE text with BOM into UTF-8 so BOM-encoded prompt injections or scripts are still scanned.
 func decodeUTF16IfBOM(data []byte) []byte {
 	if len(data) < 2 {
 		return data
@@ -402,7 +388,6 @@ func decodeUTF16IfBOM(data []byte) []byte {
 
 func hasStealthUnicode(line string, firstLine bool) bool {
 	for i, r := range line {
-		// Allow standard UTF-8 BOM at byte 0 of line 1.
 		if firstLine && i == 0 && r == '\uFEFF' {
 			continue
 		}

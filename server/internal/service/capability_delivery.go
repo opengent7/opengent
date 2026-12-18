@@ -37,7 +37,6 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 	})
 }
 
-// 默认假定支持 mcp_gateway；控制器须调用 InstancePayloadWithOptions 按 Runtime 能力裁剪。
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
 	return s.InstancePayloadWithOptions(ctx, inst, true)
 }
@@ -51,7 +50,6 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 		Subagents:    []capsync.Subagent{},
 	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		// 在读取配置前分配跨进程单调序号，实例端拒绝晚到的旧计划。
 		revision, err := q.NextCapabilitySyncRevision(ctx)
 		if err != nil {
 			return err
@@ -194,7 +192,6 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 		if d.blockHighRiskSkills {
 			blocked := pkg.ScanStatus == skillscan.StatusHigh
 			if !blocked && (pkg.ScanStatus == "" || pkg.ScanStatus == skillscan.StatusPending) {
-				// Legacy pre-migration skill versions have scan_status='pending'; scan on the fly so high-risk skills never slip past block.
 				files, zerr := capability.FromZip(pkg.Content)
 				if zerr != nil || skillscan.Scan(files).Status == skillscan.StatusHigh {
 					blocked = true
@@ -210,7 +207,6 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 	return nil
 }
 
-// 校验密钥仍对实例项目可用（防范围收窄后泄漏），并返回 secret_id@value_version 供控制面跟踪直连密钥头变更。
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
 	if d.gwSecrets[secretID] {
 		d.skipped = append(d.skipped, secretID)
@@ -219,7 +215,7 @@ func (d *delivery) secretValue(ctx context.Context, secretID string) (string, st
 	sec, err := d.q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: d.inst.TenantID, ID: secretID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		d.skipped = append(d.skipped, secretID)
-		return "", "", false, nil // 密钥已删除：跳过该值，实例照常启动。
+		return "", "", false, nil
 	}
 	if err != nil {
 		return "", "", false, fmt.Errorf("load capability secret %s: %w", secretID, err)
@@ -298,11 +294,9 @@ func (d *delivery) mcpServers(ctx context.Context, enabled map[string]bool, out 
 		if rm := cfg.Remote; rm != nil {
 			if rm.IsGatewayProxied() {
 				if !d.mcpGateway {
-					// 不支持 mcp_gateway 时跳过（不下发空 URL 也不回退明文直连），由控制器提示升级。
 					d.skippedGatewayMCPs = append(d.skippedGatewayMCPs, r.Name)
 					continue
 				}
-				// 零密钥入沙箱：真实上游地址、请求头与密钥仅在 Gateway 内存中使用，不下发到实例。
 				m.Transport = rm.Transport
 				m.GatewayProxy = true
 			} else {
@@ -370,7 +364,6 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, out *ru
 				p.Env[ref.EnvName] = v
 			}
 		}
-		// 旧版本留下的无效引用或已收窄的密钥权限不能继续下发不完整插件。
 		if err := checkRequiredPluginSecrets(manifest.Env, available); err != nil {
 			d.skippedPlugins = append(d.skippedPlugins, r.ID)
 			continue

@@ -78,7 +78,6 @@ func apiTarget(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) 
 	return t, nil
 }
 
-// apiTargetForUpdate 锁定始终存在的目标行，保证首次并发保存 K8s 凭据（尚无凭据行时）同样严格串行。
 func apiTargetForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (sqlc.ExecutionTarget, error) {
 	t, err := q.LockTarget(ctx, sqlc.LockTargetParams{TenantID: tenantID, ID: targetID})
 	if err != nil {
@@ -91,7 +90,6 @@ func apiTargetForUpdate(ctx context.Context, q *sqlc.Queries, tenantID, targetID
 	return t, nil
 }
 
-// 每次按最新凭据现建客户端，不缓存以保证换密即时生效；非 API 目标返回 nil。
 func (s *TargetService) K8sAPIClient(ctx context.Context, tenantID, targetID string) (client.Client, error) {
 	var row *sqlc.TargetK8sCredential
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -157,7 +155,6 @@ func parseK8sCredentialInput(in K8sCredentialInput, opts k8s.ParseOptions) (*k8s
 	return nil, invalidArgument("kind", err)
 }
 
-// K8sRBACManifestDefault 供接入前获取最小权限 RBAC 清单，无需先创建目标。
 func (s *TargetService) K8sRBACManifestDefault(ctx context.Context) (string, error) {
 	if err := s.manage(ctx, func(_ *sqlc.Queries, sc tenantScope) error {
 		if sc.tenantID == ids.PoolTenant {
@@ -170,7 +167,6 @@ func (s *TargetService) K8sRBACManifestDefault(ctx context.Context) (string, err
 	return k8s.RBACManifest(), nil
 }
 
-// CheckK8sCredential 在不创建目标且不保存凭据的前提下预检 K8s 集群连通性与 RBAC 权限。
 func (s *TargetService) CheckK8sCredential(ctx context.Context, in K8sCredentialInput) (*k8s.CheckResult, error) {
 	var tenantID string
 	if err := s.manage(ctx, func(_ *sqlc.Queries, sc tenantScope) error {
@@ -202,7 +198,6 @@ func (s *TargetService) CheckK8sCredential(ctx context.Context, in K8sCredential
 	return &res, nil
 }
 
-// 生产禁跳 TLS；首存失败可落库以便补权限，替换健康凭据须先通过校验（在事务外探测，短事务内加行锁提交）。
 func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, in K8sCredentialInput) (*K8sCredentialView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "secret storage is not configured")
@@ -234,7 +229,6 @@ func (s *TargetService) SetK8sCredential(ctx context.Context, targetID string, i
 	var out *K8sCredentialView
 	var pendingMails []pendingMail
 	err = s.manage(ctx, func(q *sqlc.Queries, sc tenantScope) error {
-		// 先锁定目标行，避免首次并发写入在凭据表为空时跳过行锁导致未通过检查的凭据覆盖健康凭据或重复发通知。
 		t, err := apiTargetForUpdate(ctx, q, sc.tenantID, targetID)
 		if err != nil {
 			return err
@@ -345,7 +339,6 @@ func (s *TargetService) VerifyK8sCredential(ctx context.Context, targetID string
 			CredentialEnc: origEnc,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			// 探测期间凭据已被并发轮换：不覆写新凭据的健康状态，记审计后返回库中最新凭据视图。
 			cur, curErr := q.GetTargetK8sCredential(ctx, sqlc.GetTargetK8sCredentialParams{TenantID: sc.tenantID, TargetID: targetID})
 			if curErr != nil {
 				return notFoundOr(curErr, "kubernetes credential")

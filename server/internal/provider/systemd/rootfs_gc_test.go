@@ -166,7 +166,6 @@ func TestPruneImagesPreservesInFlightDetachedPull(t *testing.T) {
 		firstErr <- err
 	}()
 	<-blobArrived
-	// 调用方取消后后台共享拉取继续执行，PruneImages 不得清理在途的 .pull-* 临时目录。
 	cancelCaller()
 	if err := <-firstErr; err == nil {
 		t.Fatal("expected canceled caller error")

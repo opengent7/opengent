@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi"
 )
 
-// 托管轮换手动冒烟（默认跳过）：config.yaml 需可写挂载（不加 :ro），跑完会移除旧 Key，重跑前须恢复副本。
 func TestRealCLIProxyAPIRotationSmoke(t *testing.T) {
 	raw, mgmt := os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_URL"), os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY")
 	if raw == "" || mgmt == "" || os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_ROTATE") == "" {

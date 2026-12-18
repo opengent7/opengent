@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// 由 scripts/verify-model-gateway-upgrade.sh 调用，验证 preimg 二进制在完全迁移库上可正常读取套餐配额。
 func TestPlanQuotasRollingUpgrade(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_MG_UPGRADE") != "1" {
 		t.Skip("set OPENGENT_TEST_MG_UPGRADE=1 (run scripts/verify-model-gateway-upgrade.sh)")

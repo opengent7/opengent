@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/audit"
@@ -33,10 +34,89 @@ type HTTPIdempotencyService struct {
 	box   *secret.Box
 	clock clock.Clock
 	audit *audit.Recorder
+
+	mu               sync.Mutex
+	pendingSnapshots map[string]pendingAuthSnapshot
+}
+
+type pendingAuthSnapshot struct {
+	snap      authorizationSnapshot
+	createdAt time.Time
+}
+
+type projectRoleSnapshot struct {
+	ProjectID string `json:"project_id"`
+	Role      string `json:"role"`
+}
+
+type authorizationSnapshot struct {
+	SuperAdmin   bool                  `json:"super_admin"`
+	TenantRole   string                `json:"tenant_role"`
+	ProjectRoles []projectRoleSnapshot `json:"project_roles"`
+}
+
+func (s authorizationSnapshot) fingerprint() (string, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+func (s authorizationSnapshot) isMonotonicAdditionFrom(before authorizationSnapshot) bool {
+	if s.SuperAdmin != before.SuperAdmin || s.TenantRole != before.TenantRole {
+		return false
+	}
+	if len(s.ProjectRoles) < len(before.ProjectRoles) {
+		return false
+	}
+	afterRoles := make(map[string]string, len(s.ProjectRoles))
+	for _, r := range s.ProjectRoles {
+		afterRoles[r.ProjectID] = r.Role
+	}
+	for _, r := range before.ProjectRoles {
+		if afterRoles[r.ProjectID] != r.Role {
+			return false
+		}
+	}
+	return true
 }
 
 func NewHTTPIdempotencyService(s Store, box *secret.Box, c clock.Clock, rec *audit.Recorder) *HTTPIdempotencyService {
-	return &HTTPIdempotencyService{store: s, box: box, clock: c, audit: rec}
+	return &HTTPIdempotencyService{
+		store:            s,
+		box:              box,
+		clock:            c,
+		audit:            rec,
+		pendingSnapshots: map[string]pendingAuthSnapshot{},
+	}
+}
+
+func (s *HTTPIdempotencyService) savePendingSnapshot(key string, snap authorizationSnapshot, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pendingSnapshots == nil {
+		s.pendingSnapshots = map[string]pendingAuthSnapshot{}
+	}
+	if len(s.pendingSnapshots) >= 1024 {
+		cutoff := now.Add(-10 * time.Minute)
+		for k, v := range s.pendingSnapshots {
+			if v.createdAt.Before(cutoff) {
+				delete(s.pendingSnapshots, k)
+			}
+		}
+	}
+	s.pendingSnapshots[key] = pendingAuthSnapshot{snap: snap, createdAt: now}
+}
+
+func (s *HTTPIdempotencyService) takePendingSnapshot(key string) (authorizationSnapshot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry, ok := s.pendingSnapshots[key]
+	if ok {
+		delete(s.pendingSnapshots, key)
+	}
+	return entry.snap, ok
 }
 
 func (s *HTTPIdempotencyService) Reserve(ctx context.Context, tenantID, userID, key, fingerprint string) (*CachedHTTPResponse, error) {
@@ -51,7 +131,11 @@ func (s *HTTPIdempotencyService) Reserve(ctx context.Context, tenantID, userID, 
 		}); err != nil {
 			return err
 		}
-		authorizationFingerprint, err := currentAuthorizationFingerprint(ctx, q, tenantID, userID)
+		snap, err := captureAuthorizationSnapshot(ctx, q, tenantID, userID)
+		if err != nil {
+			return err
+		}
+		authorizationFingerprint, err := snap.fingerprint()
 		if err != nil {
 			return err
 		}
@@ -59,8 +143,12 @@ func (s *HTTPIdempotencyService) Reserve(ctx context.Context, tenantID, userID, 
 			TenantID: tenantID, UserID: userID, IdempotencyKey: key, RequestFingerprint: fingerprint,
 			AuthorizationFingerprint: authorizationFingerprint, ExpiresAt: ts(now.Add(httpIdempotencyWindow)),
 		})
-		if err != nil || n == 1 {
+		if err != nil {
 			return err
+		}
+		if n == 1 {
+			s.savePendingSnapshot(idempotencyPurpose(tenantID, userID, key), snap, now)
+			return nil
 		}
 		r, err := q.GetHTTPIdempotency(ctx, sqlc.GetHTTPIdempotencyParams{TenantID: tenantID, UserID: userID, IdempotencyKey: key})
 		if err != nil {
@@ -90,16 +178,8 @@ func (s *HTTPIdempotencyService) Reserve(ctx context.Context, tenantID, userID, 
 	return cached, err
 }
 
-func currentAuthorizationFingerprint(ctx context.Context, q *sqlc.Queries, tenantID, userID string) (string, error) {
-	type projectRole struct {
-		ProjectID string `json:"project_id"`
-		Role      string `json:"role"`
-	}
-	snapshot := struct {
-		SuperAdmin   bool          `json:"super_admin"`
-		TenantRole   string        `json:"tenant_role"`
-		ProjectRoles []projectRole `json:"project_roles"`
-	}{}
+func captureAuthorizationSnapshot(ctx context.Context, q *sqlc.Queries, tenantID, userID string) (authorizationSnapshot, error) {
+	var snapshot authorizationSnapshot
 	if identity, ok := auth.FromContext(ctx); ok {
 		snapshot.SuperAdmin = identity.IsSuperAdmin
 	}
@@ -109,36 +189,50 @@ func currentAuthorizationFingerprint(ctx context.Context, q *sqlc.Queries, tenan
 	if tenantID != "" {
 		rows, err := q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: tenantID, UserID: userID})
 		if err != nil {
-			return "", err
+			return authorizationSnapshot{}, err
 		}
 		for _, row := range rows {
-			snapshot.ProjectRoles = append(snapshot.ProjectRoles, projectRole{ProjectID: row.ProjectID, Role: row.Role})
+			snapshot.ProjectRoles = append(snapshot.ProjectRoles, projectRoleSnapshot{ProjectID: row.ProjectID, Role: row.Role})
 		}
 		sort.Slice(snapshot.ProjectRoles, func(i, j int) bool {
 			return snapshot.ProjectRoles[i].ProjectID < snapshot.ProjectRoles[j].ProjectID
 		})
 	}
-	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+	return snapshot, nil
 }
 
-// 保存失败时预约保持 pending，防客户端误判可安全重试造成重复副作用。
 func (s *HTTPIdempotencyService) Complete(ctx context.Context, tenantID, userID, key, fingerprint string, response CachedHTTPResponse) error {
+	purpose := idempotencyPurpose(tenantID, userID, key)
+	beforeSnap, hasBefore := s.takePendingSnapshot(purpose)
 	raw, err := json.Marshal(response)
 	if err != nil {
 		return err
 	}
-	ciphertext, err := s.box.Seal(raw, idempotencyPurpose(tenantID, userID, key))
+	ciphertext, err := s.box.Seal(raw, purpose)
 	if err != nil {
 		return err
 	}
 	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
+		updatedAuthFingerprint := ""
+		if hasBefore && response.Status >= http.StatusOK && response.Status < http.StatusMultipleChoices {
+			afterSnap, err := captureAuthorizationSnapshot(ctx, q, tenantID, userID)
+			if err != nil {
+				return err
+			}
+			if afterSnap.isMonotonicAdditionFrom(beforeSnap) {
+				updatedAuthFingerprint, err = afterSnap.fingerprint()
+				if err != nil {
+					return err
+				}
+			}
+		}
 		n, err := q.CompleteHTTPIdempotency(ctx, sqlc.CompleteHTTPIdempotencyParams{
-			ResponseCiphertext: ciphertext, TenantID: tenantID, UserID: userID,
-			IdempotencyKey: key, RequestFingerprint: fingerprint,
+			ResponseCiphertext:       ciphertext,
+			AuthorizationFingerprint: updatedAuthFingerprint,
+			TenantID:                 tenantID,
+			UserID:                   userID,
+			IdempotencyKey:           key,
+			RequestFingerprint:       fingerprint,
 		})
 		if err != nil {
 			return err

@@ -11,8 +11,6 @@ import (
 	"io"
 )
 
-// v1 格式：magic "OGSNAP1\n" | 4B 随机 nonce 前缀 | 若干块(4B 大端长度 + AES-GCM 密文)。
-// nonce = 前缀‖8B 块号，AAD = "opengent-snapshot-v1"‖snapshotID‖final(0/1)；终块须带 final=1 且无后续字节，防截断/重排/跨快照拼接。
 const (
 	magic     = "OGSNAP1\n"
 	ChunkSize = 1 << 20
@@ -65,7 +63,6 @@ func aad(snapshotID string, final bool) []byte {
 	return b.Bytes()
 }
 
-// Close 写入带结束标记的终块，不关闭下游。
 type Encrypter struct {
 	w          io.Writer
 	aead       cipher.AEAD
@@ -100,7 +97,6 @@ func (e *Encrypter) Write(p []byte) (int, error) {
 	}
 	written := 0
 	for len(p) > 0 {
-		// 满块才写出非终块，确保终块留到 Close 带上结束标记。
 		if len(e.buf) == ChunkSize {
 			if err := e.seal(false); err != nil {
 				return written, err
@@ -168,7 +164,6 @@ func (d *Decrypter) Read(p []byte) (int, error) {
 			return 0, d.err
 		}
 		if d.done {
-			// 终块后禁止任何附加字节；须确认源已真正 EOF，短暂空读或源错不可当 EOF。
 			var one [1]byte
 			if n, err := io.ReadFull(d.r, one[:]); n > 0 {
 				d.err = ErrCorrupt
@@ -205,7 +200,6 @@ func (d *Decrypter) next() error {
 		}
 		return err
 	}
-	// 结束标记参与 AAD 认证，依次按非终块、终块尝试解密。
 	for _, final := range []bool{false, true} {
 		if plain, err := d.aead.Open(nil, nonce(d.prefix, d.n), ct, aad(d.snapshotID, final)); err == nil {
 			d.plain, d.done = plain, final

@@ -916,7 +916,6 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue("");
     expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
 
-    // Manually customizing Anthropic URL should not alter Base URL, and becomes the new baseline.
     const anthInput = screen.getByLabelText("Anthropic 地址");
     await user.clear(anthInput);
     await user.type(anthInput, "https://relay-a.example.com/anthropic");
@@ -965,28 +964,23 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     );
     expect(await screen.findByText("Prod Primary Key")).toBeVisible();
 
-    // Same-origin /v1 -> /v1beta tweak: no rebind panel shown.
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
     await user.type(urlInput, "https://tokenrhythm.studio/v1beta");
     expect(screen.queryByText("目标后端已变更，需重新绑定凭据")).toBeNull();
 
-    // Cross-host change: rebind panel appears with probe key and per-account replacement key inputs.
     await user.clear(urlInput);
     await user.type(urlInput, "https://new-relay.example.com/v1");
     expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
 
-    // Probing in edit mode passes the temporary probe API key.
     await user.type(screen.getByLabelText("探测用临时 API Key"), "sk-temp-probe-1234");
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
     expect(detect.mock.calls[0]![0].body.api_key).toBe("sk-temp-probe-1234");
 
-    // Saving without replacement keys or discard_credentials is rejected client-side.
     await user.click(screen.getByRole("button", { name: "保存" }));
     expect(update).not.toHaveBeenCalled();
 
-    // Entering replacement key for the saved account submits account_keys atomically.
     await user.type(
       screen.getByPlaceholderText(/为 Prod Primary Key.*09DI/),
       "sk-rebound-new-9999",
@@ -1037,7 +1031,6 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
       "sk-stale-rebind-1234",
     );
 
-    // Revert back to original destination: panel hides and stale keys must NOT be sent on save.
     await user.clear(urlInput);
     await user.type(urlInput, "https://tokenrhythm.studio/v1");
     await waitFor(() => expect(screen.queryByText("目标后端已变更，需重新绑定凭据")).toBeNull());

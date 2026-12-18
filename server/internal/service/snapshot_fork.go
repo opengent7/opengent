@@ -22,9 +22,6 @@ const (
 	maxRestoreGrantTTL     = time.Hour
 )
 
-// CrossInstanceRestoreGrantInput requests a single-use, TTL-bounded, audited restore
-// key grant (D-144) allowing destInstance to restore from sourceSnapshot without ever
-// copying the parent's snapshot_key or sharing snapshot_packs across instances (D-058).
 type CrossInstanceRestoreGrantInput struct {
 	TenantID         string
 	OwnerID          string
@@ -47,9 +44,6 @@ func NewSnapshotForkService(st Store, rec *audit.Recorder, c clock.Clock) *Snaps
 	return &SnapshotForkService{store: st, audit: rec, clock: c}
 }
 
-// IssueRestoreGrant validates same-tenant and same-owner ownership, locks the source
-// instance to serialize against snapshot deletion/GC, records a single-use grant row
-// pinning sourceSnapshot until consumed or cancelled, and emits an audit event.
 func (s *SnapshotForkService) IssueRestoreGrant(ctx context.Context, in CrossInstanceRestoreGrantInput) (sqlc.SnapshotRestoreGrant, error) {
 	var grant sqlc.SnapshotRestoreGrant
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: in.TenantID, UserID: in.OwnerID}, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -63,9 +57,6 @@ func (s *SnapshotForkService) IssueRestoreGrant(ctx context.Context, in CrossIns
 	return grant, nil
 }
 
-// issueRestoreGrantInTx runs the D-058/D-144 same-tenant, same-owner one-time restore grant
-// creation inside an existing database transaction (used by both SnapshotForkService and
-// ephemeral fork_snapshot_ro provisioning in InstanceService.createInTx).
 func issueRestoreGrantInTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -104,8 +95,6 @@ func issueRestoreGrantInTx(
 	if snap.InstanceID == in.DestInstanceID {
 		return sqlc.SnapshotRestoreGrant{}, errs.New(errs.CodeInvalidArgument, "cross-instance restore grant requires distinct source and destination instances")
 	}
-	// Lock source instance first to follow the global lock order (instance -> snapshot -> pack)
-	// and serialize with snapshot deletion and orphan pack GC.
 	sourceInst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{
 		TenantID: in.TenantID, ID: snap.InstanceID,
 	})
@@ -118,7 +107,6 @@ func issueRestoreGrantInTx(
 	if err != nil {
 		return sqlc.SnapshotRestoreGrant{}, notFoundOr(err, "destination instance")
 	}
-	// D-144: cross-instance Fork is strictly restricted to the same tenant AND same owner.
 	if sourceInst.OwnerID != in.OwnerID || destInst.OwnerID != in.OwnerID {
 		return sqlc.SnapshotRestoreGrant{}, errs.New(errs.CodePermissionDenied, "cross-instance snapshot restore is restricted to the same owner within the same tenant")
 	}

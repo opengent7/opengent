@@ -1,7 +1,7 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-12-17（补充 D-150 两阶段滚动升级与 `legacy_aad_write` 回滚前置条件，统一环境 ID 闸门开闸说明）
+> 最后核对：2026-12-18（基线提交 211d970d；补充非超级用户表所有者迁移的 RLS 作用域修补与历史 'true' 迁移修复）
 > 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、.github/workflows/ci.yml、deploy/docker/、deploy/helm/、scripts/detect-publish-targets.sh、scripts/publish-changed.sh、scripts/build-image-binaries.sh、scripts/package-charts.sh、server/cmd/ogctl/ops_runtime.go、server/internal/tools/apicompat/、server/internal/tools/gensdk/
 
 ## 版本号
@@ -80,6 +80,15 @@ v0.1.7 的实际发布、验收和交付物清单已归档到 [release-v0.1.7.md
 1. **阶段 1（双读旧写）**：先以 `OPENGENT_SECRETS__LEGACY_AAD_WRITE=true`（Helm `secrets.legacyAADWrite=true`）升级全部 `server` 与 `gateway` 副本；期间新副本写入 `bound_destination` 但保持 `aad_version=0`，确保尚在运行的旧版 Gateway 副本仍可解密新写/轮换密钥，同时新副本兼容读取 `v0/v1`。
 2. **阶段 2（切换 AAD v1）**：确认所有旧版副本全部退场且集群稳定后，将 `OPENGENT_SECRETS__LEGACY_AAD_WRITE` 切回 `false`（默认）再滚发一次，后续新写与轮换的模型凭据自动升级为绑定目标的 `aad_version=1`。
 3. **回滚前置条件**：一旦数据库存在 `aad_version > 0` 的密文或 `auth_kind='api_key'` 且 `secret_id IS NULL` 的停用账户，`20261217164500_secret_destination_binding.sql` 的 `goose Down` 会显式报错拒绝删列以防密文永久不可解密。需要回滚到旧版前，须先置 `legacy_aad_write=true` 并在控制面轮换/重封全部 `aad_version > 0` 密钥、为停用无凭据账户补钥或删除后再执行 `down-to`。
+
+### 非超级用户表所有者执行迁移（RLS 作用域修补）
+
+`server` 启动时以 `database.url` 账号（表所有者）执行迁移；该账号可以是 `NOSUPERUSER NOBYPASSRLS`（如托管 PostgreSQL）。`store.Migrate` 以会话级 `app.platform_scope=on` 建立迁移连接，使未显式设置作用域的历史迁移（如 `20261020070000_platform_pool.sql`）也能读写 `FORCE ROW LEVEL SECURITY` 表；应用角色连接不受影响。三个已合并迁移误把作用域设为 `'true'`（`app_platform_scope()` 只认 `'on'`），在此类账号下其数据修复会被 RLS 静默屏蔽，按“已合并迁移不可改写”处理如下：
+
+- `20261015161847_lifecycle_policy_scope_references.sql`、`20261212120000_project_delete_cascades.sql`：`Migrate` 在执行前先迁移到紧邻前序版本，再以 `'on'` 作用域幂等清理相同孤儿行（`migrationCheckpoints`）；未清理时前者的复合外键会在孤儿行存在的情况下被标记为有效。
+- `20261019180000_snapshot_pack_owner.sql`：由 `20261218120000_repair_snapshot_pack_owner_platform_scope.sql` 以 `'on'` 作用域幂等重放快照分片属主修复，纠正旧转移遗留、仍计入前属主成员配额的分片。
+
+新迁移设置 `app.platform_scope` 只允许 `'on'` / `''`（`TestMigrationsStaticConventions` 守卫），每个历史 `'true'` 迁移都必须登记修复（`TestLegacyPlatformScopeTrueMigrationsAreRemediated`）。
 
 ### 环境 ID（`environment_id_rollout`）
 

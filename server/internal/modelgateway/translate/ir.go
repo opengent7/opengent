@@ -49,7 +49,6 @@ type Message struct {
 	Parts []Part
 }
 
-// 合并相邻带工具调用的 assistant 消息：Anthropic 视其为同一轮，Agent 可能将并行 tool_use 拆成两条发送。
 func joinSplitCalls(ms []Message) []Message {
 	out := make([]Message, 0, len(ms))
 	for _, m := range ms {
@@ -79,20 +78,19 @@ type Tool struct {
 }
 
 type Request struct {
-	Model      string
-	System     string
-	Messages   []Message
-	Tools      []Tool
-	ToolChoice string // "" | auto | none | required | name:<tool>
-	MaxTokens  int
-	Temp       *float64
-	TopP       *float64
-	Stop       []string
-	Stream     bool
-	Effort     string
-	Thinking   bool
-	ThinkOff   bool
-	// 仅由 Host 按配置设置（绝不从客户端请求解析），等距档位向下取整。
+	Model           string
+	System          string
+	Messages        []Message
+	Tools           []Tool
+	ToolChoice      string
+	MaxTokens       int
+	Temp            *float64
+	TopP            *float64
+	Stop            []string
+	Stream          bool
+	Effort          string
+	Thinking        bool
+	ThinkOff        bool
 	EffortRoundDown bool
 	Parallel        *bool
 	CacheKey        string
@@ -104,7 +102,6 @@ type Request struct {
 	Namespaced      map[string]nsTool
 }
 
-// 将 Codex 的命名空间、tool_search 与 custom 工具映射为普通函数发给上游，回传时还原原类型。
 type nsTool struct {
 	Namespace, Name string
 	Search, Custom  bool
@@ -121,7 +118,6 @@ const (
 	KToolArgs
 	KStop
 	KUsage
-	// 上游失败事件不携带任何上游文本或错误码，编码器仅写固定文案。
 	KError
 	KThinkStart
 )
@@ -133,11 +129,10 @@ type Event struct {
 	Name  string
 	MsgID string
 	Model string
-	Stop  string // stop | length | tool | filter
+	Stop  string
 	Usage Usage
 }
 
-// 仅用于客户端协议重编码；账本计量由 modelgateway/meter 从原始字节提取。
 type Usage struct {
 	Input        int
 	Output       int
@@ -147,7 +142,6 @@ type Usage struct {
 	Reasoning    int
 }
 
-// 返回含缓存读写的完整提示 token（OpenAI 口径）；Anthropic input_tokens 不含缓存。
 func (u Usage) prompt() int {
 	return u.Input + u.CacheRead + u.CacheWrite
 }
@@ -270,7 +264,6 @@ func (c *collector) add(ev Event) {
 			c.textBuf.WriteString(ev.Text)
 		}
 	case KSig:
-		// 无文本但带签名的思考块（display omitted）仍须保留为独立块。
 		if !c.fresh && c.openKind == Thinking {
 			c.sigBuf.WriteString(ev.Text)
 		} else if c.fresh {
@@ -301,7 +294,6 @@ func (c *collector) add(ev Event) {
 
 func (c *collector) finish() Result {
 	c.closeTool()
-	// 部分中转带 tool_use 却返回 end_turn，须修正为 tool 以触发客户端执行。
 	if c.res.Stop == "" || c.res.Stop == "stop" {
 		c.res.Stop = "stop"
 		for _, p := range c.res.Parts {
@@ -313,7 +305,6 @@ func (c *collector) finish() Result {
 	return c.res
 }
 
-// 仅思考后失败须视为失败而非空回复，故不将 thinking 计为已有产出。
 func saidAnything(parts []Part) bool {
 	for _, p := range parts {
 		if p.Kind != Thinking {
@@ -374,7 +365,6 @@ func stringOrText(raw json.RawMessage) string {
 			case "text", "input_text", "output_text":
 				b.WriteString(x.Text)
 			case "tool_reference":
-				// Claude Code ToolSearch 仅返回工具引用：跨协议已全量下发工具，合成确认文本避免空结果。
 				if b.Len() > 0 {
 					b.WriteString("\n")
 				}
@@ -432,7 +422,7 @@ func effortOf(s string) string {
 		return "low"
 	case "low", "medium", "high", "xhigh", "max":
 		return strings.ToLower(strings.TrimSpace(s))
-	case "ultra": // Codex's max
+	case "ultra":
 		return "max"
 	}
 	return ""
@@ -473,7 +463,7 @@ type Format struct {
 	Strict            *bool
 }
 
-// Anthropic 结构化输出无 schema 名称，而 OpenAI 必填，故以此兜底。
+// external: Anthropic structured outputs omit a schema name, whereas OpenAI requires a non-empty name.
 const formatName = "response"
 
 func openAIFormat(raw json.RawMessage) *Format {

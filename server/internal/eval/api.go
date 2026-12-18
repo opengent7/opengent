@@ -15,13 +15,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// RunDetail bundles one AgentEval run with its associated trials for GET /eval/runs/{run}.
 type RunDetail struct {
 	Run    Run     `json:"run"`
 	Trials []Trial `json:"trials"`
 }
 
-// PruneExpiredPayloads deletes eval_trial_payloads rows whose expires_at <= now (D-144 M4 TTL sweeper).
 func PruneExpiredPayloads(ctx context.Context, st Store, now time.Time) (int64, error) {
 	if st == nil {
 		return 0, nil
@@ -38,7 +36,6 @@ func PruneExpiredPayloads(ctx context.Context, st Store, now time.Time) (int64, 
 	return deleted, nil
 }
 
-// TenantListSuites lists tenant AgentEval suites (optionally filtered by project_id).
 func (s *Service) TenantListSuites(ctx context.Context, projectID string) ([]Suite, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -65,7 +62,6 @@ func (s *Service) TenantListSuites(ctx context.Context, projectID string) ([]Sui
 	return out, nil
 }
 
-// TenantCreateSuite authorizes tenant admin and creates an AgentEval suite.
 func (s *Service) TenantCreateSuite(ctx context.Context, in CreateSuiteInput) (Suite, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -76,7 +72,6 @@ func (s *Service) TenantCreateSuite(ctx context.Context, in CreateSuiteInput) (S
 	return s.CreateSuite(ctx, in)
 }
 
-// TenantGetSuite authorizes tenant admin and loads a single AgentEval suite.
 func (s *Service) TenantGetSuite(ctx context.Context, suiteID string) (Suite, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -100,7 +95,6 @@ func (s *Service) TenantGetSuite(ctx context.Context, suiteID string) (Suite, er
 	return out, nil
 }
 
-// TenantSetSuiteCapture authorizes tenant admin and toggles the 3rd-level body-capture gate.
 func (s *Service) TenantSetSuiteCapture(ctx context.Context, suiteID string, enabled bool) (Suite, int64, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -109,7 +103,6 @@ func (s *Service) TenantSetSuiteCapture(ctx context.Context, suiteID string, ena
 	return s.SetSuiteCaptureEnabled(ctx, tid, suiteID, uid, enabled)
 }
 
-// TenantListRuns authorizes tenant admin and lists runs under a suite.
 func (s *Service) TenantListRuns(ctx context.Context, suiteID string) ([]Run, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -139,7 +132,6 @@ func (s *Service) TenantListRuns(ctx context.Context, suiteID string) ([]Run, er
 	return out, nil
 }
 
-// TenantStartRun authorizes tenant admin and starts a new AgentEval run.
 func (s *Service) TenantStartRun(ctx context.Context, in StartRunInput) (Run, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -150,7 +142,6 @@ func (s *Service) TenantStartRun(ctx context.Context, in StartRunInput) (Run, er
 	return s.StartRun(ctx, in)
 }
 
-// TenantGetRun authorizes tenant admin and loads a run together with its trials.
 func (s *Service) TenantGetRun(ctx context.Context, runID string) (RunDetail, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -188,7 +179,6 @@ func (s *Service) TenantGetRun(ctx context.Context, runID string) (RunDetail, er
 	return out, nil
 }
 
-// TenantFinishRun authorizes tenant admin and finishes an AgentEval run.
 func (s *Service) TenantFinishRun(ctx context.Context, runID string) (Run, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -197,7 +187,6 @@ func (s *Service) TenantFinishRun(ctx context.Context, runID string) (Run, error
 	return s.FinishRun(ctx, tid, runID, uid)
 }
 
-// TenantClaimTrial authorizes tenant admin, derives suite & project from the existing run, and claims a trial.
 func (s *Service) TenantClaimTrial(ctx context.Context, runID string, in ClaimTrialInput) (Trial, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -233,7 +222,6 @@ func (s *Service) TenantClaimTrial(ctx context.Context, runID string, in ClaimTr
 	return s.ClaimTrial(ctx, in)
 }
 
-// TenantGetTrial authorizes tenant admin and loads a single trial including live sandbox state.
 func (s *Service) TenantGetTrial(ctx context.Context, trialID string) (Trial, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -264,7 +252,6 @@ func (s *Service) TenantGetTrial(ctx context.Context, trialID string) (Trial, er
 	return out, nil
 }
 
-// TenantDriveTrial authorizes tenant admin and drives a claimed trial (seed checkout -> task -> optional complete).
 func (s *Service) TenantDriveTrial(ctx context.Context, trialID string, in DriveTrialInput) (Trial, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -295,7 +282,6 @@ func (s *Service) TenantDriveTrial(ctx context.Context, trialID string, in Drive
 	return s.DriveTrial(ctx, in)
 }
 
-// TenantCompleteTrial authorizes tenant admin, derives project_id from the trial's suite, and completes the trial.
 func (s *Service) TenantCompleteTrial(ctx context.Context, trialID string, in CompleteTrialInput) (Trial, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -326,7 +312,6 @@ func (s *Service) TenantCompleteTrial(ctx context.Context, trialID string, in Co
 	return s.CompleteTrial(ctx, in)
 }
 
-// TenantReadTrialPayloads enforces tenant admin + live 3-level capture gate + decryption + audit.
 func (s *Service) TenantReadTrialPayloads(ctx context.Context, trialID string) ([]TrialPayloadView, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -335,7 +320,6 @@ func (s *Service) TenantReadTrialPayloads(ctx context.Context, trialID string) (
 	return s.ReadTrialPayloads(ctx, tid, trialID, uid)
 }
 
-// TenantListRecordedFixtures lists tenant-private recorded fixtures under a suite.
 func (s *Service) TenantListRecordedFixtures(ctx context.Context, suiteID string) ([]RecordedFixture, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -368,7 +352,6 @@ func (s *Service) TenantListRecordedFixtures(ctx context.Context, suiteID string
 	return out, nil
 }
 
-// TenantCreateRecordedFixture authorizes tenant admin and creates a secret-scanned candidate fixture.
 func (s *Service) TenantCreateRecordedFixture(ctx context.Context, suiteID string, in CreateRecordedFixtureInput) (RecordedFixture, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -380,7 +363,6 @@ func (s *Service) TenantCreateRecordedFixture(ctx context.Context, suiteID strin
 	return s.CreateRecordedFixtureCandidate(ctx, in)
 }
 
-// TenantApproveRecordedFixture authorizes tenant admin and executes the human approval gate.
 func (s *Service) TenantApproveRecordedFixture(ctx context.Context, fixtureID string) (RecordedFixture, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {

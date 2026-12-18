@@ -47,7 +47,6 @@ func IsLoopbackAddr(a netip.Addr) bool {
 	return false
 }
 
-// 追加与 net/http 一致的 IDNA ASCII 形态，确保全角/Unicode 写法（如 "１２７.０.０.１"）在保存与传输层判定一致。
 func hostCandidates(host string) []string {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
@@ -106,7 +105,6 @@ func IsPrivateHost(host string) bool {
 	return false
 }
 
-// 永不放行：云元数据、链路本地、组播、未指定（含 0.0.0.0/8）及内嵌它们的 IPv6 过渡地址；无效地址视为禁止。
 func ForbiddenAddr(a netip.Addr) bool {
 	if !a.IsValid() {
 		return true
@@ -142,7 +140,7 @@ func embeddedIPv4s(a netip.Addr) ([4]netip.Addr, int) {
 		out[0] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 		return out, 1
 	case nat64Local.Contains(a):
-		// RFC 8215/6052 布局：64:ff9b:1::/96（b[6..11] 全零）仅按 /96 提取，避免公网 /96 误判为 0.x.y.z；
+		// external: RFC 8215/6052 prefix 64:ff9b:1::/96 embeds IPv4 only when bytes 6..11 are zero.
 		// 其余 u==0 地址按 /48、/56、/64 全量提取（含 0.0.0.0/8 前导零），且不校验尾部零字节（非零后缀亦按 /96 提取）。
 		if b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0 {
 			out[0] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
@@ -150,13 +148,13 @@ func embeddedIPv4s(a netip.Addr) ([4]netip.Addr, int) {
 		}
 		n := 0
 		if b[8] == 0 {
-			out[0] = netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]})   // /48
-			out[1] = netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]})  // /56
-			out[2] = netip.AddrFrom4([4]byte{b[9], b[10], b[11], b[12]}) // /64
+			out[0] = netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]})
+			out[1] = netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]})
+			out[2] = netip.AddrFrom4([4]byte{b[9], b[10], b[11], b[12]})
 			n = 3
 		}
 		if n == 0 || b[12] != 0 || b[13] != 0 || b[14] != 0 || b[15] != 0 {
-			out[n] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}) // /96
+			out[n] = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 			n++
 		}
 		return out, n
@@ -164,7 +162,7 @@ func embeddedIPv4s(a netip.Addr) ([4]netip.Addr, int) {
 		out[0] = netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
 		return out, 1
 	case teredo.Contains(a):
-		// RFC 4380：同时提取 Teredo 服务器 IPv4（b[4..7]）与按位取反的客户端 IPv4（^b[12..15]）。
+		// external: RFC 4380 Teredo encodes server IPv4 in bytes 4..7 and bitwise-inverted client IPv4 in bytes 12..15.
 		out[0] = netip.AddrFrom4([4]byte{b[4], b[5], b[6], b[7]})
 		out[1] = netip.AddrFrom4([4]byte{^b[12], ^b[13], ^b[14], ^b[15]})
 		return out, 2
@@ -172,7 +170,6 @@ func embeddedIPv4s(a netip.Addr) ([4]netip.Addr, int) {
 	return out, 0
 }
 
-// 检查元数据主机名、红线 IP 及 inet_aton 数字写法（空主机禁止）；域名解析结果须在连接期由 GuardedDialer 检查。
 func ForbiddenHost(host string) bool {
 	cands := hostCandidates(host)
 	if len(cands) == 0 {
@@ -192,7 +189,7 @@ func ForbiddenHost(host string) bool {
 	return false
 }
 
-// 按 glibc/macOS getaddrinfo 兼容的 inet_aton 规则解析 1-4 段（十/八/十六进制）数字 IPv4。
+// external: Match glibc/macOS getaddrinfo inet_aton parsing for 1-4 part decimal/octal/hex IPv4 forms.
 func parseLegacyIPv4(s string) (netip.Addr, bool) {
 	parts := strings.Split(s, ".")
 	if len(parts) == 0 || len(parts) > 4 {
@@ -208,7 +205,6 @@ func parseLegacyIPv4(s string) (netip.Addr, bool) {
 			p, base = p[1:], 8
 		}
 		if p == "" && base == 16 {
-			// "0x" 本身是 0
 			p = "0"
 		}
 		v, err := strconv.ParseUint(p, base, 32)

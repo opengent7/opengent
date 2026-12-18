@@ -14,13 +14,11 @@ import (
 
 const maxDiscoverPerSync = 20
 
-// PlatformNPM 记录某个可选原生依赖包及其经 npm registry 校验的 sha512 摘要。
 type PlatformNPM struct {
 	NPM       string
 	Integrity string
 }
 
-// DiscoveredNPMVersion 表示从上游 npm registry 发现的单个合规版本。
 type DiscoveredNPMVersion struct {
 	Version          string
 	NPM              string
@@ -68,9 +66,6 @@ func extractSHA512Token(integrity string) (string, bool) {
 	return "", false
 }
 
-// DiscoverVersions 从 npm registry 查询指定包的版本，按 platformRange 过滤非 deprecated、有 sha512 的合法 semver 版本；
-// 跳过 existing 中的版本避免重复拉取子依赖；按 semver 倒序最多返回 maxDiscoverPerSync 个新版本，并解析 linux-x64 / linux-arm64
-// 的 optionalDependencies 平台包 sha512 摘要（D-146 §6 / §7）。
 func (b *NPMBuilder) DiscoverVersions(ctx context.Context, pkg, platformRange string, existing map[string]bool, needTimes bool) ([]DiscoveredNPMVersion, int, error) {
 	pkg = strings.TrimSpace(pkg)
 	if pkg == "" {
@@ -95,7 +90,7 @@ func (b *NPMBuilder) DiscoverVersions(ctx context.Context, pkg, platformRange st
 		return nil, 0, err
 	}
 	var doc npmDiscoveryPackument
-	// 需要上游发布时间计算冷却期时请求完整文档（npmjs 精简头不含 time 映射）；其余情况请求精简元数据。
+	// external: npmjs abbreviated metadata omits the publish time map, so cooldown checks require the full document.
 	if err := b.getJSON(ctx, u, !needTimes, &doc); err != nil {
 		return nil, 0, err
 	}
@@ -200,7 +195,6 @@ func (b *NPMBuilder) resolvePlatformOptionalDeps(ctx context.Context, optDeps ma
 	out := map[string][]PlatformNPM{}
 	for _, platform := range Platforms {
 		for _, dep := range resolved {
-			// 只记录显式声明了 os 或 cpu 的平台原生依赖，避免把跨平台可选 JS 包误绑到特定架构。
 			if len(dep.OS) == 0 && len(dep.CPU) == 0 {
 				continue
 			}

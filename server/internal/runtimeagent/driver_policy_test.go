@@ -43,7 +43,6 @@ func TestExpandDriverPolicyDisablesBuiltinCodexAndAllProviders(t *testing.T) {
 		},
 	}
 
-	// Only claudeAgent enabled (codex disabled by tenant)
 	ex, err := Expand(ConfigRequest{
 		ModelGatewayOnly:     true,
 		ModelProviders:       providers,
@@ -70,7 +69,6 @@ func TestExpandDriverPolicyDisablesBuiltinCodexAndAllProviders(t *testing.T) {
 		t.Fatalf("claudeAgent model list = %v", lists["claudeAgent"])
 	}
 
-	// All providers disabled -> empty providerInstances, clean boot for terminal/files/IDE
 	exEmpty, err := Expand(ConfigRequest{
 		ModelGatewayOnly:     true,
 		ModelProviders:       providers,
@@ -136,7 +134,6 @@ func TestExpandDriverPolicyOpenCodeAndPiAdapters(t *testing.T) {
 		t.Fatal("codex was not enabled in DriverPolicies")
 	}
 
-	// OpenCode assertions
 	ocInst, ok := insts[domain.ProviderDriverOpenCode]
 	if !ok {
 		t.Fatal("missing opencode in providerInstances")
@@ -161,7 +158,6 @@ func TestExpandDriverPolicyOpenCodeAndPiAdapters(t *testing.T) {
 		t.Fatalf("unexpected OPENCODE_CONFIG_CONTENT: %s", ocJSON)
 	}
 
-	// Pi assertions
 	if _, ok := insts[domain.ProviderDriverPi]; !ok {
 		t.Fatal("missing pi in providerInstances")
 	}
@@ -189,7 +185,6 @@ func TestExpandDriverPolicyOpenCodeAndPiAdapters(t *testing.T) {
 		t.Fatalf("unexpected .pi/agent/models.json:\n%s", piModelsContent)
 	}
 
-	// Verify all managed env secret overrides were blocked with warnings
 	if len(ex.Warnings) != 3 {
 		t.Fatalf("expected 3 secret override warnings, got %d: %v", len(ex.Warnings), ex.Warnings)
 	}
@@ -199,7 +194,6 @@ func TestPutModelsPropagatesDriverPolicyChangesAndTrimsDisabledDriver(t *testing
 	init := &fakeInit{}
 	a := newModelAgent(t, init)
 
-	// Boot with both claudeAgent and opencode sharing the anthropic gateway protocol.
 	start := ConfigRequest{
 		Env:                  map[string]string{"T3CODE_OPENGENT_MODEL_GATEWAY": "1"},
 		ModelGatewayOnly:     true,
@@ -216,8 +210,6 @@ func TestPutModelsPropagatesDriverPolicyChangesAndTrimsDisabledDriver(t *testing
 		t.Fatalf("put config: %d %s", rec.Code, rec.Body)
 	}
 
-	// Repro A (R2): disable claudeAgent while opencode still needs anthropic.
-	// Gateway ModelProviders list is unchanged, but DriverPolicies changed -> MUST report RestartRequired and trim claudeAgent models!
 	rec := callJSON(t, a.putModels, ModelsRequest{
 		ApplyRemovals:        true,
 		DriverPolicyEnforced: true,
@@ -243,7 +235,6 @@ func TestPutModelsPropagatesDriverPolicyChangesAndTrimsDisabledDriver(t *testing
 		t.Fatalf("opencode model list should remain intact, got %v", lastFile.ModelLists[domain.ProviderDriverOpenCode])
 	}
 
-	// Repro B (R2): enable pi on the already-present anthropic protocol -> MUST report RestartRequired=true!
 	rec = callJSON(t, a.putModels, ModelsRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies: []adapter.DriverPolicy{

@@ -35,7 +35,6 @@ describe("PoolGrantDialog", () => {
 
     renderWithQueryClient(<PoolGrantDialog targets={[TARGET]} onClose={vi.fn()} />);
 
-    // Switch to plan kind so we can pick a plan cleanly.
     await user.click(
       screen.getByRole("button", { name: i18n.t("platform:pool.grants.kinds.plan") }),
     );

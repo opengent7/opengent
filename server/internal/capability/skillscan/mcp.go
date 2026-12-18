@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// MCPStdioEnv represents one environment entry on a stdio MCP Server.
-// Secret-referenced entries (SecretID != "") are never inspected as literals.
 type MCPStdioEnv struct {
 	Name     string
 	Value    string
@@ -40,8 +38,6 @@ var (
 	versionedPwshRE   = regexp.MustCompile(`^pwsh(?:\d+(?:\.\d+)*)?$`)
 )
 
-// ScanMCPStdio statically inspects a stdio MCP Server command, args, and literal
-// environment values. Findings never echo argument or environment literal values.
 func ScanMCPStdio(command string, args []string, env []MCPStdioEnv) Report {
 	var findings []Finding
 	seen := map[string]bool{}
@@ -86,7 +82,6 @@ func ScanMCPStdio(command string, args []string, env []MCPStdioEnv) Report {
 	effCmd, effArgs, inlineEnvs := unwrapStdioCommand(cmdTrim, args)
 	base := normalizeBinaryName(effCmd)
 
-	// 1. Inline shell execution (sh/bash/zsh/powershell/cmd -c / -enc).
 	if isShellBinary(base) && hasShellInlineFlag(base, effArgs) {
 		add(Finding{
 			RuleID:   "mcp_stdio_shell_inline",
@@ -97,7 +92,6 @@ func ScanMCPStdio(command string, args []string, env []MCPStdioEnv) Report {
 		})
 	}
 
-	// 2. Scripting interpreter inline code evaluation (node -e, python -c, etc.).
 	if isInterpreterEval(base, effArgs) {
 		add(Finding{
 			RuleID:   "mcp_stdio_interpreter_eval",
@@ -108,10 +102,8 @@ func ScanMCPStdio(command string, args []string, env []MCPStdioEnv) Report {
 		})
 	}
 
-	// 3. Package runner remote URL / git / archive execution and unpinned runner warning.
 	checkPackageRunner(base, effArgs, add)
 
-	// 4. Dangerous execution patterns and hardcoded secrets in command/args.
 	joined := strings.TrimSpace(cmdTrim + " " + strings.Join(args, " "))
 	for _, r := range rules {
 		if r.category != CategoryExecution && r.category != CategorySecret {
@@ -144,7 +136,6 @@ func ScanMCPStdio(command string, args []string, env []MCPStdioEnv) Report {
 		}
 	}
 
-	// 5. Inline wrapper environment assignments (e.g. `env LD_PRELOAD=... node ...`).
 	for _, assign := range inlineEnvs {
 		k, v, ok := strings.Cut(assign, "=")
 		if !ok {
@@ -162,7 +153,6 @@ func ScanMCPStdio(command string, args []string, env []MCPStdioEnv) Report {
 		}
 	}
 
-	// 6. Literal environment variables (skip platform secret references).
 	for _, e := range env {
 		name := strings.TrimSpace(e.Name)
 		upper := strings.ToUpper(name)
@@ -383,7 +373,7 @@ func unwrapTimeout(args []string) (string, []string, bool) {
 		if a == "--" {
 			i++
 			if !seenDuration && i < len(args) {
-				i++ // skip duration
+				i++
 			}
 			if i < len(args) {
 				return strings.TrimSpace(args[i]), args[i+1:], true
@@ -435,7 +425,6 @@ func unwrapFlagOnly(args []string, takesVal map[string]bool) (string, []string, 
 	return "", nil, false
 }
 
-// splitShellLikeTokens splits an `env -S` string respecting single/double quotes and backslash escapes.
 func splitShellLikeTokens(s string) []string {
 	var out []string
 	var cur strings.Builder

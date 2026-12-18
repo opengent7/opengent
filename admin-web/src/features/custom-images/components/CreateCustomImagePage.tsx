@@ -99,7 +99,6 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
   });
   const { errors } = form.formState;
   const { isDirty, dirtyFields } = useFormState({ control: form.control });
-  // 未保存草稿保护：站内跳转弹确认，刷新 / 关闭标签页交给浏览器原生提示；保存成功跳转带 ignoreBlocker 绕过。
   const blocker = useBlocker({
     shouldBlockFn: () => isDirty,
     enableBeforeUnload: isDirty,

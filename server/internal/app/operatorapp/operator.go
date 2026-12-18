@@ -51,7 +51,6 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		return err
 	}
 	managed := labels.SelectorFromSet(labels.Set{k8s.LabelManagedBy: k8s.ManagedBy})
-	// 仅缓存托管 Pod/StatefulSet：无跨命名空间读 Secret 权限，ImageBuild 由独立 BuildController 缓存。
 	byObject := map[client.Object]cache.ByObject{
 		&corev1.Pod{}:         {Label: managed},
 		&appsv1.StatefulSet{}: {Label: managed},
@@ -71,8 +70,7 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 			ByObject:         byObject,
 			DefaultTransform: cache.TransformStripManagedFields(),
 		},
-		Client: client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
-		// 同进程一致性测试会先后运行模式 A/B Operator，需跳过全局控制器名唯一性校验。
+		Client:     client.Options{Cache: &client.CacheOptions{DisableFor: []client.Object{&corev1.Secret{}}}},
 		Controller: ctrlconfig.Controller{SkipNameValidation: &skipControllerNameValidation},
 	})
 	if err != nil {
@@ -82,7 +80,6 @@ func RunOperatorWithConfig(ctx context.Context, cfg *rest.Config, opts config.Op
 		if err := (&k8s.Reconciler{Client: mgr.GetClient(), Reader: mgr.GetAPIReader(), ScheduleTimeout: opts.ScheduleTimeout}).SetupWithManager(mgr); err != nil {
 			return err
 		}
-		// builds.enabled=false 时无构建命名空间权限，即使集群装有 ImageBuild CRD 也不可 watch。
 		if opts.Builds == config.OperatorBuildsOff {
 			logger.Info("custom image builds are disabled on this cluster (builds.enabled=false)")
 		} else if err := mgr.Add(&k8s.BuildController{
@@ -138,7 +135,6 @@ func buildsMode(b config.OperatorBuilds) string {
 
 var skipControllerNameValidation = true
 
-// 未实现 LeaderElectionRunnable，由 manager 保证仅在主副本运行。
 type operatorTunnel struct {
 	mgr       ctrl.Manager
 	opts      config.OperatorEntrypoint

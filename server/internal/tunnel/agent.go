@@ -47,7 +47,6 @@ func ServerOptions(tlsCfg *tls.Config) []grpc.ServerOption {
 	}
 }
 
-// 按到达顺序串行调用（不含 OpenStream）；耗时操作须异步执行并经 Agent.Send 回报。
 type ControlHandler interface {
 	HandleControl(ctx context.Context, msg *tunnelv1.ControlMessage)
 }
@@ -83,17 +82,15 @@ func (m *MemoryCertStore) Replace(cert tls.Certificate) error {
 const DefaultNodeRefresh = time.Minute
 
 type AgentConfig struct {
-	Address     string
-	ServerName  string
-	CA          *x509.Certificate
-	Certs       CertStore
-	Node        func() *tunnelv1.NodeInfo
-	NodeRefresh time.Duration
-	Reconcile   func(ctx context.Context) *tunnelv1.ReconcileReport
-	// 保护取快照到写控制流期间与操作结果上报互斥，防旧快照覆盖操作后的新状态。
-	ReconcileGuard sync.Locker
-	Heartbeat      func() *tunnelv1.Heartbeat
-	// 测试专用：覆盖 HelloAck 整秒级心跳间隔与 OpenData 拒绝钩子，生产保持零值。
+	Address           string
+	ServerName        string
+	CA                *x509.Certificate
+	Certs             CertStore
+	Node              func() *tunnelv1.NodeInfo
+	NodeRefresh       time.Duration
+	Reconcile         func(ctx context.Context) *tunnelv1.ReconcileReport
+	ReconcileGuard    sync.Locker
+	Heartbeat         func() *tunnelv1.Heartbeat
 	heartbeatInterval time.Duration
 	rejectOpenDataFn  func(ctx context.Context) error
 	Handler           ControlHandler
@@ -101,8 +98,7 @@ type AgentConfig struct {
 	Backoff           Backoff
 	Logger            *slog.Logger
 	OnConnected       func()
-	// 仅实例主动隧道开启：检测 VM 暂停恢复导致的挂钟前跳以主动重连，节点与 Operator 不启用防 NTP 校时断流。
-	DetectClockJump bool
+	DetectClockJump   bool
 }
 
 type Agent struct {
@@ -116,13 +112,11 @@ type Agent struct {
 	kick        chan struct{}
 }
 
-// 会话结束关闭 done，使排队或等待结果的 Send 立即返回 ErrNotConnected。
 type agentSession struct {
 	send chan outbound
 	done chan struct{}
 }
 
-// result 回传流写入结果，确保 Send 确认消息已交付连接而非仅入内存队列。
 type outbound struct {
 	msg    *tunnelv1.AgentMessage
 	result chan error
@@ -144,7 +138,6 @@ func (a *Agent) kickCh() chan struct{} {
 	return a.kick
 }
 
-// Reconnect 主动打断重连退避等待或断开僵死会话以立即重连；2s 内新建的健康会话（按挂钟判定，使暂停超过 2s 后恢复的连接不会被误判为新建）与高频重复请求会被防抖忽略。
 func (a *Agent) Reconnect() bool {
 	a.mu.Lock()
 	now := time.Now().Round(0)
@@ -253,7 +246,6 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-// 每次会话使用独立 TLS 连接，关闭时一并终止以旧证书认证的数据流。
 func (a *Agent) connect(ctx context.Context, tlsCfg *tls.Config) (bool, error) {
 	conn, err := grpc.NewClient(a.cfg.Address,
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsCfg)),
@@ -336,7 +328,6 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		}
 		return stream.Send(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: hb}})
 	}
-	// 防火墙健康状态须先于全量对账到达控制面，避免重连时按旧健康状态排队恢复。
 	if err := sendHeartbeat(); err != nil {
 		cancel()
 		bgWg.Wait()
@@ -355,12 +346,12 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	go func() {
 		defer close(renewDone)
 		if a.renewLoop(ctx, client) {
-			cancel() // The next control session must perform a new TLS handshake.
+			cancel()
 		}
 	}()
 	defer func() {
 		cancel()
-		<-renewDone // Never let an old session replace the next session's identity.
+		<-renewDone
 		bgWg.Wait()
 	}()
 
@@ -394,7 +385,6 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 		rejectCh        chan *tunnelv1.OpenStream
 	)
 	if supportsControlReject {
-		// 新版控制面支持控制流快速拒绝帧：直接经既有控制流回报，不新建 OpenData 流、不受数据流控拥塞排队拖慢。
 		controlRejectCh = make(chan *tunnelv1.OpenStream, controlRejectQueueDepth)
 		bgWg.Add(1)
 		go func() {
@@ -409,7 +399,6 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 			}
 		}()
 	} else {
-		// 兼容 N-1 控制面：退回受限 OpenData 错误帧。
 		rejectCh = make(chan *tunnelv1.OpenStream, rejectQueueDepth)
 		for range rejectWorkerCount {
 			bgWg.Add(1)
@@ -505,7 +494,7 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 			if reconcileNow != nil {
 				select {
 				case reconcileNow <- struct{}{}:
-				default: // 上一次枚举未完成时合并周期，避免积压。
+				default:
 				}
 			}
 		case <-resumeCh:
@@ -537,7 +526,6 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 	}
 }
 
-// 周期全量对账，确保隧道不断时异常退出的容器也能走同一恢复路径。
 func (a *Agent) reconcileLoop(ctx context.Context, reconcileNow <-chan struct{}) {
 	for {
 		a.sendReconcile(ctx)
@@ -570,9 +558,6 @@ const (
 	controlRejectTimeout  = 500 * time.Millisecond
 )
 
-// 数据流使用独立可取消 ctx，关闭或超时时取消以解除阻塞在流控上的发送。
-// onHandshakeDone 在拨号及首帧交付完成后立即释放建连信号量，避免长连接（WS/预览）永久占满开流槽位；
-// 同时通过可撤销计时器限制 OpenData 与首帧发送上限，防止 gRPC 流控拥塞时长期占用握手槽位。
 func (a *Agent) openData(ctx context.Context, sess *agentSession, client tunnelv1.TunnelServiceClient, open *tunnelv1.OpenStream, onHandshakeDone func(), supportsControlReject bool) {
 	log := a.cfg.Logger.With("stream_id", open.GetStreamId(), "instance_id", open.GetInstanceId())
 	dialCtx, cancelDial := context.WithTimeout(ctx, 10*time.Second)
@@ -615,7 +600,6 @@ func (a *Agent) openData(ctx context.Context, sess *agentSession, client tunnelv
 		onHandshakeDone()
 	}
 	if dialErr != nil {
-		// 等待 Hub 读完错误帧并正常关闭流，避免立即 cancel() 发送 RST_STREAM 冲掉错误帧导致对端挂死至超时。
 		_ = stream.CloseSend()
 		stop := time.AfterFunc(2*time.Second, cancel)
 		_, _ = stream.Recv()
@@ -660,7 +644,6 @@ func (a *Agent) sendOpenStreamRejected(ctx context.Context, sess *agentSession, 
 	}})
 }
 
-// 返回 true 表示证书已保存，调用方须以新身份重连。
 func (a *Agent) renewLoop(ctx context.Context, client tunnelv1.TunnelServiceClient) bool {
 	for {
 		cur, err := a.cfg.Certs.Certificate()

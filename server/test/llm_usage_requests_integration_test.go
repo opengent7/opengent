@@ -46,7 +46,6 @@ func TestLLMUsageRequests(t *testing.T) {
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		_, err := q.CreateModelProvider(ctx, sqlc.CreateModelProviderParams{
 			ID: substProvider, TenantID: w.tenantA, Type: "anthropic", Name: "claude-direct", BaseUrl: "https://api.example.com",
-			// 没有密钥（api_key_enc 为空）：启动时的密钥迁移不处理这一行，只用于推断应用。
 			Models: []byte(`[{"slug":"claude-x"}]`), ApiKeyLast4: "0001",
 			CredentialMode: "substitute", AllowedProjectIds: []string{},
 		})

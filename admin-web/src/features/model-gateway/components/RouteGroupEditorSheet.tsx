@@ -81,7 +81,6 @@ type RouteGroupDraft = {
   piiMaskingOverride: string;
 };
 
-/** 规范化后的草稿签名：只包含会被保存的字段，用于判断是否存在未保存修改。 */
 function routeGroupDraftSignature(d: RouteGroupDraft): string {
   return JSON.stringify({
     name: d.name.trim(),
@@ -126,7 +125,6 @@ export function RouteGroupEditorSheet({
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
   const editing = initial !== null;
-  // Snapshot draft_version on open so background refetches cannot silently clobber concurrent edits.
   const [expectedVersion] = useState(initial?.draft_version ?? 0);
 
   const [name, setName] = useState(initial?.name ?? "");
@@ -193,7 +191,6 @@ export function RouteGroupEditorSheet({
     allowedProjectIds,
     piiMaskingOverride,
   };
-  // 以初始化后（成员已规范化并补齐草稿 id）的快照作为未保存修改的基线。
   const [baselineSignature] = useState(() => routeGroupDraftSignature(draft));
   const isDirty = routeGroupDraftSignature(draft) !== baselineSignature;
 

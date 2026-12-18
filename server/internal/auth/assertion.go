@@ -19,15 +19,12 @@ import (
 
 const ConnectAssertionType = "opengent-connect+jwt"
 
-// 仅 T3 MCP 兑换端点接受，与配对断言严格隔离。
 const MCPAssertionType = "opengent-mcp+jwt" //nolint:gosec // JWT typ，不是凭据
 
 const DefaultAssertionIssuer = "urn:opengent:control-plane"
 
-// Runtime 拒绝存活超过 5 分钟的断言。
 const ConnectAssertionTTL = 2 * time.Minute
 
-// 密钥经 HKDF 与 Access Token 隔离派生；轮换 signing_key 后须重启实例更新公钥。
 type AssertionSigner struct {
 	key    ed25519.PrivateKey
 	issuer string
@@ -85,7 +82,6 @@ func (s *AssertionSigner) SignConnect(audience, subject string, scopes []string,
 	return ConnectAssertion{Token: signed, ID: jti, ExpiresAt: exp}, nil
 }
 
-// 单次使用，T3 兑换时消费 jti。
 func (s *AssertionSigner) SignMCP(audience, subject, access, label string) (ConnectAssertion, error) {
 	now := s.clock.Now().UTC().Truncate(time.Second)
 	exp := now.Add(ConnectAssertionTTL)

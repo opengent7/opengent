@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// E2B Pro / Vercel 单次会话硬上限 24h（超时强停）；窗口内空闲重启，到强制余量则排空强重启。
+// external: E2B Pro and Vercel enforce a hard 24h maximum sandbox session lifetime.
 
 type SessionRestartAction string
 
@@ -37,8 +37,7 @@ const (
 	SessionReasonDeadlinePassed    = "deadline_passed"
 )
 
-// 须与 idle.go 的 scheduledRunHold 保持一致。
-const sessionScheduledRunHold = 15 * time.Minute
+const SessionScheduledRunHold = 15 * time.Minute
 
 type SessionRestartPolicy struct {
 	IdleWindow  time.Duration
@@ -80,7 +79,6 @@ func (p SessionRestartPolicy) Plan(deadline time.Time, key string) (plannedAt, f
 }
 
 type SessionActivity struct {
-	// 为 false（读不到状态）时按使用中处理，避免误重启。
 	Known                bool
 	ActiveRuns           int
 	QueuedRuns           int
@@ -163,8 +161,8 @@ func sessionBusy(a SessionActivity, now time.Time) string {
 	case a.PendingApproval:
 		return SessionReasonPendingApproval
 	case a.NextScheduledRunAt != nil &&
-		a.NextScheduledRunAt.Sub(now) >= -sessionScheduledRunHold &&
-		a.NextScheduledRunAt.Sub(now) < sessionScheduledRunHold:
+		a.NextScheduledRunAt.Sub(now) >= -SessionScheduledRunHold &&
+		a.NextScheduledRunAt.Sub(now) < SessionScheduledRunHold:
 		return SessionReasonScheduledTask
 	}
 	return ""

@@ -19,7 +19,6 @@ const (
 	ManifestErrorInvalid           = "invalid"
 )
 
-// 仅在路径非空时读取只读镜像清单；文件不存在静默视为旧版镜像，其余错误返回封闭错误类别而不阻塞启动。
 func loadRuntimeManifest(path string) (*domain.RuntimeManifest, string, error) {
 	if path == "" {
 		return nil, "", nil
@@ -72,8 +71,6 @@ func loadRuntimeManifest(path string) (*domain.RuntimeManifest, string, error) {
 	return &manifest, "", nil
 }
 
-// mergeRuntimeCLIFragments 读取模块化 CLI 镜像层写入的 runtime.d/cli/*.json 片段并经 domain.MergeRuntimeCLIFragments 校验合并（D-143）。
-// 目录不存在时静默跳过，兼容单文件 runtime.json 旧版镜像。
 func mergeRuntimeCLIFragments(manifest *domain.RuntimeManifest, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

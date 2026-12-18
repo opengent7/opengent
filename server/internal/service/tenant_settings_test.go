@@ -72,7 +72,6 @@ func TestApplyModelGatewayPIIConfigOmittedUnchanged(t *testing.T) {
 	if !domain.PIIConfigEqual(got, cur) {
 		t.Fatalf("omitted PII config mutated stored config: got %+v, want %+v", got, cur)
 	}
-	// Audit params must only include counts/booleans, never raw custom or allowlist terms.
 	for k, v := range params {
 		if s, ok := v.(string); ok && (s == "ProjectAtlas" || s == "safe@example.com") {
 			t.Fatalf("audit param %s leaked raw term %q", k, s)
@@ -82,7 +81,6 @@ func TestApplyModelGatewayPIIConfigOmittedUnchanged(t *testing.T) {
 		t.Fatalf("custom_terms_count = %v, want 1", params["model_gateway_pii_config_custom_terms_count"])
 	}
 
-	// Control character in custom term must be rejected.
 	bad := &domain.PIIMaskingConfig{CustomTerms: []string{"line1\nline2"}}
 	if _, err := (SecurityPolicyOptions{ModelGatewayPIIConfig: bad}).applyModelGatewayPIIConfig(cur, map[string]any{}); err == nil {
 		t.Fatal("expected newline in custom_terms to be rejected")

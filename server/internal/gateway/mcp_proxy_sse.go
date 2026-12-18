@@ -41,7 +41,6 @@ func sameOrigin(a, b *url.URL) bool {
 	return oka && okb && sa == sb && ha == hb
 }
 
-// 仅允许同源、无凭据、无路径穿越的 endpoint，并对原始转义路径签名以防跨源 SSRF 与任意路径探测。
 func rewriteSSEEndpointURL(rawData string, baseURL *url.URL, instanceID, mcpID string, sign func(instanceID, mcpID, rawEscaped, rawQuery string) string) (string, error) {
 	trimmed := strings.TrimSpace(rawData)
 	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00\\") {
@@ -104,7 +103,6 @@ func (g *gzipReadCloser) Close() error {
 	return errors.Join(g.gr.Close(), g.underlying.Close())
 }
 
-// 仅放行无编码/单一 identity/单一 gzip，链式或未知编码 fail-closed 拒绝，防压缩绕过 SSE 改写。
 func decodeSSEBody(resp *http.Response) (io.ReadCloser, error) {
 	var encodings []string
 	for _, hdr := range resp.Header.Values("Content-Encoding") {
@@ -175,8 +173,6 @@ func indexCRLF(b []byte) int {
 	return bytes.IndexByte(b, '\r')
 }
 
-// 按 WHATWG EventSource 流式改写 event: endpoint：块内末个 event 生效；超 8 KiB 非 endpoint 块直通，
-// 直通期间行首再遇 event: endpoint 则 fail-closed 断流。
 type sseEndpointRewriter struct {
 	src        io.ReadCloser
 	br         *bufio.Reader
@@ -264,7 +260,6 @@ func (s *sseEndpointRewriter) flushPending() {
 	s.resetPending()
 }
 
-// 遇 \r 立即返回不预读下一字节（防开放 SSE 流卡在独立 \r），可选的后续 \n 留给下次读取经 crTrailLF 续接。
 func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit, crTrailLF bool, err error) {
 	out := s.lineBuf[:0]
 	if s.pendingCR {
@@ -328,7 +323,6 @@ func (s *sseEndpointRewriter) readSSELine() (chunk []byte, hitLimit, crTrailLF b
 func (s *sseEndpointRewriter) pump() error {
 	chunk, hitLimit, crTrailLF, err := s.readSSELine()
 	if crTrailLF {
-		// 紧随上一行 \r 之后的 \n 是 CRLF 的后半部分：既不是新行也不是空行。
 		if len(s.pendingEnds) > 0 {
 			s.pendingBuf = append(s.pendingBuf, '\n')
 			s.pendingEnds[len(s.pendingEnds)-1]++
@@ -341,7 +335,6 @@ func (s *sseEndpointRewriter) pump() error {
 	if len(chunk) > 0 {
 		if !s.started {
 			s.started = true
-			// 忽略流首单个 UTF-8 BOM，防借 BOM 绕过 event: endpoint 识别。
 			chunk = bytes.TrimPrefix(chunk, sseBOMBytes)
 		}
 		if len(chunk) > 0 {
@@ -412,7 +405,6 @@ func (s *sseEndpointRewriter) processChunk(chunk []byte, hitLimit bool) error {
 		return nil
 	}
 	if len(s.pendingEnds) == 0 && len(chunk) > 0 && chunk[0] == ':' {
-		// SSE 保活注释行立即刷出，不在缓冲区滞留。
 		s.out.Write(chunk)
 		return nil
 	}
@@ -461,7 +453,6 @@ func (s *sseEndpointRewriter) emitEndpointBlock(blank []byte) error {
 		}
 		start = end
 	}
-	// 结束空行以 \n 开头时，改写行不能以独立 \r 结尾，否则合并成单个 CRLF 丢失空行。
 	if bytes.HasPrefix(blank, sseLFBytes) && eol == "\r" {
 		eol = "\n"
 	}

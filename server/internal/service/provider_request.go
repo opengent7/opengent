@@ -354,7 +354,6 @@ func (s *ProviderPolicyService) ApproveProviderRequest(ctx context.Context, requ
 			return invalidArgument("driver", err)
 		}
 
-		// 1. 若申请个人订阅登录，先校验平台 D-129 总闸门并把驱动加入租户个人登录白名单。
 		if r.RequestedMode == domain.ProviderRequestModePersonalLogin {
 			plat, err := loadPlatformProviderPolicy(ctx, q)
 			if err != nil {
@@ -374,8 +373,6 @@ func (s *ProviderPolicyService) ApproveProviderRequest(ctx context.Context, requ
 			if err != nil {
 				return err
 			}
-			// 若租户个人登录此前关闭，仅放行本次获批的驱动，严禁连带复活历史残留列表（D-131 H1）；
-			// 若此前已开启，仅保留当前仍处于平台白名单内的既有驱动并追加本次驱动。
 			var baseDrivers []string
 			if sec.AllowPersonalProviderLogin {
 				for _, existing := range sec.PersonalLoginDrivers {
@@ -397,12 +394,10 @@ func (s *ProviderPolicyService) ApproveProviderRequest(ctx context.Context, requ
 			}
 		}
 
-		// 2. 原子启用 tenant_providers（保留已有协议覆盖与默认模型；ACP 条目同步写入 tenant_agents）。
 		if err := enableTenantProviderInTx(ctx, q, sc.TenantID, p.UserID, def, r.AcpKey); err != nil {
 			return err
 		}
 
-		// 3. 若为个人订阅登录且勾选同步官方域名预设，写入尚未被覆盖的 provider_preset 出站规则并触发出站同步。
 		appliedRuleIDs := []string{}
 		if r.RequestedMode == domain.ProviderRequestModePersonalLogin && applyEgressPreset {
 			presetRules := domain.ProviderPersonalLoginEgressRules(def.Driver)
@@ -443,7 +438,6 @@ func (s *ProviderPolicyService) ApproveProviderRequest(ctx context.Context, requ
 			}
 		}
 
-		// 4. 更新审批单状态、发站内通知、记审计并触发租户在线实例配置同步。
 		decided, err := q.DecideProviderEnableRequest(ctx, sqlc.DecideProviderEnableRequestParams{
 			TenantID:             sc.TenantID,
 			ID:                   r.ID,

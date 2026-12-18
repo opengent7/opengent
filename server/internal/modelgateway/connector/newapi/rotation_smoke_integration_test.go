@@ -20,7 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 )
 
-// 手动冒烟（默认跳过）：验证 self 级托管轮换，启动方式同 TestRealNewAPISmoke。
 func TestRealNewAPIRotationSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_SMOKE_URL")
 	if raw == "" {

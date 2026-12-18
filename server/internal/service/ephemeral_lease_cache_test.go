@@ -74,7 +74,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 
 	ctx := t.Context()
 
-	// 1. Durable negative lookup hits DB once, then serves from cache with zero DB queries.
 	for i := range 5 {
 		b, err := r.ResolveEphemeralLease(ctx, "tnt_1", "ins_durable_1")
 		if err != nil {
@@ -92,7 +91,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 		t.Fatalf("unexpected durable stats: %+v", st)
 	}
 
-	// 2. TTL expiration triggers exactly one refresh lookup.
 	advance(2*time.Minute + time.Second)
 	if b, err := r.ResolveEphemeralLease(ctx, "tnt_1", "ins_durable_1"); err != nil || b != nil {
 		t.Fatalf("post-expiry durable lookup: b=%+v err=%v", b, err)
@@ -101,7 +99,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 		t.Fatalf("expected 2 DB calls after TTL expiry, got %d", got)
 	}
 
-	// 3. AgentEval bindings are NEVER cached: #31 revocation and capture disable take effect immediately.
 	b1, err := r.ResolveEphemeralLease(ctx, "tnt_1", "ins_eval_1")
 	if err != nil || b1 == nil || !b1.EvalApprovalActive || !b1.CaptureEnabled || b1.EvalCaptureEpoch != 1 {
 		t.Fatalf("initial eval lookup failed: b=%+v err=%v", b1, err)
@@ -117,7 +114,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 		t.Fatalf("expected immediate live observation of #31 revocation & capture toggle, got %+v", b2)
 	}
 
-	// 4. RuntimeVerification bindings are NEVER cached: fixture digest update takes effect immediately.
 	rv1, err := r.ResolveEphemeralLease(ctx, "tnt_1", "ins_rv_1")
 	if err != nil || rv1 == nil || rv1.FixtureDigest != "sha256:fixture-v1" {
 		t.Fatalf("rv1 failed: %+v %v", rv1, err)
@@ -128,7 +124,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 		t.Fatalf("rv2 expected fresh fixture digest: %+v %v", rv2, err)
 	}
 
-	// 5. Transient DB errors are NEVER cached (fail-closed, subsequent call retries DB).
 	transientFail.Store(true)
 	if _, err := r.ResolveEphemeralLease(ctx, "tnt_1", "ins_durable_err"); err == nil {
 		t.Fatal("expected error during transient DB failure")
@@ -142,7 +137,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 		t.Fatalf("expected DB retry after transient error (not cached as durable)")
 	}
 
-	// 6. Capacity bound (maxEntries=4) strictly caps memory under high-cardinality probes.
 	for i := range 20 {
 		if _, err := r.ResolveEphemeralLease(ctx, "tnt_1", fmt.Sprintf("ins_probe_%d", i)); err != nil {
 			t.Fatalf("probe %d: %v", i, err)
@@ -159,7 +153,6 @@ func TestDBEphemeralLeaseResolverCacheBehaviorAndBounds(t *testing.T) {
 		t.Fatalf("expected 4 ephemeral live lookups (2 eval + 2 rv), got %d", st.EphemeralLiveLookups)
 	}
 
-	// 7. Concurrent -race stress mixing durable hits, evictions, and live ephemeral lookups.
 	var wg sync.WaitGroup
 	for g := range 8 {
 		wg.Add(1)
@@ -192,7 +185,6 @@ func BenchmarkDBEphemeralLeaseResolverDurableCacheHit(b *testing.B) {
 		return nil, nil
 	}
 	ctx := b.Context()
-	// Warm the single steady-state durable instance entry.
 	if _, err := r.ResolveEphemeralLease(ctx, "tnt_bench", "ins_durable_hot"); err != nil {
 		b.Fatal(err)
 	}

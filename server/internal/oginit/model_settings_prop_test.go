@@ -26,7 +26,6 @@ func genModelList(g *proptest.Gen, allowEmpty bool) []string {
 			out[i] = "model-" + g.UTF8(1, 8)
 		case 2:
 			if i > 0 {
-				// Intentional duplicate entry.
 				out[i] = out[g.Int(0, i-1)]
 				continue
 			}
@@ -87,7 +86,6 @@ func genSelectionSlot(g *proptest.Gen, modelLists map[string][]string, providers
 func genArbitrarySettings(g *proptest.Gen, modelLists map[string][]string, providers []string) map[string]any {
 	settings := map[string]any{}
 
-	// Unrelated top-level keys (ASCII + Unicode + nested values).
 	nExtra := g.Int(0, 5)
 	for i := range nExtra {
 		k := fmt.Sprintf("custom_%d_%s", i, g.AlphaNum(1, 4))
@@ -139,7 +137,6 @@ func genArbitrarySettings(g *proptest.Gen, modelLists map[string][]string, provi
 func verifySelectionContainer(t *testing.T, scope string, orig, got map[string]any, modelLists map[string][]string, isTopLevel bool) {
 	t.Helper()
 
-	// 1. Every unrelated key in orig must be preserved unchanged in got.
 	for k, origVal := range orig {
 		if slices.Contains(modelSelectionFields[:], k) || (isTopLevel && k == "projectSettingsOverrides") {
 			continue
@@ -150,7 +147,6 @@ func verifySelectionContainer(t *testing.T, scope string, orig, got map[string]a
 		}
 	}
 
-	// 2. Check all 4 model selection slots.
 	for _, field := range modelSelectionFields {
 		origRaw, origPresent := orig[field]
 		gotRaw, gotPresent := got[field]
@@ -191,7 +187,6 @@ func verifySelectionContainer(t *testing.T, scope string, orig, got map[string]a
 			t.Fatalf("%s object slot %s became non-object: %#v", scope, field, gotRaw)
 		}
 
-		// Preserve all non-"model" keys inside the selection object.
 		for k, v := range origSel {
 			if k == "model" {
 				continue
@@ -213,9 +208,6 @@ func verifySelectionContainer(t *testing.T, scope string, orig, got map[string]a
 			continue
 		}
 
-		// Non-empty delivered list D:
-		// (a) result model MUST be in D,
-		// (b) already-valid original model in D MUST be preserved!
 		gotModel, ok := gotSel["model"].(string)
 		if !ok || !slices.Contains(delivered, gotModel) {
 			t.Fatalf("%s.%s model=%#v not in delivered list %v", scope, field, gotSel["model"], delivered)
@@ -277,7 +269,6 @@ func TestNormalizeModelSelectionsProp(t *testing.T) {
 			}
 		}
 
-		// Idempotence: apply(apply(s, D), D) == apply(s, D).
 		out2, err := normalizeModelSelections(out1, modelLists)
 		if err != nil {
 			t.Fatalf("second normalizeModelSelections failed: %v", err)

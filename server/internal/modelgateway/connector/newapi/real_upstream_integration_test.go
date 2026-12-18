@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 真实上游手动验收（默认跳过）：设 OPENGENT_REAL_UPSTREAM_PROVIDERS、OPENGENT_NEWAPI_REAL_URL、OPENGENT_NEWAPI_REAL_KEY_FILE。
-// KNOWN：OpenAI 渠道转 Claude 流若 finish_reason 后再报用量，New API 漏发终止事件，OpenGent 记为 upstream_stream。
 func TestRealNewAPIUpstreamInference(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_REAL_URL")
 	if raw == "" {

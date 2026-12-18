@@ -1,5 +1,3 @@
-// Package opengent 是 OpenGent 平台 API 的 Go 客户端，封装认证刷新、租户头、重试幂等、分页与事件流。
-// 生成层在 gen 包（由 openapi.yaml 生成，勿手改）；方法按 tag 分组（如 createInstance → client.Instances.Create）。
 package opengent
 
 import (
@@ -23,48 +21,31 @@ import (
 
 const APIPrefix = "/api/v1"
 
-// Options 是客户端配置；BaseURL、APIKey 与 Tenant 未设置时读取对应环境变量。
 type Options struct {
-	// BaseURL 是平台地址（不含 /api/v1），默认 OPENGENT_BASE_URL。
-	BaseURL string
-	// APIKey 是服务账号的 API Key 或个人 API Token（不刷新），默认 OPENGENT_API_KEY。
-	APIKey string
-	// AccessToken 是用户登录得到的访问令牌，优先于 APIKey。
-	AccessToken string
-	// RefreshToken 是用户登录得到的刷新令牌；未设置 APIKey 时 401 自动刷新一次。
-	RefreshToken string
-	// Tenant 是当前租户（ID 或 slug），注入 X-OpenGent-Tenant，默认 OPENGENT_TENANT。
-	Tenant string
-	// HTTPClient 默认是超时 60 秒的 http.Client。
-	HTTPClient *http.Client
-	// Retry 控制网络错误与 429 / 502 / 503 / 504 的重试：GET / HEAD，或已知支持幂等且带 key 的认证写请求。
-	Retry RetryOptions
-	// DisableAutoIdempotency 关闭为服务端支持幂等的认证写请求自动生成 Idempotency-Key。
+	BaseURL                string
+	APIKey                 string
+	AccessToken            string
+	RefreshToken           string
+	Tenant                 string
+	HTTPClient             *http.Client
+	Retry                  RetryOptions
 	DisableAutoIdempotency bool
-	// OnTokens 在 SetTokens、Login 或刷新得到新令牌时调用（可能并发，持久化须自行同步）。
-	OnTokens func(Tokens)
+	OnTokens               func(Tokens)
 }
 
-// RetryOptions 是重试参数；零值表示默认（3 次、200ms 起、最长 5s）。
 type RetryOptions struct {
-	// Attempts 是每轮请求的最大尝试次数（含首次发送），非正数取 3。
-	Attempts int
-	// BaseDelay 是首次重试的等待时间，非正数取 200ms。
+	Attempts  int
 	BaseDelay time.Duration
-	// MaxDelay 是指数退避的上限，非正数取 5s；Retry-After 可覆盖此值。
-	MaxDelay time.Duration
+	MaxDelay  time.Duration
 }
 
 type Tokens struct {
-	AccessToken string
-	// RefreshToken 用于 AccessToken 过期后的刷新，不作为普通请求的认证头。
+	AccessToken  string
 	RefreshToken string
 }
 
-// Client 是 OpenGent 平台客户端，可并发使用。
 type Client struct {
 	resources
-	// Raw 是生成层客户端（已带认证、租户与重试），用于封装层没有覆盖的场景。
 	Raw *gen.ClientWithResponses
 
 	raw         *gen.ClientWithResponses
@@ -82,7 +63,6 @@ type Client struct {
 	refreshTask  *tokenRefresh
 }
 
-// 刷新脱离单个等待者且无人等待时取消；除 done 外均受 Client.mu 保护。
 type tokenRefresh struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
@@ -146,7 +126,6 @@ func (c *Client) SetTenant(tenant string) {
 	c.tenant = tenant
 }
 
-// SetTokens 设置令牌、取消旧刷新并触发 OnTokens；RefreshToken 为空时保留已有刷新令牌。
 func (c *Client) SetTokens(t Tokens) {
 	c.mu.Lock()
 	c.tokenVersion++
@@ -190,7 +169,6 @@ func (c *Client) Login(ctx context.Context, email, password string) (Tokens, err
 	return t, nil
 }
 
-// 合并并发 401 刷新，网络 I/O 期间不持锁；各调用方可独立取消等待。
 func (c *Client) refresh(ctx context.Context, used string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
@@ -246,7 +224,6 @@ func (c *Client) runRefresh(ctx context.Context, flight *tokenRefresh, version u
 	defer flight.cancel()
 	tokens, rejected := c.fetchRefreshedTokens(ctx, refreshToken)
 	c.mu.Lock()
-	// SetTokens or a newer flight wins even if an old transport ignores cancellation.
 	if c.refreshTask == flight && c.tokenVersion == version && ctx.Err() == nil {
 		if tokens.AccessToken != "" {
 			c.accessToken = tokens.AccessToken
@@ -309,7 +286,6 @@ func checkResponse(resp *http.Response, body []byte) error {
 	return newAPIError(resp, body)
 }
 
-// Do 发送相对 /api/v1 的 JSON 请求；非 2xx 返回 *APIError。
 func (c *Client) Do(ctx context.Context, method, path string, query url.Values, body, out any) error {
 	u := c.baseURL + APIPrefix + path
 	if len(query) > 0 {

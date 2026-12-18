@@ -32,8 +32,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// K8s 构建 Pod 共享路径约定（须与 provider/k8s 一致）：不可信容器（build/smoke）不挂载令牌且仅能只读受信产物。
-// 受信步骤（prepare/check/publish）失败通过容器终止消息写入 StepOutcome JSON。
 const (
 	InputDir   = "/run/opengent-build"
 	WorkDir    = "/work"
@@ -62,15 +60,12 @@ const (
 	SmokeDir    = "smoke"
 
 	ScanReport = "report.json"
-	// 值为 "nodb" 表示无可用漏洞库。
-	ScanExit = "exit"
+	ScanExit   = "exit"
 
 	EnvProxy = "OPENGENT_BUILD_PROXY"
 
-	// publish 输出格式 "ResultPrefix<nonce> <序号>/<总数> <b64(gzip(protojson))>"；nonce 仅存于构建 Secret 防不可信容器伪造。
 	ResultPrefix = "opengent-build-result "
 
-	// 须远小于日志 64 KiB 单行上限。
 	resultChunk    = 32 << 10
 	maxResultBytes = 16 << 20
 	maxScanReport  = 256 << 20
@@ -140,7 +135,6 @@ type ResultCollector struct {
 
 func NewResultCollector(nonce string) *ResultCollector { return &ResultCollector{nonce: nonce} }
 
-// 返回 true 表示结果行，调用方不再写入普通日志。
 func (c *ResultCollector) Add(line string) bool {
 	if c.nonce == "" {
 		return false
@@ -286,7 +280,6 @@ func writeOutcome(path string, o StepOutcome) {
 	_ = os.WriteFile(path, raw, 0o600)
 }
 
-// 构建 Pod 启动初期出站代理可能尚未加载本次构建规则，需重试。
 func retry(ctx context.Context, wait time.Duration, log io.Writer, step string, fn func(ctx context.Context) error) error {
 	deadline := time.Now().Add(wait)
 	delay := 2 * time.Second
@@ -307,7 +300,6 @@ func retry(ctx context.Context, wait time.Duration, log io.Writer, step string, 
 	}
 }
 
-// 预建 ingest 目录，避免只读挂载给 BuildKit 时无法创建。
 func writeLayout(dir string, img v1.Image) (string, error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return "", err
@@ -407,7 +399,6 @@ func prepareRescan(ctx context.Context, a stepArgs, base Base, log io.Writer) er
 	outer := ctx
 	err = retry(ctx, a.wait, log, "prepare", func(context.Context) error {
 		var err error
-		// 层在之后按需读取，须绑定整个步骤的 outer ctx 而非单次重试 ctx。
 		img, err = remote.Image(ref, a.rescanAuth.options(outer)...)
 		return err
 	})
@@ -476,7 +467,6 @@ func SmokeDockerfile() string {
 		"RUN --network=none --mount=type=bind,source=smoke.sh,target=/run/opengent-smoke.sh [\"/bin/sh\", \"/run/opengent-smoke.sh\"]\n"
 }
 
-// 下载失败仅记录不中止，后续扫描按“漏洞库不可用”由控制面阻断。
 func prepareScanDBs(ctx context.Context, a stepArgs, log io.Writer) {
 	for _, k := range []struct {
 		kind  ScanDBKind
@@ -576,14 +566,13 @@ func storeBaseCache(root, ref, platform string, img v1.Image, b Base) error {
 	dst := filepath.Join(root, "base", cacheKey(ref, platform))
 	if err := os.Rename(tmp, dst); err != nil {
 		if _, statErr := os.Stat(filepath.Join(dst, Layout)); statErr == nil {
-			return nil // another build populated the same digest concurrently
+			return nil
 		}
 		return err
 	}
 	return nil
 }
 
-// 拒绝目录与文件上的符号链接。
 func openUntrusted(dir, file string) (*os.File, error) {
 	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
 		return nil, errors.New("missing")

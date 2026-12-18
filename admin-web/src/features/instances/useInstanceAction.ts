@@ -28,7 +28,6 @@ export const SNAPSHOT_FALLBACK_NOT_CONFIRMED = "SNAPSHOT_FALLBACK_NOT_CONFIRMED"
 
 const activeOperationPollers = new Set<AbortController>();
 
-/** 中止所有正在后台轮询的实例操作（用于会话失效/登出清理）。 */
 export function abortActiveOperationPollers(): void {
   for (const ac of activeOperationPollers) {
     ac.abort();
@@ -160,8 +159,6 @@ export function useInstanceAction(tenant: string) {
     inst: Target,
     opts: RunOptions = {},
   ): Promise<void> {
-    // Register before awaiting acceptance so unmount, tenant switch, or session expiry while the
-    // POST is in flight prevents late responses from spawning orphaned pollers or stale toasts.
     const { ac, release } = registerPoller(tenant, controllersByTenantRef.current);
     let result: unknown;
     try {
@@ -222,7 +219,6 @@ export function useInstanceAction(tenant: string) {
           }),
       },
     });
-    // 202 受理后在后台轮询操作进度，不阻塞确认弹窗关闭；4xx/5xx 已在上方抛回弹窗。
     void (async () => {
       try {
         await waitForOperation(api, op.id, {

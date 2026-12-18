@@ -100,11 +100,9 @@ components:
 	startResponses := startPost["responses"].(map[string]any)
 	require.Equal(t, []string{"200", "202", "302"}, sortedKeys(startResponses))
 
-	// Operation with only error responses retains them instead of producing an empty map.
 	onlyErrorsGet := paths["/only-errors"].(map[string]any)["get"].(map[string]any)
 	require.Equal(t, []string{"400"}, sortedKeys(onlyErrorsGet["responses"].(map[string]any)))
 
-	// Components (including responses and schema properties named "default") stay intact.
 	comps := doc["components"].(map[string]any)
 	require.Contains(t, comps["responses"].(map[string]any), "BadRequest")
 	schemas := comps["schemas"].(map[string]any)

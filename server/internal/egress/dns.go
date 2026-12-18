@@ -15,16 +15,22 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// 实例 DNS 引流服务：允许域名仅应答代理 IPv4 的 A 记录（AAAA 等返回空），拒绝域名返回 NXDOMAIN，未知来源返回 REFUSED。
 type DNSServer struct {
-	Tables     *Tables
-	ProxyIP    netip.Addr
-	ProxyIPFor func(client netip.Addr) netip.Addr
-	TTL        uint32
-	Report     Reporter
-	Now        func() time.Time
-	Logger     *slog.Logger
+	Tables               *Tables
+	ProxyIP              netip.Addr
+	ProxyIPFor           func(client netip.Addr) netip.Addr
+	TTL                  uint32
+	Report               Reporter
+	Now                  func() time.Time
+	Logger               *slog.Logger
+	MaxTCPConns          int
+	MaxTCPConnsPerClient int
 }
+
+const (
+	defaultMaxDNSTCPConns          = 512
+	defaultMaxDNSTCPConnsPerClient = 16
+)
 
 func (s *DNSServer) Answer(client netip.Addr, req []byte) ([]byte, error) {
 	var p dnsmessage.Parser
@@ -105,9 +111,27 @@ func (s *DNSServer) ServeTCP(ctx context.Context, l net.Listener) error {
 	stop := context.AfterFunc(runCtx, func() {
 		_ = l.Close()
 	})
+	maxConns := s.MaxTCPConns
+	if maxConns <= 0 {
+		maxConns = defaultMaxDNSTCPConns
+	}
+	perClient := s.MaxTCPConnsPerClient
+	if perClient <= 0 {
+		perClient = defaultMaxDNSTCPConnsPerClient
+	}
+	slots := make(chan struct{}, maxConns)
+	var mu sync.Mutex
+	active := map[netip.Addr]int{}
+	release := func(client netip.Addr) {
+		mu.Lock()
+		if active[client]--; active[client] <= 0 {
+			delete(active, client)
+		}
+		mu.Unlock()
+		<-slots
+	}
 	var wg sync.WaitGroup
 	defer func() {
-		// Accept 失败也必须停止现有连接，不能只依赖调用方取消 ctx。
 		cancel()
 		stop()
 		_ = l.Close()
@@ -121,14 +145,39 @@ func (s *DNSServer) ServeTCP(ctx context.Context, l net.Listener) error {
 			}
 			return fmt.Errorf("accept dns connection: %w", err)
 		}
+		client := remoteAddr(conn)
+		select {
+		case slots <- struct{}{}:
+		default:
+			_ = conn.Close()
+			continue
+		}
+		mu.Lock()
+		if active[client] >= perClient {
+			mu.Unlock()
+			<-slots
+			_ = conn.Close()
+			continue
+		}
+		active[client]++
+		mu.Unlock()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer release(client)
 			stopClose := context.AfterFunc(runCtx, func() { _ = conn.Close() })
 			defer stopClose()
 			s.serveTCPConn(conn)
 		}()
 	}
+}
+
+func remoteAddr(conn net.Conn) netip.Addr {
+	ap, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
 }
 
 func (s *DNSServer) serveTCPConn(conn net.Conn) {

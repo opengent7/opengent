@@ -10,7 +10,6 @@ import (
 	"strings"
 )
 
-// unpriced 金额必须为空（落库 NULL），严禁当作 0。
 const (
 	LLMCostEstimated         = "estimated"
 	LLMCostUnpriced          = "unpriced"
@@ -32,7 +31,6 @@ var (
 	perMillion = big.NewRat(1_000_000, 1)
 )
 
-// 每百万 Token 定点价；缺缓存价时含缓存请求记 unpriced 不猜价；四类 Token 互不包含（缓存已从输入扣除）。
 type ModelPrice struct {
 	Currency            string `json:"currency"`
 	InputPerMTok        string `json:"input_per_mtok"`
@@ -87,7 +85,6 @@ func normalizePrice(field, s string, required bool) (string, error) {
 	return FormatDecimal(r, MaxPriceScale), nil
 }
 
-// 按半数远离零四舍五入到最多 scale 位小数并去尾零。
 func FormatDecimal(r *big.Rat, scale int) string {
 	s := r.FloatString(scale)
 	if strings.Contains(s, ".") {
@@ -101,11 +98,9 @@ func FormatDecimal(r *big.Rat, scale int) string {
 
 type LLMTokens struct {
 	Input, Output, CacheRead, CacheWrite int64
-	// CacheWrite1h is a subset of CacheWrite billed at the 1h tier when configured.
-	CacheWrite1h int64
+	CacheWrite1h                         int64
 }
 
-// unpriced 时 Source / Currency / Amount 必须全为空。
 type LLMCost struct {
 	Status, Source, Currency, Amount string
 }
@@ -179,7 +174,6 @@ func ZeroModelPrice() ModelPrice {
 	}
 }
 
-// Scale applies a provider's price_rate multiplier and count_free override to a normalized ModelPrice.
 func (p ModelPrice) Scale(rate float64, countFree bool) ModelPrice {
 	if countFree {
 		out := p

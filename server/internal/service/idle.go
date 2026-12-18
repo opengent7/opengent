@@ -30,7 +30,6 @@ type IdleDrainer interface {
 
 var errIdleDrainHolderLost = errors.New("idle drain holder ownership lost")
 
-// 须续读后续页，防不休眠实例占满第一页导致饿死。
 const idleBatch = 500
 
 type IdleService struct {
@@ -78,7 +77,6 @@ type ScheduledWaker interface {
 
 func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
 
-// 读取失败或状态未知按活跃处理，避免误休眠。
 func busy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
 	return lifecycle.IdleHibernateBusy(a, err, policy, now)
 }
@@ -161,7 +159,6 @@ func (s *IdleService) check(ctx context.Context, inst sqlc.AgentInstance, now ti
 	if at == nil || now.Before(*at) {
 		return nil
 	}
-	// 查询实例内活跃度时不持有行锁（网络调用）。
 	a, aerr := s.activity.Activity(ctx, inst)
 	if isBusy, reason := busy(a, aerr, policy, now); isBusy {
 		s.logger.DebugContext(ctx, "instance idle by access but still active", "instance_id", inst.ID, "reason", reason)

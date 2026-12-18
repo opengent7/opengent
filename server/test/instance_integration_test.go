@@ -107,13 +107,12 @@ func fakeDigestImage() string {
 }
 
 type fakeNode struct {
-	agent        *tunnel.Agent
-	runtime      string
-	rt           *fakeRuntime
-	forward      string
-	closeForward func()
-	failEnsure   atomic.Bool
-	// Access under mu.
+	agent           *tunnel.Agent
+	runtime         string
+	rt              *fakeRuntime
+	forward         string
+	closeForward    func()
+	failEnsure      atomic.Bool
 	ensureErrorCode string
 	stopGrace       atomic.Int32
 	egress          atomic.Pointer[tunnelv1.EgressPolicy]
@@ -965,7 +964,6 @@ func TestInstanceLifecycle(t *testing.T) {
 		t.Fatal("undeleted instance must not be purged")
 	}
 
-	// Reset tenant lifecycle policy so platform default (deletion_grace_hours=0) performs one-step member purge.
 	expect(t, c.do(http.MethodDelete, "/lifecycle-policies/tenant/"+w.tenantA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	r = c.do(http.MethodDelete, "/instances/"+id, nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")

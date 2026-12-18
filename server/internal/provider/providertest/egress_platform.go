@@ -25,7 +25,6 @@ type PlatformEgressTargets struct {
 
 const PlatformEgressDeadline = 60 * time.Second
 
-// 排除外部 DNS/DoH：部分平台列域名时自动放行公共解析器（已作为 dns_resolver_open 损失提示）。
 func platformBaseProbes() []EgressProbe {
 	var out []EgressProbe
 	for _, p := range DefaultEgressProbes() {

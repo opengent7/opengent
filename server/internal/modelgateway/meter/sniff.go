@@ -15,7 +15,7 @@ import (
 
 const (
 	maxJSONBody = 8 << 20
-	// Large Codex / Responses turns echo tool schemas in response.completed (>1 MiB); match wire.maxSSEEvent (Magpie 19de138).
+	// external: Large Codex / Responses turns echo tool schemas in response.completed (>1 MiB); match wire.maxSSEEvent.
 	maxSSEEvent    = 32 << 20
 	maxRetainedBuf = 64 << 10
 )
@@ -29,20 +29,19 @@ var (
 )
 
 type Sniffer struct {
-	proto  wire.Protocol
-	sse    bool
-	buf    []byte
-	scan   int
-	skipLF bool
-	data   []byte
-	end    jsonEnd
-	over   bool
-	u      Usage
-	prompt promptCount // Chat 流式多 chunk 重复报 prompt_tokens 时去重
-	served string
-	ended  bool
-	failed bool
-	// final: 完整终结事件（或 Chat finish_reason+usage）已读完；closing: 终结事件名已见，待空行确认。
+	proto          wire.Protocol
+	sse            bool
+	buf            []byte
+	scan           int
+	skipLF         bool
+	data           []byte
+	end            jsonEnd
+	over           bool
+	u              Usage
+	prompt         promptCount
+	served         string
+	ended          bool
+	failed         bool
 	final, closing bool
 	metered        bool
 	firstContent   time.Time
@@ -137,7 +136,6 @@ func (s *Sniffer) Write(b []byte) (int, error) {
 					next = term + 2
 				}
 			} else {
-				// Emit CR-terminated lines immediately; skipLF absorbs a leading '\n' if CRLF was split.
 				s.skipLF = true
 			}
 		}
@@ -187,7 +185,6 @@ func (s *Sniffer) resetData() {
 	s.end = jsonEnd{}
 }
 
-// jsonEnd tracks incremental JSON bracket nesting across multiline SSE data lines to avoid O(N^2) json.Valid scans (Magpie 19de138).
 type jsonEnd struct {
 	fed      int
 	open     int
@@ -234,7 +231,7 @@ func (s *Sniffer) line(line []byte) {
 	if rest, ok := bytes.CutPrefix(line, prefixEvent); ok {
 		ev := bytes.TrimSpace(rest)
 		if lastEventBytes(ev) {
-			s.ended = true // the name says so even when the data is too big to read
+			s.ended = true
 			switch string(ev) {
 			case "error", "response.failed":
 				s.failed = true
@@ -268,7 +265,6 @@ func (s *Sniffer) line(line []byte) {
 		}
 		s.data = append(s.data, '\n')
 		s.data = append(s.data, rest...)
-		// Some relays omit blank separators between JSON data lines; use incremental bracket tracker before full parse.
 		s.end.feed(s.data[s.end.fed:])
 		s.end.fed = len(s.data)
 		if s.end.may() {
@@ -281,7 +277,6 @@ func (s *Sniffer) line(line []byte) {
 		}
 		return
 	}
-	// 识别流内无 data: 前缀的裸 JSON 错误行。
 	if len(s.data) == 0 {
 		trimmed := bytes.TrimSpace(line)
 		if len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}' && bytes.Contains(trimmed, quotedError) {
@@ -375,8 +370,6 @@ func hasASCIIUpper(b []byte) bool {
 	return false
 }
 
-// parseJSON validates b as a single JSON object and extracts D-076 metadata in one pass,
-// avoiding reflection-based json.Unmarshal and heap allocations on hot SSE token-delta chunks.
 func (s *Sniffer) parseJSON(b []byte) bool {
 	if s.proto == wire.Gemini {
 		s.parseSlowJSON(b)
@@ -473,7 +466,6 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 		}
 	}
 
-	// Inspect delta (for Anthropic stop_reason + firstContent) and choices (for Chat finish_reason + firstContent) once.
 	var (
 		deltaStop       rawStr
 		choicesStop     rawStr
@@ -530,7 +522,6 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			stopBadType = true
 		}
 	} else if len(rawDelta) > 0 && !bytes.Equal(rawDelta, nullLiteral) && (bytes.Contains(b, []byte(`stop_reason"`)) || bytes.Contains(b, []byte(`finish_reason"`))) {
-		// e.g. Responses delta is a string while stop_reason also appears; match upstreamStop error semantics.
 		stopBadType = true
 	}
 
@@ -673,7 +664,6 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			}
 			s.metered = true
 		}
-		// Chat stream is whole once finish_reason + usage arrive (before trailing [DONE]).
 		s.final = s.final || (s.sse && s.u.Stop != "" && s.metered)
 
 	case wire.Responses:
@@ -813,7 +803,6 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 	return true
 }
 
-// Fallback path for escaped/case-folded keys or non-standard field types, preserving exact encoding/json behavior.
 func (s *Sniffer) parseSlowJSON(b []byte) {
 	var t struct {
 		Type  string          `json:"type"`
@@ -1094,12 +1083,10 @@ func (s *Sniffer) Usage() Usage {
 	return u
 }
 
-// Mid-stream check without draining: once true, immediate client close (e.g. Codex after response.completed) is not an abort.
 func (s *Sniffer) Settled() bool {
 	return s.sse && s.final && !s.failed
 }
 
-// Mid-stream check without draining so Host records continuation binding before forwarding the last event.
 func (s *Sniffer) Ended() (responseID string, ok bool) {
 	return s.u.ResponseID, s.sse && s.ended && !s.failed
 }

@@ -101,7 +101,6 @@ func isStoppedAttemptCR(ai *v1alpha1.AgentInstance, opID string) bool {
 		ai.Status.ObservedAttemptID == opID
 }
 
-// 进一步要求 DeletionTimestamp 为零：仅未进入删除流程的 CR 才可由 Reconcile 持久背书 [stopped_attempt=<opID>]。
 func isSettledStoppedCR(ai *v1alpha1.AgentInstance, opID string) bool {
 	return isStoppedAttemptCR(ai, opID) && ai.DeletionTimestamp.IsZero()
 }
@@ -122,17 +121,14 @@ type Agent struct {
 	logger    *slog.Logger
 	opTimeout time.Duration
 
-	// 串行化 ResultStore 写入；锁序严格为 reconcileMu -> storeMu -> mu。
 	storeMu     sync.Mutex
 	resultStore ResultStore
 
-	mu        sync.Mutex
-	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
-	sender    Sender
-	locks     map[string]*instanceLock
-	// 进行中的启动尝试，同锁内判抢占以防旧启动阻塞合法停止或迟到 Stop/Delete 误杀新启动。
-	ensuring map[string][]*inFlightEnsure
-	// 内联撤回未确认的超时启动意图，持续留待对账与心跳收敛停止（即使期间扩容恢复）。
+	mu                 sync.Mutex
+	leaderCtx          context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
+	sender             Sender
+	locks              map[string]*instanceLock
+	ensuring           map[string][]*inFlightEnsure
 	pendingWithdrawals map[string]pendingWithdrawal
 	pendingResults     map[string]*trackedOperatorResult
 	lastResults        map[string]*trackedOperatorResult
@@ -141,8 +137,7 @@ type Agent struct {
 	maxTracked         int
 	wgMu               sync.Mutex
 	wg                 sync.WaitGroup
-	// 保证全量对账快照不晚于更新的操作结果送达（语义同 nodeagent.Agent）。
-	reconcileMu sync.RWMutex
+	reconcileMu        sync.RWMutex
 
 	egressPolicy func(*tunnelv1.EgressPolicy)
 	egressProxy  func(context.Context) string
@@ -180,7 +175,6 @@ func New(inst Instances, info func(ctx context.Context) *tunnelv1.NodeInfo, logg
 	}
 }
 
-// 须在连接隧道前调用，以加载持久化回执并绑定选主 ctx。
 func (a *Agent) SetResultStore(ctx context.Context, store ResultStore) error {
 	a.mu.Lock()
 	a.leaderCtx = ctx
@@ -256,7 +250,6 @@ func (a *Agent) OnConnected() {
 	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
-		// 先获取 reconcileMu.RLock 再启动 15s 超时，避免并发慢速 Reconcile 耗尽超时导致丢失唯一一次 LastResult 重放。
 		a.reconcileMu.RLock()
 		defer a.reconcileMu.RUnlock()
 		if lctx.Err() != nil {
@@ -268,7 +261,6 @@ func (a *Agent) OnConnected() {
 	}()
 }
 
-// 按 durable 优先重放，循环结束后合并一次 ConfigMap 写盘避免 O(N) 阻塞。
 func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
 	needPersist := false
 	defer func() {
@@ -288,7 +280,6 @@ func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
 	}
 }
 
-// 按 Pod 调度上限放宽操作超时，防 schedule_timeout > 15m 时提前 TIMEOUT 跳过撤回。
 func (a *Agent) SetScheduleTimeout(d time.Duration) {
 	if d > 0 {
 		a.opTimeout = max(operationTimeout, d+5*time.Minute)
@@ -301,7 +292,6 @@ func (a *Agent) SetSender(s Sender) {
 	a.sender = s
 }
 
-// 经 wgMu 与并发 wg.Add 串行化，防止 WaitGroup 复用 panic。
 func (a *Agent) Wait() {
 	a.wgMu.Lock()
 	defer a.wgMu.Unlock()
@@ -403,7 +393,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		fenceSeq = m.Stop.GetFenceSeq()
 		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
-		// 受保护 Stop 缺失 expected_run_op_id 将直接按 STOP_NOT_DISPATCHED 拒收，不得抢占进行中的 Ensure。
 		preempt = !requireDurableStopAck || expectedRunOpID != ""
 		run = func(ctx context.Context) error {
 			if requireDurableStopAck && expectedRunOpID == "" {
@@ -452,7 +441,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				live.Status.Phase != v1alpha1.PhaseStopped || live.Status.ObservedAttemptID != opID {
 				return fmt.Errorf("instance %s stop %s is not yet settled", instanceID, opID)
 			}
-			// 前台删除中的 CR 不能作为持久背书，仍须落盘 ConfigMap。
 			crBackedStopped = isSettledStoppedCR(live, opID)
 			return nil
 		}
@@ -495,7 +483,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	}
 	if preempt && isStop && opID != "" {
 		if cached, _, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil || staleReason != "" {
-			// 已有确定性结果或已被淘汰的迟到 Stop 会直接短路，绝不得抢占更新的进行中 Ensure。
 			preempt = false
 		}
 	}
@@ -504,7 +491,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	} else if ensure {
 		a.preemptEnsure(instanceID, opID, "", fenceSeq, true)
 	}
-	// 脱离 sessionCtx 仅绑 leaderCtx：隧道闪断不中断操作，失主/停机立即中止防改写 CR 或拖延 Lease 释放。
 	opParentCtx := a.leaderContext()
 	if opParentCtx.Err() != nil {
 		return
@@ -541,8 +527,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		if isStop && opID != "" {
 			if cached, _, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil {
-				// 禁止将非 durable 缓存视作 CR 背书而跳过 ConfigMap 落盘：
-				// 已落盘 durable 结果在 reportOperationWithRun 内经 alreadyPersistedDurable 免重写，未落盘则按 requireDurableStopAck 落盘。
 				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, false, false, false)
 				return
 			} else if staleReason != "" {
@@ -600,7 +584,6 @@ func (a *Agent) trackEnsure(instanceID, attemptID string, fenceSeq uint64, cance
 	}
 }
 
-// 同锁内判抢占：Stop/Delete 取消未被覆盖的 Ensure；Ensure(sameOpNewerOnly) 仅取消被自身覆盖的旧启动。
 func (a *Agent) preemptEnsure(instanceID, incomingAttemptID, expectedRunOpID string, incomingFenceSeq uint64, sameOpNewerOnly bool) {
 	var cancels []context.CancelFunc
 	a.mu.Lock()
@@ -673,7 +656,6 @@ func (a *Agent) waitStopped(ctx context.Context, instanceID, attemptID string) e
 	return nil
 }
 
-// 调度超时后撤回启动（缩容保卷）：确认停机报 DetailUnschedulableWithdrawn，否则报 [withdraw_pending] 交控制面与对账收敛。
 func (a *Agent) waitStarted(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error {
 	reported := ""
 	wasWaiting := false
@@ -712,7 +694,6 @@ func (a *Agent) finishWithdrawal(_ context.Context, instanceID, attemptID string
 		a.rememberPendingWithdrawal(instanceID, attemptID, fenceSeq)
 		return fmt.Errorf("%w: [withdraw_pending] withdraw the unscheduled pod (%s): %v", errUnschedulable, diag, stopErr)
 	}
-	// 仅实时 CR 已被新尝试接管（优先按 fence_seq）才跳过等待保护新 Pod，否则一律直连复核停止态。
 	if cur != nil && cur.Spec.AttemptID != attemptID && cur.Spec.AttemptID != withdrawID &&
 		!k8s.IsSupersededAttempt(cur.Spec.AttemptID, k8s.FenceSeqForAttempt(cur.Annotations, cur.Spec.AttemptID), attemptID, fenceSeq) {
 		a.clearPendingWithdrawal(instanceID, attemptID)

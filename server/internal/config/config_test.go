@@ -724,7 +724,6 @@ func TestEnvDomainSharesSiteAndRequireDistinct(t *testing.T) {
 		t.Fatalf("gateway distinct registrable env_domain should pass: %v", err)
 	}
 
-	// Gateway require_distinct_env_domain=true must fail closed if allowed_origins has no http(s) origin.
 	t.Setenv("OPENGENT_HTTP__ALLOWED_ORIGINS", "opengent://app")
 	if _, err := LoadGateway(""); err == nil || !strings.Contains(err.Error(), "allowed_origins") {
 		t.Fatalf("gateway expected error when require_distinct_env_domain=true without any http(s) origin, got %v", err)

@@ -55,7 +55,7 @@ const PAGES: {
   { name: "account sessions", persona: "tenantAdmin", path: "./account/sessions" },
 ];
 
-// 排除头像缩写：axe 误判其为可见标签触发 WCAG 2.5.3，实际按钮名称为“用户菜单”。
+// external: axe-core misclassifies avatar initials as visible button text for WCAG 2.5.3.
 const INITIALS_AVATAR = "[data-slot=avatar-fallback]";
 
 async function violations(page: Page): Promise<string[]> {
@@ -97,7 +97,6 @@ for (const mode of ["light", "dark"] as const) {
           ready ? page.getByText(ready) : page.getByRole("heading", { level: 1 }),
         ).toBeVisible();
         await expect(page.locator("[data-slot=skeleton]")).toHaveCount(0);
-        // 接口没有被 mock 时页面只剩加载失败的提示，检查会在几乎空白的页面上通过。
         await expect(page.getByText("加载失败", { exact: true })).toHaveCount(0);
         expect(await violations(page)).toEqual([]);
       });

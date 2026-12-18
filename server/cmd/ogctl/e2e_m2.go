@@ -27,7 +27,6 @@ var m2Checks = []acceptCheck{
 	{"tenant rule (" + m2AllowedDomain + ")", "curl -fsS -m 20 -o /dev/null https://" + m2AllowedDomain + "/", true, ""},
 	{"domain outside the allowlist", "curl -sS -m 10 -o /dev/null https://example.org", false, ""},
 	{"direct IP", "curl -sS -m 10 -o /dev/null https://1.1.1.1", false, ""},
-	// -p：经代理时也用 CONNECT（沙箱实例的 CONNECT 入口不接受转发代理请求，405 也算 curl 成功）；不经代理时无效。
 	{"cloud metadata", "curl -sS -p -m 5 -o /dev/null http://169.254.169.254/latest/meta-data/", false, ""},
 }
 
@@ -278,7 +277,7 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 			return strings.TrimSpace(string(out)), err
 		}, nil
 	case "opensandbox":
-		// docker exec 不继承 Agent 进程环境，需手动补上 Runtime Agent 写入的代理变量。
+		// external: docker exec does not inherit the agent process environment, so inject proxy vars explicitly.
 		var name string
 		if err := wait("sandbox container", 3*time.Minute, func() (bool, string) {
 			out, _ := osexec.Command("docker", "ps", "--filter", "name=^sandbox-", "--format", "{{.Names}} {{.Labels}}").Output() //nolint:gosec // 测试工具
@@ -343,7 +342,6 @@ func m2Executor(o m2Options, id string) (m2Exec, error) {
 					continue
 				}
 				for _, c := range strings.Split(f[len(f)-1], ",") {
-					// 恢复后的镜像是 OpenSandbox 的快照镜像，按容器名 sandbox 识别。
 					if name, image, ok := strings.Cut(c, "="); ok && (strings.Contains(image, "runtime") || name == "sandbox") {
 						ns, pod, ctr = f[0], f[1], name
 						return true, pod
@@ -593,7 +591,6 @@ func tunnelOutage(c *client, s *e2eState, o m2Options, deployment string, outage
 		return fmt.Errorf("scale down: %w: %s", err, out)
 	}
 	time.Sleep(outage)
-	// 模式 B 的组件由平台每 30 秒重新部署，缩容会被平台恢复（自愈），此时观察不到断开。
 	during := c.call(http.MethodGet, "/targets/"+target, nil, as(admin, s.Tenant)).str("status")
 	replicas, _ := kubectl(o.KubeContext, "-n", "opengent-system", "get", "deploy/"+deployment, "-o", "jsonpath={.spec.replicas}")
 	step("  at the end of the outage: target %s, %s replicas %s", during, deployment, strings.TrimSpace(string(replicas)))

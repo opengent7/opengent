@@ -1037,7 +1037,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ["/platform/runtime-registration-settings", "PUT", "runtimeRegistrationSettings"],
     ]),
 
-    // User & notifications
     "GET /me": (c) => c.ok(me()),
     "POST /auth/native/authorizations": (c) => {
       const b = c.body<{ redirect_uri: string; state?: string }>();
@@ -1083,7 +1082,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "GET /me/sessions": (c) => c.list(state.sessions),
     "DELETE /me/sessions/{id}": removeById(state, "sessions", true, true),
 
-    // Tenants & API tokens
     "GET /tenants": (c) => {
       if (opts.persona !== "superAdmin") return c.err(403, "PERMISSION_DENIED");
       const tids = c.qAll("id");
@@ -1108,7 +1106,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "DELETE /me/api-tokens/{id}": removeById(state, "personalTokens", true, true),
     "(GET|POST|PATCH|DELETE) /service-accounts(?:/[^?]*)?": handleServiceAccounts,
 
-    // Capabilities
     "GET /tenant-providers": (c) =>
       c.ok({
         items: [
@@ -1499,7 +1496,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return c.ok(b);
     },
 
-    // Usage, status, operations, audit
     "GET /usage/report(/export)?": (c) => {
       state.usageRequests.push({
         path: c.path,
@@ -1572,7 +1568,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         : c.list(filterBy(SEED_OPS, c, "actor_type status")),
     "GET /audit-logs": (c) => c.list(filterBy(SEED_AUDIT, c, "result")),
 
-    // Tenant settings, domains, branding, security policy, SSO, agents
     "PATCH /tenants/acme": (c) => c.ok(Object.assign(findTenant("acme")!, c.body())),
     "GET /tenants/acme/export": (c) => {
       state.exportRequests.push({
@@ -1695,7 +1690,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return c.ok({ agent_key: c.params[0]!, affected_instances: 0 });
     },
 
-    // Lifecycle, classes, quotas, providers, secrets, egress
     "GET /lifecycle-policies/project/{id}": (c) =>
       c.ok(
         state.lifecycle.find((x) => x.level === "project" && x.scope_id === c.params[0]) ?? {
@@ -1870,7 +1864,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     "GET /provider-requests": (c) => c.ok({ items: [], total: 0 }),
     "GET /custom-images": (c) => c.list([]),
 
-    // Targets, sandbox/k8s credentials, nodes
     "GET /targets": (c) => {
       const project = c.q("project_id");
       return c.list(
@@ -2280,7 +2273,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       return c.ok(n);
     },
 
-    // Break-glass, instances, snapshots, operations
     "POST /instances/{id}/break-glass-grants": handleBreakGlass,
     "(GET|POST) /break-glass-grants(?:/{id}(?::(approve|deny|revoke|connect))?)?": handleBreakGlass,
     "GET /instance-stats": (c) => {
@@ -2352,7 +2344,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       });
     },
 
-    // Projects, members, invitations
     "GET /projects": (c) =>
       c.list(
         c.tenant === "globex"
@@ -2434,7 +2425,6 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ),
     "DELETE /tenants/acme/invitations/{id}": removeById(state, "invitations"),
 
-    // Platform administration
     "GET /signup-requests": (c) => c.list(filterBy(state.signupRequests, c, "status")),
     "POST /signup-requests/{id}:(approve|reject)": (c) => {
       const b = c.body();

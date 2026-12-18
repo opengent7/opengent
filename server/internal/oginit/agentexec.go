@@ -22,7 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/snapshot"
 )
 
-// root 无 CAP_DAC_OVERRIDE 无法访问 agent 的 0700 家目录，须以 agent 身份重入子命令。
 type AgentExec struct {
 	UID, GID  uint32
 	Home      string
@@ -33,12 +32,10 @@ type AgentExec struct {
 	Port      int
 }
 
-// 适配器部分失败：冷启动可继续拉起 T3，热同步须返回错误触发重试。
 type CapabilityApplyError struct {
 	Failures []string
 }
 
-// 仅含适配器失败摘要，严禁包含同步计划正文。
 func (e *CapabilityApplyError) Error() string {
 	return "capability apply failed: " + strings.Join(e.Failures, "; ")
 }
@@ -46,25 +43,20 @@ func (e *CapabilityApplyError) Error() string {
 func (a *AgentExec) baseEnv() []string {
 	return []string{
 		"HOME=" + a.Home, "USER=agent", "LOGNAME=agent", "T3CODE_HOME=" + a.T3Home, "LANG=C.UTF-8",
-		// /opt/opengent/bin 必须在最前，确保平台包装脚本（拦截个人订阅登录）优先于原始 CLI。
 		"PATH=/opt/opengent/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
 }
 
-// T3 只监听回环；密钥只经环境变量传入，不出现在进程参数里。
 func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	e := a.baseEnv()
 	for k, v := range env {
 		e = append(e, k+"="+v)
 	}
-	// curl 等出于 httpoxy 防护在明文 HTTP 仅读小写 http_proxy，镜像小写防绕过出站代理。
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
 		if v := env[k]; v != "" {
 			e = append(e, strings.ToLower(k)+"="+v)
 		}
 	}
-	// 追加在平台变量后（exec 同名取最后一个）防覆盖；禁自签配对凭据并由 dropSecretLine 兜底。
-	// 容器禁建 userns 致 Chrome 沙箱不可用，由容器本身提供隔离边界。
 	e = append(e, "T3CODE_SERVER_BROWSER_SANDBOX=0")
 	e = append(e, "T3CODE_OPENGENT_PLATFORM=1")
 	return ProcSpec{
@@ -96,7 +88,6 @@ func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		// 严禁透传 CLI stderr（可能含凭据），仅将 SQLite 缺表映射为哨兵错误。
 		if path == SQLiteBin && strings.Contains(stderr.String(), "no such table: scheduled_tasks") {
 			err = errors.Join(err, errScheduledTasksMissing)
 		}
@@ -139,7 +130,6 @@ func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error 
 	return err
 }
 
-// 密钥写入 tmpfs（0400）并删除旧文件；tmpfs 未挂载时有密钥即报错，不回退到持久卷。
 func WriteSecretsFromStdin(dir string) error { return writeSecrets(os.Stdin, dir) }
 
 func writeSecrets(r io.Reader, dir string) error {
@@ -195,7 +185,6 @@ func (a *AgentExec) SignalProviderReload(ctx context.Context, revision int64) er
 	return a.WriteFiles(ctx, []File{f})
 }
 
-// 内容带版本与时间，保证每次写入内容不同以触发重载。
 func providerReloadFile(home, t3Home string, revision int64, now time.Time) (File, error) {
 	rel, err := filepath.Rel(home, t3Home)
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
@@ -237,7 +226,6 @@ func (a *AgentExec) IssueSession(ctx context.Context, scopes []string, ttl, labe
 	if len(lines) == 0 {
 		return "", errors.New("unexpected output from t3 auth session issue")
 	}
-	// 令牌是最后一个字段（容忍之前的提示行）；令牌不含空白。
 	return lines[len(lines)-1], nil
 }
 
@@ -292,7 +280,6 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 	return n, nil
 }
 
-// 跳过 CLI 在 JSON 前打印的提示行。
 func lastJSON(out []byte) []byte {
 	if i := bytes.IndexAny(out, "{["); i >= 0 {
 		return out[i:]
@@ -357,7 +344,6 @@ func WriteFilesFromStdin(home, t3Home string) error {
 	return nil
 }
 
-// 独占创建临时文件，防复用旧权限或跟随预置符号链接。
 func writeAtomicFile(dst string, content []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(dst), snapshot.WriterTempPrefix+"*")
 	if err != nil {
@@ -414,7 +400,6 @@ func allSeedEngineDirsPresent(dstRoot string, engineNames []string) bool {
 	return len(engineNames) > 0
 }
 
-// 仅做 stat 摘要（不读文件内容），用于旧镜像缺少 .seed-digest 时判断持久卷是否已按当前镜像种子目录补齐。
 func t3CompileCacheSeedFingerprint(seedDir string) (string, []compileCacheSeedEngine, bool) {
 	engines, err := os.ReadDir(seedDir)
 	if err != nil {
@@ -453,11 +438,10 @@ func t3CompileCacheSeedFingerprint(seedDir string) (string, []compileCacheSeedEn
 	return hex.EncodeToString(h.Sum(nil)), list, true
 }
 
-// 将镜像构建期预热的 V8 编译缓存补齐到持久卷家目录（K8s PVC / systemd 绑定挂载 / 既有卷均会遮蔽镜像内的 /home/agent/.cache）。
+// external: Persistent volume mounts (K8s PVC / systemd bind mount) mask /home/agent/.cache baked into the image.
 func seedT3CompileCache(home, seedDir string) {
 	dstRoot := filepath.Join(home, ".cache", "t3code", "compile-cache")
 	markerPath := filepath.Join(dstRoot, compileCacheSeedMarker)
-	// 构建期生成的 .seed-digest 使稳态快速路径仅需读两个小文件并核对顶层引擎目录，避免遍历数百个缓存文件。
 	var precomputedDigest string
 	if rawDigest, err := os.ReadFile(filepath.Join(seedDir, compileCacheSeedDigestFile)); err == nil { //nolint:gosec // 只读镜像固定种子目录
 		if d := strings.TrimSpace(string(rawDigest)); d != "" {
@@ -519,7 +503,6 @@ func seedT3CompileCache(home, seedDir string) {
 	}
 }
 
-// 仅保留固定命令名与退出码，剥离可能含凭据的参数与输出。
 func commandError(path string, args []string, err error) error {
 	command := filepath.Base(path)
 	if len(args) > 0 {
@@ -587,7 +570,7 @@ func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io
 	return nil
 }
 
-// 跨子进程保留上游读错误：os/exec 默认 stdin 管道在出错时直接关闭，
+// external: Go os/exec stdin pipes close silently on upstream read errors without returning the reader error.
 // 会让 snapshot-unpack 误以为正常 EOF 而提交未认证的恢复数据。
 func runFramedInput(cmd *exec.Cmd, r io.Reader) error {
 	w, err := cmd.StdinPipe()

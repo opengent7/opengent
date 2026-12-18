@@ -54,7 +54,6 @@ func newMetrics(certExpirySeconds func() float64) *metrics {
 	}
 	m.reg.MustRegister(m.sessions, m.conns, m.active, m.bytes, m.openTime, m.certExpiry,
 		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	// 预初始化所有服务×结果序列，避免告警规则处理缺失序列。
 	for _, svc := range publicServices {
 		label := serviceLabel(svc)
 		for _, r := range []string{

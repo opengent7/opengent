@@ -11,21 +11,18 @@ import (
 )
 
 type Member struct {
-	// members_snapshot 稳定 0-based 序号，过滤成员时不变以保持 drain/加权对齐。
-	SnapshotIndex    int
-	HasSnapshotIndex bool
-	ProviderID       string
-	PluginKey        string
-	Conversion       string
-	Protocol         wire.Protocol
-	BackendModel     string
-	EffortRoundDown  bool
-	Priority         int32
-	Weight           int32
-	Accounts         []string
-	// 外部 connector 连接级凭据：展开为单一 AccountID="" 候选，忽略 Accounts。
-	ConnectionCredential bool
-	// 租户管理员声明外部后端单账户服务，允许绑定 Responses continuation。
+	SnapshotIndex            int
+	HasSnapshotIndex         bool
+	ProviderID               string
+	PluginKey                string
+	Conversion               string
+	Protocol                 wire.Protocol
+	BackendModel             string
+	EffortRoundDown          bool
+	Priority                 int32
+	Weight                   int32
+	Accounts                 []string
+	ConnectionCredential     bool
 	SingleUpstreamAccount    bool
 	Limits                   Limits
 	AccountLimits            map[string]Limits

@@ -33,8 +33,6 @@ import {
   type RecoveryState,
 } from "./memberRecoverySupport";
 
-// Opt-in Electron spec (E2E_M3=1 + E2E_DESKTOP_ROOT; dev origin t3code-dev://app; clean ~/Library/Application Support/opengent-dev).
-// Isolates T3CODE_HOME only — never override HOME (macOS safeStorage needs login keychain).
 const desktopRoot = process.env.E2E_DESKTOP_ROOT;
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 test.skip(!statePath, "E2E_STATE_FILE is not set");
@@ -99,7 +97,7 @@ async function closeDesktop(desktop: Desktop | undefined) {
     new Promise<boolean>((done) => setTimeout(() => done(false), 15_000)),
   ]);
   if (closed && child.exitCode === null && child.signalCode === null) {
-    // close() can return while the macOS app keeps running in the background.
+    // external: Electron close() can return while the macOS app keeps running in the background.
     await new Promise<void>((done) => {
       const timer = setTimeout(done, 5_000);
       child.once("exit", () => {
@@ -116,7 +114,6 @@ async function finishLocalFirstRun(page: Page) {
   const next = page.getByRole("button", {
     name: /^(Continue|Do not import projects|Skip|Done|Finish|Start)$/,
   });
-  // HOME is real, so decline importing the developer's local Claude Code / Codex history.
   const importHistory = page.getByRole("checkbox", { name: /^Import .* and their threads/ });
   for (let step = 0; step < 10; step++) {
     if (await modeSwitch(page, "platform").isVisible()) {
@@ -190,7 +187,6 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
           console.log(`desktop stderr: ${line.slice(0, 300)}`);
       });
     }
-    // Development mode also opens a DevTools window; wait for the app's own renderer window.
     const isAppWindow = (page: Page) => page.url().startsWith("t3code-dev://");
     const window =
       app.windows().find(isAppWindow) ??
@@ -272,7 +268,6 @@ test.describe("member desktop on a real Runtime (§11.4.4, C20)", () => {
     desktop = await launch();
   });
 
-  // Opt-in local debug screenshot (off by default to avoid leaking account details); path must be outside the repo.
   // eslint-disable-next-line no-empty-pattern -- Playwright fixture callbacks require object destructuring.
   test.afterEach(async ({}, testInfo) => {
     const path = process.env.E2E_DESKTOP_DEBUG_SCREENSHOT;

@@ -236,7 +236,6 @@ function NativeProviderEditor({
   const [anthropicBaseUrl, setAnthropicBaseUrl] = useState(initUrls.anthropic);
   const [geminiBaseUrl, setGeminiBaseUrl] = useState(initUrls.gemini);
   const [modelsUrl, setModelsUrl] = useState(duplicateFrom?.modelsUrl ?? initial?.models_url ?? "");
-  // 基线快照：Base URL 变更时据此无损联动替换已填写的其他协议/模型列表地址。
   const urlSyncBaselineRef = useRef<DraftUrls>({
     chat: initUrls.chat,
     responses: initUrls.responses,
@@ -244,7 +243,6 @@ function NativeProviderEditor({
     gemini: initUrls.gemini,
     models: duplicateFrom?.modelsUrl ?? initial?.models_url ?? "",
   });
-  // 初始化后的快照：用于判断基础字段是否存在未保存修改。
   const [baseline] = useState(() => ({
     name,
     enabled,
@@ -676,8 +674,6 @@ function NativeProviderEditor({
       setPresetUpstreamProvider(res.state.upstreamProvider);
     }
     models.reconcileForUrls(res.state.urls, { clearPresets: res.wasPreset });
-    // Always commit manual sibling URL edits to syncBaseline (even when base URL is empty)
-    // so retyping the base URL later never overwrites manual sibling customizations.
     applyDraftUrls(res.state.urls, !cascadeFromBase);
   };
 
@@ -929,7 +925,6 @@ function NativeProviderEditor({
         return created;
       }
 
-      // Send URL fields only when edited to preserve untouched legacy upstream_base_url.
       const sendPerProtocolUrls = !isLegacyUpstreamOnly || urlsTouched;
       const changedStr = (next: string, orig: string | undefined) =>
         next.trim() !== (orig ?? "") ? next.trim() : undefined;
@@ -962,7 +957,6 @@ function NativeProviderEditor({
               ? (editUpstreamProvider as Exclude<GatewayProvider["upstream_provider"], "">)
               : undefined,
             upstream_config: isCloudProvider ? upstreamConfig : undefined,
-            // Explicitly clear legacy upstream_base_url on URL edit so emptying all URLs fails validation instead of keeping the old URL.
             upstream_base_url: isLegacyUpstreamOnly && urlsTouched ? "" : undefined,
             base_api:
               sendPerProtocolUrls && effectiveBaseApi !== (initial.base_api ?? "")
@@ -1096,8 +1090,6 @@ function NativeProviderEditor({
     const cloudUp = isCloudUpstreamProvider(dupUpstream) ? dupUpstream : undefined;
     onRequestDuplicate({
       name: `${name.trim() || initial.name} (copy)`,
-      // Preserve enterprise cloud upstream_provider + upstream_config even with custom URLs;
-      // carry official upstream_provider only when no custom URL exists to avoid relay-to-official fallback.
       upstreamProvider:
         cloudUp ??
         (hasCustomUrl

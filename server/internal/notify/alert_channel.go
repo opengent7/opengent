@@ -29,11 +29,8 @@ const (
 	alertMaxSummLen   = 500
 )
 
-// ErrAlertPermanent marks alert delivery failures that will never succeed on retry
-// (e.g. HTTP 401/403 auth errors, invalid configuration, or unconfigured SMTP mailer).
 var ErrAlertPermanent = errors.New("permanent alert delivery failure")
 
-// AlertPayload carries strictly metadata-only alert fields (never prompts, bodies, or credentials).
 type AlertPayload struct {
 	ID         string         `json:"id"`
 	TenantID   string         `json:"tenant_id"`
@@ -43,8 +40,7 @@ type AlertPayload struct {
 	Summary    string         `json:"summary"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
 	OccurredAt time.Time      `json:"occurred_at"`
-	// SignedAt overrides the delivery signature timestamp when retrying so original OccurredAt stays intact.
-	SignedAt time.Time `json:"-"`
+	SignedAt   time.Time      `json:"-"`
 }
 
 func defaultAlertHTTPClient() *http.Client {
@@ -92,9 +88,6 @@ func sanitizeAlertPayload(p AlertPayload) AlertPayload {
 	return p
 }
 
-// SendAlertChannel dispatches an alert to Webhook, Slack, Feishu, DingTalk, or Email.
-// Webhook/bot requests use SSRF-safe public transport with no redirect following.
-// Security invariant: returned errors NEVER contain or wrap *url.Error or target URL path/query credentials.
 func SendAlertChannel(
 	ctx context.Context,
 	client *http.Client,
@@ -129,7 +122,6 @@ func SendAlertChannel(
 		}
 		if failed > 0 {
 			if sent > 0 {
-				// Avoid re-emailing recipients who already received the alert across River retries.
 				return 200, "partial_mail_delivery_failed", fmt.Errorf("%w: partial_mail_delivery_failed", ErrAlertPermanent)
 			}
 			return 0, "mail_delivery_failed", errors.New("alert delivery failed: mail_delivery_failed")
@@ -154,7 +146,6 @@ func SendAlertChannel(
 		if err != nil {
 			return 0, "internal", errors.New("alert delivery failed: internal")
 		}
-		// Apply custom headers first (ignoring reserved X-OpenGent-* prefix), then enforce signing headers.
 		for k, v := range cfg.Headers {
 			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(k)), "x-opengent-") {
 				extraHeaders[k] = v
@@ -233,7 +224,6 @@ func SendAlertChannel(
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(rawBody))
 	if err != nil {
-		// Never return *url.Error containing webhook/bot tokens in path or query.
 		return 0, "invalid_config", fmt.Errorf("%w: invalid_config", ErrAlertPermanent)
 	}
 	for k, v := range extraHeaders {
@@ -241,7 +231,6 @@ func SendAlertChannel(
 	}
 	resp, err := client.Do(req) //nolint:gosec // Uses egress.GuardPublicTransport with redirects disabled
 	if err != nil {
-		// Security invariant: never return or wrap client.Do's *url.Error (it includes the full URL path & query secrets).
 		if errors.Is(err, context.DeadlineExceeded) {
 			return 0, "timeout", errors.New("alert delivery failed: timeout")
 		}
@@ -270,14 +259,14 @@ func webhookHMAC(secret, timestamp string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// Feishu Custom Bot signature: base64(HMAC-SHA256(key = timestamp + "\n" + secret, msg = ""))
+// external: Feishu Custom Bot signature format is base64(HMAC-SHA256(key = timestamp + "\n" + secret, msg = "")).
 func feishuSign(secret, timestamp string) string {
 	key := timestamp + "\n" + secret
 	mac := hmac.New(sha256.New, []byte(key))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// DingTalk Custom Robot signature: base64(HMAC-SHA256(key = secret, msg = timestampMs + "\n" + secret))
+// external: DingTalk Custom Robot signature format is base64(HMAC-SHA256(key = secret, msg = timestampMs + "\n" + secret)).
 func dingTalkSign(secret, timestampMs string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(timestampMs + "\n" + secret))

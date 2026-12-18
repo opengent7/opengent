@@ -13,7 +13,6 @@ import { tokenFromHash } from "~/features/auth/components/SSOVerifyPage";
 import { verifySignup } from "~/features/auth/session";
 import { meKeys } from "~/features/auth/api";
 
-/** Consume the email token only after an explicit click, never during page load. */
 export function SignupVerifyPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();

@@ -101,7 +101,6 @@ func startNodePlatformListen(t *testing.T, built *app.Server, handler tunnel.Nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	// macOS 装有 VPN/代理扩展时连未指定地址 [::] 会被重置，节点须改连 127.0.0.1。
 	enrollAddr := lis.Addr().(*net.TCPAddr)
 	if enrollAddr.IP.IsUnspecified() {
 		enrollAddr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: enrollAddr.Port}
@@ -557,7 +556,7 @@ func TestNodeEnrollmentAndHeartbeat(t *testing.T) {
 	eventually(t, "second node connected", func() bool { return np.hub.Connected(liveID) })
 	expect(t, c.do(http.MethodDelete, "/targets/"+target+"/nodes/"+liveID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	eventually(t, "removed node disconnected", func() bool { return !np.hub.Connected(liveID) })
-	time.Sleep(time.Second) // 期间节点按退避重连，必须一直被拒绝
+	time.Sleep(time.Second)
 	if np.hub.Connected(liveID) {
 		t.Fatal("a removed node must not reconnect")
 	}

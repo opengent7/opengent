@@ -363,7 +363,6 @@ describe("Runtime upgrade responses", () => {
     await waitFor(() => expect(mocks.toastClose).toHaveBeenCalledWith("toast"));
     expect(mocks.toastUpdate).not.toHaveBeenCalled();
 
-    // Non-operation polling error surfaces as warning instead of misreporting operation failure.
     mocks.waitForOperation.mockRejectedValueOnce(new Error("network offline"));
     await act(() => result.current("restore", { id: "ins_2", name: "Staging" }));
     await waitFor(() =>
@@ -393,7 +392,6 @@ describe("Runtime upgrade responses", () => {
     expect(mocks.waitForOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).not.toHaveBeenCalled();
 
-    // Same for global session-expiry cancellation while POST is still in flight.
     mocks.restore.mockImplementationOnce(
       () =>
         new Promise((resolve) => {

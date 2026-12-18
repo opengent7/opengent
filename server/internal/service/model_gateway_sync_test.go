@@ -77,7 +77,6 @@ func TestReappearedEntriesDetectsOnlyUpstreamMissingDisabledModels(t *testing.T)
 		{ID: "mce_2", BackendModel: "gpt-5", ModelSlug: "gpt-5"},
 		{ID: "mce_3", BackendModel: "gemini-3", ModelSlug: "gemini-3"},
 	}
-	// mce_1 & mce_3 were auto-disabled because upstream_missing; mce_2 was manually disabled (not in map).
 	disabledMissing := map[string]bool{"mce_1": true, "mce_3": true}
 	got := reappearedEntries(upstream, entries, disabledMissing)
 	if len(got) != 1 || got[0].ID != "mce_1" || got[0].BackendModel != "claude-sonnet-4-5" {

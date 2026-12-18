@@ -73,10 +73,8 @@ type ImageSelection struct {
 	Skipped []SkippedImage
 }
 
-// 按显式→项目默认→租户默认→标准镜像解析；不可用默认镜像跳过并记录原因，不阻塞创建。
 func SelectInstanceImage(r ImageRequest) (ImageSelection, error) {
 	if r.Standard {
-		// 无可用默认镜像时显式选标准镜像等同默认行为，总是允许。
 		def, err := SelectInstanceImage(ImageRequest{ProjectDefault: r.ProjectDefault, TenantDefault: r.TenantDefault})
 		if err != nil || def.ImageID == "" {
 			return def, err
@@ -178,7 +176,6 @@ func InstancePlatforms(configured []string, nodeArches []string) []string {
 			out = append(out, p)
 		}
 	}
-	// 节点架构不在平台设置中时仍按节点架构查找已有构建。
 	for _, a := range arches {
 		if p := PlatformForArch(a); p != "" && !slices.Contains(out, p) {
 			out = append(out, p)
@@ -187,7 +184,6 @@ func InstancePlatforms(configured []string, nodeArches []string) []string {
 	return out
 }
 
-// 新建仅用 published，升级允许 deprecated（须与 lifecycle.ApplyPending 一致）。
 func runtimeUsable(status string, existing bool) bool {
 	return status == RuntimePublished || (existing && status == RuntimeDeprecated)
 }
@@ -255,7 +251,6 @@ func compareStrings(a, b string) int {
 	return 0
 }
 
-// CustomImageID 为 nil 表示切回平台标准镜像（区别于整个 PendingImage 为 nil）。
 type PendingImage struct {
 	CustomImageID *string `json:"custom_image_id"`
 	WhenIdle      bool    `json:"when_idle,omitempty"`
@@ -340,9 +335,8 @@ func PlanPendingApply(currentRuntime, pendingRuntime string, pendingRuntimeUsabl
 const BlockedImageFallbackAfter = 24 * time.Hour
 
 const (
-	ImageActionReady = "ready"
-	ImageActionQueue = "queue"
-	// 构建进行中或失败待人工处理（发布计划不自动重试失败构建）。
+	ImageActionReady    = "ready"
+	ImageActionQueue    = "queue"
 	ImageActionWait     = "wait"
 	ImageActionFallback = "fallback"
 )

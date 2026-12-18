@@ -34,7 +34,6 @@ var ErrResultStoreFenced = errors.New("operator result store fenced by newer lea
 
 var ErrResultStoreQuotaExceeded = errors.New("operator durable result store payload exceeds byte budget")
 
-// 持久化到 ConfigMap 的回执，严禁含敏感凭据或正文。
 type StoredOperatorResult struct {
 	OperationID string `json:"operation_id"`
 	Ok          bool   `json:"ok"`
@@ -124,7 +123,6 @@ func marshalResultSnapshot(epoch int64, fenceID string, snap ResultSnapshot) ([]
 	})
 }
 
-// 单调 epoch + 128-bit fence_id + ConfigMap UID 三重围栏，防失主旧 Leader 或删后重建覆写。
 type ConfigMapResultStore struct {
 	client    client.Client
 	reader    client.Reader
@@ -165,7 +163,6 @@ func (s *ConfigMapResultStore) currentLeaderContext() context.Context {
 	return lctx
 }
 
-// 绕过缓存直连 apiserver 读取快照，并原子递增 epoch 与 fence_id 建立旧 Leader 围栏。
 func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error) {
 	fenceID, err := newResultStoreFenceID()
 	if err != nil {
@@ -239,7 +236,6 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 	return ResultSnapshot{}, fmt.Errorf("fence operator result configmap %s/%s: too many conflicts", s.namespace, s.name)
 }
 
-// 校验 epoch/fence_id/UID/leaderCtx 全匹配才写入；NotFound 或失配报 ErrResultStoreFenced，绝不重建。
 func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) error {
 	lctx := s.currentLeaderContext()
 	if err := lctx.Err(); err != nil {

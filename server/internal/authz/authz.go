@@ -31,11 +31,10 @@ func (p Principal) effectiveTenantRole() string {
 type TenantAction string
 
 const (
-	TenantRead     TenantAction = "tenant.read"
-	TenantUpdate   TenantAction = "tenant.update"
-	ProjectListAll TenantAction = "project.list_all"
-	ProjectCreate  TenantAction = "project.create"
-	// 所有租户角色皆可查看成员目录，供项目管理员挑选项目成员。
+	TenantRead               TenantAction = "tenant.read"
+	TenantUpdate             TenantAction = "tenant.update"
+	ProjectListAll           TenantAction = "project.list_all"
+	ProjectCreate            TenantAction = "project.create"
 	MemberList               TenantAction = "member.list"
 	MemberManage             TenantAction = "member.manage"
 	SSOManage                TenantAction = "sso.manage"
@@ -216,7 +215,6 @@ const (
 	PlatformOverview        PlatformAction = "platform.overview"
 )
 
-// 平台资源无需防存在性枚举，非超管返回 403 而非 404。
 func CanPlatform(p Principal, a PlatformAction) error {
 	if !p.SuperAdmin {
 		return denied(string(a))
@@ -224,7 +222,6 @@ func CanPlatform(p Principal, a PlatformAction) error {
 	return nil
 }
 
-// 仅判定生命周期管理权限；进入实例另受成员私有规则约束。
 func CanInstance(p Principal, projectRole string, owner bool) (admin bool, err error) {
 	switch {
 	case p.effectiveTenantRole() == "":

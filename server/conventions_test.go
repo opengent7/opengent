@@ -59,7 +59,6 @@ func trackedGoMods(t *testing.T, repoRoot string) []string {
 			return mods
 		}
 	}
-	// Fallback when running outside a git worktree (e.g. tarball build).
 	var mods []string
 	walkErr := filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -91,8 +90,6 @@ func trackedGoMods(t *testing.T, repoRoot string) []string {
 
 var bootstrapDigestRe = regexp.MustCompile(`[^\s"'=]+@(sha256:[0-9a-f]{64})`)
 
-// TestRuntimeBootstrapDigestParity prevents deploy/helm/opengent/values.yaml and
-// deploy/compose/.env.example from drifting when updating the pinned Runtime bootstrap image (D-131).
 func TestRuntimeBootstrapDigestParity(t *testing.T) {
 	helmValuesPath := filepath.Join("..", "deploy", "helm", "opengent", "values.yaml")
 	composeEnvPath := filepath.Join("..", "deploy", "compose", ".env.example")

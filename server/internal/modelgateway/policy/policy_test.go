@@ -519,8 +519,6 @@ func TestEvaluateDecouplesPromptRegexFromStructuredContent(t *testing.T) {
 		},
 	}
 
-	// ContentRouting off (ContentAvailable=false) + D-129 PolicyRegex on (AllowRegex=true):
-	// structured rule MUST stay skipped while regex guardrail MUST still enforce.
 	res := Evaluate(policies, Input{
 		CallerKind:       domain.LLMCallerInstance,
 		ModelSlug:        "gpt-5",
@@ -543,7 +541,6 @@ func TestEvaluateDecouplesPromptRegexFromStructuredContent(t *testing.T) {
 		t.Fatal("expected AnyEnforcedNeedsStructuredContentFor=true")
 	}
 
-	// When AllowRegex=false (e.g. D-129 off or continuation skipped), regex rule must be counted as skipped.
 	resOff := Evaluate(policies, Input{
 		CallerKind:       domain.LLMCallerInstance,
 		ModelSlug:        "gpt-5",

@@ -51,7 +51,6 @@ func expect(what string, r response, status int, code string) error {
 		return fmt.Errorf("%s: %w", what, r.err)
 	}
 	if r.status != status || (code != "" && r.code() != code) {
-		// 认证、接入等响应可能包含一次性凭据；诊断只保留状态与约定的错误码。
 		return fmt.Errorf("%s: got HTTP %d %q, want %d %q", what, r.status, r.code(), status, code)
 	}
 	return nil
@@ -341,12 +340,10 @@ func prepare(c *client, stateFile, image string, features []string, mailpit, sup
 	if err != nil {
 		return err
 	}
-	// E2E 注册通过 stdin 把一次性令牌交给 Node Agent，避免令牌进入 docker/opengent-node 的进程参数。
 	tokenFile := stateFile + ".node-token"
 	if err := writeNodeToken(tokenFile, r.str("token")); err != nil {
 		return err
 	}
-	// 标准输出只有 opengent-node register（或 helm）的参数，供脚本执行注册。
 	fmt.Println(args)
 	return nil
 }
@@ -355,7 +352,6 @@ func enableTenantBuilder(c *client, super opt, target string) error {
 	return expect("enable tenant builder", c.call(http.MethodPatch, "/targets/"+target, map[string]any{"build_enabled": true}, super), http.StatusOK, "")
 }
 
-// stdout 仅输出 opengent-node register 参数供脚本消费；令牌写入 <state>.builder-token（0600）。
 func createPoolBuilder(c *client, s *e2eState, stateFile string) error {
 	super, err := c.login(s.SuperEmail, s.SuperPassword)
 	if err != nil {
@@ -512,7 +508,6 @@ func prepareSandbox(c *client, admin string, s *e2eState, stateFile string) erro
 	return os.WriteFile(stateFile, b, 0o600)
 }
 
-// stdout 格式固定为 "<targetID>\t<register 参数>" 供脚本解析。
 func createSSHTarget(c *client, s *e2eState, stateFile, name string) error {
 	admin, err := c.login(s.AdminEmail, s.AdminPassword)
 	if err != nil {
@@ -1032,7 +1027,7 @@ func verifyHostUnreachable(exec func(args ...string) (string, error), proxy stri
 		return fmt.Errorf("unexpected proxy address %q", proxy)
 	}
 	b := addr.As4()
-	b[3] = b[3] - 14 + 1 // 实例网络的网关（宿主机）是 .1，代理是 .14
+	b[3] = b[3] - 14 + 1
 	gateway := netip.AddrFrom4(b).String()
 	port := "39" + randDigits(3)
 	const probe = "og-e2e-host-probe"

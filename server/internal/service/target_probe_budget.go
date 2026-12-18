@@ -21,7 +21,6 @@ const (
 	targetProbeLeaseTTL           = 45 * time.Second
 )
 
-// TargetProbeBudget 统一约束租户级的沙箱/K8s 连接探测频率与并发槽位。
 type TargetProbeBudget interface {
 	Acquire(ctx context.Context, tenantID string) (release func(), err error)
 }
@@ -78,7 +77,6 @@ func (b *memoryTargetProbeBudget) Acquire(ctx context.Context, tenantID string) 
 	return func() { once.Do(dec) }, nil
 }
 
-// PGTargetProbeBudget 基于 PostgreSQL 行锁与短租约实现多副本共享的租户探测频率与并发上限。
 type PGTargetProbeBudget struct {
 	store         Store
 	clock         clock.Clock
@@ -143,15 +141,13 @@ func (b *PGTargetProbeBudget) Acquire(ctx context.Context, tenantID string) (fun
 		}); err != nil {
 			return err
 		}
-		// 对该租户的配额桶行加锁，将跨副本的并发租约计数与频率窗口更新串行化；
-		// 须在持锁后再单独查询 clock_timestamp()（PostgreSQL 的 now() 返回事务开始时间，会扣除等锁耗时），
-		// 避免锁等待缩短新租约有效期或受副本时钟偏差影响。
 		row, err := q.GetTargetProbeBucketForUpdate(ctx, tenantID)
 		if err != nil {
 			return err
 		}
 		now := b.clock.Now().UTC()
 		if b.useDBTime {
+			// external: PostgreSQL now() returns transaction start time (excluding lock wait), so query clock_timestamp() after acquiring the row lock.
 			dbNow, err := q.GetDatabaseClockTimestamp(ctx)
 			if err != nil {
 				return err

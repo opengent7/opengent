@@ -14,7 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 数据未保全时 rebuild 仅删计算资源保留原卷并推进 data_generation；无法保卷则回报 DATA_NOT_PROTECTED。
 const (
 	phaseRebuildKeepDelete      = "rebuild_keep_delete"
 	phaseAwaitRebuildKeepDelete = "await_rebuild_keep_delete"
@@ -144,7 +143,6 @@ func (c *Controller) awaitRebuildKeepDelete(ctx context.Context, op sqlc.Operati
 	return c.failWith(ctx, op, inst, ReasonDataNotProtected,
 		"deleting the sandbox would also delete data that was not backed up; the sandbox and its volumes were left untouched ("+op.NodeError+")",
 		func(q *sqlc.Queries) error {
-			// Provider 未删除原沙箱，可安全解除本次恢复保护。
 			if _, err := q.CompleteInstanceRecovery(ctx, sqlc.CompleteInstanceRecoveryParams{
 				TenantID: inst.TenantID, InstanceID: inst.ID, SnapshotID: text(restoreSnapshotID(op)),
 			}); err != nil {
@@ -179,7 +177,6 @@ func warnRebuildNotProtected(ctx context.Context, q *sqlc.Queries, inst sqlc.Age
 	return nil
 }
 
-// 递增 data_generation 与切阶段同事务提交，防重试重复递增。
 func (c *Controller) rebuildKeptDeleted(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	var snapAt time.Time
 	if snap, err := c.loadSnapshot(ctx, op.TenantID, restoreSnapshotID(op)); err == nil && snap.CompletedAt.Valid {

@@ -9,15 +9,12 @@ import (
 
 var effortRank = map[string]int{"low": 0, "medium": 1, "high": 2, "xhigh": 3, "max": 4}
 
-// 不支持的档位自动映射到最近支持档位，等距默认向上取整（EffortRoundDown 时向下）。
 type effortFamily struct {
-	name  string
-	match func(model string) bool
-	// 必须按 effortRank 从低到高排列（fit 等距取舍依赖此顺序）。
+	name         string
+	match        func(model string) bool
 	levels       []string
 	alwaysThinks bool
-	// OpenAI 协议关闭推理时发送的值；空串表示该模型无关闭档位，省略字段。
-	off string
+	off          string
 }
 
 func (f *effortFamily) fit(effort string, down bool) string {
@@ -34,7 +31,8 @@ func (f *effortFamily) fit(effort string, down bool) string {
 		if d < 0 {
 			d = -d
 		}
-		if bestDist < 0 || d < bestDist || d == bestDist && !down {
+		betterTie := d == bestDist && ((down && effortRank[l] < effortRank[best]) || (!down && effortRank[l] > effortRank[best]))
+		if bestDist < 0 || d < bestDist || betterTie {
 			best, bestDist = l, d
 		}
 	}
@@ -48,13 +46,11 @@ var (
 	openAIXhigh   = []string{"low", "medium", "high", "xhigh"}
 )
 
-// glm-5.3-flash 始终思考且拒绝 output_config.effort=medium（code 1210，仅支持 low/high/max）。
+// external: glm-5.3-flash always thinks and rejects output_config.effort=medium with upstream code 1210 (only low/high/max).
 var glmAlwaysThinks = regexp.MustCompile(`(?i)glm-5\.[23]-flash(?:$|[-.:/\[])`)
 
-// 按先后顺序匹配；未命中家族不发 output_config.effort（仅用 thinking budget）。
 var anthropicEfforts = []effortFamily{
 	{name: "glm-always-thinks", match: glmAlwaysThinks.MatchString, levels: []string{"low", "high", "max"}, alwaysThinks: true},
-	// GLM-5.2 / 5.3 take Claude 4.6's levels (no xhigh)
 	{name: "glm", match: effortInOutputConfig.MatchString, levels: claude46},
 	{name: "claude-4.6", match: func(m string) bool {
 		major, minor, ok := claudeVersionOf(m)
@@ -77,7 +73,6 @@ func gptVersionOf(model string) (major, minor int, ok bool) {
 
 var oSeries = regexp.MustCompile(`(?:^|[^a-z0-9])o[1-9](?:-|$)`)
 
-// 按先后顺序匹配，末项兜底；OpenAI 协议各家族均不接受 max。
 var openAIEffortFamilies = []effortFamily{
 	{name: "gpt-xhigh", match: func(m string) bool {
 		major, minor, ok := gptVersionOf(m)

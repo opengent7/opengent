@@ -102,7 +102,6 @@ func setManagementOptions(ctx context.Context, q *sqlc.Queries, tenantID, id str
 	})
 }
 
-// 仅 New API/Sub2API 外部连接允许开启（CLIProxyAPI 会丢弃 previous_response_id）。
 func checkSingleUpstreamAccount(v *bool, kind, pluginKey string) error {
 	if v == nil || !*v || (kind == domain.GatewayKindExternal && domain.SingleUpstreamAccountPlugin(pluginKey)) {
 		return nil
@@ -295,7 +294,6 @@ func (s *ModelGatewayService) applyProviderExtras(
 		}
 	}
 	if u.singleUpstreamAccount != nil && *u.singleUpstreamAccount != p.SingleUpstreamAccount {
-		// Keep existing bindings on withdrawal: calls return CONTINUATION_UNSUPPORTED and resume if re-attested within TTL.
 		if p, err = q.SetModelGatewayProviderSingleUpstreamAccount(ctx, sqlc.SetModelGatewayProviderSingleUpstreamAccountParams{
 			TenantID: tenantID, ID: p.ID, SingleUpstreamAccount: *u.singleUpstreamAccount,
 		}); err != nil {
@@ -661,7 +659,6 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 	return s.probeAfterSave(ctx, out)
 }
 
-// 允许直接修改上游类型/外部插件、上游地址与隔离范围（含被路由组引用时）并保留已有账户与凭据，改址/换插件时自动联动关联路由组、清理旧 continuation 绑定并记审计（D-136、D-137）；插件不可用时仅允许删除。
 func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in GatewayProviderInput) (*GatewayProvider, error) {
 	if err := validKeys(in); err != nil {
 		return nil, err
@@ -692,7 +689,6 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			nextPluginKey = pk
 		}
 		pluginKeyChanged := nextPluginKey != cur.PluginKey
-		// Serialized on the provider row lock with RotateInferenceKey so key, plugin, and backend URLs cannot change mid-rotation.
 		if in.InferenceAPIKey != nil || pluginKeyChanged ||
 			(in.InferenceBaseURL != nil && strings.TrimSpace(*in.InferenceBaseURL) != cur.InferenceBaseUrl) ||
 			(in.ManagementBaseURL != nil && strings.TrimSpace(*in.ManagementBaseURL) != cur.ManagementBaseUrl) {
@@ -735,7 +731,6 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 		applyProviderInput(&spec, in)
 		perProtocolUpdated := in.ChatBaseURL != nil || in.ResponsesBaseURL != nil || in.AnthropicBaseURL != nil || in.GeminiBaseURL != nil
 		hadPerProtocol := cur.ChatBaseUrl != "" || cur.ResponsesBaseUrl != "" || cur.AnthropicBaseUrl != "" || cur.GeminiBaseUrl != ""
-		// 按协议模式下清空或替换按协议基址且未传 upstream_base_url 时，同步清空旧兼容地址以防静默回退。
 		if perProtocolUpdated && hadPerProtocol && in.UpstreamBaseURL == nil {
 			if !spec.HasProtocolBaseURLs() {
 				spec.UpstreamBaseURL = ""
@@ -916,7 +911,6 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			newMgmtDest, newMgmtOK := domain.CredentialDestinationKey(spec.ManagementBaseURL)
 			mgmtDestChanged := spec.ManagementBaseURL != "" && (!oldMgmtOK || !newMgmtOK || oldMgmtDest != newMgmtDest || pluginKeyChanged)
 
-			// D-150: New API 等连接器会将推理密钥发往管理端点执行令牌识别，管理地址跨目标变更时同步要求重绑推理密钥。
 			newAPIUsesInfOnMgmt := domain.PluginUsesInferenceOnManagement(cur.PluginKey) || domain.PluginUsesInferenceOnManagement(spec.PluginKey)
 			var missingFields []string
 			if cur.InferenceSecretID.Valid && in.InferenceAPIKey == nil && (infDestChanged || (newAPIUsesInfOnMgmt && mgmtDestChanged)) {
@@ -935,7 +929,6 @@ func (s *ModelGatewayService) UpdateProvider(ctx context.Context, id string, in 
 			}
 		}
 		if pluginKeyChanged || backendChanged {
-			// 旧后端的 continuation 绑定不可随连接迁移到新后端，显式终止使其返回 CONTINUATION_EXPIRED。
 			ended, err := q.DeleteModelContinuationBindingsForProvider(ctx, sqlc.DeleteModelContinuationBindingsForProviderParams{
 				TenantID: tenantID, ProviderID: id,
 			})
@@ -1166,8 +1159,6 @@ func externalURLBoundDest(field, raw string) (string, error) {
 	return k, nil
 }
 
-// externalInferenceBoundDest 计算外部连接器推理凭据的持久绑定目标集合。
-// 对 New API 等会在令牌识别时将推理密钥发往管理端点的连接器，显式合并绑定推理与管理两个授权目标。
 func externalInferenceBoundDest(pluginKey, infURL, mgmtURL string) (string, error) {
 	infDest, err := externalURLBoundDest("inference_base_url", infURL)
 	if err != nil {
@@ -1196,8 +1187,6 @@ func sameNativeWireEndpoint(oldEff, newEff domain.ResolvedProviderURL, proto str
 	return oldOK && newOK && oldScheme == newScheme && oldHost == newHost && oldPath == newPath
 }
 
-// 逐协议比对 scheme/host/port/path 及目录与外部范围；允许同源同前缀新增原本缺失的兄弟协议，
-// 以及将旧式单地址（upstream_base_url）无损迁移为等效的按协议地址（最终推理与目录端点完全不变）。
 func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayProviderSpec) bool {
 	if spec.InferenceBaseURL != cur.InferenceBaseUrl || spec.ExternalScopeRef != cur.ExternalScopeRef {
 		return true
@@ -1233,13 +1222,11 @@ func providerBackendChanged(cur sqlc.ModelGatewayProvider, spec domain.GatewayPr
 		if allowSameOriginAddition(oldEff.Raw, newEff.Raw) {
 			continue
 		}
-		// 从旧式单地址迁移到按协议地址时，仅禁用未勾选/不支持的协议（newEff 为空）不会将凭据发往新目标。
 		if isLegacyToPerProtocolMigration && newEff.Raw == "" {
 			continue
 		}
 		return true
 	}
-	// models_url 携带鉴权凭据，须按规范化有效目录端点比对，避免改址泄露或等价清空误删账户。
 	if spec.ModelsURL != cur.ModelsUrl || isLegacyToPerProtocolMigration {
 		oldScheme, oldHost, oldPath, oldOK := domain.EffectiveProviderCatalogURL(curSet, cur.BaseApi)
 		newScheme, newHost, newPath, newOK := domain.EffectiveProviderCatalogURL(newSet, spec.BaseAPI)

@@ -46,7 +46,6 @@ func TestWakeOnAccess(t *testing.T) {
 		t.Fatalf("unauthorized access must not wake the instance: %s", s)
 	}
 
-	// 普通实例 Gateway 被动访问与 :connect?wake=false 不得自动唤醒休眠实例（防客户端后台重连幽灵唤醒）。
 	resp, body := gwRequest(t, gw, http.MethodGet, host, "/", owner)
 	if resp.StatusCode != http.StatusConflict || errCode(body) != "INSTANCE_UNAVAILABLE" || errDetails(body)["state"] != "hibernated" {
 		t.Fatalf("passive instance gateway access on hibernated: %d %v", resp.StatusCode, body)
@@ -57,7 +56,6 @@ func TestWakeOnAccess(t *testing.T) {
 		t.Fatalf("passive access must leave the instance hibernated without waking: state=%s wakes=%d", s, wakes())
 	}
 
-	// 端口预览入口（用户显式打开预览链接）保持自动唤醒，并发访问只唤醒一次。
 	var wg sync.WaitGroup
 	codes := make([]string, 8)
 	for i := range codes {

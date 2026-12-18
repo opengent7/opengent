@@ -134,7 +134,6 @@ export function usagePresetRange(
     const from = `${String(today.year).padStart(4, "0")}-${String(today.month).padStart(2, "0")}-01`;
     return { from, to: today.iso };
   }
-  // last_month
   const firstOfThisMonth = new Date(Date.UTC(today.year, today.month - 1, 1));
   const lastOfPrevMonth = new Date(firstOfThisMonth.getTime() - 86_400_000);
   const firstOfPrevMonth = new Date(

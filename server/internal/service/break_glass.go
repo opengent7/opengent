@@ -416,7 +416,6 @@ func (s *BreakGlassService) Revoke(ctx context.Context, grantID string) (BreakGl
 	return view, nil
 }
 
-// 成员离职/禁用/降权时批量吊销其待审批或生效中的受控访问授权（离职/禁用时一并吊销其作为实例所有者发出的 share，但保留管理员对其名下实例的 break_glass），使后台会话回收器立即终止已打开的会话。
 func revokeBreakGlassGrantsFor(
 	ctx context.Context, q *sqlc.Queries,
 	tenantID, projectID, userID, kindOnly string, keepProjectAdmins map[string]bool,
@@ -492,8 +491,6 @@ func sortedUniqueUsers(ids ...string) []string {
 func (s *BreakGlassService) validateConnectGrant(ctx context.Context, q *sqlc.Queries, tenantID, grantID string, p authz.Principal, now time.Time, lockHint *connectLockHint) (sqlc.BreakGlassGrant, sqlc.AgentInstance, error) {
 	lockForCommit := lockHint != nil
 	if lockForCommit {
-		// 严格与成员禁用（member.go）、移出项目（project.go）、创建分享（instance_share.go）保持一致的全局锁序：
-		// memberships（按 user_id 升序）→ project_members（按 user_id 升序）→ break_glass_grants，杜绝 AB-BA 死锁。
 		if lockHint.kind == domain.GrantKindShare {
 			users := sortedUniqueUsers(p.UserID, lockHint.ownerID)
 			for _, uid := range users {
@@ -640,8 +637,6 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		return nil, errs.Wrap(errs.CodeInstanceUnavailable, "the instance could not issue a read-only pairing credential", err).
 			WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
 	}
-	// 签发凭据后在事务内锁定授权并复核双方成员身份与所有权；若校验或审计失败，仅在 Runtime 侧补偿吊销已发会话，
-	// 绝不对可能仍为 active 的授权写入终态 sessions_revoked=true，避免破坏后续到期回收。
 	recheckErr := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		hint := &connectLockHint{kind: g.Kind, ownerID: inst.OwnerID, projectID: inst.ProjectID}
 		if _, _, verr := s.validateConnectGrant(ctx, q, sc.TenantID, grantID, p, s.clock.Now(), hint); verr != nil {
@@ -739,7 +734,6 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// 实例未运行时无需远端吊销（停止的 Runtime 不可达，下次连接重验授权）；失败则留待下轮回收重试。
 func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
 	if s.runtime != nil && inst.State == string(domain.StateRunning) {
 		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
@@ -819,7 +813,6 @@ func enrichBreakGlassView(ctx context.Context, q *sqlc.Queries, tenantID string,
 	return views[0]
 }
 
-// 补充实例名、项目名与申请人信息，供独立审批页在无租户成员列表权限时展示可读身份（查不到时不阻断主流程）。
 func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string, views []BreakGlassGrantView) {
 	if len(views) == 0 {
 		return

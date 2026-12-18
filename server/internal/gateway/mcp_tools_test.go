@@ -107,7 +107,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 
 	srv, instClient, cpClient := startTestMCPCredentialServer(t, proxy, ca)
 
-	// 1. Control-plane :test discovers tools over Streamable HTTP.
 	probeBody := bytes.NewBufferString(`{"tenant_id":"tnt_1","mcp_server_id":"mcp_1"}`)
 	resp, err := cpClient.Post(srv.URL+MCPProxyTestPath, "application/json", probeBody)
 	if err != nil {
@@ -122,7 +121,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("unexpected Streamable HTTP tools discovery result: %+v", probeRes)
 	}
 
-	// 2. Control-plane :test on builtin websearch returns web_search tool.
 	resp, err = cpClient.Post(srv.URL+MCPProxyTestPath, "application/json", bytes.NewBufferString(`{"tenant_id":"tnt_1","mcp_server_id":"mcp_builtin"}`))
 	if err != nil {
 		t.Fatalf("builtin probe failed: %v", err)
@@ -138,7 +136,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 
 	mcpID := ids.New(ids.MCPServer)
 
-	// 3. Instance tools/list (JSON) has disabled tool filtered out.
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +146,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("expected delete_issue filtered out of JSON tools/list: %s", rawList)
 	}
 
-	// 4. Instance tools/list (SSE) has disabled tool filtered out.
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID+"?sse=1", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +156,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("expected delete_issue filtered out of SSE tools/list: %s", rawSSE)
 	}
 
-	// 5. Instance tools/call for disabled tool is blocked locally with JSON-RPC -32602 (never hits upstream).
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"delete_issue","arguments":{}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +169,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("disabled tool call must not reach upstream, got %d calls", upstreamCallCount.Load())
 	}
 
-	// 6. Instance tools/call for allowed tool succeeds and reaches upstream.
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"list_issues","arguments":{}}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +179,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("expected allowed tool call to reach upstream, got body=%s calls=%d", rawAllowed, upstreamCallCount.Load())
 	}
 
-	// 7. Gzipped JSON tools/list response is decompressed and disabled tool is stripped.
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID+"?gzip=1", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":11,"method":"tools/list","params":{}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +189,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("expected gzip JSON tools/list filtered cleanly, status=%d body=%s", resp.StatusCode, rawGz)
 	}
 
-	// 8. Case-folded / duplicate JSON-RPC keys fail closed with -32700 without touching upstream.
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"delete_issue","NAME":"list_issues"}}`))
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +199,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("expected -32700 fail-closed for case-folded keys, body=%s calls=%d", rawFold, upstreamCallCount.Load())
 	}
 
-	// 9. Oversized (>1 MiB) request body fails closed with 413 without touching upstream.
 	oversized := `{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"delete_issue","pad":"` + strings.Repeat("a", mcpCallPeekMaxBytes+64) + `"}}`
 	resp, err = instClient.Post(srv.URL+"/mcp/"+mcpID, "application/json", strings.NewReader(oversized))
 	if err != nil {
@@ -218,7 +209,6 @@ func TestMCPToolsDiscoveryAndDisabledToolsEnforcement(t *testing.T) {
 		t.Fatalf("expected 413 fail-closed on oversized body, status=%d calls=%d", resp.StatusCode, upstreamCallCount.Load())
 	}
 
-	// 10. Multi-line WHATWG SSE data: event framing filters disabled tools cleanly.
 	multiLineSSE := "event: message\r\n" +
 		"data: {\"jsonrpc\":\"2.0\",\"id\":1,\r\n" +
 		"data: \"result\":{\"tools\":[{\"name\":\"delete_issue\"},{\"name\":\"list_issues\"}]}}\r\n\r\n"

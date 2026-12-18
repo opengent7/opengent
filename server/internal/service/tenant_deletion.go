@@ -210,7 +210,6 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 			}
 		}
 	}
-	// 审计在删除前写入（删除后 audit_logs.tenant_id 置空），参数保留租户的标识以便追溯。
 	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := s.audit.Record(ctx, q, audit.Entry{
 			TenantID: t.ID, ActorType: audit.ActorSystem, ActorID: "system",

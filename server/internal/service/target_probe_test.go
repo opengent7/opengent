@@ -49,7 +49,6 @@ func TestTargetProbeSlotConcurrencyAndRateLimit(t *testing.T) {
 		}
 		releases = append(releases, rel)
 	}
-	// 5th concurrent probe is rejected without consuming a rate-limit token.
 	if _, err := svc.acquireProbeSlot(ctx, "tnt_a"); err == nil {
 		t.Fatal("expected concurrency limit error on 5th concurrent probe")
 	} else {
@@ -61,7 +60,6 @@ func TestTargetProbeSlotConcurrencyAndRateLimit(t *testing.T) {
 	for _, rel := range releases {
 		rel()
 	}
-	// 5th probe in the minute window still succeeds; 6th hits the per-minute limit.
 	rel5, err := svc.acquireProbeSlot(ctx, "tnt_a")
 	if err != nil {
 		t.Fatalf("expected 5th minute probe to succeed after releasing slots: %v", err)
@@ -70,7 +68,6 @@ func TestTargetProbeSlotConcurrencyAndRateLimit(t *testing.T) {
 	if _, err := svc.acquireProbeSlot(ctx, "tnt_a"); err == nil {
 		t.Fatal("expected minute rate limit error after 5 probes")
 	}
-	// Another tenant is unaffected.
 	relB, err := svc.acquireProbeSlot(ctx, "tnt_b")
 	if err != nil {
 		t.Fatalf("tenant B should have independent quota: %v", err)
@@ -80,7 +77,6 @@ func TestTargetProbeSlotConcurrencyAndRateLimit(t *testing.T) {
 
 func TestTargetProbeSlotConcurrentFirstAccessRace(t *testing.T) {
 	clk := clocktest.New(time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC))
-	// Test both NewTargetService and zero-value TargetService with concurrent first calls under -race.
 	for _, svc := range []*TargetService{
 		NewTargetService(nil, nil, clk, InstallInfo{}, nil),
 		{clock: clk},
@@ -107,7 +103,6 @@ func TestTargetProbeSlotConcurrentFirstAccessRace(t *testing.T) {
 			}()
 		}
 		close(start)
-		// Wait briefly for all workers to attempt acquisition while slots are held.
 		deadline := time.Now().Add(2 * time.Second)
 		for int(acquired.Load()+rejected.Load()) < workers && time.Now().Before(deadline) {
 			time.Sleep(2 * time.Millisecond)
@@ -141,7 +136,6 @@ func TestRunSandboxProbeReleasesSlotOnPanic(t *testing.T) {
 			_, _ = svc.runSandboxProbe(context.Background(), "tnt_panic", sqlc.TargetSandboxConfig{Driver: "e2b"}, "key")
 		}()
 	}
-	// If slots leaked on panic, acquiring targetProbeMaxConcurrent slots would fail.
 	var rels []func()
 	for i := range targetProbeMaxConcurrent {
 		rel, err := svc.acquireProbeSlot(context.Background(), "tnt_panic")

@@ -162,7 +162,6 @@ export function McpPasteManyDialog({
     }
     return init;
   });
-  // 等既有 MCP 列表异步加载完毕后，自动取消勾选与现有条目重名的默认预选项。
   const existingKey = [...existingNames].sort().join("\0");
   const [prevExistingKey, setPrevExistingKey] = useState(existingKey);
   if (existingKey !== prevExistingKey) {

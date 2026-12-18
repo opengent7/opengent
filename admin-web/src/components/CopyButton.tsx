@@ -10,9 +10,7 @@ type CopyButtonProps = {
   value: string;
   label?: string;
   showLabel?: boolean;
-  /** 覆盖按钮文案（默认展示 common:actions.copy / actions.copied）。 */
   textLabel?: string;
-  /** 复制成功时弹出提示（默认仅切换对勾图标）。 */
   successToast?: string;
   variant?: "ghost" | "outline" | "secondary";
   size?: "xs" | "sm" | "icon-xs" | "icon-sm";

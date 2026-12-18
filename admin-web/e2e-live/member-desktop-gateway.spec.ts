@@ -44,8 +44,6 @@ import {
 
 /* eslint-disable no-await-in-loop -- Polling steps depend on the preceding UI state. */
 
-// Opt-in live spec (E2E_DESKTOP_APP + E2E_STATE_FILE + E2E_MODEL_PROVIDERS).
-// Run on Linux/disposable container under xvfb-run + D-Bus — registers opengent:// handlers.
 const appPath = process.env.E2E_DESKTOP_APP;
 const statePath = process.env.E2E_STATE_FILE ?? process.env.OPENGENT_E2E_STATE;
 test.skip(!statePath, "E2E_STATE_FILE is not set");
@@ -169,14 +167,13 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     expect(content, `${entry} must handle x-scheme-handler/opengent`).toMatch(
       /^MimeType=.*x-scheme-handler\/opengent;/m,
     );
-    // Prefer gio open: xdg-open without a desktop session fails on quoted Exec paths.
+    // external: xdg-open without a desktop session fails on quoted Exec paths; prefer gio open.
     const opener = (await run("sh", ["-c", "command -v gio"], { env }).catch(() => undefined))
       ? ["gio", "open"]
       : ["xdg-open"];
     try {
       await run(opener[0]!, [...opener.slice(1), callback], { env, timeout: 60_000 });
     } catch (error) {
-      // The message would quote the one-time code; report only the exit status.
       const code = (error as { code?: unknown }).code;
       throw new Error(`${opener.join(" ")} failed (exit ${String(code)}; URL omitted)`, {
         cause: error,
@@ -396,7 +393,6 @@ test.describe("packaged desktop in platform mode with the model gateway", () => 
     const { window } = desktop;
     const row = instanceRow(window, instanceID);
     await api.action(instanceID, "hibernate");
-    // Reconnect may auto-wake immediately; record observed phases instead of requiring transient labels.
     const phases = new Set<string>();
     await expect
       .poll(

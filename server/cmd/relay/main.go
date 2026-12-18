@@ -70,7 +70,6 @@ func usage() {
 	os.Exit(2)
 }
 
-// 已有私钥时直接复用以保持连接器固定的 SPKI 指纹不变；指纹输出到 stderr 供签发时核对。
 func runInit(name, keyFile, csrFile string, stdout, stderr io.Writer) error {
 	res, err := initRelay(name, keyFile)
 	if err != nil {

@@ -173,8 +173,7 @@ func TestModelGatewayRealContinuation(t *testing.T) {
 	type opts struct {
 		input, previous string
 		stream          bool
-		// Closes stream on response.completed, matching Codex.
-		hangUp bool
+		hangUp          bool
 	}
 	body := func(o opts) string {
 		v := map[string]any{"model": slug, "store": true, "max_output_tokens": 1024, "input": o.input}

@@ -16,7 +16,6 @@ const (
 	RuntimeManifestSourceManifest    = "manifest"
 	RuntimeManifestSourceBootstrap   = "bootstrap"
 
-	// D-144 M2: Four-state verification coverage & required-gate identifiers.
 	RuntimeGateSelfCheck = "selfcheck"
 	RuntimeGateB         = "gate_b"
 
@@ -31,8 +30,6 @@ var (
 	ErrInvalidRuntimePromotionRequires = errors.New("promotion_requires must be a non-empty subset of [selfcheck, gate_b]")
 )
 
-// RuntimeVerificationCoverage records independent four-state verdicts for Gate A (selfcheck)
-// and Gate B (deterministic replay scenario) per D-144.
 type RuntimeVerificationCoverage struct {
 	SelfCheck string `json:"selfcheck"`
 	GateB     string `json:"gate_b"`
@@ -58,10 +55,6 @@ func NormalizePromotionRequires(in []string) ([]string, error) {
 	return out, nil
 }
 
-// EvaluateRuntimePromotionGates is the SINGLE unified required-gate evaluator (D-144)
-// shared by auto-promotion, manual default selection, and runtime rollout creation.
-// Historical D-070 reports without an explicit coverage object map legacyStatus=="passed"
-// to {selfcheck: passed, gate_b: not_run}. Neither not_run nor blocked ever satisfies a gate.
 func EvaluateRuntimePromotionGates(coverage *RuntimeVerificationCoverage, legacyStatus string, required []string) (bool, string) {
 	if len(required) == 0 {
 		required = DefaultPromotionRequires()
@@ -97,9 +90,6 @@ func EvaluateRuntimePromotionGates(coverage *RuntimeVerificationCoverage, legacy
 	return true, ""
 }
 
-// RuntimeRegistrationSettings 控制新登记 Runtime 版本的自动验证与默认版本晋升策略（D-131 / D-144）。
-// AutoPromote 默认保持 manual；M2 K8s + Docker 连续 5 次验收通过后 PromotionRequires 默认切换为 ["selfcheck", "gate_b"]，
-// 仍支持显式配置为 ["selfcheck"] 兼容历史 D-070 报告或未内置 og-gate-b-step 的旧镜像。
 type RuntimeRegistrationSettings struct {
 	AutoVerifyOnRegister bool     `json:"auto_verify_on_register"`
 	AutoPromote          string   `json:"auto_promote"`

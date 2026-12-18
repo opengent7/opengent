@@ -135,7 +135,6 @@ func TestManagerEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// 1. Install & inspect (tenant A)
 	desc, err := mgr.InstallAndInspect(ctx, Target{TenantID: "ten_a", Spec: spec})
 	if err != nil {
 		t.Fatalf("InstallAndInspect: %v", err)
@@ -153,7 +152,6 @@ func TestManagerEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected methods/options: %+v / %+v", desc.AuthMethods, desc.PluginOptionsSchema)
 	}
 
-	// 2. Inspect with free_only=true filters models without mutating other calls
 	filtered, err := mgr.Inspect(ctx, Target{TenantID: "ten_a", Spec: spec, ExpectedDigest: desc.Package.PackageDigest, Options: map[string]bool{"free_only": true}}, nil)
 	if err != nil {
 		t.Fatalf("Inspect filtered: %v", err)
@@ -162,12 +160,10 @@ func TestManagerEndToEnd(t *testing.T) {
 		t.Fatalf("expected only fixture-free, got %+v", filtered.DiscoveredModels)
 	}
 
-	// 2b. Digest mismatch must refuse to start (P0-2 regression)
 	if _, derr := mgr.Inspect(ctx, Target{TenantID: "ten_c", Spec: spec, ExpectedDigest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}, nil); derr == nil {
 		t.Fatalf("expected digest mismatch error")
 	}
 
-	// 3. OAuth authorize + cross-tenant hijack defense + callback (P0-1 regression)
 	started, err := mgr.StartOAuth(ctx, Target{TenantID: "ten_a", Spec: spec}, 1, nil)
 	if err != nil || !started.OK || started.DeviceCode != "ABCD-1234" || started.Method != "code" {
 		t.Fatalf("StartOAuth unexpected: %+v, err=%v", started, err)
@@ -176,14 +172,11 @@ func TestManagerEndToEnd(t *testing.T) {
 	if err != nil || hijack.OK {
 		t.Fatalf("cross-tenant FinishOAuth must fail without erroring, got %+v err=%v", hijack, err)
 	}
-	// Legitimate tenant A must STILL be able to finish its session (wrong tenant must not delete it!).
 	finished, err := mgr.FinishOAuth(ctx, "ten_a", spec, started.SessionID, "ok-code")
 	if err != nil || !finished.OK || finished.AccountID != "alice@example.com" {
 		t.Fatalf("FinishOAuth unexpected: %+v, err=%v", finished, err)
 	}
 
-	// 4. Fetch triggers automatic token refresh (expires is within 5min lead!) + SSE streaming
-	// Verify OnAuthSaved fires exactly ONCE (head clears store.updatedAuth so terminal result frame never duplicates the write).
 	refreshedCh := make(chan json.RawMessage, 4)
 	res, err := mgr.Fetch(ctx, FetchRequest{
 		TenantID:       "ten_a",
@@ -230,7 +223,6 @@ func TestManagerEndToEnd(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 
-	// 5. SSRF protection blocks cloud metadata & IPv4-mapped IPv6 / NAT64 / RFC 8215 / 6to4 endpoints
 	for _, blockedURL := range []string{
 		"http://169.254.169.254/latest/meta-data/",
 		"http://[::ffff:169.254.169.254]/latest/meta-data/",
@@ -256,7 +248,6 @@ func TestManagerEndToEnd(t *testing.T) {
 }
 
 func TestHoistedDepModulesDirAndNodeRuntime(t *testing.T) {
-	// Verify inspectInstalledDir exposes <slot>/node_modules as ModulesDir so bwrap mounts hoisted dependencies read-only.
 	slotDir := t.TempDir()
 	nmDir := filepath.Join(slotDir, "node_modules")
 	depDir := filepath.Join(nmDir, "fixture-hoisted-dep")
@@ -317,7 +308,6 @@ export async function HoistedPlugin() {
 		t.Fatalf("ModulesDir = %q, want %q", inspected.ModulesDir, wantModules)
 	}
 
-	// Also exercise Node runtime directly over the Unix domain socket egress proxy when node is installed.
 	if _, err := ResolveRuntime("node"); err != nil {
 		t.Skipf("node not available: %v", err)
 	}

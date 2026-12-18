@@ -27,9 +27,7 @@ function readStored(): ThemePreference {
 function persist(pref: ThemePreference): void {
   try {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(pref));
-  } catch {
-    // 存储不可用时只在本次会话中生效。
-  }
+  } catch {}
 }
 
 export const useThemeStore = create<ThemeState>((set, get) => ({

@@ -19,20 +19,16 @@ import (
 )
 
 type ModelsRequest struct {
-	ModelProviders []adapter.ModelProvider `json:"model_providers"`
-	// 需重启时仍立即清空被移除协议或被禁用驱动的 T3 列表（环境不变、仍报 restart_required）；旧版忽略。
-	ApplyRemovals bool `json:"apply_removals,omitempty"`
-	// 随热同步透传最新租户 Provider 策略，确保运行中实例禁用/启用驱动时能及时触发重启与模型裁剪（D-131）。
-	DriverPolicyEnforced   bool                   `json:"driver_policy_enforced,omitempty"`
-	DriverPolicies         []adapter.DriverPolicy `json:"driver_policies,omitempty"`
-	PersonalLoginPolicySet bool                   `json:"personal_login_policy_set,omitempty"`
-	PersonalLoginDrivers   []string               `json:"personal_login_drivers,omitempty"`
-	// 为 true 时在条目级热生效模式下增量安装新增 ACP Agent 并热更新 settings.json（plan §6.6 步骤 10）。
-	ACPAgentsSet bool               `json:"acp_agents_set,omitempty"`
-	ACPAgents    []adapter.ACPAgent `json:"acp_agents,omitempty"`
+	ModelProviders         []adapter.ModelProvider `json:"model_providers"`
+	ApplyRemovals          bool                    `json:"apply_removals,omitempty"`
+	DriverPolicyEnforced   bool                    `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies         []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
+	PersonalLoginPolicySet bool                    `json:"personal_login_policy_set,omitempty"`
+	PersonalLoginDrivers   []string                `json:"personal_login_drivers,omitempty"`
+	ACPAgentsSet           bool                    `json:"acp_agents_set,omitempty"`
+	ACPAgents              []adapter.ACPAgent      `json:"acp_agents,omitempty"`
 }
 
-// T3 每回合显式传所选模型，默认模型环境变量运行中不热更新（不触发重启）。
 var defaultModelEnv = []string{"ANTHROPIC_MODEL", qwencode.EnvModel}
 
 func (a *Agent) processEnv(env map[string]string, substituted bool) {
@@ -95,7 +91,6 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	if personalShrank {
-		// 平台或租户收紧 D-129 个人登录白名单属于安全收紧：立即更新 og-init 白名单并清理磁盘凭据（D-131 B1）。
 		syncResp, err := a.cfg.Init.Do(r.Context(), oginit.Request{
 			Op:                   oginit.OpSyncPersonalLogin,
 			PersonalLoginDrivers: nextPersonal,
@@ -151,9 +146,6 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 				toInstallACP = append(toInstallACP, ag)
 			}
 		}
-		// Pre-expand with the requested ACP set BEFORE calling installACPAgents so if a restart is
-		// already required (e.g. ManagedPolicy digest change or personalShrank), we skip holding
-		// applyMu for a wasted live install that the upcoming restart will perform cleanly anyway.
 		next.ACPAgents = nextOrigACP
 	}
 	ex, err := Expand(next)
@@ -217,7 +209,6 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	if req.ACPAgentsSet && next.EntryModelEnv {
 		acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
 	}
-	// Construct the updated capability baseline BEFORE mutating .codex/config.toml on disk.
 	var (
 		nextBaseline *capabilityBaseline
 		rawBaseline  json.RawMessage
@@ -266,8 +257,6 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		CapabilityBaseline: rawBaseline,
 	}); err != nil {
 		if updatedPlan != nil {
-			// Roll back .codex/config.toml using a bounded non-cancelled context so request
-			// timeout/cancellation cannot leave disk out of sync with in-memory appliedPlan.
 			if prevRaw, rerr := json.Marshal(a.appliedPlan); rerr == nil {
 				rbCtx, rbCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 				defer rbCancel()
@@ -283,7 +272,6 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeErrorWithSync(http.StatusUnprocessableEntity, err, false)
 		return
 	}
-	// 进程环境保持 T3 实际值不变（Codex 供应商配置已热同步至 config.toml），同步刷新内存与 og-init 基线。
 	if updatedPlan != nil {
 		a.appliedPlan = *updatedPlan
 	}
@@ -296,7 +284,6 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, SyncResult{ScrubbedSubscriptions: scrubbedSubscriptions, ACPAgents: acpStatuses})
 }
 
-// 须持 applyMu：展开时暂留旧驱动与被移除协议以检验其余环境不变，再清空被移除协议或被禁用驱动的 customModels。
 func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelProvider, substituted, policyEnforced bool, policies []adapter.DriverPolicy) (bool, error) {
 	byGateway := make(map[string]adapter.ModelProvider, len(providers))
 	for _, p := range providers {

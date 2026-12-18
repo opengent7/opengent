@@ -58,7 +58,6 @@ export function buildCancellable(status: BuildStatus): boolean {
 const BUILD_PAGE_SIZE = 20;
 const POLL_MS = 3000;
 
-/** build key 不挂在 detail 之下，因为构建详情页仅知 buildId；取消构建需同时失效 build 与所属镜像的 builds。 */
 export const customImageKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "custom-images"] as const,
   lists: (tenant: string) => [...customImageKeys.all(tenant), "list"] as const,
@@ -80,7 +79,6 @@ export const customImageKeys = {
   recentBuilds: (tenant: string, id: string) =>
     [...customImageKeys.builds(tenant, id), "recent"] as const,
   policy: (tenant: string) => [...customImageKeys.all(tenant), "policy"] as const,
-  /** 挂在租户镜像 key 下，以便项目默认或租户默认变更时一并失效。 */
   projectImages: (tenant: string, project: string) =>
     [...customImageKeys.all(tenant), "project-images", project] as const,
   instances: (tenant: string, id: string) =>
@@ -166,7 +164,6 @@ export const allRuntimesQuery = (tenant: string) =>
     staleTime: 60_000,
   });
 
-/** 读取扫描报告会写审计，故 staleTime: Infinity，仅在构建 updated_at 变化时重读。 */
 export const scanQuery = (tenant: string, buildId: string, version: string) =>
   queryOptions({
     queryKey: [...customImageKeys.scan(tenant, buildId), version],
@@ -230,7 +227,6 @@ export function usesImage(inst: Instance, id: string): boolean {
   return inst.custom_image_id === id || pendingImageId(inst) === id;
 }
 
-/** 待生效的镜像变更：undefined 无变更；null 下次启动换回平台标准镜像；string 为目标自定义镜像 ID。 */
 export function pendingImageId(inst: Instance): string | null | undefined {
   if (!inst.pending_image) return undefined;
   return inst.pending_image.custom_image_id ?? null;

@@ -32,7 +32,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
 
-	// Enable external connector plugins cliproxyapi & litellm for tenant A.
 	pl := c.do(http.MethodGet, "/model-gateway/plugins", nil, bearer(w.adminA), h)
 	expect(t, pl, http.StatusOK, "")
 	for _, raw := range pl.body["items"].([]any) {
@@ -43,7 +42,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		}
 	}
 
-	// 1. Native provider with chat + responses + anthropic URLs and an active account.
 	r := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key":         "opengent",
 		"name":               "cascade-native",
@@ -59,7 +57,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	pNative := r.str("id")
 
-	// 2. External connector starting as cliproxyapi.
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key":         "cliproxyapi",
 		"name":               "cascade-ext",
@@ -69,7 +66,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	pExt := r.str("id")
 
-	// Add catalog entries on both providers.
 	r = c.do(http.MethodPost, "/model-gateway/providers/"+pNative+"/models", map[string]any{
 		"backend_model": "gpt-old",
 		"model_slug":    "gpt-old",
@@ -95,7 +91,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	mExtID := r.str("id")
 
-	// Create and publish route group G1 using both pNative (responses) and pExt (chat), plus decision_model.
 	r = c.do(http.MethodPost, "/model-route-groups", map[string]any{
 		"name":       "Cascade G1",
 		"model_slug": "slug-v1",
@@ -120,7 +115,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("expected published G1, got %v", r.body)
 	}
 
-	// Scenario A: Edit catalog backend_model & protocols (remove "responses", leaving "chat") -> auto-updates & republishes G1!
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+pNative+"/models/"+mNativeID, map[string]any{
 		"backend_model": "gpt-new",
 		"protocols":     []string{"chat"},
@@ -142,7 +136,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("expected member 0 remapped to gpt-new/chat, got %v", m0)
 	}
 
-	// Edit decider catalog backend_model -> auto-updates content_routing.decision_model on G1.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pNative+"/models/"+mDeciderID, map[string]any{
 		"backend_model": "decider-new",
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -154,7 +147,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("expected decision_model updated to decider-new, got %v", dm)
 	}
 
-	// Edit external catalog backend_model + backend_route_ref -> auto-updates G1 member 1.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pExt+"/models/"+mExtID, map[string]any{
 		"backend_model":     "ext-new",
 		"backend_route_ref": "grp-b",
@@ -167,8 +159,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	}
 	revBeforePluginSwitch := g1Get.str("published_revision_id")
 
-	// Scenario B: Switch external connector plugin_key cliproxyapi -> litellm -> D-150 requires re-keying inference_api_key;
-	// once re-keyed, auto-republishes G1 with plugin_key="litellm" in revision snapshot!
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pExt, map[string]any{
 		"plugin_key": "litellm",
 	}, bearer(w.adminA), h), http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
@@ -193,7 +183,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("expected published snapshot member 1 plugin_key=litellm, got %v", revM1)
 	}
 
-	// Scenario C: Switch native provider upstream_provider and clear chat_base_url (after allowing anthropic on catalog) -> auto-remaps member 0 to anthropic!
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pNative+"/models/"+mNativeID, map[string]any{
 		"protocols": []string{"chat", "anthropic"},
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -214,7 +203,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("expected member 0 protocol remapped to anthropic after clearing chat_base_url, got %v", m0)
 	}
 
-	// Scenario D: Disable both catalog entries -> G1 automatically transitions to disabled (preserving draft members).
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pNative+"/models/"+mNativeID, map[string]any{"enabled": false}, bearer(w.adminA), h), http.StatusOK, "")
 	g1Get = c.do(http.MethodGet, "/model-route-groups/"+g1, nil, bearer(w.adminA), h)
 	expect(t, g1Get, http.StatusOK, "")
@@ -231,7 +219,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("G1 should auto-disable when last enabled member's catalog is disabled, got %v", g1Get.body["status"])
 	}
 
-	// Re-enable catalog entries and re-enable/publish G1 for policy & virtual key tests, plus create G2.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pNative+"/models/"+mNativeID, map[string]any{"enabled": true}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pExt+"/models/"+mExtID, map[string]any{"enabled": true}, bearer(w.adminA), h), http.StatusOK, "")
 	g1Get = c.do(http.MethodGet, "/model-route-groups/"+g1, nil, bearer(w.adminA), h)
@@ -257,7 +244,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	g2 := r.str("id")
 
-	// Enable virtual keys for tenant A and create two virtual keys + three policies.
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":                      "standard",
 		"allow_member_capabilities":              true,
@@ -306,7 +292,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, polMultiGroupRes, http.StatusCreated, "")
 	polMultiGroup := polMultiGroupRes.str("id")
 
-	// Scenario E: Rename G1 model_slug slug-v1 -> slug-v2 -> exact matches updated in policies and virtual keys (prefix wildcard untouched)!
 	g1Get = c.do(http.MethodGet, "/model-route-groups/"+g1, nil, bearer(w.adminA), h)
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+g1, map[string]any{
 		"model_slug":       "slug-v2",
@@ -333,8 +318,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("vkSingle model_patterns expected [slug-v2], got %v", got)
 	}
 
-	// Scenario F: Delete published route group G1 directly (204) -> polSingleGroup auto-disabled (fail-closed!),
-	// polMultiGroup pruned to [g2] & stays enabled, vkMulti pruned to [g2], vkSingle keeps [g1] (fail-closed, never widened to [])!
 	expect(t, c.do(http.MethodDelete, "/model-route-groups/"+g1, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 
 	pol1Get = c.do(http.MethodGet, "/model-gateway/policies/"+polSingleGroup, nil, bearer(w.adminA), h)
@@ -369,7 +352,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("vkSingle must stay fail-closed with [%s] (never widened to []), got %v", g1, got)
 	}
 
-	// Scenario G: Delete provider pExt -> polMultiGroup has prefer_provider_ids=[pExt] as its only action -> pruned & auto-disabled!
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pExt, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	pol2Get = c.do(http.MethodGet, "/model-gateway/policies/"+polMultiGroup, nil, bearer(w.adminA), h)
 	expect(t, pol2Get, http.StatusOK, "")
@@ -380,7 +362,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("polMultiGroup prefer_provider_ids expected empty, got %v", got)
 	}
 
-	// Scenario H: Account disable / delete / create automatically reconciles Auto-Groups!
 	r = c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 		"plugin_key":        "opengent",
 		"name":              "auto-acc-provider",
@@ -392,11 +373,9 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	pAuto := r.str("id")
 
-	// Without accounts, auto-group for auto-model-x does not exist yet.
 	if findRouteGroupBySlug(t, c, w.adminA, h, "auto-model-x") != nil {
 		t.Fatal("auto-group should not exist before an active account is added")
 	}
-	// Adding an account triggers Auto-Groups reconciliation automatically!
 	accRes := c.do(http.MethodPost, "/model-gateway/providers/"+pAuto+"/accounts", map[string]any{
 		"account_label": "auto-k1",
 		"auth_kind":     "api_key",
@@ -409,7 +388,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	if autoGrp == nil || autoGrp["status"] != "published" {
 		t.Fatalf("adding an account must auto-create & publish auto-group, got %v", autoGrp)
 	}
-	// Disabling the sole account auto-disables the auto-group!
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pAuto+"/accounts/"+accID, map[string]any{
 		"status": "disabled",
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -417,7 +395,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	if autoGrp == nil || autoGrp["status"] != "disabled" {
 		t.Fatalf("disabling last account must auto-disable auto-group, got %v", autoGrp)
 	}
-	// Re-enabling then deleting the sole account auto-disables it again!
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pAuto+"/accounts/"+accID, map[string]any{
 		"status": "active",
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -431,7 +408,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 		t.Fatalf("deleting last account must auto-disable auto-group, got %v", autoGrp)
 	}
 
-	// Scenario I: Uninstalling a Magpie provider plugin cascades deletion of referencing providers, route group members, and policies!
 	pluginID := ids.New(ids.ProviderPlugin)
 	pluginProvID := ids.New(ids.ModelGatewayProvider)
 	cfgBytes, _ := json.Marshal(domain.UpstreamCloudConfig{
@@ -492,7 +468,6 @@ func TestModelGatewayCascadeAndFullEditability(t *testing.T) {
 	expect(t, polPluginRes, http.StatusCreated, "")
 	polPluginID := polPluginRes.str("id")
 
-	// Uninstalling the plugin must succeed with 204 (not 412 plugin_in_use) and cascade-delete pluginProvID & disable polPluginID!
 	expect(t, c.do(http.MethodDelete, "/model-gateway/provider-plugins/"+pluginID, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	expect(t, c.do(http.MethodGet, "/model-gateway/providers/"+pluginProvID, nil, bearer(w.adminA), h), http.StatusNotFound, "NOT_FOUND")
 	polPluginGet := c.do(http.MethodGet, "/model-gateway/policies/"+polPluginID, nil, bearer(w.adminA), h)
@@ -529,9 +504,6 @@ func findRouteGroupBySlug(t *testing.T, c *client, token string, h opt, slug str
 	return nil
 }
 
-// TestModelGatewayConcurrentCascadeAndRouteGroupNoDeadlock 并发运行 Provider 协议变更级联、模型目录更新（含自动分组 Reconcile）
-// 与手动路由组更新发布（lookupCatalog FOR SHARE），验证统一锁顺序下既不会产生 40P01 死锁 / 500 错误，也不会发生写偏斜
-// （Provider 移除 responses 协议后，手动路由组与自动路由组均不会残留指向 responses 的已发布成员）。
 func TestModelGatewayConcurrentCascadeAndRouteGroupNoDeadlock(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = gatewayMasterKey
@@ -611,8 +583,6 @@ func TestModelGatewayConcurrentCascadeAndRouteGroupNoDeadlock(t *testing.T) {
 		targetProto := "chat"
 		if removeResponses {
 			respURL = ""
-			// 故意在移除 Provider 的 responses_base_url 时并发将手动路由组更新并发布为 responses，
-			// 直接触发写偏斜与双向锁竞争窗口。
 			targetProto = "responses"
 		}
 
@@ -670,7 +640,6 @@ func TestModelGatewayConcurrentCascadeAndRouteGroupNoDeadlock(t *testing.T) {
 		}
 
 		if removeResponses {
-			// Provider 当前已移除 responses_base_url：无论并发先后顺序如何，手动路由组已发布快照中绝不能含有 responses 协议成员（防写偏斜）。
 			gGet := c.do(http.MethodGet, "/model-route-groups/"+gID, nil, bearer(w.adminA), h)
 			expect(t, gGet, http.StatusOK, "")
 			if gGet.str("status") == "published" {

@@ -15,15 +15,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// Check is a bounded, credential-free diagnostic result.
 type Check struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 	Detail string `json:"detail"`
 }
 
-// SelfCheckTimeout 为 og-init selfcheck 子进程预算（最多 6 个 10s CLI 检查 + 目录探针）；
-// 上游 runtimeagent（80s）与 lifecycle.Controller.SelfCheck（90s）严格嵌套覆盖此预算。
 const SelfCheckTimeout = 75 * time.Second
 
 func (a *AgentExec) SelfCheck(ctx context.Context) ([]Check, error) {
@@ -62,8 +59,6 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 		if realBinDir != "" {
 			realPath = filepath.Join(realBinDir, bin)
 		}
-		// 模块化/裁剪版 Runtime 镜像仍保留 /opt/opengent/bin 包装脚本；若清单未声明该 CLI，
-		// 且未通过通道 C 覆盖或租户自定义层安装真实二进制，则标记为 skip 避免因包装脚本返回 127 误报失败（D-143）。
 		if optional && hasManifest && !installedCLIs[cliKey] && !hasOptionalCLIBinary(home, cliKey, realPath) {
 			return Check{Name: name, Status: "skip", Detail: "not included in runtime image"}
 		}
@@ -72,7 +67,6 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 		switch {
 		case optional && errors.Is(err, exec.ErrNotFound):
 			if hasManifest && installedCLIs[cliKey] {
-				// 镜像清单明确声明已预装该 CLI 但执行缺失：必须报 fail 而非 skip。
 				c.Status, c.Detail = "fail", "declared CLI binary not found"
 			} else {
 				c.Status, c.Detail = "skip", "not installed"
@@ -106,7 +100,6 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 		c.Status, c.Detail = "fail", "home temporary file check failed"
 	}
 	checks = append(checks, c)
-	// D-131 其余核心预装 CLI 与能力适配目录就绪检查（PRD §9.4 / §18.1）：追加在 home_writable 之后保持既有顺序兼容。
 	for _, cli := range []struct {
 		name, bin, cliKey string
 	}{
@@ -120,8 +113,6 @@ func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDi
 	return checks
 }
 
-// checkCapabilityAdapters 验证各核心 Agent 适配层（Skill / MCP / 插件）目录布局无非目录遮挡且可写，
-// 不在空 home 目录中遗留任何临时文件或目录。
 func checkCapabilityAdapters(home string) Check {
 	info, err := os.Stat(home)
 	if err != nil || !info.IsDir() {
@@ -139,7 +130,6 @@ func checkCapabilityAdapters(home string) Check {
 			if serr != nil || !st.IsDir() {
 				return Check{Name: "capability_adapters", Status: "fail", Detail: "adapter path obstructed: " + filepath.ToSlash(rel)}
 			}
-			// 已存在的目录必须是可写目录，避免只读卷或权限异常导致能力同步失败。
 			probe, perr := os.CreateTemp(cur, ".opengent-adapter-check-*")
 			if perr != nil {
 				return Check{Name: "capability_adapters", Status: "fail", Detail: "adapter directory not writable: " + filepath.ToSlash(rel)}

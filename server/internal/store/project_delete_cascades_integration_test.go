@@ -54,7 +54,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 	packID := snapID + "-0001"
 	image := "registry.test/runtime@sha256:" + strings.Repeat("a", 64)
 
-	// 1. Seed pre-migration data including historical orphan rows in all 6 sentinel project_id='' tables.
 	if err := app.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name) VALUES ($1, 'u@example.com', 'U')`, userID); err != nil {
 			return err
@@ -77,7 +76,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 			return err
 		}
 
-		// Seed tenant-scoped (project_id=''), projectA-scoped, and historical orphan rows across all 6 sentinel tables.
 		for _, s := range []struct {
 			id, scope, pid, name string
 		}{
@@ -164,7 +162,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 			}
 		}
 
-		// Seed a purged instance with rows across all 5 child tables whose FKs previously lacked ON DELETE CASCADE.
 		if _, err := tx.Exec(ctx, `INSERT INTO agent_instances
 			(id, tenant_id, project_id, owner_id, name, state, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_level)
 			VALUES ($1, $2, $3, $4, 'purged-inst', 'purged', 'small', 1000, $5, $6, $7, $8, 'standard')`,
@@ -196,12 +193,10 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 		t.Fatalf("seed pre-migration fixtures: %v", err)
 	}
 
-	// 2. Apply migration 20261212120000 Up.
 	if _, err := migrator.UpTo(ctx, cascadeVersion); err != nil {
 		t.Fatalf("migrate up to %d: %v", cascadeVersion, err)
 	}
 
-	// Verify historical orphan rows were deleted while valid rows survived.
 	for _, table := range []string{"secrets", "capability_assignments", "skills", "mcp_servers", "instructions", "subagents"} {
 		if err := app.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			var orphanCount, validCount int
@@ -220,7 +215,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 		}
 	}
 
-	// 3. Verify D-068 invariant: direct DELETE FROM snapshots is still blocked (NO ACTION) by instance_recoveries!
 	err = app.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2`, tenantA, snapID)
 		return err
@@ -230,7 +224,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 		t.Fatalf("direct DELETE FROM snapshots while referenced by instance_recoveries must fail with 23503 (D-068), got %v", err)
 	}
 
-	// 4. Verify cross-tenant project_id reference is rejected on generated column FK.
 	err = app.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO secrets (id, tenant_id, scope, project_id, name, type, env_name, value_enc, last4)
 			VALUES ('sec_xtenant', $1, 'project', $2, 'X', 'env', 'X', '\x01', '1234')`, tenantA, projectB)
@@ -240,7 +233,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 		t.Fatalf("cross-tenant project secret insert must fail with 23503, got %v", err)
 	}
 
-	// 5. Delete projectA and verify all child tables & project-scoped sentinel rows cascade cleanly.
 	if err := app.WithScopeTx(ctx, Scope{TenantID: tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		n, err := q.DeleteProject(ctx, sqlc.DeleteProjectParams{TenantID: tenantA, ID: projectA})
 		if err != nil {
@@ -276,7 +268,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 				t.Errorf("%s after project delete: projCount=%d (want 0), tenantCount=%d (want 1)", table, projCount, tenantCount)
 			}
 		}
-		// Security red line: allowed_project_ids MUST NOT be array_removed to '{}' (which would open access to ALL projects!).
 		for _, q := range []struct {
 			name, sql string
 		}{
@@ -297,7 +288,6 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 6. Verify migration Down + Up roundtrip cleanly.
 	if _, err := migrator.DownTo(ctx, previousVersion); err != nil {
 		t.Fatalf("migrate down to %d: %v", previousVersion, err)
 	}
@@ -311,7 +301,6 @@ func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
 	ctx := context.Background()
 	adminURL := startEmptyPostgres(t)
 
-	// 1. Initialize database up to pre-cascade version using privileged role (historical 20261020070000 seeds platform pool under FORCE RLS).
 	adminCfg, err := pgx.ParseConfig(adminURL)
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +315,6 @@ func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
 		t.Fatalf("up to previous version: %v", err)
 	}
 
-	// 2. Create a NOSUPERUSER NOBYPASSRLS role and transfer ownership of all objects in public so it represents a non-superuser table owner upgrading to 20261212120000.
 	adminConn, err := pgx.Connect(ctx, adminURL)
 	if err != nil {
 		t.Fatal(err)
@@ -352,7 +340,6 @@ func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
 		}
 	}
 
-	// 3. Seed historical orphan rows across all 6 FORCE RLS sentinel tables.
 	tx, err := adminDB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -381,7 +368,6 @@ func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 4. store.Migrate must succeed as NOSUPERUSER NOBYPASSRLS table owner despite historical orphan rows.
 	ownerURL := "postgres://og_nobypass:secret@" + adminCfg.Host + ":" + strconv.Itoa(int(adminCfg.Port)) + "/" + adminCfg.Database + "?sslmode=disable"
 	if err := Migrate(ctx, ownerURL, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("Migrate under NOBYPASSRLS owner failed: %v", err)

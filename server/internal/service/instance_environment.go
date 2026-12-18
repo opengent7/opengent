@@ -27,7 +27,6 @@ func (g EnvironmentGate) Complete() bool {
 	return g.rollout == domain.EnvironmentIDRolloutComplete
 }
 
-// 比对状态与 environment_id_resync_seq，防止 complete → pending → complete ABA 误判。
 func (g EnvironmentGate) Matches(after EnvironmentGate) bool {
 	return g.Complete() && after.Complete() && g.resyncSeq == after.resyncSeq
 }
@@ -46,7 +45,6 @@ func (g EnvironmentGate) For(v InstanceView) InstanceEnvironment {
 	return out
 }
 
-// 每次请求实时读库不缓存，确保发布闸门切换后各副本立即生效。
 func (s *InstanceService) EnvironmentGate(ctx context.Context) (EnvironmentGate, error) {
 	g := EnvironmentGate{}
 	if s.conn.EnvDomain != "" {

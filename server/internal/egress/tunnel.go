@@ -81,7 +81,6 @@ func (t *TunnelEgress) Run(ctx context.Context) {
 	}
 }
 
-// 无本实例条目时清除策略（默认拒绝一切）。
 func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error {
 	for _, in := range p.GetInstances() {
 		if in.GetInstanceId() != instanceID {
@@ -113,13 +112,11 @@ func (t *TunnelEgress) Forget(instanceID string) {
 	t.mu.Unlock()
 }
 
-// 尚未收到策略时拒绝；调用方负责关闭 conn。
 func (t *TunnelEgress) Serve(ctx context.Context, instanceID, mode string, port uint16, conn net.Conn) {
 	t.mu.Lock()
 	p, ok := t.policies[instanceID]
 	t.mu.Unlock()
 	if !ok {
-		// 无策略拒绝与节点型一致；未知租户记录不上报。
 		if mode == TunnelModeConnect {
 			_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
 		}

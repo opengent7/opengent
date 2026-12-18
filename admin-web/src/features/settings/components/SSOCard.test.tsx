@@ -101,4 +101,31 @@ describe("SSOCard", () => {
     await user.type(secretInput, "new-secret-value");
     expect(saveBtn).toBeEnabled();
   });
+
+  it("clears the typed client_secret after a successful save", async () => {
+    const user = userEvent.setup();
+    const config = {
+      protocol: "oidc" as const,
+      issuer: "https://idp.example.com",
+      client_id: "client-1",
+      client_secret_last4: "abcd",
+      groups_claim: "groups",
+      role_mappings: [],
+      default_role: "member" as const,
+      enabled: true,
+      callback_url: "https://app.example.com/api/v1/auth/oidc/acme/callback",
+      login_url: "https://app.example.com/api/v1/auth/oidc/acme/authorize",
+    };
+    vi.spyOn(api.tenants, "getSSO").mockResolvedValue(config);
+    const put = vi.spyOn(api.tenants, "putSSO").mockResolvedValue(config);
+
+    wrap(<SSOCard tenant={TENANT} />);
+
+    const secretInput = await screen.findByLabelText(/Client Secret|应用密钥/);
+    await user.type(secretInput, "rotated-secret-abcd");
+    await user.click(screen.getByRole("button", { name: /保存|Save/ }));
+
+    await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(screen.getByLabelText(/Client Secret|应用密钥/)).toHaveValue(""));
+  });
 });

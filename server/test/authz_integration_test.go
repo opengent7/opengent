@@ -13,8 +13,7 @@ import (
 )
 
 type world struct {
-	tenantA, tenantB, slugA, slugB string
-	// 租户 A 项目：memberA 在 p1 为成员、p2 为管理员、不在 p3。
+	tenantA, tenantB, slugA, slugB            string
 	p1, p2, p3                                string
 	pB                                        string
 	super, adminA, memberA, auditorA, memberB string

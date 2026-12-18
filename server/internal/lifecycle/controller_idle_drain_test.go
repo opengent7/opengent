@@ -562,7 +562,6 @@ func TestSendWithHolderGuardAbortsWithoutDispatchWhenHolderConcurrentlyDeferred(
 		Type: OpHibernate, ActorType: "system", Status: OpStatusRunning, Phase: phaseStop,
 	}
 	st := newIdleDrainStore(inst, op)
-	// No active drain holder in st.holders (simulating concurrent defer by another worker).
 	c := newIdleDrainController(t, st, nil)
 	dispatched := false
 	n, err := c.sendWithHolderGuard(context.Background(), op, inst, phaseStop, phaseAwaitStop, true, func(context.Context, Provider, string, uint64) error {
@@ -662,12 +661,10 @@ func TestStartSnapshotUploadReverifiesIdleAndAbortsBeforeStartSnapshot(t *testin
 			Holder: "idle:snap_race", TenantID: "tnt_1", InstanceID: "ins_snap2", RunOpID: "op_run1", RestartOpID: op.ID,
 		}
 		cRace := newIdleDrainController(t, stRace, nil)
-		// Worker A commits phaseAwaitSnapshot before calling StartSnapshot.
 		aborted, err := cRace.commitIdleSnapshotDispatch(context.Background(), op, inst, "snp_2")
 		if err != nil || aborted || stRace.op.Phase != phaseAwaitSnapshot {
 			t.Fatalf("commitIdleSnapshotDispatch: aborted=%v phase=%q err=%v", aborted, stRace.op.Phase, err)
 		}
-		// Racing Worker B calling deferIdleSnapshot for phaseSnapshotUpload must NOT delete snapshot or revert state.
 		outcome, _, err := cRace.deferIdleSnapshot(context.Background(), op, inst, stRace.holders["idle:snap_race"], false, phaseSnapshotUpload, "busy")
 		if err != nil || outcome != autoRestartVerifyRetry || len(stRace.deletedSnapshots) != 0 || stRace.inst.State != string(domain.StateSnapshotting) {
 			t.Fatalf("racing defer after dispatch commit must retry without deleting snapshot: outcome=%v deleted=%v state=%q err=%v",

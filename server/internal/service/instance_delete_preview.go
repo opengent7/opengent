@@ -42,8 +42,6 @@ type InstanceDeletePreview struct {
 	Items                  []InstanceDeletePreviewItem
 }
 
-// classifyInstanceDelete mirrors InstanceService.delete without mutating state so UI bulk-delete
-// previews strictly match actual deletion behavior across grace policies and D-068 recovery guards.
 func classifyInstanceDelete(
 	state domain.InstanceState,
 	admin, force bool,
@@ -75,7 +73,6 @@ func classifyInstanceDelete(
 		recoveryProtected = true
 		effectiveGrace = max(effectiveGrace, recoveryProtectionGraceHours)
 	}
-	// 实际删除进入 lifecycle.Begin（立即清除或非 stopped 软删）时会受 operations_one_active 唯一索引限制返回 ErrOperationInProgress。
 	if hasActiveOp && (immediate || state != domain.StateStopped) {
 		return DeleteOutcomeIneligible, 0
 	}
@@ -88,9 +85,6 @@ func classifyInstanceDelete(
 	return DeleteOutcomeGracePeriod, effectiveGrace
 }
 
-// PreviewDelete evaluates per-instance delete impact (immediate purge vs grace period vs D-068
-// recovery protection vs ineligible) without mutating any instance or enqueuing jobs.
-// Invisible or cross-tenant IDs are silently skipped to avoid disclosing existence.
 func (s *InstanceService) PreviewDelete(ctx context.Context, instanceIDs []string, force bool) (*InstanceDeletePreview, error) {
 	if len(instanceIDs) == 0 || len(instanceIDs) > maxDeletePreviewInstances {
 		return nil, invalidArgument("instance_ids", fmt.Errorf("instance_ids must contain between 1 and %d items", maxDeletePreviewInstances))

@@ -388,8 +388,7 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 			Image:        registryImage,
 			ExposedPorts: []string{"5000/tcp"},
 			Env: map[string]string{
-				"REGISTRY_AUTH": "token",
-				// go-containerregistry 拒绝私有 IP 字面量的 realm（与仓库同主机时除外），测试用 localhost。
+				"REGISTRY_AUTH":                      "token",
 				"REGISTRY_AUTH_TOKEN_REALM":          strings.Replace(api.URL, "127.0.0.1", "localhost", 1) + "/api/v1/registry/token",
 				"REGISTRY_AUTH_TOKEN_SERVICE":        "opengent-registry",
 				"REGISTRY_AUTH_TOKEN_ISSUER":         "opengent",
@@ -476,7 +475,6 @@ func TestRegistryContainerEnforcesTenantTokens(t *testing.T) {
 	if err := remote.Write(ref(repoA2), img, remote.WithContext(ctx), bearerAuth(pushA2)); err != nil {
 		t.Fatal(err)
 	}
-	// 使用新镜像，避免客户端因 manifest 已存在而跳过推送导致误判。
 	img2, _ := random.Image(1024, 1)
 	if err := remote.Write(ref(repoA), img2, remote.WithContext(ctx), remote.WithAuth(&authn.Basic{Username: userA, Password: passA})); err == nil {
 		t.Fatal("robot credential pushed")

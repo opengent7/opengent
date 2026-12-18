@@ -32,7 +32,6 @@ func TestSimulateRoutingPipelinePrecedenceParity(t *testing.T) {
 		},
 	}
 
-	// 1. Policy prefer_provider_ids + set_reasoning_effort override content rule (matching modelgateway.go dispatch order).
 	res := simulateRoutingPipeline(simulatePipelineArgs{
 		secPolicy: domain.SecurityPolicy{ModelGatewayContentRouting: true, ModelGatewayPIIMasking: false},
 		policies: []domain.ModelGatewayPolicy{
@@ -81,7 +80,6 @@ func TestSimulateRoutingPipelinePrecedenceParity(t *testing.T) {
 		t.Fatalf("expected policy_effort_overrides_content_rule in overrides, got %v", res.Overrides)
 	}
 
-	// 2. Tenant content routing disabled surfaces explicit warning override.
 	resOff := simulateRoutingPipeline(simulatePipelineArgs{
 		secPolicy:       domain.SecurityPolicy{ModelGatewayContentRouting: false},
 		routeGroupID:    "mrg_1",
@@ -99,7 +97,6 @@ func TestSimulateRoutingPipelinePrecedenceParity(t *testing.T) {
 		t.Fatalf("expected content_routing_disabled_by_tenant, got stage=%+v overrides=%v", resOff.ContentRouteStage, resOff.Overrides)
 	}
 
-	// 3. Project excluded from route group's allowed_project_ids fails closed.
 	resExcluded := simulateRoutingPipeline(simulatePipelineArgs{
 		secPolicy:       domain.SecurityPolicy{ModelGatewayContentRouting: true},
 		routeGroupID:    "mrg_1",

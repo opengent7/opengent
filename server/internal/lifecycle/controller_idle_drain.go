@@ -28,7 +28,6 @@ const (
 
 var errIdleDrainHolderLost = errors.New("idle drain holder ownership lost")
 
-// IdleDrainResult 描述空闲休眠、空闲重启或定时快照前置条件排空的结果。
 type IdleDrainResult struct {
 	Drained  bool
 	Holder   string
@@ -64,12 +63,8 @@ func (c *Controller) lifecyclePolicyFor(ctx context.Context, inst sqlc.AgentInst
 	return c.lifecyclePolicy(ctx, inst)
 }
 
-// RuntimeRunOpID 返回实例当前运行轮次标识，供服务层在事务内核对条件排空未被并发重启失效。
 func RuntimeRunOpID(inst sqlc.AgentInstance) string { return runtimeRunOpID(inst) }
 
-// SameRuntimeRun 判断锁内读取的 cur 是否仍属于条件排空时的同一运行轮次。
-// 兼容旧控制面启动的实例（DB 中无 runtime_run_op_id，排空时使用 boot:* 代次标识）：
-// 若排空时是 boot:*，则要求 cur 仍未记录新的 op runOpID 且 StateChangedAt 未变更。
 func SameRuntimeRun(prev, cur sqlc.AgentInstance, runOpID string) bool {
 	if runOpID == "" {
 		return true
@@ -81,13 +76,10 @@ func SameRuntimeRun(prev, cur sqlc.AgentInstance, runOpID string) bool {
 	return curRun == runOpID
 }
 
-// AcquireIdleDrain 在启动空闲休眠、空闲重启或运行态定时快照前先预写 holder，再原子检查活跃度并关闭排空门闸。
-// 若实例已有在途任务或探测失败，立即撤销本地/远端门闸并返回 Drained=false，绝不泄漏门闸。
 func (c *Controller) AcquireIdleDrain(ctx context.Context, inst sqlc.AgentInstance) (IdleDrainResult, error) {
 	return c.acquireIdleDrainWithPrefix(ctx, inst, idleDrainHolderPrefix)
 }
 
-// AcquireIdleRestartDrain 为非强制空闲重启（rollout / model / session）申请带来源前缀的条件排空 holder。
 func (c *Controller) AcquireIdleRestartDrain(ctx context.Context, inst sqlc.AgentInstance, kind string) (IdleDrainResult, error) {
 	prefix := idleDrainHolderPrefix
 	switch kind {
@@ -105,7 +97,6 @@ func (c *Controller) acquireIdleDrainWithPrefix(ctx context.Context, inst sqlc.A
 	holder := prefix + ids.New(ids.Operation)
 	runOpID := runtimeRunOpID(inst)
 	if runOpID == "" {
-		// 兼容旧控制面启动的新版 Runtime：若数据库尚无 runtime_run_op_id，读取 boot:* 代次标识。
 		sctx, scancel := context.WithTimeout(ctx, 10*time.Second)
 		if st, serr := c.agent(inst).Status(sctx); serr == nil && strings.HasPrefix(st.DrainRunID, oginit.BootRunPrefix) {
 			runOpID = st.DrainRunID
@@ -123,7 +114,6 @@ func (c *Controller) acquireIdleDrainWithPrefix(ctx context.Context, inst sqlc.A
 	case derr == nil:
 		if !res.Drained || !res.RuntimeRunning || !res.Settled {
 			if res.Drained || res.RollbackPending {
-				// 运行时侧仍持有或回滚/撤销排空失败时绝不删除持久化记录，交由补偿队列可靠重试释放。
 				_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, runOpID, holder, "")
 			} else if delErr := c.deleteCapabilityDrainHolder(context.WithoutCancel(ctx), inst.TenantID, holder); delErr != nil {
 				_ = c.releaseOrScheduleDrainHolder(context.WithoutCancel(ctx), inst, runOpID, holder, "")
@@ -172,7 +162,6 @@ func (c *Controller) acquireIdleDrainLegacy(ctx context.Context, inst sqlc.Agent
 		return IdleDrainResult{Drained: false, Reason: "status_unavailable"}, nil
 	}
 	if !st.Undrain {
-		// 极旧 Runtime 不支持按 holder 撤销排空，拒绝无保护的 check-then-stop，避免误停运行中任务。
 		if delErr := c.deleteCapabilityDrainHolder(context.WithoutCancel(ctx), inst.TenantID, holder); delErr != nil {
 			c.o.Logger.WarnContext(ctx, "delete unused idle drain holder on legacy runtime", "instance_id", inst.ID, "error", delErr)
 		}
@@ -203,7 +192,6 @@ func (c *Controller) acquireIdleDrainLegacy(ctx context.Context, inst sqlc.Agent
 	return IdleDrainResult{Drained: true, Holder: holder, RunOpID: runOpID, Activity: act}, nil
 }
 
-// ReleaseIdleDrain 释放尚未交由操作接管的条件排空 holder；若提交结果不确定，先核对操作是否已持久化。
 func (c *Controller) ReleaseIdleDrain(ctx context.Context, inst sqlc.AgentInstance, holder, runOpID, pendingOpID string, commitErr error) error {
 	if holder == "" {
 		return nil
@@ -305,7 +293,6 @@ func (c *Controller) verifyIdleHibernateBeforeStop(ctx context.Context, op sqlc.
 	if !hasHolder {
 		return autoRestartVerifyNone, next{}, nil
 	}
-	// 仅当目标状态离开 running（如人工停机/休眠或删除）才跳过活体复核。
 	if inst.DesiredState != "running" {
 		return autoRestartVerifyNone, next{}, nil
 	}

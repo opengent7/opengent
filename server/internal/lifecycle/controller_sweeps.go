@@ -58,7 +58,6 @@ func (c *Controller) sweepEphemeralLeases(ctx context.Context) error {
 	return c.ephemeralLeases.Sweep(ctx, timeNow())
 }
 
-// HasEphemeralLeaseSweeper reports whether periodic ephemeral lease reclamation is wired.
 func (c *Controller) HasEphemeralLeaseSweeper() bool { return c != nil && c.ephemeralLeases != nil }
 
 func (c *Controller) SetReclaimSweeper(s ReclaimSweeper) { c.reclaim = s }
@@ -325,7 +324,6 @@ func (c *Controller) retryStuckDeletingInstance(ctx context.Context, cand sqlc.A
 	return didRetry, err
 }
 
-// 一次性配对凭据严禁写日志。
 func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
@@ -335,7 +333,6 @@ func (c *Controller) IssuePairing(ctx context.Context, inst sqlc.AgentInstance) 
 	return c.agent(inst).IssuePairing(ctx)
 }
 
-// 旧版 Runtime 不支持租户非默认 IDE 策略时 fail-closed 拒绝，不以更宽默认值启动。
 var ErrIDEOptionsUnsupported = errors.New("the instance runtime does not support the tenant's IDE settings")
 
 func (c *Controller) StartIDE(ctx context.Context, inst sqlc.AgentInstance, opts runtimeagent.IDEOptions) (runtimeagent.IDEStatus, error) {
@@ -356,7 +353,6 @@ func (c *Controller) StartIDE(ctx context.Context, inst sqlc.AgentInstance, opts
 	return c.agent(inst).StartIDE(ctx, opts)
 }
 
-// 旧版 Runtime 未声明或越权返回范围时 fail-closed 拒绝交付。
 func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return runtimeagent.Pairing{}, errors.New("the instance is not placed on a node")
@@ -415,7 +411,6 @@ func (c *Controller) sweepRuntimeRollouts(ctx context.Context) error {
 	return c.runtimeRollout.Sweep(ctx, timeNow())
 }
 
-// SelfCheckTimeout 须大于 runtimeagent.SelfCheckTimeout（80s）且小于 runtimeVerificationWorker.Timeout（5m）。
 const SelfCheckTimeout = 90 * time.Second
 
 func (c *Controller) SelfCheck(ctx context.Context, inst sqlc.AgentInstance) ([]runtimeagent.Check, error) {
@@ -427,7 +422,6 @@ func (c *Controller) SelfCheck(ctx context.Context, inst sqlc.AgentInstance) ([]
 	return c.agent(inst).SelfCheck(ctx)
 }
 
-// RunVerify invokes POST /v1/run-verify on the instance runtime agent over mTLS ControlPort (D-144 R2).
 func (c *Controller) RunVerify(ctx context.Context, inst sqlc.AgentInstance, req oginit.VerifyRequest) (*oginit.VerifyResult, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return nil, errors.New("the instance is not placed on a node")
@@ -441,7 +435,6 @@ func (c *Controller) RunVerify(ctx context.Context, inst sqlc.AgentInstance, req
 	return c.agent(inst).RunVerify(ctx, req)
 }
 
-// RuntimeStatus reads GET /v1/status on the instance runtime agent over mTLS ControlPort.
 func (c *Controller) RuntimeStatus(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.StatusResponse, error) {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
 		return runtimeagent.StatusResponse{}, errors.New("the instance is not placed on a node")
@@ -459,8 +452,6 @@ func (c *Controller) SetRuntimeVerificationSweeper(s RuntimeVerificationSweeper)
 	c.runtimeVerification = s
 }
 
-// EvalTrialDriver drives queued AgentEval trials in the background River worker and
-// re-enqueues pending async trials during periodic reconciliation sweeps.
 type EvalTrialDriver interface {
 	StepAsyncDrive(ctx context.Context, tenantID, trialID string) (retryAfter time.Duration, err error)
 	SweepPendingAsyncDrives(ctx context.Context, now time.Time) error
@@ -470,7 +461,6 @@ func (c *Controller) SetEvalTrialDriver(d EvalTrialDriver) {
 	c.evalTrialDriver = d
 }
 
-// HasEvalTrialDriver reports whether background AgentEval async trial driving is wired.
 func (c *Controller) HasEvalTrialDriver() bool {
 	return c != nil && c.evalTrialDriver != nil
 }

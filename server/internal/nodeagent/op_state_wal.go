@@ -80,7 +80,6 @@ func (t *opTracker) loadFromDir(dir string) error {
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
-		// 顶层非 JSON 对象（null、空文件、数组或标量）一律锁存损坏并保留原文件，不视为空状态。
 		t.mu.Lock()
 		t.corrupted = true
 		t.corruptErr = fmt.Errorf("validate node op state %s: top-level JSON value must be an object", p)
@@ -96,7 +95,6 @@ func (t *opTracker) loadFromDir(dir string) error {
 		return t.corruptErr
 	}
 	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
-		// 兼容不含 tombstone_order 的旧 WAL：按最旧优先确定性重建淘汰顺序。
 		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
 	}
 	if err := validatePersistedOpState(&st); err != nil {
@@ -106,7 +104,6 @@ func (t *opTracker) loadFromDir(dir string) error {
 		t.mu.Unlock()
 		return t.corruptErr
 	}
-	// 兼容旧 WAL：将未清理 PendingStopOpID 的明确拒收迁入 CompletedStops 并撤回。
 	normalized := normalizeLegacyRejectedStops(&st)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -132,7 +129,6 @@ func (t *opTracker) loadFromDir(dir string) error {
 	return nil
 }
 
-// 兼容 "0\n"/"1\n"+JSON 与旧 JSON .tx；回滚顺序必须为“还原主 WAL → syncDir → 删 .tx.abort → 删 .tx → syncDir”。
 func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
 	fs := t.getFS()
 	txPath := statePath + ".tx"
@@ -187,7 +183,6 @@ func (t *opTracker) recoverUncommittedTx(dir, statePath string) error {
 			return fmt.Errorf("remove uncommitted WAL %s: %w", statePath, err)
 		}
 	}
-	// 先持久化恢复后的主 WAL 目录项，再删除中止标记与 .tx，防止两步之间断电导致未提交 WAL 复活。
 	if err := t.syncDir(dir); err != nil {
 		return fmt.Errorf("sync restored WAL dir before removing tx %s: %w", dir, err)
 	}
@@ -452,9 +447,6 @@ func (t *opTracker) persistLocked() error {
 	return nil
 }
 
-// 1) 写 "0\n"+旧 WAL 到 .tx+syncDir；2) 临时文件 fsync→Rename 主 WAL→syncDir；
-// 3) O_WRONLY 单字节 WriteAt('1', 0)+fsync 原地提交（不截断备份），失败写回 '0' 并恢复旧 WAL；
-// 若写回 '0' 亦无法确认，尝试原子重写 .tx / 还原主 WAL / 写 .tx.abort 中止标记与截断 .tx，绝不留 '1\n' 静默提交。
 func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) {
 	if t.statePath == "" {
 		return false, nil
@@ -485,7 +477,6 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 		return true, fmt.Errorf("write node op tx backup: %w", werr)
 	}
 	if serr := t.syncDir(dir); serr != nil {
-		// 主 WAL 未改写，清 .tx 或同步失败仍按不确定状态锁存损坏。
 		if rerr := fs.Remove(txPath); rerr != nil && !os.IsNotExist(rerr) {
 			t.corrupted = true
 			t.corruptErr = fmt.Errorf("%w: sync tx backup dir: %v; remove tx backup: %v", errUncertainPersist, serr, rerr)
@@ -523,7 +514,6 @@ func (t *opTracker) persistTransactionalLocked() (pathRestored bool, err error) 
 	if cerr := t.commitTx(txPath); cerr != nil {
 		flagUncertain := errors.Is(cerr, errTxFlagUncertain)
 		if flagUncertain {
-			// 原地写回 '0' 失败时，尝试经独立临时文件原子覆写 "0\n"+txJSON 并 syncDir。
 			if werr := t.writeAndRenameWALTemp(txPath+".revert.tmp", txPath, txBytes); werr == nil {
 				if serr := t.syncDir(dir); serr == nil {
 					flagUncertain = false
@@ -569,7 +559,6 @@ func (t *opTracker) commitTxFlag(txPath string) error {
 		}
 		return err
 	}
-	// f.Sync() 成功即到达不可逆提交点：不再因 Close 错误假装回滚，避免磁盘已提交却回报中止。
 	_ = f.Close()
 	return nil
 }
@@ -613,7 +602,6 @@ func (t *opTracker) invalidateUncertainTxLocked(dir, txPath string) {
 			return
 		}
 	}
-	// 仅在 Truncate 或写回 '0' 明确成功时才 fsync .tx，绝不可在失败后把脏页中的 '1\n' 刷入持久存储。
 	if terr := fs.Truncate(txPath, 0); terr == nil {
 		if f, err := fs.OpenFile(txPath, os.O_WRONLY, 0o600); err == nil {
 			_ = f.Sync()
@@ -633,7 +621,6 @@ func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadP
 	fs := t.getFS()
 	if hadPrev {
 		if werr := t.writeAndRenameWALTemp(t.statePath+".restore.tmp", t.statePath, prevRaw); werr != nil {
-			// 恢复主 WAL 失败：保留 .tx 以便重启时 recoverUncommittedTx 自动回滚或锁存损坏。
 			return false, false, false, werr
 		}
 	} else {
@@ -641,7 +628,6 @@ func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadP
 			return false, false, false, rerr
 		}
 	}
-	// 先 syncDir 确认旧 WAL 落盘再删 .tx，防断电丢备份。
 	if serr := t.syncDir(dir); serr != nil {
 		return true, false, false, serr
 	}

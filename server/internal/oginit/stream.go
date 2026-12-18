@@ -6,12 +6,10 @@ import (
 	"io"
 )
 
-// 分帧协议：4B 大端长度 + 数据，0 长结束帧后跟一行 JSON 响应以区分完整流与中途失败。
 const maxFrame = 1 << 20
 
 var ErrBadFrame = errors.New("oginit: invalid stream frame")
 
-// Close 仅写入 0 长结束帧，不关闭下游 W。
 type FrameWriter struct{ W io.Writer }
 
 func (f FrameWriter) Write(p []byte) (int, error) {
@@ -36,7 +34,6 @@ func (f FrameWriter) Close() error {
 	return err
 }
 
-// 遇结束帧返回 io.EOF（后续为 JSON 响应），提前中断返回 io.ErrUnexpectedEOF。
 type FrameReader struct {
 	R    io.Reader
 	left uint32
@@ -71,7 +68,6 @@ func (f *FrameReader) Read(p []byte) (int, error) {
 	n, err := f.R.Read(p)
 	f.left -= uint32(n) //nolint:gosec // n <= len(p)
 	if errors.Is(err, io.EOF) {
-		// 下游结束：帧未读完是截断；读完时交给下一次读取去要求结束帧。
 		err = nil
 		if f.left > 0 {
 			err = io.ErrUnexpectedEOF

@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// 端口预览：Gateway 以 ALPN 声明预览并在 SNI 传端口；旧版不协商该 ALPN，Gateway 据此拒绝以防误连 T3。
 const (
 	PreviewALPN         = "opengent-preview"
 	previewServerPrefix = "port-"
@@ -47,7 +46,6 @@ func addrPort(addr string) int {
 	return n
 }
 
-// 仅允许平台组件证书，禁止预览 T3 与 Runtime Agent 自身端口。
 func (a *Agent) previewTarget(cs tls.ConnectionState) (string, error) {
 	if !isPlatformClient(&cs) {
 		return "", errors.New("preview requires a platform client certificate")

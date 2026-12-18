@@ -37,9 +37,6 @@ import (
 
 const fullRuntimeOverlayImageTag = "opengent-test-full-runtime-overlay:latest"
 
-// discoverFullRuntimeImage returns an explicitly configured OPENGENT_FULL_RUNTIME_IMAGE or the
-// newest locally cached full OpenGent Runtime image containing real claude/codex/opencode/pi/t3
-// binaries for the current Docker daemon architecture. Returns "" when no full image is cached.
 func discoverFullRuntimeImage(t *testing.T, cli *dockerclient.Client, goarch string) string {
 	t.Helper()
 	if explicit := strings.TrimSpace(os.Getenv("OPENGENT_FULL_RUNTIME_IMAGE")); explicit != "" {
@@ -71,9 +68,6 @@ func discoverFullRuntimeImage(t *testing.T, cli *dockerclient.Client, goarch str
 	return ""
 }
 
-// buildFullRuntimeOverlayImage overlays freshly compiled og-init, runtime-agent, and all current
-// runtime/bin/* scripts onto a real full Runtime image while preserving the real vendor CLI
-// binaries (claude, codex, opencode, pi) and t3 untouched.
 func buildFullRuntimeOverlayImage(t *testing.T, cli *dockerclient.Client, baseImage, goarch string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -139,8 +133,6 @@ RUN chmod 0755 /opt/opengent/runtime/og-init /opt/opengent/runtime/runtime-agent
 	return pushToLocalRegistry(t, fullRuntimeOverlayImageTag)
 }
 
-// startLocalHTTPGitSeedRepo creates a real git repository served over dumb HTTP on the Docker
-// bridge gateway so og-eval-seed inside hardened containers clones and verifies a real commit SHA.
 func startLocalHTTPGitSeedRepo(t *testing.T) (seedRef, commitSHA string) {
 	t.Helper()
 	work := t.TempDir()
@@ -275,7 +267,7 @@ func startMultiProtocolFakeUpstream(t *testing.T, upstreamSecret string) (*httpt
 				fl.Flush()
 			}
 
-		default: // OpenAI Chat Completions (/v1/chat/completions)
+		default:
 			st.mu.Lock()
 			st.chatCalls++
 			isLoop := !stream && strings.Contains(bodyStr, "DOCKER_CODING_LOOP_TASK")
@@ -328,19 +320,6 @@ func startMultiProtocolFakeUpstream(t *testing.T, upstreamSecret string) (*httpt
 	return srv, st
 }
 
-// TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd runs an end-to-end acceptance suite inside a
-// REAL hardened full Runtime Docker container (freshly compiled og-init + runtime-agent +
-// runtime/bin/* overlaid on a real full Runtime image containing genuine claude, codex, opencode,
-// pi, t3, python3, and git binaries) wired to real PostgreSQL 18, real River, real Docker Node
-// Agent, and real mTLS CredentialProxy Model Gateway (/m/anthropic, /m/responses, /m/chat, replay):
-//  1. River auto_drive=true + real og-eval-seed (HTTP git clone & commit SHA check) +
-//     og-eval-run --driver coding_agent_loop (3-turn edit -> verify_recipe -> L5 ledger -> async scrubbed payloads -> purge).
-//  2. Real headless vendor CLI binaries (claude-code, codex, opencode, pi) driven via
-//     /opt/opengent/bin/og-eval-run -> /opt/opengent/bin/{claude,codex,opencode,pi} R8 wrappers ->
-//     real container loopback proxy -> real mTLS Model Gateway /m/ -> deterministic fake upstream,
-//     verifying exit 0, L5 ledger tokens, R8 personal-login blocks, and full container cleanup.
-//  3. Real Gate B (og-gate-b-step all 8 PRD §9.4 steps including real replay plugin stream_output
-//     and real t3 SIGTERM restart) via POST /runtimes/{id}:verify on the hardened full container.
 func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	ctx := context.Background()
 	cli, err := dockerclient.New(dockerclient.FromEnv)
@@ -376,7 +355,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	c, w := lp.c, lp.w
 	hA := tenantHeader(w.slugA)
 
-	// Preserve platform settings across test runs.
 	origSettings, err := db.Queries().GetPlatformSettings(ctx)
 	require.NoError(t, err)
 	origMGSettings, err := db.Queries().GetModelGatewaySettings(ctx)
@@ -385,7 +363,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 		_, _ = db.Pool().Exec(ctx, `UPDATE platform_settings SET verification = $1, model_gateway_settings = $2 WHERE id = 'default'`, origSettings.Verification, origMGSettings)
 	})
 
-	// Real mTLS CredentialProxy + ModelGateway (/m/anthropic, /m/responses, /m/chat, replay + AsyncEvalPayloadQueue).
 	gwDiscard := slog.New(slog.DiscardHandler)
 	stopCred, _, err := app.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credListen, ServerName: "localhost", NodeCertTTL: time.Hour},
@@ -398,7 +375,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(stopCred)
 
-	// Register and run real Docker Node Agent (hardened ReadOnlyRootfs + CapDrop ALL).
 	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "full-rt-docker", "type": "docker"}, bearer(w.adminA), hA).str("id")
 	regToken := c.do(http.MethodPost, "/targets/"+targetID+"/registration-tokens", nil, bearer(w.adminA), hA).str("token")
 	stateDir := t.TempDir()
@@ -439,7 +415,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 		_, _ = cli.NetworkRemove(context.Background(), "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
 	})
 
-	// Publish full overlay image as default Runtime.
 	rtID := useDefaultRuntime(t, c, w.super, image)
 
 	adminID := mustUserID(t, c, w.adminA)
@@ -450,7 +425,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 		return aerr
 	}))
 
-	// Enable 3-level Eval body capture (independent of model_gateway_body_capture).
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_body_capture": true,
 	}, bearer(w.super)), http.StatusOK, "")
@@ -461,7 +435,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 		"eval_body_capture":          true,
 	}, bearer(w.adminA)), http.StatusOK, "")
 
-	// Helper: create native Model Gateway provider + published route group for a given protocol & model slug.
 	seedRouteGroup := func(upProv, proto, slug string) string {
 		t.Helper()
 		pResp := c.do(http.MethodPost, "/model-gateway/providers", map[string]any{
@@ -510,10 +483,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 		})
 	}
 
-	// =========================================================================
-	// 1. River auto_drive=true + real og-eval-seed (HTTP git clone + SHA verify)
-	//    + real og-eval-run --driver coding_agent_loop (3-turn tool edit)
-	// =========================================================================
 	loopSuiteResp := c.do(http.MethodPost, "/eval/suites", map[string]any{
 		"project_id":  w.p1,
 		"name":        "full-docker-loop-" + uniqueSlug("s"),
@@ -564,7 +533,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	loopLedger := loopFinal.body["ledger_summary"].(map[string]any)
 	require.GreaterOrEqual(t, int64(loopLedger["request_count"].(float64)), int64(3))
 
-	// Verify async Eval payload queue persisted & scrubbed upstreamSecret!
 	eventually(t, "async eval payloads captured for coding_agent_loop", func() bool {
 		pResp := c.do(http.MethodGet, "/eval/trials/"+loopTrialID+"/payloads", nil, bearer(w.adminA), hA)
 		return pResp.status == http.StatusOK && len(items(pResp)) >= 1
@@ -576,11 +544,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	}
 	waitPurged(loopInstID)
 
-	// =========================================================================
-	// 2. ALL 4 REAL VENDOR CLI BINARIES (claude, codex, opencode, pi)
-	//    driven via /opt/opengent/bin/og-eval-run -> R8 wrapper -> loopback
-	//    proxy -> real mTLS Gateway /m/{anthropic,responses,chat}
-	// =========================================================================
 	cliSuiteResp := c.do(http.MethodPost, "/eval/suites", map[string]any{
 		"project_id":  w.p1,
 		"name":        "full-docker-real-clis-" + uniqueSlug("s"),
@@ -636,7 +599,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 			lp.waitState(t, instID, "running")
 
 			if tc.checkR8Login {
-				// Prove R8 personal subscription login blocks hold inside the real hardened full container!
 				for _, r8Cmd := range []string{
 					"/opt/opengent/bin/claude login",
 					"/opt/opengent/bin/codex login",
@@ -686,10 +648,6 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	require.GreaterOrEqual(t, upStats.chatCalls, 5, "real coding_agent_loop + opencode + pi must reach /m/chat")
 	upStats.mu.Unlock()
 
-	// =========================================================================
-	// 3. REAL GATE B (og-gate-b-step all 8 steps + real replay plugin + real t3
-	//    SIGTERM restart + zero body persistence) in the real full Docker container!
-	// =========================================================================
 	expect(t, c.do(http.MethodPut, "/settings", map[string]any{
 		"branding":         map[string]any{},
 		"default_locale":   "zh-CN",

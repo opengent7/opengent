@@ -124,7 +124,6 @@ func (s *CatalogService) FetchAgentArtifacts(ctx context.Context, ref, version s
 	}
 	if s.enqueueArtifacts != nil {
 		if err := s.enqueueArtifacts(ctx); err != nil {
-			// 周期任务每分钟兜底，入队失败只延后开始时间。
 			slog.WarnContext(ctx, "enqueue agent artifact fetch", "error", err)
 		}
 	}
@@ -207,7 +206,6 @@ func (s *CatalogService) UploadAgentArtifact(ctx context.Context, ref, version, 
 	return &view, nil
 }
 
-// 在读取请求体前先校验版本，避免流式上传期间持有事务锁（落库前会复核）。
 func (s *CatalogService) checkUploadTarget(ctx context.Context, a sqlc.AgentDefinition, version string) error {
 	return s.store.WithTx(ctx, func(q *sqlc.Queries) error {
 		_, err := s.lockArtifactVersion(ctx, q, a, version, false)
@@ -250,10 +248,8 @@ func (s *CatalogService) storeArtifactObject(ctx context.Context, f *os.File, di
 	return putArtifactObject(ctx, s.store, s.clock.Now(), s.artifactObjects, f, digest, size)
 }
 
-// 覆盖上传/拉取（至多 25 分钟、租约 30 分钟）到落库登记的窗口，GC 跳过保留期内摘要。
 const artifactHoldTTL = 2 * time.Hour
 
-// 写对象存储前在摘要锁下登记，与 GC 删除互斥：提交后 GC 要么已删旧对象（随后 Stat 重写），要么见登记跳过。
 func holdArtifactObject(ctx context.Context, st Store, now time.Time, digest string) error {
 	err := st.WithTx(ctx, func(q *sqlc.Queries) error {
 		if err := q.LockAgentArtifactObject(ctx, digest); err != nil {
@@ -412,14 +408,12 @@ func (f *AgentArtifactFetcher) build(ctx context.Context, a sqlc.AgentArtifact) 
 	return res, def.Key, v.Version, nil
 }
 
-// HTTP 错误中的下载地址可能含签名或令牌，严禁记录底层错误文本。
 func shortArtifactError(err error) string {
 	if err == nil {
 		return "unknown error"
 	}
 	var requestErr *url.Error
 	if errors.As(err, &requestErr) {
-		// 不保留底层错误文本：重定向或代理错误也可能再次包含完整地址。
 		switch {
 		case errors.Is(err, context.Canceled):
 			return "artifact HTTP request canceled"

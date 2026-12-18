@@ -26,10 +26,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// 代换端点拒绝时统一返回 403，不区分证书、权限或供应商原因。
 var ErrCredentialDenied = errors.New("credential substitution denied")
 
-// Key 为明文且严禁记录；解析拒绝时仍可返回归属字段（Key 为空）供记账。
 type Upstream struct {
 	TenantID    string
 	ProjectID   string
@@ -37,16 +35,14 @@ type Upstream struct {
 	TargetScope string
 	ProviderID  string
 	BaseURL     *url.URL
-	// true 写 Authorization: Bearer，false 写 x-api-key（Anthropic 官方地址）。
-	Bearer bool
-	Key    string
+	Bearer      bool
+	Key         string
 }
 
 type UsageSink interface {
 	RecordModelRequest(ctx context.Context, event ModelRequestEvent) error
 }
 
-// ModelRequestPayload 仅在平台与租户双层开启 D-129 对应开关时生成，正文与错误摘要均已完成密钥清洗与截断。
 type ModelRequestPayload struct {
 	RequestBodyPreview             string
 	ResponseBodyPreview            string
@@ -63,7 +59,6 @@ type ModelRequestPayload struct {
 	TenantUpstreamErrorEchoEpoch   int64
 }
 
-// 仅含终态元数据，严禁包含正文、请求头值与完整路径（D-129 显式双层 opt-in 时才附加已清洗截断的 Payload）。
 type ModelRequestEvent struct {
 	RequestID      string
 	TenantID       string
@@ -92,13 +87,12 @@ type ModelRequestEvent struct {
 	FirstByteMS    int64
 	HasFirstByte   bool
 
-	RouteGroupID     string
-	RevisionID       string
-	AccountID        string
-	RequestedModel   string
-	ServedModel      string
-	BackendRequestID string
-	// unknown 时 Token 列必须为 NULL，绝不当作 0。
+	RouteGroupID       string
+	RevisionID         string
+	AccountID          string
+	RequestedModel     string
+	ServedModel        string
+	BackendRequestID   string
 	UsageStatus        string
 	InputTokens        int64
 	OutputTokens       int64
@@ -111,19 +105,15 @@ type ModelRequestEvent struct {
 	Stream             *bool
 	Price              *ModelPriceSnapshot
 	IsSubscription     bool
-	// 最后一次上游尝试结果，与终态事件同事务提交。
-	FinalAttempt *ModelAttemptResult
-	// 仅在 D-129 双层开关开启时附加；默认 nil。
-	Payload *ModelRequestPayload
+	FinalAttempt       *ModelAttemptResult
+	Payload            *ModelRequestPayload
 }
 
 type CredentialResolver interface {
 	ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (Upstream, error)
-	// 仅校验实例证书与归属（不解密 Key）；拒绝时若实例存在仍返回归属供记账。
 	ResolveCaller(ctx context.Context, instanceID, certSerial string) (Upstream, error)
 }
 
-// 签发续期证书前原子登记新序列号，要求 oldSerial 仍为当前有效证书。
 type InstanceCertRenewer interface {
 	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
 }
@@ -132,27 +122,24 @@ type RateLimiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
-// 实时校验且不缓存明文 Key（吊销立即生效）；/p/ 仅流式代换凭据，不解析不记录正文。
 type CredentialProxy struct {
-	Resolver     CredentialResolver
-	Renewer      InstanceCertRenewer
-	CA           *pki.CA
-	CertTTL      time.Duration
-	Limiter      RateLimiter
-	Transport    http.RoundTripper
-	Logger       *slog.Logger
-	Usage        UsageSink
-	UsageTimeout time.Duration
-	Clock        clock.Clock
-	ModelGateway *ModelGateway
-	Providers    ModelProviderProbeResolver
-	MCPProxy     MCPProxyResolver
-	MCPUsage     MCPProxyUsageSink
-	MCPProber    MCPProbeResolver
-	MCPTransport http.RoundTripper
-	// SSE event: endpoint 签名 HMAC 密钥，多副本必须共享。
-	SSEEndpointKey []byte
-	// 仅供测试放行 httptest 回环地址，生产永不启用。
+	Resolver         CredentialResolver
+	Renewer          InstanceCertRenewer
+	CA               *pki.CA
+	CertTTL          time.Duration
+	Limiter          RateLimiter
+	Transport        http.RoundTripper
+	Logger           *slog.Logger
+	Usage            UsageSink
+	UsageTimeout     time.Duration
+	Clock            clock.Clock
+	ModelGateway     *ModelGateway
+	Providers        ModelProviderProbeResolver
+	MCPProxy         MCPProxyResolver
+	MCPUsage         MCPProxyUsageSink
+	MCPProber        MCPProbeResolver
+	MCPTransport     http.RoundTripper
+	SSEEndpointKey   []byte
 	AllowLoopbackMCP bool
 
 	mcpRLAuditMu sync.Mutex
@@ -171,7 +158,6 @@ func (p *CredentialProxy) proxyErrorLog() *log.Logger {
 	return p.errLog
 }
 
-// Clone 复制可复用配置（不复制内部锁状态），供公网 ModelKeyEntry 共享后端配置。
 func (p *CredentialProxy) Clone() *CredentialProxy {
 	if p == nil {
 		return nil
@@ -198,8 +184,6 @@ func (p *CredentialProxy) Clone() *CredentialProxy {
 	}
 }
 
-// Close drains background ModelGateway queues (including the bounded async Eval payload queue)
-// up to ctx deadline and releases plugin resources. Safe to call multiple times.
 func (p *CredentialProxy) Close(ctx context.Context) error {
 	if p == nil || p.ModelGateway == nil {
 		return nil
@@ -377,7 +361,6 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxyFailed, forbidden := false, false
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			// 保留 ReverseProxy 清理后的查询串（防分号参数走私），不以原始 r.URL.RawQuery 覆盖。
 			cleanedQuery := pr.Out.URL.RawQuery
 			u := *target
 			u.RawQuery = cleanedQuery
@@ -406,7 +389,6 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			proxyFailed = true
-			// err 可能含完整 URL 与查询串，既不返回给实例也不写入原始 URL 到日志。
 			p.Logger.WarnContext(r.Context(), "model provider unreachable",
 				"instance_id", instanceID, "provider_id", providerID, "host", target.Host, "error", sanitizeProxyError(err))
 			w.WriteHeader(http.StatusBadGateway)
@@ -415,7 +397,6 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body := &countingReader{ReadCloser: r.Body}
 	r.Body = body
-	// ReverseProxy 流中断时会以 http.ErrAbortHandler panic：先记账再 re-panic 断连。
 	defer func() {
 		v := recover()
 		clientGone := r.Context().Err() != nil
@@ -424,7 +405,6 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			outcome, errorClass = domain.LLMStatusDenied, domain.LLMErrorDenied
 		}
 		if !proxyFailed && !forbidden {
-			// 上游不可达时写出的 502 是 Gateway 自己的响应，不算首字节
 			rec.firstByte = cw.first
 		}
 		rec.record(cw.status, outcome, errorClass, body.n.Load(), cw.n)
@@ -469,7 +449,6 @@ type modelRequest struct {
 	gateway    ModelRequestEvent
 }
 
-// 脱离请求取消写账本；返回是否写入，未写入时由模型网关单独落库最后尝试。
 func (m modelRequest) record(statusCode int, outcome, errorClass string, bytesIn, bytesOut int64) bool {
 	p := m.proxy
 	if p.Usage == nil || m.up.TenantID == "" || m.up.ProjectID == "" || m.up.UserID == "" {
@@ -536,7 +515,6 @@ func (p *CredentialProxy) now() time.Time {
 	return time.Now()
 }
 
-// 先原子登记新序列号，成功后才签发并返回新证书。
 func (p *CredentialProxy) renew(w http.ResponseWriter, r *http.Request, instanceID, serial string) {
 	if r.Method != http.MethodPost || p.CA == nil || p.Renewer == nil {
 		http.Error(w, "not found", http.StatusNotFound)
@@ -610,7 +588,6 @@ func joinUnder(base *url.URL, rest string) (*url.URL, bool) {
 	return &u, true
 }
 
-// 实现 Unwrap 使 ReverseProxy 能通过 http.ResponseController 刷新与升级。
 type countingWriter struct {
 	http.ResponseWriter
 	status int
@@ -639,7 +616,6 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// 用原子计数：上游提前响应时 Transport 可能在 ServeHTTP 返回后仍并发读正文。
 type countingReader struct {
 	io.ReadCloser
 	n atomic.Int64

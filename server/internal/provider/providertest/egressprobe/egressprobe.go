@@ -1,4 +1,4 @@
-// 探测要求收到对端有效应答而非仅 TCP 建连：部分平台（如 E2B）会对被拒连接先完成握手。
+// external: Some sandbox platforms (e.g. E2B) complete the TCP handshake before rejecting blocked connections, so require a peer response.
 package egressprobe
 
 import (
@@ -51,7 +51,6 @@ func ProbeDetail(ctx context.Context, kind, host string, port int, sni string) (
 			return false, err.Error(), nil
 		}
 		defer func() { _ = c.Close() }()
-		// DialContext 只控制建连；取消探测时也必须打断已建立连接上的读写。
 		stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 		defer stop()
 		deadline, _ := ctx.Deadline()

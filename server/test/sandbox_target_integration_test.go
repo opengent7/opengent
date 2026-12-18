@@ -146,7 +146,6 @@ func TestSandboxTargets(t *testing.T) {
 		},
 	}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
-	// H3: 更改 endpoint 须清空旧只写凭据，防止将已存 API Key 发送至新端点。
 	if sb := r.body["sandbox"].(map[string]any); sb["endpoint"] != "http://10.0.0.9:8090" || sb["egress_policy"] != "cluster" || sb["max_concurrency"] != float64(8) || sb["key_last4"] != "" || r.str("status") != "pending" {
 		t.Fatalf("updated sandbox config must clear credential on endpoint change: %v", r.body)
 	}

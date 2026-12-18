@@ -4,8 +4,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Bounded runtime invariant violation names (D-144 R5).
-// Strictly low-cardinality enum values — NEVER include tenant/instance/user IDs, prompts, or secrets.
 const (
 	InvariantStopFenceRegression    = "stop_fence_regression"
 	InvariantDrainHolderLeak        = "drain_holder_leak"
@@ -36,7 +34,6 @@ var allowedInvariantNames = map[string]struct{}{
 	InvariantOther:                  {},
 }
 
-// NormalizeInvariantName clamps any unknown/high-cardinality name to "other".
 func NormalizeInvariantName(name string) string {
 	if _, ok := allowedInvariantNames[name]; ok {
 		return name
@@ -44,7 +41,6 @@ func NormalizeInvariantName(name string) string {
 	return InvariantOther
 }
 
-// InvariantMetrics exposes the low-cardinality Prometheus counter opengent_invariant_violation_total{name}.
 type InvariantMetrics struct {
 	violations *prometheus.CounterVec
 }
@@ -72,7 +68,6 @@ func (m *InvariantMetrics) Inc(name string) {
 	m.violations.WithLabelValues(NormalizeInvariantName(name)).Inc()
 }
 
-// Counter returns the bounded Prometheus counter for a normalized invariant name.
 func (m *InvariantMetrics) Counter(name string) prometheus.Counter {
 	return m.violations.WithLabelValues(NormalizeInvariantName(name))
 }

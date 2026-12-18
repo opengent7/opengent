@@ -1,6 +1,5 @@
 import type { Protocol, RouteStrategy } from "~/features/model-gateway/api";
 
-/** OpenAI Chat/Responses prefer /v1; Anthropic and Gemini prefer the root without /v1 or /v1beta. */
 export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed || fromApi === toApi) return raw;
@@ -32,7 +31,6 @@ export function respellBaseUrl(raw: string, fromApi: Protocol, toApi: Protocol):
   }
 }
 
-/** Maps legacy upstream_base_url (joinUnder) to per-protocol versioned URLs: /api -> /api/v1 for OpenAI, /api for Anthropic/Gemini. */
 export function legacyBaseToVersionedUrl(raw: string, proto: Protocol): string {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
@@ -193,7 +191,6 @@ function parseModelRank(rawId: string): ParsedModelRank {
   let revScore = 0;
   let hasDateOrRev = false;
 
-  // Strip dates and numeric revisions first so they never masquerade as version numbers.
   let canonical = baseName
     .replace(
       /(?:^|[-_])(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?=$|[-_])/g,
@@ -241,7 +238,6 @@ function parseModelRank(rawId: string): ParsedModelRank {
 
   canonical = canonical.replace(/[-_]+$/g, "");
 
-  // Strip parameter counts (72b, a22b), MoE expert counts (128e), context lengths (128k, 1m), and quantization tags.
   const versionText = canonical
     .replace(/(?:^|[-_])a?\d+(?:\.\d+)?[bkm](?=$|[-_])/g, "")
     .replace(/(?:^|[-_])\d+e(?=$|[-_])/g, "")
@@ -298,8 +294,6 @@ function pickBetterSnapshot<T>(
   cur: { item: T; rank: ParsedModelRank },
   cand: { item: T; rank: ParsedModelRank },
 ): { item: T; rank: ParsedModelRank } {
-  // Within the same canonical model (e.g. gpt-5.4 vs gpt-5.4-2026-03-05), prefer the undated alias;
-  // if both are dated snapshots, keep the newest snapshot.
   if (cur.rank.hasDateOrRev !== cand.rank.hasDateOrRev) {
     return cand.rank.hasDateOrRev ? cur : cand;
   }

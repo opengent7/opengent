@@ -26,7 +26,6 @@ func TestBuildInstanceProviderPolicyPlatformPoolFiltersGVisorIncompatibleDrivers
 	}
 	available := []string{domain.GatewayProtocolAnthropic, domain.GatewayProtocolResponses}
 
-	// Non-pool target keeps all enabled personal login drivers intact.
 	tenantPol := buildInstanceProviderPolicy(state, effPersonal, available, false)
 	if len(tenantPol.poolDisabledDrivers) != 0 {
 		t.Fatalf("non-pool target should not disable pool-incompatible drivers, got %v", tenantPol.poolDisabledDrivers)
@@ -36,7 +35,6 @@ func TestBuildInstanceProviderPolicyPlatformPoolFiltersGVisorIncompatibleDrivers
 		t.Fatalf("non-pool target personalLoginDrivers = %v, want antigravity and cursor preserved", tenantPol.personalLoginDrivers)
 	}
 
-	// Platform pool target (mandatory gVisor) MUST disable incompatible drivers and strip them from personalLoginDrivers.
 	poolPol := buildInstanceProviderPolicy(state, effPersonal, available, true)
 	wantDisabled := []string{domain.ProviderDriverAntigravity, domain.ProviderDriverCursor}
 	if !slices.Equal(poolPol.poolDisabledDrivers, wantDisabled) {

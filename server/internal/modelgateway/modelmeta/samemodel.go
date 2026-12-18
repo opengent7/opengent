@@ -8,13 +8,6 @@ import (
 
 var modelGapsRE = regexp.MustCompile(`[\s\p{Zs}_-]+`)
 
-// SameModel normalizes a model ID across vendor naming conventions (aligned with Magpie catalog.SameModel):
-//   - lowercase & trimmed
-//   - strips vendor/path prefix ("anthropic/claude-sonnet-5", "accounts/fireworks/models/...")
-//   - collapses whitespace, underscores, and consecutive hyphens into "-"
-//   - normalizes version dots and Fireworks "p" separators between digits ("claude-opus-5.5" -> "claude-opus-5-5", "deepseek-v4p1" -> "deepseek-v4-1")
-//   - strips trailing YYYYMMDD or Ark YYMMDD snapshot dates after "-" or "@"
-//   - preserves variants after ":" (e.g. ":free", ":batch"), 4-digit model releases ("-2507"), and dashed OpenAI dates ("gpt-4o-2024-08-06").
 func SameModel(id string) string {
 	k := strings.ToLower(strings.TrimSpace(id))
 	if i := strings.LastIndex(k, "/"); i >= 0 {

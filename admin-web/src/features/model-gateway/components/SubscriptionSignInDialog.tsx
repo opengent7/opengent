@@ -128,7 +128,6 @@ function SubscriptionSignInBody({
         setFlowKind("oauth_pkce");
         setFallbackNotice(true);
         setError(null);
-        // Auto-start PKCE fallback immediately after user already confirmed ToS.
         startMutation.mutate("oauth_pkce");
         return;
       }

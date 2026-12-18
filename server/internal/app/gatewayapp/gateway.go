@@ -128,7 +128,6 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		}
 		stopTelemetry := attachGatewayTelemetryAndAlerts(cfg, db, box, queue, proxy, logger)
 		defer stopTelemetry()
-		// 注册于 stopCred / stopHTTP 之前（defer LIFO）：退出时先停接新请求，再排空异步 Eval 正文队列并关闭插件宿主，最后才关闭 db。
 		defer func() {
 			drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -152,7 +151,6 @@ func RunGateway(ctx context.Context, cfg *config.Gateway, logger *slog.Logger) e
 		}
 	}
 	if cfg.Relay.Enabled() {
-		// 先于 Hub 与代换端点停止（defer 后进先出）：退出时先排空中继会话，再关闭本地服务。
 		stopRelay, err := startRelayConnector(ctx, cfg, ca, db, relayLn, logger)
 		if err != nil {
 			return err
@@ -416,7 +414,6 @@ func (a mcpAuthorizer) TenantAllowsMCP(ctx context.Context, tenantID string) (bo
 	return a.policy.TenantAllowsMCP(ctx, tenantID)
 }
 
-// 不设 WriteTimeout，因为 WebSocket 与 SSE 为长连接，超时由反向代理与上游控制。
 func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.Logger) (func(), <-chan error, error) {
 	if timeout <= 0 {
 		timeout = 20 * time.Second
@@ -425,6 +422,7 @@ func serveHTTP(h http.Handler, addr string, timeout time.Duration, logger *slog.
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen %s: %w", addr, err)
 	}
+	// external: Go http.Server WriteTimeout kills long-lived WebSocket and SSE streams, so leave it unset.
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 	errc := make(chan error, 1)
 	go func() {
@@ -539,7 +537,7 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 	for _, bundled := range cfg.ModelGateway.BundledSub2APIURLs {
 		c, h, berr := egress.ParsePrivateAllowlist([]string{bundled})
 		if berr != nil {
-			continue // 测试/本地开发允许 BundledSub2APIURLs 使用回环地址，不影响私网白名单解析
+			continue
 		}
 		allowedPrivateCIDRs = append(allowedPrivateCIDRs, c...)
 		allowedPrivateHosts = append(allowedPrivateHosts, h...)
@@ -651,7 +649,6 @@ func newCredentialProxyWithDeps(cfg *config.Gateway, db *store.Store, ca *pki.CA
 			AccountLimits:     route.Limits{MaxConcurrency: mg.AccountMaxConcurrency, MaxRPM: mg.AccountMaxRPM},
 			Attempts:          llmUsage,
 			Connections:       creds, TestTimeout: gateway.DefaultConnectionTestTimeout,
-			// 管理凭据仅通过 Management 通道解密，推理路径 /m/ 的 Routes 不暴露该能力。
 			Management: creds, ManagementTimeout: gateway.DefaultManagementTimeout,
 			KeyRotations:  creds,
 			Metrics:       metrics,

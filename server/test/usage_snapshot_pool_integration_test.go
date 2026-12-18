@@ -73,7 +73,6 @@ func TestSnapshotStorageAndPoolUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// RollupUsage 仅汇总已结束小时，采样后需手动调 RollupPeriod 汇总当前小时。
 	if err := usage.RollupUsage(ctx, now); err != nil {
 		t.Fatal(err)
 	}

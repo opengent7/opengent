@@ -6,7 +6,7 @@ import type { TooltipValueType } from "recharts";
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
 type TooltipNameType = number | string;
 
-// 平台 CSP 禁内联 <style>，颜色改经 CSSOM style 属性写入；随明暗变化时请传主题令牌（如 var(--chart-1)）。
+// external: Browsers block inline <style> tags under strict CSP, so chart colors must be applied via CSSOM style properties.
 export type ChartConfig = Record<
   string,
   {

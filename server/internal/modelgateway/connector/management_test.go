@@ -278,7 +278,7 @@ func TestAuthFailureLimitConcurrent(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, `{}`)
 		}, ep)
-		t.Cleanup(sv.open) // runs before the server closes, so a failing test never hangs on a held handler
+		t.Cleanup(sv.open)
 		sv.c.limit = AuthFailureLimit{Limit: 4}
 		return sv
 	}

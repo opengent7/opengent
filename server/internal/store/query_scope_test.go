@@ -11,7 +11,6 @@ import (
 	"testing"
 )
 
-// 豁免租户过滤须声明 "-- scope: <作用域> <原因>"（platform/user/credential/identity/public）。
 var queryScopes = []string{"platform", "user", "credential", "identity", "public"}
 
 var (
@@ -30,7 +29,6 @@ var (
 	sqlNonAliasKeywords   = []string{"NULL", "TRUE", "FALSE", "UNKNOWN", "END", "ASC", "DESC"}
 	insertTenantColRE     = regexp.MustCompile(`(?is)^\s*INSERT\s+INTO\s+\w+\s*\([^)]*\btenant_id\b[^)]*\)`)
 
-	// 仅匹配单个参数占位符，拒绝 COALESCE/NULLIF/CASE 等可回退到列值的复合表达式。
 	sqlPureParamPat = `(?:\$\d+|sqlc\.(?:n?arg)\s*\(\s*''\s*\)|@[a-z_][a-z0-9_]*)(?:\s*::\s*[a-z_][a-z0-9_]*(?:\s*\[\s*\])?)*`
 	sqlTypeCastPat  = `(?:\s*::\s*[a-z_][a-z0-9_]*(?:\s*\[\s*\])?)*`
 
@@ -122,7 +120,6 @@ func isSQLWordStart(tok string) bool {
 	return len(tok) > 0 && isSQLAlphaUnder(tok[0])
 }
 
-// 与 sqlTokenRE.FindAllString(s, -1) 等价的字节级分词器，避免在热点循环中反复调用正则回溯。
 func tokenizeSQL(s string) []string {
 	tokens := make([]string, 0, len(s)/4+4)
 	for i := 0; i < len(s); {
@@ -185,7 +182,6 @@ func splitSetOps(block string) []string {
 	return append(parts, cur.String())
 }
 
-// 仅提取顶层 INNER JOIN ON 与 WHERE；OUTER JOIN 的 ON 仅过滤可选侧，不计入。
 func extractFilterClauses(branch string) string {
 	var (
 		buf              strings.Builder
@@ -477,7 +473,6 @@ func parseTableSeg(seg string, tenantTables map[string]bool, cteSubqs map[string
 	s := strings.TrimSpace(seg)
 	if m := sqlSubqSegRE.FindStringSubmatch(s); m != nil {
 		if strings.HasPrefix(strings.TrimSpace(m[3]), "(") {
-			// 拒绝派生表列重命名（如 AS c(tenant_id)）伪造列名。
 			return branchTableRef{}, false
 		}
 		idx, err := strconv.Atoi(m[1])
@@ -547,7 +542,6 @@ func parseBranchTables(branch string, tenantTables map[string]bool, cteSubqs map
 		}
 		ref, ok := parseTableSeg(trimmedHead, tenantTables, cteSubqs, cteExplicitCols)
 		if !ok {
-			// 括号连接组无法安全消解别名，直接拒绝。
 			refs = append(refs, branchTableRef{unparseable: true})
 			continue
 		}
@@ -570,7 +564,6 @@ func parseBranchTables(branch string, tenantTables map[string]bool, cteSubqs map
 				refs[i].priorPeers = map[string]bool{ref.alias: true}
 			}
 		case strings.Contains(item.op, "FULL"):
-			// FULL OUTER JOIN 的 ON 不限制任一侧基表，两侧均须由顶层 WHERE 约束。
 			for i := range refs {
 				refs[i].optional = true
 				refs[i].optionalOn = ""
@@ -1078,7 +1071,6 @@ func evaluateBranchTenantScope(
 		}
 	}
 
-	// CROSS JOIN / 逗号连接不在 ON 集合中，须显式出现在顶层 WHERE。
 	for {
 		changed := false
 		for _, r := range refs {
@@ -1131,7 +1123,6 @@ func evaluateBranchTenantScope(
 		}
 	}
 
-	// 外连接可选侧租户表须由自身 ON 或顶层 WHERE 中的 tenant_id 等式约束。
 	for _, r := range refs {
 		if !r.optional || !r.isTenant {
 			continue
@@ -1211,7 +1202,6 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 			tenantTables[m[1]] = true
 		}
 	}
-	// 须与 rls_coverage_integration_test.go 的 platformTables 同步。
 	delete(tenantTables, "signup_requests")
 	delete(tenantTables, "runtime_verifications")
 	if len(tenantTables) < 50 {
@@ -1433,7 +1423,6 @@ func TestTenantQueriesFilterByTenant(t *testing.T) {
 					blockOK = false
 				}
 			}
-			// 本层同名表/子查询别名遮蔽外层祖先别名，仅传递未被遮蔽或本层已受约束的别名。
 			mergedTenants := map[string]bool{}
 			mergedTenantsID := map[string]bool{}
 			for k := range ancTenants {
@@ -1741,9 +1730,6 @@ func isSingleParenGroup(s string) bool {
 	return depth == 0
 }
 
-// isNullSafeBoolExpr 判断将 SQL 表达式强制 ::boolean/::bool 投影到 sqlc 非空 Go bool 时是否绝不会返回 NULL。
-// 例如 (cost_status = 'subscription')::boolean 在 cost_status 为 NULL 时返回 NULL，会导致 pgx 扫描 *bool 报 500；
-// 必须改写为 IS [NOT] DISTINCT FROM、IS [NOT] NULL、IS [NOT] TRUE/FALSE、EXISTS (...) 或 coalesce(..., false/true)。
 func isNullSafeBoolExpr(expr string) bool {
 	s := trimOuterParens(strings.TrimSpace(expr))
 	if s == "" {
@@ -1782,7 +1768,6 @@ func isNullSafeBoolExpr(expr string) bool {
 		rest := strings.TrimSpace(s[8:])
 		if isSingleParenGroup(rest) {
 			inner := rest[1 : len(rest)-1]
-			// 提取 COALESCE 最后一个顶层参数，要求为布尔字面量 true/false。
 			var lastArg strings.Builder
 			depth := 0
 			for _, tok := range tokenizeSQL(inner) {
@@ -1809,7 +1794,6 @@ func isNullSafeBoolExpr(expr string) bool {
 			}
 		}
 	}
-	// 顶层存在 IS [NOT] NULL / IS [NOT] DISTINCT FROM / IS [NOT] TRUE|FALSE|UNKNOWN 时，PostgreSQL 保证返回非空布尔值。
 	var topWords []string
 	depth := 0
 	for _, tok := range tokenizeSQL(s) {

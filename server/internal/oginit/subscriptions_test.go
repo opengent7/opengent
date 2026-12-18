@@ -211,7 +211,6 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 	write(".kiro/auth.json", `{"token":"k"}`)
 	write(".local/share/kiro-cli/data.sqlite3", "sqlite-kiro")
 
-	// Allowing antigravity (and attempting to pass acpRegistry) must preserve ONLY antigravity creds and scrub everything else (including qwen, cursor, kiro!).
 	removed, err := ScrubSubscriptionsWithAllowlist(home, []string{domain.ProviderDriverAntigravity, domain.ProviderDriverACPRegistry})
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +235,6 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 		}
 	}
 
-	// Verify allowing cursor preserves cursor creds while scrubbing kiro creds (H3).
 	write(".config/cursor/auth.json", `{"token":"c"}`)
 	write(cursorCred, "cursor-secret")
 	write(".kiro/auth.json", `{"token":"k"}`)
@@ -262,7 +260,6 @@ func TestScrubSubscriptionsWithAllowlistD129(t *testing.T) {
 //nolint:gosec // 测试用假凭据路径与非空目录模拟部分删除失败
 func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
 	home := t.TempDir()
-	// Create a non-empty directory at .claude/.credentials.json so os.Remove fails while .qwen/oauth_creds.json deletes cleanly.
 	nonEmptyDir := filepath.Join(home, ".claude", ".credentials.json", "nested")
 	if err := os.MkdirAll(nonEmptyDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -289,7 +286,6 @@ func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
 		t.Fatalf("expected .qwen/oauth_creds.json to be deleted even after earlier removal error, stat=%v", statErr)
 	}
 
-	// Structured subprocess output preserves partial deletions alongside error, and stays backwards compatible with legacy arrays.
 	partial, decodeErr := decodeScrubSubscriptionsOutput([]byte(`{"removed":[".qwen/oauth_creds.json","../etc/passwd"],"error":"partial failure"}`))
 	if decodeErr == nil {
 		t.Fatal("expected decode error for structured error payload")
@@ -302,7 +298,6 @@ func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
 		t.Fatalf("legacy array decode = (%v, %v), want ([.claude/.credentials.json], nil)", legacy, legacyErr)
 	}
 
-	// Sanitizer canonicalizes dynamic profile names (including legal names containing "..") and drops traversal/untrusted strings.
 	hashPath := t3CodexCredentialFile("default")
 	got := SanitizeScrubbedSubscriptionPaths([]string{
 		".claude/.credentials.json",
@@ -326,8 +321,6 @@ func TestScrubSubscriptionsPartialFailureAndSanitization(t *testing.T) {
 		t.Fatalf("SanitizeScrubbedSubscriptionPaths = %v, want %v", got, want)
 	}
 
-	// End-to-end dry-run -> actual delete -> canonical template reporting when the ONLY credential
-	// lives under a legal profile directory name containing "..".
 	specialHome := t.TempDir()
 	specialAgy := filepath.Join(specialHome, ".t3", "userdata", "providers", "antigravity", "team..dev", "oauth_creds.json")
 	if err := os.MkdirAll(filepath.Dir(specialAgy), 0o700); err != nil {

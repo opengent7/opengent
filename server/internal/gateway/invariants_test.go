@@ -24,8 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// rfc6265BrowserCookieName implements the permissive RFC 6265 §5.2 browser Set-Cookie name parser.
-// Any Set-Cookie header that a browser would store under a protected cookie name MUST be stripped by Gateway.
 func rfc6265BrowserCookieName(raw string) (string, bool) {
 	pair, _, _ := strings.Cut(raw, ";")
 	name, _, hasEq := strings.Cut(pair, "=")
@@ -151,8 +149,6 @@ func startTLSBackend(t *testing.T, alpn []string, handler http.Handler) (string,
 	return rawLn.Addr().String(), clientCert
 }
 
-// Differential wire-security verifier for Set-Cookie stripping and request credential scrubbing
-// exercising real httputil.ReverseProxy over TLS 1.3 on BOTH NewInstanceProxy and NewPreviewProxy.
 func TestFormalGatewayWireCookieAndCredentialInvariants(t *testing.T) {
 	instID := ids.New(ids.Instance)
 	envHost := instID + ".env.example.com"
@@ -281,7 +277,6 @@ func TestFormalGatewayWireCookieAndCredentialInvariants(t *testing.T) {
 				t.Errorf("upstream received unexpected Upgrade header: %q", got.upgradeHdr)
 			}
 
-			// Differential oracle check on every Set-Cookie returned to the browser.
 			var sawT3, sawAppSession bool
 			for _, sc := range rec.Header().Values("Set-Cookie") {
 				if name, ok := rfc6265BrowserCookieName(sc); ok {
@@ -306,8 +301,6 @@ func TestFormalGatewayWireCookieAndCredentialInvariants(t *testing.T) {
 	}
 }
 
-// Exhaustive upgrade matrix over Method × Connection × Upgrade verifying RFC 9110, D-038,
-// og_ticket redemption, non-WebSocket upgrade rejection, /mcp ban, and previewCrossOrigin.
 func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 	instID := ids.New(ids.Instance)
 	envHost := instID + ".env.example.com"
@@ -397,22 +390,18 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 					t.Fatalf("hasUpgradeRequest(%s, Conn=%q, Upg=%q) = %v, want %v", method, connHdr, upgHdr, got, wantHasUpgradeReq)
 				}
 
-				// Invariant A: og_ticket MUST ONLY redeem on true GET WebSocket upgrades.
 				ip := instProxy.(*instanceProxy)
 				_, ticketErr := ip.authorize(httptest.NewRecorder(), r, instID, Credentials{Ticket: "ogt_valid_ticket"})
 				if (ticketErr == nil) != wantWS {
 					t.Errorf("og_ticket authorize(%s, Conn=%q, Upg=%q): err=%v, wantAllow=%v", method, connHdr, upgHdr, ticketErr, wantWS)
 				}
 
-				// Invariant B: D-038 og_gw cookie MUST deny all writes AND all upgrade requests/headers.
 				wantCookieAllow := (method == http.MethodGet || method == http.MethodHead) && !wantHasUpgradeReq && !wantHasUpgradeHdr
 				_, sessErr := ip.authorize(httptest.NewRecorder(), r, instID, Credentials{Session: gwCookie})
 				if (sessErr == nil) != wantCookieAllow {
 					t.Errorf("og_gw authorize(%s, Conn=%q, Upg=%q): err=%v, wantAllow=%v", method, connHdr, upgHdr, sessErr, wantCookieAllow)
 				}
 
-				// Invariant C: Non-WebSocket protocol upgrades (e.g. h2c, POST+Upgrade:websocket, multi-token)
-				// MUST be blocked before reaching upstream even with valid AccessToken on BOTH instance and preview proxies.
 				if wantHasUpgradeReq && !wantWS {
 					hitsMu.Lock()
 					before := upstreamHits
@@ -443,7 +432,6 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 					}
 				}
 
-				// Invariant D: /mcp MUST reject EVERY upgrade request or Upgrade header with 404.
 				if wantHasUpgradeReq || wantHasUpgradeHdr {
 					mcpReq := makeReq(envHost, "/mcp")
 					_, mcpErr := ip.authorizeMCP(httptest.NewRecorder(), mcpReq, instID, Credentials{AccessToken: "valid-access-token"}, mcpEndpoint)
@@ -455,12 +443,11 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 		}
 	}
 
-	// Invariant E: previewCrossOriginForScheme verifies scheme, host, and origin syntax.
 	for _, tc := range []struct {
 		name   string
 		scheme string
 		origin string
-		want   bool // true = cross-origin (blocked)
+		want   bool
 	}{
 		{"matching https origin", "https", "https://" + previewHost, false},
 		{"downgraded http origin on https proxy", "https", "http://" + previewHost, true},
@@ -484,7 +471,6 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 		})
 	}
 
-	// Invariant F: previewProxy.session enforces GET/HEAD, guards empty CookieKey, and sets Cache-Control: no-store.
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
 		req := httptest.NewRequest(method, "https://"+previewHost+previewSessionPath+"?og_ticket=ogt_valid_ticket", nil)
 		rec := httptest.NewRecorder()
@@ -510,8 +496,6 @@ func TestFormalGatewayUpgradeAndPreviewSecurityMatrix(t *testing.T) {
 	}
 }
 
-// Host routing invariant: FQDN trailing dot(s), uppercase, and port suffixes MUST route to their
-// respective isolated proxy and NEVER fall through to the Control Plane.
 func TestFormalGatewayHostRoutingTrailingDotAndCaseInvariants(t *testing.T) {
 	var cpHits, instHits, prevHits, mkHits int
 	cp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -585,7 +569,6 @@ func TestFormalGatewayHostRoutingTrailingDotAndCaseInvariants(t *testing.T) {
 	}
 }
 
-// Path confinement, query cleaning, base.User scrubbing, and error-log scrubbing invariants for /p/.
 func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 	baseWithUser, _ := url.Parse("https://secret-user:secret-pass@api.example.com/v1")
 	u, ok := joinUnder(baseWithUser, "chat/completions")
@@ -623,8 +606,6 @@ func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 		t.Error("joinUnder(nil, ...) unexpectedly succeeded")
 	}
 
-	// Real ReverseProxy wire verification: semicolon query params cleaned, backslash rejected,
-	// and unreachable upstream logs scrub full URL / query secrets.
 	gotQuery := make(chan string, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery <- r.URL.RawQuery
@@ -633,7 +614,6 @@ func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 	defer upstream.Close()
 	e := newCredEnv(t, upstream, true)
 
-	// Send raw HTTP request over TLS with semicolon-polluted query string and verify ReverseProxy cleans it.
 	rawConn, err := tls.Dial("tcp", e.srv.Listener.Addr().String(), e.client.Transport.(*http.Transport).TLSClientConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -654,7 +634,6 @@ func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 		t.Fatalf("upstream received uncleaned query %q (expected stream=true without semicolon param)", q)
 	}
 
-	// Verify encoded backslash (%5c) and NUL (%00) are rejected with 400 and never reach upstream.
 	for _, rawPath := range []string{"/p/mdp_1/a%5cb", "/p/mdp_1/a%5Cb", "/p/mdp_1/a%00b", "/p/mdp_1//evil"} {
 		conn, err := tls.Dial("tcp", e.srv.Listener.Addr().String(), e.client.Transport.(*http.Transport).TLSClientConfig)
 		if err != nil {
@@ -673,7 +652,6 @@ func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 		}
 	}
 
-	// Verify unreachable upstream error logs NEVER leak query string or full URL.
 	closedUpstream := httptest.NewTLSServer(http.NotFoundHandler())
 	closedUpstream.Close()
 	e2 := newCredEnv(t, closedUpstream, true)
@@ -696,9 +674,6 @@ func TestFormalCredentialProxyPathQueryAndLogInvariants(t *testing.T) {
 	}
 }
 
-// TestInstanceAndPreviewStripIdenticalPlatformCredentials 校验实例转发与预览转发两条独立路径
-// 对平台凭据（X-OpenGent-Authorization、og_ticket、og_gw、og_pv）执行完全等价的剥离契约，
-// 同时保留业务请求头、业务 Cookie 与业务查询参数。
 func TestInstanceAndPreviewStripIdenticalPlatformCredentials(t *testing.T) {
 	instID := ids.New(ids.Instance)
 	instP := &instanceProxy{o: InstanceOptions{PublicScheme: "https"}}
@@ -789,7 +764,6 @@ func TestInstanceAndPreviewStripIdenticalPlatformCredentials(t *testing.T) {
 				}
 			}
 
-			// Verify both paths produce identical stripped credential state.
 			if prInst.Out.Header.Get("Cookie") != prPrev.Out.Header.Get("Cookie") {
 				t.Errorf("cookie parity mismatch: instance=%q preview=%q",
 					prInst.Out.Header.Get("Cookie"), prPrev.Out.Header.Get("Cookie"))

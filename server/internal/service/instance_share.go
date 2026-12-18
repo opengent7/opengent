@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 仅实例所有者可建（免审批只读）；管理员不得代建，须走受控访问。
 func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, req domain.ShareRequest) (BreakGlassGrantView, error) {
 	if err := requireHumanSession(ctx); err != nil {
 		return BreakGlassGrantView{}, err
@@ -39,8 +38,6 @@ func (s *BreakGlassService) CreateShare(ctx context.Context, instanceID string, 
 	)
 	now := s.clock.Now()
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		// 先无锁预读定位项目与所有者，再按固定顺序加共享锁：memberships(user_id 升序) -> project_members(user_id 升序) -> agent_instances，
-		// 既与成员禁用/移除项目的行锁严格串行（防止并发建分享逃逸离职吊销），又杜绝双向互享产生死锁。
 		peek, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")

@@ -35,8 +35,6 @@ type cacheEntry struct {
 	expiresAt time.Time
 }
 
-// OnlineClient queries hardcoded upstream registries (skills.sh and registry.modelcontextprotocol.io)
-// with an SSRF-safe HTTP client, strict response size cap, and tenant-agnostic in-memory cache.
 type OnlineClient struct {
 	httpClient     *http.Client
 	skillsShURL    string
@@ -47,7 +45,6 @@ type OnlineClient struct {
 	now            func() time.Time
 }
 
-// NewOnlineClient builds an online marketplace client using the supplied SSRF-safe HTTP client.
 func NewOnlineClient(httpClient *http.Client) *OnlineClient {
 	return &OnlineClient{
 		httpClient:     httpClient,
@@ -58,7 +55,6 @@ func NewOnlineClient(httpClient *http.Client) *OnlineClient {
 	}
 }
 
-// newOnlineClientForTest allows unit tests to point at local httptest servers without exposing configurable URLs in production.
 func newOnlineClientForTest(httpClient *http.Client, skillsShURL, mcpRegistryURL string) *OnlineClient {
 	c := NewOnlineClient(httpClient)
 	if skillsShURL != "" {
@@ -154,7 +150,6 @@ func (c *OnlineClient) getJSON(ctx context.Context, rawURL string, out any) erro
 	return json.Unmarshal(data, out)
 }
 
-// SearchSkills queries skills.sh for query q (minimum 2 characters).
 func (c *OnlineClient) SearchSkills(ctx context.Context, q string) ([]Item, error) {
 	q = strings.TrimSpace(q)
 	if len([]rune(q)) < 2 {
@@ -212,7 +207,6 @@ func decodeRegistryServer(raw json.RawMessage) (rawServer, bool, bool) {
 	return rawServer{}, false, false
 }
 
-// SearchMCP queries registry.modelcontextprotocol.io for keyword or address terms.
 func (c *OnlineClient) SearchMCP(ctx context.Context, q string) ([]Item, error) {
 	q = strings.TrimSpace(q)
 	if len([]rune(q)) < 2 {
@@ -222,7 +216,6 @@ func (c *OnlineClient) SearchMCP(ctx context.Context, q string) ([]Item, error) 
 	if cached, ok := c.cacheGet(key); ok {
 		return cached, nil
 	}
-	// Cap total fan-out across derived address terms so multi-term queries never stall linearly.
 	searchCtx, cancel := context.WithTimeout(ctx, onlineSearchTimeout)
 	defer cancel()
 
@@ -269,21 +262,17 @@ func (c *OnlineClient) SearchMCP(ctx context.Context, q string) ([]Item, error) 
 	if !succeeded && lastErr != nil {
 		return nil, lastErr
 	}
-	// Do not cache partial results when some derived address terms failed/timed out.
 	if lastErr == nil {
 		c.cacheSet(key, out)
 	}
 	return out, nil
 }
 
-// IsOnlineID reports whether an ID refers to a dynamically searched online marketplace entry.
 func IsOnlineID(id string) bool {
 	id = strings.TrimSpace(id)
 	return strings.HasPrefix(id, "sk:") || strings.HasPrefix(id, "reg:")
 }
 
-// Resolve resolves an online marketplace ID (`sk:<owner>/<repo>/<skillId>` or `reg:<name>[@<version>]`)
-// strictly on the server side without trusting any client-supplied URLs or commands.
 func (c *OnlineClient) Resolve(ctx context.Context, id string) (Item, error) {
 	id = strings.TrimSpace(id)
 	if rest, ok := strings.CutPrefix(id, "sk:"); ok {

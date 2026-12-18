@@ -139,7 +139,7 @@ func (p *platform) serveHub(addr string) {
 		p.t.Fatal(err)
 	}
 	var lis net.Listener
-	for range 50 { // 重启时端口可能短暂处于 TIME_WAIT
+	for range 50 {
 		if lis, err = net.Listen("tcp", addr); err == nil {
 			break
 		}
@@ -208,7 +208,6 @@ func TestEnrollment(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// 改动首字符避免与真实指纹偶合（1/256 概率）。
 	wrong := map[byte]string{'0': "1"}[p.fp[0]]
 	if wrong == "" {
 		wrong = "0"
@@ -702,7 +701,6 @@ func TestLongLivedDataStreamsDoNotExhaustOpenCapacityOrControlPort(t *testing.T)
 	})
 	waitFor(t, p.rec.connected, "connect")
 
-	// Hold >128 simultaneous long-lived data streams open (exceeding maxConcurrentDataOpens=128).
 	const held = 135
 	conns := make([]net.Conn, 0, held)
 	defer func() {
@@ -720,7 +718,6 @@ func TestLongLivedDataStreamsDoNotExhaustOpenCapacityOrControlPort(t *testing.T)
 		conns = append(conns, conn)
 	}
 
-	// Opening control port 7444 while 135 long-lived data streams remain active must succeed immediately.
 	ctrl, err := p.hub.OpenStream(ctx, e.NodeID, "ins_1", 7444)
 	if err != nil {
 		t.Fatalf("control port 7444 OpenStream failed while %d data streams active: %v", held, err)
@@ -771,7 +768,6 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 	})
 	waitFor(t, p.rec.connected, "connect")
 
-	// Fill all 128 concurrent data open handshake slots simultaneously.
 	const dataLimit = 128
 	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelOpens()
@@ -791,8 +787,6 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 		}
 	}
 
-	// Burst >32 overflow data streams concurrently (exceeding the old 32-stream reject cap):
-	// every excess request must fail fast with an explicit busy error frame rather than hanging.
 	const overflowBurst = 40
 	busyCtx, cancelBusy := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelBusy()
@@ -812,7 +806,6 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 		}
 	}
 
-	// Control port 7444 must still open immediately via dedicated controlOpenSem despite saturated data handshakes.
 	ctrlCtx, cancelCtrl := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelCtrl()
 	ctrl, err := p.hub.OpenStream(ctrlCtx, e.NodeID, "ins_1", 7444)
@@ -844,7 +837,6 @@ func TestSaturatedRejectQueueFallsBackToControlChannelRejection(t *testing.T) {
 	defer close(releaseDials)
 	dialStarted := make(chan struct{}, 200)
 	_, _, _ = p.startAgent(e, nil, func(c *AgentConfig) {
-		// 使用完全未改动的生产默认参数；若错误地试图新建 OpenData 拒绝流则直接阻塞，验证控制流快速拒绝路径独立于数据流控。
 		c.rejectOpenDataFn = func(rctx context.Context) error {
 			<-rctx.Done()
 			return rctx.Err()
@@ -891,7 +883,6 @@ func TestSaturatedRejectQueueFallsBackToControlChannelRejection(t *testing.T) {
 		}
 	}
 
-	// 生产默认参数下突发 200 个并发溢出请求（远超原 32 拒绝上限），全部必须在 3 秒内（远低于 15 秒控制面超时）经控制流收到 busy 拒绝。
 	const overflowBurst = 200
 	busyCtx, cancelBusy := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelBusy()

@@ -28,7 +28,6 @@ import (
 )
 
 type Notifier interface {
-	// SendInvitation 发送包含一次性邀请令牌的邮件；调用方不会把令牌写入队列。
 	SendInvitation(ctx context.Context, inv notify.Invitation) error
 	SendJoined(ctx context.Context, j notify.Joined) error
 	JoinedText(j notify.Joined) (title, body string, err error)
@@ -52,7 +51,6 @@ func NewMemberService(s Store, rec *audit.Recorder, h PasswordHasher, c clock.Cl
 	return &MemberService{store: s, audit: rec, hasher: h, clock: c, notifier: n, stops: stops, limiter: limiter, logger: logger}
 }
 
-// SetFailureLimiter 注入邀请令牌探测失败计数限流器。
 func (s *MemberService) SetFailureLimiter(l FailureLimiter) {
 	if l != nil {
 		s.failLimiter = l
@@ -166,7 +164,6 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 		user, err := q.GetUserByEmail(ctx, email)
 		switch {
 		case err == nil:
-			// Service accounts are bound to their creating tenant and cannot join via member invitations.
 			if user.Kind != "human" {
 				return errs.NotFound("user")
 			}
@@ -204,7 +201,6 @@ func (s *MemberService) Invite(ctx context.Context, in InviteInput) (*InviteResu
 	if err != nil {
 		return nil, fmt.Errorf("invite %s to %s: %w", email, sc.TenantID, err)
 	}
-	// 邀请令牌仅存内存不入队列表，故提交后同步发信（失败不回滚）。
 	var mailErr error
 	if res.Joined {
 		mailErr = s.notifier.SendJoined(ctx, notify.Joined{
@@ -299,7 +295,6 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 	}
 	var out *TenantMember
 	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// 先取租户级锁，再读取成员与管理员数量，避免并发降级把租户变成没有管理员。
 		if err := q.LockTenantAdmins(ctx, sc.TenantID); err != nil {
 			return err
 		}
@@ -480,7 +475,6 @@ type AcceptResult struct {
 	AccountCreated bool
 }
 
-// 公开接口先按 IP 限流并校验令牌，仅确需建号时执行 Argon2id 哈希；已注册邮箱不改写密码。
 func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResult, error) {
 	if s.limiter != nil {
 		if ok, retry := s.limiter.Allow("accept-invitation:" + clientinfo.From(ctx).IP); !ok {
@@ -514,7 +508,6 @@ func (s *MemberService) Accept(ctx context.Context, in AcceptInput) (*AcceptResu
 		case err != nil:
 			return err
 		}
-		// Guard against invitations created before this address became a service account or by an older server.
 		if user.Kind != "human" {
 			return errs.New(errs.CodeInvitationInvalid, "invitation is invalid")
 		}

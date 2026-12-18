@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// JSON 损坏时回退默认值，避免阻塞推理请求。
 func modelGatewaySettings(ctx context.Context, q *sqlc.Queries) (domain.ModelGatewaySettings, error) {
 	raw, err := q.GetModelGatewaySettings(ctx)
 	if err != nil {
@@ -57,7 +56,6 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 		(in.AllowPIIAuditRecords != nil && !*in.AllowPIIAuditRecords) ||
 		(in.AllowUpstreamErrorEcho != nil && !*in.AllowUpstreamErrorEcho)
 	err := s.platformSession(ctx, authz.PlatformManageSettings, func(q *sqlc.Queries, _ string) error {
-		// 严格统一锁序：先取留存咨询锁，再取表行锁，避免与 llm_usage 留存写入（共享咨询锁 -> 外键行锁）产生反向锁序死锁。
 		if mayDisableRetention {
 			if err := q.LockPlatformD129Retention(ctx); err != nil {
 				return err
@@ -119,7 +117,6 @@ func (s *PlatformService) UpdateModelGatewaySettings(ctx context.Context, in Mod
 		if err := next.Validate(); err != nil {
 			return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "effort_rounding"})
 		}
-		// 平台关闭 D-129 留存总闸门时递增代次并同步清库，防止跨关闸窗口的在途请求回写历史正文（D-142）。
 		clearBody := cur.AllowBodyCapture && !next.AllowBodyCapture
 		clearPII := cur.AllowPIIAuditRecords && !next.AllowPIIAuditRecords
 		clearErr := cur.AllowUpstreamErrorEcho && !next.AllowUpstreamErrorEcho

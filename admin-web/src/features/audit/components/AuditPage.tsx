@@ -75,7 +75,6 @@ type AuditPageProps = {
   onSearch: (search: AuditSearch) => void;
 };
 
-/** 操作者按 ID 输入：每次查询本身也写审计，不为了显示名称去拉全部用户。 */
 export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t, i18n } = useTranslation(["audit", "nav", "common", "platform", "shell"]);
@@ -139,7 +138,6 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
   const [open, setOpen] = useState<Entry | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
-  // 纳入平台租户筛选与查询条件，切换租户或筛选项时立即中止在途/离线排队导出，防止旧条件/跨租户结果落盘。
   const exportScopeKey = JSON.stringify([
     platform,
     tenant ?? "",
@@ -227,7 +225,6 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
     exportAbortRef.current?.abort();
     const controller = new AbortController();
     exportAbortRef.current = controller;
-    // 占位数据或仍在拉取当前筛选页时绝不复用旧 query.data，点击时固定作用域与 AbortController，防止离线暂停后卸载又恢复执行。
     const reusablePage = !query.isPlaceholderData && !query.isFetching ? query.data : undefined;
     exportAudit.mutate({
       format,

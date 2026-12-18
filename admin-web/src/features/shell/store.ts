@@ -54,9 +54,7 @@ function isAllowedInstanceStateParam(pathname: string | undefined, value: string
     if (Array.isArray(parsed) && parsed.length > 0) {
       return parsed.every((item) => typeof item === "string" && VALID_INSTANCE_STATES.has(item));
     }
-  } catch {
-    // 非 JSON 合法实例状态值一律按敏感 OAuth state 剥离。
-  }
+  } catch {}
   return false;
 }
 
@@ -78,9 +76,7 @@ function writeSession(key: string, value: string | null) {
   try {
     if (value === null) window.sessionStorage.removeItem(key);
     else window.sessionStorage.setItem(key, value);
-  } catch {
-    // 隐私模式等不可用场景忽略即可。
-  }
+  } catch {}
 }
 
 function clearAllScopedSessionKeys(prefix: string) {
@@ -96,12 +92,9 @@ function clearAllScopedSessionKeys(prefix: string) {
       }
       for (const k of toRemove) s.removeItem(k);
     }
-  } catch {
-    // 隐私模式等不可用场景忽略即可。
-  }
+  } catch {}
 }
 
-/** 剥离路径/查询串中的敏感参数（如 token/code/ticket/og_ticket/OAuth state），仅在实例列表路由保留合法实例状态筛选。 */
 export function sanitizeSearchStr(searchStr: string, pathname?: string): string {
   if (!searchStr || searchStr === "?") return "";
   const raw = searchStr.startsWith("?") ? searchStr.slice(1) : searchStr;
@@ -166,7 +159,6 @@ export const useShellStore = create<ShellState>((set, get) => ({
   setTimeZoneOpen: (timeZoneOpen) => set({ timeZoneOpen }),
   setActiveUserId: (userId) => {
     if (get().activeUserId === userId) return;
-    // 清理旧版未按用户隔离的键，防止同标签页切换账号后泄漏上一用户的路径历史。
     writeSession(LAST_CONSOLE_KEY, null);
     writeSession(LAST_PLATFORM_KEY, null);
     if (!userId) {
@@ -226,10 +218,6 @@ export const useShellStore = create<ShellState>((set, get) => ({
   clearPermissionDenied: () => set({ permissionDeniedNotice: 0 }),
 }));
 
-/**
- * 解析存储在 sessionStorage 中的站内路径（可能含 `?query`），
- * 拆分为 TanStack Router 的 `{ to, search }`，避免 `?` 被二次编码成 `%3F` 并拦截开放重定向。
- */
 export function parseStoredLocation(
   raw: string | null | undefined,
   fallback: string,

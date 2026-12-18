@@ -57,8 +57,6 @@ func TestModelProviders(t *testing.T) {
 	if r.str("api_key_last4") != "wxyz" || len(r.body["models"].([]any)) != 2 {
 		t.Fatalf("rotate: %v", r.body)
 	}
-	// D-150: cross-destination base_url change without a new api_key is blocked with 409 CREDENTIAL_REBIND_REQUIRED;
-	// providing a fresh api_key succeeds, and same-destination type switches preserve credentials.
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"base_url": "https://relay2.example.com/anthropic"}, bearer(w.adminA), h),
 		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
 	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{
@@ -68,7 +66,6 @@ func TestModelProviders(t *testing.T) {
 	if r.str("base_url") != "https://relay2.example.com/anthropic" || r.str("api_key_last4") != "abcd" {
 		t.Fatalf("base_url update with new key: %v", r.body)
 	}
-	// D-150: switching legacy provider type requires rebinding even when custom base_url is unchanged.
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"type": "openai"}, bearer(w.adminA), h),
 		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
 	r = c.do(http.MethodPatch, "/model-providers/"+id, map[string]any{"type": "openai", "api_key": "sk-openai-abcd"}, bearer(w.adminA), h)

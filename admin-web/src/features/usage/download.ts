@@ -3,9 +3,7 @@ export function downloadFilename(disposition: string | null, fallback: string): 
   if (encoded) {
     try {
       return safeFilename(decodeURIComponent(encoded[1]!.trim()), fallback);
-    } catch {
-      // 损坏的扩展文件名回退到普通 filename。
-    }
+    } catch {}
   }
   const plain = /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition ?? "");
   return safeFilename(plain?.[1] ?? plain?.[2]?.trim() ?? "", fallback);
@@ -17,7 +15,7 @@ function safeFilename(value: string, fallback: string): string {
   return name?.replace(/[\u0000-\u001f\u007f]/g, "") || fallback;
 }
 
-/** 延后回收 object URL，让浏览器有时间开始读取下载。 */
+// external: Browsers may fail to start downloading a blob if revokeObjectURL runs synchronously after anchor.click().
 export function saveDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");

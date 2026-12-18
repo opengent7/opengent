@@ -16,8 +16,6 @@ import (
 
 const reconcileTimeout = 30 * time.Second
 
-// 兼顾持久 CR 终态与内存 pendingWithdrawals 收敛超时撤回，仅按实时 CR 确认后清理。
-// 须用 TryLock 取实例锁，防持 reconcileMu 写锁的对账与持实例锁等读锁的操作回报互锁。
 func (a *Agent) sweepPendingWithdrawals(ctx context.Context, list []v1alpha1.AgentInstance) {
 	seen := make(map[string]struct{}, len(list))
 	for i := range list {
@@ -180,7 +178,6 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
 		}
 		if reqDurable && crBacked {
-			// 受保护 Stop 须直连核实 CR 仍处于匹配停机态，且无论是否删除中一律须落盘 ConfigMap。
 			missingProbes = append(missingProbes, promoItem{
 				instanceID:  id,
 				opID:        opID,
@@ -302,11 +299,9 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	r := &tunnelv1.ReconcileReport{Instances: make([]*tunnelv1.InstanceStatus, 0, len(list))}
 	seen := make(map[string]struct{}, len(list))
 	for i := range list {
-		// 删除中（带 DeletionTimestamp）的 CR 仍须上报 StateDeleting，避免控制面误判为 missing 提前提交 D-144 purged。
 		seen[list[i].Spec.InstanceID] = struct{}{}
 		r.Instances = append(r.Instances, statusOf(&list[i]))
 	}
-	// 补报 CR 已消失但底层托管 Pod / PVC 仍存在的残留实例，防止全量对账触发 MarkUnreportedInstancesMissing。
 	if rl, ok := a.inst.(residualInstanceLister); ok {
 		residualIDs, rerr := rl.ListResidualInstanceIDs(listCtx)
 		if rerr != nil {
@@ -334,7 +329,6 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 	return r
 }
 
-// K8s 靠 NetworkPolicy 隔离无宿主防火墙，防火墙状态固定报不需要。
 func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 	hb := &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}, ActiveBuilds: a.activeBuilds()}
 	ctx, cancel := context.WithTimeout(a.leaderContext(), 5*time.Second)
@@ -360,7 +354,6 @@ func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 	return hb
 }
 
-// 绑定 leaderCtx，失主或停机时立即中止，避免阻塞 20s 拖延 Lease 释放。
 func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	lctx := a.leaderContext()
 	if lctx.Err() != nil {
@@ -399,7 +392,6 @@ func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
 	}
 	if !ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseStopped &&
 		ai.Spec.AttemptID != "" && ai.Status.ObservedAttemptID == ai.Spec.AttemptID {
-		// 对账附带 [stopped_attempt] 标签，防 OperationResult 丢包令控制面卡在 await_stop。
 		st.Detail = provider.FormatStopAttemptDetail(ai.Spec.AttemptID, ai.Status.Message)
 		return st
 	}
@@ -420,7 +412,6 @@ func statusOf(ai *v1alpha1.AgentInstance) *tunnelv1.InstanceStatus {
 	return st
 }
 
-// 临时实例发起新尝试后（Spec.AttemptID 变更），在调和器尚未回写对应 ObservedAttemptID 前不得沿用旧尝试的 Running。
 func ephemeralAttemptSettled(ai *v1alpha1.AgentInstance) bool {
 	if ai == nil || !ai.Spec.Ephemeral || ai.Spec.AttemptID == "" {
 		return true

@@ -28,7 +28,6 @@ import {
 
 /* eslint-disable no-await-in-loop -- Pagination and cleanup steps depend on the preceding response. */
 
-// Opt-in live spec (E2E_MODEL_GATEWAY=1): writes instance IDs & markers (0600, no credentials) to E2E_MODEL_GATEWAY_RESULT.
 test.skip(!recoveryStatePath, "E2E_STATE_FILE is not set");
 test.skip(
   process.env.GITHUB_ACTIONS === "true",
@@ -173,14 +172,12 @@ test("agent turns through /p/ and the model gateway /m/ (M6 L)", async ({ browse
     result.m_tags = [m.prompt, m.reply];
     result.m_instance = await turn(browser, baseURL, platform, gatewayModel, native, m);
     save();
-    // Free the quota slot before the cross-protocol instance; ledger rows outlive the instance.
     await api.purgeOwnedInstances();
     const x = { prompt: marker("MGWPROMPTX"), reply: marker("MGWREPLYX") };
     result.x_tags = [x.prompt, x.reply];
     result.x_instance = await turn(browser, baseURL, platform, gatewayModel, cross, x);
     save();
   } finally {
-    // Disable policy before deleting route group so no instance picks up stale gateway models.
     await cleanup("purge instances", () => api.purgeOwnedInstances());
     await cleanup("turn instance_model_gateway off", () => setGateway(false));
     const group = routeGroup;

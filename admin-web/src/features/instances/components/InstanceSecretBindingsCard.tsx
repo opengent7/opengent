@@ -76,7 +76,6 @@ export function InstanceSecretBindingsCard({
 
   const bindingItems = bindings.data?.items ?? [];
   const bindingsById = new Map(bindingItems.map((b) => [b.secret_id, b]));
-  // 服务端 PUT /secret-bindings 会以 400 拒绝任何 usable=false 的密钥；保存变更时自动剔除已不可用的旧绑定，避免所有者被死锁。
   const usableBoundIds = new Set(bindingItems.filter((b) => b.usable).map((b) => b.secret_id));
 
   const rows: SecretRow[] = [];
@@ -100,7 +99,6 @@ export function InstanceSecretBindingsCard({
     });
   }
 
-  // 仍已绑定但不再属于项目可见列表（例如权限收紧导致 usable=false）的密钥继续展示，便于所有者解绑。
   for (const b of bindingItems) {
     if (seen.has(b.secret_id) || b.type === "api_key") continue;
     rows.push({

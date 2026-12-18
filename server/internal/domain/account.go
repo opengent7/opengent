@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// 按字符计；遵循 NIST SP 800-63B，不强制字符类别组合。
+// external: Password validation follows NIST SP 800-63B (character length only, no composition rules).
 const (
 	MinPasswordLength = 12
 	MaxPasswordLength = 256
@@ -43,7 +43,6 @@ func LockedFor(lockedUntil *time.Time, now time.Time) time.Duration {
 	return lockedUntil.Sub(now)
 }
 
-// 吊销后 grace 内重放视为多标签并发刷新（仅拒绝）；超出则视为窃取并吊销整次登录。
 func RefreshReuseIsTheft(revokedAt, now time.Time, grace time.Duration) bool {
 	return now.Sub(revokedAt) > grace
 }

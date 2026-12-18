@@ -14,11 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
-// 重新生成：go test ./internal/config -run TestReference -update（make gen 会执行）。
 var updateReference = flag.Bool("update", false, "rewrite REFERENCE.md")
 
 const referenceFile = "REFERENCE.md"
@@ -30,7 +27,7 @@ func TestReference(t *testing.T) {
 	}
 	for line := range strings.SplitSeq(string(got), "\n") {
 		if strings.HasPrefix(line, "| `") && strings.HasSuffix(line, "|  |") {
-			t.Errorf("setting has no description, add a field comment: %s", line)
+			t.Errorf("setting has no description, add a desc struct tag: %s", line)
 		}
 	}
 	if *updateReference {
@@ -62,91 +59,30 @@ func fieldDocs(files []*ast.File) map[string]string {
 				if !ok {
 					continue
 				}
-				typeDoc := ts.Doc.Text()
-				if typeDoc == "" && len(gd.Specs) == 1 {
-					typeDoc = gd.Doc.Text()
+				for _, field := range st.Fields.List {
+					if field.Tag == nil {
+						continue
+					}
+					rawTag, err := strconv.Unquote(field.Tag.Value)
+					if err != nil {
+						continue
+					}
+					desc := strings.ReplaceAll(reflect.StructTag(rawTag).Get("desc"), "|", `\|`)
+					for _, name := range field.Names {
+						docs[ts.Name.Name+"."+name.Name] = desc
+					}
 				}
-				structDocs(ts.Name.Name, typeDoc, st, docs)
 			}
 		}
 	}
 	return docs
 }
 
-func structDocs(typeName, typeDoc string, st *ast.StructType, docs map[string]string) {
-	last := ""
-	for _, field := range st.Fields.List {
-		doc := field.Doc.Text()
-		if doc == "" {
-			doc = field.Comment.Text()
-		}
-		for _, name := range field.Names {
-			d := firstSentence(doc)
-			if d == "" && strings.Contains(last, name.Name) {
-				d = firstSentence(last)
-			}
-			if d == "" {
-				d = sentenceMentioning(typeDoc, name.Name)
-			}
-			docs[typeName+"."+name.Name] = d
-		}
-		if doc != "" {
-			last = doc
-		}
-	}
-}
-
-func sentenceMentioning(doc, field string) string {
-	for _, sent := range strings.SplitAfter(firstSentenceJoin(doc), "。") {
-		if strings.Contains(sent, field+"（") || strings.Contains(sent, field+" ") {
-			return strings.ReplaceAll(strings.TrimSpace(sent), "|", `\|`)
-		}
-	}
-	return ""
-}
-
-func firstSentence(s string) string {
-	s = firstSentenceJoin(s)
-	if i := strings.Index(s, "。"); i >= 0 {
-		s = s[:i+len("。")]
-	}
-	return strings.ReplaceAll(s, "|", `\|`)
-}
-
-func firstSentenceJoin(s string) string {
-	var sb strings.Builder
-	for _, line := range strings.Split(strings.TrimSpace(s), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		prev := lastRune(sb.String())
-		joinTight := wide(prev) && (wide(firstRune(line)) || unicode.IsPunct(prev))
-		if sb.Len() > 0 && !joinTight {
-			sb.WriteByte(' ')
-		}
-		sb.WriteString(line)
-	}
-	return sb.String()
-}
-
-func wide(r rune) bool { return r > unicode.MaxLatin1 }
-
-func firstRune(s string) rune {
-	r, _ := utf8.DecodeRuneInString(s)
-	return r
-}
-
-func lastRune(s string) rune {
-	r, _ := utf8.DecodeLastRuneInString(s)
-	return r
-}
-
 func parseConfigFiles() ([]*ast.File, error) {
 	fset := token.NewFileSet()
 	var files []*ast.File
 	for _, name := range []string{"config.go", "entrypoints.go", "relay.go"} {
-		f, err := parser.ParseFile(fset, name, nil, parser.ParseComments)
+		f, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			return nil, err
 		}

@@ -18,13 +18,12 @@ const (
 )
 
 type ACPSpec struct {
-	RegistryID string   `json:"registry_id"`
-	NPMPackage string   `json:"npm_package,omitempty"`
-	Args       []string `json:"args"`
-	// auth_required 时唯一允许的认证方式（仅限 API Key，禁个人订阅登录）。
-	AuthMethodID      string `json:"auth_method_id"`
-	ModelProviderType string `json:"model_provider_type"`
-	Wrapper           string `json:"wrapper"`
+	RegistryID        string   `json:"registry_id"`
+	NPMPackage        string   `json:"npm_package,omitempty"`
+	Args              []string `json:"args"`
+	AuthMethodID      string   `json:"auth_method_id"`
+	ModelProviderType string   `json:"model_provider_type"`
+	Wrapper           string   `json:"wrapper"`
 }
 
 type BinaryPackage struct {
@@ -34,7 +33,6 @@ type BinaryPackage struct {
 	Command string `json:"command"`
 }
 
-// PlatformNPMPackage 记录与平台绑定的原生可选依赖包及其 sha512 摘要（D-146 §7）。
 type PlatformNPMPackage struct {
 	NPM       string `json:"npm"`
 	Integrity string `json:"integrity"`
@@ -77,8 +75,6 @@ var (
 	sha512HexPattern = regexp.MustCompile(`^[0-9a-f]{128}$`)
 )
 
-// npm 须精确匹配包名与版本号，拒绝范围与标签以保证可复现。
-// 内置 Agent 在 D-146 下允许可选附带 packages（用于 cli_source=managed 通道 C 交付）；ACP Agent 必填。
 func NormalizeAgentPackages(kind string, spec *ACPSpec, version string, in AgentPackages) (AgentPackages, error) {
 	npmPkg := ""
 	if spec != nil {
@@ -196,7 +192,6 @@ type AgentVersionRef struct {
 	Channel string
 }
 
-// 按 semver 版本号取最大已发布版本（D-146）；已下线（deprecated）与拉黑（blocked）版本退出候选，不再保留固定。
 func EffectiveAgentVersion(versions []AgentVersionRef, pinnedID string) string {
 	if pinnedID != "" {
 		for _, v := range versions {

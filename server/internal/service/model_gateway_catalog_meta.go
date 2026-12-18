@@ -154,8 +154,6 @@ func providerMetaHint(upstreamProvider, upstreamBaseURL, chatURL, respURL, anthU
 	return ""
 }
 
-// enrichCatalogFromModelsDev fills omitted display_name, context_tokens, and price
-// from the offline models.dev catalog without overriding admin-provided values.
 func enrichCatalogFromModelsDev(
 	spec domain.CatalogEntrySpec,
 	providerHint string,

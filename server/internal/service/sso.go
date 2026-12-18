@@ -241,7 +241,6 @@ type SSOTestResult struct {
 	Error                 string
 }
 
-// 连通失败在结果中返回概括说明，不暴露上游原始响应。
 func (s *SSOService) Test(ctx context.Context) (*SSOTestResult, error) {
 	if err := requireHumanSession(ctx); err != nil {
 		return nil, err
@@ -287,10 +286,8 @@ type SSOError struct {
 	cause  error
 }
 
-// 严禁拼入上游错误文本（可能含令牌、授权码或响应正文）。
 func (e *SSOError) Error() string { return "sso login failed: " + e.Reason }
 
-// 仅限 errors.Is/As 判断，调用方严禁记录底层错误文本。
 func (e *SSOError) Unwrap() error { return e.cause }
 
 func ssoErr(reason string, cause error) error { return &SSOError{Reason: reason, cause: cause} }
@@ -428,9 +425,6 @@ func (s *SSOService) Callback(ctx context.Context, slug, code, state, idpError, 
 		if errors.As(err, &se) {
 			reason = se.Reason
 		}
-		// verification_required is not a failure; login is audited once mailbox proof creates the session.
-		// 未命中有效服务端 state 的匿名失败（not_configured / invalid_state / 伪造 idp_denied）不写入 audit_logs，
-		// 防止未认证流量放大审计表写入（对齐 spec-access-control.md 公开认证防刷写原则）。
 		if reason != "verification_required" {
 			if attributable && tenantID != "" {
 				s.recordSSOFailure(ctx, audit.Entry{
@@ -502,7 +496,6 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 			})
 		}
 		if row.FlowVersion == 2 {
-			// v2 浏览器绑定不符：不签发、不删行，防止他人持错误绑定作废合法回调。
 			if !bindingMatches(bindingCookie, row.BrowserBindingHash) {
 				stateReason = "invalid_state"
 				return nil
@@ -510,7 +503,6 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 			st = row
 			return nil
 		}
-		// v1 仍由仅匹配 flow_version = 1 的 ConsumeOIDCLoginState 一次性消费。
 		st, err = q.ConsumeOIDCLoginState(ctx, sqlc.ConsumeOIDCLoginStateParams{
 			TenantID: t.ID, StateHash: stateHash,
 		})
@@ -526,7 +518,6 @@ func (s *SSOService) callback(ctx context.Context, slug, code, state, idpError, 
 	if stateReason != "" {
 		return nil, t.ID, "", false, ssoErr(stateReason, nil)
 	}
-	// 到此已通过服务端签发的一次性 state 校验，后续失败均可归属到明确租户并写入失败审计。
 	var who ssoIdentity
 	if prov.Protocol == ssoProtocolOIDC {
 		who, err = s.oidcIdentity(ctx, slug, prov, st, code)
@@ -619,7 +610,6 @@ func (s *SSOService) callbackV2(
 		_ = s.deleteLoginState(ctx, t.ID, st.StateHash)
 		return nil, t.ID, who.email, ssoErr("invalid_id_token", nil)
 	}
-	// 检查是否满足域名自动加入：v2 回调阶段不建账号不建成员，只将上下文存入完成记录，待完成 POST 同事务复验并提交。
 	autoJoinDomain, canAutoJoin, err := s.checkAutoJoinCandidate(ctx, t.ID, who.email)
 	if err != nil {
 		return nil, t.ID, who.email, err
@@ -694,7 +684,6 @@ func invalidSSOCompletion() error {
 	return errs.New(errs.CodeUnauthenticated, "invalid or expired sso login completion")
 }
 
-// CompleteLogin 原子完成 SSO v2 两段登录：IP 限流、租户作用域锁行、校验 __Host-og_sso 绑定与过期、复验成员/组映射或 auto_join 并签发会话。
 func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie string) (_ *OIDCVerificationResult, retErr error) {
 	var auditTenantID string
 	defer func() {
@@ -750,7 +739,6 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 		if err != nil {
 			return err
 		}
-		// 仅在命中真实待完成记录后才归属租户并记录失败审计，防止凭租户 slug 伪造匿名完成码刷写审计表。
 		auditTenantID = t.ID
 		if !row.ExpiresAt.Time.After(now) {
 			completeErr = invalidSSOCompletion()
@@ -758,7 +746,6 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 				TenantID: t.ID, StateHash: row.StateHash,
 			})
 		}
-		// 绑定不符：不签发、不删行，防他人用错误绑定作废合法完成记录。
 		if !bindingMatches(bindingCookie, row.BrowserBindingHash) {
 			completeErr = invalidSSOCompletion()
 			return nil
@@ -940,7 +927,6 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 	return &OIDCVerificationResult{Tokens: tokens, ReturnTo: returnTo}, nil
 }
 
-// 仅同步已绑定且有效身份；租户 IdP 严禁提升平台权限。
 func (s *SSOService) syncMembership(ctx context.Context, t sqlc.Tenant, user sqlc.User, role string) error {
 	if user.Status != "active" || user.IsSuperAdmin {
 		return ssoErr("account_disabled", nil)
@@ -960,7 +946,6 @@ func (s *SSOService) syncMembershipWithQueries(
 	if user.Status != "active" || user.IsSuperAdmin {
 		return ssoErr("account_disabled", nil)
 	}
-	// 须在读取成员前取与后台成员更新共用的租户锁，防等待锁期间角色变更导致基于旧值放行。
 	if err := q.LockTenantAdmins(ctx, t.ID); err != nil {
 		return err
 	}

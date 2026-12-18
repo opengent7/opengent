@@ -13,8 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
-// EvaluateDeterministicGraders computes a deterministic L2/L3/L6 grader verdict from
-// metadata-only verification signals (zero raw stdout/stderr; D-144 M3).
 func EvaluateDeterministicGraders(
 	verify *oginit.VerifyResult,
 	mutation *MutationSummary,
@@ -50,8 +48,6 @@ func EvaluateDeterministicGraders(
 	return res
 }
 
-// CompareTrialArms builds a deterministic Trial-level A/B summary across arms (D-144 (e)).
-// VerdictMode defaults to advisory; Fleet scaling/auto-reclaim stays explicitly NOT RUN.
 func CompareTrialArms(verdictMode string, arms []ArmSpec, trials []Trial) RunSummary {
 	if verdictMode == "" {
 		verdictMode = VerdictModeAdvisory
@@ -124,8 +120,6 @@ func CompareTrialArms(verdictMode string, arms []ArmSpec, trials []Trial) RunSum
 	}
 }
 
-// ExportTrialTelemetry emits strictly metadata-only GenAI SemConv telemetry for a completed trial
-// via OpenGent's existing OTLP Exporter. Prompt/response body previews are always empty here (D-144 M3).
 func ExportTrialTelemetry(exp TelemetryRecorder, projectID string, tr Trial, now time.Time) bool {
 	if exp == nil {
 		return false
@@ -140,26 +134,25 @@ func ExportTrialTelemetry(exp TelemetryRecorder, projectID string, tr Trial, now
 		}
 	}
 	return exp.Emit(telemetry.LLMSpanEvent{
-		RequestID:        tr.ID,
-		TenantID:         tr.TenantID,
-		ProjectID:        projectID,
-		CallerKind:       domain.LLMCallerInstance,
-		RouteGroupID:     tr.RouteGroupID,
-		RequestedModel:   tr.ArmKey,
-		ServedModel:      tr.AgentVersion,
-		ClientProtocol:   "agent_eval",
-		Status:           status,
-		ErrorClass:       errClass,
-		LatencyMS:        tr.LedgerSummary.TotalLatencyMS,
-		InputTokens:      tr.LedgerSummary.InputTokens,
-		OutputTokens:     tr.LedgerSummary.OutputTokens,
-		CacheReadTokens:  tr.LedgerSummary.CacheReadTokens,
-		CacheWriteTokens: tr.LedgerSummary.CacheWriteToken,
-		ReasoningTokens:  tr.LedgerSummary.ReasoningTokens,
-		CostAmount:       tr.LedgerSummary.TotalCostAmount,
-		CostCurrency:     "USD",
-		OccurredAt:       now.UTC(),
-		// Explicitly empty: M3 OTLP export is strictly metadata-only (D-144).
+		RequestID:           tr.ID,
+		TenantID:            tr.TenantID,
+		ProjectID:           projectID,
+		CallerKind:          domain.LLMCallerInstance,
+		RouteGroupID:        tr.RouteGroupID,
+		RequestedModel:      tr.ArmKey,
+		ServedModel:         tr.AgentVersion,
+		ClientProtocol:      "agent_eval",
+		Status:              status,
+		ErrorClass:          errClass,
+		LatencyMS:           tr.LedgerSummary.TotalLatencyMS,
+		InputTokens:         tr.LedgerSummary.InputTokens,
+		OutputTokens:        tr.LedgerSummary.OutputTokens,
+		CacheReadTokens:     tr.LedgerSummary.CacheReadTokens,
+		CacheWriteTokens:    tr.LedgerSummary.CacheWriteToken,
+		ReasoningTokens:     tr.LedgerSummary.ReasoningTokens,
+		CostAmount:          tr.LedgerSummary.TotalCostAmount,
+		CostCurrency:        "USD",
+		OccurredAt:          now.UTC(),
 		RequestBodyPreview:  "",
 		ResponseBodyPreview: "",
 	})

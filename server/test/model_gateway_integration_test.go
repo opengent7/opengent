@@ -99,16 +99,13 @@ func TestModelGatewayProvidersAndAccounts(t *testing.T) {
 	if r.str("management_key_last4") != "" || r.str("management_base_url") != "" || r.str("inference_key_last4") != "1111" {
 		t.Fatalf("remove management: %v", r.body)
 	}
-	// D-150: cross-host external inference_base_url change without rotating inference_api_key must fail with 409 CREDENTIAL_REBIND_REQUIRED.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"inference_base_url": "https://cpa-new.example.com/v1"}, bearer(w.adminA), h),
 		http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
-	// Same-origin /v1 path adjustment preserves inference_api_key without re-entry.
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{"inference_base_url": "https://cpa.example.com/v1"}, bearer(w.adminA), h)
 	expect(t, r, http.StatusOK, "")
 	if r.str("inference_base_url") != "https://cpa.example.com/v1" || r.str("inference_key_last4") != "1111" {
 		t.Fatalf("same-origin external inference_base_url update: %v", r.body)
 	}
-	// Cross-host external inference_base_url update with a fresh inference_api_key succeeds and rotates last4.
 	r = c.do(http.MethodPatch, "/model-gateway/providers/"+extID, map[string]any{
 		"inference_base_url": "https://cpa-new.example.com/v1",
 		"inference_api_key":  "sk-cpa-inf-rotated-5555",
@@ -306,8 +303,6 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	if ms := r.body["members"].([]any); len(ms) != 2 || ms[0].(map[string]any)["provider_id"] != pA || ms[0].(map[string]any)["plugin_key"] != "opengent" {
 		t.Fatalf("revision 1 must keep its snapshot: %v", r.body)
 	}
-	// D-150: updating Base URL on a referenced provider requires atomic key replacement when crossing destinations,
-	// while preserving account IDs, labels, limits, and route references (same-origin path tweaks stay frictionless).
 	rAcct := c.do(http.MethodPost, "/model-gateway/providers/"+pA+"/accounts", map[string]any{
 		"account_label": "primary-key", "auth_kind": "api_key", "api_key": "sk-ant-PRIMARY-KEEP-1234",
 	}, bearer(w.adminA), h)
@@ -328,7 +323,6 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	if len(items(acctsAfterURLUpdate)) != 1 || items(acctsAfterURLUpdate)[0]["id"] != pAAcctID || items(acctsAfterURLUpdate)[0]["credential_last4"] != "5678" {
 		t.Fatalf("updating Base URL with account_keys must preserve account ID and rotate key, got %v", acctsAfterURLUpdate.body)
 	}
-	// Same-origin /v1 tweak keeps rotated key without re-entering credentials.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pA, map[string]any{"upstream_base_url": "https://other.example.com/v1"}, bearer(w.adminA), h), http.StatusOK, "")
 
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+pB, map[string]any{"status": "disabled"}, bearer(w.adminA), h), http.StatusOK, "")
@@ -352,8 +346,6 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	}
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 
-	// Magpie-aligned auto-detach: deleting a catalog entry or provider referenced by a published route group
-	// detaches the member automatically, republishing when surviving members exist and disabling when empty.
 	pDetachA, pDetachB := mk("detach-a"), mk("detach-b")
 	catDetachA := c.do(http.MethodGet, "/model-gateway/providers/"+pDetachA+"/models", nil, bearer(w.adminA), h)
 	expect(t, catDetachA, http.StatusOK, "")
@@ -366,14 +358,12 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	expect(t, rDetach, http.StatusCreated, "")
 	detachGID := rDetach.str("id")
 	detachRev1 := rDetach.str("published_revision_id")
-	// Delete catalog entry on pDetachA -> detaches pDetachA and republishes with pDetachB.
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pDetachA+"/models/"+detachEntryA, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	rAfterEntry := c.do(http.MethodGet, "/model-route-groups/"+detachGID, nil, bearer(w.adminA), h)
 	expect(t, rAfterEntry, http.StatusOK, "")
 	if rAfterEntry.str("status") != "published" || rAfterEntry.str("published_revision_id") == detachRev1 || len(rAfterEntry.body["members"].([]any)) != 1 {
 		t.Fatalf("expected auto-republish after deleting catalog entry: %v", rAfterEntry.body)
 	}
-	// Delete remaining provider pDetachB -> detaches last member and auto-disables the group.
 	expect(t, c.do(http.MethodDelete, "/model-gateway/providers/"+pDetachB, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	rAfterProv := c.do(http.MethodGet, "/model-route-groups/"+detachGID, nil, bearer(w.adminA), h)
 	expect(t, rAfterProv, http.StatusOK, "")
@@ -472,7 +462,6 @@ func TestModelRouteGroupRevisions(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, "/model-route-groups/"+gid+":publish", map[string]any{"expected_version": r.body["draft_version"]}, bearer(w.adminA), h),
 		http.StatusConflict, "INVALID_STATE")
-	// D-137: 已发布的路由组无需先停用即可直接删除。
 	expect(t, c.do(http.MethodPatch, "/model-route-groups/"+gid, map[string]any{"status": "published"}, bearer(w.adminA), h), http.StatusOK, "")
 	expect(t, c.do(http.MethodDelete, "/model-route-groups/"+gid, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	for _, a := range []string{"createModelRouteGroup", "updateModelRouteGroup", "publishModelRouteGroup", "deleteModelRouteGroup"} {

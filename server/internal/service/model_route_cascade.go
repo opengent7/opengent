@@ -66,10 +66,6 @@ func isActiveManualPick(strategy, manualMemberRef string, members []domain.Route
 	return false
 }
 
-// cascadeCatalogEntryUpdateTx propagates catalog entry identity (backend_model / backend_route_ref),
-// protocol list, and enabled=false updates to all referencing route groups in the same transaction
-// (D-137), automatically republishing affected published route groups or disabling them if no usable
-// member remains.
 func cascadeCatalogEntryUpdateTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -184,9 +180,6 @@ func cascadeCatalogEntryUpdateTx(
 	)
 }
 
-// cascadeProviderUpdateTx propagates provider plugin_key changes and removed protocol URLs to
-// referencing route groups in the same transaction (D-137), remapping members to another supported
-// protocol when available or disabling them cleanly, and republishing affected published route groups.
 func cascadeProviderUpdateTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -301,7 +294,6 @@ func rewriteRouteGroupsTx(
 		nextMembers []domain.RouteMember, membersChanged bool, nextCR *domain.ContentRoutingPolicy, crChanged bool, manualPickDisabled bool,
 	),
 ) ([]DetachedRouteGroup, error) {
-	// Acquire the tenant auto-group lock before scanning so concurrent cascades/reconciliations serialize cleanly.
 	if err := q.LockTenantModelRouteAutoGroups(ctx, tenantID); err != nil {
 		return nil, err
 	}
@@ -470,9 +462,6 @@ func rewriteRouteGroupsTx(
 	return updatedGroups, nil
 }
 
-// cleanupPoliciesForDeletedProviderTx removes a deleted provider ID from every policy's
-// actions.prefer_provider_ids. If removing it leaves a policy with no actions, the policy is
-// automatically disabled so it never executes in an invalid state.
 func cleanupPoliciesForDeletedProviderTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -547,12 +536,6 @@ func cleanupPoliciesForDeletedProviderTx(
 	return updatedCount, nil
 }
 
-// cleanupReferencesForDeletedRouteGroupTx removes a deleted route group ID from referencing
-// policies and virtual keys while preserving fail-closed security invariants:
-//   - A policy whose conditions.route_group_ids becomes empty is automatically disabled so it never
-//     widens from single-group scope to tenant-wide scope.
-//   - A virtual key whose route_group_ids had only the deleted group is left untouched (fail-closed)
-//     rather than widened to empty (= all route groups).
 func cleanupReferencesForDeletedRouteGroupTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -582,7 +565,6 @@ func cleanupReferencesForDeletedRouteGroupTx(
 		cond.RouteGroupIDs = filtered
 		enabled := row.Enabled
 		if len(filtered) == 0 {
-			// Never widen a route-group-scoped policy into a tenant-wide policy.
 			enabled = false
 		}
 		condJSON, merr := json.Marshal(cond)
@@ -637,7 +619,6 @@ func cleanupReferencesForDeletedRouteGroupTx(
 				remaining = append(remaining, id)
 			}
 		}
-		// Never widen a group-restricted virtual key to empty (= allow all route groups).
 		if len(remaining) == 0 {
 			continue
 		}
@@ -685,8 +666,6 @@ func replaceExactString(list []string, oldVal, newVal string) ([]string, bool) {
 	return out, true
 }
 
-// renameRouteGroupSlugReferencesTx updates exact model_slug references in policies and active
-// virtual keys when a route group's public model_slug is renamed (D-137).
 func renameRouteGroupSlugReferencesTx(
 	ctx context.Context,
 	q *sqlc.Queries,

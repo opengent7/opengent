@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-// 仅对契约声明 Idempotency-Key 的已知操作附加幂等键，排除公开写操作、一次性凭据接口与未知路径。
 func (c *Client) supportsIdempotency(req *http.Request) bool {
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
 		return false

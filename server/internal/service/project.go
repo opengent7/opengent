@@ -246,7 +246,6 @@ func (s *ProjectService) checkModelKeyIssuers(ctx context.Context, q *sqlc.Queri
 	return nil
 }
 
-// 不可见项目与不存在项目统一返回 NOT_FOUND。
 func (s *ProjectService) withProject(ctx context.Context, projectID string, action authz.ProjectAction,
 	fn func(q *sqlc.Queries, p sqlc.Project) error,
 ) error {
@@ -334,8 +333,6 @@ func (s *ProjectService) Create(ctx context.Context, in CreateProjectInput) (Pro
 			return conflictOr(err, "slug is already taken", "slug")
 		}
 		if p.UserID != "" {
-			// Super admins operating via Tenant View may not have a row in memberships for this
-			// tenant; project_members enforces FK (tenant_id, user_id) -> memberships(tenant_id, user_id).
 			m, merr := q.GetMembership(ctx, sqlc.GetMembershipParams{
 				TenantID: sc.TenantID, UserID: p.UserID,
 			})
@@ -586,7 +583,6 @@ func (s *ProjectService) RemoveMember(ctx context.Context, projectID, userID str
 		if err != nil {
 			return err
 		}
-		// 移除项目成员时吊销其在该项目的活跃/待审批受控访问授权与对外分享（活跃租户管理员的 break_glass 以及管理员对其名下实例的 break_glass 除外）。
 		kindOnly := ""
 		if m, err := q.GetMember(ctx, sqlc.GetMemberParams{TenantID: p.TenantID, UserID: userID}); err == nil && m.Role == authz.TenantAdmin && m.Status == "active" {
 			kindOnly = domain.GrantKindShare

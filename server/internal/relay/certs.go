@@ -141,7 +141,6 @@ func (s *CertStore) CSR() ([]byte, error) {
 	return pki.NewCSR(s.key, "opengent relay "+s.Name())
 }
 
-// 要求名称与公钥（SPKI）不变且到期更晚；先原子写回 cert_file 再内存切换。
 func (s *CertStore) Install(der []byte, now time.Time) error {
 	cert, name, err := s.verify(der, now)
 	if err != nil {
@@ -183,7 +182,6 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// 仅接受 TLS 1.3 且握手期即限制为平台 CA 签发的 relay-connector 证书。
 func ConnectorTLSConfig(certs *CertStore, ca *x509.Certificate) *tls.Config {
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)

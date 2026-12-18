@@ -104,7 +104,7 @@ test("pages run under the platform CSP without violations", async ({ page }) => 
     )
       violations.push(m.text());
   });
-  // Listen to securitypolicyviolation directly: caught EvalErrors can hide CSP failures in Chromium logs.
+  // external: Caught EvalErrors suppress Chromium console errors, so listen to securitypolicyviolation directly.
   await page.addInitScript(() => {
     document.addEventListener("securitypolicyviolation", (event) => {
       console.error(`CSP violation: ${event.effectiveDirective} ${event.blockedURI}`);

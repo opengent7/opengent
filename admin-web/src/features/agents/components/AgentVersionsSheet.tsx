@@ -58,7 +58,6 @@ type TenantAgentControlsProps = {
   versions?: Version[];
 };
 
-/** 跟随 stable 通道的选项值（不是合法版本号，不会与版本冲突）。 */
 const FOLLOW_STABLE = " stable";
 
 type AgentVersionsSheetProps = {
@@ -69,7 +68,6 @@ type AgentVersionsSheetProps = {
   onOpenChange: (open: boolean) => void;
 };
 
-/** Provider 行上的「版本」抽屉：通道 / 版本范围 / 固定版本 / 升级策略 / 版本列表。 */
 export function AgentVersionsSheet({
   tenant,
   agentKey,
@@ -460,11 +458,9 @@ function TenantAgentControls({ tenant, agent, setting, versions }: TenantAgentCo
       label: v.channel ? `${v.version} (${t(`channels.${v.channel}`)})` : v.version,
     })),
   ];
-  // 固定的版本被拉黑或下线后不在可选列表中，仍显示当前值，避免误以为已跟随 stable。
   if (setting.pinned_version && !options.some((o) => o.value === setting.pinned_version)) {
     options.push({ value: setting.pinned_version, label: setting.pinned_version });
   }
-  // 启停开关只保留在 Provider 行上（TenantProvidersSection），这里只管固定版本。
   return (
     <OptionSelect
       label={t("tenant.version")}

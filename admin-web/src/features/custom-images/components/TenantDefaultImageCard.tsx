@@ -22,7 +22,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 type Tenant = components["schemas"]["Tenant"];
 type TenantDefaultImageCardProps = {
   tenant: Tenant;
-  /** 表单是否存在未保存修改（用于外层抽屉的草稿保护）。 */
   onDirtyChange?: (dirty: boolean) => void;
 };
 

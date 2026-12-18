@@ -58,9 +58,6 @@ type instanceAccessDecision struct {
 	Grant  *sqlc.BreakGlassGrant
 }
 
-// evaluateInstanceAccess 统一执行只读实例访问授权判定（Gateway、W1 内容核验、Gateway 票据共用）。
-// 所有者与 share 均要求本人仍在项目内且租户成员有效；管理员 break_glass 允许项目外申请人。
-// 删除态（delete_pending / deleting）不在此处判定，由各入口按自身契约映射。
 func evaluateInstanceAccess(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -132,7 +129,6 @@ func validateGrantGrantee(
 	}
 	m, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tenantID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// 超级管理员可能在目标租户中无 memberships 行，但仍可持有 break_glass 授权。
 		if g.Kind != domain.GrantKindBreakGlass {
 			return false, nil
 		}
@@ -152,7 +148,6 @@ func validateGrantGrantee(
 		return false, nil
 	}
 	if g.Kind == domain.GrantKindShare {
-		// 共享接收人必须仍在目标项目内；被移出项目后立即失效。
 		_, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 			TenantID: tenantID, ProjectID: projectID, UserID: userID,
 		})
@@ -164,7 +159,6 @@ func validateGrantGrantee(
 		}
 		return true, nil
 	}
-	// break_glass 授权要求申请人当前仍持有租户管理员、超管或该项目管理员角色。
 	if m.Role == authz.TenantAdmin {
 		return true, nil
 	}
@@ -223,7 +217,6 @@ func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken,
 	return s.AuthorizeSession(ctx, claims.Subject, claims.SessionID, instanceID, wake)
 }
 
-// 仅用于外部 MCP 端点，要求个人 write API Token，拒绝服务账号 Key。
 func (s *InstanceAccessService) AuthorizeAPIToken(ctx context.Context, token, instanceID string) (InstanceRoute, error) {
 	invalid := errs.New(errs.CodeUnauthenticated, "invalid API token")
 	if !strings.HasPrefix(token, APITokenPrefix) || len(token) > 256 {
@@ -377,7 +370,6 @@ func validateSessionUser(user sqlc.User, err error, sessionID string) error {
 	return nil
 }
 
-// 非所有者且无授权时返回 NOT_FOUND，防泄露实例存在性。
 func (s *InstanceAccessService) route(ctx context.Context, userID, instanceID string, wake bool) (InstanceRoute, error) {
 	var r sqlc.GetInstanceRouteRow
 	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
@@ -426,7 +418,6 @@ func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInsta
 		return InstanceRoute{}, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
 	grant := dec.Kind != instanceAccessOwner
-	// 仅在完成上述授权后才触发休眠实例自动唤醒。
 	if wake && r.State == string(domain.StateHibernated) && s.waker != nil {
 		return InstanceRoute{}, s.waker.WakeForAccess(ctx, r.TenantID, r.ID, userID)
 	}
@@ -449,7 +440,6 @@ func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInsta
 	if err := InstanceReachable(r.ID, domain.InstanceState(r.State)); err != nil {
 		return InstanceRoute{}, err
 	}
-	// 无节点的运行中实例（沙箱等 API 型目标）经实例主动隧道到达，Gateway 以实例 ID 为隧道键。
 	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: grant}, nil
 }
 

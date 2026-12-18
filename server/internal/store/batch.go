@@ -13,12 +13,6 @@ import (
 
 var errBatchQueued = errors.New("store: sqlc query queued into pgx.Batch")
 
-// Batch pipelines independent single-query sqlc steps into one pgx.Batch round-trip when tx != nil.
-// When tx == nil (for example in unit tests backed by mock stores) or only one step is given,
-// steps execute sequentially against q.
-//
-// Each step MUST issue at most one query against its *sqlc.Queries argument, and any error
-// wrapping must preserve the underlying query error (e.g. fmt.Errorf("...: %w", err)).
 func Batch(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil

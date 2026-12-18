@@ -496,7 +496,6 @@ func TestCheckWarnsWhenTheTunnelCannotWriteTheRegistrySecret(t *testing.T) {
 
 func TestParseRejectsQueryFragmentAndReportsFieldErrors(t *testing.T) {
 	ca := "certificate-authority-data: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCi0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K"
-	// Valid path prefix and 512-byte boundary (matching OpenAPI maxLength=512) must be accepted.
 	p, err := Parse(Credential{
 		Kind: CredentialToken, APIServer: "https://rancher.example.com/k8s/clusters/c-123", Token: "secret-token-9876", CAPEM: "-----BEGIN CERTIFICATE-----",
 	}, false)
@@ -510,7 +509,6 @@ func TestParseRejectsQueryFragmentAndReportsFieldErrors(t *testing.T) {
 	if _, err := Parse(Credential{Kind: CredentialToken, APIServer: exact512, Token: "t", CAPEM: "ca"}, false); err != nil {
 		t.Fatalf("512-char api_server should be accepted per OpenAPI contract, got %v", err)
 	}
-	// OpenAPI maxLength counts Unicode characters, not UTF-8 bytes: 220 chars / 620 bytes and exact 512 multibyte chars must pass.
 	multibyte220 := "https://k8s.example/" + strings.Repeat("界", 200)
 	if utf8.RuneCountInString(multibyte220) != 220 || len(multibyte220) <= MaxAPIServerChars {
 		t.Fatalf("unexpected multibyte220 dimensions: chars=%d bytes=%d", utf8.RuneCountInString(multibyte220), len(multibyte220))
@@ -531,7 +529,6 @@ func TestParseRejectsQueryFragmentAndReportsFieldErrors(t *testing.T) {
 	if _, err := Parse(Credential{Kind: CredentialKubeconfig, Kubeconfig: kubeconfig(multibyte512, ca, "token: t")}, false); err != nil {
 		t.Fatalf("512-char multibyte kubeconfig server should be accepted, got %v", err)
 	}
-	// Outer whitespace within limit is trimmed consistently in both token and kubeconfig modes (never percent-encoded to %20).
 	if pTok, err := Parse(Credential{Kind: CredentialToken, APIServer: "https://k8s.example.com/v1 ", Token: "t", CAPEM: "ca"}, false); err != nil || pTok.APIServer != "https://k8s.example.com/v1" {
 		t.Fatalf("token api_server trailing space should trim cleanly: %+v %v", pTok, err)
 	}
@@ -589,7 +586,6 @@ func TestCheckRejectsRedirectsAndIgnoresEnvProxy(t *testing.T) {
 	defer redirector.Close()
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: redirector.Certificate().Raw})
 
-	// Even with HTTPS_PROXY pointing to an unreachable proxy, Parse must disable ProxyFromEnvironment.
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
 	p, err := Parse(Credential{Kind: CredentialToken, APIServer: redirector.URL, Token: bearerToken, CAPEM: string(caPEM)}, false)
@@ -739,7 +735,6 @@ func TestCheckWarnsWhenPlatformCannotCreateEphemeralPods(t *testing.T) {
 			var review authorizationv1.SelfSubjectAccessReview
 			_ = json.NewDecoder(r.Body).Decode(&review)
 			ra := review.Spec.ResourceAttributes
-			// Allow all RequiredPermissions, deny only cluster-wide pods create.
 			isEphemeralPodsCreate := ra != nil && ra.Group == "" && ra.Resource == "pods" && ra.Verb == "create" && ra.Namespace == ""
 			review.Status.Allowed = !isEphemeralPodsCreate
 			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
@@ -769,7 +764,6 @@ func TestCheckWarnsWhenPlatformCannotCreateEphemeralPods(t *testing.T) {
 	}
 }
 
-// 回归验证 SSRF-05：开启 BlockPrivate 时在拨号前拦截私网地址，防止内部 TLS 服务探测。
 func TestParseWithOptionsBlockPrivateRejectsPrivateAPIServer(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

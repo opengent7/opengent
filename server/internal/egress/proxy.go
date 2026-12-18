@@ -19,8 +19,7 @@ import (
 const maxSniffBytes = 32 << 10
 
 type Proxy struct {
-	Tables *Tables
-	// 必须使用上游 DNS，不可走实例 DNS。
+	Tables       *Tables
 	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dial         func(ctx context.Context, network, address string) (net.Conn, error)
 	Report       Reporter
@@ -28,7 +27,6 @@ type Proxy struct {
 	Logger       *slog.Logger
 	SniffTimeout time.Duration
 	DialTimeout  time.Duration
-	// 共享出口（如多租户 Gateway TunnelEgress）设为 true：禁止非 Platform 规则命中 RFC1918/CGNAT/ULA 私网地址。
 	BlockPrivate bool
 }
 
@@ -132,7 +130,6 @@ func (p *Proxy) handleTransparent(ctx context.Context, conn net.Conn, port uint1
 	p.transparentWithMatcher(ctx, conn, port, c, m)
 }
 
-// 调用方负责关闭 conn。
 func (p *Proxy) TransparentAs(ctx context.Context, conn net.Conn, port uint16, c Client, pol Policy) {
 	p.transparentWithMatcher(ctx, conn, port, c, pol)
 }
@@ -167,7 +164,7 @@ func (p *Proxy) handleConnect(ctx context.Context, conn net.Conn) {
 	p.connectWithMatcher(ctx, conn, c, m)
 }
 
-// RejectUnknownConnect 在未知客户端走显式 CONNECT 时先读尽请求头再回 403，避免未读内核缓冲触发 TCP RST 绕过客户端退避重试。
+// external: Drain CONNECT request headers before writing 403 so unread kernel buffers do not trigger TCP RST.
 func (p *Proxy) RejectUnknownConnect(conn net.Conn) {
 	if p.SniffTimeout > 0 {
 		_ = conn.SetReadDeadline(time.Now().Add(p.SniffTimeout))
@@ -186,7 +183,6 @@ func (p *Proxy) RejectUnknownConnect(conn net.Conn) {
 	_ = conn.SetWriteDeadline(time.Time{})
 }
 
-// 调用方负责关闭 conn。
 func (p *Proxy) ConnectAs(ctx context.Context, conn net.Conn, c Client, pol Policy) {
 	p.connectWithMatcher(ctx, conn, c, pol)
 }
@@ -220,7 +216,6 @@ func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client,
 	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	// CONNECT 之后客户端可能已预先发出管道化数据，须原样转发。
 	if n := br.Buffered(); n > 0 {
 		buf, _ := br.Peek(n)
 		if _, err := upstream.Write(buf); err != nil {
@@ -254,7 +249,6 @@ func (p *Proxy) connectTarget(ctx context.Context, c Client, pol policyMatcher, 
 	var lastErr error
 	for _, a := range addrs {
 		a = a.Unmap()
-		// 仅拨号 IPv4（DNS 应答已强制 IPv4，代理出口亦按 IPv4 规划）。
 		if !a.Is4() {
 			continue
 		}
@@ -287,7 +281,7 @@ func sniffHost(conn net.Conn) (string, []byte) {
 	if err != nil {
 		return "", nil
 	}
-	if first[0] == 0x16 { // TLS handshake 记录
+	if first[0] == 0x16 {
 		host := tlsServerName(br)
 		return host, rec.Bytes()
 	}
@@ -295,7 +289,6 @@ func sniffHost(conn net.Conn) (string, []byte) {
 	if err != nil || req.Method == http.MethodConnect {
 		return "", nil
 	}
-	// ReadRequest 只读到头尾；已缓冲的请求体在 rec 中一并补发。
 	return req.Host, rec.Bytes()
 }
 
@@ -304,9 +297,10 @@ const (
 	tlsHandshakeClientHello = 0x01
 	tlsExtServerName        = 0x0000
 	tlsSNIHostName          = 0x00
-	tlsMaxRecordLen         = 16384 // RFC 5246 §6.2.1 / RFC 8446 §5.1 最大明文记录长度
-	tlsMaxClientHelloLen    = maxSniffBytes
-	tlsSniffPoolBufSize     = 4096
+	// external: RFC 5246 §6.2.1 / RFC 8446 §5.1 maximum TLS plaintext record length.
+	tlsMaxRecordLen      = 16384
+	tlsMaxClientHelloLen = maxSniffBytes
+	tlsSniffPoolBufSize  = 4096
 )
 
 type tlsSniffBuf struct {
@@ -355,7 +349,6 @@ func readTLSHandshakeRecord(r io.Reader, sb *tlsSniffBuf) bool {
 	return err == nil
 }
 
-// tlsServerName 按 RFC 5246/8446/6066 从 TLS 握手记录中提取 SNI host_name；畸形或截断时返回空串。
 func tlsServerName(r io.Reader) string {
 	sb, _ := tlsSniffPool.Get().(*tlsSniffBuf)
 	if sb == nil {
@@ -388,9 +381,7 @@ func tlsServerName(r io.Reader) string {
 	return string(sni)
 }
 
-// parseClientHelloSNI 零分配解析 ClientHello 主体并返回 SNI host_name 切片。
 func parseClientHelloSNI(body []byte) ([]byte, bool) {
-	// legacy_version (2) + random (32) + session_id_len (1)
 	if len(body) < 35 {
 		return nil, false
 	}
@@ -402,7 +393,6 @@ func parseClientHelloSNI(body []byte) ([]byte, bool) {
 	}
 	pos += sidLen
 
-	// cipher_suites: uint16 length, 非空且为偶数
 	csLen := int(body[pos])<<8 | int(body[pos+1])
 	pos += 2
 	if csLen < 2 || csLen%2 != 0 || pos+csLen+1 > len(body) {
@@ -410,7 +400,6 @@ func parseClientHelloSNI(body []byte) ([]byte, bool) {
 	}
 	pos += csLen
 
-	// legacy_compression_methods: uint8 length, 至少 1 字节
 	compLen := int(body[pos])
 	pos++
 	if compLen < 1 || pos+compLen > len(body) {
@@ -418,7 +407,6 @@ func parseClientHelloSNI(body []byte) ([]byte, bool) {
 	}
 	pos += compLen
 
-	// 无扩展合法，表示无 SNI。
 	if pos == len(body) {
 		return nil, true
 	}

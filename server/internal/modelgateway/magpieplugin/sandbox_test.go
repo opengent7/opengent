@@ -28,7 +28,6 @@ func TestBuildBwrapArgsIsolatesNamespacesAndPaths(t *testing.T) {
 		func(p string) bool { return existing[p] },
 	)
 
-	// Must isolate network namespace (NO --share-net) along with PID/mount/UTS/IPC/cgroup.
 	if slices.Contains(args, "--share-net") {
 		t.Fatalf("bwrap must NOT share host network (--share-net): %v", args)
 	}
@@ -37,7 +36,6 @@ func TestBuildBwrapArgsIsolatesNamespacesAndPaths(t *testing.T) {
 			t.Fatalf("expected bwrap arg %q in %v", flag, args)
 		}
 	}
-	// Verify hoisted node_modules is read-only and only tenant workHome + egress proxy socket are bind-mounted.
 	foundModulesRO := false
 	foundHomeRW := false
 	foundSockBind := false
@@ -58,7 +56,6 @@ func TestBuildBwrapArgsIsolatesNamespacesAndPaths(t *testing.T) {
 	if !foundModulesRO || !foundHomeRW || !foundSockBind {
 		t.Fatalf("expected ro-bind modules=%v, bind workHome=%v, bind sock=%v in %v", foundModulesRO, foundHomeRW, foundSockBind, args)
 	}
-	// Verify IPC fd and Unix proxy env vars are passed through --setenv.
 	foundIPCEnv := false
 	foundSockEnv := false
 	for i := 0; i+2 < len(args); i++ {
@@ -88,7 +85,6 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 	probeOK := func(string) error { return nil }
 	probeFail := func(string) error { return errors.New("user namespaces disabled") }
 
-	// Strict bwrap mode must fail closed when bwrap is missing, non-Linux, or probe fails.
 	if _, err := buildPluginCommandWithLookup(rt, "/tmp/host.mjs", "/tmp/pkg", "/tmp/nm", "/tmp/h", "/tmp/p.sock", env, SandboxModeBwrap, false, "linux", noBwrap, func(string) bool { return true }, probeOK, nil); !errors.Is(err, ErrSandboxUnavailable) {
 		t.Fatalf("expected ErrSandboxUnavailable in strict bwrap mode without binary, got %v", err)
 	}
@@ -99,7 +95,6 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 		t.Fatalf("expected ErrSandboxUnavailable when bwrap probe fails, got %v", err)
 	}
 
-	// Production auto mode MUST ALSO fail closed when bwrap is missing or probe fails (never silently unsandboxed).
 	if _, err := buildPluginCommandWithLookup(rt, "/tmp/host.mjs", "/tmp/pkg", "/tmp/nm", "/tmp/h", "/tmp/p.sock", env, SandboxModeAuto, true, "linux", noBwrap, func(string) bool { return true }, probeOK, nil); !errors.Is(err, ErrSandboxUnavailable) {
 		t.Fatalf("expected ErrSandboxUnavailable in production auto mode without bwrap, got %v", err)
 	}
@@ -107,7 +102,6 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 		t.Fatalf("expected ErrSandboxUnavailable in production auto mode when bwrap probe fails, got %v", err)
 	}
 
-	// Non-production auto mode falls back cleanly with Setpgid when bwrap is unavailable.
 	cmdDev, err := buildPluginCommandWithLookup(rt, "/tmp/host.mjs", "/tmp/pkg", "/tmp/nm", "/tmp/h", "/tmp/p.sock", env, SandboxModeAuto, false, "linux", noBwrap, func(string) bool { return true }, probeOK, nil)
 	if err != nil {
 		t.Fatalf("dev auto fallback failed: %v", err)
@@ -116,7 +110,6 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 		t.Fatalf("expected /usr/bin/node with Setpgid in dev fallback, got path=%q attr=%+v", cmdDev.Path, cmdDev.SysProcAttr)
 	}
 
-	// Auto mode on Linux with working bwrap wraps command in bwrap (both dev and production).
 	cmd, err := buildPluginCommandWithLookup(rt, "/tmp/host.mjs", "/tmp/pkg", "/tmp/nm", "/tmp/h", "/tmp/p.sock", env, SandboxModeAuto, true, "linux", hasBwrap, func(string) bool { return true }, probeOK, nil)
 	if err != nil {
 		t.Fatalf("auto mode with working bwrap failed: %v", err)
@@ -128,7 +121,6 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 		t.Fatalf("bwrap parent cmd.Env should be empty (injected via --setenv), got %v", cmd.Env)
 	}
 
-	// Explicit off mode runs runtime directly even in production when bwrap exists.
 	cmdOff, err := buildPluginCommandWithLookup(rt, "/tmp/host.mjs", "/tmp/pkg", "/tmp/nm", "/tmp/h", "/tmp/p.sock", env, SandboxModeOff, true, "linux", hasBwrap, func(string) bool { return true }, probeOK, nil)
 	if err != nil {
 		t.Fatalf("off mode failed: %v", err)
@@ -139,7 +131,6 @@ func TestBuildPluginCommandSandboxModes(t *testing.T) {
 }
 
 func TestPluginSlotDirFloatingGitHubIsolation(t *testing.T) {
-	// Floating github specs (unpinned or branch/tag ref) must isolate per tenant.
 	for _, spec := range []string{"github:acme/plugin", "github:acme/plugin#main", "github:acme/plugin#v1.2.3"} {
 		dirA := pluginSlotDir("/var/og", "tnt_a", spec)
 		dirB := pluginSlotDir("/var/og", "tnt_b", spec)
@@ -147,7 +138,6 @@ func TestPluginSlotDirFloatingGitHubIsolation(t *testing.T) {
 			t.Fatalf("floating spec %q must not share slot between tenants: %s", spec, dirA)
 		}
 	}
-	// Exact 40-char commit SHA and pinned npm specs share global slot safely.
 	shaSpec := "github:acme/plugin#0123456789abcdef0123456789abcdef01234567"
 	if pluginSlotDir("/var/og", "tnt_a", shaSpec) != pluginSlotDir("/var/og", "tnt_b", shaSpec) {
 		t.Fatalf("immutable SHA github spec should share slot across tenants")

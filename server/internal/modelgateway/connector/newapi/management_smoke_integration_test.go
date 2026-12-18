@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 手动冒烟（默认跳过）：启动同 TestRealNewAPISmoke，设 OPENGENT_NEWAPI_SMOKE_URL（self 另需 _UPSTREAM）。
 func TestRealNewAPIManagementSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_NEWAPI_SMOKE_URL")
 	if raw == "" {
@@ -211,7 +210,6 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		return conn.ReadReconciliation(ctx, self, rr)
 	}, res.BackendTraceID, false)
 
-	// New API 按 DataExportInterval（默认 5m）异步汇总 /api/data/self，可设 OPENGENT_NEWAPI_SMOKE_DATA_WAIT 等待。
 	if wait, _ := time.ParseDuration(os.Getenv("OPENGENT_NEWAPI_SMOKE_DATA_WAIT")); wait > 0 {
 		r.RequestID = ""
 		deadline := time.Now().Add(wait)

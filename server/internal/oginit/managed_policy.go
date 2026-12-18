@@ -29,8 +29,6 @@ func managedPolicyReady(targetPath, linkPath string) bool {
 	if err != nil || !info.IsDir() {
 		return false
 	}
-	// 父目录（生产为 /run/opengent）必须归当前进程用户（生产为 root UID 0）所有且无组/其他写权限，
-	// 防止 agent（10001）或 og-runtime（10002）删除、替换或抢占策略文件。
 	if info.Mode().Perm()&0o022 != 0 {
 		return false
 	}
@@ -50,7 +48,6 @@ func managedPolicyReady(targetPath, linkPath string) bool {
 	return filepath.Clean(dest) == filepath.Clean(targetPath)
 }
 
-// 仅由 og-init（UID 0）在 root:root 0755 目录中原子写入 0644 只读策略文件，agent（10001）可读不可篡改。
 func writeManagedPolicyFile(targetPath string, raw []byte) error {
 	if targetPath == "" {
 		return errors.New("managed policy path is not configured")
@@ -80,7 +77,6 @@ func writeManagedPolicyFile(targetPath string, raw []byte) error {
 		cleanup()
 		return fmt.Errorf("write temp managed policy: %w", err)
 	}
-	// T3（agent 10001）须可读，父目录属 root 0755 保证其不可删除或替换。
 	if err := tmp.Chmod(0o644); err != nil { //nolint:gosec // 只读非敏感策略文件，agent 需只读权限
 		cleanup()
 		return fmt.Errorf("chmod temp managed policy: %w", err)

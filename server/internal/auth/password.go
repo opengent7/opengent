@@ -25,11 +25,9 @@ var errMalformedHash = errors.New("malformed password hash")
 
 type Hasher struct {
 	params Argon2Params
-	// 账号不存在时执行等价校验，防响应时间枚举账号。
-	dummy string
+	dummy  string
 }
 
-// Time 或 Threads 为 0 会使 Argon2 panic，须提前拒绝。
 func NewHasher(p Argon2Params) (*Hasher, error) {
 	h := &Hasher{params: p}
 	dummy, err := h.Hash("opengent-dummy-password")
@@ -68,7 +66,6 @@ func (h *Hasher) Verify(password, encoded string) (bool, error) {
 	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &p.MemoryKiB, &p.Time, &p.Threads); err != nil {
 		return false, errMalformedHash
 	}
-	// 存储中的 PHC 参数也必须校验，否则损坏的哈希会使 Argon2 panic。
 	if p.Time == 0 || p.Threads == 0 {
 		return false, errMalformedHash
 	}

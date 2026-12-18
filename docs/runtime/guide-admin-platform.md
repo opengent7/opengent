@@ -1,7 +1,7 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-12-14（同步 D-146 Agent 多标签页目录、版本范围 + 最大 SemVer 解析、上游自动同步、`cli_source=managed` 与实例版本保留/升级）
+> 最后核对：2026-12-18（基线提交 211d970d；修正 Runtime 镜像登记接口路径）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_version_sync.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/agent_version_resolve.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
@@ -18,7 +18,7 @@
 
 新实例能创建的前提是：有一个**已发布并设为默认**的 Runtime 版本，以及至少一个租户。平台概览会在缺少默认 Runtime 时提示。
 
-1. **Runtime 版本 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtime-versions:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
+1. **Runtime 版本 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtimes:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
    列表的"兼容 Agent 范围"与"最低客户端版本"列显示登记时填写的兼容约束（`agent_constraints`、`min_client_version`），即兼容矩阵；Agent 版本的"兼容 Runtime"列是另一侧的约束。
 2. **系统设置**：
    - **平台品牌与基础**：平台品牌（未设置品牌的租户使用这里的名称、Logo 与主色）、平台默认语言与时区。控制台地址与实例域名来自部署配置（只读）；二者相同或互为子域名时页面会提示风险——实例内的页面可以读写控制台的部分 Cookie，生产部署应为实例使用独立域名（PRD §7.7）。

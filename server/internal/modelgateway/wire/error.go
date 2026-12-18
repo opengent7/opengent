@@ -55,7 +55,6 @@ func geminiStatus(status int) string {
 	}
 }
 
-// message 须为固定文案（绝不含请求或上游内容）；客户端按 errs.Code 判定。
 func WriteError(w http.ResponseWriter, proto Protocol, status int, code errs.Code, message string) {
 	typ := errorType(proto, status)
 	var v any

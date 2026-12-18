@@ -1,4 +1,3 @@
-// Privacy invariant: features and decisions stay on the request stack (never logged/persisted); decision calls only use project-authorized tenant native connections.
 package contentroute
 
 import (
@@ -36,7 +35,6 @@ type Decision struct {
 
 func ExtractFeatures(proto wire.Protocol, body []byte) Features {
 	var f Features
-	// Unify structural tool/image/file detection with policy.ExtractFeatures so both engines agree on every payload.
 	if pf, ok := mgpolicy.ExtractFeatures(proto, body); ok {
 		f.HasTools = pf.HasTools
 		f.HasImages = pf.HasImages
@@ -335,7 +333,6 @@ func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObje
 	return wire.ParseTopLevelObject(body)
 }
 
-// Clears case/Unicode-folded aliases to prevent parser-differential bypass.
 func ApplyReasoningEffort(proto wire.Protocol, body []byte, effort string) []byte {
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	if effort == "" || len(body) == 0 {

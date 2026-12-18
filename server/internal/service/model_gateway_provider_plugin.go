@@ -46,7 +46,6 @@ func scrubPluginErrMsg(raw, fallback string) string {
 	return clean
 }
 
-// MagpiePluginRuntimeClient 抽象控制面调用 Gateway 内部 mTLS 插件执行接口的客户端（生产实现为 *gateway.ConnectionTestClient）。
 type MagpiePluginRuntimeClient interface {
 	InstallProviderPlugin(ctx context.Context, req gateway.ProviderPluginInstallRequest) (gateway.ProviderPluginInspectResponse, error)
 	InspectProviderPlugin(ctx context.Context, req gateway.ProviderPluginInspectRequest) (gateway.ProviderPluginInspectResponse, error)
@@ -136,8 +135,6 @@ func (c subscriptionPluginRevocationCounts) any() bool {
 		c.RevokedEvalApprovals > 0 || c.BlockedEvalTrials > 0
 }
 
-// revokeActiveEvalApprovalsForPluginTx revokes all active #31 eval approvals for (tenantID, pluginID)
-// and immediately transitions any queued/running eval_trials pinned to them into blocked (D-144 M3).
 func revokeActiveEvalApprovalsForPluginTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -211,9 +208,6 @@ func revokeSinglePluginTx(ctx context.Context, q *sqlc.Queries, tenantID, plugin
 	return nil
 }
 
-// revokeDisallowedSubscriptionPluginsForTenantTx disables any installed community subscription plugins
-// (and their bound gateway providers) whose admission is no longer satisfied under (plat, tenantSwitches),
-// and physically deletes their envelope-encrypted OAuth subscription credentials in the same transaction (D-144).
 func revokeDisallowedSubscriptionPluginsForTenantTx(
 	ctx context.Context,
 	q *sqlc.Queries,
@@ -367,7 +361,6 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 			it.Installed = true
 			it.PluginID = id
 		}
-		// 未经逐供应商授权的社区订阅认证插件默认从目录隐藏，仅当平台白名单放行、租户精确批准或租户已安装时展示（D-142 / D-144）。
 		if domain.IsUnapprovedSubscriptionPluginSpec(it.Spec) && !it.Allowed && !it.Installed {
 			continue
 		}
@@ -705,7 +698,6 @@ func (s *ModelGatewayProviderPluginService) Update(ctx context.Context, id strin
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("update provider plugin %s: %w", id, err)
 	}
-	// If options changed and runtime is connected, best-effort re-sync models (e.g. filtersModels switch).
 	if optionsChanged && s.runtime != nil && out.Status != domain.ProviderPluginStatusDisabled {
 		if synced, serr := s.Sync(ctx, id); serr == nil {
 			return synced, nil
@@ -814,10 +806,6 @@ type pluginOAuthRouteClaims struct {
 	ExpiresAt         int64  `json:"e"`
 }
 
-// wrapPluginOAuthSession binds a Gateway replica's opaque instance ID into an
-// HMAC-authenticated opaque session token so multi-replica Control Plane &
-// Gateway deployments route FinishOAuth back to the owning replica without
-// exposing any pod IP or internal hostname to browser clients.
 func wrapPluginOAuthSession(box *secret.Box, tenantID, pluginID, gatewayInstanceID, rawSessionID string, now time.Time) string {
 	if box == nil || !box.Configured() || gatewayInstanceID == "" || rawSessionID == "" {
 		return rawSessionID
@@ -1136,7 +1124,6 @@ type CreateProviderFromPluginInput struct {
 	AllowedProjectIDs *[]string
 }
 
-// CreateProviderFromPlugin 一键把已安装的 Magpie 供应商插件创建为模型网关原生供应商，并导入已发现的模型目录。
 func (s *ModelGatewayProviderPluginService) CreateProviderFromPlugin(ctx context.Context, pluginID string, in CreateProviderFromPluginInput) (*GatewayProvider, error) {
 	plugin, err := s.GetInstalled(ctx, pluginID)
 	if err != nil {
@@ -1230,8 +1217,6 @@ func mapPluginEvalApprovalRow(r sqlc.PluginEvalApproval) domain.PluginEvalApprov
 	}
 }
 
-// ApproveEval records an append-only, digest-pinned approval allowing an installed plugin to be used
-// in tenant-scoped AgentEval runs (D-144 #31). RuntimeVerification remains structurally excluded.
 func (s *ModelGatewayProviderPluginService) ApproveEval(ctx context.Context, id string, tosAck bool) (domain.PluginEvalApproval, error) {
 	if !tosAck {
 		return domain.PluginEvalApproval{}, invalidArgument("tos_ack", errors.New("tos_ack must be explicitly true to approve a plugin for AgentEval"))
@@ -1298,14 +1283,11 @@ func (s *ModelGatewayProviderPluginService) ApproveEval(ctx context.Context, id 
 	return out, nil
 }
 
-// RevokeEvalResult reports the same-transaction revocation and blocked trial counts.
 type RevokeEvalResult struct {
 	RevokedApprovals int64
 	BlockedTrials    int64
 }
 
-// RevokeEval revokes all active AgentEval approvals for a plugin and blocks any in-flight trials
-// pinned to those approvals in the same transaction (D-144 #31).
 func (s *ModelGatewayProviderPluginService) RevokeEval(ctx context.Context, id, reason string) (RevokeEvalResult, error) {
 	var res RevokeEvalResult
 	reason = strings.TrimSpace(reason)

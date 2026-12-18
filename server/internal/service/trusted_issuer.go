@@ -27,7 +27,6 @@ type RuntimePairing interface {
 	BreakGlassRuntime
 }
 
-// Runtime 声明 trusted_issuer 时由控制面直接签发连接断言（客户端照常兑换），否则回退经隧道请求 og-init。
 type TrustedIssuer struct {
 	store  Store
 	signer *auth.AssertionSigner

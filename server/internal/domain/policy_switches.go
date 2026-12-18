@@ -17,8 +17,7 @@ const (
 	IDETerminalProxyOnly = "proxy_only"
 	IDETerminalInheritT3 = "inherit_t3"
 
-	IDEMarketplaceDefault = "default"
-	// 仅禁用扩展市场搜索/安装（仍可装本地 VSIX，非安全边界）。
+	IDEMarketplaceDefault  = "default"
 	IDEMarketplaceDisabled = "disabled"
 	IDEMarketplaceCustom   = "custom"
 
@@ -51,7 +50,6 @@ func DefaultRuntimeSwitches() RuntimeSwitches {
 	}
 }
 
-// 滚动升级宽松读取：未知取值一律取最保守选项（fail closed），非法 custom 市场地址退回禁用。
 func (r RuntimeSwitches) lenient() RuntimeSwitches {
 	d := DefaultRuntimeSwitches()
 	switch r.IDETerminalEnv {
@@ -162,7 +160,6 @@ func (p SecurityPolicy) AllModelEnvManaged() bool {
 
 var ModelProviderTypes = []string{"anthropic", "openai"}
 
-// 仅白名单内 T3CODE_ 变量可放行给 env 密钥（防覆盖鉴权/平台模式）；Runtime Agent 仍会剥离个人订阅参数。
 var BindableT3EnvCandidates = []string{"T3CODE_CODEX_LAUNCH_ARGS"}
 
 var ErrInvalidSecretEnvSettings = errors.New("bindable_t3code_env_names may only contain the listed candidates")
@@ -171,7 +168,6 @@ type SecretEnvSettings struct {
 	BindableT3CodeEnvNames []string `json:"bindable_t3code_env_names"`
 }
 
-// 滚动回退时忽略未知键与未收录候选名（fail closed，不放行不认识的变量）。
 func ParseSecretEnvSettings(raw []byte) (SecretEnvSettings, error) {
 	s := SecretEnvSettings{BindableT3CodeEnvNames: []string{}}
 	if len(bytes.TrimSpace(raw)) == 0 {

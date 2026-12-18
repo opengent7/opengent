@@ -11,14 +11,11 @@ import (
 const Agent = Key
 
 const (
-	// Qwen Code 全局用户 Skill 目录。
-	SkillsDir = ".qwen/skills"
-	// SharedSkillsDir 为通用用户 Skill 目录，仅托管模式下同步清理。
+	SkillsDir        = ".qwen/skills"
 	SharedSkillsDir  = ".agents/skills"
 	InstructionsFile = ".qwen/QWEN.md"
 	SubagentsDir     = ".qwen/agents"
-	// SettingsConfig 为 Qwen Code 用户级配置文件（包含 mcpServers）。
-	SettingsConfig = ".qwen/settings.json"
+	SettingsConfig   = ".qwen/settings.json"
 )
 
 func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
@@ -60,7 +57,6 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	return errors.Join(errs...)
 }
 
-// 密钥仅以 ${VAR} 引用，由 Qwen Code 连接 MCP 时从进程环境展开。
 func mcpValue(v capsync.Value) string {
 	if v.Var != "" {
 		return "${" + v.Var + "}"

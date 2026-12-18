@@ -27,7 +27,6 @@ const (
 var errActivityEndpointUnsupported = errors.New("loopback runtime activity endpoint unsupported")
 
 type Activity struct {
-	// false 表示探测失败，控制面按活跃处理以防误休眠。
 	Known                   bool       `json:"known"`
 	Coverage                int        `json:"coverage,omitempty"`
 	ActiveRuns              int        `json:"active_runs"`
@@ -40,13 +39,11 @@ type Activity struct {
 	LatestPendingApprovalAt *time.Time `json:"latest_pending_approval_at,omitempty"`
 	TerminalProcesses       int        `json:"terminal_processes"`
 	IDEConnections          int        `json:"ide_connections,omitempty"`
-	// 确认无定时任务或旧版不支持时为 nil；读取出错时 Known 置 false。
-	NextScheduledRunAt *time.Time `json:"next_scheduled_run_at,omitempty"`
-	LastWorkEndedAt    *time.Time `json:"last_work_ended_at,omitempty"`
-	Reasons            []string   `json:"reasons,omitempty"`
+	NextScheduledRunAt      *time.Time `json:"next_scheduled_run_at,omitempty"`
+	LastWorkEndedAt         *time.Time `json:"last_work_ended_at,omitempty"`
+	Reasons                 []string   `json:"reasons,omitempty"`
 }
 
-// BusyWorkReason 返回阻止空闲休眠或空闲重启的确定性在途任务原因（不含待审批宽限与远期定时任务策略）。
 func (a Activity) BusyWorkReason() (bool, string) {
 	switch {
 	case !a.Known:
@@ -71,7 +68,6 @@ func (a Activity) BusyWorkReason() (bool, string) {
 	return false, ""
 }
 
-// 须与 t3code contracts ORCHESTRATION_PROTOCOL_HEADER / _VERSION_TEXT 一致。
 const (
 	orchestrationProtocolHeader  = "x-t3-orchestration-protocol"
 	orchestrationProtocolVersion = "2"
@@ -191,7 +187,6 @@ func (r *activityReader) read(ctx context.Context) Activity {
 			case resp.OK:
 				out.NextScheduledRunAt = resp.NextScheduledRun
 			case !strings.HasPrefix(resp.Error, "unknown"):
-				// 读取定时任务表失败时 fail-closed，防丢弃下次唤醒时间。
 				out.Known = false
 			}
 		}
@@ -305,7 +300,7 @@ func (r *activityReader) orchestrationShell(ctx context.Context) (Activity, erro
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			continue // 会话被吊销或过期，重新签发一次
+			continue
 		}
 		if err != nil || resp.StatusCode != http.StatusOK {
 			return Activity{}, fmt.Errorf("read orchestration state: HTTP %d", resp.StatusCode)
@@ -455,7 +450,6 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 		return 0, errors.New("read proc: no matching process stat was readable")
 	}
 
-	// 标记平台托管进程树（t3、code-server、og-init、runtime-agent 及其子孙），防把空闲 LSP/MCP/Provider 误判为独立后台任务。
 	supervised := markSupervisedSubtree(allProcs, children)
 
 	n := 0
@@ -469,16 +463,13 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 		}
 		if p.ttyNr != 0 {
 			if !interactiveShells[p.comm] {
-				// 伪终端上的任意非交互 shell 进程（无论前台还是 `cmd &` 后台作业）均视为运行中任务。
 				n++
 				continue
 			}
-			// 伪终端上的 shell 若正在执行脚本/命令（如 `bash build.sh` / `sh -c ...`），视为运行中任务。
 			if isShellRunningScript(p.dir) {
 				n++
 				continue
 			}
-			// 嵌套子 shell（父进程同为该终端的 shell）且本身处于前台或仍有活跃子进程，视为运行中任务。
 			if parent, ok := allProcs[p.ppid]; ok && parent.ttyNr == p.ttyNr && interactiveShells[parent.comm] {
 				if (p.tpgid > 0 && p.pgrp == p.tpgid && p.pgrp != parent.pgrp) || hasLiveChild(p.pid, allProcs, children) {
 					n++
@@ -486,7 +477,6 @@ func (r *activityReader) terminalProcesses(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		// 非 PTY 孤儿/脱离终端进程（如 `nohup cmd &`）：仅检查不在托管守护进程树下的 agent 进程。
 		if supervised[p.pid] || interactiveShells[p.comm] || ignoredDetachedHelpers[p.comm] {
 			continue
 		}
@@ -525,7 +515,7 @@ func markSupervisedSubtree(allProcs map[int]procInfo, children map[int][]int) ma
 	var stack []int
 	for pid, p := range allProcs {
 		if pid == 1 {
-			// PID 1（og-init / tini）自身是托管进程，但绝不能递归标记其后代：
+			// external: Linux reparents detached user background processes (e.g. nohup) to PID 1, so never recursively mark PID 1 descendants as platform-managed.
 			// 脱离终端的用户后台进程（nohup cmd &）在父 shell 退出后会被 PID 1 收养。
 			marked[pid] = true
 			continue
@@ -575,8 +565,6 @@ func hasLiveChild(pid int, allProcs map[int]procInfo, children map[int][]int) bo
 	return false
 }
 
-// isShellRunningScript 判断 shell 进程是否携带 `-c` 或脚本路径参数运行（如 `bash build.sh`），
-// 交互式登录 shell（如 `bash`、`-bash`、`bash -l`、`zsh -o nopromptsp`、`bash --rcfile ...`）返回 false。
 func isShellRunningScript(dir string) bool {
 	raw, err := os.ReadFile(filepath.Join(dir, "cmdline")) //nolint:gosec // /proc 下的固定文件
 	if err != nil || len(raw) == 0 {
@@ -595,7 +583,6 @@ func isShellRunningScript(dir string) bool {
 			return i+1 < len(parts) && len(parts[i+1]) > 0
 		}
 		if arg == "-o" || arg == "+o" || arg == "-O" || arg == "+O" || arg == "--rcfile" || arg == "--init-file" {
-			// 带值的 shell 选项（如 T3 启动终端使用的 `zsh -o nopromptsp`），跳过选项值。
 			i++
 			continue
 		}
@@ -627,7 +614,6 @@ func procStat(dir string, pid int) (procInfo, bool) {
 		return procInfo{}, false
 	}
 	comm := s[open+1 : closing]
-	// comm 之后的字段：0:state 1:ppid 2:pgrp 3:session 4:tty_nr 5:tpgid … 11:utime 12:stime
 	f := strings.Fields(s[closing+1:])
 	if len(f) < 6 {
 		return procInfo{}, false

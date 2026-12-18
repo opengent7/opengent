@@ -35,7 +35,6 @@ type idempotentWriter interface {
 	InsertAuditLogIdempotent(ctx context.Context, arg sqlc.InsertAuditLogIdempotentParams) error
 }
 
-// 指定 ID 时经 ON CONFLICT (id) DO NOTHING 支持幂等重试；Params 严禁含凭证明文。
 type Entry struct {
 	ID           string
 	TenantID     string

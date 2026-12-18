@@ -60,7 +60,6 @@ export const Route = createFileRoute("/_app")({
     }
     const me = await context.queryClient.ensureQueryData(meQuery());
     if (me.user.must_change_password) throw redirect({ to: "/change-password" });
-    // 勿在此回退到浏览器时区，交由子路由拿到租户默认值后再设，避免租户页导航时区闪烁。
     return { me };
   },
   pendingMs: 150,

@@ -221,13 +221,11 @@ func TestPeerClientsDoNotEvictActiveStream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Wait past IdleTTL and trigger eviction sweep via a different peer address.
 	time.Sleep(80 * time.Millisecond)
 	if _, err := peers.Get("127.0.0.1:1"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Active stream must remain alive and continue echoing data!
 	if _, err := conn.Write([]byte("live")); err != nil {
 		t.Fatalf("write after idle sweep failed (client prematurely evicted): %v", err)
 	}
@@ -242,7 +240,6 @@ func TestPeerClientsDoNotEvictActiveStream(t *testing.T) {
 		t.Fatal("peer client with active stream was evicted from cache")
 	}
 
-	// Once stream closes and IdleTTL elapses, next sweep must evict the idle client.
 	_ = conn.Close()
 	time.Sleep(80 * time.Millisecond)
 	if _, err := peers.Get("127.0.0.1:1"); err != nil {
@@ -290,7 +287,6 @@ func TestPeerClientsCloseGuardsDoubleCloseAndPostCloseLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Capture the entry before Close so we can assert single-close bookkeeping after stream release.
 	peers.mu.Lock()
 	entry := peers.clients[a.ctlAddr]
 	peers.mu.Unlock()
@@ -306,7 +302,6 @@ func TestPeerClientsCloseGuardsDoubleCloseAndPostCloseLease(t *testing.T) {
 	}
 	peers.mu.Unlock()
 
-	// Closing the active stream after PeerClients.Close must decrement refs to 0 without double-closing.
 	_ = conn.Close()
 	peers.mu.Lock()
 	if entry.refs != 0 {
@@ -315,7 +310,6 @@ func TestPeerClientsCloseGuardsDoubleCloseAndPostCloseLease(t *testing.T) {
 	}
 	peers.mu.Unlock()
 
-	// Retained lease and fresh Get must reject calls after Close without recreating any client.
 	if err := peerA.Send(ctx, e.NodeID, &tunnelv1.ControlMessage{}); !errors.Is(err, errPeerClientsClosed) {
 		t.Fatalf("retained lease Send after Close = %v, want %v", err, errPeerClientsClosed)
 	}

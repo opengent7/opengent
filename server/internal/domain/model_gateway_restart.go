@@ -45,7 +45,6 @@ func (m ModelRestartSwitches) ApplyModelRemovals() bool {
 	return m.RestartChanges() != ModelRestartOnNextStart
 }
 
-// idle_restart 同实例最短间隔；间隔内若旧 Runtime 仍报需重启则退回 warn，防重启循环。
 const ModelPlatformRestartInterval = 24 * time.Hour
 
 func ModelPlatformRestartAllowed(last *time.Time, now time.Time) bool {

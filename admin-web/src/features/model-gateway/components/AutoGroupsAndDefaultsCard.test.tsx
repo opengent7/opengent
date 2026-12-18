@@ -142,7 +142,6 @@ describe("AutoGroupsAndDefaultsCard", () => {
     renderCard();
     await screen.findByTestId("auto-groups-defaults-card");
 
-    // Modify only a default model so autoDirty stays false and Sync remains enabled.
     await user.click(screen.getByRole("combobox", { name: /Codex/i }));
     await user.click(await screen.findByRole("option", { name: "gpt-5.3-codex" }));
     await user.click(screen.getByRole("button", { name: /保存|Save/i }));
@@ -179,7 +178,6 @@ describe("AutoGroupsAndDefaultsCard", () => {
     renderCard();
     await screen.findByTestId("auto-groups-defaults-card");
 
-    // Edit only default model so both Save and Sync are enabled before clicking Save.
     await user.click(screen.getByRole("combobox", { name: /Codex/i }));
     await user.click(await screen.findByRole("option", { name: "gpt-5.3-codex" }));
     const saveBtn = screen.getByRole("button", { name: /保存|Save/i });
@@ -197,7 +195,6 @@ describe("AutoGroupsAndDefaultsCard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("req_inflight_save");
     await waitFor(() => expect(syncBtn).toBeEnabled());
 
-    // Now start Sync and confirm Save becomes disabled while Sync is pending.
     await user.click(syncBtn);
     await waitFor(() => {
       expect(syncBtn).toBeDisabled();

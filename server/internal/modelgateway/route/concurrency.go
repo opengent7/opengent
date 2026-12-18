@@ -15,8 +15,6 @@ const (
 	MaxRPMLimit = 10000
 )
 
-// 队满或等待超时不触发账户冷却，仅切换下一候选。
-
 var (
 	ErrQueueFull = errors.New("model gateway: account queue full")
 	ErrQueueWait = errors.New("model gateway: account queue wait exceeded")
@@ -33,7 +31,6 @@ type lane struct {
 	queue []chan struct{}
 }
 
-// limit==0 不阻塞但仍计入在途并发（释放时由 drop 清理），保证健康视图准确。
 func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait time.Duration) (release func(), err error) {
 	l.mu.Lock()
 	if l.m == nil {
@@ -92,7 +89,6 @@ func (l *lanes) take(ctx context.Context, who string, limit, queue int, wait tim
 			return nil, err
 		}
 	}
-	// granted as it gave up: the slot is given on to the next
 	ln.busy--
 	ln.grant()
 	l.drop(who, ln)
@@ -149,7 +145,6 @@ func (s *State) ready(c Candidate) bool {
 	return s.lanes.free(c.Who(), c.Limits.MaxConcurrency) && s.rpms.free(c.Who(), c.Limits.MaxRPM, s.now())
 }
 
-// cs[i] 满载/达 RPM 时找后方首个立即可用候选让位（每账户仅让一次）；cs[i] 放得下请求时绝不提拔已知过小窗口候选。
 func (s *State) laneMate(cs []Candidate, i int, gave map[string]bool, reqTokens int64) int {
 	who := cs[i].Who()
 	if gave[who] || s.ready(cs[i]) {

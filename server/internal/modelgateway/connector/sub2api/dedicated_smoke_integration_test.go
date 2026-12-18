@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 手动冒烟（默认跳过）：验证 dedicated 管理读取，启动与环境变量同 TestRealSub2APISmoke。
 func TestRealSub2APIDedicatedSmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -78,7 +77,6 @@ func TestRealSub2APIDedicatedSmoke(t *testing.T) {
 	}
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	var reqs modelgateway.BackendRequests
-	// the usage record is written asynchronously after the reply
 	for i := 0; i < 20; i++ {
 		reqs, err = conn.ReadRequests(ctx, target, modelgateway.UsageRange{From: today.AddDate(0, 0, -1), To: today, RequestID: res.BackendTraceID})
 		if err != nil || len(reqs.Requests) > 0 {

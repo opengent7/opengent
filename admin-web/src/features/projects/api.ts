@@ -3,7 +3,6 @@ import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query"
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 
-/** 项目列表沿用 tenantKeys.projects（壳层计算权限时已加载）；详情与成员挂在其下，失效列表时一并失效。 */
 export const projectKeys = {
   list: (tenant: string) => tenantKeys.projects(tenant),
   detail: (tenant: string, project: string) => [...tenantKeys.projects(tenant), project] as const,
@@ -67,7 +66,6 @@ export const tenantMemberSearchQuery = (tenant: string, q: string) =>
     staleTime: 30_000,
   });
 
-/** 按候选成员 ID 批量检查哪些用户已是该项目成员，避免分页成员列表漏排除其他页已有成员。 */
 export const projectMembersByIdsQuery = (
   tenant: string,
   project: string,

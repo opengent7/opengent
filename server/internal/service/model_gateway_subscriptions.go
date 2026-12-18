@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// SubscriptionTransport executes outbound HTTP operations for native subscriptions via Gateway mTLS.
 type SubscriptionTransport interface {
 	StartSubscriptionDevice(ctx context.Context, req gateway.SubscriptionStartDeviceRequest) (gateway.SubscriptionStartDeviceResponse, error)
 	PollSubscriptionDevice(ctx context.Context, req gateway.SubscriptionPollDeviceRequest) (gateway.SubscriptionPollDeviceResponse, error)
@@ -35,7 +34,6 @@ type SubscriptionTransport interface {
 	EvictSubscriptionSession(ctx context.Context, req gateway.SubscriptionEvictSessionRequest) error
 }
 
-// WithSubscriptionTransport injects the Gateway mTLS client for native subscription OAuth/usage RPCs.
 func (s *ModelGatewayService) WithSubscriptionTransport(t SubscriptionTransport) *ModelGatewayService {
 	s.subscriptions = t
 	return s
@@ -95,9 +93,6 @@ func (c nativeSubscriptionRevocationCounts) any() bool {
 	return c.DisabledProviders > 0 || c.PurgedAccounts > 0 || c.PurgedOAuthSecrets > 0 || c.CancelledSignins > 0
 }
 
-// revokeNativeSubscriptionsTenantTx disables all ChatGPT/Copilot providers for one tenant,
-// clears secret references, physically deletes all upstream_oauth secrets, and cancels waiting sign-ins
-// inside the same DB transaction as the D-129 switch-off (D-142).
 func revokeNativeSubscriptionsTenantTx(ctx context.Context, q *sqlc.Queries, tenantID string) (nativeSubscriptionRevocationCounts, error) {
 	var counts nativeSubscriptionRevocationCounts
 	secretRows, err := q.ListTenantSubscriptionOAuthAccountSecrets(ctx, tenantID)
@@ -138,8 +133,6 @@ func revokeNativeSubscriptionsTenantTx(ctx context.Context, q *sqlc.Queries, ten
 	return counts, nil
 }
 
-// revokeNativeSubscriptionsPlatformTx enforces D-142 immediate revocation across all tenants
-// when the platform turns off allow_subscription_providers.
 func revokeNativeSubscriptionsPlatformTx(ctx context.Context, q *sqlc.Queries) (nativeSubscriptionRevocationCounts, error) {
 	var total nativeSubscriptionRevocationCounts
 	tenants, err := q.ListAllTenantsWithSubscriptionProviders(ctx)
@@ -161,7 +154,7 @@ func revokeNativeSubscriptionsPlatformTx(ctx context.Context, q *sqlc.Queries) (
 
 type StartDeviceSigninInput struct {
 	AccountLabel   string
-	FlowKind       string // device_code (default) | oauth_pkce
+	FlowKind       string
 	EnterpriseHost string
 	TosAccepted    bool
 }
@@ -467,7 +460,6 @@ func (s *ModelGatewayService) CompleteDeviceSigninCallback(ctx context.Context, 
 		return nil, errs.New(errs.CodeUnavailable, "failed to exchange authorization code with upstream provider")
 	}
 
-	// Best-effort initial usage fetch before saving so the account immediately shows plan & rolling quota windows.
 	var initialSnap *domain.SubscriptionQuotaSnapshot
 	planType := ex.PlanType
 	if ures, uerr := tr.FetchSubscriptionUsage(ctx, gateway.SubscriptionFetchUsageRequest{
@@ -567,7 +559,6 @@ func (s *ModelGatewayService) upsertSubscriptionAccountTx(
 	}
 	last4 := subscriptionCredentialLast4(signin.UpstreamProvider, payload.CredentialJSON)
 
-	// Renew existing account when the same external_account_ref already exists under this provider.
 	if strings.TrimSpace(payload.ExternalAccountID) != "" {
 		existing, err := q.FindSubscriptionAccountByExternalRef(ctx, sqlc.FindSubscriptionAccountByExternalRefParams{
 			TenantID:           tenantID,
@@ -654,7 +645,6 @@ func (s *ModelGatewayService) upsertSubscriptionAccountTx(
 		CreatedBy:          text(actorID),
 	})
 	if err != nil {
-		// Disambiguate label collision automatically for multi-seat same-email sign-ins.
 		if isUniqueViolation(err) {
 			suffix := acctID[max(0, len(acctID)-6):]
 			created, err = q.CreateSubscriptionGatewayAccount(ctx, sqlc.CreateSubscriptionGatewayAccountParams{
@@ -699,7 +689,6 @@ func subscriptionCredentialLast4(upstreamProvider, rawJSON string) string {
 	return secret.Last4(rawJSON)
 }
 
-// RefreshAccountUsage fetches live rolling usage windows for a subscription account and persists quota_snapshot.
 func (s *ModelGatewayService) RefreshAccountUsage(ctx context.Context, accountID string) (*GatewayAccount, error) {
 	var tenantID, providerID string
 	if err := s.manage(ctx, func(q *sqlc.Queries, tid, _ string) error {
@@ -763,7 +752,6 @@ func (s *ModelGatewayService) refreshAccountUsageInternal(ctx context.Context, t
 	if err != nil {
 		return nil, gatewayCallError(err)
 	}
-	// Single forced refresh retry when ChatGPT answers 401 token_expired on /wham/usage.
 	if !res.OK && res.TokenExpired && upstreamProvider == domain.UpstreamChatGPT {
 		if refreshedJSON, rerr := s.refreshSubscriptionAccountTokenInternal(ctx, tenantID, accountID, chatgpt.RefreshReasonRecovery); rerr == nil && refreshedJSON != "" {
 			res, err = tr.FetchSubscriptionUsage(ctx, gateway.SubscriptionFetchUsageRequest{
@@ -856,7 +844,6 @@ func (s *ModelGatewayService) refreshSubscriptionAccountTokenInternal(ctx contex
 		if row.Status != domain.AccountStatusActive || !row.SecretID.Valid || row.UpstreamProvider != domain.UpstreamChatGPT {
 			return nil
 		}
-		// Double-check after acquiring PG advisory lock: another replica may have already rotated this token.
 		if reason == chatgpt.RefreshReasonExpiry && row.TokenExpiresAt.Valid && row.TokenExpiresAt.Time.After(s.now().UTC().Add(5*time.Minute)) {
 			plain, oerr := openSecretValue(s.box, tenantID, row.SecretID.String, row.SecretValueEnc, row.SecretBoundDestination, row.SecretAadVersion)
 			if oerr == nil {
@@ -1007,7 +994,6 @@ func (s *ModelGatewayService) bestEffortRevokeAccountToken(ctx context.Context, 
 	}
 }
 
-// SweepSubscriptionSignins polls waiting device-code sign-ins and expires stale ones (River worker).
 func (s *ModelGatewayService) SweepSubscriptionSignins(ctx context.Context) error {
 	now := s.now().UTC()
 	var waiting []sqlc.ListWaitingSubscriptionSigninsRow
@@ -1146,7 +1132,6 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 				QuotaSnapshot:     resp.QuotaSnapshot,
 			})
 			if aerr != nil {
-				// Return error so WithScopeTx rolls back any partial secret/audit writes (and avoids 25P02 aborted-tx writes).
 				saveFailed = true
 				return aerr
 			}
@@ -1222,7 +1207,6 @@ func (s *ModelGatewayService) pollSingleDeviceSignin(ctx context.Context, tr Sub
 	}
 }
 
-// SweepSubscriptionTokenRefreshes proactively refreshes expiring ChatGPT OAuth tokens (River worker).
 func (s *ModelGatewayService) SweepSubscriptionTokenRefreshes(ctx context.Context) error {
 	now := s.now().UTC()
 	var due []sqlc.ListDueSubscriptionTokenRefreshesRow
@@ -1245,7 +1229,6 @@ func (s *ModelGatewayService) SweepSubscriptionTokenRefreshes(ctx context.Contex
 	return nil
 }
 
-// SweepSubscriptionQuotaRefreshes periodically updates rolling quota windows for active subscription accounts (River worker).
 func (s *ModelGatewayService) SweepSubscriptionQuotaRefreshes(ctx context.Context) error {
 	now := s.now().UTC()
 	var due []sqlc.ListDueSubscriptionQuotaRefreshesRow

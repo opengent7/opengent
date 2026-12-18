@@ -46,7 +46,6 @@ func TestSnapshotRoundTripInInstance(t *testing.T) {
 	defer func() { _ = cli.Close() }()
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 
-	// 对象存储与实例同处租户 Docker 网络，预签名绑定容器地址 Host，测试进程经发布端口访问。
 	tenantID := ids.New(ids.Tenant)
 	netName := "og-" + tenantID
 	if _, err := cli.NetworkCreate(ctx, netName, dockerclient.NetworkCreateOptions{Driver: "bridge"}); err != nil {

@@ -174,7 +174,6 @@ it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDia
   expect(createSpy).not.toHaveBeenCalled();
   expect(await within(dialog).findByText(/88 位 Base64/)).toBeVisible();
 
-  // Now fix SHA-512 and add a second file with a duplicate filename.
   const validSha512 = `${"A".repeat(86)}==`;
   const shaInput = within(dialog).getByLabelText("SHA-512（Base64）");
   await user.clear(shaInput);

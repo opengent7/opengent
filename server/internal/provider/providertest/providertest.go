@@ -102,7 +102,6 @@ func Run(t *testing.T, h Harness) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// 手工验收可将已知待决探测名（逗号分隔，如 "cloud metadata"）设为仅报告不中断；CI 不设置。
 			reportOnly := strings.Split(os.Getenv("OPENGENT_TEST_EGRESS_REPORT_ONLY"), ",")
 			for _, r := range results {
 				if r.Reached && slices.Contains(reportOnly, r.Probe.Name) {
@@ -157,8 +156,6 @@ func Run(t *testing.T, h Harness) {
 			}
 		}
 	})
-	// 快照与恢复经实例内 Runtime Agent 控制 API 与对象存储执行（见 docs/runtime/spec-snapshots.md），
-	// 不属于 provider.Provider 接口职责，由 server/test/instance_snapshot_*_integration_test.go 独立验收。
 	deleteName := "delete leaves nothing behind"
 	retained, retainsData := h.(RetainedDeleteHarness)
 	if retainsData {

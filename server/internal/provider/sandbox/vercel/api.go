@@ -17,7 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
-// Vercel 参数差异：创建体 projectId、按名 ?projectId=、列表 ?project=；
+// external: Vercel API uses projectId in create bodies, ?projectId= for get-by-name, and ?project= for list.
 // 仅 ?resume=true 会恢复沙箱，只读观察严禁带 resume。
 
 const (
@@ -61,7 +61,6 @@ func isBusy(err error) bool {
 	return ok && (e.Code == codeSandboxStopping || e.Code == codeSnapshotting)
 }
 
-// 410 会话结束视为已停；排除 snapshot_not_found（数据已丢失，不可吞掉）。
 func isGone(err error) bool {
 	e, ok := asAPI(err)
 	return ok && e.Status == http.StatusGone && e.Code != codeSnapshotNotFound
@@ -77,7 +76,7 @@ func isImageNotReady(err error) bool {
 	return ok && e.Code == codeImageNotReady
 }
 
-// 兼容 409 与 400 bad_request "already exists"（OpenAPI 与实际 SDK fixture 差异）。
+// external: Vercel returns 409 or 400 bad_request "already exists" depending on API vs SDK fixture behavior.
 func isNameTaken(err error) bool {
 	e, ok := asAPI(err)
 	return ok && (e.Status == http.StatusConflict ||
@@ -109,7 +108,6 @@ func endpointURL(t sandbox.Target, path string, q url.Values) string {
 	return strings.TrimRight(t.Endpoint, "/") + path + "?" + q.Encode()
 }
 
-// 429 按 Retry-After 重试；5xx 仅重试 GET/DELETE，POST 非幂等绝不自动重试。
 func (d *Driver) do(ctx context.Context, t sandbox.Target, method, path string, q url.Values, body, out any) error {
 	var raw []byte
 	if body != nil {
@@ -218,10 +216,9 @@ func decodeError(resp *http.Response, data []byte, token string) *apiError {
 	return e
 }
 
-// 时间字段均为 epoch 毫秒。
 type apiSandbox struct {
 	Name               string         `json:"name"`
-	Status             string         `json:"status"` // running | stopping | stopped
+	Status             string         `json:"status"`
 	CurrentSessionID   string         `json:"currentSessionId"`
 	CurrentSnapshotID  string         `json:"currentSnapshotId"`
 	Region             string         `json:"region"`
@@ -241,7 +238,7 @@ type keepLast struct {
 
 type apiSession struct {
 	ID            string      `json:"id"`
-	Status        string      `json:"status"` // pending | running | stopping | stopped | failed | aborted | snapshotting
+	Status        string      `json:"status"`
 	Timeout       int64       `json:"timeout"`
 	RequestedAt   int64       `json:"requestedAt"`
 	StartedAt     *int64      `json:"startedAt"`
@@ -254,7 +251,6 @@ type sandboxResponse struct {
 	Resumed bool        `json:"resumed"`
 }
 
-// 应答始终返回旧版字段格式，与下发的 networkPolicy 结构不同。
 type policyView struct {
 	Mode           string   `json:"mode"`
 	AllowedDomains []string `json:"allowedDomains"`
@@ -262,7 +258,7 @@ type policyView struct {
 	DeniedCIDRs    []string `json:"deniedCIDRs"`
 }
 
-// 严禁使用 subnets.allow（放开全部 DNS 形成外传通道且绕过 SNI）与 TLS 终止注入规则。
+// external: Vercel subnets.allow opens unrestricted DNS and bypasses SNI checks.
 type networkPolicy struct {
 	Allow   []string `json:"allow"`
 	Subnets *subnets `json:"subnets,omitempty"`
@@ -310,7 +306,7 @@ type commandResult struct {
 	Stderr   string
 }
 
-// 真实 Vercel wait 流不含输出，结束后须再读 /cmd/{id}/logs（上限 64 KiB）。
+// external: Vercel wait streams omit command output, which must be fetched separately from /cmd/{id}/logs (64 KiB cap).
 func (d *Driver) runWait(ctx context.Context, t sandbox.Target, sessionID string, cmd map[string]any) (commandResult, error) {
 	cmd["wait"] = true
 	raw, err := json.Marshal(cmd)

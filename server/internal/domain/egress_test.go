@@ -58,8 +58,6 @@ func TestEgressRuleNormalize(t *testing.T) {
 }
 
 func TestEgressRulePrivateEquivalence(t *testing.T) {
-	// Verify EgressRule.Private() <=> OverlapsPrivate(P) for every valid allow CIDR rule,
-	// and Private() == false for invalid/metadata/deny/domain rules.
 	cidrs := []string{
 		"10.0.0.0/8", "10.1.2.3/16", "172.0.0.0/11", "172.0.0.0/12", "172.16.0.0/12", "172.32.0.0/12",
 		"192.128.0.0/9", "192.168.0.0/16", "192.0.0.0/24", "192.0.0.192/32", "169.254.0.0/16",
@@ -75,7 +73,6 @@ func TestEgressRulePrivateEquivalence(t *testing.T) {
 		"fc00::/8", "fd01::/16", "fe00::/8", "fe00::/9", "fe80::/10", "fea0::/11", "ff00::/8",
 		"2001:db8::/32", "2001:db8::1/128",
 	}
-	// Exhaustive IPv4 /8 sweep + ancestor sweeps around private & transition boundaries.
 	var sweep []string
 	sweep = append(sweep, cidrs...)
 	for i := range 256 {
@@ -111,18 +108,15 @@ func TestEgressRulePrivateEquivalence(t *testing.T) {
 		if got != want {
 			t.Errorf("EgressRule{CIDR: %q}.Private() = %v, OverlapsPrivate(%s) = %v", raw, got, p.CIDR, want)
 		}
-		// Deny rules must always report Private() == false.
 		if (EgressRule{CIDR: raw, Action: egress.ActionDeny}).Private() {
 			t.Errorf("deny CIDR %s must report Private() = false", raw)
 		}
 	}
-	// Spot-check EG-2 supernets explicitly.
 	for _, raw := range []string{"172.0.0.0/11", "192.128.0.0/9", "64:ff9b::172.0.0.0/107", "::ffff:172.0.0.0/107", "2002:ac00::/27"} {
 		if !(EgressRule{CIDR: raw, Action: egress.ActionAllow}).Private() {
 			t.Errorf("EG-2: %s must report Private() = true", raw)
 		}
 	}
-	// CoveredBy must also canonicalize IPv4-mapped CIDRs.
 	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	allows := []EgressRule{{CIDR: "10.20.0.0/16", Action: egress.ActionAllow, Ports: []int32{5432}}}
 	if !(EgressRule{CIDR: "::ffff:10.20.3.0/120", Action: egress.ActionAllow, Ports: []int32{5432}}).CoveredBy(allows, now) {

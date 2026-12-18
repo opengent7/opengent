@@ -63,10 +63,6 @@ export type AuditResourceTarget =
 
 export const PLATFORM_POOL_TENANT_ID = "tnt_0000000000000000000000000p";
 
-/**
- * 将租户审计日志中的 `(resource_type, resource_id)` 映射为站内深链；
- * 严格按当前访问上下文权限裁剪（例如 auditor 无权查看实例/项目详情时返回 null）。
- */
 export function auditResourceLink(
   resourceType: string,
   resourceId: string | undefined,
@@ -215,10 +211,6 @@ export function auditResourceLink(
   }
 }
 
-/**
- * 平台跨租户审计日志（仅超管可见）的资源深链解析：
- * 支持平台级资源、资源池目标，以及已知租户 slug 对应的租户内资源深链。
- */
 export function platformAuditResourceLink(
   resourceType: string,
   resourceId: string | undefined,

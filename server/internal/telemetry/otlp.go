@@ -34,9 +34,6 @@ const (
 	otlpBackoffMaxEntries = 1024
 )
 
-// LLMSpanEvent holds strictly metadata-only GenAI SemConv fields for OTLP export.
-// RequestBodyPreview / ResponseBodyPreview are only exported when BOTH the caller supplied
-// already-scrubbed D-129 previews AND the destination explicitly sets IncludeBodies=true.
 type LLMSpanEvent struct {
 	RequestID           string
 	TenantID            string
@@ -68,7 +65,6 @@ type LLMSpanEvent struct {
 	ResponseBodyPreview string
 }
 
-// Target describes a single OTLP/HTTP JSON export destination (platform or tenant).
 type Target struct {
 	ID            string
 	Endpoint      string
@@ -77,11 +73,9 @@ type Target struct {
 	ExportTraces  bool
 	ExportMetrics bool
 	IncludeBodies bool
-	// PublicOnly enforces egress.GuardPublicTransport + no redirects (always true for tenant exporters).
-	PublicOnly bool
+	PublicOnly    bool
 }
 
-// TenantTargetLoader loads active tenant-scoped OTLP exporters (with decrypted headers and D-129 effective gate).
 type TenantTargetLoader interface {
 	LoadTenantOTLPTargets(ctx context.Context, tenantID string) ([]Target, error)
 }
@@ -106,7 +100,6 @@ type targetBackoffEntry struct {
 	skipUntil time.Time
 }
 
-// Exporter asynchronously batches and exports metadata-level LLM traces & metrics via OTLP/HTTP JSON.
 type Exporter struct {
 	platformTarget *Target
 	tenantLoader   TenantTargetLoader
@@ -192,9 +185,6 @@ func NewExporter(opts ExporterOptions) *Exporter {
 	return e
 }
 
-// InvalidateTenant clears the in-process cached tenant OTLP targets immediately.
-// When the control plane and gateway run in separate processes, remote gateway replicas pick up
-// exporter disables/deletes within tenantCacheTTL (10s).
 func (e *Exporter) InvalidateTenant(tenantID string) {
 	if e == nil || tenantID == "" {
 		return
@@ -204,7 +194,6 @@ func (e *Exporter) InvalidateTenant(tenantID string) {
 	e.cacheMu.Unlock()
 }
 
-// Emit enqueues an LLM event without blocking inference. Returns false if the queue is saturated or closed.
 func (e *Exporter) Emit(ev LLMSpanEvent) bool {
 	if e == nil {
 		return false
@@ -212,7 +201,6 @@ func (e *Exporter) Emit(ev LLMSpanEvent) bool {
 	if e.platformTarget == nil && e.tenantLoader == nil {
 		return false
 	}
-	// RLock pairs with Close's Lock around close(e.ch) so Emit can never panic with "send on closed channel".
 	e.closeMu.RLock()
 	defer e.closeMu.RUnlock()
 	if e.closed {
@@ -230,7 +218,6 @@ func (e *Exporter) Emit(ev LLMSpanEvent) bool {
 	}
 }
 
-// Close flushes pending buffered events up to ctx deadline and stops the background worker.
 func (e *Exporter) Close(ctx context.Context) error {
 	if e == nil {
 		return nil
@@ -365,7 +352,6 @@ func (e *Exporter) flushBatch(events []LLMSpanEvent) {
 		return
 	}
 
-	// Deliver concurrently with an independent timeout per target so one slow endpoint never stalls other tenants.
 	sem := make(chan struct{}, otlpMaxTargetWorkers)
 	var wg sync.WaitGroup
 	for _, job := range jobs {
@@ -440,7 +426,6 @@ func (e *Exporter) sendToTarget(ctx context.Context, client *http.Client, tgt Ta
 	return allOK
 }
 
-// ProbeOTLP validates connectivity and authentication against an OTLP/HTTP JSON receiver.
 func ProbeOTLP(ctx context.Context, client *http.Client, endpoint string, headers map[string]string) (statusCode int, errClass string, err error) {
 	if client == nil {
 		client = defaultTenantHTTPClient()
@@ -485,7 +470,6 @@ func postOTLPJSON(ctx context.Context, client *http.Client, targetURL string, he
 	return resp.StatusCode, "upstream_http", fmt.Errorf("OTLP collector returned HTTP %d", resp.StatusCode)
 }
 
-// BuildTracesPayload constructs an OTLP/HTTP JSON ExportTraceServiceRequest using OpenTelemetry GenAI Semantic Conventions.
 func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies bool) map[string]any {
 	spans := make([]map[string]any, 0, len(events))
 	for _, ev := range events {
@@ -550,7 +534,6 @@ func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies
 		if ev.CostCurrency != "" {
 			attrs = append(attrs, kvStr("opengent.cost.currency", ev.CostCurrency))
 		}
-		// D-105 / D-129: body previews are NEVER included unless both pre-scrubbed by D-129 and enabled on exporter.
 		if includeBodies {
 			if ev.RequestBodyPreview != "" {
 				attrs = append(attrs, kvStr("gen_ai.prompt.preview", ev.RequestBodyPreview))
@@ -560,11 +543,11 @@ func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies
 			}
 		}
 
-		statusCode := 1 // STATUS_CODE_OK
+		statusCode := 1
 		statusMsg := ev.ErrorClass
 		isFailedStatus := ev.Status != "" && ev.Status != "ok" && ev.Status != "succeeded"
 		if isFailedStatus || ev.ErrorClass != "" || ev.StatusCode >= 400 {
-			statusCode = 2 // STATUS_CODE_ERROR
+			statusCode = 2
 			if statusMsg == "" && ev.Status != "" {
 				statusMsg = ev.Status
 			}
@@ -577,7 +560,7 @@ func BuildTracesPayload(serviceName string, events []LLMSpanEvent, includeBodies
 			"traceId":           traceID,
 			"spanId":            spanID,
 			"name":              spanName,
-			"kind":              3, // SPAN_KIND_CLIENT
+			"kind":              3,
 			"startTimeUnixNano": fmt.Sprintf("%d", start.UnixNano()),
 			"endTimeUnixNano":   fmt.Sprintf("%d", end.UnixNano()),
 			"attributes":        attrs,
@@ -623,8 +606,6 @@ type metricBucket struct {
 	sumLatencyS float64
 }
 
-// BuildMetricsPayload constructs an OTLP/HTTP JSON ExportMetricsServiceRequest with GenAI token and request metrics.
-// Aggregates identical attribute sets per batch and sets startTimeUnixNano on DELTA sums for strict OTLP spec compliance.
 func BuildMetricsPayload(serviceName string, events []LLMSpanEvent) map[string]any {
 	buckets := make(map[string]*metricBucket, len(events))
 	keys := make([]string, 0, len(events))
@@ -714,7 +695,7 @@ func BuildMetricsPayload(serviceName string, events []LLMSpanEvent) map[string]a
 			"name": "opengent.llm.requests",
 			"unit": "{request}",
 			"sum": map[string]any{
-				"aggregationTemporality": 1, // DELTA
+				"aggregationTemporality": 1,
 				"isMonotonic":            true,
 				"dataPoints":             reqPoints,
 			},

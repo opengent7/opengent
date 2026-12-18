@@ -68,8 +68,6 @@ func TestRuntimeVerificationLeaseLocksToReplayZeroBodyCaptureAndBlocksSpoof(t *t
 		},
 	}
 
-	// Send request WITH a forged X-OpenGent-Trial-Id header: must strip, increment invariant metric,
-	// route ONLY to replay (never real upstream), and write ZERO body payload previews!
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		e.srv.URL+"/m/anthropic/v1/messages", strings.NewReader(string(reqBody)))
 	if err != nil {

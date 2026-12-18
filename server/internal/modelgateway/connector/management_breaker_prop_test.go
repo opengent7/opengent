@@ -72,9 +72,6 @@ func newManagementBreakerMachine(g *proptest.Gen) proptest.Machine {
 	cctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	// Victim tenants each own strictly fewer addresses than maxEntries, so their own
-	// buckets can never legitimately overflow — any loss of victim state indicates a
-	// cross-tenant isolation bug.
 	victims := []breakerKey{
 		{tenant: "tnt_b", addr: "victim-b1.example:443"},
 		{tenant: "tnt_b", addr: "victim-b2.example:443"},
@@ -133,7 +130,6 @@ func (m *managementBreakerMachine) stepVictimAdmit(g *proptest.Gen) proptest.Act
 	sh := m.victimModel[vk]
 	digest := proptest.OneOf(g, m.digests...)
 	if len(sh.digests) > 0 && g.Bool() {
-		// Pick a deterministic already-failed digest to exercise the limit-1 gate.
 		keys := make([]string, 0, len(sh.digests))
 		for d := range sh.digests {
 			keys = append(keys, d)
@@ -251,7 +247,6 @@ func (m *managementBreakerMachine) stepAdvanceClock(g *proptest.Gen) proptest.Ac
 	if m.limit.Cooldown == 0 {
 		delta = time.Duration(g.Int(1, 3600)) * time.Second
 	} else if g.Bool() {
-		// Strictly partial step (< cooldown) so tripped entries must remain tripped.
 		maxSec := int(m.limit.Cooldown/time.Second) - 1
 		delta = time.Duration(g.Int(1, max(1, maxSec/2))) * time.Second
 	} else {
@@ -282,8 +277,6 @@ func (m *managementBreakerMachine) Check(t *testing.T) {
 	now := m.clk.Now()
 
 	m.client.mu.Lock()
-	// 1. Every in-flight hold across ALL tenants (including spammer tnt_a) MUST still reside
-	//    in c.failures[tenant][addr] with the exact *hostFailures pointer returned by admit.
 	expectedInflight := make(map[breakerKey]int, len(m.holds))
 	for _, h := range m.holds {
 		k := breakerKey{tenant: h.tenant, addr: h.addr}
@@ -295,8 +288,6 @@ func (m *managementBreakerMachine) Check(t *testing.T) {
 		}
 	}
 
-	// 2. Every map entry has exact non-negative inflight matching shadow holds, and
-	//    every tenant bucket keeps idle entries bounded.
 	for tenant, bucket := range m.client.failures {
 		for addr, e := range bucket {
 			wantInflight := expectedInflight[breakerKey{tenant: tenant, addr: addr}]
@@ -307,7 +298,6 @@ func (m *managementBreakerMachine) Check(t *testing.T) {
 		}
 	}
 
-	// 3. Victim entries MUST match shadow count/digests/last verbatim (never evicted/reset by tnt_a).
 	type probeCheck struct {
 		vk     breakerKey
 		digest string
@@ -340,7 +330,6 @@ func (m *managementBreakerMachine) Check(t *testing.T) {
 			}
 		}
 
-		// Check tripped-until-cooldown invariant via non-mutating reject probes.
 		expired := m.limit.Cooldown > 0 && sh.count >= m.limit.Limit-1 && sh.count > 0 && !now.Before(sh.last.Add(m.limit.Cooldown))
 		if !expired && sh.count >= m.limit.Limit {
 			probes = append(probes, probeCheck{vk: vk, digest: "never-seen-digest", reason: "tripped>=limit"})
@@ -420,7 +409,6 @@ func TestManagementBreakerTenantSpamIsolationProp(t *testing.T) {
 			t.Fatalf("victim hits=%d, want %d", got, limit)
 		}
 
-		// Tenant A floods unique addresses well past maxEntries (both same host and distinct hosts).
 		spamCtx := WithTenant(context.Background(), "tnt_a")
 		for i := range spamCount {
 			spamBase, _ := url.Parse(fmt.Sprintf("https://spam-%d.backend.test:443", i))
@@ -430,7 +418,6 @@ func TestManagementBreakerTenantSpamIsolationProp(t *testing.T) {
 				Header: http.Header{"Authorization": {"Bearer spam-bad"}},
 			})
 		}
-		// Tenant A's own bucket stays bounded by maxEntries.
 		c.mu.Lock()
 		spamBucketLen := len(c.failures["tnt_a"])
 		c.mu.Unlock()
@@ -438,7 +425,6 @@ func TestManagementBreakerTenantSpamIsolationProp(t *testing.T) {
 			t.Fatalf("tenant A bucket len=%d, want in [1, %d]", spamBucketLen, maxEntries)
 		}
 
-		// Tenant B MUST still be tripped and MUST NOT hit the upstream transport.
 		_, err := c.Do(victimCtx, victimBase, ManagementRequest{
 			Method: http.MethodGet,
 			Path:   "/api/x",
@@ -448,7 +434,6 @@ func TestManagementBreakerTenantSpamIsolationProp(t *testing.T) {
 			t.Fatalf("tenant B was un-tripped by tenant A spam: err=%v hits=%d (want %d)", err, victimHits.Load(), limit)
 		}
 
-		// Advance strictly less than cooldown (or arbitrary span when cooldown == 0): MUST stay tripped.
 		waitSpan := cooldown
 		if waitSpan == 0 {
 			waitSpan = DefaultAuthFailureCooldown
@@ -463,7 +448,6 @@ func TestManagementBreakerTenantSpamIsolationProp(t *testing.T) {
 			t.Fatalf("tenant B released before cooldown: err=%v hits=%d", err, victimHits.Load())
 		}
 
-		// Advance the final second: released iff cooldown > 0.
 		clk.Advance(time.Second)
 		_, err = c.Do(victimCtx, victimBase, ManagementRequest{
 			Method: http.MethodGet,
@@ -509,7 +493,6 @@ func TestManagementBreakerInFlightPreservedOnResetProp(t *testing.T) {
 			holds = append(holds, held{addr: addr, digest: dig, entry: entry})
 		}
 
-		// Force multiple Pass-2 resets inside tnt_a with failing unique addresses.
 		for i := range maxEntries * 3 {
 			addr := fmt.Sprintf("flood-%d.example:443", i)
 			entry, err := c.admit(ctxA, addr, "flood-dig")
@@ -519,7 +502,6 @@ func TestManagementBreakerInFlightPreservedOnResetProp(t *testing.T) {
 			c.settle(entry, "flood-dig", authRejected)
 		}
 
-		// Every single in-flight entry MUST still exist with identical pointer and inflight == 1.
 		c.mu.Lock()
 		for _, h := range holds {
 			got := c.failures["tnt_a"][h.addr]
@@ -531,7 +513,6 @@ func TestManagementBreakerInFlightPreservedOnResetProp(t *testing.T) {
 		}
 		c.mu.Unlock()
 
-		// Settling the preserved holds must update the live entries in the map.
 		for _, h := range holds {
 			c.settle(h.entry, h.digest, authRejected)
 		}

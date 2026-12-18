@@ -106,15 +106,12 @@ func (d *budgetRefreshDelta) addAmount(dayKey, monthKey string, usd float64, tok
 }
 
 func (d *budgetRefreshDelta) add(occurredAt time.Time, dayKey, monthKey string, usd float64, tokens int64) {
-	// Events with occurredAt < cutoff are included in the SQL query (< before); only carry >= cutoff to prevent double-counting.
 	if occurredAt.Before(d.cutoff) {
 		return
 	}
 	d.addAmount(dayKey, monthKey, usd, tokens)
 }
 
-// sqlSnapshotCovers reports whether a committed row at occurredAt is strictly matched
-// by a SQL filter `occurred_at < cutoff` under PostgreSQL microsecond timestamptz precision.
 func sqlSnapshotCovers(occurredAt, cutoff time.Time) bool {
 	return occurredAt.UTC().Truncate(time.Microsecond).Before(cutoff.UTC().Truncate(time.Microsecond))
 }
@@ -167,11 +164,6 @@ func removeRefreshDelta(m map[string][]*budgetRefreshDelta, key string, target *
 	}
 }
 
-// BudgetGuard enforces per-virtual-key concurrency, per-virtual-key budgets, and per-project budgets
-// with short-lived (~15s) UTC-day-aware caching plus optimistic in-memory spend accumulation.
-// Note: Concurrency slots and optimistic spend deltas are tracked per Gateway replica in process memory
-// (matching route.Registry account concurrency/RPM semantics); under N Gateway replicas, in-flight
-// concurrency is enforced per replica and spend caches sync with PostgreSQL every cacheTTL.
 type BudgetGuard struct {
 	store    BudgetStore
 	clock    clock.Clock
@@ -261,7 +253,6 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 	now := g.now()
 	dayStart, monthStart, dayKey, monthKey := utcBudgetWindows(now)
 
-	// 1. Check virtual key spend budget (only when the virtual key carries a budget limit).
 	var thresholdWarning bool
 	var thresholdScope string
 	vkLimit := BudgetLimit{
@@ -290,7 +281,6 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 		}
 	}
 
-	// 2. Check project spend budget (applies to both virtual keys and instance callers).
 	if mc.TenantID != "" && mc.ProjectID != "" && g.store != nil {
 		projLimit, projUsage, err := g.getProjectBudgetAndUsage(ctx, mc.TenantID, mc.ProjectID, now, dayStart, monthStart, dayKey, monthKey)
 		if err != nil {
@@ -312,7 +302,6 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 		}
 	}
 
-	// 3. Acquire per-virtual-key concurrency slot last so budget denials never hold slots.
 	release := func() {}
 	if mc.VirtualKeyID != "" && mc.MaxConcurrency != nil && *mc.MaxConcurrency > 0 {
 		limit := *mc.MaxConcurrency
@@ -354,10 +343,6 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 	}, nil
 }
 
-// BeginPendingSpend registers spend whose ledger row has not yet committed to PostgreSQL.
-// It immediately applies the spend to live caches, carries it across any concurrent or
-// subsequent cache refreshes while uncommitted (even if occurredAt < refresh cutoff), and
-// returns an idempotent finish(committed bool) callback to invoke once the DB write ends.
 func (g *BudgetGuard) BeginPendingSpend(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) func(committed bool) {
 	if g == nil || (usd <= 0 && tokens <= 0) {
 		return func(bool) {}
@@ -411,7 +396,6 @@ func (g *BudgetGuard) BeginPendingSpend(tenantID, projectID, virtualKeyID string
 			}
 		}
 		for _, r := range g.projRefreshing[pKey] {
-			// Uncommitted spend is not yet in PostgreSQL; carry unconditionally into in-flight refreshes.
 			r.addAmount(dayKey, monthKey, usd, tokens)
 		}
 	}
@@ -477,8 +461,6 @@ func (g *BudgetGuard) RecordSpend(tenantID, projectID, virtualKeyID string, usd 
 	g.RecordSpendAt(tenantID, projectID, virtualKeyID, g.now(), usd, tokens)
 }
 
-// RecordSpendAt records spend attributed to occurredAt so concurrent cache refreshes can partition
-// DB snapshots (occurred_at < cutoff) from in-flight deltas (occurred_at >= cutoff) without double-counting.
 func (g *BudgetGuard) RecordSpendAt(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) {
 	if g == nil || (usd <= 0 && tokens <= 0) {
 		return
@@ -540,7 +522,6 @@ func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, pr
 
 	flightKey := key + "|" + dayKey + "|" + monthKey
 	ch := g.projFlight.DoChan(flightKey, func() (any, error) {
-		// Re-check cache in case a sibling populated it just before we entered singleflight.
 		g.mu.Lock()
 		cutoff := g.now()
 		if e, ok := g.projCache[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < g.cacheTTL {

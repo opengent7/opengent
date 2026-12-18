@@ -22,9 +22,7 @@ import (
 type RouteMode int
 
 const (
-	// RouteHeader 通过 E2b-Sandbox-Id / E2b-Sandbox-Port 请求头路由（标准 E2B 云与 E2B Embed）。
 	RouteHeader RouteMode = iota
-	// RouteHost 直接按 Host: 49983-<sandboxID>.<domain> 路由（CubeProxy 与 Perplexity SPACE 数据面）。
 	RouteHost
 )
 
@@ -116,7 +114,7 @@ func readStartStream(prefix string, r io.Reader) error {
 		if _, err := io.ReadFull(r, raw); err != nil {
 			return fmt.Errorf("%s: start og-init: %w", prefix, err)
 		}
-		if head[0]&0x02 != 0 { // 流结束消息：成功时没有 error
+		if head[0]&0x02 != 0 {
 			var end struct {
 				Error *struct {
 					Code    string `json:"code"`

@@ -1,12 +1,3 @@
-/**
- * 同源多标签页认证协调（Admin Web 与 t3code 成员 Web 共用同一套键名与通道名）：
- * - BroadcastChannel("opengent-auth") + localStorage storage 事件双通道广播身份变化
- * - navigator.locks("opengent:platform-refresh") 跨标签页串行化刷新/登录/注销
- * - localStorage("opengent:logged-out") 持久化离线登出标记，直到显式登录成功才清除
- * - localStorage("opengent:login-gen") 单调登录代号
- * - sessionStorage("opengent:sso:initiator_nonce") SSO v2 标签页发起上下文
- */
-
 export const AUTH_CHANNEL_NAME = "opengent-auth";
 export const PLATFORM_REFRESH_LOCK_NAME = "opengent:platform-refresh";
 export const LOGGED_OUT_STORAGE_KEY = "opengent:logged-out";
@@ -73,7 +64,6 @@ export function isLocallyLoggedOut(): boolean {
     const storage = safeLocalStorage();
     if (!storage) return false;
     const currentGen = readLoginGen();
-    // Per-loginGen sentinel keys eliminate cross-tab check-then-set races (D-151 Codex P0-5).
     if (storage.getItem(loggedOutGenKey(currentGen)) === "1") return true;
     const parsed = parseLoggedOutMarker(storage.getItem(LOGGED_OUT_STORAGE_KEY) ?? null);
     if (parsed === null) return false;
@@ -89,12 +79,8 @@ export function markLocallyLoggedOut(forLoginGen?: number): void {
     const storage = safeLocalStorage();
     if (!storage) return;
     const targetGen = forLoginGen ?? readLoginGen();
-    // Write exclusively to this generation's own key so a stale tab can NEVER overwrite
-    // or clear a newer tab's offline logout sentinel (D-151 Codex P0-5).
     storage.setItem(loggedOutGenKey(targetGen), "1");
-  } catch {
-    // ignore storage quota/privacy errors
-  }
+  } catch {}
 }
 
 export function clearLocallyLoggedOut(upToLoginGen?: number): void {
@@ -132,9 +118,7 @@ export function clearLocallyLoggedOut(upToLoginGen?: number): void {
         storage.removeItem(loggedOutGenKey(g));
       }
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function clearLocallyLoggedOutIfGen(forLoginGen: number): void {
@@ -146,9 +130,7 @@ export function clearLocallyLoggedOutIfGen(forLoginGen: number): void {
     if (parsed === forLoginGen || (parsed === "all" && readLoginGen() <= forLoginGen)) {
       storage.removeItem(LOGGED_OUT_STORAGE_KEY);
     }
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function readLoginGen(): number {
@@ -165,9 +147,7 @@ export function bumpLoginGen(): number {
   const next = readLoginGen() + 1;
   try {
     safeLocalStorage()?.setItem(LOGIN_GEN_STORAGE_KEY, String(next));
-  } catch {
-    // ignore
-  }
+  } catch {}
   return next;
 }
 
@@ -175,9 +155,7 @@ export function createSSOInitiatorNonce(): string {
   const nonce = randomId();
   try {
     safeSessionStorage()?.setItem(SSO_INITIATOR_NONCE_KEY, nonce);
-  } catch {
-    // ignore
-  }
+  } catch {}
   return nonce;
 }
 
@@ -192,9 +170,7 @@ export function readSSOInitiatorNonce(): string | undefined {
 export function clearSSOInitiatorNonce(): void {
   try {
     safeSessionStorage()?.removeItem(SSO_INITIATOR_NONCE_KEY);
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function setUnconfirmedPreviousLogoutNotice(pending: boolean): void {
@@ -203,9 +179,7 @@ export function setUnconfirmedPreviousLogoutNotice(pending: boolean): void {
     if (!s) return;
     if (pending) s.setItem(UNCONFIRMED_PRE_LOGOUT_KEY, "1");
     else s.removeItem(UNCONFIRMED_PRE_LOGOUT_KEY);
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function consumeUnconfirmedPreviousLogoutNotice(): boolean {
@@ -221,7 +195,6 @@ export function consumeUnconfirmedPreviousLogoutNotice(): boolean {
   }
 }
 
-/** 为 SSO v1 兼容回跳向站内相对路径附加 _og_sso_nonce 查询参数。 */
 export function appendSSOReturnNonce(returnTo: string, nonce: string): string {
   try {
     const origin =
@@ -236,7 +209,6 @@ export function appendSSOReturnNonce(returnTo: string, nonce: string): string {
   }
 }
 
-/** 剥离回跳路径中附带的 _og_sso_nonce 参数（v2 完成页导航前清理）。 */
 export function stripSSOReturnNonce(returnTo: string): string {
   try {
     const origin =
@@ -252,11 +224,6 @@ export function stripSSOReturnNonce(returnTo: string): string {
   }
 }
 
-/**
- * SSO v1 回跳核验（plan §6.4）：读取并立即从地址栏剥离 `_og_sso_nonce`，
- * 仅当与本标签页 `sessionStorage` 中的 `initiator_nonce` 精确一致时消费并返回 true，
- * 允许回跳页执行一次受控会话恢复并提交新登录代号。
- */
 export function consumeSSOV1ReturnNonceFromLocation(): boolean {
   if (typeof window === "undefined") return false;
   try {
@@ -280,9 +247,6 @@ export function consumeSSOV1ReturnNonceFromLocation(): boolean {
 
 let fallbackLockTail: Promise<void> = Promise.resolve();
 
-/**
- * 跨标签页互斥锁：优先使用 Web Locks API，缺失时退化为同页 FIFO 队列。
- */
 export async function withPlatformRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
   if (locks && typeof locks.request === "function") {
@@ -310,14 +274,10 @@ export function broadcastAuthEvent(event: Omit<AuthBroadcastMessage, "senderId" 
       ch.postMessage(msg);
       ch.close();
     }
-  } catch {
-    // ignore unsupported BroadcastChannel errors
-  }
+  } catch {}
   try {
     safeLocalStorage()?.setItem(AUTH_EVENT_STORAGE_KEY, JSON.stringify(msg));
-  } catch {
-    // ignore
-  }
+  } catch {}
 }
 
 export function subscribeAuthEvents(listener: (msg: AuthBroadcastMessage) => void): () => void {
@@ -357,9 +317,7 @@ export function subscribeAuthEvents(listener: (msg: AuthBroadcastMessage) => voi
     if (ev.key !== AUTH_EVENT_STORAGE_KEY || !ev.newValue) return;
     try {
       dispatch(JSON.parse(ev.newValue));
-    } catch {
-      // ignore malformed payload
-    }
+    } catch {}
   };
   if (typeof window !== "undefined") {
     window.addEventListener("storage", onStorage);

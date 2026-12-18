@@ -84,16 +84,11 @@ func TestRemoveMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testing
 	ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
 
 	grants := []sqlc.BreakGlassGrant{
-		// Outgoing share owned by departed member in prj_1 -> MUST be revoked.
 		{ID: "bgg_out_share_active", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_depart", RequesterID: "usr_peer", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare},
 		{ID: "bgg_out_share_pending", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_depart", RequesterID: "usr_peer2", Status: domain.BreakGlassPending, Kind: domain.GrantKindShare},
-		// Outgoing share owned by departed member in ANOTHER project -> MUST be preserved on project removal.
 		{ID: "bgg_out_share_other_proj", TenantID: "tnt_1", ProjectID: "prj_2", InstanceID: "ins_2", OwnerID: "usr_depart", RequesterID: "usr_peer", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare},
-		// Admin break-glass on departed member's instance in prj_1 -> MUST be preserved!
 		{ID: "bgg_admin_bg_on_depart", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_depart", RequesterID: "usr_admin", Status: domain.BreakGlassActive, Kind: domain.GrantKindBreakGlass},
-		// Incoming share requested by departed member in prj_1 -> MUST be revoked.
 		{ID: "bgg_in_share", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_3", OwnerID: "usr_peer", RequesterID: "usr_depart", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare},
-		// Incoming break-glass requested by departed member in prj_1 -> revoked for normal member, preserved for active tenant_admin.
 		{ID: "bgg_in_bg", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_3", OwnerID: "usr_peer", RequesterID: "usr_depart", Status: domain.BreakGlassActive, Kind: domain.GrantKindBreakGlass},
 	}
 
@@ -182,7 +177,6 @@ func TestDisableMemberRevokesOutgoingSharesAndPreservesAdminBreakGlass(t *testin
 	grants := []sqlc.BreakGlassGrant{
 		{ID: "bgg_out_share_p1", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_disabled", RequesterID: "usr_peer", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare},
 		{ID: "bgg_out_share_p2", TenantID: "tnt_1", ProjectID: "prj_2", InstanceID: "ins_2", OwnerID: "usr_disabled", RequesterID: "usr_peer", Status: domain.BreakGlassPending, Kind: domain.GrantKindShare},
-		// Admin break-glass on disabled member's instance must NOT be revoked.
 		{ID: "bgg_admin_bg_on_disabled", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_disabled", RequesterID: "usr_admin", Status: domain.BreakGlassActive, Kind: domain.GrantKindBreakGlass},
 		{ID: "bgg_in_share", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_3", OwnerID: "usr_peer", RequesterID: "usr_disabled", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare},
 		{ID: "bgg_in_bg", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_3", OwnerID: "usr_peer", RequesterID: "usr_disabled", Status: domain.BreakGlassActive, Kind: domain.GrantKindBreakGlass},
@@ -251,11 +245,8 @@ func TestRoleDowngradeDoesNotRevokeOutgoingShares(t *testing.T) {
 	ctx = tenant.With(ctx, tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
 
 	grants := []sqlc.BreakGlassGrant{
-		// Outgoing share owned by downgraded user -> MUST NOT be revoked!
 		{ID: "bgg_out_share", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_demoted", RequesterID: "usr_peer", Status: domain.BreakGlassActive, Kind: domain.GrantKindShare},
-		// Incoming break-glass requested by downgraded user in prj_1 -> MUST be revoked.
 		{ID: "bgg_in_bg", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_2", OwnerID: "usr_peer", RequesterID: "usr_demoted", Status: domain.BreakGlassActive, Kind: domain.GrantKindBreakGlass},
-		// Admin break-glass on downgraded user's instance -> MUST NOT be revoked.
 		{ID: "bgg_admin_bg", TenantID: "tnt_1", ProjectID: "prj_1", InstanceID: "ins_1", OwnerID: "usr_demoted", RequesterID: "usr_admin", Status: domain.BreakGlassActive, Kind: domain.GrantKindBreakGlass},
 	}
 

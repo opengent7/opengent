@@ -21,7 +21,6 @@ func TestNormalizeCLIOverride(t *testing.T) {
 		t.Fatalf("unexpected result: spec=%+v pkgs=%+v", spec, pkgs)
 	}
 
-	// Binary-only driver (antigravity) rejects npm and accepts https binary + sha256.
 	if _, _, err := NormalizeCLIOverride(ProviderDriverAntigravity, "1.5.27", AgentPackages{
 		NPM:       "agy@1.5.27",
 		Integrity: integrity,
@@ -46,7 +45,6 @@ func TestNormalizeCLIOverride(t *testing.T) {
 		t.Fatalf("antigravity sha512 binary override failed: spec=%+v pkgs=%+v err=%v", spec, pkgs, err)
 	}
 
-	// Wrong npm package name rejected.
 	if _, _, err := NormalizeCLIOverride(ProviderDriverClaudeAgent, "2.1.305", AgentPackages{
 		NPM:       "@evil/claude-code@2.1.305",
 		Integrity: integrity,
@@ -54,7 +52,6 @@ func TestNormalizeCLIOverride(t *testing.T) {
 		t.Fatalf("expected ErrInvalidNPMSpec, got %v", err)
 	}
 
-	// Unknown or non-CLI driver rejected.
 	if _, _, err := NormalizeCLIOverride(ProviderDriverACPRegistry, "1.0.0", AgentPackages{
 		NPM:       "@qwen-code/qwen-code@1.0.0",
 		Integrity: integrity,

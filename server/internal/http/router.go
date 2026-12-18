@@ -77,7 +77,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		writeLocalizedError(c, logger, tr, e)
 	}
 	engine := gin.New()
-	engine.ContextWithFallback = true // 让 *gin.Context 透传 request context 中的日志字段
+	engine.ContextWithFallback = true
 	if err := engine.SetTrustedProxies(opts.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("trusted proxies: %w", err)
 	}
@@ -95,7 +95,6 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if err != nil {
 		return nil, err
 	}
-	// 在生成代码绑定请求前认证并建立审计范围，解析失败也属于已认证写请求。
 	middlewares := []gen.StrictMiddlewareFunc{
 		resolveTenant(opts.Tenants, ops),
 		auditWrites(opts.Audit, logger, ops),
@@ -107,7 +106,6 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 		next := gen.StrictHandlerFunc(func(c *gin.Context, _ any) (_ any, err error) {
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					// panic 的值可能含凭据或请求正文，只记录类型与调用栈用于定位。
 					logger.ErrorContext(c.Request.Context(), "panic recovered", "panic_type", fmt.Sprintf("%T", recovered), "stack", string(debug.Stack()))
 					err = errs.New(errs.CodeInternal, "internal error")
 				}
@@ -203,7 +201,6 @@ func allowedJSONFields[T any]() map[string]struct{} {
 	return allowed
 }
 
-// 拒绝非对象、未知/重复/错大小写键及显式 null，防止拼写错误静默退化为全量重置。
 func strictJSONObject[T any](
 	ops map[string]operation,
 	opName string,
@@ -314,7 +311,6 @@ func validateStrictJSONObject[T any](trimmed []byte, allowed map[string]struct{}
 
 var timeType = reflect.TypeFor[time.Time]()
 
-// 递归拒绝未知/重复键与显式 null，并校验 requiredFields 防 Go 零值静默补全。
 func strictNestedJSONObject[T any](
 	ops map[string]operation,
 	opName string,
@@ -538,7 +534,6 @@ func validateStrictJSONSlice(raw []byte, elemType reflect.Type, path string, req
 	return nil
 }
 
-// 区分省略与显式 null，并拦截误写在嵌套 remote 内导致静默丢弃的 delivery_mode。
 func validateMCPDeliveryModeJSON(
 	ops map[string]operation,
 	logger *slog.Logger,
@@ -741,7 +736,6 @@ func accessLog(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next()
-		// 只记录路径，不记录查询串，避免泄露其中的凭据。
 		logger.InfoContext(c.Request.Context(), "http request",
 			"method", c.Request.Method, "path", c.Request.URL.Path,
 			"status", c.Writer.Status(), "duration_ms", time.Since(start).Milliseconds(),

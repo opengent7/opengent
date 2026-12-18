@@ -17,8 +17,6 @@ var (
 	ErrTargetUnavailable       = errors.New("existing tenant execution target is unavailable; AgentEval will not auto-scale Fleet")
 )
 
-// ValidateSuiteSeed enforces D-144 seed boundaries: git_ref (default) or read-only fork_snapshot_ro.
-// Ephemeral trials using fork_snapshot_ro MUST never write child snapshots back to the parent chain.
 func ValidateSuiteSeed(seedKind, seedRef string) (string, error) {
 	kind := strings.TrimSpace(seedKind)
 	if kind == "" {
@@ -39,7 +37,6 @@ func ValidateSuiteSeed(seedKind, seedRef string) (string, error) {
 	return kind, nil
 }
 
-// ValidateArms enforces Trial-level A/B separation and rejects any shadow/mirror traffic (D-144 (e)).
 func ValidateArms(runKind string, arms []ArmSpec) ([]ArmSpec, error) {
 	if len(arms) == 0 {
 		return nil, errs.New(errs.CodeInvalidArgument, "at least one eval arm is required")
@@ -70,9 +67,6 @@ func ValidateArms(runKind string, arms []ArmSpec) ([]ArmSpec, error) {
 	return out, nil
 }
 
-// EffectiveTrialConcurrency returns the per-route trial concurrency limit.
-// For #31 community subscription plugins (evalApprovalID != ""), D-144 caps default concurrency to 1
-// to avoid upstream ToS/rate-limit fan-out.
 func EffectiveTrialConcurrency(evalApprovalID string, requested int32) int32 {
 	if strings.TrimSpace(evalApprovalID) != "" {
 		if requested <= 0 || requested > domain.DefaultSubscriptionEvalConcurrency {
@@ -86,7 +80,6 @@ func EffectiveTrialConcurrency(evalApprovalID string, requested int32) int32 {
 	return requested
 }
 
-// ValidateTrialAdmission validates concurrency and structural invariants before claiming a trial.
 func ValidateTrialAdmission(runKind, evalApprovalID string, requestedConcurrency int32, activeOnRoute int64) (int32, error) {
 	if runKind == RunKindRuntimeVerification && strings.TrimSpace(evalApprovalID) != "" {
 		return 0, errs.Wrap(errs.CodeInvalidArgument, ErrRVRejectsEvalApproval.Error(), ErrRVRejectsEvalApproval)
@@ -100,8 +93,6 @@ func ValidateTrialAdmission(runKind, evalApprovalID string, requestedConcurrency
 	return limit, nil
 }
 
-// PlanTrialCapacity checks ONLY existing tenant execution targets and existing tenant quota.
-// Per D-144 & PRD §18.2 #28-#30, AgentEval never provisions Fleet hosts or deletes disks.
 func PlanTrialCapacity(
 	ctx context.Context,
 	targets TargetLookup,

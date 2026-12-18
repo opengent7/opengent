@@ -132,8 +132,6 @@ func newFlagSet(name string) *flag.FlagSet {
 }
 
 func safeRegisteredFlagNameFromError(fs *flag.FlagSet, msg string) string {
-	// P1-02: Only return a flag name actually registered in fs (using LastIndex so user values
-	// containing " for flag -..." can NEVER spoof a flag name or leak credential bytes).
 	for _, marker := range []string{" for flag -", " for -", "flag needs an argument: -"} {
 		if idx := strings.LastIndex(msg, marker); idx >= 0 {
 			rest := msg[idx+len(marker):]
@@ -157,9 +155,6 @@ func safeRegisteredFlagNameFromError(fs *flag.FlagSet, msg string) string {
 	return ""
 }
 
-// expandSafeEnvArgs resolves "--args-from-env FACTORY_ARGS" (used by Makefile recipes so user-supplied
-// FACTORY_ARGS are never expanded into shell recipe text, preventing make -n / Bash syntax-error leaks).
-// Strictly allowlists only FACTORY_ARGS so arbitrary environment variables can never be probed.
 func expandSafeEnvArgs(args []string) ([]string, error) {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -197,7 +192,6 @@ func expandSafeEnvArgs(args []string) ([]string, error) {
 	return out, nil
 }
 
-// splitCLIArgs performs POSIX-style quote/escape word splitting without shell execution or variable expansion.
 func splitCLIArgs(raw string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
@@ -256,13 +250,6 @@ type boolFlagValue interface {
 	IsBoolFlag() bool
 }
 
-// validateRawFlagTokens inspects EVERY argument token before flag.FlagSet.Parse so:
-//   - stray positional arguments are rejected before --ledger-dir could be skipped,
-//   - omitted values and flag-shaped inline/separate values (e.g. --judge-driver=--ledger-dir or
-//     --judge-driver --ledger-dri=/x) are rejected immediately without redirecting writes to $HOME,
-//   - duplicate singleton flags (e.g. --remaining-budget=0 --remaining-budget=1 or duplicate --ledger-dir
-//     across FACTORY_LEDGER_DIR and FACTORY_ARGS) are rejected while preserving repeatable *stringSliceFlag options,
-//   - stdin sentinel "-" on input/threads flags and negative ints on int flags are preserved cleanly.
 func validateRawFlagTokens(fs *flag.FlagSet, args []string) error {
 	seenSingleton := map[string]bool{}
 	for i := 0; i < len(args); i++ {
@@ -361,7 +348,6 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 		}
 		return err
 	}
-	// P1-02/P1-04: Never echo raw user flag values or unregistered unknown flag names from flag.FlagSet.Parse errors!
 	msg := err.Error()
 	if strings.Contains(msg, "flag provided but not defined:") {
 		return errors.New("unknown command-line flag")
@@ -644,8 +630,6 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
-	// R21 P1-03: Compute UNFILTERED cross-project state so SelectCandidates sees ALL projects'
-	// pending/scored/dismissed ownership before applying --project-id!
 	state := ComputeLedgerState(loaded, events, corrupt, "", nil)
 	excludeCurrent := ""
 	if len(excludeThreads) == 1 && strings.TrimSpace(list.CurrentThreadID) == "" {
@@ -657,8 +641,6 @@ func runSelectCandidates(args []string, stdin io.Reader, stdout io.Writer) error
 	if err != nil {
 		return err
 	}
-	// P1-01: Check each candidate independently with its own scan budget so global paginated
-	// thread lists (50+ threads) never exhaust a single shared 512-op scan budget!
 	if err := checkNoSecrets(res.ProjectID); err != nil {
 		return errors.New("select-candidates output blocked: potential credential detected")
 	}

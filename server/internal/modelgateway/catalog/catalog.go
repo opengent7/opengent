@@ -51,18 +51,16 @@ type KnownIssue struct {
 }
 
 type Compatibility struct {
-	PluginKey      string          `json:"plugin_key"`
-	Source         Source          `json:"source"`
-	LockedVersions []LockedVersion `json:"locked_versions"`
-	// 有效能力 = manifest 声明 ∩ 本列表 ∩ 租户配置。
-	VerifiedCapabilities []string     `json:"verified_capabilities"`
-	KnownIssues          []KnownIssue `json:"known_issues"`
-	VerifiedAt           string       `json:"verified_at"`
+	PluginKey            string          `json:"plugin_key"`
+	Source               Source          `json:"source"`
+	LockedVersions       []LockedVersion `json:"locked_versions"`
+	VerifiedCapabilities []string        `json:"verified_capabilities"`
+	KnownIssues          []KnownIssue    `json:"known_issues"`
+	VerifiedAt           string          `json:"verified_at"`
 }
 
 const (
-	MismatchFail = "fail"
-	// 仅停用摘要不一致插件，兼容性记录缺失或矛盾仍拒绝启动。
+	MismatchFail          = "fail"
 	MismatchDisablePlugin = "disable_plugin"
 )
 
@@ -103,18 +101,14 @@ func (e Entry) Declared() []string {
 }
 
 type Options struct {
-	Clock          clock.Clock
-	Logger         *slog.Logger
-	DigestMismatch string
-	// 须由 Gateway 注入 egress.NewGuardedClient；nil 时退回不跟随重定向的默认客户端。
-	Client *http.Client
-	// 0 表示锁定至重启，且不计入 manifest 摘要。
+	Clock                     clock.Clock
+	Logger                    *slog.Logger
+	DigestMismatch            string
+	Client                    *http.Client
 	ManagementLockoutCooldown time.Duration
-	// 可选：Magpie / OpenCode v1 供应商插件运行时，注入到 native 插件。
-	MagpieHost native.MagpiePluginRunner
-	// 可选：D-144 Gate B 确定性 Replay 插件会话存储与合成夹具。
-	ReplaySessions replay.SessionStore
-	ReplayFixtures []replay.Fixture
+	MagpieHost                native.MagpiePluginRunner
+	ReplaySessions            replay.SessionStore
+	ReplayFixtures            []replay.Fixture
 }
 
 func plugins(opt Options) []modelgateway.Plugin {
@@ -163,7 +157,6 @@ func LoadWithPolicy(policy string) ([]Entry, error) {
 	return verify(plugins(Options{}), builtDigests, policy)
 }
 
-// 跳过构建期摘要校验，仅供 mgdigest 生成 digests_gen.go。
 func Unverified() ([]Entry, error) {
 	return entries(plugins(Options{}))
 }
@@ -183,7 +176,6 @@ func verify(ps []modelgateway.Plugin, digests map[string]string, policy string) 
 			es[i].Integrity, es[i].BuiltDigest = IntegrityDigestMismatch, want
 		}
 	}
-	// Unregistered digest entry is fatal unless disabling per-plugin.
 	if len(digests) != len(es) && !disable {
 		return nil, fmt.Errorf("%w: %d digests for %d plugins; run make gen", ErrDigestMismatch, len(digests), len(es))
 	}

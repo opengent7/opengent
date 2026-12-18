@@ -28,8 +28,6 @@ type revokeCall struct {
 	err     error
 }
 
-// 复用 og-init 签发的 10 分钟 access:write 回环管理令牌直连存活 T3（~2ms）；
-// T3 未启动或旧版镜像 404 时无缝回退至 og-init CLI。
 type accessManager struct {
 	init        InitClient
 	runtimeAddr string
@@ -59,9 +57,6 @@ func (m *accessManager) adminToken(ctx context.Context, renew bool) (string, err
 	}
 	resp, err := m.init.Do(ctx, oginit.Request{Op: oginit.OpIssueAdminSession})
 	if err != nil {
-		// SocketInit.Do returns both (&resp, err) when og-init responds OK=false (e.g. older
-		// og-init or older T3 CLI that does not support issue_admin_session). Treat that as
-		// loopback-unsupported so callers fall back to OpIssuePairing / OpRevokeSessions.
 		if resp != nil && !resp.OK {
 			return "", errLoopbackAccessUnsupported
 		}
@@ -96,7 +91,6 @@ func (m *accessManager) doLoopbackJSON(ctx context.Context, path string, reqBody
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := m.client.Do(req)
 		if err != nil {
-			// T3 尚未就绪（如启动前预吊销）时回退至 og-init 本地 SQLite CLI。
 			return errLoopbackAccessUnsupported
 		}
 		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))

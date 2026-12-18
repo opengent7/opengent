@@ -7,7 +7,6 @@ import (
 	"net/url"
 )
 
-// 飞书应用须开通 contact:user.email:readonly 才会返回邮箱。
 type feishu struct {
 	cfg Config
 	c   httpClient
@@ -36,7 +35,6 @@ func (f *feishu) Exchange(ctx context.Context, code, verifier string) (Identity,
 		return Identity{}, err
 	}
 	if tok.Code != 0 || tok.AccessToken == "" {
-		// 上游错误文本可能回显授权码或密钥；错误会写入 SSO 日志，只保留错误码。
 		return Identity{}, fmt.Errorf("feishu token: code %d", tok.Code)
 	}
 	var info struct {

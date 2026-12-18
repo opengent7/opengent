@@ -85,7 +85,6 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 		Credential:       modelgateway.Credential{Value: string(credJSON)},
 	}
 
-	// Non-streaming Responses client gets JSON collected from forced-stream Codex SSE + observed quota headers.
 	rec := httptest.NewRecorder()
 	res, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Upstream: up,
@@ -108,7 +107,6 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 		t.Fatalf("expected live x-codex quota observation, got %+v", res.ObservedQuota)
 	}
 
-	// Cross-protocol Chat -> ChatGPT Responses translation works seamlessly.
 	recChat := httptest.NewRecorder()
 	resChat, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Upstream: up,
@@ -122,7 +120,6 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 		t.Fatalf("translated Chat->ChatGPT failed: res=%+v err=%v body=%q", resChat, err, recChat.Body.String())
 	}
 
-	// 401 token_expired sets TokenExpired=true; 401 token_revoked sets TokenRevoked=true.
 	expJSON, _ := (chatgpt.Credentials{AccessToken: "expired_tok", AccountID: "acct_sub_1"}).MarshalSecretJSON()
 	upExp := up
 	upExp.Credential.Value = string(expJSON)
@@ -145,7 +142,6 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 		t.Fatalf("expected IsTokenRevoked(err)=true, got %v", err)
 	}
 
-	// ListModels + ValidateConnection work.
 	models, err := p.ListModels(context.Background(), up)
 	if err != nil || len(models) != 1 || models[0].ID != "gpt-5.4" {
 		t.Fatalf("ListModels failed: %+v err=%v", models, err)
@@ -156,9 +152,6 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 }
 
 func TestNativePluginChatGPTSubscriptionOmittedContentType(t *testing.T) {
-	// Real ChatGPT Codex backend (chatgpt.com/backend-api/codex/responses) omits Content-Type
-	// on SSE streams. Both passthrough Responses streaming (with usage metering) and
-	// cross-protocol Anthropic Messages -> Codex Responses streaming must detect SSE by body prefix.
 	ssePayload := strings.Join([]string{
 		`event: response.created`,
 		`data: {"type":"response.created","response":{"id":"resp_ct","model":"gpt-5.6-luna","status":"in_progress"}}`,
@@ -176,7 +169,6 @@ func TestNativePluginChatGPTSubscriptionOmittedContentType(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		// Explicitly suppress Go's automatic Content-Type sniffing to mirror ChatGPT Codex wire behavior.
 		w.Header()["Content-Type"] = nil
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(ssePayload))
@@ -199,7 +191,6 @@ func TestNativePluginChatGPTSubscriptionOmittedContentType(t *testing.T) {
 		Credential:       modelgateway.Credential{Value: string(credJSON)},
 	}
 
-	// 1. Streaming Responses passthrough sets Content-Type: text/event-stream and meters SSE usage.
 	recResp := httptest.NewRecorder()
 	resResp, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Upstream: up,
@@ -219,7 +210,6 @@ func TestNativePluginChatGPTSubscriptionOmittedContentType(t *testing.T) {
 		t.Fatalf("expected complete SSE usage (42/7), got %+v", resResp)
 	}
 
-	// 2. Cross-protocol Anthropic Messages streaming -> ChatGPT Codex Responses succeeds and meters usage.
 	recAnth := httptest.NewRecorder()
 	resAnth, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Upstream: up,
@@ -300,7 +290,6 @@ func TestNativePluginCopilotSubscription(t *testing.T) {
 		Credential:       modelgateway.Credential{Value: string(credJSON)},
 	}
 
-	// Chat passthrough backfills missing "object":"chat.completion.chunk".
 	rec := httptest.NewRecorder()
 	res, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Upstream: up,
@@ -317,7 +306,6 @@ func TestNativePluginCopilotSubscription(t *testing.T) {
 		t.Fatalf("expected backfilled object in Copilot SSE, got: %s", rec.Body.String())
 	}
 
-	// 402 classifies as ErrorRateLimited + QuotaExhausted=true.
 	_, err = p.Call(context.Background(), modelgateway.CallRequest{
 		Upstream: up,
 		Protocol: wire.Chat,
@@ -331,7 +319,6 @@ func TestNativePluginCopilotSubscription(t *testing.T) {
 		t.Fatalf("expected rate_limited + quota_exhausted on 402, got %v", err)
 	}
 
-	// ListModels + ValidateConnection.
 	models, err := p.ListModels(context.Background(), up)
 	if err != nil || len(models) != 1 || models[0].ID != "gpt-4.1" {
 		t.Fatalf("Copilot ListModels failed: %+v err=%v", models, err)

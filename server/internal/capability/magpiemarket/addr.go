@@ -1,4 +1,3 @@
-// Source: adapted from yetone/magpie internal/library/market_addr.go (MIT License; see NOTICE.md).
 package magpiemarket
 
 import (
@@ -7,7 +6,6 @@ import (
 	"strings"
 )
 
-// codeHosts store repositories and container images under owner/name.
 var codeHosts = map[string]bool{
 	"github.com": true, "gitlab.com": true, "bitbucket.org": true, "codeberg.org": true, "gitee.com": true,
 	"ghcr.io": true, "docker.io": true, "quay.io": true,
@@ -19,19 +17,15 @@ var (
 	addrHostRE      = regexp.MustCompile(`^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$`)
 )
 
-// CustomMCP is a suggested manual MCP server prefill when the user searches
-// by an address (endpoint URL, npm/PyPI package, or repo) that is not listed in the catalog.
 type CustomMCP struct {
 	Name      string   `json:"name"`
-	Kind      string   `json:"kind"` // stdio | remote
+	Kind      string   `json:"kind"`
 	URL       string   `json:"url,omitempty"`
-	Transport string   `json:"transport,omitempty"` // streamable_http | sse
+	Transport string   `json:"transport,omitempty"`
 	Command   string   `json:"command,omitempty"`
 	Args      []string `json:"args,omitempty"`
 }
 
-// NormAddr normalizes an address for comparison: lower-case, without scheme, user,
-// www., query, fragment, trailing slash, .git, registry web prefix, or version/tag.
 func NormAddr(s string) string {
 	a := strings.ToLower(strings.TrimSpace(s))
 	if a == "" {
@@ -77,8 +71,6 @@ func NormAddr(s string) string {
 	return strings.TrimRight(a, "/")
 }
 
-// Address parses q as a normalized address if it looks like a URL, package, or owner/repo;
-// returns "" for normal keyword queries.
 func Address(q string) string {
 	q = strings.TrimSpace(q)
 	if q == "" || strings.ContainsAny(q, " \t\n") {
@@ -119,8 +111,6 @@ func hostOf(a string) string {
 	return host
 }
 
-// AddrScore scores how well address query q matches a server's normalized addresses:
-// 3 exact match, 2 server is under q (e.g. repo for subdir server), 1 q is under server, 0 none.
 func AddrScore(q string, addrs []string) int {
 	best := 0
 	for _, e := range addrs {
@@ -150,7 +140,6 @@ func AddrScore(q string, addrs []string) int {
 	return best
 }
 
-// AddrTerms derives up to 2 registry search terms from a normalized address.
 func AddrTerms(a string) []string {
 	var terms []string
 	add := func(t string) {
@@ -178,7 +167,6 @@ func AddrTerms(a string) []string {
 	return terms
 }
 
-// SiteName extracts a clean site identifier from a hostname (e.g. "context7" from "mcp.context7.com").
 func SiteName(host string) string {
 	host, _, _ = strings.Cut(host, ":")
 	labels := strings.Split(host, ".")
@@ -195,7 +183,6 @@ func SiteName(host string) string {
 	return ""
 }
 
-// CustomAt returns a prefill suggestion when q is an address and no item in found matched it directly.
 func CustomAt(q string, found []Item) *CustomMCP {
 	a := Address(q)
 	if a == "" || slices.ContainsFunc(found, func(it Item) bool { return it.Match }) {

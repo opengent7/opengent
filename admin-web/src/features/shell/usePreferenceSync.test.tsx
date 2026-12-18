@@ -57,12 +57,10 @@ describe("usePreferenceSync cross-account isolation", () => {
       useThemeStore.getState().setMode("dark");
     });
 
-    // Simulate sign-out clearing cache + advancing epoch + unmounting AppShell.
     advanceSessionEpoch();
     qc.clear();
     unmount();
 
-    // User A's late preference save resolves after User A signed out.
     await act(async () => {
       resolveUpdate(mockMe.current);
       await Promise.resolve();

@@ -24,14 +24,12 @@ const (
 	gatewayInstanceConflictBody = "gateway instance conflict"
 )
 
-// 修改内存冷却前以行级共享锁校验已发布版本一致。
 type RouteRevisionFencer interface {
 	WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error
 }
 
 const RouteHealthPath = "/internal/model-gateway/route-health"
 
-// v3 路径确保滚动升级时仅命中支持 FOR SHARE 与副本 ID 校验的 Gateway（旧副本 403 拒绝）。
 const RouteResetCooldownPath = "/internal/model-gateway/v3/route-cooldown/reset"
 
 const (

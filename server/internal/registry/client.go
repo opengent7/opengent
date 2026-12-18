@@ -23,7 +23,6 @@ func NewClient(base *url.URL, hc *http.Client) *Client {
 	return &Client{BaseURL: base, HTTP: hc}
 }
 
-// 幂等（不存在视为成功）；blob 由仓库 GC 回收。
 func (c *Client) DeleteManifest(ctx context.Context, repo, digest, token string) error {
 	if !strings.HasPrefix(digest, "sha256:") {
 		return fmt.Errorf("invalid digest %q", digest)

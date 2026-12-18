@@ -62,7 +62,6 @@ export const sessionCapPattern = /^(0|\d+h(\d+m)?|\d+m)$/;
 
 const MAX_SESSION_CAP_MINUTES = 720 * 60;
 
-/** 与服务端 domain.ParseSandboxSessionCap 对齐：空串或 0（不限），或 1m ~ 720h。 */
 export function sessionCapValid(v: string): boolean {
   if (v === "" || v === "0") return true;
   if (!sessionCapPattern.test(v)) return false;
@@ -133,7 +132,6 @@ function choiceKeyFor(
   return `${driver}_${hosting === "self-hosted" ? "self_hosted" : "saas"}` as SandboxPlatformChoiceKey;
 }
 
-/** 将服务端返回的 (driver, hosting) 展平为一次选择；自动过滤掉托管方式为空的不可用驱动。 */
 export function flattenSandboxOptions(drivers: Driver[]): SandboxPlatformOption[] {
   const sorted = [...drivers].sort((a, b) => {
     const ia = DRIVER_ORDER.indexOf(a.driver);
@@ -361,7 +359,6 @@ function isPrivateOrLoopbackIPv6(host: string): boolean {
   return /^(fc|fd)[0-9a-f]{2}:/.test(bare);
 }
 
-/** E2B / CubeSandbox / SPACE 地址只允许 https，或私有 / 回环 IPv4 / IPv6 上的 http（与服务端一致）。 */
 export function secureOrPrivate(raw: string): boolean {
   if (raw === "") return true;
   let u: URL;

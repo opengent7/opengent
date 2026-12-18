@@ -32,7 +32,6 @@ type FileDraft = { id: number; name: string; sizeText: string; sha512: string };
 
 const IDENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SHA256_RE = /^[A-Fa-f0-9]{64}$/;
-// 64 字节 SHA-512 经标准 Base64 编码后恒为 88 个字符（86 字符 + "=="）。
 const SHA512_BASE64_RE = /^[A-Za-z0-9+/]{86}==$/;
 const CHANNELS: readonly Channel[] = ["stable", "beta"];
 const PLATFORMS: readonly Platform[] = ["mac", "win", "linux"];
@@ -178,7 +177,6 @@ export function CreateDesktopReleaseDialog({ onClose }: { onClose: () => void })
                   onChange={(v) => {
                     const next = v as Platform;
                     setPlatform(next);
-                    // 仅当当前架构是上一个平台的预设值、且新平台不支持时才替换；手工填写的值保持不变。
                     if (
                       ARCHES_BY_PLATFORM[platform].includes(arch) &&
                       !ARCHES_BY_PLATFORM[next].includes(arch)

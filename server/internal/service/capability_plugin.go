@@ -104,8 +104,6 @@ func (s *CapabilityService) CreateAgentPlugin(ctx context.Context, in PluginInpu
 	return out, nil
 }
 
-// createAgentPluginWithPackage fetches and validates the plugin package outside DB transactions,
-// then atomically inserts the plugin, pending-review v1, mode assignment, and audit entry in one transaction.
 func (s *CapabilityService) createAgentPluginWithPackage(
 	ctx context.Context,
 	in PluginInput,
@@ -276,7 +274,6 @@ func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, r
 			secretIDs = append(secretIDs, r.SecretID)
 		}
 	}
-	// 与密钥范围更新及 MCP 绑定共用锁，并固定多密钥的加锁顺序。
 	slices.Sort(secretIDs)
 	for _, secretID := range secretIDs {
 		if _, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: secretID}); err != nil {

@@ -365,7 +365,6 @@ func (lockedAuthn) Authenticate(context.Context, string) (auth.Identity, error) 
 }
 
 func TestErrorCodeEnumMatchesErrs(t *testing.T) {
-	// 内嵌的 spec 经 oapi-codegen 裁剪，不含未被引用的 ErrorCode，因此读取源文件。
 	spec, err := openapi3.NewLoader().LoadFromFile("../../api/openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -389,8 +388,6 @@ func TestErrorCodeEnumMatchesErrs(t *testing.T) {
 	}
 }
 
-// 机械守护：凡属平台级安全设置、租户域名/SSO/成员治理、注册审批、服务账号、Break-glass、SSH 安装及实例转移的写接口必须纳入 sessionOnlyOperations；
-// 同时所有敏感治理/凭据路径前缀下的非公开写接口都必须显式归类到 sessionOnlyOperations 或经审计的 tokenAllowedSensitiveWriteOps，杜绝新增接口漏配。
 func TestSessionOnlyOperationsGuard(t *testing.T) {
 	ops, err := loadOperations()
 	if err != nil {
@@ -424,8 +421,6 @@ func TestSessionOnlyOperationsGuard(t *testing.T) {
 		"DeleteTenant":            true,
 		"UpdatePlan":              true,
 	}
-	// 明确允许个人 API Token / Service Account 自动化运维（ogctl / CI）的敏感路径写操作清单。
-	// 新增任何敏感路径写操作时，必须显式加入 sessionOnlyOperations 或经安全评审后登记到此表。
 	tokenAllowedSensitiveWriteOps := map[string]string{
 		"SuspendTenant":                            "ogctl platform tenant lifecycle",
 		"ResumeTenant":                             "ogctl platform tenant lifecycle",
@@ -520,10 +515,9 @@ func (f *fakeAuthService) Logout(ctx context.Context, _, _ string) error {
 	return nil
 }
 
-// 回归验证 AUTH-02：登录接口须与 domain.ValidateNewPassword 一致按 Unicode 字符计数（86 汉字 / 258 字节须放行，257 汉字须拒绝）。
 func TestLoginMultibytePasswordRuneLimit(t *testing.T) {
 	now := time.Date(2026, 12, 17, 8, 0, 0, 0, time.UTC)
-	cjk86 := strings.Repeat("密", 86) // 86 runes, 258 UTF-8 bytes
+	cjk86 := strings.Repeat("密", 86)
 	if err := domain.ValidateNewPassword(cjk86, ""); err != nil {
 		t.Fatalf("ValidateNewPassword(86 CJK) = %v, want nil", err)
 	}
@@ -556,7 +550,6 @@ func TestLoginMultibytePasswordRuneLimit(t *testing.T) {
 	}
 }
 
-// 回归验证 AUTH-04：公开的 POST /api/v1/auth/logout 收到 Bearer 登录会话时应向服务层注入会话身份，但不为 API Token 注入。
 func TestLogoutAttachesBearerSessionIdentity(t *testing.T) {
 	t.Run("session bearer attaches identity", func(t *testing.T) {
 		svc := &fakeAuthService{}

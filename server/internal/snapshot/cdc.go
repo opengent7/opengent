@@ -11,10 +11,9 @@ const (
 	ChunkMax = 8 << 20
 )
 
-// 固定种子 splitmix64 生成 FastCDC 表，保证跨版本/跨实例切点一致。
 var gear = func() [256]uint64 {
 	var t [256]uint64
-	x := uint64(0x6f70656e67656e74) // "opengent"
+	x := uint64(0x6f70656e67656e74)
 	for i := range t {
 		x += 0x9e3779b97f4a7c15
 		z := x
@@ -25,7 +24,6 @@ var gear = func() [256]uint64 {
 	return t
 }()
 
-// FastCDC 归一化双掩码（均值前严格 log2+2 位、后宽松 log2-2 位），取高位覆盖最近 64 字节。
 func cdcMasks(avgSize int) (small, large uint64) {
 	bits := 0
 	for (1 << (bits + 1)) <= avgSize {
@@ -72,7 +70,6 @@ type Chunker struct {
 
 func NewChunker(r io.Reader) *Chunker { return NewChunkerSizes(r, ChunkMin, ChunkAvg, ChunkMax) }
 
-// 调用方须保证 0 < minSize <= avgSize <= maxSize。
 func NewChunkerSizes(r io.Reader, minSize, avgSize, maxSize int) *Chunker {
 	small, large := cdcMasks(avgSize)
 	return &Chunker{
@@ -81,7 +78,6 @@ func NewChunkerSizes(r io.Reader, minSize, avgSize, maxSize int) *Chunker {
 	}
 }
 
-// 返回切片仅在下次 Next 调用前有效。
 func (c *Chunker) Next() ([]byte, error) {
 	if c.end-c.start < c.maxSize && !c.eof {
 		if c.start > 0 {

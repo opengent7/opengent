@@ -15,12 +15,10 @@ const (
 )
 
 const (
-	// 超上限时直接按限流拒绝新来源，保持内存有界。
 	maxTrackedSources = 1 << 16
 	sourceIdle        = time.Minute
 )
 
-// 读取 ClientHello 前校验来源限额；IPv6 按 /64 聚合，防单机轮换地址绕过。
 type admission struct {
 	allow   []netip.Prefix
 	rate    rate.Limit

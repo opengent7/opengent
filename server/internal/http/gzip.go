@@ -21,7 +21,6 @@ var gzipWriterPool = sync.Pool{
 	},
 }
 
-// gzipJSON 对超过阈值的 application/json 响应按流式 gzip 压缩，跳过 SSE 流、小响应与已压缩响应。
 func gzipJSON() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if c.Request.Method == http.MethodHead ||

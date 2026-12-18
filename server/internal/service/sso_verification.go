@@ -177,7 +177,7 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 	var returnTo string
 	var verificationErr error
 	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		pending, err := q.LockOIDCVerification(ctx, auth.HashToken(token))
+		pending, err := q.GetOIDCVerification(ctx, auth.HashToken(token))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return invalidOIDCVerification()
 		}
@@ -185,7 +185,6 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 			return err
 		}
 		auditTenantID = pending.TenantID
-		// v2 邮箱验证先核对浏览器绑定，绑定不符时不消费邮箱令牌，原浏览器在绑定有效期内仍可完成验证。
 		if pending.FlowVersion == 2 && !bindingMatches(bindingCookie, pending.BrowserBindingHash) {
 			return invalidOIDCVerification()
 		}
@@ -193,6 +192,16 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 			TenantID: pending.TenantID, Issuer: pending.Issuer, Subject: pending.Subject,
 		}); err != nil {
 			return err
+		}
+		pending, err = q.LockOIDCVerification(ctx, pending.TokenHash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return invalidOIDCVerification()
+		}
+		if err != nil {
+			return err
+		}
+		if pending.FlowVersion == 2 && !bindingMatches(bindingCookie, pending.BrowserBindingHash) {
+			return invalidOIDCVerification()
 		}
 		if err := q.PruneOIDCVerifications(ctx, ts(s.clock.Now())); err != nil {
 			return err
@@ -289,7 +298,6 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 
 var errExistingOIDCEmail = errors.New("existing email requires independent verification")
 
-// Precondition: callers hold subject & email locks; allowExisting=true requires prior mailbox proof.
 func (s *SSOService) bindOIDCEmailWithQueries(ctx context.Context, q *sqlc.Queries,
 	tenantID, issuer, subject, email, displayName string, allowExisting bool,
 ) (sqlc.User, error) {
@@ -330,7 +338,6 @@ func (s *SSOService) autoJoinDomain(ctx context.Context, tenant sqlc.Tenant,
 		if err := q.LockOIDCEmail(ctx, email); err != nil {
 			return err
 		}
-		// Recheck under shared locks; never bind an existing platform account solely on a tenant IdP claim.
 		_, err := q.GetOIDCIdentity(ctx, sqlc.GetOIDCIdentityParams{TenantID: tenant.ID, Issuer: issuer, Subject: subject})
 		if err == nil {
 			return nil

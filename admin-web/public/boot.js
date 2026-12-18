@@ -1,8 +1,5 @@
-// 首屏前同步设置主题与语言以防闪烁（与 src/theme/theme.ts、src/i18n/index.ts 的键与取值一致）。
-// 平台 CSP 禁止内联脚本，因此以独立脚本加载。
 (() => {
-  // Zod 4 在构造 object schema 时就探测 Function 构造器（受 CSP 限制，会产生违规报告）。模块顶层创建 schema 的
-  // 分包可能先于 src/lib/zodCsp.ts 执行，所以在任何模块加载前写入 Zod 读取的全局配置。
+  // external: Zod 4 probes the Function constructor during object schema creation (triggering CSP reports) before chunks load.
   globalThis.__zod_globalConfig = { ...globalThis.__zod_globalConfig, jitless: true };
   const root = document.documentElement;
   let mode = "system";

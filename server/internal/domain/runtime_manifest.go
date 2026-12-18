@@ -50,7 +50,6 @@ var (
 	runtimeVariantKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]{0,127}$`)
 )
 
-// RuntimeCLIFragment 描述单个模块化 Provider CLI 镜像层写入 /opt/opengent/runtime.d/cli/<key>.json 的只读清单片段（D-143）。
 type RuntimeCLIFragment struct {
 	Key     string `json:"key"`
 	Version string `json:"version"`
@@ -84,9 +83,6 @@ func ParseRuntimeCLIFragmentJSON(raw []byte) (RuntimeCLIFragment, error) {
 	return RuntimeCLIFragment{Key: key, Version: ver, Order: f.Order}, nil
 }
 
-// MergeRuntimeCLIFragments 将 runtime.d/cli/*.json 片段安全合并入基础清单：
-// 拒绝片段间或与基础清单重复的 key，在未显式声明 cli_order 且全部片段带有唯一正整数 order 时推导 cli_order，
-// 并在合并后重新执行完整 Normalize() 校验（包括上限 64 校验）。
 func MergeRuntimeCLIFragments(base RuntimeManifest, frags []RuntimeCLIFragment) (RuntimeManifest, error) {
 	out := base.Clone()
 	if len(frags) == 0 {
@@ -122,8 +118,6 @@ func MergeRuntimeCLIFragments(base RuntimeManifest, frags []RuntimeCLIFragment) 
 	return out.Normalize()
 }
 
-// RuntimeManifest 描述 Runtime 镜像内置版本、支持的能力与预装 CLI（D-131、D-143）。
-// 镜像中同时以 OCI Labels 与只读文件 /opt/opengent/runtime.json（加 /opt/opengent/runtime.d/cli/*.json）携带，语义等价。
 type RuntimeManifest struct {
 	Schema           int               `json:"schema"`
 	Version          string            `json:"version"`

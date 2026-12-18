@@ -18,20 +18,18 @@ import (
 )
 
 type EgressConfig struct {
-	PolicyFile string
-	// K8s 中直接 watch ConfigMap 替代 PolicyFile，避免卷挂载同步延迟。
+	PolicyFile      string
 	PolicyConfigMap string
 	ProxyService    string
 	ListenIP        netip.Addr
 	ProxyIP         netip.Addr
 	AutoProxyIP     bool
 	Ports           []uint16
-	// 端口映射（如 K8s Service 80→8080 以免需 NET_BIND_SERVICE）；未映射端口直接监听。
-	ListenPorts    map[uint16]uint16
-	ConnectPort    uint16
-	DNSPort        uint16
-	UpstreamDNS    string
-	ReloadInterval time.Duration
+	ListenPorts     map[uint16]uint16
+	ConnectPort     uint16
+	DNSPort         uint16
+	UpstreamDNS     string
+	ReloadInterval  time.Duration
 }
 
 func (c EgressConfig) Validate() error {
@@ -117,7 +115,6 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 			if addr := egress.LocalAddrFor(client, cache.get(false)); addr.IsValid() {
 				return addr
 			}
-			// 新租户网桥刚挂载未命中缓存时强制刷新一次，避免漏匹配。
 			return egress.LocalAddrFor(client, cache.get(true))
 		}
 	}
@@ -176,7 +173,6 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	return g.Wait()
 }
 
-// 按短 TTL 缓存本机网卡网段，避免每次 DNS 查询触发 netlink 系统调用；未命中时允许强制刷新以感知新接入的租户网桥。
 type interfacePrefixCache struct {
 	ttl      time.Duration
 	mu       sync.RWMutex

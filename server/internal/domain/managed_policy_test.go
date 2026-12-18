@@ -13,7 +13,7 @@ func TestBuildManagedPolicyDocumentGatewayAndACP(t *testing.T) {
 			ProviderDriverClaudeAgent,
 			ProviderDriverCodex,
 			ProviderDriverOpenCode,
-			ProviderDriverClaudeAgent, // duplicate
+			ProviderDriverClaudeAgent,
 		},
 		HasACPAgents: true,
 		DriverEnv: map[string][]ManagedProviderEnvVar{
@@ -54,7 +54,6 @@ func TestBuildManagedPolicyDocumentGatewayAndACP(t *testing.T) {
 			t.Fatalf("allowedDrivers[%d] = %q, want %q", i, gotAllowed[i], wantAllowed[i])
 		}
 	}
-	// acpRegistry must NEVER have an instance pin (it has no binaryPath/launchArgs in T3).
 	if _, ok := doc.Limits.Providers.Instances[ProviderDriverACPRegistry]; ok {
 		t.Fatal("acpRegistry must not be placed in limits.providers.instances")
 	}
@@ -77,7 +76,6 @@ func TestBuildManagedPolicyDocumentGatewayAndACP(t *testing.T) {
 		t.Fatalf("unexpected claudeAgent env: %+v", claudeEnv)
 	}
 
-	// Deterministic canonical JSON digest.
 	raw2, err := MarshalManagedPolicy(doc)
 	if err != nil || ManagedPolicyDigest(raw) != ManagedPolicyDigest(raw2) {
 		t.Fatalf("digest not deterministic: err=%v", err)
@@ -132,7 +130,6 @@ func TestValidateManagedPolicyJSONRejections(t *testing.T) {
 		})
 	}
 
-	// Verify serialized JSON contains only exact expected top-level keys.
 	doc := BuildManagedPolicyDocument(ManagedPolicyInput{EnabledDrivers: []string{ProviderDriverCodex}})
 	b, _ := MarshalManagedPolicy(doc)
 	var m map[string]any

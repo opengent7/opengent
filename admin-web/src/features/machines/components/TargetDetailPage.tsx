@@ -140,7 +140,6 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {query.data.type === "sandbox" ? (
               <SandboxTargetCard tenant={tenant} target={query.data} />
             ) : null}
-            {/* 仅 E2B SaaS + tunnel 方式需要手动重发；platform 方式由同步任务调和。 */}
             {query.data.type === "sandbox" &&
             query.data.sandbox?.driver === "e2b" &&
             query.data.sandbox?.hosting === "saas" &&

@@ -133,9 +133,6 @@ func TestAuthenticatedWritesDeclareIdempotency(t *testing.T) {
 	}
 }
 
-// TestOpenAPIAuditClassificationInvariants enforces Track C2: every selfAudited exemption must
-// match an actual OpenAPI operation with an explicit justification, and every audited write
-// operation must resolve to a non-empty camelCase action ID and non-empty resourceType.
 func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 	ops, err := loadOperations()
 	if err != nil {
@@ -187,11 +184,6 @@ func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 	}
 }
 
-// TestPublicAuthEndpointsDeclareRateLimitResponse enforces AUTH-02 at Layer 2/3:
-// every public (security: []) OpenAPI operation must be classified either as a
-// rate-limited auth/credential boundary (declaring a 429 response, except browser
-// redirect oidcAuthorize which redirects with sso_error=rate_limited) or as an
-// explicitly exempted public read/probe endpoint.
 func TestPublicAuthEndpointsDeclareRateLimitResponse(t *testing.T) {
 	spec, err := gen.GetSpec()
 	if err != nil {
@@ -265,9 +257,6 @@ func TestPublicAuthEndpointsDeclareRateLimitResponse(t *testing.T) {
 	}
 }
 
-// TestAuditResourceTypeMatchesServiceAuditEntries enforces that failure-audit
-// resource types inferred by HTTP middleware match the service/eval success-audit
-// resource types for every write OpenAPI operation whose action ID matches.
 func TestAuditResourceTypeMatchesServiceAuditEntries(t *testing.T) {
 	ops, err := loadOperations()
 	if err != nil {
@@ -374,9 +363,6 @@ func TestAuditResourceTypeMatchesServiceAuditEntries(t *testing.T) {
 		t.Fatalf("expected >= 50 service/eval audit actions, scanned %d", len(recorded))
 	}
 
-	// Grant-scoped break-glass routes carry a grant ID in the HTTP path, so HTTP
-	// failure-audit uses resourceType="break_glass" before the grant is resolved
-	// to its target instance (success audit logs resourceType="instance" with grant_id).
 	intentionalDifferences := map[string]string{
 		"revokeBreakGlassGrant":  "break_glass",
 		"connectBreakGlassGrant": "break_glass",
@@ -403,8 +389,6 @@ func TestAuditResourceTypeMatchesServiceAuditEntries(t *testing.T) {
 	}
 }
 
-// TestStreamingUploadsExemptFromBufferedIdempotency enforces that binary
-// octet-stream write endpoints are never buffered in memory by idempotencyWrites.
 func TestStreamingUploadsExemptFromBufferedIdempotency(t *testing.T) {
 	spec, err := gen.GetSpec()
 	if err != nil {
@@ -435,8 +419,6 @@ func TestStreamingUploadsExemptFromBufferedIdempotency(t *testing.T) {
 	}
 }
 
-// TestValidateMCPDeliveryModeCoversGatewayRoutes verifies that both direct and
-// gateway MCP write routes reject explicit null or nested remote.delivery_mode.
 func TestValidateMCPDeliveryModeCoversGatewayRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ops, err := loadOperations()

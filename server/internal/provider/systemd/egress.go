@@ -17,14 +17,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/netns"
 )
 
-// 监听套接字建于实例 netns 内（DNS/80/443/3128），对外连接在宿主机 netns 发起。
 var (
 	entryDNS     = netip.MustParseAddrPort("127.0.0.53:53")
 	entryIP      = netip.MustParseAddr("127.0.0.2")
 	entryConnect = netip.MustParseAddrPort("127.0.0.1:3128")
 )
 
-// 实例在出站策略中的虚拟标识地址（非真实网卡 IP），代理按入口归属识别实例。
 func clientKey(slot int) netip.Addr {
 	return netip.AddrFrom4([4]byte{127, 77, byte(slot >> 8), byte(slot)}) //nolint:gosec // 槽位小于 65536
 }

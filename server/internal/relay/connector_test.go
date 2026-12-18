@@ -422,7 +422,6 @@ func TestConnectorReconnects(t *testing.T) {
 
 	gs.Stop()
 	waitFor(t, func() bool { return c.Sessions() == 0 })
-	// 端口可能短暂处于 TIME_WAIT。
 	var err error
 	for range 50 {
 		if ln, err = net.Listen("tcp", addr); err == nil {

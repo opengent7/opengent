@@ -9,13 +9,11 @@ import (
 	"github.com/opengent7/opengent/sdk/go/gen"
 )
 
-// WaitOptions 是 WaitForOperation 的参数；零值表示默认（每秒轮询，最长 10 分钟）。
 type WaitOptions struct {
 	Interval time.Duration
 	Timeout  time.Duration
 }
 
-// WaitForOperation 轮询异步操作至终态；失败返回 *OperationError。
 func (c *Client) WaitForOperation(ctx context.Context, operationID string, o WaitOptions) (*gen.Operation, error) {
 	if o.Interval <= 0 {
 		o.Interval = time.Second
@@ -55,7 +53,6 @@ func (c *Client) WaitForOperation(ctx context.Context, operationID string, o Wai
 	}
 }
 
-// 仅在显式返回 status==applied 且 pending==false 时为真，兼容省略新字段的旧服务端。
 func EnvironmentIDApplied(inst gen.Instance) bool {
 	return inst.EnvironmentId != nil && *inst.EnvironmentId != "" &&
 		inst.EnvironmentIdStatus != nil && *inst.EnvironmentIdStatus == gen.InstanceEnvironmentIdStatusApplied &&

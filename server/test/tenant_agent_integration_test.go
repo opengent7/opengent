@@ -60,7 +60,7 @@ func TestACPAgentCatalogAndTenantEnable(t *testing.T) {
 	require.Equal(t, 1, auditCount(t, "createAgentVersion", versionID, "success"))
 	expect(t, c.do(http.MethodPost, base+"/"+ver+":verify", nil, bearer(w.super)), http.StatusOK, "")
 	expect(t, c.do(http.MethodPost, base+"/"+ver+":publish", map[string]any{"channel": "stable"}, bearer(w.super)), http.StatusOK, "")
-	binVer := ver + ".1"
+	binVer := strings.ReplaceAll(uniqueSlug("0.6"), "-", ".")
 	r = c.do(http.MethodPost, base, map[string]any{"version": binVer, "packages": map[string]any{"binary": map[string]any{
 		"linux-x64":   map[string]any{"url": "https://example.com/qwen-x64.tgz", "sha256": strings.Repeat("a", 64), "command": "bin/qwen"},
 		"linux-arm64": map[string]any{"url": "https://example.com/qwen-arm64.tgz", "sha256": strings.Repeat("b", 64), "command": "bin/qwen"},

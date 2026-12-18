@@ -59,7 +59,6 @@ type Limits struct {
 	MaxRPM         int
 }
 
-// AccountQuota carries subscription/plan quota-window metadata used by smart/pace/free_expiring strategies (Magpie routes.Seat).
 type AccountQuota struct {
 	Known          bool
 	UsedPercent    float64
@@ -71,23 +70,21 @@ type AccountQuota struct {
 }
 
 type Candidate struct {
-	Member           int
-	SnapshotIndex    int
-	HasSnapshotIndex bool
-	ProviderID       string
-	AccountID        string
-	PluginKey        string
-	Conversion       string
-	// conversion=backend 时 Host 可改用客户端协议直通外部后端，Protocol 仅作回退。
-	Protocol              wire.Protocol
-	BackendModel          string
-	EffortRoundDown       bool
-	SingleUpstreamAccount bool
-	Priority              int32
-	Weight                int32
-	Rank                  int
-	Limits                Limits
-	// 仅外部 connector 设置：上游 403 只冷却（账户 × 协议），因不读正文无法区分凭据失效与协议未开放（如 Sub2API allow_messages_dispatch）；401 仍冷却整账户。
+	Member                   int
+	SnapshotIndex            int
+	HasSnapshotIndex         bool
+	ProviderID               string
+	AccountID                string
+	PluginKey                string
+	Conversion               string
+	Protocol                 wire.Protocol
+	BackendModel             string
+	EffortRoundDown          bool
+	SingleUpstreamAccount    bool
+	Priority                 int32
+	Weight                   int32
+	Rank                     int
+	Limits                   Limits
 	ProtocolScope            wire.Protocol
 	ContextTokens            int64
 	PricePerMillion          float64
@@ -179,7 +176,7 @@ type State struct {
 	speeds             speedTrack
 	drains             drainCursors
 	slowRuns           slowRunTrack
-	onSlowStartPromote func() // test hook: invoked under rests.mu between streak clear and cooldown write
+	onSlowStartPromote func()
 }
 
 func newState(opt Options) *State {

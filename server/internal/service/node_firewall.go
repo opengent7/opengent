@@ -12,7 +12,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// The heartbeat update holds the node row lock until health and notifications commit together.
 func (s *NodeService) recordNodeFirewall(
 	ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode, status *tunnelv1.HostFirewallStatus,
 ) error {
@@ -21,7 +20,6 @@ func (s *NodeService) recordNodeFirewall(
 	}
 	incident := status.GetIncidentId()
 	if status.GetHealthy() && incident == "" {
-		// Fresh Node processes start at sequence 1 without memory of prior incidents; reuse DB incident ID for recovery.
 		incident = node.FirewallIncidentID
 	}
 	reportedStatus := "unhealthy"
@@ -33,7 +31,6 @@ func (s *NodeService) recordNodeFirewall(
 		incident == node.FirewallIncidentID {
 		return nil
 	}
-	// Same-sequence reports are ignored unless restoring an explicit snapshot after a heartbeat without HostFirewall.
 	if status.GetTransitionSequence() == node.FirewallSequence && status.GetTransitionSequence() > 0 &&
 		node.FirewallStatus != "unknown" {
 		return nil
@@ -64,7 +61,6 @@ func (s *NodeService) recordNodeFirewall(
 			return err
 		}
 	} else if newer {
-		// Establish sequence baseline even if episode is already closed, without replaying historical state.
 		if err := q.UpdateNodeFirewallHealth(ctx, sqlc.UpdateNodeFirewallHealthParams{
 			TenantID: node.TenantID, ID: node.ID, FirewallHealthy: node.FirewallHealthy,
 			FirewallStatus:     node.FirewallStatus,
@@ -78,7 +74,6 @@ func (s *NodeService) recordNodeFirewall(
 		return s.recordNodeFirewallEvent(ctx, q, node, incident, false, true)
 	}
 	if status.GetHealthy() && failedSeen && !recoveredSeen {
-		// Late recoveries close their historical episode for dedup, but only the current recovery notifies admins.
 		return s.recordNodeFirewallEvent(ctx, q, node, incident, true, applyState && !node.FirewallHealthy)
 	}
 	return nil

@@ -13,7 +13,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// 存带盐 SHA-256 摘要（无明文密钥、仅驻 og-init 内存），供 runtime-agent 重启后恢复热同步判定。
 type capabilityBaseline struct {
 	Nonce                 string                 `json:"nonce"`
 	RunEnvHash            map[string]string      `json:"run_env_hash"`
@@ -126,7 +125,6 @@ func capabilityPlanAgainstBaseline(
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if mcpProxied && name == MCPGatewayAuthEnv {
-			// 启动时 hasGatewayProxyMCP 会保护 OG_GATEWAY_MCP_AUTH（覆盖同名实例密钥），热同步保持一致优先级。
 			if cur, ok := need[name]; ok {
 				if cur != value {
 					warn("%s: environment variable %s is already set to a different value; skipped", owner, name)

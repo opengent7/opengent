@@ -21,12 +21,8 @@ const (
 	SandboxModeOff   = "off"
 )
 
-// ErrSandboxUnavailable indicates OS-level bubblewrap isolation was requested (bwrap mode) but is unavailable.
 var ErrSandboxUnavailable = errors.New("magpie plugin OS sandbox (bwrap) is unavailable")
 
-// bwrapReadOnlyRoots are standard system directories mounted read-only when present on Linux.
-// Note: no network config or /etc/resolv.conf is needed because --unshare-all gives an empty netns
-// and all outbound HTTP flows exclusively through the bind-mounted Go egress proxy Unix socket.
 var bwrapReadOnlyRoots = []string{
 	"/usr",
 	"/bin",
@@ -68,7 +64,7 @@ func isWithinDir(child, parent string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-var bwrapProbeCache sync.Map // bwrapPath -> error (or sentinel nil)
+var bwrapProbeCache sync.Map
 
 type bwrapProbeResult struct{ err error }
 
@@ -88,10 +84,6 @@ func defaultProbeBwrap(bwrapPath string) error {
 	return err
 }
 
-// buildBwrapArgs constructs bubblewrap arguments isolating PID, mount, UTS, IPC, cgroup, AND network
-// namespaces (--unshare-all without --share-net) so plugin JS code cannot read /proc/<gateway-ppid>/environ,
-// access host files, or open raw sockets/curl to host loopback, RFC1918, or cloud metadata addresses.
-// Only the tenant's workHome and the single authenticated Go egress proxy Unix socket inode are bind-mounted.
 func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySockPath string, env []string, pathExists func(string) bool) []string {
 	if pathExists == nil {
 		pathExists = defaultPathExists
@@ -123,8 +115,6 @@ func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySock
 		addRO(root)
 	}
 
-	// Ensure runtime executable (e.g. ~/.bun/bin/bun or /opt/node/bin/node), script directory,
-	// hoisted <slot>/node_modules, and package directory are mounted read-only even outside /usr.
 	if resolvedExec, err := filepath.EvalSymlinks(rtExec); err == nil && resolvedExec != "" {
 		addRO(filepath.Dir(resolvedExec))
 	}
@@ -141,13 +131,11 @@ func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySock
 		addRO(pkgDir)
 	}
 
-	// Only this tenant's private workHome is mounted writable.
 	if workHome != "" {
 		cleanHome := filepath.Clean(workHome)
 		args = append(args, "--bind", cleanHome, cleanHome)
 	}
 
-	// Expose ONLY the single Go egress proxy Unix domain socket into the empty network namespace.
 	if proxySockPath != "" {
 		cleanSock := filepath.Clean(proxySockPath)
 		args = append(args, "--bind", cleanSock, cleanSock)
@@ -169,9 +157,6 @@ func buildBwrapArgs(rtExec, scriptPath, pkgDir, modulesRoot, workHome, proxySock
 	return args
 }
 
-// buildPluginCommand wraps the JS host in bubblewrap when configured/available on Linux.
-// In production, both "bwrap" and "auto" modes fail closed unless working bwrap isolation is verified;
-// operators must explicitly set plugin_sandbox_mode=off to accept running unsandboxed in production.
 func buildPluginCommand(
 	rt Runtime,
 	scriptPath, pkgDir, modulesRoot, workHome, proxySockPath string,
@@ -232,7 +217,7 @@ func buildPluginCommandWithLookup(
 		//nolint:gosec // G204: bwrapPath is resolved from PATH and arguments strictly isolate the plugin host subprocess
 		cmd := exec.Command(bwrapPath, bwrapArgs...)
 		cmd.Dir = pkgDir
-		cmd.Env = []string{} // All child env vars are explicitly injected via bwrap --clearenv + --setenv.
+		cmd.Env = []string{}
 		return cmd, nil
 	}
 
@@ -240,13 +225,10 @@ func buildPluginCommandWithLookup(
 	cmd := exec.Command(rt.Exec, scriptPath)
 	cmd.Dir = pkgDir
 	cmd.Env = env
-	// Isolate process group so stopping the plugin kills any spawned grandchildren as well.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd, nil
 }
 
-// buildInstallCommand wraps bun add / npm install in bwrap (PID/IPC/UTS/mount isolation) on Linux when configured,
-// while sharing the loopback namespace strictly so the installer can reach the authenticated Go installProxy.
 func buildInstallCommand(
 	ctx context.Context,
 	execPath string,

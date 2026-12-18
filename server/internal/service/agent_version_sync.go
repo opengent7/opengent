@@ -22,12 +22,10 @@ import (
 
 const agentVersionSyncActor = "agent-version-sync"
 
-// UpstreamVersionDiscoverer 抽象 npm registry 上游版本查询，便于单元测试替身注入。
 type UpstreamVersionDiscoverer interface {
 	DiscoverVersions(ctx context.Context, pkg, platformRange string, existing map[string]bool, needTimes bool) ([]agentartifact.DiscoveredNPMVersion, int, error)
 }
 
-// BinaryManifestDiscoverer 抽象官方二进制发布清单（如 Antigravity CLI）的上游版本查询。
 type BinaryManifestDiscoverer interface {
 	DiscoverManifestVersions(ctx context.Context, manifestKey, platformRange string, existing map[string]bool) ([]agentartifact.DiscoveredBinaryVersion, int, error)
 }
@@ -42,7 +40,6 @@ type AgentUpstreamSyncResult struct {
 	CheckedAt      time.Time
 }
 
-// AgentVersionSyncer 负责按 Agent 策略周期发现与冷却期自动发布上游版本（npm 与官方二进制清单，D-146 §6 / §7）。
 type AgentVersionSyncer struct {
 	store              Store
 	audit              *audit.Recorder
@@ -73,7 +70,6 @@ func (s *CatalogService) SetUpstreamSyncer(syncer *AgentVersionSyncer) {
 	s.upstreamSyncer = syncer
 }
 
-// SyncAgentUpstreamVersions 由超级管理员手动触发指定 Agent 的上游同步（D-146）。
 func (s *CatalogService) SyncAgentUpstreamVersions(ctx context.Context, ref string) (AgentUpstreamSyncResult, error) {
 	if err := requireCatalogAdmin(ctx); err != nil {
 		return AgentUpstreamSyncResult{}, err
@@ -84,7 +80,6 @@ func (s *CatalogService) SyncAgentUpstreamVersions(ctx context.Context, ref stri
 	return s.upstreamSyncer.SyncAgent(ctx, ref, true)
 }
 
-// SweepAgentVersions 由 River 周期任务调用（默认每 6 小时），处理开启了 auto_discover 且具备上游版本源的 Agent。
 func (s *AgentVersionSyncer) SweepAgentVersions(ctx context.Context) error {
 	if s == nil || (s.discoverer == nil && s.manifestDiscoverer == nil) {
 		return nil
@@ -107,7 +102,6 @@ func (s *AgentVersionSyncer) SweepAgentVersions(ctx context.Context) error {
 		}
 		res, err := s.syncAgentDefinition(ctx, a, policy, false)
 		if err != nil {
-			// 查询失败仅告警，不影响其他 Agent 或实例（D-146 §6）。
 			s.logger.WarnContext(ctx, "upstream agent version sync failed", "agent", a.Key, "error", err)
 			continue
 		}
@@ -119,7 +113,6 @@ func (s *AgentVersionSyncer) SweepAgentVersions(ctx context.Context) error {
 	return nil
 }
 
-// SyncAgent 执行单个 Agent 的上游发现与满足冷却期的自动发布。
 func (s *AgentVersionSyncer) SyncAgent(ctx context.Context, ref string, manual bool) (AgentUpstreamSyncResult, error) {
 	if s == nil || (s.discoverer == nil && s.manifestDiscoverer == nil) {
 		return AgentUpstreamSyncResult{}, errs.New(errs.CodeUnavailable, "upstream agent version sync is not configured")
@@ -156,7 +149,6 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 	if err != nil {
 		return AgentUpstreamSyncResult{}, fmt.Errorf("list existing versions of %s: %w", a.Key, err)
 	}
-	// 所有已存在的版本（含已下线 deprecated 与已拉黑 blocked）均作为墓碑，永不重复登记或重发（D-146 §5）。
 	existing := make(map[string]bool, len(existingRows))
 	for _, r := range existingRows {
 		existing[r.Version] = true
@@ -244,7 +236,6 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 
 	binaryOnly := a.Kind == domain.AgentKindBuiltin && npmPkg == ""
 	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		// 1. 插入新发现版本（status=discovered）
 		for _, item := range discoveredItems {
 			spec, err := ACPSpecOf(a)
 			if err != nil {
@@ -315,7 +306,6 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 			}
 		}
 
-		// 2. 评估冷却期自动发布（仅处理 discovered / verified，绝不重新发布 deprecated 或 blocked 墓碑）
 		if policy.AutoPublish == domain.AgentAutoPublishBeta || policy.AutoPublish == domain.AgentAutoPublishStable {
 			allRows, err := q.ListAgentVersions(ctx, a.ID)
 			if err != nil {
@@ -338,7 +328,6 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 				}
 				pkgs, err := PackagesOf(v)
 				if err != nil || pkgs.Empty() {
-					// 缺少固定制品摘要的版本不自动发布，防止绕过通道 C 校验。
 					continue
 				}
 				updated, err := q.UpdateAgentVersionStatus(ctx, sqlc.UpdateAgentVersionStatusParams{

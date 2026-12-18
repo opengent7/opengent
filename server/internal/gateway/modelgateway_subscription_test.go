@@ -113,7 +113,6 @@ func TestSubscriptionInternalRPCsRoundTrip(t *testing.T) {
 	c := e.controlClient(t, ControlPlaneComponent)
 	ctx := context.Background()
 
-	// ChatGPT: start -> poll -> refresh -> usage -> revoke
 	cgStart, err := c.StartSubscriptionDevice(ctx, SubscriptionStartDeviceRequest{UpstreamProvider: domain.UpstreamChatGPT})
 	if err != nil || !cgStart.OK || cgStart.UserCode != "ABCD-9876" || cgStart.DeviceID != "da_123" {
 		t.Fatalf("StartSubscriptionDevice chatgpt: %+v %v", cgStart, err)
@@ -143,7 +142,6 @@ func TestSubscriptionInternalRPCsRoundTrip(t *testing.T) {
 		t.Fatalf("RevokeSubscriptionToken chatgpt: %+v %v revoked=%d", cgRev, err, revoked.Load())
 	}
 
-	// Copilot: start -> poll -> usage -> evict session
 	cpStart, err := c.StartSubscriptionDevice(ctx, SubscriptionStartDeviceRequest{UpstreamProvider: domain.UpstreamCopilot})
 	if err != nil || !cpStart.OK || cpStart.UserCode != "GH-1234" {
 		t.Fatalf("StartSubscriptionDevice copilot: %+v %v", cpStart, err)
@@ -396,7 +394,6 @@ func TestModelGatewayChatGPT401RefreshRetryAndLiveQuotaRest(t *testing.T) {
 	if len(subOps.mergedWindows) == 0 || subOps.mergedWindows[0].UsedPercent != 100 {
 		t.Fatalf("merged windows = %+v", subOps.mergedWindows)
 	}
-	// Verify immediate 100% quota triggered route.State rest cooldown.
 	state := e.proxy.routeState("tnt_x")
 	if rest, resting := state.RestOf(route.Candidate{
 		ProviderID: "mgw_sub", AccountID: "mga_sub", BackendModel: "gpt-5.4", Protocol: wire.Responses,

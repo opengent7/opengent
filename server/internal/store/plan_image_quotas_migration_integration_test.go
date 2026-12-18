@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// 早于 20261023150000 迁移时的旧版配额结构（拒绝未知键）。
 type preImageQuotas struct {
 	Instances              *int64 `json:"instances,omitempty"`
 	RunningInstances       *int64 `json:"running_instances,omitempty"`

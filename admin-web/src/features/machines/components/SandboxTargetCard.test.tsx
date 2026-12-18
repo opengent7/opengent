@@ -609,12 +609,10 @@ it("filters out unavailable drivers with empty hostings and prefills SaaS defaul
       screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }),
     ).toBeVisible(),
   );
-  // Vercel has hosting: [] and must not be selectable in the editor.
   expect(
     screen.queryByRole("button", { name: i18n.t("machines:sandbox.drivers.vercel") }),
   ).toBeNull();
 
-  // Switching E2B hosting to SaaS populates official defaults and requires acknowledgement.
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.saas") }));
   expect(screen.getByLabelText(i18n.t("machines:sandbox.endpoint"))).toHaveValue(
     "https://api.e2b.app",
@@ -623,7 +621,6 @@ it("filters out unavailable drivers with empty hostings and prefills SaaS defaul
   expect(screen.getByLabelText(i18n.t("machines:sandbox.region"))).toHaveValue("us-east");
   expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
 
-  // Switching back to self-hosted restores the original self-hosted endpoint.
   await user.click(
     screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.self-hosted") }),
   );
@@ -702,7 +699,6 @@ it("requires re-acknowledgement when editing SaaS region or data processor on an
   const regionInput = screen.getByLabelText(i18n.t("machines:sandbox.region"));
   await user.clear(regionInput);
   await user.type(regionInput, "eu-central");
-  // Editing region on a SaaS target must require re-acknowledgement, even after toggling hosting away and back.
   expect(screen.getByRole("button", { name: saveLabel() })).toBeDisabled();
   await user.click(
     screen.getByRole("button", { name: i18n.t("machines:sandbox.hostings.self-hosted") }),

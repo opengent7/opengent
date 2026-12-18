@@ -663,7 +663,6 @@ func TestDeleteFailureWithMissingCRReportsDeletingInsteadOfMissing(t *testing.T)
 func TestReconcileReportsResidualPodsAndEphemeralAttemptGeneration(t *testing.T) {
 	f := newFake()
 	a, r := newAgent(f)
-	// Ephemeral CR with new AttemptID whose Status still reflects previous attempt must NOT be reported Running.
 	f.items["eph"] = &v1alpha1.AgentInstance{
 		Spec: v1alpha1.AgentInstanceSpec{
 			InstanceID: "eph", Running: true, Ephemeral: true, AttemptID: "op_2.1",
@@ -671,7 +670,6 @@ func TestReconcileReportsResidualPodsAndEphemeralAttemptGeneration(t *testing.T)
 		},
 		Status: v1alpha1.AgentInstanceStatus{Phase: v1alpha1.PhaseRunning, ObservedAttemptID: "op_1.1"},
 	}
-	// Orphan Pod whose CR already vanished must still be reported StateDeleting by Reconcile.
 	f.residualIDs = []string{"orphan_pod_inst"}
 	if hb := a.Heartbeat(); hb.GetRunningInstances() != 0 || hb.GetUsed().GetCpuMillis() != 0 {
 		t.Fatalf("unsettled ephemeral new attempt must not count as running in Heartbeat: %+v", hb)
@@ -687,7 +685,6 @@ func TestReconcileReportsResidualPodsAndEphemeralAttemptGeneration(t *testing.T)
 		t.Fatalf("residual pod after CR vanished must report StateDeleting, got %v", states)
 	}
 
-	// Once ephemeral status catches up to AttemptID, Heartbeat and Reconcile both report Running.
 	f.items["eph"].Status.ObservedAttemptID = "op_2.1"
 	if hb := a.Heartbeat(); hb.GetRunningInstances() != 1 || hb.GetUsed().GetCpuMillis() != 1000 {
 		t.Fatalf("settled ephemeral attempt should count in Heartbeat: %+v", hb)
@@ -699,13 +696,11 @@ func TestReconcileReportsResidualPodsAndEphemeralAttemptGeneration(t *testing.T)
 		t.Fatalf("settled ephemeral attempt must report StateRunning, got %v", states)
 	}
 
-	// Residual resource check error aborts ReconcileReport instead of sending partial report.
 	f.residualErr = errors.New("cache error")
 	if rep := a.Reconcile(context.Background()); rep != nil {
 		t.Fatalf("Reconcile must return nil on residual resource list error, got %+v", rep)
 	}
 
-	// Non-delete operation seeing CR 404 while residual Pod still exists must emit StateDeleting, not StateMissing.
 	f.residualErr = nil
 	f.hasResources = map[string]bool{instID: true}
 	res, st := run(t, a, r, stopCtrl("op_stop_orphan.1", instID, "", false, 0))
@@ -1014,7 +1009,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			return k8s.Result{Phase: v1alpha1.PhaseFailed, Message: unschedMsg}, nil
 		}
 
-		// Path 1: Pending after withdrawHook.
 		f1 := newFake()
 		f1.withdrawHook = func(_ context.Context, id, _, _, withdrawAttempt string) (*v1alpha1.AgentInstance, bool, error) {
 			f1.mu.Lock()
@@ -1029,7 +1023,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 		res1, _ := run(t, a1, r1, ensureMsg("op_r81a.1"))
 		assertWithdrawPending(res1, a1, "op_r81a.1", "path 1")
 
-		// Path 2: FindDirect still shows original attempt Pending.
 		f2 := newFake()
 		f2.waitHook = timeoutWithdrawWait
 		f2.findDirectHook = func(context.Context, string) (*v1alpha1.AgentInstance, error) {
@@ -1041,7 +1034,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 		res2, _ := run(t, a2, r2, ensureMsg("op_r81b.1"))
 		assertWithdrawPending(res2, a2, "op_r81b.1", "path 2")
 
-		// Path 3: replayed Ensure stays stopped; newer attempt succeeds; stale attempt gets ATTEMPT_SUPERSEDED.
 		f3 := newFake()
 		f3.fail = unschedMsg
 		a3, r3 := newAgent(f3)
@@ -1061,7 +1053,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			t.Fatalf("stale Ensure(op_r82.1) = (%+v, %+v), want ATTEMPT_SUPERSEDED + running", staleRes, staleSt)
 		}
 
-		// Path 4: unsettled withdrawal persists across Heartbeat/Reconcile and clears once settled.
 		for _, waitTimesOut := range []bool{false, true} {
 			f93 := newFake()
 			firstCall := true
@@ -1103,7 +1094,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			}
 		}
 
-		// Path 5: Stop must not report success while live CR still Running.
 		f91 := newFake()
 		a91, r91 := newAgent(f91)
 		a91.opTimeout = 60 * time.Millisecond
@@ -1121,7 +1111,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			t.Fatalf("Stop reported success while live CR still Running: (%+v, %+v)", stopRes, stopSt)
 		}
 
-		// Path 6: Real k8s.Cluster Stop with empty informer cache waits & patches live CR.
 		sc := newK8sScheme(t)
 		ensureSpec := func(attempt string) k8s.EnsureSpec {
 			return k8s.EnsureSpec{
@@ -1151,7 +1140,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			t.Fatalf("live CR after Stop with empty cache = %+v, want Running=false AttemptID=op_real_stop.1", liveAfterStop.Spec)
 		}
 
-		// Path 7: Real k8s.Cluster rejects stale Delete .2 while .3 is live.
 		rebuildCluster := k8s.NewCluster(newFakeK8s(sc))
 		if _, err := rebuildCluster.Ensure(ctx, ensureSpec("op_rebuild.3")); err != nil {
 			t.Fatal(err)
@@ -1163,7 +1151,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			t.Fatalf("CR after stale Delete(op_rebuild.2) = (%+v, %v), want op_rebuild.3 intact", survivingCR, err)
 		}
 
-		// Path 8: Stale Stop/Delete(op_x.1) do not affect in-flight Ensure(op_x.2).
 		f102 := newFake()
 		enteredWait, releaseEnsure := make(chan struct{}), make(chan struct{})
 		f102.waitHook = blockingWaitHook(enteredWait, releaseEnsure, "op_x.2")
@@ -1190,7 +1177,6 @@ func TestWithdrawnReconcileDetailStaleSnapshotAndCapacityRecoveryBeforeHeartbeat
 			t.Fatalf("live CR after stale Stop/Delete = (%+v, %v), want Running=true op_x.2", live102, err)
 		}
 
-		// Path 9: Newer Stop(op_y.3) promptly preempts Ensure(op_y.2).
 		fPreempt := newFake()
 		enteredY := make(chan struct{})
 		fPreempt.waitHook = blockingWaitHook(enteredY, make(chan struct{}), "op_y.2")
@@ -1542,7 +1528,6 @@ func (s *failingResultStore) Save(ctx context.Context, snap ResultSnapshot) erro
 func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	ctx := context.Background()
 
-	// 1. Eviction preserves undelivered pendingResults and shrinks overshoot back to cap.
 	aEv, _ := newAgent(newFake())
 	opInit := ids.New(ids.Operation)
 	for i := range maxTrackedOperatorResults {
@@ -1578,7 +1563,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("resultOrder did not shrink back after overshoot: len=%d > %d", orderLen, maxTrackedOperatorResults)
 	}
 
-	// 2. Preempted Ensure never overwrites Stop; strictly newer STALE_STOP replaces obsolete pending.
 	op1, op2, op3 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 10, okRes(op2), false, false)
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_preempt_order", 9, errRes(op1, "PROVIDER_ERROR"), false, true)
@@ -1596,7 +1580,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("pendingResults after strictly newer STALE_STOP = %+v, want %s STALE_STOP", gotPend3, op3)
 	}
 
-	// 3. Durable ConfigMap result store across leader failover (Pod1 -> Pod2 -> Pod3) + fencing.
 	scheme := newK8sScheme(t)
 	k8sClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 	pod1Ctx, cancelPod1 := context.WithCancel(ctx)
@@ -1645,14 +1628,12 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	assertOpOK(t, findOpResult(pod3Msgs, opCMMiss), opCMMiss, "Pod3 OnConnected Last missing Stop")
 	assertOpErr(t, findOpResult(pod3Msgs, opCMStale), provider.CodeStaleStop, "Pod3 OnConnected Last STALE_STOP")
 
-	// 4. Protected non-CR Stop fails closed with STATE_PERSIST_ERROR when ResultStore.Save fails.
 	sRec := &failingOnceSender{}
 	aFailStore := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: errors.New("apiserver unavailable")}, sRec)
 	opFail := ids.New(ids.Operation) + ".1"
 	execCtrl(ctx, aFailStore, stopCtrl(opFail, "ins_cm_save_fail", ids.New(ids.Operation), true, 15))
 	assertOpErr(t, findOpResult(sRec.take(), opFail), "STATE_PERSIST_ERROR", "protected Stop ResultStore.Save fail")
 
-	// 5. O1: duplicate exact-same-attempt failure rejected; multi-phase .2 failure recorded.
 	opMultiBase := ids.New(ids.Operation)
 	resM1 := okRes(opMultiBase + ".1")
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_o1_multi", 50, resM1, false, false)
@@ -1664,7 +1645,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("O1: multi-phase same-op failure opA.2 after delivered opA.1(Ok=true) must be recorded")
 	}
 
-	// 6. O2: ConfigMap deletion & recreation fences old leader via fence_id.
 	k8sDel := fake.NewClientBuilder().WithScheme(scheme).Build()
 	storeOld := NewConfigMapResultStore(k8sDel, k8sDel, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 	if _, err := storeOld.Load(ctx); err != nil {
@@ -1684,7 +1664,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("O2: deposed epoch-1 leader Save after recreate = %v, want ErrResultStoreFenced", err)
 	}
 
-	// 7. O3: snapshotReplay(true) prioritizes durable entries ahead of non-durable entries.
 	aPrio, _ := newAgent(newFake())
 	seedOpResult(aPrio, "ins_0000_noise", false, true, &trackedOperatorResult{res: okRes(opInit + ".1")})
 	seedOpResult(aPrio, "ins_0001_noise_pend", true, false, &trackedOperatorResult{res: okRes(opInit + ".1")})
@@ -1694,7 +1673,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("O3: durable entries must precede non-durable entries: %+v", prioList)
 	}
 
-	// 8. O4: leaderCtx cancellation unblocks Wait() promptly with 0 spurious OperationResult.
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
 	fHang := newFake()
 	fHang.waiting = "waiting for scheduling"
@@ -1716,7 +1694,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		}
 	}
 
-	// 9. R5-1 & R5-2: fenced leader emits 0 messages; sendReliable aborts on leaderCtx cancel.
 	sFenced := &failingOnceSender{}
 	aFenced := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: ErrResultStoreFenced}, sFenced)
 	execCtrl(ctx, aFenced, stopCtrl(ids.New(ids.Operation)+".1", "ins_r5_fenced", ids.New(ids.Operation), true, 20))
@@ -1740,7 +1717,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("R5-2: sendReliable hung after leaderCtx cancellation")
 	}
 
-	// 10. R5-4: unfenced N-1 guard & same-ms fenced STALE_STOP replacing delivered N-1 LastResult.
 	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 正数毫秒时间戳
 	opSameA, opSameB := makeOpAt(nowMS, 0x31)+".1", makeOpAt(nowMS, 0x32)+".1"
 	_, _, _ = aEv.recordResultForReplay(ctx, "ins_r5_n1_guard", 20, okRes(opSameB), false, false)
@@ -1754,7 +1730,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("R5-4: same-ms fenced STALE_STOP must replace delivered unfenced N-1 LastResult")
 	}
 
-	// 11. R6-2 & R6-3: canceled leader NodeInfo() returns nil; concurrent OnConnected/HandleControl/Wait race safety.
 	infoCtx, infoCancel := context.WithCancel(ctx)
 	infoCalled := make(chan struct{}, 1)
 	aInfo := New(newFake(), func(c context.Context) *tunnelv1.NodeInfo {
@@ -1797,7 +1772,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	callers.Wait()
 	aWG.Wait()
 
-	// 12. R7-2: protected Stop with empty expected_run_op_id does not preempt live Ensure.
 	fNP := newFake()
 	npEntered, npRelease := make(chan struct{}), make(chan struct{})
 	fNP.waitHook = blockingWaitHook(npEntered, npRelease, "")
@@ -1815,7 +1789,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	assertOpOK(t, findOpResult(msgsNP, opNP), opNP, "R7-2 live Ensure")
 	assertOpErr(t, findOpResult(msgsNP, opBadStop), provider.CodeStopNotDispatched, "R7-2 bad Stop")
 
-	// 13. R8-1: ambiguous Stop TIMEOUT not persisted or leaked; Reconcile promotes Ok=true when settled.
 	fR8 := newFake()
 	opR8Ens, opR8Stop := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
 	fR8.items["ins_r8_ambig"] = makeCR("ins_r8_ambig", opR8Ens, true, v1alpha1.PhaseRunning, opR8Ens)
@@ -1843,7 +1816,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	}
 	assertOpOK(t, findOpResult(sR8.take(), opR8Stop), opR8Stop, "R8-1 Reconcile promoted Stop")
 
-	// 14. R9-1, R9-2, R9-3: ErrNotFound & deleting CR Stops persist durable Ok=true; storm keeps durable lastResults.
 	fR9 := newFake()
 	opR9E1, opR9S1 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
 	fR9.items["ins_r9_gone"] = makeCR("ins_r9_gone", opR9E1, true, v1alpha1.PhaseRunning, opR9E1)
@@ -1887,7 +1859,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("R9-3: non-durable pending storm evicted delivered durableRequired lastResults entry")
 	}
 
-	// 15. R10-1, R10-3, R10-2, R11-P2-2: withhold error while stopping; stale cache durable persist; no downgrade/clobber.
 	fR10 := newFake()
 	opR10E, opR10S := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
 	fR10.items["ins_r10_withhold"] = makeCR("ins_r10_withhold", opR10E, true, v1alpha1.PhaseRunning, opR10E)
@@ -1921,7 +1892,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("R11-P2-2: ambiguous TIMEOUT clobbered durable STOP_NOT_DISPATCHED: %+v", sndLast)
 	}
 
-	// 16. R11-P2-3, R12-1/R12-2, R12-3, R13-P1-1, R13-P1-2: cached persisted Ok=true immunity & eviction drift.
 	sR11 := &failingOnceSender{}
 	aR11FailCM := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: errors.New("transient apiserver 503")}, sR11)
 	opR11Dup := ids.New(ids.Operation) + ".1"
@@ -1974,7 +1944,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatalf("R13-P1-2: reconcileSavedSnapshotLocked failed to clear persisted: %+v", evictedLast)
 	}
 
-	// 17. R13-P2-1 & R13-P2-2: cached Ok=true Stop does not preempt newer Ensure; canReplaceOperatorResult guard.
 	fR13P := newFake()
 	r13Entered, r13Release := make(chan struct{}), make(chan struct{})
 	fR13P.waitHook = blockingWaitHook(r13Entered, r13Release, "")
@@ -1996,7 +1965,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("R13-P2-2: delayed same-ms STOP_NOT_DISPATCHED overwrote undelivered pendingResults")
 	}
 
-	// 18. R14-P1-1, R14-P1-2, R14-P2-1: superseded attempt cache, !canPend fail-closed, drift detection.
 	fR14 := newFake()
 	opR14E, opR14Base := ids.New(ids.Operation)+".1", ids.New(ids.Operation)
 	fR14.items["ins_r14_superseded"] = makeCR("ins_r14_superseded", opR14E, true, v1alpha1.PhaseRunning, opR14E)
@@ -2032,7 +2000,6 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal("R14-P2-1: markResultDeliveredInMemory must return true when replacing persisted Pending entry")
 	}
 
-	// 19. R15-P1, R15-P2, R16-P2: skewed Stop targeting N-1 Ensure, storeHasPending preservation, targeted STOP_NOT_DISPATCHED.
 	opR15E, opR15S := makeOpAt(nowMS+20, 0x81)+".1", makeOpAt(nowMS+15, 0x82)+".1"
 	cmR15, sR15 := &recordingResultStore{}, &failingOnceSender{}
 	aR15 := newStoreAgent(ctx, t, newFake(), cmR15, sR15)

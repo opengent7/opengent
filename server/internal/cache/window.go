@@ -9,7 +9,6 @@ import (
 )
 
 var (
-	// 原子固定窗口：拒绝时不扣减/不累加配额，返回 {allowed(0|1), retry_ms}。
 	windowAllowScript = redis.NewScript(`
 local key = KEYS[1]
 local limit = tonumber(ARGV[1])
@@ -33,7 +32,6 @@ end
 return {1, 0}
 `)
 
-	// 只读预检当前窗口是否耗尽，返回 {blocked(0|1), retry_ms}。
 	windowBlockedScript = redis.NewScript(`
 local key = KEYS[1]
 local limit = tonumber(ARGV[1])
@@ -49,7 +47,6 @@ return {1, ttl}
 `)
 )
 
-// WindowAllow 在 Redis 上原子执行固定窗口配额扣减；超限时返回距离窗口重置的等待时长且不递增计数。
 func (r *Redis) WindowAllow(ctx context.Context, key string, limit int, period time.Duration, cost int) (bool, time.Duration, error) {
 	if cost <= 0 {
 		cost = 1
@@ -71,7 +68,6 @@ func (r *Redis) WindowAllow(ctx context.Context, key string, limit int, period t
 	return false, time.Duration(max(res[1], int64(1))) * time.Millisecond, nil
 }
 
-// WindowBlocked 只读检查指定键当前窗口是否已达到上限（不递增计数）。
 func (r *Redis) WindowBlocked(ctx context.Context, key string, limit int) (bool, time.Duration, error) {
 	if limit <= 0 {
 		return true, 0, nil
@@ -89,7 +85,6 @@ func (r *Redis) WindowBlocked(ctx context.Context, key string, limit int) (bool,
 	return false, 0, nil
 }
 
-// WindowReset 清除指定键的当前固定窗口计数。
 func (r *Redis) WindowReset(ctx context.Context, key string) error {
 	if err := r.cli.Del(ctx, key).Err(); err != nil {
 		return fmt.Errorf("cache window reset: %w", err)

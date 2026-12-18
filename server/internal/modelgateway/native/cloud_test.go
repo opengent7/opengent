@@ -31,7 +31,7 @@ func buildEventStreamFrame(t *testing.T, msgType, eventType string, payload []by
 	writeStrHdr := func(name, val string) {
 		hdr.WriteByte(byte(len(name))) //nolint:gosec // test fixture frame header length < 255
 		hdr.WriteString(name)
-		hdr.WriteByte(7)                                           // string
+		hdr.WriteByte(7)
 		_ = binary.Write(&hdr, binary.BigEndian, uint16(len(val))) //nolint:gosec // test fixture value length < 65535
 		hdr.WriteString(val)
 	}
@@ -208,7 +208,6 @@ func TestVertexAIServiceAccountJWTAndCache(t *testing.T) {
 	defer srv.Close()
 
 	base, _ := url.Parse(srv.URL)
-	// Rewrite https://oauth2.googleapis.com/token to the local test server while keeping production token_uri pinning intact.
 	testClient := &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.Host == "oauth2.googleapis.com" {
@@ -256,7 +255,6 @@ func TestVertexAIServiceAccountJWTAndCache(t *testing.T) {
 	if tokenCalls != 1 {
 		t.Fatalf("expected 1 OAuth token exchange (cached on 2nd call), got %d", tokenCalls)
 	}
-	// Another tenant using the SAME client_email + private_key_id MUST NOT hit tenant A's cached token (P0-4 regression).
 	privB, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +292,6 @@ func TestVertexAIServiceAccountJWTAndCache(t *testing.T) {
 	if tokenCalls != 2 {
 		t.Fatalf("expected separate token exchange for tenant B (no cross-tenant cache hit), got %d", tokenCalls)
 	}
-	// Non-Google and unrelated *.googleapis.com token_uri values must be rejected.
 	for _, badURI := range []string{"https://evil.example/token", "https://storage.googleapis.com/token"} {
 		evilSA, _ := json.Marshal(gcpServiceAccount{ //nolint:gosec // synthetic test fixture key
 			ClientEmail: "gw@demo-proj.iam.gserviceaccount.com",
@@ -321,23 +318,20 @@ func TestVertexAIServiceAccountJWTAndCache(t *testing.T) {
 
 func TestScrubErrorDetailRedactsSecretsAndRespectsFlag(t *testing.T) {
 	body := []byte(`{"error":{"type":"invalid_request_error","message":"bad key sk-ant-secret12345678901234567890 for model"}}`)
-	eOff := classifyBodyErrorWithEcho(http.StatusBadRequest, append([]byte(nil), body...), "", clock.Real{}, false)
+	eOff := classifyBodyErrorWithEcho(http.StatusBadRequest, append([]byte(nil), body...), "", clock.Real{}, false, "")
 	if eOff.Detail != "" {
 		t.Fatalf("expected empty detail when echo=false, got %q", eOff.Detail)
 	}
-	eOn := classifyBodyErrorWithEcho(http.StatusBadRequest, append([]byte(nil), body...), "", clock.Real{}, true)
+	eOn := classifyBodyErrorWithEcho(http.StatusBadRequest, append([]byte(nil), body...), "", clock.Real{}, true, "")
 	if strings.Contains(eOn.Detail, "sk-ant-") {
 		t.Fatalf("secret leaked into error detail: %q", eOn.Detail)
 	}
 	if !strings.Contains(eOn.Detail, "[REDACTED]") {
 		t.Fatalf("expected [REDACTED] in error detail, got %q", eOn.Detail)
 	}
-	// Error() itself must never contain upstream detail text.
 	if strings.Contains(eOn.Error(), "bad key") {
 		t.Fatalf("Error() leaked detail: %q", eOn.Error())
 	}
-	// ScrubPreview must redact secrets straddling the truncation boundary as well as JWTs, JSON keys,
-	// real OpenGent token prefixes, userinfo URLs, and truncated PEM blocks.
 	jwtTok := "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzNDU2In0.signaturepart123456"
 	raw := []byte(strings.Repeat("a", 50) + " " + jwtTok + " tail")
 	prev, trunc := ScrubPreview(raw, 65)
@@ -507,7 +501,6 @@ func TestBedrockMantleRoutingAndWrongRouteRetry(t *testing.T) {
 	p := New(Options{Client: srv.Client(), Clock: clock.Real{}})
 	sigv4Cred := `{"access_key_id":"AKIAIOSFODNN7EXAMPLE","secret_access_key":"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"}`
 
-	// 1. Closed OpenAI GPT model goes directly to /openai/v1 with bedrock-mantle SigV4 and max_completion_tokens rewrite.
 	rec := httptest.NewRecorder()
 	_, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Protocol: wire.Chat,
@@ -543,7 +536,6 @@ func TestBedrockMantleRoutingAndWrongRouteRetry(t *testing.T) {
 		t.Fatalf("expected max_completion_tokens in Mantle chat body: %+v", lastBody)
 	}
 
-	// 2. Wrong-route 4xx retries once at alternate prefix and caches the learned prefix for subsequent calls.
 	paths = nil
 	for i := 0; i < 2; i++ {
 		rec = httptest.NewRecorder()
@@ -573,7 +565,6 @@ func TestBedrockMantleRoutingAndWrongRouteRetry(t *testing.T) {
 		t.Fatalf("expected [/v1 -> /openai/v1] then cached [/openai/v1], got %v", paths)
 	}
 
-	// 3. Anthropic on Mantle goes to /anthropic/v1/messages and strips metadata.
 	paths = nil
 	rec = httptest.NewRecorder()
 	_, err = p.Call(context.Background(), modelgateway.CallRequest{
@@ -667,7 +658,6 @@ func TestVertexExpressModeMultiRegionAndNativeGemini(t *testing.T) {
 		t.Fatalf("unexpected Gemini usage: %+v", res.Usage)
 	}
 
-	// Vertex Anthropic count_tokens must route to count-tokens:rawPredict and preserve "model" in body.
 	var ctPath string
 	var ctBody map[string]any
 	ctSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -748,7 +738,6 @@ func TestNativeGeminiListModelsAndCrossProtocol(t *testing.T) {
 		t.Fatalf("unexpected Gemini models list: %+v", models)
 	}
 
-	// Cross-protocol: OpenAI Chat client -> Native Gemini upstream.
 	rec := httptest.NewRecorder()
 	res, err := p.Call(context.Background(), modelgateway.CallRequest{
 		Protocol: wire.Chat,

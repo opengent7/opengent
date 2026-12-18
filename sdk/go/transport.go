@@ -36,7 +36,7 @@ func retryableStatus(code int) bool {
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// 重定向会再次进入本传输层：跨源请求必须在注入凭据或重放请求体前拒绝，无视调用方 CheckRedirect。
+	// external: net/http invokes RoundTrip again on redirects regardless of caller CheckRedirect.
 	if !sameOrigin(req.URL, t.c.origin) {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -47,7 +47,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	access, refreshToken, tenant := t.c.state()
 	supported := t.c.supportsIdempotency(req)
 	if !supported && req.Method != http.MethodGet && req.Method != http.MethodHead {
-		// net/http 见到 Idempotency-Key 会在连接失败时自动重放，不支持幂等的操作必须清除。
+		// external: net/http auto-retries on connection failure when Idempotency-Key is present.
 		req.Header.Del("Idempotency-Key")
 		req.Header.Del("X-Idempotency-Key")
 	}
@@ -79,7 +79,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || req.URL.Path == t.c.refreshPath {
 		return resp, err
 	}
-	// 先读完并释放 401 连接防单连接池刷新死锁，同时保留响应体供刷新失败时返回原始错误。
+	// external: net/http cannot reuse a single-connection pool slot until the 401 body is drained and closed.
 	body, err := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	if err != nil {
@@ -145,7 +145,7 @@ func (t *transport) withRetry(req *http.Request, retryable bool) (*http.Response
 	delay := min(maxDelay, base)
 	for attempt := 1; ; attempt++ {
 		last := !retryable || attempt >= attempts
-		// 首次发送把原始 Body 的关闭责任交给下层；提前重放会遗失原始资源。
+		// external: net/http RoundTripper owns closing the original request Body on the first send.
 		r := req
 		if attempt > 1 {
 			var err error
@@ -173,9 +173,12 @@ func (t *transport) withRetry(req *http.Request, retryable bool) (*http.Response
 		if err := sleep(req.Context(), waitDelay); err != nil {
 			return nil, err
 		}
-		// 先限制增量再相加，避免较大的配置值或重试次数使 Duration 溢出。
-		delay += min(delay, maxDelay-delay)
+		delay = doubleDurationCapped(delay, maxDelay)
 	}
+}
+
+func doubleDurationCapped(delay, maxDelay time.Duration) time.Duration {
+	return delay + min(delay, maxDelay-delay)
 }
 
 func jitterDuration(d time.Duration) time.Duration {

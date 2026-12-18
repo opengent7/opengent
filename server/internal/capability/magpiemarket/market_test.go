@@ -25,7 +25,6 @@ func TestBundledMarketplaceLoadsAndNormalizes(t *testing.T) {
 			if !ok || got.ID != it.ID {
 				t.Fatalf("Get(%q) failed", it.ID)
 			}
-			// Secret-flagged MCP headers/env vars must never ship a literal default value.
 			if it.MCPRemote != nil {
 				for _, h := range it.MCPRemote.Headers {
 					if h.Secret && h.Default != "" {
@@ -40,14 +39,12 @@ func TestBundledMarketplaceLoadsAndNormalizes(t *testing.T) {
 					}
 				}
 			}
-			// Plugins must never set Plugin lookup when sourced from external URL/repo.
 			if it.Kind == KindPlugin && it.Git != nil && it.Git.Plugin != "" {
 				t.Fatalf("plugin %s unexpectedly set Git.Plugin=%q", it.ID, it.Git.Plugin)
 			}
 		}
 	}
 
-	// Standalone url-type plugin (e.g. aikido) must point at root (Path == "", Plugin == "") with commit SHA.
 	aikido, ok := Get("plugin:aikido")
 	if !ok || aikido.Git == nil {
 		t.Fatal("expected plugin:aikido in catalog")
@@ -56,7 +53,6 @@ func TestBundledMarketplaceLoadsAndNormalizes(t *testing.T) {
 		t.Fatalf("plugin:aikido git spec = %+v, want root path/empty plugin/pinned commit", aikido.Git)
 	}
 
-	// Non-strict LSP plugins (e.g. gopls-lsp / typescript-lsp) must be excluded.
 	for _, excluded := range []string{"plugin:gopls-lsp", "plugin:typescript-lsp", "plugin:pyright-lsp"} {
 		if _, found := Get(excluded); found {
 			t.Fatalf("expected strict:false plugin %s to be excluded", excluded)

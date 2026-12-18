@@ -127,7 +127,6 @@ type policyAccess struct {
 	ref      PolicyRef
 }
 
-// 不可见对象一律返回 NOT_FOUND，防存在性泄露。
 func (s *LifecyclePolicyService) access(ctx context.Context, q *sqlc.Queries, sc policyScope, level domain.PolicyLevel, scopeID string) (policyAccess, error) {
 	p := sc.p
 	tenantAdmin := authz.CanTenant(p, authz.LifecyclePolicyManage) == nil
@@ -303,7 +302,6 @@ func (s *LifecyclePolicyService) Set(ctx context.Context, level domain.PolicyLev
 		if err != nil {
 			var constraint *pgconn.PgError
 			if errors.As(err, &constraint) && constraint.Code == "23503" && constraint.TableName == "lifecycle_policies" {
-				// 对象可能在 access 检查之后被并发删除；外键保证不会写入孤儿策略。
 				return errs.NotFound(string(level))
 			}
 			return err
@@ -337,7 +335,6 @@ func (s *LifecyclePolicyService) Delete(ctx context.Context, level domain.Policy
 		if err != nil {
 			return notFoundOr(err, "lifecycle_policy")
 		}
-		// 项目管理员不能删除租户管理员为项目设置的策略（可能比租户值更宽松）。
 		if level == domain.PolicyProject && a.writer == domain.WriterProjectAdmin && !r.Bounded {
 			return errs.New(errs.CodePermissionDenied, "this policy was set by a tenant admin").WithDetails(map[string]any{"action": "lifecycle_policy.write"})
 		}
@@ -383,7 +380,6 @@ func (s *LifecyclePolicyService) Effective(ctx context.Context, instanceID, proj
 				return err
 			}
 			if targetID != "" {
-				// 复用调度器可见范围查询，不可见时按不存在处理以防借 ID 探测策略。
 				targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
 					TenantID: sc.tenantID, ProjectIds: []string{projectID}, TargetID: text(targetID),
 				})

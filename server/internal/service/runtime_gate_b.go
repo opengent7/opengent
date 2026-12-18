@@ -13,12 +13,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// ErrGateBBlocked indicates that Gate B prerequisites (e.g., /v1/run-verify or the
-// runtime-bundled Gate B step runner) are unavailable on the target instance, producing
-// an honest coverage="blocked" verdict rather than a false pass or misclassification.
 var ErrGateBBlocked = errors.New("gate_b prerequisites unavailable")
 
-// PRD §9.4 mandatory deterministic Gate B scenario steps (D-144 M2).
 const (
 	GateBStepThreadCreate         = "thread_create"
 	GateBStepStreamOutput         = "stream_output"
@@ -43,14 +39,11 @@ var MandatoryGateBSteps = []string{
 
 type GateBScenarioResult struct {
 	CLI    string   `json:"cli"`
-	Status string   `json:"status"` // passed | failed | blocked
+	Status string   `json:"status"`
 	Steps  []string `json:"steps_passed,omitempty"`
 	Error  string   `json:"error,omitempty"`
 }
 
-// GateBEvidence binds a deterministic Gate B verdict to exact Runtime image digest,
-// D-143 variant, per-CLI versions, T3 version, fixture digest, execution environment,
-// replay counter assertions, and zero body-payload persistence assertions (D-144).
 type GateBEvidence struct {
 	RuntimeDigest      string                `json:"runtime_digest"`
 	RuntimeVariant     string                `json:"runtime_variant"`
@@ -71,20 +64,14 @@ type GateBEvidence struct {
 	Scenarios          []GateBScenarioResult `json:"scenarios,omitempty"`
 }
 
-// RuntimeGateBRunner executes deterministic Gate B scenarios against a live verification instance.
 type RuntimeGateBRunner interface {
 	RunGateB(ctx context.Context, v sqlc.RuntimeVerification, rv sqlc.RuntimeVersion, inst sqlc.AgentInstance) (GateBEvidence, string, error)
 }
 
-// GateBDriver abstracts the T3 RPC client driving a single CLI through all 8 PRD §9.4 steps
-// (including explicit T3 restart and thread resumption).
 type GateBDriver interface {
 	ExecuteStep(ctx context.Context, inst sqlc.AgentInstance, cli, step string) error
 }
 
-// ScriptedGateBRunner executes all 8 PRD §9.4 Gate B steps for every CLI declared by the
-// RuntimeVersion variant, validates full replay consumption across scripted T3 restart,
-// and verifies zero body capture rows were written during the verification run.
 type ScriptedGateBRunner struct {
 	Driver         GateBDriver
 	Sessions       replay.SessionStore
@@ -94,9 +81,6 @@ type ScriptedGateBRunner struct {
 	CountBodies    func(ctx context.Context, tenantID, instanceID string) (llmRows, evalRows int64, err error)
 }
 
-// NewPGGateBBodyCounter returns a PostgreSQL RLS-scoped verifier asserting zero persisted
-// request/response payload rows across both llm_request_payloads and eval_trial_payloads
-// for the given verification instance (D-144).
 func NewPGGateBBodyCounter(st Store) func(ctx context.Context, tenantID, instanceID string) (int64, int64, error) {
 	return func(ctx context.Context, tenantID, instanceID string) (int64, int64, error) {
 		var llmRows, evalRows int64

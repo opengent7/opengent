@@ -99,7 +99,6 @@ func newPlanViews(rows []sqlc.Plan) ([]PlanView, error) {
 	return out, nil
 }
 
-// 严禁含密码哈希与验证令牌哈希。
 type SignupRequestView struct {
 	ID           string
 	Email        string

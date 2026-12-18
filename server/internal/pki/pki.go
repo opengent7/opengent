@@ -24,7 +24,6 @@ import (
 
 const nodeURIScheme = "opengent"
 
-// 签发时回拨 NotBefore 以容忍节点与平台时钟偏差。
 const clockSkew = 5 * time.Minute
 
 var ErrNotNodeCertificate = errors.New("certificate does not identify a node")
@@ -102,7 +101,6 @@ func (ca *CA) Pool() *x509.CertPool {
 	return p
 }
 
-// 身份仅取 nodeID，忽略 CSR 主题与扩展。
 func (ca *CA) SignNode(csrDER []byte, nodeID string, ttl time.Duration) (*x509.Certificate, error) {
 	if !ids.Valid(ids.Node, nodeID) {
 		return nil, fmt.Errorf("invalid node id %q", nodeID)
@@ -149,7 +147,6 @@ func (ca *CA) IssueServer(dnsNames []string, ttl time.Duration) (tls.Certificate
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	// 证书链附带 CA 证书，节点注册时可凭 CA 指纹校验（见 tunnel.PinnedTLSConfig）。
 	return tls.Certificate{Certificate: [][]byte{cert.Raw, ca.cert.Raw}, PrivateKey: key, Leaf: cert}, nil
 }
 
@@ -192,7 +189,6 @@ func PlatformURI(name string) *url.URL {
 
 var ErrNotPlatformCertificate = errors.New("not a platform component certificate")
 
-// 调用方须先完成链校验；仅接受 opengent://platform/<name> URI SAN。
 func PlatformNameFromCertificate(cert *x509.Certificate) (string, error) {
 	if len(cert.URIs) != 1 {
 		return "", ErrNotPlatformCertificate
@@ -209,7 +205,6 @@ func NodeURI(nodeID string) *url.URL {
 	return &url.URL{Scheme: nodeURIScheme, Host: "node", Path: "/" + nodeID}
 }
 
-// 调用方须先完成链校验；要求 CommonName 与 URI SAN 一致。
 func NodeIDFromCertificate(cert *x509.Certificate) (string, error) {
 	id := cert.Subject.CommonName
 	if !ids.Valid(ids.Node, id) || len(cert.URIs) != 1 || cert.URIs[0].String() != NodeURI(id).String() {
@@ -218,7 +213,6 @@ func NodeIDFromCertificate(cert *x509.Certificate) (string, error) {
 	return id, nil
 }
 
-// 身份仅取 instanceID，忽略 CSR 主题与扩展。
 func (ca *CA) SignInstance(csrDER []byte, instanceID string, ttl time.Duration) (*x509.Certificate, error) {
 	if !ids.Valid(ids.Instance, instanceID) {
 		return nil, fmt.Errorf("invalid instance id %q", instanceID)
@@ -247,7 +241,6 @@ func InstanceURI(instanceID string) *url.URL {
 	return &url.URL{Scheme: nodeURIScheme, Host: "instance", Path: "/" + instanceID}
 }
 
-// 调用方须先完成链校验；要求 CommonName 与 URI SAN 一致。
 func InstanceIDFromCertificate(cert *x509.Certificate) (string, error) {
 	id := cert.Subject.CommonName
 	if !ids.Valid(ids.Instance, id) || len(cert.URIs) != 1 || cert.URIs[0].String() != InstanceURI(id).String() {
@@ -280,7 +273,7 @@ func publicKeysEqual(a, b any) bool {
 	return ok && ea.Equal(b)
 }
 
-// 兼容 PKCS#8、PKCS#1 RSA（Helm genCA）与 SEC1 EC（openssl 默认）。
+// external: Supports PKCS#8, PKCS#1 RSA (Helm genCA), and SEC1 EC (OpenSSL default).
 func parsePrivateKey(block *pem.Block) (any, error) {
 	switch block.Type {
 	case "RSA PRIVATE KEY":
@@ -314,7 +307,6 @@ func RelayURI(name string) *url.URL {
 	return &url.URL{Scheme: nodeURIScheme, Host: "relay", Path: "/" + name}
 }
 
-// 仅含 opengent://relay/<name>（无 DNS/IP SAN）且仅 ServerAuth，防中继冒充平台服务端或 mTLS 客户端；忽略 CSR 主题。
 func (ca *CA) SignRelay(csrDER []byte, name string, ttl time.Duration) (*x509.Certificate, error) {
 	if !ValidRelayName(name) {
 		return nil, fmt.Errorf("invalid relay name %q", name)
@@ -329,13 +321,12 @@ func (ca *CA) SignRelay(csrDER []byte, name string, ttl time.Duration) (*x509.Ce
 	now := ca.clock.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber: randomSerial(),
-		// CommonName 刻意含空格（非主机名形式），防其他实现误作主机名校验。
-		Subject:     pkix.Name{CommonName: "opengent relay " + name, Organization: []string{"OpenGent Relay"}},
-		URIs:        []*url.URL{RelayURI(name)},
-		NotBefore:   now.Add(-clockSkew),
-		NotAfter:    now.Add(ttl),
-		KeyUsage:    x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Subject:      pkix.Name{CommonName: "opengent relay " + name, Organization: []string{"OpenGent Relay"}},
+		URIs:         []*url.URL{RelayURI(name)},
+		NotBefore:    now.Add(-clockSkew),
+		NotAfter:     now.Add(ttl),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	return ca.sign(tmpl, csr.PublicKey)
 }
@@ -355,7 +346,6 @@ func RelayNameFromCertificate(cert *x509.Certificate) (string, error) {
 	return name, nil
 }
 
-// 公钥 SPKI 的 SHA-256（小写十六进制）；续期保留私钥时指纹不变。
 func SPKIFingerprint(cert *x509.Certificate) string {
 	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(sum[:])

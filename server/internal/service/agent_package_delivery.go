@@ -210,7 +210,6 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 			}
 			recordedVer := prevResolved[a.Key]
 			if !allowInstanceChoice && recordedVer != "" && recordedVer == rawMember[a.Key] {
-				// 成员版本自选已关闭时，不得借由保留版本继续延续先前成员手动指定的版本。
 				recordedVer = ""
 			}
 			agentVers := versionsForAgent(versions, a.ID)
@@ -234,7 +233,6 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 				}
 			}
 			if ref.ID != "" && fallback && !compatible(a.Key)(ref) {
-				// 不兼容时在相同的平台/租户范围与通道约束内回退到兼容的最新发布版本；无可用回退时保留原版本以触发不兼容告警。
 				fallbackInput := resolveInput
 				fallbackInput.RuntimeVersion = rv.Version
 				fallbackInput.RuntimeConstraint = constraints[a.Key]
@@ -299,7 +297,6 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 	return out, skips, opts, nil
 }
 
-// 出错时仅记日志并返回空，回退镜像 CLI 而不阻塞启动。
 func (d *AgentPackageDelivery) EnsurePackages(ctx context.Context, inst sqlc.AgentInstance) ([]provider.AgentPackage, provider.AgentPackageOptions) {
 	pkgs, _, opts, err := d.resolve(ctx, inst)
 	if err != nil {

@@ -13,7 +13,6 @@ import (
 
 var reIPv4 = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 
-// Config controls which built-in PII detectors run plus zero-regex literal custom/allowlist terms.
 type Config struct {
 	Emails         bool
 	Phones         bool
@@ -29,7 +28,7 @@ func DefaultConfig() Config {
 	return Config{
 		Emails:      true,
 		Phones:      true,
-		IPs:         false, // Preserves backward-compatible default behavior when tenant has no custom PIIMaskingConfig.
+		IPs:         false,
 		Secrets:     true,
 		CreditCards: true,
 		NationalIDs: true,
@@ -81,7 +80,6 @@ func validIPv4(s string) bool {
 	return true
 }
 
-// replaceLiteralTerms applies zero-regex literal masking longest-first, skipping allowlisted terms and issued placeholders.
 func replaceLiteralTerms(s string, terms []string, cfg Config, sess *Session) (string, int) {
 	if s == "" || len(terms) == 0 {
 		return s, 0
@@ -109,7 +107,6 @@ func replaceLiteralTerms(s string, terms []string, cfg Config, sess *Session) (s
 		i := 0
 		changed := false
 		for i < len(s) {
-			// Skip over already-issued placeholders intact (bounded O(1) lookahead).
 			if strings.HasPrefix(s[i:], placeholderPrefix) {
 				start := i + len(placeholderPrefix)
 				winEnd := min(len(s), start+maxPlaceholderLen+len(placeholderSuffix))
@@ -138,7 +135,6 @@ func replaceLiteralTerms(s string, terms []string, cfg Config, sess *Session) (s
 	return s, replaced
 }
 
-// MaskTextWithConfig runs in-memory PII masking using tenant-configured category toggles and literal terms.
 func MaskTextWithConfig(s string, sess *Session, cfg Config) (string, bool) {
 	masked, count, _ := maskTextDetailed(s, sess, cfg)
 	return masked, count > 0
@@ -298,12 +294,10 @@ func replaceCardMatchesFiltered(s string, sess *Session, cfg Config) (string, in
 	return b.String(), count
 }
 
-// MaskRequestBodyWithConfig applies tenant-configured PII masking to a request JSON payload.
 func MaskRequestBodyWithConfig(proto wire.Protocol, body []byte, sess *Session, cfg Config) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
 		return body, false
 	}
-	// Fast path only when default config (no IPs/custom_terms) and raw prefilter sees no built-in candidates.
 	usePrefilter := !cfg.IPs && len(cfg.CustomTerms) == 0
 	prev := sess.cfg
 	sess.cfg = &cfg
@@ -317,7 +311,6 @@ type DryRunResult struct {
 	CategoriesHit    []string `json:"categories_hit"`
 }
 
-// DryRun evaluates PII masking purely in memory and wipes ephemeral session key/mappings before returning.
 func DryRun(text string, cfg Config) DryRunResult {
 	reg := NewRegistry(1)
 	sess := reg.NewSession("dry-run")

@@ -639,6 +639,31 @@ func TestEgressPolicyIncludesBuildPods(t *testing.T) {
 	}
 }
 
+func TestEgressPolicySkipsTerminalPodsAndAmbiguousIPs(t *testing.T) {
+	s := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(s)
+	mk := func(name, label, id, ip string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: k8s.BuildNamespace, Labels: map[string]string{k8s.LabelManagedBy: k8s.ManagedBy, label: id}},
+			Status:     corev1.PodStatus{PodIP: ip, Phase: phase},
+		}
+	}
+	c := fake.NewClientBuilder().WithScheme(s).WithObjects(
+		mk("done-build", k8s.LabelBuild, "cib_done", "10.42.0.7", corev1.PodSucceeded),
+		mk("live-inst", k8s.LabelInstance, "ins_live", "10.42.0.7", corev1.PodRunning),
+		mk("dup-a", k8s.LabelInstance, "ins_dup_a", "10.42.0.8", corev1.PodRunning),
+		mk("dup-b", k8s.LabelInstance, "ins_dup_b", "10.42.0.8", corev1.PodRunning),
+	).Build()
+	e := NewEgress(c, k8s.SystemNamespace, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got, err := e.instanceAddrs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got["ins_live"] != netip.MustParseAddr("10.42.0.7") {
+		t.Fatalf("instance addrs = %v, want only ins_live", got)
+	}
+}
+
 func TestOperatorRescan(t *testing.T) {
 	f := newBuildFixture("rescan", nil)
 	m := runImageBuild()

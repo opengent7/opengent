@@ -45,7 +45,6 @@ func (o Options) desktopDownload(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// Root 同时阻止本地符号链接把请求引到下载目录之外。
 	root, err := os.OpenRoot(o.DownloadsDir)
 	if err != nil {
 		http.NotFound(w, r)
@@ -67,7 +66,6 @@ func (o Options) desktopDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, name, st.ModTime(), f)
 }
 
-// 经 Gateway 代理对象而非重定向预签名 URL，保持内网隔离与缓存策略。
 func (o Options) serveDesktopObject(w http.ResponseWriter, r *http.Request, channel, name string) (bool, error) {
 	key, err := desktopObjectKey(channel, name)
 	if err != nil {

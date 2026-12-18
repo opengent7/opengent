@@ -86,10 +86,8 @@ func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 		t.Fatalf("Register: %v", err)
 	}
 
-	// Valid bounded observations.
 	m.ObservePhase(phaseConfigure, OpWake, "sandbox", domain.SandboxWakeWarm, 1500*time.Millisecond)
 	m.ObservePhase(phaseAwaitReady, OpStart, "kubernetes", "", 2*time.Second)
-	// High-cardinality / empty / unknown values must clamp to bounded defaults.
 	m.ObservePhase("ins_01secret_phase", "op_01secret_type", "tgt_01secret", "tnt_01secret", -5*time.Second)
 	m.ObservePhase("", "", "", "", 500*time.Millisecond)
 
@@ -102,7 +100,6 @@ func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 	m.ObserveStartup(OpCreate, "docker", "", OpStatusFailed, 12*time.Second)
 	m.ObserveStartup("op_01secret", "tgt_01secret", "wake_secret", "usr_01secret", 3*time.Second)
 
-	// Verify phase series counts & sums.
 	if n := testutil.CollectAndCount(reg, "opengent_lifecycle_phase_duration_seconds"); n != 4 {
 		t.Fatalf("phase series count = %d, want 4", n)
 	}
@@ -139,7 +136,6 @@ func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 		t.Fatalf("empty-labels phase sample = (%d, %v, %v), want (1, 0.5, true)", cnt, sum, ok)
 	}
 
-	// Verify configure step series.
 	if n := testutil.CollectAndCount(reg, "opengent_lifecycle_configure_step_duration_seconds"); n != 3 {
 		t.Fatalf("configure step series count = %d, want 3", n)
 	}
@@ -154,7 +150,6 @@ func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 		t.Fatalf("unknown configure step sample = (%d, %v, %v), want (2, 0.1, true)", cnt, sum, ok)
 	}
 
-	// Verify startup series.
 	if n := testutil.CollectAndCount(reg, "opengent_lifecycle_startup_duration_seconds"); n != 3 {
 		t.Fatalf("startup series count = %d, want 3", n)
 	}
@@ -175,7 +170,6 @@ func TestStartupMetricsLabelNormalizationAndObservations(t *testing.T) {
 		t.Fatalf("unknown startup sample = (%d, %v, %v), want (1, 3.0, true)", cnt, sum, ok)
 	}
 
-	// Ensure no high-cardinality / secret strings leaked into any Prometheus label value.
 	families, err := reg.Gather()
 	if err != nil {
 		t.Fatalf("Gather: %v", err)
@@ -243,7 +237,6 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		NodeID:   pgtype.Text{String: "nod_1", Valid: true},
 	}
 
-	// 1. Phase transition via setPhaseFor records phase histogram + structured log.
 	opStart := sqlc.Operation{
 		ID:             "op_start_1",
 		TenantID:       "tnt_test",
@@ -271,7 +264,6 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		t.Fatalf("missing structured phase completion log:\n%s", logs.String())
 	}
 
-	// 2. Startup failure via fail() records both phase duration and startup duration.
 	opFail := sqlc.Operation{
 		ID:             "op_start_fail",
 		TenantID:       "tnt_test",
@@ -293,7 +285,6 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		t.Fatalf("fail startup metric = (%d, %v, %v), want (1, 15.0, true)", cnt, sum, ok)
 	}
 
-	// 3. Non-startup operation failure via fail() records phase duration but NOT startup duration.
 	opStopFail := sqlc.Operation{
 		ID:             "op_stop_fail",
 		TenantID:       "tnt_test",
@@ -315,7 +306,6 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		t.Fatal("non-startup op OpStop must not record opengent_lifecycle_startup_duration_seconds")
 	}
 
-	// 4. finishOp on startup op (e.g. gone instance) records both phase and startup duration.
 	opGone := sqlc.Operation{
 		ID:             "op_create_gone",
 		TenantID:       "tnt_test",
@@ -337,7 +327,6 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		t.Fatalf("finishOp startup metric = (%d, %v, %v), want (1, 6.0, true)", cnt, sum, ok)
 	}
 
-	// 5. running() on warm sandbox OpWake records phase duration and succeeded startup duration.
 	warmCtrl := NewController(Options{
 		Logger:  slog.New(slog.NewJSONHandler(logs, nil)),
 		Store:   noopTxStore{},
@@ -380,7 +369,6 @@ func TestControllerEmitsPhaseAndStartupMetricsAndStructuredLogs(t *testing.T) {
 		t.Fatalf("running startup metric = (%d, %v, %v), want (1, 3.2, true)", cnt, sum, ok)
 	}
 
-	// 6. configure() records put_config step duration on success.
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/status":

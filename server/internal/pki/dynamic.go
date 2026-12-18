@@ -10,8 +10,6 @@ import (
 
 const defaultRenewBefore = 30 * 24 * time.Hour
 
-// DynamicCertificate 在进程持有平台 CA 时按需自动重签内部 mTLS 证书，
-// 消除 90 天静态叶证书在长运行集群中同时过期导致的硬中断。
 type DynamicCertificate struct {
 	ca          *CA
 	ttl         time.Duration
@@ -70,7 +68,6 @@ func newDynamicCertificate(ca *CA, ttl time.Duration, issue func() (tls.Certific
 	}, nil
 }
 
-// Certificate 返回当前有效叶证书；若剩余有效期不足 renewBefore 则自动重签并缓存。
 func (d *DynamicCertificate) Certificate() (*tls.Certificate, error) {
 	now := d.ca.clock.Now()
 	d.mu.RLock()
@@ -90,7 +87,6 @@ func (d *DynamicCertificate) Certificate() (*tls.Certificate, error) {
 	}
 	fresh, err := d.issue()
 	if err != nil {
-		// 若旧证书尚未彻底过期，降级继续返回旧证书而非立即中断握手。
 		if now.Before(d.notAfter) {
 			c := d.cert
 			return &c, nil

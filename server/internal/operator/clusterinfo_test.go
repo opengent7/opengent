@@ -304,14 +304,12 @@ func TestClusterInfoPodRequestsMidPaginationFailureUsesConservativeOrLastGoodSna
 	}
 	ci := &ClusterInfo{Reader: cli, PodListPageSize: 1, Logger: slog.New(slog.DiscardHandler)}
 
-	// 1. First collection fails mid-pagination -> conservative capacity (full allocatable reported as requested/external, NOT partial 500m).
 	first := ci.NodeInfo(context.Background())
 	if first.GetExternal().GetCpuMillis() != 4000 || first.GetCluster().GetNodes()[0].GetRequested().GetCpuMillis() != 4000 {
 		t.Fatalf("first mid-page failure must report conservative full requested/external (4000m), got external=%v nodeReq=%v",
 			first.GetExternal(), first.GetCluster().GetNodes()[0].GetRequested())
 	}
 
-	// 2. Full collection succeeds -> 2000m / 1024Mi saved as last-good snapshot.
 	mu.Lock()
 	failPage2 = false
 	mu.Unlock()
@@ -321,7 +319,6 @@ func TestClusterInfoPodRequestsMidPaginationFailureUsesConservativeOrLastGoodSna
 			good.GetExternal(), good.GetCluster().GetNodes()[0].GetRequested())
 	}
 
-	// 3. Subsequent mid-pagination failure reuses last-good full snapshot (2000m), NOT partial page 1 (500m).
 	mu.Lock()
 	failPage2 = true
 	mu.Unlock()

@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// 统一 401，不区分失败原因，防枚举 Key 或租户。
 var ErrVirtualKeyDenied = errors.New("virtual key denied")
 
 type VirtualKeyAuthenticator interface {
@@ -24,7 +23,6 @@ type VirtualKeyAuthenticator interface {
 }
 
 type ModelKeyEntry struct {
-	// 须与代换监听共用同一 ModelGateway 以共享租户路由状态。
 	Proxy          *CredentialProxy
 	Keys           VirtualKeyAuthenticator
 	TouchEvery     time.Duration
@@ -77,7 +75,6 @@ func (e *ModelKeyEntry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	token := virtualKeyFrom(r)
-	// 剥离全部平台身份头、Cookie、?key= 与客户端凭据，仅凭虚拟 Key 鉴权且不转发给上游。
 	stripModelKeyHeaders(r.Header)
 	stripModelKeyQuery(r)
 	caller, err := e.Keys.AuthenticateVirtualKey(r.Context(), token)
@@ -111,7 +108,6 @@ func writeKeyRateLimited(w http.ResponseWriter, proto wire.Protocol, retry time.
 	wire.WriteError(w, proto, http.StatusTooManyRequests, errs.CodeRateLimited, "too many model requests from this client")
 }
 
-// 对端为可信代理时从右向左取首个不可信 XFF 地址，防止客户端伪造左侧 XFF；并统一规范化 IP 字符串。
 func clientIP(r *http.Request, trusted []*net.IPNet) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

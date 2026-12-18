@@ -29,7 +29,6 @@ import (
 
 const FieldOwner = "opengent"
 
-// 与 FieldOwner 分离，防混部旧调和器以 FieldOwner apply 空内容 Secret 时清掉引导变量。
 const BootstrapFieldOwner = "opengent-bootstrap"
 
 const pendingRequeue = 5 * time.Second
@@ -75,7 +74,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	if !ai.DeletionTimestamp.IsZero() {
 		return reconcile.Result{}, nil
 	}
-	// 调度超时终态须在任何资源操作前锁存，防被后续 403 或容量恢复覆盖撤回依据。
 	if ai.Spec.Running && ai.Status.Phase == v1alpha1.PhaseFailed &&
 		ai.Status.ObservedAttemptID == ai.Spec.AttemptID && strings.HasPrefix(ai.Status.Message, MessageUnschedulable) {
 		return reconcile.Result{}, nil
@@ -93,7 +91,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 			return reconcile.Result{}, nil
 		}
 		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
-			// 永久规格错误（如缩卷、配额拒绝）不再重试，直接回报失败。
 			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, err.Error())
 		}
 		return reconcile.Result{}, err
@@ -115,7 +112,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, req reconcile.Request) (reco
 	return reconcile.Result{}, nil
 }
 
-// 轻量临时实例路径（D-144）：跳过 StatefulSet / PVC / 单实例 Service，直接管理裸 Pod 与命名空间共享 NetworkPolicy。
 func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentInstance, timeout time.Duration) (reconcile.Result, error) {
 	res, err := RenderInstance(ai)
 	if err != nil {
@@ -124,7 +120,6 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 	podKey := client.ObjectKey{Namespace: ai.Namespace, Name: res.Pod.Name}
 	wantHash := res.Pod.Annotations[AnnotationPodSpecHash]
 
-	// 停机/撤回优先于引导 Secret 与共享 NetworkPolicy 写入，避免启动前置资源错误阻断停机。
 	if !ai.Spec.Running {
 		pod, err := r.getEphemeralPod(ctx, podKey, true)
 		if err != nil {
@@ -183,7 +178,6 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 		}
 		return reconcile.Result{}, err
 	}
-	// 命名空间级共享 NetworkPolicy 不绑定单个实例的 OwnerReference，避免删一个临时实例误删同命名空间其他临时实例的隔离策略。
 	if err := Apply(ctx, r.Client, res.NetworkPolicy); err != nil {
 		if apierrors.IsInvalid(err) || apierrors.IsForbidden(err) {
 			return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, fmt.Errorf("apply ephemeral network policy %s: %w", res.NetworkPolicy.Name, err).Error())
@@ -357,8 +351,6 @@ func (r *Reconciler) applyResources(ctx context.Context, ai *v1alpha1.AgentInsta
 	return res.StatefulSet, nil
 }
 
-// 仅以 MergePatch 补 ownerReferences（不涉及 Data 且无需 Secret 读权限）。
-// N-1 兼容：若 CR 仍带 spec.bootstrapEnv，先迁入 Secret 再从 CR 清除。
 func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInstance, name string, owner metav1.OwnerReference) error {
 	if len(ai.Spec.BootstrapEnv) > 0 {
 		expectedUID := ai.UID
@@ -387,7 +379,6 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 			}
 			return fmt.Errorf("apply bootstrap secret %s: %w", name, err)
 		}
-		// 清理旧 spec.bootstrapEnv 时须带 ai.ResourceVersion 乐观锁，防滞后调和覆盖新尝试。
 		clearEnv := func(secretRef string) error {
 			base := ai.DeepCopy()
 			updated := ai.DeepCopy()
@@ -419,7 +410,6 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: ai.Namespace, Name: name}}
 	if err := r.Client.Patch(ctx, sec, client.RawPatch(types.MergePatchType, patch), client.FieldOwner(FieldOwner)); err != nil {
 		if apierrors.IsNotFound(err) {
-			// 没有引导 Secret（写入方尚未写入或已被删除）：Pod 以配置错误失败并回报，这里不重试。
 			return nil
 		}
 		return fmt.Errorf("adopt bootstrap secret %s: %w", name, err)

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 
-// 租户 query key 须经 tenantKeys.* 展开，保证切换或删除租户时按前缀清空缓存。
 const ROOTS = new Set(["platform", "me", "public", "catalog"]);
 const TENANT_ROOT_OWNER = "../features/tenants/api.ts";
 

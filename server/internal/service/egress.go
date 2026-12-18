@@ -46,7 +46,7 @@ type EgressService struct {
 	npmRegistry       string
 	platformDriver    PlatformEgressDriver
 	platformAddrs     func(entry string) (PlatformAddrs, error)
-	platformSyncLocks sync.Map // instanceID -> *sync.Mutex（远端 20s API 调用期间本副本按实例轻量互斥，不占 DB 连接）
+	platformSyncLocks sync.Map
 }
 
 func (s *EgressService) SetAgentPackageRegistry(registry string) { s.npmRegistry = registry }
@@ -207,7 +207,6 @@ func (s *EgressService) DeleteRule(ctx context.Context, ruleID string) error {
 				return errs.NotFound("egress_rule")
 			}
 			if !r.ProjectID.Valid {
-				// 租户开启 hide_tenant_egress_rules 时返回 NOT_FOUND 而非 PERMISSION_DENIED，避免泄露租户规则存在。
 				if hide, perr := hideTenantEgressRules(ctx, q, sc.TenantID); perr != nil {
 					return perr
 				} else if hide {
@@ -340,7 +339,6 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 			}
 		}
 	}
-	// 通道 C 通用应急 CLI 覆盖与 D-146 托管版本的下载域名并入 agent_packages 预设，确保 K8s 与沙箱默认拒绝出站时也能正常拉取。
 	overrides, err := q.ListRuntimeCLIOverrides(ctx)
 	if err != nil {
 		return err
@@ -365,7 +363,6 @@ func (s *EgressService) agentPackageDomains(ctx context.Context, q *sqlc.Queries
 			}
 		}
 	}
-	// 当租户实际 CLI 来源为 managed 时，将已发布托管版本使用的 npm 源或 binary 域名并入预设。
 	if settings, tenantPolicy, err := loadAgentPackagePolicies(ctx, q, tenantID); err == nil &&
 		domain.EffectiveAgentCLISource(settings, tenantPolicy) == domain.AgentCLISourceManaged {
 		if allVersions, err := q.ListAllAgentVersions(ctx); err == nil {
@@ -445,12 +442,10 @@ func (s *EgressService) changed(ctx context.Context, tx pgx.Tx) error {
 	return s.queue.EnqueueEgressSync(ctx, tx)
 }
 
-// Reclaiming 实例在归档快照上传期间需要访问对象存储，仍不计入运行配额与调度容量。
 func egressInstanceStates() []string {
 	return append(domain.RunningStates(), string(domain.StateReclaiming))
 }
 
-// 须与调度器的节点在线心跳上限一致。
 const nodeHeartbeatGrace = 2 * time.Minute
 
 func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
@@ -473,7 +468,6 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	return s.syncTunnelInstances(ctx, now)
 }
 
-// Gateway 不持久化出站策略，每次周期同步均全量重发以覆盖重连与切副本。
 func (s *EgressService) syncTunnelInstances(ctx context.Context, now time.Time) error {
 	var rows []sqlc.ListTunnelEgressInstancesRow
 	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -539,8 +533,6 @@ func (s *EgressService) withEgressSyncLock(ctx context.Context, fn func(runner s
 	return fn(s.store)
 }
 
-// SyncNodeEgressNow 在下发 Ensure 前持 egress_sync advisory lock 同步推送目标节点策略并更新摘要，
-// 既免去容器启动后等待后台周期同步，又防止无锁并发导致旧快照覆盖新策略（ABA）。
 func (s *EgressService) SyncNodeEgressNow(ctx context.Context, nodeID string, now time.Time) error {
 	if s.nodes == nil || nodeID == "" {
 		return nil
@@ -586,8 +578,6 @@ func (s *EgressService) SyncNodeEgressNow(ctx context.Context, nodeID string, no
 	})
 }
 
-// SyncTunnelInstanceEgressNow 在向实例主动隧道下发 PUT /v1/config 前持 egress_sync advisory lock 即时注入本实例出站策略，
-// 既免去包下载等待后台周期同步，又与后台 egress_sync 串行防止旧快照覆盖刚撤销的出站规则（ABA）。
 func (s *EgressService) SyncTunnelInstanceEgressNow(ctx context.Context, tenantID, projectID, instanceID string, now time.Time) error {
 	if s.nodes == nil || instanceID == "" || tenantID == "" || projectID == "" {
 		return nil
@@ -727,7 +717,6 @@ func policyProto(p egress.Policy) *tunnelv1.EgressRules {
 	return out
 }
 
-// 刻意不含平台隐式放行端点（注册/凭据代换/对象存储），隔离构建容器与平台内部服务。
 func (s *EgressService) BuildEgressRules(ctx context.Context, tenantID, projectID string, now time.Time) (*tunnelv1.EgressRules, error) {
 	var out *tunnelv1.EgressRules
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {

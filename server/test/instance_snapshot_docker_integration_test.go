@@ -32,7 +32,6 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	buildRuntimeTestImage(t, cli, goarchOfDocker(t, cli))
 	image := pushToLocalRegistry(t, runtimeTestImage)
 
-	// 控制面与实例共用 Docker 默认网桥地址访问对象存储（预签名绑定 Host），实例须用 reachableSubnetPool。
 	const bucket = "opengent-snapshots"
 	s3, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
@@ -107,7 +106,6 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 		for _, v := range []string{name + "-home", name + "-workspace"} {
 			_, _ = cli.VolumeRemove(ctx, v, dockerclient.VolumeRemoveOptions{Force: true})
 		}
-		// 开放模式删除实例后保留租户网络，测试须手动清理以免耗尽子网池。
 		_, _ = cli.NetworkRemove(ctx, "og-"+w.tenantA, dockerclient.NetworkRemoveOptions{})
 	})
 	lp.waitState(t, id, "running")

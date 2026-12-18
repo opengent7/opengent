@@ -186,7 +186,6 @@ describe("BreakGlassApprovalPage", () => {
     expect(mocks.reset).toHaveBeenCalledTimes(1);
     expect(mocks.mutateAsync).not.toHaveBeenCalled();
     const confirmation = await screen.findByRole("alertdialog");
-    // Only the dialog shows the error while open — not duplicated in the page card.
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(within(confirmation).getByRole("alert")).toBeVisible();
 

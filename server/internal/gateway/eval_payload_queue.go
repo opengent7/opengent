@@ -11,14 +11,10 @@ import (
 )
 
 const (
-	// DefaultEvalPayloadQueueCapacity bounds buffered Eval trial payloads awaiting DB encryption/persistence.
-	DefaultEvalPayloadQueueCapacity = 256
-	// DefaultEvalPayloadQueueMaxBytes caps total in-memory scrubbed body bytes held in the queue (16 MiB).
+	DefaultEvalPayloadQueueCapacity       = 256
 	DefaultEvalPayloadQueueMaxBytes int64 = 16 << 20
-	// DefaultEvalPayloadWorkers bounds concurrent DB transactions for async Eval payload persistence.
-	DefaultEvalPayloadWorkers = 2
-	// DefaultEvalPayloadWriteTimeout bounds a single background DB persistence attempt.
-	DefaultEvalPayloadWriteTimeout = 5 * time.Second
+	DefaultEvalPayloadWorkers             = 2
+	DefaultEvalPayloadWriteTimeout        = 5 * time.Second
 
 	evalPayloadOutcomeEnqueued      = "enqueued"
 	evalPayloadOutcomePersisted     = "persisted"
@@ -28,7 +24,6 @@ const (
 	evalPayloadOutcomeError         = "error"
 )
 
-// AsyncEvalPayloadQueueOptions configures the bounded non-blocking Gateway Eval payload queue.
 type AsyncEvalPayloadQueueOptions struct {
 	Sink         EvalPayloadSink
 	Metrics      *ModelGatewayMetrics
@@ -39,7 +34,6 @@ type AsyncEvalPayloadQueueOptions struct {
 	WriteTimeout time.Duration
 }
 
-// EvalPayloadQueueStats is a point-in-time snapshot of bounded queue counters and live occupancy.
 type EvalPayloadQueueStats struct {
 	Enqueued      int64
 	Persisted     int64
@@ -51,17 +45,6 @@ type EvalPayloadQueueStats struct {
 	QueuedBytes   int64
 }
 
-// AsyncEvalPayloadQueue decouples Gateway /m/ inference latency and client-disconnect cancellation
-// from Eval trial payload persistence (D-144 M4).
-//
-// Security & reliability invariants:
-//   - Non-blocking on the hot path: saturated queues drop fail-closed and never stall /m/ traffic.
-//   - Hard memory bounds: enforces both item Capacity and scrubbed-body MaxBytes caps.
-//   - Strict mTLS attribution: non-instance callers (e.g. virtual keys) are rejected before queueing.
-//   - Lazy workers: spawns zero goroutines until the first eligible event is enqueued.
-//   - Preserves D-142/D-144 3-level epoch fencing: workers delegate to Sink (eval.Service) with all
-//     3 request-start epochs intact so late async writes after a switch-off/purge never resurrect data.
-//   - Never logs request/response plaintext bodies or secrets.
 type AsyncEvalPayloadQueue struct {
 	sink         EvalPayloadSink
 	metrics      *ModelGatewayMetrics
@@ -91,7 +74,6 @@ type AsyncEvalPayloadQueue struct {
 
 var _ EvalPayloadSink = (*AsyncEvalPayloadQueue)(nil)
 
-// NewAsyncEvalPayloadQueue creates a bounded async EvalPayloadSink decorator.
 func NewAsyncEvalPayloadQueue(opts AsyncEvalPayloadQueueOptions) *AsyncEvalPayloadQueue {
 	capacity := opts.Capacity
 	if capacity < 1 {
@@ -124,20 +106,14 @@ func evalPayloadEventBytes(ev EvalTrialPayloadEvent) int64 {
 	return int64(len(ev.RequestBody) + len(ev.ResponseBody))
 }
 
-// RecordEvalTrialPayload enqueues ev without blocking inference and detaches persistence from the
-// HTTP request context so client disconnects after receiving the response do not cancel DB writes.
-// Returns (true, nil) when accepted into the queue, or (false, nil) when dropped or ineligible.
 func (q *AsyncEvalPayloadQueue) RecordEvalTrialPayload(_ context.Context, ev EvalTrialPayloadEvent) (bool, error) {
 	return q.Enqueue(ev), nil
 }
 
-// Enqueue submits an Eval trial payload to the bounded background workers without blocking.
-// Returns true if accepted, false if ineligible (non-instance caller), saturated, or closed.
 func (q *AsyncEvalPayloadQueue) Enqueue(ev EvalTrialPayloadEvent) bool {
 	if q == nil || q.sink == nil {
 		return false
 	}
-	// Defense-in-depth: virtual keys and non-mTLS callers must never consume Eval queue slots (D-144).
 	if ev.CallerKind != domain.LLMCallerInstance {
 		return false
 	}
@@ -196,7 +172,6 @@ func (q *AsyncEvalPayloadQueue) Enqueue(ev EvalTrialPayloadEvent) bool {
 		q.metrics.evalPayloadEvent(evalPayloadOutcomeEnqueued)
 		return true
 	default:
-		// Defensive fallback: should never be reached because queuedItems < capacity under q.mu.
 		depth, bytes := q.queuedItems, q.queuedBytes
 		q.mu.Unlock()
 		q.droppedFull.Add(1)
@@ -245,7 +220,6 @@ func (q *AsyncEvalPayloadQueue) persistOne(workerCtx context.Context, ev EvalTri
 		q.errors.Add(1)
 		q.metrics.evalPayloadEvent(evalPayloadOutcomeError)
 		if q.logger != nil {
-			// Metadata only: never log RequestBody or ResponseBody.
 			q.logger.WarnContext(ctx, "async persist eval trial payload failed",
 				"tenant_id", ev.TenantID,
 				"trial_id", ev.TrialID,
@@ -264,9 +238,6 @@ func (q *AsyncEvalPayloadQueue) persistOne(workerCtx context.Context, ev EvalTri
 	q.metrics.evalPayloadEvent(evalPayloadOutcomeFenced)
 }
 
-// Close stops accepting new events and drains buffered payloads up to ctx deadline.
-// If ctx expires before draining finishes, in-flight worker writes are canceled immediately
-// so workers exit without leaking goroutines, and ctx.Err() is returned. Safe to call repeatedly.
 func (q *AsyncEvalPayloadQueue) Close(ctx context.Context) error {
 	if q == nil {
 		return nil
@@ -309,7 +280,6 @@ func (q *AsyncEvalPayloadQueue) Close(ctx context.Context) error {
 	}
 }
 
-// Stats returns a point-in-time snapshot of queue counters and live occupancy.
 func (q *AsyncEvalPayloadQueue) Stats() EvalPayloadQueueStats {
 	if q == nil {
 		return EvalPayloadQueueStats{}

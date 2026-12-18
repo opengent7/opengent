@@ -26,7 +26,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 令牌仅在签发/轮换响应返回一次，库内只存哈希，审计与事件严禁含令牌或哈希。
 type ModelVirtualKeyService struct {
 	store          Store
 	audit          *audit.Recorder
@@ -105,7 +104,6 @@ func (s *ModelVirtualKeyService) policyView(p domain.SecurityPolicy) ModelVirtua
 	}
 }
 
-// 个人 API Token 默认禁止写操作（防止长期令牌派生或篡改模型凭据），须平台开启 personal_tokens_manage_model_keys 才放行。
 func (s *ModelVirtualKeyService) checkPersonalTokenWrite(ctx context.Context, tenantID, userID string) error {
 	if id, _ := auth.FromContext(ctx); id.TokenID != "" && !id.IsServiceAccount() {
 		var settings domain.ModelGatewaySettings
@@ -304,7 +302,6 @@ func (s *ModelVirtualKeyService) requireIssuable(policy domain.SecurityPolicy) e
 	return nil
 }
 
-// FOR SHARE 锁与停用/移出/归档串行，确保不留漏网 Key；服务账号不受 project_admins 限制，非成员 404。
 func lockIssuer(ctx context.Context, q *sqlc.Queries, tenantID, projectID, userID, tenantIssuers string) error {
 	row, err := q.LockModelKeyIssuer(ctx, sqlc.LockModelKeyIssuerParams{TenantID: tenantID, ProjectID: projectID, UserID: userID})
 	if err != nil {
@@ -409,7 +406,6 @@ func (s *ModelVirtualKeyService) CreateMine(ctx context.Context, in CreateModelV
 	}
 	out := &IssuedModelVirtualKey{Token: token, Endpoints: s.endpoints()}
 	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
-		// 配额锁先于身份行锁，避免并发签发在共享锁下同时通过数量检查。
 		if err := q.LockModelVirtualKeyQuota(ctx, sqlc.LockModelVirtualKeyQuotaParams{TenantID: tenantID, UserID: userID}); err != nil {
 			return err
 		}
@@ -523,7 +519,6 @@ func (s *ModelVirtualKeyService) RotateMine(ctx context.Context, keyID string, t
 		if err := lockIssuer(ctx, q, tenantID, k.ProjectID, userID, policy.ModelVirtualKeyIssuers); err != nil {
 			return err
 		}
-		// 已有效的 Key 原地轮换不新增名额，过期 Key 恢复有效则与签发共用配额。
 		if !k.ExpiresAt.Time.After(now) {
 			if err := checkModelVirtualKeyQuota(ctx, q, tenantID, userID, now, policy.ModelVirtualKeyMemberLimit); err != nil {
 				return err
@@ -846,10 +841,8 @@ type ModelVirtualKeyAuthService struct {
 	audit      *audit.Recorder
 	touchEvery time.Duration
 
-	mu sync.Mutex
-	// 限制拒绝事件/日志写入频率（Key+原因），防刷写事件表。
-	denied map[string]time.Time
-	// 仅负缓存未知 Key ID（绝不缓存成功认证，不影响即时吊销；新签发为新 ULID 不会命中）。
+	mu      sync.Mutex
+	denied  map[string]time.Time
 	unknown map[string]time.Time
 }
 
@@ -873,8 +866,6 @@ var _ gateway.VirtualKeyAuthenticator = (*ModelVirtualKeyAuthService)(nil)
 
 const denyEventEvery = time.Minute
 
-// 两段式 RLS 鉴权：先平台作用域仅按 Key ID 定位 tenant_id，再切租户作用域恒定时间比对哈希并核验全状态。
-// 鉴权失败统一返回 ErrVirtualKeyDenied；DB 或审计错误原样返回触发 503。
 func (s *ModelVirtualKeyAuthService) AuthenticateVirtualKey(ctx context.Context, token string) (gateway.ModelCaller, error) {
 	keyID, ok := auth.ParseVirtualKeyToken(token)
 	if !ok {
@@ -924,7 +915,6 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 	}
 	policy, err := domain.ParseSecurityPolicy(row.SecurityPolicy)
 	if err != nil {
-		// a corrupt stored policy is a server-side problem: the caller still gets the uniform denial
 		s.logger.ErrorContext(ctx, "parse tenant security policy for a model virtual key", "tenant_id", tenantID,
 			"virtual_key_id", keyID, "error", err)
 		return gateway.ModelCaller{}, gateway.ErrVirtualKeyDenied
@@ -942,7 +932,6 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 	}
 	if settings.AuditVirtualKeyRequests {
 		if err := s.auditRequest(ctx, row); err != nil {
-			// every request must be audited while the setting is on: an unaudited request is not served
 			return gateway.ModelCaller{}, err
 		}
 	}
@@ -958,7 +947,6 @@ func (s *ModelVirtualKeyAuthService) verify(ctx context.Context, tenantID, keyID
 	}, nil
 }
 
-// 审计仅含项目与绑定实例（不含令牌、哈希、正文与模型名）；写入失败返回错误以拒绝服务。
 func (s *ModelVirtualKeyAuthService) auditRequest(ctx context.Context, row sqlc.GetModelVirtualKeyAuthRow) error {
 	actor := audit.ActorUser
 	if ids.IsServiceAccount(row.UserID) {

@@ -195,8 +195,6 @@ type ScorerDef struct {
 	RubricDigest string        `yaml:"-"`
 }
 
-// ScorerAutoEnabled reports whether a scorer participates in automatic scoring per upstream scorer.schema.json
-// (`samplingRate` defaults to 100 when omitted; `0` disables automatic scoring) (R26 P2-06).
 func ScorerAutoEnabled(sc *ScorerDef) bool {
 	if sc == nil {
 		return false
@@ -207,7 +205,6 @@ func ScorerAutoEnabled(sc *ScorerDef) bool {
 	return *sc.SamplingRate > 0
 }
 
-// RequiredActiveScorerSlugs returns sorted slugs of all scorers enabled for automatic scoring (`samplingRate > 0`).
 func (f *LoadedFactory) RequiredActiveScorerSlugs() []string {
 	if f == nil {
 		return nil
@@ -290,7 +287,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		return nil, errors.New(".factory must be a real directory (not a symlink)")
 	}
 
-	// Reject any symlinks anywhere inside .factory/ (SPEC.md §2).
 	if err := ensureNoSymlinks(factoryDir); err != nil {
 		return nil, err
 	}
@@ -351,7 +347,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		errs = append(errs, sanitizeSpecDiagnostic(fmt.Sprintf(format, safeArgs...)))
 	}
 
-	// 1. Parse & validate factory.yaml (strict single YAML document, no duplicate keys).
 	factoryRaw, err := readRequiredRegular("factory.yaml")
 	if err != nil {
 		return nil, err
@@ -382,7 +377,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		addErr("factory.yaml: description rejected (matched secret pattern)")
 	}
 
-	// Repository invariants & x-opengent.
 	forgeSet := map[string]bool{}
 	for _, f := range manifest.CodeForges {
 		forgeSet[f] = true
@@ -445,7 +439,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		BlueprintAll: map[string]BlueprintStageInfo{},
 	}
 
-	// 2. Load optional runners and webhooks.
 	loadYAMLDir := func(sub string, schema *jsonschema.Schema, dst map[string]map[string]any) {
 		dir := filepath.Join(factoryDir, sub)
 		entries, rerr := os.ReadDir(dir)
@@ -480,7 +473,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 	loadYAMLDir("runners", schemas.runner, loaded.Runners)
 	loadYAMLDir("webhooks", schemas.webhook, loaded.Webhooks)
 
-	// Validate webhook security invariants (deliveryIdHeader must not be a credential header).
 	for whName, wh := range loaded.Webhooks {
 		if hdr, ok := wh["deliveryIdHeader"].(string); ok {
 			if isCredentialHeader(hdr) {
@@ -489,7 +481,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 	}
 
-	// 3. Load workers/<name>/worker.md (at least 1, exactly 1 foreman).
 	workersDir := filepath.Join(factoryDir, "workers")
 	workerEntries, err := os.ReadDir(workersDir)
 	if err != nil {
@@ -569,7 +560,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		foremanSlug = foremen[0]
 	}
 
-	// Validate workerDefaults / scorerDefaults runner refs.
 	if manifest.WorkerDefaults.Runner != nil && *manifest.WorkerDefaults.Runner != "" {
 		if _, ok := loaded.Runners[*manifest.WorkerDefaults.Runner]; !ok {
 			addErr("factory.yaml: workerDefaults.runner %q not found under runners/", *manifest.WorkerDefaults.Runner)
@@ -581,7 +571,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 	}
 
-	// Validate spawnableBy targets when no blueprint is defined.
 	if manifest.Blueprint == nil {
 		for slug, w := range loaded.Workers {
 			if w.SpawnableBy != nil {
@@ -594,7 +583,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 	}
 
-	// 4. Validate blueprint graph & prompt.file references.
 	if manifest.Blueprint != nil {
 		if foremanSlug != "" && manifest.Blueprint.Worker != foremanSlug {
 			addErr("factory.yaml: blueprint.worker %q must match foreman worker %q", manifest.Blueprint.Worker, foremanSlug)
@@ -605,7 +593,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		seenStages := map[string]bool{}
 		validateBlueprintScope(loaded, factoryDir, foremanSlug, manifest.Blueprint.Worker, manifest.Blueprint.Start, manifest.Blueprint.Stages, []string{manifest.Blueprint.Worker}, seenStages, true, addErr)
 
-		// OpenGent invariant: every declared stage must have at least one path to 'end' (prevents dead-end/trapped self-loops).
 		for _, stageName := range sortedKeys(loaded.BlueprintAll) {
 			if !canReachEndFrom(loaded.BlueprintAll, stageName) {
 				addErr("factory.yaml: stage %q cannot reach 'end' (dead-end or non-terminating loop)", stageName)
@@ -613,7 +600,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		}
 	}
 
-	// 5. Load & validate scorers/<slug>/scorer.md.
 	scorersDir := filepath.Join(factoryDir, "scorers")
 	if scorerEntries, serr := os.ReadDir(scorersDir); serr == nil {
 		seenNames := map[string]string{}
@@ -718,7 +704,6 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		addErr("scorers/: at least one scorer under scorers/ must have samplingRate > 0 for automatic scoring")
 	}
 
-	// 6. Load & validate automations/<name>/automation.md.
 	autoDir := filepath.Join(factoryDir, "automations")
 	seenScheduledTaskIDs := map[string]string{}
 	if autoEntries, aerr := os.ReadDir(autoDir); aerr == nil {
@@ -827,10 +812,8 @@ func LoadAndValidateFactory(repoRoot string) (*LoadedFactory, error) {
 		addErr("read automations/: %v", aerr)
 	}
 
-	// 7. Validate optional benchmarks/<suite>/suite.yaml and tasks/<task>.yaml.
 	validateBenchmarks(loaded, factoryDir, addErr)
 
-	// 8. Validate x-opengent cross-references (timezone, skillRoot, runbooks, owners, enabled lists).
 	if manifest.XOpengent != nil {
 		ext := manifest.XOpengent
 		if loc, tzErr := time.LoadLocation(ext.TimeZone); tzErr != nil {
@@ -1141,7 +1124,6 @@ func validateBlueprintScope(
 		loaded.BlueprintAll[name] = info
 	}
 
-	// Verify 'end' is reachable from start.
 	queue := make([]string, 0, len(startEdges))
 	visited := map[string]bool{}
 	for _, e := range startEdges {
@@ -1294,8 +1276,6 @@ func safeJoinContained(baseDir, rel string) (string, error) {
 	return cleaned, nil
 }
 
-// safeJoinContainedReal enforces lexical containment AND realpath symlink containment within realBaseDir.
-// When mustExist is true, it also rejects symlinks at the target itself and ensures EvalSymlinks stays inside realBaseDir.
 func safeJoinContainedReal(baseDir, realBaseDir, rel string, mustExist bool) (string, error) {
 	cleaned, err := safeJoinContained(baseDir, rel)
 	if err != nil {
@@ -1304,7 +1284,6 @@ func safeJoinContainedReal(baseDir, realBaseDir, rel string, mustExist bool) (st
 	info, lerr := os.Lstat(cleaned)
 	if lerr != nil {
 		if !mustExist && errors.Is(lerr, os.ErrNotExist) {
-			// Verify nearest existing ancestor does not symlink outside realBaseDir.
 			cur := filepath.Dir(cleaned)
 			for {
 				if _, aerr := os.Lstat(cur); aerr == nil {
@@ -1363,7 +1342,6 @@ func splitFrontmatter(raw []byte, label string) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("%s: missing opening '---' YAML frontmatter fence", label)
 	}
 	rest := text[len("---\n"):]
-	// Handle empty frontmatter block "---\n---".
 	if strings.HasPrefix(rest, "---\n") {
 		return []byte{}, rest[len("---\n"):], nil
 	}

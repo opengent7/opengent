@@ -13,18 +13,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// PUT 为整表替换（带 If-Match，412 重试）且后端异步重载；仅按 ManagedKeyHash 内存比对变更 Host 登记项，不记录或返回其余 Key。
-
 const APIKeysPath = "/v8/management/config/access/api-keys" //nolint:gosec // G101: an endpoint path, not a credential
 
 const etagAttempts = 3
 
-// 禁止将 access.api-keys 置空：CLIProxyAPI 列表为空时会关闭鉴权。
 var errEmptyKeyList = errors.New("refusing to write an empty access.api-keys list")
 
 var errETagDrift = errors.New("the CLIProxyAPI configuration kept changing (412)")
 
-// 404 视为空列表；所有元素须为字符串且须带强 ETag，否则按 upstream_http 拒绝写入。
 func apiKeys(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) ([]string, string, string, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: APIKeysPath, Header: connector.BearerHeader(t.Credential)})
 	var me *modelgateway.Error
@@ -94,7 +90,6 @@ func newClientKey() (string, error) {
 	return b.String(), nil
 }
 
-// 先由 Host 记录新 Key 摘要再写入 access.api-keys（412 重读重试），防止半途失败产生孤儿 Key。
 func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, name string, _ modelgateway.BackendTokenRef, record func(modelgateway.BackendTokenRef) error) (modelgateway.BackendTokenRef, modelgateway.Credential, error) {
 	key, err := newClientKey()
 	if err != nil {
