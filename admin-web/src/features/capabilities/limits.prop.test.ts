@@ -158,13 +158,10 @@ describe("capabilities limits property tests (F10)", () => {
       ),
       ([kind, val, secretId, nonEmptyPrefix]) => {
         const name = kind === "env" ? "TOKEN_A" : "X-Token-A";
-        // Both secret_id and value
         expect(valueRowsValid([{ name, secret_id: secretId, value: val }], kind)).toBe(false);
-        // Neither secret_id nor non-empty value
         expect(valueRowsValid([{ name }], kind)).toBe(false);
         expect(valueRowsValid([{ name, value: "" }], kind)).toBe(false);
         expect(valueRowsValid([{ name, secret_id: "", value: "" }], kind)).toBe(false);
-        // Prefix without secret_id (with or without literal value)
         expect(valueRowsValid([{ name, value: val, prefix: nonEmptyPrefix }], kind)).toBe(false);
         expect(valueRowsValid([{ name, prefix: nonEmptyPrefix }], kind)).toBe(false);
       },

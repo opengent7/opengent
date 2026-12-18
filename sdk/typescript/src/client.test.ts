@@ -202,7 +202,6 @@ describe("authentication", () => {
     expect(
       ((await calls[0]!.json()) as { refresh_token_delivery: string }).refresh_token_delivery,
     ).toBe("body");
-    // 两个并发请求同时 401，只刷新一次。
     await Promise.all([client.projects.list(), client.projects.list()]);
     expect(calls.filter((c) => c.url.endsWith("/auth/refresh"))).toHaveLength(1);
     expect(onTokens).toHaveBeenLastCalledWith({ accessToken: "a2", refreshToken: "r2" });
@@ -360,7 +359,6 @@ describe("idempotency follows the contract", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.headers.has("Idempotency-Key")).toBe(false);
 
-    // 显式提供的键不会让服务端不重放的接口变为可重试。
     await expect(
       client.me.createMyAPIToken({ body: token, headers: { "Idempotency-Key": "k" } }),
     ).rejects.toBeInstanceOf(OpenGentApiError);
@@ -439,7 +437,6 @@ describe("helpers", () => {
 const sse = (text: string) =>
   new ReadableStream<Uint8Array>({
     start(c) {
-      // 分块写入，验证跨块解析。
       const bytes = new TextEncoder().encode(text);
       for (let i = 0; i < bytes.length; i += 7) c.enqueue(bytes.slice(i, i + 7));
       c.close();
@@ -542,7 +539,6 @@ describe("events", () => {
       expect(first.done).toBe(false);
       expect(first.value).toMatchObject({ id: "9", type: "instance.updated" });
       expect(opens).toBe(1);
-      // Only the single active connection holds an abort listener; all 10 prior 429 retries cleaned up.
       expect(activeListeners).toBe(1);
       await iter.return?.();
       expect(activeListeners).toBe(0);
@@ -657,17 +653,14 @@ describe("events", () => {
         },
       });
       const nextPromise = iter.next();
-      // Attempt 1 (200 text/html) must NOT invoke onOpen and must wait 500ms before attempt 2.
       await vi.advanceTimersByTimeAsync(100);
       expect(n).toBe(1);
       expect(opens).toBe(0);
-      // After 500ms, attempt 2 (comment-only SSE EOF) invokes onOpen once and backs off 1000ms before attempt 3.
       await vi.advanceTimersByTimeAsync(450);
       expect(n).toBe(2);
       expect(opens).toBe(1);
       await vi.advanceTimersByTimeAsync(500);
       expect(n).toBe(2);
-      // After the 1000ms backoff, attempt 3 delivers event 10.
       await vi.advanceTimersByTimeAsync(600);
       const first = await nextPromise;
       expect(first.done).toBe(false);
@@ -732,13 +725,11 @@ describe("events", () => {
       const iter = streamEvents(client, { signal: ac.signal });
       const nextPromise = iter.next();
 
-      // Attempt 1 -> 500ms -> Attempt 2 -> 1000ms -> Attempt 3 (healthy heartbeat stream held for 1000ms).
       await vi.advanceTimersByTimeAsync(500);
       expect(attempt).toBe(2);
       await vi.advanceTimersByTimeAsync(1000);
       expect(attempt).toBe(3);
 
-      // Hold the healthy quiet stream for >= 500ms, then close it; delay must reset to 500ms (not 2000ms).
       await vi.advanceTimersByTimeAsync(1000);
       closeHealthy();
       await vi.advanceTimersByTimeAsync(500);
@@ -784,7 +775,6 @@ describe("events", () => {
     expect(got.id).toBe("ins_1");
     expect(seenTenants).toEqual(["tenant-a", "tenant-a", "tenant-a"]);
 
-    // Platform request started with no tenant must never inherit a later tenant switch on retry.
     activeTenant = undefined;
     let platformCalls = 0;
     const platformSeen: (string | null)[] = [];
@@ -841,7 +831,6 @@ describe("events", () => {
     const staleReq = client.instances.get({ path: { instance: "ins_1" } });
     await refreshReady;
 
-    // Sign out User A and sign in User B while User A's refresh is still in flight.
     client.session.accessToken = undefined;
     client.setTokens({ accessToken: "fresh-user-b", refreshToken: "ref-b" });
 
@@ -855,7 +844,6 @@ describe("events", () => {
 
   it("never replays PATCH /me across a session switch on 503, network error, or post-refresh 503", async () => {
     const sentAuths: (string | null)[] = [];
-    // Path 1: 503 then session switches to User B during retry backoff.
     const { fetch: fetch503 } = mockFetch(async (req) => {
       sentAuths.push(req.headers.get("Authorization"));
       if (sentAuths.length === 1) {
@@ -875,7 +863,6 @@ describe("events", () => {
     );
     expect(sentAuths).toEqual(["Bearer tok-a"]);
 
-    // Path 2: network error then session switches to User B.
     const netAuths: (string | null)[] = [];
     const { fetch: fetchNet } = mockFetch(async (req) => {
       netAuths.push(req.headers.get("Authorization"));
@@ -891,7 +878,6 @@ describe("events", () => {
     await expect(clientNet.me.update({ body: { name: "A" } })).rejects.toThrow("network down");
     expect(netAuths).toEqual(["Bearer tok-a"]);
 
-    // Path 3: 401 -> same-user refresh -> post-refresh 503 -> session switches to User B.
     const postAuths: (string | null)[] = [];
     let attempt = 0;
     const { fetch: fetchPost } = mockFetch(async (req) => {
@@ -932,7 +918,6 @@ describe("events", () => {
     const { fetch } = mockFetch(async (req) => {
       const url = new URL(req.url);
       if (url.pathname.endsWith("/auth/refresh")) {
-        // Another tab switched the shared HttpOnly refresh cookie to usr_b.
         return json(200, { access_token: fakeJwt("usr_b") });
       }
       patchAuths.push(req.headers.get("Authorization"));
@@ -954,7 +939,6 @@ describe("events", () => {
     expect(client.session.accessToken).toBeUndefined();
     expect(expired).toHaveBeenCalledTimes(1);
 
-    // Setting a new accessToken without a refreshToken must clear any prior body refreshToken.
     const c2 = createClient({
       baseUrl: "https://og.test",
       accessToken: fakeJwt("usr_a"),
@@ -964,7 +948,6 @@ describe("events", () => {
     c2.setTokens({ accessToken: fakeJwt("usr_b") });
     expect(c2.session.refreshToken).toBeUndefined();
 
-    // Explicit per-request Authorization must never auto-refresh or replay under another account.
     let explicitRefreshCalls = 0;
     const explicitPatchAuths: (string | null)[] = [];
     const { fetch: explicitFetch } = mockFetch(async (req) => {
@@ -990,7 +973,6 @@ describe("events", () => {
     expect(explicitRefreshCalls).toBe(0);
     expect(explicitPatchAuths).toEqual([`Bearer ${fakeJwt("usr_a")}`]);
 
-    // 401 on public/auth endpoints (contract paths) must never trigger /auth/refresh or onSessionExpired.
     const loginExpired = vi.fn();
     let loginRefreshCalls = 0;
     const { fetch: loginFetch } = mockFetch(async (req) => {
@@ -1032,8 +1014,6 @@ describe("events", () => {
     expect(loginRefreshCalls).toBe(0);
     expect(loginExpired).not.toHaveBeenCalled();
 
-    // Public client.login() AND generated client.auth.login() both abort in-flight SDK auto-refresh
-    // and serialize strictly behind it on the wire (guaranteeing Set-Cookie B lands last).
     const wireOrder: string[] = [];
     let refreshSignal: AbortSignal | undefined;
     let resolveAutoRefresh!: () => void;
@@ -1043,13 +1023,11 @@ describe("events", () => {
     });
     const { fetch: serialFetch } = mockFetch(async (req) => {
       const url = new URL(req.url);
-      // Internal lock header must never leak onto the wire.
       expect(req.headers.has("X-OpenGent-Internal-Cookie-Lock")).toBe(false);
       if (url.pathname.endsWith("/auth/refresh")) {
         wireOrder.push("start:auto-refresh");
         refreshSignal = req.signal;
         autoRefreshStarted();
-        // Intentionally wait for manual release even after abort to assert strict FIFO wire ordering.
         await new Promise<void>((r) => {
           resolveAutoRefresh = r;
         });
@@ -1072,7 +1050,6 @@ describe("events", () => {
     const staleCall = c5.instances.get({ path: { instance: "ins_1" } });
     await autoRefreshReady;
 
-    // Calling public client.login() directly (NOT manual runCookieAuth) aborts auto-refresh and waits FIFO.
     const loginB = c5.login("b@acme.test", "secret-b");
     expect(refreshSignal?.aborted).toBe(true);
     await Promise.resolve();
@@ -1089,7 +1066,6 @@ describe("events", () => {
     ]);
     expect(c5.session.accessToken).toBe(fakeJwt("usr_b"));
 
-    // Generated client.auth.login() called directly also aborts in-flight SDK auto-refresh and waits FIFO.
     const wireOrder2: string[] = [];
     let refreshSignal2: AbortSignal | undefined;
     let resolveAutoRefresh2!: () => void;
@@ -1142,7 +1118,6 @@ describe("events", () => {
       "start:auth-login-b",
       "end:auth-login-b",
     ]);
-    // Direct unmanaged auth.login 200 clears stale account A token so memory never lags behind cookie B.
     expect(c6.session.accessToken).toBeUndefined();
   });
 
@@ -1297,7 +1272,6 @@ describe("events", () => {
       fetch,
     });
 
-    // 1. Throwing randomUUID rejects the first login without deadlocking subsequent logins.
     const spy = vi.spyOn(globalThis.crypto, "randomUUID").mockImplementationOnce(() => {
       throw new Error("randomUUID boom");
     });
@@ -1312,7 +1286,6 @@ describe("events", () => {
       spy.mockRestore();
     }
 
-    // 2. Missing randomUUID (e.g. non-secure HTTP browser context) falls back cleanly.
     const desc = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
     Object.defineProperty(globalThis.crypto, "randomUUID", {
       value: undefined,
@@ -1343,8 +1316,6 @@ describe("events", () => {
     const tokA = fakeJwt("usr_a");
     const tokB = fakeJwt("usr_b");
 
-    // 1. Existing A + login(B) returns 200 headers (committing cookie B) then body read throws TypeError + login(C) returns 401.
-    //    Memory must NOT retain A, and a subsequent tokenless PATCH /me must NOT auto-refresh into B.
     let refreshCalls = 0;
     const seenMeAuths: (string | null)[] = [];
     let resolveLoginB!: () => void;
@@ -1361,7 +1332,6 @@ describe("events", () => {
           await new Promise<void>((r) => {
             resolveLoginB = r;
           });
-          // Simulate browser committing 200 Set-Cookie headers before body stream fails.
           const brokenRes = new Response(
             new ReadableStream({
               start(controller) {
@@ -1399,13 +1369,11 @@ describe("events", () => {
     await expect(pC).rejects.toMatchObject({ status: 401 });
     expect(c1.session.accessToken).toBeUndefined();
 
-    // Tokenless PATCH /me under credentials:"include" must fail 401 without auto-refreshing cookie B.
     await expect(c1.me.update({ body: { name: "Hijack" } })).rejects.toMatchObject({ status: 401 });
     expect(seenMeAuths).toEqual([null]);
     expect(refreshCalls).toBe(0);
     expect(c1.session.accessToken).toBeUndefined();
 
-    // 2. Queued login(B) succeeds (sets B) + login(C) gets 200 headers then body read throws -> clears B before body read.
     let resolveLoginB2!: () => void;
     let loginB2Started!: () => void;
     const loginB2Ready = new Promise<void>((r) => {
@@ -1443,7 +1411,6 @@ describe("events", () => {
     await expect(pC2).rejects.toThrow(TypeError);
     expect(c2.session.accessToken).toBeUndefined();
 
-    // 3. Raw GET OIDC callback landing on 500 or network error after 302 clears A and executes ONLY ONCE (no 3x retry).
     let callbackAttempts = 0;
     const { fetch: fetch3 } = mockFetch(async () => {
       callbackAttempts += 1;
@@ -1473,7 +1440,6 @@ describe("events", () => {
     expect(c3.session.accessToken).toBeUndefined();
     expect(callbackAttempts).toBe(2);
 
-    // 4. Direct auth.logout() clears stale token A upfront even if lock nonce generation throws inside runCookieAuth.
     const { fetch: fetch4 } = mockFetch(() => new Response(null, { status: 204 }));
     const c4 = createClient({
       baseUrl: "https://og.test",
@@ -1487,14 +1453,11 @@ describe("events", () => {
     try {
       await expect(c4.auth.logout({ body: {} })).rejects.toThrow("lock boom");
       expect(c4.session.accessToken).toBeUndefined();
-      // Queue must still be usable afterwards.
       await expect(c4.auth.logout({ body: {} })).resolves.toBeUndefined();
     } finally {
       spy.mockRestore();
     }
 
-    // 5. Combined counterexample: login(B) in flight -> queued auth.logout() / OIDC callback / OIDC authorize
-    //    -> login(B) succeeds -> queued op's lock nonce throws -> token B MUST be cleared BEFORE nonce generation.
     for (const kind of ["logout", "oidc-callback", "oidc-authorize"] as const) {
       let resolveB!: () => void;
       let bStarted!: () => void;
@@ -1583,7 +1546,6 @@ describe("events", () => {
     const tokA1 = makeJwt("usr_1", "ses_A");
     const tokA2SameUserNewSid = makeJwt("usr_1", "ses_B");
 
-    // 1. 409 SESSION_CHANGED aborts replay and triggers onSessionChanged
     const refreshBodies: unknown[] = [];
     let writeCount = 0;
     const lockCalls: string[] = [];
@@ -1619,7 +1581,6 @@ describe("events", () => {
     expect(onSessionChanged).toHaveBeenCalledOnce();
     expect(c1.session.accessToken).toBeUndefined();
 
-    // 2. Refresh returning same sub but different sid aborts replay and triggers onSessionChanged
     let writeCount2 = 0;
     const onSessionChanged2 = vi.fn();
     const { fetch: fetchSidDrift } = mockFetch(async (req) => {
@@ -1691,7 +1652,6 @@ describe("events", () => {
       fetch,
     });
     const logoutPromise = client.auth.logout({ body: {} });
-    // Memory token is cleared synchronously before the request finishes.
     expect(client.session.accessToken).toBeUndefined();
     await logoutPromise;
     expect(seenAuthHeaders).toEqual([

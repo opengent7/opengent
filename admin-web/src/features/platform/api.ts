@@ -69,7 +69,6 @@ export const tenantPageQuery = (
     placeholderData: keepPreviousData,
   });
 
-/** 只读聚合接口，不触发跨租户列表审计。 */
 export const platformOverviewQuery = (tz: string, days: PlatformTrendDays = 7) =>
   queryOptions({
     queryKey: platformKeys.overview(tz, days),
@@ -304,7 +303,6 @@ export const agentResolutionPreviewQuery = (agent: string, range?: string) =>
     placeholderData: keepPreviousData,
   });
 
-/** tar.gz 经底层 openapi-fetch 以 application/gzip 原样发送（SDK 方法仅发 JSON）。 */
 export async function uploadAgentArtifact(
   agent: string,
   version: string,

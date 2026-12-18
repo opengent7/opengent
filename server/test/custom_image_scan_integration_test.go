@@ -333,14 +333,17 @@ func TestCustomImageScanVerifyPublish(t *testing.T) {
 		t.Fatalf("second build of a verified revision: %v", r.body)
 	}
 
-	// 平台超管（非租户成员）触发项目自定义镜像构建且未显式配置 verification.owner_id 时，应自动回退到项目内活跃成员完成在线验证，且验证实例 purged 后可直接删除镜像。
 	superImgRes := c.do(http.MethodPost, "/custom-images", map[string]any{
 		"key": "proj-super", "name": "Proj Super", "project_id": w.p2,
 		"spec": map[string]any{"version": 1, "apt": []string{"git"}},
 	}, bearer(w.super), hA)
 	expect(t, superImgRes, http.StatusCreated, "")
 	superImg := superImgRes.str("id")
-	expect(t, c.do(http.MethodPost, "/custom-images/"+superImg+"/revisions/1:approve", nil, bearer(w.adminA), hA), http.StatusOK, "")
+	superRev := c.do(http.MethodGet, "/custom-images/"+superImg+"/revisions/1", nil, bearer(w.adminA), hA)
+	expect(t, superRev, http.StatusOK, "")
+	if superRev.str("approval_status") != domain.ApprovalApproved {
+		expect(t, c.do(http.MethodPost, "/custom-images/"+superImg+"/revisions/1:approve", nil, bearer(w.adminA), hA), http.StatusOK, "")
+	}
 	node.rt.selfcheckFails.Store(false)
 	superBuildID := c.do(http.MethodPost, "/custom-images/"+superImg+":build", nil, bearer(w.super), hA).str("id")
 	superBuild := waitBuild(superBuildID, domain.BuildVerifying, domain.BuildSucceeded, domain.BuildRejected, domain.BuildFailed)

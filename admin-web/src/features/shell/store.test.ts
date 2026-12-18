@@ -62,7 +62,6 @@ describe("useShellStore navigation history", () => {
   });
 
   it("persists paths scoped by userId, strips sensitive params, isolates user switches, and clears on clearNavigationHistory", () => {
-    // Before activeUserId is established, do not write to unscoped sessionStorage keys.
     useShellStore.getState().setLastConsolePath("/t/acme/users?token=prelogin#access_token=abc");
     expect(storage.size).toBe(0);
     expect(useShellStore.getState().lastConsolePath).toBe("/t/acme/users");
@@ -79,7 +78,6 @@ describe("useShellStore navigation history", () => {
       "/platform/tenants?status=suspended",
     );
 
-    // Switching to another user must not expose usr_a's paths.
     useShellStore.getState().setActiveUserId("usr_b");
     expect(useShellStore.getState().lastConsolePath).toBeNull();
     expect(useShellStore.getState().lastPlatformPath).toBeNull();
@@ -94,7 +92,6 @@ describe("useShellStore navigation history", () => {
   it("preserves valid instance state filters while stripping OAuth state and og_ticket", () => {
     useShellStore.getState().setActiveUserId("usr_a");
 
-    // Plain and TanStack-serialized valid instance state filters are preserved on instance/project routes.
     useShellStore
       .getState()
       .recordListSearch("/t/acme/instances", "?state=running&og_ticket=tkt_secret&q=bob");
@@ -110,7 +107,6 @@ describe("useShellStore navigation history", () => {
       `/t/acme/projects/prj_1?state=${encodedStates}`,
     );
 
-    // Arbitrary OAuth state values are stripped even on instance routes, and on all other routes.
     useShellStore.getState().recordListSearch("/t/acme/instances", "?state=csrf_nonce_12345&q=dev");
     expect(useShellStore.getState().listSearchByPath["/t/acme/instances"]).toBe("?q=dev");
 

@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 编入尝试序号，NodeService 仅接受当前发送的结果。
 func nodeOpID(op sqlc.Operation, attempt int32) string { return fmt.Sprintf("%s.%d", op.ID, attempt) }
 
 var errSendOperationAborted = errors.New("operation aborted before dispatch")
@@ -45,7 +44,6 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 	)
 	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		trackedHolder = false
-		// BeginOperationCommand 触发器会更新 agent_instances，须先锁实例行防 AB/BA 死锁。
 		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
 			TenantID: op.TenantID, ID: inst.ID,
 		}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
@@ -116,7 +114,6 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 			"node_id", inst.NodeID.String, "error", err)
 		if trackedHolder {
 			if errors.Is(err, provider.ErrStopNotDispatched) || errors.Is(err, provider.ErrStaleStop) {
-				// 投递前明确拒收（无副作用），仅精确清除当前 attempt 的未决标记。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, updated.Attempts); cerr != nil {
 					return next{}, cerr
 				}
@@ -148,7 +145,6 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 				}
 				return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
 			}
-			// 不确定同步错误保留 await_stop 与 unacked_stop_attempt，防丢弃迟到回报或提前开门闸。
 			return waitFor(c.o.PollInterval), nil
 		}
 		return c.retryOrFail(ctx, updated, inst, sendPhase, ReasonNodeUnavailable, "the node is not connected")
@@ -177,7 +173,6 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
 	allowCreateData := op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
 	if !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
-		// 仅从未下发且无快照/沙箱的新实例（含 OpCreate 未派发 Ensure 即停机后首次 :start）允许 AllowCreateData，防丢数据后建空沙箱冒充原实例。
 		var ensured bool
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error
@@ -200,7 +195,6 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		}
 		allowCreateData = true
 	}
-	// 仅正常启动应用待生效版本，快照临时启动不换版本。
 	if sendPhase == phaseEnsure && (inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0) {
 		var res PendingResult
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -228,7 +222,6 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 	if err != nil {
 		return next{}, err
 	}
-	// 须在 BeginOperationCommand 前准备凭据，失败时不递增 attempts 以保留首次建卷资格。
 	p := c.providerFor(ctx, inst)
 	prepCtx, prepCancel := context.WithTimeout(ctx, 10*time.Second)
 	env, registryAuth, agentPackages, packageOpts, prepErr := c.prepareEnsure(prepCtx, p, inst)
@@ -331,7 +324,6 @@ func (c *Controller) sendStop(ctx context.Context, op sqlc.Operation, inst sqlc.
 	if !c.placed(ctx, inst) {
 		return c.stopped(ctx, op, inst)
 	}
-	// 撤回未配置的调度超时 Pod 或已知未运行实例时保留吊销标记待下次启动清理，直接停机释放资源。
 	if inst.SessionRevokeVersion > 0 && effectiveWithdrawReason(op, inst) == "" {
 		if runtimeKnownInactive(inst.ActualState) {
 			return c.sendStopCommand(ctx, op, inst, phaseStopWithPendingRevoke, phaseAwaitStopPendingRevoke)
@@ -405,7 +397,6 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 			expectedRunID = expectedNodeRunOpID(op, inst)
 		}
 	} else {
-		// 普通停机跳过云沙箱 CurrentRunID，节点目标直接以 last_ensure_op_id 做围栏。
 		expectedRunID = expectedNodeRunOpID(op, inst)
 	}
 	if requireDurableStopAck && inst.NodeID.Valid && expectedRunID == "" {
@@ -471,7 +462,6 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		if nodeErrorCode(op.NodeError) == provider.CodeImagePrepareFailed {
 			return c.retryOrFail(ctx, op, inst, retryPhase, ReasonImagePrepareFailed, op.NodeError)
 		}
-		// 无撤回确认证明时转入持久停止撤回，绝不重发 Ensure。
 		if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
 			if clean, ok := provider.UnschedulableWithdrawn(op.NodeError); ok {
 				return c.fail(ctx, op, inst, ReasonNoCapacity, clean)
@@ -484,7 +474,6 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 			code := nodeErrorCode(op.NodeError)
 			isDefinitiveRejection := code == provider.CodeStopNotDispatched || code == provider.CodeStaleStop || code == "ATTEMPT_SUPERSEDED"
 			if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" && isDefinitiveRejection {
-				// 仅清除当前 attempt 标记，绝不抹去更早尝试的未决状态。
 				if cerr := c.clearUnackedAutoStopAttempt(ctx, op.TenantID, op.ID, op.Attempts); cerr != nil {
 					return next{}, cerr
 				}
@@ -505,8 +494,6 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 	}
 	if retryPhase == phaseEnsure || retryPhase == phaseSnapshotEnsure {
 		expectedAttempt := nodeOpID(op, op.Attempts)
-		// OperationResult 丢失时按节点对账标签收尾或转持久撤回；
-		// 旧版无标签状态保留 WaitingUnschedulable，绝不清空等待依据。
 		if attemptID, ok := provider.UnschedulableAttemptWithdrawn(inst.ActualDetail); ok && attemptID == expectedAttempt {
 			why := op.WaitingMessage
 			if why == "" {
@@ -588,8 +575,6 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				return next{}, fmt.Errorf("load capability drain holder on stop timeout %s: %w", op.ID, err)
 			}
 			if hasHolder && holderRow.UnackedStopAttempt > 0 {
-				// 未决异步 Stop 超时：只读确认已停即收敛；非代次隔离执行端绝不叠加第二笔 Stop/Ensure；
-				// 代次隔离且空闲时分配新 AttemptID 补发（保留原 unacked_stop_attempt），其余留 await_stop 不开门闸。
 				stopped, known, inspErr := c.providerConfirmStopped(ctx, inst)
 				if inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "unacknowledged stop reconciled via provider inspection: instance confirmed stopped",
@@ -647,7 +632,6 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							advanced   bool
 						)
 						if terr := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-							// 按 agent_instances → operations 锁序加锁，避免与 CancelOperation/Act 死锁。
 							if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{
 								TenantID: op.TenantID, ID: inst.ID,
 							}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
@@ -676,7 +660,6 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							return next{}, fmt.Errorf("advance await stop attempt for %s: %w", op.ID, terr)
 						}
 						if !advanced {
-							// 探测期间状态已变化，不补发重复 Stop。
 							return proceed, nil
 						}
 						attemptID := nodeOpID(op, newAttempt)
@@ -737,28 +720,24 @@ func stopAttemptMatchesOp(attemptID string, op sqlc.Operation) bool {
 		return false
 	}
 	if op.EnsureDispatched {
-		// 本操作已派发过 Ensure（如 Stop .1 → Ensure .2 → Stop .3），禁止匹配 Ensure 之前的旧 Stop 标签。
 		return int32(n) == op.Attempts
 	}
 	return int32(n) <= op.Attempts
 }
 
 func expectedNodeRunOpID(op sqlc.Operation, inst sqlc.AgentInstance) string {
-	// 仅节点/K8s 目标按 op_* 校验容器代次；云沙箱使用平台原生 RunID，不可传 op_*。
 	if !inst.NodeID.Valid {
 		return ""
 	}
 	if op.EnsureDispatched {
 		return op.ID
 	}
-	// 仅绑定实际派发过 Ensure 的 last_ensure_op_id，不读快照重配也会推进的 runtime_run_op_id。
 	if inst.LastEnsureOpID.Valid && inst.LastEnsureOpID.String != "" {
 		return inst.LastEnsureOpID.String
 	}
 	return ""
 }
 
-// 已有未决 Stop 时继续等待不释放门闸；未派发过则耗尽重试后安全延期并释放门闸。
 func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, reason string) (next, error) {
 	if op.Type == OpRestart && op.ActorType == "system" {
 		unacked, err := c.hasUnackedAutoStop(ctx, op, inst)
@@ -815,7 +794,6 @@ func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sq
 	return c.retryOrFail(ctx, op, inst, sendPhase, ReasonNodeUnavailable, reason)
 }
 
-// 严格短于 stopTimeout，确保迟到 /pause 在超时恢复或 Ensure 前被取消。
 func stopDispatchBudget(stopTimeout time.Duration) time.Duration {
 	if stopTimeout <= 0 {
 		return 0
@@ -827,7 +805,6 @@ func stopDispatchBudget(stopTimeout time.Duration) time.Duration {
 	return max(stopTimeout-margin, time.Millisecond)
 }
 
-// purge、撤回中停止及有未决 Stop 的自动能力重启永不放弃。
 func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, retryPhase, code, msg string) (next, error) {
 	mustConfirmStop := (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) && effectiveWithdrawReason(op, inst) != ""
 	if !mustConfirmStop && (retryPhase == phaseStop || retryPhase == phaseStopWithPendingRevoke) {

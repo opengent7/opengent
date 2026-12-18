@@ -259,7 +259,6 @@ export function ExternalConnectorEditor({
     },
   });
 
-  // 首次异步拉回插件列表时，若用户尚未手动改选插件，自动默认切到第一个已启用的外部插件。
   useEffect(() => {
     if (editing || initialPluginKey || !firstEnabledExternal) return;
     if (!form.formState.dirtyFields.plugin_key) {

@@ -186,7 +186,6 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
     !items.some((ch) => ch.id === deliveryChannelFilter)
       ? "__all__"
       : deliveryChannelFilter;
-  // 按通道筛选走服务端 channel_id 参数：接口按 limit 截断，客户端二次过滤会漏掉安静通道的记录。
   const deliveries = useQuery(
     alertDeliveriesQuery(
       tenant,

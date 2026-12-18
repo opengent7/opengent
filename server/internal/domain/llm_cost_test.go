@@ -106,19 +106,15 @@ func TestEstimateLLMCost(t *testing.T) {
 	if _, err := EstimateLLMCost(&ModelPrice{Currency: "USD", InputPerMTok: "x", OutputPerMTok: "1"}, LLMUsageComplete, LLMTokens{Input: 1}); !errors.Is(err, ErrInvalidPrice) {
 		t.Fatalf("corrupt price: %v", err)
 	}
-	// 1h cache write pricing: splits CacheWrite into 5m (CacheWrite - CacheWrite1h) and 1h (CacheWrite1h).
 	sonnet1h := &ModelPrice{Currency: "USD", InputPerMTok: "3", OutputPerMTok: "15", CacheReadPerMTok: "0.3", CacheWritePerMTok: "3.75", CacheWrite1hPerMTok: "6"}
 	got1h, err := EstimateLLMCost(sonnet1h, LLMUsageComplete, LLMTokens{CacheWrite: 1_000_000, CacheWrite1h: 250_000})
-	// 750k * 3.75/1M + 250k * 6/1M = 2.8125 + 1.5 = 4.3125
 	if err != nil || got1h.Amount != "4.3125" {
 		t.Fatalf("1h tier split = %+v, err=%v; want 4.3125", got1h, err)
 	}
-	// When CacheWrite1hPerMTok is omitted, 1h tokens fall back to CacheWritePerMTok instead of flipping unpriced.
 	gotFallback, err := EstimateLLMCost(sonnet, LLMUsageComplete, LLMTokens{CacheWrite: 1_000_000, CacheWrite1h: 250_000})
 	if err != nil || gotFallback.Amount != "3.75" {
 		t.Fatalf("1h fallback = %+v, err=%v; want 3.75", gotFallback, err)
 	}
-	// When an upstream/plugin reports CacheWrite1h > CacheWrite, clamp to CacheWrite so the billing row is never dropped.
 	gotClamped, err := EstimateLLMCost(sonnet1h, LLMUsageComplete, LLMTokens{CacheWrite: 1_000_000, CacheWrite1h: 1_500_000})
 	if err != nil || gotClamped.Amount != "6" {
 		t.Fatalf("clamped 1h cost = %+v, err=%v; want 6", gotClamped, err)

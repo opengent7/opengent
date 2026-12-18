@@ -30,8 +30,7 @@ var (
 	ErrBodyTooLarge = errors.New("request body exceeds gateway limit")
 	ErrBodyTimeout  = errors.New("request body read timed out")
 	ErrBodyEncoding = errors.New("unsupported Content-Encoding; send the body as identity, gzip or zstd")
-	// 固定哨兵错误，避免回显底层读取/解码错误中的请求内容。
-	ErrBodyRead = errors.New("could not read request body")
+	ErrBodyRead     = errors.New("could not read request body")
 )
 
 type Limits struct {
@@ -49,7 +48,6 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// Renews socket deadline on wire bytes only so decompressed output cannot keep a stalled socket alive.
 type idleBody struct {
 	io.ReadCloser
 	controller *http.ResponseController
@@ -96,14 +94,12 @@ func (p *pooledZstdReader) Close() error {
 	dec := p.dec
 	p.dec = nil
 	if dec != nil {
-		// Detach request body reference before returning decoder to the pool.
 		_ = dec.Reset(nil)
 		zstdDecoderPool.Put(dec)
 	}
 	return nil
 }
 
-// Stateless io.Reader + io.ByteReader used to detach gzip.Reader from r.Body without allocating a bufio.Reader.
 type emptyFlateReader struct{}
 
 func (emptyFlateReader) Read([]byte) (int, error) { return 0, io.EOF }
@@ -145,7 +141,6 @@ func (p *pooledGzipReader) Close() error {
 	return err
 }
 
-// Decodes zstd (Codex) / gzip and strips Content-Encoding so downstream never double-decodes or forwards it.
 func decodedBody(r *http.Request) (io.ReadCloser, bool, error) {
 	rd := io.NopCloser(r.Body)
 	compressed := false
@@ -172,7 +167,6 @@ func decodedBody(r *http.Request) (io.ReadCloser, bool, error) {
 		if pooled, ok := gzipReaderPool.Get().(*pooledGzipState); ok && pooled != nil {
 			pooled.br.Reset(r.Body)
 			if err := pooled.gr.Reset(pooled.br); err != nil {
-				// Detach r.Body and recycle the bufio+gzip pair cleanly; caller classifies timeouts.
 				pooled.br.Reset(emptyFlateReader{})
 				_ = pooled.gr.Reset(emptyFlateReader{})
 				gzipReaderPool.Put(pooled)
@@ -183,7 +177,6 @@ func decodedBody(r *http.Request) (io.ReadCloser, bool, error) {
 			br := bufio.NewReader(r.Body)
 			g, err := gzip.NewReader(br)
 			if err != nil {
-				// Caller classifies timeouts before replacing decoder errors with ErrBodyRead.
 				return nil, false, err
 			}
 			st = &pooledGzipState{gr: g, br: br}
@@ -245,7 +238,7 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 	limits = limits.withDefaults()
 	controller := http.NewResponseController(w)
 	reject := func(status int, err error) ([]byte, int, error) {
-		// Do not let net/http drain a rejected body from a stalled client.
+		// external: Prevent Go net/http from draining a rejected request body from a stalled client.
 		w.Header().Set("Connection", "close")
 		_ = controller.SetReadDeadline(time.Now())
 		if r.Body != nil {
@@ -291,7 +284,6 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 			sizeHint = r.ContentLength + 1
 		}
 	}
-	// Limit decoded bytes as well, clamping initial capacity to maxInitialReadCap.
 	body, err := readAllLimited(rd, limits.Body, sizeHint)
 	if int64(len(body)) > limits.Body {
 		return reject(http.StatusRequestEntityTooLarge, ErrBodyTooLarge)
@@ -302,7 +294,7 @@ func ReadRequestBody(w http.ResponseWriter, r *http.Request, limits Limits) ([]b
 	return textBody(r.Header, body), 0, nil
 }
 
-// Replaces invalid UTF-8 and lone UTF-16 surrogates with U+FFFD so strict upstreams do not reject tool-result file fragments; valid bodies return without copying.
+// external: Strict upstreams reject invalid UTF-8 and lone UTF-16 surrogates inside tool-result file fragments.
 func textBody(h http.Header, body []byte) []byte {
 	if !jsonBody(h, body) || !needsText(body) {
 		return body

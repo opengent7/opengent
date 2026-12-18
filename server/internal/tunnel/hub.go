@@ -34,14 +34,12 @@ var ErrNodeOffline = errors.New("node is not connected")
 
 var ErrNotPermitted = errors.New("not permitted on an instance tunnel")
 
-// NodeHandler 返回后立即终止会话并拒绝后续重连。
 var ErrNodeRemoved = errors.New("node has been removed")
 
 var ErrDurableStopAckRequired = errors.New("node session does not advertise durable_stop_ack")
 
 type sessionConnectedAtKey struct{}
 
-// 绑定会话连接时间，供 NodeInfo 校验连接代次。
 func WithSessionConnectedAt(ctx context.Context, connectedAt time.Time) context.Context {
 	if connectedAt.IsZero() {
 		return ctx
@@ -61,24 +59,19 @@ const (
 )
 
 type NodeHandler interface {
-	// 返回错误则拒绝连接；connectedAt 在会话结束时原样回传 NodeDisconnected 识别重连。
 	NodeConnected(ctx context.Context, nodeID string, serial string, hello *tunnelv1.Hello) (connectedAt time.Time, err error)
-	// 仅返回 ErrNodeRemoved 时结束会话，其他错误（如 DB 暂不可用）只记录不断流。
 	NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error
 	NodeDisconnected(ctx context.Context, nodeID string, connectedAt time.Time)
 }
 
-// 实例以单实例虚拟节点（会话键为实例 ID）连入；Hub 保证仅投递本实例事件。
 type InstanceHandler interface {
 	InstanceConnected(ctx context.Context, instanceID, serial string) error
 	InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error
 	InstanceDisconnected(ctx context.Context, instanceID string)
-	// 签发前校验 oldSerial 仍为当前证书并以 newSerial 原子取代。
 	InstanceCertificateRenewed(ctx context.Context, instanceID, oldSerial, newSerial string) error
 }
 
 type InstanceEgress interface {
-	// Hub 拦截发往实例的 EgressPolicy 交由本方法，不转发给实例。
 	SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error
 	Forget(instanceID string)
 	Serve(ctx context.Context, instanceID, mode string, port uint16, conn net.Conn)
@@ -141,7 +134,7 @@ type session struct {
 type pendingStream struct {
 	nodeID string
 	ready  chan openResult
-	done   chan struct{} // 建立请求结束后关闭；已交付的连接不受影响。
+	done   chan struct{}
 }
 
 type openResult struct {
@@ -167,7 +160,6 @@ func NewHub(cfg HubConfig) *Hub {
 	}
 }
 
-// 须在开始服务前调用。
 func (h *Hub) SetEgress(e InstanceEgress) { h.cfg.Egress = e }
 
 func (h *Hub) Register(s *grpc.Server) { tunnelv1.RegisterTunnelServiceServer(s, h) }
@@ -201,10 +193,8 @@ func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg 
 		requireSyncAck = true
 	}
 	if s.instance && msg.GetEgressPolicy() != nil && h.cfg.Egress != nil {
-		// 规则在 Gateway 侧执行，实例不应看到策略内容。
 		return h.cfg.Egress.SetPolicy(nodeID, msg.GetEgressPolicy())
 	}
-	// select 多分支就绪会随机选择：须先检查 done，防向已结束会话的未满队列写入并返回 nil。
 	select {
 	case <-s.done:
 		return fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
@@ -224,7 +214,6 @@ func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg 
 	if !requireSyncAck {
 		return nil
 	}
-	// 受保护 Stop 须同步等写流协程在最终写入点复核 durable_stop_ack 并完成 Send，防入队后降级静默丢弃。
 	select {
 	case err := <-q.done:
 		return err
@@ -240,12 +229,10 @@ func (h *Hub) sendToSession(ctx context.Context, nodeID string, s *session, msg 
 	}
 }
 
-// 实例主动隧道仅承载数据流与出站策略，生命周期由沙箱平台 API 执行。
 func instanceControl(msg *tunnelv1.ControlMessage) bool {
 	return msg.GetOpenStream() != nil || msg.GetEgressPolicy() != nil
 }
 
-// 调用方负责关闭连接；实例主动隧道仅限打开本实例的流。
 func (h *Hub) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
 	h.mu.Lock()
 	s, ok := h.sessions[nodeID]
@@ -315,7 +302,6 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
 	h.mu.Lock()
 	if old, ok := h.sessions[nodeID]; ok {
-		// 同节点重连时旧连接可能尚未察觉断开，以新连接为准。
 		old.cancel()
 	}
 	h.sessions[nodeID] = s
@@ -329,7 +315,6 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	)
 	defer func() {
 		close(s.done)
-		// 写流循环退出后排空未触碰 Send 的同步请求并回报离线拒绝，防调用方永久阻塞。
 		for {
 			select {
 			case pending := <-s.send:
@@ -347,9 +332,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			delete(h.sessions, nodeID)
 		}
 		h.mu.Unlock()
-		cancel() // defer LIFO：须先取消归属续期并删记录，不能等外层 cancel
+		cancel()
 		<-ownerDone
-		// 与 recv 协程共享 msgMu 关闭准入，确保所有已准入的 ev.message 完成后再回调 disconnected，且绝不会与 Wait 竞态 Add。
 		msgMu.Lock()
 		msgClosed = true
 		msgMu.Unlock()
@@ -358,7 +342,6 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 			h.cfg.Egress.Forget(nodeID)
 		}
 		if replaced {
-			// 新会话已登记，此时记断开会把在线节点误标为离线。
 			log.Info("node session replaced")
 			return
 		}
@@ -468,7 +451,6 @@ func (h *Hub) events(instance bool) (sessionEvents, error) {
 	}, nil
 }
 
-// 仅允许实例主动隧道上报本实例的心跳、状态与出站拦截（证书仅限本实例）。
 func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.AgentMessage_Heartbeat:
@@ -486,7 +468,6 @@ func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 		}
 		return nil
 	case *tunnelv1.AgentMessage_OpenStreamRejected:
-		// failPendingStream 会按 p.nodeID == nodeID 校验归属，实例只能拒绝自己的挂起流。
 		return nil
 	case *tunnelv1.AgentMessage_Reconcile:
 		for _, st := range m.Reconcile.GetInstances() {
@@ -499,7 +480,6 @@ func checkInstanceMessage(instanceID string, msg *tunnelv1.AgentMessage) error {
 	return fmt.Errorf("%w: %T", ErrNotPermitted, msg.GetPayload())
 }
 
-// 维护并续期归属记录，ctx 结束后删除并关闭返回通道；归属表不可用仅记日志不影响本地节点。
 func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan struct{} {
 	done := make(chan struct{})
 	if h.cfg.Owners == nil || h.cfg.Self == "" {
@@ -523,7 +503,7 @@ func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan
 			select {
 			case <-ctx.Done():
 				if h.Connected(nodeID) {
-					return // 同节点本副本新会话已取代本会话，值相同不可删
+					return
 				}
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownerOpTimeout)
 				if _, err := h.cfg.Owners.CompareAndDelete(dctx, key, h.cfg.Self); err != nil {
@@ -538,7 +518,6 @@ func (h *Hub) claim(ctx context.Context, nodeID string, log *slog.Logger) <-chan
 				case err != nil:
 					log.WarnContext(ctx, "renew tunnel owner", "error", err)
 				case !ok:
-					// 记录过期（如归属表重启）则重写；若已被他副本新会话覆盖则不抢回。
 					if _, found, gerr := h.cfg.Owners.Get(octx, key); gerr == nil && !found {
 						set()
 					}
@@ -596,7 +575,6 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 		delete(h.pending, first.GetStreamId())
 	}
 	h.mu.Unlock()
-	// 防止节点冒领其他节点的数据流。
 	if !ok || p.nodeID != nodeID {
 		return status.Error(codes.NotFound, "unknown stream")
 	}
@@ -607,10 +585,8 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 		}
 		return nil
 	}
-	// 让处理函数返回以结束 gRPC 服务端流，解除阻塞中的 Send/Recv。
 	done := make(chan struct{})
 	conn := tunnelstream.NewConn(first.GetStreamId(), stream, func() { close(done) }, nil)
-	// 同步交付，避免请求取消后把连接遗留在无人接收的队列里。
 	select {
 	case p.ready <- openResult{conn: conn}:
 	case <-p.done:
@@ -625,7 +601,6 @@ func (h *Hub) OpenData(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunne
 
 const egressMetadata = "og-egress"
 
-// 仅接受实例证书且要求该实例控制通道连在本 Hub（策略随会话保存在本副本）。
 func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
 	id, _, instance, err := peerIdentity(stream.Context())
 	if err != nil {
@@ -653,7 +628,7 @@ func (h *Hub) Egress(stream grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv
 		defer conn.StopTimers()
 		h.cfg.Egress.Serve(ctx, id, mode, port, conn)
 	}()
-	// gRPC 服务端流的 Send/Recv 仅在 RPC 处理函数返回后才取消，在此等待 Serve 会死锁；
+	// external: gRPC server-stream Send/Recv only unblocks after the handler returns, so return immediately on cancel.
 	// 取消时直接返回释放流，并由 cancel 关掉 Proxy 上游连接使转发协程退出。
 	select {
 	case <-served:
@@ -735,7 +710,6 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
 	}
 	if instance {
-		// 先登记新序列号再交出证书，失败（实例已删或旧证书已被取代）时不签发。
 		if err := h.cfg.Instances.InstanceCertificateRenewed(ctx, nodeID, serial, cert.SerialNumber.Text(16)); err != nil {
 			h.cfg.Logger.WarnContext(ctx, "instance certificate renewal rejected", "instance_id", nodeID, "error", err)
 			return nil, status.Error(codes.PermissionDenied, "certificate renewal rejected")

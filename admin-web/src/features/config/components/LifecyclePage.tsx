@@ -98,7 +98,6 @@ function TenantPolicyCard({ tenant }: TenantScopedProps) {
     onSuccess: () => setDraft(null),
   });
   const value = draft?.settings ?? saved?.settings ?? {};
-  // 未在租户层设置的字段显示平台默认值：取任一项目的生效策略中来源为 platform 的值。
   const firstProject = useQuery(tenantProjectsQuery(tenant)).data?.[0]?.id;
   const effective = useQuery({
     ...effectivePolicyQuery(tenant, { project_id: firstProject ?? "" }),

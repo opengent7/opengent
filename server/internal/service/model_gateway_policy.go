@@ -373,7 +373,6 @@ func (s *ModelGatewayPolicyService) Delete(ctx context.Context, id string) error
 	})
 }
 
-// 纯内存干跑启用中的策略规则，不发上游请求、不落盘输入。
 func (s *ModelGatewayPolicyService) Evaluate(ctx context.Context, in EvaluatePolicyInput) (EvaluatePolicyResult, error) {
 	callerKind := strings.TrimSpace(in.CallerKind)
 	if callerKind == "" {

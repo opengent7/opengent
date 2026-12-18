@@ -34,7 +34,6 @@ func TestGzipJSONMiddleware(t *testing.T) {
 		_, _ = c.Writer.Write([]byte("data: " + strings.Repeat("x", 4096) + "\n\n"))
 	})
 
-	// Large JSON with Accept-Encoding: gzip is compressed.
 	req := httptest.NewRequest(http.MethodGet, "/large", nil)
 	req.Header.Set("Accept-Encoding", "gzip, br")
 	rec := httptest.NewRecorder()
@@ -58,7 +57,6 @@ func TestGzipJSONMiddleware(t *testing.T) {
 		t.Fatalf("decoded payload mismatch")
 	}
 
-	// Small JSON below threshold is not compressed and preserves status for inner middleware.
 	req = httptest.NewRequest(http.MethodGet, "/small", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	rec = httptest.NewRecorder()
@@ -70,7 +68,6 @@ func TestGzipJSONMiddleware(t *testing.T) {
 		t.Fatalf("small payload should not be compressed")
 	}
 
-	// q=0 disables gzip.
 	req = httptest.NewRequest(http.MethodGet, "/large", nil)
 	req.Header.Set("Accept-Encoding", "gzip;q=0.0")
 	rec = httptest.NewRecorder()
@@ -79,7 +76,6 @@ func TestGzipJSONMiddleware(t *testing.T) {
 		t.Fatalf("gzip;q=0.0 should not compress")
 	}
 
-	// SSE bypasses gzip even if body > threshold.
 	req = httptest.NewRequest(http.MethodGet, "/sse", nil)
 	req.Header.Set("Accept-Encoding", "gzip")
 	req.Header.Set("Accept", "text/event-stream")

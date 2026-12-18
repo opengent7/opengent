@@ -48,7 +48,6 @@ const (
 )
 
 type IDEOptions struct {
-	// 继承除 T3CODE_* 外的全部 T3 环境变量（含模型配置与 env 密钥）。
 	InheritEnv  bool   `json:"inherit_env,omitempty"`
 	Marketplace string `json:"marketplace,omitempty"`
 	GalleryURL  string `json:"gallery_url,omitempty"`
@@ -72,7 +71,6 @@ func (o IDEOptions) Validate() error {
 	return nil
 }
 
-// disabled 传空地址 JSON 禁用在线市场（保留本地 VSIX），default 留空用内置 Open VSX。
 func (o IDEOptions) extensionsGallery() string {
 	var g map[string]string
 	switch o.Marketplace {
@@ -97,7 +95,6 @@ type procRunner interface {
 	State() (bool, int)
 }
 
-// 仅监听 127.0.0.1；--auth none 依赖回环隔离与 Gateway 仅对所有者放行预览 ALPN。
 type CodeServer struct {
 	Proc        procRunner
 	Agent       *AgentExec
@@ -147,7 +144,6 @@ func (c *CodeServer) ready(ctx context.Context) bool {
 	return true
 }
 
-// EXTENSIONS_GALLERY 必须追加在最后（exec 同名取最后一个），防被继承环境变量覆盖。
 func (c *CodeServer) Spec(env map[string]string, opts IDEOptions) ProcSpec {
 	data := path.Join(c.Agent.Home, IDEDataDir)
 	e := append(c.Agent.baseEnv(), "SHELL=/bin/bash")
@@ -190,7 +186,6 @@ func (c *CodeServer) Start(ctx context.Context, env map[string]string, opts IDEO
 	}
 	now := c.Clock.Now()
 	spec := c.Spec(env, opts)
-	// 默认模式仍比较 Agent 制品目录（确保 CLI 升级触发重启），InheritEnv 比较完整环境。
 	key := fmt.Sprintf("%+v", opts)
 	if opts.InheritEnv {
 		key += "\x01" + strings.Join(spec.Env, "\x00")
@@ -265,7 +260,6 @@ func (c *CodeServer) CheckIdle() bool {
 	n, err := conns(c.port())
 	switch {
 	case err != nil:
-		// 读不到连接表时不能判断空闲：保持运行，不当作没有连接。
 		c.Logger.Warn("read code-server connections", "error", err)
 		c.lastActive = now
 	case n > 0:

@@ -66,7 +66,6 @@ func (a *Agent) startIDE(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	env := a.acpInstallEnv(runEnv)
-	// Agent 制品目录不是密钥，仅代理模式也传入以保持终端 CLI 与 T3 版本一致。
 	for k, v := range runEnv {
 		if strings.HasPrefix(k, oginit.AgentHomeEnvPrefix) {
 			env[k] = v
@@ -94,7 +93,6 @@ func (a *Agent) startIDE(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, IDEStatus{Running: resp.IDE.Running, Port: resp.IDE.Port, Started: resp.IDE.Started})
 }
 
-// opts 为默认值时不带请求体，以兼容旧版 Runtime Agent。
 func (c *Client) StartIDE(ctx context.Context, opts IDEOptions) (IDEStatus, error) {
 	var out IDEStatus
 	var body any

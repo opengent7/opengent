@@ -17,8 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 旧版按域名放行平台地址的 E2B 沙箱会顺带放开 8.8.8.8；此逻辑按 IP 重下发（未实现驱动报 unsupported 须重建）。
-
 const (
 	EgressReapplyApplied     = "applied"
 	EgressReapplyNotRunning  = "not_running"
@@ -97,7 +95,6 @@ func reapplyAudit(v *EgressReapplyView, trigger string) audit.Entry {
 	}
 }
 
-// 须在事务外执行：每个实例涉及多次外部平台调用。
 func (s *TargetService) reapply(ctx context.Context, cfg sqlc.TargetSandboxConfig, insts []sqlc.AgentInstance) *EgressReapplyView {
 	view := &EgressReapplyView{TargetID: cfg.TargetID, Driver: cfg.Driver, Results: make([]EgressReapplyResult, len(insts))}
 	for i, inst := range insts {

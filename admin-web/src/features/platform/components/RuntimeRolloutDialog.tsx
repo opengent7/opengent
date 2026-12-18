@@ -73,7 +73,6 @@ export function RuntimeRolloutDialog({ versions, onClose, rollout }: RuntimeRoll
       onClose();
     } catch (error) {
       if (!rollout && isVerificationGateError(error)) setGateVersion(version);
-      /* Keep the form for retry; the mutation displays the API error. */
     }
   };
   return (

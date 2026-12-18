@@ -37,7 +37,7 @@ class PlatformError extends Error {
   }
 }
 
-// Parse errors can quote the input: replace them before Playwright builds a report.
+// external: V8 JSON.parse errors can quote raw input, so redact them before Playwright builds a report.
 export function readPrivateJSON(path: string): unknown {
   try {
     return JSON.parse(readFileSync(path, "utf8")) as unknown;
@@ -88,7 +88,7 @@ export function readProviders(): ModelProvider[] {
   return value as ModelProvider[];
 }
 
-// Use native fetch so credential bodies/headers never appear in Playwright API traces.
+// external: Playwright APIRequestContext records request bodies and headers in traces, so use native fetch.
 export class RecoveryAPI {
   private readonly tokens = new Map<Role, Token>();
   private readonly authenticating = new Map<Role, Promise<Token>>();
@@ -157,7 +157,6 @@ export class RecoveryAPI {
     if (response.status === 401) {
       response = await this.request(path, method, body, await this.token(role, true));
     }
-    // Auth/provider bodies and headers must never enter an assertion or report.
     if (!response.ok && response.status !== 404)
       throw new PlatformError(response.status, method, path);
     return response;
@@ -401,7 +400,6 @@ export async function closeClientPage(page: Page) {
   if (page.isClosed()) return;
   const closed = page.waitForEvent("close", { timeout: 30_000 });
   await page.close({ runBeforeUnload: true });
-  // runBeforeUnload returns before the tab closes; await close so no old transport stays alive.
   await closed;
 }
 
@@ -496,7 +494,6 @@ export async function pickModel(
   let option = await openOnInstance();
   if ((await option.getAttribute("data-selected")) === null) {
     await option.click();
-    // T3 v0.1.7 keeps the picker open after choosing a model of another provider instance.
     if (await picker.isVisible()) await page.keyboard.press("Escape");
     await expect(picker).toBeHidden();
     option = await openOnInstance();
@@ -514,7 +511,6 @@ export async function send(page: Page, text: string) {
 }
 
 export async function waitReply(page: Page, marker: string, timeout = 240_000) {
-  // Report only booleans on failure, never conversation or page state.
   await expect
     .poll(
       async () => ({

@@ -129,7 +129,7 @@ func genRandomPolicy(g *proptest.Gen, idx int, forceMode string) domain.ModelGat
 		ID:         fmt.Sprintf("mgpol_%02d_%s", idx, g.AlphaNum(3, 5)),
 		Name:       fmt.Sprintf("pol-%02d", idx),
 		Enabled:    g.Int(0, 4) != 0,
-		Priority:   g.Int(0, 8), // narrow priority range to induce frequent priority ties
+		Priority:   g.Int(0, 8),
 		Mode:       mode,
 		Conditions: cond,
 		Actions:    acts,
@@ -175,7 +175,6 @@ func TestPropPolicyEvaluateAlgebra(t *testing.T) {
 
 		res := Evaluate(policies, in)
 
-		// 1. Permutation invariance: shuffling policies in any order yields identical Result.
 		for range 3 {
 			shuffled := proptest.Shuffle(g, policies)
 			got := Evaluate(shuffled, in)
@@ -184,9 +183,6 @@ func TestPropPolicyEvaluateAlgebra(t *testing.T) {
 			}
 		}
 
-		// 2. audit_only non-interference: removing all audit_only policies OR adding extra audit_only
-		// policies NEVER alters enforcement fields (Denied, CapMaxTokens, SetReasoningEffort,
-		// PreferProviderIDs, RequirePIIRedaction, Enforced).
 		var enforceOnly []domain.ModelGatewayPolicy
 		for _, p := range policies {
 			if p.Mode != domain.PolicyModeAuditOnly {
@@ -206,7 +202,6 @@ func TestPropPolicyEvaluateAlgebra(t *testing.T) {
 		resExtraAudit := Evaluate(proptest.Shuffle(g, withExtraAudit), in)
 		assertSameEnforcement(t, "adding extra audit_only", res, resExtraAudit)
 
-		// 3. Disabled policies have zero effect on Result.
 		var enabledOnly []domain.ModelGatewayPolicy
 		for _, p := range policies {
 			if p.Enabled {
@@ -217,7 +212,6 @@ func TestPropPolicyEvaluateAlgebra(t *testing.T) {
 			t.Fatalf("disabled policies affected result:\n  all:     %+v\n  enabled: %+v", res, gotEnabled)
 		}
 
-		// 4. Deny absorption invariant.
 		if res.Denied {
 			if res.CapMaxTokens != nil || res.SetReasoningEffort != "" || res.PreferProviderIDs != nil || res.RequirePIIRedaction {
 				t.Fatalf("Denied=true must clear all non-deny actions, got %+v", res)
@@ -257,7 +251,6 @@ func TestPropPolicyEvaluateAlgebra(t *testing.T) {
 			}
 		}
 
-		// 5. AnyEnforcedNeedsContentFor exact agreement with independent static-scope predicate.
 		wantEnfContent := false
 		wantAnyContent := false
 		for _, p := range policies {
@@ -304,9 +297,9 @@ func assertSameEnforcement(t *testing.T, label string, a, b Result) {
 
 type tokenCase struct {
 	raw           string
-	isSingleBad   bool // single exact non-number token (intentionally preserved unchanged)
-	withinCap     bool // positive numeric value <= capTokens (if exact & sole field, not raised)
-	effectiveHint int  // >0 when withinCap and exact integer known for valid thinking budget gen
+	isSingleBad   bool
+	withinCap     bool
+	effectiveHint int
 }
 
 func genAdversarialTokenValue(g *proptest.Gen, capTokens int) tokenCase {
@@ -351,7 +344,6 @@ func genAdversarialTokenValue(g *proptest.Gen, capTokens int) tokenCase {
 	case 10:
 		return tokenCase{raw: strconv.Itoa(capTokens*10+1) + "e-1"}
 	case 11:
-		// Long fractional zero tail to exercise O(n) single-pass scanner.
 		return tokenCase{raw: strconv.Itoa(capTokens+100) + "." + strings.Repeat("0", g.Int(200, 2000))}
 	default:
 		return tokenCase{raw: `"not_a_number"`, isSingleBad: true}
@@ -363,14 +355,12 @@ func foldTokenKey(g *proptest.Gen, key string) string {
 	case 0:
 		return `"` + strings.ToUpper(key) + `"`
 	case 1:
-		// Kelvin sign U+212A for 'k' (every token field has "tokens").
 		idx := strings.IndexByte(key, 'k')
 		if g.Bool() {
 			return `"` + key[:idx] + `\u212a` + key[idx+1:] + `"`
 		}
 		return `"` + key[:idx] + "\u212a" + key[idx+1:] + `"`
 	default:
-		// Long s U+017F for 's' (every token field ends in "tokens").
 		idx := strings.LastIndexByte(key, 's')
 		if g.Bool() {
 			return `"` + key[:idx] + `\u017f` + key[idx+1:] + `"`
@@ -389,7 +379,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 
 		var fields []string
 		fields = append(fields, `"model":"m-test"`)
-		// Always embed HTML-sensitive characters in user content to verify zero HTML escaping.
 		switch proto {
 		case wire.Responses:
 			fields = append(fields, `"input":`+string(wire.AppendJSONString(nil, htmlPayload)))
@@ -397,21 +386,20 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			fields = append(fields, `"messages":[{"role":"user","content":`+string(wire.AppendJSONString(nil, htmlPayload))+`}]`)
 		}
 
-		// CapMaxTokens must always produce a bounded numeric token field (fail-closed on non-numbers).
 		var origExactWithin int
 
 		switch proto {
 		case wire.Responses:
 			mode := g.Int(0, 3)
 			switch mode {
-			case 0: // absent
-			case 1: // single exact key
+			case 0:
+			case 1:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_output_tokens":`+tc.raw)
-			case 2: // folded alias key
+			case 2:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, foldTokenKey(g, "max_output_tokens")+`:`+tc.raw)
-			case 3: // duplicate (exact + folded or trailing null)
+			case 3:
 				tc1 := genAdversarialTokenValue(g, capTokens)
 				tc2 := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_output_tokens":`+tc1.raw)
@@ -425,20 +413,20 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 		case wire.Anthropic:
 			mode := g.Int(0, 3)
 			switch mode {
-			case 0: // absent
-			case 1: // single exact key
+			case 0:
+			case 1:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_tokens":`+tc.raw)
 				if tc.withinCap {
 					origExactWithin = tc.effectiveHint
 				}
-			case 2: // folded alias key
+			case 2:
 				tc := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, foldTokenKey(g, "max_tokens")+`:`+tc.raw)
 				if tc.withinCap {
 					origExactWithin = tc.effectiveHint
 				}
-			case 3: // duplicate / folded + trailing null or oversized
+			case 3:
 				tc1 := genAdversarialTokenValue(g, capTokens)
 				tc2 := genAdversarialTokenValue(g, capTokens)
 				fields = append(fields, `"max_tokens":`+tc1.raw)
@@ -449,13 +437,10 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 				}
 			}
 
-			// Optionally attach Anthropic thinking block (valid budget relative to original max_tokens if within cap).
 			hasThinking := g.Bool()
 			if hasThinking {
 				var budgetRaw string
 				if origExactWithin > 0 {
-					// If max_tokens was already <= capTokens, pick a valid thinking budget < origExactWithin
-					// (or omit thinking if origExactWithin <= 1024).
 					if origExactWithin > anthropicMinThinkingBudget {
 						budgetRaw = strconv.Itoa(g.Int(anthropicMinThinkingBudget, origExactWithin-1))
 					} else {
@@ -484,7 +469,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			}
 
 		case wire.Chat:
-			// Mix of max_completion_tokens and max_tokens (absent, exact, folded, duplicate).
 			compMode := g.Int(0, 3)
 			legMode := g.Int(0, 3)
 			switch compMode {
@@ -523,7 +507,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			t.Fatalf("CapMaxTokens(%s, cap=%d) produced invalid JSON:\n  in:  %s\n  out: %s", proto, capTokens, body, out)
 		}
 
-		// No HTML escaping of <, >, & in output.
 		if bytes.Contains(out, []byte(`\u003c`)) || bytes.Contains(out, []byte(`\u003e`)) || bytes.Contains(out, []byte(`\u0026`)) {
 			t.Fatalf("CapMaxTokens HTML-escaped output: %s", out)
 		}
@@ -531,7 +514,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			t.Fatalf("CapMaxTokens altered HTML prompt content: %s", out)
 		}
 
-		// Idempotence check: applying CapMaxTokens a second time with the same cap is a no-op.
 		if out2, changed2 := CapMaxTokens(proto, out, capTokens); changed2 || !bytes.Equal(out2, out) {
 			t.Fatalf("CapMaxTokens not idempotent on %s (cap=%d):\n  first:  %s\n  second: %s", proto, capTokens, out, out2)
 		}
@@ -541,7 +523,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 			t.Fatalf("ParseTopLevelObject failed on CapMaxTokens output: %s", out)
 		}
 
-		// Verify canonical single token key(s) and effective token count <= capTokens.
 		assertBoundedTokenField := func(name string) (raw []byte, found bool) {
 			t.Helper()
 			count := 0
@@ -599,8 +580,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 				t.Fatalf("Anthropic max_tokens=%s not within cap %d (state=%v)\nout=%s", maxRaw, capTokens, st, out)
 			}
 
-			// Verify Anthropic thinking budget invariant: if thinking remains enabled, budget_tokens < max_tokens
-			// (and if capTokens <= 1024 and body was rewritten, thinking must be removed).
 			thinkingCount := 0
 			for _, f := range outObj.Fields {
 				if !f.KeyEqualFold(out, "thinking") {
@@ -615,7 +594,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 				if !ok {
 					t.Fatalf("invalid thinking object in output: %s", out)
 				}
-				// Determine effective integer bound on max_tokens (either capTokens or origExactWithin).
 				effMax := capTokens
 				if origExactWithin > 0 && origExactWithin < effMax {
 					effMax = origExactWithin
@@ -636,7 +614,6 @@ func TestPropCapMaxTokensSaturationAndThinkingBudget(t *testing.T) {
 		}
 	})
 
-	// Explicit O(n) latency sanity check against adversarial huge fractional/exponent payloads.
 	hugeBody := []byte(`{"model":"claude-5","max_tokens":10000.` + strings.Repeat("0", 500_000) + `,"messages":[{"role":"user","content":"<&>"}]}`)
 	start := time.Now()
 	out, chg := CapMaxTokens(wire.Anthropic, hugeBody, 512)

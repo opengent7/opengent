@@ -70,7 +70,6 @@ var allProjectActions = []ProjectAction{
 	ProjectManageCustomImages,
 }
 
-// 审计员在租户级仅允许只读操作，严禁任何租户级写操作或全量资源枚举。
 var auditorAllowedTenantActions = map[TenantAction]bool{
 	TenantRead:             true,
 	MemberList:             true,
@@ -97,10 +96,6 @@ func TestFormalAuthzRuleCompleteness(t *testing.T) {
 	}
 }
 
-// Exhaustive formal verification over ALL (SuperAdmin, TenantRole, ProjectRole, Action) tuples proving:
-//  1. Role hierarchy monotonicity (SuperAdmin >= TenantAdmin >= ProjectAdmin >= ProjectMember >= None)
-//  2. Auditor tenant-level write-denial and isolation when unassigned to a project
-//  3. Privilege containment, anti-enumeration (404 vs 403), and fail-closed on unknown roles/actions
 func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 	superFlags := []bool{false, true}
 	tenantRoles := []string{"", Auditor, Member, TenantAdmin, "unknown_tenant_role"}
@@ -115,7 +110,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 		return errs.From(err).Code
 	}
 
-	// 1. Platform actions: strictly SuperAdmin-only, non-super always receives 403 PERMISSION_DENIED.
 	platformActions := append(slices.Clone(allPlatformActions), PlatformAction(""), PlatformAction("platform.unknown"))
 	for _, sa := range superFlags {
 		for _, tr := range tenantRoles {
@@ -135,7 +129,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 		}
 	}
 
-	// 2. Tenant actions: monotonicity, Auditor write-denial, outsider 404 containment, fail-closed unknowns.
 	tenantActionsWithUnknown := append(slices.Clone(allTenantActions), TenantAction(""), TenantAction("tenant.unknown"))
 	for _, a := range tenantActionsWithUnknown {
 		known := slices.Contains(allTenantActions, a)
@@ -144,23 +137,18 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 				p := Principal{UserID: "usr_test", SuperAdmin: sa, TenantRole: tr}
 				err := CanTenant(p, a)
 
-				// Unknown actions must always fail closed.
 				if !known && err == nil {
 					t.Errorf("CanTenant(%+v, %q): unknown action unexpectedly allowed", p, a)
 				}
-				// Outsiders (!SuperAdmin && TenantRole=="") must always receive 404 NOT_FOUND.
 				if !sa && tr == "" && codeOf(err) != errs.CodeNotFound {
 					t.Errorf("CanTenant(%+v, %q) code = %q, want NOT_FOUND", p, a, codeOf(err))
 				}
-				// Unknown tenant roles (!SuperAdmin) must never be allowed.
 				if !sa && tr == "unknown_tenant_role" && err == nil {
 					t.Errorf("CanTenant(%+v, %q): unknown tenant role unexpectedly allowed", p, a)
 				}
-				// SuperAdmin-only actions must never allow non-SuperAdmin.
 				if superAdminOnly[a] && !sa && err == nil {
 					t.Errorf("CanTenant(%+v, %q): superAdminOnly action allowed non-super", p, a)
 				}
-				// Auditor write-denial: only explicit read-only tenant actions may succeed.
 				if !sa && tr == Auditor {
 					if allowBool(err) && !auditorAllowedTenantActions[a] {
 						t.Errorf("Auditor allowed non-read-only tenant action %q", a)
@@ -172,7 +160,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 			}
 		}
 
-		// Monotonicity across tenant hierarchy: SuperAdmin >= TenantAdmin >= {Member, Auditor} >= Outsider.
 		for _, tr := range tenantRoles {
 			superAllow := allowBool(CanTenant(Principal{UserID: "u", SuperAdmin: true, TenantRole: tr}, a))
 			tAdminAllow := allowBool(CanTenant(Principal{UserID: "u", TenantRole: TenantAdmin}, a))
@@ -195,7 +182,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 		}
 	}
 
-	// 3. Project actions: exhaustive over (SuperAdmin, TenantRole, ProjectRole, ProjectAction).
 	projectActionsWithUnknown := append(slices.Clone(allProjectActions), ProjectAction(""), ProjectAction("project.unknown"))
 	for _, a := range projectActionsWithUnknown {
 		known := slices.Contains(allProjectActions, a)
@@ -205,29 +191,23 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 				for _, pr := range projectRoles {
 					err := CanProject(p, pr, a)
 
-					// Unknown actions must fail closed even for SuperAdmin / TenantAdmin.
 					if !known && err == nil {
 						t.Errorf("CanProject(%+v, %q, %q): unknown action allowed", p, pr, a)
 					}
-					// Outsiders (!SuperAdmin && TenantRole=="") must NEVER gain access via projectRole and must get 404.
 					if !sa && tr == "" && codeOf(err) != errs.CodeNotFound {
 						t.Errorf("CanProject(outsider, %q, %q) code = %q, want NOT_FOUND", pr, a, codeOf(err))
 					}
-					// Non-admin tenant members without project membership must get 404 (anti-enumeration).
 					if !sa && tr != TenantAdmin && pr == "" && codeOf(err) != errs.CodeNotFound {
 						t.Errorf("CanProject(%+v, empty, %q) code = %q, want NOT_FOUND", p, a, codeOf(err))
 					}
-					// Unknown project roles must fail closed for non-admin principals.
 					if !sa && tr != TenantAdmin && pr == "unknown_project_role" && err == nil {
 						t.Errorf("CanProject(%+v, unknown_project_role, %q) unexpectedly allowed", p, a)
 					}
-					// Archive & Delete are strictly tenant-admin/super-admin operations (never ProjectAdmin).
 					if (a == ProjectArchive || a == ProjectDelete) && !sa && tr != TenantAdmin && err == nil {
 						t.Errorf("CanProject(%+v, %q, %q): tenant-only lifecycle op allowed non-tenant-admin", p, pr, a)
 					}
 				}
 
-				// Monotonicity within fixed non-admin tenant role: ProjectAdmin >= ProjectMember >= "".
 				if !sa && tr != "" && tr != TenantAdmin {
 					paAllow := allowBool(CanProject(p, ProjectAdmin, a))
 					pmAllow := allowBool(CanProject(p, ProjectMember, a))
@@ -242,7 +222,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 			}
 		}
 
-		// Full cross-tier monotonicity: SuperAdmin >= TenantAdmin >= Member+ProjectAdmin >= Member+ProjectMember >= Member+"" >= Outsider+ProjectAdmin.
 		superAllow := allowBool(CanProject(Principal{UserID: "u", SuperAdmin: true}, "", a))
 		tAdminAllow := allowBool(CanProject(Principal{UserID: "u", TenantRole: TenantAdmin}, "", a))
 		pAdminAllow := allowBool(CanProject(Principal{UserID: "u", TenantRole: Member}, ProjectAdmin, a))
@@ -271,7 +250,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 		}
 	}
 
-	// 4. CanInstance exhaustive invariants over (SuperAdmin, TenantRole, ProjectRole, owner).
 	for _, sa := range superFlags {
 		for _, tr := range tenantRoles {
 			p := Principal{UserID: "usr_test", SuperAdmin: sa, TenantRole: tr}
@@ -279,23 +257,18 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 				for _, owner := range bools {
 					admin, err := CanInstance(p, pr, owner)
 
-					// admin==true must always imply err==nil.
 					if admin && err != nil {
 						t.Errorf("CanInstance(%+v, %q, owner=%v): admin=true with err=%v", p, pr, owner, err)
 					}
-					// Outsiders must always get 404 NOT_FOUND even if owner==true and pr==ProjectAdmin.
 					if !sa && tr == "" && (admin || codeOf(err) != errs.CodeNotFound) {
 						t.Errorf("CanInstance(outsider, %q, owner=%v) = (%v, %v), want (false, NOT_FOUND)", pr, owner, admin, err)
 					}
-					// Unassigned auditor/member must always get 404 NOT_FOUND even if owner==true.
 					if !sa && tr != TenantAdmin && pr == "" && (admin || codeOf(err) != errs.CodeNotFound) {
 						t.Errorf("CanInstance(%+v, empty, owner=%v) = (%v, %v), want (false, NOT_FOUND)", p, owner, admin, err)
 					}
-					// Non-owner ProjectMember must never see another member's instance (member-private red line).
 					if !sa && tr != TenantAdmin && pr == ProjectMember && !owner && (admin || codeOf(err) != errs.CodeNotFound) {
 						t.Errorf("CanInstance(%+v, ProjectMember, owner=false) = (%v, %v), want (false, NOT_FOUND)", p, admin, err)
 					}
-					// SuperAdmin and TenantAdmin always hold admin access regardless of owner/projectRole.
 					if (sa || tr == TenantAdmin) && (!admin || err != nil) {
 						t.Errorf("CanInstance(%+v, %q, owner=%v) = (%v, %v), want (true, nil)", p, pr, owner, admin, err)
 					}
@@ -304,7 +277,6 @@ func TestFormalAuthzInvariantsExhaustive(t *testing.T) {
 		}
 	}
 
-	// 5. Image choice helpers: monotonicity in role hierarchy and policy switches.
 	for _, memberChoice := range bools {
 		for _, stdChoice := range bools {
 			levels := []struct {

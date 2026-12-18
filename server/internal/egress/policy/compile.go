@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// Matcher 是 Policy 的不可变预编译形态，供代理与 DNS 热路径零分配并发查询。
 type Matcher struct {
 	exact    map[string][]compiledDomainRule
 	wildcard map[string][]compiledDomainRule
@@ -79,7 +78,6 @@ func (r *compiledCIDRRule) active(now time.Time) bool {
 	return r.expiresAt.IsZero() || now.Before(r.expiresAt)
 }
 
-// Compile 将 Policy 编译为不可变、并发安全的 Matcher。
 func (p Policy) Compile() *Matcher {
 	m := &Matcher{}
 	var v4Root *v4BuildNode
@@ -134,7 +132,6 @@ func (p Policy) Compile() *Matcher {
 				insertV6(&v6Root, binary.BigEndian.Uint64(b[:8]), binary.BigEndian.Uint64(b[8:]), c.Bits(), cr)
 				if deny {
 					v6HasDeny = true
-					// 规范化后仍覆盖 ::ffff:0:0/96 的 IPv6 拒绝超网（bits < 96）覆盖全部映射 IPv4 及内嵌 IPv4。
 					if c.Overlaps(v4Mapped) {
 						insertV4(&v4Root, 0, 0, cr)
 						v4HasDeny = true
@@ -149,7 +146,6 @@ func (p Policy) Compile() *Matcher {
 	return m
 }
 
-// 拒绝优先；port==0 仅匹配域名（DNS 阶段）。
 func (m *Matcher) DomainAllowed(host string, port uint16, now time.Time) bool {
 	host = NormalizeHost(host)
 	if host == "" || isMetadataNormalized(host) || m == nil {
@@ -189,7 +185,6 @@ func (m *Matcher) DomainAllowed(host string, port uint16, now time.Time) bool {
 	return allowed
 }
 
-// 云元数据永不放行；拒绝优先；私网须显式 CIDR 允许；公网在 viaDomain 或命中 CIDR 允许时放行。
 func (m *Matcher) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, now time.Time) bool {
 	if !addr.IsValid() {
 		return false
@@ -254,7 +249,6 @@ func (m *Matcher) AddressAllowed(addr netip.Addr, port uint16, viaDomain bool, n
 	return viaDomain
 }
 
-// 仅放行平台端点解析出的 RFC1918/CGNAT/ULA 私网地址；红线/回环/链路本地与拒绝规则仍拒绝，公网走 AddressAllowed。
 func (m *Matcher) PlatformAddressAllowed(host string, addr netip.Addr, port uint16, now time.Time) bool {
 	if !addr.IsValid() || m == nil {
 		return false
@@ -329,8 +323,6 @@ func (m *Matcher) PlatformAddressAllowed(host string, addr netip.Addr, port uint
 	}
 	return true
 }
-
-// --- IPv4 压缩二叉基数树 ---
 
 type v4BuildNode struct {
 	prefix uint32
@@ -483,8 +475,6 @@ func (t *cidr4Trie) isDenied(addr netip.Addr, port uint16, now time.Time) bool {
 	}
 	return false
 }
-
-// --- IPv6 压缩二叉基数树 ---
 
 type v6BuildNode struct {
 	hi, lo uint64

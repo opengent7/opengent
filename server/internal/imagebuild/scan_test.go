@@ -38,9 +38,7 @@ func TestSmokeScriptOptionalCLIs(t *testing.T) {
 		writeExec(t, filepath.Join(optDir, "runtime", "runtime-agent"), `exit 0`)
 		writeExec(t, filepath.Join(localBin, "t3"), `echo "t3 v0.1.15"`)
 		writeExec(t, filepath.Join(localBin, "node"), `echo "v24.22.0"`)
-		// Stub bash so login-shell-path check stays isolated inside the temp root.
 		writeExec(t, filepath.Join(localBin, "bash"), `echo "`+filepath.Join(localBin, "t3")+`"`)
-		// R8 wrapper stubs always exist in /opt/opengent/bin and exit 127 when real binary is missing.
 		writeExec(t, filepath.Join(optDir, "bin", "codex"), `exit 127`)
 		writeExec(t, filepath.Join(optDir, "bin", "claude"), `exit 127`)
 		return root, optDir, localBin

@@ -56,7 +56,6 @@ export function InstanceBreakGlassCard({
   const name = (id: string | undefined) => members.name(id);
   const date = (value?: string) => (value ? formatDateTime(value) : t("notAvailable"));
 
-  // User web (outside /admin) connects directly with the grant, avoiding a wasted pairing credential.
   const openSession = (grant: BreakGlassGrant) => openBreakGlassSession(tenantId, grant.id);
 
   const columns: ColumnDef<BreakGlassGrant>[] = [

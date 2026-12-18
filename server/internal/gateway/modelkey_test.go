@@ -170,7 +170,6 @@ func TestModelKeyHeaders(t *testing.T) {
 	if req.URL.Query().Has("key") || req.URL.Query().Get("alt") != "sse" {
 		t.Fatalf("query after strip: %q", req.URL.RawQuery)
 	}
-	// Semicolon, malformed percent-encoding, case variants, and api_key must all be stripped unconditionally.
 	for rawQuery, want := range map[string]string{
 		"alt=sse;key=ogvk.secret":     "alt=sse",
 		"bad=%zz&key=ogvk.secret":     "bad=%zz",

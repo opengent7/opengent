@@ -93,13 +93,11 @@ type Server struct {
 	ToolboxUnavailable int
 	CreateConflictOnce bool
 
-	// OnInitStart/OnStop 在持有 Mu 时调用，回调中禁止重入 Server（需另起 goroutine）。
 	OnInitStart func(sb *Sandbox, env map[string]string)
 	OnStop      func(sb *Sandbox)
 	IdentityDir func(sb *Sandbox) string
 }
 
-// 使用 TLS：驱动仅向 https 的 Toolbox 发 API Key。
 func New() *Server {
 	f := &Server{
 		Sandboxes: map[string]*Sandbox{}, Snapshots: map[string]*Snapshot{}, OrgID: "org-1",

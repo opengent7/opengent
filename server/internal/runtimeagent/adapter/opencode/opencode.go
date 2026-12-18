@@ -5,11 +5,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
 
-// 托管模型时禁被成员/项目 env 密钥覆盖或重定向配置目录。
 var EnvNames = []string{domain.OpenCodeConfigEnv, domain.OpenCodeAPIKeyEnv, "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"}
 
-// Configure 生成 OpenCode 的受管环境配置：密钥仅经 OPENGENT_OPENCODE_API_KEY 传入，
-// OPENCODE_CONFIG_CONTENT 仅含 {env:OPENGENT_OPENCODE_API_KEY} 引用并锁定 serverUrl=""。
 func Configure(p adapter.ModelProvider, protocol string) adapter.Output {
 	if protocol == "" {
 		protocol = p.Gateway

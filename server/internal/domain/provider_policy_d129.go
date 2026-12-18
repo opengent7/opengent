@@ -10,8 +10,6 @@ import (
 )
 
 const (
-	// EnvPersonalLoginDrivers 由 og-init 注入并受平台保留（禁止成员密钥与 settings.json 覆盖），
-	// 保存本实例经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单（逗号分隔）。
 	EnvPersonalLoginDrivers = "OPENGENT_PERSONAL_LOGIN_DRIVERS"
 
 	ProviderRequestModeGateway       = "gateway"
@@ -34,8 +32,6 @@ var (
 	ErrMemberProviderRequestsOff     = errors.New("member provider requests are disabled by tenant policy")
 )
 
-// PlatformProviderPolicy 平台级 D-129 个人订阅登录总闸门（存 platform_settings.provider_policy JSONB）。
-// 下限覆盖：当 AllowPersonalProviderLogin 为 false 时，所有租户均视为关闭。
 type PlatformProviderPolicy struct {
 	AllowPersonalProviderLogin  bool     `json:"allow_personal_provider_login"`
 	AllowedPersonalLoginDrivers []string `json:"allowed_personal_login_drivers"`
@@ -77,7 +73,6 @@ func (p PlatformProviderPolicy) JSON() []byte {
 	return raw
 }
 
-// ProviderPolicySwitches 租户级 D-129 与自助申请开关（嵌入 tenants.security_policy）。
 type ProviderPolicySwitches struct {
 	AllowPersonalProviderLogin  bool     `json:"allow_personal_provider_login"`
 	PersonalLoginDrivers        []string `json:"personal_login_drivers,omitempty"`
@@ -102,8 +97,6 @@ func (s ProviderPolicySwitches) Validate() error {
 	return err
 }
 
-// ValidatePersonalLoginDrivers 校验并去重返回按官方目录排序的个人订阅登录驱动列表；
-// 拒绝未知驱动与不支持个人登录的驱动（例如 acpRegistry）。
 func ValidatePersonalLoginDrivers(drivers []string) ([]string, error) {
 	seen := make(map[string]bool, len(drivers))
 	for _, raw := range drivers {
@@ -129,8 +122,6 @@ func ValidatePersonalLoginDrivers(drivers []string) ([]string, error) {
 	return out, nil
 }
 
-// CanonicalPersonalLoginDriversLenient 宽松规范化驱动列表（丢弃未知驱动与不支持个人登录的 acpRegistry），
-// 供 Runtime 侧（og-init / runtime-agent）向前兼容未来控制面新增驱动，同时保证不放行非法项（D-131 H2）。
 func CanonicalPersonalLoginDriversLenient(drivers []string) []string {
 	seen := make(map[string]bool, len(drivers))
 	for _, raw := range drivers {
@@ -149,7 +140,6 @@ func CanonicalPersonalLoginDriversLenient(drivers []string) []string {
 	return out
 }
 
-// PersonalLoginDriversShrank 判断新白名单相比旧白名单是否移除了至少一个曾放行的驱动（安全收紧判定，D-131 B1）。
 func PersonalLoginDriversShrank(prev, next []string) bool {
 	nextSet := make(map[string]bool, len(next))
 	for _, d := range CanonicalPersonalLoginDriversLenient(next) {
@@ -163,7 +153,6 @@ func PersonalLoginDriversShrank(prev, next []string) bool {
 	return false
 }
 
-// EffectivePersonalLoginDrivers 按 D-129 下限覆盖语义计算租户实际生效的个人订阅登录驱动白名单。
 func EffectivePersonalLoginDrivers(platform PlatformProviderPolicy, tenant ProviderPolicySwitches) []string {
 	if !platform.AllowPersonalProviderLogin || !tenant.AllowPersonalProviderLogin {
 		return nil
@@ -192,7 +181,6 @@ func EffectivePersonalLoginDrivers(platform PlatformProviderPolicy, tenant Provi
 	return out
 }
 
-// ValidateTenantPersonalLoginAgainstPlatform 校验租户拟启用的个人订阅开关与驱动子集是否符合平台总闸门。
 func ValidateTenantPersonalLoginAgainstPlatform(platform PlatformProviderPolicy, tenant ProviderPolicySwitches) error {
 	drivers, err := ValidatePersonalLoginDrivers(tenant.PersonalLoginDrivers)
 	if err != nil {
@@ -212,13 +200,11 @@ func ValidateTenantPersonalLoginAgainstPlatform(platform PlatformProviderPolicy,
 	return nil
 }
 
-// FormatPersonalLoginDriversEnv 将白名单驱动格式化为 OPENGENT_PERSONAL_LOGIN_DRIVERS 环境变量值。
 func FormatPersonalLoginDriversEnv(drivers []string) string {
 	norm := CanonicalPersonalLoginDriversLenient(drivers)
 	return strings.Join(norm, ",")
 }
 
-// ParsePersonalLoginDriversEnv 解析 OPENGENT_PERSONAL_LOGIN_DRIVERS 环境变量，忽略非法项。
 func ParsePersonalLoginDriversEnv(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -226,7 +212,6 @@ func ParsePersonalLoginDriversEnv(raw string) []string {
 	return CanonicalPersonalLoginDriversLenient(strings.Split(raw, ","))
 }
 
-// ValidateProviderRequestMode 校验 Provider 启用申请模式。
 func ValidateProviderRequestMode(mode string) (string, error) {
 	m := strings.TrimSpace(mode)
 	switch m {
@@ -237,7 +222,6 @@ func ValidateProviderRequestMode(mode string) (string, error) {
 	}
 }
 
-// ValidateProviderRequestStatus 校验 Provider 启用申请状态过滤值。
 func ValidateProviderRequestStatus(status string) (string, error) {
 	s := strings.TrimSpace(status)
 	switch s {
@@ -248,7 +232,6 @@ func ValidateProviderRequestStatus(status string) (string, error) {
 	}
 }
 
-// ValidateProviderRequestReason 校验申请或拒绝理由。
 func ValidateProviderRequestReason(reason string) (string, error) {
 	r := strings.TrimSpace(reason)
 	if r == "" || utf8.RuneCountInString(r) > MaxProviderRequestReasonLength {
@@ -257,7 +240,6 @@ func ValidateProviderRequestReason(reason string) (string, error) {
 	return r, nil
 }
 
-// providerPersonalLoginEgressDomains 内置各支持个人订阅登录的驱动所需官方认证与 API 域名预设（HTTPS 443）。
 var providerPersonalLoginEgressDomains = map[string][]string{
 	ProviderDriverClaudeAgent: {
 		"api.anthropic.com",
@@ -296,7 +278,6 @@ var providerPersonalLoginEgressDomains = map[string][]string{
 	},
 }
 
-// ProviderPersonalLoginEgressDomains 返回指定驱动的官方个人订阅认证/API 域名预设列表副本。
 func ProviderPersonalLoginEgressDomains(driver string) []string {
 	domains := providerPersonalLoginEgressDomains[strings.TrimSpace(driver)]
 	if len(domains) == 0 {
@@ -305,7 +286,6 @@ func ProviderPersonalLoginEgressDomains(driver string) []string {
 	return slices.Clone(domains)
 }
 
-// ProviderPersonalLoginEgressRules 返回指定驱动的规范化出站放行规则列表（HTTPS 443）。
 func ProviderPersonalLoginEgressRules(driver string) []EgressRule {
 	domains := ProviderPersonalLoginEgressDomains(driver)
 	if len(domains) == 0 {

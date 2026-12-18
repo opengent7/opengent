@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 实时只读比对外部后端与账本：不改账本、不写回后端、不缓存。
-
 type ProviderReconciliation struct {
 	Result           gateway.ManagementResult
 	From, To         string
@@ -30,7 +28,6 @@ type ProviderReconciliation struct {
 }
 
 func (s *ModelGatewayService) Reconciliation(ctx context.Context, id string, from, to *time.Time) (*ProviderReconciliation, error) {
-	// the caller's role first: a member gets 403 / an outsider 404 whatever the range
 	if _, pr, err := scopeAndPrincipal(ctx); err != nil {
 		return nil, err
 	} else if err := authz.CanTenant(pr, authz.ModelGatewayManage); err != nil {

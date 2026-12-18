@@ -122,7 +122,6 @@ func TestParseSkillInput(t *testing.T) {
 }
 
 func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
-	// Description containing colons, quotes, newlines and --- must serialize safely via yaml.Marshal.
 	desc := "Runs checks: \"strict\"\n--- not a separator"
 	md, err := BuildSkillMarkdown("code-review", desc, "# Steps\n\n1. Read diff.")
 	if err != nil {
@@ -139,7 +138,6 @@ func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
 		t.Fatalf("fm.Description lost content: %q", fm.Description)
 	}
 
-	// Rewrite existing name preserving other YAML fields and body.
 	orig := []byte("---\nname: old-name\ndescription: Keep me\ndisable-model-invocation: true\n---\r\n\r\n# Body\r\nLine 2\r\n")
 	rewritten, err := RewriteSkillFrontmatterName(orig, "new-name")
 	if err != nil {
@@ -152,7 +150,6 @@ func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
 		t.Fatalf("rewritten frontmatter = %+v", fm2)
 	}
 
-	// Prepend minimal frontmatter when absent.
 	bare := []byte("# Plain skill\n\nJust markdown.")
 	withFM, err := RewriteSkillFrontmatterName(bare, "plain-skill")
 	if err != nil {
@@ -165,7 +162,6 @@ func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
 		t.Fatalf("bare rewrite lost body:\n%s", string(withFM))
 	}
 
-	// Nested `metadata.name` must NEVER be overwritten; only top-level `name` is rewritten.
 	nestedBoth := []byte("---\nmetadata:\n  name: inner-keep\nname: outer-old\ndescription: Nested test\n---\n# Body\n")
 	rewrittenNested, err := RewriteSkillFrontmatterName(nestedBoth, "outer-new")
 	if err != nil {
@@ -178,7 +174,6 @@ func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
 		t.Fatalf("nested metadata.name was corrupted:\n%s", string(rewrittenNested))
 	}
 
-	// Nested `metadata.name` without top-level `name` must insert top-level `name` and preserve nested `name`.
 	nestedOnly := []byte("---\nmetadata:\n  name: inner-only\ndescription: No top name\n---\n# Body\n")
 	rewrittenInsert, err := RewriteSkillFrontmatterName(nestedOnly, "inserted-top")
 	if err != nil {
@@ -191,7 +186,6 @@ func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
 		t.Fatalf("nested metadata.name lost on insert:\n%s", string(rewrittenInsert))
 	}
 
-	// Multiline block scalar top-level `name` must be cleanly replaced without leaving orphan lines.
 	blockScalar := []byte("---\nname: |\n  multi\n  line\ndescription: Still here\n---\n# Body\n")
 	rewrittenBlock, err := RewriteSkillFrontmatterName(blockScalar, "clean-slug")
 	if err != nil {
@@ -204,16 +198,13 @@ func TestBuildAndRewriteSkillMarkdown(t *testing.T) {
 
 func TestDiscoverSkillsInFilesCollectionAndNesting(t *testing.T) {
 	files := Files{
-		// Single skill with a lone nested example SKILL.md -> nested example is ignored.
 		"skills/alpha/SKILL.md":              {Data: []byte("---\nname: Alpha Skill\ndescription: Main alpha\n---\n")},
 		"skills/alpha/examples/sub/SKILL.md": {Data: []byte("---\nname: sub\n---\n")},
-		// Collection with 2+ direct children -> children are kept.
-		"pack/SKILL.md":     {Data: []byte("---\nname: pack\ndescription: Pack root\n---\n")},
-		"pack/one/SKILL.md": {Data: []byte("---\nname: one\ndescription: First\n---\n")},
-		"pack/two/SKILL.md": {Data: []byte("---\nname: 中文技能\ndescription: Fallback to folder\n---\n")},
-		// Ignored directories.
-		"node_modules/ignored/SKILL.md":  {Data: []byte("---\nname: ignored\n---\n")},
-		"__MACOSX/skills/alpha/SKILL.md": {Data: []byte("---\nname: mac\n---\n")},
+		"pack/SKILL.md":                      {Data: []byte("---\nname: pack\ndescription: Pack root\n---\n")},
+		"pack/one/SKILL.md":                  {Data: []byte("---\nname: one\ndescription: First\n---\n")},
+		"pack/two/SKILL.md":                  {Data: []byte("---\nname: 中文技能\ndescription: Fallback to folder\n---\n")},
+		"node_modules/ignored/SKILL.md":      {Data: []byte("---\nname: ignored\n---\n")},
+		"__MACOSX/skills/alpha/SKILL.md":     {Data: []byte("---\nname: mac\n---\n")},
 	}
 	cands, truncated, err := DiscoverSkillsInFiles(files, "")
 	if err != nil {
@@ -235,7 +226,6 @@ func TestDiscoverSkillsInFilesCollectionAndNesting(t *testing.T) {
 	if got["pack/one"].SuggestedName != "one" {
 		t.Fatalf("pack/one suggested_name = %q, want one", got["pack/one"].SuggestedName)
 	}
-	// Non-ASCII frontmatter name falls back to folder name ("two").
 	if got["pack/two"].SuggestedName != "two" {
 		t.Fatalf("pack/two suggested_name = %q, want two", got["pack/two"].SuggestedName)
 	}
@@ -248,7 +238,6 @@ func TestProbeAndFetchMultiShallowHitAndFullFallback(t *testing.T) {
 	})
 	f := &Fetcher{allowLocal: true}
 
-	// Probe discovers both skills and returns pinned HEAD commit.
 	cands, commit1, truncated, err := f.Probe(context.Background(), GitSource{URL: dir})
 	if err != nil {
 		t.Fatalf("Probe failed: %v", err)
@@ -257,7 +246,6 @@ func TestProbeAndFetchMultiShallowHitAndFullFallback(t *testing.T) {
 		t.Fatalf("Probe = (len=%d, commit=%q, truncated=%v)", len(cands), commit1, truncated)
 	}
 
-	// Case 1: FetchMulti at commit1 hits shallow HEAD directly and isolates bad sibling paths.
 	multi1, gotCommit1, err := f.FetchMulti(context.Background(), GitSource{URL: dir, Commit: commit1}, []string{"skills/a", "skills/b", "../escape"})
 	if err != nil {
 		t.Fatalf("FetchMulti shallow hit failed: %v", err)
@@ -272,7 +260,6 @@ func TestProbeAndFetchMultiShallowHitAndFullFallback(t *testing.T) {
 		t.Fatal("expected per-path error for path traversal entry")
 	}
 
-	// Advance HEAD with a second commit, then request commit1 again -> must fall back to full clone and still return v1!
 	repo, err := git.PlainOpen(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +284,6 @@ func TestProbeAndFetchMultiShallowHitAndFullFallback(t *testing.T) {
 		t.Fatal("expected commit2 to differ from commit1")
 	}
 
-	// Case 2: FetchMulti at older commit1 falls back to full clone and returns v1 (not v2).
 	multiOld, gotCommitOld, err := f.FetchMulti(context.Background(), GitSource{URL: dir, Commit: commit1}, []string{"skills/a"})
 	if err != nil {
 		t.Fatalf("FetchMulti fallback failed: %v", err)

@@ -48,7 +48,6 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	integrity := "sha512-" + strings.Repeat("B", 86) + "=="
 	sha := strings.Repeat("b", 64)
 
-	// Non-admin rejected.
 	_, err := cat.CreateRuntimeCLIOverride(memberCtx, CreateRuntimeCLIOverrideInput{
 		Driver:   domain.ProviderDriverOpenCode,
 		Version:  "2.4.7",
@@ -58,7 +57,6 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	require.ErrorAs(t, err, &permErr)
 	assert.Equal(t, errs.CodePermissionDenied, permErr.Code)
 
-	// Create two overrides for opencode + one binary override for antigravity.
 	oc1, err := cat.CreateRuntimeCLIOverride(adminCtx, CreateRuntimeCLIOverrideInput{
 		Driver:   domain.ProviderDriverOpenCode,
 		Version:  "2.4.7",
@@ -70,7 +68,6 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	assert.Equal(t, "opencode", oc1.Bin)
 	assert.Equal(t, adminID, oc1.CreatedBy)
 
-	// Duplicate (driver, version) returns CONFLICT.
 	_, err = cat.CreateRuntimeCLIOverride(adminCtx, CreateRuntimeCLIOverrideInput{
 		Driver:   domain.ProviderDriverOpenCode,
 		Version:  "2.4.7",
@@ -98,7 +95,6 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	assert.Equal(t, "antigravity", agy.Key)
 	assert.Equal(t, "agy", agy.Bin)
 
-	// Delivery picks latest published override per driver and filters by DriverPolicies when enforced.
 	inst := sqlc.AgentInstance{ID: "ins_cli_override_test"}
 	ovs, err := delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
@@ -110,7 +106,6 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	assert.Equal(t, "2.4.8", ovs[0].Version)
 	assert.Equal(t, "https://registry.npmjs.org/", ovs[0].Package.Registry)
 
-	// Blocking latest oc2 falls back cleanly to image CLI (does NOT resurrect older oc1, Y4).
 	blocked, err := cat.BlockRuntimeCLIOverride(adminCtx, oc2.ID, "regression in 2.4.8")
 	require.NoError(t, err)
 	assert.Equal(t, domain.CLIOverrideStatusBlocked, blocked.Status)
@@ -123,7 +118,6 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ovs)
 
-	// Deleting blocked oc2 exposes still-published oc1; deleting oc1 leaves zero overrides for opencode.
 	require.NoError(t, cat.DeleteRuntimeCLIOverride(adminCtx, oc2.ID))
 	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{
 		DriverPolicyEnforced: true,
@@ -141,13 +135,11 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, ovs)
 
-	// Unenforced driver policy delivers all published drivers (antigravity remains published).
 	ovs, err = delivery.InstanceOverridesForConfig(ctx, inst, runtimeagent.ConfigRequest{})
 	require.NoError(t, err)
 	require.Len(t, ovs, 1)
 	assert.Equal(t, "antigravity", ovs[0].Key)
 
-	// Egress preset agent_packages automatically includes active CLI override download hosts (Y1).
 	egressSvc := &EgressService{store: db, npmRegistry: "https://registry.npmjs.org/"}
 	var presetView EgressPresetView
 	require.NoError(t, db.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -157,5 +149,5 @@ func TestRuntimeCLIOverridesIntegration(t *testing.T) {
 
 	list, err := cat.ListRuntimeCLIOverrides(adminCtx)
 	require.NoError(t, err)
-	assert.Len(t, list, 1) // agy (published)
+	assert.Len(t, list, 1)
 }

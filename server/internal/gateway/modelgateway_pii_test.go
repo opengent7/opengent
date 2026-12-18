@@ -57,16 +57,13 @@ func TestPIITestEndpoint(t *testing.T) {
 		return rec
 	}
 
-	// Non-control-plane cert must be rejected with 403.
 	if rec := doReq(http.MethodPost, otherLeaf, PIITestRequest{Text: "alice@example.com"}); rec.Code != http.StatusForbidden {
 		t.Fatalf("non-control-plane cert = %d, want 403", rec.Code)
 	}
-	// GET must return 405.
 	if rec := doReq(http.MethodGet, cpLeaf, nil); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET = %d, want 405", rec.Code)
 	}
 
-	// Dry-run masking with IPv4 + custom term + allowlist.
 	tr := true
 	cfg := &domain.PIIMaskingConfig{
 		IPs:            &tr,
@@ -91,12 +88,10 @@ func TestPIITestEndpoint(t *testing.T) {
 	if !strings.Contains(out.MaskedText, "keep@safe.org") {
 		t.Fatalf("expected allowlisted token preserved, got %q", out.MaskedText)
 	}
-	// Must never log input or output plaintext.
 	if strings.Contains(logBuf.String(), "alice@example.com") || strings.Contains(logBuf.String(), "ProjectOmega") {
 		t.Fatalf("PII dry-run leaked plaintext into logs: %s", logBuf.String())
 	}
 
-	// Oversized input (>16 KiB) rejected.
 	tooBig := strings.Repeat("a", domain.MaxPIITestTextBytes+1)
 	if rec := doReq(http.MethodPost, cpLeaf, PIITestRequest{Text: tooBig, Config: cfg}); rec.Code != http.StatusRequestEntityTooLarge && rec.Code != http.StatusBadRequest {
 		t.Fatalf("oversized text = %d, want 413/400", rec.Code)

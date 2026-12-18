@@ -278,7 +278,6 @@ export function ContentRoutingEditor({
                   data-testid={`content-rule-row-${idx}`}
                   className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3"
                 >
-                  {/* Magpie progressive single-line sentence: When [pills ×] [+ Add condition] → [member] [effort] */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge variant="outline" className="shrink-0 text-[11px]">
                       {t("modelGateway:routeEditor.ruleWhen")}

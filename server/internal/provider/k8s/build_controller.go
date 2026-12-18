@@ -91,7 +91,6 @@ func BuildsReady(ctx context.Context, cfg *rest.Config) (string, error) {
 	return missingBuildAccess(ctx, cs.AuthorizationV1().SelfSubjectAccessReviews(), reconcilerBuildAccess)
 }
 
-// 独立 sub-manager（仅缓存 BuildNamespace）运行可选构建调和，失败仅自重试，绝不阻塞主 manager 或退出 Operator。
 type BuildController struct {
 	Config           *rest.Config
 	Scheme           *runtime.Scheme
@@ -160,7 +159,6 @@ func (c *BuildController) run(ctx context.Context) error {
 		Logger:                 logr.FromSlogHandler(c.Logger.Handler()),
 		HealthProbeBindAddress: "0",
 		Metrics:                metricsserver.Options{BindAddress: "0"},
-		// RBAC 仅限 BuildNamespace，缓存必须限定在该命名空间否则 watch 403；同时剥离 managedFields 降内存。
 		Cache: cache.Options{
 			DefaultNamespaces: map[string]cache.Config{BuildNamespace: {}},
 			DefaultTransform:  cache.TransformStripManagedFields(),

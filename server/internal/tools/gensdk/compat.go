@@ -15,7 +15,6 @@ import (
 	"strings"
 )
 
-// 将基线 f9d5b303 后新增操作拆至扩展接口，保持已发布 gen.ClientInterface 向后兼容。
 var extendedOperationPrefixes = []string{
 	"CreateGatewayMcpServer",
 	"UpdateGatewayMcpServer",

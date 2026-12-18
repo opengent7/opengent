@@ -87,7 +87,6 @@ export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
   to: To;
   icon: LucideIcon;
   action?: Action;
-  /** 仅在租户关闭模型网关或无网关权限时作为子 Tab 显示。 */
   legacyOnly?: boolean;
   children?: NavItem<To>[];
 };
@@ -98,7 +97,6 @@ export type CommandAlias<To extends string = TenantRoute | PlatformRoute> = {
   keywordsKey?: string;
   icon: LucideIcon;
   action?: Action;
-  /** 仅在租户开启模型网关时展示。 */
   gatewayOnly?: boolean;
 };
 export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
@@ -107,7 +105,6 @@ export type NavGroup<To extends string = TenantRoute | PlatformRoute> = {
   items: NavItem<To>[];
 };
 export type VisibleNavOptions = {
-  /** 是否开启模型网关（默认 true）。关闭时显示兼容模式供应商入口。 */
   gatewayEnabled?: boolean;
 };
 

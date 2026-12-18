@@ -197,7 +197,6 @@ func (s *CatalogService) DeleteRuntimeCLIOverride(ctx context.Context, id string
 	})
 }
 
-// CLIOverrideDelivery 在实例配置下发时解析通道 C 通用应急 CLI 覆盖包（全执行目标通用；D-131 Phase 3）。
 type CLIOverrideDelivery struct {
 	store    Store
 	audit    *audit.Recorder
@@ -299,8 +298,6 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 	overriddenDriver := map[string]bool{}
 	var out []adapter.CLIOverride
 	for _, r := range rows {
-		// 按 driver ASC, semver DESC, created_at DESC 排序：每个 driver 以最高版本为准（D-146）；
-		// 若最高版本记录已被拉黑，则不再静默回退到更早的旧覆盖版本，而是回退至托管解析或镜像 CLI（D-131 Y4）。
 		if seenDriver[r.Driver] {
 			continue
 		}
@@ -341,8 +338,6 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 	return append(out, managed...), nil
 }
 
-// managedOverridesForConfig 在 effective cli_source == managed 时按 D-146 范围规则解析内置 Agent 版本，
-// 保留旧实例版本并在变更/空集/缺少包时发出告警，命中的非镜像版本经通道 C 下发。
 func (d *CLIOverrideDelivery) managedOverridesForConfig(
 	ctx context.Context,
 	inst sqlc.AgentInstance,
@@ -389,7 +384,6 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 			verByID[v.ID] = v
 		}
 
-		// 锁定并读取实例最新的 resolved_agent_versions，避免与升级/成员选版/ACP 交付并发写覆盖。
 		persistedInst, getErr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		hasPersisted := getErr == nil
 		if getErr != nil && !errors.Is(getErr, pgx.ErrNoRows) {
@@ -445,7 +439,6 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 			imageVer := rtCtx.installedCLIs[a.Key]
 			recordedVer := prevResolved[a.Key]
 			if !allowInstanceChoice && recordedVer != "" && recordedVer == rawMember[a.Key] {
-				// 成员版本自选已关闭时，不得借由保留版本继续延续先前成员手动指定的版本。
 				recordedVer = ""
 			}
 
@@ -488,7 +481,6 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 				nextResolved[a.Key] = res.Candidate.Version
 			}
 			if res.Source != domain.VersionSourceVersion {
-				// 命中镜像预装 CLI 时免安装。
 				continue
 			}
 			verRow, ok := verByID[res.Candidate.ID]

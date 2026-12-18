@@ -136,7 +136,7 @@ func (p *CredentialProxy) probeMCPServer(ctx context.Context, up MCPUpstream) MC
 		}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	// 拒绝 1xx 且不读正文：Go net/http 的 101 响应体脱离 req.Context，读取会永久阻塞泄漏 Socket。
+	// external: Go net/http detaches 101 response bodies from req.Context, so reading them can block forever and leak sockets.
 	if resp.StatusCode < 200 {
 		return done(domain.MCPProxyErrorUpstreamHTTP, resp.StatusCode)
 	}

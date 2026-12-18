@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 每次请求实时查库校验并在当次请求中解密 Key，绝不缓存。
 type CredentialService struct {
 	store           Store
 	box             *secret.Box
@@ -29,7 +28,7 @@ type CredentialService struct {
 	failedPlugins   []string
 	oauthHTTPClient *http.Client
 	oauthRefreshSF  singleflight.Group
-	credLocks       [64]sync.Mutex // 固定 64 分片互斥锁，序列化轮换凭据写入且避免 sync.Map 只增不删
+	credLocks       [64]sync.Mutex
 }
 
 func (s *CredentialService) lockAccountCred(key string) func() {
@@ -54,7 +53,6 @@ func NewCredentialService(st Store, box *secret.Box) *CredentialService {
 
 var _ gateway.CredentialResolver = (*CredentialService)(nil)
 
-// 实例身份确定后即使拒绝/出错也返回归属供账本记账（找到供应商才填 ProviderID）；Key 仅成功时填写。
 func (s *CredentialService) ResolveCredential(ctx context.Context, instanceID, certSerial, providerID string) (gateway.Upstream, error) {
 	meta, inst, err := s.resolveCaller(ctx, instanceID, certSerial)
 	if err != nil {
@@ -103,7 +101,6 @@ func (s *CredentialService) providerUpstream(p sqlc.GetModelProviderWithKeyRow) 
 		return gateway.Upstream{}, fmt.Errorf("decrypt api key of %s: %w", p.ID, err)
 	}
 	defer clear(key)
-	// 与 claudecode 适配器一致：Anthropic 官方地址用 x-api-key，兼容接口与 OpenAI 用 Bearer。
 	return gateway.Upstream{
 		TenantID: p.TenantID, ProviderID: p.ID, BaseURL: base,
 		Bearer: p.Type != domain.ModelProviderAnthropic || p.BaseUrl != "", Key: string(key),
@@ -158,7 +155,6 @@ func (s *CredentialService) resolveCaller(ctx context.Context, instanceID, certS
 	return meta, inst, nil
 }
 
-// 实例进入 stopping 或成员停用/移出项目后立即拒绝模型请求，不等停止完成。
 func callerAccessActive(inst sqlc.GetInstanceCredentialIdentityRow) bool {
 	return inst.TenantStatus == "active" && inst.ProjectStatus == "active" && inst.UserStatus == "active" &&
 		inst.MembershipStatus == "active" && inst.OwnerInProject

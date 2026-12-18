@@ -20,8 +20,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
-// CaptureEpochSnapshot pins all three D-142/D-144 body-capture epochs at request start so a late
-// async write cannot resurrect payloads purged while the request was in flight.
 type CaptureEpochSnapshot struct {
 	PlatformBodyCaptureEpoch   int64
 	TenantEvalBodyCaptureEpoch int64
@@ -73,8 +71,6 @@ var evalSecretPatterns = []struct {
 	{"synthetic_secret_marker", regexp.MustCompile(`\bOPENGENT_SYNTH_SECRET_[A-Za-z0-9_-]+\b`)},
 }
 
-// ScrubEvalPayloadSecrets redacts credentials, tokens, cookies, and private keys before any
-// Eval body or LLM-as-judge rationale is encrypted and persisted (D-144 / AGENTS.md red line).
 func ScrubEvalPayloadSecrets(raw string) string {
 	out := raw
 	for _, p := range evalSecretPatterns {
@@ -133,10 +129,6 @@ func evalCaptureGateError(platformAllowBodyCapture, _ bool) error {
 		})
 }
 
-// SetSuiteCaptureEnabled toggles the 3rd-level Eval Suite body-capture gate.
-// Enabling requires platform.allow_body_capture && tenant.eval_body_capture.
-// Disabling follows the D-142 lock order, increments eval_suites.capture_epoch, physically purges
-// all eval_trial_payloads for this suite in the SAME transaction, and audits the purged count.
 func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID, actorID string, enabled bool) (Suite, int64, error) {
 	var (
 		out         Suite
@@ -197,7 +189,6 @@ func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID,
 	return out, purgedCount, nil
 }
 
-// SnapshotCaptureEpochs reads the live 3-level gate and epoch tuple at request start.
 func (s *Service) SnapshotCaptureEpochs(ctx context.Context, tenantID, suiteID string) (bool, CaptureEpochSnapshot, error) {
 	var (
 		allowed bool
@@ -228,16 +219,8 @@ func (s *Service) SnapshotCaptureEpochs(ctx context.Context, tenantID, suiteID s
 	return allowed, snap, nil
 }
 
-// RecordEvalTrialPayload persists an envelope-encrypted Eval trial payload (and optional LLM-as-judge
-// rationale) strictly when:
-//  1. CallerKind == "instance" (mTLS ephemeral instance ONLY; virtual keys strictly excluded),
-//  2. All 3 gates remain enabled under D-142 shared locks,
-//  3. All 3 epochs still match the request-start Snapshot (late async writes dropped cleanly).
-//
-// Returns (recorded=true, nil) when persisted, or (recorded=false, nil) when fenced/disabled.
 func (s *Service) RecordEvalTrialPayload(ctx context.Context, in RecordEvalPayloadInput) (bool, error) {
 	if in.CallerKind != domain.LLMCallerInstance {
-		// Virtual keys (ModelKeyEntry) and non-mTLS callers must NEVER be attributed to Eval capture (D-144).
 		return false, nil
 	}
 	if s.box == nil || !s.box.Configured() {
@@ -278,7 +261,6 @@ func (s *Service) RecordEvalTrialPayload(ctx context.Context, in RecordEvalPaylo
 			return err
 		}
 		if trial.RunKind == RunKindRuntimeVerification {
-			// Structural hard-off: RuntimeVerification NEVER captures bodies (D-144 M2/M4).
 			return nil
 		}
 
@@ -346,8 +328,6 @@ func (s *Service) RecordEvalTrialPayload(ctx context.Context, in RecordEvalPaylo
 	return recorded, nil
 }
 
-// ReadTrialPayloads enforces live 3-level read gating (D-142: returns 404 when any gate is off),
-// decrypts payloads via secret.Box, and audits every sensitive read.
 func (s *Service) ReadTrialPayloads(ctx context.Context, tenantID, trialID, actorID string) ([]TrialPayloadView, error) {
 	if s.box == nil || !s.box.Configured() {
 		return nil, errs.New(errs.CodeUnavailable, "encryption box is required to read eval trial payloads")

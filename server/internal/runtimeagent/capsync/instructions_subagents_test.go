@@ -32,7 +32,6 @@ func TestSyncInstructionsPreservesUserContentAndCleansUp(t *testing.T) {
 		t.Fatalf("expected merged content, got:\n%s", text)
 	}
 
-	// Removing all instructions removes only the managed block, preserving user notes.
 	if err := SyncInstructions(env, ".claude/CLAUDE.md", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +86,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 	rep := &Report{}
 	env := Env{Home: home, Report: rep}
 
-	// OpenCode format: mode: subagent + tools map + safely escaped YAML injection in description.
 	items := []Subagent{
 		{
 			ID:          "sag_oc",
@@ -113,7 +111,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("YAML frontmatter injection must be escaped, got:\n%s", ocText)
 	}
 
-	// Qwen-Code format: YAML list for tools.
 	if err := SyncSubagents(env, ".qwen/agents", "qwen-code", items, false); err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +122,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected YAML sequence tools for qwen-code, got:\n%s", string(qwenRaw))
 	}
 
-	// Codex native .toml format: name, description, model, model_reasoning_effort, developer_instructions.
 	codexItems := []Subagent{
 		{
 			ID:          "sag_cx",
@@ -153,7 +149,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 	if !strings.Contains(codexText, "developer_instructions =") || !strings.Contains(codexText, "Report bugs only.") {
 		t.Fatalf("expected codex developer_instructions in TOML, got:\n%s", codexText)
 	}
-	// Removing Codex subagent cleans up stale managed .toml file.
 	if err := SyncSubagents(env, ".codex/agents", "codex", nil, false); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +156,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected removed codex subagent .toml to be cleaned up")
 	}
 
-	// Claude Code includes effort in YAML frontmatter, while Cursor omits it.
 	if err := SyncSubagents(env, ".claude/agents", "claude-code", codexItems, false); err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +177,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("cursor subagent should not emit effort frontmatter, got:\n%s", string(cursorRaw))
 	}
 
-	// Pi: unsupported agent warns and skips without creating files.
 	if err := SyncSubagents(env, ".pi/agent/agents", "pi", items, false); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +184,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("pi subagent should be skipped")
 	}
 
-	// Cursor .mdc instructions include alwaysApply: true frontmatter.
 	if err := SyncInstructions(env, ".cursor/rules/opengent-managed.mdc", []Instruction{
 		{ID: "ist_c", Name: "rule1", Content: "Always check errors."},
 	}); err != nil {
@@ -205,7 +197,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected Cursor .mdc frontmatter, got:\n%s", string(mdcRaw))
 	}
 
-	// Corrupt managed block (BEGIN without END) must recover cleanly without duplicating or losing user prefix.
 	corruptPath := filepath.Join(home, ".claude/CLAUDE.md")
 	if err := os.MkdirAll(filepath.Dir(corruptPath), 0o750); err != nil {
 		t.Fatal(err)
@@ -227,7 +218,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected corrupt managed block recovery, got:\n%s", fixed)
 	}
 
-	// Symlink target must be rejected.
 	outside := filepath.Join(t.TempDir(), "escape.md")
 	symTarget := filepath.Join(home, ".claude/SYMLINK.md")
 	if err := os.Symlink(outside, symTarget); err != nil {
@@ -239,7 +229,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected symlink target to be rejected")
 	}
 
-	// Codex effort="max" must downgrade to "xhigh" (Codex max supported ReasoningEffort).
 	if err := SyncSubagents(env, ".codex/agents", "codex", []Subagent{
 		{ID: "sub_max", Name: "deep-reviewer", Description: "Deep review", Effort: "max", Prompt: "Check invariants."},
 	}, false); err != nil {
@@ -253,7 +242,6 @@ func TestSyncSubagentsPerAgentFormatsYAMLEscapingAndSymlinkRejection(t *testing.
 		t.Fatalf("expected max effort downgraded to xhigh in codex toml, got:\n%s", string(maxToml))
 	}
 
-	// Non-managedOnly SyncSubagents must preserve pre-existing hand-written member subagent files and warn.
 	userSubPath := filepath.Join(home, ".claude/agents/member-owned.md")
 	if err := os.MkdirAll(filepath.Dir(userSubPath), 0o750); err != nil {
 		t.Fatal(err)

@@ -23,10 +23,8 @@ import (
 
 const echoImage = "opengent-test-echo:latest"
 
-// 固定地址池：Docker 默认池在 macOS/OrbStack 等环境可能分配宿主机不可路由网段。
 var testSubnetPool = netip.MustParsePrefix("10.213.0.0/16")
 
-// 独有 Docker Scope，避免宿主机残留容器或开发实例混入节点列表与配额统计。
 func testNodeScope() string { return "it-" + ids.New(ids.Node) }
 
 func buildEchoImage(t *testing.T, cli *dockerclient.Client) {

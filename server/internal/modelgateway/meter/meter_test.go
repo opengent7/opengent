@@ -357,7 +357,7 @@ func TestSniffSettled(t *testing.T) {
 }
 
 func TestSniffLargeResponsesEventOver1MiB(t *testing.T) {
-	pad := strings.Repeat("a", 1500<<10) // 1.5 MiB > legacy 1 MiB cap, < 32 MiB cap
+	pad := strings.Repeat("a", 1500<<10)
 	stream := "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_big\",\"model\":\"gpt-5.4\",\"status\":\"completed\",\"pad\":\"" + pad + "\",\"usage\":{\"input_tokens\":12000,\"output_tokens\":450}}}\n\n"
 	s := NewSniffer(wire.Responses, "text/event-stream")
 	feed(s, []byte(stream), 32<<10)

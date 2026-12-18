@@ -21,8 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 托管轮换控制面：新 Key 仅在 Gateway 内生成与落库，控制面仅感知结果分类、警告与数量。
-
 type ModelGatewayOperationQueue interface {
 	EnqueueModelGatewayOperation(ctx context.Context, tx pgx.Tx, tenantID, operationID string) error
 }
@@ -101,7 +99,6 @@ func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string)
 	var op sqlc.ModelGatewayOperation
 	var inProgress bool
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// Re-read under FOR UPDATE to serialize concurrent rotations and reject connections disabled for deletion meanwhile.
 		p, err := loadGatewayProvider(ctx, q, sc.TenantID, id, true)
 		if err != nil {
 			return err
@@ -110,7 +107,6 @@ func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string)
 			return capabilityUnavailable(domain.GatewayCapabilityReasonConnectionDisabled)
 		}
 		if active, err := q.GetActiveModelGatewayOperation(ctx, sqlc.GetActiveModelGatewayOperationParams{TenantID: sc.TenantID, ProviderID: id}); err == nil {
-			// Re-enqueue revives a discarded job (no-op if active via unique args), preventing permanent connection lockup.
 			inProgress = true
 			return s.opQueue.EnqueueModelGatewayOperation(ctx, tx, sc.TenantID, active.ID)
 		} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -178,8 +174,6 @@ func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, provid
 	return &out, err
 }
 
-// 中断后仍为 running 的操作绝不重放轮换，仅按托管对象现状收口终态。
-// 返回非 nil error 会触发 River 重试，仅用于 DB 等意外错误。
 func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error {
 	scope := store.Scope{TenantID: tenantID}
 	var op sqlc.ModelGatewayOperation
@@ -254,7 +248,6 @@ func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, 
 		KeepOriginalKey: !p.RotationDeleteOriginalKey,
 	})
 	if err != nil {
-		// the Gateway may have completed (or partly completed) the rotation: decide by the managed refs
 		s.log().WarnContext(ctx, "model gateway key rotation call failed", "tenant_id", tenantID, "provider_id", op.ProviderID,
 			"operation_id", operationID, "error", err)
 		var active bool

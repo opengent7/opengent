@@ -58,7 +58,6 @@ export function ProjectCheckboxList({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              // 本组件常嵌在表单弹窗内：回车只用于筛选，不能触发外层表单的隐式提交。
               if (e.key === "Enter") e.preventDefault();
             }}
           />

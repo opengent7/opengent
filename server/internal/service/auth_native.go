@@ -86,7 +86,6 @@ type NativeTokenInput struct {
 	Device       string
 }
 
-// 任何不匹配均作废授权码以防穷举 code_verifier；重放已兑换码时吊销对应会话（RFC 6749）。
 func (s *AuthService) ExchangeNativeAuthorization(ctx context.Context, in NativeTokenInput) (*Tokens, error) {
 	if ok, retry := s.limiter.Allow("native:ip:" + clientinfo.From(ctx).IP); !ok {
 		return nil, rateLimited(retry)
@@ -126,7 +125,6 @@ func (s *AuthService) ExchangeNativeAuthorization(ctx context.Context, in Native
 			reason = "disabled"
 		}
 		if reason != "" {
-			// 作废授权码并提交，再返回错误。
 			failure = errInvalidSession
 			if reason == "disabled" {
 				failure = errAccountDisabled

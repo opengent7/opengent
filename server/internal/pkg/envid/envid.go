@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 )
 
-// OpenGent 环境 ID 的 UUIDv5 命名空间（固定值，一经发布不得修改，否则客户端缓存全部失效）。
 var Namespace = [16]byte{
 	0x3b, 0x0e, 0x6c, 0x8a, 0x4f, 0x2d, 0x4c, 0x1e,
 	0x9a, 0x57, 0x0d, 0x6e, 0x2b, 0x8f, 0x1c, 0x43,
@@ -17,8 +16,8 @@ func ForInstance(instanceID string) string {
 	h.Write([]byte(instanceID))
 	var u [16]byte
 	copy(u[:], h.Sum(nil))
-	u[6] = (u[6] & 0x0f) | 0x50 // version 5
-	u[8] = (u[8] & 0x3f) | 0x80 // RFC 4122 variant
+	u[6] = (u[6] & 0x0f) | 0x50
+	u[8] = (u[8] & 0x3f) | 0x80
 	var b [36]byte
 	hex.Encode(b[0:8], u[0:4])
 	b[8] = '-'

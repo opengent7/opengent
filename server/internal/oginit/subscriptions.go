@@ -32,8 +32,6 @@ var (
 	agyProfilePathPattern     = regexp.MustCompile(`^\.t3/userdata/providers/antigravity/[^/]+/(oauth_creds\.json|google_accounts\.json|antigravity-acp/oauth_creds\.json)$`)
 )
 
-// SanitizeScrubbedSubscriptionPaths 将清理上报路径收敛为受控的固定相对路径或脱敏模板，
-// 防止任意用户自建目录名、路径遍历或不可信字符串进入日志、审计或通知（PRD §6.5 / §18.1）。
 func SanitizeScrubbedSubscriptionPaths(paths []string) []string {
 	if len(paths) == 0 {
 		return nil
@@ -85,21 +83,15 @@ const (
 	ScrubAllowDriversFlag = "--allow-drivers="
 )
 
-// 平台模式禁止个人订阅登录：清理绕过包装脚本产生的订阅凭据，不动 API Key 配置。
-// 开启 D-129 双层开关时仅跳过命中的 driver（acpRegistry / qwen 永不放行）。
 var subscriptionFiles = []subscriptionFile{
 	{driver: domain.ProviderDriverClaudeAgent, path: ".claude/.credentials.json"},
-	// Codex 的 auth.json：ChatGPT 登录写入 tokens；只含 API Key 的文件保留。
 	{driver: domain.ProviderDriverCodex, path: ".codex/auth.json", isSubscription: codexChatGPTAuth},
 	{driver: domain.ProviderDriverACPRegistry, path: ".qwen/oauth_creds.json"},
-	// OpenCode 与 Pi 的 auth.json 同时可存 OAuth 与 API Key：仅清理含 OAuth / refresh 令牌的文件。
 	{driver: domain.ProviderDriverOpenCode, path: ".local/share/opencode/auth.json", isSubscription: hasOAuthCredentials},
 	{driver: domain.ProviderDriverPi, path: ".pi/agent/auth.json", isSubscription: hasOAuthCredentials},
-	// Antigravity（agy）默认 OAuth 凭据。
 	{driver: domain.ProviderDriverAntigravity, path: ".gemini/oauth_creds.json"},
 	{driver: domain.ProviderDriverAntigravity, path: ".gemini/google_accounts.json"},
 	{driver: domain.ProviderDriverAntigravity, path: ".gemini/antigravity-acp/oauth_creds.json"},
-	// Cursor CLI 与 Kiro CLI 个人订阅凭据（D-131 H3）。
 	{driver: domain.ProviderDriverCursor, path: ".config/cursor/auth.json"},
 	{driver: domain.ProviderDriverKiro, path: ".kiro/auth.json"},
 	{driver: domain.ProviderDriverKiro, path: ".local/share/kiro-cli/data.sqlite3"},
@@ -153,14 +145,12 @@ func codexChatGPTAuth(content []byte) bool {
 	return strings.EqualFold(auth.AuthMode, "chatgpt") || (tokens != "" && tokens != "null")
 }
 
-// 仅删迁移前 Codex managed 残留凭据，保留 CODEX_HOME、会话与 SQLite 状态。
 const (
 	t3StateDir           = ".t3/userdata"
 	t3CodexChatGPTDriver = "codex-chatgpt"
 	t3CursorDriver       = "cursor"
 )
 
-// 与 T3 ProviderCredentialStore 一致：文件名取 sha256("<len>:<driver><instanceId>") 十六进制。
 func t3ProviderCredentialFile(credDriver, instanceID string) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(credDriver), credDriver, instanceID)))
 	return path.Join(t3StateDir, "secrets", "provider-auth-"+hex.EncodeToString(sum[:])+".bin")
@@ -174,7 +164,6 @@ func t3CursorCredentialFile(instanceID string) string {
 	return t3ProviderCredentialFile(t3CursorDriver, instanceID)
 }
 
-// 除默认实例 ID 外还扫描成员自建的同驱动实例；设置不可读时回退仅检查默认 ID。
 func providerInstanceIDsForDriver(home, driver, defaultID string) []string {
 	ids := []string{defaultID}
 	raw, err := os.ReadFile(filepath.Join(home, t3StateDir, "settings.json")) //nolint:gosec // 固定路径
@@ -358,8 +347,6 @@ type scrubCommandResult struct {
 	Error   string   `json:"error,omitempty"`
 }
 
-// ScrubSubscriptionsCommand 始终输出结构化 JSON（含部分已删除的规范化脱敏路径、命中数与错误摘要）：
-// 本地候选扫描已将动态 profile 直接映射为标准通配模板，避免合法目录名（如 team..dev）在 dry-run 时被脱敏误过滤而跳过清理。
 func ScrubSubscriptionsCommand(home string, dryRun bool, allowDrivers []string) error {
 	rawFound, auditFound, err := scrubSubscriptionsDetailed(home, dryRun, allowDrivers)
 	sanitized := SanitizeScrubbedSubscriptionPaths(auditFound)

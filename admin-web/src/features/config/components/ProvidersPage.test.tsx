@@ -193,7 +193,6 @@ describe("config/ProvidersPage legacy notices", () => {
       </QueryClientProvider>,
     );
 
-    // Card stays visible while legacy providers list is still loading.
     expect(await screen.findByText(i18n.t("visibilitySwitches:providerTests.title"))).toBeVisible();
 
     resolveProviders({ items: [] });

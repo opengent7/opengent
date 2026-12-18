@@ -36,7 +36,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 需要 bash 执行规范中的 run 命令，不能用 alpine。
 const buildkitBase = "debian:trixie-slim"
 
 type msgRecorder struct {
@@ -57,7 +56,6 @@ func (r *msgRecorder) snapshot() []*tunnelv1.AgentMessage {
 	return append([]*tunnelv1.AgentMessage(nil), r.msgs...)
 }
 
-// 真实 BuildKit 端到端测试：设 OPENGENT_TEST_BUILDKIT=1（可选 OPENGENT_TEST_BUILDKIT_RUNTIME=runsc），需 Docker 与外网。
 func TestCustomImageBuildRealBuildKit(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_BUILDKIT") != "1" {
 		t.Skip("set OPENGENT_TEST_BUILDKIT=1 to run a real rootless BuildKit build")
@@ -325,7 +323,6 @@ func copyTrivyCache(t *testing.T, src, dst string) {
 	}
 }
 
-// 真实 Trivy 离线扫描（lodash 4.17.11 / CVE-2019-10744）：设 OPENGENT_TEST_TRIVY=1 与 OPENGENT_TEST_TRIVY_CACHE。
 func TestCustomImageScanRealTrivy(t *testing.T) {
 	cache := os.Getenv("OPENGENT_TEST_TRIVY_CACHE")
 	if os.Getenv("OPENGENT_TEST_TRIVY") != "1" || cache == "" {

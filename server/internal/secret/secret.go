@@ -23,12 +23,9 @@ var ErrNotConfigured = errors.New("secrets master key is not configured (secrets
 
 var ErrDecrypt = errors.New("cannot decrypt secret")
 
-// 零值（未配置主密钥）所有操作返回 ErrNotConfigured。
 type Box struct {
-	kek cipher.AEAD
-	// 仅用于 DeriveKey 派生子密钥，不直接加密。
-	master []byte
-	// 滚动升级过渡期兼容开关：开启时写入维持 aad_version=0，读取始终兼容 v0/v1（D-150）。
+	kek            cipher.AEAD
+	master         []byte
 	legacyAADWrite bool
 }
 
@@ -56,7 +53,6 @@ func New(masterKey []byte) (*Box, error) {
 	return &Box{kek: aead, master: append([]byte(nil), masterKey...)}, nil
 }
 
-// 按 label 以 HKDF-SHA256 派生独立 32B 子密钥（如 HMAC）；轮换主密钥会改变全部子密钥。
 func (b *Box) DeriveKey(label string) ([]byte, error) {
 	if b.kek == nil {
 		return nil, ErrNotConfigured
@@ -135,7 +131,6 @@ func (b *Box) Open(ciphertext []byte, purpose string) ([]byte, error) {
 	return plain, nil
 }
 
-// 不足 8 字符返回空串，避免泄露短密钥。
 func Last4(s string) string {
 	runes := []rune(s)
 	if len(runes) < 8 {

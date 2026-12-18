@@ -11,11 +11,9 @@ type Options<TVars, TResult> = {
   invalidate?: QueryKey[];
   onSuccess?: (result: TResult, vars: TVars) => unknown;
   error?: (err: unknown) => string;
-  /** 为 false 时不弹错误 Toast，用于已在表单内用 <ErrorAlert> 展示错误的场景，避免同一错误提示两次。 */
   toastError?: boolean;
 };
 
-/** 写操作封装：自动提示与缓存失效；写操作不离线排队，并按会话代数拦截退出/切账号后的迟到回调与缓存回填。 */
 export function useApiMutation<TVars = void, TResult = unknown>(opts: Options<TVars, TResult>) {
   const queryClient = useQueryClient();
   return useMutation({

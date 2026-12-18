@@ -9,7 +9,6 @@ export type RevisionTarget = {
   succeeded?: CustomImageBuild;
 };
 
-/** 按已发布 Runtime × 架构汇总修订构建（假设 builds 按新到旧排序）；无构建的 Runtime 仍保留占位行。 */
 export function revisionTargets(
   builds: readonly CustomImageBuild[],
   revision: number,

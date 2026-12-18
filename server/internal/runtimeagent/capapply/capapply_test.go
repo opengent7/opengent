@@ -119,7 +119,6 @@ func TestApplySyncsSkillsAcrossAllAgentsAndManagedOnly(t *testing.T) {
 		cursor.Agent:      cursor.SkillsDir,
 	}
 
-	// 成员预先在各 Agent 私有/额外目录写入的个人 Skill，用于在 ManagedOnly 下校验清理。
 	personalPaths := []string{
 		filepath.Join(opencode.SkillsDir, "personal-oc"),
 		filepath.Join(".config/opencode/skill", "personal-oc-legacy"),
@@ -156,7 +155,6 @@ func TestApplySyncsSkillsAcrossAllAgentsAndManagedOnly(t *testing.T) {
 		t.Fatalf("unexpected report issues: warnings=%v failures=%v", rep.Warnings, rep.Failures)
 	}
 
-	// 所有 Agent 都收到 shared-skill，且均指向统一仓库。
 	for agent, dir := range agentDirs {
 		p := filepath.Join(home, dir, "shared-skill", "SKILL.md")
 		b, err := os.ReadFile(p) //nolint:gosec // 测试临时目录
@@ -165,7 +163,6 @@ func TestApplySyncsSkillsAcrossAllAgentsAndManagedOnly(t *testing.T) {
 		}
 	}
 
-	// 指定适用 Agent 的 Skill 仅链接到对应目录。
 	targeted := map[string]string{
 		"oc-only":     opencode.Agent,
 		"pi-only":     pi.Agent,
@@ -185,14 +182,12 @@ func TestApplySyncsSkillsAcrossAllAgentsAndManagedOnly(t *testing.T) {
 		}
 	}
 
-	// 非 ManagedOnly 下保留成员个人 Skill。
 	for _, rel := range personalPaths {
 		if _, err := os.Stat(filepath.Join(home, rel, "SKILL.md")); err != nil {
 			t.Fatalf("personal skill %s should be preserved when ManagedOnly=false: %v", rel, err)
 		}
 	}
 
-	// 开启 ManagedOnly 后移除各 Agent 目录与额外扫描目录中的个人 Skill，保留托管 Skill。
 	plan.ManagedOnly = true
 	rep = Apply(context.Background(), home, plan, noRunner{})
 	if len(rep.Failures) > 0 || len(rep.Warnings) > 0 {
@@ -209,7 +204,6 @@ func TestApplySyncsSkillsAcrossAllAgentsAndManagedOnly(t *testing.T) {
 		}
 	}
 
-	// 清空计划后，所有 Agent 下的托管软链与仓库均被移除。
 	rep = Apply(context.Background(), home, capsync.Plan{ManagedOnly: true}, noRunner{})
 	if len(rep.Failures) > 0 || len(rep.Warnings) > 0 {
 		t.Fatalf("empty apply issues: warnings=%v failures=%v", rep.Warnings, rep.Failures)

@@ -215,7 +215,6 @@ export const modelGatewayKeys = {
     [...modelGatewayKeys.all(tenant), "accounts", provider] as const,
   models: (tenant: string, provider: string) =>
     [...modelGatewayKeys.all(tenant), "models", provider] as const,
-  /** 在模型目录之下：目录变化（添加、停用）时一并失效"上游有、目录没有"。 */
   modelSync: (tenant: string, provider: string) =>
     [...modelGatewayKeys.models(tenant, provider), "sync"] as const,
   routeGroups: (tenant: string) => [...modelGatewayKeys.all(tenant), "route-groups"] as const,
@@ -356,7 +355,6 @@ export const gatewayOperationQuery = (tenant: string, id: string) =>
       q.state.data && operationInProgress(q.state.data.status) ? OPERATION_POLL_MS : false,
   });
 
-// 每次读取都会访问外部后端，故禁用聚焦重读与失败重试。
 const externalReadOptions = {
   refetchOnWindowFocus: false,
   retry: false,
@@ -374,7 +372,6 @@ export const externalQuotaQuery = (tenant: string, id: string) =>
     ...externalReadOptions,
   });
 
-/** requestId 对应 New API 的 request_id（即尝试记录的 backend_trace_id）。 */
 export const externalUsageQuery = (tenant: string, id: string, requestId = "") =>
   queryOptions({
     queryKey: [...modelGatewayKeys.external(tenant, id, "usage"), requestId],
@@ -409,7 +406,6 @@ export const externalAccountsQuery = (tenant: string, id: string) =>
     ...externalReadOptions,
   });
 
-/** 调用方禁用自动读取、仅在点击生成时通过 fetchQuery 触发；gcTime: 0 确保离开页面不保留旧对账结果。 */
 export const reconciliationQuery = (tenant: string, id: string, from: string, to: string) =>
   queryOptions({
     queryKey: [...modelGatewayKeys.external(tenant, id, "reconciliation"), from, to],
@@ -563,7 +559,7 @@ export const routeRevisionQuery = (tenant: string, id: string, revision: string)
         headers: { "X-OpenGent-Tenant": tenant },
         path: { route_group: id, revision },
       }),
-    staleTime: Infinity, // 发布版本不可变。
+    staleTime: Infinity,
   });
 
 export const gatewayPoliciesQuery = (tenant: string, cursor?: string) =>
@@ -578,7 +574,6 @@ export const gatewayPoliciesQuery = (tenant: string, cursor?: string) =>
 
 let draftMemberIdSeq = 0;
 
-/** 为尚未落库的新增草稿成员分配稳定的临时 ID（服务端保存时重映射为 mrm_*，使手动选中与内容规则在重排时保持稳定）。 */
 export function nextDraftMemberId(): string {
   draftMemberIdSeq += 1;
   return `draft_${draftMemberIdSeq}`;

@@ -90,7 +90,6 @@ export function ExternalUsageCard({ tenant, provider }: ExternalUsageCardProps) 
             variant="outline"
             size="sm"
             onClick={() => {
-              // 只重读本卡片四项，避免触发需手动生成的对账报告。
               for (const kind of ["quota", "usage", "pricing", "routes"] as const) {
                 void qc.invalidateQueries({
                   queryKey: modelGatewayKeys.external(tenant, provider.id, kind),

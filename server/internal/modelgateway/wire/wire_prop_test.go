@@ -14,10 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/proptest"
 )
 
-// propProtoStruct mirrors the protocol and structural fields read by gateway
-// parsers (meter, policy, pii, translate) so encoding/json struct decoding
-// (which uses strings.EqualFold) can be cross-checked against a strict
-// case-sensitive JSON parser.
 type propProtoStruct struct {
 	Model              string             `json:"model"`
 	Stream             *bool              `json:"stream"`
@@ -93,9 +89,6 @@ type propFunc struct {
 	Parameters json.RawMessage `json:"parameters"`
 }
 
-// strictCaseSensitiveDecode decodes a JSON request using strictly case-sensitive
-// exact-key matching and rejects any duplicate exact keys at the top level or
-// inside protocol containers.
 func decodeStrictObjectMap(raw []byte) (map[string]json.RawMessage, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	tok, err := dec.Token()
@@ -370,10 +363,9 @@ func strictDecodeFunc(raw json.RawMessage) *propFunc {
 	return fn
 }
 
-// propRawField represents an ordered JSON object member with raw key token and raw value token.
 type propRawField struct {
-	keyRaw string // raw JSON string token including quotes
-	valRaw string // raw JSON value
+	keyRaw string
+	valRaw string
 }
 
 func renderRawObj(fields []propRawField) []byte {
@@ -395,9 +387,6 @@ func jsonQuote(s string) string {
 	return string(AppendJSONString(nil, s))
 }
 
-// mutateKeyFolded produces a non-canonical EqualFold JSON key token for key,
-// using ASCII case-flipping or Unicode U+017F (ſ) / U+212A (K) folding
-// (both raw UTF-8 and JSON \uXXXX escape forms).
 func mutateKeyFolded(g *proptest.Gen, key string, preferUnicode bool) string {
 	var skPos []int
 	var letterPos []int
@@ -438,9 +427,6 @@ func mutateKeyFolded(g *proptest.Gen, key string, preferUnicode bool) string {
 	return `"` + string(b) + `"`
 }
 
-// genOpaqueUserObject generates arbitrary user payload JSON containing uppercase,
-// Unicode-folded, and structural-looking keys that MUST be accepted inside
-// tool_use.input, metadata, parameters, and input_schema.
 func genOpaqueUserObject(g *proptest.Gen) string {
 	candidates := []propRawField{
 		{keyRaw: `"Type"`, valRaw: jsonQuote(g.AlphaNum(1, 8))},
@@ -464,7 +450,6 @@ func genCanonicalRequestFields(g *proptest.Gen, proto Protocol) []propRawField {
 	if g.Bool() {
 		fields = append(fields, propRawField{keyRaw: `"metadata"`, valRaw: genOpaqueUserObject(g)})
 	}
-	// Optionally add extra custom non-protocol top-level keys (sometimes >16 to exercise seenMap spill).
 	extraCount := proptest.OneOf(g, 0, 1, 3, 18)
 	for i := range extraCount {
 		fields = append(fields, propRawField{
@@ -561,7 +546,6 @@ func assertZeroParserDifferential(t *testing.T, proto Protocol, body []byte) {
 	if err != nil {
 		t.Fatalf("valid accepted body failed strict decode: %v\nbody=%s", err, body)
 	}
-	// Only compare container fields active for the given protocol.
 	if proto == Responses {
 		goDecoded.Messages = nil
 		strictDecoded.Messages = nil
@@ -586,20 +570,17 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 		baseFields := genCanonicalRequestFields(g, proto)
 		canonicalBody := renderRawObj(baseFields)
 
-		// 1. Canonical request with arbitrary user payloads inside opaque fields MUST be accepted.
 		if err := RejectAmbiguousRequestKeys(proto, canonicalBody); err != nil {
 			t.Fatalf("canonical %s request rejected: %v\nbody=%s", proto, err, canonicalBody)
 		}
-		// 2. Zero parser differential on accepted body.
 		assertZeroParserDifferential(t, proto, canonicalBody)
 
-		// 3. Inject a random adversarial mutation and assert ErrAmbiguousRequestJSON.
 		mutKind := g.Int(0, 7)
 		var mutated []byte
 		var mutDesc string
 
 		switch mutKind {
-		case 0: // Exact or folded duplicate of an existing top-level key.
+		case 0:
 			dup := proptest.OneOf(g, baseFields...)
 			var rawKey string
 			if g.Bool() {
@@ -614,7 +595,7 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			f2 := append(append([]propRawField(nil), baseFields...), propRawField{keyRaw: rawKey, valRaw: dup.valRaw})
 			mutated = renderRawObj(proptest.Shuffle(g, f2))
 
-		case 1: // ASCII case-flipped protocol top-level key.
+		case 1:
 			var protoIndices []int
 			for i, f := range baseFields {
 				var unq string
@@ -631,7 +612,7 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			mutDesc = "top-ascii-flip:" + f2[idx].keyRaw
 			mutated = renderRawObj(f2)
 
-		case 2: // Unicode ſ/K folded protocol top-level key.
+		case 2:
 			target := proptest.OneOf(g, topProtoKeysWithSK...)
 			foldedKey := mutateKeyFolded(g, target, true)
 			var f2 []propRawField
@@ -646,7 +627,7 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			mutDesc = "top-unicode-fold:" + foldedKey
 			mutated = renderRawObj(proptest.Shuffle(g, f2))
 
-		case 3: // Nested case-flipped or Unicode-folded structural key inside protocol container.
+		case 3:
 			preferUnicode := g.Bool()
 			var containerKey, containerVal string
 			switch proto {
@@ -722,7 +703,7 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			mutDesc = "nested-noncanon:" + containerKey + ":" + containerVal
 			mutated = renderRawObj(proptest.Shuffle(g, f2))
 
-		case 4: // Nested duplicate structural key (exact or folded) inside a container.
+		case 4:
 			subKey := proptest.OneOf(g, "type", "text", "content", "role", "budget_tokens", "effort", "include_usage", "name", "tools", "data")
 			dupKey := jsonQuote(subKey)
 			if g.Bool() {
@@ -755,12 +736,12 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			mutDesc = "nested-dup:" + containerKey + ":" + subKey
 			mutated = renderRawObj(f2)
 
-		case 5: // Trailing garbage after closing brace.
+		case 5:
 			tail := proptest.OneOf(g, `{"extra":1}`, ` 123`, ` []`, ` "x"`, `,`, ` null`, ` garbage`)
 			mutDesc = "trailing-garbage:" + tail
 			mutated = append(bytes.Clone(canonicalBody), tail...)
 
-		case 6: // Excessive structural nesting (> maxStrictInspectDepth = 16).
+		case 6:
 			depth := g.Int(maxStrictInspectDepth+1, maxStrictInspectDepth+6)
 			var nested string
 			if g.Bool() {
@@ -785,13 +766,11 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 			mutDesc = "deep-nesting:" + strconv.Itoa(depth)
 			mutated = renderRawObj(f2)
 
-		case 7: // Random fuzzy object: if accepted, MUST still satisfy zero parser differential!
-			// Also check empty object with trailing bytes is rejected.
+		case 7:
 			if g.Bool() {
 				mutDesc = "empty-with-trailing"
 				mutated = []byte(`{} ` + proptest.OneOf(g, `{}`, `1`, `"a"`))
 			} else {
-				// Build an object with random protocol + custom keys; ensure no differential if accepted.
 				k1 := proptest.OneOf(g, "model", "stream", "max_tokens", "x_alpha", "X_Beta")
 				val1 := `"v"`
 				switch k1 {
@@ -809,7 +788,6 @@ func TestPropRejectAmbiguousRequestKeysDifferential(t *testing.T) {
 				if err := RejectAmbiguousRequestKeys(proto, probe); err == nil {
 					assertZeroParserDifferential(t, proto, probe)
 				}
-				// Still verify a guaranteed rejection case for this iteration.
 				mutDesc = "unicode-dup-stream"
 				mutated = []byte(`{"model":"m","stream":true,"\u017ftream":false}`)
 			}
@@ -870,7 +848,7 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 		items := g.Int(1, 14)
 		for range items {
 			switch g.Int(0, 3) {
-			case 0: // Standard SSE event with optional event: header and 1..4 data: lines.
+			case 0:
 				if ev := proptest.OneOf(g, eventNames...); ev != "" {
 					raw.WriteString("event:")
 					if g.Bool() {
@@ -894,7 +872,7 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 				}
 				raw.WriteString(eol())
 
-			case 1: // Comment line(s).
+			case 1:
 				raw.WriteByte(':')
 				if g.Bool() {
 					raw.WriteByte(' ')
@@ -902,7 +880,7 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 				raw.WriteString(g.AlphaNum(0, 12))
 				raw.WriteString(eol())
 
-			case 2: // Bare JSON error (single-line or multi-line).
+			case 2:
 				if g.Bool() {
 					raw.WriteString(`{"error":{"type":"rate_limit","msg":` + jsonQuote(g.AlphaNum(1, 8)) + `}}`)
 					raw.WriteString(eol())
@@ -915,7 +893,7 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 					raw.WriteString(eol())
 				}
 
-			case 3: // Extra blank line or event-only line with no data.
+			case 3:
 				if g.Bool() {
 					raw.WriteString("event: orphan")
 					raw.WriteString(eol())
@@ -924,7 +902,6 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 			}
 		}
 
-		// Optionally append a trailing unterminated event with no final EOL.
 		if g.Bool() {
 			raw.WriteString("data: " + g.AlphaNum(1, 12))
 		}
@@ -948,8 +925,6 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 		}
 	})
 
-	// Streaming size-cap check: events exceeding maxSSEEvent (32 MiB) MUST fail with ErrSSEEventTooLarge
-	// across randomized chunking and line sizes without allocating 32 MiB up front.
 	proptest.Check(t, 4, func(t *testing.T, g *proptest.Gen) {
 		linePayloadLen := proptest.OneOf(g, 32<<10, 64<<10, 128<<10)
 		chunkSize := proptest.OneOf(g, 1024, 4096, 16384, 65536)
@@ -957,7 +932,6 @@ func TestPropReadSSEChunkingInvarianceAndSizeCap(t *testing.T) {
 		line := append([]byte("data: "), bytes.Repeat([]byte{'a'}, linePayloadLen)...)
 		line = append(line, eol...)
 
-		// Emit enough lines so cumulative data bytes strictly exceed maxSSEEvent.
 		linesNeeded := maxSSEEvent/linePayloadLen + 2
 		r := &repeatingChunkReader{
 			unit:      line,
@@ -996,31 +970,29 @@ func (r *repeatingChunkReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// genRandomJSONValue generates varied valid RFC 8259 JSON values including
-// nested arrays/objects, floats, exponents, HTML chars, and escaped strings.
 func genRandomJSONValue(g *proptest.Gen, depth int) string {
 	maxChoice := 6
 	if depth >= 3 {
 		maxChoice = 4
 	}
 	switch g.Int(0, maxChoice) {
-	case 0: // Numbers with distinct textual representations (1.0, -0, exponents).
+	case 0:
 		return proptest.OneOf(g,
 			"0", "-0", "1.0", "42", "-123", "3.14159", "1e5", "2.5E-3", "100.00",
 			strconv.Itoa(g.Int(-10000, 10000)),
 		)
-	case 1: // Booleans & null.
+	case 1:
 		return proptest.OneOf(g, "true", "false", "null")
-	case 2: // Plain & HTML-sensitive strings.
+	case 2:
 		return jsonQuote(proptest.OneOf(g,
 			"hello", "<script>&amp;</script>", `a"b\c`, "line1\nline2\t!",
 			"中文🚀", "a<b&c>d", g.UTF8(0, 12),
 		))
-	case 3: // Manually escaped string containing \u0041 or \u2028.
+	case 3:
 		return `"` + g.AlphaNum(0, 5) + proptest.OneOf(g, `\u0041`, `\"`, `\\`, `\/`, `\n`, `<&>`) + g.AlphaNum(0, 5) + `"`
-	case 4: // Empty containers.
+	case 4:
 		return proptest.OneOf(g, "[]", "{}", "[ ]", "{ }")
-	case 5: // Nested array with varied whitespace.
+	case 5:
 		n := g.Int(1, 4)
 		var b strings.Builder
 		b.WriteString("[")
@@ -1032,7 +1004,7 @@ func genRandomJSONValue(g *proptest.Gen, depth int) string {
 		}
 		b.WriteString("]")
 		return b.String()
-	default: // Nested object with varied whitespace.
+	default:
 		n := g.Int(1, 3)
 		var b strings.Builder
 		b.WriteString("{")
@@ -1055,7 +1027,6 @@ type oracleEntry struct {
 	valRaw string
 }
 
-// applySpliceOracle is an independent encoding/json-backed reference model for TopLevelObject.Splice.
 func applySpliceOracle(entries []oracleEntry, ops []SpliceOp) (map[string]any, map[string]string, error) {
 	if len(ops) == 0 {
 		outMap := make(map[string]any, len(entries))
@@ -1143,7 +1114,6 @@ func applySpliceOracle(entries []oracleEntry, ops []SpliceOp) (map[string]any, m
 }
 
 func TestPropTopLevelSpliceEquivalence(t *testing.T) {
-	// Distinct lowercase ASCII key pool (with s/k letters so folded aliases exercise U+017F & U+212A).
 	keyPool := []string{
 		"model", "stream", "max_tokens", "system", "tools",
 		"reasoning", "store", "effort", "alpha_k", "beta_s",
@@ -1157,7 +1127,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 
 		for i := range numBase {
 			baseKey := pool[i]
-			// Occasionally add folded aliases (uppercase / U+017F / U+212A) for keys we will target with folded ops.
 			keyRaw := jsonQuote(baseKey)
 			decodedKey := baseKey
 			if g.Int(0, 3) == 0 {
@@ -1169,7 +1138,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 				key:    decodedKey,
 				valRaw: genRandomJSONValue(g, 0),
 			})
-			// Optionally emit a second folded alias for the same canonical key to test folded deduplication.
 			if g.Int(0, 4) == 0 {
 				aliasRaw := mutateKeyFolded(g, baseKey, g.Bool())
 				var aliasKey string
@@ -1184,7 +1152,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 			}
 		}
 
-		// Render source JSON with varied whitespace.
 		var srcBuf strings.Builder
 		srcBuf.WriteString(proptest.OneOf(g, "", " ", "\n\t"))
 		srcBuf.WriteByte('{')
@@ -1208,13 +1175,11 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 			t.Fatalf("field count mismatch: got %d, want %d", len(obj.Fields), len(entries))
 		}
 
-		// Generate random pairwise-disjoint ops (each canonical key targeted at most once).
 		opTargets := proptest.Shuffle(g, keyPool)[:g.Int(0, 6)]
 		var ops []SpliceOp
 		targetedFold := make(map[string]bool, len(opTargets))
 		for _, target := range opTargets {
 			targetedFold[target] = true
-			// Check whether entries contains folded aliases for this target; if so, prefer folded op.
 			hasNonExactAlias := false
 			for _, e := range entries {
 				if strings.EqualFold(e.key, target) && e.key != target {
@@ -1234,7 +1199,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 			}
 			ops = append(ops, op)
 		}
-		// Optionally add an index-based op targeting an untouched field index.
 		if len(entries) > 0 && g.Bool() {
 			var untargetedIdx []int
 			for idx, e := range entries {
@@ -1257,7 +1221,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 			}
 		}
 
-		// Ensure no remaining untouched keys have duplicate decoded keys (so map oracle is unambiguous).
 		untouchedSeen := make(map[string]int)
 		for _, e := range entries {
 			matched := false
@@ -1290,7 +1253,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 			t.Fatalf("ParseTopLevelObject rejected Splice output: %s", out)
 		}
 
-		// 1. Equivalence with independent encoding/json oracle.
 		wantMap, untouchedRaw, err := applySpliceOracle(entries, ops)
 		if err != nil {
 			t.Fatalf("oracle error: %v", err)
@@ -1306,7 +1268,6 @@ func TestPropTopLevelSpliceEquivalence(t *testing.T) {
 				gotMap, wantMap, src, out)
 		}
 
-		// 2. Untouched fields MUST be preserved byte-for-byte verbatim!
 		gotRawByKey := make(map[string]string, len(outObj.Fields))
 		for _, f := range outObj.Fields {
 			var k string

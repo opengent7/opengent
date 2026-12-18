@@ -2285,7 +2285,7 @@ function main() {
   } else {
     printMarkdown(report);
   }
-  process.exit(exitCode);
+  process.exitCode = exitCode;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

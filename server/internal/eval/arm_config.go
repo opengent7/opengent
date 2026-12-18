@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// NormalizeAgentDriver validates and canonicalizes an optional AgentEval task driver name.
 func NormalizeAgentDriver(raw string) (string, error) {
 	d := strings.TrimSpace(raw)
 	if d == "" {
@@ -30,9 +29,6 @@ func NormalizeAgentDriver(raw string) (string, error) {
 	}
 }
 
-// ValidateTrialTaskSpec validates and normalizes a declarative TrialTaskSpec before persistence
-// or execution. Rejects ambiguous combinations (both task_recipe and task_prompt), oversized
-// prompts, unsupported drivers, or out-of-bounds max_turns.
 func ValidateTrialTaskSpec(in TrialTaskSpec) (TrialTaskSpec, error) {
 	driver, err := NormalizeAgentDriver(in.AgentDriver)
 	if err != nil {
@@ -95,7 +91,6 @@ func ValidateTrialTaskSpec(in TrialTaskSpec) (TrialTaskSpec, error) {
 	return out, nil
 }
 
-// TaskRunVerifyOptions specifies parameters for building an /opt/opengent/bin/og-eval-run recipe.
 type TaskRunVerifyOptions struct {
 	Model    string
 	Driver   string
@@ -103,9 +98,6 @@ type TaskRunVerifyOptions struct {
 	Prompt   string
 }
 
-// BuildTaskRunVerifyRequest constructs a bounded, shell-free OpRunVerify request that invokes
-// /opt/opengent/bin/og-eval-run inside the trial sandbox in either single-turn gateway_prompt
-// mode or multi-turn Coding Agent mode (coding_agent_loop / claude-code / codex / opencode / pi).
 func BuildTaskRunVerifyRequest(opts TaskRunVerifyOptions) (oginit.VerifyRequest, error) {
 	m := strings.TrimSpace(opts.Model)
 	if m == "" || strings.HasPrefix(m, "-") || strings.ContainsAny(m, "\x00\r\n\t ") {
@@ -148,11 +140,6 @@ func BuildTaskRunVerifyRequest(opts TaskRunVerifyOptions) (oginit.VerifyRequest,
 	return req, nil
 }
 
-// ParseArmAgentVersions extracts the structured builtin agent version pin map for an Arm.
-// Accepts either explicit arm.AgentVersions or arm.AgentVersion formatted as
-// "<agent_key>=<version>" / "<agent_key>@<version>" (comma-separated for multiple agents).
-// When strict is true (provisioning a real trial sandbox), a non-empty bare label without
-// key=version is rejected so callers never mistakenly assume a CLI version was pinned.
 func ParseArmAgentVersions(arm ArmSpec, strict bool) (map[string]string, error) {
 	if len(arm.AgentVersions) > 0 {
 		out := make(map[string]string, len(arm.AgentVersions))
@@ -203,8 +190,6 @@ func ParseArmAgentVersions(arm ArmSpec, strict bool) (map[string]string, error) 
 	return out, nil
 }
 
-// BuildPromptTaskVerifyRequest constructs a bounded, shell-free OpRunVerify request that invokes
-// /opt/opengent/bin/og-eval-run inside the trial sandbox in single-turn gateway_prompt mode.
 func BuildPromptTaskVerifyRequest(model, prompt string) (oginit.VerifyRequest, error) {
 	return BuildTaskRunVerifyRequest(TaskRunVerifyOptions{
 		Model:    model,

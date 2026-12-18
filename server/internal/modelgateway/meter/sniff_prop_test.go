@@ -101,7 +101,6 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 
 	var b strings.Builder
 	emit := func(event, payload string) {
-		// Occasionally inject an uppercase benign key to exercise parseSlowJSON fallback parity.
 		if g.Int(0, 8) == 0 && len(payload) > 2 && payload[0] == '{' && payload[len(payload)-1] == '}' {
 			payload = payload[:len(payload)-1] + `,"ExtraMeta":1}`
 		}
@@ -110,10 +109,8 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 			b.WriteString(event)
 			b.WriteString(eol())
 		}
-		// Use the same line ending twice to guarantee an actual blank line (\r followed by \n is a single CRLF).
 		blankEOL := eol()
 		if g.Int(0, 5) == 0 && len(payload) > 8 && payload[0] == '{' {
-			// Split JSON payload across 2 data: lines at a valid structural boundary outside quotes.
 			if cut := findJSONSplit(payload); cut > 0 {
 				b.WriteString("data: ")
 				b.WriteString(payload[:cut])
@@ -184,7 +181,6 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 				wantWS:     ws,
 			}
 		case outcomeTruncated:
-			// Optionally include message_delta without message_stop, or cut right after content deltas.
 			if g.Bool() {
 				emit("message_delta", fmt.Sprintf(
 					`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":%d}}`,
@@ -192,7 +188,6 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 				))
 			}
 			if g.Bool() {
-				// Partial trailing line with no EOL.
 				b.WriteString(`data: {"type":"content_block_delta","delta":{"text":"cut`)
 			}
 			return generatedTranscript{
@@ -201,11 +196,10 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 				wantRespID: respID,
 				wantServed: served,
 			}
-		default: // outcomeError
+		default:
 			if g.Bool() {
 				emit("error", `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
 			} else {
-				// Bare JSON error line without data: prefix.
 				b.WriteString(`{"error":{"type":"rate_limit_error","message":"slow down"}}`)
 				b.WriteString(eol())
 			}
@@ -235,12 +229,10 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 		}
 		switch outcome {
 		case outcomeComplete:
-			// Emit finish_reason chunk (sometimes with usage, sometimes followed by usage + [DONE]).
 			emit("", fmt.Sprintf(
 				`{"id":%q,"model":%q,"choices":[{"index":0,"delta":{},"finish_reason":%q}]}`,
 				respID, served, stop,
 			))
-			// Optionally repeat a partial usage chunk before final usage to exercise promptCount deduplication.
 			if g.Bool() {
 				emit("", fmt.Sprintf(
 					`{"id":%q,"model":%q,"choices":[],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"prompt_tokens_details":{"cached_tokens":%d}}}`,
@@ -274,7 +266,7 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 				wantRespID: respID,
 				wantServed: served,
 			}
-		default: // outcomeError
+		default:
 			if g.Bool() {
 				emit("", `{"error":{"type":"server_error","message":"boom"}}`)
 			} else {
@@ -327,7 +319,7 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 				wantRespID: respID,
 				wantServed: served,
 			}
-		default: // outcomeError
+		default:
 			emit("", `{"error":{"code":500,"message":"failed","status":"INTERNAL"}}`)
 			return generatedTranscript{
 				raw:        []byte(b.String()),
@@ -337,7 +329,7 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 			}
 		}
 
-	default: // wire.Responses
+	default:
 		inTok := g.Int(100, 4000)
 		cacheRead := g.Int(0, inTok/2)
 		cacheWrite := g.Int(0, inTok/4)
@@ -382,7 +374,7 @@ func genSSETranscript(g *proptest.Gen, proto wire.Protocol) generatedTranscript 
 				wantRespID: respID,
 				wantServed: served,
 			}
-		default: // outcomeError
+		default:
 			errEv := proptest.OneOf(g, "response.failed", "error")
 			if errEv == "response.failed" {
 				emit("response.failed", fmt.Sprintf(`{"type":"response.failed","response":{"id":%q,"status":"failed"}}`, respID))
@@ -412,10 +404,8 @@ func TestPropSnifferSSEChunkSplitInvarianceAndSettlement(t *testing.T) {
 		ct := proptest.OneOf(g, contentTypes...)
 		tr := genSSETranscript(g, proto)
 
-		// Whole-buffer reference.
 		whole := runSnifferOnChunks(proto, ct, [][]byte{tr.raw})
 
-		// Arbitrary ChunkSplit(1..64) runs must produce 100% identical Sniffer state.
 		for range 3 {
 			minChunk := g.Int(1, 8)
 			maxChunk := g.Int(minChunk, 64)
@@ -427,7 +417,6 @@ func TestPropSnifferSSEChunkSplitInvarianceAndSettlement(t *testing.T) {
 			}
 		}
 
-		// Also verify 1-byte chunking on a subset of runs to hammer split CRLF and split tokens.
 		if g.Int(0, 4) == 0 {
 			oneByte := g.ChunkSplit(tr.raw, 1, 1)
 			got := runSnifferOnChunks(proto, ct, oneByte)
@@ -437,7 +426,6 @@ func TestPropSnifferSSEChunkSplitInvarianceAndSettlement(t *testing.T) {
 			}
 		}
 
-		// Settlement & metadata invariants.
 		if whole.usage.ResponseID != tr.wantRespID {
 			t.Fatalf("proto=%s ResponseID=%q want %q", proto, whole.usage.ResponseID, tr.wantRespID)
 		}

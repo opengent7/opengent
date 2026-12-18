@@ -29,7 +29,6 @@ export const verificationSettingsSchema = z.object({
     .or(z.literal("")),
 });
 
-/** The release gate currently uses INVALID_STATE without structured details (catalog.go). */
 export function isVerificationGateError(error: unknown): boolean {
   return isApiError(error, "INVALID_STATE");
 }

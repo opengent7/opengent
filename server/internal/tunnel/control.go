@@ -24,7 +24,6 @@ import (
 
 type NodeControl interface {
 	Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error
-	// ctx 仅约束建立过程，返回的连接由调用方 Close。
 	OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error)
 }
 
@@ -40,12 +39,10 @@ type ControlServer struct {
 
 func (s *ControlServer) Register(gs *grpc.Server) { tunnelv1.RegisterNodeControlServiceServer(gs, s) }
 
-// 表示 Gateway/Hub 在投递前明确拒绝（确认未发送到节点）；连接中断导致的通用 Unavailable 绝不携带此哨兵。
 var ErrExplicitRejection = errors.New("control message explicitly rejected before delivery")
 
 const nodeOfflineTrailer = "x-opengent-node-offline"
 
-// 用于携带版本化前置条件（如 require_durable_stop_ack）的请求：未实现该 RPC 的旧版 Gateway 返回 Unimplemented，防止受保护 Stop 透传至旧节点。
 func (s *ControlServer) SendControlV2(ctx context.Context, req *tunnelv1.SendControlRequest) (*tunnelv1.SendControlResponse, error) {
 	return s.SendControl(ctx, req)
 }
@@ -115,7 +112,6 @@ func (s *ControlServer) Dial(stream grpc.BidiStreamingServer[tunnelv1.DialFrame,
 		defer data.StopTimers()
 		tunnelstream.Pipe(data, conn)
 	}()
-	// 服务端流在处理函数返回后才取消，不可在此等待阻塞于 Recv 的复制协程，否则互相死锁。
 	select {
 	case <-served:
 	case <-done:
@@ -128,7 +124,6 @@ type dialServerStream struct {
 	grpc.BidiStreamingServer[tunnelv1.DialFrame, tunnelv1.DataFrame]
 }
 
-// 拒绝数据流中重新指定目标。
 func (d dialServerStream) Recv() (*tunnelv1.DataFrame, error) {
 	m, err := d.BidiStreamingServer.Recv()
 	if err != nil {
@@ -140,7 +135,6 @@ func (d dialServerStream) Recv() (*tunnelv1.DataFrame, error) {
 	return m.GetFrame(), nil
 }
 
-// 仅接受平台组件证书，拒绝同 CA 签发的节点证书。
 func platformPeer(ctx context.Context) error {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
@@ -187,7 +181,6 @@ func newControlClientWithTLS(address string, tlsCfg *tls.Config) (*ControlClient
 
 func (c *ControlClient) Close() error { return c.conn.Close() }
 
-// 仅当 Gateway 经 trailer 明确声明离线或返回 PermissionDenied/FailedPrecondition/Unimplemented 时才附带 ErrExplicitRejection；传输层断开导致的普通 Unavailable 绝不标记为未投递。
 func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
 	var trailer metadata.MD
 	req := &tunnelv1.SendControlRequest{NodeId: nodeID, Message: msg}
@@ -214,7 +207,6 @@ func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.C
 }
 
 func (c *ControlClient) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
-	// 数据流生命周期独立于建连 ctx，由 Close 或超时结束。
 	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stream, err := c.client.Dial(sctx)
 	if err != nil {

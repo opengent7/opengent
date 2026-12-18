@@ -25,7 +25,6 @@ type SessionRevoker interface {
 	RevokeRuntimeSessions(ctx context.Context, inst sqlc.AgentInstance) (int, error)
 }
 
-// 须与 instance_events.type 的 CHECK 约束一致。
 var InstanceEventTypes = []string{"instance.updated", "operation.updated", "instance.warning"}
 
 type InstanceEventView struct {
@@ -93,7 +92,6 @@ func (s *InstanceService) ListEvents(ctx context.Context, instanceID string, typ
 		if err != nil {
 			return err
 		}
-		// 须在读分页后再读闸门与水位：READ COMMITTED 下后读水位必覆盖分页前已提交的 ABA 切换，保证历史 applied 收口为 confirming。
 		rolloutState, err := q.GetEnvironmentIDRolloutState(ctx)
 		if err != nil {
 			return err
@@ -234,7 +232,6 @@ const (
 	SessionRevocationPending = "pending"
 )
 
-// 先落库待吊销标记再调 Runtime Agent；不可达时保留标记待下次启动前吊销（fail-safe）。
 func (s *InstanceService) RevokeSessions(ctx context.Context, instanceID string) (SessionRevocation, error) {
 	out := SessionRevocation{Status: SessionRevocationPending}
 	if err := requireHumanSession(ctx); err != nil {
@@ -277,7 +274,6 @@ func (s *InstanceService) RevokeSessions(ctx context.Context, instanceID string)
 	}
 	err = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 		if out.Status == SessionRevocationRevoked {
-			// 远端调用期间又有新的授权变化时版本已经增加，保留较新的标记。
 			if _, err := q.ClearInstanceSessionRevokePending(ctx, sqlc.ClearInstanceSessionRevokePendingParams{
 				TenantID: inst.TenantID, ID: inst.ID, SessionRevokeVersion: inst.SessionRevokeVersion,
 			}); err != nil {

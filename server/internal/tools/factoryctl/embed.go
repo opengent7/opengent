@@ -247,8 +247,7 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 	return nil
 }
 
-// normalizeForJSON converts YAML-decoded maps/values into JSON-compatible Go values
-// accepted by santhosh-tekuri/jsonschema/v6 (specifically map[string]any, []any, float64/json.Number, bool, string, nil).
+// external: santhosh-tekuri/jsonschema/v6 only accepts JSON-native Go types (map[string]any, []any, float64/json.Number, bool, string, nil).
 func normalizeForJSON(v any) (any, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {

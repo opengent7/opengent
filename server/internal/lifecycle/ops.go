@@ -69,7 +69,6 @@ func BeginCapabilityAutoRestart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx,
 func beginWithEnqueue(ctx context.Context, q *sqlc.Queries, _ pgx.Tx, inst sqlc.AgentInstance, opType string,
 	to domain.InstanceState, actor Actor, idempotencyKey string, enqueue func(tenantID, opID string) error,
 ) (sqlc.Operation, sqlc.AgentInstance, error) {
-	// 恢复未完成时禁止启动/快照/回收/清除，防部分恢复卷被当作完整数据或绕过恢复保护（D-068）；仅允许停机/软删释放算力。
 	if opType != OpRebuild && opType != OpRestore && opType != OpStop && opType != OpDelete && opType != OpUndelete {
 		_, err := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 		if err == nil {
@@ -151,7 +150,6 @@ func insertOperation(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstan
 		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
 		arg.StartedAt, arg.FinishedAt = now, now
 	}
-	// CreateOperation 在已有进行中的操作时不插入（ON CONFLICT DO NOTHING），事务保持可用。
 	op, err := q.CreateOperation(ctx, arg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return op, domain.ErrOperationInProgress

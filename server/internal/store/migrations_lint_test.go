@@ -12,20 +12,15 @@ import (
 )
 
 var (
-	migrationLegacyRE    = regexp.MustCompile(`^000(?:0[1-9]|[12][0-9]|30)_[a-z0-9_]+\.sql$`)
-	migrationTimestampRE = regexp.MustCompile(`^\d{14}_[a-z0-9_]+\.sql$`)
-	pgCreateEnumRE       = regexp.MustCompile(`(?is)\bCREATE\s+TYPE\b[^;]*\bAS\s+ENUM\b`)
-	pgBareTimestampRE    = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\b`)
-	pgTimestampTZRE      = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
-	// set_config('app.platform_scope', '<val>', ...) 只允许 'on' 或 ''（app_platform_scope() 严格比对 'on'）。
-	pgPlatformScopeLiteralRE = regexp.MustCompile(`(?is)\bset_config\s*\(\s*'app\.platform_scope'\s*,\s*'([^']*)'`)
-	// Composite FOREIGN KEY (a, b, ...) ON DELETE SET NULL without a column list attempts to NULL out
-	// every referencing column (including NOT NULL tenant_id), failing with SQLSTATE 23502 on delete.
+	migrationLegacyRE          = regexp.MustCompile(`^000(?:0[1-9]|[12][0-9]|30)_[a-z0-9_]+\.sql$`)
+	migrationTimestampRE       = regexp.MustCompile(`^\d{14}_[a-z0-9_]+\.sql$`)
+	pgCreateEnumRE             = regexp.MustCompile(`(?is)\bCREATE\s+TYPE\b[^;]*\bAS\s+ENUM\b`)
+	pgBareTimestampRE          = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\b`)
+	pgTimestampTZRE            = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
+	pgPlatformScopeLiteralRE   = regexp.MustCompile(`(?is)\bset_config\s*\(\s*'app\.platform_scope'\s*,\s*'([^']*)'`)
 	pgCompositeFKSetNullBareRE = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\([^)]*,[^)]*\)\s*REFERENCES\s+[^(]+\([^)]+\)\s*ON\s+DELETE\s+SET\s+NULL(?:\s*[^(\s]|$)`)
 )
 
-// stripSQLCommentsAndStrings 在单次词法扫描中同步剥离 -- 行注释、嵌套 /* ... */ 块注释与单引号字符串字面量，
-// 防止字符串内的 '--' 或 '/*' 掩盖后续 SQL，以及注释内的单引号吞噬合法 SQL。
 func stripSQLCommentsAndStrings(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -101,6 +96,12 @@ func isSQLIdentByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$'
 }
 
+var allowLegacyPlatformScopeTrue = map[string]bool{
+	"20261015161847_lifecycle_policy_scope_references.sql": true,
+	"20261019180000_snapshot_pack_owner.sql":               true,
+	"20261212120000_project_delete_cascades.sql":           true,
+}
+
 func TestMigrationsStaticConventions(t *testing.T) {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
@@ -111,15 +112,8 @@ func TestMigrationsStaticConventions(t *testing.T) {
 	}
 
 	allowEnum := map[string]bool{
-		"00009_river.sql": true, // upstream riverqueue/river schema
+		"00009_river.sql": true,
 	}
-	// 已合并历史迁移保持不可修改；新迁移严禁使用除 'on' / '' 以外的 app.platform_scope 值。
-	allowLegacyPlatformScopeTrue := map[string]bool{
-		"20261015161847_lifecycle_policy_scope_references.sql": true,
-		"20261019180000_snapshot_pack_owner.sql":               true,
-		"20261212120000_project_delete_cascades.sql":           true,
-	}
-	// Historical migration whose bare composite ON DELETE SET NULL is fixed by 20261215180000.
 	allowLegacyCompositeFKSetNullBare := map[string]bool{
 		"20261213220000_model_gateway_subscriptions_and_magpie_sync.sql": true,
 	}
@@ -240,8 +234,6 @@ func parseMigrationsSum(raw string) (map[string]string, error) {
 	return sums, nil
 }
 
-// TestMigrationsImmutable 校验已入库迁移的 SHA-256 与 append-only 清单 server/internal/store/migrations.sum 一致。
-// 不依赖 git 历史，浅克隆与 tarball 构建均可直接拦截对已合并迁移的改写、删除或重命名。
 func TestMigrationsImmutable(t *testing.T) {
 	rawSum, err := os.ReadFile("migrations.sum")
 	if err != nil {
@@ -272,7 +264,6 @@ func TestMigrationsImmutable(t *testing.T) {
 		actual[e.Name()] = hex.EncodeToString(sum[:])
 	}
 
-	// 1. 禁止修改、删除或重命名任何已登记迁移。
 	recordedNames := make([]string, 0, len(recorded))
 	for name := range recorded {
 		recordedNames = append(recordedNames, name)
@@ -290,7 +281,6 @@ func TestMigrationsImmutable(t *testing.T) {
 		}
 	}
 
-	// 2. 新迁移必须显式追加到 migrations.sum（只追加，不改写既有行）。
 	actualNames := make([]string, 0, len(actual))
 	for name := range actual {
 		actualNames = append(actualNames, name)
@@ -303,8 +293,6 @@ func TestMigrationsImmutable(t *testing.T) {
 	}
 }
 
-// TestHelmRequiredMigrationVersionSync 守卫 Helm Chart 中 Gateway initContainer 等待的最低迁移版本
-// 与仓库中最新的 SQL 迁移版本号保持一致，避免已有库滚动升级时 Gateway 抢跑读取尚未迁移的新列。
 func TestHelmRequiredMigrationVersionSync(t *testing.T) {
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {

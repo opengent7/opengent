@@ -657,7 +657,6 @@ func TestManagementBreakerIsolatedPerTenant(t *testing.T) {
 	c := e.controlClient(t, ControlPlaneComponent)
 	ctx := context.Background()
 
-	// Tenant A exhausts CLIProxyAPI's 4-failure auth breaker on the shared host.
 	for i := range 5 {
 		req := ManagementRequest{
 			ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_a", ProviderID: "mgw_a"},
@@ -676,7 +675,6 @@ func TestManagementBreakerIsolatedPerTenant(t *testing.T) {
 		t.Fatalf("expected tenant A breaker to open before 5th call, hits=%d", hits)
 	}
 
-	// Tenant B targeting the exact same host must not be locked out by tenant A's failures.
 	reqB := ManagementRequest{
 		ConnectionTestRequest: ConnectionTestRequest{TenantID: "tnt_b", ProviderID: "mgw_b"},
 		Op:                    domain.GatewayManageAccountsRead,

@@ -9,49 +9,27 @@ import (
 	"time"
 )
 
-// NodeEntrypoint 是 Node Agent 入口的环境配置；同名命令行参数仍具有更高优先级。
 type NodeEntrypoint struct {
-	// LogLevel 取 debug / info / warn / error。
-	LogLevel   string
-	StateDir   string
-	SubnetPool string
-	// Egress 是实例出站方式：proxy（默认，经节点出站代理）或 open（直接出站，只用于本地开发，需同时设置 OPENGENT_NODE_DEV=1）。
-	Egress string
-	// EgressImage 是 Node Agent 创建的出站代理容器的镜像。
-	EgressImage string
-	// EgressDir 是写入出站策略文件的目录（出站代理容器挂载同一目录读取）。
-	EgressDir string
-	// EgressVolume 是挂载在 EgressDir 并与出站代理共用的 Docker 卷（Node Agent 运行在容器中时设置）。
-	EgressVolume string
-	// HostFirewall 是 proxy 模式下实例网络在宿主机上的默认拒绝：nftables（默认）或 off（见 arch-egress.md）。
-	HostFirewall string
-	// Development 为真时才允许 Egress=open（只用于本地开发）。
-	Development bool
-	// Mode 是实例实现：docker（默认）或 ssh（没有 Docker 的主机：systemd 单元，D-065）。
-	Mode string
-	// DataDir 是 ssh 模式下 rootfs 与实例数据的目录。
-	DataDir string
-	// InsecureRegistries 是 ssh 模式下经明文 HTTP 拉取镜像的仓库（逗号分隔；回环与私有地址总是明文）。
-	InsecureRegistries string
-	// BuildKitImage 是构建机运行自定义镜像构建的 rootless BuildKit 镜像（CI3）；为空时使用内置的 digest 固定版本。
-	BuildKitImage string
-	// TrivyImage 是构建机扫描自定义镜像的 Trivy 镜像（CI4）；为空时使用内置的 digest 固定版本。
-	TrivyImage string
-	// Scope 是 Docker 模式下本节点资源的作用域标签（opengent.scope，例如 Compose 项目名）：同一主机上先后运行的不同部署
-	// 互不接管对方的实例网络与出站代理。为空（默认）时与未设置之前相同。
-	Scope string
-	// AgentPackageDir 是 Docker 模式下 Agent 制品的节点缓存目录（PRD §9.7），为空时为 <state-dir>/agent-packages；
-	// AgentPackageVolume 非空时实例改为从该 Docker 卷按子路径挂载（Node Agent 运行在容器中、缓存目录是同一个卷的挂载点）。
-	AgentPackageDir    string
-	AgentPackageVolume string
-	// AgentPackageConnectTimeout 是下载制品时建立连接（含 TLS 握手）的上限，AgentPackageHeaderTimeout 是发出请求后等待响应头
-	// 的上限（待确认第 272 项）：对象存储丢包时不必等 TCP 连接超时（Linux 约 127 秒）才退回镜像 CLI。一次启动等待下载的总上限
-	// 仍是 3 分钟。
-	AgentPackageConnectTimeout time.Duration
-	AgentPackageHeaderTimeout  time.Duration
-	// AgentPackageReverify 为真时每次复用节点缓存中的制品前按下载时记录的目录摘要重新校验（待确认第 266 项，默认关）；不一致时
-	// 重新下载。
-	AgentPackageReverify bool
+	LogLevel                   string `desc:"LogLevel 取 debug / info / warn / error。"`
+	StateDir                   string
+	SubnetPool                 string
+	Egress                     string        `desc:"Egress 是实例出站方式：proxy（默认，经节点出站代理）或 open（直接出站，只用于本地开发，需同时设置 OPENGENT_NODE_DEV=1）。"`
+	EgressImage                string        `desc:"EgressImage 是 Node Agent 创建的出站代理容器的镜像。"`
+	EgressDir                  string        `desc:"EgressDir 是写入出站策略文件的目录（出站代理容器挂载同一目录读取）。"`
+	EgressVolume               string        `desc:"EgressVolume 是挂载在 EgressDir 并与出站代理共用的 Docker 卷（Node Agent 运行在容器中时设置）。"`
+	HostFirewall               string        `desc:"HostFirewall 是 proxy 模式下实例网络在宿主机上的默认拒绝：nftables（默认）或 off（见 arch-egress.md）。"`
+	Development                bool          `desc:"Development 为真时才允许 Egress=open（只用于本地开发）。"`
+	Mode                       string        `desc:"Mode 是实例实现：docker（默认）或 ssh（没有 Docker 的主机：systemd 单元，D-065）。"`
+	DataDir                    string        `desc:"DataDir 是 ssh 模式下 rootfs 与实例数据的目录。"`
+	InsecureRegistries         string        `desc:"InsecureRegistries 是 ssh 模式下经明文 HTTP 拉取镜像的仓库（逗号分隔；回环与私有地址总是明文）。"`
+	BuildKitImage              string        `desc:"BuildKitImage 是构建机运行自定义镜像构建的 rootless BuildKit 镜像（CI3）；为空时使用内置的 digest 固定版本。"`
+	TrivyImage                 string        `desc:"TrivyImage 是构建机扫描自定义镜像的 Trivy 镜像（CI4）；为空时使用内置的 digest 固定版本。"`
+	Scope                      string        `desc:"Scope 是 Docker 模式下本节点资源的作用域标签（opengent.scope，例如 Compose 项目名）：同一主机上先后运行的不同部署互不接管对方的实例网络与出站代理。"`
+	AgentPackageDir            string        `desc:"AgentPackageDir 是 Docker 模式下 Agent 制品的节点缓存目录（PRD §9.7），为空时为 <state-dir>/agent-packages；AgentPackageVolume 非空时实例改为从该 Docker 卷按子路径挂载（Node Agent 运行在容器中、缓存目录是同一个卷的挂载点）。"`
+	AgentPackageVolume         string        `desc:"AgentPackageDir 是 Docker 模式下 Agent 制品的节点缓存目录（PRD §9.7），为空时为 <state-dir>/agent-packages；AgentPackageVolume 非空时实例改为从该 Docker 卷按子路径挂载（Node Agent 运行在容器中、缓存目录是同一个卷的挂载点）。"`
+	AgentPackageConnectTimeout time.Duration `desc:"AgentPackageConnectTimeout 是下载制品时建立连接（含 TLS 握手）的上限，AgentPackageHeaderTimeout 是发出请求后等待响应头的上限（待确认第 272 项）：对象存储丢包时不必等 TCP 连接超时（Linux 约 127 秒）才退回镜像 CLI。"`
+	AgentPackageHeaderTimeout  time.Duration `desc:"AgentPackageConnectTimeout 是下载制品时建立连接（含 TLS 握手）的上限，AgentPackageHeaderTimeout 是发出请求后等待响应头的上限（待确认第 272 项）：对象存储丢包时不必等 TCP 连接超时（Linux 约 127 秒）才退回镜像 CLI。"`
+	AgentPackageReverify       bool          `desc:"AgentPackageReverify 为真时每次复用节点缓存中的制品前按下载时记录的目录摘要重新校验（待确认第 266 项，默认关）；不一致时重新下载。"`
 }
 
 const (
@@ -93,67 +71,37 @@ func LoadNodeEnv(defaultEgressImage string) (NodeEntrypoint, error) {
 	}, nil
 }
 
-// OperatorEntrypoint 是 K8s / K3s Operator 的环境配置（M2 K2），由 Helm Chart 注入；同名命令行参数优先。
 type OperatorEntrypoint struct {
-	// LogLevel 取 debug / info / warn / error。
-	LogLevel string
-	// Namespace 是 Operator 所在的命名空间：身份 Secret 与选主 Lease 放在这里。
-	Namespace string
-	// IdentitySecret 保存注册后的节点身份、证书与私钥。
-	IdentitySecret string
-	// EnrollAddr / HubAddr 是首次注册时注册服务与 Tunnel Hub 的 host:port（与 Node Agent 的安装命令相同）；身份 Secret
-	// 已存在时不再使用 EnrollAddr。
-	EnrollAddr string
-	HubAddr    string
-	// ServerName 是注册服务与 Hub 证书中的主机名（平台的 tunnel.server_name）。
-	ServerName string
-	// CAFingerprint 是平台 CA 证书 DER 的 SHA-256，首次注册时据此校验注册服务。
-	CAFingerprint string
-	// TokenFile 是一次性注册令牌所在的文件（Helm Chart 从 Secret 挂载）；注册成功后不再读取。
-	TokenFile string
-	// ClusterName 作为节点的主机名上报。
-	ClusterName string
-	// LeaderElection 为真（默认）时多副本经 Lease 选主，只有主副本连接平台并调和。
-	LeaderElection bool
-	// HealthAddr / MetricsAddr 是健康检查与 Prometheus 指标的监听地址。
-	HealthAddr  string
-	MetricsAddr string
-	// TunnelOnly 让 Operator 作为模式 B 的集群内隧道组件运行（需求文档 §8.3.1；M2 B2）：写入期望状态、回报结果、连到实例
-	// Pod、维护出站策略，但不调和 AgentInstance（调和在平台控制面进行）。
-	TunnelOnly bool
-	// Image 是 Operator 自身的镜像：K8s 构建机的构建 Pod 用它运行受信的 prepare / publish 步骤（自定义镜像 CI7a）。为空时
-	// 本集群不能执行构建。Helm Chart 与模式 B 的组件部署注入。
-	Image string
-	// BuildKitImage 覆盖构建使用的 rootless BuildKit 镜像（内网同步副本，必须以 digest 固定）；为空时使用内置默认值。
-	BuildKitImage string
-	// TrivyImage 覆盖漏洞扫描使用的 Trivy 镜像（同上）。
-	TrivyImage string
-	// BuildJavaDB 为真时 K8s 构建也下载 Java 索引库（每次构建下载，约数百 MB）；默认不下载，跳过 jar / war。
-	BuildJavaDB bool
-	// BuildBaseCacheClaim 是预置的 PVC 名称，用于跨构建复用基础镜像 OCI layout；为空时每次构建使用 emptyDir。
-	BuildBaseCacheClaim string
-	// BuildTrivyCacheClaim 是预置的 PVC 名称，用于跨构建复用 Trivy 漏洞库；为空时每次构建使用 emptyDir。
-	BuildTrivyCacheClaim string
-	// Builds 决定本集群是否作为自定义镜像构建机（OPENGENT_OPERATOR_BUILDS_ENABLED，Chart 按 builds.enabled 设置）。
-	Builds OperatorBuilds
-	// ScheduleTimeout 是实例 Pod 无法调度（集群容量不足等）时等待的时间（OPENGENT_OPERATOR_SCHEDULE_TIMEOUT，默认 10m），
-	// 超时后启动以容量不足失败并撤回 Pod。应小于控制面的 lifecycle.ensure_timeout。模式 B 的调和在控制面进行，使用
-	// lifecycle.schedule_timeout。
-	ScheduleTimeout time.Duration
-	// L1UserNamespaces 为真时对 L1（runc，未设置 RuntimeClass）实例 Pod 启用 Kubernetes User Namespaces（hostUsers: false，
-	// K8s v1.36 GA）；需 Linux ≥ 6.3、containerd ≥ 2.0 且存储卷支持 idmapped mounts。gVisor / Kata 自动忽略。
-	L1UserNamespaces bool
+	LogLevel             string         `desc:"LogLevel 取 debug / info / warn / error。"`
+	Namespace            string         `desc:"Namespace 是 Operator 所在的命名空间：身份 Secret 与选主 Lease 放在这里。"`
+	IdentitySecret       string         `desc:"IdentitySecret 保存注册后的节点身份、证书与私钥。"`
+	EnrollAddr           string         `desc:"EnrollAddr / HubAddr 是首次注册时注册服务与 Tunnel Hub 的 host:port（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用 EnrollAddr。"`
+	HubAddr              string         `desc:"EnrollAddr / HubAddr 是首次注册时注册服务与 Tunnel Hub 的 host:port（与 Node Agent 的安装命令相同）；身份 Secret 已存在时不再使用 EnrollAddr。"`
+	ServerName           string         `desc:"ServerName 是注册服务与 Hub 证书中的主机名（平台的 tunnel.server_name）。"`
+	CAFingerprint        string         `desc:"CAFingerprint 是平台 CA 证书 DER 的 SHA-256，首次注册时据此校验注册服务。"`
+	TokenFile            string         `desc:"TokenFile 是一次性注册令牌所在的文件（Helm Chart 从 Secret 挂载）；注册成功后不再读取。"`
+	ClusterName          string         `desc:"ClusterName 作为节点的主机名上报。"`
+	LeaderElection       bool           `desc:"LeaderElection 为真（默认）时多副本经 Lease 选主，只有主副本连接平台并调和。"`
+	HealthAddr           string         `desc:"HealthAddr / MetricsAddr 是健康检查与 Prometheus 指标的监听地址。"`
+	MetricsAddr          string         `desc:"HealthAddr / MetricsAddr 是健康检查与 Prometheus 指标的监听地址。"`
+	TunnelOnly           bool           `desc:"TunnelOnly 让 Operator 作为模式 B 的集群内隧道组件运行（需求文档 §8.3.1；M2 B2）：写入期望状态、回报结果、连到实例 Pod、维护出站策略，但不调和 AgentInstance（调和在平台控制面进行）。"`
+	Image                string         `desc:"Image 是 Operator 自身的镜像：K8s 构建机的构建 Pod 用它运行受信的 prepare / publish 步骤（自定义镜像 CI7a）。"`
+	BuildKitImage        string         `desc:"BuildKitImage 覆盖构建使用的 rootless BuildKit 镜像（内网同步副本，必须以 digest 固定）；为空时使用内置默认值。"`
+	TrivyImage           string         `desc:"TrivyImage 覆盖漏洞扫描使用的 Trivy 镜像（同上）。"`
+	BuildJavaDB          bool           `desc:"BuildJavaDB 为真时 K8s 构建也下载 Java 索引库（每次构建下载，约数百 MB）；默认不下载，跳过 jar / war。"`
+	BuildBaseCacheClaim  string         `desc:"BuildBaseCacheClaim 是预置的 PVC 名称，用于跨构建复用基础镜像 OCI layout；为空时每次构建使用 emptyDir。"`
+	BuildTrivyCacheClaim string         `desc:"BuildTrivyCacheClaim 是预置的 PVC 名称，用于跨构建复用 Trivy 漏洞库；为空时每次构建使用 emptyDir。"`
+	Builds               OperatorBuilds `desc:"Builds 决定本集群是否作为自定义镜像构建机（OPENGENT_OPERATOR_BUILDS_ENABLED，Chart 按 builds.enabled 设置）。"`
+	ScheduleTimeout      time.Duration  `desc:"ScheduleTimeout 是实例 Pod 无法调度（集群容量不足等）时等待的时间（OPENGENT_OPERATOR_SCHEDULE_TIMEOUT，默认 10m），超时后启动以容量不足失败并撤回 Pod。"`
+	L1UserNamespaces     bool           `desc:"L1UserNamespaces 为真时对 L1（runc，未设置 RuntimeClass）实例 Pod 启用 Kubernetes User Namespaces（hostUsers: false，K8s v1.36 GA）；需 Linux ≥ 6.3、containerd ≥ 2.0 且存储卷支持 idmapped mounts。"`
 }
 
-// OperatorBuilds 是 Operator 的自定义镜像构建开关（CI7a）。
 type OperatorBuilds string
 
 const (
-	// 未设置时：具备 CRD 与构建命名空间权限即调和（兼容模式 B 与旧版 Chart）。
 	OperatorBuildsAuto OperatorBuilds = ""
 	OperatorBuildsOn   OperatorBuilds = "on"
-	// builds.enabled=false：无构建命名空间权限，即使存在 ImageBuild CRD 也不得 watch。
-	OperatorBuildsOff OperatorBuilds = "off"
+	OperatorBuildsOff  OperatorBuilds = "off"
 )
 
 func ParseOperatorBuilds(v string) OperatorBuilds {
@@ -200,27 +148,17 @@ func LoadOperatorEnv() (OperatorEntrypoint, error) {
 	}, nil
 }
 
-// EgressEntrypoint 是出站代理入口的环境配置；同名命令行参数仍具有更高优先级。
 type EgressEntrypoint struct {
-	// LogLevel 取 debug / info / warn / error。
-	LogLevel string
-	// PolicyFile 是 Node Agent 写入的出站策略文件。
-	PolicyFile string
-	// PolicyConfig 是 K8s Operator 写入策略的 ConfigMap（namespace/name），设置后代替 PolicyFile。
-	PolicyConfig string
-	// ListenIP 是代理与 DNS 的监听地址。
-	ListenIP string
-	// ProxyIP 是 DNS 应答中返回的 IPv4 地址：auto（客户端所在网络上的本机地址）、具体地址或 service:<namespace>/<name>（其 Cluster IP）。
-	ProxyIP string
-	// Ports 是按 SNI / Host 转发的端口（逗号分隔）；port=listen-port 表示在另一端口监听（例如 443=8443）。
-	Ports string
-	// ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。
-	ConnectPort uint
-	DNSPort     uint
-	// UpstreamDNS 是上游 DNS 的 host:port；为空时使用系统解析器。
-	UpstreamDNS string
-	// ReloadInterval 是出站代理轮询检查策略文件元数据变更的周期。
-	ReloadInterval time.Duration
+	LogLevel       string        `desc:"LogLevel 取 debug / info / warn / error。"`
+	PolicyFile     string        `desc:"PolicyFile 是 Node Agent 写入的出站策略文件。"`
+	PolicyConfig   string        `desc:"PolicyConfig 是 K8s Operator 写入策略的 ConfigMap（namespace/name），设置后代替 PolicyFile。"`
+	ListenIP       string        `desc:"ListenIP 是代理与 DNS 的监听地址。"`
+	ProxyIP        string        `desc:"ProxyIP 是 DNS 应答中返回的 IPv4 地址：auto（客户端所在网络上的本机地址）、具体地址或 service:<namespace>/<name>（其 Cluster IP）。"`
+	Ports          string        `desc:"Ports 是按 SNI / Host 转发的端口（逗号分隔）；port=listen-port 表示在另一端口监听（例如 443=8443）。"`
+	ConnectPort    uint          `desc:"ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。"`
+	DNSPort        uint          `desc:"ConnectPort 是 HTTP CONNECT 端口（0 表示关闭）；DNSPort 是 DNS 端口。"`
+	UpstreamDNS    string        `desc:"UpstreamDNS 是上游 DNS 的 host:port；为空时使用系统解析器。"`
+	ReloadInterval time.Duration `desc:"ReloadInterval 是出站代理轮询检查策略文件元数据变更的周期。"`
 }
 
 const DefaultEgressReloadInterval = 250 * time.Millisecond
@@ -243,42 +181,26 @@ func LoadEgressEnv() (EgressEntrypoint, error) {
 	}, errors.Join(connectErr, dnsErr, reloadErr)
 }
 
-// RuntimeAgentEntrypoint 是实例内 Runtime Agent 的引导配置。
 type RuntimeAgentEntrypoint struct {
-	// LogLevel 取 debug / info / warn / error。
-	LogLevel string
-	// PlatformCA 是平台内部 CA 证书（PEM 内容），用于校验访问两个 mTLS 端口的客户端证书。
-	PlatformCA string
-	// ForwardAddr 是转发到 T3 Runtime 的 mTLS 端口（Gateway 经此访问 T3）；ControlAddr 是控制 API 的 mTLS 端口（arch-platform.md）。
-	ForwardAddr string
-	ControlAddr string
-	// RuntimeAddr 是 T3 Runtime 在实例内回环上的地址。
-	RuntimeAddr string
-	// InitSocket 是 og-init 的 Unix 套接字。
-	InitSocket string
-	// AgentUID 是运行 T3 与终端的用户（统计终端前台进程只看该用户）。
-	AgentUID int
-	// EgressProxy 是执行目标注入的出站代理地址（快照访问对象存储时使用）。
-	EgressProxy string
-	// InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为
-	// true，此时还要以实例证书建立实例主动隧道。IdentityDir 保存兑换后的证书（og-runtime 的 0700 目录，tmpfs）。
-	InstanceID     string
-	InstanceTunnel bool
-	IdentityDir    string
-	// EgressMode 是沙箱目标的出站方式（M7-6，OPENGENT_EGRESS_MODE）：platform 表示出站由沙箱平台的原生策略执行、直连
-	// 互联网；为空或其他值按 tunnel 处理。
-	EgressMode string
-	// CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。ModelAddr 是本地模型端点的回环
-	// 监听地址。
-	CredentialEndpoint string
-	ModelAddr          string
-	// TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与
-	// TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。
-	TunnelEnroll        string
-	TunnelHub           string
-	TunnelServerName    string
-	TunnelCAFingerprint string
-	TunnelToken         string
+	LogLevel            string `desc:"LogLevel 取 debug / info / warn / error。"`
+	PlatformCA          string `desc:"PlatformCA 是平台内部 CA 证书（PEM 内容），用于校验访问两个 mTLS 端口的客户端证书。"`
+	ForwardAddr         string `desc:"ForwardAddr 是转发到 T3 Runtime 的 mTLS 端口（Gateway 经此访问 T3）；ControlAddr 是控制 API 的 mTLS 端口（arch-platform.md）。"`
+	ControlAddr         string `desc:"ForwardAddr 是转发到 T3 Runtime 的 mTLS 端口（Gateway 经此访问 T3）；ControlAddr 是控制 API 的 mTLS 端口（arch-platform.md）。"`
+	RuntimeAddr         string `desc:"RuntimeAddr 是 T3 Runtime 在实例内回环上的地址。"`
+	InitSocket          string `desc:"InitSocket 是 og-init 的 Unix 套接字。"`
+	AgentUID            int    `desc:"AgentUID 是运行 T3 与终端的用户（统计终端前台进程只看该用户）。"`
+	EgressProxy         string `desc:"EgressProxy 是执行目标注入的出站代理地址（快照访问对象存储时使用）。"`
+	InstanceID          string `desc:"InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为 true，此时还要以实例证书建立实例主动隧道。"`
+	InstanceTunnel      bool   `desc:"InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为 true，此时还要以实例证书建立实例主动隧道。"`
+	IdentityDir         string `desc:"InstanceID 与 Tunnel* 是实例证书的引导配置（M2 U3、V1，所有目标）；InstanceTunnel 只在没有节点的目标上为 true，此时还要以实例证书建立实例主动隧道。"`
+	EgressMode          string `desc:"EgressMode 是沙箱目标的出站方式（M7-6，OPENGENT_EGRESS_MODE）：platform 表示出站由沙箱平台的原生策略执行、直连互联网；为空或其他值按 tunnel 处理。"`
+	CredentialEndpoint  string `desc:"CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。"`
+	ModelAddr           string `desc:"CredentialEndpoint 是模型凭据代换端点的 host:port（D-057）；为空表示不使用代换。"`
+	TunnelEnroll        string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
+	TunnelHub           string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
+	TunnelServerName    string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
+	TunnelCAFingerprint string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
+	TunnelToken         string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
 }
 
 func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
@@ -306,22 +228,17 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 	}, err
 }
 
-// OGInitEntrypoint 是实例 init 进程自身的配置。传给子进程的完整环境仍由入口按白名单组装。
 type OGInitEntrypoint struct {
-	// LogLevel 取 debug / info / warn / error。
-	LogLevel string
-	// T3Bin / RuntimeAgentBin 是镜像中 T3 Runtime 与 Runtime Agent 的可执行文件。
-	T3Bin           string
-	RuntimeAgentBin string
-	// AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。容器目标使用镜像中的 10001 / 10002；
-	// SSH 目标的实例共用主机内核，每个实例分配独立的主机 UID（D-065）。
-	AgentUID, AgentGID     int
-	RuntimeUID, RuntimeGID int
-	// T3Port 是 T3 Runtime 在回环上的端口（SSH 目标的实例共用主机网络，每个实例一个端口）。
-	T3Port int
-	// CodeServerBin 是镜像中的 code-server（M6 C17）；IDEPort 是它在回环上的端口。
-	CodeServerBin string
-	IDEPort       int
+	LogLevel        string `desc:"LogLevel 取 debug / info / warn / error。"`
+	T3Bin           string `desc:"T3Bin / RuntimeAgentBin 是镜像中 T3 Runtime 与 Runtime Agent 的可执行文件。"`
+	RuntimeAgentBin string `desc:"T3Bin / RuntimeAgentBin 是镜像中 T3 Runtime 与 Runtime Agent 的可执行文件。"`
+	AgentUID        int    `desc:"AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。"`
+	AgentGID        int    `desc:"AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。"`
+	RuntimeUID      int    `desc:"AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。"`
+	RuntimeGID      int    `desc:"AgentUID / AgentGID 与 RuntimeUID / RuntimeGID 是 agent 与 og-runtime 的身份。"`
+	T3Port          int    `desc:"T3Port 是 T3 Runtime 在回环上的端口（SSH 目标的实例共用主机网络，每个实例一个端口）。"`
+	CodeServerBin   string `desc:"CodeServerBin 是镜像中的 code-server（M6 C17）；IDEPort 是它在回环上的端口。"`
+	IDEPort         int    `desc:"CodeServerBin 是镜像中的 code-server（M6 C17）；IDEPort 是它在回环上的端口。"`
 }
 
 func LoadOGInitEnv() (OGInitEntrypoint, error) {
@@ -357,29 +274,20 @@ func LoadOGInitEnv() (OGInitEntrypoint, error) {
 	return c, errors.Join(errsList...)
 }
 
-// BuildStepEntrypoint 是 K8s 构建 Pod 中受信步骤（opengent-operator build-step）的环境配置，由 Operator 注入
-// （变量名与 imagebuild.EnvProxy 相同）。
 type BuildStepEntrypoint struct {
-	// Proxy 是受信步骤访问镜像仓库与漏洞库时使用的出站代理 CONNECT 地址（host:port）；为空时直接连接。
-	Proxy string
+	Proxy string `desc:"Proxy 是受信步骤访问镜像仓库与漏洞库时使用的出站代理 CONNECT 地址（host:port）；为空时直接连接。"`
 }
 
 func LoadBuildStepEnv() BuildStepEntrypoint {
 	return BuildStepEntrypoint{Proxy: envValue("OPENGENT_BUILD_PROXY", "")}
 }
 
-// OGCTLEntrypoint 是命令行客户端的环境配置。
 type OGCTLEntrypoint struct {
-	// BaseURL 是平台地址（Gateway）。
-	BaseURL string
-	// APIKey 是通用 API 令牌或服务账号令牌（供 ogctl api 使用）。
-	APIKey string
-	// PlatformToken 是平台超管运维专用令牌（供 ogctl platform 使用，须为超级管理员个人 API Token `ogt_...`，不与租户令牌混用）。
-	PlatformToken string
-	// TenantToken 是租户管理专用令牌（供 ogctl tenant 使用，推荐租户服务账号 Key `ogsa_...` 或租户管理员个人 API Token `ogt_...`，不与平台令牌混用）。
-	TenantToken string
-	// Tenant 是默认租户（slug 或 ID，对应 X-OpenGent-Tenant）。
-	Tenant string
+	BaseURL       string `desc:"BaseURL 是平台地址（Gateway）。"`
+	APIKey        string `desc:"APIKey 是通用 API 令牌或服务账号令牌（供 ogctl api 使用）。"`
+	PlatformToken string "desc:\"PlatformToken 是平台超管运维专用令牌（供 ogctl platform 使用，须为超级管理员个人 API Token `ogt_...`，不与租户令牌混用）。\""
+	TenantToken   string "desc:\"TenantToken 是租户管理专用令牌（供 ogctl tenant 使用，推荐租户服务账号 Key `ogsa_...` 或租户管理员个人 API Token `ogt_...`，不与平台令牌混用）。\""
+	Tenant        string `desc:"Tenant 是默认租户（slug 或 ID，对应 X-OpenGent-Tenant）。"`
 }
 
 func LoadOGCTLEnv() OGCTLEntrypoint {

@@ -215,7 +215,6 @@ describe("ProviderRequestsSection", () => {
     expect(applyPreset).toBeChecked();
     expect(toTenant).toBeChecked();
 
-    // Switch to project-scoped and add optional decision note.
     await user.click(toTenant);
     expect(toTenant).not.toBeChecked();
     await user.type(

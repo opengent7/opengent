@@ -60,8 +60,8 @@ type InstallMarketplaceInput struct {
 	ProjectID        string
 	Name             string
 	Mode             string
-	MCPTransport     string // remote | stdio
-	DeliveryMode     string // direct | gateway
+	MCPTransport     string
+	DeliveryMode     string
 	ApplicableAgents *[]string
 	Bindings         []MarketplaceBindingInput
 }
@@ -70,7 +70,7 @@ type InstallMarketplaceResult struct {
 	Kind             string
 	ResourceID       string
 	Name             string
-	Status           string // active | pending_review
+	Status           string
 	VersionID        string
 	UncoveredDomains []string
 }
@@ -113,7 +113,7 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 	}
 
 	var tenantID string
-	installed := map[string]string{} // "<kind>:<name>" -> resource ID
+	installed := map[string]string{}
 	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 		tenantID = a.tenantID
 		if in.ProjectID != "" {
@@ -194,7 +194,6 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 			}
 		}
 		if !found {
-			// Cursor points past or outside the filtered set -> empty tail page.
 			startIdx = total
 		}
 	}
@@ -281,7 +280,6 @@ func buildMarketplaceMCPValues(specs []magpiemarket.ParamSpec, bindings []Market
 			continue
 		}
 
-		// Non-secret parameter.
 		if provided && b.SecretID != "" && b.Value != "" {
 			return nil, invalidArgument("bindings", fmt.Errorf("%s cannot set both secret_id and value", spec.Name))
 		}
@@ -309,7 +307,6 @@ func buildMarketplaceMCPValues(specs []magpiemarket.ParamSpec, bindings []Market
 		})
 	}
 
-	// Include any extra user bindings not listed in the catalog spec.
 	for _, b := range bindings {
 		k := strings.TrimSpace(b.Name)
 		lk := strings.ToLower(k)
@@ -453,7 +450,6 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 				},
 			}
 			if deliveryMode == domain.MCPDeliveryGateway {
-				// D-126: gateway-proxied MCP servers must always go through the dedicated gateway creation path.
 				mcpView, err = s.createGatewayMcpServerWithAudit(ctx, mcpIn, "installCapabilityMarketplaceItem", baseAudit)
 			} else {
 				mcpView, err = s.createDirectMcpServer(ctx, mcpIn, "installCapabilityMarketplaceItem", baseAudit)
@@ -503,7 +499,6 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 		if mode == "" {
 			mode = domain.ModeDefault
 		}
-		// 事务外拉取前先校验作用域写权限，避免未授权成员触发出网克隆。
 		var tenantID string
 		if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
 			tenantID = a.tenantID
@@ -569,7 +564,6 @@ func (s *CapabilityService) InstallMarketplaceItem(ctx context.Context, in Insta
 		if mode == "" {
 			mode = domain.ModeOptional
 		}
-		// 单事务原子创建插件、待审首个版本与审计记录，绝不自动审批。
 		plugin, ver, err := s.createAgentPluginWithPackage(ctx, PluginInput{
 			Name:        name,
 			Agent:       "claude-code",

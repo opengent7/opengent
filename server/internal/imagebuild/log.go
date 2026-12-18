@@ -67,7 +67,6 @@ func (l *LogChunker) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// 只能调用一次。
 func (l *LogChunker) Close() {
 	close(l.stop)
 	<-l.done
@@ -100,10 +99,9 @@ func (l *LogChunker) flush(final bool) {
 		}
 		chunk, consumed := redactLogPrefix(l.buf, n, final, l.secrets)
 		if consumed == 0 {
-			return // 可能是跨 Write 的令牌前缀，等后续数据后再决定。
+			return
 		}
 		l.buf = l.buf[consumed:]
-		// 短令牌替换为 [redacted] 后可能变长，分块上限必须在掩码之后检查。
 		for len(chunk) > 0 && !l.truncated {
 			end := min(len(chunk), domain.MaxBuildLogChunk)
 			for end > 0 && end < len(chunk) && !utf8.RuneStart(chunk[end]) {
@@ -129,7 +127,6 @@ func (l *LogChunker) flush(final bool) {
 	}
 }
 
-// 在原始缓冲上匹配令牌以覆盖跨分块边界，未收齐的前缀留给下次 Write。
 func redactLogPrefix(buf []byte, n int, final bool, secrets []string) ([]byte, int) {
 	chunk := make([]byte, 0, n)
 	i := 0

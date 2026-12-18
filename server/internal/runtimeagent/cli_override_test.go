@@ -81,7 +81,6 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 		t.Fatalf("unexpected init call order: %+v", stub.reqs)
 	}
 
-	// Invalid ConfigRequest (Expand error) must NOT touch CLI overrides (Y6).
 	stub.reqs = nil
 	badCfg, _ := json.Marshal(ConfigRequest{
 		ModelProviders: []adapter.ModelProvider{{Type: "unsupported-provider"}},
@@ -98,8 +97,6 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 		}
 	}
 
-	// PreserveCLIOverrides=true with empty list skips OpInstallCLI so DB failure never wipes overrides (Y7),
-	// and retains previously confirmed a.cliOverrides even on first transition (!skipInstallCalls).
 	stub.reqs = nil
 	preserveBody, _ := json.Marshal(ConfigRequest{PreserveCLIOverrides: true})
 	rec = httptest.NewRecorder()
@@ -116,15 +113,12 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 		t.Fatalf("a.cliOverrides was wiped by PreserveCLIOverrides=true: got %+v", prev)
 	}
 
-	// Verify resolveInstalledCLIs retains preserved override from memory AND discovers on-disk overrides
-	// through og-init (UID agent) on cold start where runtime-agent (UID 10002) cannot stat /home/agent.
 	a.manifest = &domain.RuntimeManifest{Schema: 1, Version: "v0.2.0", T3Version: "0.1.15", CLIs: map[string]string{}}
 	a.cfg.RealBinDir = t.TempDir()
 	gotInstalled := a.resolveInstalledCLIs(context.Background(), nil, nil, true)
 	if !gotInstalled["opencode"] {
 		t.Fatalf("resolveInstalledCLIs(reusePrevOverrides=true) lost confirmed opencode override: %+v", gotInstalled)
 	}
-	// Simulate cold-started agent with empty in-memory a.cliOverrides but existing on-disk override reported by og-init.
 	a.cliOverrides.Store(nil)
 	stub.reqs = nil
 	stub.installedCLIs = []string{"codex"}
@@ -145,7 +139,6 @@ func TestPutConfigSyncsCLIOverridesWithoutBlockingStartOnFailure(t *testing.T) {
 		t.Fatalf("expected OpListCLIOverrides call during cold-start PreserveCLIOverrides, got %+v", stub.reqs)
 	}
 
-	// Failure in OpInstallCLI (e.g. old og-init or transient network error) must NOT block T3 start!
 	stub.reqs = nil
 	stub.cliFail = "unknown operation"
 	rec = httptest.NewRecorder()

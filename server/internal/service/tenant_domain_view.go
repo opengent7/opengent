@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// VerificationToken 是公开 DNS TXT 证明值，非敏感凭据。
 type TenantDomainView struct {
 	ID                string
 	TenantID          string

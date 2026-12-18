@@ -207,8 +207,8 @@ var utf8Pool = []rune{
 	'é', 'ü', 'ñ', 'β', 'Д',
 	'中', '文', '测', '试', '境', '网', '关',
 	'🚀', '🔒', '🧪',
-	'\u017f', // Latin small letter long s (folds to s)
-	'\u212a', // Kelvin sign (folds to k)
+	'\u017f',
+	'\u212a',
 }
 
 func (g *Gen) UTF8(minRunes, maxRunes int) string {

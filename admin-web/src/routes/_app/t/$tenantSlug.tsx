@@ -22,7 +22,6 @@ import { detectLocale, isLocale, LOCALE_STORAGE_KEY, setLocale } from "~/i18n";
 import { setCurrentTimeZone } from "~/lib/format";
 import { useThemeStore } from "~/stores/theme";
 
-/** 跨租户与不存在的租户统一跳转无权访问页，不泄露租户存在性。 */
 export const Route = createFileRoute("/_app/t/$tenantSlug")({
   beforeLoad: async ({ context, params, location }) => {
     const slug = params.tenantSlug;
@@ -64,7 +63,6 @@ export const Route = createFileRoute("/_app/t/$tenantSlug")({
         });
       }
     }
-    // beforeLoad 保持纯读无副作用：绝不在异步加载中修改全局租户/时区或写审计，防止慢请求被取消后晚到污染当前租户。
     return { access, tenant };
   },
   pendingMs: 150,

@@ -60,9 +60,6 @@ func run(in, out string) error {
 	return os.WriteFile(out, data, 0o600) //nolint:gosec // 同上
 }
 
-// stripErrorResponses drops 4xx, 5xx, and default responses from operation response maps
-// in the server-only OpenAPI copy; server handlers return errors via Go error values handled
-// centrally by StrictGinServerOptions.HandlerErrorFunc, while components remain untouched.
 func stripErrorResponses(pathItem *yaml.Node) {
 	if pathItem == nil || pathItem.Kind != yaml.MappingNode {
 		return

@@ -34,11 +34,9 @@ type Options struct {
 	EnvScheme      string
 	EnvPort        int
 	AllowedOrigins []string
-	// 命中该 Host 时仅路由至虚拟 Key 入口，隔离平台 API 与静态资源。
-	ModelKeyHost string
-	ModelKeys    http.Handler
-	Registry     *url.URL
-	// TrustedProxies 是平台 HTTP 入口前的可信反向代理网段；仅来自它们的请求才采信 X-Forwarded-For（从右向左取首个非可信地址）。
+	ModelKeyHost   string
+	ModelKeys      http.Handler
+	Registry       *url.URL
 	TrustedProxies []*net.IPNet
 }
 
@@ -116,7 +114,6 @@ func NewHandler(o Options) (http.Handler, error) {
 			return
 		}
 		securityHeaders(w.Header())
-		// 下载与 API 路径拒绝目录穿越段与非法反斜杠，不做 ServeMux 的目录规范化重定向。
 		if strings.HasPrefix(r.URL.Path, "/downloads/") && path.Clean(r.URL.Path) != r.URL.Path {
 			http.NotFound(w, r)
 			return
@@ -153,7 +150,6 @@ func hasUnsafeAPIPath(cleanPath, rawPath string) bool {
 	return false
 }
 
-// normalizeHost 去除可选端口、转小写并剥离末尾 DNS 根点，防 FQDN 尾点绕过域名路由。
 func normalizeHost(host string) string {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -188,7 +184,6 @@ func isEnvHost(host, envDomain string) bool {
 const apiCORSAllowedHeaders = "Authorization, Content-Type, Accept-Language, Idempotency-Key, X-OpenGent-Tenant, " +
 	"X-OpenGent-Client, traceparent, tracestate"
 
-// 仅白名单来源放行 Bearer 跨域，严禁返回 Allow-Credentials 以免跨域携带 Refresh Cookie。
 func apiCORS(allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
@@ -216,8 +211,6 @@ func apiCORS(allowed []string, next http.Handler) http.Handler {
 	})
 }
 
-// 丢弃客户端伪造的转发头并重写为控制面/仓库可信的单跳 X-Forwarded-For：
-// 仅当直连对端位于 trusted 中时，从右向左提取首个非可信 XFF 地址；否则一律按直连对端地址重写。
 func setForwardedHeaders(pr *httputil.ProxyRequest, trusted []*net.IPNet) {
 	pr.Out.Header.Del("X-Real-Ip")
 	pr.Out.Header.Del("Forwarded")
@@ -227,7 +220,6 @@ func setForwardedHeaders(pr *httputil.ProxyRequest, trusted []*net.IPNet) {
 	}
 }
 
-// 丢弃客户端伪造的 X-Forwarded-* / X-Real-Ip / Forwarded 后重写，控制面仅信任 Gateway 转发头。
 func apiProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 256
@@ -250,7 +242,6 @@ func apiProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httpu
 	}
 }
 
-// 镜像层流式转发不限超时，且保留客户端 Host 以使仓库相对上传地址指向 Gateway。
 func registryProxy(target *url.URL, trusted []*net.IPNet, logger *slog.Logger) *httputil.ReverseProxy {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 256
@@ -348,7 +339,6 @@ func spa(root http.Dir) http.Handler {
 		if serveStaticFile(w, r, root, rel) {
 			return
 		}
-		// 缺失的构建资源返回 404，避免回退成 index.html。
 		if strings.HasPrefix(rel, "/assets/") {
 			http.NotFound(w, r)
 			return
@@ -367,7 +357,6 @@ func setStaticCacheControl(w http.ResponseWriter, rel string) {
 }
 
 func serveStaticFile(w http.ResponseWriter, r *http.Request, root http.Dir, rel string) bool {
-	// 非 Range 请求优先尝试预压缩 .br / .gz 副本（单次 Open+Stat，零 CPU 开销）。
 	if r.Header.Get("Range") == "" && !strings.HasSuffix(rel, ".br") && !strings.HasSuffix(rel, ".gz") {
 		ae := r.Header.Get("Accept-Encoding")
 		for _, enc := range []struct{ name, ext string }{{"br", ".br"}, {"gzip", ".gz"}} {
@@ -444,7 +433,6 @@ type statusRecorder struct {
 	bytes  int64
 }
 
-// 忽略临时 1xx，仅记录最终状态码。
 func (s *statusRecorder) WriteHeader(code int) {
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code
@@ -487,7 +475,6 @@ func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	return conn, rw, nil
 }
 
-// 严禁记录查询串（可能含 og_ticket 等凭据）。
 func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

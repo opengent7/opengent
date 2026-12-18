@@ -108,12 +108,10 @@ describe("AlertChannelsCard", () => {
       <AlertChannelsCard tenant="tenant-a" />,
     );
 
-    // Switch quickly to tenant-b while global currentTenant is still stale ("tenant-a").
     rerender(<AlertChannelsCard tenant="tenant-b" />);
     expect(await screen.findByText("Tenant B Slack")).toBeVisible();
     expect(signalA?.aborted).toBe(true);
 
-    // Even if tenant-a's response settles late, it must never overwrite tenant-b's cache or UI.
     resolveTenantA({ items: [tenantAChannel] });
     await Promise.resolve();
     expect(queryClient.getQueryData(settingsKeys.alertChannels("tenant-b"))).toEqual({
@@ -132,7 +130,6 @@ describe("AlertChannelsCard", () => {
       expect.objectContaining({ headers: { "X-OpenGent-Tenant": "tenant-b" } }),
     );
 
-    // Mutations triggered while global tenant points elsewhere must still target tenant-b.
     setCurrentTenant("tenant-stale");
     await user.click(screen.getByRole("button", { name: i18n.t("settings:alerts.test") }));
     await waitFor(() => {
@@ -195,7 +192,6 @@ describe("AlertChannelsCard", () => {
     renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
     expect((await screen.findAllByText("Signed Webhook")).length).toBeGreaterThanOrEqual(1);
 
-    // Only first 10 deliveries visible before expanding.
     expect(screen.getByText("budget.threshold.10")).toBeVisible();
     expect(screen.queryByText("budget.threshold.12")).toBeNull();
     await user.click(
@@ -205,7 +201,6 @@ describe("AlertChannelsCard", () => {
     );
     expect(await screen.findByText("budget.threshold.12")).toBeVisible();
 
-    // Editing webhook URL to a different host requires rotating/clearing secret & headers.
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
     const urlInput = await screen.findByLabelText(i18n.t("settings:alerts.url"));
     await user.type(urlInput, "https://other.example.net/hook");

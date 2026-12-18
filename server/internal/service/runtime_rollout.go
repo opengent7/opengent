@@ -111,7 +111,6 @@ func claimIdleRestartHolder(ctx context.Context, q *sqlc.Queries, tenantID, hold
 	return nil
 }
 
-// 须在事务外调用（含网络 I/O，避免持行锁）；读取失败、未知或无活跃度来源均按仍在使用处理。
 func (s *RuntimeRolloutService) inUse(ctx context.Context, inst sqlc.AgentInstance, now time.Time) bool {
 	if !lifecycle.IdleCandidate(inst, now) {
 		return true
@@ -365,7 +364,6 @@ func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error 
 	if err != nil {
 		return err
 	}
-	// Observe finished attempts before starting more instances, including while manually paused.
 	if err := s.refresh(ctx, r.ID, now); err != nil {
 		return err
 	}
@@ -496,7 +494,6 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 			return nil
 		}
 		if !inst.PendingRuntimeVersionID.Valid && inst.CustomImageID.Valid {
-			// 目标版本尚无自定义镜像构建时置为 waiting_image 并排队构建，不提前写待生效版本。
 			ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
 			if err != nil {
 				return err
@@ -575,7 +572,6 @@ func runtimeRolloutEligible(inst sqlc.AgentInstance, target string) bool {
 	return inst.RuntimeVersionID != target && (inst.State == "running" || inst.State == "hibernated" || inst.State == "stopped")
 }
 
-// inUse 须在事务外预先读取，避免事务内网络调用持锁。
 func (s *RuntimeRolloutService) restartIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, inUse bool, now time.Time) (*sqlc.Operation, error) {
 	if inUse {
 		return nil, nil

@@ -251,7 +251,7 @@ func parseMCP(src json.RawMessage) ([]MCPServer, []string) {
 		for k, v := range s.Env {
 			collectEnv(v, env)
 			if v == "" {
-				env[k] = true // 未给值的环境变量需要由平台提供
+				env[k] = true
 			}
 		}
 		for _, v := range s.Headers {

@@ -41,7 +41,7 @@ type schemaFlattenState struct {
 	visiting map[string]bool
 }
 
-// 拍平顶层 anyOf/oneOf/allOf：Anthropic 拒绝工具 input_schema 根节点包含联合类型。
+// external: Anthropic rejects tool input_schema roots containing top-level anyOf/oneOf/allOf unions.
 func objectSchema(schema json.RawMessage) json.RawMessage {
 	if !bytes.Contains(schema, []byte(`Of"`)) {
 		return schema
@@ -78,7 +78,6 @@ func objectRootIn(root, ps map[string]any, depth int, st *schemaFlattenState) bo
 	if ps["type"] == "object" && !any1 && !one && !all {
 		return false
 	}
-	// 始终拷贝 properties，避免通过浅拷贝回写污染 $defs / definitions 原型。
 	var props map[string]any
 	if existing, _ := ps["properties"].(map[string]any); existing != nil {
 		props = maps.Clone(existing)
@@ -123,7 +122,6 @@ func objectRootIn(root, ps map[string]any, depth int, st *schemaFlattenState) bo
 				continue
 			}
 			if nestedUnion(bm) && depth < maxSchemaDepth {
-				// folded on a copy: the branch may be a $def others name
 				bm = maps.Clone(bm)
 				if refKey != "" {
 					if st.visiting == nil {
@@ -167,7 +165,6 @@ func objectRootIn(root, ps map[string]any, depth int, st *schemaFlattenState) bo
 			common = append(common, br...)
 			continue
 		}
-		// 仅取字符串项：客户端畸形 schema 中非字符串 required 项不可直接作 map key 以防 panic。
 		in := map[string]bool{}
 		for _, r := range br {
 			if name, ok := r.(string); ok {

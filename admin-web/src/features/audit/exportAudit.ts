@@ -9,9 +9,6 @@ type Entry = components["schemas"]["AuditLog"];
 export const MAX_AUDIT_EXPORT_ROWS = 1000;
 const EXPORT_PAGE_SIZE = 100;
 
-/**
- * 遵循 RFC-4180 并抵御电子表格公式注入（以 `=`, `+`, `-`, `@`, `\t`, `\r` 开头时前置单引号）。
- */
 export function escapeCsvCell(raw: unknown): string {
   const str = raw === null || raw === undefined ? "" : String(raw);
   const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
@@ -101,7 +98,6 @@ export async function collectAuditLogsForExport(
       resource_type: search.resource_type || undefined,
       result: search.result,
     };
-    // 显式固定导出起始租户头，防止翻页期间切换租户导致跨租户审计数据混入同一导出文件。
     const res = tenant
       ? await api.auditLogs.list({
           query: filter,

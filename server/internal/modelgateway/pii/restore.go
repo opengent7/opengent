@@ -66,7 +66,6 @@ func restoreTextOnce(s string, sess *Session) (string, bool) {
 	return out.String(), replaced
 }
 
-// Holds back at most maxPlaceholderLen bytes so placeholders split across SSE deltas restore cleanly.
 type streamReplacer struct {
 	sess *Session
 	hold string
@@ -210,7 +209,6 @@ const (
 	maxHeldStreams    = 256
 )
 
-// Callers must call Finish() after the plugin call completes to flush buffered SSE tails.
 type ResponseWriter struct {
 	w             http.ResponseWriter
 	proto         wire.Protocol
@@ -327,7 +325,6 @@ func (rw *ResponseWriter) Write(b []byte) (int, error) {
 			break
 		}
 		if rw.ssePending[nl] == '\r' && nl+1 == len(rw.ssePending) {
-			// 等待下一字节以区分 CRLF 与独立 CR，避免跨包将 \r\n 拆成两行。
 			break
 		}
 		end := nl + 1
@@ -608,7 +605,6 @@ func (rw *ResponseWriter) recordTemplate(hs *heldStream, tmpl []byte) {
 	}
 }
 
-// Returns (rewrittenJSON, handled, flushScope); handled && rewrittenJSON == nil means held back for a split placeholder.
 func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushScope) {
 	dec := json.NewDecoder(bytes.NewReader(payload))
 	dec.UseNumber()
@@ -810,7 +806,6 @@ func (rw *ResponseWriter) rewriteSSEData(payload []byte) ([]byte, bool, flushSco
 						changed = true
 					}
 					if out == "" {
-						// Held back waiting for split placeholder suffix.
 						if _, hasSig := part["thoughtSignature"]; !hasSig {
 							continue
 						}

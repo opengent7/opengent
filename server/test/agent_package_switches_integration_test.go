@@ -42,6 +42,7 @@ func TestAgentPackageSwitchesSettingsAndResolution(t *testing.T) {
 	ctx := context.Background()
 	t.Cleanup(func() { resetAgentPackageSettings(t, c, w.super) })
 	resetAgentPackageSettings(t, c, w.super)
+	hidePublishedAgentVersions(t, "claude-code")
 
 	r := c.do(http.MethodGet, "/platform/agent-package-settings", nil, bearer(w.super))
 	expect(t, r, http.StatusOK, "")
@@ -237,6 +238,7 @@ func TestAgentPackageMemberVersionChoice(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	t.Cleanup(func() { resetAgentPackageSettings(t, c, w.super) })
 	resetAgentPackageSettings(t, c, w.super)
+	hidePublishedAgentVersions(t, "claude-code")
 	expect(t, c.do(http.MethodPut, "/platform/agent-package-settings", map[string]any{"cli_source": "package", "auto_fetch_on_publish": false}, bearer(w.super)), http.StatusOK, "")
 
 	r := c.do(http.MethodPost, "/runtimes", map[string]any{

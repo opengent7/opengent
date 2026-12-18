@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 前置条件：调用方已完成授权；行锁下幂等唤醒，成功/唤醒中返回 INSTANCE_WAKING。
 func (s *InstanceService) WakeForAccess(ctx context.Context, tenantID, instanceID, userID string) error {
 	var state string
 	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries, tx pgx.Tx) error {

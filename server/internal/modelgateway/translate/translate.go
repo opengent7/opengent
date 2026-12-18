@@ -16,7 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// 固定的哨兵错误：不包装 JSON 解码器或上游的错误（其文本可能带有正文片段）。
 var (
 	ErrInvalidRequest = errors.New("request body is not a valid model request")
 	ErrUnsupported    = errors.New("protocol is not supported for translation")
@@ -25,7 +24,6 @@ var (
 	ErrLoopDetected   = errors.New("model reply entered a repetition loop")
 )
 
-// 写给客户端的固定流内错误文案，绝不含上游内容。
 const (
 	failedText       = "the upstream model call failed"
 	loopDetectedText = "the model reply entered a repetition loop and was stopped by the gateway"
@@ -56,8 +54,6 @@ func Path(p wire.Protocol) string {
 	return "v1/messages"
 }
 
-// IsInferencePath reports whether path is the primary model inference endpoint for protocol p
-// (as opposed to auxiliary endpoints such as count_tokens / countTokens / compact).
 func IsInferencePath(p wire.Protocol, path string) bool {
 	clean := strings.Trim(path, "/")
 	if p == wire.Gemini {
@@ -67,7 +63,6 @@ func IsInferencePath(p wire.Protocol, path string) bool {
 	return clean == Path(p)
 }
 
-// UpstreamPathAndQuery resolves the upstream path and query for a target protocol, model, and stream mode.
 func UpstreamPathAndQuery(p wire.Protocol, model string, stream bool, baseQuery string) (string, string) {
 	if p == wire.Gemini {
 		return GeminiUpstreamPathAndQuery(model, stream, baseQuery)
@@ -177,7 +172,6 @@ func upstreamEnds(p wire.Protocol, data string) bool {
 	return false
 }
 
-// 仅 Chat 与 Gemini 允许以 stop_reason/finishReason 判结束；Anthropic 须等 message_stop、Responses 须等终止 response.* 事件。
 func stopEnds(upstream wire.Protocol) bool {
 	return upstream == wire.Chat || upstream == wire.Gemini
 }
@@ -229,7 +223,6 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 		enc.event(ev)
 	}
 	alive := func() {
-		// 上游仅发心跳注释时不产生翻译事件，超时则按客户端协议补发保活。
 		if sw.Quiet() >= gap {
 			enc.keepalive()
 		}
@@ -336,7 +329,6 @@ func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Opt
 	return renderAnthropic(res, r.Model), out, nil
 }
 
-// 禁用 HTML 转义，保持客户端原文中的 <、>、&。
 func marshal(v any) []byte {
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

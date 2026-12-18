@@ -1,13 +1,10 @@
 import type { ErrorCode } from "./gen/errorCodes";
 
-/** 平台 API 返回的错误。以 code 判断错误类型，不要解析 message。 */
 export class OpenGentApiError extends Error {
   override readonly name = "OpenGentApiError";
 
   constructor(
-    /** HTTP 状态码。 */
     readonly status: number,
-    /** 错误码（ErrorCodes 中的常量，或更新版本服务端新增的错误码）。 */
     readonly code: ErrorCode | (string & {}),
     message: string,
     readonly details: Record<string, unknown> = {},
@@ -16,7 +13,6 @@ export class OpenGentApiError extends Error {
     super(message);
   }
 
-  /** 从响应构造错误；响应体不是平台错误格式时使用通用错误码。 */
   static async fromResponse(response: Response, body?: unknown): Promise<OpenGentApiError> {
     let payload = body;
     if (payload === undefined) {
@@ -56,13 +52,11 @@ export class OpenGentApiError extends Error {
   }
 }
 
-/** 等待操作完成时，操作失败。 */
 export class OpenGentOperationError extends Error {
   override readonly name = "OpenGentOperationError";
 
   constructor(
     readonly operationId: string,
-    /** 失败原因码（例如 NO_CAPACITY、RUNTIME_NOT_READY）。 */
     readonly code: string,
     message: string,
   ) {

@@ -9,18 +9,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/com
 import { Spinner } from "~/components/ui/spinner";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
 import { readSSOInitiatorNonce } from "~/features/auth/crossTab";
+import { hasUnsafeReturnCharacter } from "~/features/auth/redirect";
 import { getOIDCVerificationInfo, verifyOIDCEmail } from "~/features/auth/session";
 
 export function tokenFromHash(hash: string): string | undefined {
   return new URLSearchParams(hash.replace(/^#/, "")).get("token") || undefined;
-}
-
-function hasUnsafeReturnCharacter(value: string): boolean {
-  for (const character of value) {
-    const code = character.charCodeAt(0);
-    if (code <= 0x1f || code === 0x7f || character === "\\") return true;
-  }
-  return false;
 }
 
 export function safeOIDCReturnTo(returnTo: string): string {
@@ -32,7 +25,6 @@ export function safeOIDCReturnTo(returnTo: string): string {
     : "/";
 }
 
-/** 首次 SSO 邮箱验证。必须点击按钮才提交，避免邮件扫描器消费一次性令牌。 */
 export function SSOVerifyPage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
@@ -104,8 +96,6 @@ export function SSOVerifyPage() {
     try {
       const { mustChangePassword, returnTo } = await verifyOIDCEmail(token);
       const destination = safeOIDCReturnTo(returnTo);
-      // "/" 是 t3code Web 等站点根应用发起 SSO 时的合法返回地址（OpengentSignIn 传 return_to="/"），
-      // 必须整页跳回站点根，不能当成 /admin 内路由处理。
       const adminRoutePath =
         destination === "/admin" || destination.startsWith("/admin/")
           ? destination.slice("/admin".length) || "/"

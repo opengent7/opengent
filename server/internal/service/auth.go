@@ -30,7 +30,6 @@ type Store interface {
 	WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error
 	WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error
 	WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error
-	// 不绑定事务的查询入口；租户查询须用 WithScope 以启用 RLS。
 	Queries() *sqlc.Queries
 }
 
@@ -38,7 +37,6 @@ type Limiter interface {
 	Allow(key string) (bool, time.Duration)
 }
 
-// FailureLimiter 用于失败计数型限流与按 (IP, 邮箱) 临时锁定（预检不计数，失败后累加，成功后可按 key 清零）。
 type FailureLimiter interface {
 	Allow(key string) (bool, time.Duration)
 	Blocked(key string) (bool, time.Duration)
@@ -50,9 +48,8 @@ type AuthConfig struct {
 	LockoutThreshold    int
 	LockoutDuration     time.Duration
 	LoginEmailRateLimit int
-	// 此宽限期内重放已轮换的 Refresh Token 视为并发刷新，不吊销会话族。
-	RefreshReuseGrace  time.Duration
-	NativeRedirectURIs []string
+	RefreshReuseGrace   time.Duration
+	NativeRedirectURIs  []string
 }
 
 type AuthService struct {
@@ -98,7 +95,6 @@ func NewAuthService(s Store, h *auth.Hasher, signer *auth.TokenSigner, limiter L
 	}
 }
 
-// SetLoginFailureLimiters 注入共享（如 Redis）的 (IP, 邮箱) 锁定与全局邮箱失败限流器。
 func (s *AuthService) SetLoginFailureLimiters(pair, email FailureLimiter) {
 	if pair != nil {
 		s.pairFailures = pair
@@ -131,8 +127,6 @@ var (
 
 const actionLogin = "login"
 
-// 密码校验在事务外执行，避免 Argon2 计算期间占用连接与行锁。
-// 未知邮箱、错误密码与锁定期间均执行 Argon2 等时长路径并返回统一 401 INVALID_CREDENTIALS，防账号枚举与单 IP 锁定 DoS。
 func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error) {
 	ip := clientinfo.From(ctx).IP
 	if s.limiter != nil {
@@ -144,7 +138,6 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 	emailHash := auth.HashToken(email)
 	pairKey := "login:pair:" + ip + ":" + emailHash
 	emailKey := "login:email:" + emailHash
-	// 全局邮箱维度失败上限对存在与不存在邮箱一致，防分布式爆破且不暴露账号是否存在。
 	if blocked, retry := s.emailFailures.Blocked(emailKey); blocked {
 		return nil, rateLimited(retry)
 	}
@@ -154,7 +147,6 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 	if err != nil && !unknownUser {
 		return nil, fmt.Errorf("load user: %w", err)
 	}
-	// 先于锁定检查返回 SSO_REQUIRED，保证强制 SSO 域名下已锁定账号与未知邮箱响应一致。
 	if unknownUser || !user.IsSuperAdmin {
 		route, routeErr := lookupSSORoute(ctx, s.store, email, true)
 		if routeErr != nil && !errors.Is(routeErr, pgx.ErrNoRows) {
@@ -165,8 +157,6 @@ func (s *AuthService) Login(ctx context.Context, in LoginInput) (*Tokens, error)
 				errs.New(errs.CodeSSORequired, "tenant SSO is required").WithDetails(map[string]any{"tenant_slug": route.TenantSlug}))
 		}
 	}
-	// (IP, 邮箱) 锁定或既有 DB 锁定期间不校验真实密码（走等时长 VerifyDummy）并统一返回 401 INVALID_CREDENTIALS，
-	// 既阻断凭据猜测，也避免暴露锁定状态或由单 IP 耗尽全局邮箱失败额度。
 	pairBlocked, _ := s.pairFailures.Blocked(pairKey)
 	dbLocked := !unknownUser && domain.LockedFor(timePtr(user.LockedUntil), now) > 0
 	if pairBlocked || dbLocked {
@@ -292,8 +282,6 @@ func (s *AuthService) resetChangePasswordFailures(id auth.Identity) {
 	}
 }
 
-// AUTH-03: 改密输错旧密码仅触发改密接口独立节流（按当前会话低阈值 + 按用户高上限），
-// 不写入全局 users.locked_until，防止被盗会话借改密锁死用户登录或阻断其他正常会话改密。
 func (s *AuthService) recordBadCurrentPassword(ctx context.Context, id auth.Identity, email string) error {
 	var throttled bool
 	if s.pairFailures != nil {
@@ -320,7 +308,6 @@ func (s *AuthService) recordBadCurrentPassword(ctx context.Context, id auth.Iden
 	return errs.New(errs.CodeInvalidCurrentPassword, "current password is incorrect")
 }
 
-// 审计写入失败时直接返回错误，避免静默丢失登录失败审计。
 func (s *AuthService) loginFailed(ctx context.Context, userID, email, reason string, result error) error {
 	actorID := userID
 	if actorID == "" {
@@ -386,7 +373,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 	now := s.clock.Now()
 	var (
 		tokens *Tokens
-		// 拒绝刷新时须提交吊销与审计，故暂存业务错误、不让事务回滚。
 		result error
 	)
 	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -431,7 +417,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 				return err
 			}
 			if n == 0 {
-				// 会话族已吊销时按 IP 限流重复重放，防止持旧令牌无限刷写 audit_logs。
 				if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
 					return nil
 				}
@@ -445,7 +430,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 				Result: audit.ResultFailure,
 			})
 		}
-		// 期望会话族与当前活跃 Cookie 不符时不吊销、不轮换，直接返回 409 SESSION_CHANGED。
 		if expectedSID != "" && sess.FamilyID != expectedSID {
 			result = errSessionChanged
 			return nil
@@ -476,7 +460,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			result = errAccountDisabled
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_disabled")
 		}
-		// 账号锁定期间禁止刷新延续会话，防止被盗会话触发全局锁定后继续刷新存活（AUTH-03）。
 		if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
 			result = accountLocked(d)
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_locked")
@@ -484,7 +467,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 		if err := q.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)}); err != nil {
 			return err
 		}
-		// 保持会话族的绝对到期时间不因刷新无限顺延，且不超过当前配置的 RefreshTokenTTL。
 		familyExp := sess.ExpiresAt.Time
 		if maxExp := now.Add(s.cfg.RefreshTokenTTL); familyExp.After(maxExp) {
 			familyExp = maxExp
@@ -507,7 +489,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 	return tokens, nil
 }
 
-// 按来源 IP 限流无主刷新失败，防止伪造令牌无限刷写 audit_logs。
 func (s *AuthService) allowAnonymousRefreshFailure(ctx context.Context) error {
 	if s.limiter == nil {
 		return nil
@@ -605,7 +586,6 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID stri
 			sessionChanged = true
 			return nil
 		}
-		// 若同时携带有效的登录会话 Bearer 与其他会话族的 Refresh Cookie，拒绝误吊销非目标会话族。
 		if id, ok := auth.FromContext(ctx); ok && id.TokenID == "" && id.SessionID != "" && sess.FamilyID != id.SessionID {
 			sessionChanged = true
 			return nil
@@ -633,7 +613,6 @@ func (s *AuthService) Logout(ctx context.Context, refreshToken, expectedSID stri
 	return nil
 }
 
-// 每次请求实时查库校验会话与账号状态，确保登出与停用立即生效。
 func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (auth.Identity, error) {
 	if strings.HasPrefix(accessToken, APITokenPrefix) || strings.HasPrefix(accessToken, ServiceAccountKeyPrefix) {
 		return s.authenticateAPIToken(ctx, accessToken)
@@ -670,7 +649,6 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 	if err := domain.ValidateNewPassword(next, current); err != nil {
 		return weakPassword(err)
 	}
-	// 按用户限流并校验改密独立失败节流与全局锁定，防止被盗 Access Token 借 Argon2 耗尽资源或暴力猜密。
 	if blocked, retry := s.changePasswordBlocked(id); blocked {
 		return rateLimited(retry)
 	}
@@ -693,7 +671,6 @@ func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, curr
 		s.hasher.VerifyDummy(current)
 	}
 	if !ok {
-		// 仅计入改密接口独立失败节流，不触发全局登录锁定（AUTH-03）。
 		return s.recordBadCurrentPassword(ctx, id, user.Email)
 	}
 	hash, err := s.hasher.Hash(next)
@@ -787,10 +764,9 @@ func (s *AuthService) RevokeSession(ctx context.Context, id auth.Identity, sessi
 }
 
 type BootstrapInput struct {
-	Email    string
-	Name     string
-	Password string
-	// 事务提交前交付初始密码；返回错误时回滚，防止产生无人知晓密码的超管。
+	Email           string
+	Name            string
+	Password        string
 	DeliverPassword func(password string) error
 }
 

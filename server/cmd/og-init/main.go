@@ -26,7 +26,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
-// 路径需与 runtime/Dockerfile 一致；UID 由配置提供（SSH 目标按实例分配）。
 const (
 	agentHome    = "/home/agent"
 	workspaceDir = "/workspace"
@@ -45,7 +44,6 @@ func main() {
 		return
 	}
 	if len(os.Args) == 4 && os.Args[1] == "signal" {
-		// 内部子命令：以目标进程的用户身份运行，向其进程组发信号（og-init 本身没有 CAP_KILL）。
 		pgid, err1 := strconv.Atoi(os.Args[2])
 		sig, err2 := strconv.Atoi(os.Args[3])
 		if err1 != nil || err2 != nil || pgid <= 1 {
@@ -70,7 +68,6 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "snapshot-pack" || os.Args[1] == "snapshot-unpack") {
-		// 以 agent 身份执行，因为 0700 家目录仅对 agent 可读写。
 		roots := snapshot.Roots{"home": agentHome, "workspace": workspaceDir}
 		var err error
 		raw := slices.Contains(os.Args[2:], "--raw")
@@ -147,7 +144,6 @@ func main() {
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "run-verify" {
-		// 以 agent 身份执行，确保在无 CAP_DAC_OVERRIDE 加固容器内可读写 /workspace 与 .opengent/verify。
 		if err := oginit.RunVerifyFromStdin(context.Background(), workspaceDir); err != nil {
 			_, _ = os.Stderr.WriteString(err.Error() + "\n")
 			os.Exit(1)
@@ -183,7 +179,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
 
 	prepareRuntimeState(logger, cfg.RuntimeUID, cfg.RuntimeGID)
-	// /run 是 tmpfs，属 root；套接字对所有人可连接，授权依据是内核提供的对端 uid（没有 CAP_CHOWN，无法改属组）。
+	// external: /run is root-owned tmpfs without CAP_CHOWN; peer auth relies on kernel SO_PEERCRED uid.
 	if err := os.MkdirAll(runDir, 0o755); err != nil { //nolint:gosec // 目录本身不含敏感内容
 		return err
 	}
@@ -224,7 +220,6 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	go scrubSubscriptions(ctx, srv, agent, logger)
 	<-ctx.Done()
 	logger.Info("stopping")
-	// 先停 T3（让在途事件落库），再停 Runtime Agent。
 	runtime.Proc.Stop(10 * time.Second)
 	ideProc.Stop(5 * time.Second)
 	ra.Stop(5 * time.Second)
@@ -241,11 +236,6 @@ func runtimeAgentEnv() []string {
 	return env
 }
 
-// 定期清除实例内个人订阅凭据（默认全禁，D-129 放行的驱动除外）；日志仅记录文件名。
-// 安全不变量（D-131 M5）：T3 与 IDE 均仅在 OpStartRuntime 收到控制面权威白名单之后才会启动，
-// 且 OpStartRuntime 在拉起 T3 前已同步执行 migrateSubscriptionState；因此此处仅在策略就绪后按内存白名单巡检，
-// 避免实例从快照唤醒到首个 OpStartRuntime 到达前的窗口期误删已放行驱动的个人凭据。
-// 策略收紧时，控制面经 runtime-agent 触发 OpSyncPersonalLogin 立即更新内存白名单并执行清理（B1）。
 func scrubSubscriptions(ctx context.Context, srv *oginit.Server, agent *oginit.AgentExec, logger *slog.Logger) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -267,11 +257,10 @@ func scrubSubscriptions(ctx context.Context, srv *oginit.Server, agent *oginit.A
 	}
 }
 
-// Docker/K8s 已挂载为 og-runtime 所有的 tmpfs；沙箱平台无此挂载，由 og-init 启动时尽力创建并 chown。
+// external: Sandbox platforms omit the pre-mounted og-runtime tmpfs that Docker and K8s provide.
 const runtimeStateDir = "/var/lib/opengent-runtime"
 
 func prepareRuntimeState(logger *slog.Logger, runtimeUID, runtimeGID int) {
-	// 父目录（/var/lib）可能不存在：以 0755 创建，否则 og-runtime 无法进入。
 	if err := os.MkdirAll(filepath.Dir(runtimeStateDir), 0o755); err != nil { //nolint:gosec // 公共父目录
 		logger.Warn("create runtime state parent directory", "dir", filepath.Dir(runtimeStateDir), "error", err)
 		return

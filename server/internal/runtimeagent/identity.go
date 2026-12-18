@@ -37,14 +37,12 @@ type IdentityConfig struct {
 	ServerName    string
 	CAFingerprint string
 	Token         string
-	// og-runtime 0700 tmpfs 目录（容器重启消失，不进快照）。
-	Dir         string
-	EgressProxy string
-	Version     string
-	Logger      *slog.Logger
+	Dir           string
+	EgressProxy   string
+	Version       string
+	Logger        *slog.Logger
 }
 
-// 沙箱重建时补发的新引导令牌，优先于已失效的环境变量令牌，保存身份后仅删本次所用文件。
 const BootstrapTokenFile = "bootstrap-token"
 
 const (
@@ -92,11 +90,8 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	} else if !errors.Is(err, os.ErrNotExist) {
 		cfg.Logger.WarnContext(ctx, "saved instance certificate is unusable; enrolling again", "error", err)
 	}
-	// Claim token before RPC so a concurrent platform replacement keeps its name and isn't deleted.
-	// Retain claimed file on any failure (including cancel/save error).
 	pendingToken := tokenFile + ".pending"
 	claimedToken := tokenFile + ".claimed"
-	// Recover interrupted claim first; stage separately so empty publication cannot clobber usable pending token.
 	if _, err := os.Stat(claimedToken); errors.Is(err, os.ErrNotExist) {
 		if err := os.Rename(tokenFile, claimedToken); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("claim bootstrap token: %w", err)
@@ -126,7 +121,6 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	if cfg.Token == "" {
 		return nil, errors.New("no instance certificate and no bootstrap token")
 	}
-	// 先确认能保存证书再兑换令牌：令牌只能使用一次，兑换后保存失败会让之后的重试全部被拒。
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("prepare identity directory: %w", err)
 	}
@@ -284,7 +278,6 @@ func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// DialContext 只管建连；CONNECT 握手中的阻塞读写也必须响应提前取消。
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
@@ -316,7 +309,6 @@ func dialViaProxy(ctx context.Context, proxy, addr string) (net.Conn, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("%w %s: %s", errEgressRefused, addr, resp.Status)
 	}
-	// 把连接交给调用方前撤销回调；拨号 context 后续取消不能关闭已建立的隧道。
 	if !stop() {
 		<-canceled
 		return nil, ctx.Err()
@@ -333,7 +325,6 @@ type bufferedConn struct {
 	r *bufio.Reader
 }
 
-// Read 优先消费 CONNECT 响应解析器预读的数据，避免丢失隧道起始字节。
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
 func (i *Identity) CredentialClient(serverName, proxy string) (*http.Client, error) {
@@ -348,7 +339,6 @@ func (i *Identity) CredentialClient(serverName, proxy string) (*http.Client, err
 	return &http.Client{Transport: &rotatingTransport{id: i, serverName: serverName, proxy: proxyURL}}, nil
 }
 
-// 证书轮换时换新 http.Transport 并关闭旧空闲连接，防复用过期客户端证书。
 type rotatingTransport struct {
 	id         *Identity
 	serverName string

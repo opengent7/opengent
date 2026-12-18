@@ -17,9 +17,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 摘要事务级咨询锁下与 holdArtifactObject 互斥回收无引用制品对象。
-// 永不删除：被引用的、保留期内的、写入不满 24h（兼容不登记的旧控制面）或失引不满 24h（覆盖 12h 预签名链接）的对象。
-
 type ArtifactObjectCollector interface {
 	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
 	Delete(ctx context.Context, scope objectstore.Scope, key string) error
@@ -132,7 +129,6 @@ func (g *AgentArtifactGC) collectOne(ctx context.Context, sha, key string) (bool
 		case now.Sub(hold.GcMarkedAt.Time) < artifactGCGrace:
 			return nil
 		}
-		// 仍持有锁时删除：并发的写入登记要等本事务结束，之后 Stat 发现对象不存在而重新写入。
 		if err := g.objects.Delete(ctx, objectstore.PlatformScope(), key); err != nil {
 			return fmt.Errorf("delete object: %w", err)
 		}

@@ -42,7 +42,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		cfg.Lifecycle.IdleCheckInterval = time.Hour
 		cfg.ModelGateway.Enabled = true
 		cfg.ModelGateway.PublicURL = vkPublicURL
-		// Enable snapshot storage endpoint so fork_snapshot_ro provisioning can issue OpRestore + D-058 grants.
 		cfg.ObjectStore.Endpoint = "http://127.0.0.1:9000"
 		cfg.ObjectStore.Bucket = "opengent-test"
 		cfg.ObjectStore.AccessKey = "test-ak"
@@ -52,7 +51,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	c, w := lp.c, lp.w
 	hA := tenantHeader(w.slugA)
 
-	// Raise test tenant quotas so this single test can provision multiple sequential trial sandboxes.
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.tenantA+"/plan", map[string]any{
 		"plan_id": "pln_default",
 		"quota_overrides": map[string]any{
@@ -61,7 +59,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		},
 	}, bearer(w.super)), http.StatusOK, "")
 
-	// Enable Model Gateway mode on tenant so PUT /v1/config and PUT /v1/models push gateway routes to sandboxes.
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":         "standard",
 		"allow_member_capabilities": true,
@@ -83,7 +80,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		return err
 	}))
 
-	// Publish a builtin agent version for Item 2 (Arm agent_version pinning with member_version_choice OFF).
 	agentVer := "2.9.999"
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		a, err := q.GetAgentDefinition(ctx, "claude-code")
@@ -100,7 +96,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		return err
 	}))
 
-	// Seed fake upstream LLM and TWO published route groups: rgA (arm-model-a) and rgB (arm-model-b).
 	upstream := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		rw.Header().Set("Content-Type", "application/json")
@@ -139,7 +134,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		w.tenantA, gwProvID, upstream.URL)
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gwProvID)
 
-	// Start real mTLS credential proxy for Gateway Arm enforcement & og-eval-run loopback execution.
 	credAddr := freeLocalAddr(t)
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
@@ -161,7 +155,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		return derr == nil
 	})
 
-	// Create a real local git seed repo for Item 1 & Item 3.
 	seedRepo := t.TempDir()
 	runGit := func(args ...string) string {
 		cmd := exec.CommandContext(ctx, "git", args...)
@@ -180,9 +173,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	runGit("commit", "-m", "initial seed")
 	seedSHA := runGit("rev-parse", "HEAD")
 
-	// =========================================================================
-	// ITEM 1 (git_ref) + ITEM 3 (Readiness + Drive) + ITEM 2 (Arm pinning)
-	// =========================================================================
 	suiteResp := c.do(http.MethodPost, "/eval/suites", map[string]any{
 		"project_id":  w.p1,
 		"name":        "git-drive-suite-" + uniqueSlug("gd"),
@@ -212,7 +202,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	expect(t, runResp, http.StatusCreated, "")
 	runID := runResp.str("id")
 
-	// Item 2 negative check: bare non-pinning agent_version rejected with 400 when provisioning.
 	expect(t, c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"target_id": targetID,
 		"arm": map[string]any{
@@ -220,7 +209,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		},
 	}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// Item 3 readiness check: trial on unplaced target reports instance_state=pending and :drive returns 409.
 	pendingTrial := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"target_id": unplacedTarget,
 		"arm": map[string]any{
@@ -235,7 +223,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/eval/trials/"+pendingTrialID+":drive", map[string]any{}, bearer(w.adminA), hA),
 		http.StatusConflict, "INVALID_STATE")
 
-	// Claim Arm A trial on ready fake node with explicit agent_version + requested_model + route_group_id.
 	trialResp := c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"target_id": targetID,
 		"arm": map[string]any{
@@ -253,7 +240,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.Equal(t, "pending", trialResp.str("seed_status"))
 	lp.waitState(t, evalInstID, "running")
 
-	// Item 2 check A: agent_instances.agent_versions persisted claude-code=<agentVer> even with member_version_choice OFF.
 	var storedAgentVersions []byte
 	require.NoError(t, db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
 		inst, qerr := q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: w.tenantA, ID: evalInstID})
@@ -267,7 +253,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.NoError(t, json.Unmarshal(storedAgentVersions, &avMap))
 	require.Equal(t, agentVer, avMap["claude-code"])
 
-	// Item 2 check B: sandbox startup config (PUT /v1/config) received strictly arm-model-a (rgA), excluding arm-model-b (rgB)!
 	cfg := fn.rt.lastConfig()
 	var pushedSlugs []string
 	for _, mp := range cfg.ModelProviders {
@@ -279,7 +264,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.True(t, containsStr(pushedSlugs, "arm-model-a"), "Arm A sandbox must receive arm-model-a; got %v", pushedSlugs)
 	require.False(t, containsStr(pushedSlugs, "arm-model-b"), "Arm A sandbox must NOT receive Arm B model arm-model-b; got %v", pushedSlugs)
 
-	// Item 2 check C: Gateway /m/ mTLS enforcement allows arm-model-a (200) and DENIES arm-model-b (403)!
 	install := service.InstallInfo{
 		EnrollAddr:    lp.enrollAddr,
 		ServerName:    "localhost",
@@ -297,7 +281,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	credClient, err := identity.CredentialClient("localhost", "")
 	require.NoError(t, err)
 
-	// Forbidden model/route group call must fail closed with 403!
 	badReq, _ := http.NewRequest(http.MethodPost, "https://"+credAddr+"/m/chat/v1/chat/completions",
 		strings.NewReader(`{"model":"arm-model-b","stream":false,"messages":[{"role":"user","content":"cross-arm"}]}`))
 	badReq.Header.Set("Authorization", "Bearer og-ph-eval")
@@ -308,7 +291,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	_ = badResp.Body.Close()
 	require.Equal(t, http.StatusForbidden, badResp.StatusCode, "Gateway must reject cross-arm model calls")
 
-	// Start a local loopback HTTP proxy forwarding to mTLS credClient so real og-eval-run exercises real Gateway /m/!
 	localProxy := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		upReq, _ := http.NewRequestWithContext(r.Context(), r.Method, "https://"+credAddr+r.URL.RequestURI(), r.Body)
 		upReq.Header = r.Header.Clone()
@@ -328,7 +310,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	}))
 	t.Cleanup(localProxy.Close)
 
-	// Wire fakeRuntime /v1/run-verify to execute REAL og-eval-seed, og-eval-run, and verify command inside temp workspace!
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	require.NoError(t, err)
 	trialWorkspace := t.TempDir()
@@ -352,7 +333,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	}
 	fn.rt.mu.Unlock()
 
-	// Item 1 + Item 3 full automated DriveTrial: git seed checkout + digest verify -> og-eval-run -> verify_recipe -> L5 ledger -> release!
 	getReady := c.do(http.MethodGet, "/eval/trials/"+trialID, nil, bearer(w.adminA), hA)
 	expect(t, getReady, http.StatusOK, "")
 	require.Equal(t, "running", getReady.str("instance_state"))
@@ -365,13 +345,11 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.Equal(t, "passed", driveResp.str("status"))
 	require.Equal(t, "ready", driveResp.str("seed_status"))
 	require.Equal(t, seedSHA, driveResp.str("seed_digest_observed"))
-	// Verify seed.txt really exists in workspace & task-output.json was written by og-eval-run!
 	seedData, err := os.ReadFile(filepath.Join(trialWorkspace, "seed.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "hello-eval-seed\n", string(seedData))
 	_, err = os.Stat(filepath.Join(trialWorkspace, ".opengent", "eval", "task-output.json"))
 	require.NoError(t, err)
-	// Verify sandbox was released!
 	eventually(t, "driven trial sandbox released", func() bool {
 		var st string
 		_ = db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
@@ -384,7 +362,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		return st == string(domain.StateDeleting) || st == string(domain.StatePurged)
 	})
 
-	// Item 1 negative check: tampered seed_digest fails closed (seed_status=failed, status=infra_error).
 	badSuite := c.do(http.MethodPost, "/eval/suites", map[string]any{
 		"project_id":  w.p1,
 		"name":        "bad-digest-suite-" + uniqueSlug("bd"),
@@ -408,11 +385,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.Equal(t, "infra_error", badDrive.str("status"))
 	require.Equal(t, "failed", badDrive.str("seed_status"))
 
-	// =========================================================================
-	// ITEM 4: FinishRun reconciles abandoned running trials & releases sandboxes
-	//         + EphemeralLeaseSweeper reconciles expired abandoned trials
-	// =========================================================================
-	// pendingTrialID in runID is still running; FinishRun must reconcile it to infra_error and release its sandbox!
 	finResp := c.do(http.MethodPost, "/eval/runs/"+runID+":finish", nil, bearer(w.adminA), hA)
 	expect(t, finResp, http.StatusOK, "")
 	reconciledPending := c.do(http.MethodGet, "/eval/trials/"+pendingTrialID, nil, bearer(w.adminA), hA)
@@ -420,7 +392,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	require.Equal(t, "infra_error", reconciledPending.str("status"))
 	require.Equal(t, "run_finished_before_trial_completed", reconciledPending.str("block_reason"))
 
-	// Sweeper reconciliation: claim a trial in a fresh run, expire its lease, run EphemeralLeaseSweeper.Sweep!
 	sweepRun := c.do(http.MethodPost, "/eval/suites/"+suiteID+"/runs", map[string]any{
 		"arms": []any{map[string]any{"arm_key": "sweep", "route_group_id": rgA, "max_concurrency": 1}},
 	}, bearer(w.adminA), hA)
@@ -449,9 +420,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 	}))
 	require.Equal(t, int64(1), sweepAuditCnt)
 
-	// =========================================================================
-	// ITEM 1 (fork_snapshot_ro): D-058 same-owner enforcement & one-time grant
-	// =========================================================================
 	memberInstID := ids.New(ids.Instance)
 	memberSnapID := ids.New(ids.Snapshot)
 	adminInstID := ids.New(ids.Instance)
@@ -485,7 +453,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		return nil
 	}))
 
-	// Cross-owner fork_snapshot_ro MUST fail with 403 PERMISSION_DENIED (adminA cannot fork memberA's snapshot)!
 	crossForkSuite := c.do(http.MethodPost, "/eval/suites", map[string]any{
 		"project_id": w.p1, "name": "cross-fork-" + uniqueSlug("cf"),
 		"seed_kind": "fork_snapshot_ro", "seed_ref": memberSnapID,
@@ -500,7 +467,6 @@ func TestEvalItems1_4_3_2EndToEnd(t *testing.T) {
 		"arm":       map[string]any{"arm_key": "fork", "route_group_id": rgA, "max_concurrency": 1},
 	}, bearer(w.adminA), hA), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// Same-owner fork_snapshot_ro atomically creates an ephemeral instance + OpRestore + one-time read-only grant!
 	sameForkSuite := c.do(http.MethodPost, "/eval/suites", map[string]any{
 		"project_id": w.p1, "name": "same-fork-" + uniqueSlug("sf"),
 		"seed_kind": "fork_snapshot_ro", "seed_ref": adminSnapID,

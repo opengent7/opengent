@@ -15,10 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// TestD144RowsDoNotBlockTenantOrProjectDeletion guards against foreign keys that block the cascade
-// used by project/tenant deletion (project delete requires all instances purged, then relies on cascade).
-// Regression: ephemeral_instance_leases / snapshot_restore_grants once referenced agent_instances with
-// ON DELETE RESTRICT, making any project that hosted a RuntimeVerification instance undeletable.
 func TestD144RowsDoNotBlockTenantOrProjectDeletion(t *testing.T) {
 	c := newClient(t, nil)
 	ctx := context.Background()
@@ -154,7 +150,6 @@ func TestD144RowsDoNotBlockTenantOrProjectDeletion(t *testing.T) {
 		}
 	}
 
-	// Negative case: a lease whose provider cleanup is unverified must keep blocking project deletion.
 	tnt, prj, usr, tgt, plan := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.User), ids.New(ids.Target), ids.New(ids.Plan)
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		for _, s := range []struct {

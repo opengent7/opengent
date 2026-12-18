@@ -13,7 +13,6 @@ const (
 	GatewayPluginDisabled = "disabled"
 )
 
-// model_gateway_plugins 的固定资源 ID（跨部署一致，不可变更）。
 var GatewayPluginIDs = map[string]string{
 	GatewayPluginOpenGent:    "mgp_00000000000000000000000001",
 	GatewayPluginCLIProxyAPI: "mgp_00000000000000000000000002",
@@ -22,7 +21,6 @@ var GatewayPluginIDs = map[string]string{
 	GatewayPluginLiteLLM:     "mgp_00000000000000000000000005",
 }
 
-// PlatformOnlyGatewayPluginIDs holds fixed IDs for platform-only catalog plugins (D-144).
 var PlatformOnlyGatewayPluginIDs = map[string]string{
 	GatewayPluginReplay: "mgp_00000000000000000000000099",
 }

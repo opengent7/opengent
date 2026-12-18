@@ -274,13 +274,11 @@ func (r *shortRandReader) Read(p []byte) (int, error) {
 	return 0, r.err
 }
 
-// Not parallel: mutates package-level bootRandReader.
 func TestResolveRunOpIDFailsClosedAndHolderLengthRejectedProp(t *testing.T) {
 	orig := bootRandReader
 	t.Cleanup(func() { bootRandReader = orig })
 
 	proptest.Check(t, 200, func(t *testing.T, g *proptest.Gen) {
-		// 1. Failing / short entropy reader must ALWAYS fail closed and NEVER return boot:0000...
 		partial := g.Bytes(0, 15)
 		injectedErr := proptest.OneOf(g, io.EOF, io.ErrUnexpectedEOF, errors.New("entropy unavailable"))
 		bootRandReader = &shortRandReader{data: partial, err: injectedErr}
@@ -296,14 +294,12 @@ func TestResolveRunOpIDFailsClosedAndHolderLengthRejectedProp(t *testing.T) {
 			t.Fatalf("ResolveRunOpID leaked all-zero fallback %q", got)
 		}
 
-		// Explicit non-empty runOpID bypasses entropy reader and always succeeds.
 		explicit := g.AlphaNum(1, 64)
 		gotExplicit, err := ResolveRunOpID(explicit)
 		if err != nil || gotExplicit != explicit {
 			t.Fatalf("ResolveRunOpID(%q) = (%q, %v), want (%q, nil)", explicit, gotExplicit, err, explicit)
 		}
 
-		// Valid 16-byte entropy yields BootRunPrefix + 32 lowercase hex chars.
 		entropy := g.Bytes(16, 16)
 		bootRandReader = bytes.NewReader(entropy)
 		gotValid, err := ResolveRunOpID("")
@@ -312,15 +308,12 @@ func TestResolveRunOpIDFailsClosedAndHolderLengthRejectedProp(t *testing.T) {
 			t.Fatalf("ResolveRunOpID(\"\") with 16B entropy = (%q, %v), want (%q, nil)", gotValid, err, wantValid)
 		}
 
-		// 2. Oversized holder or run_op_id (> 128 bytes, ASCII or multibyte UTF-8)
-		// must ALWAYS be rejected without mutating DrainTracker state.
 		var tr DrainTracker
 		tr.ResetForRun("op_stable")
 		_ = tr.Handle(DrainCommand{Action: DrainAcquire, Holder: "h_valid", RunOpID: "op_stable"}, true)
 
 		longStr := strings.Repeat("a", g.Int(129, 300))
 		if g.Bool() {
-			// Multibyte UTF-8 string with byte length > 128 even when rune count < 128.
 			longStr = strings.Repeat("境", g.Int(43, 80))
 		}
 		action := proptest.OneOf(g, DrainAcquire, DrainRollback, DrainPrepareRelease, DrainCommitRelease)

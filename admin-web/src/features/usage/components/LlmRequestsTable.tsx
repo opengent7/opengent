@@ -51,7 +51,6 @@ const failoverTokens = (f: LlmFailoverUsage) =>
 
 const ALL = "__all__";
 
-/** 将 "Name <email>" 精简为姓名展示，完整值放入 title 悬停查看，避免在 1200px 视口挤出状态与排障列。 */
 function formatMemberDisplayName(label: string): string {
   const m = /^(.+?)\s*<[^>]+>$/.exec(label.trim());
   return m?.[1]?.trim() || label;
@@ -64,7 +63,6 @@ type LlmRequestsTableProps = {
   onSearch: (search: UsageSearch) => void;
 };
 
-/** Token、费用、速度与首字缺失时显示 "—"，不按 0 处理。 */
 export function LlmRequestsTable({ access, filters, search, onSearch }: LlmRequestsTableProps) {
   const { t, i18n } = useTranslation(["llmUsage", "status", "common"]);
   const locale = i18n.language;

@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 严禁暴露对象键与封装数据密钥。
 type SnapshotView struct {
 	ID               string
 	InstanceID       string

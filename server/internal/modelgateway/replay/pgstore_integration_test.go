@@ -59,7 +59,6 @@ func TestPGSessionStoreSurvivesGatewayRestartAndEnforcesRLS(t *testing.T) {
 	p1 := New(Options{Sessions: pgStore, Fixtures: []Fixture{f}})
 	sctx := WithSessionContext(ctx, SessionContext{Key: key, FixtureDigest: digest})
 
-	// Step 0 on Gateway instance #1.
 	w0 := httptest.NewRecorder()
 	if _, err := p1.Call(sctx, modelgateway.CallRequest{
 		Protocol: wire.Chat,
@@ -70,7 +69,6 @@ func TestPGSessionStoreSurvivesGatewayRestartAndEnforcesRLS(t *testing.T) {
 		t.Fatalf("step 0: code=%d err=%v", w0.Code, err)
 	}
 
-	// Simulate T3 restart + brand-new Gateway instance #2 backed by PostgreSQL.
 	if _, err := pgStore.RecordT3Restart(ctx, key); err != nil {
 		t.Fatalf("RecordT3Restart: %v", err)
 	}
@@ -93,7 +91,6 @@ func TestPGSessionStoreSurvivesGatewayRestartAndEnforcesRLS(t *testing.T) {
 		t.Fatalf("ValidateCompletion after PG restart: %v", err)
 	}
 
-	// RLS check: tenant 2 must NEVER see tenant 1's replay verification session.
 	if _, err := pgStore.GetSession(ctx, SessionKey{
 		TenantID: tnt2, VerificationRunID: key.VerificationRunID, InstanceCertID: key.InstanceCertID,
 	}); err == nil {

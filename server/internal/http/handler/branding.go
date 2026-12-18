@@ -21,7 +21,7 @@ func (a *API) SetTenantBranding(ctx context.Context, req gen.SetTenantBrandingRe
 
 func (a *API) SetTenantSecurityPolicy(ctx context.Context, req gen.SetTenantSecurityPolicyRequestObject) (gen.SetTenantSecurityPolicyResponseObject, error) {
 	v, err := requireBody(req.Body, func(b *gen.TenantSecurityPolicy) (*service.TenantView, error) {
-		allowDirect := true // 兼容旧客户端：省略时保持 true
+		allowDirect := true
 		if b.AllowDirectModelKeys != nil {
 			allowDirect = *b.AllowDirectModelKeys
 		}

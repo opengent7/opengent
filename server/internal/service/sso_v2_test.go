@@ -279,7 +279,7 @@ func TestSSOVerifyEmailV2WrongBindingDoesNotConsumeToken(t *testing.T) {
 	q := sqlc.New(mockQueryDB{
 		queryRow: func(query string, _ ...any) pgx.Row {
 			switch {
-			case strings.Contains(query, "-- name: LockOIDCVerification "):
+			case strings.Contains(query, "-- name: GetOIDCVerification "), strings.Contains(query, "-- name: LockOIDCVerification "):
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = "tok_hash"
 					*dest[1].(*string) = "tnt_1"

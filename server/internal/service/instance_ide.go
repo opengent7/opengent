@@ -27,7 +27,7 @@ func ideOptions(p domain.SecurityPolicy) runtimeagent.IDEOptions {
 		o.ExtensionGalleryURL = p.IDEExtensionGalleryURL
 	}
 	if o.Defaults() {
-		return runtimeagent.IDEOptions{} // 默认设置不带请求体，与旧版 Runtime Agent 的请求相同
+		return runtimeagent.IDEOptions{}
 	}
 	return o
 }
@@ -38,7 +38,6 @@ type InstanceIDE struct {
 	ExpiresAt time.Time
 }
 
-// 仅允许实例所有者打开，受控访问与只读分享不可使用。
 func (s *InstanceService) OpenIDE(ctx context.Context, instanceID string) (*InstanceIDE, error) {
 	if s.conn.PreviewDomain == "" {
 		return nil, errs.New(errs.CodeUnavailable, "the IDE is opened through port previews, which are not enabled on this platform").

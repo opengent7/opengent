@@ -68,7 +68,6 @@ func (s *InstanceService) autoRebuildDue(ctx context.Context, q *sqlc.Queries, i
 	}, nil
 }
 
-// 无法安全做重建前快照时发警告并照常启动（ok=false），严守 rebuild_snapshot_fallback 不自动回退历史快照。
 func (s *InstanceService) beginAutoRebuild(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, project sqlc.Project,
 	actor lifecycle.Actor, idempotencyKey string, entry bool,
 ) (sqlc.Operation, sqlc.AgentInstance, bool, error) {

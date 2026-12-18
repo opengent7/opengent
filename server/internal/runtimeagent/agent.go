@@ -35,26 +35,24 @@ import (
 )
 
 type Config struct {
-	ForwardAddr string
-	ControlAddr string
-	RuntimeAddr string
-	CA          *x509.Certificate
-	Init        InitClient
-	Version     string
-	Logger      *slog.Logger
-	AgentUID    int
-	ProcRoot    string
-	EgressProxy string
-	ObjectProxy string
-	// 写入 Agent 进程 HTTP(S)_PROXY：OpenSandbox 截走 53 端口、E2B 禁改 DNS，须经本地 CONNECT 入口。
+	ForwardAddr          string
+	ControlAddr          string
+	RuntimeAddr          string
+	CA                   *x509.Certificate
+	Init                 InitClient
+	Version              string
+	Logger               *slog.Logger
+	AgentUID             int
+	ProcRoot             string
+	EgressProxy          string
+	ObjectProxy          string
 	AgentProxy           string
 	ModelAddr            string
 	CredentialEndpoint   string
 	CredentialServerName string
 	AgentPackagesRoot    string
 	ManifestPath         string
-	// 可选覆盖真实 CLI 二进制探测目录（默认 /usr/local/bin，供单测隔离宿主机二进制）。
-	RealBinDir string
+	RealBinDir           string
 }
 
 type Agent struct {
@@ -189,7 +187,6 @@ func (a *Agent) Serve(ctx context.Context) error {
 	go func() { errc <- a.forward(ctx) }()
 	var model *http.Server
 	if a.mdl != nil {
-		// 流式响应可能持续很久，不设写超时。
 		model = &http.Server{Handler: &modelProxy{a: a}, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second}
 		go func() { errc <- model.Serve(a.mdl) }()
 	}
@@ -225,7 +222,6 @@ func (a *Agent) forward(ctx context.Context) error {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			// 瞬时 Accept 错误（如 EMFILE/ECONNABORTED）退避重试，避免整进程退出。
 			if tempDelay == 0 {
 				tempDelay = 5 * time.Millisecond
 			} else {
@@ -250,7 +246,6 @@ func (a *Agent) forward(ctx context.Context) error {
 
 func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 	defer func() { _ = c.Close() }()
-	// 先完成握手（校验客户端证书），未通过的连接不碰 T3。
 	target := a.cfg.RuntimeAddr
 	if tc, ok := c.(*tls.Conn); ok {
 		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -328,38 +323,28 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 	return false
 }
 
-// Env 与 ModelProviders API Key 仅进进程环境，严禁落盘。
 type ConfigRequest struct {
-	RunOpID string            `json:"run_op_id,omitempty"`
-	Env     map[string]string `json:"env"`
-	Files   []oginit.File     `json:"files"`
-	// 租户策略强制仅走模型网关，不得回退未下发的旧供应商。
+	RunOpID                 string                  `json:"run_op_id,omitempty"`
+	Env                     map[string]string       `json:"env"`
+	Files                   []oginit.File           `json:"files"`
 	ModelGatewayOnly        bool                    `json:"model_gateway_only,omitempty"`
 	ModelGatewayUnavailable bool                    `json:"-"`
 	ModelProviders          []adapter.ModelProvider `json:"model_providers,omitempty"`
-	// 为 true 时按 DriverPolicies 精确启用网关型 Provider（空切片表示租户禁用了全部驱动）；为 false 时沿用默认 claudeAgent + codex。
-	DriverPolicyEnforced bool                   `json:"driver_policy_enforced,omitempty"`
-	DriverPolicies       []adapter.DriverPolicy `json:"driver_policies,omitempty"`
-	// 为 true 时生成并由 og-init 写入只读 T3Code ManagedPolicy（D-131 Phase 3）；旧版 Runtime 不置位以平滑回退。
-	ManagedPolicy bool `json:"managed_policy,omitempty"`
-	// 为 true 时将模型网关环境变量下沉至 T3 settings.json 的条目级 environment，支持协议热增减与运行中 ACP 安装（plan §6.6）。
-	EntryModelEnv bool   `json:"entry_model_env,omitempty"`
-	ModelBaseURL  string `json:"-"`
-	// 经平台与租户 D-129 双层开关同时放行的个人订阅登录驱动白名单（仅包含有效且允许个人登录的驱动）。
-	PersonalLoginDrivers []string `json:"personal_login_drivers,omitempty"`
-	Secrets              []Secret `json:"secrets,omitempty"`
-	// nil 表示移除全部托管条目。
-	Capabilities *Capabilities         `json:"capabilities,omitempty"`
-	ACPAgents    []adapter.ACPAgent    `json:"acp_agents,omitempty"`
-	CLIOverrides []adapter.CLIOverride `json:"cli_overrides,omitempty"`
-	// 控制面查库异常时置 true 以保留实例内既有 CLI 覆盖；正常下发及 N-1 控制面回滚时均为 false，始终同步并清理已撤回覆盖。
-	PreserveCLIOverrides bool               `json:"preserve_cli_overrides,omitempty"`
-	AgentPackages        []AgentPackage     `json:"agent_packages,omitempty"`
-	AgentPackageSkips    []AgentPackageSkip `json:"-"`
-	// 内存保留型唤醒允许在配置未变且 T3 健康时复用既有热进程并解除排空。
-	AllowWarm bool `json:"allow_warm,omitempty"`
-	// 实例本机解析出的已安装 CLI 集合（镜像清单 ∪ 就绪通道 C 覆盖 ∪ 就绪旧版包）；nil 表示旧版无清单镜像不做过滤（D-143）。
-	InstalledCLIs map[string]bool `json:"-"`
+	DriverPolicyEnforced    bool                    `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies          []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
+	ManagedPolicy           bool                    `json:"managed_policy,omitempty"`
+	EntryModelEnv           bool                    `json:"entry_model_env,omitempty"`
+	ModelBaseURL            string                  `json:"-"`
+	PersonalLoginDrivers    []string                `json:"personal_login_drivers,omitempty"`
+	Secrets                 []Secret                `json:"secrets,omitempty"`
+	Capabilities            *Capabilities           `json:"capabilities,omitempty"`
+	ACPAgents               []adapter.ACPAgent      `json:"acp_agents,omitempty"`
+	CLIOverrides            []adapter.CLIOverride   `json:"cli_overrides,omitempty"`
+	PreserveCLIOverrides    bool                    `json:"preserve_cli_overrides,omitempty"`
+	AgentPackages           []AgentPackage          `json:"agent_packages,omitempty"`
+	AgentPackageSkips       []AgentPackageSkip      `json:"-"`
+	AllowWarm               bool                    `json:"allow_warm,omitempty"`
+	InstalledCLIs           map[string]bool         `json:"-"`
 }
 
 const MaxConfigBytes = 160 << 20
@@ -379,7 +364,6 @@ type SyncResult struct {
 	Timings                 *oginit.ConfigureTimings `json:"timings,omitempty"`
 }
 
-// 部分失败仍返回已完成清理结果，防重试丢失审计记录。
 func writeSyncError(w http.ResponseWriter, err error, res SyncResult) {
 	writeJSON(w, http.StatusUnprocessableEntity, struct {
 		SyncResult
@@ -415,13 +399,11 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	req.Capabilities = caps
 	a.applyMu.Lock()
 	defer a.applyMu.Unlock()
-	// 先生成基线随机盐，确保熵源故障时在调用 OpInstallACP 或改动状态前 fail closed。
 	baselineNonce, err := newBaselineNonce()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
 		return
 	}
-	// 在展开与启动前由本机权威判定 ManagedPolicy 能力与当前运行轮次（不信任控制面缓存的 /v1/status，避免瞬时读取失败导致静默无策略运行；D-131 R2）。
 	managedPolicy, statusRunOpID, err := a.resolveInitStatus(r.Context())
 	if err != nil {
 		a.cfg.Logger.Warn("check managed policy capability", "error", err)
@@ -475,7 +457,6 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		cliSynced   bool
 	)
 	if !skipInstallCalls {
-		// 在 Expand 与 drain 锁通过后再同步通道 C CLI 覆盖，避免非法配置或超时取消提前改写磁盘（D-131 Y6）。
 		cliStart := time.Now()
 		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 		cliElapsed += time.Since(cliStart)
@@ -520,7 +501,6 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := a.cfg.Init.Do(r.Context(), startReq)
 	if err == nil && resp != nil && resp.OK && !resp.Stale && !resp.Warm && skipInstallCalls {
-		// og-init 因配置摘要变化执行了冷重启：补做一次空 CLI 覆盖同步以确保清理任何残留。
 		cliStart := time.Now()
 		cliStatuses = a.syncCLIOverrides(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env)
 		cliElapsed += time.Since(cliStart)
@@ -594,8 +574,6 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// resolveInstalledCLIs 结合镜像只读清单、已就绪的通道 C / 旧版包覆盖及 /usr/local/bin 真实二进制（支持租户经 spec.npm 在 base 上自装 CLI），
-// 返回本机可用 CLI 集合（D-143）。若为旧版无清单镜像（a.manifest == nil），返回 nil 以保持原有不过滤行为。
 func (a *Agent) resolveInstalledCLIs(ctx context.Context, cliStatuses []ACPAgentStatus, pkgStatuses []AgentPackageStatus, reusePrevOverrides bool) map[string]bool {
 	if a.manifest == nil {
 		return nil
@@ -612,8 +590,6 @@ func (a *Agent) resolveInstalledCLIs(ctx context.Context, cliStatuses []ACPAgent
 				}
 			}
 		}
-		// runtime-agent 以 UID 10002 运行，无权直接 stat 0700 的 /home/agent；
-		// 须经 og-init（以 agent UID 重入）枚举持久卷上既有的通道 C CLI 覆盖。
 		if a.cfg.Init != nil {
 			resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpListCLIOverrides})
 			if err != nil {
@@ -676,7 +652,6 @@ func (a *Agent) putCapabilities(w http.ResponseWriter, r *http.Request) {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(format, args...))
 	})
 	if baseline.ApplyFinalize {
-		// 与启动共用 finalizeProcessEnv，防 stdio MCP 因 NO_PROXY 差异误报 restart_required。
 		a.finalizeProcessEnv(need, baseline.PkgEnv, baseline.ModelSubstituted || mcpProxied)
 	}
 	res.RestartRequired = baselineNeedsRestart(baseline, need, newCapKeys, mcpProxied)
@@ -739,7 +714,6 @@ func (a *Agent) logWarnings(ws []string) {
 	}
 }
 
-// 由 runtime-agent 直接向 og-init 核对 ManagedPolicy 能力与当前运行轮次，确保瞬时状态故障或镜像声明冲突时 fail closed（D-131 R2）。
 func (a *Agent) resolveInitStatus(ctx context.Context) (managedPolicy bool, runOpID string, err error) {
 	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpStatus})
 	if err != nil || resp == nil || !resp.OK || resp.Status == nil {
@@ -780,7 +754,6 @@ type pairingRequest struct {
 	Label  string   `json:"label,omitempty"`
 }
 
-// 无请求体时兼容旧版控制面，按成员凭据处理。
 func readPairingRequest(w http.ResponseWriter, r *http.Request) (pairingRequest, bool) {
 	var req pairingRequest
 	if r.ContentLength == 0 {
@@ -866,33 +839,28 @@ func (a *Agent) previewConnections(port int) int {
 }
 
 type StatusResponse struct {
-	Ready           bool   `json:"ready"`
-	RuntimeRunning  bool   `json:"runtime_running"`
-	Restarts        int    `json:"restarts"`
-	RunRestarts     int    `json:"run_restarts,omitempty"`
-	LastExitCode    *int   `json:"last_exit_code,omitempty"`
-	Version         string `json:"version"`
-	Identity        bool   `json:"identity"`
-	CredentialProxy string `json:"credential_proxy,omitempty"`
-	ModelGateway    bool   `json:"model_gateway,omitempty"`
-	MCPGateway      bool   `json:"mcp_gateway,omitempty"`
-	Undrain         bool   `json:"undrain,omitempty"`
-	DrainRunID      string `json:"drain_run_id,omitempty"`
-	// 旧版不报告时，非默认 IDE 策略禁止打开。
-	IDEOptions bool `json:"ide_options,omitempty"`
-	// 仅连接的 og-init 具备只读 /etc/t3code/policy.json 写入能力时声明（D-131 Phase 3）。
-	ManagedPolicy bool `json:"managed_policy,omitempty"`
-	// 声明支持条目级环境变量热同步（协议热增减与运行中 ACP 安装，plan §6.6）。
-	ProviderHotReload bool `json:"provider_hot_reload,omitempty"`
-	// 旧版不报告时控制面默认仅用格式 1。
-	SnapshotFormats []int `json:"snapshot_formats,omitempty"`
-	// 仅连接的 og-init 支持 staged restore 时声明。
-	RestoreProtocol string                  `json:"restore_protocol,omitempty"`
-	ACPAgents       []ACPAgentStatus        `json:"acp_agents,omitempty"`
-	CLIOverrides    []ACPAgentStatus        `json:"cli_overrides,omitempty"`
-	AgentPackages   []AgentPackageStatus    `json:"agent_packages,omitempty"`
-	Manifest        *domain.RuntimeManifest `json:"manifest,omitempty"`
-	ManifestError   string                  `json:"manifest_error,omitempty"`
+	Ready             bool                    `json:"ready"`
+	RuntimeRunning    bool                    `json:"runtime_running"`
+	Restarts          int                     `json:"restarts"`
+	RunRestarts       int                     `json:"run_restarts,omitempty"`
+	LastExitCode      *int                    `json:"last_exit_code,omitempty"`
+	Version           string                  `json:"version"`
+	Identity          bool                    `json:"identity"`
+	CredentialProxy   string                  `json:"credential_proxy,omitempty"`
+	ModelGateway      bool                    `json:"model_gateway,omitempty"`
+	MCPGateway        bool                    `json:"mcp_gateway,omitempty"`
+	Undrain           bool                    `json:"undrain,omitempty"`
+	DrainRunID        string                  `json:"drain_run_id,omitempty"`
+	IDEOptions        bool                    `json:"ide_options,omitempty"`
+	ManagedPolicy     bool                    `json:"managed_policy,omitempty"`
+	ProviderHotReload bool                    `json:"provider_hot_reload,omitempty"`
+	SnapshotFormats   []int                   `json:"snapshot_formats,omitempty"`
+	RestoreProtocol   string                  `json:"restore_protocol,omitempty"`
+	ACPAgents         []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides      []ACPAgentStatus        `json:"cli_overrides,omitempty"`
+	AgentPackages     []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest          *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError     string                  `json:"manifest_error,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
@@ -937,12 +905,8 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// 就绪探测读写超时（默认 2s，测试可缩短）。
 var readinessProbeTimeout = 2 * time.Second
 
-// T3 先监听再初始化（实测约 10s），须发出 HTTP 请求收到非 503 才算就绪，否则 :connect 超时。
-// 探测非静态路由 /.well-known/t3/desktop-readiness：启动前由 rejectRequestsUntilServing 返 503，
-// 就绪后即使用于平台模式的 Runtime 镜像已裁剪 /opt/t3/client 仍稳定返回 404（非 503）。
 func (a *Agent) runtimeAnswers() bool {
 	c, err := net.DialTimeout("tcp", a.cfg.RuntimeAddr, time.Second)
 	if err != nil {
@@ -953,8 +917,6 @@ func (a *Agent) runtimeAnswers() bool {
 	if _, err := io.WriteString(c, "GET /.well-known/t3/desktop-readiness HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
 		return false
 	}
-	// T3 returns 503 until handlers attach (rejectRequestsUntilServing); not ready yet.
-	// Strictly require HTTP/1.0 or HTTP/1.1 with a 3-digit 2xx-4xx status code (reject 1xx, 5xx, and malformed lines).
 	line, err := bufio.NewReader(c).ReadString('\n')
 	if err != nil {
 		return false
@@ -973,7 +935,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// 自签名服务端证书；安全边界在客户端 mTLS 校验与隧道路径。
 func selfSigned() (tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -1015,7 +976,6 @@ func (a *Agent) logs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp.Logs)
 }
 
-// SelfCheckTimeout 须大于 oginit.SelfCheckTimeout（75s），避免外层 HTTP 处理提前取消子进程自检。
 const SelfCheckTimeout = 80 * time.Second
 
 func (a *Agent) selfCheck(w http.ResponseWriter, r *http.Request) {

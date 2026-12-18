@@ -124,7 +124,6 @@ export function useBuildLog(tenant: string, buildId: string): BuildLogState {
 
     dispatch({ type: "reset" });
 
-    // 分页读取、SSE 与断线重连都必须按顺序进行。
     /* oxlint-disable no-await-in-loop */
     const run = async () => {
       for (;;) {

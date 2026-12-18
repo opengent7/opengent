@@ -109,7 +109,7 @@ func TestACPAgentInstanceConfig(t *testing.T) {
 	warnings := func() []map[string]any {
 		var out []map[string]any
 		require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			rows, err := tx.Query(ctx, `SELECT data FROM instance_events WHERE tenant_id = $1 AND instance_id = $2 AND type = 'instance.warning' ORDER BY seq`, w.tenantA, instID)
+			rows, err := tx.Query(ctx, `SELECT data FROM instance_events WHERE tenant_id = $1 AND instance_id = $2 AND type = 'instance.warning' AND data->>'agent' = 'qwen-code' ORDER BY seq`, w.tenantA, instID)
 			if err != nil {
 				return err
 			}

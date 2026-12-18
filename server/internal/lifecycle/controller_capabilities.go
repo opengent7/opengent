@@ -69,7 +69,6 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 		})
 	}
 	var failures []error
-	// 先于能力推送清扫滞留 holder，防推送持续失败遗留关闭门闸。
 	if relErr := c.reconcilePendingCapabilityDrainHolders(ctx, tenantID, instanceID); relErr != nil {
 		failures = append(failures, fmt.Errorf("reconcile drain holders for %s: %w", instanceID, relErr))
 	}
@@ -136,7 +135,6 @@ func (c *Controller) syncCapabilities(ctx context.Context, tenantID, instanceID 
 	return errors.Join(failures...)
 }
 
-// 实例行锁内校验轮次与 revision 单调性，空集合亦推进 revision 防旧响应回写。
 func (c *Controller) applyCapabilitySyncResult(
 	ctx context.Context,
 	inst sqlc.AgentInstance,
@@ -246,7 +244,6 @@ func (c *Controller) applyCapabilitySyncResult(
 				}
 				if opErr == nil {
 					if holder != "" {
-						// 与 OpRestart 同事务移交 holder，与释放任务互斥。
 						claimed, err := q.ClaimCapabilityDrainHolderForRestart(ctx, sqlc.ClaimCapabilityDrainHolderForRestartParams{
 							TenantID:    cur.TenantID,
 							Holder:      holder,
@@ -303,7 +300,6 @@ func (c *Controller) applyCapabilitySyncResult(
 				err = rerr
 			}
 		} else {
-			// Commit 结果不确定时先锁实例行等原事务落盘再查操作，确认回滚才释放门闸。
 			persisted, known := c.checkRestartOperationPersisted(context.WithoutCancel(ctx), inst.TenantID, inst.ID, pendingOpID)
 			if persisted {
 				applied = true
@@ -324,10 +320,8 @@ func (c *Controller) applyCapabilitySyncResult(
 	return restarted, applied, err
 }
 
-// 远大于 drainCallTimeout，防清扫误释放仍在推进中的预写 holder。
 const staleCapabilityDrainHolderAge = drainCallTimeout + 2*time.Minute
 
-// 先预写 holder 再关闸复核活跃度，异常或忙碌立即释放本 holder。
 func (c *Controller) conditionalDrainForCapabilityRestart(ctx context.Context, inst sqlc.AgentInstance, runOpID, holder string) (inUse, drained bool, releaseErr error) {
 	if a, aerr := c.Activity(ctx, inst); ActivityInUse(a, aerr) {
 		return true, false, nil
@@ -426,7 +420,6 @@ func (c *Controller) deleteCapabilityDrainHolderIfToken(ctx context.Context, ten
 	return nil
 }
 
-// 持 LockInstance 串行等待在途 COMMIT 后再查操作；锁超时或库异常返回 known=false，防误判已回滚。
 func (c *Controller) checkRestartOperationPersisted(ctx context.Context, tenantID, instanceID, opID string) (persisted, known bool) {
 	qctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -446,7 +439,6 @@ func (c *Controller) checkRestartOperationPersisted(ctx context.Context, tenantI
 	return false, false
 }
 
-// 仅明确中止的 SQLSTATE 返回 true，排除 40003（结果未知）与断连。
 func isConfirmedPostgresRollback(err error) bool {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) {
@@ -624,10 +616,8 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 				switch op.Status {
 				case OpStatusPending, OpStatusRunning:
 					if !h.ReleaseRequestedAt.Valid && h.RestartOpID == checkOpID {
-						// 活跃重启已认领：保留 holder 供停机前复核，不释放也不删除。
 						return nil
 					}
-					// commit-unknown 且重启已持久化：保留门闸，仅删冗余释放记录。
 					return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
 				case OpStatusSucceeded:
 					return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
@@ -642,10 +632,8 @@ func (c *Controller) reconcileCapabilityDrainRelease(ctx context.Context, args C
 			return q.DeleteCapabilityDrainHolder(qctx, sqlc.DeleteCapabilityDrainHolderParams{TenantID: args.TenantID, Holder: args.Holder})
 		}
 		if h.UnackedStopAttempt > 0 {
-			// 存在未决 Stop：离开原启动轮次或确认停机前绝不解除门闸。
 			return nil
 		}
-		// 行锁下原子写入唯一 release_token：阻断迟到重启认领，并防本轮迟到 204 误删后续补偿记录。
 		claimed, err := q.ClaimCapabilityDrainHolderForRelease(qctx, sqlc.ClaimCapabilityDrainHolderForReleaseParams{
 			ReleaseToken: releaseToken,
 			TenantID:     args.TenantID,
@@ -694,7 +682,6 @@ func (c *Controller) undrainRuntime(ctx context.Context, inst sqlc.AgentInstance
 	return nil
 }
 
-// 返回排序去重的直连密钥头元数据键（非 nil、无明文），供旧版 Runtime 识别凭据移除/轮换。
 func directSecretMCPEnvKeys(caps *runtimeagent.Capabilities) []string {
 	out := []string{}
 	if caps == nil {
@@ -728,7 +715,6 @@ func sortedUniqueStrings(in []string) []string {
 	return slices.Compact(out)
 }
 
-// 优先读 runtime_run_op_id（不受 erun_* 重置影响）；缺失可验证 op_* 时返回空串。
 func runtimeRunOpID(inst sqlc.AgentInstance) string {
 	if inst.RuntimeRunOpID.Valid && inst.RuntimeRunOpID.String != "" {
 		return inst.RuntimeRunOpID.String
@@ -742,7 +728,6 @@ func runtimeRunOpID(inst sqlc.AgentInstance) string {
 	return ""
 }
 
-// 混部期旧控制面启动的新版 Runtime 优先用 boot:* 围栏，其余用 op_*。
 func effectiveDrainRunID(inst sqlc.AgentInstance, opts ConfigOptions) string {
 	if strings.HasPrefix(opts.DrainRunID, oginit.BootRunPrefix) {
 		return opts.DrainRunID
@@ -762,7 +747,6 @@ func sameCapabilityRunRound(cur, snap sqlc.AgentInstance) bool {
 	if cur.EnvironmentIDRunOpID.Valid && cur.EnvironmentIDRunOpID.String != "" {
 		return true
 	}
-	// 早于 environment_id 迁移的存量行仅在 state_changed_at 不变时视作同一轮次，拒绝跨重启旧响应。
 	return cur.StateChangedAt.Time.Equal(snap.StateChangedAt.Time)
 }
 
@@ -773,7 +757,6 @@ func directMCPDeliveryTracked(inst sqlc.AgentInstance) bool {
 		inst.DeliveredDirectMcpRunOpID.String == runOp
 }
 
-// 旧版 Runtime 若交付历史未知（tracked=false）须一次性清理重启；否则仅在已下发密钥键消失时判定残留。
 func hasStaleDirectMCP(tracked bool, delivered, current []string, legacyRuntime bool) bool {
 	if !tracked {
 		return legacyRuntime
@@ -847,7 +830,6 @@ func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentI
 	auditErr := c.auditScrubbedSubscriptions(ctx, inst, res.ScrubbedSubscriptions)
 	var restartErr error
 	if res.SecurityRestartRequired {
-		// 平台或租户收紧个人登录白名单属于安全收紧：即使同期清理/裁剪或审计出错，也必须触发强制重启（D-131 B1）。
 		restartErr = c.handleModelRestart(ctx, inst, true, true)
 	}
 	if combinedErr := errors.Join(err, auditErr, restartErr); combinedErr != nil {
@@ -864,10 +846,6 @@ func (c *Controller) pushModelsWithOptions(ctx context.Context, inst sqlc.AgentI
 	return c.handleModelRestart(ctx, inst, res.RestartRequired, false)
 }
 
-// handleLegacyModelRestartIfMarked 在旧非网关模型供应商模式下处理两类重启触发（D-151 §9.7）：
-//  1. 若实例未具备代换能力（!opts.Substitute && opts.UserIsolation && !onPool）且租户允许直注，
-//     检测可见 substitute 供应商引用的密钥是否在实例最近启动后发生轮换（实际回退 DeliverDirect），若是则持久化标记并按策略告警或空闲重启；
-//  2. 若实例已被显式标记 model_restart_required_at 且租户策略为 idle_restart，触发空闲自动重启（含 24h 限频告警）。
 func (c *Controller) handleLegacyModelRestartIfMarked(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) error {
 	checkDirectFallback := !inst.ModelRestartRequiredAt.Valid && !opts.Substitute && opts.UserIsolation
 	if !inst.ModelRestartRequiredAt.Valid && !checkDirectFallback {
@@ -943,7 +921,6 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 		})
 	}
 	if securityRestartRequired {
-		// 平台或租户收紧 D-129 个人登录白名单属于安全收紧：忽略 on_next_start/warn/空闲门控，立即强制重启实例以刷新进程环境与 ManagedPolicy（D-131 B1）。
 		return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -998,7 +975,6 @@ func (c *Controller) handleModelRestart(ctx context.Context, inst sqlc.AgentInst
 	if mode == domain.ModelRestartIdleRestart &&
 		domain.ModelPlatformRestartAllowed(timePtr(inst.ModelPlatformRestartedAt), now) &&
 		IdleCandidate(inst, now) {
-		// 网络调用，不在持有行锁的事务中进行；先探测活跃度，仅空闲时再条件排空锁定空闲态防检查后新任务启动。
 		act, actErr := c.Activity(ctx, inst)
 		recentWork := actErr == nil && act.LastWorkEndedAt != nil &&
 			now.Sub(clampActivityTime(act.LastWorkEndedAt.UTC(), now)) < domain.ScheduledSnapshotIdle
@@ -1131,10 +1107,6 @@ func (c *Controller) auditRemovedCapabilities(ctx context.Context, inst sqlc.Age
 	return nil
 }
 
-// 平台模式默认禁止个人订阅登录（PRD §6.5 / §18.1）：og-init 清理残留凭据文件后仅上报受控脱敏相对路径。
-// 控制面按 tenantID:instanceID 以 inFlight 独占串行化领取待提交事件并在独立事务中提交只追加审计日志
-// （避免通知数据库异常连带回滚 PostgreSQL 事务，亦杜绝并发重试重复写审计或重复发通知）；
-// 审计写入失败时进程内尽最大努力保留带稳定 event_id 的待重试事件直至提交成功，提交后再以独立事务尽最大努力发送所有者与租户管理员通知。
 func (c *Controller) auditScrubbedSubscriptions(ctx context.Context, inst sqlc.AgentInstance, scrubbed []string) error {
 	incoming := oginit.SanitizeScrubbedSubscriptionPaths(scrubbed)
 	eventID, files, err := c.claimPendingScrubAudit(ctx, inst, incoming)
@@ -1143,7 +1115,6 @@ func (c *Controller) auditScrubbedSubscriptions(ctx context.Context, inst sqlc.A
 	}
 	committed := false
 	defer func() {
-		// 仅在 panic 等异常路径兜底释放 inFlight，正常路径已在下方通知前释放。
 		if !committed {
 			c.finishPendingScrubAudit(inst, eventID, files, false)
 		}
@@ -1256,7 +1227,6 @@ func (c *Controller) claimPendingScrubAudit(ctx context.Context, inst sqlc.Agent
 				if c.pendingScrubAudit == nil {
 					c.pendingScrubAudit = make(map[string]pendingScrubAuditEvent)
 				}
-				// 限制内存缓存规模，防止极端故障下无界增长；不淘汰正在提交中的条目。
 				if !hasCur && len(c.pendingScrubAudit) >= 4096 {
 					for k, v := range c.pendingScrubAudit {
 						if !v.inFlight {

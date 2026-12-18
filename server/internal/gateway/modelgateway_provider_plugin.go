@@ -25,14 +25,12 @@ const (
 	providerPluginRPCTimeout     = 35 * time.Second
 )
 
-// AccountCredentialCAS 携带读取凭据时的版本快照，供插件刷新 OAuth 令牌回写时做原子 CAS 校验，防止覆盖管理员刚完成轮换的新密钥。
 type AccountCredentialCAS struct {
 	SecretID         string
 	BoundDestination string
 	SecretUpdatedAt  time.Time
 }
 
-// ModelCredentialUpdater 将 Magpie 插件在推理或健康检查期间刷新的 OAuth 凭据回写到加密存储。
 type ModelCredentialUpdater interface {
 	UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, cas AccountCredentialCAS, updatedJSON []byte) error
 }
@@ -91,8 +89,16 @@ type ProviderPluginEvictRequest struct {
 	Spec     string `json:"spec"`
 }
 
-func scrubPluginErr(msg string) string {
-	return native.ScrubErrorDetail([]byte(msg))
+func scrubPluginErr(msg string, secrets ...string) string {
+	return native.ScrubErrorDetailWithSecrets([]byte(msg), secrets...)
+}
+
+func providerPluginAPIKeySecrets(req ProviderPluginAPIKeyRequest) []string {
+	vals := []string{req.Key}
+	for _, v := range req.Inputs {
+		vals = append(vals, v)
+	}
+	return native.CredentialSecrets(vals...)
 }
 
 func (p *CredentialProxy) serveProviderPluginOp(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate,
@@ -229,7 +235,6 @@ func (p *CredentialProxy) serveProviderPluginOAuthFinish(w http.ResponseWriter, 
 		_ = json.NewEncoder(w).Encode(magpieplugin.AuthCallbackResult{OK: false, Error: "tenant_id and session_id are required"})
 		return
 	}
-	// Multi-replica OAuth sticky fence: fail fast with 409 before touching local oauthRefs.
 	if req.ExpectedGatewayInstanceID != "" && req.ExpectedGatewayInstanceID != g.instanceID() {
 		http.Error(w, gatewayInstanceConflictBody, http.StatusConflict)
 		return
@@ -237,14 +242,15 @@ func (p *CredentialProxy) serveProviderPluginOAuthFinish(w http.ResponseWriter, 
 	ctx, cancel := context.WithTimeout(r.Context(), providerPluginRPCTimeout)
 	defer cancel()
 	res, err := g.MagpiePlugins.FinishOAuth(ctx, req.TenantID, req.Spec, req.SessionID, req.Code)
+	codeSecrets := native.CredentialSecrets(req.Code)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if err != nil {
-		_ = json.NewEncoder(w).Encode(magpieplugin.AuthCallbackResult{OK: false, Error: scrubPluginErr(err.Error())})
+		_ = json.NewEncoder(w).Encode(magpieplugin.AuthCallbackResult{OK: false, Error: scrubPluginErr(err.Error(), codeSecrets...)})
 		return
 	}
 	if res.Error != "" {
-		res.Error = scrubPluginErr(res.Error)
+		res.Error = scrubPluginErr(res.Error, codeSecrets...)
 	}
 	_ = json.NewEncoder(w).Encode(res)
 }
@@ -264,11 +270,12 @@ func (p *CredentialProxy) serveProviderPluginAPIKey(w http.ResponseWriter, r *ht
 			ExpectedDigest: req.ExpectedDigest,
 			Options:        req.Options,
 		}, req.MethodIndex, req.Inputs, req.Key)
+		secrets := providerPluginAPIKeySecrets(req)
 		if err != nil {
-			return magpieplugin.AuthCallbackResult{OK: false, Error: scrubPluginErr(err.Error())}, http.StatusOK
+			return magpieplugin.AuthCallbackResult{OK: false, Error: scrubPluginErr(err.Error(), secrets...)}, http.StatusOK
 		}
 		if res.Error != "" {
-			res.Error = scrubPluginErr(res.Error)
+			res.Error = scrubPluginErr(res.Error, secrets...)
 		}
 		return res, http.StatusOK
 	})

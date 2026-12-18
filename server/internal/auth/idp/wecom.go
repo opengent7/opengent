@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// 2022-06 后新建自建应用“读取成员”不返回邮箱，须凭 user_ticket 调 auth/getuserdetail 获取。
 type wecom struct {
 	cfg Config
 	c   httpClient
@@ -23,7 +22,6 @@ type wecomStatus struct {
 
 func (s wecomStatus) err(api string) error {
 	if s.ErrCode != 0 {
-		// errmsg 可能回显凭据，不得进入日志错误链。
 		return fmt.Errorf("wecom %s: errcode %d", api, s.ErrCode)
 	}
 	return nil
@@ -38,12 +36,11 @@ func (w *wecom) AuthURL(state, _ string) string {
 	})
 }
 
-// 企业微信内置浏览器 UA 含 "wxwork"，个人微信仅有 MicroMessenger。
+// external: WeCom in-app browser User-Agent contains "wxwork", whereas personal WeChat only sends MicroMessenger.
 func (w *wecom) InAppClient(userAgent string) bool {
 	return strings.Contains(strings.ToLower(userAgent), "wxwork")
 }
 
-// 参数须按文档顺序手动拼接（url.Values 会排序导致客户端校验失败），且须以 #wechat_redirect 结尾。
 func (w *wecom) InAppAuthURL(state string) string {
 	params := [][2]string{
 		{"appid", w.cfg.ClientID},
@@ -102,7 +99,6 @@ func (w *wecom) Exchange(ctx context.Context, code, _ string) (Identity, error) 
 		return Identity{}, err
 	}
 	if who.UserID == "" {
-		// 非企业成员只返回 openid。
 		return Identity{}, errors.New("wecom getuserinfo: the user is not a member of the organization")
 	}
 	id := Identity{Subject: who.UserID, OrgID: w.cfg.ClientID}

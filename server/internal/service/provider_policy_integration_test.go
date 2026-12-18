@@ -95,7 +95,6 @@ func seedProviderPolicyFixture(t *testing.T, db *store.Store) providerPolicyFixt
 			f.tenantA, f.projectA, f.memberA); err != nil {
 			return err
 		}
-		// Seed active native gateway providers (anthropic + openai) + accounts + catalog entries + published route groups.
 		anthProvID := ids.New(ids.ModelGatewayProvider)
 		openaiProvID := ids.New(ids.ModelGatewayProvider)
 		for _, gp := range []struct{ id, name, upstream string }{
@@ -195,11 +194,9 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	outsiderACtx := tenantUserCtx(ctx, f.tenantA, f.outsiderA, "member")
 	adminBCtx := tenantUserCtx(ctx, f.tenantB, f.adminB, "tenant_admin")
 
-	// 1. Authoritative catalog returns all 10 T3 drivers.
 	defs := svc.ListDefinitions(ctx)
 	require.Len(t, defs, 10)
 
-	// 2. Default tenant provider list: claudeAgent & codex enabled, opencode/pi/qwen-code disabled.
 	list, err := svc.ListTenantProviders(adminACtx)
 	require.NoError(t, err)
 	byID := map[string]TenantProviderView{}
@@ -217,7 +214,6 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	assert.False(t, byID[domain.ProviderDriverPi].Enabled)
 	assert.False(t, byID[domain.ProviderDriverACPRegistry+":"+domain.QwenCodeKey].Enabled)
 
-	// 3. Disable built-in codex and enable opencode (chat) + pi (anthropic, default=claude-opus-5) + qwen-code.
 	fFalse, fTrue := false, true
 	chatProto := domain.GatewayProtocolChat
 	opusModel := "claude-opus-5"
@@ -254,7 +250,6 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	assert.True(t, qwenView.Enabled)
 	assert.GreaterOrEqual(t, syncer.calls.Load(), int32(4))
 
-	// 4. Verify bidirectional sync with legacy /tenant-agents for qwen-code.
 	legacyAgents, err := catalogSvc.ListTenantAgents(adminACtx)
 	require.NoError(t, err)
 	var qwenLegacyFound bool
@@ -266,7 +261,6 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	}
 	require.True(t, qwenLegacyFound)
 
-	// Disabling qwen-code via legacy UpdateTenantAgent must sync back to tenant_providers.
 	_, err = catalogSvc.UpdateTenantAgent(adminACtx, domain.QwenCodeKey, TenantAgentUpdate{Enabled: &fFalse})
 	require.NoError(t, err)
 	afterLegacy, err := svc.ListTenantProviders(adminACtx)
@@ -276,14 +270,12 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 			assert.False(t, it.Enabled, "qwen-code disabled via UpdateTenantAgent must sync back to tenant_providers")
 		}
 	}
-	// Re-enable qwen-code for GetMyProviderConfigs check.
 	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverACPRegistry, UpdateTenantProviderInput{
 		ACPKey:  domain.QwenCodeKey,
 		Enabled: &fTrue,
 	})
 	require.NoError(t, err)
 
-	// 5. GetMyProviderConfigs: project member receives declarative specs for claudeAgent, opencode, pi, qwen-code (NOT codex!).
 	myCfg, err := svc.GetMyProviderConfigs(memberACtx, f.projectA)
 	require.NoError(t, err)
 	assert.True(t, myCfg.GatewayAvailable)
@@ -305,14 +297,12 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 	assert.Equal(t, opusModel, specsByInst[domain.ProviderDriverPi].Models[0].Slug)
 	assert.Equal(t, "opengent/"+opusModel, specsByInst[domain.ProviderDriverPi].Models[0].DisplaySlug)
 
-	// Outsider (not project member) must get NOT_FOUND.
 	_, err = svc.GetMyProviderConfigs(outsiderACtx, f.projectA)
 	require.Error(t, err)
 	var apiErr *errs.Error
 	require.True(t, errors.As(err, &apiErr))
 	assert.Equal(t, errs.CodeNotFound, apiErr.Code)
 
-	// 6. Remote InstanceConfig & InstanceGatewayModels honor tenant_providers (no responses for disabled codex; includes opencode & pi).
 	inst := sqlc.AgentInstance{ID: ids.New(ids.Instance), TenantID: f.tenantA, ProjectID: f.projectA}
 	cfgReq, err := mpSvc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{Substitute: true, ModelGateway: true})
 	require.NoError(t, err)
@@ -345,7 +335,6 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 		assert.NotEqual(t, adapter.GatewayResponses, mp.Gateway)
 	}
 
-	// 7. Tenant B isolation (RLS): Tenant B still sees default enabled codex and disabled opencode/pi.
 	listB, err := svc.ListTenantProviders(adminBCtx)
 	require.NoError(t, err)
 	for _, it := range listB {
@@ -359,7 +348,6 @@ func TestProviderPolicyIntegrationCRUDAndRewriteConfigs(t *testing.T) {
 		}
 	}
 
-	// 8. Disabling ALL providers in Tenant A produces all_providers_disabled=true and empty InstanceConfig (clean terminal/IDE fallback).
 	for _, req := range []struct {
 		driver, acpKey string
 	}{
@@ -392,7 +380,6 @@ func TestProviderPolicyDirectModeProtocolResolutionIntegration(t *testing.T) {
 	clk := clock.Real{}
 	rec := audit.NewRecorder(clk)
 
-	// Switch Tenant A to non-gateway (direct/substitute) mode with ONLY an openai model_provider.
 	err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE tenants SET security_policy = '{"instance_model_gateway":false}'::jsonb WHERE id = $1`, f.tenantA); err != nil {
 			return err
@@ -418,7 +405,6 @@ func TestProviderPolicyDirectModeProtocolResolutionIntegration(t *testing.T) {
 	mpSvc := NewModelProviderService(db, rec, box).WithModelGateway(false)
 	adminACtx := tenantUserCtx(ctx, f.tenantA, f.adminA, "tenant_admin")
 
-	// Enable OpenCode without protocol override (default is anthropic, but only openai/chat+responses exists) and disable claudeAgent + codex.
 	fTrue, fFalse := true, false
 	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverClaudeAgent, UpdateTenantProviderInput{Enabled: &fFalse})
 	require.NoError(t, err)
@@ -438,7 +424,6 @@ func TestProviderPolicyDirectModeProtocolResolutionIntegration(t *testing.T) {
 	require.Len(t, cfgReq.ModelProviders, 1)
 	assert.Equal(t, "openai", cfgReq.ModelProviders[0].Type)
 
-	// Now disable opencode too -> all providers disabled -> zero ModelProviders delivered even in non-gateway mode!
 	_, err = svc.UpdateTenantProvider(adminACtx, domain.ProviderDriverOpenCode, UpdateTenantProviderInput{Enabled: &fFalse})
 	require.NoError(t, err)
 	emptyCfg, err := mpSvc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{Substitute: true, ModelGateway: false})

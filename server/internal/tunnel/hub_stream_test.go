@@ -93,14 +93,12 @@ func TestOpenStreamFailsFastWhenSessionCloses(t *testing.T) {
 		errCh <- err
 	}()
 
-	// Ensure OpenStream has enqueued its control request on the stale session.
 	select {
 	case <-s.send:
 	case <-time.After(time.Second):
 		t.Fatal("OpenStream did not enqueue control message")
 	}
 
-	// Simulate the stale pre-pause session closing/being replaced.
 	close(s.done)
 
 	select {
@@ -123,7 +121,6 @@ func TestAgentReconnectBreaksBackoffAndRespectsFreshGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := NewAgent(AgentConfig{
-		// Closed port so connect fails immediately and enters long backoff.
 		Address:    "127.0.0.1:1",
 		ServerName: "localhost",
 		CA:         ca.Certificate(),
@@ -137,7 +134,6 @@ func TestAgentReconnectBreaksBackoffAndRespectsFreshGuard(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- agent.Run(ctx) }()
 
-	// Give Run a moment to enter its 10s backoff wait, then kick it and verify immediate retry/debounce.
 	time.Sleep(100 * time.Millisecond)
 	if !agent.Reconnect() {
 		t.Fatal("expected first Reconnect during backoff to be accepted")
@@ -146,7 +142,6 @@ func TestAgentReconnectBreaksBackoffAndRespectsFreshGuard(t *testing.T) {
 		t.Fatal("expected duplicate Reconnect within 2s rate-limit window to be debounced")
 	}
 
-	// Fresh session guard: an active session connected <2s ago (wall clock) must ignore Reconnect.
 	agent.mu.Lock()
 	agent.current = &agentSession{send: make(chan outbound, 1), done: make(chan struct{})}
 	agent.connectedAt = time.Now().Round(0)
@@ -156,7 +151,6 @@ func TestAgentReconnectBreaksBackoffAndRespectsFreshGuard(t *testing.T) {
 		t.Fatal("expected Reconnect on a <2s fresh session to be ignored")
 	}
 
-	// Once wall-clock session age exceeds 2s (e.g. after VM pause/resume), Reconnect is accepted.
 	agent.mu.Lock()
 	agent.connectedAt = time.Now().Round(0).Add(-3 * time.Second)
 	agent.lastKickAt = time.Time{}

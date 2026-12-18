@@ -47,7 +47,6 @@ func (s *ReclaimService) SweepReclaim(ctx context.Context, now time.Time) error 
 	if err := s.expireArchives(ctx, now); err != nil {
 		s.logger.WarnContext(ctx, "expire archived instances", "error", err)
 	}
-	// 提醒早于 reclaim_after 下限，故预筛仅排除近 1h 活跃实例，具体由策略判定。
 	arg := sqlc.ListReclaimCandidatesParams{Cutoff: ts(now.Add(-minReclaimRecent)), MaxRows: reclaimBatch}
 	for {
 		var candidates []sqlc.AgentInstance
@@ -92,7 +91,6 @@ func reclaimNotice(inst sqlc.AgentInstance) domain.ReclaimNotice {
 	}
 }
 
-// 不含提醒宽限期；实际回收由 PlanReclaim 判定，提醒晚发时可能延后。
 func ReclaimAt(inst sqlc.AgentInstance, policy domain.Lifecycle) *time.Time {
 	if inst.Pinned || (inst.State != string(domain.StateHibernated) && inst.State != string(domain.StateStopped)) {
 		return nil
@@ -179,7 +177,6 @@ func (s *ReclaimService) notify(ctx context.Context, q *sqlc.Queries, inst sqlc.
 	return &pendingMail{to: owner.Email, locale: locale, key: "instance_reclaim_notice", data: data}, nil
 }
 
-// 策略要求快照但平台未配置对象存储时放弃回收，避免无快照删数据。
 func (s *ReclaimService) begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, policy domain.Lifecycle, now time.Time) error {
 	if policy.SnapshotOnReclaim && !s.snapshots {
 		s.logger.WarnContext(ctx, "reclaim skipped: the policy requires a snapshot but object storage is not configured", "instance_id", inst.ID)
@@ -225,7 +222,7 @@ func (s *ReclaimService) expireArchives(ctx context.Context, now time.Time) erro
 				continue
 			}
 			if !purged {
-				continue // 候选查询后已恢复或延长保留期；旧的快照 ID 不能再用于删除。
+				continue
 			}
 		}
 		if inst.ArchiveSnapshotID.Valid && s.snapshot != nil {

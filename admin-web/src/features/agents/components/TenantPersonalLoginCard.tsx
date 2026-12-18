@@ -158,7 +158,6 @@ export function TenantPersonalLoginForm({
         body.allow_personal_provider_login = false;
         body.personal_login_drivers = [];
       } else {
-        // 平台总闸门关闭且租户历史仍为开启时，仅更新成员申请开关，避免触发平台下限校验错误。
         delete body.allow_personal_provider_login;
         delete body.personal_login_drivers;
       }

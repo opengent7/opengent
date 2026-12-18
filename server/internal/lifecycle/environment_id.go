@@ -109,7 +109,6 @@ func (c *Controller) probeEnvironment(ctx context.Context, args EnvironmentProbe
 func RecordEnvironmentObservation(ctx context.Context, s Store, tenantID, instanceID, runID, observed string) (status string, written bool, err error) {
 	status = domain.EnvironmentIDObserved(envid.ForInstance(instanceID), observed)
 	err = s.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		// 持共享锁至提交，与发布命令串行切换闸门且保持锁序一致。
 		rollout, err := q.ShareEnvironmentIDRollout(ctx)
 		if err != nil {
 			return err

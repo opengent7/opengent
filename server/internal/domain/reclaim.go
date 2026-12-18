@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// Ref 绑定当时的最近活跃时间，实例再次活跃后旧提醒自动作废。
 type ReclaimNotice struct {
 	Ref time.Time
 	Day int64
@@ -30,7 +29,6 @@ func ReclaimSince(lastActive *time.Time, created time.Time) time.Time {
 
 const day = 24 * time.Hour
 
-// 数据保护：最小天数提醒发出后须至少再等该天数才回收（提醒晚发时回收顺延）；无提醒配置则到期即回收。
 func PlanReclaim(since time.Time, p Lifecycle, notice ReclaimNotice, now time.Time) (ReclaimStep, int64) {
 	due := since.Add(time.Duration(p.ReclaimAfterDays) * day)
 	var days []int64

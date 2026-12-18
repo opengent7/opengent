@@ -6,7 +6,6 @@ import (
 	"io"
 )
 
-// 预签名 PUT 需已知长度，单段缓冲于内存。
 const DefaultSegmentSize = 32 << 20
 
 var ErrTooManySegments = errors.New("snapshot: more segments than upload slots")
@@ -52,7 +51,6 @@ func (s *SegmentWriter) flush() error {
 	return nil
 }
 
-// 无数据时也上传空段，保证快照至少有一个对象。
 func (s *SegmentWriter) Close() error {
 	if len(s.buf) > 0 || s.count == 0 {
 		return s.flush()

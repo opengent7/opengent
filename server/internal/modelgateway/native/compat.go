@@ -21,7 +21,7 @@ func scanTopObject(body []byte, backing []wire.TopLevelField) (wire.TopLevelObje
 }
 
 func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []byte {
-	// Gemini carries model & stream in the URL path; never inject "model" into Gemini JSON bodies.
+	// external: Gemini carries model and stream in the URL path; injecting "model" into JSON bodies fails upstream validation.
 	if proto == wire.Gemini {
 		return body
 	}
@@ -84,7 +84,6 @@ func ensureChatStreamOptions(obj wire.TopLevelObject) ([]byte, bool) {
 		return defaultStreamOptionsRaw, true
 	}
 	if val[0] != '{' {
-		// Non-object stream_options: match legacy json.Unmarshal error behavior by leaving untouched.
 		return nil, false
 	}
 	var subBuf [8]wire.TopLevelField

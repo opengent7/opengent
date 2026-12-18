@@ -133,7 +133,6 @@ func TestKubernetesAPIMode(t *testing.T) {
 		token = string(sec.Data["token"])
 		return strings.HasPrefix(token, "ogn_")
 	})
-	// 集群里部署的隧道组件拉不到开发版镜像；测试在进程中以隧道账号运行同一个组件（集群外）。
 	if err := admin.AppsV1().Deployments(k8s.SystemNamespace).Delete(ctx, k8s.TunnelDeployment, metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}

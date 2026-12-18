@@ -204,12 +204,10 @@ describe("InstanceDetailPage revokeSessions", () => {
     await user.click(await screen.findByRole("menuitem", { name: "重命名" }));
     expect(await screen.findByRole("dialog")).toBeVisible();
 
-    // Instance refreshes into reclaiming -> open rename dialog must close immediately.
     getSpy.mockResolvedValue({ ...runningInst, state: "reclaiming" } as never);
     await qc.invalidateQueries();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
-    // Transitioning back to running later must not unexpectedly reopen the dismissed dialog.
     getSpy.mockResolvedValue(runningInst as never);
     await qc.invalidateQueries();
     await waitFor(() => expect(getSpy).toHaveBeenCalledTimes(3));

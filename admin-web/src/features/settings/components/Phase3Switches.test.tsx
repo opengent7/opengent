@@ -46,7 +46,6 @@ it("keeps Phase 3 model gateway opt-in switches off by default and saves them (D
 
   expect(cont).not.toBeChecked();
   expect(routing).not.toBeChecked();
-  // PII masking toggle is single-sourced under Policies > PII masking (only status summary shown here).
   expect(screen.queryByRole("switch", { name: "自动脱敏敏感信息（仅内存处理）" })).toBeNull();
   expect(screen.getByText("自动脱敏敏感信息（仅内存处理）")).toBeVisible();
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
@@ -89,12 +88,10 @@ it("preserves model_gateway_pii_masking on save and guards unsaved changes befor
     </QueryClientProvider>,
   );
 
-  // Clean form navigates straight to PII rules without confirmation.
   const manageBtn = screen.getByRole("button", { name: "配置脱敏规则" });
   await user.click(manageBtn);
   expect(onOpenPii).toHaveBeenCalledTimes(1);
 
-  // Dirty form asks for confirmation before discarding unsaved changes.
   await user.click(screen.getByRole("switch", { name: "输出中途断流时自动续写（最多 2 次）" }));
   await user.click(manageBtn);
   expect(onOpenPii).toHaveBeenCalledTimes(1);
@@ -103,13 +100,11 @@ it("preserves model_gateway_pii_masking on save and guards unsaved changes befor
   await user.click(screen.getByRole("button", { name: "取消" }));
   expect(onOpenPii).toHaveBeenCalledTimes(1);
 
-  // Confirming "Discard & continue" proceeds to PII masking.
   await user.click(manageBtn);
   await screen.findByRole("alertdialog");
   await user.click(screen.getByRole("button", { name: "放弃并前往" }));
   expect(onOpenPii).toHaveBeenCalledTimes(2);
 
-  // Saving other switches keeps model_gateway_pii_masking intact.
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(save).toHaveBeenCalledWith({

@@ -16,13 +16,8 @@ import (
 
 const llmSessionHMACHKDFLabel = "opengent-llm-session-v1"
 
-// LLMSessionHMACSecretLabel returns the HKDF label used to derive the gateway
-// root key for monthly tenant-keyed irreversible session fingerprints (D-133).
 func LLMSessionHMACSecretLabel() string { return llmSessionHMACHKDFLabel }
 
-// computeSessionHash computes an irreversible, tenant- and calendar-month-keyed
-// HMAC fingerprint (`sesh_<32hex>`) from the client session header.
-// Returns "" when rootKey/tenantID is absent or no client session header is present.
 func computeSessionHash(rootKey []byte, tenantID, callerScope string, h http.Header, now time.Time) string {
 	if len(rootKey) == 0 || tenantID == "" {
 		return ""
@@ -47,9 +42,6 @@ func computeSessionHash(rootKey []byte, tenantID, callerScope string, h http.Hea
 	return "sesh_" + hex.EncodeToString(tag[:16])
 }
 
-// measureContextSegments counts pure raw JSON byte lengths of the system, tools,
-// and messages context segments for `/m/` model gateway requests (D-133).
-// Never called on `/p/` credential-substitution requests; returns nils for non-objects.
 func measureContextSegments(proto wire.Protocol, body []byte) (systemBytes, toolsBytes, messagesBytes *int64) {
 	if len(body) == 0 {
 		return nil, nil, nil
@@ -124,9 +116,6 @@ func measureContextSegmentsFromFields(proto wire.Protocol, src []byte, fields []
 	return &sysN, &toolsN, &msgN
 }
 
-// splitChatMessageBytes attributes system/developer role entries inside OpenAI
-// Chat `messages` to systemBytes and all remaining items to messagesBytes using
-// a zero-copy byte-span scan so prompt contents are never copied onto the heap.
 func splitChatMessageBytes(raw []byte) (sysBytes, msgBytes int64) {
 	var itemBacking [8]wire.TopLevelField
 	ok := scanJSONArrayElements(raw, func(elem []byte) {
@@ -147,7 +136,6 @@ func splitChatMessageBytes(raw []byte) (sysBytes, msgBytes int64) {
 	return sysBytes, msgBytes
 }
 
-// scanJSONArrayElements invokes fn with each zero-copy element slice of a JSON array.
 func scanJSONArrayElements(raw []byte, fn func(elem []byte)) bool {
 	s := bytes.TrimSpace(raw)
 	if len(s) < 2 || s[0] != '[' || s[len(s)-1] != ']' {
@@ -210,7 +198,7 @@ func scanJSONArrayElements(raw []byte, fn func(elem []byte)) bool {
 				i++
 			}
 			if i == n {
-				return false // trailing comma
+				return false
 			}
 		}
 	}

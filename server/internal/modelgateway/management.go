@@ -13,8 +13,6 @@ import (
 	"unicode/utf8"
 )
 
-// 外部 connector 管理通道：后端原始 JSON 不离开 connector，仅投影为本文件的白名单固定类型。
-
 type ManagementTier string
 
 const (
@@ -36,19 +34,15 @@ const (
 	CapabilityTokensIssue    = "tokens.issue"
 )
 
-// 只读切片，调用方不得修改。
 var ManagementCapabilities = []string{
 	CapabilityQuotaRead, CapabilityUsageRead, CapabilityUsageReconcile, CapabilityPricingRead, CapabilityAccountsRead,
 	CapabilityRoutesRead, CapabilityRoutesWrite, CapabilityTokensIssue, CapabilityOAuth,
 }
 
-// 只读切片，级别恒为 inference，调用方不得修改。
 var DataPlaneCapabilities = []string{CapabilityInference, CapabilityHealth, CapabilityModels}
 
-// 后端自报数字，不用于结算，从不写入账本。
 const SourceBackendReported = "backend_reported"
 
-// 版本与锁定值不符或不可读：读操作附警告，写操作拒绝。
 const WarningVersionMismatch = "version_mismatch"
 
 const (
@@ -66,7 +60,6 @@ const (
 	QuotaScopeAccounts     = "accounts"
 )
 
-// 标准费用与倍率后实际费用分列，不得混加。
 const (
 	CostBasisStandard = "standard"
 	CostBasisActual   = "actual"
@@ -92,7 +85,6 @@ func (t ManagementTarget) Covers(need ManagementTier) bool {
 	return t.Tier == need || (t.Tier == TierDedicated && need == TierSelf)
 }
 
-// 闭区间 UTC 日期范围 [From, To]。
 type UsageRange struct {
 	From, To             time.Time
 	RequestID, TokenName string
@@ -185,7 +177,6 @@ type UsageModel struct {
 	UsageFigures
 }
 
-// 仅含对账白名单字段，不含正文、content/other、IP 与用户名。
 type UsageRequest struct {
 	RequestID        string        `json:"request_id"`
 	CreatedAt        time.Time     `json:"created_at"`
@@ -208,15 +199,13 @@ const MaxUsageRequests = 100
 
 type BackendUsage struct {
 	ReportMeta
-	Unit   string       `json:"unit"`
-	From   string       `json:"from"`
-	To     string       `json:"to"`
-	Totals []UsageTotal `json:"totals"`
-	Daily  []UsageDay   `json:"daily"`
-	Models []UsageModel `json:"models"`
-	// 为真时输入/输出/缓存的 0 表示未上报而非实际为 0。
-	TotalTokensOnly bool `json:"total_tokens_only,omitempty"`
-	// 为真时 Token 与费用的 0 表示未上报而非实际为 0。
+	Unit              string         `json:"unit"`
+	From              string         `json:"from"`
+	To                string         `json:"to"`
+	Totals            []UsageTotal   `json:"totals"`
+	Daily             []UsageDay     `json:"daily"`
+	Models            []UsageModel   `json:"models"`
+	TotalTokensOnly   bool           `json:"total_tokens_only,omitempty"`
 	RequestCountsOnly bool           `json:"request_counts_only,omitempty"`
 	Requests          []UsageRequest `json:"requests,omitempty"`
 	RequestsTruncated bool           `json:"requests_truncated,omitempty"`
@@ -237,10 +226,8 @@ type RequestsPlugin interface {
 
 const MaxReconcileRequests = 1000
 
-// 左闭右开 UTC 窗口 [Since, Until)。
 type ReconcileRange struct {
 	Since, Until time.Time
-	// 明文仅在调用内存中解析令牌名，不得落库或记录。
 	CurrentToken *Credential
 	QuotaPerUnit bool
 }
@@ -322,13 +309,10 @@ type UserQuotaPlugin interface {
 	ReadUserQuota(ctx context.Context, t ManagementTarget) (BackendQuota, error)
 }
 
-// 控制面仅保存 ID（management_identity），Name 不落库不记录。
 type ScopeIdentity struct {
-	ID   string `json:"id"`
-	Name string `json:"name,omitempty"`
-	// 管理员/root 凭据：禁止用于 self 级别，dedicated 级别必须为 true。
-	Privileged bool `json:"privileged"`
-	// 后端自报对外地址，用于 dedicated 跨租户唯一性校验（防 DNS 别名绕过）。
+	ID             string   `json:"id"`
+	Name           string   `json:"name,omitempty"`
+	Privileged     bool     `json:"privileged"`
 	BackendAddress string   `json:"backend_address,omitempty"`
 	Grants         []string `json:"grants,omitempty"`
 }
@@ -347,7 +331,6 @@ const (
 	AccountStatusOther       = "other"
 )
 
-// ID 须经 AccountRef 不可逆摘要、Label 须经 MaskLabel 脱敏，不含邮箱/凭据/上游地址。
 type BackendAccount struct {
 	ID               string     `json:"id"`
 	Label            string     `json:"label,omitempty"`
@@ -448,7 +431,6 @@ func CleanQuotaSignals(in map[string]string) []QuotaSignal {
 	return out
 }
 
-// 仅调用白名单路径并返回白名单结构，错误不读不回显正文，不支持的能力返回 ErrUnsupported。
 type ManagementPlugin interface {
 	ReadQuota(ctx context.Context, t ManagementTarget) (BackendQuota, error)
 	ReadUsage(ctx context.Context, t ManagementTarget, r UsageRange) (BackendUsage, error)
@@ -510,7 +492,6 @@ var ErrBackendTokenNotFound = errors.New("the connection's inference key is not 
 
 var ErrBackendTokenAmbiguous = errors.New("more than one backend token matches the connection's inference key")
 
-// 仅含非秘密标识；Template 仅在单次轮换内存中使用，不落库不返回。
 type BackendTokenRef struct {
 	ExternalID string
 	KeyHash    string
@@ -518,12 +499,9 @@ type BackendTokenRef struct {
 	Template   []byte
 }
 
-// 写操作须通过版本门，非锁定版本返回 backend_precondition。
 type TokenIssuerPlugin interface {
 	CurrentToken(ctx context.Context, t ManagementTarget, current Credential) (BackendTokenRef, error)
-	// 标识新对象后须先回调 record 再返回（record 失败即中止以防孤儿 Key）；同名已存在时幂等沿用。
 	IssueToken(ctx context.Context, t ManagementTarget, name string, like BackendTokenRef, record func(BackendTokenRef) error) (BackendTokenRef, Credential, error)
-	// 仅删除 Host 登记对象；已不存在时幂等返回 nil。
 	RevokeToken(ctx context.Context, t ManagementTarget, ref BackendTokenRef) error
 }
 

@@ -125,8 +125,6 @@ const (
 	maxPruneBatches = 20
 )
 
-// pruneBatched executes a LIMIT-bounded DELETE query in separate short transactions until fewer
-// than pruneBatchLimit rows are deleted (or maxPruneBatches is reached), avoiding long table locks.
 func pruneBatched(ctx context.Context, s Store, scope store.Scope, step func(q *sqlc.Queries) (int64, error)) (int64, error) {
 	var total int64
 	for range maxPruneBatches {

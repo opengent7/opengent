@@ -90,7 +90,6 @@ describe("PlatformProviderPolicyCard", () => {
     vi.spyOn(api.providers, "listDefinitions").mockResolvedValue({
       items: [
         ...DEFINITIONS,
-        // Even if a misconfigured catalog item marks acpRegistry as supports_personal_login, it must never appear.
         {
           ...DEFINITIONS[2]!,
           supports_personal_login: true,

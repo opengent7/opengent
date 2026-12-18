@@ -74,7 +74,6 @@ func TestModelVirtualKeyConcurrentQuota(t *testing.T) {
 			}()
 			results := []chan response{make(chan response, 1), make(chan response, 1)}
 			err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-				// SHARE 放行 COUNT/校验但阻塞写入，稳定复现双事务同时过配额检查的竞争窗口。
 				if _, err := tx.Exec(ctx, `LOCK TABLE model_virtual_keys IN SHARE MODE`); err != nil {
 					return err
 				}
@@ -128,7 +127,6 @@ func waitModelKeyWrites(ctx context.Context, blockerPID int32, want int) error {
 	defer ticker.Stop()
 	for {
 		var n int
-		// 递归查阻塞链（修复后等配额锁、修复前等表锁），避免固定延时或测试钩子。
 		if err := db.Pool().QueryRow(ctx, `WITH RECURSIVE blocked(pid) AS (
 			SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
 			UNION

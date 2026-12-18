@@ -284,7 +284,6 @@ func TestOpStartAllowsCreateDataWhenNeverEnsured(t *testing.T) {
 	}
 	op := sqlc.Operation{ID: "op_start_1", TenantID: "tnt_test", Type: OpStart, Phase: phaseEnsure}
 
-	// Never ensured before (e.g. stopped during OpCreate before Ensure was dispatched) -> AllowCreateData=true.
 	st.hasEnsureHistory = false
 	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
 		t.Fatal(err)
@@ -293,7 +292,6 @@ func TestOpStartAllowsCreateDataWhenNeverEnsured(t *testing.T) {
 		t.Fatalf("OpStart with !hasEnsureHistory: AllowCreateData = %v, want true", rec.ensures[0].AllowCreateData)
 	}
 
-	// Previously ensured -> AllowCreateData=false (never silently recreate empty sandbox).
 	st.hasEnsureHistory = true
 	if _, err := c.sendEnsure(context.Background(), op, inst); err != nil {
 		t.Fatal(err)
@@ -302,7 +300,6 @@ func TestOpStartAllowsCreateDataWhenNeverEnsured(t *testing.T) {
 		t.Fatalf("OpStart with hasEnsureHistory: AllowCreateData = %v, want false", rec.ensures[1].AllowCreateData)
 	}
 
-	// Existing SandboxImage or ActualState -> AllowCreateData=false even if history query would say false.
 	st.hasEnsureHistory = false
 	instWithSandbox := inst
 	instWithSandbox.SandboxImage = pgtype.Text{String: "img@sha256:1", Valid: true}

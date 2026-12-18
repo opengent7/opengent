@@ -26,7 +26,6 @@ var echoCmd = []string{"sh", "-c", "while true; do nc -l -p 7443 -e cat; done"}
 
 func newProvider(t *testing.T) *Provider {
 	t.Helper()
-	// 固定地址池：Docker 默认池在部分开发机上分配到宿主机无法路由的网段。
 	p, err := New(Options{ReadOnlyRootfs: true, StopGrace: 2 * time.Second, SubnetPool: netip.MustParsePrefix("10.214.0.0/16")})
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +135,6 @@ func TestInstanceLifecycle(t *testing.T) {
 	}
 }
 
-// 新建网络后宿主机路由可能稍晚生效、丢包 SYN 会挂起，须短超时重试。
 func echo(t *testing.T, p *Provider, instanceID string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)

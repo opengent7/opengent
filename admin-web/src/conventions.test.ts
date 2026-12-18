@@ -4,6 +4,8 @@ import ts from "typescript";
 import { describe, expect, it } from "vite-plus/test";
 
 import pkg from "../package.json";
+import { LOCALES, LOCALE_STORAGE_KEY } from "./i18n/index";
+import { COLOR_THEMES, THEME_MODES, THEME_STORAGE_KEY } from "./theme/theme";
 
 const appSources = import.meta.glob<string>(
   ["./**/*.{ts,tsx}", "!./**/*.test.{ts,tsx}", "!./routeTree.gen.ts", "!./components/ui/**"],
@@ -159,8 +161,6 @@ describe("admin-web conventions", () => {
     };
 
     const isTryCaught = (call: ts.CallExpression, stopAt: ts.Node): boolean => {
-      // Only an awaited call (not `void m.mutateAsync()`) rejects into an enclosing try/catch,
-      // and the try/catch must be in the same function frame as the await.
       let awaited: ts.Node = call;
       while (awaited.parent && ts.isParenthesizedExpression(awaited.parent)) {
         awaited = awaited.parent;
@@ -190,8 +190,6 @@ describe("admin-web conventions", () => {
       sf: ts.SourceFile,
       source: string,
     ): string | null => {
-      // Walk lexically outward from `fromNode` (stopping after `stopAt`) so nested functions
-      // with unrelated same-named handlers cannot shadow or bleed across scopes.
       let cur: ts.Node | undefined = fromNode.parent;
       while (cur) {
         if (ts.isFunctionLike(cur)) {
@@ -297,7 +295,6 @@ describe("admin-web conventions", () => {
                 if (prop === "mutateAsync") {
                   if (isTryCaught(n, scopeNode) || isPromiseRejectionHandled(n)) {
                     hasHandledMutateAsync = true;
-                    // Check enclosing try-catch for a local error state setter.
                     let cur: ts.Node | undefined = n.parent;
                     while (cur && cur !== scopeNode) {
                       if (ts.isTryStatement(cur) && cur.catchClause) {
@@ -334,8 +331,6 @@ describe("admin-web conventions", () => {
               }
             }
 
-            // ConfirmDialog stays open on error and masks outer alerts: when onConfirm triggers a
-            // toastError: false mutation, ConfirmDialog itself must display the error via `error=`.
             if (
               hasToastErrorFalse &&
               (ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) &&
@@ -513,7 +508,6 @@ describe("admin-web conventions", () => {
         }
         if (ts.isBlock(cur) || ts.isSourceFile(cur)) {
           for (const stmt of cur.statements) {
-            // Function declarations are hoisted across their entire block/module scope.
             if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === ident) {
               return stmt;
             }
@@ -607,7 +601,6 @@ describe("admin-web conventions", () => {
       if (ts.isCallExpression(expr)) {
         const callee = unwrap(expr.expression);
         if (ts.isIdentifier(callee) && callee.text === "tenantHeaders") {
-          // Resolve nearest lexical binding before falling back to module import so local shadows cannot bypass the check.
           const local = resolveBindingNode("tenantHeaders", expr, sf);
           if (local) {
             if (
@@ -730,7 +723,6 @@ describe("admin-web conventions", () => {
       );
 
       const visit = (node: ts.Node) => {
-        // Style A: direct `api.<group>.<method>(...)` and Style B: aliased/dynamic dispatch references.
         if (ts.isPropertyAccessExpression(node)) {
           const method = node.name.text;
           const lhs = node.expression;
@@ -743,13 +735,11 @@ describe("admin-web conventions", () => {
             if (tenantMethods.has(key)) {
               const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
               if (ts.isTypeQueryNode(node.parent)) {
-                // Ignore `typeof api.x.y` type-only expressions.
               } else if (ts.isCallExpression(node.parent) && node.parent.expression === node) {
                 checked++;
                 const err = callOptionsHaveTenantHeader(node.parent, 0, sf);
                 if (err) missing.push(`${file}:${line} api.${key} (${err})`);
               } else {
-                // Dynamic dispatch or alias (e.g. `const methods = { approve: api.breakGlass.approveGrant }; methods[action](...)`).
                 let scope: ts.Node | undefined = node.parent;
                 while (scope && !ts.isFunctionLike(scope) && !ts.isSourceFile(scope)) {
                   scope = scope.parent;
@@ -802,7 +792,6 @@ describe("admin-web conventions", () => {
           }
         }
 
-        // Style C: `api.raw.(GET|POST|PUT|PATCH|DELETE)(path, init)` (including type-cast wrappers).
         if (ts.isCallExpression(node)) {
           const callee = unwrap(node.expression);
           if (
@@ -840,5 +829,33 @@ describe("admin-web conventions", () => {
     expect(checkedDynamic).toBeGreaterThan(0);
     expect(checkedRaw).toBeGreaterThan(0);
     expect(missing).toEqual([]);
+  });
+
+  it("keeps feature search modules pure without React or component imports", () => {
+    const searchFiles = Object.entries(appSources).filter(([file]) =>
+      /^\.\/features\/[^/]+\/search\.ts$/.test(file),
+    );
+    expect(searchFiles.length).toBeGreaterThan(0);
+    const bad: string[] = [];
+    for (const [file, source] of searchFiles) {
+      const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      for (const stmt of sf.statements) {
+        if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+        const spec = stmt.moduleSpecifier.text;
+        if (spec === "react" || spec.includes("/components/") || spec.includes("Page")) {
+          bad.push(`${file} imports ${spec}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("keeps public/boot.js theme and locale keys aligned with runtime modules", () => {
+    const bootSource = fs.readFileSync(new URL("../public/boot.js", import.meta.url), "utf8");
+    expect(bootSource).toContain(`"${THEME_STORAGE_KEY}"`);
+    expect(bootSource).toContain(`"${LOCALE_STORAGE_KEY}"`);
+    for (const mode of THEME_MODES) expect(bootSource).toContain(`"${mode}"`);
+    for (const color of COLOR_THEMES) expect(bootSource).toContain(`"${color}"`);
+    for (const locale of LOCALES) expect(bootSource).toContain(`"${locale}"`);
   });
 });

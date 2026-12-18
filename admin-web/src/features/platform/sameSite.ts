@@ -1,4 +1,3 @@
-// UI 侧轻量同站提示用常见多段公共后缀表；严格权威校验以后端 Go golang.org/x/net/publicsuffix 为准。
 const MULTI_PART_PUBLIC_SUFFIXES = new Set([
   "co.uk",
   "org.uk",
@@ -49,7 +48,6 @@ function registrableSite(hostname: string): string | null {
   return lastTwo;
 }
 
-/** 平台主机与 env_domain 相同、互为子域名或同属一个可注册站点时，实例页面可能共享平台 Cookie 作用域（PRD §7.7）。仅限 http(s) 来源；用于 UI 提示，权威判定以服务端为准。 */
 export function sharesSite(publicURL: string, envDomain: string): boolean {
   let host: string;
   try {
@@ -76,7 +74,6 @@ function isLocalHost(host: string): boolean {
   return h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "::1";
 }
 
-/** 对外公布的控制台配 localhost env_domain 时，外部客户端无法解析实例地址。 */
 export function envDomainIsLocalOnPublicSite(publicURL: string, envDomain: string): boolean {
   let host: string;
   try {

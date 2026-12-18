@@ -14,12 +14,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 仅 development 或显式开启 ca_generate 时自动建 CA，否则缺失直接报错，避免新 CA 使节点证书全部失效。
 func LoadCA(cfg *config.Server, logger *slog.Logger) (*pki.CA, error) {
 	return LoadCAFiles(cfg.Tunnel, cfg.IsDevelopment() || cfg.Tunnel.CAGenerate, logger)
 }
 
-// 仅控制面允许自动生成 CA，Gateway 只读，防止双进程并发生成不同 CA。
 func LoadCAFiles(t config.Tunnel, allowGenerate bool, logger *slog.Logger) (*pki.CA, error) {
 	if t.CACertFile == "" || t.CAKeyFile == "" {
 		return nil, nil

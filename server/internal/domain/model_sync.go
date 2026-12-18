@@ -2,8 +2,6 @@ package domain
 
 import "errors"
 
-// 定期同步红线：不自动新增、不自动重启用，读取失败或列表截断时不做任何变更。
-
 const (
 	ModelSyncOff = "off"
 	ModelSyncOn  = "on"
@@ -35,7 +33,6 @@ var modelSyncFailures = map[string]bool{
 	GatewayTestInternal: true, ModelSyncResultGatewayUnavailable: true,
 }
 
-// 未知分类归为 internal 以满足数据库枚举约束。
 func ModelSyncResult(errorClass string) string {
 	switch {
 	case errorClass == "":

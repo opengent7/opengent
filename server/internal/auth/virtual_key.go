@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 格式 ogvk.<key_id>.<secret>：key_id 仅用于索引，数据库只存完整令牌的 HashToken。
 const (
 	VirtualKeyPrefix      = "ogvk"
 	virtualKeySecretBytes = 32
@@ -49,7 +48,6 @@ func ParseVirtualKeyToken(token string) (keyID string, ok bool) {
 	return parts[1], true
 }
 
-// 长度不符时仍以等长切片完成恒定时间比较，防时序侧信道。
 func VirtualKeyMatches(token, storedHash string) bool {
 	got := HashToken(token)
 	if len(storedHash) != len(got) {

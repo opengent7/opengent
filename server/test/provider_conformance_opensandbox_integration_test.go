@@ -178,7 +178,6 @@ func openSandboxVolumes(inst provider.Instance) []string {
 	return []string{prefix + "-home", prefix + "-workspace"}
 }
 
-// Handles Docker Desktop / OrbStack where the bridge gateway cannot route back to the host Go test process.
 func openSandboxPlatformAddress(t *testing.T) (listen, public string) {
 	t.Helper()
 	listen, public = reachableFromContainers(t)
@@ -213,7 +212,6 @@ func (h *openSandboxHarness) deleteCompute(ctx context.Context, inst provider.In
 	return nil
 }
 
-// Deletes only exact test-ID volumes because production purge does not yet clean upstream volumes.
 func (h *openSandboxHarness) cleanup(t *testing.T, inst provider.Instance) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -233,7 +231,6 @@ func (h *openSandboxHarness) cleanup(t *testing.T, inst provider.Instance) {
 }
 
 func (h *openSandboxHarness) VerifyRetainedDelete(ctx context.Context, inst provider.Instance, deleteErr error) error {
-	// The sandbox router reports driver completion asynchronously.
 	if deleteErr == nil {
 		select {
 		case deleteErr = <-h.operationErrors:
@@ -264,7 +261,6 @@ func (h *openSandboxHarness) VerifyRetainedDelete(ctx context.Context, inst prov
 	return nil
 }
 
-// 本机 Docker 后端 OpenSandbox 一致性与出站隔离测试：设 OPENGENT_TEST_OPENSANDBOX=1。
 func TestOpenSandboxConformance(t *testing.T) {
 	if os.Getenv("OPENGENT_TEST_OPENSANDBOX") != "1" {
 		t.Skip("set OPENGENT_TEST_OPENSANDBOX=1 to run against a local OpenSandbox (Docker backend)")
@@ -341,7 +337,6 @@ func TestOpenSandboxConformance(t *testing.T) {
 		return env
 	}
 
-	// 测试用 Runtime 镜像没有 tini，直接以 og-init 为入口。
 	driver := &opensandbox.Driver{Allow: []string{enrollPublic, hubPublic}, Entrypoint: []string{"/opt/opengent/runtime/og-init"}}
 	target := sandbox.Target{ID: ids.New(ids.Target), TenantID: w.tenantA, Driver: "opensandbox", Endpoint: endpoint, APIKey: openSandboxAPIKey}
 	if c := driver.Check(ctx, target); !c.OK() {
@@ -448,7 +443,6 @@ func TestOpenSandboxConformance(t *testing.T) {
 	})
 }
 
-// 除 localhost 外附带 OPENGENT_TEST_TUNNEL_SERVER_NAME，兼容按 SNI 解析校验的沙箱平台（如 Vercel）。
 func testServerNames() []string {
 	if n := os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"); n != "" {
 		return []string{"localhost", n}

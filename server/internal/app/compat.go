@@ -22,9 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 下列薄封装保留给 server/test 集成测试与 cmd/server 子命令复用；
-// 各独立组件入口（cmd/{gateway,node,egress,operator,relay}）直接导入对应子包以消除传递依赖膨胀。
-
 const (
 	EgressOpen = nodeapp.EgressOpen
 	ModeDocker = nodeapp.ModeDocker

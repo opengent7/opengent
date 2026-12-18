@@ -19,7 +19,6 @@ func TestInstallProxyRequiresAuthAndBlocksPrivateAndMetadata(t *testing.T) {
 	}
 	unauthURL := &url.URL{Scheme: pu.Scheme, Host: pu.Host}
 
-	// Unauthenticated request must be rejected with 407.
 	unauthClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(unauthURL)}}
 	resp, err := unauthClient.Get("http://169.254.169.254/latest/meta-data/")
 	if err != nil {
@@ -30,7 +29,6 @@ func TestInstallProxyRequiresAuthAndBlocksPrivateAndMetadata(t *testing.T) {
 		t.Fatalf("unauth status = %d, want 407", resp.StatusCode)
 	}
 
-	// Authenticated request to metadata/private/loopback must be blocked with 403.
 	authClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
 	for _, target := range []string{
 		"http://169.254.169.254/latest/meta-data/",
@@ -47,7 +45,6 @@ func TestInstallProxyRequiresAuthAndBlocksPrivateAndMetadata(t *testing.T) {
 		}
 	}
 
-	// CONNECT to metadata/private must also be blocked.
 	for _, target := range []string{"https://169.254.169.254/secret", "https://10.0.0.1:443/pkg.tgz"} {
 		r, gerr := authClient.Get(target)
 		if gerr == nil {

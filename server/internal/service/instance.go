@@ -30,14 +30,13 @@ import (
 const idempotencyWindow = 24 * time.Hour
 
 type InstanceService struct {
-	store         Store
-	audit         *audit.Recorder
-	clock         clock.Clock
-	queue         *lifecycle.Queue
-	conn          ConnectOptions
-	snapshots     bool
-	sessionPolicy domain.SessionRestartPolicy
-	// 与 sandboxCaps 回退分开：驱动未注册时返回空以跳过唤醒耗时估计。
+	store           Store
+	audit           *audit.Recorder
+	clock           clock.Clock
+	queue           *lifecycle.Queue
+	conn            ConnectOptions
+	snapshots       bool
+	sessionPolicy   domain.SessionRestartPolicy
 	sandboxWakeKind func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)
 	sandboxCaps     SandboxCapabilities
 	buildEnabled    bool
@@ -74,7 +73,6 @@ func errCustomImageUnsupported(field string) error {
 func (s *InstanceService) SetSessionRestartPolicy(p domain.SessionRestartPolicy) { s.sessionPolicy = p }
 
 type PairingIssuer interface {
-	// 一次性配对凭据仅限交给实例所有者，严禁写入日志。
 	IssuePairing(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.Pairing, error)
 }
 
@@ -205,7 +203,6 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 			}
 		}
 		if f.CustomImageID != "" {
-			// 其他租户、不存在或对当前调用方不可见的项目镜像均返回 404（与 GET /custom-images/{id} 一致），防止存在性预言机。
 			img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: f.CustomImageID})
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
@@ -282,7 +279,6 @@ func (s *InstanceService) CancelOperation(ctx context.Context, operationID strin
 	}
 	var out sqlc.Operation
 	var cancelErr error
-	// 混部滚动升级期间，旧版副本的 send() 未先锁 agent_instances，可能与本事务在 operations 上产生短暂 40P01 死锁；有界退避重试。
 	for attempt := 0; attempt < 3; attempt++ {
 		out = sqlc.Operation{}
 		cancelErr = nil
@@ -294,7 +290,6 @@ func (s *InstanceService) CancelOperation(ctx context.Context, operationID strin
 			if err != nil {
 				return err
 			}
-			// 固定锁序（先 agent_instances、后 operations），与控制器放置和终态事务一致，避免并发取消与调度死锁。
 			inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: sc.TenantID, ID: initial.InstanceID})
 			if errors.Is(err, pgx.ErrNoRows) {
 				if inst, err = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: sc.TenantID, ID: initial.InstanceID}); err != nil {
@@ -503,8 +498,6 @@ type ActionOptions struct {
 	IdempotencyKey string
 }
 
-// NormalizeAction collapses legacy ActionDelete+Force options into the single
-// canonical domain.ActionForceDelete action at the service boundary.
 func NormalizeAction(action domain.InstanceAction, opts ActionOptions) domain.InstanceAction {
 	if action == domain.ActionDelete && opts.Force {
 		return domain.ActionForceDelete
@@ -605,7 +598,6 @@ func (s *InstanceService) Act(ctx context.Context, instanceID string, action dom
 				return err
 			}
 			if !inst.DeleteAfter.Valid || !inst.DeleteAfter.Time.After(s.clock.Now()) {
-				// 受 D-068 未完成恢复保护的实例即便宽限期已到仍允许撤销删除以继续完成重建恢复，防卡死在 delete_pending。
 				if _, rerr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID}); rerr != nil {
 					if !errors.Is(rerr, pgx.ErrNoRows) {
 						return rerr
@@ -858,7 +850,6 @@ func (s *InstanceService) delete(ctx context.Context, q *sqlc.Queries, tx pgx.Tx
 	}
 	immediate := force || inst.State == string(domain.StateDeletePending) || graceHours <= 0
 	if immediate {
-		// 遇到未完成恢复时严格遵循 D-068：非 delete_pending 先软删停机释放算力并赋予至少 24h 可撤销窗口以保留受保护恢复源，已在 delete_pending 则拒绝清除。
 		if _, rerr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID}); rerr == nil {
 			if inst.State == string(domain.StateDeletePending) {
 				return sqlc.Operation{}, inst, fmt.Errorf("complete the unfinished recovery with rebuild before purge: %w", domain.ErrInvalidState)
@@ -993,7 +984,6 @@ func projectActive(p sqlc.Project) error {
 	return nil
 }
 
-// 拒绝在排空节点重启（否则排空永不结束）；节点已移除时交由控制器按 NODE_REMOVED 处理。
 func nodeNotDraining(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
 	if !inst.NodeID.Valid {
 		return nil
@@ -1088,7 +1078,6 @@ func wakeEstimate(samplesUs []int64) *int {
 	if n%2 == 1 {
 		sec = int((valid[n/2] + us - 1) / us)
 	} else {
-		// 中位数为两项之和的一半：直接对和除以 2 秒向上取整，避免先整除丢掉半个单位。
 		sec = int((valid[n/2-1] + valid[n/2] + 2*us - 1) / (2 * us))
 	}
 	sec = max(0, sec)
@@ -1226,7 +1215,6 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 			continue
 		}
 		kind := domain.SandboxWakeCold
-		// 沙箱无节点，须与写入口径一致仅认已核实唤醒方式，避免未注入时误按冷启动估计。
 		if wakes[inst.TargetID.String] != "" || !inst.NodeID.Valid {
 			k, ok := verified[inst.TargetID.String]
 			if !ok {
@@ -1252,7 +1240,6 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 	return nil
 }
 
-// Caller owns the tx so platform verification and its instance cannot detach on crash.
 func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, sc store.Scope, p authz.Principal,
 	in CreateInstanceInput, ownerID, runtimeID string, actor lifecycle.Actor, name string, fingerprint string, out **InstanceOp,
 ) error {
@@ -1346,7 +1333,6 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	}
-	// 实例的沙箱等级取规格与租户最低等级中较强者（规格在租户提高最低等级前保存时可能更弱）。
 	minLevel, err := tenantMinSandboxLevel(ctx, q, sc.TenantID)
 	if err != nil {
 		return err

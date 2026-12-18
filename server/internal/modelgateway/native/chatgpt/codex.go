@@ -31,10 +31,8 @@ import (
 )
 
 const (
-	// RoutingHintHeader carries model and service tier to ChatGPT's Codex backend.
 	RoutingHintHeader = "X-Codex-Routing-Hint"
 
-	// DefaultInstructions is sent when neither the client nor a Responses Lite turn provides base instructions.
 	DefaultInstructions = "You are Codex, based on GPT-5. You are running as a coding agent in the Codex CLI on a user's computer."
 
 	maxUsageBody  = 1 << 20
@@ -50,17 +48,14 @@ var (
 	lookaroundRE   = regexp.MustCompile(`\(\?[=!<]`)
 )
 
-// IsTokenExpired reports whether an upstream 401 indicates an access token that should be refreshed once.
 func IsTokenExpired(status int, body []byte) bool {
 	return status == http.StatusUnauthorized && expiredWordsRE.Match(body)
 }
 
-// IsTokenRevoked reports whether an upstream 401 indicates a permanently revoked/invalidated OAuth sign-in.
 func IsTokenRevoked(status int, body []byte) bool {
 	return status == http.StatusUnauthorized && revokedWordsRE.Match(body)
 }
 
-// ClientHeaders applies Codex CLI originator and User-Agent headers without spawning OS subprocesses.
 func ClientHeaders(h http.Header, ver string) {
 	if strings.TrimSpace(ver) == "" {
 		ver = CodexClientVersion
@@ -89,7 +84,6 @@ func codexUserAgent(ver string) string {
 	}
 }
 
-// IsCodexOwnClient reports whether incoming originator and User-Agent identify an official Codex client.
 func IsCodexOwnClient(originator, ua string) bool {
 	o := strings.TrimSpace(originator)
 	return strings.HasPrefix(strings.ToLower(o), "codex") && strings.HasPrefix(ua, o+"/")
@@ -119,8 +113,6 @@ func newerVersion(a, b string) string {
 	return av
 }
 
-// ApplyRequestHeaders sets Codex backend authentication, client identity, prompt cache session headers,
-// and X-Codex-Routing-Hint on an outgoing HTTP request.
 func ApplyRequestHeaders(h http.Header, accessToken, accountID string, body []byte, incoming http.Header, isResponses bool) {
 	h.Set("Authorization", "Bearer "+accessToken)
 	if strings.TrimSpace(accountID) != "" {
@@ -180,7 +172,6 @@ func applySessionHeaders(h http.Header, body []byte) {
 	}
 }
 
-// ApplyRoutingHint sets X-Codex-Routing-Hint ("model=<m>[;tier=<t>]") derived from the outgoing body.
 func ApplyRoutingHint(h http.Header, body []byte) {
 	h.Del(RoutingHintHeader)
 	if h.Get("X-Codex-Guardian") == "reviewer" {
@@ -205,7 +196,6 @@ func ApplyRoutingHint(h http.Header, body []byte) {
 	h.Set(RoutingHintHeader, v)
 }
 
-// RewriteResponsesBody rewrites an OpenAI Responses request body to match the ChatGPT Codex backend contract.
 func RewriteResponsesBody(body []byte, modelOverride string) []byte {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return body
@@ -320,7 +310,6 @@ func RewriteResponsesBody(body []byte, modelOverride string) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
-// InstructionsAfterInput reports whether model appends top-level instructions after input (GPT-6.2+).
 func InstructionsAfterInput(model string) bool {
 	if i := strings.LastIndexByte(model, '/'); i >= 0 {
 		model = model[i+1:]
@@ -364,7 +353,7 @@ func conversationKey(instructions string, input []any) string {
 	return s[:8] + "-" + s[8:12] + "-" + s[12:16] + "-" + s[16:20] + "-" + s[20:32]
 }
 
-// BoundCallID truncates/hashes tool call IDs longer than ChatGPT's 64-character limit deterministically.
+// external: ChatGPT Codex backend enforces a 64-character limit on tool call IDs.
 func BoundCallID(id string) string {
 	if len(id) <= 64 {
 		return id
@@ -559,7 +548,6 @@ func declaresSearch(tools []any) bool {
 	return false
 }
 
-// CodexToolName normalizes tool names to ^[a-zA-Z0-9_.-]+$.
 func CodexToolName(name string) string {
 	if codexNameOKRE.MatchString(name) {
 		return name
@@ -804,7 +792,6 @@ func hasUnsupportedStrictKeyword(v any) bool {
 	return false
 }
 
-// CodexGoesOnCredits reports whether credits keep a ChatGPT account serving past its rolling allowance.
 func CodexGoesOnCredits(has, unlimited bool, balance string) bool {
 	if unlimited {
 		return true
@@ -816,7 +803,6 @@ func CodexGoesOnCredits(has, unlimited bool, balance string) bool {
 	return err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n > 0
 }
 
-// FetchUsage fetches rolling usage windows from ChatGPT's /wham/usage endpoint.
 func FetchUsage(ctx context.Context, client *http.Client, ep Endpoints, accessToken, accountID string, now time.Time) (*domain.SubscriptionQuotaSnapshot, error) {
 	target := ep.backendBase() + "/wham/usage"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -943,7 +929,6 @@ func isImageActiveLimit(raw string) bool {
 	return strings.Contains(s, "image") || strings.Contains(s, "dalle")
 }
 
-// ParseRateLimitHeaders extracts live x-codex-primary-*, x-codex-secondary-*, and x-codex-credits-* headers.
 func ParseRateLimitHeaders(h http.Header, now time.Time) ([]domain.SubscriptionQuotaWindow, *bool) {
 	if h == nil || isImageActiveLimit(h.Get("x-codex-active-limit")) {
 		return nil, nil
@@ -988,7 +973,6 @@ func ParseRateLimitHeaders(h http.Header, now time.Time) ([]domain.SubscriptionQ
 	return windows, creditsActive
 }
 
-// FetchModels fetches the Codex model list visible to the ChatGPT subscription account.
 func FetchModels(ctx context.Context, client *http.Client, ep Endpoints, accessToken, accountID string) ([]modelgateway.UpstreamModel, error) {
 	target := ep.codexBase() + "/models?client_version=" + url.QueryEscape(CodexClientVersion)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)

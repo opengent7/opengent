@@ -82,14 +82,12 @@ func TestScrubEvalPayloadSecretsAndFixtureScanner(t *testing.T) {
 			t.Fatalf("ScrubEvalPayloadSecrets left raw secret marker %q in %q", m, scrubbed)
 		}
 	}
-	// Scrubbed text must now scan completely clean.
 	if rem := ScanSecretsForFixture([]RecordedFixtureTurn{{Index: 0, RequestBody: scrubbed, ResponseBody: "ok"}}); len(rem) != 0 {
 		t.Fatalf("expected scrubbed text to pass secret scan, got %+v", rem)
 	}
 }
 
 func TestTruncateBytesPreservesValidUTF8(t *testing.T) {
-	// 3-byte CJK runes and 4-byte emoji; cutting mid-rune must back off cleanly.
 	s := "中文错误🚀测试数据"
 	for maxBytes := 1; maxBytes <= len(s)+2; maxBytes++ {
 		got, truncated := truncateBytes(s, maxBytes)

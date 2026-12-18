@@ -156,7 +156,6 @@ func TestConnectAndGatewayAuth(t *testing.T) {
 			break
 		}
 	}
-	// 等待至少一次周期重验完成。
 	time.Sleep(250 * time.Millisecond)
 	_ = ws.SetDeadline(time.Now().Add(2 * time.Second))
 	_, _ = io.WriteString(ws, "still-authorized")
@@ -187,7 +186,6 @@ func TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops(t *testing
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 
-	// 长间隔保证断开来自 Node Stop 而非 Gateway 周期重验。
 	gw := startGatewayWithReauthorizeInterval(t, lp, time.Hour)
 	ticket := c.do(http.MethodPost, "/instances/"+id+"/gateway-tickets", nil, bearer(w.memberA), h).str("ticket")
 	ws, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))

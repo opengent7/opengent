@@ -18,7 +18,6 @@ import (
 const DefaultConnectAddr = "127.0.0.1:3128"
 
 type EgressEntryConfig struct {
-	// 回环 DNS（默认 127.0.0.53:53）：A 应答 TransparentIP，AAAA/其余返空强制 IPv4。
 	DNSAddr       string
 	TransparentIP string
 	Ports         map[uint16]uint16
@@ -43,7 +42,6 @@ func (c *EgressEntryConfig) defaults() {
 	}
 }
 
-// 沙箱可能禁绑低端口：单个入口失败记日志继续，全部失败才返回错误。
 func RunEgressEntry(ctx context.Context, cfg EgressEntryConfig) error {
 	cfg.defaults()
 	answer, err := netip.ParseAddr(cfg.TransparentIP)
@@ -136,7 +134,6 @@ func (c *EgressEntryConfig) forward(ctx context.Context, conn net.Conn, mode str
 		return
 	}
 	defer func() { _ = upstream.Close() }()
-	// 关闭监听器不会关闭已经接受的连接；取消时必须解除两个方向的阻塞读写。
 	stop := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
 		_ = upstream.Close()

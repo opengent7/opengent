@@ -128,7 +128,6 @@ describe("secretFilter", () => {
       filterGitTokenSecrets(secrets, { scope: "tenant", excludeIds }).map((s) => s.id),
     ).toEqual(["sec_tenant_prj", "sec_user_env", "sec_file"]);
 
-    // Preserves legacy secret ID even if otherwise excluded.
     expect(
       filterGitTokenSecrets(secrets, {
         scope: "tenant",

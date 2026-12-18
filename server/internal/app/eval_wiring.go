@@ -16,8 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// evalTargetLookup resolves strictly existing tenant execution targets visible to the project.
-// It NEVER provisions, auto-scales, or deletes Compute Fleet hosts/disks (PRD §18.2 #28-#30).
 type evalTargetLookup struct {
 	db *store.Store
 }
@@ -49,7 +47,6 @@ func (l evalTargetLookup) LookupTenantTarget(ctx context.Context, tenantID, proj
 	return out, err
 }
 
-// evalQuotaChecker enforces existing tenant & project instance quotas without Fleet auto-scaling.
 type evalQuotaChecker struct {
 	db *store.Store
 }
@@ -114,7 +111,6 @@ func (c evalQuotaChecker) CheckTenantQuota(ctx context.Context, tenantID, projec
 	})
 }
 
-// evalVerifyExecutor bridges eval.VerifyExecutor to lifecycle.Controller.RunVerify over mTLS ControlPort.
 type evalVerifyExecutor struct {
 	db         *store.Store
 	controller *lifecycle.Controller

@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 须与 snapshots.type 的 CHECK 约束一致。
 const (
 	SnapshotManual     = "manual"
 	SnapshotPreRebuild = "pre_rebuild"
@@ -171,12 +170,11 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 const reasonDataNotProtected = "data_not_protected"
 
 type RebuildInput struct {
-	SnapshotID       string
-	TargetID         string
-	RuntimeVersionID string
-	SkipSnapshot     bool
-	IdempotencyKey   string
-	// omitempty 保持未确认请求的幂等指纹向后兼容。
+	SnapshotID              string
+	TargetID                string
+	RuntimeVersionID        string
+	SkipSnapshot            bool
+	IdempotencyKey          string
 	ConfirmSnapshotFallback bool `json:",omitempty"`
 }
 
@@ -229,7 +227,6 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 			return err
 		}
 		takeSnapshot := !in.SkipSnapshot && placed && inst.State != string(domain.StateUnavailable)
-		// 恢复失败留下的卷可能只有部分数据；重试必须复用最初来源，不能先对它制作“重建前快照”。
 		recovery, recoveryErr := q.GetInstanceRecovery(ctx, sqlc.GetInstanceRecoveryParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 		if recoveryErr != nil && !errors.Is(recoveryErr, pgx.ErrNoRows) {
 			return recoveryErr
@@ -400,7 +397,6 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 	return out, nil
 }
 
-// 结果在发起时固化到操作记录，不受后续策略变更影响。
 func rebuildFallbackAllowed(ctx context.Context, q *sqlc.Queries, tenantID string, confirmed bool) (bool, error) {
 	raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
@@ -454,7 +450,6 @@ type SnapshotPresigner interface {
 	PresignPutFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
 	PresignGetFor(ctx context.Context, scope objectstore.Scope, key string, ttl time.Duration) (*url.URL, error)
 	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
-	// 须幂等：对象不存在时返回 nil。
 	Delete(ctx context.Context, scope objectstore.Scope, key string) error
 }
 
@@ -548,7 +543,6 @@ func snapshotKeyPurpose(tenantID, snapshotID string) string {
 	return "snapshot:" + tenantID + ":" + snapshotID
 }
 
-// 绑定租户与快照 ID 封装数据密钥，不可跨快照挪用。
 func (s *SnapshotStorage) WrapKey(tenantID, snapshotID string, key []byte) ([]byte, error) {
 	return s.box.Seal(key, snapshotKeyPurpose(tenantID, snapshotID))
 }
@@ -579,7 +573,6 @@ type RestoreInput struct {
 	IdempotencyKey string
 }
 
-// 归档实例不占配额须按新建校验；恢复启动后将回收快照转为普通快照，确保失败可经 :rebuild 重试。
 func (s *InstanceService) Restore(ctx context.Context, instanceID string, in RestoreInput) (*InstanceOp, error) {
 	if err := validIdempotencyKey(in.IdempotencyKey); err != nil {
 		return nil, err

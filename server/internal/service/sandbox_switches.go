@@ -14,8 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 沙箱镜像创建时固化：on_rebuild 待重建生效，auto_rebuild 下次启动/唤醒/重启转为受保护重建。
-
 const WarningSandboxUpgradeRebuildSkipped = "sandbox_upgrade_rebuild_skipped"
 
 func applySandboxSwitches(upgradeApply *string, cur domain.SandboxSwitches, params map[string]any) (domain.SandboxSwitches, error) {
@@ -89,7 +87,6 @@ func pendingChangeApplies(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentI
 	return rv.Status == domain.RuntimePublished || rv.Status == domain.RuntimeDeprecated, nil
 }
 
-// 平台入口迁移仅在启动与唤醒时触发，重启路径不检查。
 func (s *InstanceService) restartAsRebuild(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, inst sqlc.AgentInstance, actor lifecycle.Actor,
 	idempotencyKey string,
 ) (sqlc.Operation, sqlc.AgentInstance, bool, error) {

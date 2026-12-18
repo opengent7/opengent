@@ -88,7 +88,6 @@ func TestValidateTenantPersonalLoginAgainstPlatform(t *testing.T) {
 }
 
 func TestParseSecurityPolicyPreservesDefaultAllowMemberProviderRequests(t *testing.T) {
-	// Legacy rows without allow_member_provider_requests should default to true.
 	p, err := ParseSecurityPolicy([]byte(`{"min_sandbox_level":"standard","allow_member_capabilities":true}`))
 	if err != nil {
 		t.Fatalf("ParseSecurityPolicy: %v", err)

@@ -15,8 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
-// 绝对红线（云元数据/链路本地/未指定/组播）永不放行；保存期检字面量，连接期经 GuardedDialer 检解析结果与重定向。
-
 var ErrForbiddenDestination = policy.ErrForbiddenDestination
 
 func ForbiddenAddr(a netip.Addr) bool { return policy.ForbiddenAddr(a) }
@@ -53,19 +51,16 @@ func DialControlNoLoopback(_, address string, _ syscall.RawConn) error {
 
 type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 
-// 自行解析域名，任一结果命中禁止地址即整体拒绝（防 DNS 重绑定混入公网 IP），并在 Dialer.Control 复检。
 type GuardedDialer struct {
-	Dialer        net.Dialer
-	Lookup        Lookup
-	BlockLoopback bool
-	// 拒绝非规范字面量 IP 主机名解析到回环（防 DNS 重绑定），放行运维/测试显式写入的规范字面量回环。
+	Dialer              net.Dialer
+	Lookup              Lookup
+	BlockLoopback       bool
 	BlockDNSLoopback    bool
 	BlockPrivate        bool
 	AllowedPrivateCIDRs []netip.Prefix
 	AllowedPrivateHosts []string
 }
 
-// GuardOptions 配置出站安全护栏的拦截级别与私网白名单（云元数据/链路本地/未指定/组播永不放行）。
 type GuardOptions struct {
 	BlockLoopback       bool
 	BlockDNSLoopback    bool
@@ -114,7 +109,6 @@ type blockLoopbackCtxKey struct{}
 
 type allowProxyLoopbackCtxKey struct{}
 
-// 仅规范 ASCII IP 字面量（排除 v4-mapped/zone/过渡前缀）可在 BlockDNSLoopback 下豁免。
 func isDirectLiteralIP(host string) bool {
 	a, err := netip.ParseAddr(host)
 	if err != nil || a.Zone() != "" || a.Is4In6() {
@@ -217,19 +211,16 @@ func (d *GuardedDialer) resolve(ctx context.Context, host string) ([]netip.Addr,
 	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 }
 
-// 包装 base 副本在请求/重定向前检 ForbiddenHost 并用 GuardedDialer 拨号；经 HTTP 代理时仅预解析检查，代理侧重绑定须由代理拦截。
 func GuardTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 	return guardTransport(base, lookup, false, false, false)
 }
 
-// 与 GuardTransport 相同，但拒绝域名解析至回环地址（防 DNS 重绑定至本地管理端口，仍允许直连回环 IP 字面量用于测试/本地开发）。
 func GuardDNSNoLoopbackTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 	return guardTransport(base, lookup, false, true, false)
 }
 
 const DefaultPublicResponseHeaderTimeout = 30 * time.Second
 
-// 禁环境代理、仅允许公网直连（拒绝红线/回环/私网），未设时应用 DefaultPublicResponseHeaderTimeout。
 func GuardPublicTransport(base *http.Transport, lookup Lookup) http.RoundTripper {
 	if base == nil {
 		base, _ = http.DefaultTransport.(*http.Transport)
@@ -264,7 +255,7 @@ func GuardTransportWithOptions(base *http.Transport, lookup Lookup, opts GuardOp
 	if tr.MaxIdleConnsPerHost < 64 {
 		tr.MaxIdleConnsPerHost = 64
 	}
-	// Clone 会把 "h2" 写入 ALPN，但替换 DialContext 后标准库不再自动启用 HTTP/2，会导致以 HTTP/1.1 读 HTTP/2 帧报错；此处显式保留。
+	// external: http.Transport.Clone writes "h2" into ALPN, but overriding DialContext disables Go auto-HTTP/2 unless ForceAttemptHTTP2 is preserved.
 	if tr.TLSClientConfig != nil && slices.Contains(tr.TLSClientConfig.NextProtos, "h2") {
 		tr.ForceAttemptHTTP2 = true
 	}
@@ -308,8 +299,6 @@ type guardedTransport struct {
 	blockPrivate     bool
 }
 
-// 发送前校验红线并在拒绝时关闭请求体；直连时须在 net/http IDNA 规范化前标记非规范 ASCII 字面量，防全角/Unicode 绕过。
-// 经环境代理转发时不将该标志透传给代理拨号（上游已在 check 中完成校验）。
 func (t *guardedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	viaProxy, err := t.check(req)
 	if err != nil {
@@ -382,7 +371,6 @@ func NewGuardedClient(lookup Lookup) *http.Client {
 	}
 }
 
-// 拒绝红线及域名解析到回环，禁重定向；允许显式字面量回环（同机模型后端）。
 func NewDNSNoLoopbackGuardedClient(lookup Lookup) *http.Client {
 	return &http.Client{
 		Transport:     guardTransport(nil, lookup, false, true, false),

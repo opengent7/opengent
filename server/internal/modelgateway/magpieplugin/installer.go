@@ -29,7 +29,6 @@ var (
 	ErrDigestMismatch     = errors.New("magpie provider plugin integrity digest mismatch")
 )
 
-// 固定 64 分片槽位锁，避免长期运行后 sync.Map 条目无限增长。
 var installSlotLocks [64]sync.Mutex
 
 func lockInstallSlot(pkgDir string) func() {
@@ -40,7 +39,6 @@ func lockInstallSlot(pkgDir string) func() {
 	return mu.Unlock
 }
 
-// InstallOptions 控制安装期的 OS 沙箱行为。
 type InstallOptions struct {
 	SandboxMode string
 	Production  bool
@@ -60,7 +58,6 @@ type Runtime struct {
 	NPMExec string
 }
 
-// ResolveRuntime 按配置或 PATH 探测可用的 Bun / Node 运行时（优先 Bun，兼容 Node 20+）。
 func ResolveRuntime(configured string) (Runtime, error) {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		path, err := exec.LookPath(configured)
@@ -87,7 +84,7 @@ func ResolveRuntime(configured string) (Runtime, error) {
 type InstalledPackage struct {
 	Spec            string
 	TargetDir       string
-	ModulesDir      string // <slot>/node_modules (for hoisted deps under bwrap) or TargetDir for local fixtures
+	ModulesDir      string
 	PackageName     string
 	ResolvedVersion string
 	PackageDigest   string
@@ -95,7 +92,6 @@ type InstalledPackage struct {
 
 const installTimeout = 90 * time.Second
 
-// sanitizedEnv 仅向子进程传递最小运行环境，剥离控制面/网关的数据库、主密钥与令牌变量。
 func sanitizedEnv(workDir string, allowLoopback bool, proxyURL, proxyUnix, proxyToken string) []string {
 	var pathVal string
 	for _, kv := range os.Environ() {
@@ -128,7 +124,6 @@ func sanitizedEnv(workDir string, allowLoopback bool, proxyURL, proxyUnix, proxy
 	return env
 }
 
-// Install 将 npm 或 github: 插件安全安装到隔离目录（强制 --ignore-scripts 阻止 postinstall 执行）并计算全目录树完整性摘要。
 func Install(ctx context.Context, storageDir, spec string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
 	return InstallPinned(ctx, storageDir, spec, "", "", rt, allowLocal)
 }
@@ -143,8 +138,6 @@ func specHasExplicitVersion(spec string) bool {
 	return strings.Index(spec, "@") > 0
 }
 
-// isImmutableGitHubRef returns true only when a github: spec pins an exact 40-char hex commit SHA.
-// Unpinned github:owner/repo or branch/tag refs (#main, #v1) are floating and must be tenant-isolated.
 func isImmutableGitHubRef(spec string) bool {
 	if !strings.HasPrefix(spec, "github:") {
 		return false
@@ -180,9 +173,6 @@ func pluginSlotDir(storageDir, tenantID, installSpec string) string {
 	return filepath.Join(storageDir, "pkgs", hex.EncodeToString(sum[:12]))
 }
 
-// RemoveTenantSlot cleans up a tenant-isolated floating plugin slot on disk.
-// Shared immutable slots (e.g. pinned npm packages) are preserved so uninstalling
-// for one tenant never disrupts another tenant sharing the same immutable cache.
 func RemoveTenantSlot(storageDir, tenantID, spec string) error {
 	if strings.TrimSpace(storageDir) == "" || strings.TrimSpace(tenantID) == "" || strings.TrimSpace(spec) == "" {
 		return nil
@@ -197,13 +187,10 @@ func RemoveTenantSlot(storageDir, tenantID, spec string) error {
 	return os.RemoveAll(pkgDir)
 }
 
-// InstallPinned 安装插件并按需锁定精确版本、校验全目录树 SHA-256 摘要，防止重启飘逸升级或磁盘篡改。
 func InstallPinned(ctx context.Context, storageDir, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
 	return InstallPinnedForTenant(ctx, storageDir, "", spec, pinnedVersion, expectedDigest, rt, allowLocal)
 }
 
-// InstallPinnedForTenant isolates floating github: specs per tenant so concurrent tenants cannot overwrite
-// each other's slot and trigger ErrDigestMismatch, while still sharing immutable pinned packages.
 func InstallPinnedForTenant(ctx context.Context, storageDir, tenantID, spec, pinnedVersion, expectedDigest string, rt Runtime, allowLocal bool) (InstalledPackage, error) {
 	return InstallPinnedForTenantWithOptions(ctx, storageDir, tenantID, spec, pinnedVersion, expectedDigest, rt, allowLocal, InstallOptions{SandboxMode: SandboxModeOff})
 }
@@ -236,8 +223,6 @@ func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID
 	unlock := lockInstallSlot(pkgDir)
 	defer unlock()
 
-	// Fast path: if already installed in slot, verify digest without deleting a shared slot in use by other tenants.
-	// For floating github: specs with empty expectedDigest (fresh install / explicit Sync), skip cache to fetch latest.
 	if !floating || expectedDigest != "" {
 		if targetDir, lerr := locateInstalledModule(pkgDir, validSpec); lerr == nil {
 			if existing, ierr := inspectInstalledDir(validSpec, targetDir); ierr == nil {
@@ -252,7 +237,6 @@ func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID
 			}
 		}
 	} else {
-		// Tenant-isolated floating github: fresh install / Sync: clear old node_modules before reinstalling.
 		_ = os.RemoveAll(filepath.Join(pkgDir, "node_modules"))
 	}
 
@@ -273,7 +257,6 @@ func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID
 	installCtx, cancel := context.WithTimeout(ctx, installTimeout)
 	defer cancel()
 
-	// 安装阶段始终经受 egress.GuardPublicTransport 保护的本机认证正向代理出站，防依赖/tarball SSRF。
 	px, err := startInstallProxy()
 	if err != nil {
 		return InstalledPackage{}, fmt.Errorf("%w: %w", ErrInstallFailed, err)
@@ -334,7 +317,6 @@ func InstallPinnedForTenantWithOptions(ctx context.Context, storageDir, tenantID
 }
 
 func locateInstalledModule(slotDir, spec string) (string, error) {
-	// Parse package.json dependencies first (npm install writes exact dep key; bun --no-save writes node_modules).
 	nm := filepath.Join(slotDir, "node_modules")
 	if !strings.HasPrefix(spec, "github:") {
 		pkgName := stripVersionSuffix(spec)
@@ -343,7 +325,6 @@ func locateInstalledModule(slotDir, spec string) (string, error) {
 			return cand, nil
 		}
 	}
-	// For github:owner/repo, scan node_modules (including @scope/*) for the package.
 	entries, err := os.ReadDir(nm)
 	if err != nil {
 		return "", fmt.Errorf("%w: read node_modules: %w", ErrInstallFailed, err)
@@ -513,7 +494,6 @@ func inspectInstalledDir(spec, targetDir string) (InstalledPackage, error) {
 	if err := json.Unmarshal(raw, &pkg); err != nil {
 		return InstalledPackage{}, fmt.Errorf("%w: parse package.json: %w", ErrInstallFailed, err)
 	}
-	// Hash the entire installed slot tree (including node_modules dependencies when installed in a slot dir) or targetDir.
 	digestRoot := abs
 	if parent := filepath.Dir(abs); filepath.Base(parent) == "node_modules" {
 		digestRoot = parent

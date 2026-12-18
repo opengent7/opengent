@@ -1,7 +1,7 @@
 # 租户管理员使用指南（Admin Web）
 
 > 状态：有效
-> 最后核对：2026-12-14（同步 D-123 模型网关主入口顺序、D-124a/D-145 路由策略与原生订阅账户、D-133 能力中心 Instructions/Subagents）
+> 最后核对：2026-12-18（基线提交 211d970d；修正 MCP 工具发现来源（`:test` 结果））
 > 关联代码：admin-web/src/features/、server/internal/gateway/、server/internal/service/、server/internal/domain/、server/cmd/ogctl/
 
 Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（[guide-member-client.md](guide-member-client.md)），未部署用户 Web 时跳转到 `/admin/`。租户日常自动化运维也可使用命令行工具 `ogctl tenant`（需 `OPENGENT_TENANT_TOKEN`，与平台令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。本文按任务说明租户管理员的常用操作；界面中每个页面的标题下有一句说明，这里不逐个介绍按钮。规则细节见相关的 `spec-*` 与 `arch-*` 文档。
@@ -171,7 +171,7 @@ Admin Web 位于平台域名的 `/admin/`；`/` 是成员使用的用户 Web（[
 
 - **Skill**：上传 zip 包或指定 Git 仓库与提交，每个版本记录 SHA-256；支持静态安全扫描（高危项动作由安全策略 `skill_scan_high_action` 控制，默认 `warn`，可设为 `block` 阻断发布）；下发方式为"默认启用 / 可选 / 项目停用"，可以停用或拉黑。
 - **MCP Server**：支持本地 `stdio`（命令、参数、环境变量，高危扫描策略 `mcp_stdio_scan_high_action` 默认 `warn`）与远程（HTTPS 地址、`streamable-http` / `sse` 传输、连接方式与请求头；Codex 与 Pi 适配器自动跳过已弃用的 `sse`）。远程 MCP 支持两种连接方式（D-126）：
-  - **Gateway 代理（推荐）**：流量经实例 mTLS 隧道由平台 Gateway 按次鉴权并在 Gateway 内存中注入引用的密钥，**真实凭据不进入实例沙箱**，无需配置实例出站白名单，停用条目、关闭实例开关或收窄密钥范围后下一次请求立即生效；支持**测试连通性**（`POST /api/v1/mcp-servers/{mcp_server}:test`）、**工具发现与逐项禁用**（`POST /api/v1/mcp-servers/{mcp_server}:list-tools` 与 `disabled_tools`）以及**代理审计**抽屉（仅记录实例、方法、状态码、耗时与字节数等元数据，不保存正文与工具参数；租户管理员与审计员也可在**审计日志 → MCP 代理审计**中只读查看全租户代理请求记录）。
+  - **Gateway 代理（推荐）**：流量经实例 mTLS 隧道由平台 Gateway 按次鉴权并在 Gateway 内存中注入引用的密钥，**真实凭据不进入实例沙箱**，无需配置实例出站白名单，停用条目、关闭实例开关或收窄密钥范围后下一次请求立即生效；支持**测试连通性**（`POST /api/v1/mcp-servers/{mcp_server}:test`）、**工具发现与逐项禁用**（工具列表取自 `:test` 结果的 `tools` 字段，经 `disabled_tools` 逐项禁用）以及**代理审计**抽屉（仅记录实例、方法、状态码、耗时与字节数等元数据，不保存正文与工具参数；租户管理员与审计员也可在**审计日志 → MCP 代理审计**中只读查看全租户代理请求记录）。
   - **实例直连**（默认，兼容存量条目）：实例直接访问远程地址，配置文件中仅写入环境变量引用，远程域名需在出站白名单中确认放行；同样支持测试连通性。
   - **`disabled_tools` 执行边界（D-142）**：在 **Gateway 代理模式**下，Gateway 在 `tools/list` 响应中过滤已禁用工具并在 `tools/call` 时直接拦截返回 JSON-RPC `-32602`（硬执行）；在 **实例直连或本地 stdio 模式**下，请求不经平台代理，控制面无法拦截工具调用，仅作为提示配置尽力生效。如需硬保障，请将远程 MCP 切至 Gateway 代理模式。
   - **环境变更与条件排空**：当运行中实例的 MCP 或能力环境变量发生变更（例如首次接入 Gateway 代理型 MCP 或从直连切回代理需清理可能残留的旧凭据）时，系统会标记需要重启以应用新的进程环境；仅当实例未固定、所运行 Runtime 支持条件排空（`undrain`）且未触发每实例 24 小时自动重启频率上限时，平台才会在实例空闲时通过持有者隔离的条件排空自动触发重启；否则保留 `capability_restart_required_at` 提醒并发出警告与站内通知。旧版不支持 `mcp_gateway` 的 Runtime 会自动跳过代理型条目并发出 `mcp_gateway_unsupported` 提示，不降级下发明文凭据。

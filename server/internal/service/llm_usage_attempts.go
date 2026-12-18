@@ -60,7 +60,6 @@ type LLMRequestAttemptsView struct {
 	Items     []LLMRequestAttemptView
 }
 
-// ListRequestAttempts returns D-076 metadata-only attempt history for one gateway request (tenant admin only, audited).
 func (s *LLMUsageService) ListRequestAttempts(ctx context.Context, requestID string) (*LLMRequestAttemptsView, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
@@ -164,7 +163,6 @@ type LLMRequestPayloadView struct {
 	ExpiresAt           time.Time
 }
 
-// GetRequestPayload returns the D-129 retained scrubbed payload/PII audit record for one request (tenant admin only, always audited).
 func (s *LLMUsageService) GetRequestPayload(ctx context.Context, requestID string) (*LLMRequestPayloadView, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
@@ -176,8 +174,6 @@ func (s *LLMUsageService) GetRequestPayload(ctx context.Context, requestID strin
 	}
 	var out *LLMRequestPayloadView
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		// Read-side D-129 fail-closed gate (AGENTS.md): once platform or tenant disables inspection switches,
-		// previously retained plaintext previews / PII records / upstream error details must no longer be inspectable.
 		plat, err := modelGatewaySettings(ctx, q)
 		if err != nil {
 			return err

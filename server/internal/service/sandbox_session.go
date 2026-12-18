@@ -38,8 +38,7 @@ type NotificationRenderer interface {
 }
 
 type SandboxSessionOptions struct {
-	Policy domain.SessionRestartPolicy
-	// 同目标并发空闲重启上限（默认 5）；强制重启不受限，否则平台会直接停止沙箱。
+	Policy      domain.SessionRestartPolicy
 	MaxRestarts int
 	Refresh     time.Duration
 }
@@ -151,7 +150,6 @@ func (s *SandboxSessionService) SweepSessions(ctx context.Context, now time.Time
 				"target_id", c.inst.TargetID.String, "restarting", restarting[c.inst.TargetID.String])
 			continue
 		}
-		// 查询实例内活跃度时不持有行锁（网络调用）。
 		a, aerr := s.activity.Activity(ctx, c.inst)
 		act := sessionActivity(a, aerr)
 		in := s.input(c.inst, now, &act)
@@ -226,7 +224,6 @@ func (s *SandboxSessionService) refreshDeadlines(ctx context.Context, insts []sq
 				s.logger.WarnContext(ctx, "record sandbox session deadline", "instance_id", inst.ID, "error", err)
 				return nil
 			}
-			// 各 goroutine 只写各自索引；标记属本次运行即可，持久化时间以 DB 为准。
 			insts[i].SessionDeadline, insts[i].SessionCheckedAt = at, inst.StateChangedAt
 			return nil
 		})
@@ -253,7 +250,6 @@ func (s *SandboxSessionService) restartingByTarget(ctx context.Context, targets 
 	return out, nil
 }
 
-// 活跃度读取失败按未知（仍在使用）处理。
 func sessionActivity(a runtimeagent.Activity, err error) domain.SessionActivity {
 	if err != nil {
 		return domain.SessionActivity{}

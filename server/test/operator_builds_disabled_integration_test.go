@@ -37,7 +37,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 需 OPENGENT_TEST_KUBECONTEXT 指向无 opengent-builds 的一次性集群。
 func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 	kubeContext := os.Getenv("OPENGENT_TEST_KUBECONTEXT")
 	if kubeContext == "" {
@@ -50,7 +49,6 @@ func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin := kubernetes.NewForConfigOrDie(adminCfg)
-	// 其他测试（TestKubernetesAPIMode）结束时以 --wait=false 删除构建命名空间：等它删除完成。
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
 		ns, err := admin.CoreV1().Namespaces().Get(ctx, k8s.BuildNamespace, metav1.GetOptions{})
@@ -184,7 +182,6 @@ func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 				t.Fatalf("namespace %s must not be created: %v", k8s.BuildNamespace, err)
 			}
 
-			// 须等过 controller-runtime 2 分钟 informer 同步超时（旧实现在此退出）。
 			select {
 			case err := <-exited:
 				t.Fatalf("the operator exited: %v", err)

@@ -31,7 +31,6 @@ type InstanceLogs struct {
 	Redactions  *int
 }
 
-// 仅项目/租户管理员可读（所有者 403，不可见 404）；不落库，按配置返回前脱敏。
 func (s *InstanceService) Logs(ctx context.Context, instanceID string, requested *int) (*InstanceLogs, error) {
 	tail := DefaultInstanceLogTail
 	if requested != nil {

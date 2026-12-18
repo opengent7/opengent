@@ -22,8 +22,6 @@ const (
 	MaxSkillContentBytes    = 512 << 10
 )
 
-// ParsedSkillInput represents a normalized remote git source parsed from user input
-// (owner/repo, GitHub/GitLab tree/blob links, arbitrary HTTPS git URLs, or `npx skills add ...`).
 type ParsedSkillInput struct {
 	URL     string
 	Ref     string
@@ -31,14 +29,12 @@ type ParsedSkillInput struct {
 	SkillID string
 }
 
-// SkillFrontmatter holds parsed metadata from a SKILL.md YAML frontmatter block.
 type SkillFrontmatter struct {
 	Name        string
 	Description string
 	Error       string
 }
 
-// SkillCandidate is a discovered SKILL.md inside a git repo or zip archive.
 type SkillCandidate struct {
 	Path             string
 	Name             string
@@ -52,7 +48,6 @@ var (
 	frontmatterNameRE = regexp.MustCompile(`^name[ \t]*:`)
 )
 
-// ParseSkillInput normalizes a Magpie-compatible skill source string into a validated HTTPS git source.
 func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 	s, skillFlag := extractSkillsCLICommand(strings.TrimSpace(raw))
 	s = strings.TrimSpace(s)
@@ -69,7 +64,6 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 		return ParsedSkillInput{}, invalid("only HTTPS git repository URLs or GitHub owner/repo shorthands are supported")
 	}
 
-	// GitHub shorthand: owner/repo (no dot in owner unless literal hostless repo; disallow host/path like gitlab.com/a/b here).
 	if githubShorthandRE.MatchString(s) && !strings.Contains(strings.SplitN(s, "/", 2)[0], ".") {
 		repo := strings.TrimSuffix(s, ".git")
 		return ParsedSkillInput{
@@ -78,7 +72,6 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 		}, nil
 	}
 
-	// Allow bare github.com/owner/repo... without scheme for convenience.
 	if strings.HasPrefix(strings.ToLower(s), "github.com/") || strings.HasPrefix(strings.ToLower(s), "www.github.com/") {
 		s = "https://" + s
 	}
@@ -100,7 +93,6 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 	out := ParsedSkillInput{SkillID: skillFlag}
 	segs := strings.Split(cleanURLPath, "/")
 
-	// GitHub tree/blob URL: https://github.com/owner/repo/(tree|blob)/<ref>[/<subpath>]
 	if host == "github.com" && len(segs) >= 2 {
 		owner, repo := segs[0], strings.TrimSuffix(segs[1], ".git")
 		if owner == "" || repo == "" || strings.Contains(owner, "..") || strings.Contains(repo, "..") {
@@ -134,7 +126,6 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 		return out, nil
 	}
 
-	// GitLab style: https://<host>/<group...>/<repo>/-/(tree|blob)/<ref>[/<subpath>]
 	if dashIdx := slices.Index(segs, "-"); dashIdx >= 2 && dashIdx+2 < len(segs) && (segs[dashIdx+1] == "tree" || segs[dashIdx+1] == "blob") {
 		repoPath := strings.Join(segs[:dashIdx], "/")
 		baseU := &url.URL{Scheme: "https", Host: u.Host, Path: "/" + strings.TrimSuffix(repoPath, ".git") + ".git"}
@@ -166,12 +157,6 @@ func ParseSkillInput(raw string) (ParsedSkillInput, error) {
 	return out, nil
 }
 
-// extractSkillsCLICommand parses commands like:
-//
-//	npx skills add owner/repo --skill foo
-//	npx -y skills add https://github.com/owner/repo -s foo
-//	pnpm dlx skills add owner/repo
-//	bunx skills add owner/repo
 func extractSkillsCLICommand(input string) (source string, skillID string) {
 	fields := splitShellWordsSimple(input)
 	if len(fields) < 3 {
@@ -262,7 +247,6 @@ func splitShellWordsSimple(s string) []string {
 	return out
 }
 
-// ParseSkillFrontmatter parses name and description from a SKILL.md YAML frontmatter block (at most 64 KiB read).
 func ParseSkillFrontmatter(data []byte) SkillFrontmatter {
 	if len(data) > maxFrontmatterReadBytes {
 		data = data[:maxFrontmatterReadBytes]
@@ -292,7 +276,6 @@ func ParseSkillFrontmatter(data []byte) SkillFrontmatter {
 }
 
 func frontmatterBlock(afterOpen string) (front string, afterClose string, ok bool) {
-	// Closing delimiter must be on its own line: "---" followed by '\n' or EOF.
 	lines := strings.Split(afterOpen, "\n")
 	for i, line := range lines {
 		if strings.TrimRight(line, " \t") == "---" {
@@ -302,8 +285,6 @@ func frontmatterBlock(afterOpen string) (front string, afterClose string, ok boo
 	return "", "", false
 }
 
-// BuildSkillMarkdown produces a valid SKILL.md with yaml.Marshal frontmatter and markdown body.
-// If body already begins with a YAML frontmatter block, its body is kept and name/description are normalized.
 func BuildSkillMarkdown(name, description, body string) ([]byte, error) {
 	name = strings.TrimSpace(name)
 	description = strings.Join(strings.Fields(description), " ")
@@ -349,11 +330,6 @@ func BuildSkillMarkdown(name, description, body string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// RewriteSkillFrontmatterName ensures SKILL.md's top-level YAML frontmatter `name` equals targetName.
-// For valid YAML mappings it rewrites only the top-level `name` key via yaml.Node (never touching
-// nested keys such as `metadata.name` and cleanly replacing multiline block scalars). For unparseable
-// frontmatter it falls back to a column-0 `name:` rewrite; if no frontmatter exists, a minimal block
-// is prepended.
 func RewriteSkillFrontmatterName(data []byte, targetName string) ([]byte, error) {
 	targetName = strings.TrimSpace(targetName)
 	if targetName == "" {
@@ -457,9 +433,6 @@ func rewriteTopLevelYAMLName(front, targetName string) (string, bool) {
 	return strings.TrimRight(buf.String(), "\n"), true
 }
 
-// DiscoverSkillsInFiles scans an archive/file map for SKILL.md entries up to depth 6,
-// respecting Magpie's collection semantics (nested skills inside a skill are skipped unless
-// the parent has 2+ direct child skills).
 func DiscoverSkillsInFiles(fs Files, baseDir string) ([]SkillCandidate, bool, error) {
 	baseDir = strings.Trim(strings.TrimPrefix(baseDir, "./"), "/")
 	if baseDir != "" {
@@ -521,8 +494,6 @@ func skipSkillRelDir(rel string) bool {
 	return false
 }
 
-// filterSkillDirs sorts candidate skill directories and drops a SKILL.md nested inside
-// another skill unless that outer directory is a collection holding 2+ direct child skills.
 func filterSkillDirs(dirs []string) []string {
 	slices.Sort(dirs)
 	dirs = slices.Compact(dirs)

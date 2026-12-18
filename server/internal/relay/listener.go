@@ -50,7 +50,6 @@ func (a relayAddr) Network() string { return "opengent-relay" }
 
 func (a relayAddr) String() string { return string(a) }
 
-// RemoteAddr 含中继声明的沙箱地址，不可信、仅用于日志。
 type relayedConn struct {
 	net.Conn
 	remote net.Addr

@@ -78,7 +78,6 @@ async function runBulkAccountCreates(opts: {
             ("status" in err && (err as { status?: unknown }).status === 409)) &&
           details?.field === "account_label";
         if (isLabelConflict) {
-          // Release only on account_label 409; keep Idempotency-Key on pending 409 so retries replay instead of duplicating.
           opts.knownOccupiedLabels.add(attempt.label.trim().toLowerCase());
           opts.pendingKeyAttempts.delete(key);
           labelConflict = true;
@@ -88,7 +87,7 @@ async function runBulkAccountCreates(opts: {
       opts.pendingKeyAttempts.delete(key);
       opts.batchPrefixedKeys.delete(key);
       created += 1;
-      // Remove committed key immediately; join remaining keys with "," because <input type="password"> strips newlines.
+      // external: HTML <input type="password"> strips newline characters, so remaining keys are joined with ",".
       opts.setNewAccKey(opts.keys.slice(idx + 1).join(","));
     }
   } finally {
@@ -132,7 +131,6 @@ export function useProviderAccounts({
       { idempotencyKey: string; label: string; labelInput: string; conc?: number; rpm?: number }
     >
   >(new Map());
-  // Keep numbered label allocation when a multi-key batch retries down to its last remaining key.
   const batchPrefixedKeysRef = useRef<Set<string>>(new Set());
   const knownOccupiedLabelsRef = useRef<Set<string>>(new Set());
 
@@ -192,7 +190,6 @@ export function useProviderAccounts({
       if (keys.length > 1) {
         for (const k of keys) batchPrefixedKeysRef.current.add(k);
       }
-      // Pre-lock batch labels and Idempotency-Keys before the first write so retries never collide or duplicate.
       const reservedLabels = new Set<string>(knownOccupiedLabelsRef.current);
       for (const a of accountsQuery.data ?? []) {
         const norm = a.account_label.trim().toLowerCase();

@@ -73,7 +73,6 @@ func parseMarkdownTable(block string) [][]string {
 		rows = append(rows, cells)
 	}
 	if len(rows) > 0 {
-		// Drop header row.
 		return rows[1:]
 	}
 	return nil
@@ -185,7 +184,6 @@ func TestOptInSwitchesDocContract(t *testing.T) {
 		t.Errorf("spec-opt-in-switches.md: body_capture_retention_days range = %q, want %q", got, wantRetentionRange)
 	}
 
-	// Reflection guard: ensure any future opt-in switch added to Go domain structs cannot skip spec-opt-in-switches.md.
 	docJSONKeys := make(map[string]bool, len(rows))
 	for _, r := range rows {
 		raw := strings.TrimSpace(r[0])
@@ -200,10 +198,9 @@ func TestOptInSwitchesDocContract(t *testing.T) {
 		"personal_tokens_manage_model_keys":   true,
 		"audit_virtual_key_requests":          true,
 		"effort_rounding":                     true,
-		// Internal D-142 retention-fencing epochs (server-managed in JSONB, not API-exposed opt-in switches).
-		"body_capture_epoch":        true,
-		"pii_audit_epoch":           true,
-		"upstream_error_echo_epoch": true,
+		"body_capture_epoch":                  true,
+		"pii_audit_epoch":                     true,
+		"upstream_error_echo_epoch":           true,
 	}
 	tenantInternalEpochFields := map[string]bool{
 		"model_gateway_body_capture_epoch":        true,
@@ -413,8 +410,6 @@ func TestSandboxDriversDocContract(t *testing.T) {
 	}
 }
 
-// TestBulkDeleteCopyRespectsZeroGraceDefault guards against B-01 regressions where bulk-delete UI copy
-// unconditionally promises grace-period undo even though platform DeletionGraceHours defaults to 0 (D-100).
 func TestBulkDeleteCopyRespectsZeroGraceDefault(t *testing.T) {
 	if domain.PlatformLifecycleDefaults().DeletionGraceHours != 0 {
 		t.Skip("platform default DeletionGraceHours is non-zero")

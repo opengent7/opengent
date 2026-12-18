@@ -1,5 +1,3 @@
-/** 品牌主色按非文本组件 AA（3:1，WCAG 1.4.11）校验与背景对比度，不足时回退主题默认色；按钮文字取黑白中对比度更高者（≥4.5:1）。 */
-
 const HEX = /^#([0-9a-f]{6})$/i;
 
 const MIN_BRAND_CONTRAST = 3;
@@ -27,7 +25,6 @@ export function contrast(a: RGB, b: RGB): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-/** 两种模式的背景色（与 index.css 的 --background 对应的 sRGB 近似值）。 */
 const BACKGROUND: Record<"light" | "dark", RGB> = { light: [253, 253, 253], dark: [10, 10, 10] };
 const WHITE: RGB = [255, 255, 255];
 const BLACK: RGB = [0, 0, 0];

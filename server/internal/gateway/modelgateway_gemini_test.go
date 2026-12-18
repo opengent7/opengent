@@ -69,7 +69,6 @@ func TestModelKeyEntryGeminiQueryAndHeaderAuthAndPassthrough(t *testing.T) {
 		},
 	}
 
-	// 1. Authenticate with ?key= query param (must be stripped before forwarding) on :streamGenerateContent.
 	req := httptest.NewRequest(
 		http.MethodPost,
 		"/m/gemini/v1beta/models/claude-slug:streamGenerateContent?alt=sse&key=og_vk_SECRET_GEMINI_KEY",
@@ -101,7 +100,6 @@ func TestModelKeyEntryGeminiQueryAndHeaderAuthAndPassthrough(t *testing.T) {
 		t.Fatal("virtual key leaked into logs")
 	}
 
-	// 2. Authenticate with X-Goog-Api-Key header on :generateContent (non-stream).
 	req2 := httptest.NewRequest(
 		http.MethodPost,
 		"/m/gemini/v1beta/models/claude-slug:generateContent",

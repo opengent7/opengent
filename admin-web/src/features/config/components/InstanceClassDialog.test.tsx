@@ -146,7 +146,6 @@ it("counts only ready targets matching the selected allowed_target_types for non
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(dialog.getByRole("button", { name: "gvisor" }));
 
-  // Default allowed_target_types is ["docker"], so the ready Kubernetes target must not be counted.
   expect(await dialog.findByText(/当前有 0 台就绪的机器支持 gvisor/)).toBeVisible();
 
   await user.click(dialog.getByRole("checkbox", { name: "Kubernetes" }));

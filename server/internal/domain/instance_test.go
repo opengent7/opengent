@@ -13,7 +13,6 @@ var matrixStates = []InstanceState{
 	StateUnavailable, StateSnapshotting, StateRebuilding, StateDeletePending, StateDeleting,
 }
 
-// 列顺序同 matrixStates：Pe Pv St Ru Hg Hd Wk Rs Sp So Rc Ar Pu Fa Un Sn Rb DP De
 var expectedMatrix = map[InstanceAction]string{
 	ActionStart:       "b  b  b  x  b  x  b  b  b  .  b  x  x  x  x  b  b  x  b",
 	ActionStop:        "b  b  b  .  b  .  b  b  b  x  b  x  x  x  x  b  b  x  b",

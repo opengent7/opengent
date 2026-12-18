@@ -18,14 +18,12 @@ import (
 
 var ErrNoBuildCRD = errors.New("the ImageBuild CRD is not installed in the cluster")
 
-// 直接访问 API Server 而不依赖 informer，兼容未安装 ImageBuild CRD 的集群。
 type BuildClient struct {
 	Client    client.Client
 	Reader    client.Reader
 	Clientset kubernetes.Interface
 }
 
-// 须先检权再建命名空间：无权限时不可预建 opengent-builds，否则后续 Helm 以 builds.enabled=true 升级会因缺少归属标签失败。
 func (b *BuildClient) Start(ctx context.Context, ib *v1alpha1.ImageBuild, in BuildInputs) error {
 	if b.Clientset != nil {
 		missing, err := missingBuildAccess(ctx, b.Clientset.AuthorizationV1().SelfSubjectAccessReviews(), tunnelBuildAccess)
@@ -97,7 +95,6 @@ func (b *BuildClient) Logs(ctx context.Context, buildID, container string, follo
 	return b.Clientset.CoreV1().Pods(BuildNamespace).GetLogs(name, &corev1.PodLogOptions{Container: container, Follow: follow}).Stream(ctx)
 }
 
-// 显式删除构建 Secret，防止 ImageBuild 写入失败时残留无属主 Secret。
 func (b *BuildClient) Delete(ctx context.Context, buildID string) error {
 	name, err := BuildName(buildID)
 	if err != nil {

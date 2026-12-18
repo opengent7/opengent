@@ -395,13 +395,11 @@ func TestModelGatewayContinuation(t *testing.T) {
 		t.Fatalf("attempts:\n%s\nwant:\n%s", strings.Join(attempts, "\n"), strings.Join(want, "\n"))
 	}
 
-	// D-150: cross-destination repoint without replacing or discarding saved credentials is rejected with 409.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{"upstream_base_url": "https://upstream.example.com"},
 		bearer(w.adminA), h), http.StatusConflict, "CREDENTIAL_REBIND_REQUIRED")
 	acctsBeforeMove := c.do(http.MethodGet, "/model-gateway/providers/"+provA+"/accounts", nil, bearer(w.adminA), h)
 	expect(t, acctsBeforeMove, http.StatusOK, "")
 	origAcctID := items(acctsBeforeMove)[0]["id"].(string)
-	// Atomic replacement via account_keys preserves account ID while rebinding credentials and terminating continuations.
 	expect(t, c.do(http.MethodPatch, "/model-gateway/providers/"+provA, map[string]any{
 		"upstream_base_url": "https://upstream.example.com",
 		"account_keys":      []map[string]any{{"account_id": origAcctID, "api_key": "sk-moved-rebound-9999"}},

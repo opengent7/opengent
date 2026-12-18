@@ -175,17 +175,23 @@ sdk: ## 生成并检查三种 SDK：类型检查、lint、单元测试、构建
 	pnpm -C sdk/typescript test
 	pnpm -C sdk/typescript build
 
-sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、单元测试；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
+sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、注释守卫、单元测试；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
 	cd $(SERVER_DIR) && go build -o .build/golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+	cd $(SERVER_DIR) && go run ./internal/tools/commentlint ../sdk/go
 	cd sdk/go && go vet ./... && ../../$(SERVER_DIR)/.build/golangci-lint run --config ../../$(SERVER_DIR)/.golangci.yml ./... && go test ./...
 
-sdk-python: ## Python SDK：ruff、pyright、pytest（Python 3.10）；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
+sdk-python: ## Python SDK：ruff、pyright、注释守卫、pytest（Python 3.10）；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
+	@if command -v node >/dev/null 2>&1; then node scripts/check-comments.mjs sdk/python; fi
 	cd sdk/python && uv sync --frozen --python 3.10 && uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest -q
 
-lint: ## 静态检查：golangci-lint + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接 + Software Factory 规范校验（装有 actionlint 时一并检查工作流）
+lint: ## 静态检查：golangci-lint + 注释守卫 + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接 + Software Factory 规范校验（装有 actionlint 时一并检查工作流）
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
+	cd $(SERVER_DIR) && go run ./internal/tools/commentlint . ../sdk/go
 	$(WEB) typecheck && pnpm -C admin-web lint && pnpm -C admin-web fmt:check $(NO_PNPM)
-	@if command -v node >/dev/null 2>&1; then node scripts/check-doc-links.mjs; else echo "node 不可用，跳过文档链接检查"; fi
+	@if command -v node >/dev/null 2>&1; then \
+		if [ -d admin-web/node_modules/typescript ]; then node scripts/check-comments.mjs admin-web sdk/typescript sdk/python; else node scripts/check-comments.mjs sdk/python; fi; \
+		node scripts/check-doc-links.mjs; \
+	else echo "node 不可用，跳过注释与文档链接检查"; fi
 	$(MAKE) factory-check
 	@if command -v actionlint >/dev/null 2>&1; then actionlint .github/workflows/*.yml; fi
 

@@ -91,7 +91,6 @@ func (s *SnapshotService) Get(ctx context.Context, instanceID, snapshotID string
 	return newSnapshotView(row), nil
 }
 
-// 两阶段删除：先提交 deleting 状态再删对象（防删对象后失败留孤儿），失败保持 deleting 可幂等重试。
 func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID string) error {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -143,7 +142,6 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 		if err != nil {
 			return err
 		}
-		// 与 Restore/Rebuild 的入口共用实例锁；不能在只持快照锁时反向锁实例。
 		inst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: tenantID, ID: snap.InstanceID})
 		if err != nil {
 			return err
@@ -183,7 +181,6 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 		if err != nil {
 			return err
 		}
-		// 对象键是前缀，其下是各段（含上传失败留下的部分段）。
 		objs, err := s.objects.List(ctx, os, snap.ObjectKey)
 		if err != nil {
 			return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
@@ -194,14 +191,12 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 			}
 		}
 		if snap.FormatVersion == snapshot.FormatV2 {
-			// 格式 v2：未完成的快照可能留下以快照 ID 命名、尚未登记的 pack；已登记的由引用回收处理。
 			if err := s.deleteUnregisteredPacks(ctx, os, scope, snap); err != nil {
 				return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
 			}
 		}
 	}
 	if snap.FormatVersion == snapshot.FormatV2 {
-		// 保留 deleting 快照作为重试入口，直到共享 pack 的清理也成功。
 		if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 			return q.DeleteSnapshotPackRefs(ctx, sqlc.DeleteSnapshotPackRefsParams{TenantID: snap.TenantID, SnapshotID: snap.ID})
 		}); err != nil {
@@ -254,7 +249,6 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 	return nil
 }
 
-// 须在实例锁内调用：增量上传未登记引用前禁止删除基线快照；已归档实例的恢复快照仅在转为 purged 后允许删除。
 func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot) error {
 	if inst.State == string(domain.StateArchived) && inst.ArchiveSnapshotID.Valid && inst.ArchiveSnapshotID.String == snap.ID {
 		return errs.New(errs.CodeInvalidState, "the snapshot is required to restore the archived instance").
@@ -291,7 +285,6 @@ func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, inst sqlc
 	return nil
 }
 
-// CollectInstancePacks 清理指定实例残留的孤立或 deleting 状态 pack（如项目删除前的收尾 GC）。
 func (s *SnapshotService) CollectInstancePacks(ctx context.Context, tenantID, instanceID string) error {
 	err := s.collectPacks(ctx, store.Scope{TenantID: tenantID}, instanceID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -307,7 +300,6 @@ func (s *SnapshotService) CollectInstancePacks(ctx context.Context, tenantID, in
 	return nil
 }
 
-// 实例锁内认领孤立 pack 并提交（提交后不可再被引用），事务外删对象，失败可安全重试。
 func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, instanceID string) error {
 	var orphans []sqlc.SnapshotPack
 	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -365,7 +357,6 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 	return nil
 }
 
-// 已清除的实例仍允许查看与删除其残留快照。
 func (s *SnapshotService) instance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (sqlc.AgentInstance, error) {
 	_, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

@@ -185,7 +185,6 @@ it("immediately binds created target on install screen when token issuance fails
   await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
   await waitFor(() => expect(createToken).toHaveBeenCalledTimes(1));
 
-  // 创建已成功、令牌失败：立即进入绑定该目标的安装页，不再展示可编辑的配置表单
   expect(screen.queryByLabelText("名称")).toBeNull();
   expect(
     screen.getByText(
@@ -257,19 +256,16 @@ it("connects a sandbox target in a single screen with test-only, relay quick-swi
   expect(screen.getByLabelText("沙箱流量地址")).toHaveValue("http://10.0.0.5:3002");
   await user.type(screen.getByLabelText("API Key"), "bad-key");
 
-  // 仅测试：展示平台 API 通过、流量延后验证提示与公网中继快捷切换按钮
   await user.click(screen.getByRole("button", { name: "仅测试" }));
   expect(await screen.findByText("平台 API 检查通过")).toBeVisible();
   expect(screen.getByText("沙箱流量地址将在首次启动实例时验证。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "切换为公网中继" }));
   expect(screen.queryByText("平台 API 检查通过")).toBeNull();
 
-  // 测试并保存首次失败：留在表单内展示脱敏错误，不关闭弹窗
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
   expect(await screen.findByText("API Key 被拒绝")).toBeVisible();
   expect(onOpenChange).not.toHaveBeenCalledWith(false);
 
-  // 原地改 Key 重试：原子一步保存成功（携带已切换的 relay 入口）并跳转详情页
   await user.clear(screen.getByLabelText("API Key"));
   await user.type(screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
@@ -315,7 +311,6 @@ it("discards stale sandbox pre-check responses after editing connection paramete
   await user.click(screen.getByRole("checkbox"));
   await user.click(screen.getByRole("button", { name: "仅测试" }));
 
-  // 在旧探测返回前切换平台（会清空旧 Key 并递增 probeSeq），迟到响应不得把表单标绿
   await user.click(screen.getByRole("button", { name: "E2B 自托管" }));
   expect(screen.getByLabelText("API Key")).toHaveValue("");
   await act(async () => {
@@ -611,14 +606,12 @@ it("preserves CubeSandbox custom traffic URL across target type switches and sub
   setup();
 
   await user.click(await screen.findByRole("button", { name: /沙箱平台/ }));
-  // 单可用选项自动选中 CubeSandbox
   await user.type(screen.getByLabelText("平台 API 地址"), "http://10.0.0.5:80");
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.sandboxUrlEdit") }));
   const trafficInput = screen.getByLabelText("沙箱流量地址");
   await user.clear(trafficInput);
   await user.type(trafficInput, "http://10.0.0.5:8080");
 
-  // 切到 Docker 再切回沙箱平台：必须保留手工流量地址且不再显示“沙箱流量使用此地址”
   await user.click(screen.getByRole("button", { name: /Docker 主机/ }));
   await user.click(screen.getByRole("button", { name: /沙箱平台/ }));
   expect(screen.queryByText(i18n.t("machines:sandbox.sandboxUrlSameAsApi"))).toBeNull();
@@ -670,7 +663,6 @@ it("blocks closing and disables relay switch & visibility while sandbox save is 
   expect(await screen.findByRole("button", { name: "切换为公网中继" })).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
-  // 保存进行中：关闭按钮隐藏、快捷中继切换消失、可见范围不可编辑
   expect(screen.queryByRole("button", { name: i18n.t("common:actions.close") })).toBeNull();
   expect(screen.queryByRole("button", { name: "切换为公网中继" })).toBeNull();
   expect(
@@ -720,7 +712,6 @@ it("offers retry when K8s RBAC fails to load and tolerates omitted missing array
   );
   expect(getRbac).toHaveBeenCalledTimes(2);
 
-  // 即使旧后端响应省略 missing / storage_classes / runtime_classes，K8sCheckResult 也不得崩溃
   render(
     <K8sCheckResult
       check={
@@ -765,7 +756,6 @@ it("does not navigate when the wizard unmounts while a sandbox save is still in 
   await user.type(screen.getByLabelText("API Key"), "good-key");
   await user.click(screen.getByRole("button", { name: "测试并保存" }));
 
-  // 保存尚未返回时用户导航离开并卸载向导，旧请求返回后不得强制跳转回目标详情页
   rendered.unmount();
   await act(async () => {
     pendingSave.resolve({

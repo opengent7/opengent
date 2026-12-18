@@ -449,7 +449,6 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                             : { member_index: member.member_index }),
                           provider_id: member.provider_id,
                           backend_model: member.backend_model,
-                          // Omit protocol for external connectors to clear all cooldowns; fall back to member_index on legacy snapshots without member_id.
                           ...(member.provider_kind !== "external_connector"
                             ? { protocol: member.protocol }
                             : {}),
@@ -550,7 +549,6 @@ function CooldownSummary({
 }) {
   const { t } = useTranslation("modelGateway");
   const nowMs = useSecondTick();
-  // Clock-skew-immune elapsed seconds since the browser received this sample.
   const elapsedSec =
     dataUpdatedAt > 0 ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1_000)) : 0;
   const liveRemaining = Math.max(0, cooldown.remaining_seconds - elapsedSec);

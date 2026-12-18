@@ -46,7 +46,6 @@ func normalizeSSOProtocol(in *SSOConfigInput, development bool) error {
 		if !wecomAgentID.MatchString(in.AgentID) {
 			return invalidArgument("agent_id", errors.New("agent_id must be the numeric AgentId of the WeCom app"))
 		}
-		// 企业微信的 client_id 就是企业 ID，只有本企业成员能登录。
 		in.OrgID = in.ClientID
 	default:
 		return invalidArgument("protocol", fmt.Errorf("unsupported protocol %q", in.Protocol))
@@ -80,7 +79,6 @@ func domesticAuthURL(p idp.Provider, userAgent, state, challenge string) (target
 	return p.AuthURL(state, challenge), false
 }
 
-// 企业微信扫码拿不到邮箱时提示客户端内打开（wecom_open_in_app），客户端内仍无邮箱则报 email_missing。
 func noEmailReason(p idp.Provider, inApp bool) string {
 	if _, ok := p.(idp.InAppAuthenticator); ok && !inApp {
 		return "wecom_open_in_app"
@@ -112,14 +110,12 @@ func (s *SSOService) oidcIdentity(ctx context.Context, slug string, prov sqlc.Te
 	email, _ := claims["email"].(string)
 	who := ssoIdentity{subject: idToken.Subject, email: domain.NormalizeEmail(email), groups: domain.GroupsFromClaim(claims[prov.GroupsClaim])}
 	who.name, _ = claims["name"].(string)
-	// IdP 声明必须有效；已有账号首次绑定仍须独立邮箱证明，不能只信任 email_verified。
 	if verified, _ := claims["email_verified"].(bool); !verified || !validEmail(who.email) {
 		return who, ssoErr("email_not_verified", nil)
 	}
 	return who, nil
 }
 
-// 企业通讯录邮箱视同 IdP 声明，首次绑定仍须独立邮箱验证。
 func (s *SSOService) domesticIdentity(ctx context.Context, slug string, prov sqlc.TenantSsoProvider, st sqlc.OidcLoginState, code string) (ssoIdentity, error) {
 	p, err := s.domesticProvider(prov, slug)
 	if err != nil {

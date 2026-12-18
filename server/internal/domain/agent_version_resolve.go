@@ -54,7 +54,6 @@ var (
 
 var prereleaseInConstraintRE = regexp.MustCompile(`\d-[0-9A-Za-z]`)
 
-// ParseAgentSemver 解析 Agent 版本号为 semver（要求以数字开头，拒绝 nightly / v1.0.0 等非规范格式）。
 func ParseAgentSemver(v string) (*semver.Version, error) {
 	v = strings.TrimSpace(v)
 	if v == "" || ValidateVersion(v) != nil || v[0] < '0' || v[0] > '9' {
@@ -67,18 +66,15 @@ func ParseAgentSemver(v string) (*semver.Version, error) {
 	return sv, nil
 }
 
-// ValidateAgentSemver 校验新登记的 Agent 版本号是否为合法 semver（D-146 §2）。
 func ValidateAgentSemver(v string) error {
 	_, err := ParseAgentSemver(v)
 	return err
 }
 
-// IsAgentSemver 判断版本号是否为合法 semver；历史非 semver 记录返回 false。
 func IsAgentSemver(v string) bool {
 	return ValidateAgentSemver(v) == nil
 }
 
-// ValidateVersionRange 校验平台/租户 semver 范围约束（空串表示不限，最长 128 字符）。
 func ValidateVersionRange(expr string) error {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
@@ -93,7 +89,6 @@ func ValidateVersionRange(expr string) error {
 	return nil
 }
 
-// ValidateCompatibleRuntimeRange 校验版本兼容的 Runtime 范围（兼容历史 ">=rt-1.0.0" 写法）。
 func ValidateCompatibleRuntimeRange(expr string) error {
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
@@ -108,12 +103,10 @@ func ValidateCompatibleRuntimeRange(expr string) error {
 	return nil
 }
 
-// ConstraintIncludesPrerelease 判断约束表达式是否显式包含预发布标识（如 >=2.2.0-0）。
 func ConstraintIncludesPrerelease(expr string) bool {
 	return prereleaseInConstraintRE.MatchString(expr)
 }
 
-// CompareAgentVersionStringsDesc 按 semver 倒序比较两个版本号字符串；合法 semver 始终排在非 semver 之前。
 func CompareAgentVersionStringsDesc(a, b string) int {
 	sa, errA := ParseAgentSemver(a)
 	sb, errB := ParseAgentSemver(b)
@@ -132,7 +125,6 @@ func CompareAgentVersionStringsDesc(a, b string) int {
 	}
 }
 
-// SortBySemverDesc 就地按 semver 倒序排序，同值或非 semver 保持创建时间倒序。
 func SortBySemverDesc[T any](items []T, version func(T) string, createdAt func(T) time.Time) {
 	slices.SortStableFunc(items, func(a, b T) int {
 		if c := CompareAgentVersionStringsDesc(version(a), version(b)); c != 0 {
@@ -151,7 +143,6 @@ func SortBySemverDesc[T any](items []T, version func(T) string, createdAt func(T
 	})
 }
 
-// AgentVersionPolicy 是平台按 Agent 配置的版本范围与上游自动发现/发布策略（D-146 §6）。
 type AgentVersionPolicy struct {
 	Range         string `json:"range,omitempty"`
 	AutoDiscover  bool   `json:"auto_discover"`
@@ -242,7 +233,6 @@ func NormalizeTenantAgentUpgradePolicy(policy string) string {
 	return TenantAgentUpgradeKeep
 }
 
-// AgentVersionCandidate 表示参与范围解析的一个候选版本（目录版本或 Runtime 镜像隐式预装版本）。
 type AgentVersionCandidate struct {
 	ID                string
 	Version           string
@@ -253,7 +243,6 @@ type AgentVersionCandidate struct {
 	HasPackages       bool
 }
 
-// AgentVersionResolveInput 是 D-146 统一版本解析引擎的纯输入参数。
 type AgentVersionResolveInput struct {
 	Candidates        []AgentVersionCandidate
 	PlatformRange     string
@@ -267,7 +256,6 @@ type AgentVersionResolveInput struct {
 	MemberVersion     string
 }
 
-// AgentVersionResolveResult 描述解析结果、来源、是否保留旧版本及升级提示。
 type AgentVersionResolveResult struct {
 	Candidate        AgentVersionCandidate
 	Source           string
@@ -283,11 +271,6 @@ type parsedCandidate struct {
 	sv   *semver.Version
 }
 
-// ResolveAgentVersion 按 D-146 规则解析版本：
-// 1. 过滤已发布且满足通道约束的目录版本，并与 Runtime 镜像隐式版本合并；
-// 2. 逐项检查平台范围、租户范围（或旧版 pinned_version 映射为 =version）、Runtime 约束与 compatible_runtime；
-// 3. 按 semver 倒序排序；成员显式选择 > keep 策略保留有效记录版本 > 最大 semver 版本；
-// 4. 交集为空时回退镜像 CLI 并标记告警。
 func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult {
 	channel := in.Channel
 	if channel != "beta" {
@@ -308,7 +291,6 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 	tenantRange := strings.TrimSpace(in.TenantRange)
 	pinnedID := ""
 	if tenantRange == "" && in.PinnedVersionID != "" {
-		// 旧版 pinned_version 仅在目标仍为 published 时映射为 =version；已下线（deprecated）或拉黑（blocked）时退出候选并重新解析（D-146 §5）。
 		for _, c := range in.Candidates {
 			if !c.IsImage && c.ID == in.PinnedVersionID && c.Status == AgentVersionPublished {
 				if _, err := ParseAgentSemver(c.Version); err == nil {
@@ -367,7 +349,6 @@ func ResolveAgentVersion(in AgentVersionResolveInput) AgentVersionResolveResult 
 		}
 		key := sv.String()
 		if prev, dup := eligibleBySemver[key]; dup {
-			// 目录版本与镜像预装版本相同时优先复用镜像 CLI，避免无意义安装（D-146 §1）。
 			if c.IsImage && !prev.cand.IsImage {
 				eligibleBySemver[key] = parsedCandidate{cand: c, sv: sv}
 			}
@@ -480,7 +461,6 @@ func fallbackResolveResult(imageCand *AgentVersionCandidate, recorded string) Ag
 	return res
 }
 
-// UpstreamVersionEligibleForRange 判断上游发现的某个版本号是否符合平台范围与预发布约束。
 func UpstreamVersionEligibleForRange(version, platformRange string) bool {
 	sv, err := ParseAgentSemver(version)
 	if err != nil {

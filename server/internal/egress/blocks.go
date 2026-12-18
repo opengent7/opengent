@@ -11,9 +11,7 @@ import (
 )
 
 const (
-	// 两次上报间最多保留的不同键数，超限丢弃新键（不影响拦截）。
-	MaxBlockKeys = 2000
-	// 须与控制面单次上报上限一致，超限分批发送以防截断丢记录。
+	MaxBlockKeys       = 2000
 	MaxBlocksPerReport = 500
 )
 
@@ -31,7 +29,6 @@ type BlockLine struct {
 	Count      uint32    `json:"-"`
 }
 
-// 非 JSON 返回 false；调用方亦借此提取其他日志时间，故不过滤消息类型。
 func ParseBlockLine(raw []byte) (BlockLine, bool) {
 	var l BlockLine
 	if json.Unmarshal(raw, &l) != nil {
@@ -78,7 +75,6 @@ func (c *BlockBatcher) Add(l BlockLine) {
 			b.Count = addBlockCount(b.Count, max(l.Count, 1))
 			b.LastAtUnix = max(b.LastAtUnix, at)
 		} else {
-			// nil 表示该键旧计数正在发送；新计数独立分配以防并发读写序列化对象。
 			c.pending[k] = newEgressBlock(l, at)
 		}
 		return
@@ -114,7 +110,6 @@ func (c *BlockBatcher) Flush(ctx context.Context) {
 			continue
 		}
 		entries = append(entries, blockBatchEntry{key: k, block: b})
-		// 保留 nil 键位占位，使发送期间新键仍受 MaxBlockKeys 上限约束。
 		c.pending[k] = nil
 	}
 	c.mu.Unlock()

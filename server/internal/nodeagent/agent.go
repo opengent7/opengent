@@ -33,7 +33,6 @@ type Provider interface {
 	ExternalUsage(ctx context.Context) (cpuMillis, memoryBytes int64, err error)
 }
 
-// 可选实现：Ensure 内直接返回不可变容器 ID，避免额外 Inspect 竞态。
 type ensureWithIDProvider interface {
 	EnsureWithID(ctx context.Context, spec docker.Spec) (string, error)
 }
@@ -50,7 +49,6 @@ const operationTimeout = 15 * time.Minute
 
 const reconcileTimeout = 30 * time.Second
 
-// 控制面收到此错误须保持可重试，不得将实例永久标记为失败。
 var ErrHostFirewallUnhealthy = errors.New("host firewall is unhealthy")
 
 type instanceLock struct {
@@ -63,13 +61,11 @@ type Agent struct {
 	version string
 	logger  *slog.Logger
 
-	mu     sync.Mutex
-	sender Sender
-	locks  map[string]*instanceLock
-	wgMu   sync.Mutex
-	wg     sync.WaitGroup
-	// 保证旧快照不晚于更新的操作结果送达：快照持写锁，回报持读锁。
-	// Provider 调用绝不持读锁，避免慢操作在写者等待时阻塞对账及其他实例。
+	mu          sync.Mutex
+	sender      Sender
+	locks       map[string]*instanceLock
+	wgMu        sync.Mutex
+	wg          sync.WaitGroup
 	reconcileMu sync.RWMutex
 
 	egress         *EgressWriter
@@ -87,8 +83,7 @@ type Agent struct {
 
 	reconcileBudget time.Duration
 
-	ops *opTracker
-	// 跨轮 Reconcile 补查游标，防止前方超时实例饿死后续实例。
+	ops                 *opTracker
 	pendingStopCursor   string
 	confirmedStopCursor string
 }
@@ -102,14 +97,12 @@ func (a *Agent) SetStateDir(dir string) {
 	}
 }
 
-// 持 reconcileMu.RLock 异步重放结果，避免抢在并发 sendReconcile 前送达引发假漂移重启。
 func (a *Agent) OnConnected() {
 	a.wgMu.Lock()
 	a.wg.Add(1)
 	a.wgMu.Unlock()
 	go func() {
 		defer a.wg.Done()
-		// 先获取 RLock 再启动 15s 重放超时，避免并发慢 Reconcile 耗尽预算导致丢弃 LastResult 重放。
 		a.reconcileMu.RLock()
 		defer a.reconcileMu.RUnlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -118,7 +111,6 @@ func (a *Agent) OnConnected() {
 	}()
 }
 
-// includeLast=true 时同时幂等重放各实例最近结果，防半开连接丢包。
 func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
 	if a.ops == nil {
 		return
@@ -142,7 +134,6 @@ func (a *Agent) replayItems(ctx context.Context, items []replayItem) {
 
 func (a *Agent) SetPackageCache(c *PackageCache) { a.packages = c }
 
-// 仅串行化防火墙检查、ContainerStart 与故障隔离；拉镜像与建容器不持门，防阻塞隔离。
 type EnsureGate struct {
 	mu    sync.Mutex
 	check func(context.Context) error
@@ -164,7 +155,6 @@ func (g *EnsureGate) Exclusive(run func() error) error {
 	return run()
 }
 
-// 耗时调和前快速拒绝不健康防火墙；实际启动前仍须在 Run 回调内二次检查。
 func (g *EnsureGate) Check(ctx context.Context) error {
 	if g.check == nil {
 		return nil
@@ -195,7 +185,6 @@ func (a *Agent) applyEgress(ctx context.Context, p *tunnelv1.EgressPolicy) {
 	}
 }
 
-// force=true 时即使无客户端也写出，用于清空最后一个构建规则。
 func (a *Agent) renderEgress(ctx context.Context, p *tunnelv1.EgressPolicy, force bool) error {
 	a.egressMu.Lock()
 	defer a.egressMu.Unlock()
@@ -232,7 +221,6 @@ func (a *Agent) Wait() {
 
 func (a *Agent) ReconcileGuard() sync.Locker { return &a.reconcileMu }
 
-// lockInstance 按实例串行化操作并在无人持有时释放锁表项，避免已删实例长期泄漏内存。
 func (a *Agent) lockInstance(instanceID string) func() {
 	a.mu.Lock()
 	if a.locks == nil {
@@ -257,7 +245,6 @@ func (a *Agent) lockInstance(instanceID string) func() {
 	}
 }
 
-// 脱离会话取消异步执行：隧道中断不打断在途操作，结果留待重连对账。
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
 	var (
 		opID, instanceID, kind, expectedRunOpID string
@@ -379,7 +366,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 			if prevOpID, prevToken, doneSame := a.ops.alreadyCompletedSameStop(instanceID, opID, expectedRunOpID, fenceSeq); doneSame {
-				// 同操作已停机重试：已停/缺失幂等回 Ok，瞬态失败回报可重试，仅容器 ID 已替换才报 STALE_STOP。
 				chkCtx, chkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 				st, serr := a.prov.Status(chkCtx, instanceID)
 				chkCancel()
@@ -422,7 +408,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					requireDurableStopAck)
 				return
 			}
-			// 先校验 WAL 围栏防淘汰代次误报 STOP_NOT_DISPATCHED；仅运行代次失配且有令牌时核对实机是否被 N-1 替换。
 			var (
 				preflightDone     bool
 				preflightHasToken bool
@@ -448,7 +433,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 							}
 						}
 					}
-					// 非受保护 Stop 在 fence_seq 严格更高时放行（兼容 N-1 复用容器 ID 与跨副本时钟偏差）。
 					if !reconciled && !requireDurableStopAck && a.ops.isStrictlyNewerFence(instanceID, fenceSeq) {
 						reconciled = true
 					}
@@ -534,7 +518,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if msg.GetEnsure() != nil && a.ensureGate != nil {
-			// 在 beginForExecution 落盘前先过宿主防火墙门禁，防止被拦截的 Ensure 污染 WAL 运行代次。
 			if err := a.ensureGate.Check(ctx); err != nil {
 				res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: errorCode(err), Message: err.Error()}
 				a.logger.Warn("instance operation blocked by ensure gate", "operation_id", opID, "instance_id", instanceID, "error", err)
@@ -564,7 +547,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		err := run(ctx)
 		if err != nil && kind == "stop" && !errors.Is(err, provider.ErrStaleStop) && !errors.Is(err, provider.ErrStopNotDispatched) {
-			// 含糊错误按实机对账：仅确认停机终态（绑定 ID 须一致）或已缺失才升级 Ok。
 			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 			st, serr := a.prov.Status(checkCtx, instanceID)
 			checkCancel()
@@ -577,7 +559,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if err == nil && msg.GetEnsure() != nil {
-			a.applyEgress(ctx, nil) // 容器有了地址，补写它的出站规则
+			a.applyEgress(ctx, nil)
 			if a.ops != nil && opID != "" {
 				if ensuredContainerID != "" {
 					a.ops.recordRuntimeToken(instanceID, opID, ensuredContainerID)
@@ -591,7 +573,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if err != nil && msg.GetEnsure() != nil && a.ops != nil && opID != "" {
-			// Ensure 失败且容器未运行时清空本次未生效的 LastEnsureOpBase，防止后续回滚重启被误拒（保留 MaxFenceSeq 与 MaxAttemptByOp）。
 			checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
 			if st, serr := a.prov.Status(checkCtx, instanceID); serr == nil &&
 				(st.State == docker.StateMissing || isConfirmedStoppedStatus(st.State, st.Detail)) {
@@ -609,12 +590,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				a.logger.Error("persist node op state after operation failed",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", perr)
 				if res.GetOk() {
-					// 落盘失败且内存已回滚：严禁在 RAM/磁盘未同步时回报 Ok:true。
 					res.Ok = false
 					res.ErrorCode = "STATE_PERSIST_ERROR"
 					res.Message = fmt.Sprintf("failed to persist %s result (%s): %v", kind, opID, perr)
 				} else if kind == "stop" && isDefinitiveStopRejection(res.GetErrorCode()) {
-					// 无法持久撤回磁盘上 PendingStopOpID 时，改报 STATE_PERSIST_ERROR 而非谎报 STALE_STOP/STOP_NOT_DISPATCHED。
 					origCode := res.GetErrorCode()
 					res.ErrorCode = "STATE_PERSIST_ERROR"
 					res.Message = fmt.Sprintf("failed to persist stop rejection (%s): %v", origCode, perr)
@@ -625,7 +604,6 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	}()
 }
 
-// requireDurableCache=true 且落盘失败时降级 STATE_PERSIST_ERROR，防控制面误清 unacked_stop_attempt。
 func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID string, fenceSeq uint64, code, msg string, requireDurableCache bool) {
 	res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: code, Message: msg}
 	if a.ops != nil {
@@ -641,11 +619,8 @@ func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, 
 	a.reportOperation(ctx, instanceID, res)
 }
 
-// 限制操作收尾读状态耗时，避免持 reconcileMu 读锁拖住对账。
 const statusTimeout = 10 * time.Second
 
-// 持 reconcileMu 读锁并用 WithoutCancel 发送 Result+Status，防操作超时丢弃回报。
-// 发送前先复核实机状态与 completedStop，防过期 TIMEOUT 写死 PG node_result。
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
@@ -665,7 +640,6 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 			res = done
 		}
 	}
-	// 待确认 PendingStopOpID 遇 Status 失败或停机过渡态时暂不发错误，留待 Reconcile 升级。
 	if a.ops != nil && (stErr != nil || (st.State == docker.StateStopped && !isConfirmedStoppedStatus(st.State, st.Detail))) &&
 		a.ops.isUnconfirmedPendingStopError(instanceID, res) {
 		if stErr == nil {
@@ -698,7 +672,6 @@ func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) 
 }
 
 func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
-	// 在 prov.List 前捕获待重放项：严禁重放 List 期间并发完成的新结果，防止抢在 ReconcileReport 前送达触发假漂移重启。
 	var preListReplay []replayItem
 	if a.ops != nil {
 		preListReplay = a.ops.snapshotReplay(false)
@@ -735,11 +708,9 @@ func (a *Agent) Reconcile(ctx context.Context) *tunnelv1.ReconcileReport {
 		r.Instances = append(r.Instances, statusMsg(s))
 	}
 	if a.ops != nil {
-		// 在共享预算内按轮转游标补查未列出的实例：先升级 PendingStopOpID，再对缺失已停实例补发 [stopped_attempt]。
 		a.probeMissingStops(recCtx, seen, a.ops.pendingStopInstanceIDs(), &a.pendingStopCursor, r, replayByInst)
 		a.probeMissingStops(recCtx, seen, a.ops.confirmedStoppedInstanceIDs(), &a.confirmedStopCursor, r, replayByInst)
 	}
-	// 重放待送达结果使用父会话 ctx 派生的独立预算，避免前方挂起的状态检查耗尽 recCtx 饿死结果重放。
 	if len(replayByInst) > 0 {
 		ids := make([]string, 0, len(replayByInst))
 		for id := range replayByInst {
@@ -824,7 +795,6 @@ func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 	return hb
 }
 
-// 失败时由调用方保留状态并重试。
 func (a *Agent) ReportFirewallHealth(ctx context.Context, health FirewallHealth) error {
 	hb := a.Heartbeat()
 	hb.HostFirewall = &tunnelv1.HostFirewallStatus{

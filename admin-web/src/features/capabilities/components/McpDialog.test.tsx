@@ -161,10 +161,8 @@ describe("McpDialog Magpie parity features", () => {
 
     await waitFor(() => expect(screen.getByLabelText("名称")).toHaveValue("linear"));
     expect(screen.getByLabelText("地址")).toHaveValue("https://mcp.linear.app/mcp");
-    // Plaintext Authorization header blocks Save.
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 
-    // One-click "存为新密钥" extracts Bearer prefix, creates secret, and binds it.
     await user.click(screen.getByRole("button", { name: "存为新密钥" }));
     await user.click(screen.getByRole("button", { name: "创建并绑定" }));
 
@@ -222,7 +220,6 @@ describe("McpDialog Magpie parity features", () => {
     expect((editor as HTMLTextAreaElement).value).toContain('"command": "uvx"');
     expect((editor as HTMLTextAreaElement).value).toContain('"mcp-demo"');
 
-    // Edit JSON and switch back to Form.
     fireEvent.change(editor, {
       target: {
         value: JSON.stringify({
@@ -265,10 +262,8 @@ describe("McpDialog Magpie parity features", () => {
       />,
     );
 
-    // On the original origin, legacy plaintext header warns but doesn't block saving description edits.
     expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
 
-    // Changing URL to a different origin immediately revokes the exemption and blocks Save.
     const urlInput = screen.getByLabelText("地址");
     await user.clear(urlInput);
     await user.type(urlInput, "https://other.example.net/v1");
@@ -283,11 +278,9 @@ describe("McpDialog Magpie parity features", () => {
     await user.type(screen.getByLabelText("名称"), "shell-edge");
     await user.type(screen.getByLabelText("命令"), "npx foo | cat");
 
-    // Unquoted shell operator blocks save in single-line mode with inline error.
     expect(screen.getByText(/不支持管道或重定向/)).toBeVisible();
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 
-    // Expanding to per-line args clears the stale single-line error and unlocks Save once command is valid.
     await user.click(screen.getByRole("button", { name: "展开逐行参数" }));
     const cmdInput = screen.getByLabelText("命令");
     await user.clear(cmdInput);
@@ -373,7 +366,6 @@ describe("McpDialog Magpie parity features", () => {
 
     expect(screen.getByLabelText("名称")).toHaveValue("demo-remote");
     expect(screen.getByLabelText("地址")).toHaveValue("https://mcp.demo.example/sse");
-    // Unmodified prefilled dialog closes immediately without dirty prompt.
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });

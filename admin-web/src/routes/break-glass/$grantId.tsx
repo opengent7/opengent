@@ -6,7 +6,6 @@ import { BreakGlassApprovalPage } from "~/features/breakGlass/components/BreakGl
 import { detectLocale, setLocale } from "~/i18n";
 import { setCurrentTimeZone } from "~/lib/format";
 
-// Email links must remain accessible to owners who cannot enter the admin shell.
 export const Route = createFileRoute("/break-glass/$grantId")({
   validateSearch: (search: Record<string, unknown>) => ({
     tenant: typeof search.tenant === "string" ? search.tenant : "",

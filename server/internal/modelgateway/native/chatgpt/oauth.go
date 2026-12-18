@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	// ClientID is Codex CLI's public OAuth client ID.
 	ClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
 
 	DefaultIssuer          = "https://auth.openai.com"
@@ -45,15 +44,11 @@ const (
 )
 
 var (
-	// ErrDeviceAuthUnavailable indicates ChatGPT rejected device-code initiation with 404.
 	ErrDeviceAuthUnavailable = errors.New("chatgpt device auth unavailable")
-	// ErrInvalidCredentials indicates stored OAuth JSON could not be parsed or lacked required tokens.
-	ErrInvalidCredentials = errors.New("chatgpt subscription credentials invalid")
-	// ErrInvalidCallback indicates a pasted PKCE callback URL failed validation.
-	ErrInvalidCallback = errors.New("chatgpt oauth callback invalid")
+	ErrInvalidCredentials    = errors.New("chatgpt subscription credentials invalid")
+	ErrInvalidCallback       = errors.New("chatgpt oauth callback invalid")
 )
 
-// Endpoints overrides default ChatGPT auth/backend URLs (used in tests; empty fields use official defaults).
 type Endpoints struct {
 	Issuer      string
 	BackendBase string
@@ -81,9 +76,6 @@ func (e Endpoints) codexBase() string {
 	return b + "/codex"
 }
 
-// Credentials holds decrypted ChatGPT/Codex OAuth tokens in memory only.
-// String, GoString, LogValue, and MarshalJSON always redact to prevent accidental secret leaks;
-// use MarshalSecretJSON explicitly when writing to envelope-encrypted storage.
 type Credentials struct {
 	AccessToken  string
 	RefreshToken string
@@ -111,13 +103,10 @@ func (Credentials) GoString() string             { return redactedText }
 func (Credentials) LogValue() slog.Value         { return slog.StringValue(redactedText) }
 func (Credentials) MarshalJSON() ([]byte, error) { return []byte(`"` + redactedText + `"`), nil }
 
-// MarshalSecretJSON encodes Credentials for envelope-encrypted secret storage.
 func (c Credentials) MarshalSecretJSON() ([]byte, error) {
 	return json.Marshal(credentialsWire(c)) //nolint:gosec // explicit secret serialization for envelope encryption
 }
 
-// ParseCredentials parses stored secret JSON (flat Credentials or Codex auth.json shape)
-// and backfills AccountID, Email, PlanType, and ExpiresAt from JWT claims when omitted.
 func ParseCredentials(raw string) (Credentials, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
@@ -128,7 +117,6 @@ func ParseCredentials(raw string) (Credentials, error) {
 		return Credentials{}, ErrInvalidCredentials
 	}
 	if w.AccessToken == "" {
-		// Defensive compatibility with Codex auth.json nested {"tokens": {...}} shape.
 		var nested struct {
 			Tokens struct {
 				IDToken      string `json:"id_token"`
@@ -179,7 +167,6 @@ func (c *Credentials) populateFromJWT() {
 	}
 }
 
-// JWTClaims contains non-sensitive identity/expiry metadata decoded from an OIDC JWT payload.
 type JWTClaims struct {
 	Email     string
 	Sub       string
@@ -188,7 +175,6 @@ type JWTClaims struct {
 	Exp       time.Time
 }
 
-// ParseJWTClaims decodes the unverified payload of a JWT to read expiry and OpenAI auth claims.
 func ParseJWTClaims(tok string) JWTClaims {
 	parts := strings.Split(tok, ".")
 	if len(parts) != 3 {
@@ -227,7 +213,6 @@ func claimString(m map[string]any, keys ...string) string {
 	return s
 }
 
-// StatusError captures an upstream HTTP failure without exposing raw response bodies in Error().
 type StatusError struct {
 	Operation     string
 	StatusCode    int
@@ -240,7 +225,6 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("chatgpt %s failed (status %d)", e.Operation, e.StatusCode)
 }
 
-// DeviceSigninStart is returned by StartDeviceSignin.
 type DeviceSigninStart struct {
 	DeviceAuthID    string
 	UserCode        string
@@ -249,15 +233,13 @@ type DeviceSigninStart struct {
 	ExpiresAt       time.Time
 }
 
-// DevicePollResult is returned by PollDeviceSignin.
 type DevicePollResult struct {
-	Status            string // "pending" | "ready" | "refused"
+	Status            string
 	AuthorizationCode string
 	CodeVerifier      string
 	RefusedStatus     int
 }
 
-// PKCESigninStart is returned by StartPKCESignin.
 type PKCESigninStart struct {
 	AuthorizeURL string
 	CodeVerifier string
@@ -298,7 +280,6 @@ func postJSON(ctx context.Context, client *http.Client, targetURL string, payloa
 	return res.StatusCode, out, nil
 }
 
-// StartDeviceSignin initiates ChatGPT's Codex device-code flow.
 func StartDeviceSignin(ctx context.Context, client *http.Client, ep Endpoints, now time.Time) (DeviceSigninStart, error) {
 	base := ep.issuer()
 	code, b, err := postJSON(ctx, client, base+"/api/accounts/deviceauth/usercode", map[string]string{
@@ -354,7 +335,6 @@ func StartDeviceSignin(ctx context.Context, client *http.Client, ep Endpoints, n
 	}, nil
 }
 
-// PollDeviceSignin polls ChatGPT once for whether the user finished entering the device code.
 func PollDeviceSignin(ctx context.Context, client *http.Client, ep Endpoints, deviceAuthID, userCode string) (DevicePollResult, error) {
 	base := ep.issuer()
 	code, b, err := postJSON(ctx, client, base+"/api/accounts/deviceauth/token", map[string]string{
@@ -385,7 +365,6 @@ func PollDeviceSignin(ctx context.Context, client *http.Client, ep Endpoints, de
 	}, nil
 }
 
-// StartPKCESignin constructs a Codex browser OAuth PKCE authorization URL (fallback when device auth is unavailable).
 func StartPKCESignin(ep Endpoints) (PKCESigninStart, error) {
 	verifier, err := randomURLToken(64)
 	if err != nil {
@@ -418,7 +397,6 @@ func StartPKCESignin(ep Endpoints) (PKCESigninStart, error) {
 	}, nil
 }
 
-// ParsePKCECallbackURL parses a user-pasted browser callback URL and verifies its OAuth state.
 func ParsePKCECallbackURL(rawURL, expectedState string) (string, error) {
 	s := strings.TrimSpace(rawURL)
 	if s == "" || expectedState == "" {
@@ -456,7 +434,6 @@ func ParsePKCECallbackURL(rawURL, expectedState string) (string, error) {
 	return code, nil
 }
 
-// ExchangeCode exchanges a device-auth or PKCE authorization code for ChatGPT OAuth tokens.
 func ExchangeCode(ctx context.Context, client *http.Client, ep Endpoints, code, codeVerifier, redirectURI string, now time.Time) (Credentials, error) {
 	if strings.TrimSpace(redirectURI) == "" {
 		redirectURI = ep.issuer() + "/deviceauth/callback"
@@ -510,8 +487,7 @@ func ExchangeCode(ctx context.Context, client *http.Client, ep Endpoints, code, 
 	return creds, nil
 }
 
-// RefreshToken refreshes a ChatGPT OAuth credential.
-// Once dispatched, the HTTP call completes even if the caller's context cancels so OpenAI's rotating
+// external: OpenAI rotates refresh_token on use; once dispatched, complete the refresh even if caller context cancels.
 // refresh_token is never discarded mid-flight (Magpie refresh_token_reused protection).
 func RefreshToken(ctx context.Context, client *http.Client, ep Endpoints, prev Credentials, reason string, now time.Time) (Credentials, bool, error) {
 	if strings.TrimSpace(prev.RefreshToken) == "" {
@@ -604,8 +580,6 @@ func isRefreshPermanentlyGone(status int, body []byte) bool {
 	return status == http.StatusUnauthorized && code != ""
 }
 
-// RevokeToken performs best-effort OAuth refresh-token revocation against OpenAI's revocation endpoint.
-// Discovered revocation URLs are validated to share the same scheme and host as the issuer.
 func RevokeToken(ctx context.Context, client *http.Client, ep Endpoints, refreshToken string) error {
 	refreshToken = strings.TrimSpace(refreshToken)
 	if refreshToken == "" {

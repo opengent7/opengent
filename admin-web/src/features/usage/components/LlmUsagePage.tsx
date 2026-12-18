@@ -68,12 +68,10 @@ type LlmUsagePageProps = {
   tabs?: ReactNode;
 };
 
-/** 四类 Token 互不包含，合计直接相加；只来自报告了用量的请求。 */
 function tokenTotal(m: LlmMetrics): number {
   return m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens;
 }
 
-/** 估算费用统一来自 USD；忽略迁移前可能残留的其他币种记录。 */
 function estimatedUSD(cost: LlmCost | undefined) {
   return cost?.estimated.find((item) => item.currency === "USD");
 }
@@ -102,7 +100,6 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
   const overviewFilters: LlmUsageFilters =
     effectiveGranularity === "hour" ? { ...filters, granularity: "hour" } : filters;
 
-  // 首次访问也保存实际日期和时区，分享链接与稍后导出不会改变统计范围。
   useEffect(() => {
     if (search.from === undefined || search.to === undefined || search.tz === undefined) {
       onSearch({ ...search, from, to, tz });

@@ -74,7 +74,6 @@ describe("breakGlass mutation cross-account isolation", () => {
     });
     await Promise.all([createReady, approveReady]);
 
-    // User A signs out and User B signs in while mutations are still in flight.
     advanceSessionEpoch();
     qc.clear();
     createHook.unmount();

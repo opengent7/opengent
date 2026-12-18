@@ -38,8 +38,6 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 	)
 	var alreadyPersistedDurable bool
 	if res.GetOperationId() != "" {
-		// 核对既有权威结果防低优先级错误写死 PG node_result；
-		// 已落盘 durable 权威结果跳过重写，防瞬态 ConfigMap 503 误降级为 STATE_PERSIST_ERROR。
 		a.mu.Lock()
 		var (
 			existing      *trackedOperatorResult
@@ -88,7 +86,6 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			} else {
 				prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
 				hasPrefetched = true
-				// 直连确认 CR 及底层资源均不存在升级 Ok，无 CR 背书故受保护 Stop 须先落盘 ConfigMap。
 				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
 				crBackedStopped = false
 				ambiguousStopErr = false
@@ -103,23 +100,18 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 				ambiguousStopErr = false
 				a.clearPendingWithdrawal(instanceID, "")
 			} else if !ai.DeletionTimestamp.IsZero() || (!ai.Spec.Running && ai.Spec.AttemptID == res.GetOperationId()) {
-				// CR 删除或停机收敛中，暂不发含糊错误写死 PG node_result，待 Reconcile 升级 Ok。
 				crStoppingOrDeleting = true
 			}
 		}
 	}
-	// 仅非 CR 背书的确定性 Stop 须发前落盘；含糊错误不占 durable 预算，待收敛升级 Ok。
 	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
 	recorded, persisted, perr := a.recordResultForReplayWithRun(a.leaderContext(), instanceID, expectedRunOpID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
-		// 选主已取消或已被新 Leader 接管：禁止降级发送 STATE_PERSIST_ERROR 或 InstanceStatus，避免污染控制面 node_result。
 		a.logger.Warn("suppressing operation report after leader loss or result store fence",
 			"operation_id", res.GetOperationId(), "instance_id", instanceID, "ctx_err", ctx.Err(), "persist_err", perr)
 		return
 	}
 	if needPreSendPersist && (perr != nil || !persisted) {
-		// 仅 ConfigMap 已落盘更高围栏覆盖时 STALE_STOP/ATTEMPT_SUPERSEDED 可免重写；
-		// 其余未落盘受保护 Stop 一律 fail-closed 降级 STATE_PERSIST_ERROR，禁发未落盘结果。
 		durablyCoveredStale := perr == nil && !res.GetOk() &&
 			(res.GetErrorCode() == provider.CodeStaleStop || res.GetErrorCode() == "ATTEMPT_SUPERSEDED") &&
 			a.isDurablySupersededInStore(instanceID, res.GetOperationId(), expectedRunOpID, fenceSeq)
@@ -168,7 +160,6 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 	switch {
 	case errors.Is(err, k8s.ErrNotFound):
 		if suppressMissingStatus || a.hasResidualResources(statusCtx, instanceID) {
-			// Delete 未确认底层资源彻底消失，或 CR 消失后仍有残留 Pod / PVC，不得误报 StateMissing。
 			st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateDeleting, Detail: "Deleting"}
 		} else {
 			st = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
@@ -190,13 +181,11 @@ func (a *Agent) hasResidualResources(ctx context.Context, instanceID string) boo
 	defer cancel()
 	has, err := checker.HasInstanceResources(checkCtx, instanceID)
 	if err != nil {
-		// 复核底层资源失败时 fail-safe 视为仍在清理，宁可重试也不误报 StateMissing。
 		return true
 	}
 	return has
 }
 
-// 明确瞄准 existing 代次且非旧尝试时，仅双方 fenceSeq 非零且倒退才判过期，防 N-1 时钟偏差误拒。
 func isSupersededByExistingResult(incomingOpID, expectedRunOpID string, incomingFenceSeq uint64, existingOpID string, existingFenceSeq uint64) bool {
 	if expectedRunOpID != "" && opBaseFromAttempt(existingOpID) == expectedRunOpID && opBaseFromAttempt(incomingOpID) != expectedRunOpID {
 		if incomingFenceSeq > 0 && existingFenceSeq > 0 {
@@ -311,17 +300,14 @@ func canReplaceOperatorResultForRun(existing *trackedOperatorResult, incomingOpI
 		return false
 	}
 	if opBaseFromAttempt(incomingOpID) == opBaseFromAttempt(existing.res.GetOperationId()) {
-		// 同操作多阶段更高序号尝试（如 Stop.1→Ensure.2）允许替换。
 		return true
 	}
 	if wasPreempted {
 		return false
 	}
 	if expectedRunOpID != "" && opBaseFromAttempt(existing.res.GetOperationId()) == expectedRunOpID {
-		// 明确瞄准既有运行代次的 Stop 因果更晚，忽略 N-1 时钟偏差允许替换。
 		return true
 	}
-	// 无围栏 N-1 结果绝不得覆盖带围栏的未送达结果；对已送达带围栏结果须 ULID 严格更新。
 	if incomingFenceSeq == 0 && existing.fenceSeq > 0 {
 		if isUndelivered {
 			return false
@@ -330,7 +316,6 @@ func canReplaceOperatorResultForRun(existing *trackedOperatorResult, incomingOpI
 	}
 	if !incoming.GetOk() && isDefinitiveStopRejection(incoming.GetErrorCode()) {
 		if incomingFenceSeq > 0 && existing.fenceSeq == 0 && !isUndelivered {
-			// 带围栏的确定性拒收可替换已送达的同毫秒 N-1 结果，但不得覆盖未送达 pendingResults，且仍拒绝更早 ULID。
 			return !k8s.IsSupersededSameOperation(incomingOpID, existing.res.GetOperationId())
 		}
 		return isStrictlyNewerOperatorOp(incomingOpID, incomingFenceSeq, existing.res.GetOperationId(), existing.fenceSeq)
@@ -349,11 +334,6 @@ func (a *Agent) promoteResultOrderLocked(instanceID string) {
 	_ = a.promoteResultOrderForLocked(instanceID, false)
 }
 
-// 维护 MRU 顺序与严格有界 len(a.resultOrder) <= cap：
-// 1) 优先淘汰已送达且非 durable 条目；
-// 2) 其次淘汰未送达的非 durable 条目（防 Ensure 风暴撑爆 resultOrder 或挤掉受保护 Stop）；
-// 3) 仅当新条目本身 durableRequired=true 时，允许淘汰已送达的 durable 条目；
-// 绝不允许非 durable 条目淘汰 durable 条目，也绝不淘汰未送达的 durable 条目。
 func (a *Agent) promoteResultOrderForLocked(instanceID string, incomingDurable bool) bool {
 	capLimit := a.maxTrackedResults()
 	for i, id := range a.resultOrder {
@@ -483,7 +463,6 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	if !canPend && !canLast {
 		return false, false, nil
 	}
-	// 同尝试且 (Ok, ErrorCode) 完全一致时才继承 durableRequired/persisted；替换已入盘 Pending（或曾淘汰但仍在 ConfigMap Pending 中的 ID）时始终保留 storeHasPending，以便送达后清盘。
 	preserveDurable := false
 	preservePendPersisted := false
 	_, preserveStoreHasPending := a.storePendingIDs[instanceID]
@@ -530,8 +509,6 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	return canPend, preservePendPersisted, nil
 }
 
-// 按优先级裁剪至 maxResultStorePayloadBytes：1 全量 durable Pending（超限报 QuotaExceeded）；
-// 2 按 MRU 纳 durable Last；3 按 MRU 尽力纳普通 Pending，防 Ensure 风暴挤垮受保护 Stop 持久化。
 func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *trackedOperatorResult) (ResultSnapshot, error) {
 	snap := ResultSnapshot{
 		Pending: map[string]StoredOperatorResult{},
@@ -559,7 +536,6 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 		return ResultSnapshot{}, fmt.Errorf("%w: durable pending results count %d exceeds tracked cap %d",
 			ErrResultStoreQuotaExceeded, len(snap.Pending), capLimit)
 	}
-	// 用安全估算 epoch（19 位）与 32 字节 fence_id 校验编码体积，保证最终写入必不超限。
 	const (
 		estEpoch   = int64(1 << 60)
 		estFenceID = "00000000000000000000000000000000"
@@ -660,7 +636,6 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	return snap, nil
 }
 
-// Save 后同步 persisted/storeHasPending（清裁剪条目旧标记）并检测解锁窗口并发漂移。
 func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID string) bool {
 	drifted := false
 	a.storePendingIDs = make(map[string]struct{}, len(snap.Pending))
@@ -804,7 +779,6 @@ func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
 			}
 		}
 	}
-	// 按 durable Pending→Last→普通 Pending→Last 重放，防 15s 预算内饿死受保护 Stop。
 	appendFrom(durablePendIDs, a.pendingResults)
 	appendFrom(durableLastIDs, a.lastResults)
 	appendFrom(otherPendIDs, a.pendingResults)

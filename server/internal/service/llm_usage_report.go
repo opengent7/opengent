@@ -229,7 +229,6 @@ func projectExists(ctx context.Context, q *sqlc.Queries, tenantID, projectID str
 	return nil
 }
 
-// 严禁暴露账户维度与外部账户标识。
 func (s *LLMUsageService) Report(ctx context.Context, in LLMUsageReportInput, now time.Time) (*LLMUsageReport, error) {
 	return s.report(ctx, in, now, false)
 }
@@ -289,7 +288,6 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 				keys = append(keys, r.Key)
 			}
 			if in.GroupBy == LLMGroupModel && row.ServedModel != r.ServedModel {
-				// 空值也可能表示未知或多个服务模型，后续记录不能把它恢复成单一模型。
 				row.ServedModel = ""
 			}
 			row.Metrics.add(r)

@@ -25,7 +25,6 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 		defer closeStream()
 		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
-		// 先写一行注释，使响应头立即发出。
 		if _, err := io.WriteString(pw, ": connected\n\n"); err != nil {
 			return
 		}
@@ -55,7 +54,6 @@ func (a *API) StreamEvents(ctx context.Context, req gen.StreamEventsRequestObjec
 	}, nil
 }
 
-// 请求取消时关闭管道以解除慢客户端阻塞写入；生产者退出时须调用 closeStream 清理回调。
 func newStreamPipe(ctx context.Context) (reader *io.PipeReader, writer *io.PipeWriter, closeStream func()) {
 	reader, writer = io.Pipe()
 	closeWriter := func() {

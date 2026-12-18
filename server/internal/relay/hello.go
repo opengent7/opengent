@@ -24,7 +24,7 @@ type helloInfo struct {
 	ALPN              []string
 }
 
-// 只读记录连接：留存字节供回放上游，拒绝所有写入以防 crypto/tls 向沙箱发送告警字节。
+// external: crypto/tls writes TLS alert bytes on handshake abort, so recording conn rejects all writes.
 type helloRecorder struct {
 	net.Conn
 	buf bytes.Buffer
@@ -46,7 +46,6 @@ func (r *helloRecorder) Read(p []byte) (int, error) {
 
 func (r *helloRecorder) Write([]byte) (int, error) { return 0, errReadOnly }
 
-// 借 crypto/tls 解析 ClientHello 后中止（不终止 TLS）；返回的 raw 须原样回放上游，超时由调用方设。
 func readClientHello(conn net.Conn, maxBytes int) (*helloInfo, []byte, error) {
 	rec := &helloRecorder{Conn: conn, max: maxBytes}
 	var info *helloInfo
@@ -61,7 +60,6 @@ func readClientHello(conn net.Conn, maxBytes int) (*helloInfo, []byte, error) {
 			return nil, errHelloCaptured
 		},
 	})
-	// 不用 HandshakeContext：它在 ctx 结束时会关闭底层连接。
 	err := srv.Handshake()
 	if info == nil {
 		if err == nil {
@@ -72,7 +70,6 @@ func readClientHello(conn net.Conn, maxBytes int) (*helloInfo, []byte, error) {
 	return info, rec.buf.Bytes(), nil
 }
 
-// 仅允许 TLS 1.3；注册与 Hub 为 gRPC，要求 ALPN 含 h2。
 func (h *helloInfo) check(serverName string, requireH2 bool) error {
 	if !strings.EqualFold(h.ServerName, serverName) {
 		return errSNIMismatch

@@ -13,7 +13,6 @@ const (
 	emergencySweepThreshold = 100000
 )
 
-// Limiter 是固定时间窗口限流器，同时支持进程内内存与跨副本 Redis 实现。
 type Limiter interface {
 	Allow(key string) (bool, time.Duration)
 	AllowN(key string, cost int) (bool, time.Duration)
@@ -54,7 +53,6 @@ func (m *Memory) Allow(key string) (bool, time.Duration) {
 	return m.AllowN(key, 1)
 }
 
-// 拒绝时不扣减配额并返回距窗口重置时长。
 func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
 	if cost <= 0 {
 		cost = 1
@@ -80,7 +78,6 @@ func (m *Memory) AllowN(key string, cost int) (bool, time.Duration) {
 	return true, 0
 }
 
-// 只读检查当前窗口是否耗尽（不计数），供失败计数类场景在请求前预检。
 func (m *Memory) Blocked(key string) (bool, time.Duration) {
 	now := m.clock.Now()
 	m.mu.Lock()
@@ -92,7 +89,6 @@ func (m *Memory) Blocked(key string) (bool, time.Duration) {
 	return true, w.start.Add(m.period).Sub(now)
 }
 
-// Reset 清除指定键的当前窗口计数（例如同一来源密码校验成功后清零失败计数）。
 func (m *Memory) Reset(key string) {
 	m.mu.Lock()
 	delete(m.windows, key)

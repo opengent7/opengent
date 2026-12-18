@@ -29,7 +29,7 @@ class _YAML12Loader(yaml.SafeLoader):
     pass
 
 
-# PyYAML implements YAML 1.1 booleans (on/off/yes/no -> bool); OpenAPI 3.1 uses YAML 1.2 (true/false only).
+# external: PyYAML implements YAML 1.1 booleans (on/off/yes/no -> bool); OpenAPI 3.1 uses YAML 1.2 (true/false only).
 _YAML12Loader.yaml_implicit_resolvers = {
     ch: [
         (tag, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$") if tag == "tag:yaml.org,2002:bool" else rx)
@@ -96,7 +96,6 @@ def enum_member_name(val: Any) -> str:
     return key
 
 
-# Resource namespace/method naming (shared with Go and TypeScript SDKs).
 def res_pascal(s: str) -> str:
     return "".join(w[:1].upper() + w[1:] for w in re.split(r"[-_]", s) if w)
 
@@ -300,7 +299,6 @@ class SchemaCompiler:
     def _register_model(self, name: str, schema: dict[str, Any], *, strict: bool = False) -> str:
         if name in self.models:
             return name
-        # Reserve slot early for recursive references.
         mdef = ModelDef(name=name, strict=strict)
         self.models[name] = mdef
 
@@ -464,11 +462,7 @@ def _toposort_models(models: dict[str, ModelDef]) -> list[ModelDef]:
     deps: dict[str, list[str]] = {}
     for name, m in models.items():
         if m.extra_type:
-            refs = [
-                tok
-                for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", m.extra_type)
-                if tok in models and tok != name
-            ]
+            refs = [tok for tok in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", m.extra_type) if tok in models and tok != name]
             if refs:
                 deps[name] = refs
     result: list[str] = []
@@ -574,7 +568,6 @@ def render_resources(spec: dict[str, Any], compiler: SchemaCompiler, ops: list[O
         op = op_info.op
         oid_cls = class_name(op_info.operation_id)
 
-        # Merge path-level and operation-level parameters (operation-level overrides same (in, name)).
         merged_params: list[dict[str, Any]] = []
         seen_params: dict[tuple[str, str], int] = {}
         for raw_p in [*(op_info.item.get("parameters") or []), *(op.get("parameters") or [])]:
@@ -586,7 +579,6 @@ def render_resources(spec: dict[str, Any], compiler: SchemaCompiler, ops: list[O
                 seen_params[key] = len(merged_params)
                 merged_params.append(p)
 
-        # Order path params by their appearance in the URL path template.
         path_order = re.findall(r"\{([^}]+)\}", op_info.path)
         path_params_by_name = {p["name"]: p for p in merged_params if p["in"] == "path"}
 
@@ -609,7 +601,6 @@ def render_resources(spec: dict[str, Any], compiler: SchemaCompiler, ops: list[O
         header_items: list[tuple[str, str]] = []
         cookie_items: list[tuple[str, str]] = []
 
-        # Request body parameter (comes before other required/optional kw params as needed).
         body_expr: str | None = None
         rb = op.get("requestBody")
         if isinstance(rb, dict):
@@ -655,7 +646,6 @@ def render_resources(spec: dict[str, Any], compiler: SchemaCompiler, ops: list[O
             elif loc == "cookie":
                 cookie_items.append((p["name"], attr))
 
-        # Determine 2xx success return type.
         ret_type = "None"
         ret_model_expr = "None"
         for code, raw_resp in sorted((op.get("responses") or {}).items()):

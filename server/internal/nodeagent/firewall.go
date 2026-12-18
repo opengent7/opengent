@@ -15,10 +15,8 @@ import (
 	"time"
 )
 
-// 维护宿主机 inet opengent 表：路由实例仅可与同网出站代理互通，禁主动访问宿主机，宿主机发起连接不受限。
 type HostFirewall struct {
-	Pool netip.Prefix
-	// 启动时发现的既有子网；改 --subnet-pool 后旧子网仍默认拒绝直至网络删除。
+	Pool         netip.Prefix
 	Pools        []netip.Prefix
 	Table        string
 	Run          func(ctx context.Context, script string) error
@@ -76,7 +74,6 @@ func (f *HostFirewall) Apply(ctx context.Context, pairs []Pair) error {
 	return nil
 }
 
-// 核验内核规则并在丢失时原子重放；实例启动路径必须在 Provider.Ensure 前调用。
 func (f *HostFirewall) Ensure(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,7 +83,6 @@ func (f *HostFirewall) Ensure(ctx context.Context) error {
 	return f.ensureHealthyLocked(ctx)
 }
 
-// 切回 host-firewall=off 时清理残留表，否则其默认拒绝会阻断 internal 网络中实例与出站代理通信。
 func (f *HostFirewall) Remove(ctx context.Context) error {
 	table, err := f.tableName()
 	if err != nil {
@@ -96,7 +92,6 @@ func (f *HostFirewall) Remove(ctx context.Context) error {
 	if run == nil {
 		run = runNft
 	}
-	// 先声明再删除：表不存在时 add 创建空表，delete 随即删除，整个事务总能成功。
 	if err := run(ctx, fmt.Sprintf("add table inet %s\ndelete table inet %s\n", table, table)); err != nil {
 		return err
 	}
@@ -147,7 +142,7 @@ func counterPairs(pairs []Pair) map[string]Pair {
 	return out
 }
 
-// 优先级 filter - 10 高于 Docker，防止放行规则覆盖丢弃；启 br_netfilter 时同桥流量也经 forward。
+// external: Priority filter - 10 runs before Docker rules; with br_netfilter enabled, same-bridge traffic also traverses forward.
 // forward 仅放行实例与代理互通，input 仅接受地址池对宿主机已建连接的回包。
 func RenderNftables(pool netip.Prefix, pairs []Pair) string {
 	return renderNftables(pool, pairs, "opengent")
@@ -172,7 +167,6 @@ func firewallPools(primary netip.Prefix, existing []netip.Prefix) ([]netip.Prefi
 	if len(pools) == 0 {
 		return nil, errors.New("at least one IPv4 firewall pool is required")
 	}
-	// 同起始地址大前缀在前，一次线性扫描合并重叠 CIDR，不依赖不同 nft 版本对匿名集合的合并行为。
 	slices.SortFunc(pools, func(a, b netip.Prefix) int {
 		if c := a.Addr().Compare(b.Addr()); c != 0 {
 			return c
@@ -199,7 +193,6 @@ func renderNftablesPools(pools []netip.Prefix, pairs []Pair, table string) strin
 	slices.Sort(elems)
 	elems = slices.Compact(elems)
 	var b strings.Builder
-	// 先声明空表再删除，确保表不存在时原子替换事务不报错。
 	fmt.Fprintf(&b, "table inet %[1]s\ndelete table inet %[1]s\ntable inet %[1]s {\n", table)
 	b.WriteString("\tset instance_proxy {\n\t\ttype ipv4_addr . ipv4_addr\n")
 	if len(elems) > 0 {
@@ -439,7 +432,7 @@ func (f *HostFirewall) blockedRawLocked(raw []byte) ([]blockLine, error) {
 			case current > previous:
 				delta = current - previous
 			case current < previous:
-				delta = current // 元素超时后重建，从新一代计数重新开始。
+				delta = current
 			default:
 				continue
 			}

@@ -40,7 +40,6 @@ func TestSocketInitCancellationInterruptsPendingIO(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// macOS 的 Unix socket 路径上限较短，不能使用较长的测试名作为目录名。
 			dir, err := os.MkdirTemp("/tmp", "og-init-test-")
 			if err != nil {
 				t.Fatal(err)

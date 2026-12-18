@@ -9,7 +9,8 @@ metadata:
   labels:
     {{- include "opengent-operator.labels" . | nindent 4 }}
 ---
-# 集群级权限：Operator 按需创建租户+项目命名空间；Secret 仅限 create/patch（不跨命名空间读取或列举）。
+# 集群级权限：Operator 按需创建租户+项目命名空间，因此无法收敛为命名空间级 Role。Secret 仅授予 create/patch（不能直接读取或列举），
+# 但集群级 pods create 可挂载任意命名空间的 Secret，实际等同可读；Operator 服务账号须按集群管理员级凭据保护。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

@@ -134,7 +134,6 @@ describe("TenantPersonalLoginCard", () => {
     expect(agyBox).toHaveAttribute("aria-disabled", "true");
     unmount();
 
-    // Historically enabled tenant can still turn personal login off while platform master switch is off.
     vi.restoreAllMocks();
     vi.spyOn(api.tenants, "get").mockResolvedValue(
       makeTenant({
@@ -201,7 +200,6 @@ describe("TenantPersonalLoginCard", () => {
 
     expect(await screen.findByTestId("tenant-personal-login-driver-antigravity")).toBeVisible();
     expect(screen.getByTestId("tenant-personal-login-driver-claudeAgent")).toBeVisible();
-    // Drivers outside platform_allowed_personal_login_drivers must not be offered.
     expect(screen.queryByTestId("tenant-personal-login-driver-cursor")).toBeNull();
     expect(screen.queryByTestId("platform-personal-login-disabled-banner")).toBeNull();
 

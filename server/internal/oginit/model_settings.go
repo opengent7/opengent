@@ -5,7 +5,6 @@ import (
 	"fmt"
 )
 
-// provider is accepted alongside instanceId for older T3 settings files.
 var modelSelectionFields = [...]string{
 	"defaultModelSelection",
 	"textGenerationModelSelection",
@@ -13,7 +12,7 @@ var modelSelectionFields = [...]string{
 	"reviewGuideModelSelection",
 }
 
-// Absent textGenerationModelSelection defaults to this in T3 (contracts settings.ts), so materialize before checking.
+// external: Upstream T3 defaults omitted textGenerationModelSelection to this value, so materialize before validation.
 const (
 	t3TextGenerationField             = "textGenerationModelSelection"
 	t3TextGenerationInstance          = "codex"
@@ -22,7 +21,6 @@ const (
 	t3EnableProviderUpdateChecksField = "enableProviderUpdateChecks"
 )
 
-// 平台实例默认默认拒绝出站且根文件系统只读，未显式设置时默认关闭 T3 启动期的远端模型清单与 npm view 更新检查。
 func applyPlatformSettingsDefaults(content []byte) ([]byte, error) {
 	var settings map[string]any
 	if err := json.Unmarshal(content, &settings); err != nil {
@@ -38,7 +36,6 @@ func applyPlatformSettingsDefaults(content []byte) ([]byte, error) {
 	return json.MarshalIndent(settings, "", "  ")
 }
 
-// Runs post-merge to preserve valid user choices; repairs only selections missing from a non-empty platform model list.
 func normalizeModelSelections(content []byte, modelLists map[string][]string) ([]byte, error) {
 	var settings map[string]any
 	if err := json.Unmarshal(content, &settings); err != nil {

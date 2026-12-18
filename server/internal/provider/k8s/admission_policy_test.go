@@ -176,7 +176,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 	apiSet := parsePolicyYAML(t, apiRaw)
 	staticSet := parsePolicyYAML(t, staticRaw)
 
-	// 1. Verify exact naming separation and parity between API manifest and KEP-5793 static manifest.
 	apiGuard, ok := apiSet.policies["opengent-instance-guardrails"]
 	if !ok {
 		t.Fatal("missing opengent-instance-guardrails in admission-policies.yaml")
@@ -207,7 +206,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 			}
 		}
 	}
-	// Static manifest must exclusively use the KEP-5793 reserved suffix .static.k8s.io; API manifest must NOT.
 	for name := range staticSet.policies {
 		if !strings.HasSuffix(name, ".static.k8s.io") {
 			t.Fatalf("static manifest policy %q must end with .static.k8s.io", name)
@@ -221,7 +219,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 
 	env := newAdmissionCELEnv(t)
 
-	// 2. Evaluate instance-guardrails matchConditions and allow/deny Pod matrix.
 	t.Run("instance-guardrails matches og-* by namespace name and ignores other namespaces", func(t *testing.T) {
 		pod := podFromRenderedInstance(t, false, "", nil)
 		for _, ns := range []string{"og-abc-def", "og-01m53qq6ecc85a2rp0000000aa-01m53qq6ecc85a2rp0000000bb"} {
@@ -371,7 +368,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 		}
 	})
 
-	// 3. Evaluate scope matrix: 3 OpenGent SAs × namespaces × CREATE/UPDATE/DELETE + label tampering prevention.
 	t.Run("scope policy allows legitimate operations and blocks escape or label tampering", func(t *testing.T) {
 		nsRes, err := RenderNamespace(tenant, project, NamespaceQuota{})
 		if err != nil {
@@ -383,7 +379,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 			"system:serviceaccount:opengent-system:opengent-platform",
 			"system:serviceaccount:opengent-system:opengent-tunnel",
 		}
-		// Non-OpenGent user does not match scope policy.
 		if matched, _, _ := evalPolicy(t, env, apiScope, map[string]any{
 			"object":    toCELObject(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "kube-system"}}),
 			"oldObject": celtypes.NullValue,
@@ -393,7 +388,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 		}
 
 		for _, sa := range sas {
-			// Allow CREATE rendered og-* namespace.
 			if matched, allowed, msg := evalPolicy(t, env, apiScope, map[string]any{
 				"object":    toCELObject(t, nsRes.Namespace),
 				"oldObject": celtypes.NullValue,
@@ -401,7 +395,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 			}); !matched || !allowed {
 				t.Fatalf("%s CREATE og-* namespace denied: %s", sa, msg)
 			}
-			// Allow idempotent UPDATE on og-* namespace.
 			if matched, allowed, msg := evalPolicy(t, env, apiScope, map[string]any{
 				"object":    toCELObject(t, nsRes.Namespace),
 				"oldObject": toCELObject(t, nsRes.Namespace),
@@ -409,7 +402,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 			}); !matched || !allowed {
 				t.Fatalf("%s idempotent UPDATE og-* namespace denied: %s", sa, msg)
 			}
-			// Allow og-registry and *-bootstrap secrets (CREATE + DELETE with object=null).
 			for _, secName := range []string{RegistrySecretName, "ins-01m53qq6ecc85a2rp0000000cc-bootstrap"} {
 				sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: secName, Namespace: ogNS}}
 				if _, allowed, msg := evalPolicy(t, env, apiScope, map[string]any{
@@ -427,7 +419,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 					t.Fatalf("%s DELETE %s with object=null denied: %s", sa, secName, msg)
 				}
 			}
-			// Allow opengent-system and opengent-builds resources.
 			for _, sysNS := range []string{SystemNamespace, BuildNamespace} {
 				cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "cfg", Namespace: sysNS}}
 				if _, allowed, msg := evalPolicy(t, env, apiScope, map[string]any{
@@ -439,7 +430,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 				}
 			}
 
-			// Deny: pod/secret in kube-system, arbitrary secret in og-*.
 			if _, allowed, _ := evalPolicy(t, env, apiScope, map[string]any{
 				"object":    toCELObject(t, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "evil", Namespace: "kube-system"}}),
 				"oldObject": celtypes.NullValue,
@@ -455,7 +445,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 				t.Fatalf("%s CREATE arbitrary secret in og-* must be denied", sa)
 			}
 
-			// Deny: CREATE og-* namespace with privileged PSA or missing labels.
 			badCreateNS := nsRes.Namespace.DeepCopy()
 			badCreateNS.Labels["pod-security.kubernetes.io/enforce"] = "privileged"
 			if _, allowed, _ := evalPolicy(t, env, apiScope, map[string]any{
@@ -466,7 +455,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 				t.Fatalf("%s CREATE og-* namespace with enforce=privileged must be denied", sa)
 			}
 
-			// Deny: UPDATE og-* namespace removing tenant-id OR downgrading PSA enforce to privileged OR tampering enforce-version.
 			tamperRemoveTenant := nsRes.Namespace.DeepCopy()
 			delete(tamperRemoveTenant.Labels, LabelTenant)
 			if _, allowed, _ := evalPolicy(t, env, apiScope, map[string]any{
@@ -499,7 +487,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 		}
 	})
 
-	// 4. Verify Helm chart rendered policies (builds on & off) compile, stay in sync, and never collide with API/static names.
 	t.Run("helm template admission policies parity and builds.enabled toggle", func(t *testing.T) {
 		helmBin, err := exec.LookPath("helm")
 		if err != nil {
@@ -539,7 +526,6 @@ func TestValidatingAdmissionPoliciesCELCompileEvaluateAndParity(t *testing.T) {
 			}
 		}
 
-		// With builds.enabled=false, Helm scope policy MUST deny writes in opengent-builds; with builds.enabled=true, allow them.
 		buildPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bld-1", Namespace: BuildNamespace}}
 		vars := map[string]any{
 			"object":    toCELObject(t, buildPod),

@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// 小于外层 8m 超时，为文件/密钥写入与启动 T3 留出余量。
 const applyTimeout = 5 * time.Minute
 
 type adapterSpec struct {

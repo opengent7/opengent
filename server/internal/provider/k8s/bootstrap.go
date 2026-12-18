@@ -22,8 +22,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// 引导令牌仅写入引导 Secret（先于 AgentInstance 写入），防止只读 CR 的集群用户抢先兑换。
-
 func ClientScheme() (*runtime.Scheme, error) {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
@@ -35,7 +33,6 @@ func ClientScheme() (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-// 按尝试序号受保护写入引导 Secret；若 CR 残留旧 spec.bootstrapEnv 先乐观锁清空，阻断滞后调和器回写旧凭据。
 func WriteBootstrapSecretForAttempt(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, env map[string]string) error {
 	return WriteBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, 0, env)
 }
@@ -127,8 +124,6 @@ func checkInstanceAttemptNotSuperseded(ctx context.Context, r client.Reader, nam
 	return nil
 }
 
-// 仅依赖 secrets [create,patch]（无 get）：首次严格 Create，已存在时以空 MergePatch 取实时 RV 与注解，
-// 核对实时 AgentInstance 与 guard 未被接管后再带 RV 乐观锁更新。
 func applyBootstrapSecretForAttemptWithOwner(
 	ctx context.Context,
 	c client.Client,
@@ -260,7 +255,6 @@ type NodeProvider interface {
 	Capabilities() provider.Capabilities
 }
 
-// 模式 B 集群在经隧道下发 Ensure 前先由控制面直写引导 Secret 并剥离 Env；其余目标透传。
 type APIBootstrap struct {
 	NodeProvider
 	Client func(ctx context.Context, tenantID, targetID string) (client.Client, error)

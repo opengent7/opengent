@@ -28,9 +28,7 @@ import (
 )
 
 const (
-	// 须与 Gateway maxRouteHealthCandidates 对齐。
-	maxRouteHealthBatchSize = 2000
-	// 单个分片 JSON 体积上限（1.5 MiB，低于 Gateway 2 MiB 解码上限，防超长模型名超限）。
+	maxRouteHealthBatchSize       = 2000
 	maxRouteHealthBatchBytes      = 1536 << 10
 	routeHealthBatchEnvelopeBytes = 512
 	resetCooldownPrepareTimeout   = 10 * time.Second
@@ -128,7 +126,6 @@ type GlobalRouteHealthView struct {
 
 const globalHealthConcurrencyLimit = 5
 
-// 筛选字段使用指针以区分"未提供"与"显式空白"，防止空白筛选误扩展为整组重置。
 type ResetRouteCooldownInput struct {
 	ExpectedRevisionID        *string
 	ExpectedGatewayInstanceID *string
@@ -452,8 +449,6 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 			mv.ProviderStatus = pr.Status
 		}
 
-		// SnapshotIndex 须始终使用发布快照下标 i，确保 drain 游标键与运行时 Candidate.key() 一一对应；
-		// 须在构造 Gateway 候选前完成全部停用判定，避免停用或无交集成员误命中/回退为 drain_active。
 		switch {
 		case !m.IsEnabled():
 			mv.DisabledReason = "member_disabled"
@@ -522,7 +517,6 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 				}
 				acctIdx := len(mv.Accounts)
 				mv.Accounts = append(mv.Accounts, acctView)
-				// 停用或无凭据账户仍查内存状态以便界面展示与清理残留冷却，但 Usable 置为 false 防止参与 drain 匹配或活跃汇总。
 				queryCands = append(queryCands, gateway.RouteHealthCandidateQuery{
 					SnapshotIndex:  i,
 					Priority:       m.Priority,
@@ -697,8 +691,6 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 	}
 }
 
-// healthSnapshotFetch unifies batched Gateway health reads into one typed result,
-// preventing callers from mixing partial candidates with an unreachable or mismatched replica.
 type healthSnapshotFetch struct {
 	Candidates        []gateway.RouteHealthCandidateResult
 	DrainActiveKey    string
@@ -751,7 +743,6 @@ func (s *ModelRouteGroupService) fetchHealthSnapshots(
 			return healthSnapshotFetch{}
 		}
 		if multiBatch {
-			// 多批次读取必须每批都返回非空且一致的 gateway_instance_id，防止滚动升级期间把旧版与新版或不同副本快照混拼。
 			if gwResp.GatewayInstanceID == "" {
 				slog.WarnContext(ctx, "multi-batch route group health response missing gateway_instance_id; refusing to splice unidentified replicas",
 					"tenant_id", tenantID, "revision_id", revisionID, "batch", i)
@@ -861,7 +852,6 @@ func isOutcomeUnknownGatewayErr(err error) bool {
 	if errors.Is(err, gateway.ErrRouteRevisionConflict) || errors.Is(err, gateway.ErrGatewayInstanceConflict) {
 		return false
 	}
-	// Gateway 明确返回 4xx 拒绝时在校验阶段即中止，未施加内存副作用；其余（超时、连接中断、5xx 等）视为结果不确定。
 	return !strings.Contains(err.Error(), "gateway status 4")
 }
 
@@ -916,7 +906,6 @@ func (s *ModelRouteGroupService) resetPrepareTimeout() time.Duration {
 	return resetCooldownPrepareTimeout
 }
 
-// 筛选条件须命中当前已发布版本的成员与账户，禁止借道清理未引用连接或其他租户的运行态。
 func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, in ResetRouteCooldownInput) (*ResetRouteCooldownView, error) {
 	sc, p, err := tenantAuth(ctx, authz.RouteGroupManage)
 	if err != nil {
@@ -982,8 +971,6 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 		return nil, fmt.Errorf("reset model route group cooldown: %w", err)
 	}
 
-	// 单连接会话级 advisory lock 串行化"预审事务 -> 无事务 Gateway 派发(FOR SHARE 护栏) -> 终态审计事务"：
-	// 两段短事务复用同物理连接避免 max_conns=1 自锁；固定终态审计 ULID 供断连后幂等补记。
 	prepareCtx, prepareCancel := context.WithTimeout(ctx, s.resetPrepareTimeout())
 	defer prepareCancel()
 
@@ -1151,7 +1138,6 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 			if !needDispatch {
 				return nil
 			}
-			// 预派发审计随事务 1 提交：库不可用或取消即回滚，绝不向 Gateway 施加副作用。
 			return s.audit.Record(prepareCtx, q, audit.Entry{
 				Action:       "resetModelRouteGroupCooldownDispatch",
 				ResourceType: "model_route_group",
@@ -1192,13 +1178,11 @@ func (s *ModelRouteGroupService) ResetCooldown(ctx context.Context, id string, i
 				})
 				cancel()
 				if aErr != nil {
-					// 持锁连接可能在 Gateway RPC 期间异常断开：留待锁连接关闭释放后按同一审计 ID 幂等补记一次终态审计。
 					deferredAudit = &entry
 				}
 				return mapped
 			}
 		} else {
-			// 零目标已发布组仍探测 Gateway 可达性，保证网关离线时一致返回 503。
 			pingResp, pingErr := s.healthClient.RouteGroupHealth(ctx, gateway.RouteHealthRequest{
 				TenantID:   sc.TenantID,
 				RevisionID: rev.ID,
@@ -1325,7 +1309,6 @@ func (s *ModelRouteGroupService) dispatchResetCooldown(
 			ResetDrain:                resetDrain && i == 0,
 		})
 		if err != nil {
-			// 首批已产生副作用后，后续批任何失败均归为 ErrGatewayReplicaMismatch（outcome_unknown=true，保留已清计数）。
 			if i > 0 {
 				return total, fmt.Errorf("%w: batch %d failed after batch 0 succeeded: %w",
 					gateway.ErrGatewayReplicaMismatch, i, err)

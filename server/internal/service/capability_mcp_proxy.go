@@ -139,7 +139,6 @@ func (s *CapabilityService) ListMcpServerRequests(ctx context.Context, mcpID str
 			if r.Scope != "project" || a.roles[r.ProjectID] != authz.ProjectAdmin {
 				return errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": "mcp_proxy.read_requests"})
 			}
-			// 项目管理员仅看本项目实例请求，防泄露其他项目的实例/用户 ID。
 			projectFilter = r.ProjectID
 		}
 		out, err = queryMcpProxyRequests(ctx, q, a.tenantID, r.ID, projectFilter, query)
@@ -188,7 +187,6 @@ func (s *CapabilityService) ListMcpProxyRequests(ctx context.Context, query MCPP
 func mcpProxyQueryAuditParams(query MCPProxyRequestQuery, projectID string) map[string]any {
 	params := map[string]any{}
 	if query.MCPServerID != "" {
-		// 仅记录通过 ULID 校验的资源 ID，避免把搜索框任意文本或误粘贴令牌写入只追加审计日志。
 		if ids.Valid(ids.MCPServer, query.MCPServerID) {
 			params["mcp_server_id"] = query.MCPServerID
 		} else {

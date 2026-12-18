@@ -6,7 +6,6 @@ import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 
-/** 与服务端 domain.SingleUpstreamAccountPlugin 一致：仅 New API/Sub2API 透传 previous_response_id（CLIProxyAPI 会转为 Chat）。 */
 export const SINGLE_ACCOUNT_PLUGINS: readonly string[] = ["new-api", "sub2api"];
 
 type SingleUpstreamAccountFieldProps = {

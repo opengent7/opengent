@@ -60,7 +60,6 @@ func TestRedisSharedAcrossReplicas(t *testing.T) {
 	if ok, retry := l2.Allow("ip:1"); ok || retry <= 0 {
 		t.Fatalf("replica 2 req 4 must be denied with positive retry: ok=%v retry=%v", ok, retry)
 	}
-	// Reset from replica 1 must clear window observed by replica 2.
 	l1.Reset("ip:1")
 	if blocked, _ := l2.Blocked("ip:1"); blocked {
 		t.Fatal("replica 2 must observe reset")

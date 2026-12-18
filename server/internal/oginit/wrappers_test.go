@@ -82,8 +82,6 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 		})
 	}
 
-	// Channel C override resolution: ~/.opengent/cli/<key>/current/opengent-entry takes precedence,
-	// while R8 login guard still blocks sign-in subcommands.
 	overrideCases := []struct {
 		wrapper string
 		key     string
@@ -118,7 +116,6 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 				t.Fatalf("unexpected override output for %s: %q", tc.wrapper, string(out))
 			}
 
-			// R8 must still block login even when override is active.
 			blocked := exec.CommandContext(t.Context(), "sh", filepath.Join(binDir, tc.wrapper), "login")
 			blocked.Env = append(os.Environ(), "HOME="+home)
 			bout, berr := blocked.CombinedOutput()
@@ -181,7 +178,6 @@ func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Zero-CLI base variant manifest (D-143) must also round-trip cleanly.
 	baseOut := filepath.Join(dir, "runtime-base.json")
 	baseCmd := exec.CommandContext(t.Context(), "python3", script,
 		"v0.2.0", "0.1.15", "", "trusted_issuer,ide:code-server,managed_policy",
@@ -248,15 +244,12 @@ func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		// 1. Default R8 baseline (unset): must block login.
 		if out, err := runWrapper(tc.script, "", tc.args...); err == nil {
 			t.Fatalf("%s %v: expected default R8 block, got success: %s", tc.script, tc.args, out)
 		}
-		// 2. Different driver allowed: must STILL block login (strict per-driver isolation).
 		if out, err := runWrapper(tc.script, tc.otherDrv, tc.args...); err == nil {
 			t.Fatalf("%s %v: expected block when only %s allowed, got success: %s", tc.script, tc.args, tc.otherDrv, out)
 		}
-		// 3. Matching driver allowed (in CSV list): must pass through to entry binary.
 		out, err := runWrapper(tc.script, tc.otherDrv+","+tc.driver, tc.args...)
 		if err != nil {
 			t.Fatalf("%s %v: expected pass-through when %s allowed, got err=%v out=%s", tc.script, tc.args, tc.driver, err, out)
@@ -267,7 +260,6 @@ func TestRuntimeWrappersD129PersonalLoginSwitch(t *testing.T) {
 		}
 	}
 
-	// qwen (acpRegistry) NEVER allows personal login regardless of OPENGENT_PERSONAL_LOGIN_DRIVERS.
 	if out, err := runWrapper("qwen", "acpRegistry,qwen-code,claudeAgent,antigravity", "login"); err == nil {
 		t.Fatalf("qwen login must never be allowed under D-129, got success: %s", out)
 	}
@@ -316,7 +308,6 @@ func execErrorExitCode(err error, target **exec.ExitError) bool {
 	return false
 }
 
-// TestRuntimeDockerfileModularCLIContract 保障 runtime/Dockerfile 的 COPY --link 拆层顺序与 domain.SelectableRuntimeCLIs 及 cli_order 标签严格一致（D-143）。
 func TestRuntimeDockerfileModularCLIContract(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repoRootFromOGInit(t), "runtime", "Dockerfile"))
 	if err != nil {

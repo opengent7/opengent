@@ -31,7 +31,7 @@ def _client(who: str, tenant: str | None) -> Client:
     key = f"{who}:{tenant}"
     if key not in _clients:
         c = Client(tenant=tenant, api_key=None)
-        c.set_tokens(Tokens(""))  # 不使用环境变量中的 API Key，以用户身份登录
+        c.set_tokens(Tokens(""))
         c.login(state[f"{who}_email"], state[f"{who}_password"])
         _clients[key] = c
     return _clients[key]

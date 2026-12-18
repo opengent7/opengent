@@ -20,8 +20,6 @@ const (
 	HeaderBoth          = "both"
 )
 
-// auth_header override applies to third-party Anthropic and Gemini upstreams (official Anthropic always x-api-key;
-// Gemini defaults to x-goog-api-key; Chat/Responses default to Bearer except Azure api-key / x-goog-api-key).
 func setAuth(h http.Header, up modelgateway.Upstream) error {
 	key := up.Credential.Value
 	if key == "" {

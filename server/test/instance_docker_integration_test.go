@@ -207,7 +207,6 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		return err == nil && current.Container.State.Running && current.Container.State.StartedAt != startedAt &&
 			lp.hub.Connected(nodeID) && auditCount(t, "restartInstance", id, "success") == 1
 	})
-	// Wait for the control-plane operation so the next user action does not race post-start Runtime setup.
 	lp.waitState(t, id, "running")
 
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":stop", nil, bearer(w.memberA), h), http.StatusAccepted, "")
@@ -246,10 +245,8 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	}
 }
 
-// 与默认池（10.213.0.0/16）隔离，避免宿主机其他节点的防火墙丢弃访问测试进程的流量。
 var reachableSubnetPool = netip.MustParsePrefix("10.218.0.0/16")
 
-// Linux 走 Docker 默认网桥宿主机地址；macOS（Docker Desktop/OrbStack）运行在 VM 中，容器须经 host.docker.internal 访问宿主机。
 func reachableFromContainers(t *testing.T) (listen, public string) {
 	t.Helper()
 	host := "host.docker.internal"
@@ -265,7 +262,6 @@ func reachableFromContainers(t *testing.T) (listen, public string) {
 	return fmt.Sprintf("0.0.0.0:%d", port), net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-// 容器发布端口在 Docker 默认网桥网关上对宿主机与容器均可达（含 macOS）。
 func dockerBridgeGateway(t *testing.T) string {
 	t.Helper()
 	out, err := exec.Command("docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}").Output()

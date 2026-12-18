@@ -47,8 +47,6 @@ export function urlDestinationKey(raw: string, allowPendingVersionPrefix = false
   try {
     const u = new URL(trimmed);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    // Strip trailing version segments so sibling paths share a key while distinct plan prefixes (/api/coding vs /api) wipe draft keys.
-    // Allow partial version prefixes (/v, /v1b…) while typing; strict reconciliation runs on blur and before actions.
     const versionRe = allowPendingVersionPrefix
       ? /\/v(?:\d+(?:b(?:e(?:t(?:a)?)?)?)?)?$/i
       : /\/v\d+(?:beta)?$/i;
@@ -110,7 +108,6 @@ export function configuredProtocolsForUrls(urls: DraftUrls): Protocol[] {
   return out;
 }
 
-// Official Gemini without custom URLs resolves native Gemini and OpenAI Chat.
 export function effectiveConfiguredProtocols(
   urls: DraftUrls,
   upstreamProvider?: GatewayPreset["upstream_provider"],
@@ -128,7 +125,6 @@ export function protocolUrlFromDraft(urls: DraftUrls, proto: Protocol): string {
   return urls.anthropic.trim();
 }
 
-// Match Gateway fetchTransientModels fallback order so discovered models keep their actual fetch protocol.
 export function effectiveFetchProtocol(
   preferred: Protocol,
   urls: DraftUrls,
@@ -314,7 +310,7 @@ const NUMERIC_SHORTHAND_HOST_RE = /^(?:\d+|0x[0-9a-f]+)(?:\.(?:\d+|0x[0-9a-f]+))
 
 function extractRawHost(trimmed: string): string | null {
   if (/[\t\r\n]/.test(trimmed)) return null;
-  // WHATWG URL treats "\" as an authority terminator for http/https just like "/", "?", and "#".
+  // external: WHATWG URL treats "\" as an authority terminator for http/https just like "/", "?", and "#".
   const m = /^https?:\/\/([^/?#\\]+)/i.exec(trimmed);
   if (!m?.[1]) return null;
   let authority = m[1];
@@ -336,12 +332,9 @@ function isCompleteSyncHostname(rawHost: string, u: URL): boolean {
   }
   if (host.startsWith("[")) return true;
   if (DOTTED_QUAD_IPV4_RE.test(host) || NUMERIC_SHORTHAND_HOST_RE.test(raw)) {
-    // Whenever URL() parses the authority as IPv4 (including hex/percent-encoded/numeric shorthand like
-    // "https://192", "https://192.0x", or "https://192.0.%32"), require verbatim 4-octet dotted-quad input.
+    // external: WHATWG URL() parses numeric, hex, and percent-encoded shorthand hosts as IPv4 addresses.
     return DOTTED_QUAD_IPV4_RE.test(raw) && raw === host;
   }
-  // Reject bare single-label typing prefixes like "https://a" (no dot, no explicit port, not localhost/IPv6)
-  // so blurring or cascading mid-backspace never rewrites siblings or corrupts syncBaseline.
   return raw.includes(".") || raw === "localhost" || u.port !== "";
 }
 
@@ -391,7 +384,6 @@ function rewriteDependentUrl(
   if (!sib) return siblingRaw;
   const tail = `${sib.search}${sib.hash}`;
 
-  // 1. Sibling matched the old Base URL exactly (e.g. responses === chat, or Azure/Bedrock same URL).
   if (sib.exact === oldBase.exact) {
     if (
       !isRootPreferredEndpoint(baseApi) &&
@@ -403,7 +395,6 @@ function rewriteDependentUrl(
     return `${newBase.exact}${tail}`;
   }
 
-  // 2. Sibling is a sub-path under oldBase.exact (e.g. models = <oldBase>/models, or chat = <oldAnthropic>/v1).
   if (sib.exact.startsWith(`${oldBase.exact}/`)) {
     const rest = sib.exact.slice(oldBase.exact.length);
     const prefix =
@@ -413,7 +404,6 @@ function rewriteDependentUrl(
     return `${prefix}${rest}${tail}`;
   }
 
-  // 3. Sibling matched oldBase.root or is a sub-path under oldBase.root (e.g. anthropic = https://a.com or /anthropic, gemini = /v1beta).
   if (sib.exact === oldBase.root) {
     return `${newBase.root}${tail}`;
   }
@@ -422,7 +412,6 @@ function rewriteDependentUrl(
     return `${newBase.root}${rest}${tail}`;
   }
 
-  // 4. Same origin as oldBase with a different top-level path (e.g. DashScope /compatible-mode/v1 vs /apps/anthropic).
   if (sib.origin === oldBase.origin) {
     let addedPrefix = "";
     if (
@@ -441,7 +430,6 @@ function rewriteDependentUrl(
     return `${newBase.origin}${addedPrefix}${sib.cleanPath}${tail}`;
   }
 
-  // 5. Sibling had a different origin (e.g. stale endpoint left from an earlier edit).
   if (newBase.root !== oldBase.root) {
     const hasNewRootPrefix =
       newBase.rootPath !== "" &&
@@ -464,8 +452,6 @@ export function cascadeUrlsFromBaseChange(
   }
   const newBase = parseHttpUrl(nextVal);
   if (!newBase) {
-    // Base URL cleared or incomplete mid-edit (e.g. char-by-char backspace to "https://" or ""):
-    // restore sibling URLs from syncBaseline so intermediate partial hostnames like "https://a" never stick.
     return { ...syncBaseline, [baseApi]: nextVal };
   }
   const nextUrls: DraftUrls = { ...currentUrls, [baseApi]: nextVal };
@@ -491,8 +477,6 @@ export function transitionProtocolUrl(
         ...state.urls,
         [proto]: val,
       };
-  // Preserve enterprise cloud upstream_provider (bedrock/vertex/azure) when editing custom/placeholder endpoints
-  // (e.g. replacing Azure's https://my-resource.openai.azure.com); clear official providers so removing URLs never falls back.
   const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)
     ? state.upstreamProvider
     : undefined;
@@ -530,7 +514,6 @@ export function transitionModelsUrl(
     state.urls.anthropic.trim() ||
     state.urls.gemini.trim(),
   );
-  // Keep cloud upstream_provider always, and keep official upstream_provider when inference endpoints remain default.
   const nextUpstreamProvider = isCloudUpstreamProvider(state.upstreamProvider)
     ? state.upstreamProvider
     : hasInferenceUrl
@@ -795,8 +778,6 @@ export function transitionBlurReconcile(state: ProviderDraftState): {
   };
 }
 
-// D-150: 与后端 domain.CredentialDestinationKey / CatalogDestinationKey 保持一致，
-// 用于在编辑态即时提示跨目标改址需要重新提供凭据或临时探测 Key。
 export function strictDestinationKey(raw: string, isCatalog = false): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;

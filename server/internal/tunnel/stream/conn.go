@@ -14,12 +14,10 @@ import (
 )
 
 const (
-	MaxChunk = 32 * 1024
-	// Close 等待发送锁的上限，超时直接中止流防流控死锁。
+	MaxChunk   = 32 * 1024
 	finTimeout = time.Second
 )
 
-// 发送 fin 后留给对端读完余量数据的宽限时间（默认 2s，测试可通过 SetDrainGraceForTest 缩短）。
 var drainGraceNanos atomic.Int64
 
 func init() {
@@ -30,30 +28,25 @@ func currentDrainGrace() time.Duration {
 	return time.Duration(drainGraceNanos.Load())
 }
 
-// SetDrainGraceForTest overrides the FIN drain grace duration in a race-free way and returns a restore function.
 func SetDrainGraceForTest(d time.Duration) func() {
 	prev := drainGraceNanos.Swap(int64(d))
 	return func() { drainGraceNanos.Store(prev) }
 }
 
 type FrameStream interface {
-	// 须串行调用，以取消底层流解除阻塞。
 	Send(*tunnelv1.DataFrame) error
 	Recv() (*tunnelv1.DataFrame, error)
-	// 底层 RPC 生命周期，非单次读写超时。
 	Context() context.Context
 }
 
-// 将 OpenData 流适配为 net.Conn：Read 仅单协程调用，Write 可并发串行发送；Close 有界返回。
-// 读写超时是终结性的，触发即中止底层流，后续读写返回 os.ErrDeadlineExceeded。
 type Conn struct {
-	id     string
-	stream FrameStream
-	// 中止底层流（客户端 cancel ctx / 服务端退出 handler），须幂等。
+	id        string
+	stream    FrameStream
 	abort     func()
 	halfClose func()
 
-	sendSem  chan struct{} // 一格信号量串行化 Send（gRPC 流禁止并发 Send）
+	// external: gRPC streams forbid concurrent Send calls.
+	sendSem  chan struct{}
 	closed   chan struct{}
 	once     sync.Once
 	deadline atomic.Bool
@@ -131,7 +124,6 @@ func (c *Conn) Read(p []byte) (int, error) {
 		default:
 			c.buf = f.GetData()
 			if f.GetFin() {
-				// 先交付本帧数据，下一次 Read 返回 EOF。
 				c.rerr = io.EOF
 			}
 		}
@@ -176,9 +168,8 @@ func (c *Conn) Close() error {
 		grace := currentDrainGrace()
 		select {
 		case c.sendSem <- struct{}{}:
-			// 给慢接收端独立预算恢复 FIN 发送（前序数据可能耗尽流控窗口）。
 			timer.Reset(grace)
-			// FIN 也可能被流控阻塞；须先让 Close 返回，gRPC 才会结束服务端流并解除 Send 阻塞。
+			// external: gRPC stream Send can block on flow control until the server handler returns from Close.
 			sent := make(chan bool, 1)
 			go func() {
 				defer func() { <-c.sendSem }()

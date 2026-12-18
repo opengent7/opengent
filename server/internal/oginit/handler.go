@@ -22,7 +22,6 @@ import (
 )
 
 type Runtime interface {
-	// prelaunch 在每次启动（含崩溃重启）前重写，防止成员修改被 T3 读到。
 	Start(env map[string]string, prelaunch []File) error
 	Stop()
 	Status() Status
@@ -59,9 +58,8 @@ type Server struct {
 	ManagedPolicyPath     string
 	ManagedPolicyLinkPath string
 
-	applyMu        sync.Mutex
-	latestRevision int64
-	// 去版本号的已应用计划摘要（applyMu 保护），防止每 15m 周期补偿同步重复触发 T3 重建会话。
+	applyMu              sync.Mutex
+	latestRevision       int64
 	appliedPlan          string
 	drain                DrainTracker
 	baselineMu           sync.Mutex
@@ -88,7 +86,6 @@ func (s *Server) setWarmState(digest string, restarts int, runOpID string, remov
 	s.warmMu.Unlock()
 }
 
-// clearWarmDigest 仅清除热复用摘要，保留同 RunOpID 审计回执供冷回退与重试续传。
 func (s *Server) clearWarmDigest() {
 	s.warmMu.Lock()
 	s.lastWarmDigest = ""
@@ -139,7 +136,6 @@ func (s *Server) setPersonalLoginDrivers(drivers []string) {
 	s.policyMu.Unlock()
 }
 
-// PersonalLoginDrivers 返回已生效的 D-129 个人订阅登录白名单与是否已由控制面下发过策略。
 func (s *Server) PersonalLoginDrivers() ([]string, bool) {
 	s.policyMu.Lock()
 	defer s.policyMu.Unlock()
@@ -180,7 +176,6 @@ func (s *Server) ServeContext(ctx context.Context, lis net.Listener) error {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			// 瞬时 Accept 错误（如 EMFILE/ENFILE/ECONNABORTED）退避重试，避免 PID 1 退出导致容器崩盘。
 			if tempDelay == 0 {
 				tempDelay = 5 * time.Millisecond
 			} else {
@@ -206,14 +201,13 @@ func (s *Server) ServeContext(ctx context.Context, lis net.Listener) error {
 func (s *Server) handle(parentCtx context.Context, conn net.Conn) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Minute))
-	// 授权依据是内核提供的对端 uid：套接字文件本身对所有人可连接（og-init 没有 CAP_CHOWN，无法改属组）。
+	// external: og-init lacks CAP_CHOWN on /run tmpfs; authorization relies on kernel SO_PEERCRED peer uid.
 	uid, err := s.PeerUID(conn)
 	if err != nil || uid != s.AllowedUID {
 		s.Logger.Warn("rejected init.sock connection", "peer_uid", uid, "error", err)
 		_ = json.NewEncoder(conn).Encode(Response{Error: "forbidden"})
 		return
 	}
-	// 解包请求的请求行之后紧跟数据流：后续读取必须继续使用同一个缓冲读取器。
 	br := bufio.NewReader(conn)
 	line, err := br.ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) {
@@ -229,7 +223,6 @@ func (s *Server) handle(parentCtx context.Context, conn net.Conn) {
 	}
 	switch req.Op {
 	case OpPackVolumes, OpUnpackVolumes:
-		// 解除 10m 连接期限，大快照流由调用方超时控制。
 		_ = conn.SetDeadline(time.Time{})
 		s.handleStream(parentCtx, conn, br, req.Op, req.Format)
 		return
@@ -257,7 +250,6 @@ func readLongLine(br *bufio.Reader, first []byte) ([]byte, error) {
 	}
 }
 
-// 打包/解包前 T3 必须已停止（确保 WAL 已合并、无并发写入），明文仅经分帧流走 init.sock。
 func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Reader, op string, format int) {
 	respond := func(err error) {
 		if err != nil {
@@ -286,7 +278,6 @@ func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Read
 	fr := &FrameReader{R: br}
 	err := s.Agent.UnpackVolumes(ctx, fr, format)
 	if err == nil {
-		// 子命令已读完归档；确认流以结束帧收尾（被截断的流不能当作成功）。
 		if _, rerr := io.Copy(io.Discard, fr); rerr != nil {
 			err = rerr
 		}
@@ -294,7 +285,6 @@ func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Read
 	respond(err)
 }
 
-// 返回的错误信息不得包含密钥或凭据。
 func (s *Server) Handle(ctx context.Context, req Request) Response {
 	fail := func(err error) Response {
 		s.Logger.Warn("init.sock request failed", "op", req.Op, "error", err)
@@ -328,7 +318,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateSecrets(req.Secrets); err != nil {
 			return fail(err)
 		}
-		// Runtime 侧使用宽松规范化：向前兼容未来控制面新增驱动，始终丢弃未知项与 acpRegistry（D-131 H2）。
 		personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		if len(req.ManagedPolicy) > 0 {
 			if err := ValidateManagedPolicy(req.ManagedPolicy); err != nil {
@@ -338,10 +327,8 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				return fail(errors.New("managed policy is not available on this runtime"))
 			}
 		} else if s.managedPolicyAvailable() {
-			// 本 Runtime 具备只读 ManagedPolicy 能力时拒绝无策略启动，防止瞬时故障或降级请求静默放开策略（D-131 R2）。
 			return fail(errors.New("managed policy is required on this runtime"))
 		}
-		// 在改动任何状态前先解析启动轮次 ID，熵源不可用时 fail closed 保留既有状态。
 		runOpID, err := ResolveRunOpID(req.RunOpID)
 		if err != nil {
 			return fail(err)
@@ -421,7 +408,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return response
 		}
 		timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
-		// 适配器安装失败不阻止 T3 启动；协议、配置与执行错误仍阻止实例就绪。
 		capSyncStart := time.Now()
 		report, syncErr := s.syncCapabilities(ctx, req.Capabilities)
 		timings.CapSyncMS = MSPtr(time.Since(capSyncStart))
@@ -461,7 +447,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 		s.drain.ResetForRun(runOpID)
 		s.setCapabilityBaseline(req.CapabilityBaseline)
-		// T3 刚（重新）启动，已经加载了这份计划；部分失败的计划在重试成功后仍需通知。
 		s.appliedPlan = ""
 		if applyErr == nil {
 			s.appliedPlan = planDigest(req.Capabilities)
@@ -491,7 +476,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.clearWarmDigest()
 		report, err := s.syncCapabilities(ctx, req.Capabilities)
-		// 相同计划也会清理同步间隙新增的个人条目，已加载的会话必须重新读取配置。
 		if len(report.Removed) > 0 {
 			s.appliedPlan = ""
 		}
@@ -511,7 +495,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
 		s.clearWarmDigest()
-		// T3 监听 settings.json 变更并自动重建 Provider，无需重载信号或重启。
 		if err := s.Agent.WriteFiles(ctx, req.Files); err != nil {
 			return fail(err)
 		}
@@ -521,7 +504,6 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.Logger.Info("model settings updated")
 		return Response{OK: true}
 	case OpSyncPersonalLogin:
-		// 平台或租户收紧 D-129 白名单时立即更新 og-init 内存白名单并清理已撤销驱动的磁盘凭据（D-131 B1）。
 		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
@@ -711,8 +693,6 @@ func (s *Server) managedPolicyAvailable() bool {
 	return managedPolicyReady(s.ManagedPolicyPath, s.ManagedPolicyLinkPath)
 }
 
-// 有残留订阅凭据时先停 T3 防写回，删除失败保持停机；无残留则空操作。
-// 即使部分删除失败也返回已删除的脱敏路径，确保控制面不漏记审计。
 func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []string) ([]string, error) {
 	found, err := s.Agent.ScrubSubscriptions(ctx, true, allowDrivers)
 	if err != nil {
@@ -733,7 +713,6 @@ func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []st
 	return removed, nil
 }
 
-// 须持 applyMu：返回 true 表示已有更新版本不得再改状态；同版本允许重试，0 仅在未收过版本时兼容。
 func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
 	var meta struct {
 		Revision int64 `json:"revision"`
@@ -752,7 +731,6 @@ func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
 	return false
 }
 
-// 须持 applyMu：计划摘要未变或未执行不通知；部分失败/通知失败不记摘要以便重试后再通知。
 func (s *Server) reloadAfterSync(ctx context.Context, plan json.RawMessage, syncErr error) string {
 	var applyErr *CapabilityApplyError
 	if syncErr != nil && !errors.As(syncErr, &applyErr) {
@@ -809,7 +787,6 @@ func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) (Ca
 	return report, nil
 }
 
-// 约定 start_runtime 最后一个文件为环境 ID 文件，每次启动 T3 前重写。
 func prelaunchFiles(files []File) []File {
 	for i := len(files) - 1; i >= 0; i-- {
 		if path.Clean(files[i].Path) == EnvironmentIDFilePath && !files[i].Delete && !files[i].MergeJSON {
@@ -819,7 +796,6 @@ func prelaunchFiles(files []File) []File {
 	return nil
 }
 
-// 计算启动配置确定性摘要（仅驻留内存，绝不记录日志；排除每次操作变化的 RunOpID、CapabilityBaseline 随机盐与 Capability Revision）。
 func warmStartDigest(req Request, personalLoginDrivers []string) string {
 	h := sha256.New()
 	writeStr := func(v string) {

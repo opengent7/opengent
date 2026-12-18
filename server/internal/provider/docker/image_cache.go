@@ -64,7 +64,6 @@ func SelectImagesToPrune(images []CachedImage, now time.Time, policy ImageCacheP
 	return out
 }
 
-// 重启后未记录的镜像按启动时间起算，保守避免误删。
 type imageUse struct {
 	mu      sync.Mutex
 	started time.Time

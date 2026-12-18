@@ -74,7 +74,6 @@ func startClosableFakeForward(t *testing.T, np *nodePlatform) (string, func()) {
 		MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: np.built.CA.Pool(),
 		NextProtos: []string{runtimeagent.PreviewALPN, "http/1.1"},
 	}
-	// net/http 默认关闭非 HTTP ALPN 连接，需接管并复用该连接提供 HTTP/1.1。
 	srv.Config.TLSNextProto = map[string]func(*http.Server, *tls.Conn, http.Handler){
 		runtimeagent.PreviewALPN: func(_ *http.Server, c *tls.Conn, h http.Handler) {
 			_ = (&http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}).Serve(&oneConnListener{conn: c})

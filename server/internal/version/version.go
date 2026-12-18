@@ -15,7 +15,6 @@ func Image(component string) string {
 	return ImageNamespace + "/" + component + ":" + tag
 }
 
-// main 构建生成 0.0.0-g<commit>（g 前缀防纯数字提交号前导零违反 SemVer）；须与 CI 打包规则一致。
 func ChartVersion(v string) string {
 	switch {
 	case v == "" || v == "dev":

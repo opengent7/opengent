@@ -67,7 +67,6 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[*session]struct{}
 	pending  map[string]*pendingOpen
-	// 同一时刻仅允许一个在途续期请求。
 	renewing *session
 	rejects  map[string]int
 }
@@ -76,15 +75,15 @@ type session struct {
 	id         string
 	replica    string
 	maxStreams int
-	active     int  // 受 Server.mu 保护
-	draining   bool // 受 Server.mu 保护
+	active     int
+	draining   bool
 	send       chan *relayv1.RelayMessage
 	done       chan struct{}
 }
 
 type pendingOpen struct {
 	sess  *session
-	ready chan openResult // 容量 1：OpenData 领取后发送结果不会阻塞
+	ready chan openResult
 }
 
 type openResult struct {
@@ -116,7 +115,6 @@ func (s *Server) GRPCServerOptions() []grpc.ServerOption {
 		grpc.Creds(credentials.NewTLS(ConnectorTLSConfig(s.cfg.Certs, s.cfg.Certs.ca))),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 20 * time.Second, PermitWithoutStream: true}),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: time.Minute, Timeout: 20 * time.Second}),
-		// 与连接器窗口一致（流 1 MiB、连接 16 MiB），减轻 T3 与快照队头阻塞。
 		grpc.InitialWindowSize(1 << 20),
 		grpc.InitialConnWindowSize(16 << 20),
 	}
@@ -148,7 +146,6 @@ func (s *Server) Run(ctx context.Context) {
 	}
 }
 
-// 二次核验对端为连接器，防配置改动漏检。
 func connectorPeer(ctx context.Context) error {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
@@ -304,7 +301,6 @@ func (s *Server) OpenData(ds grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnel
 		p.ready <- openResult{err: fmt.Errorf("connector rejected the stream: %s", e)}
 		return nil
 	}
-	// 让处理函数返回即可结束 gRPC 服务端流，解除阻塞中的 Send/Recv。
 	done := make(chan struct{})
 	p.ready <- openResult{conn: stream.NewConn(first.GetStreamId(), ds, func() { close(done) }, nil)}
 	select {
@@ -343,7 +339,6 @@ func (s *Server) Serve(ctx context.Context, svc relayv1.Service, ln net.Listener
 	}
 }
 
-// 任一步失败直接关闭连接，不重试不排队（由实例侧退避重连）。
 func (s *Server) handle(ctx context.Context, svc relayv1.Service, c net.Conn) {
 	defer func() { _ = c.Close() }()
 	label := serviceLabel(svc)
@@ -425,7 +420,6 @@ func (s *Server) open(ctx context.Context, svc relayv1.Service, client string) (
 	case <-ctx.Done():
 	}
 	if !s.forget(id) {
-		// OpenData 已领取，必须收完结果避免遗弃已建流；若此时已进入停机则关闭连接并不记 forwarded。
 		r := <-p.ready
 		if ctx.Err() != nil {
 			if r.conn != nil {
@@ -472,7 +466,6 @@ func (s *Server) forget(id string) bool {
 	return false
 }
 
-// 须持有 s.mu。
 func (s *Server) pickLocked() *session {
 	var best *session
 	for sess := range s.sessions {

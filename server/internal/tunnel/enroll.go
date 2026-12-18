@@ -25,14 +25,12 @@ import (
 var ErrInvalidToken = errors.New("invalid registration token")
 
 type TokenRedeemer interface {
-	// 须原子消费令牌，防同一凭据注册多节点。
 	Redeem(ctx context.Context, token string, node *tunnelv1.NodeInfo) (nodeID, targetID string, err error)
 }
 
 const InstanceTokenPrefix = "ogi_"
 
 type InstanceRedeemer interface {
-	// 令牌消费、签发与序列号登记须在同一事务。
 	RedeemInstance(ctx context.Context, token string, sign func(instanceID string) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
 }
 
@@ -45,9 +43,7 @@ type EnrollmentServer struct {
 	Logger    *slog.Logger
 }
 
-// 令牌无效一律返回 PermissionDenied，不区分原因。
 func (s *EnrollmentServer) Register(ctx context.Context, req *tunnelv1.RegisterRequest) (*tunnelv1.RegisterResponse, error) {
-	// 先校验 CSR，避免无效请求消耗一次性令牌。
 	csr, err := x509.ParseCertificateRequest(req.GetCsrDer())
 	if err != nil || csr.CheckSignature() != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid CSR")
@@ -74,7 +70,6 @@ func (s *EnrollmentServer) Register(ctx context.Context, req *tunnelv1.RegisterR
 	}, nil
 }
 
-// RegisterResponse.node_id 复用为实例 ID。
 func (s *EnrollmentServer) registerInstance(ctx context.Context, req *tunnelv1.RegisterRequest) (*tunnelv1.RegisterResponse, error) {
 	if s.Instances == nil {
 		return nil, status.Error(codes.PermissionDenied, "invalid registration token")
@@ -119,7 +114,6 @@ func CertificateFingerprint(cert *x509.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// 要求服务端证书链含指纹为 caFingerprint 的证书且链由其签发（用于无公共 CA 且未下发平台 CA 时）。
 func PinnedTLSConfig(serverName, caFingerprint string) *tls.Config {
 	want := strings.ToLower(strings.ReplaceAll(caFingerprint, ":", ""))
 	return &tls.Config{
@@ -166,7 +160,7 @@ func Enroll(ctx context.Context, address, serverName, caFingerprint, token strin
 		return nil, err
 	}
 	opts = append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(PinnedTLSConfig(serverName, caFingerprint)))}, opts...)
-	// 显式 passthrough 保留原始主机名交给自定义拨号器（出站代理）：否则 gRPC 预解析后在集群 DNS 引流下
+	// external: Explicit passthrough keeps the raw hostname for the custom proxy dialer instead of letting gRPC pre-resolve DNS.
 	// 代理会收到自身 ClusterIP 而非平台主机名并拒绝连接。
 	target := address
 	if !strings.Contains(address, ":///") {

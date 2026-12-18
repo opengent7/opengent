@@ -60,7 +60,6 @@ export function useProviderAdvancedSettings({
   const [notifyEmail, setNotifyEmail] = useState(
     duplicateFrom?.notifyEmail ?? initial?.notify_email ?? false,
   );
-  // 初始化后的快照：用于判断高级设置是否存在未保存修改。
   const [baseline] = useState(() => ({
     authHeader,
     allowedProjectIds: [...allowedProjectIds].sort().join("\n"),

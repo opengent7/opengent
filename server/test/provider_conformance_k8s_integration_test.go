@@ -41,7 +41,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// Operator 在集群外测试进程中运行，因此须为实例命名空间额外放行 Runtime Agent 端口入站。
 type k8sHarness struct {
 	p           lifecycle.Provider
 	kube        kubernetes.Interface
@@ -98,7 +97,6 @@ func (h *k8sHarness) Observe(ctx context.Context, inst provider.Instance) (provi
 		return o, err
 	}
 	if pod, err := h.kube.CoreV1().Pods(ns).Get(ctx, name+"-0", metav1.GetOptions{}); err == nil {
-		// 无论持久还是临时实例（裸 Pod 无 StatefulSet/PVC），只要 Pod 存在（含终止中）均视为实例尚未彻底消失。
 		o.Exists = true
 		if pod.DeletionTimestamp == nil {
 			for _, c := range pod.Status.Conditions {
@@ -113,7 +111,6 @@ func (h *k8sHarness) Observe(ctx context.Context, inst provider.Instance) (provi
 	return o, nil
 }
 
-// kubectl exec 以容器的 root 进入（og-init 只保留 SETUID / SETGID），再以 agent 身份读写，与 Docker 目标的 exec -u 10001 一致。
 func (h *k8sHarness) exec(inst provider.Instance, script string) (string, error) {
 	ns, name := h.names(inst)
 	out, err := exec.Command("kubectl", "--context", h.kubeContext, "-n", ns, "exec", name+"-0", "--", //nolint:gosec // test-owned names
@@ -155,7 +152,6 @@ func runK8sConformance(t *testing.T, tunnelOnly bool) {
 	kube := kubernetes.NewForConfigOrDie(restCfg)
 	installCRD(t, restCfg)
 
-	// OrbStack K8s 与本机 Docker 共用镜像存储，固定 digest 本地引用无需集群拉取。
 	cli, err := dockerclient.New(dockerclient.FromEnv)
 	if err != nil {
 		t.Fatal(err)

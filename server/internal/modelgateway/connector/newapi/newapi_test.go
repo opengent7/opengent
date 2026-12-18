@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	// 假令牌不可含 -：New API TokenAuth 会按 - 截断。
 	inferenceKey  = "sk-NAPIFAKEINFERENCESECRETKEY0001"
 	managementKey = "nap_FAKE_SECRET_MANAGEMENT"
 	backendModel  = "claude-backend"

@@ -139,7 +139,7 @@ func TestD150GatewayInferenceEnforcesVersionAndBoundDestination(t *testing.T) {
 		plugin := &d150RecordingPlugin{}
 		routes := &d150VersionedRoutes{
 			rt:               makeRoute(),
-			currentUpdatedAt: routeTime.Add(time.Second), // mutated concurrently after route resolution
+			currentUpdatedAt: routeTime.Add(time.Second),
 			cred:             modelgateway.Credential{Value: "sk-secret", BoundDestination: "https://attacker.example"},
 		}
 		rec := dispatch(t, routes, plugin)
@@ -217,7 +217,6 @@ func TestD150GatewayProbeBlocksCloudflareCrossTenantAndVertexProjectChange(t *te
 		return rec
 	}
 
-	// Same host, different Cloudflare account path prefix -> blocked with zero cred loads and zero outbound hits.
 	rCF := post(DetectProtocolsPath, ProtocolDetectRequest{
 		TenantID:    "tnt_1",
 		ProviderID:  "mgw_saved",
@@ -231,7 +230,6 @@ func TestD150GatewayProbeBlocksCloudflareCrossTenantAndVertexProjectChange(t *te
 		}
 	}
 
-	// Vertex project change -> blocked with zero cred loads and zero outbound hits.
 	mock.probe = ModelConnectionProbe{
 		PluginKey:        "opengent",
 		Active:           true,

@@ -90,7 +90,6 @@ func parseChat(body []byte) (*Request, error) {
 		switch m.Role {
 		case "system", "developer":
 			if replied {
-				// Keep late system/developer reminders in place so the cached top-level system prefix is not rewritten every turn.
 				if t := stringOrText(m.Content); t != "" {
 					r.Messages = append(r.Messages, Message{Role: m.Role, Parts: []Part{{Kind: Text, Text: t}}})
 				}
@@ -181,7 +180,6 @@ func chatParts(raw json.RawMessage) []Part {
 	return out
 }
 
-// 保留文件附件到中间表示，避免跨协议静默丢弃导致模型假装已读。
 func chatFile(data, id, name string) (Part, bool) {
 	mt, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(path.Ext(name))), ";")
 	switch {
@@ -215,10 +213,10 @@ func dataURL(p Part) string {
 	return "data:" + p.MediaType + ";base64," + p.Data
 }
 
-// 必须为单个空格而非空串：避免中转省略空 reasoning_content 导致严格上游拒收。
+// external: Use a single space rather than empty string so relays do not omit reasoning_content for strict upstreams.
 const noReasoning = " "
 
-// DeepSeek 系列模型（不论托管方）要求在工具调用轮回传 reasoning_content。
+// external: DeepSeek models require reasoning_content to be echoed back on tool-call turns.
 func chatReplaysReasoning(host, model string) bool {
 	return strings.Contains(host, "deepseek") || strings.Contains(strings.ToLower(model), "deepseek") || kimiOfficialHost(host)
 }
@@ -249,7 +247,6 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 		msgs = append(msgs, map[string]any{"role": "system", "content": r.System})
 	}
 	replay := chatReplaysReasoning(host, model)
-	// Chat tool 消息仅支持文本，工具返回的图片并入紧随其后的 user 消息（避免连续两条 user 触发模板报错）。
 	names := map[string]string{}
 	var seen []map[string]any
 	seeLater := func(p Part) {
@@ -305,7 +302,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			if think != "" && replay {
 				am["reasoning_content"] = think
 			} else if replay && len(calls) > 0 {
-				// 跨模型切入的无思考工具调用若缺 reasoning_content，DeepSeek 会拒绝整条请求。
+				// external: DeepSeek rejects requests whose tool-call assistant turns omit reasoning_content.
 				am["reasoning_content"] = noReasoning
 			}
 			msgs = append(msgs, am)
@@ -337,7 +334,6 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			}
 			content, plain = nil, true
 		}
-		// tool 消息必须紧跟对应 assistant tool_calls，故须排在本轮用户文本/图片之前。
 		var tools []map[string]any
 		for _, p := range m.Parts {
 			switch p.Kind {
@@ -431,7 +427,7 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	return marshal(out)
 }
 
-// 修复 Chat 工具调用序列以通过严格校验（如 Kimi 400 tool_call_id is not found）：按调用顺序排 tool 消息、重复应答取首个、
+// external: Strict Chat upstreams (e.g. Kimi 400 tool_call_id is not found) require tool messages ordered by tool_call_id.
 // 孤儿应答转 user、未应答补合成错误，并丢弃交互期间的空 assistant 消息。
 func pairToolMessages(msgs []map[string]any) []map[string]any {
 	out := make([]map[string]any, 0, len(msgs))
@@ -465,7 +461,6 @@ func pairToolMessages(msgs []map[string]any) []map[string]any {
 		held = nil
 		pending, order, answered = nil, map[string]int{}, map[string]bool{}
 	}
-	// 孤儿 tool 结果合并到前一条 user 消息，避免连续两条 user 消息。
 	toolAsUser := func(m map[string]any) {
 		text, _ := m["content"].(string)
 		if strings.TrimSpace(text) == "" {
@@ -571,7 +566,8 @@ func (u cUsage) counted() (Usage, bool) {
 			out.CacheRead = n
 		}
 	}
-	whole := true // prompt_tokens counts what was cached too, as OpenAI's does
+	// external: OpenAI prompt_tokens includes cached tokens.
+	whole := true
 	if out.CacheRead == 0 && out.CacheWrite == 0 {
 		out.CacheRead, out.CacheWrite = u.CacheReadInputTokens, u.CacheCreationInputTokens
 		whole = u.PromptTokens >= out.CacheRead+out.CacheWrite
@@ -609,11 +605,11 @@ func (u Usage) chat() map[string]any {
 type chatDecoder struct {
 	started  bool
 	tool     int
-	toolID   string // 部分中转会在每个分片重复发送 tool call id
+	toolID   string
 	toolName string
 	choice   string
 	prompt   promptCount
-	// 无推理剖析器的开源模型与 MiniMax Chat 在正文开头输出 <think>…</think>，用 lead/thought 状态机拆分。
+	// external: Open-source models and MiniMax Chat emit leading <think>...</think> blocks inline in content.
 	lead         string
 	thought      bool
 	thoughtClose string
@@ -658,7 +654,6 @@ func (d *chatDecoder) text(s string, emit func(Event)) {
 			d.thought, d.past = false, true
 			s = strings.TrimLeft(s[i+len(thoughtClose):], "\n")
 		} else {
-			// the end of it may be the close tag begun
 			keep := 0
 			for n := min(len(thoughtClose)-1, len(s)); n > 0; n-- {
 				if strings.HasSuffix(s, thoughtClose[:n]) {
@@ -716,7 +711,6 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		return nil
 	}
 	if len(ch.Error) > 0 && string(ch.Error) != "null" {
-		// upstream error text is not read or echoed
 		emit(Event{Kind: KError})
 		return nil
 	}
@@ -725,7 +719,6 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		emit(Event{Kind: KStart, MsgID: ch.ID, Model: ch.Model})
 	}
 	for _, c := range ch.Choices {
-		// 锁定首个有效 choice 索引；缺失/null/畸形索引既不锁定也不丢弃分片。
 		if index, ok := chatChoiceIndex(c.Index); ok {
 			if d.choice == "" {
 				d.choice = index
@@ -733,7 +726,6 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 				continue
 			}
 		}
-		// Some relays send the same thought under both names; one is enough.
 		t := c.Delta.ReasoningContent
 		if t == "" {
 			t = c.Delta.Reasoning
@@ -741,7 +733,6 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		if t == "" {
 			t = c.Delta.ReasoningText
 		}
-		// Mistral 的 content 可能为类型化分片数组（含 thinking）。
 		var content string
 		if txt, think, ok := partsText(c.Delta.Content); ok {
 			t += think
@@ -763,7 +754,6 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			if tc.Index != nil {
 				idx = *tc.Index
 			}
-			// 中转在新 index 重复当前 call 的 id+name 时继续同一调用，否则开启新调用。
 			if d.tool >= 0 && idx != d.tool && tc.ID != "" && tc.ID == d.toolID && tc.Function.Name == d.toolName {
 				d.tool = idx
 			} else if idx != d.tool || (tc.ID != "" && tc.ID != d.toolID) {
@@ -821,7 +811,6 @@ func partsText(raw json.RawMessage) (text, think string, ok bool) {
 	return tb.String(), kb.String(), true
 }
 
-// 兼容字符串索引与等价数值（如 1.0 与 1），非法或缺失返回 false。
 func chatChoiceIndex(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return "", false
@@ -948,7 +937,6 @@ func (e *chatEncoder) event(ev Event) {
 			}}}, nil, nil)
 		}
 	case KError:
-		// fixed error text: upstream error body is never passed on
 		e.w.Event("", map[string]any{"error": map[string]any{"message": errorEventText(ev), "type": "api_error"}})
 	}
 	e.col.add(ev)

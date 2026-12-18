@@ -66,9 +66,6 @@ func resealSecretForTestTx(ctx context.Context, tx pgx.Tx, box *secret.Box, tena
 	return err
 }
 
-// syncGatewayProviderSecretBindingsForTest re-seals provider secrets to match URLs rewritten
-// directly via SQL in integration tests (e.g. pointing placeholder public URLs at httptest.Server).
-// Under D-150, raw SQL URL repointing without re-sealing is intentionally rejected at runtime.
 func syncGatewayProviderSecretBindingsForTest(t *testing.T, tenantID, providerID string) {
 	t.Helper()
 	box := testSecretBox(t, gatewayMasterKey)
@@ -140,8 +137,6 @@ func syncGatewayProviderSecretBindingsForTest(t *testing.T, tenantID, providerID
 	}
 }
 
-// syncLegacyProviderSecretBindingForTest re-seals a legacy model_provider secret after a raw SQL
-// base_url rewrite in integration tests so runtime egress/substitution tests reach their intended layer.
 func syncLegacyProviderSecretBindingForTest(t *testing.T, tenantID, providerID string) {
 	t.Helper()
 	box := testSecretBox(t, gatewayMasterKey)

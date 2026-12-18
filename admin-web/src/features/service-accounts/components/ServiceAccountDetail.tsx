@@ -181,7 +181,6 @@ export function ServiceAccountDetail({ tenant, id, onClose }: ServiceAccountDeta
             rotate={generating !== "new"}
             onClose={() => setGenerating(null)}
             onCreate={async (values) => {
-              // The one-time secret remains in the dialog, never in the query or mutation cache.
               const result = await api.serviceAccounts.createKey({
                 path: { service_account: id },
                 headers: { "X-OpenGent-Tenant": tenant },

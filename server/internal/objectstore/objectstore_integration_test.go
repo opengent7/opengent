@@ -18,7 +18,6 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// PGSTY Silo（MinIO 社区停更后的替代镜像），可用 OPENGENT_TEST_OBJECTSTORE_IMAGE 覆盖。
 const localS3Image = "docker.io/pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62"
 
 func TestLocalS3Server(t *testing.T) {
@@ -79,7 +78,6 @@ func TestLocalS3Server(t *testing.T) {
 	}
 }
 
-// 设置 OPENGENT_TEST_S3_{ENDPOINT,BUCKET,ACCESS_KEY,SECRET_KEY}（可选 _REGION/_ADDRESSING）时针对真实 S3 运行。
 func TestS3CompatibleService(t *testing.T) {
 	endpoint := os.Getenv("OPENGENT_TEST_S3_ENDPOINT")
 	if endpoint == "" {

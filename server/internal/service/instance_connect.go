@@ -33,7 +33,6 @@ func skipFreshSandboxRenew(inst sqlc.AgentInstance, now time.Time) bool {
 		now.Sub(inst.StateChangedAt.Time) < freshWakeRenewSkipWindow
 }
 
-// 一次性配对凭据仅在响应中返回，严禁写入日志或审计。
 type ConnectResult struct {
 	EnvironmentURL string
 	PairingURL     string
@@ -46,7 +45,6 @@ type GatewayTicket struct {
 	ExpiresAt time.Time
 }
 
-// 仅允许实例所有者：不可见返回 NOT_FOUND，管理员非所有者返回 PERMISSION_DENIED（须走 Break-glass）。
 func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
 	if err != nil {
@@ -79,7 +77,7 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
 					WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
 			}
-			return nil // 在事务外唤醒（WakeForAccess 自己加锁）
+			return nil
 		}
 		if err := wakeFailure(ctx, q, inst); err != nil {
 			return err
@@ -92,7 +90,6 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	if inst.State == string(domain.StateHibernated) {
 		return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 	}
-	// 沙箱可能在续期间隔内被平台自动暂停，进入时先核验并按需同步休眠后唤醒；刚唤醒进入 running 60s 内已由 Ensure 刷新过租约，跳过外部续期往返。
 	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid &&
 		!skipFreshSandboxRenew(inst, s.clock.Now()) {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)

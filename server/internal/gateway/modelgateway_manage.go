@@ -18,7 +18,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 控制面内部 mTLS 管理端点：推理与管理凭据仅在 Gateway 内存解密。
 const ManagementPath = "/internal/model-gateway/manage"
 
 const DefaultManagementTimeout = 10 * time.Second
@@ -31,23 +30,20 @@ var ErrManagementNotConfigured = errors.New("model gateway connection has no man
 
 type ManagementRequest struct {
 	ConnectionTestRequest
-	Op          string     `json:"op,omitempty"`
-	From        string     `json:"from,omitempty"`
-	To          string     `json:"to,omitempty"`
-	RequestID   string     `json:"request_id,omitempty"`
-	TokenName   string     `json:"token_name,omitempty"`
-	Since       *time.Time `json:"since,omitempty"`
-	Until       *time.Time `json:"until,omitempty"`
-	OperationID string     `json:"operation_id,omitempty"`
-	// 省略默认删除原 adopted 对象以兼容旧版控制面，true 时仅标 detached。
-	KeepOriginalKey       bool   `json:"keep_original_key,omitempty"`
-	ReconcileScope        string `json:"reconcile_scope,omitempty"`
-	ReconcileQuotaPerUnit bool   `json:"reconcile_quota_per_unit,omitempty"`
-	// Gateway 无法感知跨租户隔离，为 false 时即使连接已确认 dedicated 也拒绝解密管理凭据。
-	Dedicated bool `json:"dedicated,omitempty"`
+	Op                    string     `json:"op,omitempty"`
+	From                  string     `json:"from,omitempty"`
+	To                    string     `json:"to,omitempty"`
+	RequestID             string     `json:"request_id,omitempty"`
+	TokenName             string     `json:"token_name,omitempty"`
+	Since                 *time.Time `json:"since,omitempty"`
+	Until                 *time.Time `json:"until,omitempty"`
+	OperationID           string     `json:"operation_id,omitempty"`
+	KeepOriginalKey       bool       `json:"keep_original_key,omitempty"`
+	ReconcileScope        string     `json:"reconcile_scope,omitempty"`
+	ReconcileQuotaPerUnit bool       `json:"reconcile_quota_per_unit,omitempty"`
+	Dedicated             bool       `json:"dedicated,omitempty"`
 }
 
-// 仅含白名单投影与错误分类，严禁回显后端正文、地址或凭据。
 type ManagementResult struct {
 	OK                  bool                          `json:"ok"`
 	ErrorClass          string                        `json:"error_class,omitempty"`
@@ -61,10 +57,9 @@ type ManagementResult struct {
 	RequestsErrorClass  string                        `json:"requests_error_class,omitempty"`
 	UserQuota           *modelgateway.BackendQuota    `json:"user_quota,omitempty"`
 	UserQuotaErrorClass string                        `json:"user_quota_error_class,omitempty"`
-	// 仅给控制面比对后端身份，不得透出到对外接口。
-	Identity *modelgateway.ScopeIdentity `json:"identity,omitempty"`
-	Rotation *KeyRotationOutcome         `json:"rotation,omitempty"`
-	Cleanup  *KeyCleanupOutcome          `json:"cleanup,omitempty"`
+	Identity            *modelgateway.ScopeIdentity   `json:"identity,omitempty"`
+	Rotation            *KeyRotationOutcome           `json:"rotation,omitempty"`
+	Cleanup             *KeyCleanupOutcome            `json:"cleanup,omitempty"`
 }
 
 type ManagementCredential struct {
@@ -73,7 +68,6 @@ type ManagementCredential struct {
 	ScopeRef   string
 }
 
-// 仅由 ManagementPath 使用，与 ModelRouteResolver 隔离以确保 /m/ 路径无法解密管理凭据。
 type ModelManagementResolver interface {
 	ModelManagementCredential(ctx context.Context, tenantID, providerID string) (ManagementCredential, error)
 }
@@ -82,11 +76,8 @@ type ModelCleanupResolver interface {
 	ModelCleanupCredential(ctx context.Context, tenantID, providerID string) (ManagementCredential, error)
 }
 
-// 按租户与凭据哈希前缀熔断，防触发外部后端 IP 封禁（CLIProxyAPI 连续失败 5 次封 30m）及跨租户驱逐；
-// 401 熔断全部操作，403 仅熔断单项，更换凭据或 scope.probe 成功解除。
 type managementBreaker struct {
-	mu sync.Mutex
-	// tenant -> key -> tripped ops（"" 表示全部操作）。
+	mu   sync.Mutex
 	open map[string]map[string]map[string]struct{}
 }
 
@@ -182,7 +173,6 @@ func validManagementRequest(req ManagementRequest) bool {
 	return err1 == nil && err2 == nil && !from.After(to) && to.Sub(from) <= 366*24*time.Hour
 }
 
-// 日志严禁包含后端正文、地址、凭据与具体数值。
 func (p *CredentialProxy) serveManagement(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	p.serveInternal(w, r, leaf, func(ctx context.Context, g *ModelGateway, req ManagementRequest, probe ModelConnectionProbe) any {
 		res, tier := g.manage(ctx, p, req, probe)
@@ -225,7 +215,6 @@ func (g *ModelGateway) managementTimeout() time.Duration {
 }
 
 func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe) (ManagementResult, modelgateway.ManagementTier) {
-	// 隔离各租户在共享外部连接器 ManagementClient 中的认证失败熔断计数。
 	ctx = connector.WithTenant(ctx, req.TenantID)
 	done := func(class string) ManagementResult {
 		return ManagementResult{OK: class == "", ErrorClass: class, CheckedAt: p.now().UTC()}
@@ -233,7 +222,6 @@ func (g *ModelGateway) manage(ctx context.Context, p *CredentialProxy, req Manag
 	plugin, ok := g.Plugins[probe.PluginKey]
 	switch {
 	case !probe.Active && req.Op != domain.GatewayManageTokensCleanup:
-		// tokens.cleanup runs on a disabled connection: the control plane disables it before deleting its keys.
 		return done(domain.GatewayTestDisabled), ""
 	case !ok:
 		return done(domain.GatewayTestPluginUnavailable), ""
@@ -370,7 +358,6 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 		target.BaseURL, target.Credential = probe.BaseURL, cred
 		return target, ""
 	}
-	// dedicated 涵盖 self 级别能力（以全局凭据调用后端全局端点）。
 	if probe.ManagementScope != string(modelgateway.TierDedicated) && probe.ManagementScope != string(tier) {
 		return target, domain.GatewayIsolationRequired
 	}
@@ -445,7 +432,6 @@ func (g *ModelGateway) requests(ctx context.Context, p *CredentialProxy, req Man
 	res.Usage.Requests, res.Usage.RequestsTruncated = br.Requests, br.Truncated
 }
 
-// 仅对 confirmed self 读取用户钱包，不用于 dedicated 全局管理员凭据。
 func (g *ModelGateway) userQuota(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe, plugin modelgateway.Plugin, res *ManagementResult) {
 	uq, ok := plugin.(modelgateway.UserQuotaPlugin)
 	if !ok || g.Management == nil || probe.ManagementScope != string(modelgateway.TierSelf) {
@@ -480,7 +466,6 @@ func (g *ModelGateway) userQuota(ctx context.Context, p *CredentialProxy, req Ma
 	res.UserQuota = &q
 }
 
-// 绕过熔断直达后端，凭据修复成功后解除熔断。
 func (g *ModelGateway) probeScope(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe, plugin modelgateway.Plugin) (ManagementResult, modelgateway.ManagementTier) {
 	done := func(class string) ManagementResult {
 		return ManagementResult{OK: class == "", ErrorClass: class, CheckedAt: p.now().UTC()}

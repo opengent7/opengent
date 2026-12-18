@@ -8,12 +8,10 @@ import (
 )
 
 const (
-	// 向上取整到平台固定配比，配额仍按原规格计算。
 	SandboxResourceShapeRoundUp = "round_up"
 	SandboxResourceShapeReject  = "reject"
 )
 
-// 对齐 Vercel API：keepLastSnapshots 1–10；snapshotExpiration 0 永不过期（平台封顶 365 天）。
 const (
 	MinSandboxSnapshotRetention      = 1
 	MaxSandboxSnapshotRetention      = 10
@@ -21,13 +19,11 @@ const (
 )
 
 type SandboxTargetSettings struct {
-	// 为 true 时将 Daytona/Vercel 无法确认账号条件的提示视为失败（目标 not_ready）。
-	StrictAccountChecks    bool `json:"strict_account_checks"`
-	CustomImages           bool `json:"custom_images"`
-	SnapshotRetention      int  `json:"snapshot_retention"`
-	SnapshotExpirationDays int  `json:"snapshot_expiration_days"`
-	// 规格不满足 Vercel 配比（2 GB/vCPU，vCPU 为 1 或偶数）时的处理。
-	ResourceShape string `json:"resource_shape"`
+	StrictAccountChecks    bool   `json:"strict_account_checks"`
+	CustomImages           bool   `json:"custom_images"`
+	SnapshotRetention      int    `json:"snapshot_retention"`
+	SnapshotExpirationDays int    `json:"snapshot_expiration_days"`
+	ResourceShape          string `json:"resource_shape"`
 }
 
 func DefaultSandboxTargetSettings() SandboxTargetSettings {
@@ -103,7 +99,6 @@ func validResourceShape(v string) bool {
 	return v == SandboxResourceShapeRoundUp || v == SandboxResourceShapeReject
 }
 
-// 宽松读取已存设置（非法/缺省/越界回退默认，忽略未知键），兼容滚动升级。
 func ParseSandboxTargetSettings(raw []byte) SandboxTargetSettings {
 	out := DefaultSandboxTargetSettings()
 	var v map[string]any
@@ -136,7 +131,6 @@ func jsonInt(v any) (int, bool) {
 	return int(f), true
 }
 
-// 记隐藏列表而非允许列表，确保新增驱动默认可见（已有目标不受影响）。
 type SandboxDriverSettings struct {
 	Hidden []string `json:"hidden_drivers"`
 }

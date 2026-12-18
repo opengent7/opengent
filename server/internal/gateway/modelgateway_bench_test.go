@@ -311,7 +311,6 @@ func TestResolveStickyAndTurnRoutingEquivalence(t *testing.T) {
 									cands := allCands[:candCount]
 									mode := effectiveAffinityMode(rawMode)
 
-									// Reference eager computation (pre-optimization behavior).
 									eagerPrefix := translate.PrefixHash(b.proto, b.body)
 									eagerTurn := translate.IsNewUserTurn(b.proto, b.body)
 									eagerSticky := ""
@@ -319,7 +318,6 @@ func TestResolveStickyAndTurnRoutingEquivalence(t *testing.T) {
 										eagerSticky = route.SessionKey(caller.stickyScope()+"|mrr_1", hdr, eagerPrefix)
 									}
 
-									// Optimized fast-path computation.
 									fastSticky, fastTurn := resolveStickyAndTurn(stickyPreprocessInput{
 										proto:                b.proto,
 										body:                 b.body,
@@ -337,7 +335,6 @@ func TestResolveStickyAndTurnRoutingEquivalence(t *testing.T) {
 											b.name, rawMode, strategy, candCount, continuation, contentRouting, fastSticky, eagerSticky)
 									}
 
-									// Verify identical routing order under cold, warm-cached, and warm-uncached sticky states.
 									for _, stickCache := range []int64{-1, 0, 4096} {
 										baseTime := fixedClock(time.Unix(1700000000, 0))
 										stEager := route.NewRegistry(route.Options{Clock: baseTime}).Tenant("tnt_1")

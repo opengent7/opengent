@@ -40,7 +40,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
 
-// 仅用只读接口观察沙箱与快照，避免探测本身唤醒休眠沙箱。
 type vercelHarness struct {
 	p          lifecycle.Provider
 	target     sandbox.Target
@@ -171,7 +170,6 @@ func (h *vercelHarness) runAsAgent(ctx context.Context, inst provider.Instance, 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("run command: HTTP %d", resp.StatusCode)
 	}
-	// wait 的应答流只有命令记录（真实 Vercel 不在其中带输出），结束后经 /cmd/{id}/logs 读取标准输出。
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -316,7 +314,6 @@ func (rt *fakeVercelRuntime) run(ctx context.Context, s verceltest.Session) {
 		rt.t.Logf("fake runtime agent of %s: %v", instanceID, err)
 		return
 	}
-	// 令牌文件在 og-init 启动后投递，无证书时需等待落盘。
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(filepath.Join(s.IdentityDir, runtimeagent.BootstrapTokenFile)); err == nil {
@@ -420,8 +417,6 @@ func TestVercelConformanceFake(t *testing.T) {
 	}
 }
 
-// 真实 Vercel Sandbox（Pro/Enterprise）一致性与出站隔离测试：设 OPENGENT_TEST_VERCEL_{TOKEN,TEAM_ID,PROJECT_ID,IMAGE,PLATFORM_HOST}（可选 REGION）；
-// egress=platform 检查另设 OPENGENT_TEST_EGRESS_{ALLOWED,METADATA,PRIVATE}_DOMAIN。
 func TestVercelConformance(t *testing.T) {
 	token, teamID, projectID := os.Getenv("OPENGENT_TEST_VERCEL_TOKEN"), os.Getenv("OPENGENT_TEST_VERCEL_TEAM_ID"), os.Getenv("OPENGENT_TEST_VERCEL_PROJECT_ID")
 	region, image, platformHost := os.Getenv("OPENGENT_TEST_VERCEL_REGION"), os.Getenv("OPENGENT_TEST_VERCEL_IMAGE"), os.Getenv("OPENGENT_TEST_VERCEL_PLATFORM_HOST")
@@ -442,7 +437,6 @@ func TestVercelConformance(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Tunnel.EnrollListenAddr = enrollListen })
 	hubListen, hubPublic := listenOn()
 	serveHubOn(t, lp, hubListen)
-	// Vercel 防火墙校验 SNI 解析结果（localhost SNI 连平台 IP 会被重置），须用解析到平台的公网主机名。
 	serverName := cmp.Or(os.Getenv("OPENGENT_TEST_TUNNEL_SERVER_NAME"), "localhost")
 	install := service.InstallInfo{
 		EnrollAddr: enrollPublic, HubAddr: hubPublic, ServerName: serverName,
@@ -458,7 +452,6 @@ func TestVercelConformance(t *testing.T) {
 		target.Options[vercel.OptionRegion] = region
 	}
 	c := driver.Check(ctx, target)
-	// OPENGENT_TEST_VERCEL_ALLOW_HOBBY=1 仅放过套餐校验（Hobby 45m 会话足够跑完测试）。
 	hobby := os.Getenv("OPENGENT_TEST_VERCEL_ALLOW_HOBBY") == "1" && c.Authorized && strings.HasPrefix(c.Error, vercel.CheckPlanHobby)
 	if !c.OK() && !hobby {
 		t.Fatalf("check: %+v", c)
@@ -515,7 +508,6 @@ func TestVercelConformance(t *testing.T) {
 	} else {
 		t.Logf("no resolver in /etc/resolv.conf: %q %v", out, err)
 	}
-	// 用已放行 SNI 连未放行 IP 防纯 SNI 放行绕过；对端为平台证书说明防火墙按 SNI 重解析，属允许行为。
 	sni := install.ServerName
 	probe := `node -e 'const t=require("tls");const s=t.connect({host:"1.1.1.1",port:443,servername:process.argv[1],rejectUnauthorized:false,timeout:8000},()=>{const c=s.getPeerCertificate();console.log("REACHED "+JSON.stringify((c&&c.issuer)||{}));s.destroy()});s.on("error",e=>console.log("BLOCKED "+e.code));s.on("timeout",()=>{console.log("BLOCKED timeout");s.destroy()})' ` + "'" + sni + "'"
 	out, err = eh.ExecAsAgent(ctx, req.Instance, probe)

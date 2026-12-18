@@ -32,7 +32,7 @@ func (m AgentPackageMount) valid() bool {
 	return mountKeyPattern.MatchString(m.Agent) && mountVersionPattern.MatchString(m.Version) && mountSHA256Pattern.MatchString(m.SHA256)
 }
 
-// 卷子路径挂载需 Docker 26+。
+// external: Docker volume subpath mounts require Docker Engine 26+.
 func (p *Provider) agentPackageMounts(spec Spec) []mount.Mount {
 	if len(spec.AgentPackages) == 0 || (p.opts.AgentPackageDir == "" && p.opts.AgentPackageVolume == "") {
 		return nil
@@ -65,7 +65,6 @@ func agentPackagesLabel(spec Spec) string {
 	return strings.Join(shas, ",")
 }
 
-// 包含已停止容器引用的制品，供节点缓存回收时跳过。
 func (p *Provider) AgentPackagesInUse(ctx context.Context) (map[string]bool, error) {
 	res, err := p.cli.ContainerList(ctx, client.ContainerListOptions{
 		All: true, Filters: client.Filters{}.Add("label", LabelManaged+"=true"),

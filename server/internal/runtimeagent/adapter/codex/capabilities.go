@@ -14,8 +14,7 @@ import (
 const Agent = "codex"
 
 const (
-	SkillsDir = ".codex/skills"
-	// SharedSkillsDir is the additional user skill root recognized by Codex.
+	SkillsDir        = ".codex/skills"
 	SharedSkillsDir  = ".agents/skills"
 	InstructionsFile = ".codex/AGENTS.md"
 	SubagentsDir     = ".codex/agents"
@@ -104,7 +103,7 @@ func ApplyCapabilities(ctx context.Context, e capsync.Env, p capsync.Plan) error
 	return errors.Join(errs...)
 }
 
-// 密钥经 env_vars/env_http_headers 引用进程环境；Codex 远程 MCP 仅支持 Streamable HTTP（跳过 SSE）。
+// external: Codex remote MCP only supports Streamable HTTP (SSE is unsupported).
 func mcpServer(e capsync.Env, m capsync.MCP) (map[string]any, bool) {
 	switch m.Kind {
 	case "stdio":
@@ -185,7 +184,6 @@ func syncPlugins(ctx context.Context, e capsync.Env, plugins []capsync.Plugin) e
 		e.Report.Fail("codex is not installed; managed plugin state was not applied")
 		return nil
 	}
-	// CLI 输出可能包含成员配置或凭据；同步报告只保留命令与退出错误。
 	run := func(args ...string) bool {
 		_, err := e.Runner.Run(ctx, "codex", args...)
 		if err != nil {

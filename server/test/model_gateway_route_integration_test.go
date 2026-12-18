@@ -393,7 +393,6 @@ func TestModelGatewayRouting(t *testing.T) {
 		expect(t, c.do(http.MethodPost, "/model-route-groups/"+r.str("id")+":publish", map[string]any{"expected_version": 1}, bearer(w.adminA), h),
 			http.StatusOK, "")
 	}
-	// 每个请求的首条用户消息不同，避免会话粘连影响分配。
 	prompt := func(slug string, i int) string {
 		return `{"model":"` + slug + `","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"SECRET_PROMPT ` + strconv.Itoa(i) + `"}]}`
 	}

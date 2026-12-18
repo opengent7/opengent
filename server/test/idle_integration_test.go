@@ -108,7 +108,6 @@ func TestIdleHibernation(t *testing.T) {
 		t.Fatalf("recent last_work_ended_at must require a full idle window after work ends: %s", s)
 	}
 
-	// Simulate a task starting right as the conditional drain runs: hibernation must abort without stopping.
 	f.rt.activity.Store(nil)
 	f.rt.mu.Lock()
 	f.rt.onDrain = func(_ string) {

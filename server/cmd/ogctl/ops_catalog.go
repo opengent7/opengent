@@ -73,9 +73,8 @@ type opSpec struct {
 }
 
 type opsCatalog struct {
-	platform map[string]opSpec
-	tenant   map[string]opSpec
-	// 记录未归类到平面的非公开操作，单测据此阻断漏分类的新接口。
+	platform     map[string]opSpec
+	tenant       map[string]opSpec
 	unclassified []string
 }
 
@@ -133,7 +132,6 @@ var domainDescriptions = map[opsPlane]map[string]string{
 	},
 }
 
-// 须与 server/internal/http/auth.go 的 sessionOnlyOperations 同步。
 var sessionOnlyOps = map[string]bool{
 	"listMySessions":                    true,
 	"listMyAPITokens":                   true,
@@ -286,7 +284,6 @@ var highRiskOps = map[string]bool{
 	"setMemberQuota":                           true,
 }
 
-// 须与 server/internal/http/scope.go 的 poolTenantOperations 同步，自动注入 X-OpenGent-Tenant=ids.PoolTenant。
 var poolTargetAliases = map[string]string{
 	"listTargets":             "listPoolTargets",
 	"createTarget":            "createPoolTarget",
@@ -599,7 +596,6 @@ func extractOpSpec(spec *openapi3.T, opID, method, extPath string, item *openapi
 			}
 		}
 	}
-	// Operation parameters override path-item parameters of the same name/location.
 	collectParams(op.Parameters)
 	collectParams(item.Parameters)
 

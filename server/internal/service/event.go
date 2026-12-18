@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 须与数据库触发器 pg_notify 频道名一致。
 const EventChannel = "og_events"
 
 const EventRetention = 24 * time.Hour
@@ -29,12 +28,10 @@ const maxBacklog = 1000
 const eventAuthorizationTimeout = 5 * time.Second
 
 const (
-	EventResync = "resync"
-	// 仅内部权限失效通知（DB 触发器发送），严禁推给客户端。
+	EventResync            = "resync"
 	EventAccessChanged     = "access.changed"
 	EventEnvironmentResync = "environment.resync"
-	// 实例转移后定向通知原所有者，仅内部消费并转为 resync，不直接暴露给客户端。
-	EventDirectoryResync = "directory.resync"
+	EventDirectoryResync   = "directory.resync"
 )
 
 type Event struct {
@@ -43,7 +40,6 @@ type Event struct {
 	Data json.RawMessage
 }
 
-// 须与 DB 触发器 og_emit_event 的 pg_notify JSON 结构一致。
 type wireEvent struct {
 	Seq        int64           `json:"seq"`
 	TenantID   string          `json:"tenant_id"`
@@ -108,7 +104,6 @@ func mapKeys(m map[string]bool) []string {
 	return out
 }
 
-// 同一流的 Next 调用必须串行，以保持游标与权限快照一致。
 type EventStream struct {
 	backlog          []wireEvent
 	pendingLive      []wireEvent
@@ -140,7 +135,6 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	default:
 		return nil, invalidArgument("scope", errors.New("scope must be mine or tenant"))
 	}
-	// 先订阅再读取积压，保证两者之间产生的事件不会丢失（重复的按 seq 去掉）。
 	live, err := s.bus.Subscribe(ctx, EventChannel)
 	if err != nil {
 		return nil, fmt.Errorf("subscribe events: %w", err)
@@ -149,7 +143,6 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 		live: live, filter: eventFilter{tenantID: sc.TenantID, userID: p.UserID}, last: last,
 		logger: s.logger, store: s.store, scope: scope,
 	}
-	// REPEATABLE READ 单快照读取权限、水位、回放与 maxSeq，防止两次查询间新事件被误计入 st.last 丢弃。
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
 		st.filter, err = loadEventFilter(ctx, q, sc.TenantID, p.UserID, scope)
 		if err != nil {
@@ -182,7 +175,6 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 				if err != nil {
 					return err
 				}
-				// 游标过期或超前于库序列（如恢复旧备份）时重置为 maxSeq，防后续新事件被误判重复丢弃。
 				st.last = maxSeq
 				st.emittedResyncSeq = st.resyncSeq
 				st.backlog = append(st.backlog, wireEvent{Type: EventResync, Data: json.RawMessage(`{}`)})
@@ -252,7 +244,6 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 			st.last = r.Seq
 		}
 		if needResync {
-			// 重置为本租户 maxSeq 而非跨租户 resyncSeq，避免晚于切换提交的本租户小 seq 事件被误丢弃。
 			maxSeq, err := q.MaxTenantEventSeq(ctx, sc.TenantID)
 			if err != nil {
 				return err
@@ -269,8 +260,6 @@ func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*Ev
 	return st, nil
 }
 
-// 直通实时事件仅在失效通知或心跳时复核权限与闸门；
-// 消费 backlog/pendingLive 时逐条 checkStore=true 复核，防滞后队列吐出失权或跨闸门旧事件。
 func (st *EventStream) Next(ctx context.Context, heartbeat <-chan time.Time, beat func() error) (Event, bool) {
 	if ctx.Err() != nil {
 		return Event{}, false
@@ -337,7 +326,6 @@ func (st *EventStream) popPendingLive() Event {
 	}
 }
 
-// 非阻塞排空已到达通知，确保排在旧事件后的失效/闸门通知先被消费并剪裁队列；队列超 maxBacklog 收口为 resync。
 func (st *EventStream) drainLive(ctx context.Context, first []byte, hasFirst, checkStore bool) (Event, bool, bool) {
 	resyncNeeded := false
 	ingest := func(raw []byte) (Event, bool, bool) {
@@ -443,7 +431,6 @@ drained:
 	return Event{}, false, false
 }
 
-// 优先按 instance_id 精确剪裁失权/转出实例（旧通知回退 project_id），保留其余实例完整序列以防旧告警复活。
 func (st *EventStream) pruneForVisibility(dropInstanceID, dropProjectID string) {
 	keep := func(w wireEvent) bool {
 		if w.Type == EventResync {
@@ -462,7 +449,6 @@ func (st *EventStream) pruneForVisibility(dropInstanceID, dropProjectID string) 
 	st.pendingLive = filterWireEvents(st.pendingLive, keep)
 }
 
-// 仅按实际移除的本租户事件推进 st.last，绝不推进到跨租户 resyncSeq（防吞掉晚提交的小 seq 事务）。
 func (st *EventStream) pruneBeforeResyncWatermark() {
 	keep := func(w wireEvent) bool {
 		if w.Type == EventResync {
@@ -496,7 +482,6 @@ func filterWireEvents(in []wireEvent, keep func(wireEvent) bool) []wireEvent {
 	return out
 }
 
-// 失权/失败清空队列结束流；仅返回 resync 时调用方不得再清空队列（已按水位/可见范围精确剪裁）。
 func (st *EventStream) recheck(ctx context.Context) (e Event, ok, done bool) {
 	if st.store == nil {
 		return Event{}, false, false

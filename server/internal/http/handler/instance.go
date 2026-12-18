@@ -47,13 +47,10 @@ type InstanceService interface {
 	PreviewDelete(ctx context.Context, instanceIDs []string, force bool) (*service.InstanceDeletePreview, error)
 }
 
-// 须先于实例读写调用：complete 与实例重置同事务提交，保证后续读取不早于该闸门。
 func (a *API) instanceGate(ctx context.Context) (service.EnvironmentGate, error) {
 	return a.Instances.EnvironmentGate(ctx)
 }
 
-// 读写后复核闸门与水位（environment_id_resync_seq）：期间若发生任意切换或复核失败，
-// 一律按 pending 收口（fail-closed），避免将跨切换读到的实例与旧闸门拼在一起返回。
 func (a *API) confirmInstanceGate(ctx context.Context, before service.EnvironmentGate) service.EnvironmentGate {
 	if !before.Complete() {
 		return before
@@ -356,7 +353,6 @@ func withLifecycleTimes(out gen.Instance, times map[string]service.InstanceTimes
 	return withSandboxSwitches(out, t)
 }
 
-// 补充查询失败仅记告警，不使已提交的写操作报错。
 func (a *API) singleInstanceDTO(ctx context.Context, inst service.InstanceView, gate service.EnvironmentGate) gen.Instance {
 	gate = a.confirmInstanceGate(ctx, gate)
 	out := instanceDTO(inst, gate)
@@ -506,7 +502,7 @@ func (a *API) RestartInstance(ctx context.Context, req gen.RestartInstanceReques
 func (a *API) KeepInstanceAwake(ctx context.Context, req gen.KeepInstanceAwakeRequestObject) (gen.KeepInstanceAwakeResponseObject, error) {
 	op, err := a.gatedOp(ctx, func() (*service.InstanceOp, error) {
 		return requireBody(req.Body, func(b *gen.KeepAwakeRequest) (*service.InstanceOp, error) {
-			hours := min(max(b.Hours, -1), 1000) // 越界值交给 service 校验，这里只防止溢出
+			hours := min(max(b.Hours, -1), 1000)
 			return a.Instances.KeepAwake(ctx, req.Instance, time.Duration(hours)*time.Hour, deref(req.Params.IdempotencyKey))
 		})
 	})

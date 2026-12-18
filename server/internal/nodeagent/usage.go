@@ -9,7 +9,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 每小时至少采样 2 次供小时汇总取均值。
 const DefaultUsageInterval = 30 * time.Minute
 
 type VolumeUsageSource interface {

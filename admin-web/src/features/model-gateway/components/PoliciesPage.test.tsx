@@ -323,7 +323,6 @@ describe("PoliciesPage", () => {
     );
     expect(await screen.findByText("运行试测")).toBeVisible();
 
-    // Read-only auditors never see the PII tab even if tab="pii" is passed.
     mocks.access.mockReturnValue(AUDITOR);
     rerender(
       <QueryClientProvider client={client}>
@@ -354,7 +353,6 @@ describe("PoliciesPage", () => {
       },
     });
 
-    // No redirect loop when auditor is already on rules, and admins stay on pii.
     expect(() =>
       beforeLoad({
         context: { access: AUDITOR },

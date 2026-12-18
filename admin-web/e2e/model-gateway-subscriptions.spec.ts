@@ -147,7 +147,6 @@ test.describe("model gateway native subscriptions", () => {
       .getByLabel("回调 URL")
       .fill("http://localhost:1455/auth/callback?code=e2e_code&state=e2e_state");
     await dialog.getByRole("button", { name: "完成登录" }).click();
-    // Dialog closes on completed, revealing the new account row with quota windows.
     await expect(dialog).toBeHidden({ timeout: 10_000 });
 
     const row = page.getByRole("row", { name: /u\*\*\*@example\.com/ });

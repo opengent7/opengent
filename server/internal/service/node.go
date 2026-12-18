@@ -27,7 +27,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 隧道连接仅携带节点 ID 而无租户作用域，故在平台作用域内操作且严格限定于该节点自身记录。
 type NodeService struct {
 	store  Store
 	audit  *audit.Recorder
@@ -88,15 +87,13 @@ func (s *NodeService) Redeem(ctx context.Context, token string, node *tunnelv1.N
 	return nodeID, targetID, nil
 }
 
-// 已移除的节点即使持有有效证书也拒绝接入。
 func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello *tunnelv1.Hello) (time.Time, error) {
 	c, err := nodeCapabilitiesOf(nodeID, hello.GetNode())
 	if err != nil {
 		return time.Time{}, err
 	}
-	// 截断到 PostgreSQL 的微秒精度：断开时按这个值做相等比较。
+	// external: PostgreSQL timestamptz stores microsecond precision, so truncate before equality comparisons on disconnect.
 	connectedAt := s.clock.Now().Truncate(time.Microsecond)
-	// 单条 UPDATE 同时完成"节点仍存在"的检查与写入：与删除并发时不会把已删除的节点标记为在线。
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		n, err := q.UpdateNodeOnConnect(ctx, sqlc.UpdateNodeOnConnectParams{
 			ID: c.ID, Hostname: c.Hostname, AgentVersion: c.AgentVersion, Os: c.Os, Arch: c.Arch, Kernel: c.Kernel,
@@ -118,7 +115,6 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 	return connectedAt, nil
 }
 
-// 仅更新能力列（不改连接时间与防火墙状态），并按 session_connected_at 校验连接代次，防止旧连接迟到消息覆写新会话的 durable_stop_ack。
 func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv1.NodeInfo) error {
 	c, err := nodeCapabilitiesOf(nodeID, info)
 	if err != nil {
@@ -173,7 +169,6 @@ func nodeCapabilitiesOf(nodeID string, n *tunnelv1.NodeInfo) (sqlc.UpdateNodeInf
 	}, nil
 }
 
-// 节点已被移除时返回 ErrNodeRemoved 以触发 Hub 断连；所有查询按 nodeID 限定，节点只能影响其自身承载的实例与操作。
 func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunnelv1.AgentMessage) error {
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.AgentMessage_Heartbeat:
@@ -224,7 +219,6 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 
 const maxUsagePerReport = 2000
 
-// 仅接受本节点实例，采样时间以控制面时钟为准（不信任节点时钟）。
 func (s *NodeService) volumeUsage(ctx context.Context, nodeID string, m *tunnelv1.VolumeUsage) error {
 	at := ts(s.clock.Now())
 	items := m.GetInstances()
@@ -336,7 +330,6 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 	return nil
 }
 
-// operation_id 格式为 "<操作 ID>.<发送次数>"，过期尝试的结果会被忽略。
 func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
 	opID, attemptText, ok := strings.Cut(r.GetOperationId(), ".")
 	attempt, err := strconv.ParseInt(attemptText, 10, 32)
@@ -493,7 +486,6 @@ func nodeRecoveryDelay(attempts int32) time.Duration {
 	return min(delay, nodeRecoveryMaxDelay)
 }
 
-// 仅当 connected_at 仍匹配本会话时更新，防旧会话断连覆写已重连的新会话。
 func (s *NodeService) NodeDisconnected(ctx context.Context, nodeID string, connectedAt time.Time) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

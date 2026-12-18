@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 在独立事务中写入审计，用于业务事务已回滚的失败记录。
 type AuditService struct {
 	store Store
 	audit *audit.Recorder

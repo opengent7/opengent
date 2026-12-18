@@ -57,13 +57,11 @@ func TestAntigravityManifestDiscovererOfficial(t *testing.T) {
 		t.Fatalf("linux-arm64 = %+v", b)
 	}
 
-	// Already existing version is skipped (tombstone).
 	got, skipped, err = d.DiscoverManifestVersions(t.Context(), ManifestSourceAntigravity, ">=1.5.26 <2.0.0", map[string]bool{"1.5.27": true})
 	if err != nil || len(got) != 0 || skipped != 1 {
 		t.Fatalf("existing tombstone: got=%+v skipped=%d err=%v", got, skipped, err)
 	}
 
-	// Out-of-range version is skipped.
 	got, skipped, err = d.DiscoverManifestVersions(t.Context(), ManifestSourceAntigravity, ">=2.0.0", nil)
 	if err != nil || len(got) != 0 || skipped != 1 {
 		t.Fatalf("out of range: got=%+v skipped=%d err=%v", got, skipped, err)

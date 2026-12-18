@@ -147,8 +147,6 @@ func TestTenantDomainVerificationAndLogin(t *testing.T) {
 	require.Zero(t, failures)
 	_, err := db.DB().ExecContext(context.Background(), "UPDATE users SET locked_until=now()+interval '1 hour' WHERE id=$1", localID)
 	require.NoError(t, err)
-	// On a require_sso domain, a locked non-super-admin must still return SSO_REQUIRED (same as unknown emails)
-	// rather than leaking ACCOUNT_LOCKED or diverging from unknown addresses.
 	expect(t, c.login("local@"+name, "local-password-1"), http.StatusForbidden, "SSO_REQUIRED")
 	superID := createUser(t, "super@"+name, "super-password-1")
 	_, err = db.DB().ExecContext(context.Background(), "UPDATE users SET is_super_admin=true WHERE id=$1", superID)

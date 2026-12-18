@@ -71,7 +71,6 @@ func TestGuardTransportPrivateAllowlist(t *testing.T) {
 	})
 	gt := tr.(*guardedTransport)
 
-	// Unlisted private IP and hostname must be rejected before dial.
 	for _, rawURL := range []string{
 		"http://10.99.0.1:8080/v1",
 		"http://192.168.1.10/v1",
@@ -84,7 +83,6 @@ func TestGuardTransportPrivateAllowlist(t *testing.T) {
 		}
 	}
 
-	// Whitelisted private host and CIDR pass pre-check, while dialer still rejects unlisted private & metadata.
 	for _, rawURL := range []string{
 		"http://sub2api:8080/v1",
 		"http://10.20.1.9:8080/v1",

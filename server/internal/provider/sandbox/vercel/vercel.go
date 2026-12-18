@@ -31,7 +31,7 @@ const (
 )
 
 const (
-	// Pro/Enterprise 单次会话硬上限（Hobby 45m 不支持），停止恢复重置。
+	// external: Vercel Pro/Enterprise enforces a hard per-session limit (Hobby 45m is unsupported).
 	SessionCap      = 24 * time.Hour
 	serverNameEnv   = "OPENGENT_TUNNEL_SERVER_NAME"
 	tagInstance     = "opengent-instance"
@@ -62,8 +62,7 @@ var ErrSandboxMissing = errors.New("vercel: the instance's sandbox does not exis
 var ErrSnapshotLost = errors.New("vercel: the sandbox's snapshot is gone; restore the instance from an OpenGent snapshot")
 
 type Driver struct {
-	Allow []string
-	// TLS SNI 回退值（启动环境优先；ApplyEgress 无启动环境时使用）。
+	Allow            []string
 	ServerName       string
 	HTTP             *http.Client
 	Registry         string
@@ -109,7 +108,7 @@ func (d *Driver) Limits(sandbox.Target) provider.ResourceLimits { return limitsE
 
 func (d *Driver) PlatformEgressEnabled() bool { return d.PlatformEgress }
 
-// Vercel subnets 仅接受 IPv4（IPv6 返 400）且沙箱无 IPv6 路由，不下发 IPv6 规则。
+// external: Vercel subnets only accept IPv4 (IPv6 returns 400) and sandboxes have no IPv6 routing.
 func (d *Driver) EgressSpec() provider.EgressSpec {
 	return provider.EgressSpec{Domains: true, Wildcards: true, DenyCIDRs: true, DenyOverridesAllow: true}
 }
@@ -265,7 +264,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return d.startInit(ctx, t, s.Session.ID, r.Env)
 }
 
-// Vercel 固定 2048 MB/vCPU 且 vCPU 仅允许 1 或偶数，向上取整。
+// external: Vercel fixes memory at 2048 MB/vCPU and only accepts 1 or even vCPU counts.
 func vcpus(res provider.Resources) (cpus, memMB int64) {
 	cpus = max((res.CPUMillis+999)/1000, (res.MemoryBytes+(2<<30)-1)/(2<<30), 1)
 	if cpus > 1 && cpus%2 == 1 {
@@ -274,7 +273,6 @@ func vcpus(res provider.Resources) (cpus, memMB int64) {
 	return cpus, cpus * 2048
 }
 
-// 创建即带网络策略，绝不写创建期 env（恢复会重放，令牌仅随启动命令传入）。
 func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r provider.EnsureRequest, pol networkPolicy) (*sandboxResponse, error) {
 	image, err := d.syncImage(ctx, t, r.Image, r.RegistryAuth)
 	if err != nil {
@@ -314,7 +312,6 @@ func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r pr
 	}
 }
 
-// 停止态须先保存本次网络策略再恢复（新会话直接生效，无先放开窗口）；快照丢失返 ErrSnapshotLost。
 func (d *Driver) resume(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse, pol networkPolicy) (*sandboxResponse, error) {
 	for {
 		switch {
@@ -352,7 +349,6 @@ func (d *Driver) resume(ctx context.Context, t sandbox.Target, name string, s *s
 	}
 }
 
-// 修正快照保留策略失败须中止启动，防错误过期配置导致休眠实例丢数据。
 func (d *Driver) keepRetention(ctx context.Context, t sandbox.Target, name string, s *sandboxResponse) error {
 	sb := s.Sandbox
 	exp := t.Settings.SnapshotExpiration.Milliseconds()
@@ -409,10 +405,8 @@ var (
 	_ sandbox.StopGenerationFencer = (*Driver)(nil)
 )
 
-// 已发 /stop 后观测到新 session 运行：绝不向新会话发 /stop，也绝不返 nil 误报停机。
 var ErrStopSupersededSession = errors.New("vercel: sandbox moved to newer running session after stop dispatch")
 
-// Vercel 按不可变 sessionID 停机，迟到旧请求在服务端无法停掉新会话。
 func (*Driver) StopGenerationFenced() bool { return true }
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
@@ -457,12 +451,11 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 					return provider.ErrStaleStop
 				}
 			}
-			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, nil) // 不带 JSON 正文时 415
+			err := d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(targetSession)+"/stop", nil, map[string]any{}, nil)
 			switch {
 			case err == nil:
 				stopDispatched = true
 			case isGone(err) || isNotFound(err) || isBusy(err):
-				// 404/410/422 服务端未受理本次 /stop，不得置 stopDispatched=true，须退避复查防空转。
 			default:
 				if !stopDispatched {
 					if ae, ok := asAPI(err); ok && ae.Status >= 400 && ae.Status < 500 && ae.Status != http.StatusRequestTimeout && ae.Status != http.StatusTooManyRequests {
@@ -619,7 +612,7 @@ func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Inst
 	err = d.do(ctx, t, http.MethodPost, "/v2/sandboxes/sessions/"+url.PathEscape(s.Session.ID)+"/extend-timeout", nil,
 		map[string]any{"duration": extend.Milliseconds()}, nil)
 	if e, ok := asAPI(err); ok && e.Code == codeTimeoutInvalid {
-		return nil // 已到会话上限（套餐上限低于 24 小时时也在此结束）
+		return nil
 	}
 	return err
 }
@@ -639,8 +632,6 @@ func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst pro
 	return sessionStart(s.Session).Add(SessionCap).UTC(), true, nil
 }
 
-// 私钥目录挂 tmpfs 防私钥/令牌进入快照（挂载失败即中止）；首行标记供 verceltest 识别。
-// 勿用接口 sudo（镜像无 sudo 会 400），无 USER 镜像默认以 root 运行。
 const prepareScript = `# opengent:vercel-prepare
 [ "$(id -u)" = 0 ] || { echo "commands run as uid $(id -u); the image must not set USER" >&2; exit 4; }
 d=` + runtimeStateDir + `
@@ -652,7 +643,6 @@ fi
 if pgrep -x og-init >/dev/null 2>&1; then echo og-init-running; fi
 exit 0`
 
-// 分离运行 og-init 且不设命令超时（单条命令 5 小时上限会杀掉守护进程）。
 const initScript = `# opengent:vercel-init
 if command -v tini >/dev/null 2>&1; then exec tini -s -- /opt/opengent/runtime/og-init; fi
 exec /opt/opengent/runtime/og-init`
@@ -806,7 +796,6 @@ func (p networkPolicy) view() *policyView {
 	return v
 }
 
-// 须同时更新运行中会话与沙箱保存配置（供后续会话沿用）；未运行返 ErrNoRunningSandbox。
 func (d *Driver) ApplyEgress(ctx context.Context, t sandbox.Target, inst provider.Instance, policy provider.NativeEgress) error {
 	name := SandboxName(inst.ID)
 	pol, err := d.toPolicy(policy, d.ServerName)

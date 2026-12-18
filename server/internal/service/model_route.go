@@ -31,7 +31,6 @@ var (
 	_ gateway.SubscriptionAccountOps = (*CredentialService)(nil)
 )
 
-// 加 FOR SHARE 锁并校验版本未变后执行纯内存回调 fn（禁止 I/O），版本不符返回 ErrRouteRevisionConflict。
 func (s *CredentialService) WithPublishedRevisionFence(ctx context.Context, tenantID, routeGroupID, revisionID string, fn func() error) error {
 	if tenantID == "" || routeGroupID == "" || revisionID == "" {
 		return gateway.ErrRouteRevisionConflict
@@ -54,7 +53,6 @@ func (s *CredentialService) WithPublishedRevisionFence(ctx context.Context, tena
 	})
 }
 
-// 不返回凭据；项目无权访问与不存在统一返回 ErrModelRouteNotFound，成员按实时状态过滤。
 func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gateway.Upstream, model string) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {
@@ -171,7 +169,6 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
 		return out, err
 	}
-	// 批量加载本路由涉及的租户 Magpie 插件，消除供应商循环内的 N+1 查询。
 	var pluginIDs []string
 	if out.D129.ProviderPlugins {
 		for _, p := range providers {
@@ -248,7 +245,6 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		if len(byProto) > 0 {
 			out.ProviderURLs[p.ID] = byProto
 		}
-		// 仅在未配置独立按协议地址（外部连接或旧版单地址供应商）时填充通用 BaseURLs，避免协议表缺失时回退到其他协议的端点。
 		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
 			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
 		if !hasPerProto {
@@ -404,8 +400,6 @@ func catalogServes(entries []sqlc.ListModelRouteCatalogEntriesRow, m domain.Rout
 	return sqlc.ListModelRouteCatalogEntriesRow{}, false
 }
 
-// Invalid stored prices return nil so the request is unpriced rather than mispriced.
-// Provider price_rate and count_free scale the effective price snapshot for routing and future billing.
 func entryPrice(e sqlc.ListModelRouteCatalogEntriesRow, priceRate pgtype.Numeric, countFree bool) *gateway.ModelPriceSnapshot {
 	if countFree {
 		return &gateway.ModelPriceSnapshot{CatalogEntryID: e.ID, Price: domain.ZeroModelPrice()}
@@ -523,7 +517,6 @@ func gatewayProtocolURLWithPlugin(p sqlc.ListModelRouteProvidersRow, proto strin
 	}, true
 }
 
-// External connections always use inference address, never management address.
 func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 	if p.ProviderKind == domain.GatewayKindExternal {
 		u, err := url.Parse(p.InferenceBaseUrl)
@@ -543,14 +536,12 @@ func gatewayBaseURL(p sqlc.ListModelRouteProvidersRow) (*url.URL, bool) {
 	return nil, false
 }
 
-// 按用途绑定解密（管理凭据绝不用于推理）；明文仅限本次尝试，不缓存不记录。
 func (s *CredentialService) ModelCredential(ctx context.Context, tenantID, providerID, accountID string) (modelgateway.Credential, error) {
 	return s.ModelCredentialAtVersion(ctx, tenantID, providerID, accountID, time.Time{})
 }
 
 var _ gateway.ModelAtomicProbeResolver = (*CredentialService)(nil)
 
-// 单条 SQL 同时校验供应商 updated_at；并发修改时拒绝解密并返回 ErrCredentialDenied，防止新密钥发往旧地址。
 func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error) {
 	var row sqlc.GetModelGatewayAccountCredentialRow
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -730,7 +721,6 @@ func validatePluginAuthJSON(raw []byte) error {
 	return nil
 }
 
-// UpdateModelAccountCredential 在 Magpie 插件刷新 OAuth 令牌后校验格式与 CAS 快照、按账户互斥串行化信封加密回写并记审计（避免轮换令牌并发写丢更新或覆盖管理员新换密钥，严禁日志输出明文）。
 func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, tenantID, providerID, accountID string, cas gateway.AccountCredentialCAS, updatedJSON []byte) error {
 	if tenantID == "" || providerID == "" || accountID == "" || len(updatedJSON) == 0 {
 		return nil
@@ -797,7 +787,6 @@ func (s *CredentialService) UpdateModelAccountCredential(ctx context.Context, te
 
 var _ gateway.ModelManagementResolver = (*CredentialService)(nil)
 
-// 仅解密 backend_management 用途的管理凭据，与推理路径接口隔离（/m/ 不可访问）；明文仅限本次调用，不缓存不记录。
 func (s *CredentialService) ModelManagementCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
 	return s.managementCredential(ctx, tenantID, providerID, func(q *sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error) {
 		return q.GetModelGatewayManagementCredential(ctx, sqlc.GetModelGatewayManagementCredentialParams{TenantID: tenantID, ProviderID: providerID})
@@ -806,7 +795,6 @@ func (s *CredentialService) ModelManagementCredential(ctx context.Context, tenan
 
 var _ gateway.ModelCleanupResolver = (*CredentialService)(nil)
 
-// 仅限 tokens.cleanup 使用：允许读取已停用连接的管理凭据（删连接清理托管 Key 前会先停用连接）。
 func (s *CredentialService) ModelCleanupCredential(ctx context.Context, tenantID, providerID string) (gateway.ManagementCredential, error) {
 	return s.managementCredential(ctx, tenantID, providerID, func(q *sqlc.Queries) (sqlc.GetModelGatewayManagementCredentialRow, error) {
 		row, err := q.GetModelGatewayCleanupCredential(ctx, sqlc.GetModelGatewayCleanupCredentialParams{TenantID: tenantID, ProviderID: providerID})
@@ -863,7 +851,6 @@ func toRouteAccountQuota(snap *domain.SubscriptionQuotaSnapshot) (route.AccountQ
 			chosen = w
 			continue
 		}
-		// Prefer budget windows (>= 24h) for smart/pace scoring unless the shorter window is already saturated.
 		if w.UsedPercent >= 100 && chosen.UsedPercent < 100 {
 			chosen = w
 		} else if w.WindowSeconds >= 86400 && chosen.WindowSeconds < 86400 && chosen.UsedPercent < 100 {
@@ -890,7 +877,6 @@ func toRouteAccountQuota(snap *domain.SubscriptionQuotaSnapshot) (route.AccountQ
 	}, true
 }
 
-// RefreshChatGPTAccountToken coordinates single-flight multi-replica ChatGPT OAuth refresh via PG advisory lock.
 func (s *CredentialService) RefreshChatGPTAccountToken(
 	ctx context.Context,
 	tenantID, providerID, accountID, staleAccessToken, reason string,
@@ -933,7 +919,6 @@ func (s *CredentialService) RefreshChatGPTAccountToken(
 		if err != nil {
 			return err
 		}
-		// Another replica already rotated this token before we acquired the PG advisory lock.
 		if (staleAccessToken != "" && cur.AccessToken != staleAccessToken) ||
 			(staleAccessToken == "" && row.TokenExpiresAt.Valid && row.TokenExpiresAt.Time.After(time.Now().UTC().Add(5*time.Minute))) {
 			outCred = modelgateway.Credential{Value: curRaw}

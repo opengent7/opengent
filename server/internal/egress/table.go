@@ -80,7 +80,6 @@ type Tables struct {
 	cur atomic.Pointer[Table]
 }
 
-// 未加载时返回空表（默认拒绝一切）。
 func (ts *Tables) Current() *Table {
 	if t := ts.cur.Load(); t != nil {
 		return t
@@ -102,7 +101,6 @@ func LoadFile(path string) (*Table, error) {
 	return NewTable(f)
 }
 
-// 加载失败时保留原有规则。
 func (ts *Tables) Watch(ctx context.Context, path string, interval time.Duration, logger *slog.Logger) {
 	var lastMod time.Time
 	var lastSize int64 = -1

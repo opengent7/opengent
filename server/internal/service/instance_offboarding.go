@@ -19,7 +19,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 始终先保存回收快照，不受 snapshot_on_reclaim 开关影响。
 func (s *InstanceService) Archive(ctx context.Context, instanceID, reason, idempotencyKey string) (*InstanceOp, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" || utf8.RuneCountInString(reason) > 500 {
@@ -114,7 +113,6 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			out = inst
 			return nil
 		}
-		// AUTHZ-03: 管理员不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时单方面强制转移（防借傀儡账号绕过成员私有性与 Break-glass）。
 		if ownerID == p.UserID {
 			deniedReason, deniedInstID, deniedFrom = "self_transfer_forbidden", inst.ID, inst.OwnerID
 			return errs.New(errs.CodePermissionDenied, "cannot transfer another member's instance to yourself; use Break-glass for temporary access").
@@ -173,11 +171,9 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 		if err != nil {
 			return err
 		}
-		// 同一事务转移快照索引和全部 pack 的计费所有者，GC 待删除的 pack 也仍占用存储。
 		if err := q.TransferInstanceSnapshots(ctx, sqlc.TransferInstanceSnapshotsParams{TenantID: inst.TenantID, InstanceID: inst.ID, OwnerID: ownerID}); err != nil {
 			return err
 		}
-		// 校验转移后新所有者的成员级实例数与存储配额（转移仅允许非运行态，不校验运行配额）。
 		u, err := instanceUsage(ctx, q, inst.TenantID, inst.ProjectID, ownerID)
 		if err != nil {
 			return err
@@ -192,7 +188,6 @@ func (s *InstanceService) Transfer(ctx context.Context, instanceID, ownerID stri
 			return errs.New(errs.CodeQuotaExceeded, qe.Error()).
 				WithDetails(map[string]any{"scope": qe.Scope, "quota": qe.Quota, "limit": qe.Limit})
 		}
-		// 同事务吊销该实例上所有待审批或生效中的受控访问与只读分享授权。
 		now := ts(s.clock.Now())
 		revokedGrants := 0
 		for _, status := range []string{domain.BreakGlassPending, domain.BreakGlassActive} {

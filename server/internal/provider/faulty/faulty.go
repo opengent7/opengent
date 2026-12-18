@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
-// OpKind identifies a provider lifecycle operation targeted by a fault rule.
 type OpKind string
 
 const (
@@ -22,7 +21,6 @@ const (
 	OpNodeResult OpKind = "node_result"
 )
 
-// FaultAction enumerates deterministic fault modes injectable into lifecycle.Provider calls.
 type FaultAction string
 
 const (
@@ -34,17 +32,14 @@ const (
 	ActionReorder   FaultAction = "reorder"
 )
 
-// Rule defines a programmable fault injection rule consumed in order or probabilistically.
 type Rule struct {
-	Op     OpKind
-	Action FaultAction
-	Delay  time.Duration
-	Err    error
-	// Remaining limits how many times this rule triggers (0 = infinite when matched).
+	Op        OpKind
+	Action    FaultAction
+	Delay     time.Duration
+	Err       error
 	Remaining int
 }
 
-// Event records every intercepted provider operation and fault applied for model-checking assertions.
 type Event struct {
 	Seq       int
 	At        time.Time
@@ -56,7 +51,6 @@ type Event struct {
 	Err       error
 }
 
-// FakeClock provides deterministic time advancement without real wall-clock sleeps.
 type FakeClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -79,20 +73,15 @@ func (c *FakeClock) Advance(d time.Duration) time.Time {
 	return c.now
 }
 
-// NodeResultEvent represents an asynchronous node_result callback that can be dropped,
-// duplicated, delayed, or reordered against fencing invariants.
 type NodeResultEvent struct {
 	AttemptID string
 	FenceSeq  uint64
 	Err       error
 }
 
-// Wrapper wraps lifecycle.Provider with deterministic fault injection (drop/duplicate/delay/reorder/error)
-// and a fake clock for lifecycle fencing, drain-holder, and attempt_gate model checks (D-144 M1-T3).
 type Wrapper struct {
-	Inner lifecycle.Provider
-	Clock *FakeClock
-	// OnNodeResult delivers reordered/duplicated async node_result events during FlushNodeResults.
+	Inner        lifecycle.Provider
+	Clock        *FakeClock
 	OnNodeResult func(ctx context.Context, ev NodeResultEvent) error
 
 	mu            sync.Mutex
@@ -204,7 +193,6 @@ func (w *Wrapper) apply(_ context.Context, op OpKind, attemptID, instID string, 
 	}
 	switch rule.Action {
 	case ActionDrop:
-		// Silently drops dispatch without invoking Inner (simulating lost wire command).
 		w.record(op, attemptID, instID, fenceSeq, ActionDrop, nil)
 		return nil
 	case ActionDelay:
@@ -237,7 +225,6 @@ func (w *Wrapper) apply(_ context.Context, op OpKind, attemptID, instID string, 
 	}
 }
 
-// EnqueueNodeResult intercepts an async node_result event and applies drop/duplicate/reorder rules.
 func (w *Wrapper) EnqueueNodeResult(ev NodeResultEvent) {
 	rule, ok := w.matchRule(OpNodeResult)
 	if !ok || rule.Action == ActionPass {
@@ -276,7 +263,6 @@ func (w *Wrapper) EnqueueNodeResult(ev NodeResultEvent) {
 	}
 }
 
-// ShufflePendingResults deterministically permutes queued node_result deliveries using the wrapper's seed.
 func (w *Wrapper) ShufflePendingResults() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -285,7 +271,6 @@ func (w *Wrapper) ShufflePendingResults() {
 	})
 }
 
-// FlushNodeResults delivers all queued node_result events to OnNodeResult in current queue order.
 func (w *Wrapper) FlushNodeResults(ctx context.Context) error {
 	w.mu.Lock()
 	batch := w.pendingResult

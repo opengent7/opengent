@@ -107,20 +107,17 @@ describe("NotificationsMenu", () => {
     await waitFor(() =>
       expect(markRead).toHaveBeenCalledWith({ path: { notification: "ntf_long" } }),
     );
-    // Wait for the unread-only refetch to finish and drop the badge count to 0.
     await waitFor(() =>
       expect(
         screen.getByRole("button", { name: i18n.t("shell:notifications.markAllRead") }),
       ).toBeDisabled(),
     );
 
-    // Expanded row must remain visible, expanded, and focused while the user finishes reading.
     expect(rowButton).toBeVisible();
     expect(rowButton).toHaveAttribute("aria-expanded", "true");
     expect(rowButton).toHaveFocus();
     expect(screen.getByText(longBody)).not.toHaveClass("line-clamp-2");
 
-    // Collapsing dismisses the already-read row from the unread-only view.
     await user.click(rowButton);
     expect(await screen.findByText(i18n.t("shell:notifications.emptyUnread"))).toBeVisible();
     expect(markRead).toHaveBeenCalledTimes(1);

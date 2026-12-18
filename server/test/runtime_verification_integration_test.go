@@ -123,10 +123,7 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	passed := run(candidate, false, false, false)
 	require.Equal(t, "passed", passed.Status)
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":publish", nil, bearer(lp.w.super)), http.StatusOK, "")
-	// Default promotion_requires is ["selfcheck", "gate_b"]: fake node without /v1/run-verify produces
-	// coverage.gate_b=blocked and must fail closed on :set-default until Gate B passes or policy overrides.
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+candidate+":set-default", nil, bearer(lp.w.super)), http.StatusConflict, "INVALID_STATE")
-	// Explicit ["selfcheck"] override retains legacy D-070 compatibility for images/nodes without Gate B.
 	expect(t, lp.c.do(http.MethodPut, "/platform/runtime-registration-settings", map[string]any{
 		"promotion_requires": []string{"selfcheck"},
 	}, bearer(lp.w.super)), http.StatusOK, "")
@@ -176,7 +173,6 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	sweep(time.Now().UTC())
 	require.Equal(t, 1, auditCount(t, "runtimeVerificationFinished", failed.ID, "success"))
 
-	// 验证实例豁免成员/项目配额：即使验证所有者实例配额已打满（1/1），平台验证仍能正常拉起并完成自检。
 	expect(t, lp.c.do(http.MethodPut, "/tenants/"+lp.w.slugA+"/members/"+owner+"/quota", map[string]any{"instances": 1, "running_instances": 1}, bearer(lp.w.adminA)), http.StatusOK, "")
 	t.Cleanup(func() {
 		lp.c.do(http.MethodPut, "/tenants/"+lp.w.slugA+"/members/"+owner+"/quota", map[string]any{"instances": nil, "running_instances": nil}, bearer(lp.w.adminA))
@@ -185,12 +181,10 @@ func TestRuntimeVerificationGate(t *testing.T) {
 	expect(t, filled, http.StatusAccepted, "")
 	filledID := filled.body["instance"].(map[string]any)["id"].(string)
 	lp.waitState(t, filledID, "running")
-	// 确认普通成员此刻确实已达配额上限。
 	expect(t, lp.c.do(http.MethodPost, "/instances", map[string]any{"project_id": lp.w.p1, "name": uniqueSlug("quota-over"), "instance_class": "small-1c2g"}, bearer(lp.w.memberA), tenantHeader(lp.w.slugA)), http.StatusUnprocessableEntity, "QUOTA_EXCEEDED")
 	quotaExempt := run(create(), false, false, false)
 	require.Equal(t, "passed", quotaExempt.Status)
 
-	// 验证实例创建失败时透出安全归类原因（例如验证项目已归档）。
 	require.NoError(t, db.WithTenant(ctx, lp.w.tenantA, "", func(q *sqlc.Queries) error {
 		_, err := q.UpdateProjectStatus(ctx, sqlc.UpdateProjectStatusParams{TenantID: lp.w.tenantA, ID: lp.w.p1, Status: "archived"})
 		return err

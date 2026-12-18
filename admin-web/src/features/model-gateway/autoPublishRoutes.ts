@@ -40,7 +40,6 @@ export function preferredProtocolForModel(
   return protocols[0]!;
 }
 
-/** 校验供应商的可用项目集合是否覆盖路由组的可用项目集合（空数组表示全部项目）。 */
 export function providerCoversRouteGroupScope(
   providerProjects: readonly string[],
   groupProjects: readonly string[],
@@ -51,12 +50,6 @@ export function providerCoversRouteGroupScope(
   return groupProjects.every((id) => set.has(id));
 }
 
-/**
- * 为刚保存的供应商所选模型自动创建或并入同名路由组并原子发布：
- * - 若同名已发布且无未发布草稿的路由组存在，且供应商项目范围覆盖该组范围：原子追加成员并发布（不覆盖已有策略，不静默发布他人草稿）；
- * - 若该路由组为草稿、存在未发布改动、已停用或项目范围不兼容：跳过并记入 skippedDraftsOrScope；
- * - 若不存在：原子创建并发布单成员 order 路由组。
- */
 export async function autoPublishRouteGroupsForProvider(
   tenant: string,
   provider: GatewayProvider,
@@ -93,7 +86,6 @@ export async function autoPublishRouteGroupsForProvider(
           summary.skipped += 1;
           continue;
         }
-        // 不静默发布他人未发布的草稿，且在修改前预检项目覆盖范围避免遗留脏草稿。
         if (
           existing.status !== "published" ||
           Boolean(existing.has_unpublished_changes) ||
@@ -131,7 +123,6 @@ export async function autoPublishRouteGroupsForProvider(
             enabled: true,
           },
         ];
-        // 使用单事务 publish: true，失败时整体回滚不残留脏草稿。
         const updated = await api.modelRouteGroups.update({
           headers,
           path: { route_group: existing.id },

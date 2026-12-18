@@ -307,7 +307,9 @@ func TestCredentialSubstitution(t *testing.T) {
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT column_name::text FROM information_schema.columns
 			WHERE table_name IN ('llm_usage_events', 'llm_usage_hourly')
-			  AND column_name ~ '(body|prompt|content|header|message|path$|url|key$)' AND column_name <> 'protocol_path'`)
+			  AND column_name ~ '(body|prompt|content|header|message|path$|url|key$)'
+			  AND column_name <> 'protocol_path'
+			  AND NOT (column_name = 'messages_bytes' AND data_type IN ('integer', 'bigint'))`)
 		if err != nil {
 			return err
 		}

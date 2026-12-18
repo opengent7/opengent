@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// 省略返回 nil（不修改），显式 null 返回指向空串的指针（清除）。
 func nullableID(raw json.RawMessage, field string) (*string, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {

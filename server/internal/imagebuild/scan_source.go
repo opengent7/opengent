@@ -14,8 +14,6 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 )
 
-// 失败原因短词须保持稳定，供构建日志与 Node Agent 结构化日志消费。
-
 const (
 	ScanDBReasonTimeout      = "timeout"
 	ScanDBReasonDNS          = "dns lookup failed"
@@ -74,7 +72,7 @@ func ScanDBSourceFailure(step string, k ScanDBKind, repo, next string, err error
 	detail := strings.Join(strings.Fields(Redact(err.Error(), secrets...)), " ")
 	if len(detail) > maxScanDBErrDetail {
 		cut := maxScanDBErrDetail
-		for cut > 0 && (detail[cut]&0xC0) == 0x80 { // 不截断多字节字符
+		for cut > 0 && (detail[cut]&0xC0) == 0x80 {
 			cut--
 		}
 		detail = detail[:cut] + "…"

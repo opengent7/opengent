@@ -7,27 +7,22 @@ import (
 	"time"
 )
 
-// 数据安全红线：任一分支均不得在数据未保全时删除原卷。
 type RebuildCaptureOutcome int
 
 const (
 	RebuildCaptureFail RebuildCaptureOutcome = iota + 1
-	// 无可恢复快照时保留原资源与卷不动，等待人工导出或修复。
 	RebuildCaptureRefuse
-	// 恢复到新卷并仅删计算资源，原卷保留不动以便人工找回快照后的写入。
 	RebuildCaptureFallback
 	RebuildCaptureNeedsConfirmation
 )
 
 type RebuildCaptureInput struct {
-	From InstanceState
-	// 目标支持仅删计算资源、保留原卷并挂新卷（如 OpenSandbox）。
+	From                InstanceState
 	KeepsData           bool
 	HasSnapshot         bool
 	RequireConfirmation bool
 }
 
-// 仅 Failed 实例允许回退历史快照；其他状态快照失败多为暂态故障，严禁覆盖仍可读数据。
 func DecideRebuildCapture(in RebuildCaptureInput) RebuildCaptureOutcome {
 	switch {
 	case in.From != StateFailed || !in.KeepsData:

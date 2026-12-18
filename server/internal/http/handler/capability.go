@@ -586,7 +586,6 @@ func (a *API) UpdateMcpServer(ctx context.Context, req gen.UpdateMcpServerReques
 	return gen.UpdateMcpServer200JSONResponse(d), nil
 }
 
-// 独立端点确保旧版控制面直接 404，避免静默忽略配置版本乐观锁。
 func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServerConfigRequestObject) (gen.UpdateMcpServerConfigResponseObject, error) {
 	d, err := requireBody(req.Body, func(b *gen.UpdateMcpServerConfigRequest) (gen.McpServer, error) {
 		stdio, remote, err := mcpConfigIn(b.Stdio, b.Remote)
@@ -604,7 +603,6 @@ func (a *API) UpdateMcpServerConfig(ctx context.Context, req gen.UpdateMcpServer
 	return gen.UpdateMcpServerConfig200JSONResponse(d), nil
 }
 
-// 独立端点确保旧版控制面 404，避免降级创建为直连 MCP。
 func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayMcpServerRequestObject) (gen.CreateGatewayMcpServerResponseObject, error) {
 	d, err := requireBody(req.Body, func(b *gen.CreateGatewayMcpServerRequest) (gen.McpServer, error) {
 		remote, err := recast[domain.MCPRemote](b.Remote)
@@ -622,7 +620,6 @@ func (a *API) CreateGatewayMcpServer(ctx context.Context, req gen.CreateGatewayM
 	return gen.CreateGatewayMcpServer201JSONResponse(d), nil
 }
 
-// 独立端点确保旧版控制面 404，避免静默忽略 Gateway 代理模式切换。
 func (a *API) UpdateGatewayMcpServer(ctx context.Context, req gen.UpdateGatewayMcpServerRequestObject) (gen.UpdateGatewayMcpServerResponseObject, error) {
 	d, err := requireBody(req.Body, func(b *gen.UpdateGatewayMcpServerRequest) (gen.McpServer, error) {
 		remote, err := recast[domain.MCPRemote](b.Remote)

@@ -78,7 +78,6 @@ func (t noRedirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	return resp, nil
 }
 
-// 明文凭据，仅在内存中使用。
 type Credential struct {
 	Kind       string
 	Kubeconfig string
@@ -103,11 +102,9 @@ func validateAPIServerURL(raw, field string, checkMaxChars, blockLoopback bool) 
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return fieldErr(field, fmt.Errorf("%w: the API server must be an https:// address", ErrInvalidCredential))
 	}
-	// API Server 地址会作为非敏感元数据返回并写入审计；认证只能来自单独保存的 Token，严禁携带 userinfo/query/fragment。
 	if u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return fieldErr(field, fmt.Errorf("%w: the API server address must not contain user information, query parameters, or fragments", ErrInvalidCredential))
 	}
-	// 禁止云元数据与链路本地地址（连接时再按解析地址防 DNS 重绑定）；允许自建集群使用私有地址，生产模式禁止控制面本机回环。
 	if err := egress.CheckURL(u); err != nil {
 		return fieldErr(field, fmt.Errorf("%w: the API server must not be a cloud metadata or link-local address: %w", ErrInvalidCredential, err))
 	}
@@ -125,7 +122,6 @@ type ParseOptions struct {
 	AllowedPrivateHosts []string
 }
 
-// 仅接受 Token 认证，拒绝 exec 插件/auth provider/客户端证书（防控制面命令执行或读本机文件）。
 func Parse(c Credential, allowInsecure bool) (*Parsed, error) {
 	return ParseWithOptions(c, ParseOptions{AllowInsecure: allowInsecure})
 }
@@ -144,7 +140,6 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 		}
 		raw, err := clientcmd.Load([]byte(c.Kubeconfig))
 		if err != nil {
-			// 解码错误可能包含整段用户配置（例如重复用户列表），不能带出其中的令牌。
 			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: cannot decode kubeconfig", ErrInvalidCredential))
 		}
 		ctxName := raw.CurrentContext
@@ -167,8 +162,6 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 		if utf8.RuneCountInString(auth.Token) > MaxTokenChars {
 			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: token exceeds maximum size", ErrInvalidCredential))
 		}
-		// client-go 在路径非空时会改写并剥离 RawQuery、并对多字节路径做百分号编码；
-		// 先按未裁剪的原始字符数校验上限（与 token 表单一致，避免 512 字符 + 空格绕过或被编码成 %20），再裁剪后写回 cluster.Server 并校验 URL。
 		if utf8.RuneCountInString(cluster.Server) > MaxAPIServerChars {
 			return nil, fieldErr(serverField, fmt.Errorf("%w: api_server exceeds maximum length", ErrInvalidCredential))
 		}
@@ -178,7 +171,6 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 		}
 		cfg, err = clientcmd.NewNonInteractiveClientConfig(*raw, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 		if err != nil {
-			// client-go 校验错误可能回显带密码的代理 URL，只暴露稳定的错误类别。
 			return nil, fieldErr("kubeconfig", fmt.Errorf("%w: cannot build client configuration from kubeconfig", ErrInvalidCredential))
 		}
 	case CredentialToken:
@@ -210,14 +202,12 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 	default:
 		return nil, fieldErr("kind", fmt.Errorf("%w: kind must be kubeconfig or token", ErrInvalidCredential))
 	}
-	// 原始输入的字符长度已在各分支按 OpenAPI maxLength 核验完毕；这里再对规范化后的 cfg.Host 复核协议、禁止 query/fragment 与出站地址。
 	if err := validateAPIServerURL(cfg.Host, serverField, false, opts.BlockLoopback); err != nil {
 		return nil, err
 	}
 	if cfg.Insecure && !opts.AllowInsecure {
 		return nil, fieldErr("insecure_skip_tls_verify", ErrInsecureCredential)
 	}
-	// 显式禁环境代理（client-go 中 Proxy=nil 会回退 ProxyFromEnvironment），保证 GuardedDialer 始终核验最终目标地址。
 	cfg.Proxy = noProxy
 	cfg.Dial = (&egress.GuardedDialer{
 		Dialer:              net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second},
@@ -227,11 +217,9 @@ func ParseWithOptions(c Credential, opts ParseOptions) (*Parsed, error) {
 		AllowedPrivateCIDRs: opts.AllowedPrivateCIDRs,
 		AllowedPrivateHosts: opts.AllowedPrivateHosts,
 	}).DialContext
-	// 禁止 3xx 自动重定向，防止 Bearer Token 被转发至第三方或降级地址。
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper {
 		return noRedirectRoundTripper{base: rt}
 	})
-	// 屏蔽上游 HTTP 299 Warning 响应头写入控制面日志（防上游在 Warning 中回显敏感凭据）。
 	cfg.WarningHandler = rest.NoWarnings{}
 	cfg.WarningHandlerWithContext = rest.NoWarnings{}
 	cfg.Timeout = 15 * time.Second
@@ -265,7 +253,6 @@ type rule struct {
 	names     []string
 }
 
-// 须与 Operator Chart 的 RBAC 对齐；RBACManifest 由本清单生成。
 var requiredRules = []rule{
 	{group: "opengent.io", resources: []string{"agentinstances"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 	{group: "opengent.io", resources: []string{"agentinstances/status"}, verbs: []string{"get", "update", "patch"}},
@@ -298,7 +285,6 @@ var tunnelClusterRules = []rule{
 	{resources: []string{"events"}, verbs: []string{"create", "patch"}},
 }
 
-// SSA 对象不存在时按 create+名字鉴权，故仅授集群级 create/patch 并以 resourceNames 限定 og-registry（不授读/删）。
 var tunnelRegistrySecretRule = rule{resources: []string{"secrets"}, names: []string{RegistrySecretName}, verbs: []string{"create", "patch"}}
 
 var tunnelNamespaceRules = []rule{
@@ -309,7 +295,6 @@ var tunnelNamespaceRules = []rule{
 	{group: "coordination.k8s.io", resources: []string{"leases"}, verbs: []string{"get", "list", "watch", "create", "update", "patch", "delete"}},
 }
 
-// 仅写入 RBAC 清单而不计入 RequiredPermissions，缺失时不影响实例运行。
 var platformBuildRules = []rule{
 	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds"}, verbs: []string{"get", "list", "watch", "update", "patch", "delete"}},
 	{namespace: BuildNamespace, group: "opengent.io", resources: []string{"imagebuilds/status"}, verbs: []string{"get", "update", "patch"}},
@@ -323,12 +308,10 @@ var tunnelBuildRules = []rule{
 	{namespace: BuildNamespace, resources: []string{"pods/log"}, verbs: []string{"get"}},
 }
 
-// 仅写入 RBAC 清单而不计入 RequiredPermissions，避免旧清单集群健康检查失败（仅告警提示更新）。
 var platformCheckRules = []rule{
 	{group: "authorization.k8s.io", resources: []string{"subjectaccessreviews"}, verbs: []string{"create"}},
 }
 
-// 仅写入 RBAC 清单而不计入 RequiredPermissions：供轻量临时实例（ephemeral）直接创建裸 Pod，避免旧清单集群健康检查失败。
 var platformEphemeralPodRules = []rule{
 	{resources: []string{"pods"}, verbs: []string{"create"}},
 }
@@ -400,7 +383,6 @@ func sanitizeK8sReachError(err error) string {
 	case apierrors.IsTooManyRequests(err):
 		return "cannot reach the API server: rate limited by cluster"
 	}
-	// 其余 TLS、超时、连接拒绝与非标准 HTTP 状态统一折叠为泛化错误，防止连通检测沦为内网端口/TLS 探测 Oracle（SSRF-05）。
 	return "cannot reach the API server"
 }
 
@@ -445,7 +427,6 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	cfg.WarningHandler = rest.NoWarnings{}
 	cfg.WarningHandlerWithContext = rest.NoWarnings{}
 	cfg.ContentType, cfg.AcceptContentTypes = "application/json", "application/json"
-	// 逐项校验约百次请求：默认的客户端限速（5 QPS）会让向导等待 20 秒。
 	cfg.QPS, cfg.Burst = 100, 200
 	hc, err := rest.HTTPClientFor(cfg)
 	if err != nil {
@@ -499,7 +480,6 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 
 const TunnelServiceAccountUser = "system:serviceaccount:" + SystemNamespace + ":" + TunnelServiceAccount
 
-// 用集群级 SAR 核对隧道写 og-registry 权限；平台无 SAR 权限说明 RBAC 清单过旧，同样返回告警。
 func checkTunnelRegistrySecret(ctx context.Context, cs kubernetes.Interface) *CheckWarning {
 	const fix = "re-apply the RBAC manifest of this cluster (kubectl apply -f); until then instances using custom images " +
 		"cannot start on this cluster, standard images are not affected"
@@ -532,7 +512,6 @@ func checkTunnelRegistrySecret(ctx context.Context, cs kubernetes.Interface) *Ch
 	return nil
 }
 
-// 核对平台账号集群级 pods create 权限（轻量临时实例裸 Pod 所需）；缺失仅产生非阻塞告警，不影响持久实例与集群就绪状态。
 func checkEphemeralPodCreate(ctx context.Context, cs kubernetes.Interface) *CheckWarning {
 	const fix = "re-apply the RBAC manifest of this cluster (kubectl apply -f); until then ephemeral instances " +
 		"using bare pods cannot start on this cluster, durable instances are not affected"
@@ -570,7 +549,6 @@ metadata:
     pod-security.kubernetes.io/enforce: baseline
 ---
 `)
-	// 构建命名空间需放宽 seccomp/AppArmor（rootless BuildKit），不满足 baseline。
 	b.WriteString(`apiVersion: v1
 kind: Namespace
 metadata:

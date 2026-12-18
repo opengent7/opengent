@@ -9,7 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
-// 平台模式禁用 T3 浏览器 OAuth（/oauth/mcp/*），防止绕过平台 Cookie 防线。
 const (
 	mcpPath         = "/mcp"
 	mcpExchangePath = "/api/opengent/mcp-client-session"
@@ -30,7 +29,6 @@ const (
 	mcpBlocked
 )
 
-// 先清理并转小写，防止 //mcp、/./mcp、/MCP 绕过策略拦截。
 func classifyMCPPath(p string) mcpPathKind {
 	clean := strings.ToLower(path.Clean("/" + p))
 	under := func(prefix string) bool { return clean == prefix || strings.HasPrefix(clean, prefix+"/") }
@@ -47,7 +45,6 @@ func classifyMCPPath(p string) mcpPathKind {
 	return mcpNone
 }
 
-// 仅所有者且非 WS 升级可访问 MCP，所有拒绝统一 404（与 T3 未注册端点一致）。
 func (p *instanceProxy) authorizeMCP(w http.ResponseWriter, r *http.Request, id string, c Credentials, kind mcpPathKind) (Route, error) {
 	notFound := errs.NotFound("endpoint")
 	if kind == mcpBlocked || p.o.MCP == nil || hasUpgradeRequest(r) || hasUpgradeHeader(r) {

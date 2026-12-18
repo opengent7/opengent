@@ -27,7 +27,6 @@ import (
 
 func TestModelGatewayManagementReads(t *testing.T) {
 	ctx := context.Background()
-	// 共享库中其他测试也会审计同名公共模型，只比较本测试增量。
 	auditBaseline := map[string]int{}
 	for _, s := range []string{"claude-sonnet-5", "37.5"} {
 		auditBaseline[s] = auditParamsContaining(t, s)

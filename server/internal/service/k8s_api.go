@@ -62,7 +62,6 @@ func NewK8sAPIRunner(targets *TargetService, images K8sComponentImages, schedule
 	}
 }
 
-// 须在 Run 之前调用（测试用）。
 func (r *K8sAPIRunner) SetIntervals(sync, recheck time.Duration) {
 	r.interval, r.recheck = sync, recheck
 }
@@ -92,7 +91,6 @@ func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("list kubernetes api targets: %w", err)
 	}
-	// 凭据失效时仅停止调和，不影响已运行的 Pod 与隧道组件。
 	parsed := make([]*k8s.Parsed, len(rows))
 	healthy := make([]bool, len(rows))
 	g, gctx := errgroup.WithContext(ctx)
@@ -149,7 +147,6 @@ func (r *K8sAPIRunner) ensureReconciling(targetID, fingerprint string, p *k8s.Pa
 		}
 		c.cancel()
 	}
-	// 调和跨越单次 Sync，由目标移除、凭据更新或 Run 退出时主动取消。
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &apiCluster{fingerprint: fingerprint, cancel: cancel, done: make(chan struct{})}
 	r.running[targetID] = c

@@ -78,7 +78,6 @@ func openObservedEgress(t *testing.T, e *observedEgress, mode string) (net.Conn,
 	t.Cleanup(func() { _ = conn.Close() })
 	waitFor(t, e.started, "egress started")
 	return conn, func() {
-		// 仅结束控制会话并保持 gRPC 传输存活，关闭客户端会掩盖泄漏缺陷。
 		p.hub.mu.Lock()
 		s := p.hub.sessions[id]
 		p.hub.mu.Unlock()

@@ -57,7 +57,6 @@ function offsetAt(epoch: number, timeZone: string): number {
   );
 }
 
-/** DST 跳过的无效时间返回 undefined；DST 回拨的重复时间固定取较早瞬间。 */
 export function localDateTimeToRFC3339(
   value?: string,
   timeZone = getCurrentTimeZone(),
@@ -95,7 +94,6 @@ export function localDateTimeToRFC3339(
   try {
     const resolvedTimeZone = resolveTimeZone(timeZone, getCurrentTimeZone());
     const candidates = new Set<number>();
-    // 采样转换日前后两天的时区偏移，覆盖切换前后两种偏移，也兼容半小时 DST。
     for (let delta = -48; delta <= 48; delta += 6) {
       const offset = offsetAt(wallTime + delta * 60 * 60 * 1000, resolvedTimeZone);
       const instant = wallTime - offset;

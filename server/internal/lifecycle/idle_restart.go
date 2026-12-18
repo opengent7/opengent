@@ -12,7 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 调用方须先在事务外经 ActivityInUse 确认空闲，并在事务内持有实例行锁。
 func RestartIfIdle(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance, now time.Time) (*sqlc.Operation, error) {
 	if !IdleCandidate(inst, now) {
 		return nil, nil
@@ -41,7 +40,7 @@ func IdleCandidate(inst sqlc.AgentInstance, now time.Time) bool {
 	return !inst.LastActiveAt.Valid || inst.LastActiveAt.Time.Before(cutoff)
 }
 
-const ScheduledRunHold = 15 * time.Minute
+const ScheduledRunHold = domain.SessionScheduledRunHold
 
 func ActivityInUse(a runtimeagent.Activity, err error) bool {
 	if err != nil {
@@ -53,8 +52,6 @@ func ActivityInUse(a runtimeagent.Activity, err error) bool {
 	return a.PendingApprovalSince != nil || a.LatestPendingApprovalAt != nil
 }
 
-// IdleHibernateBusy 判断实例是否因在途任务、待审批宽限或即将执行的定时任务而不应空闲休眠。
-// 读取失败或状态未知按活跃处理，避免误休眠。
 func IdleHibernateBusy(a runtimeagent.Activity, err error, policy domain.Lifecycle, now time.Time) (bool, string) {
 	if err != nil {
 		return true, "activity_unknown"

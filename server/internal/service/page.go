@@ -38,7 +38,6 @@ func pageLimit(size int) int32 {
 	return int32(size + 1) //nolint:gosec // bounded by pagination.MaxPageSize
 }
 
-// paginate trims rows queried with size+1 and encodes the next cursor when more rows exist.
 func paginate[T any](rows []T, size int, key func(T) (time.Time, string)) ([]T, string) {
 	if len(rows) <= size {
 		return rows, ""

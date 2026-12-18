@@ -15,7 +15,6 @@ import (
 //go:embed bundled/api.json.gz
 var bundledGzip []byte
 
-// Meta describes offline models.dev reference metadata for a model.
 type Meta struct {
 	ID                string `json:"id"`
 	Provider          string `json:"provider"`
@@ -76,7 +75,6 @@ var (
 	indexInst *catalogIndex
 )
 
-// Canonical lab provider rank so global lookups prefer official lab pricing over third-party relays.
 var providerPriority = map[string]int{
 	"anthropic":  100,
 	"openai":     99,
@@ -279,8 +277,6 @@ func betterMeta(cand, prev Meta) bool {
 }
 
 func betterGlobalMeta(cand, prev Meta) bool {
-	// Prefer a priced/richer entry when the higher-priority provider lacks price,
-	// otherwise keep the higher-priority provider (already inserted first).
 	cp, pp := providerPriority[cand.Provider], providerPriority[prev.Provider]
 	if !prev.HasPrice && cand.HasPrice && cp >= pp {
 		return true
@@ -294,15 +290,11 @@ func betterGlobalMeta(cand, prev Meta) bool {
 	return false
 }
 
-// Stats returns the number of bundled providers and models loaded from the offline snapshot.
 func Stats() (providers, models int) {
 	idx := loadIndex()
 	return idx.providerCount, idx.modelCount
 }
 
-// Lookup resolves offline reference metadata for a backend model.
-// providerHint may be an OpenGent upstream_provider ("anthropic", "openai", "gemini", "openai_compatible"),
-// a preset ID ("deepseek", "zhipu", "openrouter"), or empty.
 func Lookup(providerHint, backendModel string) (Meta, bool) {
 	rawModelID := strings.TrimSpace(backendModel)
 	if rawModelID == "" {
@@ -335,7 +327,6 @@ func Lookup(providerHint, backendModel string) (Meta, bool) {
 		addHint(prefix)
 	}
 
-	// 1. Exact ID under hinted provider(s).
 	for _, p := range candidateProviders {
 		if m, ok := idx.byProviderExact[p][lowID]; ok {
 			return m, true
@@ -346,7 +337,6 @@ func Lookup(providerHint, backendModel string) (Meta, bool) {
 			}
 		}
 	}
-	// 2. Normalized SameModel under hinted provider(s).
 	if same != "" {
 		for _, p := range candidateProviders {
 			if m, ok := idx.byProviderSame[p][same]; ok {
@@ -354,7 +344,6 @@ func Lookup(providerHint, backendModel string) (Meta, bool) {
 			}
 		}
 	}
-	// 3. Global exact ID (preferring canonical lab providers).
 	if m, ok := idx.globalExact[lowID]; ok {
 		return m, true
 	}
@@ -363,7 +352,6 @@ func Lookup(providerHint, backendModel string) (Meta, bool) {
 			return m, true
 		}
 	}
-	// 4. Global SameModel fallback.
 	if same != "" {
 		if m, ok := idx.globalSame[same]; ok {
 			return m, true

@@ -17,7 +17,6 @@ const (
 
 const MaxProviderModels = 50
 
-// 列表第一项为默认模型。
 type ProviderModel struct {
 	Slug string `json:"slug"`
 	Name string `json:"name,omitempty"`
@@ -37,10 +36,8 @@ func ValidateModelProviderType(t string) error {
 	return nil
 }
 
-// 拒绝云元数据/链路本地/保留地址；回环与私有地址刻意放行给内网供应商。
 var ErrForbiddenBaseURL = fmt.Errorf("base_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
 
-// 此处仅检查字面量红线地址，域名解析后的 IP 由 Gateway 在建连时复检。
 func NormalizeBaseURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

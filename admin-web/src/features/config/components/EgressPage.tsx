@@ -89,7 +89,6 @@ export function EgressPage({ tenant, search }: EgressPageProps) {
     void navigate({ search: { ...search, ...patch }, replace: true });
   const pending = useQuery(egressPendingCountQuery(tenant));
   const pendingCount = pending.data ?? 0;
-  // 旧链接兼容：?tab=presets 落到规则页；?tab=requests 落到规则页并打开申请抽屉（关闭时清参）。
   const mainTab: EgressMainTab = search.tab === "blocks" ? "blocks" : "rules";
   const requestsOpen = search.tab === "requests";
   const openRequests = () => set({ tab: "requests", status: "pending", cursor: undefined });
@@ -162,7 +161,6 @@ export function EgressPage({ tenant, search }: EgressPageProps) {
   );
 }
 
-/** 内置预设：规则页顶部的紧凑开关芯片，悬停问号查看包含的域名。 */
 function Presets({ tenant }: PresetsProps) {
   const { t } = useTranslation("config");
   const query = useQuery(egressPresetsQuery(tenant));

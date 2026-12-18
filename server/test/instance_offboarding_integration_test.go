@@ -124,7 +124,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 
 	expect(t, post(w.memberA, "transfer", map[string]any{"owner_id": heir}, h), http.StatusForbidden, "PERMISSION_DENIED")
 
-	// AUTHZ-03: 管理员不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时强行转移。
 	adminID := userIDOf(t, c, w.adminA)
 	selfResp := post(w.adminA, "transfer", map[string]any{"owner_id": adminID}, h)
 	expect(t, selfResp, http.StatusForbidden, "PERMISSION_DENIED")
@@ -137,7 +136,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 		t.Fatalf("active owner transfer reason = %q, want active_owner_transfer_forbidden (body=%v)", got, activeResp.body)
 	}
 
-	// 将原所有者移出项目后再执行离职交接转移。
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+oldOwner, nil, bearer(w.adminA), h), http.StatusNoContent, "")
 	outsider := createUser(t, "outsider-"+w.slugA+"@example.com", pw)
 	expect(t, post(w.adminA, "transfer", map[string]any{"owner_id": outsider}, h), http.StatusNotFound, "NOT_FOUND")
@@ -183,7 +181,6 @@ func TestInstanceArchiveAndTransfer(t *testing.T) {
 	lp.waitState(t, id, "running")
 	expect(t, post(w.adminA, "transfer", map[string]any{"owner_id": heir}, h), http.StatusConflict, "INVALID_STATE")
 
-	// 重新加入原成员并创建同名实例；移除当前所有者 heir 后再转回原成员应因同名冲突返回 409 CONFLICT。
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": oldOwner, "role": "project_member"}, bearer(w.adminA), h), http.StatusCreated, "")
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "leaver", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")

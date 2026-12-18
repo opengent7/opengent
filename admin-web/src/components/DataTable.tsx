@@ -49,8 +49,7 @@ declare module "@tanstack/react-table" {
 
 const NONE: string[] = [];
 
-// Invoke column header/cell render functions directly instead of flexRender's createElement so inline
-// ColumnDef arrows never unmount/remount cell DOM when columns is recreated on parent renders.
+// external: TanStack Table's flexRender uses createElement, which unmounts/remounts cell DOM when inline ColumnDef arrows are recreated.
 function renderTemplate<TProps extends object>(
   template: ColumnDefTemplate<TProps> | undefined,
   props: TProps,
@@ -67,7 +66,6 @@ export type CursorPagination = {
 };
 
 type DataTableProps<T> = {
-  /** 列定义：用 id + cell（从 row.original 取值）的显示列，避免访问器列的泛型变型问题。 */
   columns: ColumnDef<T>[];
   data: T[] | undefined;
   isPending: boolean;

@@ -32,12 +32,10 @@ var (
 	_ gateway.MCPProbeResolver       = (*CredentialService)(nil)
 )
 
-// 任一引用密钥缺失或范围收窄时 fail-closed 返回 ErrCredentialDenied。
 func (s *CredentialService) ResolveMCP(ctx context.Context, instanceID, certSerial, mcpID string) (gateway.MCPUpstream, error) {
 	return s.resolveMCP(ctx, instanceID, certSerial, mcpID, "", false, false)
 }
 
-// 先按传输方式校验 HTTP 方法，不允许时零解密直接返回 MCPMethodNotAllowedError。
 func (s *CredentialService) ResolveMCPForMethod(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint bool) (gateway.MCPUpstream, error) {
 	return s.resolveMCP(ctx, instanceID, certSerial, mcpID, method, isSSEEndpoint, true)
 }
@@ -201,7 +199,6 @@ func (s *CredentialService) ResolveMCPAttribution(ctx context.Context, instanceI
 		}
 		if cfg.Remote != nil {
 			up.Transport = cfg.Remote.Transport
-			// 确认完整访问权限后才置 Authorized=true，防止 405 Allow 响应头向其他项目泄露不可见 SSE 条目的存在与传输方式；不解密密钥。
 			if r.Kind == "remote" && cfg.Remote.IsGatewayProxied() && r.Status == domain.CapabilityActive {
 				modes, merr := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
 				if merr != nil {
@@ -281,7 +278,7 @@ func (s *CredentialService) MCPServerProbe(ctx context.Context, tenantID, mcpID 
 		}
 		base, err := parseRemoteMCPURL(cfg.Remote.URL)
 		if err != nil {
-			return nil // BaseURL 保持 nil，Gateway 探测侧返回 forbidden_address
+			return nil
 		}
 		headers, err := s.resolveMCPHeadersForScope(ctx, q, r.TenantID, r.Scope, r.ProjectID, cfg.Remote.Headers)
 		if err != nil {
@@ -596,11 +593,9 @@ func (s *CredentialService) loadMCPOAuthHeader(
 func (s *CredentialService) tryRefreshMCPOAuthToken(ctx context.Context, p *mcpOAuthRefreshPlan) (string, error) {
 	sfKey := p.tenantID + "|" + p.mcpServerID + "|" + p.userID
 	v, err, _ := s.oauthRefreshSF.Do(sfKey, func() (any, error) {
-		// Decouple from caller cancellation so a client disconnect never discards a rotated refresh token.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 
-		// Re-check persisted row in case another replica or just-finished goroutine already rotated the token.
 		var alreadyFresh string
 		_ = s.store.WithScope(rctx, store.Scope{TenantID: p.tenantID}, func(q *sqlc.Queries) error {
 			cur, gerr := q.GetMCPOAuthToken(rctx, sqlc.GetMCPOAuthTokenParams{
@@ -637,7 +632,6 @@ func (s *CredentialService) tryRefreshMCPOAuthToken(ctx context.Context, p *mcpO
 		if err != nil {
 			var tokErr *oauthTokenError
 			if errors.As(err, &tokErr) && tokErr.IsInvalidGrant() {
-				// Revoked or rotated-away refresh token: delete dead row ONLY if no newer re-authorization replaced it.
 				_ = s.store.WithScopeTx(rctx, store.Scope{TenantID: p.tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 					cur, gerr := q.GetMCPOAuthToken(rctx, sqlc.GetMCPOAuthTokenParams{
 						TenantID: p.tenantID, McpServerID: p.mcpServerID, UserID: p.userID,

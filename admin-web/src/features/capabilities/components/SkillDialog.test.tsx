@@ -64,7 +64,6 @@ describe("SkillDialog 4-tab creation", () => {
 
     await waitFor(() => expect(probeSpy).toHaveBeenCalledTimes(1));
     expect(await screen.findByText("Review PRs")).toBeVisible();
-    // Non-conflicting skill is pre-selected; conflicting skill is unchecked by default.
     expect(screen.getByRole("checkbox", { name: "code-review" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "unit-test" })).not.toBeChecked();
 

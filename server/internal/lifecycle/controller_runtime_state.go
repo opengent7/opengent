@@ -42,7 +42,6 @@ func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, ins
 				return n, err
 			}
 			if outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle {
-				// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
 				return c.setPhaseFor(ctx, op, inst, phaseStop, 0)
 			}
 		case OpHibernate:
@@ -51,7 +50,6 @@ func (c *Controller) drainBeforeStop(ctx context.Context, op sqlc.Operation, ins
 				return n, err
 			}
 			if outcome == autoRestartVerifyReady || outcome == autoRestartVerifyReadyIdle {
-				// 保留 drain holder 至 stopped() 确认停机，供 phaseStop 崩溃恢复复核。
 				return c.setPhaseFor(ctx, op, inst, phaseStop, 0)
 			}
 		}
@@ -91,12 +89,10 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 	if isIdleDrainHolder(holderRow.Holder) {
 		return c.verifyIdleRestartBeforeStop(ctx, op, inst, holderRow, retryPhase)
 	}
-	// 仅 DesiredState!=running 跳过活体复核；绝不凭过期 ActualState 直接 Stop 活跃 T3。
 	if inst.DesiredState != "running" {
 		return autoRestartVerifyNone, next{}, nil
 	}
 	if holderRow.UnackedStopAttempt > 0 {
-		// 未决 Stop 回到 phaseStop 时仅凭 stopped_attempt、只读确认或活体空闲推进，绝不回写 running 或开门闸。
 		if inst.ActualState == "stopped" || inst.ActualState == "missing" {
 			if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
 				c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag in phaseStop",
@@ -135,7 +131,6 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
 	}
 
-	// 首次 Stop 前复核代次围栏能力，防御排队后节点降级为 durable_stop_ack=false。
 	if !c.providerStopGenerationFenced(ctx, inst) {
 		c.o.Logger.InfoContext(ctx, "defer capability auto-restart before first stop: target does not advertise generation-fenced stop",
 			"instance_id", inst.ID, "operation_id", op.ID, "node_id", inst.NodeID.String)
@@ -165,7 +160,6 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 			return autoRestartVerifyReady, next{}, nil
 		}
 	} else if !staleRunOp && op.Attempts > 0 && derr != nil && !drainHTTPStatus {
-		// 排空不可达时先查活体 Activity，确认不可达且仅经 StopStateInspector 确认已停才重发 Stop。
 		act, actErr = c.Activity(ctx, inst)
 		var actStatusErr *runtimeagent.StatusError
 		runtimeReachable := actErr == nil || errors.As(actErr, &actStatusErr)
@@ -325,7 +319,6 @@ func (c *Controller) drainRuntime(ctx context.Context, op sqlc.Operation, inst s
 	}
 }
 
-// 停机前不可达可保留标记继续停机；启动时必须在配置 T3 前清理成功，防旧会话被复用。
 func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, nextPhase string) (next, error) {
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	revoked, err := c.agent(inst).RevokeSessions(rctx)
@@ -351,7 +344,6 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 			return next{}, fmt.Errorf("complete session revocation for %s: %w", inst.ID, err)
 		}
 		if !cleared {
-			// 远端调用期间版本已推进，保留新版并重跑。
 			return proceed, nil
 		}
 		c.observePhaseCompleted(ctx, op, inst, nextPhase)
@@ -385,7 +377,6 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 }
 
 func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	// 标记可能在 ensure 与 configure 之间由授权事务写入，配置 T3 前必须再次检查。
 	if inst.SessionRevokeVersion > 0 {
 		return c.setPhaseFor(ctx, op, inst, phaseRevokeBeforeConfigure, 0)
 	}
@@ -547,8 +538,6 @@ const (
 	startupMaxBootRestarts         = 3
 )
 
-// detectStartupCrash reports whether the current operation's runtime generation has hit an
-// unrecoverable startup crash. Messages are fixed and sanitized (never echo stderr or env).
 func detectStartupCrash(opID, drainRunID string, runRestarts int, lastExitCode *int) (bool, string) {
 	if opID == "" || drainRunID == "" || drainRunID != opID {
 		return false, ""
@@ -604,7 +593,6 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 			return err
 		}
-		// 同事务写 running 与 confirming 标记，避免发出携带旧环境 ID 的中间事件。
 		cur, err := c.startEnvironmentRun(ctx, q, tx, inst.TenantID, inst.ID, op.ID)
 		if err != nil {
 			return err
@@ -886,7 +874,6 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 					return err
 				}
 			} else {
-				// 停止未确认时原 T3 可能仍在排空：不删 holder，转待释放并同事务入队补偿。
 				rows, err := q.DeferCapabilityRestartDrainHoldersByRestartOp(ctx, sqlc.DeferCapabilityRestartDrainHoldersByRestartOpParams{
 					TenantID: op.TenantID, RestartOpID: op.ID,
 				})

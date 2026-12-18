@@ -23,8 +23,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			keys[i] = fmt.Sprintf("op_%d.%d", i, g.Int(1, 3))
 		}
 
-		// Designate at most 1 key to panic on its first invocation, and pick
-		// deterministic return errors for non-panicking keys.
 		panicKey := ""
 		if g.Bool() {
 			panicKey = proptest.OneOf(g, keys...)
@@ -44,8 +42,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			expectedEmpty int32
 		)
 
-		// Exercise concurrent duplicate keys, empty keys, errors, panics, and
-		// canceled waiters while a singleflight leader is in-flight.
 		nCallers := g.Int(16, 36)
 		type job struct {
 			key string
@@ -61,7 +57,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			jobs = append(jobs, job{key: k})
 		}
 
-		// Add explicit leader + canceled waiter pair on a chosen non-panicking key.
 		leaderKey := ""
 		for _, k := range keys {
 			if k != panicKey {
@@ -91,7 +86,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			}()
 			<-leaderEntered
 
-			// Spawn 1..3 waiters that cancel while the leader is still in-flight.
 			nCancelWaiters := g.Int(1, 3)
 			var cancelWG sync.WaitGroup
 			for range nCancelWaiters {
@@ -114,8 +108,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			cancelWG.Wait()
 		}
 
-		// Launch randomized concurrent burst while leaderKey is still in-flight,
-		// then release leader midway through.
 		var wg sync.WaitGroup
 		releaseAt := len(jobs) / 2
 		released := false
@@ -169,9 +161,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 					return
 				}
 				if j.key == panicKey {
-					// A caller racing with a panicking leader either panicked itself,
-					// received the waiter panic error, or ran after the panic cleared
-					// and succeeded with keyErr[j.key].
 					return
 				}
 				if didPanic {
@@ -188,7 +177,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 		leaderWG.Wait()
 		wg.Wait()
 
-		// Verify leader returned its exact result (not aborted by canceled waiters).
 		if leaderKey != "" {
 			gotPtr := leaderErr.Load()
 			if gotPtr == nil {
@@ -201,12 +189,10 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			}
 		}
 
-		// Invariant 1: empty key is never deduplicated.
 		if got := emptyExecs.Load(); got != expectedEmpty {
 			t.Fatalf("empty key executions = %d, want %d", got, expectedEmpty)
 		}
 
-		// Invariant 2: within FIFO window, every non-panicking non-empty key executed at most once.
 		execMu.Lock()
 		for _, k := range keys {
 			if k == panicKey {
@@ -219,8 +205,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 		}
 		execMu.Unlock()
 
-		// Invariant 3: inFlight is completely empty after quiescent point, and
-		// panicKey is never poisoned in inFlight; a follow-up call succeeds cleanly.
 		gate.mu.Lock()
 		if len(gate.inFlight) != 0 {
 			gate.mu.Unlock()
@@ -234,7 +218,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 		gate.mu.Unlock()
 
 		if panicKey != "" {
-			// Fresh retry on panicKey must not hang and must execute cleanly if not yet cached.
 			var retryRan atomic.Bool
 			err := gate.Do(context.Background(), panicKey, func() error {
 				retryRan.Store(true)
@@ -243,8 +226,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			if err != nil {
 				t.Fatalf("follow-up Do on panicKey %s failed: %v", panicKey, err)
 			}
-			// If panicKey was only panicked once and no non-panicking call ran during burst,
-			// follow-up must have executed fn and cached it now.
 			gate.mu.Lock()
 			_, cached := gate.completed[panicKey]
 			inFlightLen := len(gate.inFlight)
@@ -254,7 +235,6 @@ func TestAttemptGateConcurrentProperties(t *testing.T) {
 			}
 		}
 
-		// Verify a dedicated panic-only key is NEVER cached in completed or left in inFlight.
 		panicOnly := "panic-only-key"
 		var sawPanic bool
 		func() {
@@ -308,7 +288,6 @@ func TestAttemptGateFIFOCapEvictionProp(t *testing.T) {
 				t.Fatalf("key %s err=%v want=%v", key, err, wantErr)
 			}
 
-			// Periodically retry a recent key within the FIFO window: must hit cache without re-running fn.
 			if i > 0 && i%128 == 0 {
 				recentIdx := g.Int(max(0, i-maxTrackedAttempts+1), i)
 				recentKey := fmt.Sprintf("k-%d", recentIdx)
@@ -322,7 +301,6 @@ func TestAttemptGateFIFOCapEvictionProp(t *testing.T) {
 				}
 			}
 
-			// Periodically inject a panic: must not consume FIFO capacity or poison gate.
 			if i%512 == 0 {
 				func() {
 					defer func() { _ = recover() }()
@@ -333,7 +311,6 @@ func TestAttemptGateFIFOCapEvictionProp(t *testing.T) {
 			}
 		}
 
-		// Verify strict FIFO bounds and map/order bijection.
 		gate.mu.Lock()
 		if len(gate.inFlight) != 0 {
 			gate.mu.Unlock()
@@ -366,8 +343,6 @@ func TestAttemptGateFIFOCapEvictionProp(t *testing.T) {
 		}
 		gate.mu.Unlock()
 
-		// Confirm every evicted key (0..extra-1) is no longer cached, while
-		// sampled surviving keys (extra..total-1) are still deduplicated.
 		for range 16 {
 			survIdx := g.Int(extra, total-1)
 			survKey := fmt.Sprintf("k-%d", survIdx)

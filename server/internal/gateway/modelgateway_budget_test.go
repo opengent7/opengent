@@ -62,7 +62,6 @@ func TestBudgetGuardConcurrencyAndSpend(t *testing.T) {
 		MaxConcurrency:    i32p(2),
 	}
 
-	// Acquire 2 concurrent slots — both allowed.
 	d1, err := guard.CheckAndAcquire(context.Background(), mc)
 	if err != nil || !d1.Allowed {
 		t.Fatalf("d1 = (%+v, %v), want allowed", d1, err)
@@ -71,30 +70,25 @@ func TestBudgetGuardConcurrencyAndSpend(t *testing.T) {
 	if err != nil || !d2.Allowed {
 		t.Fatalf("d2 = (%+v, %v), want allowed", d2, err)
 	}
-	// Cache hit should keep DB calls at 1 each.
 	if st.projQueries.Load() != 1 || st.vkQueries.Load() != 1 {
 		t.Fatalf("queries = (proj=%d, vk=%d), want (1, 1)", st.projQueries.Load(), st.vkQueries.Load())
 	}
 
-	// 3rd concurrent request rejected with 429 RATE_LIMITED.
 	d3, err := guard.CheckAndAcquire(context.Background(), mc)
 	if err != nil || d3.Allowed || d3.HTTPStatus != 429 || d3.ErrCode != errs.CodeRateLimited || d3.Reason != "concurrency_exceeded" {
 		t.Fatalf("d3 = (%+v, %v), want concurrency_exceeded 429", d3, err)
 	}
 
-	// Release slots (double-release must be idempotent).
 	d1.Release()
 	d1.Release()
 	d2.Release()
 
-	// Optimistic spend accumulation pushes virtual key over daily USD budget (1.0 + 2.5 >= 3.0).
 	guard.RecordSpend("tnt_1", "prj_1", "mvk_1", 2.5, 1000)
 	d4, err := guard.CheckAndAcquire(context.Background(), mc)
 	if err != nil || d4.Allowed || d4.HTTPStatus != 429 || d4.ErrCode != errs.CodeQuotaExceeded || d4.Reason != "virtual_key_budget_exceeded" {
 		t.Fatalf("d4 = (%+v, %v), want virtual_key_budget_exceeded 429", d4, err)
 	}
 
-	// Project spend pushed over limit (2.0 + 2.5 + 6.0 >= 10.0) blocks even an instance caller with no virtual key.
 	guard.RecordSpend("tnt_1", "prj_1", "", 6.0, 0)
 	instCaller := ModelCaller{Upstream: Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, InstanceID: "ins_1"}
 	d5, err := guard.CheckAndAcquire(context.Background(), instCaller)
@@ -102,7 +96,6 @@ func TestBudgetGuardConcurrencyAndSpend(t *testing.T) {
 		t.Fatalf("d5 = (%+v, %v), want project_budget_exceeded 429", d5, err)
 	}
 
-	// Advancing to next UTC day invalidates cache immediately and reloads fresh zeroed usage.
 	st.projUsage = BudgetWindowUsage{}
 	st.vkUsage = BudgetWindowUsage{}
 	clk.now = clk.now.Add(24 * time.Hour)
@@ -227,7 +220,6 @@ func TestBudgetGuardRefreshPreservesInFlightSpend(t *testing.T) {
 		done <- d
 	}()
 
-	// Wait until VK fetch enters DB, record spend in flight, release VK fetch and wait for project fetch.
 	<-started
 	guard.RecordSpend("tnt_1", "prj_1", "mvk_1", 3.5, 400)
 	close(gate)
@@ -241,7 +233,6 @@ func TestBudgetGuardRefreshPreservesInFlightSpend(t *testing.T) {
 		t.Fatalf("reason = %q, want virtual_key_budget_exceeded", d.Reason)
 	}
 
-	// Verify project refresh also preserves in-flight spend when triggered directly.
 	projStarted := make(chan struct{}, 1)
 	projGate := make(chan struct{})
 	st2 := &blockingBudgetStore{
@@ -269,12 +260,10 @@ func TestBudgetGuardRefreshPreservesInFlightSpend(t *testing.T) {
 		t.Fatalf("expected project_budget_exceeded (7.0 + 3.5 >= 10.0), got %+v", d2)
 	}
 
-	// Reverse test (R1-04): spend with occurredAt < cutoff (already included in SQL < before) must NOT be double-counted.
 	revStarted := make(chan struct{}, 1)
 	revGate := make(chan struct{})
 	st3 := &blockingBudgetStore{
 		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
-		// Suppose DB snapshot (< cutoff) already includes a 3.0 request at cutoff-1s, totaling 8.0 (< 10.0).
 		projUsage: BudgetWindowUsage{USDDaily: 8.0, USDMonthly: 8.0},
 		started:   revStarted,
 		gate:      revGate,
@@ -317,19 +306,15 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 		InstanceID: "ins_1",
 	}
 
-	// 1. Prime cache at T0.
 	d0, err := guard.CheckAndAcquire(t.Context(), vkCaller)
 	if err != nil || !d0.Allowed {
 		t.Fatalf("initial CheckAndAcquire = (%+v, %v), want allowed", d0, err)
 	}
 	d0.Release()
 
-	// 2. Request A records pending spend at T0+1s while its Postgres ledger commit is still blocked.
 	clk.now = clk.now.Add(time.Second)
 	finishA := guard.BeginPendingSpend("tnt_1", "prj_1", "mvk_1", clk.now, 4.5, 400)
 
-	// 3. Cache expires at T0+15s (cutoff > A.occurredAt), DB still does not see A's uncommitted row.
-	//    Both VK (2.0 + 4.5 >= 5.0) and project (6.0 + 4.5 >= 10.0) must still deny.
 	clk.now = clk.now.Add(14 * time.Second)
 	dVK, err := guard.CheckAndAcquire(t.Context(), vkCaller)
 	if err != nil || dVK.Allowed || dVK.Reason != "virtual_key_budget_exceeded" {
@@ -340,13 +325,11 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 		t.Fatalf("refresh with uncommitted project spend = (%+v, %v), want project_budget_exceeded", dProj, err)
 	}
 
-	// 4. Request A finally commits to DB; advance TTL and verify no double-counting.
-	//    Use a lower committed total (9.0 < 10.0) so double-counting (+4.5 -> 13.5) would falsely deny.
 	st.projUsage = BudgetWindowUsage{USDDaily: 9.0, USDMonthly: 9.0, TokensDaily: 500}
 	st.vkUsage = BudgetWindowUsage{USDDaily: 4.5, USDMonthly: 4.5, TokensDaily: 450}
 	clk.now = clk.now.Add(time.Second)
 	finishA(true)
-	finishA(true) // idempotent
+	finishA(true)
 
 	clk.now = clk.now.Add(15 * time.Second)
 	dAfterCommit, err := guard.CheckAndAcquire(t.Context(), vkCaller)
@@ -355,21 +338,18 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 	}
 	dAfterCommit.Release()
 
-	// 5. Same-microsecond commit (frozen clock: occurredAt == cutoff): SQL `< cutoff` excludes the row,
-	//    so committed pending entry must still be carried at T, then pruned once clock advances.
 	st2 := &fakeBudgetStore{
 		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
 		projUsage: BudgetWindowUsage{USDDaily: 8.5, USDMonthly: 8.5},
 	}
 	guard2 := NewBudgetGuard(st2, clk).WithCacheTTL(10 * time.Second)
 	finishFrozen := guard2.BeginPendingSpend("tnt_1", "prj_1", "", clk.now, 2.0, 0)
-	finishFrozen(true) // committed at exact same timestamp as next refresh cutoff
+	finishFrozen(true)
 
 	dFrozen, err := guard2.CheckAndAcquire(t.Context(), instCaller)
 	if err != nil || dFrozen.Allowed || dFrozen.Reason != "project_budget_exceeded" {
 		t.Fatalf("same-timestamp committed spend must not be lost (8.5 + 2.0 >= 10.0), got (%+v, %v)", dFrozen, err)
 	}
-	// Advance clock past TTL; DB now includes the 2.0 row (total 9.5 < 10.0 after limit raised to 12.0).
 	st2.projLimit = BudgetLimit{BudgetUSDDaily: f64p(12.0)}
 	st2.projUsage = BudgetWindowUsage{USDDaily: 10.5, USDMonthly: 10.5}
 	clk.now = clk.now.Add(15 * time.Second)
@@ -379,8 +359,6 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 	}
 	dPruned.Release()
 
-	// 6. Uncommitted BeginPendingSpend arriving mid-refresh with occurredAt < cutoff must still be carried,
-	//    and finish(false) must remove it from pending maps without leaking.
 	midStarted := make(chan struct{}, 1)
 	midGate := make(chan struct{})
 	st3 := &blockingBudgetStore{

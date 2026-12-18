@@ -66,7 +66,6 @@ func TestScheduledSnapshots(t *testing.T) {
 	}
 	setActive := func(at time.Time) {
 		t.Helper()
-		// agent_instances 受 RLS 约束，平台作用域必须与更新处于同一事务。
 		tx, err := db.DB().BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)

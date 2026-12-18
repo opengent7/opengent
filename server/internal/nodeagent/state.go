@@ -87,7 +87,6 @@ func (s *FileCertStore) Certificate() (*tls.Certificate, error) {
 		return nil, fmt.Errorf("read node certificate: %w", err)
 	}
 	keyPEM := certPEM
-	// 旧版本分开保存证书和私钥。只在没有内嵌私钥时读取旧文件，避免损坏的新身份回退到旧私钥。
 	if !hasPrivateKey(certPEM) {
 		keyPEM, err = os.ReadFile(filepath.Join(s.dir, keyFile)) //nolint:gosec // 同上
 		if err != nil {

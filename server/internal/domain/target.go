@@ -15,7 +15,6 @@ import (
 	egress "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
-// 节点断线宽限期内保持 Ready，实例不触发重建。
 const NodeOfflineGrace = 2 * time.Minute
 
 const (
@@ -48,12 +47,10 @@ const (
 	SandboxDriverDaytona     = "daytona"
 	SandboxSelfHosted        = "self-hosted"
 	SandboxSaaS              = "saas"
-	// cluster 模式仅限自托管 OpenSandbox（如其 gVisor 不支持网络策略），由集群侧自行限制出站。
-	SandboxEgressSandbox = "sandbox"
-	SandboxEgressCluster = "cluster"
+	SandboxEgressSandbox     = "sandbox"
+	SandboxEgressCluster     = "cluster"
 )
 
-// SandboxUsesTrafficURL 标识支持 sandbox_url 沙箱流量入口且受 HTTPS/私网 HTTP 约束的驱动。
 func SandboxUsesTrafficURL(driver string) bool {
 	return driver == SandboxDriverE2B || driver == SandboxDriverCubeSandbox || driver == SandboxDriverSpace
 }
@@ -102,18 +99,17 @@ func NonPublicIP(ip netip.Addr) bool {
 }
 
 var (
-	ErrInvalidSandboxDriver    = errors.New("driver must be opensandbox, e2b, cubesandbox, space, vercel or daytona")
-	ErrInvalidSandboxHosting   = errors.New("hosting must be self-hosted or saas; opensandbox, cubesandbox and space are self-hosted only; vercel and daytona are saas only")
-	ErrSandboxSaaSPlainHTTP    = errors.New("vercel and daytona endpoints must use https")
-	ErrInvalidSandboxEndpoint  = errors.New("endpoint must be an http(s) URL without credentials, query parameters, or fragments")
-	ErrSandboxSaaSLabels       = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
-	ErrInvalidConcurrency      = errors.New("max_concurrency must be between 1 and 10000")
-	ErrInvalidSandboxURL       = errors.New("sandbox_url must be an http(s) URL without credentials, query parameters, or fragments and is only used by e2b, cubesandbox or space")
-	ErrSandboxPlainHTTP        = errors.New("e2b, cubesandbox and space platforms must use https unless reached at a private IP address")
-	ErrInvalidEgressPolicy     = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
-	ErrSandboxRegionTooLong    = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
-	ErrSandboxProcessorTooLong = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
-	// 自托管平台的私有与回环地址刻意放行，仅拒红线地址。
+	ErrInvalidSandboxDriver     = errors.New("driver must be opensandbox, e2b, cubesandbox, space, vercel or daytona")
+	ErrInvalidSandboxHosting    = errors.New("hosting must be self-hosted or saas; opensandbox, cubesandbox and space are self-hosted only; vercel and daytona are saas only")
+	ErrSandboxSaaSPlainHTTP     = errors.New("vercel and daytona endpoints must use https")
+	ErrInvalidSandboxEndpoint   = errors.New("endpoint must be an http(s) URL without credentials, query parameters, or fragments")
+	ErrSandboxSaaSLabels        = errors.New("saas hosting requires region and data_processor, and acknowledge_data_processing must be true")
+	ErrInvalidConcurrency       = errors.New("max_concurrency must be between 1 and 10000")
+	ErrInvalidSandboxURL        = errors.New("sandbox_url must be an http(s) URL without credentials, query parameters, or fragments and is only used by e2b, cubesandbox or space")
+	ErrSandboxPlainHTTP         = errors.New("e2b, cubesandbox and space platforms must use https unless reached at a private IP address")
+	ErrInvalidEgressPolicy      = errors.New("egress_policy must be sandbox or cluster; cluster is only for opensandbox")
+	ErrSandboxRegionTooLong     = fmt.Errorf("region must be at most %d characters", MaxSandboxRegionLength)
+	ErrSandboxProcessorTooLong  = fmt.Errorf("data_processor must be at most %d characters", MaxSandboxDataProcessorLength)
 	ErrSandboxEndpointForbidden = fmt.Errorf("endpoint must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
 	ErrSandboxURLForbidden      = fmt.Errorf("sandbox_url must not point to a cloud metadata, link-local or reserved address: %w", egress.ErrForbiddenDestination)
 )
@@ -152,7 +148,6 @@ const SandboxOptionSessionCap = "session_cap"
 
 const MaxSandboxSessionCap = 720 * time.Hour
 
-// 0 表示不限时长（不做计划内重启）；是否长于部署重启窗口由服务层另行校验。
 func ParseSandboxSessionCap(v string) (time.Duration, error) {
 	d, err := time.ParseDuration(v)
 	if err != nil || d < 0 || (d > 0 && d < time.Minute) || d > MaxSandboxSessionCap {
@@ -162,7 +157,6 @@ func ParseSandboxSessionCap(v string) (time.Duration, error) {
 	return d, nil
 }
 
-// 仅限非机密选项，凭据严禁写入此处（须走 setTargetSandboxCredential）。
 func ValidateSandboxOptions(driver string, opts map[string]string) error {
 	spec, ok := sandboxOptionSpecs[driver]
 	if !ok {
@@ -213,7 +207,7 @@ func (t SandboxTarget) Validate() error {
 	if egress.CheckURL(u) != nil {
 		return ErrSandboxEndpointForbidden
 	}
-	// E2B Embed / CubeSandbox / SPACE 自托管仅提供 HTTP，API Key 与 envd 令牌仅允许经内网明文传输。
+	// external: Self-hosted E2B Embed, CubeSandbox, and SPACE expose HTTP-only endpoints.
 	if SandboxUsesTrafficURL(t.Driver) && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
 		return ErrSandboxPlainHTTP
 	}

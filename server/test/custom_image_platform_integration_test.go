@@ -734,7 +734,6 @@ func (h *probeHookStore) WithScope(ctx context.Context, scope store.Scope, fn fu
 	h.mu.Lock()
 	if h.onAfterHeadProbe != nil && scope.Platform && ctx != h.sweepCtx {
 		h.subScopeCalls++
-		// Call 1 is repairDuplicateTags (dupCtx); Call 2 is the LIMIT 1 head probe (tagCtx).
 		if h.subScopeCalls == 2 {
 			cb = h.onAfterHeadProbe
 			h.onAfterHeadProbe = nil

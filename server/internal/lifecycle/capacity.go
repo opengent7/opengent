@@ -41,7 +41,6 @@ func (c clusterSnapshotJSON) isTruncated() bool {
 	return (c.NodesTruncated != nil && *c.NodesTruncated) || (c.NodesTruncated == nil && len(c.Nodes) >= 500)
 }
 
-// 旧快照超 500 节点截断且缺 ready_arches 时返回 complete=false，防滚动升级误排除第 501+ 成员架构。
 func NodeArchesKnown(nodeArch string, cluster []byte) (arches []string, complete bool) {
 	var info clusterSnapshotJSON
 	if json.Unmarshal(cluster, &info) != nil || !info.hasMemberSnapshot() {
@@ -106,7 +105,6 @@ func CandidateArches(nodeArch string, cluster []byte) []string {
 	return arches
 }
 
-// 混合架构 K8s 仅按目标镜像架构筛选就绪成员，不以异构成员空闲容量充抵。
 func clusterScheduleFilter(nodeArch string, cluster []byte, imageArch string) ([]domain.Resources, bool) {
 	var info clusterSnapshotJSON
 	if json.Unmarshal(cluster, &info) != nil || !info.hasMemberSnapshot() {
@@ -136,7 +134,6 @@ func clusterScheduleFilter(nodeArch string, cluster []byte, imageArch string) ([
 		})
 	}
 	if len(out) == 0 {
-		// 返回零容量单元素切片而非空切片，否则会被当作“无成员”跳过单节点容量检查。
 		return []domain.Resources{{}}, imageArch == ""
 	}
 	return out, true

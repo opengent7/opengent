@@ -276,7 +276,6 @@ describe("SubscriptionSignInDialog", () => {
     await user.click(dialog.getByRole("checkbox"));
     await user.click(dialog.getByRole("button", { name: "发起登录" }));
 
-    // Ensure pollQuery populated cache with status: "waiting".
     expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
     await waitFor(() => expect(api.modelGateway.getDeviceSignin).toHaveBeenCalled());
 
@@ -287,7 +286,6 @@ describe("SubscriptionSignInDialog", () => {
     );
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
 
-    // Must no longer be stuck on waiting spinner and must expose Retry/Cancel footer.
     await waitFor(() =>
       expect(dialog.queryByTestId("device-code-waiting")).not.toBeInTheDocument(),
     );
@@ -339,7 +337,6 @@ describe("SubscriptionSignInDialog", () => {
     );
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledTimes(1));
 
-    // Late in-flight poll resolves with stale "waiting" after cancellation.
     resolvePoll(WAITING_DEVICE);
     await waitFor(() =>
       expect(dialog.queryByTestId("device-code-waiting")).not.toBeInTheDocument(),

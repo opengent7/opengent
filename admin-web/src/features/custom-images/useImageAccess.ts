@@ -5,7 +5,6 @@ import type { CustomImage } from "~/features/custom-images/api";
 import { imageBuildSettingsQuery } from "~/features/platform/api";
 import { useCurrentAccess } from "~/features/shell/context";
 
-/** 非该租户管理员的超级管理员在平台开启只读策略时不可写；设置拉取失败时不拦截界面，以服务端为准。 */
 export function useImageReadOnly(): boolean {
   const access = useCurrentAccess();
   const viaPlatform = access?.viaPlatform === true;

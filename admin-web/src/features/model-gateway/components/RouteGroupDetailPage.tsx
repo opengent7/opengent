@@ -111,7 +111,6 @@ function RouteGroupView({ tenant, group: g, tab, onTabChange }: RouteGroupViewPr
           <RouteGroupHealthPanel tenant={tenant} group={g} />
         </TabsContent>
         <TabsContent value="projects" className="pt-4">
-          {/* 以草稿版本为 key：服务端版本变化（保存或并发修改）后重新载入。 */}
           <RouteGroupProjectsCard key={g.draft_version} tenant={tenant} group={g} />
         </TabsContent>
         <TabsContent value="revisions" className="pt-4">

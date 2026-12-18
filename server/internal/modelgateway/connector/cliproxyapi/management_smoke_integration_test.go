@@ -23,8 +23,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 手动冒烟（默认跳过）：启动 CLIProxyAPI v8.0.36 容器（smoke-config.yaml + MANAGEMENT_PASSWORD），设
-// OPENGENT_CLIPROXYAPI_SMOKE_URL 与 OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY，运行 go test -tags=integration。
 func TestRealCLIProxyAPIManagementSmoke(t *testing.T) {
 	raw, mgmt := os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_URL"), os.Getenv("OPENGENT_CLIPROXYAPI_SMOKE_MANAGEMENT_KEY")
 	if raw == "" || mgmt == "" {

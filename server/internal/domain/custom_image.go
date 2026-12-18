@@ -16,7 +16,6 @@ import (
 
 const CustomImageActive = "active"
 
-// 租户公用镜像免审批；项目自用镜像修订须租户管理员审批后发布。
 const (
 	ApprovalNotRequired = "not_required"
 	ApprovalPending     = "pending"
@@ -60,7 +59,6 @@ func ValidBuildStatus(status string) bool {
 	return false
 }
 
-// 状态集合须与迁移中的部分唯一索引保持一致。
 func BuildInProgress(status string) bool {
 	switch status {
 	case BuildQueued, BuildPreparing, BuildBuilding, BuildScanning, BuildPublishing, BuildVerifying:
@@ -71,7 +69,6 @@ func BuildInProgress(status string) bool {
 
 var customImageKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// 约束 key 可安全用作仓库路径段。
 func ValidCustomImageKey(key string) bool { return customImageKeyPattern.MatchString(key) }
 
 var ErrRevisionNotPending = errors.New("revision is not pending approval")
@@ -101,15 +98,13 @@ func RevisionPublishable(approval string) bool {
 	return approval == ApprovalNotRequired || approval == ApprovalApproved
 }
 
-// 待审批修订可提前构建，供审批人查看扫描结果。
 func RevisionBuildable(approval string) bool { return approval != ApprovalRejected }
 
 type ImagePolicy struct {
-	RequireProjectApproval bool `json:"require_project_approval"`
-	// 仅阻断新增层漏洞；受平台下限约束。
-	ScanBlockSeverity string `json:"scan_block_severity"`
-	ScanBlockUnfixed  bool   `json:"scan_block_unfixed"`
-	AllowScanWaiver   bool   `json:"allow_scan_waiver"`
+	RequireProjectApproval bool   `json:"require_project_approval"`
+	ScanBlockSeverity      string `json:"scan_block_severity"`
+	ScanBlockUnfixed       bool   `json:"scan_block_unfixed"`
+	AllowScanWaiver        bool   `json:"allow_scan_waiver"`
 
 	BuildBeforeApproval            bool   `json:"build_before_approval"`
 	SecretScanScope                string `json:"secret_scan_scope"`
@@ -132,7 +127,6 @@ func DefaultImagePolicy() ImagePolicy {
 
 var ErrInvalidImagePolicy = errors.New("invalid image policy")
 
-// 忽略未知键以兼容滚动升级与回退，切勿改为严格解码。
 func ParseImagePolicy(raw []byte) (ImagePolicy, error) {
 	p := DefaultImagePolicy()
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -184,7 +178,6 @@ func DefaultImageBuildSettings() ImageBuildSettings {
 
 var ErrInvalidImageBuildSettings = errors.New("invalid image build settings")
 
-// 在默认值上叠加并忽略未知键，保证滚动升级与回退兼容。
 func ParseImageBuildSettings(raw []byte) (ImageBuildSettings, error) {
 	s := DefaultImageBuildSettings()
 	if len(bytes.TrimSpace(raw)) > 0 {
@@ -231,8 +224,7 @@ const (
 )
 
 type CustomImageSpec struct {
-	Version int `json:"version"`
-	// 仅 version=2 允许设置；nil 表示默认完整版 Runtime，非 nil 空切片表示 0 Provider 最小底座 base（D-143）。
+	Version     int               `json:"version"`
 	Providers   *[]string         `json:"providers,omitempty"`
 	Apt         []string          `json:"apt,omitempty"`
 	Npm         []string          `json:"npm,omitempty"`
@@ -243,8 +235,6 @@ type CustomImageSpec struct {
 	Run         []string          `json:"run,omitempty"`
 }
 
-// SelectedProviders 返回规范化后的内置 Provider CLI 集合；ok=false 表示未自定义（使用默认完整版）。
-// 若持久化规范中的 providers 含非法条目则返回错误，避免静默降级为 0-Provider 底座（D-143）。
 func (s CustomImageSpec) SelectedProviders() ([]string, bool, error) {
 	if s.Providers == nil {
 		return nil, false, nil
@@ -256,7 +246,6 @@ func (s CustomImageSpec) SelectedProviders() ([]string, bool, error) {
 	return norm, true, nil
 }
 
-// VariantKey 返回该规范对应的 Runtime 变体键；未自定义 providers 或非法时返回空串。
 func (s CustomImageSpec) VariantKey() string {
 	sel, ok, err := s.SelectedProviders()
 	if !ok || err != nil {
@@ -286,24 +275,18 @@ const (
 	maxImagePathBytes = 255
 	defaultFileMode   = "0644"
 	ImageProfilePath  = "/etc/profile.d/50-opengent-image.sh"
-	// 须与 runtime/Dockerfile 的 ENTRYPOINT 一致；末尾重设以防被规范覆盖。
-	imageEntrypoint = `["tini", "--", "/opt/opengent/runtime/og-init"]`
+	imageEntrypoint   = `["tini", "--", "/opt/opengent/runtime/og-init"]`
 )
 
 var (
-	aptPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*(=[A-Za-z0-9.+~:-]+)?$`)
-	// 仅接受精确版本或标签，拒绝范围、git、URL 与本地路径。
-	npmPattern = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.+_-]*$`)
-	// 仅接受包名/extra/==version，拒绝 URL、路径与 -- 参数。
-	pipPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?(\[[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*\])?(==[A-Za-z0-9.+!_-]+)?$`)
-	// 仅限大写以匹配保留名比较，其余规则与 og-init 一致。
+	aptPattern          = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]*(=[A-Za-z0-9.+~:-]+)?$`)
+	npmPattern          = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.+_-]*$`)
+	pipPattern          = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?(\[[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*\])?(==[A-Za-z0-9.+!_-]+)?$`)
 	imageEnvNamePattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
-	// 仅允许无需 Dockerfile/shell 转义的安全字符（禁 $、空格、引号、冒号）。
-	imagePathPattern = regexp.MustCompile(`^(/[A-Za-z0-9._@+=,-]+)+$`)
-	fileModePattern  = regexp.MustCompile(`^0?[0-7]{3}$`)
+	imagePathPattern    = regexp.MustCompile(`^(/[A-Za-z0-9._@+=,-]+)+$`)
+	fileModePattern     = regexp.MustCompile(`^0?[0-7]{3}$`)
 )
 
-// 禁止覆盖进程/链接加载（同 og-init deniedEnv）、出站代理证书及模型凭据代换依赖变量。
 var imageReservedEnv = map[string]bool{
 	"PATH": true, "HOME": true, "PWD": true, "USER": true, "LOGNAME": true, "SHELL": true, "T3CODE_HOME": true,
 	"NODE_OPTIONS": true, "NODE_PATH": true, "PYTHONPATH": true, "PYTHONSTARTUP": true, "BASH_ENV": true, "ENV": true,
@@ -328,7 +311,6 @@ var protectedPaths = []string{
 	"/home", "/workspace", "/tmp", "/run", "/var/lib/opengent-runtime", "/proc", "/sys", "/dev",
 }
 
-// 禁止将成员可写目录前置到 PATH，防止命令劫持。
 var pathPrependDenied = []string{"/home", "/root", "/workspace", "/tmp", "/var/tmp", "/run", "/dev"}
 
 var secretPatterns = []*regexp.Regexp{
@@ -362,7 +344,6 @@ type SpecViolation struct {
 
 var ErrInvalidCustomImageSpec = errors.New("invalid custom image spec")
 
-// 读取已存修订也必须严格拒绝未知键（演进靠 version），防止构建缺项或审批漏看指令。
 func ParseCustomImageSpec(raw []byte) (CustomImageSpec, error) {
 	var s CustomImageSpec
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -607,13 +588,10 @@ type RenderedImage struct {
 
 var ErrSpecViolations = errors.New("custom image spec has violations")
 
-// 顺序不可打乱：先写文件与 profile（供换源/pip.conf 生效），再执行 apt/npm/pip/run（exec 形式防 Dockerfile 变量替换），
-// 末尾重设 USER 与 ENTRYPOINT 封口（重设 ENTRYPOINT 会清空继承的 CMD，与 Runtime 一致）。
 func RenderCustomImage(spec CustomImageSpec) (RenderedImage, []SpecViolation, error) {
 	return RenderCustomImageWith(spec, SecretScanFilesEnvRun)
 }
 
-// 构建机核对 Dockerfile 摘要时用 files_only，避免误拒租户放宽检测的规范。
 func RenderCustomImageWith(spec CustomImageSpec, secretScope string) (RenderedImage, []SpecViolation, error) {
 	if v := spec.ValidateScope(secretScope); len(v) > 0 {
 		return RenderedImage{}, v, ErrSpecViolations
@@ -646,7 +624,6 @@ func RenderCustomImageWith(spec CustomImageSpec, secretScope string) (RenderedIm
 		line("RUN npm install -g %s && npm cache clean --force", quoteAll(s.Npm))
 	}
 	if len(s.Pip) > 0 {
-		// Debian 13 的系统 Python 受 PEP 668 保护，需要 --break-system-packages。
 		line("RUN %s python3-pip && %s && pip install --break-system-packages --no-cache-dir %s", aptInstall, aptClean, quoteAll(s.Pip))
 	}
 	for _, cmd := range s.Run {
@@ -659,7 +636,6 @@ func RenderCustomImageWith(spec CustomImageSpec, secretScope string) (RenderedIm
 	return out, nil, nil
 }
 
-// og-init 不透传镜像 ENV，T3 从登录 shell 取 PATH；/opt/opengent/bin 须置最前防覆盖。
 func profileScript(s CustomImageSpec) string {
 	if len(s.Env) == 0 && len(s.PathPrepend) == 0 {
 		return ""

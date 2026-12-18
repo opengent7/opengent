@@ -30,8 +30,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 自定义镜像构建：令牌只写入构建 Secret，不进入 ImageBuild、日志与 build 容器，结束后删除 ImageBuild 级联清理。
-
 type BuildCluster interface {
 	Start(ctx context.Context, ib *v1alpha1.ImageBuild, in k8s.BuildInputs) error
 	Get(ctx context.Context, buildID string) (*v1alpha1.ImageBuild, error)
@@ -48,21 +46,19 @@ type BuildEgress interface {
 }
 
 type BuildOptions struct {
-	Cluster       BuildCluster
-	StepImage     string
-	BuildKitImage string
-	TrivyImage    string
-	// 默认关闭（K8s 默认无跨构建漏洞库缓存，每次下载约数百 MB，报告中 java_db=false）。
+	Cluster                         BuildCluster
+	StepImage                       string
+	BuildKitImage                   string
+	TrivyImage                      string
 	ScanJavaDB                      bool
 	BaseCacheClaim, TrivyCacheClaim string
 	Egress                          BuildEgress
-	// 返回空时构建失败（强制经出站代理），除非 AllowNoEgress。
-	EgressProxy   func(ctx context.Context) string
-	AllowNoEgress bool
-	PollInterval  time.Duration
-	StartTimeout  time.Duration
-	Ping          http.RoundTripper
-	Lookup        func(ctx context.Context, host string) ([]netip.Addr, error)
+	EgressProxy                     func(ctx context.Context) string
+	AllowNoEgress                   bool
+	PollInterval                    time.Duration
+	StartTimeout                    time.Duration
+	Ping                            http.RoundTripper
+	Lookup                          func(ctx context.Context, host string) ([]netip.Addr, error)
 }
 
 var (
@@ -93,7 +89,6 @@ func (a *Agent) SetBuilds(opts BuildOptions) {
 	a.builds = &buildRunner{opts: opts, running: map[string]context.CancelCauseFunc{}}
 }
 
-// 重启或换主后日志序号无法续接，直接删除遗留构建交控制面按失联结束。
 func (a *Agent) CleanupOrphanBuilds(ctx context.Context) {
 	if a.builds == nil {
 		return
@@ -197,7 +192,6 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 		if r.opts.Egress != nil {
 			r.opts.Egress.ClearBuild(m.GetBuildId())
 		}
-		// 失主/停机时交新 Leader CleanupOrphanBuilds 收尾，防阻塞 Wait 拖延 Lease 释放。
 		if lctx := a.leaderContext(); lctx.Err() == nil {
 			cctx, cancel := context.WithTimeout(lctx, 2*time.Minute)
 			defer cancel()
@@ -228,7 +222,6 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 		}
 	}
 	log.Close()
-	// 状态消息不经过日志分块器，上游错误中的凭据必须在此单独掩码。
 	st.Message = imagebuild.Redact(st.Message, secrets...)
 	st.BuildId, st.TenantId = m.GetBuildId(), m.GetTenantId()
 	a.sendBuildStatus(st)
@@ -324,7 +317,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 		}
 		return nil, imagebuild.Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "create the build: %s", imagebuild.Redact(err.Error(), m.GetPushToken(), m.GetBaseAuth().GetToken()))
 	}
-	// 本地兜底超时：activeDeadlineSeconds 加余量（控制面另有整次构建截止时间）。
 	wctx, cancel := context.WithTimeoutCause(ctx, timeout+35*time.Minute, errBuildTimeout)
 	defer cancel()
 	sctx, stopLogs := context.WithCancel(wctx)
@@ -337,7 +329,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 	}()
 	defer func() {
 		stopLogs()
-		// 提前失败或取消也必须等待日志退出，否则最终日志关闭后仍可能写入。
 		<-logsStopped
 	}()
 
@@ -373,7 +364,6 @@ func (a *Agent) executeBuild(ctx context.Context, m *tunnelv1.RunImageBuild, log
 			}
 		}
 	}
-	// 等待日志读完：成功时 publish 的结果行在其中（最多 1 分钟）；失败时 Pod 可能已被删除，只等几秒。
 	grace := 5 * time.Second
 	if final.Status.Phase == domain.BuildBuilt {
 		grace = time.Minute
@@ -422,7 +412,6 @@ func runtimeName(rc string) string {
 	return rc
 }
 
-// 仅识别带本次 nonce 的 publish 结果行（防 build 容器伪造）且不写入用户日志。
 func (r *buildRunner) streamLogs(ctx context.Context, buildID, nonce string, rescan bool, out io.Writer) *tunnelv1.ImageBuildStatus {
 	collector := imagebuild.NewResultCollector(nonce)
 	res := func() *tunnelv1.ImageBuildStatus {
@@ -445,7 +434,7 @@ func (r *buildRunner) streamLogs(ctx context.Context, buildID, nonce string, res
 	return res()
 }
 
-// K8s Follow 日志流可能提前断开或丢末尾行（导致丢失 publish 结果行报 PUBLISH_FAILED）；
+// external: Kubernetes Follow log streams can disconnect early and drop trailing lines including the publish result.
 // 容器运行中断流重连，结束后再全量读一次（Follow=false）并按已处理字节数去重。
 func (r *buildRunner) readContainer(ctx context.Context, buildID, container string, out io.Writer, results *imagebuild.ResultCollector) {
 	lc := newLogCopier(out, results)
@@ -512,7 +501,6 @@ func (r *buildRunner) containerDone(ctx context.Context, buildID, container stri
 	return false
 }
 
-// Pod 尚未创建（NotFound）时继续等待，直到容器启动或 Pod 终结。
 func (r *buildRunner) waitStarted(ctx context.Context, buildID, container string) bool {
 	for {
 		pod, err := r.opts.Cluster.Pod(ctx, buildID)
@@ -540,7 +528,6 @@ func (r *buildRunner) waitStarted(ctx context.Context, buildID, container string
 
 const maxLogLine = 64 << 10
 
-// 跨重连按字节偏移去重，未换行尾部留到下次读取或 finish，防读边界拆断结果行。
 type logCopier struct {
 	out     io.Writer
 	results *imagebuild.ResultCollector
@@ -553,7 +540,6 @@ func newLogCopier(out io.Writer, results *imagebuild.ResultCollector) *logCopier
 	return &logCopier{out: out, results: results}
 }
 
-// 从头跳过已处理字节；若因 kubelet 轮转短于已处理偏移则视为无新内容。
 func (c *logCopier) copyFrom(rc io.Reader) error {
 	if c.read > 0 {
 		if _, err := io.CopyN(io.Discard, rc, c.read); err != nil {
@@ -611,7 +597,6 @@ func (c *logCopier) finish() {
 	}
 }
 
-// 合并租户规则与平台仓库（同 Pod 共网，但 build 容器不持有推拉令牌）。
 func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imagebuild.BuildRequest, ping http.RoundTripper,
 	lookup func(ctx context.Context, host string) ([]netip.Addr, error),
 ) *tunnelv1.EgressRules {
@@ -682,14 +667,13 @@ func buildEgressRules(ctx context.Context, m *tunnelv1.RunImageBuild, req imageb
 	return out
 }
 
-// 仅对平台/基础镜像仓库解析出的私有 IP 追加 /32 CIDR（出站代理仅按显式 CIDR 放行私网）。
 func addPrivate(ctx context.Context, hostport string, lookup func(context.Context, string) ([]netip.Addr, error), out *tunnelv1.EgressRules) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
 		return
 	}
 	if _, err := netip.ParseAddr(host); err == nil {
-		return // IP 字面量已由 PlatformEndpointEgressRules 处理
+		return
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
 	if err != nil {
@@ -713,7 +697,8 @@ func addPrivate(ctx context.Context, hostport string, lookup func(context.Contex
 func registryHostPort(reg name.Registry) string {
 	host := reg.RegistryStr()
 	if host == name.DefaultRegistry {
-		host = "registry-1.docker.io" // go-containerregistry 访问 Docker Hub 的实际地址
+		// external: go-containerregistry uses this host for Docker Hub pulls.
+		host = "registry-1.docker.io"
 	}
 	if _, _, err := net.SplitHostPort(host); err == nil {
 		return host
@@ -775,7 +760,6 @@ func (a *Agent) sendBuildStatus(st *tunnelv1.ImageBuildStatus) {
 	a.sendReliable(&tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_ImageBuildStatus{ImageBuildStatus: st}})
 }
 
-// 绑 leaderCtx 重试：失主/停机立即中止防阻塞 Wait，未送达交控制面按失联处理。
 func (a *Agent) sendReliable(msg *tunnelv1.AgentMessage) {
 	lctx := a.leaderContext()
 	for attempt := range 10 {

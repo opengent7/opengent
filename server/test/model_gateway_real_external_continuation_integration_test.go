@@ -393,7 +393,6 @@ func TestModelGatewayRealExternalContinuation(t *testing.T) {
 				t.Errorf("%s stale binding: status %d ledger %+v: %s", step, s, l, tailOf(raw, 300))
 			}
 			t.Logf("RESULT %s %s stale-binding previous_response_id status=%d ledger=%s/%s attempts=%d", verdict(ok), step, s, l.status, l.errClass, l.attempts)
-			// CLIProxyAPI may reuse the same chat completion ID across requests; drop the seeded binding.
 			exec(`DELETE FROM model_continuation_bindings WHERE tenant_id = $1 AND response_hash = $2`, w.tenantA, domain.ContinuationHash(replies[0]))
 		}
 	}

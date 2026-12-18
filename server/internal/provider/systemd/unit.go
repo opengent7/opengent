@@ -43,7 +43,7 @@ type ReadOnlyBind struct {
 	Target string
 }
 
-// 展平镜像时预建挂载点：SELinux 下 rootfs 为 bin_t，systemd 无法自建挂载点（会报 226/NAMESPACE）。
+// external: Under SELinux bin_t, systemd fails with 226/NAMESPACE if mount points are not pre-created in rootfs.
 var (
 	mountPointFiles = []string{"etc/passwd", "etc/group", "etc/resolv.conf", "etc/hosts"}
 	mountPointDirs  = []string{"home/agent", "workspace", "run/opengent", "var/lib/opengent-runtime", "tmp", "var/tmp"}
@@ -62,7 +62,6 @@ func RenderUnit(s UnitSpec) string {
 	b.WriteString("\n[Service]\n")
 	w("Type", "simple")
 	w("RootDirectory", s.Rootfs)
-	// RootDirectory 只改变进程根目录，不会使多个实例共用的镜像目录只读。
 	w("ProtectSystem", "strict")
 	w("ReadWritePaths", unitHome+" "+unitWorkspace)
 	w("MountAPIVFS", "yes")
@@ -136,7 +135,6 @@ func RenderEnv(env map[string]string, id Identity) (string, error) {
 func RewriteAccounts(content []byte, group bool, id Identity) []byte {
 	ids := map[string]int{"agent": id.AgentUID, "og-runtime": id.RuntimeUID}
 	var out bytes.Buffer
-	// 直接按行遍历，避免大型 group 成员行触发 bufio.Scanner 64 KiB 上限而截断。
 	for raw := range bytes.Lines(content) {
 		line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 		f := strings.Split(line, ":")

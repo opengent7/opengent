@@ -23,7 +23,6 @@ const (
 	maxAntigravityManifestBytes    = 1 << 20
 )
 
-// DiscoveredBinaryPackage 表示从官方二进制发布清单解析出的单平台下载包与摘要。
 type DiscoveredBinaryPackage struct {
 	URL     string
 	SHA256  string
@@ -31,14 +30,12 @@ type DiscoveredBinaryPackage struct {
 	Command string
 }
 
-// DiscoveredBinaryVersion 表示从官方二进制发布清单发现的单个合规版本。
 type DiscoveredBinaryVersion struct {
 	Version     string
 	Binary      map[string]DiscoveredBinaryPackage
 	PublishedAt *time.Time
 }
 
-// AntigravityManifestDiscoverer 从 Antigravity CLI 官方（或镜像）发布清单发现双架构版本与 sha512 摘要。
 type AntigravityManifestDiscoverer struct {
 	ManifestBase string
 	HTTP         *http.Client
@@ -68,7 +65,6 @@ type antigravityManifestDoc struct {
 	SHA512  string `json:"sha512"`
 }
 
-// 保留错误链但隐藏可能含签名或镜像地址细节的请求 URL。
 type antigravityRequestError struct{ cause error }
 
 func (e *antigravityRequestError) Error() string { return "antigravity manifest request failed" }
@@ -105,7 +101,6 @@ func (d *AntigravityManifestDiscoverer) baseURL() (base string, customHost strin
 	return cleaned, customHost, nil
 }
 
-// DiscoverManifestVersions 查询指定官方二进制清单的最新双架构版本，并在满足 platformRange 且不在 existing 时返回待登记版本。
 func (d *AntigravityManifestDiscoverer) DiscoverManifestVersions(
 	ctx context.Context,
 	manifestKey, platformRange string,
@@ -143,7 +138,6 @@ func (d *AntigravityManifestDiscoverer) DiscoverManifestVersions(
 		if version == "" {
 			version = doc.Version
 		} else if version != doc.Version {
-			// 双架构尚在滚动发布中版本不一致时跳过本轮，避免登记缺架构的不完整版本。
 			return nil, 1, nil
 		}
 		binaryPkgs[spec.platform] = DiscoveredBinaryPackage{

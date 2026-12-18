@@ -23,12 +23,11 @@ func ParseProtocol(s string) (Protocol, bool) {
 	return "", false
 }
 
-// Chat's [DONE] is unreliable (relays like New API append it to cut streams, others omit it), so Anthropic/Responses/Gemini detect truncation.
+// external: Chat SSE [DONE] markers are unreliable across relays (some append them to truncated streams, others omit them).
 func (p Protocol) EndsWithEvent() bool {
 	return p == Anthropic || p == Responses || p == Gemini
 }
 
-// Security red line: only model-routed POST inference/count_tokens allowed; Batches/Files/Fine-tuning/stored Responses would leak across tenant members.
 var inferenceEndpoints = map[Protocol][]string{
 	Anthropic: {"v1/messages", "v1/messages/count_tokens"},
 	Chat:      {"v1/chat/completions"},
@@ -37,9 +36,6 @@ var inferenceEndpoints = map[Protocol][]string{
 
 func InferenceEndpoints(p Protocol) []string { return append([]string(nil), inferenceEndpoints[p]...) }
 
-// ParseGeminiAction parses Google Gemini API paths of the form
-// v1beta/models/{model}:generateContent, :streamGenerateContent, or :countTokens
-// (and v1/models/...). Splits on the LAST ':' so model slugs containing ':' work cleanly.
 func ParseGeminiAction(path string) (model, action string, ok bool) {
 	p := strings.Trim(path, "/")
 	var rest string

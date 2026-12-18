@@ -19,14 +19,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-const T3SettingsPath = ".t3/userdata/settings.json"
+const T3SettingsPath = oginit.T3SettingsFile
 
 const T3EnvironmentIDPath = oginit.EnvironmentIDFilePath
 
 const EnvEnvironmentLabel = "T3CODE_ENVIRONMENT_LABEL"
 
-// EnvModelProxyURL pins the instance's loopback model proxy origin in process env so T3's
-// providerPolicy.ts can reject rogue loopback ports under EntryModelEnv (plan §6.6 / Step 9).
 const EnvModelProxyURL = "OPENGENT_MODEL_PROXY_URL"
 
 func EnvironmentIDFile(environmentID string) oginit.File {
@@ -45,7 +43,6 @@ type Expanded struct {
 	CapEnvKeys           map[string]struct{}
 }
 
-// 按客户端协议选出的模型来源：Claude 用 anthropic，Codex 用 responses，OpenAI ACP 用 chat。
 type modelSources map[string]adapter.ModelProvider
 
 func resolveModelSources(providers []adapter.ModelProvider, gatewayOnly bool) (modelSources, error) {
@@ -190,14 +187,11 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 	}
 }
 
-// 每次整体替换 providerInstances；env 密钥最后注入且不可覆盖托管模型变量，直注保留成员自带 Key。
 func Expand(req ConfigRequest) (Expanded, error) {
 	out := Expanded{Env: maps.Clone(req.Env)}
 	if out.Env == nil {
 		out.Env = map[string]string{}
 	}
-	// OPENGENT_PERSONAL_LOGIN_DRIVERS 始终由控制面权威下发，严禁外部 env 或成员密钥注入伪造。
-	// Runtime 侧宽松解析以向前兼容未来控制面新增驱动，同时始终丢弃未知项与 acpRegistry（D-131 H2）。
 	delete(out.Env, domain.EnvPersonalLoginDrivers)
 	personalLoginDrivers := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
 	out.PersonalLoginDrivers = personalLoginDrivers
@@ -299,7 +293,6 @@ func Expand(req ConfigRequest) (Expanded, error) {
 					}
 				}
 			} else if req.EntryModelEnv && req.ModelBaseURL != "" {
-				// 预先锚定回环网关地址，确保热发布 anthropic 协议时 ManagedPolicy 摘要不变（plan §6.6）。
 				if u := req.ModelBaseURL + "/m/anthropic"; domain.SafeManagedPolicyLoopbackURL(u) {
 					managedDriverEnv[domain.ProviderDriverClaudeAgent] = []domain.ManagedProviderEnvVar{
 						{Name: "ANTHROPIC_BASE_URL", Value: u},
@@ -397,8 +390,6 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	if req.ManagedPolicy {
 		policyDrivers := enabledDrivers
 		if req.EntryModelEnv {
-			// 条目级热生效模式下，将租户策略已放行且已安装的驱动纳入 AllowedDrivers，
-			// 使后续热增删网关协议路由组无需更改只读 policy.json 即可生效（禁用驱动仍会改变摘要触发重启）。
 			for _, drv := range allowedInstalledDrivers {
 				if !slices.Contains(policyDrivers, drv) {
 					policyDrivers = append(policyDrivers, drv)
@@ -406,7 +397,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			}
 		}
 		if len(policyDrivers) == 0 && len(out.ACPAgents) == 0 && len(policyFallbackDrivers) > 0 {
-			// 交集为空时禁止省略 allowedDrivers（否则 T3 会按 undefined 放开所有内置驱动，包括 Cursor/Kiro 等，违反 R8）；
+			// external: Upstream T3 treats an omitted allowedDrivers field as allowing all built-in drivers, so emit an explicit empty list.
 			// 回退到租户策略启用的驱动列表保持 fail-closed，缺失的二进制由包装脚本 127 与 R8 拦截兜底（D-143）。
 			policyDrivers = policyFallbackDrivers
 		}

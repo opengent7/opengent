@@ -244,13 +244,11 @@ describe("providerDraft property tests (F10)", () => {
           });
         }
 
-        // Explicitly clear all configured protocol URLs via manual edits.
         for (const p of PROTOCOLS) {
           if (state.urls[p] !== "") {
             state = transitionProtocolUrl(state, p, "").state;
           }
         }
-        // Even if the preset had no explicit protocol URL (e.g. Gemini), editing a protocol URL to "" clears upstreamProvider.
         state = transitionProtocolUrl(state, state.baseApi, "").state;
 
         expect(state.upstreamProvider).toBeUndefined();
@@ -295,21 +293,17 @@ describe("providerDraft property tests (F10)", () => {
     };
 
     const assertInvariants = (model: Model, real: Real) => {
-      // 1. Non-exfiltration: if draft key is still present after strict reconciliation,
-      // the active destinations must NEVER differ from the origins bound when the key was entered.
       const strictOrigins = effectiveDestinationOrigins(
         real.draft.urls,
         real.draft.upstreamProvider,
         false,
       );
       if (real.draft.hasDraftKey && model.boundOrigins !== null && strictOrigins.size > 0) {
-        // Strict reconciliation (on blur / before any network action) must either match or clear.
         const blur = transitionBlurReconcile(real.draft);
         if (blur.state.hasDraftKey) {
           expect(originSetsEqual(strictOrigins, model.boundOrigins)).toBe(true);
         }
       }
-      // 2. No official resurrection after explicit manual protocol edit/clear without re-selecting a preset.
       if (model.manuallyClearedProtocol) {
         expect(real.draft.upstreamProvider).toBeUndefined();
         const probe = resolveProbeTarget(
@@ -319,7 +313,6 @@ describe("providerDraft property tests (F10)", () => {
         );
         expect(probe.usedOfficialFallback).toBe(false);
       }
-      // 3. Epoch monotonicity & async isolation.
       expect(real.draft.contextEpoch).toBe(model.currentEpoch);
       expect(real.discoveredEpoch).toBeLessThanOrEqual(real.draft.contextEpoch);
       expect(real.discoveredModels).toEqual(model.appliedModels);
@@ -440,7 +433,6 @@ describe("providerDraft property tests (F10)", () => {
       arb.constant<Command<Model, Real>>({
         name: "startFetch",
         run(model, real) {
-          // Strict blur/action guard runs before any network fetch.
           const guarded = transitionBlurReconcile(real.draft);
           real.draft = guarded.state;
           if (guarded.clearedKeys) {
@@ -464,7 +456,6 @@ describe("providerDraft property tests (F10)", () => {
           assertInvariants(model, real);
         },
       }),
-      // Out-of-order completion: pick ANY pending in-flight fetch (oldest, middle, or newest).
       arb.map(arb.integer(0, 7), (pickIdx) => ({
         name: `completeFetch(${pickIdx})`,
         check: (model: Readonly<Model>) => model.pendingFetches.length > 0,
@@ -479,7 +470,6 @@ describe("providerDraft property tests (F10)", () => {
             model.appliedModels = req.models;
             model.appliedEpoch = req.epoch;
           } else {
-            // Stale response MUST be ignored and MUST NOT overwrite newer state.
             expect(req.epoch).toBeLessThan(real.draft.contextEpoch);
           }
           assertInvariants(model, real);
@@ -564,7 +554,6 @@ describe("providerDraft property tests (F10)", () => {
       models: "https://proxy.corp.net/openai/v1/models?page_size=100",
     });
 
-    // Empty fields remain empty; path-prefixed presets switch cleanly to plain relay URLs.
     const volcBaseline: DraftUrls = {
       chat: "https://ark.cn-beijing.volces.com/api/coding/v3",
       responses: "https://ark.cn-beijing.volces.com/api/coding/v3",
@@ -582,7 +571,6 @@ describe("providerDraft property tests (F10)", () => {
       models: "",
     });
 
-    // DeepSeek / DashScope sub-paths and same-origin alternate paths carry proxy prefix cleanly.
     const dashBaseline: DraftUrls = {
       chat: "https://dashscope.aliyuncs.com/compatible-mode/v1",
       responses: "",
@@ -605,7 +593,6 @@ describe("providerDraft property tests (F10)", () => {
       models: "https://gw.corp.net/qwen/compatible-mode/v1/models",
     });
 
-    // Editing Anthropic Base URL cascades to chat/responses/gemini/models without doubling /v1.
     const anthBaseline: DraftUrls = {
       chat: "https://old.example.com/v1",
       responses: "https://old.example.com/v1",
@@ -628,7 +615,6 @@ describe("providerDraft property tests (F10)", () => {
       models: "https://new.example.com/v1/models",
     });
 
-    // Stale sibling endpoints on a different origin are also updated when the base root changes.
     const staleBaseline: DraftUrls = {
       chat: "https://current.example.com/v1",
       responses: "https://stale.example.com/v1",
@@ -651,7 +637,6 @@ describe("providerDraft property tests (F10)", () => {
       models: "https://next.example.com/gw/v1/models",
     });
 
-    // Clearing Base URL or filling from an empty baseline does not overwrite sibling endpoints.
     expect(cascadeUrlsFromBaseChange(baseline, baseline, "chat", "")).toEqual({
       ...baseline,
       chat: "",
@@ -685,7 +670,6 @@ describe("providerDraft property tests (F10)", () => {
       urlArb,
       (targetUrl) => {
         const pasted = cascadeUrlsFromBaseChange(baseline, baseline, "chat", targetUrl);
-        // Simulate clear -> character-by-character typing against the fixed sync baseline.
         let typed = cascadeUrlsFromBaseChange(baseline, baseline, "chat", "");
         for (let i = 1; i <= targetUrl.length; i += 1) {
           typed = cascadeUrlsFromBaseChange(typed, baseline, "chat", targetUrl.slice(0, i));
@@ -793,7 +777,6 @@ describe("providerDraft property tests (F10)", () => {
     expect(strictDestinationKey("https://relay.example.com/a/../b/v1")).toBeNull();
     expect(strictDestinationKey("https://relay.example.com/a%2fb/v1")).toBeNull();
 
-    // Legacy type switch requires rebind even when custom base_url is unchanged.
     expect(
       legacyModelProviderDestinationChanged(
         "anthropic",
@@ -811,7 +794,6 @@ describe("providerDraft property tests (F10)", () => {
       ),
     ).toBe(false);
 
-    // Vertex us/eu multi-region endpoints resolve to aiplatform.<loc>.rep.googleapis.com, and invalid URLs fail closed (true).
     const vertexInit = {
       id: "mgp_v",
       upstream_provider: "vertex",
@@ -848,7 +830,6 @@ describe("providerDraft property tests (F10)", () => {
       }),
     ).toBe(true);
 
-    // Magpie plugin provider repointing to a custom URL must require credential rebind.
     const magpieInit = {
       id: "mgp_mp",
       upstream_provider: "magpie_plugin",

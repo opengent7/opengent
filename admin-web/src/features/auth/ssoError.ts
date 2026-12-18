@@ -1,4 +1,3 @@
-/** sso_error 来自地址栏，只识别服务端定义的原因，其余显示通用文案。 */
 export function ssoErrorMessageKey(reason: string) {
   switch (reason) {
     case "verification_required":

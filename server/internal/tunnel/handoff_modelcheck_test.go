@@ -13,10 +13,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// TestTunnelSessionHandoffFaultModel verifies Track C3 Model #2:
-// across randomized rapid reconnects, stale disconnects arriving after replacement,
-// concurrent Send calls during handoff, and ErrNodeRemoved fencing, a stale session
-// NEVER evicts a newer session and post-handoff commands ALWAYS route to the active session.
 func TestTunnelSessionHandoffFaultModel(t *testing.T) {
 	proptest.Check(t, 40, func(t *testing.T, g *proptest.Gen) {
 		handler := newPropNodeHandler()
@@ -75,7 +71,7 @@ func TestTunnelSessionHandoffFaultModel(t *testing.T) {
 
 		for step := range 10 {
 			switch g.Int(0, 3) {
-			case 0: // Reconnect / Handoff while previous session is still open or stalled.
+			case 0:
 				prev := active
 				next := startSession()
 				waitConnected(next)
@@ -87,7 +83,7 @@ func TestTunnelSessionHandoffFaultModel(t *testing.T) {
 					t.Fatalf("step %d: node must remain connected immediately after handoff", step)
 				}
 
-			case 1: // Close a stale predecessor AFTER handoff and assert it NEVER evicts active.
+			case 1:
 				if len(staleStreams) == 0 || active == nil {
 					continue
 				}
@@ -104,7 +100,7 @@ func TestTunnelSessionHandoffFaultModel(t *testing.T) {
 					t.Fatalf("step %d: closing stale session %s evicted active session %s!", step, old.sessionID, active.sessionID)
 				}
 
-			case 2: // Send control command and assert it lands on the ACTIVE session (never a stale one).
+			case 2:
 				if active == nil {
 					continue
 				}
@@ -123,7 +119,7 @@ func TestTunnelSessionHandoffFaultModel(t *testing.T) {
 					t.Fatalf("step %d: command %s never arrived on active session %s", step, opID, active.sessionID)
 				}
 
-			case 3: // Active session disconnects cleanly -> hub must report offline until next connect.
+			case 3:
 				if active == nil {
 					continue
 				}
@@ -141,7 +137,6 @@ func TestTunnelSessionHandoffFaultModel(t *testing.T) {
 			}
 		}
 
-		// Final invariant: ErrNodeRemoved fences subsequent reconnects cleanly.
 		handler.mu.Lock()
 		handler.removed[nodeID] = true
 		handler.mu.Unlock()

@@ -29,7 +29,6 @@ const (
 	subscriptionRPCTimeout = 30 * time.Second
 )
 
-// AccountRouteMeta carries non-secret per-account runtime metadata resolved alongside ModelRoute.
 type AccountRouteMeta struct {
 	AuthKind           string
 	ExternalAccountRef string
@@ -38,8 +37,6 @@ type AccountRouteMeta struct {
 	TokenExpiresAt     *time.Time
 }
 
-// SubscriptionAccountOps coordinates multi-replica token refresh, revocation marking,
-// and live quota header persistence on the Gateway inference hot path.
 type SubscriptionAccountOps interface {
 	RefreshChatGPTAccountToken(
 		ctx context.Context,
@@ -76,7 +73,7 @@ type SubscriptionPollDeviceRequest struct {
 
 type SubscriptionPollDeviceResponse struct {
 	OK                bool                              `json:"ok"`
-	Status            string                            `json:"status"` // pending | slow_down | ready | expired | denied | refused | failed
+	Status            string                            `json:"status"`
 	ErrorCode         string                            `json:"error_code,omitempty"`
 	CredentialJSON    string                            `json:"credential_json,omitempty"`
 	ExternalAccountID string                            `json:"external_account_id,omitempty"`

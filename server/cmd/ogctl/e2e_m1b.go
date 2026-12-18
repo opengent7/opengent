@@ -25,7 +25,6 @@ type m1bEnv struct {
 	memberUserID, otherProject string
 }
 
-// 执行顺序有依赖：出站检查依赖运行中实例，休眠唤醒须放在最后。
 func verifyM1b(e *m1bEnv) error {
 	r := e.c.call(http.MethodGet, "/me", nil, as(e.member, ""))
 	if err := expect("member profile", r, http.StatusOK, ""); err != nil {
@@ -238,7 +237,6 @@ func verifyEgressRequest(e *m1bEnv) error {
 		return err
 	}
 	request := r.str("id")
-	// 策略每 30 秒全量下发一次；等过一个周期仍未放行，说明待审批的申请不进入策略。
 	time.Sleep(35 * time.Second)
 	if e.resolvesToProxy(domain) {
 		return fmt.Errorf("%s is allowed before the request was approved", domain)
@@ -346,7 +344,6 @@ func verifyHibernateWake(e *m1bEnv) error {
 	}
 	step("  ok: anonymous and non-owner access do not wake the instance")
 
-	// 普通实例 Gateway 被动访问与 :connect?wake=false 不得自动唤醒休眠实例（防客户端后台重连幽灵唤醒）。
 	if r := e.c.do(http.MethodGet, "/api/ping", nil, host(e.instanceHost), e.ownerCookie); r.status != http.StatusConflict || r.code() != "INSTANCE_UNAVAILABLE" {
 		return fmt.Errorf("passive owner gateway access to a hibernated instance: HTTP %d %s", r.status, r.code())
 	}

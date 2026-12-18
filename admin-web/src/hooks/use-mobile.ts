@@ -9,7 +9,6 @@ function subscribe(onChange: () => void) {
   return () => mql.removeEventListener("change", onChange);
 }
 
-// 用 useSyncExternalStore 订阅媒体查询（shadcn 原版在 effect 中 setState，lint 不允许）。
 export function useIsMobile() {
   return useSyncExternalStore(
     subscribe,

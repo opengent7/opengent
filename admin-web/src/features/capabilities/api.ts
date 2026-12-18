@@ -262,7 +262,6 @@ const VERSION_PATHS = {
   plugin: "/agent-plugins/{plugin}/versions",
 } as const;
 
-/** zip 以 application/zip 经底层 openapi-fetch 原样发送（SDK 资源方法只发 JSON），Git 以 JSON 发送。 */
 export async function createVersion(
   tenant: string,
   kind: "skill" | "plugin",

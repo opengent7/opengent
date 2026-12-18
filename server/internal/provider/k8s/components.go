@@ -34,7 +34,6 @@ type ComponentSpec struct {
 	IssuedAt          time.Time
 }
 
-// Secret 被 apply 更新时 CreationTimestamp 不变，须用此注解记录令牌签发时间。
 const annotationIssuedAt = "opengent.io/issued-at"
 
 func componentLabels(name string) map[string]string {
@@ -139,7 +138,6 @@ func RenderComponents(s ComponentSpec) []client.Object {
 					SecurityContext:    podSecurity,
 					Containers: []corev1.Container{{
 						Name: "egress", Image: s.EgressImage,
-						// 无 filecap 副本，配合 drop ALL 与禁止提权监听非特权端口。
 						Command: []string{"/usr/local/bin/opengent-egress-unprivileged"},
 						Args: []string{
 							"run", "--proxy-ip=service:" + SystemNamespace + "/" + EgressService,
@@ -152,7 +150,6 @@ func RenderComponents(s ComponentSpec) []client.Object {
 							cport("http", EgressHTTPPort, corev1.ProtocolTCP), cport("https", EgressHTTPSPort, corev1.ProtocolTCP),
 							cport("connect", EgressConnectPort, corev1.ProtocolTCP),
 						},
-						// 探测 DNS 的 TCP 端口：连接后不发送查询，不会被记录为拦截。
 						ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("dns-tcp")}}, PeriodSeconds: 10},
 						Resources: corev1.ResourceRequirements{
 							Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("20m"), corev1.ResourceMemory: resource.MustParse("32Mi")},

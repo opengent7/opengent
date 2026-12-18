@@ -26,7 +26,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// 须与 nodeagent.DefaultBuildKitImage 保持一致（由单测核对）。
 const DefaultBuildKitImage = "moby/buildkit:v0.25.1-rootless@sha256:0c0ce4929976ace509f7a53878303504b2de8857829aea4932af9f7325a30f51"
 
 type Failure struct {
@@ -44,7 +43,6 @@ func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 	if err != nil {
 		return Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
-	// 兜底扫描文件；环境变量与命令的密钥检测已由控制面按租户策略执行。
 	rendered, _, err := domain.RenderCustomImageWith(s, domain.SecretScanFilesOnly)
 	if err != nil {
 		return Fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
@@ -67,11 +65,11 @@ func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 		if err := os.WriteFile(p, []byte(f.Content), os.FileMode(mode&0o777)); err != nil {
 			return err
 		}
-		if err := os.Chmod(p, os.FileMode(mode&0o777)); err != nil { // 不受 umask 影响
+		if err := os.Chmod(p, os.FileMode(mode&0o777)); err != nil {
 			return err
 		}
 	}
-	// 目录统一 0755：K8s emptyDir 带 fsGroup 会使子目录继承 setgid 位，导致 COPY 产物目录权限偏离基础镜像而被拒。
+	// external: Kubernetes emptyDir with fsGroup sets setgid on subdirectories, which would drift layer permissions from the base image.
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
@@ -81,8 +79,7 @@ func RenderContext(spec []byte, dockerfileSHA256, dir string) error {
 }
 
 type Registry struct {
-	Token string
-	// 出站代理 CONNECT 地址（K8s 构建 Pod 只能经代理访问外部）；为空直连。
+	Token     string
 	Proxy     string
 	Transport http.RoundTripper
 }
@@ -105,14 +102,12 @@ func (r Registry) options(ctx context.Context) []remote.Option {
 	return opts
 }
 
-// 出站代理仅支持 CONNECT（不转发绝对形式 HTTP），http/https 仓库均走隧道。
 func DialConnect(ctx context.Context, proxy, addr string) (net.Conn, error) {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", proxy)
 	if err != nil {
 		return nil, fmt.Errorf("connect to the egress proxy: %w", err)
 	}
-	// DialContext 只管建连；CONNECT 握手期间的取消须靠关连接中断阻塞读写。
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	if dl, ok := ctx.Deadline(); ok {
@@ -189,7 +184,6 @@ func baseImage(ctx context.Context, ref, platform string, reg Registry) (v1.Imag
 	return img, out, nil
 }
 
-// publish 不信任构建工作目录副本，须向仓库重新读取基础镜像 manifest。
 func BaseLayers(ctx context.Context, ref, platform string, reg Registry) (Base, error) {
 	_, b, err := baseImage(ctx, ref, platform, reg)
 	return b, err
@@ -212,7 +206,6 @@ func Redact(s string, secrets ...string) string {
 
 var ErrOutputTooLarge = errors.New("build output is too large")
 
-// 按白名单（oci-layout、index.json、blobs/sha256/* 普通文件）解包不可信构建产物。
 func ExtractOCILayout(r io.Reader, dir string, limit int64) error {
 	if err := os.MkdirAll(filepath.Join(dir, "blobs", "sha256"), 0o700); err != nil {
 		return err

@@ -244,7 +244,6 @@ func ACPSpecOf(a sqlc.AgentDefinition) (*domain.ACPSpec, error) {
 	return &spec, nil
 }
 
-// 内置 Agent 历史记录为 "[]"，统一返回空值。
 func PackagesOf(v sqlc.AgentVersion) (domain.AgentPackages, error) {
 	var out domain.AgentPackages
 	if len(v.Packages) == 0 || v.Packages[0] != '{' {

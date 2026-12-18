@@ -74,7 +74,6 @@ type RuntimeSelfChecker interface {
 	SelfCheck(context.Context, sqlc.AgentInstance) ([]runtimeagent.Check, error)
 }
 
-// Settings are snapshotted for crash-safe creation and omitted from public responses.
 type RuntimeVerificationReport struct {
 	Checks     []runtimeagent.Check                `json:"checks"`
 	Coverage   *domain.RuntimeVerificationCoverage `json:"coverage,omitempty"`
@@ -97,12 +96,10 @@ func NewRuntimeVerificationService(s Store, rec *audit.Recorder, instances *Inst
 	return &RuntimeVerificationService{store: s, audit: rec, instances: instances, checker: checker}
 }
 
-// SetGateBRunner attaches the deterministic Gate B replay runner (D-144 M2).
 func (s *RuntimeVerificationService) SetGateBRunner(r RuntimeGateBRunner) {
 	s.gateB = r
 }
 
-// HasGateBRunner reports whether a Gate B deterministic runner is wired.
 func (s *RuntimeVerificationService) HasGateBRunner() bool {
 	return s != nil && s.gateB != nil
 }
@@ -111,7 +108,6 @@ func (s *RuntimeVerificationService) SetRuntimePublishedHook(fn func(ctx context
 	s.onRuntimePublished = fn
 }
 
-// StartIfConfigured 在已配置验证项目、版本未拉黑且无进行中验证时发起一次验证；未配置或已在进行中时静默返回空 ID。
 func (s *RuntimeVerificationService) StartIfConfigured(ctx context.Context, runtimeID, actorID string, system bool) (string, error) {
 	var createdID string
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -139,7 +135,6 @@ func (s *RuntimeVerificationService) StartIfConfigured(ctx context.Context, runt
 		if err != nil {
 			return err
 		}
-		// 用 SAVEPOINT 包住唯一约束写入，避免并发触发 23505 时令外层事务进入中止状态。
 		nested, err := tx.Begin(ctx)
 		if err != nil {
 			return err
@@ -242,7 +237,6 @@ func (s *RuntimeVerificationService) List(ctx context.Context, ref string, size 
 	)
 }
 
-// Completed rows remain candidates until cleanup finishes.
 func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now time.Time) error {
 	after := ""
 	var failures []error
@@ -371,7 +365,6 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 			}
 			cfg := *report.Settings
 			var op *InstanceOp
-			// Savepoint rolls back partial instance/op writes on failure while still persisting the failed verification.
 			nested, err := tx.Begin(ctx)
 			if err != nil {
 				return err
@@ -417,7 +410,6 @@ func (s *RuntimeVerificationService) advance(ctx context.Context, id string, now
 					"custom_image_build_id", v.CustomImageBuildID.String,
 					"error", err,
 				)
-				// Only persist allowlisted safe messages so internal DB or provider errors are never exposed.
 				_, ferr := s.finish(ctx, q, v, report, now, verificationCreationFailureMessage(err))
 				return ferr
 			}
@@ -566,7 +558,6 @@ func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context
 	if err != nil || regSettings.AutoPromote != domain.RuntimeAutoPromoteOnVerified {
 		return nil, err
 	}
-	// D-144: Unified required-gate evaluation shared across auto-promote, manual default, and rollout.
 	if ok, _ := domain.EvaluateRuntimePromotionGates(report.Coverage, "passed", regSettings.EffectivePromotionRequires()); !ok {
 		return nil, nil
 	}
@@ -577,14 +568,12 @@ func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	// 仅晋升处于 testing 态的新登记版本；人工复验既有 published/deprecated/blocked 版本绝不切回默认。
 	if rv.Status != domain.RuntimeTesting {
 		return nil, nil
 	}
 	var prevDefaultID string
 	if curDef, err := q.GetDefaultRuntimeVersion(ctx); err == nil {
 		prevDefaultID = curDef.ID
-		// 若已有比本版本更新的默认 Runtime，绝不把默认回退到更早登记的版本。
 		if curDef.ID != rv.ID && rv.CreatedAt.Time.Before(curDef.CreatedAt.Time) {
 			return nil, nil
 		}

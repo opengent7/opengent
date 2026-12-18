@@ -17,23 +17,20 @@ import (
 )
 
 type ProcSpec struct {
-	Path     string
-	Args     []string
-	Env      []string
-	UID      uint32
-	GID      uint32
-	Dir      string
-	DropLine func(line string) bool
-	// Stop 取消 ctx 但不等待返回，回调可能滞后完成写入，实现必须幂等且对快照无害。
+	Path        string
+	Args        []string
+	Env         []string
+	UID         uint32
+	GID         uint32
+	Dir         string
+	DropLine    func(line string) bool
 	BeforeStart func(ctx context.Context) error
 }
 
-// og-init 无 CAP_KILL 不能跨 uid 发信号，生产经 SignalAs 以目标用户执行 og-init signal。
 type Signaler func(pgid int, sig syscall.Signal, uid, gid uint32) error
 
 func DirectSignal(pgid int, sig syscall.Signal, _, _ uint32) error { return syscall.Kill(-pgid, sig) }
 
-// og-init signal 遇到 ESRCH（进程组已退出）时的约定退出码。
 const SignalExitNoProcess = 3
 
 func SignalAs(self string) Signaler {
@@ -189,7 +186,6 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	}
 	cmd.SysProcAttr = sysAttr
 	exited := make(chan struct{})
-	// 代检查、建管道与启动在 mu 内完成（防过期分配管道），启动后立即关闭父进程写端。
 	p.mu.Lock()
 	if p.gen != gen {
 		p.mu.Unlock()
@@ -251,13 +247,11 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 		close(abortOutput)
 		_ = stdout.Close()
 	case <-time.After(drainGrace):
-		// 关闭 abortOutput 与管道读端解除当前代读协程阻塞；外部 out.Write 限最多 1 协程，重启不累积泄漏。
 		close(abortOutput)
 		_ = stdout.Close()
 		outputErr = <-outputDone
 	}
 
-	// 清理同进程组残留后代，确保 Stop 返回或下一代启动前上一代已彻底终止。
 	cleanupGrace := p.groupCleanupGrace
 	if cleanupGrace <= 0 {
 		cleanupGrace = 200 * time.Millisecond
@@ -304,7 +298,6 @@ func (p *Proc) cleanupProcessGroup(pgid int, spec ProcSpec, grace time.Duration)
 	_ = pollUntilDead(killWait)
 }
 
-// 转发失败后继续排空管道，防子进程写满缓冲区卡死无法退出。
 func copyProcessOutput(stdout io.Reader, out io.Writer, dropLine func(string) bool) error {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -340,8 +333,6 @@ func (p *Proc) signaler() Signaler {
 }
 
 func (p *Proc) Stop(grace time.Duration) {
-	// 递增代数与取走句柄在同锁内完成，确保本次 Stop 不会误杀后续新一代进程。
-	// BeforeStart 只取消不等待（无权强杀 agent 子进程），其返回后因代数过期不会启动。
 	p.mu.Lock()
 	p.gen++
 	if p.stopCh != nil {
@@ -397,7 +388,6 @@ func (w procAbortWriter) Write(b []byte) (int, error) {
 	return w.proc.writeOutput(w.abort, b)
 }
 
-// 外部输出写入限每 Proc 最多 1 协程；writer 卡死且 abort 关闭时当前代立即脱身，重启不再起第 2 个阻塞协程。
 func (p *Proc) writeOutput(abort <-chan struct{}, b []byte) (int, error) {
 	if p.out == nil {
 		return len(b), nil
@@ -443,7 +433,6 @@ func (p *Proc) writeOutput(abort <-chan struct{}, b []byte) (int, error) {
 
 const maxBufferedProcLogs = 64
 
-// 异步记监管日志，防共用容器日志端阻塞时卡死 Wait、进程组清理或 Stop。
 func (p *Proc) asyncLog(fn func()) {
 	if p.logger == nil {
 		return

@@ -636,7 +636,6 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
         });
         versionToPublish = created.version;
         setCreatedVersion(created.version);
-        // 立即刷新列表缓存：即使后续发布步骤失败，已创建的版本也会即时出现在列表里，重试时不重复创建。
         void queryClient.invalidateQueries({ queryKey: platformKeys.runtimes() });
       }
       if (publishNow) {

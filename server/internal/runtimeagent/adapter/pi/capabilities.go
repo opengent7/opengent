@@ -11,14 +11,11 @@ import (
 const Agent = "pi"
 
 const (
-	// Pi 全局用户 Skill 目录（与 .pi/agent/models.json 同属 ~/.pi/agent）。
-	SkillsDir = ".pi/agent/skills"
-	// SharedSkillsDir 为 Pi 兼容扫描的通用用户 Skill 目录。
+	SkillsDir        = ".pi/agent/skills"
 	SharedSkillsDir  = ".agents/skills"
 	InstructionsFile = ".pi/agent/AGENTS.md"
 	SubagentsDir     = ".pi/agent/agents"
-	// MCPConfig 为 Pi 用户级 MCP 配置文件。
-	MCPConfig = ".pi/agent/mcp.json"
+	MCPConfig        = ".pi/agent/mcp.json"
 )
 
 func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
@@ -60,7 +57,6 @@ func ApplyCapabilities(_ context.Context, e capsync.Env, p capsync.Plan) error {
 	return errors.Join(errs...)
 }
 
-// 密钥仅以 ${VAR} 引用，由 Pi 连接 MCP 时从进程环境展开。
 func mcpValue(v capsync.Value) string {
 	if v.Var != "" {
 		return "${" + v.Var + "}"

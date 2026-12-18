@@ -551,7 +551,6 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 		Tenant:        "acme",
 	}
 
-	// Dry-run must not send network traffic or leak token.
 	var out bytes.Buffer
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"runtime", "register", "--from-image", digestRef, "--dry-run"}, strings.NewReader(""), &out); err != nil {
 		t.Fatalf("dry-run: %v", err)
@@ -563,7 +562,6 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 		t.Fatalf("dry-run leaked platform token: %s", out.String())
 	}
 
-	// Manifest file + version override + --no-auto-verify
 	manifestPath := filepath.Join(t.TempDir(), "runtime.json")
 	if err := os.WriteFile(manifestPath, []byte(`{"schema":1,"version":"v0.1.15","t3_version":"0.1.15","features":["trusted_issuer"],"clis":{"claude-code":"2.1.300"}}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -593,7 +591,6 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 		t.Fatalf("unexpected output: %s", out.String())
 	}
 
-	// Validation and plane isolation guards.
 	if err := runPlaneCommandIO(c, env, planePlatform, []string{"runtime", "register", "--from-image", "repo/runtime:latest"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--from-image") {
 		t.Fatalf("expected digest validation error, got %v", err)
 	}

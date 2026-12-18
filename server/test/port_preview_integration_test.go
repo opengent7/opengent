@@ -155,7 +155,6 @@ func TestPortPreviewWebSocketReauthorization(t *testing.T) {
 			break
 		}
 	}
-	// 等待至少一次周期重验完成。
 	time.Sleep(250 * time.Millisecond)
 	_ = ws.SetDeadline(time.Now().Add(2 * time.Second))
 	_, _ = io.WriteString(ws, "still-authorized")

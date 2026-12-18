@@ -13,7 +13,6 @@ type HelpTipProps = {
   className?: string;
 };
 
-/** 需放在 FieldLabel 同级旁边，避免点击问号误触关联的 Switch / Checkbox。 */
 export function HelpTip({
   content,
   label,

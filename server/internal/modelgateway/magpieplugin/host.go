@@ -44,16 +44,15 @@ const (
 type Options struct {
 	RuntimePath   string
 	StorageDir    string
-	SandboxMode   string // auto (default), bwrap (strict on Linux), or off
-	Production    bool   // true in production mode: auto enforces working bwrap unless sandbox_mode=off
+	SandboxMode   string
+	Production    bool
 	Logger        *slog.Logger
-	AllowLocal    bool          // 仅测试放行 file: 本地插件路径，生产永不启用
-	AllowLoopback bool          // 仅测试放行宿主内回环地址，生产永不启用
-	IdleTTL       time.Duration // 空闲插件子进程回收周期，默认 15 分钟
-	MaxProcs      int           // 单 Gateway 副本最大活跃插件子进程数，默认 64
+	AllowLocal    bool
+	AllowLoopback bool
+	IdleTTL       time.Duration
+	MaxProcs      int
 }
 
-// Target 标识一个租户隔离的 Magpie 插件运行目标（可选精确版本与完整性摘要校验）。
 type Target struct {
 	TenantID       string
 	Spec           string
@@ -127,7 +126,6 @@ type oauthSessionRef struct {
 	createdAt       time.Time
 }
 
-// Manager 管理按 (tenant_id, spec) 严格隔离的 Bun/Node 宿主子进程池，并托管受 Go egress 保护的本机回环代理。
 type Manager struct {
 	opt             Options
 	logger          *slog.Logger
@@ -138,8 +136,8 @@ type Manager struct {
 	proxy           *egressProxy
 
 	mu        sync.Mutex
-	procs     map[string]*pluginProc     // key: tenantID + "\x00" + spec
-	oauthRefs map[string]oauthSessionRef // session_id -> tenant-bound ref
+	procs     map[string]*pluginProc
+	oauthRefs map[string]oauthSessionRef
 	closed    bool
 	reapStop  chan struct{}
 	reapDone  chan struct{}
@@ -206,8 +204,6 @@ func (m *Manager) reapIdleProcs() {
 	}
 }
 
-// EvictTenantPlugin terminates any live subprocess for (tenantID, spec), clears matching OAuth
-// session refs, and removes any tenant-isolated floating plugin slot on disk.
 func (m *Manager) EvictTenantPlugin(tenantID, spec string) error {
 	tid := strings.TrimSpace(tenantID)
 	sp := strings.TrimSpace(spec)
@@ -319,7 +315,6 @@ func (m *Manager) ensureStorageDir() (string, error) {
 		m.storageDirReady = dir
 		return dir, nil
 	}
-	// Never use a predictable shared /tmp path; allocate a private 0700 directory per Manager instance.
 	dir, err := os.MkdirTemp("", "opengent-provider-plugins-*")
 	if err != nil {
 		return "", fmt.Errorf("create ephemeral plugin storage dir: %w", err)
@@ -400,7 +395,6 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 		}
 		m.mu.Unlock()
 
-		// Decouple shared startup from the first caller's cancellation so concurrent waiters aren't aborted.
 		startCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 		defer cancel()
 
@@ -470,7 +464,6 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 		m.startReaperLocked()
 		m.mu.Unlock()
 
-		// Never call stop() while holding m.mu.
 		for _, oldProc := range evicted {
 			oldProc.stop()
 		}
@@ -483,7 +476,6 @@ func (m *Manager) ensureProc(ctx context.Context, tgt Target) (*pluginProc, Inst
 	return res.proc, res.pkg, res.desc, nil
 }
 
-// InstallAndInspect 安装（或验证已安装）租户隔离的 Magpie 插件并返回完整元数据与模型清单。
 func (m *Manager) InstallAndInspect(ctx context.Context, tgt Target) (InspectResult, error) {
 	if strings.TrimSpace(tgt.TenantID) == "" {
 		return InspectResult{}, errors.New("tenant_id is required for magpie provider plugin")
@@ -504,7 +496,6 @@ func (m *Manager) InstallAndInspect(ctx context.Context, tgt Target) (InspectRes
 	return res, err
 }
 
-// Inspect 以最新选项重新探测插件描述与发现的模型列表。
 func (m *Manager) Inspect(ctx context.Context, tgt Target, authJSON json.RawMessage) (InspectResult, error) {
 	proc, pkg, _, err := m.ensureProc(ctx, tgt)
 	if err != nil {
@@ -532,7 +523,6 @@ func (m *Manager) pruneExpiredOAuthRefsLocked(now time.Time) {
 	}
 }
 
-// StartOAuth 启动插件声明的 OAuth / Device-Code 登录流程，并将 session_id 严格绑定至 (tenant_id, spec)。
 func (m *Manager) StartOAuth(ctx context.Context, tgt Target, methodIndex int, inputs map[string]string) (OAuthStartResult, error) {
 	proc, _, _, err := m.ensureProc(ctx, tgt)
 	if err != nil {
@@ -548,7 +538,6 @@ func (m *Manager) StartOAuth(ctx context.Context, tgt Target, methodIndex int, i
 	}
 	out.URL = sanitizeHTTPSURL(out.URL)
 	if out.OK && out.SessionID != "" {
-		// Mint the external session ID in Go so plugin JS cannot predict or collide session IDs across tenants.
 		pubID := newRandomRPCID("ogps")
 		pluginSID := out.SessionID
 		now := time.Now()
@@ -567,7 +556,6 @@ func (m *Manager) StartOAuth(ctx context.Context, tgt Target, methodIndex int, i
 	return out, nil
 }
 
-// FinishOAuth 仅允许发起该会话的同一租户与插件完成 OAuth 回调；跨租户尝试一律拒绝且不删除原会话。
 func (m *Manager) FinishOAuth(ctx context.Context, tenantID, spec, sessionID, code string) (AuthCallbackResult, error) {
 	tid := strings.TrimSpace(tenantID)
 	sp := strings.TrimSpace(spec)
@@ -580,7 +568,6 @@ func (m *Manager) FinishOAuth(ctx context.Context, tenantID, spec, sessionID, co
 	m.pruneExpiredOAuthRefsLocked(now)
 	ref, ok := m.oauthRefs[sid]
 	if !ok || ref.tenantID != tid || (sp != "" && ref.spec != sp) {
-		// Do NOT delete ref on tenant/spec mismatch so another tenant cannot DoS a victim's in-flight sign-in.
 		m.mu.Unlock()
 		return AuthCallbackResult{OK: false, Error: "oauth session not found or expired; start sign-in again"}, nil
 	}
@@ -600,7 +587,6 @@ func (m *Manager) FinishOAuth(ctx context.Context, tenantID, spec, sessionID, co
 	return out, nil
 }
 
-// APIKeyAuth 调用插件的 api 登录方法（支持 prompts / authorize 校验），返回待加密凭据对象。
 func (m *Manager) APIKeyAuth(ctx context.Context, tgt Target, methodIndex int, inputs map[string]string, key string) (AuthCallbackResult, error) {
 	proc, _, _, err := m.ensureProc(ctx, tgt)
 	if err != nil {
@@ -618,7 +604,6 @@ func (m *Manager) APIKeyAuth(ctx context.Context, tgt Target, methodIndex int, i
 	return out, nil
 }
 
-// Check 校验插件及单账户凭据可用性（触发 loader 与必要的 token 刷新）。
 func (m *Manager) Check(ctx context.Context, tgt Target, accountKey string, authJSON json.RawMessage) (CheckResult, error) {
 	proc, _, _, err := m.ensureProc(ctx, tgt)
 	if err != nil {
@@ -638,7 +623,6 @@ func (m *Manager) Check(ctx context.Context, tgt Target, accountKey string, auth
 	return out, nil
 }
 
-// Fetch 通过插件的 auth.loader().fetch 执行上游推理请求并流式返回标准 *http.Response。
 func (m *Manager) Fetch(ctx context.Context, req FetchRequest) (*http.Response, error) {
 	proc, _, _, err := m.ensureProc(ctx, Target{
 		TenantID:       req.TenantID,
@@ -652,8 +636,6 @@ func (m *Manager) Fetch(ctx context.Context, req FetchRequest) (*http.Response, 
 	}
 	return proc.fetch(ctx, req)
 }
-
-// ---- subprocess RPC plumbing ----
 
 type rpcHeaders map[string][]string
 
@@ -704,7 +686,7 @@ type pendingFetch struct {
 	pw          *io.PipeWriter
 	bytesRead   int64
 	onAuthSaved func(json.RawMessage)
-	authPrev    chan struct{} // serializes multiple auth_updated callbacks per fetch in strict FIFO order
+	authPrev    chan struct{}
 	closed      bool
 }
 
@@ -768,7 +750,7 @@ type pluginProc struct {
 	fetches  map[string]*pendingFetch
 	dead     bool
 	done     chan struct{}
-	lastUsed int64 // unix nanos, guarded by p.mu
+	lastUsed int64
 }
 
 func (p *pluginProc) touch() {
@@ -825,7 +807,7 @@ func startPluginProc(
 		_ = rpcW.Close()
 		return nil, InspectResult{}, err
 	}
-	cmd.ExtraFiles = []*os.File{rpcW} // Child sees rpcW as fd 3; stdout/stderr cannot forge RPC frames.
+	cmd.ExtraFiles = []*os.File{rpcW}
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 
@@ -841,7 +823,7 @@ func startPluginProc(
 		_ = rpcW.Close()
 		return nil, InspectResult{}, fmt.Errorf("start plugin host: %w", err)
 	}
-	_ = rpcW.Close() // Parent only reads rpcR.
+	_ = rpcW.Close()
 
 	p := &pluginProc{
 		cmd:     cmd,
@@ -896,7 +878,6 @@ func (p *pluginProc) stop() {
 	if !alreadyDead {
 		_ = p.stdin.Close()
 		if p.cmd.Process != nil {
-			// Kill entire process group first (reaps unsandboxed grandchildren), then direct PID.
 			_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
 			_ = p.cmd.Process.Kill()
 		}
@@ -1009,7 +990,6 @@ func (p *pluginProc) dispatch(frame rpcFrame) {
 			_ = p.writeJSON(map[string]any{"method": "abort", "params": map[string]any{"id": frame.ID}})
 			return
 		}
-		// Non-blocking send prevents a single slow consumer from stalling readLoop (head-of-line blocking).
 		select {
 		case f.chunks <- decoded:
 			p.mu.Unlock()
@@ -1023,7 +1003,6 @@ func (p *pluginProc) dispatch(frame rpcFrame) {
 		}
 		return
 	}
-	// Terminal frame (result or error)
 	delete(p.fetches, frame.ID)
 	headAlreadySent := f.headSent
 	alreadyClosed := f.closed

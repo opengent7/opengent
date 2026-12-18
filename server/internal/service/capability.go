@@ -32,9 +32,6 @@ const (
 	onlineMarketRateLimitPerMinute = 30
 )
 
-// PGCapabilityProbeLimiter enforces a multi-replica PostgreSQL-backed rate limit per (tenant_id, bucket)
-// in capability_probe_buckets, keeping Skill Git probe/import, MCP connectivity tests, and Model Gateway
-// probes completely isolated from each other.
 type PGCapabilityProbeLimiter struct {
 	store  Store
 	bucket string
@@ -160,7 +157,6 @@ func (s *CapabilityService) SetOnlineMarketplace(c *magpiemarket.OnlineClient) {
 	s.onlineMarketplace = c
 }
 
-// SetOAuthCallbackLimiter 注入远程 MCP OAuth 公开回调的来源 IP 限流器。
 func (s *CapabilityService) SetOAuthCallbackLimiter(l Limiter) {
 	if l != nil {
 		s.oauthCallbackLimiter = l
@@ -295,7 +291,6 @@ func loadScopedCapability[Row any](
 			return r, nil
 		}
 	}
-	// 不可见条目返回 404 而非 403，防存在性泄露。
 	projectModes, err := loadMemberProjectModes(ctx, q, a, "")
 	if err != nil {
 		return r, err
@@ -518,7 +513,6 @@ func referencedSecret(ctx context.Context, q *sqlc.Queries, tenantID, scope, pro
 	return sec, nil
 }
 
-// 校验密钥对条目所在层级可用（拒绝他人的成员级密钥及 Gateway MCP/受管模型密钥）后再解密。
 func (s *CapabilityService) gitToken(ctx context.Context, q *sqlc.Queries, a capAccess, scope, projectID, secretID string) (string, error) {
 	if secretID == "" {
 		return "", nil

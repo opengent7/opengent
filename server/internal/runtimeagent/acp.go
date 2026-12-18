@@ -34,7 +34,6 @@ func binaryPlatform() string {
 	return "linux-" + runtime.GOARCH
 }
 
-// 管理员代理优先，其次实例主动隧道本地 CONNECT；节点型目标经 DNS 引流不设代理变量。
 func (a *Agent) acpInstallEnv(env map[string]string) map[string]string {
 	out := map[string]string{}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {

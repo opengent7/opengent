@@ -21,10 +21,8 @@ import (
 
 var instanceGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat}
 
-// 虚拟 Key 可直接调用包含原生 Gemini 在内的全部模型网关协议。
 var virtualKeyGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses, adapter.GatewayChat, domain.GatewayProtocolGemini}
 
-// 仅含内置 Agent 协议；ACP(chat) 只在租户启用并经 ACPDelivery 时才判定告警。
 var instanceBuiltinGatewayProtocols = []string{adapter.GatewayAnthropic, adapter.GatewayResponses}
 
 var builtinGatewayAgents = map[string]string{adapter.GatewayAnthropic: "claude-code", adapter.GatewayResponses: "codex"}
@@ -66,10 +64,8 @@ func (r instanceGatewayRoutes) missingDriverWarnings(source domain.InstanceModel
 	return out
 }
 
-// T3 网关状态变量："1" 就绪，"pending" 无可用路由，未注入视为 off。
 const EnvModelGateway = "T3CODE_OPENGENT_MODEL_GATEWAY"
 
-// 网关专用模式无可用条目时的取值（旧版 T3 视为未开启）。
 const EnvModelGatewayPending = "pending"
 
 type instanceGatewayRoutes struct {
@@ -78,7 +74,6 @@ type instanceGatewayRoutes struct {
 	RouteGroupBySlug map[string]string
 }
 
-// 每个有可用路由组的协议生成一条，不含 ID 与真实 Key（凭实例证书 + 占位凭据）。
 func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
 	return r.entriesForProtocols(nil)
 }
@@ -118,7 +113,6 @@ func (r instanceGatewayRoutes) applyEnvForProtocols(env map[string]string, allow
 	env[EnvModelGateway] = EnvModelGatewayPending
 }
 
-// 只读元数据不解密凭据故不写密钥审计（实际权限以 Gateway 每次请求实时查库为准）。
 func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
 	out := runtimeagent.ModelsRequest{ModelProviders: []adapter.ModelProvider{}}
 	ok := false
@@ -197,8 +191,6 @@ func listInstanceGatewayRoutes(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 	return filterInstanceGatewayRoutesForEvalArm(routes, trial.RouteGroupID, trial.RequestedModel), nil
 }
 
-// filterInstanceGatewayRoutesForEvalArm narrows the model list pushed via PUT /v1/models
-// to an AgentEval trial sandbox strictly to its Arm's route_group_id (and requested_model when pinned).
 func filterInstanceGatewayRoutesForEvalArm(routes instanceGatewayRoutes, routeGroupID, requestedModel string) instanceGatewayRoutes {
 	if routeGroupID == "" && requestedModel == "" {
 		return routes
@@ -228,7 +220,6 @@ func filterInstanceGatewayRoutesForEvalArm(routes instanceGatewayRoutes, routeGr
 	return out
 }
 
-// 可用性判定须与 CredentialService.ResolveModelRoute 一致（只读元数据，不读凭据）。
 func listProjectGatewayRoutes(ctx context.Context, q *sqlc.Queries, tenantID, projectID string) (instanceGatewayRoutes, error) {
 	return listProjectGatewayRoutesForProtocols(ctx, q, tenantID, projectID, instanceGatewayProtocols)
 }
@@ -601,7 +592,6 @@ func tenantGatewayProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID s
 	return out, nil
 }
 
-// 绑定时目标能力与 Runtime 未知故保守保护，启动时由 runtimeagent.Expand 按实际下发二次校验。
 func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]string, error) {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
 	if err != nil {
@@ -618,7 +608,6 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 		}
 	}
 	if policy.AllModelEnvManaged() {
-		// block_all 下即使无路由组的协议也视为平台托管。
 		return slices.Clone(domain.ModelProviderTypes), nil
 	}
 	if policy.InstanceModelGateway {
@@ -649,7 +638,6 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	return out, nil
 }
 
-// block_all 下在控制面剥离已有密钥绑定的模型环境变量（密钥文件照常写入），确保旧版 Runtime Agent 同样生效。
 func withholdModelEnv(policy domain.SecurityPolicy, secrets []runtimeagent.Secret) []string {
 	if !policy.AllModelEnvManaged() {
 		return nil

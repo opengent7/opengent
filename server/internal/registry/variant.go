@@ -25,14 +25,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 )
 
-// ErrRuntimeVariantsUnsupported 表示该 Runtime 镜像未按 D-143 模块化拆层或不包含请求的内置 CLI 层，无法合成子集变体。
 var ErrRuntimeVariantsUnsupported = errors.New("runtime image does not support modular provider variants")
 
 const defaultSynthesizeTimeout = 5 * time.Minute
 
 type SynthesizeOptions struct {
 	InspectOptions
-	// TargetRepository 是平台内置镜像仓库中的目标仓库路径（如 "opengent/platform/runtime-variants"）。
 	TargetRepository string
 }
 
@@ -44,8 +42,6 @@ type SynthesizedVariant struct {
 	Features      []string
 }
 
-// SynthesizeRuntimeVariant 从模块化 full Runtime 镜像按需拼装指定架构与 Provider 子集的变体基座并推送到平台内置仓库（D-143）。
-// 仅保留 base 前缀层与选中的 COPY --link Provider CLI 层，不重新构建或重压缩任何层，确保与标准版逐字节共享层 digest。
 func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr string, selectedCLIs []string, opts SynthesizeOptions) (SynthesizedVariant, error) {
 	fullImageRef = strings.TrimSpace(fullImageRef)
 	if err := domain.ValidateImageRef(fullImageRef); err != nil {
@@ -78,7 +74,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// 1. 拉取源 full 镜像（保留完整 SSRF 边界，不设 4 MiB 响应体截断以允许流式复制层 blob）。
 	srcEffectiveRef, srcInsecure, srcAllowPrivate, srcUsePlatformAuth, err := resolveInspectTarget(fullImageRef, opts.InspectOptions)
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
@@ -99,8 +94,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 			srcTr = sharedPublicInspectTransport()
 		}
 	}
-	// 元数据阶段严格限制 Manifest（4 MiB）与 Config（1 MiB）响应体积，防恶意或损坏仓库 OOM；
-	// 仅在推流阶段放开层 blob 传输限制。
 	srcLimitedTr := newVariantMetaLimitedTransport(srcTr, maxInspectResponseBytes)
 	srcRemoteOpts := []remote.Option{
 		remote.WithContext(ctx),
@@ -130,7 +123,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 		return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
 	}
 
-	// 2. 校验源镜像满足 D-143 模块化拆层契约（cli_order 标签 + 尾部历史条目与 cli-<key> 一一对应）。
 	srcManifest, err := srcImg.Manifest()
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: read source manifest: %w", ErrRegistryInspect, err)
@@ -182,7 +174,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	if len(nonEmptyHistory) != len(layers) {
 		return SynthesizedVariant{}, fmt.Errorf("%w: non-empty history entries (%d) do not match layer count (%d)", ErrRuntimeVariantsUnsupported, len(nonEmptyHistory), len(layers))
 	}
-	// 校验 base 层不包含模块化 CLI 源目录，且尾部每层精确匹配 BuildKit 记录的 "COPY /out-<key>/ /"（D-143）。
 	for i := range baseLayerCount {
 		if strings.HasPrefix(nonEmptyHistory[i].CreatedBy, "COPY /out-") {
 			return SynthesizedVariant{}, fmt.Errorf("%w: unexpected modular CLI layer in base prefix at index %d (%q)", ErrRuntimeVariantsUnsupported, i, nonEmptyHistory[i].CreatedBy)
@@ -206,7 +197,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 		selectedSet[key] = true
 	}
 
-	// 3. 拼装变体镜像（保持 base 层与所选 CLI 层零重压缩、逐字节相同 digest 与 DiffID）。
 	addendums := make([]mutate.Addendum, 0, baseLayerCount+len(normalizedCLIs))
 	for i := range baseLayerCount {
 		addendums = append(addendums, mutate.Addendum{
@@ -265,7 +255,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 		return SynthesizedVariant{}, fmt.Errorf("%w: apply variant config: %w", ErrRegistryInspect, err)
 	}
 
-	// 4. 推送至平台内置镜像仓库（使用稳定 tag 防止 registry garbage-collect 误删，并返回不可变 digest 引用）。
 	dstHost, dstInsecure, err := resolvePlatformPushHost(opts.InspectOptions)
 	if err != nil {
 		return SynthesizedVariant{}, fmt.Errorf("%w: %w", ErrRegistryInspect, err)
@@ -284,7 +273,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 		{Type: "repository", Name: targetRepo, Actions: []string{"pull", "push"}},
 	}
 	if srcUsePlatformAuth && srcRef.Context().RepositoryStr() != targetRepo {
-		// 源 Runtime 与目标变体同属平台内置仓库时附带源仓库 pull 权限，使 Distribution v3 支持服务端跨仓库零流量 mount blob。
 		dstAccess = append(dstAccess, domain.RegistryAccess{
 			Type: "repository", Name: srcRef.Context().RepositoryStr(), Actions: []string{"pull"},
 		})
@@ -297,7 +285,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	if dstTr == nil {
 		dstTr = sharedPrivateInspectTransport()
 	}
-	// 所有源端 manifest/config 已读取并校验完毕，进入层 blob 流式复制阶段（manifest 响应仍保留上限）。
 	srcLimitedTr.enterLayerStreaming()
 	if err := remote.Write(dstTag, outImg,
 		remote.WithContext(ctx),
@@ -320,8 +307,6 @@ func SynthesizeRuntimeVariant(ctx context.Context, fullImageRef, platformStr str
 	}, nil
 }
 
-// matchesCLIOutLayerHistory 校验 BuildKit 尾部 CLI 拆层历史严格匹配 "COPY /out-<key>/ /"（可选末尾 "# buildkit" 注释），
-// 拒绝目标路径漂移（如 "COPY /out-codex/ /other"）。
 func matchesCLIOutLayerHistory(createdBy, cliKey string) bool {
 	want := "COPY /out-" + cliKey + "/ /"
 	if createdBy == want {
@@ -425,8 +410,6 @@ func (t *variantMetaLimitedTransport) RoundTrip(req *http.Request) (*http.Respon
 	return resp, nil
 }
 
-// isOCIManifestPath 严格匹配 OCI Distribution 规范的 /v2/<name>/manifests/<reference> 路径，
-// 防止源仓库名本身包含 "/manifests/"（如 team/manifests/runtime）时误对 /blobs/<digest> 层流施加 manifest 上限。
 func isOCIManifestPath(p string) bool {
 	if !strings.HasPrefix(p, "/v2/") {
 		return false

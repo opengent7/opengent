@@ -295,7 +295,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 	conn := newapi.New(connector.Options{})
 	for _, req := range napi.ManagementRequests() {
 		if req.Method == http.MethodPost && req.Path == "/api/token/0/key" {
-			continue // probe's api_key:reveal check uses sentinel token ID 0
+			continue
 		}
 		if req.Method != http.MethodGet || !conn.AllowedEndpoint(req.Method, req.Path) || req.NewAPIUser != "" ||
 			(req.Path == newapitest.TokenUsagePath) != (req.Authorization == "Bearer "+napiKey) {

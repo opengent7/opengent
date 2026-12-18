@@ -16,14 +16,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/proptest"
 )
 
-// Property-based test suite covering the F3 egress bug-fix history
-// (commits 4837309d, 2fb071ca, cc0afaf7, 952e24d1, 0154c1c6, 47f7176d,
-// e290ea36, 5808cda2, 45a5b738, 00f43c41, 700c17d4, 51dc3ec0).
-
 func genInterestingIPv4(g *proptest.Gen) netip.Addr {
 	switch g.Int(0, 9) {
 	case 0:
-		// Cloud metadata IPv4 endpoints
 		return proptest.OneOf(g,
 			netip.MustParseAddr("169.254.169.254"),
 			netip.MustParseAddr("169.254.0.23"),
@@ -32,16 +27,12 @@ func genInterestingIPv4(g *proptest.Gen) netip.Addr {
 			netip.MustParseAddr("100.100.100.200"),
 		)
 	case 1:
-		// 0.0.0.0/8 (thisNetwork; cc0afaf7)
 		return netip.AddrFrom4([4]byte{0, g.Byte(), g.Byte(), g.Byte()})
 	case 2:
-		// Loopback 127.0.0.0/8
 		return netip.AddrFrom4([4]byte{127, g.Byte(), g.Byte(), g.Byte()})
 	case 3:
-		// Link-local 169.254.0.0/16
 		return netip.AddrFrom4([4]byte{169, 254, g.Byte(), g.Byte()})
 	case 4:
-		// RFC1918 / CGNAT
 		switch g.Int(0, 3) {
 		case 0:
 			return netip.AddrFrom4([4]byte{10, g.Byte(), g.Byte(), g.Byte()})
@@ -53,10 +44,8 @@ func genInterestingIPv4(g *proptest.Gen) netip.Addr {
 			return netip.AddrFrom4([4]byte{100, byte(g.Int(64, 127)), g.Byte(), g.Byte()}) //nolint:gosec // bounded [64,127]
 		}
 	case 5:
-		// Multicast / reserved 224.0.0.0/3
 		return netip.AddrFrom4([4]byte{byte(g.Int(224, 255)), g.Byte(), g.Byte(), g.Byte()}) //nolint:gosec // bounded [224,255]
 	case 6:
-		// Public boundary neighbors
 		return proptest.OneOf(g,
 			netip.MustParseAddr("1.1.1.1"),
 			netip.MustParseAddr("8.8.8.8"),
@@ -125,7 +114,6 @@ func TestPropTransitionAddressEquivalence(t *testing.T) {
 			t.Fatalf("metadata %s must be both private and forbidden (priv=%v, forb=%v)", v4, wantPriv, wantForb)
 		}
 
-		// Exact-equivalence IPv6 transition encodings (outer prefix is neither private nor forbidden).
 		exactEncs := []struct {
 			name string
 			addr netip.Addr
@@ -140,7 +128,6 @@ func TestPropTransitionAddressEquivalence(t *testing.T) {
 			{"isatap-unspec-local", netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]})},
 			{"isatap-unspec-global", netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]})},
 		}
-		// ::0.0.0.0 (::) and ::0.0.0.1 (::1) are IPv6 unspecified / loopback, not v4-compatible.
 		if b != [4]byte{0, 0, 0, 0} && b != [4]byte{0, 0, 0, 1} {
 			exactEncs = append(exactEncs, struct {
 				name string
@@ -176,7 +163,6 @@ func TestPropTransitionAddressEquivalence(t *testing.T) {
 			}
 		}
 
-		// Link-local ISATAP: outer fe80::/10 is always forbidden & private, while loopback/metadata track embedded IPv4.
 		for _, enc := range []netip.Addr{
 			netip.AddrFrom16([16]byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]}),
 			netip.AddrFrom16([16]byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0, 0x5e, 0xfe, b[0], b[1], b[2], b[3]}),
@@ -196,7 +182,6 @@ func TestPropTransitionAddressEquivalence(t *testing.T) {
 			}
 		}
 
-		// Local NAT64 (64:ff9b:1::/48) /48, /56, /64 layouts (fail-closed: forbidden/private/loopback/metadata preserved).
 		suf := [4]byte{8, 8, 8, 8}
 		if g.Bool() {
 			suf = [4]byte{0, 0, 0, 0}
@@ -228,7 +213,6 @@ func TestPropTransitionAddressEquivalence(t *testing.T) {
 			}
 		}
 
-		// inet_aton legacy numeric spellings (decimal, hex, octal, 2-part, 3-part, 4-part mixed radix).
 		n := binary.BigEndian.Uint32(b[:])
 		spellings := []string{
 			v4.String(),
@@ -297,15 +281,12 @@ func randomAddrInPrefix(g *proptest.Gen, p netip.Prefix) netip.Addr {
 func genRandomPrefix(g *proptest.Gen) netip.Prefix {
 	switch g.Int(0, 6) {
 	case 0:
-		// Random IPv4 prefix (with optional unmasked host bits)
 		return netip.PrefixFrom(genInterestingIPv4(g), g.Int(0, 32))
 	case 1:
-		// Random IPv4-mapped IPv6 prefix
 		v4 := genInterestingIPv4(g).As4()
 		a := netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, v4[0], v4[1], v4[2], v4[3]})
 		return netip.PrefixFrom(a, g.Int(80, 128))
 	case 2:
-		// Random IPv6 private/metadata/public prefix
 		base := proptest.OneOf(g,
 			netip.MustParseAddr("::"),
 			netip.MustParseAddr("::1"),
@@ -318,7 +299,6 @@ func genRandomPrefix(g *proptest.Gen) netip.Prefix {
 		)
 		return netip.PrefixFrom(base, g.Int(0, 128))
 	case 3:
-		// Random NAT64 / SIIT / ISATAP / v4-compat transition prefix
 		v4 := genInterestingIPv4(g).As4()
 		var raw [16]byte
 		switch g.Int(0, 5) {
@@ -337,7 +317,6 @@ func genRandomPrefix(g *proptest.Gen) netip.Prefix {
 		}
 		return netip.PrefixFrom(netip.AddrFrom16(raw), g.Int(48, 128))
 	case 4:
-		// Random 6to4 or Teredo prefix
 		v4 := genInterestingIPv4(g).As4()
 		inv := [4]byte{^v4[0], ^v4[1], ^v4[2], ^v4[3]}
 		if g.Bool() {
@@ -347,7 +326,6 @@ func genRandomPrefix(g *proptest.Gen) netip.Prefix {
 		raw := [16]byte{0x20, 0x01, 0, 0, v4[0], v4[1], v4[2], v4[3], g.Byte(), g.Byte(), g.Byte(), g.Byte(), inv[0], inv[1], inv[2], inv[3]}
 		return netip.PrefixFrom(netip.AddrFrom16(raw), g.Int(32, 128))
 	default:
-		// Completely uniform random IPv6 prefix
 		var raw [16]byte
 		for i := range raw {
 			raw[i] = g.Byte()
@@ -371,7 +349,6 @@ func TestPropWithinPrivateSoundness(t *testing.T) {
 		p := genRandomPrefix(g)
 		masked := p.Masked()
 
-		// Mask invariance across all prefix predicates.
 		if WithinPrivate(p) != WithinPrivate(masked) {
 			t.Fatalf("WithinPrivate not mask-invariant: %s vs %s", p, masked)
 		}
@@ -385,7 +362,6 @@ func TestPropWithinPrivateSoundness(t *testing.T) {
 			t.Fatalf("OverlapsMetadata(%s)=true but OverlapsPrivate=false", p)
 		}
 
-		// Soundness: WithinPrivate(p) => forall sampled a in p, IsPrivate(a) == true.
 		if WithinPrivate(p) {
 			if !OverlapsPrivate(p) {
 				t.Fatalf("WithinPrivate(%s)=true but OverlapsPrivate=false", p)
@@ -410,7 +386,6 @@ func TestPropWithinPrivateSoundness(t *testing.T) {
 			}
 		}
 
-		// Commit 4837309d: non-link-local transition sub-prefixes must never be classified WithinPrivate.
 		if masked.Addr().Is6() {
 			for _, c := range nonLinkLocalTransitionContainers {
 				if c.Bits() <= masked.Bits() && c.Contains(masked.Addr()) {
@@ -421,7 +396,6 @@ func TestPropWithinPrivateSoundness(t *testing.T) {
 			}
 		}
 
-		// Sub-prefix monotonicity: child subset p.
 		maxBits := masked.Addr().BitLen()
 		if masked.Bits() < maxBits {
 			childAddr := randomAddrInPrefix(g, masked)
@@ -473,7 +447,7 @@ var (
 func genPorts(g *proptest.Gen) []uint16 {
 	switch g.Int(0, 3) {
 	case 0:
-		return nil // defaults to DefaultPorts (80, 443)
+		return nil
 	case 1:
 		return []uint16{proptest.OneOf(g, propPortPool...)}
 	case 2:
@@ -491,20 +465,20 @@ func genPorts(g *proptest.Gen) []uint16 {
 func genExpiry(g *proptest.Gen, now time.Time) time.Time {
 	switch g.Int(0, 4) {
 	case 0, 1:
-		return time.Time{} // never expires
+		return time.Time{}
 	case 2:
-		return now.Add(time.Duration(g.Int(1, 3600)) * time.Second) // active
+		return now.Add(time.Duration(g.Int(1, 3600)) * time.Second)
 	case 3:
-		return now // boundary: now.Before(now) == false -> expired
+		return now
 	default:
-		return now.Add(-time.Duration(g.Int(1, 3600)) * time.Second) // expired
+		return now.Add(-time.Duration(g.Int(1, 3600)) * time.Second)
 	}
 }
 
 func genRandomRule(g *proptest.Gen, now time.Time) Rule {
 	action := proptest.OneOf(g, ActionAllow, ActionAllow, ActionDeny)
 	if g.Int(0, 29) == 0 {
-		action = "unknown" // test unvalidated unknown-action parity
+		action = "unknown"
 	}
 	r := Rule{
 		Action:    action,
@@ -513,7 +487,6 @@ func genRandomRule(g *proptest.Gen, now time.Time) Rule {
 	}
 	switch g.Int(0, 3) {
 	case 0:
-		// Exact domain (occasionally mixed case or metadata to test unvalidated immunity)
 		if g.Int(0, 9) == 0 {
 			r.Domain = randomASCIICase(g, proptest.OneOf(g, metadataHosts...))
 		} else {
@@ -521,7 +494,6 @@ func genRandomRule(g *proptest.Gen, now time.Time) Rule {
 		}
 		r.Platform = g.Bool()
 	case 1:
-		// Wildcard domain
 		if g.Int(0, 9) == 0 {
 			r.Domain = "*." + randomASCIICase(g, proptest.OneOf(g, metadataHosts...))
 		} else {
@@ -529,7 +501,6 @@ func genRandomRule(g *proptest.Gen, now time.Time) Rule {
 		}
 		r.Platform = g.Bool()
 	default:
-		// CIDR (IPv4, IPv6, or IPv4-mapped IPv6 including supernets like ::ffff:0:0/95)
 		if g.Int(0, 9) == 0 {
 			r.CIDR = proptest.OneOf(g,
 				netip.MustParsePrefix("0.0.0.0/0"),
@@ -543,7 +514,6 @@ func genRandomRule(g *proptest.Gen, now time.Time) Rule {
 			r.CIDR = genRandomPrefix(g)
 		}
 		if g.Int(0, 29) == 0 {
-			// Also test unvalidated dual Domain+CIDR parity
 			r.Domain = proptest.OneOf(g, propDomainPool...)
 		}
 	}
@@ -616,7 +586,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 		pol := Policy{Rules: rules}
 		m := pol.Compile()
 
-		// Build random query sets.
 		dQueries := make([]domainQuery, 16)
 		for i := range dQueries {
 			h := randomASCIICase(g, proptest.OneOf(g, propDomainPool...))
@@ -646,7 +615,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 			}
 		}
 
-		// 1. Metadata immunity (hosts + direct & transition-wrapped IPs) on both Policy and Matcher.
 		metaHost := proptest.OneOf(g, metadataHosts...)
 		if g.Bool() {
 			metaHost = "sub." + metaHost
@@ -685,13 +653,11 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 				t.Fatalf("metadata addr %s allowed via PlatformAddressAllowed", ma)
 			}
 		}
-		// Commit cc0afaf7: 0.0.0.0/8 must never pass PlatformAddressAllowed.
 		thisNetAddr := netip.AddrFrom4([4]byte{0, g.Byte(), g.Byte(), g.Byte()})
 		if pol.PlatformAddressAllowed("enroll.corp.test", thisNetAddr, 8443, now) || m.PlatformAddressAllowed("enroll.corp.test", thisNetAddr, 8443, now) {
 			t.Fatalf("0.0.0.0/8 addr %s allowed via PlatformAddressAllowed", thisNetAddr)
 		}
 
-		// 2. Compiled *Matcher agrees 100% with Policy (and nil *Matcher agrees with empty Policy{}).
 		baseDomain := make([]bool, len(dQueries))
 		for i, q := range dQueries {
 			gotP := pol.DomainAllowed(q.host, q.port, now)
@@ -728,7 +694,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 			basePlat[i] = gotP
 		}
 
-		// 3a. Adding an active matching domain ActionDeny rule never flips false->true and always flips true->false.
 		targetD := dQueries[0]
 		normD := NormalizeHost(targetD.host)
 		denyPattern := normD
@@ -759,7 +724,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 			}
 		}
 
-		// 3b. Adding an active matching CIDR ActionDeny rule never flips false->true and always flips true->false.
 		for _, targetA := range aQueries {
 			if !targetA.addr.IsValid() {
 				continue
@@ -768,7 +732,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 			var denyCIDR netip.Prefix
 			if unmapped.Is4() {
 				if g.Bool() {
-					// Also exercise ::ffff: mapped CIDR deny (EG-1)
 					b := unmapped.As4()
 					mapped := netip.AddrFrom16([16]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, b[0], b[1], b[2], b[3]})
 					denyCIDR = netip.PrefixFrom(mapped, g.Int(96, 128))
@@ -778,7 +741,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 			} else {
 				v4s, v4n := embeddedIPv4s(unmapped)
 				if v4n > 0 && g.Bool() {
-					// Deny via embedded IPv4 CIDR (EG-5)
 					denyCIDR = netip.PrefixFrom(v4s[0], g.Int(0, 32))
 				} else {
 					denyCIDR = netip.PrefixFrom(unmapped, g.Int(0, 128))
@@ -817,12 +779,11 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 			break
 		}
 
-		// 4. Adding expired rules (ExpiresAt <= now) must never alter any decision.
 		expRules := slices.Clone(rules)
 		for range g.Int(1, 5) {
 			er := genRandomRule(g, now)
 			if g.Bool() {
-				er.ExpiresAt = now // exact boundary
+				er.ExpiresAt = now
 			} else {
 				er.ExpiresAt = now.Add(-time.Duration(g.Int(1, 3600)) * time.Second)
 			}
@@ -854,8 +815,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 				t.Fatalf("expired rule altered Matcher.PlatformAddressAllowed(%q, %s, %d): %v -> %v", q.host, q.addr, q.port, basePlat[i], got)
 			}
 		}
-		// 5. Commit 952e24d1 & 51dc3ec0: Platform flag allows RFC1918/CGNAT/ULA private addresses
-		// (never public, loopback, link-local, 0.0.0.0/8, multicast, or metadata).
 		platOnly := Policy{Rules: []Rule{
 			{Domain: "plat.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true},
 		}}
@@ -875,7 +834,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 		}
 	})
 
-	// Concurrent read safety on compiled *Matcher under -race.
 	pol := buildBenchPolicy(120)
 	m := pol.Compile()
 	var wg sync.WaitGroup
@@ -896,7 +854,6 @@ func TestPropPolicyAlgebraAndMetadataImmunity(t *testing.T) {
 func genHostString(g *proptest.Gen) string {
 	switch g.Int(0, 7) {
 	case 0, 1:
-		// Valid-ish multi-label domain with optional mixed case, dot, port, spaces
 		labels := g.Int(1, 4)
 		parts := make([]string, labels)
 		for i := range parts {
@@ -914,11 +871,9 @@ func genHostString(g *proptest.Gen) string {
 		}
 		return h
 	case 2:
-		// Invalid ports / multi-colon / trailing double dot
 		base := proptest.OneOf(g, "example.com", "metadata.google.internal", "api.github.com")
 		return base + proptest.OneOf(g, ":0", ":65536", ":abc", ":", ":80:evil", "..:80", ":-1", ":+443")
 	case 3:
-		// IPv6 literal (must never be corrupted into a valid domain by NormalizeHost)
 		a := genQueryAddr(g)
 		if !a.IsValid() || a.Is4() {
 			a = netip.MustParseAddr("fd00:ec2::254")
@@ -929,7 +884,6 @@ func genHostString(g *proptest.Gen) string {
 		}
 		return s
 	case 4:
-		// Wildcard or label edge cases
 		return proptest.OneOf(g,
 			"*.example.com",
 			"*.metadata.google.internal",
@@ -941,7 +895,6 @@ func genHostString(g *proptest.Gen) string {
 			strings.Repeat("a.", 130)+"com",
 		)
 	case 5:
-		// Metadata host with variations
 		m := randomASCIICase(g, proptest.OneOf(g, metadataHosts...))
 		if g.Bool() {
 			m = "sub." + m
@@ -956,7 +909,6 @@ func genHostString(g *proptest.Gen) string {
 
 func TestPropNormalizeHostAndCheckRawURL(t *testing.T) {
 	proptest.Check(t, 500, func(t *testing.T, g *proptest.Gen) {
-		// 1. NormalizeHost idempotence and canonical invariants.
 		h := genHostString(g)
 		n := NormalizeHost(h)
 		if nn := NormalizeHost(n); nn != n {
@@ -966,7 +918,6 @@ func TestPropNormalizeHostAndCheckRawURL(t *testing.T) {
 			if n != strings.ToLower(n) || len(n) > 253 || strings.ContainsAny(n, ":*/ \t\r\n[]%") || strings.HasSuffix(n, ".") {
 				t.Fatalf("NormalizeHost(%q) = %q violated canonical form", h, n)
 			}
-			// Equivalence under ASCII case, whitespace, single trailing dot, and valid port.
 			port := strconv.Itoa(g.Int(1, 65535))
 			redecorated := " \t" + randomASCIICase(g, n) + ".:" + port + " "
 			if got := NormalizeHost(redecorated); got != n {
@@ -974,7 +925,6 @@ func TestPropNormalizeHostAndCheckRawURL(t *testing.T) {
 			}
 		}
 
-		// Any valid IPv6 literal must always normalize to "".
 		v6 := genQueryAddr(g)
 		if v6.IsValid() && v6.Is6() {
 			if got := NormalizeHost(v6.String()); got != "" {
@@ -985,7 +935,6 @@ func TestPropNormalizeHostAndCheckRawURL(t *testing.T) {
 			}
 		}
 
-		// 2. CheckRawURL(u) == nil => !ForbiddenHost(host) (commits 0154c1c6, 2fb071ca, cc0afaf7).
 		scheme := proptest.OneOf(g, "http://", "https://", "//", "ws://", "")
 		userinfo := ""
 		if scheme != "" && g.Int(0, 4) == 0 {
@@ -1057,7 +1006,6 @@ func TestPropNormalizeHostAndCheckRawURL(t *testing.T) {
 			}
 		}
 
-		// Explicitly verify forbidden destination URLs always yield ErrForbiddenDestination.
 		forbV4 := proptest.OneOf(g,
 			netip.MustParseAddr("169.254.169.254"),
 			netip.MustParseAddr("169.254.0.23"),

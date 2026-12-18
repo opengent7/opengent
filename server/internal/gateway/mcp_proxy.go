@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
 
-// 控制面内部 mTLS 探测端点：仅内存解密密钥，严禁回显上游正文。
 const MCPProxyTestPath = "/internal/mcp-proxy/test"
 
 const MCPTestTimeout = 10 * time.Second
@@ -54,26 +53,23 @@ type MCPMethodNotAllowedError struct {
 
 func (e *MCPMethodNotAllowedError) Error() string { return "mcp proxy method not allowed" }
 
-// 先校验传输方式与 HTTP 方法，拒绝前不解密密钥。
 type MCPMethodProxyResolver interface {
 	ResolveMCPForMethod(ctx context.Context, instanceID, certSerial, mcpID, method string, isSSEEndpoint bool) (MCPUpstream, error)
 }
 
-// Value 可能为明文密钥，仅驻留请求内存且严禁记录。
 type MCPHeader struct {
 	Name  string
 	Value string
 }
 
 type MCPUpstream struct {
-	TenantID      string
-	ProjectID     string
-	UserID        string
-	MCPServerID   string
-	MCPServerName string
-	ConfigVersion int32
-	Transport     string
-	// 仅 Authorized=true 时在 405 Allow 头暴露传输方法，防跨项目元数据泄露。
+	TenantID         string
+	ProjectID        string
+	UserID           string
+	MCPServerID      string
+	MCPServerName    string
+	ConfigVersion    int32
+	Transport        string
 	Authorized       bool
 	BaseURL          *url.URL
 	Headers          []MCPHeader
@@ -81,7 +77,6 @@ type MCPUpstream struct {
 	BuiltinWebSearch *MCPBuiltinWebSearchUpstream
 }
 
-// 仅含元数据审计字段，严禁包含正文、工具参数、URL 或请求头值。
 type MCPProxyEvent struct {
 	ID            string
 	TenantID      string
@@ -213,7 +208,6 @@ func (p *CredentialProxy) checkMCPURL(u *url.URL) error {
 	return nil
 }
 
-// 过滤逐跳、升级与帧边界头，防异常配置回填 Connection/Upgrade。
 func applyMCPUpstreamHeaders(dst http.Header, headers []MCPHeader) {
 	for _, h := range headers {
 		if domain.IsForbiddenMCPHeader(h.Name) {
@@ -376,22 +370,18 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("X-OpenGent-Authorization")
-			// 剥离升级头，禁止沙箱借 MCP HTTP 代理升级为 WS/原始 TCP 隧道。
 			pr.Out.Header.Del("Connection")
 			pr.Out.Header.Del("Upgrade")
 			applyMCPUpstreamHeaders(pr.Out.Header, up.Headers)
 			if up.Transport == "sse" || len(up.DisabledTools) > 0 {
-				// 强制未压缩响应，防止压缩编码绕过 SSE endpoint 改写或 disabled_tools 过滤。
 				pr.Out.Header.Set("Accept-Encoding", "identity")
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
-			// 拒绝 1xx（如 101）并立即关闭连接，防止 ReverseProxy 包装响应体导致上游 TLS Socket 泄漏。
 			if resp.StatusCode < 200 {
 				_ = resp.Body.Close()
 				return errUpstreamMCPUpgrade
 			}
-			// 禁止透传 3xx/Location 并立即关闭响应体，防止慢速重定向正文阻塞请求与审计。
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 				_ = resp.Body.Close()
 				return errUpstreamMCPRedirect
@@ -491,7 +481,6 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			proxyFailed = true
 			class := classifyMCPTransportError(err)
-			// 仅记录枚举错误分类，不记录 err.Error()，防止畸形上游头或 *url.Error 泄露上游文本或查询串。
 			p.Logger.WarnContext(r.Context(), "remote mcp server unreachable",
 				"instance_id", instanceID, "mcp_server_id", mcpID, "error_class", class)
 			if class == domain.MCPProxyErrorTimeout {
@@ -501,7 +490,6 @@ func (p *CredentialProxy) serveMCPProxy(w http.ResponseWriter, r *http.Request, 
 			}
 			w.WriteHeader(http.StatusBadGateway)
 		},
-		// 禁用 ReverseProxy 原始错误日志，避免输出上游 URL 或查询参数。
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	body := &countingReader{ReadCloser: r.Body}
@@ -541,7 +529,6 @@ const (
 	mcpRateLimitAuditMaxEntries = 4096
 )
 
-// 同实例同 MCP 在时间窗内合并 429 审计写入，防止恶意实例借 429 洪水耗尽数据库写连接与磁盘。
 func (p *CredentialProxy) shouldAuditMCPRateLimit(instanceID, mcpID string) bool {
 	now := p.now()
 	key := instanceID + "\x00" + mcpID
@@ -634,7 +621,6 @@ func (p *CredentialProxy) recordMCPRejected(r *http.Request, instanceID, serial,
 	if p.MCPUsage == nil {
 		return
 	}
-	// 脱离请求取消共用总预算并为审计留保底时间；严禁回退调用会解密密钥的 ResolveMCP。
 	totalBudget := p.usageTimeout()
 	lookupBudget := max(totalBudget/2, time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), totalBudget)
@@ -674,7 +660,6 @@ func (p *CredentialProxy) resolveMCPTarget(r *http.Request, up MCPUpstream, inst
 		if up.Transport != "sse" {
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false
 		}
-		// 从 EscapedPath 提取 sig 与目标路径，保留 %3A 与连续斜杠，与 rewriteSSEEndpointURL 签名输入严格一致。
 		escSub := strings.TrimPrefix(escapedAfter, "/")
 		if !strings.HasPrefix(escSub, mcpSSEEndpointPrefix) {
 			return nil, http.StatusBadRequest, domain.MCPProxyErrorBadRequest, false

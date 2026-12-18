@@ -34,10 +34,10 @@ func TestValidMatchesULIDParseStrict(t *testing.T) {
 		"ins_00000000000000000000000000",
 		"ins_7zzzzzzzzzzzzzzzzzzzzzzzzz",
 		"ins_7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
-		"ins_80000000000000000000000000", // overflow first char > '7'
+		"ins_80000000000000000000000000",
 		"ins_90000000000000000000000000",
 		"ins_a0000000000000000000000000",
-		"ins_01j9z3k6x8q2w5e7r9t1y3u5i7", // 'i' and 'u' invalid in Crockford Base32
+		"ins_01j9z3k6x8q2w5e7r9t1y3u5i7",
 		"ins_0000000000000000000000000i",
 		"ins_0000000000000000000000000l",
 		"ins_0000000000000000000000000o",
@@ -46,8 +46,8 @@ func TestValidMatchesULIDParseStrict(t *testing.T) {
 		"ins_0000000000000000000000000L",
 		"ins_0000000000000000000000000O",
 		"ins_0000000000000000000000000U",
-		"ins_0000000000000000000000000",   // 25 chars
-		"ins_000000000000000000000000000", // 27 chars
+		"ins_0000000000000000000000000",
+		"ins_000000000000000000000000000",
 		"ins_",
 		"ins",
 		"",

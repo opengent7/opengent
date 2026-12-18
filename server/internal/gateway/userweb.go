@@ -14,7 +14,6 @@ import (
 
 var inlineScript = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
 
-// 提取首屏内联脚本的 SHA-256 CSP 哈希，避免给 script-src 加 'unsafe-inline'。
 func inlineScriptHashes(html []byte) []string {
 	var out []string
 	for _, m := range inlineScript.FindAllSubmatch(html, -1) {
@@ -45,7 +44,6 @@ func instanceSources(scheme, envDomain string, port int) []string {
 	return []string{scheme + "://" + host, ws + "://" + host}
 }
 
-// 终端 Wasm 需 'wasm-unsafe-eval'（不放行 JS eval），连接与内嵌仅限实例域名。
 func userWebCSP(scriptHashes, instances []string) string {
 	join := func(parts ...string) string { return strings.Join(strings.Fields(strings.Join(parts, " ")), " ") }
 	inst := strings.Join(instances, " ")

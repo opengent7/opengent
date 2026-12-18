@@ -25,7 +25,6 @@ import (
 )
 
 const (
-	// ClientID is GitHub Copilot editor OAuth App client ID.
 	ClientID = "Iv1.b507a08c87ecfe98"
 
 	DefaultAPIBase      = "https://api.githubcopilot.com"
@@ -51,7 +50,6 @@ var (
 	tosWordsRE     = regexp.MustCompile(`(?i)for more on scraping github|github terms of service|review our terms of service|rate limit`)
 )
 
-// Endpoints overrides default GitHub/Copilot URLs (used in tests; empty fields use official endpoints).
 type Endpoints struct {
 	DeviceURL        string
 	OAuthTokenURL    string
@@ -137,9 +135,6 @@ func (e Endpoints) apiBase(host string) string {
 	return "https://copilot-api." + host
 }
 
-// ValidateEnterpriseHost validates a Copilot sign-in host:
-// "" / "github.com" / "www.github.com" normalize to ""; "<org>.ghe.com" returns normalized host;
-// all other domains, IPs, ports, paths, or userinfo are rejected to prevent token exfiltration / SSRF.
 func ValidateEnterpriseHost(raw string) (string, error) {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	if h == "" {
@@ -164,8 +159,6 @@ func ValidateEnterpriseHost(raw string) (string, error) {
 	return "", ErrInvalidHost
 }
 
-// Credentials holds a decrypted GitHub Copilot OAuth token in memory only.
-// String, GoString, LogValue, and MarshalJSON redact the token; use MarshalSecretJSON for encrypted storage.
 type Credentials struct {
 	GitHubToken    string
 	EnterpriseHost string
@@ -187,12 +180,10 @@ func (Credentials) GoString() string             { return redactedText }
 func (Credentials) LogValue() slog.Value         { return slog.StringValue(redactedText) }
 func (Credentials) MarshalJSON() ([]byte, error) { return []byte(`"` + redactedText + `"`), nil }
 
-// MarshalSecretJSON encodes Credentials for envelope-encrypted secret storage.
 func (c Credentials) MarshalSecretJSON() ([]byte, error) {
 	return json.Marshal(credentialsWire(c)) //nolint:gosec // explicit secret serialization for envelope encryption
 }
 
-// ParseCredentials parses stored secret JSON into Copilot Credentials and validates EnterpriseHost.
 func ParseCredentials(raw string) (Credentials, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
@@ -218,7 +209,6 @@ func ParseCredentials(raw string) (Credentials, error) {
 	}, nil
 }
 
-// StatusError captures an upstream GitHub/Copilot failure without exposing raw response bodies or tokens.
 type StatusError struct {
 	Operation    string
 	StatusCode   int
@@ -231,7 +221,6 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("copilot %s failed (status %d)", e.Operation, e.StatusCode)
 }
 
-// IsToSRefused reports whether GitHub refused a Copilot token/user call under Terms of Service or abuse limits.
 func IsToSRefused(status int, body []byte) bool {
 	if status != http.StatusForbidden && status != http.StatusTooManyRequests {
 		return false
@@ -239,7 +228,6 @@ func IsToSRefused(status int, body []byte) bool {
 	return tosWordsRE.Match(body)
 }
 
-// DeviceSigninStart is returned by StartDeviceSignin.
 type DeviceSigninStart struct {
 	DeviceCode      string
 	UserCode        string
@@ -249,9 +237,8 @@ type DeviceSigninStart struct {
 	EnterpriseHost  string
 }
 
-// DevicePollResult is returned by PollDeviceSignin.
 type DevicePollResult struct {
-	Status      string // "pending" | "slow_down" | "ready" | "expired" | "denied" | "failed"
+	Status      string
 	GitHubToken string
 	ErrorCode   string
 }
@@ -299,7 +286,6 @@ func postFormJSON(ctx context.Context, client *http.Client, targetURL string, fo
 	return res.StatusCode, nil
 }
 
-// StartDeviceSignin initiates GitHub's OAuth device flow for Copilot on github.com or <org>.ghe.com.
 func StartDeviceSignin(ctx context.Context, client *http.Client, enterpriseHost string, ep Endpoints, now time.Time) (DeviceSigninStart, error) {
 	host, err := ValidateEnterpriseHost(enterpriseHost)
 	if err != nil {
@@ -346,7 +332,6 @@ func StartDeviceSignin(ctx context.Context, client *http.Client, enterpriseHost 
 	}, nil
 }
 
-// PollDeviceSignin polls GitHub once for device-flow completion.
 func PollDeviceSignin(ctx context.Context, client *http.Client, enterpriseHost string, ep Endpoints, deviceCode string) (DevicePollResult, error) {
 	host, err := ValidateEnterpriseHost(enterpriseHost)
 	if err != nil {
@@ -385,7 +370,6 @@ func PollDeviceSignin(ctx context.Context, client *http.Client, enterpriseHost s
 	}
 }
 
-// UserQuotaResult holds GitHub handle, Copilot plan/SKU, and rolling quota windows.
 type UserQuotaResult struct {
 	Login     string
 	PlanType  string
@@ -456,7 +440,6 @@ func (c *copilotNumber) UnmarshalJSON(b []byte) error {
 
 func (c copilotNumber) value() (float64, bool) { return c.n, c.ok }
 
-// FetchUserAndQuota retrieves GitHub login (when fetchLogin is true) and Copilot entitlement/quota snapshots.
 func FetchUserAndQuota(ctx context.Context, client *http.Client, enterpriseHost string, ep Endpoints, githubToken string, fetchLogin bool, now time.Time) (UserQuotaResult, error) {
 	host, err := ValidateEnterpriseHost(enterpriseHost)
 	if err != nil {
@@ -634,7 +617,6 @@ func FetchUserAndQuota(ctx context.Context, client *http.Client, enterpriseHost 
 	return out, nil
 }
 
-// SessionToken is a short-lived Copilot API bearer token returned by /copilot_internal/v2/token.
 type SessionToken struct {
 	Token     string
 	ExpiresAt time.Time
@@ -646,7 +628,6 @@ func (SessionToken) GoString() string             { return redactedText }
 func (SessionToken) LogValue() slog.Value         { return slog.StringValue(redactedText) }
 func (SessionToken) MarshalJSON() ([]byte, error) { return []byte(`"` + redactedText + `"`), nil }
 
-// ExchangeSessionToken trades a long-lived GitHub OAuth token for a short-lived Copilot API session token.
 func ExchangeSessionToken(ctx context.Context, client *http.Client, enterpriseHost string, ep Endpoints, githubToken string, now time.Time) (SessionToken, error) {
 	host, err := ValidateEnterpriseHost(enterpriseHost)
 	if err != nil {
@@ -753,7 +734,6 @@ func parseRetryAfterHeader(h http.Header, now time.Time) time.Duration {
 	return defaultToSHold
 }
 
-// SessionCache caches short-lived Copilot API session tokens and temporary ToS holds in memory.
 type SessionCache struct {
 	mu      sync.Mutex
 	entries map[string]SessionToken
@@ -761,7 +741,6 @@ type SessionCache struct {
 	sf      singleflight.Group
 }
 
-// GetOrExchange returns a cached session token (with 2-minute refresh margin) or exchanges a fresh one.
 func (c *SessionCache) GetOrExchange(
 	ctx context.Context,
 	cacheKey string,
@@ -849,7 +828,6 @@ func (c *SessionCache) set(key string, s SessionToken, now time.Time) {
 	delete(c.holds, key)
 }
 
-// Invalidate evicts cached sessions and holds for cacheKey (e.g. on re-login or account deletion).
 func (c *SessionCache) Invalidate(cacheKey string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

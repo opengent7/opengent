@@ -74,7 +74,7 @@ export function TenantSwitcher() {
           <Button
             variant="ghost"
             className="min-w-0 max-w-40 gap-1.5 sm:max-w-52 md:max-w-64"
-            // 可访问名称要包含按钮上显示的文字（WCAG 2.5.3），否则语音输入念出看到的名称时找不到这个按钮。
+            // external: WCAG 2.5.3 requires accessible names to include visible button text for speech input.
             aria-label={current ? t("tenantSwitcher.labelCurrent", { name: current }) : label}
           />
         }

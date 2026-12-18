@@ -21,7 +21,6 @@ var Severities = []string{SeverityCritical, SeverityHigh, SeverityMedium, Severi
 
 var severityRank = map[string]int{SeverityCritical: 4, SeverityHigh: 3, SeverityMedium: 2, SeverityLow: 1, SeverityUnknown: 0}
 
-// 数值越小阻断越严（LOW=1 最严，NONE 最宽不阻断）。
 var thresholdRank = map[string]int{SeverityCritical: 4, SeverityHigh: 3, SeverityMedium: 2, SeverityLow: 1, SeverityNone: 5}
 
 func ValidBlockSeverity(s string) bool {
@@ -104,8 +103,7 @@ func (v Vulnerability) Blocks(p ScanPolicy) bool {
 }
 
 type ScanResult struct {
-	OK bool
-	// 固定失败原因码，不含原始扫描器输出。
+	OK          bool
 	Error       string
 	DBUpdatedAt time.Time
 	JavaDB      bool
@@ -124,7 +122,6 @@ const (
 
 const ScanDBStaleAfter = 7 * 24 * time.Hour
 
-// 截断仍安全：构建机须将新增层高危漏洞前置。
 func EvaluateScan(r ScanResult, p ScanPolicy) (string, int) {
 	if !r.OK {
 		return ScanFailed, 0

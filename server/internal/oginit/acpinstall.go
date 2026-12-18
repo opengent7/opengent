@@ -31,16 +31,12 @@ import (
 	egresspolicy "github.com/opengent7/opengent/server/internal/egress/policy"
 )
 
-// 安装到持久卷并保留 current/previous；npm 验 sha512 且 --ignore-scripts，binary 验 sha256，失败不阻断 T3。
-
 const ACPRoot = ".opengent/acp"
 
-// 通道 C 通用应急/长尾 CLI 覆盖目录（所有执行目标共用 /home/agent 持久卷；D-131 Phase 3）。
 const CLIRoot = ".opengent/cli"
 
 const ACPInstallTimeout = 5 * time.Minute
 
-// 包装脚本固定执行 current/opengent-entry。
 const acpEntry = "opengent-entry"
 
 const acpReceipt = "receipt.json"
@@ -70,7 +66,6 @@ type ACPBinary struct {
 	Command string `json:"command"`
 }
 
-// Error 只含简短原因，不得包含命令输出正文。
 type ACPInstallResult struct {
 	Key     string `json:"key"`
 	Version string `json:"version"`
@@ -237,7 +232,6 @@ func (i *ACPInstaller) installOne(ctx context.Context, a ACPInstall) ACPInstallR
 	cached, err := i.Install(ctx, a)
 	r := ACPInstallResult{Key: a.Key, Version: a.Version, OK: err == nil, Cached: cached}
 	if err != nil {
-		// 升级下载瞬时失败时保留当前可用的覆盖版本（不删除已有 current），仅对已移出期望列表的条目执行清理（D-131 Y2）。
 		r.Error = shortError(err)
 	}
 	return r
@@ -373,7 +367,7 @@ func (i *ACPInstaller) run(ctx context.Context, dir, name string, args ...string
 	}
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 固定命令，参数已校验
 	cmd.Dir = dir
-	// 收紧 npm 网络重试与超时上限，防止默认拒绝出站下 npm 默认 10s+60s 退避或 5m 超时拖慢实例冷启动约 2 分钟。
+	// external: Tightens npm retry/timeout defaults (10s+60s / 5m) so default-deny egress does not stall cold start by ~2m.
 	cmd.Env = append(os.Environ(),
 		"npm_config_update_notifier=false",
 		"npm_config_fund=false",
@@ -385,7 +379,6 @@ func (i *ACPInstaller) run(ctx context.Context, dir, name string, args ...string
 		"npm_config_fetch_retry_maxtimeout=3000",
 		"npm_config_fetch_timeout=20000",
 	)
-	// npm stderr 可能含代理/注册表凭据，禁止透传原文，仅提取 npm 错误码排障。
 	stderr := &tailBuffer{max: npmStderrTail}
 	cmd.Stderr = stderr
 	cmd.Stdout = io.Discard
@@ -401,7 +394,7 @@ func (i *ACPInstaller) run(ctx context.Context, dir, name string, args ...string
 
 const npmStderrTail = 16 << 10
 
-// npm 10+ 为 "npm error code X"，更早版本为 "npm ERR! code X"。
+// external: npm 10+ prints "npm error code X", while older npm prints "npm ERR! code X".
 var npmErrorCodeLine = regexp.MustCompile(`(?m)^npm (?:error|ERR!) code ([A-Z][A-Z0-9_]{1,39})\s*$`)
 
 func npmErrorCode(stderr []byte) string {
@@ -466,7 +459,6 @@ func (i *ACPInstaller) installNPM(ctx context.Context, tmp, stage string, in ACP
 	}
 	installTarballs := []string{mainTarball}
 	if len(in.PlatformPackages) > 0 {
-		// 逐个校验平台原生可选依赖的 sha512，并以 --omit=optional 阻止 npm 自行拉取未校验的远端可选包（D-146 §7）。
 		for idx, pp := range in.PlatformPackages {
 			platTarball, err := packAndVerify(fmt.Sprintf("plat-%d", idx), pp.NPM, pp.Integrity, "platform package "+pp.NPM)
 			if err != nil {
@@ -578,7 +570,6 @@ func (i *ACPInstaller) client() *http.Client {
 	return defaultACPHTTPClient
 }
 
-// 保留网络错误链但剥离可能带签名/令牌的 URL。
 type artifactDownloadError struct{ cause error }
 
 func (e *artifactDownloadError) Error() string { return "artifact download failed" }
@@ -779,7 +770,6 @@ func unzip(src, stage string) error {
 	return nil
 }
 
-// 经 os.Root 写入，防止归档符号链接逃逸安装目录。
 func writeEntry(root *os.Root, dst string, r io.Reader, mode os.FileMode) error {
 	if err := root.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
@@ -819,8 +809,6 @@ type cliInstallPayload struct {
 	Sync     bool         `json:"sync,omitempty"`
 }
 
-// SyncAll 安装期望的 CLI 覆盖版本，并在 sync=true 时清理已撤回/拉黑的旧覆盖目录，
-// 确保实例及时回退到 Runtime 镜像预装版本而不会残留过期或被拉黑的覆盖。
 func (i *ACPInstaller) SyncAll(ctx context.Context, in []ACPInstall, sync bool) []ACPInstallResult {
 	if sync {
 		desired := make(map[string]string, len(in))
@@ -929,7 +917,6 @@ func (a *AgentExec) InstallCLI(ctx context.Context, in []ACPInstall, sync bool, 
 	return res
 }
 
-// ListInstalledCLIOverrides 扫描 agent 主目录内已就绪的通道 C CLI 覆盖 key 列表（须以 agent 身份执行以访问 0700 家目录）。
 func ListInstalledCLIOverrides(home string) []string {
 	root := filepath.Join(home, filepath.FromSlash(CLIRoot))
 	entries, err := os.ReadDir(root)

@@ -35,7 +35,6 @@ type aBlock struct {
 	CacheControl map[string]string `json:"cache_control,omitempty"`
 }
 
-// Messages 要求 thinking 块即使为空也必须输出 "thinking":""，否则带签名的空思考块会被拒。
 func (b aBlock) MarshalJSON() ([]byte, error) {
 	type plain aBlock
 	if b.Type != "thinking" {
@@ -144,17 +143,15 @@ func parseAnthropic(body []byte) (*Request, error) {
 				case "thinking":
 					msg.Parts = append(msg.Parts, Part{Kind: Thinking, Text: b.Thinking, Signature: b.Signature})
 				}
-				// redacted_thinking 仅对 Anthropic 自身有效，跨协议不可复用。
 			}
 		}
 		r.Messages = append(r.Messages, msg)
 	}
 	for _, t := range a.Tools {
 		if t.Type != "" && t.Type != "custom" && len(t.InputSchema) == 0 {
-			continue // server-side tools mean nothing elsewhere
+			continue
 		}
 		if t.Name == "DeferredToolPlaceholder" {
-			// only keeps Anthropic's deferred loading on; never to be called
 			continue
 		}
 		r.Tools = append(r.Tools, Tool{Name: t.Name, Description: t.Description, Schema: t.InputSchema})
@@ -173,7 +170,6 @@ func parseAnthropic(body []byte) (*Request, error) {
 			r.Parallel = &f
 		}
 	}
-	// between_tools 等同关闭思考；关闭思考时忽略 output_config.effort；未显式设 thinking 时保留 output_config.effort（Magpie a8158cd）。
 	if th := a.Thinking; th != nil && (th.Type == "disabled" || th.Type == "between_tools") {
 		r.ThinkOff = true
 	} else if th != nil && (th.Type == "enabled" || th.Type == "adaptive") {
@@ -194,7 +190,7 @@ func parseAnthropic(body []byte) (*Request, error) {
 
 var claudeVersion = regexp.MustCompile(`(?:^|[^a-z0-9])(?:claude-)?(?:opus|sonnet|haiku|fable|mythos)-(\d{1,2})(?:[-.](\d{1,2}))?(?:[^0-9]|$)|claude-(\d+)(?:[-.](\d))?-(?:opus|sonnet|haiku)`)
 
-// Claude 4.6+ 仅支持 adaptive thinking，拒绝 thinking.type=enabled + budget，须用 output_config.effort。
+// external: Claude 4.6+ only supports adaptive thinking and rejects thinking.type=enabled + budget.
 func adaptiveOnly(model string) bool {
 	major, minor, ok := claudeVersionOf(model)
 	return ok && (major > 4 || major == 4 && minor >= 6)
@@ -214,7 +210,7 @@ func claudeVersionOf(model string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
-// Z.ai GLM-5.2/5.3 的 Anthropic 端点同时开启 thinking 并用 output_config.effort 控制强度。
+// external: Z.ai GLM-5.2/5.3 Anthropic endpoints enable thinking while controlling strength via output_config.effort.
 var effortInOutputConfig = regexp.MustCompile(`(?i)glm-5\.[23](?:$|[-.:/\[])`)
 
 func imageBlock(p Part) aBlock {
@@ -229,7 +225,6 @@ func imageBlock(p Part) aBlock {
 
 func buildAnthropic(r *Request, model string) []byte {
 	if r.Format != nil && r.Format.schema() == nil {
-		// output_config.format takes a schema only: any JSON object is asked for in words
 		r = r.inSystem()
 	}
 	var msgs []aMessage
@@ -253,7 +248,7 @@ func buildAnthropic(r *Request, model string) []byte {
 				}
 			case File:
 				if p.MediaType == "application/pdf" && p.Data != "" {
-					// Anthropic base64 document 仅支持 PDF。
+					// external: Anthropic base64 document blocks only accept PDF media types.
 					rest = append(rest, aBlock{Type: "document", Source: &aSource{Type: "base64", MediaType: p.MediaType, Data: p.Data}})
 				} else {
 					rest = append(rest, aBlock{Type: "text", Text: attachmentText(p)})
@@ -276,7 +271,7 @@ func buildAnthropic(r *Request, model string) []byte {
 				}
 				results = append(results, aBlock{Type: "tool_result", ToolUseID: anthropicOutID(p.CallID), Content: c, IsError: p.IsError})
 			case Thinking:
-				// Anthropic 仅接受带签名的自身 thinking 块，丢弃其他协议的推理文本。
+				// external: Anthropic only accepts signed Anthropic thinking blocks and rejects foreign reasoning text.
 				if p.Signature != "" {
 					rest = append(rest, aBlock{Type: "thinking", Thinking: p.Text, Signature: p.Signature})
 				}
@@ -289,7 +284,6 @@ func buildAnthropic(r *Request, model string) []byte {
 		push(role, append(results, rest...))
 	}
 	msgs = pairToolBlocks(msgs)
-	// 跨协议请求无缓存断点：在最后一个非 thinking 块补打 cache_control（thinking 不可标记）以复用提示缓存。
 	if n := len(msgs); n > 0 {
 		c := msgs[n-1].Content
 		for i := len(c) - 1; i >= 0; i-- {
@@ -313,7 +307,6 @@ func buildAnthropic(r *Request, model string) []byte {
 		effort, thinkOff = fam.levels[0], false
 	}
 	if fam != nil {
-		// the thinking budget follows the level sent, not the one asked
 		effort = fam.fit(effort, r.EffortRoundDown)
 	}
 	think := (r.Thinking || effort != "") && !thinkOff
@@ -321,7 +314,6 @@ func buildAnthropic(r *Request, model string) []byte {
 		out["thinking"] = map[string]any{"type": "disabled"}
 	}
 	if think && adaptiveOnly(model) {
-		// Opus 4.7+ 默认 display="omitted" 隐藏思考文本，须显式设 "summarized" 供跨协议客户端可见。
 		out["thinking"] = map[string]any{"type": "adaptive", "display": "summarized"}
 		if effort != "" && fam != nil {
 			out["output_config"] = map[string]any{"effort": effort}
@@ -394,7 +386,6 @@ func buildAnthropic(r *Request, model string) []byte {
 	return marshal(out)
 }
 
-// 忽略 Anthropic 服务端工具块；部分中转在 content_block_start 直接给全量 tool_use input（无后续 delta），须保留。
 type anthropicDecoder struct {
 	server map[int]bool
 	whole  map[int]bool
@@ -491,7 +482,6 @@ func decodeAnthropic(data string, emit func(Event)) error {
 				emit(Event{Kind: KText, Text: ev.ContentBlock.Text})
 			}
 		case "thinking":
-			// 即使无文本的签名思考块也须独立成块
 			emit(Event{Kind: KThinkStart})
 			if ev.ContentBlock.Thinking != "" {
 				emit(Event{Kind: KThink, Text: ev.ContentBlock.Thinking})
@@ -517,7 +507,6 @@ func decodeAnthropic(data string, emit func(Event)) error {
 		}
 		emit(Event{Kind: KUsage, Usage: ev.Usage.usage()})
 	case "error":
-		// upstream error text and type are not read or echoed
 		emit(Event{Kind: KError})
 	}
 	return nil
@@ -556,10 +545,8 @@ func (u Usage) anthropic() aUsage {
 func stopFromAnthropic(s string) string {
 	switch s {
 	case "max_tokens", "model_context_window_exceeded":
-		// Claude 4.5+ 撞上下文上限时返 model_context_window_exceeded，等同截断。
 		return "length"
 	case "tool_use",
-		// 兼容 Anthropic 外壳中转直接透传 OpenAI stop_reason 的情况。
 		"tool_calls", "function_call":
 		return "tool"
 	case "length":
@@ -604,7 +591,7 @@ func anthropicID(id string) string {
 	return "msg_" + strings.TrimPrefix(id, "chatcmpl-")
 }
 
-// Anthropic/Claude Code 仅允许 tool_use id 含 [A-Za-z0-9_-]；非法或撞前缀 ID 用无状态 base64url 往返编解码。
+// external: Anthropic and Claude Code restrict tool_use IDs to [A-Za-z0-9_-].
 const anthropicIDMark = "mp_"
 
 func anthropicOutID(id string) string {
@@ -715,7 +702,6 @@ func (e *anthropicEncoder) event(ev Event) {
 		e.thinking()
 		e.delta(map[string]any{"type": "thinking_delta", "thinking": ev.Text})
 	case KSig:
-		// 无文本但带签名的思考块仍须发出。
 		if e.open == Thinking || e.fresh {
 			e.thinking()
 			e.delta(map[string]any{"type": "signature_delta", "signature": ev.Text})
@@ -733,13 +719,12 @@ func (e *anthropicEncoder) event(ev Event) {
 		}
 	case KError:
 		e.close()
-		// fixed error text: upstream error body is never passed on
 		e.w.Event("error", map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": errorEventText(ev)}})
 	}
 	e.col.add(ev)
 }
 
-// 发 Anthropic ping 事件：SDK 自动跳过，且能重置 Claude Code 流式 watchdog。
+// external: Anthropic SSE ping events are skipped by SDKs while resetting Claude Code's stream watchdog.
 func (e *anthropicEncoder) keepalive() {
 	e.w.Event("ping", map[string]any{"type": "ping"})
 }
@@ -760,7 +745,6 @@ func (e *anthropicEncoder) finish() {
 
 const interruptedToolResult = "[The result of this tool call is unavailable: the turn was interrupted.]"
 
-// 内存修复乱序/中断的工具交互：孤儿 tool_result 转为文本，绝不伪造 call id。
 func pairToolBlocks(msgs []aMessage) []aMessage {
 	out := make([]aMessage, 0, len(msgs))
 	var pending []string
@@ -804,7 +788,7 @@ func pairToolBlocks(msgs []aMessage) []aMessage {
 			if dedup != nil {
 				m.Content = dedup
 			}
-			// strict upstreams (DeepSeek Anthropic API) refuse text blocks after tool_use
+			// external: Strict upstreams such as DeepSeek Anthropic API refuse text blocks after tool_use.
 			m.Content = blocksCallsLast(m.Content)
 			out = append(out, m)
 			continue

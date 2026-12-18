@@ -137,7 +137,7 @@ func TestLLMUsageCostReport(t *testing.T) {
 		num(tot, "input_tokens") != 1_003_100 || num(tot, "output_tokens") != 1_001_500 || num(tot, "cache_read_tokens") != 10_000 {
 		t.Fatalf("overview totals: %v", overview.body)
 	}
-	wantTotal := `{"estimated":[{"amount":"3.0345","currency":"USD","request_count":4}],"unpriced_request_count":3}`
+	wantTotal := `{"estimated":[{"amount":"3.0345","currency":"USD","request_count":4}],"subscription_request_count":0,"unpriced_request_count":3}`
 	if overview.body["cost_visible"] != true || costOf(overview.body["total_cost"]) != wantTotal {
 		t.Fatalf("overview cost: %s", costOf(overview.body["total_cost"]))
 	}
@@ -164,9 +164,9 @@ func TestLLMUsageCostReport(t *testing.T) {
 	expect(t, byMember, http.StatusOK, "")
 	m := rows(byMember)
 	if len(m) != 3 || num(m[memberID]["metrics"].(map[string]any), "request_count") != 3 ||
-		costOf(m[memberID]["cost"]) != `{"estimated":[{"amount":"0.0195","currency":"USD","request_count":2}],"unpriced_request_count":1}` ||
-		costOf(m[plainID]["cost"]) != `{"estimated":[{"amount":"3.015","currency":"USD","request_count":2}],"unpriced_request_count":0}` ||
-		costOf(m[adminID]["cost"]) != `{"estimated":[],"unpriced_request_count":2}` || !strings.Contains(m[plainID]["label"].(string), "@") {
+		costOf(m[memberID]["cost"]) != `{"estimated":[{"amount":"0.0195","currency":"USD","request_count":2}],"subscription_request_count":0,"unpriced_request_count":1}` ||
+		costOf(m[plainID]["cost"]) != `{"estimated":[{"amount":"3.015","currency":"USD","request_count":2}],"subscription_request_count":0,"unpriced_request_count":0}` ||
+		costOf(m[adminID]["cost"]) != `{"estimated":[],"subscription_request_count":0,"unpriced_request_count":2}` || !strings.Contains(m[plainID]["label"].(string), "@") {
 		t.Fatalf("by member: %v", byMember.body)
 	}
 	var sum int64
@@ -287,8 +287,8 @@ func TestLLMUsageCostReport(t *testing.T) {
 		t.Fatalf("export: %d %v", raw.status, raw.header)
 	}
 	lines := strings.Split(strings.TrimSpace(raw.text), "\n")
-	if len(lines) != 4 || !strings.HasSuffix(lines[0], ",avg_latency_ms,attempt_count,estimated_cost_USD,unpriced_request_count") ||
-		!strings.Contains(raw.text, plainID+",") || !strings.Contains(raw.text, ",3.015,0") {
+	if len(lines) != 4 || !strings.HasSuffix(lines[0], ",avg_latency_ms,attempt_count,estimated_cost_USD,unpriced_request_count,subscription_request_count,web_search_requests") ||
+		!strings.Contains(raw.text, plainID+",") || !strings.Contains(raw.text, ",3.015,0,0,0") {
 		t.Fatalf("csv:\n%s", raw.text)
 	}
 	audRaw := c.raw(http.MethodGet, "/usage/llm/report/export?group_by=provider&"+rng, bearer(w.auditorA), h)

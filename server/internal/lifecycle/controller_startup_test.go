@@ -575,9 +575,9 @@ func TestConfigureObservesRuntimeSubStepTimings(t *testing.T) {
 		case "/v1/config":
 			_ = json.NewEncoder(w).Encode(runtimeagent.SyncResult{
 				Timings: &oginit.ConfigureTimings{
-					ACPInstallMS:   nil, // skipped step must NOT be observed
+					ACPInstallMS:   nil,
 					CLIOverrideMS:  ms(45),
-					ScrubMS:        ms(0), // sub-millisecond (0ms) step MUST still be observed
+					ScrubMS:        ms(0),
 					FilesSecretsMS: ms(18),
 					CapSyncMS:      ms(90),
 					StartRuntimeMS: ms(30),
@@ -748,20 +748,17 @@ func TestOpAuditDeduplicationPreventsDuplicateAuditOnRetry(t *testing.T) {
 	}
 	c.markCommittedOpAudits("op_dup_1", rem1, scr1)
 
-	// Replayed receipts on same op retry are filtered out; new receipts still pass through.
 	rem2, scr2 := c.filterUncommittedOpAudits("op_dup_1", []string{"mcp a", "mcp b"}, []string{".claude/.credentials.json"})
 	if len(rem2) != 1 || rem2[0] != "mcp b" || len(scr2) != 0 {
 		t.Fatalf("same-op retry must suppress already-committed receipts only: rem=%v scr=%v", rem2, scr2)
 	}
 
-	// Evicting config cache (e.g. ErrStaleConfiguration / firewall pause) must NOT wipe committed op audit dedup state.
 	c.clearConfig("op_dup_1")
 	remAfterCacheEvict, scrAfterCacheEvict := c.filterUncommittedOpAudits("op_dup_1", []string{"mcp a"}, []string{".claude/.credentials.json"})
 	if len(remAfterCacheEvict) != 0 || len(scrAfterCacheEvict) != 0 {
 		t.Fatalf("clearConfig must preserve committed op audits across retries: rem=%v scr=%v", remAfterCacheEvict, scrAfterCacheEvict)
 	}
 
-	// Clearing committed op audits on terminal/phase exit removes dedup record.
 	c.clearCommittedOpAudits("op_dup_1")
 	rem3, scr3 := c.filterUncommittedOpAudits("op_dup_1", []string{"mcp a"}, []string{".claude/.credentials.json"})
 	if len(rem3) != 1 || len(scr3) != 1 {

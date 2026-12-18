@@ -15,7 +15,6 @@ export const SEVERITIES = [
 ] as const satisfies readonly Vulnerability["severity"][];
 export type Severity = (typeof SEVERITIES)[number];
 
-/** 顺序严格到宽松（与服务端 thresholdRank 一致），thresholdAllowed 依赖索引序。 */
 export const BLOCK_THRESHOLDS = [
   "LOW",
   "MEDIUM",
@@ -24,6 +23,14 @@ export const BLOCK_THRESHOLDS = [
   "NONE",
 ] as const satisfies readonly ScanPolicy["block_severity"][];
 export type BlockThreshold = (typeof BLOCK_THRESHOLDS)[number];
+
+const BLOCK_THRESHOLD_RANK: Record<BlockThreshold, number> = {
+  LOW: 0,
+  MEDIUM: 1,
+  HIGH: 2,
+  CRITICAL: 3,
+  NONE: 4,
+};
 
 const SEVERITY_RANK: Record<Severity, number> = {
   CRITICAL: 4,
@@ -34,7 +41,7 @@ const SEVERITY_RANK: Record<Severity, number> = {
 };
 
 export function thresholdAllowed(threshold: BlockThreshold, floor: BlockThreshold): boolean {
-  return BLOCK_THRESHOLDS.indexOf(threshold) <= BLOCK_THRESHOLDS.indexOf(floor);
+  return BLOCK_THRESHOLD_RANK[threshold] <= BLOCK_THRESHOLD_RANK[floor];
 }
 
 export type SeverityCounts = Record<Severity, number>;
@@ -183,7 +190,6 @@ export function rescanAllowed(
   return b.status === "rejected" && (b.scan_status === "blocked" || b.scan_status === "failed");
 }
 
-/** 平台下限提高后以收紧值为表单起点，避免未改该项时保存被 INVALID_ARGUMENT 拒绝。 */
 export function clampToFloor<T extends TenantImagePolicy>(p: T, floor: ScanPolicy): T {
   return {
     ...p,

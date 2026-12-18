@@ -68,7 +68,6 @@ func TestPairToolBlocksDeduplicatesDuplicateToolUseIDs(t *testing.T) {
 		if len(body.Messages) != 2 {
 			t.Fatalf("expected 2 messages, got %d: %+v", len(body.Messages), body.Messages)
 		}
-		// Assistant message must have deduplicated tool_use IDs.
 		var useIDs []string
 		for _, b := range body.Messages[0].Content {
 			if b.Type == "tool_use" {
@@ -78,7 +77,6 @@ func TestPairToolBlocksDeduplicatesDuplicateToolUseIDs(t *testing.T) {
 		if len(useIDs) != 2 || useIDs[0] != "call_1" || useIDs[1] != "call_2" {
 			t.Fatalf("expected unique tool_use IDs [call_1 call_2], got %v", useIDs)
 		}
-		// User message must have exactly one synthetic tool_result per unique tool_use ID, plus the text block.
 		var resIDs []string
 		for _, b := range body.Messages[1].Content {
 			if b.Type == "tool_result" {

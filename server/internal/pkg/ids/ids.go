@@ -13,65 +13,64 @@ import (
 type Kind string
 
 const (
-	Tenant               Kind = "tnt"
-	TenantDomain         Kind = "tdm"
-	Project              Kind = "prj"
-	User                 Kind = "usr"
-	Target               Kind = "tgt"
-	Node                 Kind = "nod"
-	Instance             Kind = "ins"
-	Snapshot             Kind = "snp"
-	Secret               Kind = "sec"
-	Plan                 Kind = "pln"
-	ServiceAccount       Kind = "sa"
-	Skill                Kind = "skl"
-	MCPServer            Kind = "mcp"
-	MCPProxyRequest      Kind = "mrq"
-	Agent                Kind = "agt"
-	Operation            Kind = "op"
-	Session              Kind = "ses"
-	Invitation           Kind = "inv"
-	AuditLog             Kind = "aud"
-	Notification         Kind = "ntf"
-	AgentVersion         Kind = "agv"
-	RuntimeVersion       Kind = "rtv"
-	RuntimeVerification  Kind = "rvf"
-	RuntimeRollout       Kind = "rlo"
-	EnvironmentRun       Kind = "erun"
-	DesktopRelease       Kind = "drl"
-	SSOProvider          Kind = "sso"
-	RegistrationToken    Kind = "rgt"
-	InstanceTunnelToken  Kind = "itt"
-	ModelProvider        Kind = "mdp"
-	GatewayTicket        Kind = "gtk"
-	InstanceClass        Kind = "icl"
-	BrandAsset           Kind = "ast"
-	LifecyclePolicy      Kind = "lcp"
-	EgressRule           Kind = "egr"
-	EgressRequest        Kind = "egq"
-	EgressBlock          Kind = "egb"
-	ModelRequest         Kind = "lrq"
-	LLMUsageHourly       Kind = "luh"
-	LLMAttempt           Kind = "lat"
-	LLMBackendCost       Kind = "lbc"
-	UsageRecord          Kind = "usg"
-	SkillVersion         Kind = "skv"
-	AgentPlugin          Kind = "plg"
-	AgentPluginVersion   Kind = "plv"
-	SSHInstall           Kind = "ssi"
-	APIToken             Kind = "apt"
-	BreakGlassGrant      Kind = "bkg"
-	SignupRequest        Kind = "sgr"
-	ConnectAssertion     Kind = "asr"
-	PoolGrant            Kind = "pgr"
-	ModelGatewayProvider Kind = "mgw"
-	ModelGatewayAccount  Kind = "mga"
-	ModelGatewaySignin   Kind = "mgs"
-	ModelCatalogEntry    Kind = "mce"
-	ModelRouteGroup      Kind = "mrg"
-	ModelRouteMember     Kind = "mrm"
-	ModelRouteRevision   Kind = "mrr"
-	// ID 在迁移中固定，见 domain.GatewayPluginIDs。
+	Tenant                  Kind = "tnt"
+	TenantDomain            Kind = "tdm"
+	Project                 Kind = "prj"
+	User                    Kind = "usr"
+	Target                  Kind = "tgt"
+	Node                    Kind = "nod"
+	Instance                Kind = "ins"
+	Snapshot                Kind = "snp"
+	Secret                  Kind = "sec"
+	Plan                    Kind = "pln"
+	ServiceAccount          Kind = "sa"
+	Skill                   Kind = "skl"
+	MCPServer               Kind = "mcp"
+	MCPProxyRequest         Kind = "mrq"
+	Agent                   Kind = "agt"
+	Operation               Kind = "op"
+	Session                 Kind = "ses"
+	Invitation              Kind = "inv"
+	AuditLog                Kind = "aud"
+	Notification            Kind = "ntf"
+	AgentVersion            Kind = "agv"
+	RuntimeVersion          Kind = "rtv"
+	RuntimeVerification     Kind = "rvf"
+	RuntimeRollout          Kind = "rlo"
+	EnvironmentRun          Kind = "erun"
+	DesktopRelease          Kind = "drl"
+	SSOProvider             Kind = "sso"
+	RegistrationToken       Kind = "rgt"
+	InstanceTunnelToken     Kind = "itt"
+	ModelProvider           Kind = "mdp"
+	GatewayTicket           Kind = "gtk"
+	InstanceClass           Kind = "icl"
+	BrandAsset              Kind = "ast"
+	LifecyclePolicy         Kind = "lcp"
+	EgressRule              Kind = "egr"
+	EgressRequest           Kind = "egq"
+	EgressBlock             Kind = "egb"
+	ModelRequest            Kind = "lrq"
+	LLMUsageHourly          Kind = "luh"
+	LLMAttempt              Kind = "lat"
+	LLMBackendCost          Kind = "lbc"
+	UsageRecord             Kind = "usg"
+	SkillVersion            Kind = "skv"
+	AgentPlugin             Kind = "plg"
+	AgentPluginVersion      Kind = "plv"
+	SSHInstall              Kind = "ssi"
+	APIToken                Kind = "apt"
+	BreakGlassGrant         Kind = "bkg"
+	SignupRequest           Kind = "sgr"
+	ConnectAssertion        Kind = "asr"
+	PoolGrant               Kind = "pgr"
+	ModelGatewayProvider    Kind = "mgw"
+	ModelGatewayAccount     Kind = "mga"
+	ModelGatewaySignin      Kind = "mgs"
+	ModelCatalogEntry       Kind = "mce"
+	ModelRouteGroup         Kind = "mrg"
+	ModelRouteMember        Kind = "mrm"
+	ModelRouteRevision      Kind = "mrr"
 	ModelGatewayPlugin      Kind = "mgp"
 	ModelGatewayPolicy      Kind = "mgpol"
 	ModelGatewayManagedRef  Kind = "mkr"
@@ -101,7 +100,6 @@ const (
 	EvalRecordedFixture     Kind = "evf"
 )
 
-// 平台资源池保留系统租户，须与迁移中的 app_pool_tenant() 一致。
 const PoolTenant = "tnt_0000000000000000000000000p"
 
 var prefixes = map[Kind]bool{
@@ -123,7 +121,6 @@ var (
 	ulidEntropy = ulid.Monotonic(rand.Reader, 0)
 )
 
-// 小写 ULID（兼容子域名），同毫秒内单调递增。
 func New(kind Kind) string {
 	if !prefixes[kind] {
 		panic(fmt.Sprintf("ids: unregistered kind %q", kind))
@@ -134,7 +131,6 @@ func New(kind Kind) string {
 	return string(kind) + "_" + strings.ToLower(id.String())
 }
 
-// Crockford Base32 字符查找表（大小写均接受，排除 I/L/O/U，与 ulid.ParseStrict 对齐）。
 var crockfordValid = func() (t [256]bool) {
 	for _, c := range "0123456789ABCDEFGHJKMNPQRSTVWXYZabcdefghjkmnpqrstvwxyz" {
 		t[c] = true
@@ -148,7 +144,6 @@ func Valid(kind Kind, s string) bool {
 		return false
 	}
 	u := s[klen+1:]
-	// 首字符必须 <= '7'，否则 130 位 Base32 溢出 128 位 ULID（ulid.ErrOverflow）。
 	if u[0] < '0' || u[0] > '7' {
 		return false
 	}

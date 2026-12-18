@@ -846,7 +846,6 @@ func TestRouterDeleteDeduplicatesAttemptIDAndCapsTimeout(t *testing.T) {
 		t.Fatalf("first Router.Delete: %v", err)
 	}
 	<-drv.started
-	// Second concurrent Delete with the same AttemptID must coalesce through stopGate instead of overlapping.
 	if err := r.Delete(context.Background(), req); err != nil {
 		t.Fatalf("second Router.Delete: %v", err)
 	}
@@ -872,7 +871,6 @@ func TestRouterDeleteDeduplicatesAttemptIDAndCapsTimeout(t *testing.T) {
 		t.Fatalf("Delete deadline = %s, want bounded <= %s (strictly below 3m StopTimeout)", seen, defaultDeleteDispatchTimeout)
 	}
 
-	// Verify Delete also honors smaller Router.Timeout when blocking.
 	drvBlock := &deleteGateDriver{block: true, release: make(chan struct{})}
 	resBlock := make(chan error, 1)
 	rShort := &Router{

@@ -11,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// Bijection proof: RestoreText(MaskText(s)) == s across all PII classes, boundary text, and random combinations.
 func TestInvariantPIIMaskRestoreBijection(t *testing.T) {
 	reg := NewRegistry(16)
 	fragments := []string{
@@ -66,7 +65,6 @@ func TestInvariantPIIMaskRestoreBijection(t *testing.T) {
 	}
 }
 
-// MG-1 zero-leakage proof: valid credit cards followed by words/punctuation/delimiters are always masked.
 func TestInvariantCreditCardBeforeWordZeroLeakage(t *testing.T) {
 	reg := NewRegistry(8)
 	cards := []string{
@@ -77,8 +75,8 @@ func TestInvariantCreditCardBeforeWordZeroLeakage(t *testing.T) {
 		"5500-0000-0000-0004",
 		"3782-822463-10005",
 		"6011-1111-1111-1117",
-		"4000-0000-0000-6",        // 13-digit Visa Luhn valid
-		"4111-1111-1111-1111-003", // 19-digit Visa Luhn valid
+		"4000-0000-0000-6",
+		"4111-1111-1111-1111-003",
 	}
 	suffixes := []string{
 		" is mine",
@@ -117,8 +115,6 @@ func TestInvariantCreditCardBeforeWordZeroLeakage(t *testing.T) {
 	}
 }
 
-// MG-2 proof: secret-inside-email masks cleanly without nested placeholders and restores identically;
-// RestoreText also handles nested sessions cleanly and terminates on cyclic sessions.
 func TestInvariantNestedSecretInEmailBijection(t *testing.T) {
 	reg := NewRegistry(8)
 	cases := []struct {
@@ -172,7 +168,6 @@ func TestInvariantNestedSecretInEmailBijection(t *testing.T) {
 					t.Fatalf("nested placeholder in session map: %q -> %q", tok, val)
 				}
 			}
-			// Single-pass restoration must completely restore the original string.
 			once, _ := restoreTextOnce(masked, sess)
 			if once != tc.input {
 				t.Fatalf("single-pass restore incomplete: got %q want %q", once, tc.input)
@@ -183,7 +178,6 @@ func TestInvariantNestedSecretInEmailBijection(t *testing.T) {
 		})
 	}
 
-	// Pre-existing placeholder inside an email must not be double-masked.
 	t.Run("existing-placeholder-not-double-masked", func(t *testing.T) {
 		sess := reg.NewSession("tnt_pre")
 		defer sess.Clear()
@@ -198,7 +192,6 @@ func TestInvariantNestedSecretInEmailBijection(t *testing.T) {
 		}
 	})
 
-	// White-box test: RestoreText resolves multi-layer nesting and terminates on cycles.
 	t.Run("restore-nested-and-cyclic-sessions-terminate", func(t *testing.T) {
 		nested := &Session{orig: map[string]string{
 			"__OG_PII_EMAIL_000000000001__":  "ops+__OG_PII_SECRET_000000000002__@company.com",
@@ -217,7 +210,6 @@ func TestInvariantNestedSecretInEmailBijection(t *testing.T) {
 	})
 }
 
-// MG-4 proof: 3-protocol field coverage including Anthropic document.source.data and Responses custom_tool_call.input / object tool_search_call.arguments.
 func TestInvariantThreeProtocolFieldCoverage(t *testing.T) {
 	reg := NewRegistry(8)
 
@@ -329,7 +321,6 @@ func TestInvariantThreeProtocolFieldCoverage(t *testing.T) {
 	})
 }
 
-// Exhaustive chunk-invariance proof for streamReplacer across all chunk sizes 1..len(s).
 func TestInvariantStreamReplacerChunkInvariance(t *testing.T) {
 	reg := NewRegistry(8)
 	sess := reg.NewSession("tnt_stream_rep")
@@ -368,8 +359,6 @@ func TestInvariantStreamReplacerChunkInvariance(t *testing.T) {
 	}
 }
 
-// MG-3 proof: streaming chunk-invariance, valid SSE event framing, intact JSON tool arguments,
-// multi-choice / parallel tool calls, Responses done events, and case-insensitive Content-Type.
 func TestInvariantStreamingResponseWriterAllProtocols(t *testing.T) {
 	reg := NewRegistry(8)
 
@@ -475,7 +464,6 @@ func TestInvariantStreamingResponseWriterAllProtocols(t *testing.T) {
 			b, _ := json.Marshal(payload)
 			raw.WriteString("data: " + string(b) + "\n\n")
 		}
-		// Interleave choice 0 text, choice 1 text, and choice 0 parallel tool_calls[0] & tool_calls[1].
 		emit(map[string]any{"id": "c1", "choices": []any{
 			map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "A:" + tokA[:9]}},
 			map[string]any{"index": 1, "delta": map[string]any{"role": "assistant", "content": "B:" + tokB[:11]}},

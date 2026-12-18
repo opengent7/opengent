@@ -12,8 +12,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// GateBStepRunnerBinary is the runtime-bundled declarative Gate B step driver executed via
-// og-init OpRunVerify inside ephemeral runtime verification instances (D-144 R2 / M2).
 const GateBStepRunnerBinary = "/opt/opengent/bin/og-gate-b-step"
 
 const (
@@ -21,15 +19,11 @@ const (
 	gateBRestartStepTimeoutSeconds = 60
 )
 
-// RuntimeGateBInstanceClient is the minimal mTLS ControlPort client satisfied by *lifecycle.Controller.
 type RuntimeGateBInstanceClient interface {
 	RunVerify(ctx context.Context, inst sqlc.AgentInstance, req oginit.VerifyRequest) (*oginit.VerifyResult, error)
 	RuntimeStatus(ctx context.Context, inst sqlc.AgentInstance) (runtimeagent.StatusResponse, error)
 }
 
-// RuntimeAgentGateBDriver executes PRD §9.4 Gate B scenario steps on a live verification
-// instance through runtime-agent POST /v1/run-verify and positively confirms T3 restart
-// counters via GET /v1/status. Missing runtime support produces ErrGateBBlocked (never fake pass).
 type RuntimeAgentGateBDriver struct {
 	client RuntimeGateBInstanceClient
 }

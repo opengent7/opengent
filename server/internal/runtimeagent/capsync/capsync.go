@@ -20,14 +20,13 @@ import (
 )
 
 type Plan struct {
-	ManagedOnly  bool          `json:"managed_only,omitempty"`
-	Revision     int64         `json:"revision,omitempty"`
-	Skills       []Skill       `json:"skills"`
-	MCP          []MCP         `json:"mcp"`
-	Plugins      []Plugin      `json:"plugins"`
-	Instructions []Instruction `json:"instructions,omitempty"`
-	Subagents    []Subagent    `json:"subagents,omitempty"`
-	// nil 表示从 config.toml 移除平台供应商键。
+	ManagedOnly   bool           `json:"managed_only,omitempty"`
+	Revision      int64          `json:"revision,omitempty"`
+	Skills        []Skill        `json:"skills"`
+	MCP           []MCP          `json:"mcp"`
+	Plugins       []Plugin       `json:"plugins"`
+	Instructions  []Instruction  `json:"instructions,omitempty"`
+	Subagents     []Subagent     `json:"subagents,omitempty"`
 	CodexProvider *CodexProvider `json:"codex_provider,omitempty"`
 }
 
@@ -81,7 +80,6 @@ type MCP struct {
 	Version       int32            `json:"version,omitempty"`
 }
 
-// NormalizeMCPToolToken matches Magpie/Claude/OpenCode sanitization for MCP server and tool names.
 func NormalizeMCPToolToken(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -125,7 +123,6 @@ func (m MCP) agents() []string         { return m.Agents }
 func (i Instruction) agents() []string { return i.Agents }
 func (a Subagent) agents() []string    { return a.Agents }
 
-// 不含密钥；Warnings 可降级，Failures 表示未完整应用须重试。
 type Report struct {
 	Removed  []string `json:"removed,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
@@ -141,7 +138,6 @@ func (r *Report) Fail(format string, args ...any) {
 }
 
 type Runner interface {
-	// 输出可能含凭据或成员文件，严禁写入日志或错误报告。
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 	Has(name string) bool
 }
@@ -175,7 +171,6 @@ func (e Env) Path(rel string) string { return filepath.Join(e.Home, filepath.Fro
 
 const StateDir = ".opengent/state"
 
-// 托管目录标记：仅带此文件的目录可被平台替换或删除，其余归成员。
 const MarkerFile = ".opengent-managed.json"
 
 type marker struct {
@@ -184,7 +179,6 @@ type marker struct {
 	Tag    string `json:"tag"`
 }
 
-// 托管 Skill 唯一存放点，各 Agent 目录建软链指向此处（claude/codex 均支持）。
 const SkillStore = ".opengent/skills"
 
 func SyncSkills(e Env, agentRoot string, linked, all []Skill) error {
@@ -222,7 +216,7 @@ func linkSkills(e Env, root string, skills []Skill) error {
 				managed = filepath.Dir(filepath.Clean(target)) == store
 			}
 		} else if _, ok := readMarker(p); ok && d.IsDir() {
-			managed = true // 早期复制的托管目录，换成链接
+			managed = true
 		}
 		switch {
 		case managed && (!want[d.Name()] || !isLink):
@@ -326,7 +320,6 @@ type managedState struct {
 	Sources  map[string]map[string]Origin `json:"sources,omitempty"`
 }
 
-// 仅记录非敏感来源元数据，不得含密钥。
 type Origin struct {
 	Source    string `json:"source"`
 	TenantID  string `json:"tenant_id,omitempty"`
@@ -369,14 +362,12 @@ func saveState(e Env, name string, st managedState) error {
 	return writeAtomic(e.Path(StateDir+"/"+name), b, 0o600)
 }
 
-// Owned 列出平台保留条目名（如 model_providers.opengent），即使文件已有同名项也强制覆盖或删除。
 type Managed struct {
-	Sections map[string]map[string]any
-	Top      map[string]any
-	Owned    map[string][]string
-	Origins  map[string]map[string]Origin
-	Only     map[string]string
-	// NestedOnly covers unowned sections inside named scopes, such as project MCP settings.
+	Sections   map[string]map[string]any
+	Top        map[string]any
+	Owned      map[string][]string
+	Origins    map[string]map[string]Origin
+	Only       map[string]string
 	NestedOnly map[string]map[string]string
 }
 
@@ -469,7 +460,7 @@ func MergeConfig(e Env, rel, format, stateName string, m Managed) error {
 	}
 	sort.Strings(next.Top)
 	if !exists && len(doc) == 0 {
-		return saveState(e, stateName, next) // 没有托管内容时不创建配置文件
+		return saveState(e, stateName, next)
 	}
 	out, err := marshal(format, doc)
 	if err != nil {
@@ -528,7 +519,6 @@ type Marketplace struct {
 	Header         map[string]any
 }
 
-// Agent 按清单 version 缓存插件，故将每个插件版本改写为带平台版本号的 Tag。
 func BuildMarketplace(e Env, mk Marketplace, plugins []Plugin) ([]Plugin, error) {
 	dir := e.Path(mk.Dir)
 	if err := archive.RemoveAll(dir); err != nil {

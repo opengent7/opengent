@@ -26,7 +26,7 @@ var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: AdminUsagePath},
 }
 
-// Sub2API /v1/usage days 上限。
+// external: Sub2API /v1/usage caps the days query parameter.
 const maxUsageDays = 90
 
 func backendVersion(ctx context.Context, c *connector.ManagementClient, base *url.URL) string {
@@ -71,7 +71,6 @@ func (u usageNumbers) figures() modelgateway.UsageFigures {
 	return f
 }
 
-// 仅解码白名单字段（USD），丢弃 planName、account_cost、rpm/tpm。
 type usageReply struct {
 	Mode      string      `json:"mode"`
 	Status    string      `json:"status"`
@@ -130,7 +129,6 @@ func getUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway
 }
 
 func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
-	// days=1: the reply always carries daily usage; the quota read needs none of it
 	u, version, err := getUsage(ctx, c, t, url.Values{"days": {"1"}})
 	if err != nil {
 		return modelgateway.BackendQuota{}, err
@@ -143,7 +141,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 			q.Limit, q.Used, q.Remaining = modelgateway.Decimal(u.Quota.Limit.String()), modelgateway.Decimal(u.Quota.Used.String()),
 				modelgateway.Decimal(u.Quota.Remaining.String())
 		} else {
-			q.Unlimited = true // only rate windows, no total quota
+			q.Unlimited = true
 		}
 		for _, w := range u.RateLimits {
 			name := modelgateway.CleanLabel(w.Window, 16)
@@ -159,7 +157,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 		q.Scope, q.Unlimited, q.Remaining = modelgateway.QuotaScopeBalance, false, modelgateway.Decimal(u.Balance.String())
 	default:
 		q.Scope = modelgateway.QuotaScopeSubscription
-		// Sub2API 返回 -1 表示未配置周期限额
+		// external: Sub2API returns -1 when no periodic quota limit is configured.
 		if r := modelgateway.Decimal(u.Remaining.String()); r == "-1" || r == "" {
 			q.Unlimited = true
 		} else {
@@ -180,10 +178,9 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return q, nil
 }
 
-// Sub2API /v1/usage 的按日统计为 UTC 日期，按模型统计为后端本地时区。
+// external: Sub2API /v1/usage buckets daily stats in UTC and per-model stats in backend local timezone.
 func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendUsage, error) {
 	from, to := r.From.UTC().Format(time.DateOnly), r.To.UTC().Format(time.DateOnly)
-	// daily usage always ends today: ask for enough days to reach back to from, then keep [from, to]
 	today := c.Now().Truncate(24 * time.Hour)
 	days := int(math.Ceil(today.Sub(r.From.UTC().Truncate(24*time.Hour)).Hours()/24)) + 1
 	days = min(max(days, 1), maxUsageDays)
@@ -219,7 +216,7 @@ func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return out, nil
 }
 
-// Sub2API 简单模式下 /v1/sub2api/billing 返回 404。
+// external: Sub2API simple mode returns 404 for /v1/sub2api/billing.
 func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendPricing, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet, Path: "/v1/sub2api/billing", Header: connector.BearerHeader(t.Credential),
@@ -319,7 +316,7 @@ func groupID(t modelgateway.ManagementTarget) (string, bool) {
 	return strconv.FormatInt(n, 10), err == nil && n > 0 && ref == strconv.FormatInt(n, 10)
 }
 
-// Sub2API 管理员未确认合规承诺时返回 423（backend_precondition）。
+// external: Sub2API returns HTTP 423 until the admin confirms compliance terms.
 func adminGet(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, path string, q url.Values) (json.RawMessage, int, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: path, Query: q, Header: adminHeader(t.Credential)})
 	if err != nil {
@@ -381,7 +378,6 @@ func publicAddress(ctx context.Context, c *connector.ManagementClient, base *url
 	return modelgateway.CleanLabel(body.Data.APIBaseURL, 256)
 }
 
-// 分组不存在时返回空身份（由控制面记 mismatch）而非报错。
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	if t.Tier != modelgateway.TierDedicated {
 		return modelgateway.ScopeIdentity{}, modelgateway.ErrUnsupported
@@ -524,7 +520,6 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 
 const clientRequestPrefix = "client:"
 
-// 按 group_id 查询而非列举分组 Key（/v1/usage 不返 api_key_id，列举 Key 会暴露明文）。
 func readRequests(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendRequests, error) {
 	id, ok := groupID(t)
 	if !ok {
@@ -572,7 +567,6 @@ type usagePage struct {
 	Items []usageEntry `json:"items"`
 }
 
-// 仅解码白名单字段，丢弃 user_id、ip、ua、session_id、上游请求 ID 与账号对象。
 type usageEntry struct {
 	RequestID           string      `json:"request_id"`
 	CreatedAt           time.Time   `json:"created_at"`
@@ -661,7 +655,6 @@ func readReconciliation(ctx context.Context, c *connector.ManagementClient, t mo
 	return out, nil
 }
 
-// 严禁进入白名单的管理路径，由测试断言。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: "/api/v1/admin/settings"},
 	{Method: http.MethodGet, Path: "/api/v1/admin/settings/admin-api-key"},

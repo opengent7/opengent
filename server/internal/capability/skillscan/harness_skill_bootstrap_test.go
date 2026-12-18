@@ -11,9 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability/skillscan"
 )
 
-// TestOpenGentHarnessSkillPassesCapabilitySecurityScan verifies D-144 M5 item 2:
-// .agents/skills/opengent-harness can be self-bootstrapped through OpenGent's Capability Center
-// without triggering high-risk findings under skill_scan_high_action = block.
 func TestOpenGentHarnessSkillPassesCapabilitySecurityScan(t *testing.T) {
 	skillRoot := filepath.Join("..", "..", "..", "..", ".agents", "skills", "opengent-harness")
 	root, err := os.OpenRoot(skillRoot)

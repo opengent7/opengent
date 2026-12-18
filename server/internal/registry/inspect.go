@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// ErrRegistryInspect 表示访问镜像仓库或读取镜像配置失败（与清单内容校验失败区分，便于映射到 503）。
 var ErrRegistryInspect = errors.New("registry inspect failed")
 
 const (
@@ -50,7 +49,6 @@ var (
 	})
 )
 
-// FetchRuntimeManifest 仅拉取镜像 Manifest / Config 元数据（不下载镜像层），校验并返回 io.opengent.runtime.* 自描述清单。
 func FetchRuntimeManifest(ctx context.Context, imageRef string, opts InspectOptions) (domain.RuntimeManifest, error) {
 	imageRef = strings.TrimSpace(imageRef)
 	if err := domain.ValidateImageRef(imageRef); err != nil {
@@ -81,7 +79,6 @@ func FetchRuntimeManifest(ctx context.Context, imageRef string, opts InspectOpti
 		if allowPrivate {
 			tr = sharedPrivateInspectTransport()
 		} else {
-			// 默认拒绝私网、回环与云元数据地址（AGENTS.md SSRF 红线）；仅显式白名单/内置仓库放行内网。
 			tr = sharedPublicInspectTransport()
 		}
 	}

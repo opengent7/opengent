@@ -110,7 +110,6 @@ type tryAdvisoryLockStore interface {
 }
 
 func (s *ImageBuildService) SweepImageBuilds(ctx context.Context, now time.Time) error {
-	// 跨队列/多副本（含滚动升级期间 periodic_fast_v1 与 image_build_v1 并存窗口）互斥调度，防止重复派发突破租户并发配额。
 	if ls, ok := s.store.(tryAdvisoryLockStore); ok {
 		acquired, err := ls.TryWithAdvisoryLock(ctx, imageBuildSweepAdvisoryKey, func() error {
 			return s.sweepImageBuildsLocked(ctx, now)
@@ -186,7 +185,6 @@ type imageTagWinner struct {
 	id     string
 }
 
-// 待扫区间按降序分段并在新旧两端轮流推进，防新慢构建饿死旧构建且不重复重试。
 func (s *ImageBuildService) reconcileImageTags(ctx context.Context) {
 	if !s.registry.CanTag() || ctx.Err() != nil {
 		return
@@ -581,7 +579,7 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 	nodes := make([]domain.BuilderNode, 0, len(rows))
 	for _, r := range rows {
 		var capacity resourceJSON
-		_ = json.Unmarshal(r.Capacity, &capacity) // Docker 节点容量未知时按 1 个构建计，K8s 集群容量未知时不派发（BuilderSlots）
+		_ = json.Unmarshal(r.Capacity, &capacity)
 		nodes = append(nodes, domain.BuilderNode{
 			ID: r.ID, TenantID: r.TenantID, TargetID: r.TargetID, TargetType: r.TargetType,
 			Arch: strings.Join(lifecycle.CandidateArches(r.Arch, r.Cluster), ","), SandboxRuntimes: r.SandboxRuntimes,
@@ -654,7 +652,6 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 				CPUMillis: cpuMillis, MemoryBytes: memoryBytes,
 				RequireSandbox: s.cfg.RequireSandbox, AllowTenantBuilders: s.cfg.AllowTenantBuilders,
 			}
-			// 先确认至少存在一个候选构建机，再按需解析/合成变体基座（每条构建至多合成一次，避免节点重试循环重复合成；D-143）。
 			candidates := slices.Clone(nodes)
 			if _, _, ok := domain.SelectBuilder(candidates, req); !ok {
 				continue
@@ -667,7 +664,6 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 			if !ready {
 				continue
 			}
-			// 合成可能耗时，重新采样当前时间以免扣减 BuildDeadline。
 			dispatchNow := s.clk.Now()
 			var (
 				node    domain.BuilderNode
@@ -719,8 +715,6 @@ func isPermanentVariantSynthesisError(err error) bool {
 		errors.Is(err, domain.ErrInvalidCustomImageSpec)
 }
 
-// resolveBuildVariantBase 在数据库事务外解析或按需合成 Spec v2 变体基座（每条构建至多调用一次，带指数退避与重试上限；D-143）。
-// ready=false 表示当前构建处于退避等待或已永久失败终止，无需继续派发。
 func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.CustomImageBuild, settings domain.ImageBuildSettings) (baseRef string, ready bool, err error) {
 	if b.Trigger == domain.BuildTriggerRescan {
 		return "", true, nil
@@ -810,8 +804,6 @@ func (s *ImageBuildService) resolveBuildVariantBase(ctx context.Context, b sqlc.
 	return "", false, verr
 }
 
-// recordVariantFailIfQueued 仅在数据库明确确认构建仍处于 queued 且合成期间未被本地取消清理时写入/更新退避状态；
-// 状态转换委托给 variantretry.Tracker，以互斥枚举 OutcomeRecorded / OutcomeCancelled / OutcomeUnknownStatus 表达。
 func (s *ImageBuildService) recordVariantFailIfQueued(ctx context.Context, b sqlc.CustomImageBuild, attemptToken variantretry.Token, st variantretry.State, now time.Time) variantretry.RecordOutcome {
 	status := variantretry.QueueStillQueued
 	if s.store != nil {
@@ -849,7 +841,6 @@ func (s *ImageBuildService) queryBuildQueueStatus(ctx context.Context, tenantID,
 	return status
 }
 
-// pruneVariantFails 在每次周期 sweep 时同时清理超龄条目及已离开 queued（如其他副本取消/终止）的构建记录。
 func (s *ImageBuildService) pruneVariantFails(ctx context.Context, now time.Time) {
 	if s == nil {
 		return
@@ -868,7 +859,6 @@ func (s *ImageBuildService) clearVariantFail(buildID string) {
 	s.variantRetries.Cancel(buildID)
 }
 
-// failVariantBuild 仅在终态写库与审计事务提交成功后才清除重试退避状态，避免写库失败被静默吞掉并重置尝试计数。
 func (s *ImageBuildService) failVariantBuild(ctx context.Context, b sqlc.CustomImageBuild, msg string, now time.Time) error {
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: b.TenantID}, func(q *sqlc.Queries) error {
 		_, ferr := finishImageBuild(ctx, q, s.audit, b, buildResult{
@@ -948,7 +938,6 @@ func (s *ImageBuildService) start(ctx context.Context, b sqlc.CustomImageBuild, 
 			msg.Scan.DbAuth = &tunnelv1.RegistryAuth{Server: s.registry.Host(), Token: dbToken}
 		}
 		if claimed.Trigger == domain.BuildTriggerRescan {
-			// 重新扫描：只拉取已推送的产物（单仓库拉取令牌），不签发推送令牌。
 			tok, err := s.registry.BuildPullToken(b.TenantID, claimed.ImageRef, b.ID, ttl)
 			if err != nil {
 				return err
@@ -1321,7 +1310,6 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 	}
 	page := BuildLogPage{Items: []BuildLogChunk{}, NextSeq: afterSeq}
 	err := r.store.WithScope(ctx, store.Scope{TenantID: r.tenantID}, func(q *sqlc.Queries) error {
-		// 先读状态再读日志：状态已结束时，之前写入的日志都能在随后的读取中看到。
 		b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: r.tenantID, ID: r.buildID})
 		if err != nil {
 			return err

@@ -23,7 +23,6 @@ func TestDynamicCertificateAutoRenewsBeforeExpiry(t *testing.T) {
 		t.Fatalf("first GetCertificate: %v", err)
 	}
 
-	// 59 天后仍复用同一张证书（剩余 31 天 > 30 天续签窗口）。
 	clk.Advance(59 * 24 * time.Hour)
 	cached, err := srv.GetCertificate(nil)
 	if err != nil {
@@ -33,7 +32,6 @@ func TestDynamicCertificateAutoRenewsBeforeExpiry(t *testing.T) {
 		t.Fatalf("expected cached cert before renewal window")
 	}
 
-	// 61 天后进入 30 天续签窗口，自动签发新证书。
 	clk.Advance(2 * 24 * time.Hour)
 	renewed, err := srv.GetCertificate(nil)
 	if err != nil {

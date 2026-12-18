@@ -120,7 +120,6 @@ describe("AgentPicker aligned with tenant provider policy", () => {
       />,
     );
 
-    // 等待策略数据生效：默认仅展示已启用的 5 个支持 Skill 同步的 Agent。
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });
@@ -132,7 +131,6 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
     expect(screen.getByText(/已启用但暂不支持能力自动下发的 Agent：Kiro/)).toBeVisible();
 
-    // 展开未启用的 Agent 后可以勾选 OpenCode 与 Cursor。
     await user.click(screen.getByRole("button", { name: "显示未启用的 Agent（2）" }));
     expect(screen.getByRole("checkbox", { name: "OpenCode" })).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Cursor" })).toBeVisible();
@@ -197,7 +195,6 @@ describe("AgentPicker aligned with tenant provider policy", () => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });
 
-    // TENANT_PROVIDERS has Codex (.toml subagent sync supported) and Pi (not supported).
     expect(screen.getAllByText("暂不支持子代理")).toHaveLength(1);
     expect(
       screen.getByText(

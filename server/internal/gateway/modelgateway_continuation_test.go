@@ -105,7 +105,6 @@ type respSeen struct{ key, previous string }
 type respOptions struct {
 	fail map[string]bool
 	id   func(n int64) string
-	// 阻塞至请求结束以复现客户端收到 response.completed 即断连、未读到 [DONE]/EOF 的竞态。
 	hold bool
 }
 

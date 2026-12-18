@@ -36,13 +36,11 @@ func TestBundledCatalogLookup(t *testing.T) {
 		t.Fatalf("expected context and price for claude-opus-5, got %+v", m)
 	}
 
-	// Cross-vendor / dotted spelling / snapshot date lookup via SameModel.
 	m2, ok := Lookup("openai_compatible", "anthropic/claude-opus-5-20260724")
 	if !ok || !m2.HasPrice {
 		t.Fatalf("expected SameModel lookup for prefixed+dated model, got ok=%v meta=%+v", ok, m2)
 	}
 
-	// Unknown model returns false cleanly without error.
 	if _, ok := Lookup("openai", "totally-nonexistent-model-xyz-9999"); ok {
 		t.Fatal("expected unknown model to return false")
 	}

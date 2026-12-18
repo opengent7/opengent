@@ -7,8 +7,7 @@ const (
 	MaxSnapshotIntervalHours = 720
 	DefaultSnapshotRetain    = 7
 	MaxSnapshotRetain        = 30
-	// 快照会排空并短暂停止 T3，运行中实例须空闲满此时长才触发。
-	ScheduledSnapshotIdle = 30 * time.Minute
+	ScheduledSnapshotIdle    = 30 * time.Minute
 )
 
 type ScheduledSnapshotInput struct {

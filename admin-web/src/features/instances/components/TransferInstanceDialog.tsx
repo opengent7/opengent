@@ -44,7 +44,6 @@ export function TransferInstanceDialog({
   const [submitError, setSubmitError] = useState<unknown>(null);
   const me = useQuery(meQuery());
   const currentUserId = me.data?.user.id ?? "";
-  // AUTHZ-03: 管理员不可将他人实例转移给自己，候选列表同时排除原所有者与当前管理员。
   const excludedIds =
     currentUserId && currentUserId !== instance.owner_id
       ? [instance.owner_id, currentUserId]

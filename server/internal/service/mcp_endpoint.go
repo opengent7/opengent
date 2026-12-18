@@ -26,7 +26,6 @@ const (
 	mcpLabelMax     = 64
 )
 
-// 取值须与 T3 的 AuthMcpClientAccess 保持一致。
 var mcpAccessValues = []string{"read-only", "approval-required", "auto-accept-edits", "auto", "full-access"}
 
 type MCPConnectionInput struct {
@@ -34,7 +33,6 @@ type MCPConnectionInput struct {
 	Label  string
 }
 
-// 断言仅在响应中返回，严禁写入日志与审计。
 type MCPConnection struct {
 	MCPURL      string
 	ExchangeURL string
@@ -51,7 +49,6 @@ type MCPEndpointService struct {
 	instances *InstanceService
 }
 
-// 启动配置先于 InstanceService 组装，须经 SetInstances 延后注入。
 func NewMCPEndpointService(s Store, signer *auth.AssertionSigner, rec *audit.Recorder) *MCPEndpointService {
 	return &MCPEndpointService{store: s, signer: signer, audit: rec}
 }

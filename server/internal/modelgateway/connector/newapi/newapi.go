@@ -13,7 +13,6 @@ const Version = "1.4.2"
 
 const BackendVersion = "v1.0.0-rc.44"
 
-// 各管理能力最小 PAT scope（空列表表示任意有效 PAT）；全局 option:write 严禁纳入。
 var ManagementScopes = map[string][]string{
 	modelgateway.CapabilityUsageRead:      {"usage:read"},
 	modelgateway.CapabilityUsageReconcile: {"usage:read"},

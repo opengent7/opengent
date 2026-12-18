@@ -46,19 +46,16 @@ const snapshotTimeout = runtimeagent.SnapshotJobTimeout + 10*time.Minute
 
 const presignTTL = runtimeagent.SnapshotJobTimeout + 30*time.Minute
 
-// 预签名地址与明文数据密钥严禁写日志。
 type SnapshotStorage interface {
 	UploadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error)
 	DownloadURLs(ctx context.Context, tenantID, objectKey string, count int, ttl time.Duration) ([]string, error)
 	PresignKeys(ctx context.Context, tenantID string, keys []string, put bool, ttl time.Duration) ([]string, error)
 	DeleteKeys(ctx context.Context, tenantID string, keys []string) error
 	ListKeys(ctx context.Context, tenantID, prefix string) ([]string, error)
-	// AAD 绑定对象 ID（v1 为快照 ID，v2 为 "instance:<实例 ID>"）。
 	WrapKey(tenantID, id string, key []byte) ([]byte, error)
 	UnwrapKey(tenantID, id string, wrapped []byte) ([]byte, error)
 }
 
-// 按磁盘 1.25 倍留余量并将预签名地址数控制在 ~4000 以内，防请求体超限。
 func SegmentPlan(diskBytes int64) (segmentSize, count int) {
 	budget := max(diskBytes+diskBytes/4, 1<<30)
 	size := int64(snapshot.DefaultSegmentSize)
@@ -189,7 +186,6 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 	}
 	idleSnapshotTracked := false
 	if op.Type == OpSnapshot && op.ActorType == "system" && op.ResumeState == string(domain.StateRunning) {
-		// 崩溃恢复、排空租约过期或 jobLost 重试进入 phaseSnapshotUpload 时须再次核验空闲并续租排空门闸。
 		switch snap.Status {
 		case "pending":
 			outcome, n, verr := c.verifyIdleSnapshotBeforeCapture(ctx, op, inst, phaseSnapshotUpload)
@@ -203,7 +199,6 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 			scancel()
 			if serr == nil && st.SnapshotID == snap.ID &&
 				(st.State == runtimeagent.JobRunning || st.State == runtimeagent.JobSucceeded) {
-				// 同一快照任务已在 Runtime Agent 上运行或完成，直接进入等待收尾，无需重拍。
 				return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
 			}
 			outcome, n, verr := c.verifyIdleSnapshotBeforeCapture(ctx, op, inst, phaseSnapshotUpload)
@@ -363,8 +358,6 @@ func (c *Controller) startSnapshotUpload(ctx context.Context, op sqlc.Operation,
 	return c.setPhase(ctx, op, phaseAwaitSnapshot, op.PhaseAttempts)
 }
 
-// commitIdleSnapshotDispatch 在向 Runtime Agent 下发 StartSnapshot 前原子锁定实例、操作、排空持有者与快照，
-// 并将阶段推进至 phaseAwaitSnapshot，彻底串行化并发 deferIdleSnapshot 与 StartSnapshot 派发。
 func (c *Controller) commitIdleSnapshotDispatch(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, snapID string) (bool, error) {
 	aborted := false
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
@@ -493,7 +486,6 @@ func (c *Controller) awaitSnapshot(ctx context.Context, op sqlc.Operation, inst 
 		return err
 	})
 	if errors.Is(err, errSnapshotResult) || errors.Is(err, domain.ErrInvalidState) {
-		// 恢复来源冲突是业务终态，避免交给 River 无限重试。
 		return c.snapshotFailed(ctx, op, inst, err.Error())
 	}
 	if err != nil {
@@ -521,7 +513,6 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 	alreadyFinished := false
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		alreadyFinished = false
-		// 与 deferIdleSnapshot 保持一致的锁序：instance → operation → snapshot，避免 AB/BA 死锁。
 		if _, lerr := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 			return lerr
 		}
@@ -601,7 +592,6 @@ func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (s
 }
 
 func (c *Controller) sendRebuildDelete(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	// 先持久保护来源，再发出任何销毁命令。操作失败或控制器重启不会释放保护。
 	if err := c.protectRecovery(ctx, op, inst); err != nil {
 		if errors.Is(err, domain.ErrInvalidState) {
 			return c.fail(ctx, op, inst, ReasonRestoreFailed, err.Error())
@@ -778,7 +768,6 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 	return c.restored(ctx, op, inst)
 }
 
-// 转 Starting 同时标记恢复完成，防后续回到 ensure 重复恢复。
 func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
@@ -940,7 +929,6 @@ func (c *Controller) startSnapshotUploadV2(ctx context.Context, op sqlc.Operatio
 }
 
 func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot, st runtimeagent.JobStatus) error {
-	// 与删除/GC 使用相同锁顺序，完成引用登记与 available 状态必须在同一事务中。
 	if _, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
 		return err
 	}
@@ -1015,7 +1003,6 @@ func (c *Controller) cleanupSnapshotObjects(ctx context.Context, inst sqlc.Agent
 	}
 }
 
-// 仅删索引及未登记 pack，已登记 pack 交由引用计数 GC 回收。
 func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, tenantID, instanceID string, snap sqlc.Snapshot, registered map[string]bool) error {
 	prefix, err := packsPrefix(tenantID, instanceID)
 	if err != nil {
@@ -1088,8 +1075,6 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 	keyOwnerID := inst.ID
 	wrappedKey := inst.SnapshotKey
 	if snap.InstanceID != inst.ID {
-		// D-144/D-058: unwrap the parent's snapshot key strictly in memory under an audited one-time grant;
-		// never persist the parent's key onto the destination instance.
 		var sourceInst sqlc.AgentInstance
 		if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error

@@ -93,8 +93,8 @@ type fakeSandboxPrepareDB struct {
 	driverSettings   []byte
 	healthRows       []sqlc.ListPlatformTargetHealthRowsRow
 	tenants          map[string]sqlc.Tenant
-	configs          map[string]sqlc.TargetSandboxConfig // key: tenantID + "/" + targetID
-	defaultClasses   map[string]sqlc.InstanceClass       // key: tenantID
+	configs          map[string]sqlc.TargetSandboxConfig
+	defaultClasses   map[string]sqlc.InstanceClass
 	classErrByTenant map[string]error
 	defaultRuntime   sqlc.RuntimeVersion
 	auditRecords     []recordedPrewarmAudit
@@ -431,11 +431,9 @@ func TestPrepareDefaultRuntimeTemplatesPreparesReadyTargetsAndAudits(t *testing.
 		},
 	}
 
-	// Eligible ready TemplatePreparer targets.
 	addFakeSandboxTarget(t, db, box, "tnt_1", "tgt_e2b_ready", domain.SandboxDriverE2B, "sk-e2b-secret-1111", true)
 	addFakeSandboxTarget(t, db, box, "tnt_2", "tgt_daytona_ready", domain.SandboxDriverDaytona, "sk-daytona-secret-2222", true)
 
-	// Ineligible targets that must all be skipped.
 	addFakeSandboxTarget(t, db, box, "tnt_1", "tgt_e2b_unhealthy", domain.SandboxDriverE2B, "sk-unhealthy-3333", false)
 	addFakeSandboxTarget(t, db, box, "tnt_1", "tgt_e2b_nocred", domain.SandboxDriverE2B, "", true)
 	addFakeSandboxTarget(t, db, box, "tnt_1", "tgt_opensandbox_ready", domain.SandboxDriverOpenSandbox, "sk-open-4444", true)
@@ -551,7 +549,6 @@ func TestPrepareDefaultRuntimeTemplatesAbortsWhenRuntimeNoLongerDefault(t *testi
 	box := newTestSecretBox(t)
 	rv := sqlc.RuntimeVersion{ID: "rtv_old", ImageRef: "ghcr.io/opengent/runtime:old", Status: domain.RuntimePublished, IsDefault: true}
 	db := &fakeSandboxPrepareDB{
-		// Live DB already moved default to a newer runtime version.
 		defaultRuntime: sqlc.RuntimeVersion{ID: "rtv_new", ImageRef: "ghcr.io/opengent/runtime:new", Status: domain.RuntimePublished, IsDefault: true},
 		tenants:        map[string]sqlc.Tenant{"tnt_1": {ID: "tnt_1", Status: domain.TenantActive}},
 		configs:        map[string]sqlc.TargetSandboxConfig{},
@@ -674,7 +671,6 @@ func TestPrepareDefaultRuntimeTemplatesTargetCap(t *testing.T) {
 			"tnt_2": {ID: "cls_2", TenantID: "tnt_2", CpuMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30, IsDefault: true},
 		},
 	}
-	// Non-preparer targets must not eat into the 64-target cap.
 	for i := range 5 {
 		addFakeSandboxTarget(t, db, box, "tnt_1", fmt.Sprintf("tgt_00_open_%02d", i), domain.SandboxDriverOpenSandbox, fmt.Sprintf("sk-open-%04d", i), true)
 	}
@@ -762,19 +758,16 @@ func TestPrepareSandboxTemplateInFlightDeduplication(t *testing.T) {
 		t.Fatal("timed out waiting for first Prepare to enter")
 	}
 
-	// Overlapping prewarm for the same (target, image, shape) must be deduplicated immediately.
 	if got := svc.prepareDefaultRuntimeTemplates(context.Background(), rvA); got != 0 {
 		close(releaseA)
 		t.Fatalf("overlapping prewarm prepared = %d, want 0 (deduplicated)", got)
 	}
 
-	// Overlapping PrepareSandboxTemplate (Verify flow) for the same (target, image, shape) must also be deduplicated.
 	if err := svc.PrepareSandboxTemplate(context.Background(), "tnt_1", "tgt_1"); err != nil {
 		close(releaseA)
 		t.Fatalf("overlapping PrepareSandboxTemplate returned error: %v", err)
 	}
 
-	// Different image on the same target must NOT be deduplicated.
 	db.mu.Lock()
 	db.defaultRuntime = rvB
 	db.mu.Unlock()
@@ -784,7 +777,6 @@ func TestPrepareSandboxTemplateInFlightDeduplication(t *testing.T) {
 	}
 	<-started
 
-	// Different resource shape for the same (target, image) must NOT be deduplicated.
 	db.mu.Lock()
 	db.defaultRuntime = rvA
 	db.defaultClasses["tnt_1"] = sqlc.InstanceClass{
@@ -797,14 +789,12 @@ func TestPrepareSandboxTemplateInFlightDeduplication(t *testing.T) {
 	}
 	<-started
 
-	// Finish the original in-flight call with an error and confirm the key is released for subsequent retries.
 	failNext.Store(true)
 	close(releaseA)
 	if got := <-firstDone; got != 0 {
 		t.Fatalf("failed first prepare = %d, want 0", got)
 	}
 
-	// Reset class back to original shape and confirm retry executes cleanly now that flight finished.
 	db.mu.Lock()
 	db.defaultClasses["tnt_1"] = sqlc.InstanceClass{
 		ID: "cls_1", TenantID: "tnt_1", CpuMillis: 2000, MemoryBytes: 4 << 30, DiskBytes: 20 << 30, IsDefault: true,
@@ -851,7 +841,6 @@ func TestPrepareDefaultRuntimeTemplatesErrorIsolationAndRedactsSecretLogs(t *tes
 	drv := &stubTemplatePreparerDriver{
 		onPrepare: func(_ context.Context, target sandbox.Target, _ string, _ provider.Resources) error {
 			if target.ID == "tgt_fail" {
-				// Simulate upstream echoing the API key in error body; service MUST redact before logging.
 				return fmt.Errorf("upstream builder returned 503 for token %s", target.APIKey)
 			}
 			return nil

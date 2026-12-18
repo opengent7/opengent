@@ -9,17 +9,12 @@ import (
 )
 
 const (
-	// EvalSeedCheckoutBinary is bundled into the Runtime image at /opt/opengent/bin/og-eval-seed.
-	EvalSeedCheckoutBinary = "/opt/opengent/bin/og-eval-seed"
-	// EvalSeedCheckoutRecipeID is the canonical OpRunVerify recipe_id for git seed materialization.
+	EvalSeedCheckoutBinary   = "/opt/opengent/bin/og-eval-seed"
 	EvalSeedCheckoutRecipeID = "eval-seed-checkout"
 
-	// EvalTaskRunBinary is bundled into the Runtime image at /opt/opengent/bin/og-eval-run.
-	EvalTaskRunBinary = "/opt/opengent/bin/og-eval-run"
-	// EvalTaskPromptRecipeID is the canonical OpRunVerify recipe_id for single-turn prompt tasks.
+	EvalTaskRunBinary      = "/opt/opengent/bin/og-eval-run"
 	EvalTaskPromptRecipeID = "eval-task-prompt"
-	// EvalTaskAgentRecipeID is the canonical OpRunVerify recipe_id for multi-turn Coding Agent tasks.
-	EvalTaskAgentRecipeID = "eval-task-agent"
+	EvalTaskAgentRecipeID  = "eval-task-agent"
 
 	SeedStatusPending = "pending"
 	SeedStatusReady   = "ready"
@@ -28,8 +23,6 @@ const (
 
 var allowedGitSeedSchemes = []string{"https://", "http://", "file://", "ssh://", "git://"}
 
-// ValidateGitSeedRef rejects unsafe URLs, git option injection ('-'), ext:: remote helpers, and
-// control/whitespace characters before storing or dispatching a git_ref seed.
 func ValidateGitSeedRef(raw string) error {
 	ref := strings.TrimSpace(raw)
 	if ref == "" {
@@ -53,8 +46,6 @@ func ValidateGitSeedRef(raw string) error {
 	return errs.New(errs.CodeInvalidArgument, "git_ref seed_ref must start with an allowed scheme (https://, http://, ssh://, git://, file://)")
 }
 
-// BuildGitSeedVerifyRequest builds a bounded, shell-free OpRunVerify request that executes
-// /opt/opengent/bin/og-eval-seed inside the ephemeral sandbox and verifies seed_digest.
 func BuildGitSeedVerifyRequest(seedRef, seedDigest string) (oginit.VerifyRequest, error) {
 	if err := ValidateGitSeedRef(seedRef); err != nil {
 		return oginit.VerifyRequest{}, err

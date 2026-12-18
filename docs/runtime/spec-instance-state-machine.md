@@ -1,7 +1,7 @@
 # 实例状态机与生命周期操作
 
 > 状态：有效
-> 最后核对：2026-12-17（补充 AUTHZ-03 实例转移所有权的两项拒绝约束）
+> 最后核对：2026-12-18（基线提交 211d970d；补充 `:archive` / `:transfer` 的管理员限定状态）
 > 关联代码：`server/internal/domain/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/http/`、`server/internal/pkg/envid/`、`server/internal/store/migrations/`
 
 本文描述已实现的实例状态、状态 × 操作矩阵与异步操作语义。需求来源为 PRD §5.2、§5.2.1、§6.4；实现决策见 D-021、D-023。
@@ -26,7 +26,7 @@
 | --- | --- |
 | 不允许 | `INVALID_STATE`（`details.state`） |
 | 过渡状态中的变更类操作 | `OPERATION_IN_PROGRESS` |
-| 只有管理员可以（`unavailable` 时删除 / 重建；立即删除） | 非管理员 `PERMISSION_DENIED` |
+| 只有管理员可以（`unavailable` 时删除 / 重建；立即删除；`hibernated` / `stopped` 时 `:archive`；`hibernated` / `stopped` / `failed` / `archived` 时 `:transfer`） | 非管理员 `PERMISSION_DENIED` |
 | `:connect` 于 `hibernated` / `waking` | `INSTANCE_WAKING` |
 | `:connect` 于 `stopped` | `INSTANCE_STOPPED` |
 

@@ -42,7 +42,6 @@ func TestAgentVersionPolicyDefaultsAndValidation(t *testing.T) {
 	if p.Range != "" || p.AutoDiscover || p.AutoPublish != AgentAutoPublishOff || p.CooldownHours != 48 {
 		t.Fatalf("unexpected defaults: %+v", p)
 	}
-	// Explicit cooldown_hours: 0 must be preserved (not overwritten with 48).
 	p0, err := ParseAgentVersionPolicy([]byte(`{"range":">=2.0.0 <3.0.0","auto_discover":true,"auto_publish":"beta","cooldown_hours":0}`))
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +67,8 @@ func TestSortBySemverDescAndOrderIndependence(t *testing.T) {
 	}
 	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	items := []row{
-		{ver: "2.1.300", at: t0.Add(3 * time.Hour)}, // added AFTER 2.1.337!
-		{ver: "nightly", at: t0.Add(4 * time.Hour)}, // legacy non-semver
+		{ver: "2.1.300", at: t0.Add(3 * time.Hour)},
+		{ver: "nightly", at: t0.Add(4 * time.Hour)},
 		{ver: "2.1.337", at: t0.Add(1 * time.Hour)},
 		{ver: "2.1.338-beta.1", at: t0.Add(2 * time.Hour)},
 		{ver: "2.1.40", at: t0},

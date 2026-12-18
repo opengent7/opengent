@@ -44,7 +44,6 @@ type CredentialDialogProps = {
   onClose: () => void;
 };
 
-/** Keep the one-time secret out of Query's mutation cache and discard it on every close path. */
 export function CredentialDialog({
   title,
   description,

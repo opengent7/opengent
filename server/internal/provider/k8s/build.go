@@ -19,11 +19,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
-// 构建流水线：prepare/check/publish 受信，build/smoke 不受信（无构建 Secret、对受信产物只读）；网络仅通出站代理。
 const (
 	BuildNamespace = "opengent-builds"
-	// 构建 Pod 不带 LabelInstance，避免混入实例对账。
-	LabelBuild = "opengent.io/build-id"
+	LabelBuild     = "opengent.io/build-id"
 
 	BuildContainerPrepare = "prepare"
 	BuildContainerBuild   = "build"
@@ -32,7 +30,6 @@ const (
 	BuildContainerScan    = "scan"
 	BuildContainerPublish = "publish"
 
-	// 与 rootless BuildKit 用户（uid 1000）一致，保证各步骤共读写工作卷。
 	buildUID       = 1000
 	buildStateDir  = "/home/user/.local/share/buildkit"
 	stepEntrypoint = "/usr/local/bin/opengent-operator"
@@ -65,7 +62,7 @@ func buildLabels(buildID, tenantID string) map[string]string {
 	}
 }
 
-// rootless BuildKit 需 unconfined seccomp/AppArmor（不满足 baseline），须用 privileged；RBAC 仅允许 Operator/平台建 Pod。
+// external: Rootless BuildKit requires unconfined seccomp/AppArmor which does not satisfy Kubernetes baseline Pod Security.
 func RenderBuildNamespace() *corev1.Namespace {
 	return &corev1.Namespace{
 		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Namespace"},
@@ -104,7 +101,6 @@ func RenderBuildNetworkPolicy() *networkingv1.NetworkPolicy {
 	}
 }
 
-// 构建 Secret 内容（含令牌，不得写入日志）。
 type BuildInputs struct {
 	Spec        []byte
 	PullToken   string
@@ -115,7 +111,6 @@ type BuildInputs struct {
 	Nonce       string
 }
 
-// 属主引用需由调用方在 ImageBuild 创建后补充。
 func RenderBuildSecret(ib *v1alpha1.ImageBuild, in BuildInputs) (*corev1.Secret, error) {
 	name, err := BuildSecretName(ib.Spec.BuildID)
 	if err != nil {
@@ -162,8 +157,7 @@ func shellQuote(args []string) string {
 	return strings.Join(out, " ")
 }
 
-// 始终以 0 退出并把状态写至 ScanDir/exit，由 publish 回报 ok=false；
-// 禁用 subPath 改为挂载整卷后建软链：Kata emptydir_mode="block-plain" 下 subPath 指向空宿主机目录。
+// external: Kata emptydir_mode="block-plain" breaks subPath mounts by pointing to an empty host directory; mount the whole volume and symlink.
 func scanScript() string {
 	in := imagebuild.CheckedDir + "/" + imagebuild.CheckedTar
 	out := imagebuild.ScanDir + "/" + imagebuild.ScanReport
@@ -247,7 +241,6 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 	}
 	cpu := *resource.NewMilliQuantity(s.Resources.CPUMillis, resource.DecimalSI)
 	mem := *resource.NewQuantity(s.Resources.MemoryBytes, resource.BinarySI)
-	// rootless BuildKit 需 userns/mount（newuidmap 为 setuid，不能禁提权），须放宽 seccomp/AppArmor；多租户受 gVisor/Kata 隔离且无构建 Secret。
 	buildkitSecurity := &corev1.SecurityContext{
 		RunAsNonRoot:   &t,
 		Capabilities:   &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}, Add: []corev1.Capability{"SETUID", "SETGID"}},
@@ -391,7 +384,7 @@ func RenderBuildPod(ib *v1alpha1.ImageBuild) (*corev1.Pod, error) {
 	_, arch, _ := strings.Cut(s.Platform, "/")
 	annotations := map[string]string{}
 	if !rescan {
-		// K8s 1.30 之前只认注解（字段在 1.30 引入，之后注解仍然有效）。
+		// external: Kubernetes versions before 1.30 only read AppArmor from annotations (supported alongside the 1.30 field).
 		annotations["container.apparmor.security.beta.kubernetes.io/"+BuildContainerBuild] = "unconfined"
 		annotations["container.apparmor.security.beta.kubernetes.io/"+BuildContainerSmoke] = "unconfined"
 	}
@@ -465,7 +458,6 @@ func truncateText(s string, n int) string {
 	return s[:n]
 }
 
-// 仅信任受信容器的终止消息；build/smoke 不可信，只看退出码与 OOM。
 func failedContainer(cs *corev1.ContainerStatus) BuildObservation {
 	term := cs.State.Terminated
 	switch cs.Name {

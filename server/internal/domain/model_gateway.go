@@ -21,9 +21,7 @@ const (
 	GatewayPluginNewAPI      = "new-api"
 	GatewayPluginSub2API     = "sub2api"
 	GatewayPluginLiteLLM     = "litellm"
-	// GatewayPluginReplay is reserved strictly for platform RuntimeVerification Gate B (D-144).
-	// Tenants can never select or create routes targeting this plugin.
-	GatewayPluginReplay = "replay"
+	GatewayPluginReplay      = "replay"
 
 	GatewayKindNative   = "native"
 	GatewayKindExternal = "external_connector"
@@ -34,8 +32,6 @@ const (
 	GatewayConversionOpenGent = "opengent"
 	GatewayConversionBackend  = "backend"
 
-	// MaxModelGatewayAccountsPerProvider 限制单个自有供应商的账户总数，与 D-150 跨目标原子换钥
-	// （UpdateModelGatewayProviderRequest.account_keys maxItems）保持同一上限。
 	MaxModelGatewayAccountsPerProvider = 200
 )
 
@@ -72,11 +68,9 @@ const (
 	GatewayAuthHeaderXGoogAPIKey = "x-goog-api-key" //nolint:gosec // G101: HTTP header name, not a credential
 	GatewayAuthHeaderBearer      = "bearer"
 	GatewayAuthHeaderAPIKey      = "api-key"
-	// 仅限非官方 Anthropic 兼容端点同时发 x-api-key 与 Bearer。
-	GatewayAuthHeaderBoth = "both"
+	GatewayAuthHeaderBoth        = "both"
 
-	GatewayPathStyleLegacy = "legacy"
-	// chat/responses 基址含版本段直拼端点；anthropic 为根地址拼 /v1/messages。
+	GatewayPathStyleLegacy    = "legacy"
 	GatewayPathStyleVersioned = "versioned"
 )
 
@@ -123,8 +117,7 @@ const (
 	RouteStrategyFreeCheapest      = "free_cheapest"
 	RouteStrategySmallContextFirst = "small_context_first"
 	RouteStrategyDrain             = "drain"
-	// 固定成员，但保留该成员下的多账户故障切换。
-	RouteStrategyManual = "manual"
+	RouteStrategyManual            = "manual"
 
 	RouteAffinityAuto    = "auto"
 	RouteAffinitySession = "session"
@@ -145,8 +138,6 @@ const (
 	MaxPatienceSec          = 240
 )
 
-// 网关专用密钥按 purpose 隔离，禁止被通用供应商、实例或能力选中。
-//
 //nolint:gosec // G101: 用途名称，不是凭据
 const (
 	SecretPurposeGeneral            = "general"
@@ -156,8 +147,6 @@ const (
 	SecretPurposeBackendManagement  = "backend_management"
 )
 
-// 与 modelgateway.ErrorClass 同名；仅含类别，严禁携带上游正文、地址或凭据。
-//
 //nolint:gosec // G101: 分类名称，不是凭据
 const (
 	GatewayTestAuth                = "auth"
@@ -211,14 +200,10 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api, sub2api or litellm")
 }
 
-// IsPlatformOnlyGatewayPlugin returns true for internal verification-only plugins
-// that tenants are structurally prevented from selecting (D-144).
 func IsPlatformOnlyGatewayPlugin(pluginKey string) bool {
 	return pluginKey == GatewayPluginReplay
 }
 
-// CatalogPluginKind validates any catalog-registered plugin key including platform-only
-// plugins such as replay. Tenant APIs must keep using GatewayPluginKind so replay is rejected.
 func CatalogPluginKind(pluginKey string) (string, error) {
 	if pluginKey == GatewayPluginReplay {
 		return GatewayKindNative, nil
@@ -234,7 +219,6 @@ var (
 	azureDeploymentRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 )
 
-// UpstreamCloudConfig 保存 AWS Bedrock / GCP Vertex AI / Azure OpenAI 及 Magpie 插件供应商的非敏感上游配置。
 type UpstreamCloudConfig struct {
 	AWSRegion        string          `json:"aws_region,omitempty"`
 	AWSAuthMode      string          `json:"aws_auth_mode,omitempty"`
@@ -333,7 +317,6 @@ func (c UpstreamCloudConfig) Normalize(upstreamProvider string) (UpstreamCloudCo
 			return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_auth_mode", "must be service_account or api_key")
 		}
 		if c.GCPAuthMode == GCPAuthModeAPIKey {
-			// Vertex Express Mode allows omitting gcp_project_id (global publishers/google).
 			if c.GCPProjectID != "" && !gcpProjectIDRE.MatchString(c.GCPProjectID) {
 				return UpstreamCloudConfig{}, gatewayErr("upstream_config.gcp_project_id", "must be a valid GCP project id")
 			}
@@ -420,12 +403,10 @@ func IsMagpiePluginProvider(upstreamProvider string) bool {
 	return upstreamProvider == UpstreamMagpiePlugin
 }
 
-// IsSubscriptionUpstreamProvider returns true for native OAuth/Device-Code subscription upstreams (ChatGPT / Copilot).
 func IsSubscriptionUpstreamProvider(upstreamProvider string) bool {
 	return upstreamProvider == UpstreamChatGPT || upstreamProvider == UpstreamCopilot
 }
 
-// SubscriptionQuotaWindow represents a single rolling allowance window reported by a subscription upstream.
 type SubscriptionQuotaWindow struct {
 	Name          string  `json:"name"`
 	UsedPercent   float64 `json:"used_percent"`
@@ -438,7 +419,6 @@ type SubscriptionQuotaWindow struct {
 	Entitlement   *int64  `json:"entitlement,omitempty"`
 }
 
-// SubscriptionQuotaSnapshot is stored as JSONB in model_gateway_accounts.quota_snapshot.
 type SubscriptionQuotaSnapshot struct {
 	PlanType   string                    `json:"plan_type,omitempty"`
 	HasCredits bool                      `json:"has_credits,omitempty"`
@@ -446,7 +426,6 @@ type SubscriptionQuotaSnapshot struct {
 	Windows    []SubscriptionQuotaWindow `json:"windows,omitempty"`
 }
 
-// ParseSubscriptionQuotaSnapshot parses model_gateway_accounts.quota_snapshot JSONB leniently.
 func ParseSubscriptionQuotaSnapshot(raw []byte) *SubscriptionQuotaSnapshot {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -462,7 +441,6 @@ func ParseSubscriptionQuotaSnapshot(raw []byte) *SubscriptionQuotaSnapshot {
 	return &snap
 }
 
-// MaskEmailAddress masks an email or account handle for safe display as a default account_label.
 func MaskEmailAddress(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -513,7 +491,6 @@ func (s GatewayProviderSpec) HasProtocolBaseURLs() bool {
 	return s.ChatBaseURL != "" || s.ResponsesBaseURL != "" || s.AnthropicBaseURL != "" || s.GeminiBaseURL != ""
 }
 
-// 滚动升级回写用：仅挑选根路径或 /v1 结尾的地址以兼容旧版 joinUnder。
 func (s GatewayProviderSpec) PrimaryLegacyURL() string {
 	order := []string{s.ChatBaseURL, s.ResponsesBaseURL, s.AnthropicBaseURL, s.GeminiBaseURL}
 	switch s.BaseAPI {
@@ -545,8 +522,6 @@ type ResolvedProviderURL struct {
 	PathStyle string
 }
 
-// VertexHost returns Google Vertex AI's hostname for a location:
-// global -> aiplatform.googleapis.com, us/eu -> aiplatform.<loc>.rep.googleapis.com, regional -> <loc>-aiplatform.googleapis.com.
 func VertexHost(location string) string {
 	loc := strings.ToLower(strings.TrimSpace(location))
 	switch loc {
@@ -576,7 +551,6 @@ func OfficialProviderURL(upstreamProvider, protocol string) (ResolvedProviderURL
 			return ResolvedProviderURL{Raw: "https://generativelanguage.googleapis.com/v1beta/openai", PathStyle: GatewayPathStyleVersioned}, true
 		}
 	case UpstreamChatGPT:
-		// ChatGPT Codex backend speaks Responses natively; other client protocols translate to Responses.
 		if protocol == GatewayProtocolResponses || protocol == "" {
 			return ResolvedProviderURL{Raw: "https://chatgpt.com/backend-api/codex", PathStyle: GatewayPathStyleVersioned}, true
 		}
@@ -615,7 +589,6 @@ func OfficialCloudProviderURL(upstreamProvider string, cfg UpstreamCloudConfig) 
 	return ResolvedProviderURL{}, false
 }
 
-// 一旦配置任一协议独立基址即严禁回退 legacy 或官方地址，防止将未配协议的密钥发往第三方或官方域名。
 func ResolveNativeProviderURL(upstreamProvider, legacyBase, chatBase, responsesBase, anthropicBase, protocol string) (ResolvedProviderURL, bool) {
 	return ResolveNativeProviderURLWithGemini(upstreamProvider, UpstreamCloudConfig{}, legacyBase, chatBase, responsesBase, anthropicBase, "", protocol)
 }
@@ -658,7 +631,6 @@ func ResolveNativeProviderURLWithGemini(upstreamProvider string, cfg UpstreamClo
 	return OfficialProviderURL(upstreamProvider, protocol)
 }
 
-// 与 native 线路路径一致；拒绝 %2f 等非规范转义及 ./.. 相对段，防路径穿越绕过同前缀校验。
 func canonicalWirePath(u *url.URL) (string, bool) {
 	if u == nil || u.RawPath != "" {
 		return "", false
@@ -693,8 +665,6 @@ func canonicalDestinationHost(u *url.URL) (string, bool) {
 	return host, true
 }
 
-// CredentialDestinationKey 返回规范化的凭据目标键（scheme://host[:port]+剥离末尾 /v1、/v1beta 的路径前缀）。
-// 用于 D-150 凭据目标绑定与跨目标校验；拒绝 userinfo、非规范转义与 ./.. 相对路径段。
 func CredentialDestinationKey(raw string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
@@ -713,8 +683,6 @@ func CredentialDestinationKey(raw string) (string, bool) {
 	return scheme + "://" + host + p, true
 }
 
-// CatalogDestinationKey 对自定义 models_url 剥离末尾 /models 后再剥离 /v1、/v1beta，
-// 使同源同前缀的 /v1/models 与协议基址 /v1 对齐，同时拦截跨路径前缀（如共享代理的其他租户路径）。
 func CatalogDestinationKey(raw string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" || u.User != nil || (!strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http")) {
@@ -748,14 +716,12 @@ func stripTrailingAPIVersion(p string) string {
 	return p
 }
 
-// 同源且剥离末尾 /v1、/v1beta 后路径前缀完全一致，防复用凭据时跨主机或跨租户路径跳转。
 func SameOriginAndPrefix(a, b string) bool {
 	ka, oka := CredentialDestinationKey(a)
 	kb, okb := CredentialDestinationKey(b)
 	return oka && okb && ka == kb
 }
 
-// LegacyModelProviderEffectiveURL 解析兼容单连接模型供应商的有效上游地址（空 base_url 时取官方默认地址）。
 func LegacyModelProviderEffectiveURL(providerType, baseURL string) string {
 	if raw := strings.TrimSpace(baseURL); raw != "" {
 		return raw
@@ -766,13 +732,10 @@ func LegacyModelProviderEffectiveURL(providerType, baseURL string) string {
 	return "https://api.openai.com/v1"
 }
 
-// PluginUsesInferenceOnManagement 标记推理密钥会被发送到管理端点的外部连接器（如 New API tokenName 校验）。
 func PluginUsesInferenceOnManagement(pluginKey string) bool {
 	return pluginKey == GatewayPluginNewAPI
 }
 
-// UpstreamDestinationKey 在 CredentialDestinationKey 基础上叠加云平台项目级路径隔离（如 Vertex GCPProjectID），
-// 防止同区域跨云项目/跨租户路径复用已存凭据。
 func UpstreamDestinationKey(raw, upstreamProvider string, cfg UpstreamCloudConfig) (string, bool) {
 	k, ok := CredentialDestinationKey(raw)
 	if !ok {
@@ -784,7 +747,6 @@ func UpstreamDestinationKey(raw, upstreamProvider string, cfg UpstreamCloudConfi
 	return k, true
 }
 
-// NativeProviderDestinationKeys 计算自有供应商当前全部有效上游端点（含云配置、订阅/插件信任域与自定义 models_url）的规范目标键集合。
 func NativeProviderDestinationKeys(s SavedProviderURLSet, cloudCfg UpstreamCloudConfig) ([]string, bool) {
 	var keys []string
 	addKey := func(k string) {
@@ -887,7 +849,6 @@ func ParseBoundDestinations(bound string) []string {
 	return out
 }
 
-// AuthorizeCredentialDestinations 仅当新目标集合非空且全部落入原已授权目标集合内时返回 true（fail-closed）。
 func AuthorizeCredentialDestinations(oldKeys, newKeys []string) bool {
 	if len(oldKeys) == 0 || len(newKeys) == 0 {
 		return false
@@ -900,7 +861,6 @@ func AuthorizeCredentialDestinations(oldKeys, newKeys []string) bool {
 	return true
 }
 
-// BoundDestinationAllowsKey 校验已持久化绑定目标是否放行给定目标键；空 bound 表示未绑定的历史旧行。
 func BoundDestinationAllowsKey(bound, targetKey string) bool {
 	if strings.TrimSpace(bound) == "" {
 		return true
@@ -912,7 +872,6 @@ func BoundDestinationAllowsKey(bound, targetKey string) bool {
 	return slices.Contains(ParseBoundDestinations(bound), targetKey)
 }
 
-// BoundDestinationAllowsURL 校验已持久化绑定目标是否放行给定 URL；空 bound 表示未绑定的历史旧行。
 func BoundDestinationAllowsURL(bound, targetRaw string, isCatalog bool) bool {
 	if strings.TrimSpace(bound) == "" {
 		return true
@@ -971,7 +930,6 @@ func (s SavedProviderURLSet) PrimaryConfiguredURL() (string, bool) {
 	return first, first != ""
 }
 
-// 无显式 models_url 时的默认探测协议，须与 service.probeProtocol 保持一致。
 func DefaultCatalogProtocol(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase string) string {
 	return DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, responsesBase, anthropicBase, "")
 }
@@ -1003,7 +961,6 @@ func DefaultCatalogProtocolWithGemini(baseAPI, upstreamProvider, chatBase, respo
 	}
 }
 
-// 精确对齐 native.joinEndpoint/joinUnder，返回某协议最终发往上游的规范化推理端点（scheme、hostKey、path）。
 func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey, endpointPath string, ok bool) {
 	var rest string
 	switch proto {
@@ -1045,7 +1002,6 @@ func EffectiveWireEndpointURL(baseRaw, proto, pathStyle string) (scheme, hostKey
 	return strings.ToLower(u.Scheme), hk, prefix + "/" + rest, true
 }
 
-// 精确对齐 native.joinEndpoint/joinUnder，不剥离 /v1、/v1beta，防止放宽目录端点路径。
 func EffectiveCatalogURL(baseRaw, proto, pathStyle string) (scheme, hostKey, catalogPath string, ok bool) {
 	u, err := url.Parse(strings.TrimSpace(baseRaw))
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
@@ -1169,7 +1125,6 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 			return s, "", gatewayErr("conversion", "must be opengent for the native provider")
 		}
 		if s.UpstreamProvider == "" && s.HasProtocolBaseURLs() {
-			// 归为 openai_compatible（无官方回退），防第三方中转仅配 anthropic_base_url 时误发官方域名。
 			s.UpstreamProvider = UpstreamOpenAICompatible
 		}
 		switch s.UpstreamProvider {
@@ -1196,7 +1151,6 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 		if (s.UpstreamProvider == UpstreamOpenAICompatible || s.UpstreamProvider == UpstreamAzure) && s.UpstreamBaseURL == "" && !s.HasProtocolBaseURLs() {
 			return s, "", gatewayErr("upstream_base_url", "is required for "+s.UpstreamProvider+" upstreams")
 		}
-		// 滚动升级兼容：按协议基址兼容旧 joinUnder 时同步回写 upstream_base_url。
 		if s.UpstreamBaseURL == "" && s.HasProtocolBaseURLs() {
 			s.UpstreamBaseURL = s.PrimaryLegacyURL()
 		}
@@ -1240,7 +1194,6 @@ func (s GatewayProviderSpec) Normalize() (GatewayProviderSpec, string, error) {
 	return s, kind, nil
 }
 
-// 同 NormalizeBaseURL，额外拒绝回环与 localhost。
 func NormalizeGatewayURL(raw string) (string, error) {
 	out, err := NormalizeBaseURL(raw)
 	if err != nil || out == "" {
@@ -1294,7 +1247,6 @@ func ValidateNewAccount(providerKind, authKind string) error {
 
 const MaxServiceTokenBytes = 16384
 
-// ValidateGatewayCredential 校验自有模型网关账户凭据，返回归一化后的凭据与脱敏末 4 位标识（永不回显私密内容）。
 func ValidateGatewayCredential(upstreamProvider, authKind, raw string) (credential, last4 string, err error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -1455,7 +1407,6 @@ func (s CatalogEntrySpec) Normalize(providerKind string) (CatalogEntrySpec, erro
 	return s, nil
 }
 
-// 旧快照中 Enabled 为 nil 视为 true，草稿与新快照总是显式设置。
 type RouteMember struct {
 	ID              string `json:"id,omitempty"`
 	ProviderID      string `json:"provider_id"`
@@ -1619,7 +1570,6 @@ const (
 	MaxAccountRPM         = 10000
 )
 
-// nil 使用默认配置，0 表示不限。
 type AccountLimits struct {
 	MaxConcurrency, MaxRPM *int32
 }
@@ -1663,7 +1613,7 @@ type PublishCandidate struct {
 	ProviderFound     bool
 	ProviderStatus    string
 	ProviderAllowed   []string
-	ProviderHasURL    *bool // nil 跳过 URL 校验以兼容旧构造
+	ProviderHasURL    *bool
 	EntryFound        bool
 	EntryEnabled      bool
 	EntryProtocols    []string
@@ -1685,7 +1635,6 @@ func ValidatePublish(status, strategy string, groupAllowed []string, cands []Pub
 	return ValidatePublishWithManual(status, strategy, "", groupAllowed, cands)
 }
 
-// manual 模式仅校验选中的 manual_member_ref，其余停用或异常成员不阻塞发布。
 func ValidatePublishWithManual(status, strategy, manualMemberRef string, groupAllowed []string, cands []PublishCandidate) error {
 	if status == RouteGroupDisabled {
 		return fmt.Errorf("%w: the route group is disabled", ErrRouteGroupNotPublishable)
@@ -1753,7 +1702,6 @@ func ValidatePublishWithManual(status, strategy, manualMemberRef string, groupAl
 	return nil
 }
 
-// manual 模式仅留选中成员并将 Strategy 编译为 order（保多账户切换且兼容旧 Gateway），DisplayStrategy 保留 manual 且禁内容路由。
 func CompilePublishSnapshot(
 	strategy, affinity, sink string,
 	firstTokenSec, patienceSec int32,

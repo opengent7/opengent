@@ -21,7 +21,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
-// 平台层凭据（含 host-only Cookie og_gw），转发到实例前必须一律剥离。
 const (
 	AuthorizationHeader = "X-OpenGent-Authorization"
 	TicketParam         = "og_ticket"
@@ -36,8 +35,7 @@ type Route struct {
 	NodeID     string
 	UserID     string
 	SessionID  string
-	// true 表示受控访问/只读分享（非所有者），禁止端口预览。
-	Grant bool
+	Grant      bool
 }
 
 type Credentials struct {
@@ -51,7 +49,6 @@ type Authorizer interface {
 	AuthorizeTicket(ctx context.Context, ticket, instanceID string, wake bool) (Route, error)
 	AuthorizePreviewTicket(ctx context.Context, ticket, instanceID string, port int, wake bool) (Route, error)
 	AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (Route, error)
-	// 重验已建立连接，不得触发实例唤醒等副作用。
 	ReauthorizeSession(ctx context.Context, userID, sessionID, instanceID string) (Route, error)
 }
 
@@ -150,7 +147,7 @@ type instanceProxy struct {
 
 const sessionPath = "/_og/session"
 
-// 将 RFC 1123 兼容的 ins-<ulid> 还原为 ins_<ulid>（兼容 OpenSSL 3.x 等严格主机名校验），同时兼容旧下划线形式。
+// external: OpenSSL 3.x strict hostname validation rejects underscores; accept RFC 1123 ins-<ulid> and map back to ins_<ulid>.
 func normalizeInstanceHostID(label string) string {
 	if rest, ok := strings.CutPrefix(label, "ins-"); ok {
 		return "ins_" + rest
@@ -218,13 +215,11 @@ func (p *instanceProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer release()
-		// 定期重验已建立 WS 权限，失效时取消 ctx 使 ReverseProxy 断开上下游。
 		var cancel context.CancelFunc
 		proxyCtx, cancel = context.WithCancel(proxyCtx)
 		defer func() { cancel(); p.touch(route, true) }()
 		go p.monitorWebSocket(proxyCtx, cancel, route)
 	}
-	// 清掉预置 CORS 头，避免与 modifyResponse/ReverseProxy 追加产生重复 Access-Control-Allow-Origin。
 	clearInstanceCORSHeaders(w.Header())
 	w.Header().Del("Vary")
 	p.proxy.ServeHTTP(w, r.WithContext(context.WithValue(proxyCtx, routeKey{}, route)))
@@ -327,8 +322,6 @@ func (p *instanceProxy) revokeRuntimeSessions(route Route) {
 	}(route)
 }
 
-// 仅 GET/HEAD 非升级请求接受 og_gw Cookie 防 CSRF；og_ticket 仅限标准 GET WS 升级一次性使用。
-// 普通实例入口属客户端已保存环境的被动访问，一律传 wake=false，防止后台重连把刚休眠的实例重新唤醒。
 func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id string, c Credentials) (Route, error) {
 	switch {
 	case c.AccessToken != "":
@@ -388,7 +381,7 @@ func (p *instanceProxy) session(w http.ResponseWriter, r *http.Request, id strin
 
 func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) {
 	exp := p.o.Now().Add(SessionTTL)
-	// 浏览器拒绝非 Secure 的 SameSite=None，本地 http 开发退回 Lax。
+	// external: Browsers reject SameSite=None cookies without Secure, so local HTTP development falls back to Lax.
 	secure, sameSite := p.o.PublicScheme == "https", http.SameSiteNoneMode
 	if !secure {
 		sameSite = http.SameSiteLaxMode
@@ -402,7 +395,7 @@ func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) {
 	})
 }
 
-// 仅允许站内路径防开放跳转；拒绝制表符/换行，防止浏览器剥离后构造外链。
+// external: Browsers strip tabs/newlines in redirect URLs, which can turn relative paths into external redirects.
 func safeReturnTo(to string) bool {
 	return strings.HasPrefix(to, "/") && !strings.HasPrefix(to, "//") && !strings.ContainsAny(to, "\\\t\r\n")
 }
@@ -446,12 +439,12 @@ func hasUpgradeHeader(r *http.Request) bool {
 	return len(upgradeTokens(r.Header)) > 0
 }
 
-// RFC 9110 §7.8：仅当 Connection 含 upgrade 令牌且 Upgrade 非空时构成协议升级请求。
+// external: RFC 9110 §7.8 defines an upgrade request by a Connection upgrade token plus a non-empty Upgrade header.
 func hasUpgradeRequest(r *http.Request) bool {
 	return connectionHasUpgrade(r.Header) && len(upgradeTokens(r.Header)) > 0
 }
 
-// RFC 6455 / RFC 9110：标准 WebSocket 升级必须为 GET，Connection 含 upgrade，且 Upgrade 仅为 websocket。
+// external: RFC 6455 / RFC 9110 requires WebSocket upgrades to use GET with Connection: upgrade and Upgrade: websocket.
 func isWebSocketUpgrade(r *http.Request) bool {
 	if r.Method != http.MethodGet || !connectionHasUpgrade(r.Header) {
 		return false
@@ -504,12 +497,6 @@ func (p *instanceProxy) acquireWebSocket(id string) (func(), bool) {
 	}, true
 }
 
-// scrubInstanceForwardRequest enforces the shared Gateway-to-instance credential
-// scrubbing contract across both instanceProxy and previewProxy:
-//   - strips X-OpenGent-Authorization, any client-supplied X-OpenGent-Trial* headers (D-144),
-//   - removes og_ticket from query parameters,
-//   - strips non-WebSocket Upgrade headers,
-//   - strips platform cookies og_gw and og_pv while keeping app cookies intact.
 func scrubInstanceForwardRequest(in, out *http.Request) {
 	out.Header.Del(AuthorizationHeader)
 	stripPrefixedHeaders(out.Header, "X-OpenGent-Trial")
@@ -558,7 +545,6 @@ func stripCookie(h http.Header, name string) {
 	}
 }
 
-// Runtime Agent 证书自签名，实例身份由隧道路径保证。
 func (p *instanceProxy) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	route, ok := ctx.Value(routeKey{}).(Route)
 	if !ok {
@@ -599,7 +585,6 @@ func (p *instanceProxy) modifyResponse(resp *http.Response) error {
 	return nil
 }
 
-// Prevents Runtime from widening the Gateway's origin policy.
 func clearInstanceCORSHeaders(h http.Header) {
 	for _, name := range []string{
 		"Access-Control-Allow-Origin",
@@ -613,7 +598,6 @@ func clearInstanceCORSHeaders(h http.Header) {
 	}
 }
 
-// Prevents instance Runtime from overwriting the host-only og_gw / og_pv cookies.
 func stripGatewayCookie(h http.Header) {
 	stripResponseCookie(h, SessionCookie)
 	stripResponseCookie(h, PreviewCookie)
@@ -632,8 +616,6 @@ func (p *instanceProxy) corsHeaders(h http.Header, origin string) {
 	h.Add("Vary", "Origin")
 }
 
-// Must stay a superset of T3 Runtime's browserApiCorsAllowedHeaders (t3code/apps/server/src/httpCors.ts)
-// plus OpenGent's X-OpenGent-Authorization header, because Gateway answers instance OPTIONS preflights directly.
 const preflightAllowedHeaders = "Authorization, Content-Type, Content-Encoding, DPoP, If-None-Match, If-Modified-Since, " +
 	AuthorizationHeader + ", X-Requested-With, X-T3-Orchestration-Protocol, traceparent, tracestate, b3"
 

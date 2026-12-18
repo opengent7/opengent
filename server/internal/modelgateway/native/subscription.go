@@ -257,7 +257,6 @@ func (p *Plugin) probeSubscription(ctx context.Context, up modelgateway.Upstream
 	return http.StatusOK, nil
 }
 
-// InvalidateCopilotSession evicts any cached short-lived Copilot session token for an account.
 func (p *Plugin) InvalidateCopilotSession(tenantID, accountID string, tokenVersion int64) {
 	p.copilotSessions.Invalidate(tenantID + ":" + accountID + ":" + strconv.FormatInt(tokenVersion, 10))
 }
@@ -328,7 +327,7 @@ func (p *Plugin) classifyBodyErrorForUpstream(up modelgateway.Upstream, status i
 		quota402 = copilot.IsQuotaExhausted402(status)
 		restricted = copilot.IsToSRefused(status, body)
 	}
-	e := classifyBodyErrorWithEcho(status, body, retryHdr, p.clock, echo)
+	e := classifyBodyErrorWithEcho(status, body, retryHdr, p.clock, echo, up.Credential.Value)
 	if expired {
 		e.Class = modelgateway.ErrorAuth
 		e.TokenExpired = true

@@ -49,7 +49,6 @@ export function SpecFields() {
     if (mode === "default") {
       form.setValue("spec.providers", [], { shouldDirty: true, shouldValidate: true });
     } else if (prevMode !== "custom") {
-      // 首次切入自定义模式时默认勾选全部 5 个内置 Provider，避免误触直接提交成 0-Provider 底座。
       form.setValue("spec.providers", [...SELECTABLE_RUNTIME_PROVIDERS], {
         shouldDirty: true,
         shouldValidate: true,

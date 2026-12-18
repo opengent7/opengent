@@ -17,7 +17,6 @@ export const instanceKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "instances"] as const,
   list: (tenant: string, f: InstanceFilters) => [...instanceKeys.all(tenant), "list", f] as const,
   detail: (tenant: string, id: string) => [...instanceKeys.all(tenant), "detail", id] as const,
-  /** 独立命名空间（不挂在 instances / detail 下），避免常规刷新或重命名/注销会话触发写审计日志的日志读取。 */
   logs: (tenant: string, id: string, tail: number) =>
     [...tenantKeys.all(tenant), "instance-logs", id, tail] as const,
 };
@@ -99,7 +98,6 @@ export const instanceOperationsQuery = (tenant: string, id: string, transitional
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
-    // 仅在停留在首页时 3s 轮询，已翻多页时降频避免每 3s 串行重拉 K 页。
     refetchInterval: (q) =>
       !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
   });
@@ -124,7 +122,6 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
       !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
   });
 
-/** 读取会写审计日志，调用方须仅在用户主动请求时启用查询。 */
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
   queryOptions({
     queryKey: instanceKeys.logs(tenant, id, tail),

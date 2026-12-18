@@ -93,7 +93,6 @@ func TestExpandManagedPolicyOmitsSecretsAndRespectsDrivers(t *testing.T) {
 		t.Fatalf("unexpected opencode pin: %+v", doc.Limits.Providers.Instances[domain.ProviderDriverOpenCode])
 	}
 
-	// Disabled when ManagedPolicy=false (N-1 runtime fallback).
 	exOff, err := Expand(ConfigRequest{
 		ManagedPolicy: false,
 		ModelProviders: []adapter.ModelProvider{
@@ -123,7 +122,6 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 	a.mdl = lis
 	a.SetIdentity(&Identity{dir: t.TempDir()})
 
-	// GET /v1/status exposes ManagedPolicy from og-init.
 	rec := httptest.NewRecorder()
 	a.status(rec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
 	var st StatusResponse
@@ -134,7 +132,6 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 		t.Fatalf("expected StatusResponse.ManagedPolicy=true, got %+v", st)
 	}
 
-	// PUT /v1/config derives ManagedPolicy locally from og-init OpStatus even when the request omits it (R2).
 	cfgReq := ConfigRequest{
 		ModelGatewayOnly:     true,
 		DriverPolicyEnforced: true,
@@ -164,7 +161,6 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 		t.Fatalf("ManagedPolicy must never contain placeholder credentials: %s", startReq.ManagedPolicy)
 	}
 
-	// PUT /v1/models adding a model to the SAME driver keeps ManagedPolicy unchanged -> NO restart!
 	modelsSame := ModelsRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies: []adapter.DriverPolicy{
@@ -188,7 +184,6 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 		t.Fatalf("adding model on same driver must not require restart: %+v", res)
 	}
 
-	// PUT /v1/models disabling claudeAgent changes ManagedPolicy -> RestartRequired=true and trims models!
 	modelsDisabled := ModelsRequest{
 		ApplyRemovals:        true,
 		DriverPolicyEnforced: true,
@@ -211,7 +206,6 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 }
 
 func TestPutConfigManagedPolicyFailClosedOnStatusErrorOrManifestMismatch(t *testing.T) {
-	// 1. Transient OpStatus error -> 503 fail-closed (never starts T3 unmanaged, R2).
 	errInit := &recordingInit{statusErr: context.DeadlineExceeded}
 	a := &Agent{cfg: Config{Init: errInit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
 	rec := httptest.NewRecorder()
@@ -225,7 +219,6 @@ func TestPutConfigManagedPolicyFailClosedOnStatusErrorOrManifestMismatch(t *test
 		}
 	}
 
-	// 2. Runtime manifest declares managed_policy while og-init reports unavailable -> 503 fail-closed (R2).
 	mismatchInit := &recordingInit{status: oginit.Status{ManagedPolicy: false}}
 	a2 := &Agent{
 		cfg:      Config{Init: mismatchInit, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))},
@@ -244,7 +237,6 @@ func TestPutConfigManagedPolicyFailClosedOnStatusErrorOrManifestMismatch(t *test
 }
 
 func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
-	// 1. Expand intersects enabled gateway + personal-login drivers with InstalledCLIs.
 	req := ConfigRequest{
 		ManagedPolicy:        true,
 		DriverPolicyEnforced: true,
@@ -280,7 +272,6 @@ func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
 		t.Fatalf("expected missing-CLI warnings for claudeAgent and antigravity, got %v", ex.Warnings)
 	}
 
-	// 2. Empty intersection on 0-CLI base must stay fail-closed (keep tenant-allowed drivers, NEVER omit allowedDrivers to open Cursor/Kiro/etc.).
 	req.InstalledCLIs = map[string]bool{}
 	exBase, err := Expand(req)
 	if err != nil {
@@ -298,7 +289,6 @@ func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
 		t.Fatalf("fallback AllowedDrivers = %v, want %v", baseDoc.Limits.Providers.AllowedDrivers, wantFallback)
 	}
 
-	// 3. putConfig unions manifest.CLIs with ready Channel C CLI overrides and tenant-installed /usr/local/bin binaries.
 	realBinDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(realBinDir, "claude"), []byte("#!/bin/sh\necho 2.1.300\n"), 0o755); err != nil { //nolint:gosec // 测试用临时可执行文件
 		t.Fatal(err)

@@ -18,7 +18,6 @@ type Features struct {
 	MessageChars int
 }
 
-// 使用 UseNumber + EqualFold 遍历顶层所有重复键防绕过；非单个合法 JSON 对象返回 false（fail-closed）。
 func ExtractFeatures(proto wire.Protocol, body []byte) (Features, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -123,7 +122,6 @@ func walkResponsesInput(v any, f *Features, depth int) {
 	}
 }
 
-// translate/responses.go 会展开 tool_search_output.tools，须同样计入 HasTools。
 func checkResponsesInputToolSearch(item any, f *Features) {
 	m, ok := item.(map[string]any)
 	if !ok {
@@ -185,7 +183,6 @@ func walkContentValue(v any, f *Features, depth int) {
 	}
 }
 
-// 遍历 Anthropic document/content 的 source 块：非 base64/url 时计入文本长度并递归 content，防绕过消息长度特征提取。
 func walkSourceValue(v any, f *Features, depth int) {
 	if depth >= maxFeatureWalkDepth {
 		return

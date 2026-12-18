@@ -244,7 +244,6 @@ func TestEncryptedRestoreSourceFailurePreservesExistingData(t *testing.T) {
 }
 
 func TestRestoreSyncErrorIsReturned(t *testing.T) {
-	// 利用 Linux/macOS 无法对 pipe 执行 fsync 构造真实内核 I/O 错误。
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

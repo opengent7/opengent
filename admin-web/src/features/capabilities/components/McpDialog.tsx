@@ -210,7 +210,6 @@ export function McpDialog({
       kind === "stdio" || deliveryMode === "direct" ? otherGatewaySecretIds : undefined;
     const allowed = filterMcpSecrets(secrets.data?.items, { scope, projectId, excludeIds });
     const byId = new Map(allowed.map((s) => [s.id, { id: s.id, name: s.name }]));
-    // 保留编辑态已引用的历史密钥标签，避免筛选收紧后下拉显示为空。
     const referencedIds = new Set<string>();
     for (const r of [...(initial?.stdio?.env ?? []), ...(initial?.remote?.headers ?? [])]) {
       if (r.secret_id) referencedIds.add(r.secret_id);
@@ -294,7 +293,6 @@ export function McpDialog({
     agents,
     mode,
   ]);
-  // 初始化后的快照作为未保存修改的基线；切到 JSON 视图未做改动不视为脏数据。
   const [baselineSignature] = useState(draftSignature);
   const isDirty =
     draftSignature !== baselineSignature || (viewMode === "json" && jsonText !== jsonBaseline);
@@ -549,7 +547,6 @@ export function McpDialog({
             argsChanged ||
             JSON.stringify(d.env) !== JSON.stringify(initial.stdio?.env ?? []) ||
             JSON.stringify(d.install ?? null) !== JSON.stringify(initial.stdio?.install ?? null));
-        // 编辑已有 stdio 参数时保留每行空串与前后空白，避免改动某行时误改兄弟参数。
         const editedArgs = d.argsText === "" ? [] : d.argsText.split("\n");
         const patchStdio = stdioConfigChanged
           ? {
@@ -653,7 +650,6 @@ export function McpDialog({
             },
           });
         }
-        // 配置变更走带乐观锁的 /config（旧控制面 404，防滚动升级静默丢弃版本校验）；未切模式时省略 delivery_mode 保留原值。
         const patchRemote = remoteConfigChanged
           ? (nextGatewayRemote ?? { url: d.url, transport: d.transport, headers: d.headers })
           : undefined;

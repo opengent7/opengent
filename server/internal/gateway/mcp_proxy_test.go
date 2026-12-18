@@ -1041,7 +1041,6 @@ func TestMCPProxySSECompressionAndOpenCRHandshakeAndMalformedHeaderLogs(t *testi
 		if !cancelCalled || attrCalls != 2 || len(sink.events) != 2 {
 			t.Fatalf("canceled request must still record rate_limited audit: attrCalls=%d events=%d", attrCalls, len(sink.events))
 		}
-		// M4: 同一 (instanceID, mcpID) 短时间内的连续 429 合并审计写入，防数据库写洪水。
 		for range 10 {
 			proxy.recordMCPRateLimited(req, "ins_cancel", "serial-1", mcpRLID, time.Now())
 		}

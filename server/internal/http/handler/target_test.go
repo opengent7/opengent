@@ -59,7 +59,6 @@ func TestK8sCredentialWarnings(t *testing.T) {
 func TestMapTargetCheckErrorUsesFixedSafeMessage(t *testing.T) {
 	a := &API{}
 
-	// 1. Sandbox check with synthetic credentials in both Message and Check.Error (raw + known-reason suffix).
 	const sbSecret = "sk-secret-sb-token-999"
 	for _, tc := range []struct {
 		name       string
@@ -107,7 +106,6 @@ func TestMapTargetCheckErrorUsesFixedSafeMessage(t *testing.T) {
 		})
 	}
 
-	// 2. K8s check with synthetic credentials in both Message and Check.Error, plus preservation of safe diagnostic.
 	const k8sSecret = "eyJhbGciOiJSUzI1NiJ9.secret-k8s-token-888"
 	for _, tc := range []struct {
 		name      string

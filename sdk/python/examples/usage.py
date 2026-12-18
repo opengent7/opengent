@@ -12,7 +12,6 @@ from opengent.models import CreateInstanceRequest, ListInstancesScope
 
 
 def usage() -> None:
-    # 默认读取 OPENGENT_BASE_URL、OPENGENT_API_KEY（服务账号 Key 或个人 API Token）、OPENGENT_TENANT。
     with Client() as client:
         out = client.instances.create(
             body=CreateInstanceRequest(name="dev", project_id="prj_01j9z3k6x8q2w5e7r9t1y3u5i7")
@@ -37,7 +36,7 @@ def usage() -> None:
         with contextlib.closing(client.stream_events()) as events:
             for event in events:
                 if event.type == "resync":
-                    break  # 重新拉取实例列表；若展示实例告警则分页重载事件历史，遇 403/404 清空缓存告警
+                    break
 
 
 async def usage_async() -> None:

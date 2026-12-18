@@ -27,7 +27,6 @@ describe("SystemSettingsPage", () => {
     expect(await screen.findByText(i18n.t("platform:system.domains"))).toBeVisible();
     expect(screen.getByText(i18n.t("platform:system.domainsDescription"))).toBeVisible();
     expect(screen.getByText(i18n.t("platform:system.brandingDescription"))).toBeVisible();
-    // Runtime verification moved to /platform/runtimes; security/sandbox cards stay in their own tabs.
     expect(screen.queryByText(i18n.t("platform:verification.settingsTitle"))).toBeNull();
     expect(screen.queryByTestId("platform-provider-policy-card")).toBeNull();
 
@@ -110,14 +109,12 @@ describe("SystemSettingsPage", () => {
       />,
     );
 
-    // Must not consume the scroll token while gateway settings are still pending.
     expect(scrollSpy).not.toHaveBeenCalled();
 
     resolveInitial(settingsPayload);
     expect(await screen.findByTestId("model-gateway-settings")).toBeVisible();
     await waitFor(() => expect(scrollSpy).toHaveBeenCalledTimes(1));
 
-    // Saving gateway settings triggers a refetch but must not scroll again.
     const auditSwitch = screen.getByRole("switch", {
       name: i18n.t("gatewaySwitches:platformSettings.auditRequests"),
     });
@@ -130,7 +127,6 @@ describe("SystemSettingsPage", () => {
     await waitFor(() => expect(api.platform.updateModelGatewaySettings).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(getSettings).toHaveBeenCalledTimes(2));
 
-    // Resolve the second fetch with a distinct server-returned flag and wait until it renders.
     resolveRefetch({
       ...settingsPayload,
       audit_virtual_key_requests: true,

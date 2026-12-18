@@ -25,10 +25,6 @@ type crashSyscall struct {
 	path string
 }
 
-// crashFS models a POSIX filesystem with separate volatile page-cache/dentries
-// and durable storage (updated on File.Sync and SyncDir), supporting
-// deterministic syscall tracing, EIO fault injection, power cuts, and
-// live-OS process restarts.
 type crashFS struct {
 	nextInode int
 
@@ -41,8 +37,6 @@ type crashFS struct {
 	step  int
 	trace []crashSyscall
 
-	// Fault injection hook: returns error to inject for syscall (step, op, path).
-	// If dirtyOnWriteErr is true, WriteAt mutates volatile page cache before returning EIO.
 	inject          func(step int, op, path string) error
 	dirtyOnWriteErr bool
 }
@@ -83,7 +77,6 @@ func (fs *crashFS) clone() *crashFS {
 	}
 }
 
-// powerCut discards all unsynced volatile data and directory entries.
 func (fs *crashFS) powerCut() *crashFS {
 	return &crashFS{
 		nextInode:      fs.nextInode,
@@ -94,13 +87,10 @@ func (fs *crashFS) powerCut() *crashFS {
 	}
 }
 
-// processRestart models restarting nodeagent on the same running OS (volatile page cache preserved).
 func (fs *crashFS) processRestart() *crashFS {
 	return fs.clone()
 }
 
-// asyncFlushFile simulates the OS kernel asynchronously flushing a dirty file page
-// to durable storage before an explicit fsync().
 func (fs *crashFS) asyncFlushFile(path string) {
 	if ino, ok := fs.volatileDir[path]; ok {
 		if data, exists := fs.volatileInodes[ino]; exists {
@@ -147,7 +137,6 @@ func (fs *crashFS) OpenFile(name string, flag int, _ os.FileMode) (walFile, erro
 		fs.volatileDir[name] = ino
 		fs.volatileInodes[ino] = nil
 	} else if flag&os.O_TRUNC != 0 {
-		// Create new truncated content on existing inode.
 		fs.volatileInodes[ino] = nil
 	}
 	return &crashFile{fs: fs, path: name, inode: ino}, nil
@@ -380,7 +369,6 @@ func seedCrashFS(t *testing.T, dir string, mode string, sOld persistedOpState) *
 	statePath := filepath.Join(dir, opStateFileName)
 	switch mode {
 	case "initial_empty":
-		// Nothing on disk yet.
 	case "existing_wal":
 		raw, err := json.Marshal(sOld)
 		if err != nil {
@@ -455,7 +443,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 	)
 
 	for _, m := range modes {
-		// 1. Baseline trace pass to discover every syscall step N.
 		baseFS := seedCrashFS(t, dir, m.name, m.sOld)
 		tr := newOpTracker()
 		tr.fs = baseFS
@@ -479,7 +466,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 			t.Fatalf("%s trace missing commitTxFlag WriteAt/Sync: %+v", m.name, trace)
 		}
 
-		// Verify clean baseline recovery yields S_new on both PowerCut and ProcessRestart.
 		if out, err := classifyRecovery(baseFS.powerCut(), dir, m.sOld, m.sNew); out != walOutcomeNew {
 			t.Fatalf("%s clean PowerCut recovery = %s (%v), want S_new", m.name, out, err)
 		}
@@ -487,8 +473,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 			t.Fatalf("%s clean ProcessRestart recovery = %s (%v), want S_new", m.name, out, err)
 		}
 
-		// 2. Exhaustive Power-Cut at EVERY syscall boundary k in [0..N], both with
-		//    clean durable state AND with async dirty-page flush of .tx / primary.
 		for cutAfter := 0; cutAfter <= len(trace); cutAfter++ {
 			for _, asyncFlushTx := range []bool{false, true} {
 				fs := seedCrashFS(t, dir, m.name, m.sOld)
@@ -533,8 +517,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 			}
 		}
 
-		// 3. Exhaustive EIO injection at EVERY syscall step k in [1..N] across
-		//    transient, multi-fault burst, and permanent EIO regimes.
 		for failAt := 1; failAt <= len(trace); failAt++ {
 			for _, burst := range []int{1, 2, 3, 4, 8, 1000} {
 				for _, dirtyWrite := range []bool{false, true} {
@@ -564,7 +546,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 					pathRestored, perr := tk.persistTransactionalLocked()
 					totalEIOStates++
 
-					// Check PowerCut recovery (always valid even for permanent disk EIO).
 					pcOut, pcErr := classifyRecovery(fs.powerCut(), dir, m.sOld, m.sNew)
 					if pcOut == walOutcomeTorn {
 						t.Fatalf("%s EIO(step=%d %s, burst=%d, dirty=%v) PowerCut = TORN: %v",
@@ -586,7 +567,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 						}
 					}
 
-					// Check ProcessRestart recovery for all finite EIO bursts (including revert failures!).
 					if burst < 1000 {
 						prOut, prErr := classifyRecovery(fs.processRestart(), dir, m.sOld, m.sNew)
 						if prOut == walOutcomeTorn {
@@ -613,10 +593,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 			}
 		}
 
-		// 4. Targeted WAL-1 adversarial scenarios at commitTxFlag:
-		//    - Sync EIO + revert WriteAt/Sync EIO + reopen revert EIO + restore failure + .tx.abort succeeds -> S_old!
-		//    - Sync EIO + all reverts & restore & .tx.abort fail + Truncate(.tx, 0) succeeds -> ErrCorrupted!
-		//    - Sync succeeds + Close EIO -> returns nil (honors durable Sync commit point), recovers S_new!
 		adversarialCases := []struct {
 			name    string
 			inject  func(step int, op, path string) error
@@ -629,8 +605,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 					if step < commitSyncStep {
 						return nil
 					}
-					// Fail commit Sync, in-place revert, reopen revert, atomic .tx rewrite, and primary restore;
-					// allow ONLY .tx.abort sentinel creation + its SyncDir!
 					if strings.Contains(path, ".tx.abort") {
 						return nil
 					}
@@ -703,8 +677,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 			}
 		}
 
-		// 5. Exhaustive crash-during-recovery: interrupt recoverUncommittedTx at EVERY
-		//    syscall step with a second power cut, then run recovery again to prove idempotency.
 		recoverySeeds := []struct {
 			label   string
 			buildFS func() *crashFS
@@ -731,8 +703,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 				label: "aborted_1_tx_with_abort_sentinel",
 				buildFS: func() *crashFS {
 					fs := seedCrashFS(t, dir, m.name, m.sOld)
-					// Run through Stage 2 + WriteAt('1') + Sync, then place .tx.abort durably
-					// to test recovery when .tx contains '1\n' alongside .tx.abort!
 					tk := newOpTracker()
 					tk.fs = fs
 					tk.statePath = statePath
@@ -753,7 +723,6 @@ func TestWAL2PCCrashFSModelChecker(t *testing.T) {
 		}
 		for _, rs := range recoverySeeds {
 			seed := rs.buildFS()
-			// Trace recovery steps.
 			traceFS := seed.clone()
 			recTrace := newOpTracker()
 			recTrace.fs = traceFS
@@ -801,7 +770,6 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. Verify record() rolls back evictedID, evictedRec, insertedEvictTomb, and poppedTombID on persist failure.
 	tr := newOpTracker()
 	fs := newCrashFS()
 	tr.fs = fs
@@ -849,8 +817,6 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 		t.Fatalf("failed record() corrupted order lengths: order=%d tombOrder=%d", len(tr.order), len(tr.tombstoneOrder))
 	}
 
-	// 2. Verify Agent.HandleControl NEVER acks Ok:true when record() persistence fails,
-	//    and reconcileStopped does NOT re-promote to Ok:true while persistence is failing.
 	dir := t.TempDir()
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // 恢复测试临时目录权限
 	prov := &idAwareFakeProvider{faultyStatusStopFakeProvider: &faultyStatusStopFakeProvider{fakeProvider: newFake(), tokens: map[string]string{}}}
@@ -886,7 +852,6 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 	if a.ops.instances[inst].PendingStopOpID != opStop+".1" {
 		t.Fatalf("RAM must remain rolled back to PendingStopOpID=%s.1 when persist fails, got %q", opStop, a.ops.instances[inst].PendingStopOpID)
 	}
-	// Restore directory permissions; Reconcile now durably promotes and replays Ok:true.
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // 恢复测试临时目录权限
 		t.Fatal(err)
 	}
@@ -909,8 +874,6 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 	t.Parallel()
 
-	// 1. 4096 unknown instance IDs rejected pre-dispatch with STOP_NOT_DISPATCHED
-	//    must NOT permanently wedge the 4096-slot tracker (even when undelivered).
 	tr := newOpTracker()
 	opID := ids.New(ids.Operation) + ".1"
 	for i := 0; i < maxTrackedInstances; i++ {
@@ -937,9 +900,6 @@ func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 		t.Fatalf("order len = %d, want %d", len(tr.order), maxTrackedInstances)
 	}
 
-	// 2. Recency order in t.order: an instance created earlier (ins_ancient_created)
-	//    that stayed active and was deleted recently MUST NOT be evicted ahead of
-	//    an instance created later (ins_early_deleted) that was deleted much earlier.
 	trLRU := newOpTracker()
 	op1 := ids.New(ids.Operation)
 	op2 := ids.New(ids.Operation)
@@ -949,14 +909,12 @@ func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 	if err := trLRU.begin("ins_early_deleted", "ensure", op1+".1", 1); err != nil {
 		t.Fatal(err)
 	}
-	// Delete ins_early_deleted first and deliver its result.
 	delEarly := &tunnelv1.OperationResult{OperationId: op1 + ".2", Ok: true}
 	if err := trLRU.record("ins_early_deleted", "delete", op1+".2", 2, delEarly); err != nil {
 		t.Fatal(err)
 	}
 	trLRU.markDelivered("ins_early_deleted", delEarly)
 
-	// Fill remaining 4094 slots with live instances.
 	for i := 0; i < maxTrackedInstances-2; i++ {
 		id := fmt.Sprintf("ins_live_%04d", i)
 		trLRU.instances[id] = &instanceOpRecord{
@@ -968,14 +926,12 @@ func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 		trLRU.order = append(trLRU.order, id)
 	}
 
-	// Now delete ins_ancient_created MUCH later -> touches recency order to tail!
 	delRecent := &tunnelv1.OperationResult{OperationId: op2 + ".1", Ok: true}
 	if err := trLRU.record("ins_ancient_created", "delete", op2+".1", 3, delRecent); err != nil {
 		t.Fatal(err)
 	}
 	trLRU.markDelivered("ins_ancient_created", delRecent)
 
-	// Admit a 4097th instance: must evict ins_early_deleted (older deletion), NOT ins_ancient_created!
 	if err := trLRU.begin("ins_fresh_4097", "ensure", op2+".2", 1); err != nil {
 		t.Fatalf("admit 4097th instance: %v", err)
 	}

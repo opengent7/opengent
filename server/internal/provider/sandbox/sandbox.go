@@ -28,7 +28,6 @@ type Target struct {
 	Settings      Settings
 }
 
-// 零值须保持默认行为，新增配置项不可破坏未加载设置的调用方。
 type Settings struct {
 	StrictAccountChecks bool
 	CustomImagesOff     bool
@@ -82,7 +81,6 @@ type ShapeFitter interface {
 	ShapeMismatch(t Target, res provider.Resources) (reason string, mismatch bool)
 }
 
-// 冷启动/重建容器导致原证书与创建期 env 令牌失效时，驱动写入新令牌供 Runtime Agent 优先读取。
 const (
 	TokenEnv  = "OPENGENT_TUNNEL_TOKEN"                              //nolint:gosec // 环境变量名，不是凭据
 	TokenFile = "/var/lib/opengent-runtime/identity/bootstrap-token" //nolint:gosec // 文件路径，不是凭据
@@ -115,24 +113,18 @@ type Driver interface {
 	Delete(ctx context.Context, t Target, r provider.DeleteRequest) error
 }
 
-// EphemeralAbsenceVerifier is implemented by sandbox drivers that can positively verify
-// both compute and ephemeral volume deletion (D-144).
 type EphemeralAbsenceVerifier interface {
 	VerifyEphemeralAbsent(ctx context.Context, t Target, inst provider.Instance, providerHandle string) (bool, error)
 }
 
-// 只读确认暂停/停止终态；列表暂缺或过渡态须返 known=false，绝不误判已停导致重复建沙箱。
 type StopStateInspector interface {
 	IsStopped(ctx context.Context, t Target, inst provider.Instance) (stopped, known bool, err error)
 }
 
-// 只读返回平台原生运行轮次标识，随 ExpectedRunID 传入 Stop 防跨副本误停新运行。
 type RunInspector interface {
 	CurrentRunID(ctx context.Context, t Target, inst provider.Instance) (runID string, ok bool, err error)
 }
 
-// 服务端按不可变代次/会话隔离 Stop 的驱动实现（如 Vercel）；
-// 未实现时平台按复用 ID 停机，首笔 Stop 未决前绝不叠加第二笔 Stop 或 Ensure。
 type StopGenerationFencer interface {
 	StopGenerationFenced() bool
 }
@@ -141,17 +133,14 @@ type Limits interface {
 	Limits(t Target) provider.ResourceLimits
 }
 
-// 单次运行上限随目标配置变化时实现；若同时实现 SessionLimiter 须用同一上限。
 type RunLimiter interface {
 	MaxRunFor(t Target) time.Duration
 }
 
-// Hibernate=stop 驱动必须实现（否则启动失败），每次 Ensure 成功后投递新令牌至 TokenFile。
 type TokenDeliverer interface {
 	DeliverToken(ctx context.Context, t Target, inst provider.Instance, token string) error
 }
 
-// 支持 egress=platform 的驱动须创建即带策略、恢复后先下发再启 og-init；未运行返 ErrNoRunningSandbox。
 type EgressApplier interface {
 	PlatformEgressEnabled() bool
 	EgressSpec() provider.EgressSpec
@@ -249,7 +238,6 @@ type Renewer interface {
 
 var ErrSandboxPaused = errors.New("sandbox is paused on the platform")
 
-// 只读返回运行中会话硬上限，绝不可唤醒已暂停/停止沙箱。
 type SessionLimiter interface {
 	SessionDeadline(ctx context.Context, t Target, inst provider.Instance) (deadline time.Time, ok bool, err error)
 }
@@ -265,11 +253,10 @@ type Router struct {
 	Dialer  interface {
 		Dial(ctx context.Context, inst provider.Instance, port uint32) (net.Conn, error)
 	}
-	Timeout       time.Duration
-	Logger        *slog.Logger
-	Egress        func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
-	EgressApplied func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
-	// 后台发 /pause 或 /stop 前查库确认 attemptID 仍处活跃 await_stop，否则返 ErrStaleStop。
+	Timeout           time.Duration
+	Logger            *slog.Logger
+	Egress            func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
+	EgressApplied     func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
 	VerifyStopAttempt func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error)
 
 	stopGate AttemptGate
@@ -283,7 +270,6 @@ func (r *Router) Capabilities() provider.Capabilities {
 	}
 }
 
-// VerifyEphemeralAbsent delegates positive absence verification to the target driver (D-144).
 func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, providerHandle string) (bool, error) {
 	if inst.TargetID == "" {
 		return false, fmt.Errorf("instance %s is not placed on a sandbox target", inst.ID)
@@ -303,8 +289,6 @@ func (r *Router) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instan
 	return v.VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
 }
 
-// SupportsEphemeralAbsenceVerification reports whether the target sandbox driver implements
-// positive compute + volume absence verification (D-144).
 func (r *Router) SupportsEphemeralAbsenceVerification(ctx context.Context, inst provider.Instance) bool {
 	if r == nil || inst.TargetID == "" || r.Lookup == nil {
 		return false
@@ -321,8 +305,6 @@ func (r *Router) SupportsEphemeralAbsenceVerification(ctx context.Context, inst 
 	return ok
 }
 
-// DeleteEphemeralSync synchronously deletes an ephemeral sandbox with secret redaction and
-// stopGate serialization, without invoking async operation result reporting (D-144).
 func (r *Router) DeleteEphemeralSync(ctx context.Context, req provider.DeleteRequest) error {
 	if req.Instance.TargetID == "" {
 		return fmt.Errorf("instance %s is not placed on a sandbox target", req.Instance.ID)
@@ -411,7 +393,6 @@ func (r *Router) Ensure(ctx context.Context, req provider.EnsureRequest) error {
 		}
 		if pol != nil && r.EgressApplied != nil {
 			if err := r.EgressApplied(ctx, req.Instance, t, *pol); err != nil {
-				// 记录失败只让同步任务多下发一次（摘要不同即重新下发），不影响启动。
 				r.Logger.WarnContext(ctx, "record the applied egress policy", "instance_id", req.Instance.ID, "error", err)
 			}
 		}
@@ -463,7 +444,6 @@ func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.Ensu
 	return nil
 }
 
-// dispatch 启动后台协程前的同步错误确定未发单，标记 ErrStopNotDispatched。
 func (r *Router) Stop(ctx context.Context, req provider.StopRequest) error {
 	if req.AllowStop == nil && r.VerifyStopAttempt != nil && req.AttemptID != "" {
 		verify := r.VerifyStopAttempt
@@ -603,7 +583,6 @@ func (r *Router) StopGenerationFenced(ctx context.Context, inst provider.Instanc
 	return ok && sf.StopGenerationFenced()
 }
 
-// 将错误/日志中的凭据替换为 [redacted]；短于 8 字符的值不替换，避免误伤普通文本。
 func Redact(s string, secrets ...string) string {
 	for _, sec := range secrets {
 		if len(sec) >= 8 {
@@ -620,7 +599,6 @@ type redactedError struct {
 
 func (e *redactedError) Error() string { return e.msg }
 
-// 仅用于 errors.Is/As，直接输出原始 cause 可能泄露凭据。
 func (e *redactedError) Unwrap() error { return e.cause }
 
 func RedactError(err error, secrets ...string) error {
@@ -642,13 +620,11 @@ func requestSecrets(req provider.EnsureRequest) []string {
 	return out
 }
 
-// 须严格短于控制面默认 StopTimeout（3m），防迟到 /pause、/stop 或 /delete 跨过超时影响后续 Ensure/重建。
 const (
 	defaultStopDispatchTimeout   = 50 * time.Second
 	defaultDeleteDispatchTimeout = 2 * time.Minute
 )
 
-// 后台执行驱动调用；secrets 与目标 API Key 均在记日志与回报前脱敏。
 func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error, secrets ...string) error {
 	return r.dispatchWithTimeout(ctx, inst, attemptID, action, 0, call, secrets...)
 }

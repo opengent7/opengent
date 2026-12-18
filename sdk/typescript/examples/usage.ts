@@ -1,4 +1,3 @@
-// README 中的用法，作为可类型检查的代码保存（pnpm typecheck 检查；不打包发布）：API 变化时这里先编译失败。
 import {
   createClient,
   ErrorCodes,
@@ -10,7 +9,6 @@ import {
 } from "../src";
 
 export async function usage(password: string, signal: AbortSignal): Promise<void> {
-  // 默认读取 OPENGENT_BASE_URL、OPENGENT_API_KEY、OPENGENT_TENANT。
   const client = createClient({ baseUrl: "https://opengent.example.com", tenant: "acme" });
   await client.login("alice@example.com", password);
 
@@ -40,7 +38,6 @@ export async function usage(password: string, signal: AbortSignal): Promise<void
 
   for await (const event of streamEvents(client, { signal })) {
     if (event.type === "resync") {
-      // 重新拉取实例列表；若展示实例告警则分页重载事件历史，遇 403/404 清空缓存告警
     }
   }
 }

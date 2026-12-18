@@ -74,7 +74,6 @@ func (h *e2bPlatformHarness) ApplyPlatformEgress(ctx context.Context, inst provi
 
 func (h *e2bPlatformHarness) PlatformEgress() providertest.PlatformEgressTargets { return h.targets }
 
-// 包含首次由 Runtime 镜像构建模板的耗时。
 func (h *e2bHarness) Timeout() time.Duration { return 12 * time.Minute }
 
 func (h *e2bHarness) NewInstance(t *testing.T) provider.EnsureRequest {
@@ -235,8 +234,6 @@ func (h *e2bHarness) ReadFile(ctx context.Context, inst provider.Instance, path 
 	return h.run(ctx, inst, "cat "+path)
 }
 
-// 真实 E2B 平台（E2B 云 / E2B Embed）一致性测试：设 OPENGENT_TEST_E2B_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}；
-// egress=platform 检查另设 OPENGENT_TEST_EGRESS_{ALLOWED,METADATA,PRIVATE}_DOMAIN。
 func TestE2BConformance(t *testing.T) {
 	runE2BFamilyConformance(t, "e2b", "OPENGENT_TEST_E2B_", false, func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver) {
 		d := &e2b.Driver{Allow: allow, TTL: 20 * time.Minute, PlatformEgress: os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN") != ""}
@@ -244,7 +241,6 @@ func TestE2BConformance(t *testing.T) {
 	})
 }
 
-// 真实 CubeSandbox 一致性测试：设 OPENGENT_TEST_CUBESANDBOX_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}。
 func TestCubeSandboxConformance(t *testing.T) {
 	runE2BFamilyConformance(t, "cubesandbox", "OPENGENT_TEST_CUBESANDBOX_", true, func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver) {
 		d := &cubesandbox.Driver{Allow: allow, TTL: 20 * time.Minute}
@@ -252,7 +248,6 @@ func TestCubeSandboxConformance(t *testing.T) {
 	})
 }
 
-// 真实 Perplexity SPACE 一致性测试：设 OPENGENT_TEST_SPACE_{ENDPOINT,SANDBOX_URL,API_KEY,IMAGE,PLATFORM_HOST}。
 func TestSpaceConformance(t *testing.T) {
 	runE2BFamilyConformance(t, "space", "OPENGENT_TEST_SPACE_", true, func(allow []string) (sandbox.Driver, sandbox.Renewer, *e2b.Driver) {
 		d := &space.Driver{Allow: allow, TTL: 20 * time.Minute}

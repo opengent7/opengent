@@ -10,19 +10,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/proptest"
 )
 
-// TestModelGatewayAttemptLedgerDifferentialModel verifies Track C3 Model #3:
-// across randomized upstream failures, mid-stream aborts after first byte, and
-// attempt-ledger persistence failures, the ModelGateway MUST satisfy all 3 invariants:
-//  1. No upstream call without a persisted dispatching attempt record.
-//  2. No retry/failover after the first byte has been written to the client.
-//  3. Exactly one terminal ModelRequestEvent settled per request, with superseded attempts closed once.
 func TestModelGatewayAttemptLedgerDifferentialModel(t *testing.T) {
 	proptest.Check(t, 45, func(t *testing.T, g *proptest.Gen) {
-		// Randomly pick upstream behavior for attempt #1 and attempt #2:
-		// 0 = 200 OK JSON, 1 = 503 pre-first-byte error (retryable), 2 = 200 partial stream abort (Wrote=true, non-retryable).
 		mode1 := g.Int(0, 2)
 		mode2 := g.Int(0, 2)
-		// Optionally inject StartAttempt persistence failure on attempt 1 or 2 (0 = none).
 		failStartAt := g.Int(0, 2)
 
 		var upstreamCalls atomic.Int32
@@ -56,7 +47,6 @@ func TestModelGatewayAttemptLedgerDifferentialModel(t *testing.T) {
 				if fl, ok := w.(http.Flusher); ok {
 					fl.Flush()
 				}
-				// Abruptly terminate stream without message_stop (mid-stream abort after first byte).
 				panic(http.ErrAbortHandler)
 			}
 		})
@@ -72,7 +62,6 @@ func TestModelGatewayAttemptLedgerDifferentialModel(t *testing.T) {
 		started, finished := attempts.snapshot()
 		called := int(upstreamCalls.Load())
 
-		// Invariant 1: NEVER invoke an upstream without a prior persisted StartAttempt.
 		if called > len(started) {
 			t.Fatalf("INVARIANT 1 VIOLATED: upstreamCalls=%d > startedAttempts=%d (mode1=%d mode2=%d failStartAt=%d)",
 				called, len(started), mode1, mode2, failStartAt)
@@ -81,13 +70,11 @@ func TestModelGatewayAttemptLedgerDifferentialModel(t *testing.T) {
 			t.Fatalf("INVARIANT 1 VIOLATED: StartAttempt failed on attempt 1 yet upstream was called %d times", called)
 		}
 
-		// Invariant 2: NEVER retry/failover after first byte was written to the client.
 		if callsAfterFirstByte.Load() != 0 {
 			t.Fatalf("INVARIANT 2 VIOLATED: %d upstream call(s) dispatched after first byte sent (mode1=%d mode2=%d)",
 				callsAfterFirstByte.Load(), mode1, mode2)
 		}
 
-		// Invariant 3: Exactly one terminal ModelRequestEvent settled, and no duplicate FinishAttempt IDs.
 		var evs []ModelRequestEvent
 		deadline := time.After(2 * time.Second)
 	drainLoop:

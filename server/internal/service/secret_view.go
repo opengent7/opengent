@@ -6,7 +6,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 严禁含密文或明文（仅返末 4 位）。
 type SecretView struct {
 	ID                string
 	Scope             string

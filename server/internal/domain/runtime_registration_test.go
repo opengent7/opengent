@@ -25,7 +25,6 @@ func TestRuntimeRegistrationSettingsDefaultsAndParse(t *testing.T) {
 	if parsedFalse.AutoVerifyOnRegister || parsedFalse.AutoPromote != RuntimeAutoPromoteOnVerified || !reflect.DeepEqual(parsedFalse.PromotionRequires, []string{RuntimeGateSelfCheck}) {
 		t.Fatalf("unexpected parsed explicit: %+v", parsedFalse)
 	}
-	// Lenient read falls back to manual on unknown persisted enum.
 	lenient, err := ParseRuntimeRegistrationSettings([]byte(`{"auto_promote":"future_mode"}`))
 	if err != nil {
 		t.Fatalf("parse lenient: %v", err)

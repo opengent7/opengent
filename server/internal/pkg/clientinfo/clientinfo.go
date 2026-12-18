@@ -26,7 +26,7 @@ func truncateHeader(value string) string {
 		return value
 	}
 	end := maxUserAgent
-	// PostgreSQL text 列要求合法 UTF-8，截断不可拆开多字节字符。
+	// external: PostgreSQL text columns reject invalid UTF-8 sequences, so truncation must respect rune boundaries.
 	for end > 0 && !utf8.RuneStart(value[end]) {
 		end--
 	}
@@ -40,7 +40,6 @@ func From(ctx context.Context) Info {
 
 type ssoBindingKey struct{}
 
-// WithSSOBindingCookie 单独保存请求携带的 __Host-og_sso Cookie，不放进 Info 结构体以免被日志序列化。
 func WithSSOBindingCookie(ctx context.Context, value string) context.Context {
 	if value == "" {
 		return ctx

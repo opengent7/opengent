@@ -8,7 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 固定哨兵错误，绝不包装 JSON 解码错误以免泄露请求片段。
 var ErrInvalidRequest = errors.New("request body is not a valid model request")
 
 type RequestMeta struct {
@@ -40,8 +39,6 @@ func ReadRequestMeta(body []byte) (RequestMeta, error) {
 	return ReadRequestMetaFromFields(body, fields)
 }
 
-// ReadRequestMetaFromFields extracts RequestMeta from pre-scanned top-level JSON spans
-// without decoding unrelated payload fields (such as messages or tools).
 func ReadRequestMetaFromFields(body []byte, fields []wire.TopLevelField) (RequestMeta, error) {
 	var m RequestMeta
 	var modelExact, streamExact bool
@@ -73,10 +70,8 @@ func ReadRequestMetaFromFields(body []byte, fields []wire.TopLevelField) (Reques
 
 type ResponsesState struct {
 	PreviousResponseID string
-	// 仅判断字段是否存在，不读取其内容。
-	Conversation bool
-	// Store 为 nil 时上游默认保存回复。
-	Store *bool
+	Conversation       bool
+	Store              *bool
 }
 
 func (s ResponsesState) Stored() bool {
@@ -96,8 +91,6 @@ func ReadResponsesState(body []byte) (ResponsesState, error) {
 	return ReadResponsesStateFromFields(body, fields)
 }
 
-// ReadResponsesStateFromFields extracts ResponsesState from pre-scanned top-level JSON spans
-// without decoding unrelated payload fields.
 func ReadResponsesStateFromFields(body []byte, fields []wire.TopLevelField) (ResponsesState, error) {
 	var s ResponsesState
 	var prevExact, storeExact, convExact bool

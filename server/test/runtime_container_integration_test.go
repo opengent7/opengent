@@ -142,7 +142,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 单次拨号使用短超时：新建 Docker 网络的宿主机路由可能稍后生效，避免一次尝试耗尽等待时间。
 	api := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
 		DisableKeepAlives: true,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -214,7 +213,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	}
 
 	ps := dockerExec(t, "", name, "ps", "-o", "user,args")
-	// busybox ps 把用户名截断为 8 个字符（og-runtime → og-runti）。
 	for _, want := range []string{"root ", "og-runti", "agent "} {
 		if !strings.Contains(ps, want) {
 			t.Fatalf("process list must contain %q:\n%s", want, ps)
@@ -234,7 +232,6 @@ func TestRuntimeProcessesInHardenedContainer(t *testing.T) {
 	if got := dockerExec(t, "agent", name, "cat", "/home/agent/.t3/serve.log"); !strings.Contains(got, "uid=10001 key=true") {
 		t.Fatalf("t3 must run as uid 10001 with the key in its environment: %q", got)
 	}
-	// Capability sync reserializes TOML, so verify values rather than quoting style.
 	got := dockerExec(t, "agent", name, "cat", "/home/agent/.codex/config.toml")
 	var config map[string]any
 	if err := toml.Unmarshal([]byte(got), &config); err != nil {

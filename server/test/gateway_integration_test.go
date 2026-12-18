@@ -97,7 +97,6 @@ func TestPlatformAPIThroughGatewayTrustedProxies(t *testing.T) {
 	email := "gw-tp-" + uniqueSlug("u") + "@example.com"
 	userID := createUser(t, email, "gateway-password-1")
 
-	// Attacker IP A behind trusted proxy fails 5 times -> locks (IP A, email) only.
 	for i := range 5 {
 		rec, _ := callFrom("163.61.30.153:50001", "1.2.3.4, 203.0.113.10", "9.9.9.9", map[string]any{
 			"email": email, "password": "wrong-password", "refresh_token_delivery": "body",
@@ -106,14 +105,12 @@ func TestPlatformAPIThroughGatewayTrustedProxies(t *testing.T) {
 			t.Fatalf("wrong attempt %d: got %d, want 401", i+1, rec.Code)
 		}
 	}
-	// Attacker IP A is now blocked even with the right password.
 	if rec, _ := callFrom("163.61.30.153:50002", "203.0.113.10", "", map[string]any{
 		"email": email, "password": "gateway-password-1", "refresh_token_delivery": "body",
 	}); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("locked IP A with right password: got %d, want 401", rec.Code)
 	}
 
-	// Legitimate user on IP B behind the SAME trusted proxy can still log in and audit records IP B (ignoring spoofed 1.2.3.4 and X-Real-Ip 9.9.9.9).
 	rec, body := callFrom("163.61.30.153:50003", "1.2.3.4, 203.0.113.42", "9.9.9.9", map[string]any{
 		"email": email, "password": "gateway-password-1", "refresh_token_delivery": "body",
 	})
@@ -124,7 +121,6 @@ func TestPlatformAPIThroughGatewayTrustedProxies(t *testing.T) {
 		t.Fatalf("audit must record rightmost untrusted XFF IP 203.0.113.42, got %q", ip)
 	}
 
-	// Direct request from untrusted peer ignores X-Forwarded-For and X-Real-Ip.
 	rec, body = callFrom("198.51.100.77:51000", "203.0.113.99", "9.9.9.9", map[string]any{
 		"email": email, "password": "gateway-password-1", "refresh_token_delivery": "body",
 	})

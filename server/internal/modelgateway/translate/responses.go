@@ -33,7 +33,6 @@ type rItem struct {
 	Summary   []rText         `json:"summary,omitempty"`
 }
 
-// function_call 参数为 JSON 字符串，Codex tool_search_call 为 JSON 对象。
 type rArgs string
 
 func (a *rArgs) UnmarshalJSON(b []byte) error {
@@ -122,7 +121,6 @@ func searchFound(tools []rTool) string {
 	return "These tools are now available to call: " + strings.Join(names, ", ")
 }
 
-// 剥离 Codex 参数中的 encrypted 标记：跨协议调用以明文回传，须防上游据此加密参数。
 func unsealed(schema json.RawMessage) json.RawMessage {
 	if !bytes.Contains(schema, []byte(`"encrypted"`)) {
 		return schema
@@ -213,7 +211,6 @@ func parseResponses(body []byte) (*Request, error) {
 		if json.Unmarshal(q.Input, &items) != nil {
 			return nil, ErrInvalidRequest
 		}
-		// 已有回复后的 developer 消息须留在原位，不回写到顶层 system 以免破坏缓存前缀。
 		replied := false
 		for _, it := range items {
 			if it.Role == "assistant" || strings.HasPrefix(it.Type, "function_call") || strings.HasPrefix(it.Type, "custom_tool_call") || strings.HasPrefix(it.Type, "tool_search") || it.Type == "reasoning" {
@@ -272,7 +269,6 @@ func parseResponses(body []byte) (*Request, error) {
 				out, images := toolOutput(it.Output)
 				r.Messages = append(r.Messages, Message{Role: "user", Parts: []Part{{Kind: ToolResult, CallID: it.CallID, Text: out, Images: images}}})
 			case it.Type == "reasoning":
-				// 优先取明文 reasoning 否则取 summary；encrypted_content 仅对原 Responses API 有效。
 				var b strings.Builder
 				var content []rText
 				_ = json.Unmarshal(it.Content, &content)
@@ -492,14 +488,12 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 				}
 				input = append(input, map[string]any{"type": "function_call_output", "call_id": p.CallID, "output": output})
 			}
-			// Responses API 仅认自身加密 reasoning 项，跨协议推理文本不转发。
 		}
 		flushMsg()
 	}
 	if input == nil {
 		input = []any{}
 	} else {
-		// 将工具调用与输出之间的 steer/notice 项后移，避免严格 Responses 上游拒收。
 		input = joinResponsesToolRuns(input)
 	}
 	out := map[string]any{"model": model, "input": input, "stream": r.Stream, "store": false}
@@ -536,7 +530,7 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	} else if r.Thinking && !r.ThinkOff {
 		out["reasoning"] = map[string]any{"summary": "auto"}
 	}
-	// 仅开启推理时请求 encrypted_content，OpenAI 对非推理模型会拒收该 include。
+	// external: OpenAI rejects include=reasoning.encrypted_content on non-reasoning models.
 	var include []string
 	for _, v := range r.Include {
 		if v == "" || slices.Contains(include, v) || (v == "reasoning.encrypted_content" && out["reasoning"] == nil) {
@@ -550,7 +544,7 @@ func buildResponses(r *Request, model, _ string, rejectTemp bool) []byte {
 	if len(r.Tools) > 0 {
 		var tools []map[string]any
 		for _, t := range r.Tools {
-			// 必须显式传 strict：省略时 ChatGPT 后端会默认按严格模式校验 schema。
+			// external: ChatGPT backend defaults omitted tool schema strict flags to true.
 			tool := map[string]any{"type": "function", "name": t.Name, "description": t.Description, "strict": t.Strict}
 			if len(t.Schema) > 0 {
 				tool["parameters"] = t.Schema
@@ -601,7 +595,6 @@ func (u Usage) responses() map[string]any {
 	}
 }
 
-// 函数参数须等调用完成再一次性发出：增量 delta 可能遗漏 done 事件中的完整参数，且已发分片无法撤回。
 type responsesDecoder struct {
 	started bool
 	called  bool
@@ -612,7 +605,6 @@ type responsesDecoder struct {
 	giving  *rCall
 }
 
-// 上游可能先连发多个 output_item.added 再发参数，暂存调用队列以防参数串台。
 type rCall struct {
 	itemID string
 	index  int
@@ -796,7 +788,6 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.completed", "response.incomplete", "response.failed":
 		d.endCall(emit)
 		if ev.Type == "response.failed" || len(ev.Response.Error) > 0 && string(ev.Response.Error) != "null" {
-			// upstream error text is not read or echoed
 			emit(Event{Kind: KError})
 			return nil
 		}
@@ -810,7 +801,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				stop = "filter"
 			}
 		} else if d.called {
-			// the ChatGPT backend's completed response lists no output
+			// external: ChatGPT backend response.completed omits output items.
 			stop = "tool"
 		} else {
 			for _, it := range ev.Response.Output {
@@ -828,13 +819,12 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	return nil
 }
 
-// OpenAI 校验 tool_search_call / custom_tool_call 的 item id 前缀必须匹配类型。
+// external: OpenAI validates that tool_search_call and custom_tool_call item ID prefixes match their type.
 var openaiItemPrefix = map[string]string{
 	"tool_search_call": "tsc_",
 	"custom_tool_call": "ctc_",
 }
 
-// Codex 从 output_item.done 读完整项、从 response.completed 读用量。
 type responsesEncoder struct {
 	w        *wire.SSEWriter
 	clk      clock.Clock
@@ -872,7 +862,7 @@ func callTo(item map[string]any, name string, named map[string]nsTool) map[strin
 		}
 	} else if q, ok := named[name]; ok {
 		item["name"], item["namespace"] = q.Name, q.Namespace
-		// 必须置空数组：Codex 将缺少 encrypted_function_args 的命名空间调用视为已加密。
+		// external: Codex treats namespace calls missing encrypted_function_args as encrypted, so emit an empty array.
 		item["encrypted_function_args"] = []any{}
 	} else {
 		item["name"] = name
@@ -895,7 +885,6 @@ func (e *responsesEncoder) send(typ string, fields map[string]any) {
 }
 
 func (e *responsesEncoder) response(status string, extra map[string]any) map[string]any {
-	// a list, never null, before any item
 	output := e.output
 	if output == nil {
 		output = []any{}
@@ -1018,7 +1007,6 @@ func (e *responsesEncoder) event(ev Event) {
 		if ev.ID == "" {
 			ev.ID = "call_" + newID()
 		}
-		// 须先开新项（触发关闭旧项）再覆写 e.call，因 closeItem 会读取旧 e.call。
 		item := callTo(map[string]any{"type": "function_call", "call_id": ev.ID, "arguments": ""}, ev.Name, e.named)
 		e.openItem(ToolCall, itemPrefix(item), item)
 		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
@@ -1027,20 +1015,18 @@ func (e *responsesEncoder) event(ev Event) {
 	case KToolArgs:
 		if e.open == ToolCall && ev.Text != "" {
 			e.text.WriteString(ev.Text)
-			// a custom tool's input is whole only once its arguments are
 			if !e.named[e.call.Name].Custom {
 				e.send("response.function_call_arguments.delta", map[string]any{"item_id": e.itemID, "output_index": e.item, "delta": ev.Text})
 			}
 		}
 	case KError:
 		e.closeItem()
-		// fixed error text: upstream error body is never passed on
 		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": map[string]any{"code": "server_error", "message": errorEventText(ev)}})})
 	}
 	e.col.add(ev)
 }
 
-// 必须重发 response.in_progress 事件：Codex 空闲超时仅计事件，忽略 SSE 注释。
+// external: Codex idle timeouts count only SSE events and ignore SSE comments, so re-emit response.in_progress.
 func (e *responsesEncoder) keepalive() {
 	if !e.started {
 		e.start(Event{})
@@ -1212,7 +1198,7 @@ func joinResponsesToolRuns(input []any) []any {
 	return out
 }
 
-// 将整数型浮点（如 8.0）规整为整数（8），避免 Codex 校验 usize 字段（如 limit）失败。
+// external: Codex validates usize JSON fields (e.g. limit) strictly and rejects float-formatted integers like 8.0.
 func searchCallArgs(args string) json.RawMessage {
 	raw := parseArgs(args)
 	dec := json.NewDecoder(bytes.NewReader(raw))

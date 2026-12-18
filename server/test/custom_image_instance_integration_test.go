@@ -66,7 +66,6 @@ func (f imageFixture) create(token, project string, body map[string]any) respons
 	return f.lp.c.do(http.MethodPost, "/instances", b, bearer(token), tenantHeader(f.lp.w.slugA))
 }
 
-// 异步删实例释放节点容量；依赖列表结果的断言前须调 waitDiscarded。
 func (f imageFixture) discard(r response) {
 	f.t.Helper()
 	id := instOf(r)["id"].(string)
@@ -77,7 +76,6 @@ func (f imageFixture) discard(r response) {
 	}
 }
 
-// 等待 discard 删除的实例彻底清除（清除任务在释放计算资源完成前会 snooze 10 秒）。
 func (f imageFixture) waitDiscarded() {
 	f.t.Helper()
 	for _, id := range *f.discarded {
@@ -223,7 +221,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	r = f.create(w.memberA, w.p1, nil)
 	expect(t, r, http.StatusConflict, "IMAGE_NOT_READY")
 	require.Equal(t, rtB, r.body["error"].(map[string]any)["details"].(map[string]any)["runtime_version_id"])
-	expect(t, c.do(http.MethodPatch, "/projects/"+w.p1, map[string]any{"default_custom_image_id": nil, "member_image_choice": true}, bearer(w.adminA), hA), http.StatusOK, "")
+	expect(t, c.do(http.MethodPatch, "/projects/"+w.p1, map[string]any{"default_custom_image_id": nil, "member_image_choice": true, "standard_image_choice": true}, bearer(w.adminA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodPatch, "/tenants/"+w.slugA, map[string]any{"default_custom_image_id": nil}, bearer(w.adminA)), http.StatusOK, "")
 	r = f.create(w.memberA, w.p1, nil)
 	expect(t, r, http.StatusAccepted, "")
@@ -309,7 +307,7 @@ func TestCustomImageInstanceResolution(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{rev, id}, idsOf(w.adminA, img2, "tenant"), "current and pending users of the image, paginated")
 	require.ElementsMatch(t, []string{rev, id}, idsOf(w.memberA, img2, "mine"))
-	require.Empty(t, idsOf(w.auditorA, img2, "mine"), "other members' instances are not visible")
+	expect(t, byImage(w.auditorA, img2, "mine", hA), http.StatusNotFound, "NOT_FOUND")
 	require.Empty(t, idsOf(w.adminA, img1, "tenant"), "no instance uses img1 any more")
 	require.NotContains(t, idsOf(w.adminA, unpublished, "tenant"), rev)
 	expect(t, byImage(w.adminA, "cim_does_not_exist", "tenant", hA), http.StatusNotFound, "NOT_FOUND")
@@ -372,7 +370,6 @@ func TestCustomImageRolloutWaitsForBuild(t *testing.T) {
 	rf.sweep(rf.now)
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM custom_image_builds WHERE custom_image_id = $1 AND runtime_version_id = $2`, img, target))
 	p := lp.c.do(http.MethodGet, "/runtime-rollouts/"+rf.rollout, nil, bearer(lp.w.super))
-	// 发布计划是平台级的：同一数据库中其他测试租户的实例也可能在等待。
 	require.GreaterOrEqual(t, p.body["progress"].(map[string]any)["waiting_image"], float64(1))
 	require.Equal(t, float64(0), p.body["progress"].(map[string]any)["failed"])
 
@@ -412,7 +409,7 @@ func TestCustomImageBlockedRuntimeFallback(t *testing.T) {
 
 	f.exec(`UPDATE custom_image_builds SET status = 'failed', error_code = 'BUILD_FAILED', finished_at = now()
 	        WHERE custom_image_id = $1 AND runtime_version_id = $2`, img, target)
-	rf.sweep(rf.now)
+	rf.sweep(rf.now.Add(domain.ScheduledSnapshotIdle + time.Minute))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning'
 	    AND data->>'code' = 'custom_image_unavailable' AND data->>'reason' = 'build_failed'`, id))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM notifications WHERE type = 'custom_image.unavailable' AND data->>'instance_id' = $1`, id))

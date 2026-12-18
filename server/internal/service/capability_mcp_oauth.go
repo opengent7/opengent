@@ -52,8 +52,6 @@ type MCPOAuthAuthorizeResult struct {
 	BrowserNonce     string
 }
 
-// mcpOAuthStateEnvelope is AEAD-sealed in mcp_oauth_states.code_verifier_enc so the
-// browser binding cookie hash and OAuth config fingerprint are tamper-proof.
 type mcpOAuthStateEnvelope struct {
 	CodeVerifier      string `json:"v"`
 	BrowserNonceHash  string `json:"b"`
@@ -61,8 +59,6 @@ type mcpOAuthStateEnvelope struct {
 	InitiatorUserID   string `json:"u,omitempty"`
 }
 
-// mcpOAuthAccessEnvelope is AEAD-sealed in mcp_oauth_tokens.access_token_enc to bind
-// each token row cryptographically to the MCP server origin & OAuth client configuration.
 type mcpOAuthAccessEnvelope struct {
 	AccessToken       string `json:"t"`
 	ConfigFingerprint string `json:"f"`
@@ -104,11 +100,9 @@ func openMCPOAuthAccessToken(box interface {
 		}
 		return env.AccessToken, nil
 	}
-	// Legacy un-enveloped token (only if created prior to fingerprint binding).
 	return string(plain), nil
 }
 
-// PruneExpiredMCPOAuthStates removes expired one-time PKCE state rows.
 func PruneExpiredMCPOAuthStates(ctx context.Context, s Store) error {
 	return s.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		return q.PruneExpiredMCPOAuthStates(ctx)
@@ -205,7 +199,6 @@ func fetchOAuthJSON(ctx context.Context, client *http.Client, targetURL string, 
 	return resp.StatusCode, nil
 }
 
-// DiscoverMCPOAuth runs RFC 9728 Protected Resource Metadata + RFC 8414 Authorization Server Metadata discovery.
 func (s *CapabilityService) DiscoverMCPOAuth(ctx context.Context, mcpID string) (MCPOAuthDiscoveryResult, error) {
 	var (
 		tenantID  string
@@ -245,7 +238,7 @@ func (s *CapabilityService) DiscoverMCPOAuth(ctx context.Context, mcpID string) 
 	origin := u.Scheme + "://" + u.Host
 	client := s.oauthClient()
 
-	// RFC 9728 §3: insert /.well-known/oauth-protected-resource between origin and resource path first, then fall back to root.
+	// external: RFC 9728 §3 inserts /.well-known/oauth-protected-resource between origin and resource path before falling back to root.
 	prmURLs := wellKnownCandidates(u, "oauth-protected-resource")
 	issuer := origin
 	var protectedScopes []string
@@ -269,8 +262,6 @@ func (s *CapabilityService) DiscoverMCPOAuth(ctx context.Context, mcpID string) 
 		}
 	}
 
-	// If Protected Resource Metadata delegates to a cross-origin authorization server,
-	// enforce the caller's gateway MCP egress policy before probing the third-party issuer.
 	if !sameRemoteOrigin(origin, issuer) {
 		if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 			return checkGatewayMCPEgress(ctx, q, access, projectID, issuer)
@@ -299,7 +290,6 @@ func (s *CapabilityService) DiscoverMCPOAuth(ctx context.Context, mcpID string) 
 		return MCPOAuthDiscoveryResult{}, errs.New(errs.CodeUnavailable, "could not discover OAuth metadata from MCP server")
 	}
 
-	// RFC 8414 §3.3 mix-up defense: returned issuer must match the queried issuer.
 	if asm.Issuer != "" && strings.TrimRight(asm.Issuer, "/") != strings.TrimRight(issuer, "/") {
 		return MCPOAuthDiscoveryResult{}, errs.New(errs.CodeUnavailable, "discovered OAuth metadata issuer did not match authorization server")
 	}
@@ -339,7 +329,6 @@ func (s *CapabilityService) DiscoverMCPOAuth(ctx context.Context, mcpID string) 
 	return res, nil
 }
 
-// wellKnownCandidates constructs RFC 8414 / RFC 9728 path-aware well-known metadata URLs.
 func wellKnownCandidates(u *url.URL, suffix string) []string {
 	if u == nil || u.Scheme == "" || u.Host == "" {
 		return nil
@@ -355,7 +344,6 @@ func wellKnownCandidates(u *url.URL, suffix string) []string {
 	return []string{origin + "/.well-known/" + suffix}
 }
 
-// AuthorizeMCPOAuth creates a PKCE + state record bound to a browser nonce cookie and returns the authorization URL.
 func (s *CapabilityService) AuthorizeMCPOAuth(ctx context.Context, mcpID, callbackURL string) (MCPOAuthAuthorizeResult, error) {
 	cb, cbErr := url.Parse(strings.TrimSpace(callbackURL))
 	if cbErr != nil || (cb.Scheme != "https" && cb.Scheme != "http") || cb.Host == "" {
@@ -541,15 +529,11 @@ func exchangeOAuthToken(ctx context.Context, client *http.Client, tokenURL strin
 	return out, nil
 }
 
-// MCPOAuthCallbackRedirect identifies the Admin Web route to redirect to after an OAuth callback.
 type MCPOAuthCallbackRedirect struct {
 	TenantSlug string
 	ProjectID  string
 }
 
-// CompleteMCPOAuthCallback validates the single-use PKCE state AND browser-bound cookie nonce,
-// checks active tenant/membership & unchanged OAuth config, exchanges the authorization code,
-// and persists envelope-encrypted access/refresh tokens in mcp_oauth_tokens.
 func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, state, oauthErr, browserNonce string) (MCPOAuthCallbackRedirect, error) {
 	if s.oauthCallbackLimiter != nil {
 		if ok, retry := s.oauthCallbackLimiter.Allow("mcp-oauth:callback:ip:" + clientinfo.From(ctx).IP); !ok {
@@ -696,7 +680,6 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 	}
 
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: st.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		// Interactive re-authorization replaces refresh_token_enc directly (if the user dropped offline_access, do not retain a stale refresh token).
 		if _, err := q.ReplaceMCPOAuthToken(ctx, sqlc.ReplaceMCPOAuthTokenParams{
 			TenantID:        st.TenantID,
 			McpServerID:     st.McpServerID,
@@ -737,7 +720,6 @@ func (s *CapabilityService) CompleteMCPOAuthCallback(ctx context.Context, code, 
 	return redir, nil
 }
 
-// verifySharedMCPOAuthInitiator 在 OAuth 回调落地共享 Token 前复核发起管理员当前仍处于激活状态且仍持有对应范围的 canManage 权限。
 func verifySharedMCPOAuthInitiator(ctx context.Context, q *sqlc.Queries, tenantID, scope, projectID, userID string) error {
 	if strings.TrimSpace(userID) == "" {
 		return errors.New("initiator_unauthorized")

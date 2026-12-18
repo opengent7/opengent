@@ -13,7 +13,6 @@ const Version = "1.0.0"
 
 const BackendVersion = "v1.72.2"
 
-// 仅开放 inference 级别（仅用推理 Key，不持有 master key）。
 var CapabilityTiers = map[string]modelgateway.ManagementTier{
 	modelgateway.CapabilityQuotaRead:   modelgateway.TierInference,
 	modelgateway.CapabilityPricingRead: modelgateway.TierInference,

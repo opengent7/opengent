@@ -41,13 +41,10 @@ func scopedKey(who string, p wire.Protocol) string { return who + "\x00" + strin
 
 func modelKey(who, model string) string { return who + "\x00m\x00" + model }
 
-// 仅记录首字节前可切换失败（凭据被拒按整账户冷却；Dispatch 走 failedWithScope）。
 func (s *State) Failed(c Candidate, class modelgateway.ErrorClass, retryAfter time.Duration) Rest {
 	return s.failedWithScope(c, class, 0, retryAfter, false)
 }
 
-// RestUntil places an account into cooldown until an explicit quota-window reset timestamp (e.g. ChatGPT 5h/7d or Copilot 402 reset).
-// Never shortens an already longer active cooldown.
 func (s *State) RestUntil(c Candidate, why modelgateway.ErrorClass, until time.Time, by string) Rest {
 	now := s.now()
 	if !until.After(now) {
@@ -88,7 +85,6 @@ func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, stat
 	return s.failedWithScopeLocked(c, class, status, retryAfter, modelScoped)
 }
 
-// Caller must hold s.rests.mu (lock order: rests.mu → sunk.mu / slowRuns.mu).
 func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {
 	if !class.Retryable() {
 		return Rest{}
@@ -115,7 +111,7 @@ func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass
 		if prev, ok := s.rests.m[key]; ok && prev.Why == modelgateway.ErrorRateLimited {
 			switch {
 			case now.Before(prev.Until):
-				n = max(prev.Failures, 1) // the same burst's retries don't stretch it
+				n = max(prev.Failures, 1)
 			case now.Sub(prev.Until) < rateForget:
 				n = max(prev.Failures, 1) + 1
 			}
@@ -139,7 +135,6 @@ func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass
 		}
 	}
 	r.Until = now.Add(d)
-	// Never shorten an active cooldown (e.g. a later transient error must not override an auth rest).
 	if prev, ok := s.rests.m[key]; ok && prev.Until.After(r.Until) {
 		r.Until = prev.Until
 		r.By = prev.By
@@ -176,7 +171,6 @@ func (s *State) evictRestsLocked(now time.Time) {
 	}
 }
 
-// 仅清除账户级、本次协议与本次模型的冷却，保留其他协议/模型的独立冷却。
 func (s *State) Served(c Candidate) {
 	s.clearSlowStart(c)
 	s.rests.mu.Lock()

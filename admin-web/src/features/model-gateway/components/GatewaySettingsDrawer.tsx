@@ -341,7 +341,6 @@ export function GatewaySettingsForm({
 
   const save = useApiMutation({
     mutationFn: () => {
-      // 仅发送当前抽屉管理的字段与原始策略，避免用前端默认值覆写未触碰的无关开关。
       const body: Policy = {
         ...policy,
         instance_model_gateway: p.instance_model_gateway,

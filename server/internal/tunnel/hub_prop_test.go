@@ -331,7 +331,6 @@ func (m *hubMachine) staleSessions() []*propSession {
 }
 
 func (m *hubMachine) Step(g *proptest.Gen) proptest.Action {
-	// Bias action selection so replacements, stale disconnects, sends, and removals all occur densely.
 	roll := g.Int(0, 99)
 	stale := m.staleSessions()
 	switch {
@@ -420,8 +419,6 @@ func (m *hubMachine) runConnect(t *testing.T, nodeID, sid string, serial int64, 
 
 	old := m.ref.active[nodeID]
 	if old != nil && delayOld {
-		// Park old session inside stream.Send so its Connect defer runs AFTER replacement,
-		// when a subsequent DisconnectStale(nodeID, old.id) releases it out of order.
 		heldAck := old.stream.armHoldSend()
 		ctx, cancel := context.WithTimeout(context.Background(), propWaitTimeout)
 		err := m.hub.Send(ctx, nodeID, &tunnelv1.ControlMessage{
@@ -480,8 +477,6 @@ func (m *hubMachine) runConnect(t *testing.T, nodeID, sid string, serial int64, 
 	if old != nil {
 		old.state = propSessionStale
 		if !old.delayed {
-			// Wait for non-delayed replaced session's Connect to finish its defer; its client Recv
-			// remains open until a later DisconnectStale closes it.
 			oldErr := old.stream.waitConnectDone(t, "immediate eviction after replacement")
 			if status.Code(oldErr) != codes.Aborted {
 				t.Fatalf("evicted session %s/%s Connect error = %v, want Aborted", nodeID, old.id, oldErr)
@@ -517,10 +512,8 @@ func (m *hubMachine) runDisconnect(t *testing.T, sess *propSession) {
 			t.Fatalf("stale session %s/%s disconnect error = %v, want Aborted or Canceled", sess.nodeID, sess.id, err)
 		}
 		sess.state = propSessionClosed
-		// NodeDisconnected must NOT be invoked for a stale/replaced session, nor for any active successor.
 
 	case propSessionClosed:
-		// Repeated disconnect on an already-closed session must be an idempotent no-op.
 		sess.stream.closeClient()
 	}
 }
@@ -601,7 +594,6 @@ func (m *hubMachine) runRemoveNode(t *testing.T, nodeID string) {
 	if cur == nil {
 		return
 	}
-	// Trigger NodeMessage on the active stream so Hub observes ErrNodeRemoved and tears down the session.
 	cur.stream.inCh <- &tunnelv1.AgentMessage{
 		Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}},
 	}
@@ -619,7 +611,6 @@ func (m *hubMachine) runRemoveNode(t *testing.T, nodeID string) {
 		connectedAt: cur.connectedAt,
 	})
 
-	// Subsequent Send on removed node must fail promptly without blocking.
 	ctx, cancel := context.WithTimeout(context.Background(), propWaitTimeout)
 	start := time.Now()
 	sendErr := m.hub.Send(ctx, nodeID, &tunnelv1.ControlMessage{
@@ -638,7 +629,6 @@ func (m *hubMachine) runRemoveNode(t *testing.T, nodeID string) {
 func (m *hubMachine) Check(t *testing.T) {
 	t.Helper()
 
-	// 1. Hub connected node set must match the reference model identically.
 	for _, nodeID := range m.ref.nodes {
 		wantConn := m.ref.active[nodeID] != nil
 		if gotConn := m.hub.Connected(nodeID); gotConn != wantConn {
@@ -668,7 +658,6 @@ func (m *hubMachine) Check(t *testing.T) {
 		t.Fatalf("len(hub.sessions) = %d, want %d", hubCount, len(m.ref.active))
 	}
 
-	// 2. NodeDisconnected callbacks must match reference model verbatim (no callback for replaced/active sessions).
 	gotDisconnects := m.handler.snapshotDisconnects()
 	if !slices.Equal(gotDisconnects, m.ref.disconnects) {
 		t.Fatalf("NodeDisconnected mismatch:\ngot:  %+v\nwant: %+v", gotDisconnects, m.ref.disconnects)
@@ -681,7 +670,6 @@ func (m *hubMachine) Check(t *testing.T) {
 		}
 	}
 
-	// 3. No stray control messages on any session (stale, closed, or non-target).
 	for _, sess := range m.ref.all {
 		if n := len(sess.stream.ctrlCh); n != 0 {
 			t.Fatalf("session %s/%s (state=%d) has %d unexpected buffered control messages", sess.nodeID, sess.id, sess.state, n)
@@ -705,14 +693,12 @@ func (m *hubMachine) shutdown(t *testing.T) {
 		}
 		return
 	}
-	// Release all stale sessions first so any delayed defers run while active sessions are still live.
 	for _, sess := range m.ref.all {
 		if sess.state == propSessionStale {
 			m.runDisconnect(t, sess)
 		}
 	}
 	m.Check(t)
-	// Disconnect all remaining active sessions cleanly.
 	for _, nodeID := range m.ref.nodes {
 		if cur := m.ref.active[nodeID]; cur != nil {
 			m.runDisconnect(t, cur)
@@ -753,7 +739,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			OwnerTTL:          time.Minute,
 		})
 
-		// 1. Connect S1 (durable_stop_ack=true) and park S1 inside stream.Send so we can queue messages behind it.
 		s1 := newPropControlStream(nodeID, "S1", 1, true)
 		go func() { s1.connectDone <- hub.Connect(s1) }()
 		select {
@@ -777,7 +762,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			t.Fatal("S1 did not enter held Send")
 		}
 
-		// Queue 0..sendQueueDepth-1 async messages plus 1 synchronous Stop(require_durable_stop_ack=true) on S1.
 		fillCount := g.Int(0, sendQueueDepth-1)
 		for i := range fillCount {
 			if err := hub.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{
@@ -811,7 +795,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 
-		// 2. Replace S1 with S2 while S1 still has queued sync Stop and parked Send.
 		s2 := newPropControlStream(nodeID, "S2", 2, g.Bool())
 		go func() { s2.connectDone <- hub.Connect(s2) }()
 		select {
@@ -820,7 +803,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			t.Fatal("S2 HelloAck timeout")
 		}
 
-		// 3. Stale disconnect of S1: must drain S1's sync Stop promptly with ErrNodeOffline without disconnecting S2.
 		s1.closeClient()
 		s1Err := s1.waitConnectDone(t, "evicted S1 exit")
 		s1.cancelCtx()
@@ -837,7 +819,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			t.Fatal("in-flight sync Stop on evicted S1 blocked after eviction")
 		}
 
-		// S2 must remain connected, owner record must stay intact, and NodeDisconnected must NOT have fired.
 		if !hub.Connected(nodeID) {
 			t.Fatalf("node %s disconnected after stale S1 exit while S2 is active", nodeID)
 		}
@@ -848,7 +829,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			t.Fatalf("NodeDisconnected unexpectedly called after Connect(S1)->Connect(S2)->Disconnect(S1): %+v", ds)
 		}
 
-		// SendControl must deliver to S2, never S1.
 		if err := hub.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{
 			Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{OperationId: "for_s2"}},
 		}); err != nil {
@@ -866,7 +846,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			t.Fatalf("evicted S1 unexpectedly received %d control messages", len(s1.ctrlCh))
 		}
 
-		// 4. Fill S2's send queue completely while parked, then disconnect S2 and verify a blocked Send fails promptly.
 		s2Held := s2.armHoldSend()
 		if err := hub.Send(context.Background(), nodeID, &tunnelv1.ControlMessage{
 			Payload: &tunnelv1.ControlMessage_Ensure{Ensure: &tunnelv1.EnsureInstance{OperationId: "hold_s2"}},
@@ -913,20 +892,16 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 		select {
 		case err := <-blockedSend:
 			if s2.durable {
-				// Sync durable-stop must NEVER silently return nil when the session closes during queue drain.
 				if !errors.Is(err, ErrNodeOffline) || !errors.Is(err, ErrExplicitRejection) {
 					t.Fatalf("blocked sync Send on closing full-queue S2 = %v, want ErrExplicitRejection+ErrNodeOffline", err)
 				}
 			} else if err != nil && (!errors.Is(err, ErrNodeOffline) || !errors.Is(err, ErrExplicitRejection)) {
-				// Async Send racing with concurrent close/drain may either see s.done or enqueue into the drained queue,
-				// but must return promptly without blocking or unexpected error.
 				t.Fatalf("blocked async Send on closing full-queue S2 = %v, want nil or ErrExplicitRejection+ErrNodeOffline", err)
 			}
 		case <-time.After(propWaitTimeout):
 			t.Fatal("blocked Send on closing full-queue S2 hung")
 		}
 
-		// After S2 disconnect, every subsequent Send must immediately fail with ErrExplicitRejection+ErrNodeOffline.
 		for range 5 {
 			ctx, cancel := context.WithTimeout(context.Background(), propWaitTimeout)
 			err := hub.Send(ctx, nodeID, &tunnelv1.ControlMessage{
@@ -938,7 +913,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 			}
 		}
 
-		// An already-ended session with a full send buffer must still reject Send immediately without blocking.
 		endedFull := &session{nodeID: nodeID, send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{})}
 		for range sendQueueDepth {
 			endedFull.send <- queuedControl{msg: &tunnelv1.ControlMessage{}}
@@ -961,7 +935,6 @@ func TestPropHubEvictedSessionSendNeverBlocksAndOwnerStaysValid(t *testing.T) {
 		delete(hub.sessions, nodeID)
 		hub.mu.Unlock()
 
-		// S2 disconnect must have released owner and fired exactly 1 NodeDisconnected for S2.
 		if hub.Connected(nodeID) {
 			t.Fatalf("node %s still connected after S2 closed", nodeID)
 		}

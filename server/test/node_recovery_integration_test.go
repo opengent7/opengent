@@ -105,7 +105,6 @@ func TestNodeReconcileRecoversOnlyUnexpectedlyStoppedInstances(t *testing.T) {
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, msg); err != nil {
 		t.Fatal(err)
 	}
-	// Keep workers stopped here so consecutive reports test op deduplication before execution.
 	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, msg); err != nil {
 		t.Fatal(err)
 	}

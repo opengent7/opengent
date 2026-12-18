@@ -51,7 +51,6 @@ func TestSelfCheckReportsRuntimeStatus(t *testing.T) {
 }
 
 func TestSelfCheckModularRuntimeManifestFragments(t *testing.T) {
-	// 1. 0-Provider base image: skips codex and claude even when wrapper would exit 127.
 	baseDir := t.TempDir()
 	manifestPath := filepath.Join(baseDir, "runtime.json")
 	require.NoError(t, os.WriteFile(manifestPath, []byte(`{"schema":1,"version":"v0.2.0","t3_version":"0.1.15","features":[],"clis":{}}`), 0o600))
@@ -70,7 +69,6 @@ func TestSelfCheckModularRuntimeManifestFragments(t *testing.T) {
 	require.Equal(t, Check{Name: "claude", Status: "skip", Detail: "not included in runtime image"}, checks[2])
 	require.Equal(t, "pass", checks[3].Status)
 
-	// 2. Variant with runtime.d/cli/codex.json checks codex (and fails if broken) while skipping claude.
 	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "runtime.d", "cli", "codex.json"), []byte(`{"key":"codex","version":"0.162.1"}`), 0o600))
 	checks = selfCheckWithOptions(context.Background(), home, "t3", manifestPath, realBinDir, func(_ context.Context, bin string) ([]byte, error) {
 		if bin == "t3" {
@@ -84,7 +82,6 @@ func TestSelfCheckModularRuntimeManifestFragments(t *testing.T) {
 	require.Equal(t, Check{Name: "codex", Status: "pass", Detail: "0.162.1"}, checks[1])
 	require.Equal(t, Check{Name: "claude", Status: "skip", Detail: "not included in runtime image"}, checks[2])
 
-	// 3. Channel C override for claude on 0-CLI base forces claude check to run.
 	overrideEntry := filepath.Join(home, ".opengent", "cli", "claude-code", "current", "opengent-entry")
 	require.NoError(t, os.MkdirAll(filepath.Dir(overrideEntry), 0o750))
 	require.NoError(t, os.WriteFile(overrideEntry, []byte("#!/bin/sh\necho 2.1.300\n"), 0o700)) //nolint:gosec // 测试用临时脚本
@@ -125,7 +122,6 @@ func TestSelfCheckCoreCLIsAndCapabilityAdapters(t *testing.T) {
 	require.Equal(t, Check{Name: "antigravity", Status: "pass", Detail: "1.4.2"}, byName["antigravity"])
 	require.Equal(t, "pass", byName["capability_adapters"].Status)
 
-	// Obstructing an adapter path with a regular file must fail capability_adapters.
 	require.NoError(t, os.WriteFile(filepath.Join(home, ".codex"), []byte("not a dir"), 0o600))
 	obstructed := selfCheckWithOptions(context.Background(), home, "t3", manifestPath, realBinDir, func(_ context.Context, bin string) ([]byte, error) {
 		return []byte(bin + " 1.0.0"), nil
@@ -139,7 +135,6 @@ func TestSelfCheckCoreCLIsAndCapabilityAdapters(t *testing.T) {
 	require.Equal(t, "fail", capCheck.Status)
 	require.Contains(t, capCheck.Detail, ".codex")
 
-	// A CLI explicitly declared in the runtime manifest that is missing on PATH must fail, not skip.
 	missingDeclared := selfCheckWithOptions(context.Background(), t.TempDir(), "t3", manifestPath, realBinDir, func(_ context.Context, bin string) ([]byte, error) {
 		if bin == "t3" {
 			return []byte("t3 0.1.15"), nil

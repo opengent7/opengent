@@ -363,7 +363,6 @@ func TestInstanceNMinusOneCompatibility(t *testing.T) {
 }
 
 func TestMcpRemoteGoSDKSourceCompatibility(t *testing.T) {
-	// 冻结 v0.1.12 已发布的 MCP 枚举名与 Remote 指针类型，防止破坏向后兼容。
 	remoteOf := func(m gen.McpServer) *gen.McpRemote { return m.Remote }
 	remoteHTTP := &gen.McpRemote{
 		Url:       "https://mcp.example.com/mcp",

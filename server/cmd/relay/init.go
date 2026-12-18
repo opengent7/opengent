@@ -39,7 +39,6 @@ func initRelay(name, keyFile string) (initResult, error) {
 		if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 			return initResult{}, err
 		}
-		// O_EXCL：不覆盖并发创建的私钥。
 		f, err := os.OpenFile(keyFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // 路径来自命令行参数
 		if err != nil {
 			return initResult{}, fmt.Errorf("create key file: %w", err)

@@ -404,7 +404,6 @@ func TestEnvironmentIDEventsAndEpochResync(t *testing.T) {
 	if newCode != http.StatusOK {
 		t.Fatalf("new owner stream status = %d", newCode)
 	}
-	// AUTHZ-03: 管理员不可将他人实例转给自己，也不可在原所有者仍为项目活跃成员时强行转移；移出项目后再执行离职交接转移。
 	memberAID := userIDOf(t, c, w.memberA)
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
 	expect(t, c.do(http.MethodPost, "/instances/"+instID+":transfer", map[string]any{"owner_id": adminID}, bearer(w.super), tenantHeader(w.slugA)), http.StatusForbidden, "PERMISSION_DENIED")
@@ -755,11 +754,10 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	adminID := userIDOf(t, c, w.adminA)
 	expect(t, c.do(http.MethodPost, "/projects/"+w.p1+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 
-	transferP2Resp := c.do(http.MethodPost, "/projects", map[string]any{"name": "transfer-p2"}, bearer(w.adminA), tenantHeader(w.slugA))
+	transferP2Resp := c.do(http.MethodPost, "/projects", map[string]any{"name": "transfer-p2", "slug": uniqueSlug("transfer-p2")}, bearer(w.adminA), tenantHeader(w.slugA))
 	expect(t, transferP2Resp, http.StatusCreated, "")
 	transferP2 := transferP2Resp.str("id")
 	expect(t, c.do(http.MethodPost, "/projects/"+transferP2+"/members", map[string]any{"user_id": owner, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
-	expect(t, c.do(http.MethodPost, "/projects/"+transferP2+"/members", map[string]any{"user_id": adminID, "role": "project_member"}, bearer(w.adminA), tenantHeader(w.slugA)), http.StatusCreated, "")
 
 	instA := ids.New(ids.Instance)
 	instB := ids.New(ids.Instance)
@@ -1213,7 +1211,6 @@ func TestSSEResyncPreservesSameProjectWarningsAndPostRolloutWarnings(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// 用 opCreateSeq 打开流（经 lastEventID 跳过刚提交的 CreateOperation 通知），消除异步 pgBus 竞争。
 	{
 		liveCtx, cancelLive := context.WithCancel(openCtx)
 		defer cancelLive()

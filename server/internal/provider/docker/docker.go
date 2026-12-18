@@ -59,24 +59,22 @@ var errRoutedIPv6 = errors.New("routed instance network has IPv6 enabled")
 
 const bridgeMasqueradeOption = "com.docker.network.bridge.enable_ip_masquerade"
 
-// Docker Engine 首次支持 EndpointSettings.GwPriority 的版本；更低版本可能把实例网络误选为代理默认路由。
+// external: Docker Engine version that added EndpointSettings.GwPriority; older daemons can pick the instance network as default gateway.
 const gatewayPriorityAPIVersion = "1.48"
 
 type Spec struct {
-	InstanceID     string
-	TenantID       string
-	Image          string
-	CPUMillis      int64
-	MemoryBytes    int64
-	SandboxRuntime string
-	Env            map[string]string
-	Cmd            []string
-	DNS            []netip.Addr
-	// 短期拉取令牌，仅用于本次 ImagePull，不得写日志或落盘。
-	RegistryToken string
-	AgentPackages []AgentPackageMount `json:",omitempty"`
-	// 仅 SSH 节点使用：制品挂载点越出 rootfs 时令 Ensure 失败而非跳过。
-	AgentPackagesStrict bool `json:"-"`
+	InstanceID          string
+	TenantID            string
+	Image               string
+	CPUMillis           int64
+	MemoryBytes         int64
+	SandboxRuntime      string
+	Env                 map[string]string
+	Cmd                 []string
+	DNS                 []netip.Addr
+	RegistryToken       string
+	AgentPackages       []AgentPackageMount `json:",omitempty"`
+	AgentPackagesStrict bool                `json:"-"`
 }
 
 func withEgress(spec Spec, proxy netip.Addr) Spec {
@@ -90,7 +88,7 @@ func withEgress(spec Spec, proxy netip.Addr) Spec {
 	return spec
 }
 
-// gVisor 看不到 Docker 内嵌 DNS（127.0.0.11）转发规则，须只读挂载指向出站代理的 resolv.conf。
+// external: gVisor cannot see Docker embedded DNS (127.0.0.11) forwarding rules, so mount resolv.conf pointing to the egress proxy.
 func resolvPath(policyDir, instanceID string) string {
 	return filepath.Join(policyDir, "resolv", instanceID+".conf")
 }
@@ -126,20 +124,18 @@ func (p *Provider) resolvMounts(spec Spec) []mount.Mount {
 }
 
 type Status struct {
-	InstanceID string
-	State      string
-	Detail     string
-	// 取不可变 Container.ID（不含会随 unless-stopped 自重启变化的 StartedAt），用于识别容器重建代次。
+	InstanceID   string
+	State        string
+	Detail       string
 	RuntimeToken string
 }
 
 type Options struct {
-	PidsLimit      int64
-	ReadOnlyRootfs bool
-	StopGrace      time.Duration
-	SubnetPool     netip.Prefix
-	Egress         *EgressOptions
-	// 隔离同主机多部署资源与代理接入，但宿主机防火墙与应急停止仍覆盖全部托管网络。
+	PidsLimit          int64
+	ReadOnlyRootfs     bool
+	StopGrace          time.Duration
+	SubnetPool         netip.Prefix
+	Egress             *EgressOptions
 	Scope              string
 	AgentPackageDir    string
 	AgentPackageVolume string
@@ -149,15 +145,12 @@ type EgressOptions struct {
 	Image        string
 	PolicyDir    string
 	PolicyVolume string
-	// 必须配合先安装的宿主机默认拒绝防火墙使用；启用后禁用容器自动重启。
-	Routed bool
+	Routed       bool
 }
 
 const (
-	// 不用 og- 前缀避免与实例资源混淆；仅管理带 LabelEgress 标签的容器。
-	egressContainer  = "opengent-egress"
-	egressOutNetwork = "opengent-egress-out"
-	// 实例网络 /28 布局：网关 .1，实例占前半段 /29，代理固定 .14。
+	egressContainer    = "opengent-egress"
+	egressOutNetwork   = "opengent-egress-out"
 	instanceSubnetBits = 28
 	egressHost         = 14
 	tenantSubnetBits   = 24
@@ -172,7 +165,7 @@ type Provider struct {
 	egressMu         sync.Mutex
 	egressReconciled bool
 	startBarrier     func(context.Context, func() error) error
-	// 宿主机内核无 IPv6 协议栈（如 ipv6.disable=1）时跳过 net.ipv6.* sysctl，否则容器创建失败。
+	// external: Skip net.ipv6.* sysctls when the host kernel disables IPv6 (ipv6.disable=1), otherwise container creation fails.
 	kernelWithoutIPv6 bool
 	imageUse          imageUse
 	imagePulls        singleflight.Group
@@ -202,10 +195,8 @@ func New(opts Options) (*Provider, error) {
 	return &Provider{cli: cli, opts: opts, kernelWithoutIPv6: kernelWithoutIPv6(ipv6ProcDir), imageUse: imageUse{started: time.Now()}}, nil
 }
 
-// 仅在内核加载 IPv6 协议栈时存在；sysctl 禁用时目录仍在。
 const ipv6ProcDir = "/proc/sys/net/ipv6"
 
-// 仅 Linux 本机可探测宿主机内核；非 Linux（如 Docker Desktop）保持设置 IPv6 sysctl。
 func kernelWithoutIPv6(procDir string) bool {
 	if runtime.GOOS != "linux" {
 		return false
@@ -216,7 +207,6 @@ func kernelWithoutIPv6(procDir string) bool {
 
 func (p *Provider) Close() error { return p.cli.Close() }
 
-// 仅包裹 ContainerStart，将最终防火墙检查与启动同故障隔离串行化（不含拉镜像与建容器）。
 func (p *Provider) SetStartBarrier(barrier func(context.Context, func() error) error) {
 	p.startBarrier = barrier
 }
@@ -225,7 +215,7 @@ func containerName(id string) string { return "og-" + id }
 func homeVolume(id string) string    { return "og-" + id + "-home" }
 func workVolume(id string) string    { return "og-" + id + "-workspace" }
 
-// 出站代理模式下每实例独立网络：Docker 的 icc=false 会一并阻断实例到代理的流量。
+// external: Docker icc=false blocks traffic between the instance and its egress proxy on the same per-instance bridge.
 func (p *Provider) instanceNetwork(instanceID, tenantID string) string {
 	if p.opts.Egress != nil {
 		return "og-" + instanceID + "-net"
@@ -339,7 +329,6 @@ func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, 
 	restartPolicy := container.RestartPolicy{Name: container.RestartPolicyUnlessStopped}
 	var sysctls map[string]string
 	if p.opts.Egress != nil && p.opts.Egress.Routed {
-		// 禁止自动重启：宿主机重启时 nftables 可能未就绪，须由 Node Agent 确认防火墙后拉起。
 		restartPolicy = container.RestartPolicy{Name: container.RestartPolicyDisabled}
 		if !p.kernelWithoutIPv6 {
 			sysctls = routedIPv6Sysctls()
@@ -398,7 +387,6 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 	} else if !errdefs.IsNotFound(err) {
 		return netip.Addr{}, fmt.Errorf("inspect network %s: %w", name, err)
 	}
-	// 依赖前置 NetworkInspect 完成 API 版本协商；须在建路由网络前拒绝不支持 GwPriority 的 daemon。
 	if err := p.requireRoutedGatewayPriority(); err != nil {
 		return netip.Addr{}, err
 	}
@@ -406,10 +394,8 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 	opts := managedBridgeNetworkOptions(labels)
 	key, bits := tenantID, tenantSubnetBits
 	if p.opts.Egress != nil {
-		// 网络里只有实例与代理，不能关闭 icc；不同实例仍由独立网络和宿主机默认拒绝规则隔离。
 		opts.Internal = !p.opts.Egress.Routed
 		if p.opts.Egress.Routed {
-			// 禁用实例 bridge SNAT 作为 nftables 失效时的兜底防线（代理经独立 egress-out 出网不受影响）。
 			disableBridgeMasquerade(&opts)
 		}
 		labels[LabelInstance] = instanceID
@@ -445,7 +431,6 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 				return netip.Addr{}, ierr
 			}
 			if migrated {
-				// 冲突时旧 internal 网络可能刚被 ensureNetworkMode 删除，立即用同候选子网补建一次。
 				if _, err := p.cli.NetworkCreate(ctx, name, opts); err != nil {
 					return netip.Addr{}, fmt.Errorf("create migrated network %s: %w", name, err)
 				}
@@ -476,7 +461,6 @@ func (p *Provider) ensureNetwork(ctx context.Context, instanceID, tenantID strin
 	return netip.Addr{}, fmt.Errorf("create network %s: no free /%d in %s: %w", name, bits, p.opts.SubnetPool, lastErr)
 }
 
-// 校验已有网络并在安全时将旧 internal 网络删后重建（返回 true）；不自动重建运行中实例。
 func (p *Provider) ensureNetworkMode(
 	ctx context.Context,
 	instanceID, tenantID string,
@@ -601,7 +585,6 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	case !errdefs.IsNotFound(err):
 		return fmt.Errorf("inspect %s: %w", egressContainer, err)
 	}
-	// 后续任一步失败时，下一次调用必须重新枚举并补齐全部实例网络。
 	p.egressReconciled = false
 	networks, err := p.managedEgressNetworks(ctx)
 	if err != nil {
@@ -610,7 +593,6 @@ func (p *Provider) ensureEgressContainer(ctx context.Context) error {
 	if err := p.ensureEgressOutNetwork(ctx); err != nil {
 		return err
 	}
-	// 拉取可能失败或耗时；必须在删除仍服务现有实例的旧代理之前完成。
 	if err := p.ensureImage(ctx, e.Image, ""); err != nil {
 		return err
 	}
@@ -675,7 +657,7 @@ func (p *Provider) egressContainerCurrent(c container.InspectResponse) bool {
 	if e.PolicyVolume != "" {
 		want = mount.Mount{Type: mount.TypeVolume, Source: e.PolicyVolume}
 	}
-	// 优先比对创建期 HostConfig（避免 Docker Desktop 等改写运行时 Mounts 路径导致反复重建）。
+	// external: Docker Desktop rewrites runtime Mounts paths, so compare creation-time HostConfig first.
 	if c.HostConfig != nil {
 		for _, m := range c.HostConfig.Mounts {
 			if m.Target == egressPolicyTarget {
@@ -775,7 +757,6 @@ func (p *Provider) managedInstanceNetworks(ctx context.Context) ([]managedInstan
 	return networks, nil
 }
 
-// 返回已有托管路由网络子网，供启动前恢复防火墙默认拒绝，防止改地址池留下无保护窗口。
 func (p *Provider) RoutedEgressSubnets(ctx context.Context) ([]netip.Prefix, error) {
 	networks, err := p.managedInstanceNetworks(ctx)
 	if err != nil {
@@ -810,7 +791,6 @@ func (p *Provider) scoped(labels map[string]string) map[string]string {
 	return labels
 }
 
-// 严格校验标签、名称与 IPAM，防止代理重建时误接入非 OpenGent 同名网络。
 func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, error) {
 	managed, err := p.managedInstanceNetworks(ctx)
 	if err != nil {
@@ -818,7 +798,6 @@ func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, 
 	}
 	networks := make([]egressNetwork, 0, len(managed))
 	for _, network := range managed {
-		// 安全检查覆盖全部托管网络（不按 Scope 缩小）
 		if (p.opts.Egress == nil || !p.opts.Egress.Routed) && !network.internal {
 			return nil, fmt.Errorf("managed instance network %s has an external route; enable the nftables host firewall before starting the node", network.name)
 		}
@@ -836,7 +815,6 @@ func (p *Provider) managedEgressNetworks(ctx context.Context) ([]egressNetwork, 
 	return networks, nil
 }
 
-// 关闭宿主机防火墙时若发现已有托管路由网络则拒绝启动，防止配置切换意外放开现有实例。
 func (p *Provider) ValidateEgressNetworkMode(ctx context.Context) error {
 	if p.opts.Egress == nil {
 		return nil
@@ -854,7 +832,6 @@ func (p *Provider) requireRoutedGatewayPriority() error {
 	return p.CheckRoutedEgressSupport()
 }
 
-// 须在已有一次 Docker 请求协商版本后、安装宿主机防火墙前调用，避免版本不足退出时残留默认拒绝 nftables 表。
 func (p *Provider) CheckRoutedEgressSupport() error {
 	if version := p.cli.ClientVersion(); versions.LessThan(version, gatewayPriorityAPIVersion) {
 		return fmt.Errorf(
@@ -869,7 +846,6 @@ func (p *Provider) CheckRoutedEgressSupport() error {
 func egressNetworkingConfig(e *EgressOptions) *network.NetworkingConfig {
 	endpoint := &network.EndpointSettings{}
 	if e.Routed {
-		// 外网 endpoint 优先级固定为 1（高于实例 endpoint 的 0），避免接入实例网络后改选默认路由。
 		endpoint.GwPriority = 1
 	}
 	return &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{egressOutNetwork: endpoint}}
@@ -911,7 +887,6 @@ func (p *Provider) connectEgressNetwork(ctx context.Context, net egressNetwork) 
 		Container: egressContainer,
 		EndpointConfig: &network.EndpointSettings{
 			IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: net.addr},
-			// 低于外网 endpoint（1），防止成为代理默认出口。
 			GwPriority: 0,
 		},
 	})
@@ -945,7 +920,6 @@ func (p *Provider) InstanceAddr(ctx context.Context, instanceID, tenantID string
 	return ep.IPAddress.Unmap(), nil
 }
 
-// 优先当前模式网络，回退另一模式网络（兼容切换模式后尚未重建的运行中实例）。
 func (p *Provider) endpoint(nets map[string]*network.EndpointSettings, instanceID, tenantID string) *network.EndpointSettings {
 	for _, name := range []string{p.instanceNetwork(instanceID, tenantID), "og-" + tenantID, "og-" + instanceID + "-net"} {
 		if ep := nets[name]; ep != nil {
@@ -1062,7 +1036,6 @@ func (p *Provider) Stop(ctx context.Context, instanceID string, grace time.Durat
 	return p.StopContainer(ctx, instanceID, "", grace)
 }
 
-// expectedContainerID 非空时按不可变 ID 停机以消除 TOCTOU；原容器消失但同名新容器已接管时返回 ErrStaleStop。
 func (p *Provider) StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error {
 	if grace <= 0 {
 		grace = p.opts.StopGrace
@@ -1122,7 +1095,6 @@ func (p *Provider) StopRoutedInstances(ctx context.Context) (int, error) {
 		if insp.Container.State == nil || !insp.Container.State.Running {
 			continue
 		}
-		// 应急隔离优先：timeout=0 立即终止并保留卷与网络，避免逐实例优雅等待放大暴露窗口。
 		zero := 0
 		if _, err := p.cli.ContainerStop(ctx, name, client.ContainerStopOptions{Timeout: &zero}); err != nil {
 			errs = append(errs, fmt.Errorf("emergency stop %s: %w", network.instanceID, err))
@@ -1178,7 +1150,6 @@ type VolumeUsage struct {
 	Bytes                int64
 }
 
-// 调用 docker system df 遍历卷文件，开销较大，调用方应低频调用。
 func (p *Provider) VolumeUsage(ctx context.Context) ([]VolumeUsage, error) {
 	res, err := p.cli.DiskUsage(ctx, client.DiskUsageOptions{Volumes: true, Verbose: true})
 	if err != nil {
@@ -1417,12 +1388,10 @@ type egressLogReader struct {
 	source io.Closer
 }
 
-// 同时关闭管道与 Docker 日志流，防止无新日志时拷贝 goroutine 泄漏。
 func (r *egressLogReader) Close() error {
 	return errors.Join(r.PipeReader.Close(), r.source.Close())
 }
 
-// 使用 AuthConfig.registrytoken 让 Docker 直接发送 Bearer，不经仓库 token 接口换取。
 func RegistryAuthHeader(token string) (string, error) {
 	b, err := json.Marshal(registry.AuthConfig{RegistryToken: token}) //nolint:gosec // X-Registry-Auth 本身就是要发给 Docker 的凭据
 	if err != nil {

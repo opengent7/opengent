@@ -741,12 +741,10 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 	rt, ag := &fakeRuntime{}, &fakeAgent{}
 	srv := &Server{Runtime: rt, Agent: ag, Logger: quiet}
 
-	// M5: Before OpStartRuntime, readiness is false so wakeup loop will not scrub prematurely.
 	if drivers, ready := srv.PersonalLoginDrivers(); ready || len(drivers) != 0 {
 		t.Fatalf("before start: PersonalLoginDrivers() = (%v, %v), want (nil, false)", drivers, ready)
 	}
 
-	// H2: OpStartRuntime leniently drops unknown future drivers & acpRegistry without failing startup.
 	resp := srv.Handle(context.Background(), Request{
 		Op:                   OpStartRuntime,
 		PersonalLoginDrivers: []string{"futureDriver2027", domain.ProviderDriverACPRegistry, domain.ProviderDriverAntigravity, domain.ProviderDriverClaudeAgent},
@@ -763,7 +761,6 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 		t.Fatalf("migrateSubscriptionState allowlist = %v, want %v", ag.scrubAllowed, wantStart)
 	}
 
-	// B1: OpSyncPersonalLogin updates in-memory allowlist immediately and triggers immediate scrub (stopping T3 if creds found).
 	ag.subscriptions = []string{".claude/.credentials.json"}
 	syncResp := srv.Handle(context.Background(), Request{
 		Op:                   OpSyncPersonalLogin,
@@ -787,7 +784,6 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 		t.Fatalf("expected runtime to be stopped when revoked credentials were found during OpSyncPersonalLogin")
 	}
 
-	// OpStartRuntime must return ScrubbedSubscriptions even if a later startup step fails.
 	ag.subscriptions = []string{".codex/auth.json"}
 	ag.writeErr = errors.New("disk full")
 	startFailResp := srv.Handle(context.Background(), Request{
@@ -802,7 +798,6 @@ func TestPersonalLoginStartLenientAndOpSyncPersonalLogin(t *testing.T) {
 		t.Fatalf("OpStartRuntime partial failure ScrubbedSubscriptions = %v, want [.codex/auth.json]", startFailResp.ScrubbedSubscriptions)
 	}
 
-	// Partial ScrubSubscriptions error during OpStartRuntime and OpSyncPersonalLogin must still return sanitized deleted paths.
 	ag.writeErr = nil
 	ag.subscriptions = []string{".claude/.credentials.json", ".codex/auth.json"}
 	ag.partialScrubbed = []string{".claude/.credentials.json", ".t3/userdata/providers/codex/secret-profile/shadow/auth.json", "../bad"}
@@ -852,13 +847,11 @@ func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
 		}
 	}
 
-	// 1. Initial cold start.
 	r1 := srv.Handle(ctx, baseReq("op_1", 1, "n1", false))
 	if !r1.OK || r1.Warm || rt.starts != 1 {
 		t.Fatalf("cold start: resp=%+v starts=%d", r1, rt.starts)
 	}
 
-	// 2. Warm wake with changed RunOpID, capability revision, and baseline nonce skips Runtime.Start.
 	filesBefore := len(ag.files)
 	r2 := srv.Handle(ctx, baseReq("op_2", 2, "n2", true))
 	if !r2.OK || !r2.Warm || rt.starts != 1 {
@@ -874,7 +867,6 @@ func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
 		t.Fatalf("warm resume did not update capability baseline: %+v", bl)
 	}
 
-	// 3. Any secret rotation invalidates warm digest and restarts T3.
 	rotated := baseReq("op_3", 3, "n3", true)
 	rotated.Secrets = []SecretFile{{Name: "API_TOKEN", Content: "rotated-s3cr3t"}}
 	r3 := srv.Handle(ctx, rotated)
@@ -882,7 +874,6 @@ func TestStartRuntimeWarmResumeAndInvalidation(t *testing.T) {
 		t.Fatalf("secret rotation must restart runtime: resp=%+v starts=%d", r3, rt.starts)
 	}
 
-	// 4. AllowWarm=false always restarts even when digest matches.
 	r4 := srv.Handle(ctx, rotated)
 	if !r4.OK || !r4.Warm || rt.starts != 2 {
 		t.Fatalf("matching rotated digest should warm-resume: resp=%+v starts=%d", r4, rt.starts)
@@ -916,7 +907,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 		}
 	}
 
-	// 1. Initial cold start for op_1 records Removed + ScrubbedSubscriptions and Timings.
 	r1 := srv.Handle(ctx, mkReq("op_1", false))
 	if !r1.OK || r1.Warm || rt.starts != 1 || r1.Timings == nil {
 		t.Fatalf("cold start: resp=%+v starts=%d", r1, rt.starts)
@@ -925,7 +915,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 		t.Fatalf("cold start audit receipts: removed=%v scrubbed=%v", r1.Removed, r1.ScrubbedSubscriptions)
 	}
 
-	// 2. Retried configure with the SAME RunOpID adopts warm process and replays cached audit receipts.
 	rRetry := srv.Handle(ctx, mkReq("op_1", true))
 	if !rRetry.OK || !rRetry.Warm || rt.starts != 1 || rRetry.Timings == nil {
 		t.Fatalf("same-RunOpID warm retry: resp=%+v starts=%d", rRetry, rt.starts)
@@ -933,7 +922,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 	if !slices.Equal(rRetry.Removed, []string{"codex mcp personal"}) || !slices.Equal(rRetry.ScrubbedSubscriptions, []string{".codex/auth.json"}) {
 		t.Fatalf("same-RunOpID warm retry must return cached audit receipts: removed=%v scrubbed=%v", rRetry.Removed, rRetry.ScrubbedSubscriptions)
 	}
-	// Mutating returned slices must not corrupt server cache.
 	rRetry.Removed[0] = "mutated"
 	rRetry.ScrubbedSubscriptions[0] = "mutated"
 	rRetry2 := srv.Handle(ctx, mkReq("op_1", true))
@@ -941,8 +929,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 		t.Fatalf("server cache must return cloned slices: removed=%v scrubbed=%v", rRetry2.Removed, rRetry2.ScrubbedSubscriptions)
 	}
 
-	// 2b. Cold fallback for the SAME RunOpID (AllowWarm=false, e.g. after undrain failure) preserves & unions receipts
-	// even after disk scrub/removal already completed on the first attempt.
 	ag.removed = nil
 	ag.subscriptions = nil
 	rColdFallback := srv.Handle(ctx, mkReq("op_1", false))
@@ -953,7 +939,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 		t.Fatalf("same-RunOpID cold fallback must preserve prior audit receipts: removed=%v scrubbed=%v", rColdFallback.Removed, rColdFallback.ScrubbedSubscriptions)
 	}
 
-	// 3. Different RunOpID warm adoption must NOT replay op_1's stale audit receipts.
 	rOther := srv.Handle(ctx, mkReq("op_2", true))
 	if !rOther.OK || !rOther.Warm || rt.starts != 2 {
 		t.Fatalf("different-RunOpID warm adopt: resp=%+v starts=%d", rOther, rt.starts)
@@ -962,13 +947,11 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 		t.Fatalf("different RunOpID must not replay stale audit receipts: removed=%v scrubbed=%v", rOther.Removed, rOther.ScrubbedSubscriptions)
 	}
 
-	// 4. Subsequent warm call with op_1 after op_2 took over must not replay stale op_1 receipts either.
 	rOldAgain := srv.Handle(ctx, mkReq("op_1", true))
 	if !rOldAgain.OK || !rOldAgain.Warm || len(rOldAgain.Removed) != 0 || len(rOldAgain.ScrubbedSubscriptions) != 0 {
 		t.Fatalf("superseded RunOpID must not replay old receipts: %+v", rOldAgain)
 	}
 
-	// 5. Empty RunOpID never replays cached audit receipts even on warm adoption.
 	ag.removed = []string{"claude-code skill personal"}
 	ag.subscriptions = []string{".claude/.credentials.json"}
 	rAnon := srv.Handle(ctx, mkReq("", false))
@@ -980,7 +963,6 @@ func TestStartRuntimeWarmAuditReceiptCacheByRunOpID(t *testing.T) {
 		t.Fatalf("empty RunOpID warm adoption must not replay audit receipts: %+v", rAnonWarm)
 	}
 
-	// 6. OpStopRuntime clears warm state completely.
 	if stopResp := srv.Handle(ctx, Request{Op: OpStopRuntime}); !stopResp.OK {
 		t.Fatalf("stop: %+v", stopResp)
 	}

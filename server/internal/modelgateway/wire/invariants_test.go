@@ -12,8 +12,6 @@ import (
 	"unicode/utf8"
 )
 
-// Exhaustive proof over all 1,112,064 Unicode scalar values (0..0x10FFFF minus surrogates):
-// foldCanonical(a) == foldCanonical(b) <=> strings.EqualFold(a, b).
 func TestInvariantFoldCanonicalExhaustiveUnicode(t *testing.T) {
 	const expectedScalars = 1_112_064
 
@@ -51,7 +49,6 @@ func TestInvariantFoldCanonicalExhaustiveUnicode(t *testing.T) {
 		t.Fatalf("checked %d scalar values, want %d", scalarCount, expectedScalars)
 	}
 
-	// Soundness: foldCanonical(a) == foldCanonical(b) => strings.EqualFold(a, b).
 	for rep, members := range multi {
 		for _, a := range members {
 			sa := string(a)
@@ -64,9 +61,6 @@ func TestInvariantFoldCanonicalExhaustiveUnicode(t *testing.T) {
 		}
 	}
 
-	// Completeness: strings.EqualFold(a, b) => foldCanonical(a) == foldCanonical(b).
-	// Verify every scalar's SimpleFold / case-mapping neighbors share the same representative,
-	// and explicitly cross-check every ASCII rune against all multi-member fold classes.
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if r >= 0xD800 && r <= 0xDFFF {
 			continue
@@ -98,7 +92,6 @@ func TestInvariantFoldCanonicalExhaustiveUnicode(t *testing.T) {
 		}
 	}
 
-	// Multi-rune homomorphism check (including ASCII, Kelvin U+212A, Long-S U+017F, Greek, Deseret non-BMP).
 	pairs := [][2]string{
 		{"max_tokens", "MAX_TO\u212aENS"},
 		{"stream", "\u017fTREAM"},
@@ -117,7 +110,6 @@ func TestInvariantFoldCanonicalExhaustiveUnicode(t *testing.T) {
 	}
 }
 
-// Universal UTF-8 validity, idempotence, and MG-5 regression proof for fixText / textBody.
 func TestInvariantFixTextUniversalUTF8(t *testing.T) {
 	check := func(name string, in []byte) []byte {
 		t.Helper()
@@ -134,7 +126,6 @@ func TestInvariantFixTextUniversalUTF8(t *testing.T) {
 		return out
 	}
 
-	// MG-5 exact counterexamples.
 	out1 := check("mg5-backslash-0xff", []byte("{\"a\":\"\\\xff\"}"))
 	if !bytes.Equal(out1, []byte("{\"a\":\"\\\uFFFD\"}")) {
 		t.Fatalf("mg5-backslash-0xff unexpected output: %x", out1)
@@ -144,7 +135,6 @@ func TestInvariantFixTextUniversalUTF8(t *testing.T) {
 		t.Fatalf("mg5-backslash-multibyte-and-surrogate unexpected output: %q (%x)", out2, out2)
 	}
 
-	// Exhaustive all 256 single-byte values across critical syntactic contexts.
 	for b := range 256 {
 		bb := byte(b)
 		check("raw-byte", []byte{bb})
@@ -155,7 +145,6 @@ func TestInvariantFixTextUniversalUTF8(t *testing.T) {
 		check("json-escaped-with-surrogate", append([]byte{'{', '"', 'a', '"', ':', '"', '\\', bb, '"', ','}, []byte(`"b":"\uD800"}`)...))
 	}
 
-	// Exhaustive all 65,536 two-byte sequences following a backslash.
 	var pair [3]byte
 	pair[0] = '\\'
 	for b1 := range 256 {
@@ -172,7 +161,6 @@ func TestInvariantFixTextUniversalUTF8(t *testing.T) {
 		}
 	}
 
-	// Multi-byte runes, truncated sequences, and surrogate edge cases.
 	edgeCases := []struct {
 		name string
 		in   []byte
@@ -200,7 +188,6 @@ func TestInvariantFixTextUniversalUTF8(t *testing.T) {
 		}
 	}
 
-	// textBody guarantees UTF-8 validity on JSON bodies and zero-copy passthrough on already-valid bodies.
 	hdr := http.Header{"Content-Type": []string{"application/json"}}
 	valid := []byte(`{"model":"gpt-5","text":"hello é 中 🚀 \uD83D\uDE00"}`)
 	if got := textBody(hdr, valid); !bytes.Equal(got, valid) || &got[0] != &valid[0] {
@@ -227,7 +214,6 @@ func (c *chunkedReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Split-invariance proof for scanSSELines and ReadSSE across all chunk sizes 1..N.
 func TestInvariantScanSSELinesSplitInvariance(t *testing.T) {
 	streams := []struct {
 		name string

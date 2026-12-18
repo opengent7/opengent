@@ -46,7 +46,6 @@ const (
 
 var ErrSSEEventTooLarge = errors.New("SSE event exceeds gateway limit")
 
-// IsEventStreamContentType 按 RFC 9110 解析 MIME 媒体类型（忽略大小写与参数），判断响应是否为 text/event-stream。
 func IsEventStreamContentType(ct string) bool {
 	if mt, _, err := mime.ParseMediaType(ct); err == nil {
 		return mt == "text/event-stream"
@@ -69,9 +68,6 @@ var (
 
 const maxSSESniffBytes = 256
 
-// HasEventStreamPrefix reports whether b begins with a valid Server-Sent Events line
-// (`:`, `data:`, `event:`, `id:`, or `retry:`) after an optional UTF-8 BOM and leading ASCII
-// whitespace. When needMore is true, b could still become a valid SSE prefix with more bytes.
 func HasEventStreamPrefix(b []byte) (matched, needMore bool) {
 	if len(b) == 0 {
 		return false, true
@@ -102,10 +98,6 @@ type errTrailReader struct{ err error }
 
 func (e errTrailReader) Read([]byte) (int, error) { return 0, e.err }
 
-// SniffEventStream determines whether an HTTP response body is Server-Sent Events.
-// When Content-Type already declares text/event-stream, body is returned untouched without reading.
-// Otherwise (for backends such as ChatGPT Codex that omit Content-Type or send a generic type),
-// it peeks up to 256 bytes incrementally and replays every read byte via the returned io.Reader.
 func SniffEventStream(ct string, body io.Reader) (io.Reader, bool, error) {
 	if IsEventStreamContentType(ct) {
 		return body, true, nil
@@ -148,7 +140,6 @@ func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)
 }
 
-// O(N) LF/CRLF/CR SSE splitter; emits trailing CR immediately and sets skipLF to absorb split CRLF.
 func scanSSELines() bufio.SplitFunc {
 	skipLF := false
 	scanned := 0
@@ -366,7 +357,7 @@ func (s *SSEWriter) Quiet() time.Duration {
 	return s.clock.Now().Sub(s.wrote)
 }
 
-// No blank line after SSE comment: openai-go v2 (Crush) parses empty-data blank lines as events and fails JSON decode.
+// external: openai-go v2 (Crush) parses a blank line after an SSE comment as an empty event and fails JSON decode.
 func (s *SSEWriter) Comment(text string) {
 	s.Begin()
 	_, _ = io.WriteString(s.w, ": "+text+"\n")

@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +27,6 @@ const (
 	maxErrorDetailLen = 1024
 )
 
-// 补充 domain.RedactLines 刻意保留或未覆盖的模式（占位符 og-ph-、ogps2.、ya29.、查询串密钥与非标准云请求头）。
 var secretScrubExtraRE = regexp.MustCompile(`(?i)(?:og-ph-[0-9a-f]{16,}|ogps2\.[A-Za-z0-9._-]{12,}|ya29\.[A-Za-z0-9._-]{16,}|sk-[a-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[0-9A-Za-z]{20,}|github_pat_[0-9A-Za-z_]{20,}|og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_-]{12,}|ogvk\.[A-Za-z0-9._-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|[?&;](?:key|api_key|access_token|client_secret|refresh_token)=[^\s&;"',}]+|(?:x-api-key|api-key|api_key|authorization|x-goog-api-key|x-amz-security-token|aws_secret_access_key|secret_access_key|client_secret|refresh_token|access_token|password)["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?[^\s"',}\[]+)`)
 
 func scrubSecretsText(text string) string {
@@ -36,8 +36,6 @@ func scrubSecretsText(text string) string {
 	return secretScrubExtraRE.ReplaceAllString(text, domain.RedactedMarker)
 }
 
-// ScrubPreview 对请求/响应正文执行凭据清洗并按字节截断，仅供 D-129 双层开启正文留存时使用。
-// 先多读一段 lookahead 缓冲区清洗凭据后再截断，避免密钥跨截断边界时残留半截明文。
 func ScrubPreview(raw []byte, maxBytes int) (string, bool) {
 	if len(raw) == 0 {
 		return "", false
@@ -66,8 +64,75 @@ func ScrubPreview(raw []byte, maxBytes int) (string, bool) {
 	return text, truncated
 }
 
-// ScrubErrorDetail 清洗潜在凭据并按字节截断，仅供 D-129 双层开启 upstream_error_echo 时使用。
 func ScrubErrorDetail(body []byte) string {
+	return ScrubErrorDetailWithSecrets(body)
+}
+
+const minExactSecretLen = 8
+
+func CredentialSecrets(values ...string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if len(v) < minExactSecretLen || seen[v] {
+			return
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	var walk func(any)
+	walk = func(n any) {
+		switch t := n.(type) {
+		case string:
+			add(t)
+		case map[string]any:
+			for k, c := range t {
+				if !nonSecretCredentialKeys[strings.ToLower(k)] {
+					walk(c)
+				}
+			}
+		case []any:
+			for _, c := range t {
+				walk(c)
+			}
+		}
+	}
+	for _, v := range values {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		add(v)
+		var parsed any
+		if (strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[")) && json.Unmarshal([]byte(v), &parsed) == nil {
+			walk(parsed)
+			continue
+		}
+		for _, part := range strings.FieldsFunc(v, func(r rune) bool { return r == ':' || r == ' ' || r == '\t' || r == '\n' }) {
+			add(part)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
+	return out
+}
+
+var nonSecretCredentialKeys = map[string]bool{
+	"type": true, "project_id": true, "client_email": true, "client_id": true, "auth_uri": true,
+	"token_uri": true, "auth_provider_x509_cert_url": true, "client_x509_cert_url": true,
+	"universe_domain": true, "region": true, "expires_at": true, "expiry": true, "token_type": true,
+}
+
+func scrubExactSecrets(text string, secrets []string) string {
+	for _, s := range secrets {
+		if s != "" {
+			text = strings.ReplaceAll(text, s, domain.RedactedMarker)
+		}
+	}
+	return text
+}
+
+func ScrubErrorDetailWithSecrets(body []byte, secrets ...string) string {
 	var text string
 	if parsed, ok := parseUpstreamError(body); ok && strings.TrimSpace(parsed.message) != "" {
 		text = strings.TrimSpace(parsed.message)
@@ -77,6 +142,7 @@ func ScrubErrorDetail(body []byte) string {
 	if text == "" {
 		return ""
 	}
+	text = scrubExactSecrets(text, secrets)
 	text = scrubSecretsText(text)
 	if len(text) > maxErrorDetailLen {
 		text = text[:maxErrorDetailLen]
@@ -89,10 +155,10 @@ func ScrubErrorDetail(body []byte) string {
 }
 
 func classifyBodyError(status int, body []byte, retryHdr string, clk clock.Clock) *modelgateway.Error {
-	return classifyBodyErrorWithEcho(status, body, retryHdr, clk, false)
+	return classifyBodyErrorWithEcho(status, body, retryHdr, clk, false, "")
 }
 
-func classifyBodyErrorWithEcho(status int, body []byte, retryHdr string, clk clock.Clock, echo bool) *modelgateway.Error {
+func classifyBodyErrorWithEcho(status int, body []byte, retryHdr string, clk clock.Clock, echo bool, credential string) *modelgateway.Error {
 	defer clear(body)
 	class, modelScoped, quotaExhausted, namedStatus := classifyError(status, body)
 	effStatus := status
@@ -104,7 +170,7 @@ func classifyBodyErrorWithEcho(status int, body []byte, retryHdr string, clk clo
 	e.QuotaExhausted = quotaExhausted
 	e.RetryAfter = retryAfter(retryHdr, clk)
 	if echo {
-		e.Detail = ScrubErrorDetail(body)
+		e.Detail = ScrubErrorDetailWithSecrets(body, CredentialSecrets(credential)...)
 	}
 	return e
 }
@@ -115,7 +181,6 @@ type decodedUpstreamError struct {
 	namedStatus int
 }
 
-// Callers must never retain, log, or return decoded error messages.
 func parseUpstreamError(body []byte) (decodedUpstreamError, bool) {
 	if !bytes.Contains(body, []byte(`"error"`)) {
 		return decodedUpstreamError{}, false
@@ -245,10 +310,8 @@ func classifyError(status int, body []byte) (class modelgateway.ErrorClass, mode
 	):
 		return modelgateway.ErrorAuth, false, false, namedStatus
 	case isConcurrentLimitMessage(msg):
-		// Concurrent request caps (403/429) are transient rate limits, never permanent quota exhaustion (Magpie bc3482a).
 		return modelgateway.ErrorRateLimited, modelScoped, false, namedStatus
 	case isHighDemandMessage(msg) && !isQuotaExhaustedMessage(msg):
-		// Vendor "high demand" refusals rest briefly as overload rather than out-of-credit (Magpie e4ccb33).
 		return modelgateway.ErrorUpstreamHTTP, modelScoped, false, namedStatus
 	case isQuotaExhaustedMessage(msg):
 		return modelgateway.ErrorRateLimited, modelScoped, true, namedStatus
@@ -328,7 +391,6 @@ func containsAny(s string, subs ...string) bool {
 	return false
 }
 
-// Detects error envelopes returned with HTTP 200; caller must clear(body) on non-nil error.
 func pseudo200JSONError(body []byte, retryHdr string, clk clock.Clock) *modelgateway.Error {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !bytes.Contains(trimmed, []byte(`"error"`)) {
@@ -348,7 +410,6 @@ func pseudo200JSONError(body []byte, retryHdr string, clk clock.Clock) *modelgat
 	if len(shape.Error) == 0 || bytes.Equal(shape.Error, []byte("null")) {
 		return nil
 	}
-	// If the reply also carries completion payload (e.g. partial output), treat it as a reply.
 	if hasJSONValue(shape.Choices) || hasJSONValue(shape.Content) || hasJSONValue(shape.Output) || hasJSONValue(shape.Candidates) {
 		return nil
 	}
@@ -368,7 +429,6 @@ func isInferencePath(proto wire.Protocol, method, path string) bool {
 	return translate.IsInferencePath(proto, path)
 }
 
-// Fail-open (returns false) for non-JSON or unrecognized shapes to avoid rejecting valid non-standard replies.
 func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -407,7 +467,6 @@ func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 					return false
 				}
 			default:
-				// tool_use, server_tool_use, redacted_thinking, or unknown block: non-empty
 				return false
 			}
 		}
@@ -573,7 +632,6 @@ const (
 	sseDecisionError
 )
 
-// Incremental O(N) brace tracker avoiding quadratic json.Valid rescans on fragmented first SSE events.
 type jsonObjTracker struct {
 	started   bool
 	done      bool
@@ -650,7 +708,6 @@ const (
 	sseTrailOther
 )
 
-// Incremental O(N) parser for the first SSE event supporting LF, CRLF, and standalone CR line endings.
 type ssePeekParser struct {
 	scanPos      int
 	searchPos    int
@@ -713,7 +770,6 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 				return sseDecisionError, nonNilCopy(payload)
 			}
 			if len(payload) == 0 {
-				// Empty data: carries no payload; wait for a real event (or fail over on EOF).
 				p.resetEvent()
 				return sseDecisionContinue, nil
 			}
@@ -721,7 +777,6 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 		}
 		p.eventName = ""
 	case line[0] == ':':
-		// Flush keepalive only when newline-terminated; unterminated partial comment at EOF must fail over.
 		if terminated {
 			return sseDecisionDeliver, nil
 		}
@@ -748,7 +803,6 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 			}
 		}
 	default:
-		// Bare JSON error line without data: prefix.
 		if !p.hasData {
 			t := bytes.TrimSpace(line)
 			if len(t) > 0 && t[0] == '{' && bytes.Contains(t, []byte(`"error"`)) && json.Valid(t) && isSSEErrorPayload("error", t) {
@@ -759,7 +813,6 @@ func (p *ssePeekParser) processLine(line []byte, terminated bool) (sseDecision, 
 	return sseDecisionContinue, nil
 }
 
-// Monotonic searchPos avoids O(N^2) scans; tracks trailing unterminated data: so flushed JSON delivers without '\n'.
 func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 	if p.skipLF && p.scanPos < len(buf) {
 		p.skipLF = false
@@ -790,7 +843,6 @@ func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 					nextPos = termPos + 2
 				}
 			} else {
-				// Emit CR lines immediately to avoid FirstTokenTimeout stall; skipLF absorbs split CRLF.
 				p.skipLF = true
 			}
 		}
@@ -862,14 +914,12 @@ func (p *ssePeekParser) advance(buf []byte, final bool) (sseDecision, []byte) {
 			if len(payload) > 0 && payload[0] == '{' && json.Valid(payload) {
 				return p.classifyPayload(payload)
 			}
-			// Balanced {...} failed json.Valid; do not re-validate on trailing whitespace chunks.
 			p.trailTracker.malformed = true
 		}
 	}
 	return sseDecisionContinue, nil
 }
 
-// Buffers only the first non-comment SSE event (<=maxErrorBody) so pseudo-200/empty streams fail over with Wrote=false.
 func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty bool, readErr error) {
 	var raw bytes.Buffer
 	var parser ssePeekParser
@@ -884,7 +934,6 @@ func peekSSEFirstEvent(r io.Reader) (buffered []byte, errPayload []byte, empty b
 		atEOF := errors.Is(err, io.EOF)
 		hasReadErr := err != nil && !atEOF
 
-		// Inspect bytes read alongside err first so a complete error event before a truncated gzip trailer keeps its classification/Retry-After.
 		if n > 0 || atEOF {
 			dec, errPay := parser.advance(raw.Bytes(), atEOF || hasReadErr)
 			switch dec {
@@ -952,7 +1001,7 @@ func isSSEErrorPayload(eventName string, payload []byte) bool {
 	return env.Type == "" && len(env.Error) > 0 && !bytes.Equal(env.Error, []byte("null"))
 }
 
-// Detects Anthropic 400 refusing thinking.type="enabled" on adaptive-only models (e.g. Claude 4.7).
+// external: Anthropic returns 400 rejecting thinking.type="enabled" on adaptive-only models (e.g. Claude 4.7).
 func isAdaptiveThinkingRefusal(status int, body []byte) bool {
 	if status != http.StatusBadRequest {
 		return false
@@ -1037,7 +1086,6 @@ func retryAfter(v string, clk clock.Clock) time.Duration {
 		return 0
 	}
 	if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
-		// Upstream seconds may exceed Duration's nanosecond range; do not wrap into a shorter retry.
 		if n > math.MaxInt64/int64(time.Second) {
 			return time.Duration(math.MaxInt64)
 		}
@@ -1051,7 +1099,6 @@ func retryAfter(v string, clk clock.Clock) time.Duration {
 	return 0
 }
 
-// Writes fixed protocol error messages for Wrote=false failures; never echoes upstream bodies.
 func WriteError(w http.ResponseWriter, proto wire.Protocol, err error) {
 	status := 0
 	var e *modelgateway.Error
@@ -1070,7 +1117,6 @@ func WriteError(w http.ResponseWriter, proto wire.Protocol, err error) {
 	case modelgateway.ErrorBadRequest:
 		code, msg, fallback = errs.CodeInvalidArgument, "the upstream model rejected the request", http.StatusBadRequest
 	case modelgateway.ErrorAuth:
-		// the client's own credential is not what failed: never its 401 / 403
 		code, msg, status = errs.CodeUnavailable, "the upstream model credential was rejected", http.StatusBadGateway
 	case modelgateway.ErrorRateLimited:
 		code, msg, fallback = errs.CodeRateLimited, "the upstream model is rate limited", http.StatusTooManyRequests

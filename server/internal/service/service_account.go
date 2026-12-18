@@ -259,7 +259,6 @@ func (s *SAService) Create(ctx context.Context, in SAInput) (SAView, error) {
 func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, error) {
 	var out SAView
 	err := s.manage(ctx, true, func(q *sqlc.Queries, sc tenantScope) error {
-		// Serialize with key creation so new keys either get updated here or read the committed scopes.
 		if _, err := q.LockServiceAccount(ctx, sqlc.LockServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
 			return notFoundIfNoRows(err)
 		}
@@ -319,7 +318,6 @@ func (s *SAService) Update(ctx context.Context, id string, in SAInput) (SAView, 
 	return out, err
 }
 
-// 须在同事务更新成员与服务账号后调用，与 lockIssuer 串行确保不漏吊销虚拟 Key。
 func revokeServiceAccountModelKeys(ctx context.Context, q *sqlc.Queries, sc tenantScope, id string, cur SAView, cfg normalized) (int, error) {
 	reason := ""
 	switch {

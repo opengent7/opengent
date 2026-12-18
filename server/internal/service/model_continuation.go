@@ -38,7 +38,6 @@ func continuationCallerID(c gateway.ContinuationCaller) (string, bool) {
 	return "", false
 }
 
-// 仅记录响应 ID 哈希；同一响应哈希已有绑定时不改写。
 func (s *CredentialService) RecordContinuation(ctx context.Context, c gateway.ContinuationCaller, b gateway.ContinuationBinding) error {
 	if _, ok := continuationCallerID(c); !ok || len(b.ResponseHash) != 64 || b.RouteGroupID == "" || b.RevisionID == "" ||
 		b.ProviderID == "" || b.MemberIndex < 0 || b.MemberIndex > math.MaxInt32 || b.CreatedAt.IsZero() || !b.ExpiresAt.After(b.CreatedAt) {
@@ -63,7 +62,6 @@ func (s *CredentialService) RecordContinuation(ctx context.Context, c gateway.Co
 	return nil
 }
 
-// 跨调用方（项目/成员/实例/虚拟 Key 不同）及过期的绑定均按不存在返回 ErrContinuationNotFound。
 func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.ContinuationCaller, responseHash string, now time.Time) (gateway.ContinuationBinding, error) {
 	callerID, ok := continuationCallerID(c)
 	if !ok || len(responseHash) != 64 {
@@ -90,7 +88,6 @@ func (s *CredentialService) LookupContinuation(ctx context.Context, c gateway.Co
 	}, nil
 }
 
-// 按绑定时的旧快照结合实时状态过滤，任何失效即返回 ErrContinuationRevoked（绝不回退其他成员或新版本）。
 func (s *CredentialService) ResolveContinuationRoute(ctx context.Context, caller gateway.Upstream, model string, b gateway.ContinuationBinding) (gateway.ModelRoute, error) {
 	var out gateway.ModelRoute
 	if caller.TenantID == "" || caller.ProjectID == "" || model == "" {

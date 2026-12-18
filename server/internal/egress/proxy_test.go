@@ -338,7 +338,6 @@ func TestProxyConnectUnknownClientReturns403(t *testing.T) {
 		t.Fatalf("block event: %+v", e)
 	}
 
-	// Non-HTTP garbage from an unknown client still closes cleanly without hanging.
 	badConn, err := net.Dial("tcp", env.connect)
 	if err != nil {
 		t.Fatal(err)
@@ -508,11 +507,11 @@ func wrapTLSRecords(handshake []byte, chunkSize int) []byte {
 
 func buildCustomClientHello(extensions []byte) []byte {
 	var body []byte
-	body = append(body, 0x03, 0x03)             // legacy_version TLS 1.2
-	body = append(body, make([]byte, 32)...)    // random
-	body = append(body, 0x00)                   // session_id len 0
-	body = append(body, 0x00, 0x02, 0x13, 0x01) // cipher_suites: TLS_AES_128_GCM_SHA256
-	body = append(body, 0x01, 0x00)             // compression_methods: null
+	body = append(body, 0x03, 0x03)
+	body = append(body, make([]byte, 32)...)
+	body = append(body, 0x00)
+	body = append(body, 0x00, 0x02, 0x13, 0x01)
+	body = append(body, 0x01, 0x00)
 	if extensions != nil {
 		body = binary.BigEndian.AppendUint16(body, uint16(len(extensions))) //nolint:gosec // test helper
 		body = append(body, extensions...)
@@ -540,7 +539,7 @@ func buildSNIExtension(names ...sniEntry) []byte {
 	extData = binary.BigEndian.AppendUint16(extData, uint16(len(list))) //nolint:gosec // test helper
 	extData = append(extData, list...)
 	var ext []byte
-	ext = binary.BigEndian.AppendUint16(ext, 0x0000)               // extension_type server_name
+	ext = binary.BigEndian.AppendUint16(ext, 0x0000)
 	ext = binary.BigEndian.AppendUint16(ext, uint16(len(extData))) //nolint:gosec // test helper
 	ext = append(ext, extData...)
 	return ext
@@ -551,7 +550,6 @@ func TestTLSServerNameEdgeCases(t *testing.T) {
 	hello12 := clientHello(t, "raw.githubusercontent.com")
 	noSNI := tls13ClientHello(t, "")
 
-	// Extract raw handshake bytes from single-record TLS 1.3 ClientHello to test fragmentation.
 	hs13 := hello13[5:]
 	frag32 := wrapTLSRecords(hs13, 32)
 	frag1 := wrapTLSRecords(hs13, 1)

@@ -8,8 +8,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 严禁包含沙箱/K8s/SSH 凭据（仅末 4 位）。
-
 type TargetView struct {
 	ID              string
 	Name            string

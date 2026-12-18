@@ -15,7 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// 终态请求元数据（不含正文、密钥、连接账户与上游响应 ID）；未知数值为 nil 而非 0。
 type LLMUsageRequest struct {
 	RequestID           string
 	OccurredAt          time.Time
@@ -57,8 +56,7 @@ type LLMUsageRequest struct {
 	ErrorClass          string
 	StatusCode          int32
 	AttemptCount        int64
-	// 仅记录失败切换中被替换尝试的用量；顶层 Token 与费用仅属最后一条尝试。
-	Failover *LLMFailoverUsage
+	Failover            *LLMFailoverUsage
 }
 
 type LLMFailoverUsage struct {

@@ -319,7 +319,6 @@ func TestIsMetadataAndAddressAllowedTransitionAndZone(t *testing.T) {
 }
 
 func TestCounterexampleRegressions(t *testing.T) {
-	// EG-1: IPv4-mapped IPv6 CIDR deny/allow rules match unmapped IPv4 and mapped IPv6 addresses.
 	pMapped := Policy{Rules: []Rule{
 		{CIDR: netip.MustParsePrefix("::ffff:8.8.8.8/128"), Action: ActionDeny, Ports: []uint16{443}},
 		{CIDR: netip.MustParsePrefix("::ffff:10.20.0.0/112"), Action: ActionAllow, Ports: []uint16{22}},
@@ -338,7 +337,6 @@ func TestCounterexampleRegressions(t *testing.T) {
 		t.Fatal("EG-1: ::ffff:0:0/96 deny failed to block 8.8.8.8")
 	}
 
-	// EG-3: NormalizeHost must not corrupt IPv6 literals or multi-colon hosts and must strip port before trailing dot.
 	for _, bad := range []string{"2001:db8::1", "fd00:ec2::254", "fe80::1", "example.com:80:evil", "metadata.google.internal:0"} {
 		if got := NormalizeHost(bad); got != "" {
 			t.Errorf("EG-3: NormalizeHost(%q) = %q, want empty", bad, got)
@@ -351,7 +349,6 @@ func TestCounterexampleRegressions(t *testing.T) {
 		t.Error("EG-3: IsMetadataHost(metadata.google.internal.:80) = false, want true")
 	}
 
-	// EG-5: IPv4 deny rules must block IPv6 transition encodings in both AddressAllowed and PlatformAddressAllowed.
 	pDeny := Policy{Rules: []Rule{
 		{CIDR: netip.MustParsePrefix("198.51.100.0/24"), Action: ActionDeny, Ports: []uint16{443}},
 		{Domain: "enroll.corp.test", Action: ActionAllow, Ports: []uint16{8443}, Platform: true},
@@ -375,12 +372,10 @@ func TestCounterexampleRegressions(t *testing.T) {
 		t.Error("EG-5: PlatformAddressAllowed bypassed IPv4 deny via NAT64")
 	}
 
-	// EG-6: Oracle metadata 192.0.0.192 must satisfy IsMetadata => IsPrivate.
 	if !IsPrivate(netip.MustParseAddr("192.0.0.192")) {
 		t.Error("EG-6: IsPrivate(192.0.0.192) = false, want true")
 	}
 
-	// C1: EKS Pod Identity metadata and loopback/link-local/unspecified/multicast CIDR allow blocking.
 	for _, raw := range []string{"169.254.170.23", "fd00:ec2::23"} {
 		a := netip.MustParseAddr(raw)
 		if !IsMetadata(a) || !ForbiddenAddr(a) || !IsPrivate(a) {

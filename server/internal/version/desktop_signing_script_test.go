@@ -18,7 +18,6 @@ func TestDesktopDevSigningPowerShellContract(t *testing.T) {
 	}
 	src := string(raw)
 
-	// Strip comment lines before checking forbidden cmdlets/APIs so explanatory comments do not false-positive.
 	var codeLines []string
 	for line := range strings.SplitSeq(src, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -29,8 +28,6 @@ func TestDesktopDevSigningPowerShellContract(t *testing.T) {
 	}
 	codeOnly := strings.Join(codeLines, "\n")
 
-	// 1. Guard against Set-Acl and SetOwner in non-elevated Windows OpenSSH sessions
-	// (PowerShell 5.1 Set-Acl / ObjectSecurity.SetOwner touch Owner/SACL and fail with SeSecurityPrivilege).
 	if matched, _ := regexp.MatchString(`(?i)\bSet-Acl\b`, codeOnly); matched {
 		t.Fatal("desktop-dev-signing.ps1 must not call Set-Acl (fails with SeSecurityPrivilege in non-elevated SSH); use GetAccessControl('Access') / SetAccessControl")
 	}
@@ -47,8 +44,6 @@ func TestDesktopDevSigningPowerShellContract(t *testing.T) {
 		}
 	}
 
-	// 2. Guard Python 3 discovery for node-gyp in non-interactive SSH (NuGet tools\Python*\tools\python.exe,
-	// skipping Microsoft\WindowsApps stub, and restoring PYTHON + PATH in finally).
 	for _, requiredPython := range []string{
 		"WindowsApps",
 		`tools\Python*\tools\python.exe`,
@@ -60,7 +55,6 @@ func TestDesktopDevSigningPowerShellContract(t *testing.T) {
 		}
 	}
 
-	// 3. Guard optional -CopyToDir artifact staging with byte-length verification.
 	for _, requiredStaging := range []string{
 		"[string]$CopyToDir",
 		"Artifact size mismatch after copying",
@@ -70,7 +64,6 @@ func TestDesktopDevSigningPowerShellContract(t *testing.T) {
 		}
 	}
 
-	// 4. Brace balance sanity check across non-comment lines.
 	openBraces := strings.Count(codeOnly, "{")
 	closeBraces := strings.Count(codeOnly, "}")
 	if openBraces != closeBraces || openBraces == 0 {

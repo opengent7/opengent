@@ -67,12 +67,9 @@ function writeMap(map: PrevMap) {
   const trimmed = entries.length > MAX_ENTRIES ? entries.slice(-MAX_ENTRIES) : entries;
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(trimmed)));
-  } catch {
-    // sessionStorage 不可用（隐私模式配额为 0 等）时只是丢失“上一页”记录，回到第一页。
-  }
+  } catch {}
 }
 
-/** 记下在当前列表与筛选条件下“nextToken 的上一页是 cursor”。忽略自指（例如 keepPreviousData 尚未刷新时重复点击）。 */
 export function rememberPrev(nextToken: string, cursor: string | undefined, scope?: unknown) {
   if (!nextToken || nextToken === cursor) return;
   const key = entryKey(nextToken, scope);

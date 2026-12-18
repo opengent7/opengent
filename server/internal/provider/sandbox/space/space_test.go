@@ -285,14 +285,12 @@ func TestSpaceLifecycleHostRoutingAndPause503(t *testing.T) {
 	assert.Contains(t, f.starts[0].args[1], "og_account agent 10001")
 	assert.Equal(t, "ready", rec.recs[len(rec.recs)-1].Status)
 
-	// 已发布模板直接经别名复用，不调用未实现的 GET /templates/{id}。
 	builds := len(f.buildStarts)
 	require.NoError(t, d.Ensure(ctx, tgt, ensureReq("ins_b")))
 	assert.False(t, f.templateDetailHit, "space driver must not call unsupported GET /templates/{id}")
 	assert.Len(t, f.buildStarts, builds)
 	assert.Len(t, f.starts, 2)
 
-	// 暂停遇到旧 Pod 回收 503 且短暂从列表消失时轮询等待进入 paused。
 	f.pauseBusy = true
 	require.NoError(t, d.Stop(ctx, tgt, provider.StopRequest{Instance: provider.Instance{ID: "ins_a"}}))
 	assert.Zero(t, f.hiddenLists)

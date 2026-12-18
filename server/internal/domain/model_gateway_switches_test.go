@@ -143,7 +143,6 @@ func TestModelGatewaySettings(t *testing.T) {
 }
 
 func TestMagpiePluginSpecAllowlist(t *testing.T) {
-	// Empty allowlist fails closed.
 	if MagpiePluginSpecAllowed("@opencode/antigravity", nil) {
 		t.Fatal("empty allowlist must fail closed")
 	}
@@ -165,12 +164,12 @@ func TestMagpiePluginSpecAllowlist(t *testing.T) {
 		{"@opencode/copilot@0.4.0", true},
 		{"@other/copilot", false},
 		{"magpie-foo@1.2.3", true},
-		{"magpie-foo@1.2.4", false}, // pinned version must match exactly
-		{"magpie-bar@2.0.0", true},  // unpinned package matches any version
+		{"magpie-foo@1.2.4", false},
+		{"magpie-bar@2.0.0", true},
 		{"github:yetone/magpie-plugin", true},
-		{"github:yetone/magpie-plugin#forksha1234", false}, // wildcard github:owner/* must reject #ref / fork-SHA injection
+		{"github:yetone/magpie-plugin#forksha1234", false},
 		{"github:acme/repo", true},
-		{"github:acme/repo#deadbeef", false}, // unpinned github:owner/repo must reject tenant-supplied #ref
+		{"github:acme/repo#deadbeef", false},
 		{"github:other/magpie-plugin", false},
 		{"github:acme/exact#v1", true},
 		{"github:acme/exact#v2", false},
@@ -183,8 +182,6 @@ func TestMagpiePluginSpecAllowlist(t *testing.T) {
 	if !MagpiePluginSpecAllowed("anything-valid", []string{"*"}) {
 		t.Fatal("explicit wildcard * must match valid specs")
 	}
-	// Unapproved subscription auth plugins must NEVER be matched by wildcards (* or @scope/*);
-	// only an explicit allowlist entry for the specific package/version permits them (D-142).
 	for _, spec := range []string{
 		"@magpie-community/opencode-copilot-auth",
 		"@magpie-community/opencode-copilot-auth@1.2.0",

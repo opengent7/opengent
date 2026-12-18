@@ -54,7 +54,6 @@ func TestOgEvalSeedCheckoutAndDigestVerification(t *testing.T) {
 	ws := t.TempDir()
 	ae := &AgentExec{Home: ws}
 
-	// 1. Checkout pinned commit SHA v1 and verify .opengent/ log directory is preserved.
 	res, err := ae.RunVerify(t.Context(), VerifyRequest{
 		RecipeID: "eval-seed-checkout",
 		Command:  []string{script, "--ref", "file://" + srcRepo + "@" + v1SHA, "--digest", v1SHA, "--dest", ws},
@@ -84,7 +83,6 @@ func TestOgEvalSeedCheckoutAndDigestVerification(t *testing.T) {
 		t.Fatalf("expected tree_sha256=sha256:... in log, got %q", string(logBytes))
 	}
 
-	// 2. Verify sha256:<tree> digest passes.
 	res2, err := ae.RunVerify(t.Context(), VerifyRequest{
 		RecipeID: "eval-seed-checkout",
 		Command:  []string{script, "--ref", "file://" + srcRepo + "@" + v1SHA, "--digest", treeDigest, "--dest", ws},
@@ -93,7 +91,6 @@ func TestOgEvalSeedCheckoutAndDigestVerification(t *testing.T) {
 		t.Fatalf("expected sha256 tree digest match to pass: res=%+v err=%v", res2, err)
 	}
 
-	// 3. Mismatched digest fails closed (exit 2) and does not overwrite workspace with v2.
 	resBad, err := ae.RunVerify(t.Context(), VerifyRequest{
 		RecipeID: "eval-seed-checkout",
 		Command:  []string{script, "--ref", "file://" + srcRepo + "@main", "--digest", "sha256:" + strings.Repeat("0", 64), "--dest", ws},
@@ -109,7 +106,6 @@ func TestOgEvalSeedCheckoutAndDigestVerification(t *testing.T) {
 		t.Fatalf("mismatched checkout must not overwrite workspace, got %q", string(stillV1))
 	}
 
-	// 4. Reject unsafe git ext:: and option injection.
 	for _, badRef := range []string{"ext::sh -c id", "-u/tmp/evil", "ftp://example.com/repo.git"} {
 		r, rerr := ae.RunVerify(t.Context(), VerifyRequest{
 			RecipeID: "eval-seed-checkout",
@@ -176,7 +172,6 @@ func TestOgEvalRunPromptTurnMetadataOnly(t *testing.T) {
 		t.Fatalf("unexpected gateway body: %s", gotBody)
 	}
 
-	// Metadata-only log must never contain prompt, reply, or bearer token.
 	logBytes, err := os.ReadFile(res.LogPath)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +182,6 @@ func TestOgEvalRunPromptTurnMetadataOnly(t *testing.T) {
 			t.Fatalf("verify log leaked %q: %s", forbidden, logText)
 		}
 	}
-	// Raw response stays inside the instance workspace at .opengent/eval/task-output.json (0600).
 	outBytes, err := os.ReadFile(filepath.Join(ws, ".opengent", "eval", "task-output.json"))
 	if err != nil || !strings.Contains(string(outBytes), sentinelReply) {
 		t.Fatalf("expected raw output inside instance workspace, got %q (err=%v)", string(outBytes), err)
@@ -228,7 +222,6 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch turns {
 		case 1:
-			// Turn 1: probe workspace tools + security boundaries (path escape, .opengent denial, scrubbed token env).
 			_, _ = w.Write([]byte(`{"id":"c1","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
 				`{"id":"tc1","type":"function","function":{"name":"list_files","arguments":"{}"}},` +
 				`{"id":"tc2","type":"function","function":{"name":"read_file","arguments":"{\"path\":\"hello.txt\"}"}},` +
@@ -241,19 +234,16 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 			sawEscapeError = strings.Contains(body, "escapes workspace boundary")
 			sawDotOGError = strings.Contains(body, ".opengent directory is forbidden") && strings.Contains(body, ".git directory is forbidden")
 			sawScrubbedEnv = !strings.Contains(body, sentinelToken)
-			// Turn 2: edit hello.txt inside workspace.
 			_, _ = w.Write([]byte(`{"id":"c2","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
 				`{"id":"tc6","type":"function","function":{"name":"edit_file","arguments":"{\"path\":\"hello.txt\",\"old_text\":\"BROKEN\",\"new_text\":\"FIXED\"}"}}` +
 				`]}}]}`))
 		case 3:
 			sawEditOK = strings.Contains(body, `\"ok\": true`) || strings.Contains(body, `\"ok\":true`)
-			// Turn 3: verify edit via run_command.
 			_, _ = w.Write([]byte(`{"id":"c3","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[` +
 				`{"id":"tc7","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"grep -q FIXED hello.txt && echo VERIFIED\"}"}}` +
 				`]}}]}`))
 		default:
 			sawCmdCheckPass = strings.Contains(body, "VERIFIED")
-			// Turn 4: finish with final answer (no tool calls).
 			_, _ = w.Write([]byte(`{"id":"c4","choices":[{"message":{"role":"assistant","content":"` + sentinelReply + `"}}]}`))
 		}
 	}))
@@ -323,7 +313,6 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 		t.Fatalf("unexpected task-output.json content: %s", string(outBytes))
 	}
 
-	// Max-turns enforcement: runaway tool loop exits 3.
 	loopSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"loop","choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"tc","type":"function","function":{"name":"list_files","arguments":"{}"}}]}}]}`))
@@ -349,7 +338,6 @@ func TestOgEvalRunCodingAgentLoopMultiTurnAndSecurity(t *testing.T) {
 		t.Fatalf("expected exit 3 on max_turns_exceeded, got %d; log=%s", resCap.ExitCode, string(logCap))
 	}
 
-	// Non-loopback gateway URL must be rejected before making any network call.
 	resRemote, err := ae.RunVerifyWithEnv(t.Context(), VerifyRequest{
 		RecipeID: "eval-task-agent",
 		Command: []string{
@@ -509,9 +497,6 @@ func TestAllowedVerifyEnvEntryAgentHome(t *testing.T) {
 	}
 }
 
-// 回归验证 INJ-02：
-// 1. coding_agent_loop 的 run_command 不再调用 /bin/sh -c，拒绝 shell 注入、非白名单命令、/proc/$PPID 与越界路径/符号链接；
-// 2. og-eval-run 在 exec python3 前清空 envp 凭据并读取后立即关闭 fd 3，子进程无法从 env、/proc/$PPID/environ 或 fd 3 读到令牌。
 func TestEvalRunScrubsGatewayCredentialsFromParentEnvAndFD3(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available in test environment")

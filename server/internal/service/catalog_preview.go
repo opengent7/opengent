@@ -40,7 +40,6 @@ type AgentVersionResolutionPreview struct {
 	Tenants         []AgentTenantResolutionPreview
 }
 
-// PreviewAgentVersionResolution 为超级管理员只读预览指定 Agent 在默认通道与各活跃租户上的版本解析结果（D-146 §8）。
 func (s *CatalogService) PreviewAgentVersionResolution(ctx context.Context, ref string, rangeOverride *string, channelFilter string) (AgentVersionResolutionPreview, error) {
 	if err := requireCatalogAdmin(ctx); err != nil {
 		return AgentVersionResolutionPreview{}, err

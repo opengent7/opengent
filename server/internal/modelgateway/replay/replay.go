@@ -20,15 +20,12 @@ import (
 
 const PluginKey = "replay"
 
-// SessionKey uniquely identifies a persistent replay counter row across T3 and Gateway restarts (D-144).
 type SessionKey struct {
 	TenantID          string
 	VerificationRunID string
 	InstanceCertID    string
 }
 
-// SessionContext carries the server-resolved replay binding attached by the Gateway from
-// the mTLS instance certificate and ephemeral lease (never from client headers).
 type SessionContext struct {
 	Key           SessionKey
 	FixtureDigest string
@@ -45,7 +42,6 @@ func SessionContextFrom(ctx context.Context) (SessionContext, bool) {
 	return sc, ok
 }
 
-// SessionState holds STRICTLY metadata counters (zero prompts, zero responses).
 type SessionState struct {
 	Key                SessionKey `json:"-"`
 	FixtureDigest      string     `json:"fixture_digest"`
@@ -59,29 +55,20 @@ type SessionState struct {
 	LastRequestDigest  string     `json:"last_request_digest"`
 }
 
-// Step describes a single deterministic scripted model interaction inside a synthetic Fixture.
 type Step struct {
-	Seq int `json:"seq"`
-	// Method defaults to POST when empty.
-	Method string `json:"method,omitempty"`
-	// Path is the relative inference endpoint path (e.g. "v1/chat/completions", "v1/messages").
-	Path string `json:"path"`
-	// ExpectedRequestDigest pins the canonical SHA-256 digest of (protocol, method, path, normalized_body).
-	// When empty, CanonicalStepDigest matching uses ExpectedBodyContains / ExpectedToolArgsDigest if set.
-	ExpectedRequestDigest string `json:"expected_request_digest,omitempty"`
-	// ExpectedToolArgsDigest optionally pins tool-call argument payload digests.
-	ExpectedToolArgsDigest string `json:"expected_tool_args_digest,omitempty"`
-	// StatusCode defaults to 200 when zero.
-	StatusCode   int         `json:"status_code,omitempty"`
-	ContentType  string      `json:"content_type,omitempty"`
-	ResponseBody string      `json:"response_body,omitempty"`
-	SSEChunks    []string    `json:"sse_chunks,omitempty"`
-	Usage        meter.Usage `json:"usage"`
-	// RestartT3After marks an explicit scripted T3 restart checkpoint after this step (D-144).
-	RestartT3After bool `json:"restart_t3_after,omitempty"`
+	Seq                    int         `json:"seq"`
+	Method                 string      `json:"method,omitempty"`
+	Path                   string      `json:"path"`
+	ExpectedRequestDigest  string      `json:"expected_request_digest,omitempty"`
+	ExpectedToolArgsDigest string      `json:"expected_tool_args_digest,omitempty"`
+	StatusCode             int         `json:"status_code,omitempty"`
+	ContentType            string      `json:"content_type,omitempty"`
+	ResponseBody           string      `json:"response_body,omitempty"`
+	SSEChunks              []string    `json:"sse_chunks,omitempty"`
+	Usage                  meter.Usage `json:"usage"`
+	RestartT3After         bool        `json:"restart_t3_after,omitempty"`
 }
 
-// Fixture is an authored, synthetic, digest-pinned deterministic replay script for Gate B.
 type Fixture struct {
 	FixtureVersion     string        `json:"fixture_version"`
 	FixtureID          string        `json:"fixture_id"`
@@ -90,7 +77,6 @@ type Fixture struct {
 	Steps              []Step        `json:"steps"`
 }
 
-// Digest returns the canonical SHA-256 digest ("sha256:<hex>") pinning this fixture.
 func (f Fixture) Digest() (string, error) {
 	raw, err := json.Marshal(f)
 	if err != nil {
@@ -104,8 +90,6 @@ func (f Fixture) Digest() (string, error) {
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
 }
 
-// CanonicalRequestDigest computes a stable SHA-256 digest over protocol, HTTP method,
-// normalized path, and canonical JSON body (so JSON object key order never causes flake).
 func CanonicalRequestDigest(proto wire.Protocol, method, path string, body []byte) string {
 	normBody := bytes.TrimSpace(body)
 	if len(normBody) > 0 {
@@ -140,7 +124,6 @@ func canonicalJSON(raw []byte) ([]byte, error) {
 	return bytes.TrimRight(buf.Bytes(), "\n"), nil
 }
 
-// MatchOutcome captures the atomic state transition executed by SessionStore.
 type MatchOutcome struct {
 	Matched   bool
 	Duplicate bool
@@ -148,7 +131,6 @@ type MatchOutcome struct {
 	State     SessionState
 }
 
-// SessionStore persists metadata-only replay counters across T3 and Gateway restarts.
 type SessionStore interface {
 	EnsureSession(ctx context.Context, key SessionKey, fixtureDigest string, expectedSteps int) (SessionState, error)
 	GetSession(ctx context.Context, key SessionKey) (SessionState, error)
@@ -157,8 +139,6 @@ type SessionStore interface {
 	RecordFallbackAttempt(ctx context.Context, key SessionKey) (SessionState, error)
 }
 
-// MemorySessionStore is a concurrency-safe in-memory SessionStore suitable for unit tests
-// and simulating Gateway restarts (sharing the store across freshly instantiated Plugins).
 type MemorySessionStore struct {
 	mu       sync.Mutex
 	sessions map[SessionKey]SessionState
@@ -215,13 +195,11 @@ func (m *MemorySessionStore) MatchAndAdvance(_ context.Context, key SessionKey, 
 		m.sessions[key] = st
 		return MatchOutcome{Matched: false, State: st}, nil
 	}
-	// Exact retry of the most recently consumed step counts as a safe duplicate.
 	if st.LastSeq >= 0 && st.LastSeq < len(fixture.Steps) && st.LastRequestDigest == reqDigest {
 		st.DuplicateHits++
 		m.sessions[key] = st
 		return MatchOutcome{Matched: true, Duplicate: true, StepIndex: st.LastSeq, State: st}, nil
 	}
-	// Advance to the next step if method/path/digest match strictly.
 	if st.ConsumedSteps < len(fixture.Steps) {
 		step := fixture.Steps[st.ConsumedSteps]
 		if stepMatches(step, method, path, reqDigest) {
@@ -281,8 +259,6 @@ func stepMatches(step Step, method, path, reqDigest string) bool {
 	return true
 }
 
-// ValidateCompletion enforces D-144 Gate B replay pass criteria:
-// full fixture consumption, zero unmatched hits, zero fallback attempts, and observed T3 restarts >= required.
 func ValidateCompletion(st SessionState, f Fixture) error {
 	wantDigest, err := f.Digest()
 	if err != nil {
@@ -312,7 +288,6 @@ type Options struct {
 	Fixtures []Fixture
 }
 
-// Plugin implements modelgateway.Plugin for deterministic, zero-network, zero-credential Gate B Replay (D-144 R7).
 type Plugin struct {
 	clk      clock.Clock
 	sessions SessionStore
@@ -342,7 +317,6 @@ func New(opt Options) *Plugin {
 	return p
 }
 
-// RegisterFixture pins an authored synthetic fixture by its canonical SHA-256 digest.
 func (p *Plugin) RegisterFixture(f Fixture) error {
 	digest, err := f.Digest()
 	if err != nil {
@@ -371,7 +345,7 @@ func (*Plugin) Manifest() modelgateway.Manifest {
 		ContractVersion:         modelgateway.ContractVersion,
 		ConnectionMode:          modelgateway.ConnectionBundled,
 		Capabilities:            []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth},
-		CredentialPurposes:      []string{}, // Zero upstream credentials by construction (D-144).
+		CredentialPurposes:      []string{},
 		SupportedProtocols:      []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini},
 		BackendCompatibilityRef: "compatibility/replay.json",
 	}
@@ -389,7 +363,6 @@ func (p *Plugin) Health(_ context.Context, _ modelgateway.Upstream) (modelgatewa
 }
 
 func (p *Plugin) Call(ctx context.Context, req modelgateway.CallRequest, w http.ResponseWriter) (modelgateway.CallResult, error) {
-	// Hard invariant: replay NEVER carries upstream credentials and NEVER makes network calls.
 	if req.Upstream.Credential.Value != "" {
 		writeReplayError(w, "replay route must not hold upstream credentials")
 		return modelgateway.CallResult{StatusCode: http.StatusBadGateway, Wrote: true},

@@ -36,7 +36,7 @@ type ConnectionTestClient struct {
 	base            string
 	http            *http.Client
 	noKeepAliveHTTP *http.Client
-	instancePeers   sync.Map // gatewayInstanceID -> resolved host:port
+	instancePeers   sync.Map
 	peerCount       atomic.Int32
 	lookupIPAddr    func(ctx context.Context, host string) ([]net.IPAddr, error)
 	resolvePeersFn  func(ctx context.Context) []string
@@ -207,8 +207,6 @@ func (c *ConnectionTestClient) InspectProviderPlugin(ctx context.Context, req Pr
 	return out, nil
 }
 
-// EvictProviderPlugin fans out plugin process termination and floating slot cleanup to all
-// resolved Gateway replicas (best-effort; falls back to the primary base URL if DNS returns none).
 func (c *ConnectionTestClient) EvictProviderPlugin(ctx context.Context, req ProviderPluginEvictRequest) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -321,7 +319,6 @@ func (c *ConnectionTestClient) FinishProviderPluginOAuth(ctx context.Context, re
 
 	tried := map[string]bool{}
 	var lastErr error
-	// 1. Try cached peer IP for this gateway instance first (O(1) single-hop fast path).
 	if rawPeer, ok := c.instancePeers.Load(req.ExpectedGatewayInstanceID); ok {
 		if peerAddr, ok := rawPeer.(string); ok && peerAddr != "" {
 			tried[peerAddr] = true
@@ -334,7 +331,6 @@ func (c *ConnectionTestClient) FinishProviderPluginOAuth(ctx context.Context, re
 		}
 	}
 
-	// 2. Resolve all DNS A/AAAA peers for headless multi-replica Services and fan out on 409/error.
 	peers := c.resolvePeerAddrs(ctx)
 	for _, peerAddr := range peers {
 		if tried[peerAddr] {
@@ -349,7 +345,6 @@ func (c *ConnectionTestClient) FinishProviderPluginOAuth(ctx context.Context, re
 		lastErr = err
 	}
 
-	// 3. Single-VIP fallback (e.g. Kubernetes ClusterIP): retry fresh TCP connections without keep-alive.
 	if len(peers) <= 1 && (lastErr == nil || errors.Is(lastErr, ErrGatewayInstanceConflict)) {
 		client := c.noKeepAliveHTTP
 		if client == nil {

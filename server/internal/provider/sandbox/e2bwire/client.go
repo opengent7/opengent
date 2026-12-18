@@ -25,14 +25,11 @@ const (
 	EnvdPort     = 49983
 	MetaInstance = "opengent.instance"
 	CallTimeout  = 60 * time.Second
-	// MissingPolls 为暂离列表时的最大轮询次数（如 pause 过渡期）。
 	MissingPolls = 30
 )
 
-// 数据只在沙箱内：非 AllowCreateData 时列表未查到绝不新建空沙箱，防丢数据或双沙箱。
 var ErrSandboxMissing = errors.New("sandbox does not exist and creating an empty replacement is not allowed")
 
-// 已发 /pause 后观测到更新 startedAt：绝不用 ErrStaleStop/ErrStopNotDispatched，保留已派发语义。
 var ErrPauseSupersededRun = errors.New("pause observed on a newer sandbox run generation")
 
 type APIError struct {
@@ -83,7 +80,6 @@ type TemplateBuild struct {
 	} `json:"reason"`
 }
 
-// Client 封装 E2B 控制面 REST 与 envd 通用底层调用；各驱动按自身协议组合，不做跨平台方言探测。
 type Client struct {
 	Prefix           string
 	HTTP             *http.Client
@@ -186,7 +182,7 @@ func (c *Client) Check(ctx context.Context, t sandbox.Target) provider.SandboxCh
 }
 
 func (c *Client) Find(ctx context.Context, t sandbox.Target, instanceID string) (*Listed, error) {
-	q := url.Values{"metadata": {url.QueryEscape(MetaInstance) + "=" + url.QueryEscape(instanceID)}, "state": {"running,paused"}} // 非 explode 的数组参数
+	q := url.Values{"metadata": {url.QueryEscape(MetaInstance) + "=" + url.QueryEscape(instanceID)}, "state": {"running,paused"}}
 	var items []Listed
 	if err := c.Do(ctx, t, http.MethodGet, "/v2/sandboxes?"+q.Encode(), nil, &items); err != nil {
 		return nil, err
@@ -299,8 +295,6 @@ func (c *Client) SessionDeadline(ctx context.Context, t sandbox.Target, inst pro
 	return s.StartedAt.Add(limit).UTC(), true, nil
 }
 
-// 首次列表为空时按 MissingPolls 复查，仅 AllowAbsent=true 才按已停返 nil（重启路径返 ErrSandboxMissing）；
-// 仅未发 /pause 或确定性 4xx 拒绝时标 ErrStopNotDispatched，已发 /pause 后的等待错误保持不确定语义。
 func (c *Client) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest, gate *sandbox.AttemptGate, tolerateUnavailable bool) error {
 	key := ""
 	if r.AttemptID != "" {
@@ -391,7 +385,6 @@ func (c *Client) WaitStateSince(ctx context.Context, t sandbox.Target, instanceI
 		if s == nil {
 			missing--
 		} else if want == "paused" && !stopStartedAt.IsZero() && s.StartedAt.After(stopStartedAt) {
-			// startedAt 已晚于目标轮次（无论 running/paused）绝不返 nil 伪报停机，交由 ErrPauseSupersededRun 保留已派发语义。
 			return fmt.Errorf("%s: %w (%s: state=%s run=%s)", c.prefix(), ErrPauseSupersededRun, instanceID, s.State, SandboxRunID(s))
 		} else if s.State == want {
 			return nil
@@ -407,7 +400,7 @@ func (c *Client) WaitStateSince(ctx context.Context, t sandbox.Target, instanceI
 func TemplateName(image string, res provider.Resources) (name string, cpus, memMB int64) {
 	cpus = max((res.CPUMillis+999)/1000, 1)
 	memMB = max(res.MemoryBytes>>20, 512)
-	memMB += memMB % 2 // 平台要求偶数
+	memMB += memMB % 2
 	sum := sha256.Sum256([]byte(image))
 	return fmt.Sprintf("opengent-%s-c%d-m%d", hex.EncodeToString(sum[:6]), cpus, memMB), cpus, memMB
 }
@@ -446,7 +439,6 @@ func (c *Client) Record(ctx context.Context, t sandbox.Target, rec sandbox.Templ
 }
 
 func (c *Client) RecordFailure(ctx context.Context, t sandbox.Target, rec sandbox.Template, err error, secrets ...string) error {
-	// 此记录先于 Router 的错误脱敏写入数据库，必须在这里清除平台回显的凭据。
 	err = sandbox.RedactError(err, append([]string{t.APIKey}, secrets...)...)
 	rec.Status, rec.Error = "failed", err.Error()
 	c.Record(ctx, t, rec)

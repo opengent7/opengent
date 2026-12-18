@@ -157,7 +157,6 @@ it("keeps session cap and relay options in SandboxAdvancedFields and explains de
   const { rerender } = render(
     <SandboxAdvancedFields value={e2b} relayAvailable={false} onChange={() => {}} />,
   );
-  // 未配置公网中继时不展示平台入口选择器
   expect(screen.queryByText(i18n.t("machines:sandbox.platformEntry"))).toBeNull();
   const sessionCapInput = screen.getByLabelText(i18n.t("machines:sandbox.options.session_cap"));
   expect(sessionCapInput).toBeVisible();
@@ -200,7 +199,6 @@ it("prefills E2B Cloud defaults and renders a single-line editable compliance ac
   await user.click(
     screen.getByRole("button", { name: i18n.t("machines:sandbox.platformChoices.e2b_saas") }),
   );
-  // 首屏无需再填 API 地址，直接输入 API Key + 勾选单行合规确认
   expect(screen.queryByLabelText(i18n.t("machines:sandbox.endpoint"))).toBeNull();
   expect(screen.getByLabelText(i18n.t("machines:sandbox.apiKey"))).toBeVisible();
   const ack = screen.getByRole("checkbox");
@@ -213,7 +211,6 @@ it("prefills E2B Cloud defaults and renders a single-line editable compliance ac
   await user.click(ack);
   expect(ack).toBeChecked();
 
-  // 点击“修改”并修改地域后应自动取消勾选，要求重新确认
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.saasAckEdit") }));
   const region = screen.getByLabelText(/数据驻留地域|Data residency region/);
   await user.clear(region);
@@ -265,7 +262,6 @@ it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B 
   }
   render(<Harness />);
 
-  // CubeSandbox 单入口默认隐藏重复的流量地址输入框并自动同步提交同一地址
   await user.click(
     screen.getByRole("button", {
       name: i18n.t("machines:sandbox.platformChoices.cubesandbox_self_hosted"),
@@ -276,13 +272,11 @@ it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B 
   expect(screen.getByText(i18n.t("machines:sandbox.sandboxUrlSameAsApi"))).toBeVisible();
   expect(screen.queryByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toBeNull();
 
-  // 点击“修改”后可展开独立流量地址
   await user.click(screen.getByRole("button", { name: i18n.t("machines:sandbox.sandboxUrlEdit") }));
   expect(screen.getByLabelText(i18n.t("machines:sandbox.sandboxUrl"))).toHaveValue(
     "http://10.0.0.5:80",
   );
 
-  // E2B 自托管输入 :3000 自动建议 :3002
   await user.click(
     screen.getByRole("button", {
       name: i18n.t("machines:sandbox.platformChoices.e2b_self_hosted"),
@@ -296,7 +290,6 @@ it("auto-syncs CubeSandbox simple-origin traffic URL and suggests ports for E2B 
     "http://10.0.0.5:3002",
   );
 
-  // Perplexity SPACE 输入 :8080 自动建议 :8090 并展示前置说明
   await user.click(
     screen.getByRole("button", {
       name: i18n.t("machines:sandbox.platformChoices.space_self_hosted"),
@@ -351,7 +344,6 @@ it("fills Daytona defaults and prompts inline for unknown data residency region"
     endpoint: "https://app.daytona.io/api",
     dataProcessor: "Daytona Platforms Inc.",
   });
-  // Daytona 没有默认驻留地域，主表单应就地展示数据驻留地域输入框，输入多字符期间不得卸载，确认框在填完后启用
   expect(screen.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
   const residency = screen.getByLabelText(/数据驻留地域|Data residency region/);
   await user.type(residency, "us-east-1");
@@ -361,7 +353,6 @@ it("fills Daytona defaults and prompts inline for unknown data residency region"
   expect(sandboxBody(latest).region).toBe("us-east-1");
   expect(screen.getByRole("checkbox")).not.toHaveAttribute("aria-disabled", "true");
 
-  // 高级选项中保留 Daytona 平台执行区域与要求说明
   const execRegion = screen.getByLabelText(i18n.t("machines:sandbox.options.region"));
   const field = execRegion.closest('[data-slot="field"]') as HTMLElement;
   await user.click(within(field).getByRole("button", { name: i18n.t("common:actions.helpTip") }));

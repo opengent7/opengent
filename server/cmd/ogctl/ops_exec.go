@@ -467,7 +467,6 @@ func executeCall(c *client, ac authContext, op opSpec, opts callOptions, stdin i
 		return executePaginated(c, ac, prep, opts, stdout)
 	}
 
-	// 非 JSON 响应直写 --out，避开 client.do 的 4MB JSON 缓冲上限。
 	if op.ResponseContentType != "" && op.ResponseContentType != "application/json" {
 		if opts.OutFile != "" {
 			return executeDownload(c, ac, prep, opts, stdout)

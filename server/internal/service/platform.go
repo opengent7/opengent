@@ -394,7 +394,6 @@ func (s *PlatformService) EnterTenantView(ctx context.Context) error {
 	return nil
 }
 
-// 须与 SQL 中的 ESCAPE '\\' 匹配。
 func likeEscape(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.TrimSpace(s))
 }

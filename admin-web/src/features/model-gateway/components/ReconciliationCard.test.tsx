@@ -14,7 +14,6 @@ import type {
 import { ReconciliationCard } from "~/features/model-gateway/components/ReconciliationCard";
 
 beforeEach(() => {
-  // only Date: react-query's timers stay real
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-25T08:00:00Z"));
 });

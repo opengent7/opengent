@@ -52,7 +52,6 @@ test("rebuild keeps the conversation and workspace (M2 E2)", async ({ client, re
       `[ "$(${refCount})" -ge 2 ] && [ "$(${sessionFiles})" -ge 1 ] && ${refCount} > .og-rebuild-refs && ${sessionFiles} > .og-rebuild-sessions`,
     marker("CHECKPOINTSEEN"),
   );
-  // Drawer state persists per thread; close it so the reopened helper toggle opens rather than closes it.
   await page.getByRole("button", { name: "Toggle terminal drawer" }).click();
   await closeClientPage(page);
 

@@ -28,7 +28,6 @@ import users from "../locales/en-US/users.json";
 import visibilitySwitches from "../locales/en-US/visibilitySwitches.json";
 import type { LocaleMessages } from "./namespaces";
 
-/** Single-chunk English bundle containing all namespaces so route changes never flash raw i18n keys. */
 const enUSMessages: LocaleMessages = {
   agentEval,
   agents,

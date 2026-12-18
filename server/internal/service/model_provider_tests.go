@@ -115,7 +115,6 @@ func (s *ModelProviderService) SweepModelProviderTests(ctx context.Context, now 
 		case errors.Is(err, gateway.ErrModelProviderNotFound):
 			continue
 		case err != nil:
-			// Gateway 不可达不代表供应商不可用：不写结果，下一个周期再试。
 			s.log().WarnContext(ctx, "model provider auto test: gateway unavailable", "tenant_id", d.TenantID, "provider_id", d.ID, "error", err)
 			return nil
 		}

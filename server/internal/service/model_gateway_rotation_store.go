@@ -88,7 +88,6 @@ func (s *CredentialService) UpdateManagedRef(ctx context.Context, tenantID strin
 	})
 }
 
-// 同事务加锁校验当前密钥与版本未变（否则返回 ErrRotationConflict），再切换 newRef=active、oldRef=revoking。
 func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string, state gateway.KeyRotationState, newRef, oldRef gateway.ManagedRef, oldKey, key string) error {
 	return s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 		cur, err := q.LockModelGatewayInferenceSecret(ctx, sqlc.LockModelGatewayInferenceSecretParams{TenantID: tenantID, ID: state.SecretID})
@@ -124,7 +123,6 @@ func (s *CredentialService) StoreRotatedKey(ctx context.Context, tenantID string
 		if n == 0 {
 			return gateway.ErrRotationConflict
 		}
-		// the previous key gives way before the new one becomes the connection's only active key
 		for _, r := range []struct {
 			ref    gateway.ManagedRef
 			status string

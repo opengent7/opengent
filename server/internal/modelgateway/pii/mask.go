@@ -49,7 +49,6 @@ const (
 	hintPhone
 )
 
-// Trigger byte tables for 4-byte fast skip when outside any digit run.
 var piiTextTrigger = func() [256]uint8 {
 	var t [256]uint8
 	for c := '0'; c <= '9'; c++ {
@@ -161,8 +160,6 @@ func scanTextPIICandidates(s string) piiHintMask {
 	return hints
 }
 
-// Conservative raw JSON byte prefilter: returns false only when it is impossible for any
-// decoded JSON string to match a PII pattern (any \u escape immediately falls back to true).
 func scanRawBodyPIICandidates(b []byte) bool {
 	consecDigits := 0
 	dashDigits := 0
@@ -306,7 +303,6 @@ func replaceCardMatches(s string, sess *Session) (string, bool) {
 				matched = true
 			}
 		} else {
-			// Handle space/hyphen-separated card followed immediately by a short trailing number (e.g. CVV/expiry).
 			for i := len(m) - 1; i > 0; i-- {
 				if m[i] != ' ' && m[i] != '-' {
 					continue
@@ -350,7 +346,6 @@ func MaskText(s string, sess *Session) (string, bool) {
 		return s, false
 	}
 	changed := false
-	// Order matters: emails before secrets so secrets inside emails mask as one unit without nested tokens; then 18-digit CN ID before shorter numbers/cards.
 	if hints&hintEmail != 0 {
 		if ns, c := replaceAllMatches(s, reEmail, "EMAIL", sess, nil); c {
 			s = ns
@@ -453,7 +448,6 @@ func validCard(s string) bool {
 	if n < 13 || n > 19 || allSame {
 		return false
 	}
-	// Known major card IIN prefixes (Visa 4, Mastercard 51-55/2221-2720, Amex 34/37, Discover 6011/65, UnionPay 62).
 	first := digits[0]
 	if first != 3 && first != 4 && first != 5 && first != 6 && first != 2 {
 		return false
@@ -546,7 +540,6 @@ func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
 	return out
 }
 
-// Skips historical thinking/reasoning blocks to preserve cryptographic thinking signatures.
 func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
 	return maskRequestBody(proto, body, sess, true)
 }
@@ -772,7 +765,7 @@ func maskGeminiContent(v any, sess *Session) (any, bool) {
 		}
 		return x, changed
 	case map[string]any:
-		// Skip Gemini thought parts to preserve cryptographic thoughtSignature.
+		// external: Gemini thought parts carry cryptographic thoughtSignature and must not be modified.
 		for k, val := range x {
 			if strings.EqualFold(k, "thought") {
 				if b, ok := val.(bool); ok && b {
@@ -826,7 +819,6 @@ func maskGeminiContent(v any, sess *Session) (any, bool) {
 	return v, false
 }
 
-// 须全部 EqualFold("type") 键均属于 skipTypes 才跳过，防止混入 "type":"text"+"TYPE":"thinking" 利用 map 随机序绕过脱敏。
 func isExclusivelyFoldedType(m map[string]any, skipTypes ...string) bool {
 	found := false
 	for k, v := range m {

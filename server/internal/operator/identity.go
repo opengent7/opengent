@@ -51,7 +51,6 @@ type SecretStore struct {
 	cert *tls.Certificate
 }
 
-// c 必须为非缓存直连 client（GetAPIReader 不可写，缓存 client 读 Secret 可能滞后）。
 func NewSecretStore(c client.Client, namespace, name string) *SecretStore {
 	return &SecretStore{c: c, namespace: namespace, name: name}
 }
@@ -88,7 +87,6 @@ func (s *SecretStore) Load(ctx context.Context) (*Identity, error) {
 	}, nil
 }
 
-// Secret 已存在时报错，禁止覆盖已有身份。
 func (s *SecretStore) Save(ctx context.Context, id Identity, cert tls.Certificate) error {
 	data, err := certData(cert)
 	if err != nil {

@@ -11,7 +11,6 @@ type NodesPageProps = { tenant: string };
 export function NodesPage({ tenant }: NodesPageProps) {
   const { t } = useTranslation(["machines", "nav"]);
   const targets = useQuery(targetsQuery(tenant));
-  // 资源池机器在租户视角只读且不暴露节点，从节点页排除。
   const all = useAllNodes(
     tenant,
     targets.data?.items.filter((x) => !isReadOnlyPool(x, tenant)),

@@ -1,7 +1,7 @@
 # 平台与租户可配置开关与两级隐私契约（D-129 / D-134 / D-142）
 
 > 状态：有效
-> 最后核对：2026-12-13（基线提交 cf655513；同步 D-144 社区订阅插件双层委托与 Eval 三层独立正文采集开关 `eval_body_capture`）
+> 最后核对：2026-12-18（基线提交 211d970d；修正正文读取接口路径）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/telemetry/`、`server/internal/modelgateway/`、`server/internal/oginit/`
 
 本规格定义 OpenGent 所有「默认保守、显式开启」治理开关的唯一事实表、生效逻辑（下限覆盖）、关闭后的存量清理语义以及对外数据边界。根 `README.md`、`SECURITY.md` 与其他 `docs/runtime/` 文档对隐私与能力边界的陈述均以本文件为准。
@@ -74,7 +74,7 @@
 为防止关闭开关后在 7 天 TTL 窗口内重新开启导致历史敏感内容「复活」，三类落库载荷开关（正文留存、PII 审计摘要、上游错误正文）执行以下一致性契约：
 
 1. **写入门控**：开关关闭后，Gateway / Server 立即停止向 `llm_request_payloads` 写入对应字段。
-2. **读取门控**：访问 `GET /api/v1/tenants/{tenant_id}/usage/requests/{request_id}/payload` 时，实时评估当前平台与租户双层开关；若全关返回 `404 NOT_FOUND`，单类关闭则返回空字段。
+2. **读取门控**：访问 `GET /api/v1/usage/llm/requests/{request_id}/payload`（租户经 `X-OpenGent-Tenant` 请求头） 时，实时评估当前平台与租户双层开关；若全关返回 `404 NOT_FOUND`，单类关闭则返回空字段。
 3. **关闭即物理清除（同一事务）**：
    - 租户关闭 `model_gateway_body_capture`、`model_gateway_pii_audit_records` 或 `model_gateway_upstream_error_echo` 时，在更新 `tenants.security_policy` 的**同一数据库事务**中，清空该租户 `llm_request_payloads` 对应列（`request_body` / `response_body`、`pii_records`、`upstream_error_detail`），并物理删除所有字段均已清空的行；清除行数（`cleared_payload_rows` / `purged_payload_rows`）写入审计事件。
    - 平台关闭 `allow_body_capture`、`allow_pii_audit_records` 或 `allow_upstream_error_echo` 时，在更新 `platform_settings.model_gateway` 的**同一数据库事务**中，执行跨全部租户的对应列清空与空行物理删除，并在平台审计事件中记录清除行数；关闭 `allow_body_capture` 同时在同事务物理清除全平台 `eval_trial_payloads`（含 LLM-as-judge 评语）并递增平台 epoch 阻断迟到写入。

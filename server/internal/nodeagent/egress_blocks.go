@@ -23,16 +23,14 @@ type EgressLogSource interface {
 type blockLine = egress.BlockLine
 
 type BlockCollector struct {
-	Source   EgressLogSource
-	Firewall *HostFirewall
-	Send     func(ctx context.Context, msg *tunnelv1.AgentMessage) error
-	Interval time.Duration
-	Logger   *slog.Logger
-	// 返回错误时下轮健康检查重试隔离。
+	Source              EgressLogSource
+	Firewall            *HostFirewall
+	Send                func(ctx context.Context, msg *tunnelv1.AgentMessage) error
+	Interval            time.Duration
+	Logger              *slog.Logger
 	OnFirewallFailure   func(ctx context.Context, cause error) error
 	OnFirewallRecovered func(ctx context.Context)
-	// 发送失败的状态按序保留并在下次检查重试。
-	OnFirewallHealth func(ctx context.Context, health FirewallHealth) error
+	OnFirewallHealth    func(ctx context.Context, health FirewallHealth) error
 
 	batchOnce sync.Once
 	batch     *egress.BlockBatcher
@@ -45,7 +43,6 @@ type BlockCollector struct {
 	sequence  int64
 }
 
-// IncidentID 在同一次故障及恢复期间保持不变，供控制面去重告警。
 type FirewallHealth struct {
 	Healthy            bool
 	IncidentID         string
@@ -141,7 +138,6 @@ func newFirewallIncidentID() string {
 	return fmt.Sprintf("local-%d", time.Now().UTC().UnixNano())
 }
 
-// Send 在 Run 前设置，故延迟创建。
 func (c *BlockCollector) batcher() *egress.BlockBatcher {
 	c.batchOnce.Do(func() {
 		c.batch = &egress.BlockBatcher{
@@ -217,7 +213,6 @@ func (c *BlockCollector) Run(ctx context.Context) {
 			sc.Buffer(make([]byte, 64<<10), 1<<20)
 			for sc.Scan() {
 				var l blockLine
-				// 重连时日志按秒从 since 开始，跳过已经处理过的行。
 				if json.Unmarshal(sc.Bytes(), &l) != nil || !l.Time.After(since) {
 					continue
 				}

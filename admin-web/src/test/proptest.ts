@@ -1,16 +1,7 @@
-/**
- * Lightweight, zero-dependency deterministic property-based testing harness with
- * seeded PRNG (Mulberry32), shrinking, and model-based command-sequence execution.
- */
-
 export interface Random {
-  /** Uniform float in [0, 1). */
   next(): number;
-  /** Uniform integer in [min, max] inclusive. */
   int(min: number, max: number): number;
-  /** Uniform boolean with probability `pTrue` (default 0.5). */
   bool(pTrue?: number): boolean;
-  /** Pick uniformly from a non-empty array. */
   pick<T>(items: readonly T[]): T;
 }
 
@@ -70,7 +61,6 @@ function* shrinkArray<T>(
 ): Iterable<T[]> {
   if (items.length > minLength) {
     if (minLength === 0) yield [];
-    // Binary-chop chunks first for fast shrinking of large failing sequences.
     let chunk = Math.floor(items.length / 2);
     while (chunk >= 1) {
       for (let i = 0; i < items.length; i += chunk) {

@@ -29,7 +29,6 @@ type Claims struct {
 	Access []domain.RegistryAccess `json:"access"`
 }
 
-// 令牌独立于平台内部 CA（仓库仅信任 rootcertbundle），节点/实例 CA 证书无法伪造仓库令牌。
 type Signer struct {
 	key     crypto.Signer
 	method  jwt.SigningMethod
@@ -82,7 +81,6 @@ func NewSigner(keyPEM, certPEM []byte, issuer, service string, clk clock.Clock) 
 
 func (s *Signer) Service() string { return s.service }
 
-// access 为空时签发无权限令牌（仓库返回 denied）。
 func (s *Signer) Issue(subject string, access []domain.RegistryAccess, ttl time.Duration) (string, time.Time, error) {
 	if ttl <= 0 {
 		return "", time.Time{}, errors.New("registry token ttl must be positive")
@@ -174,7 +172,6 @@ func GenerateKeyPair(commonName string, validity time.Duration, now time.Time) (
 	return pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
 }
 
-// 仅两文件均不存在且 generate=true 时生成；仅缺其一时报错，防静默替换仓库已信任的证书。
 func LoadKeyPair(keyFile, certFile string, generate bool, now time.Time) (keyPEM, certPEM []byte, err error) {
 	keyPEM, kerr := os.ReadFile(keyFile)   //nolint:gosec // 部署配置给出的路径
 	certPEM, cerr := os.ReadFile(certFile) //nolint:gosec // 部署配置给出的路径

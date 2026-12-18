@@ -252,7 +252,7 @@ func TestSnapshotUploadAndRestoreSyncEgressBeforeAgentCall(t *testing.T) {
 
 	cases := []struct {
 		name      string
-		action    string // "upload" or "restore"
+		action    string
 		format    int
 		tunneled  bool
 		syncErr   error

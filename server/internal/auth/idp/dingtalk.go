@@ -7,7 +7,7 @@ import (
 	"net/url"
 )
 
-// 钉钉不支持 PKCE，且应用须开通通讯录与邮箱读权限才会返回邮箱。
+// external: DingTalk OAuth does not support PKCE and returns email only when contact/email read scopes are enabled.
 type dingtalk struct {
 	cfg Config
 	c   httpClient

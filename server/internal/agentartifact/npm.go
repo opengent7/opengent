@@ -25,10 +25,9 @@ import (
 )
 
 type NPMBuilder struct {
-	Registry    string
-	HTTP        *http.Client
-	MaxPackages int
-	// 非空时限制 tarball（含重定向）仅允许所列主机或 Registry 主机（带端口时精确匹配）。
+	Registry     string
+	HTTP         *http.Client
+	MaxPackages  int
 	TarballHosts []string
 }
 
@@ -128,7 +127,6 @@ type resolvedPackage struct {
 	meta npmVersion
 }
 
-// 固定 mtime 以保证确定性打包（同输入得同 SHA-256）。
 var fixedTime = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 
 const maxMetadataBytes = 64 << 20
@@ -152,7 +150,6 @@ func (b *NPMBuilder) registryURL(name string, suffix ...string) (string, error) 
 	return base.Scheme + "://" + base.Host + p, nil
 }
 
-// 保留错误链但隐藏可能含签名参数的下载 URL。
 type npmRequestError struct{ cause error }
 
 func (e *npmRequestError) Error() string { return "npm request failed" }
@@ -204,7 +201,6 @@ func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion
 		return meta, nil
 	}
 	if strings.ContainsAny(spec, ":/") {
-		// 不支持的 git/HTTP 依赖可能内嵌认证信息，不能回显原始 spec。
 		return meta, fmt.Errorf("unsupported dependency spec for %s (only registry versions are supported)", name)
 	}
 	u, err := b.registryURL(name)
@@ -257,7 +253,7 @@ func platformParts(platform string) (string, string) {
 	return osName, cpu
 }
 
-// 按 npm os/cpu/libc 规则匹配："!x" 为排除，仅含排除项时其余皆允许。
+// external: npm package.json os/cpu/libc fields use "!x" exclusions; exclusion-only lists allow all other values.
 func listAllows(list []string, want string) bool {
 	if len(list) == 0 {
 		return true
@@ -278,7 +274,6 @@ func listAllows(list []string, want string) bool {
 	return !positive
 }
 
-// Runtime 镜像为 glibc Debian。
 func matchesPlatform(m npmVersion, platform string) bool {
 	osName, cpu := platformParts(platform)
 	return listAllows(m.OS, osName) && listAllows(m.CPU, cpu) && listAllows(m.Libc, "glibc")
@@ -386,7 +381,6 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 		return BuildResult{}, fmt.Errorf("invalid platform %q", req.Platform)
 	}
 	if b.HTTP == nil {
-		// 独占本次构建的默认传输，避免修改共享 builder 并在结束时释放空闲连接。
 		local := *b
 		local.HTTP = b.client()
 		defer local.HTTP.CloseIdleConnections()
@@ -427,7 +421,6 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 	if !w.files[entry] {
 		return BuildResult{}, fmt.Errorf("entry %s is not in the package", entry)
 	}
-	// 单包仅做字面边界检查，跨链接组合逃逸须在全部条目写入后统一校验。
 	if err := checkTree(w.files, w.links); err != nil {
 		return BuildResult{}, err
 	}
@@ -517,7 +510,7 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 		if err != nil {
 			return fmt.Errorf("%s@%s: read tar: %w", p.meta.Name, p.meta.Version, err)
 		}
-		// npm tarball 顶层目录名任意（常为 package/），剥离后写入安装目录。
+		// external: npm tarballs wrap contents in an arbitrary top-level directory (usually package/).
 		_, rest, ok := strings.Cut(strings.TrimPrefix(hd.Name, "./"), "/")
 		rest = strings.TrimSuffix(rest, "/")
 		if !ok || rest == "" {
@@ -533,7 +526,7 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 		switch hd.Typeflag {
 		case tar.TypeReg:
 			if _, dup := w.links[name]; w.files[name] || dup {
-				continue // 保留首份以防重复条目（与 npm 后覆盖先不同）
+				continue
 			}
 			if hd.Size < 0 || hd.Size > MaxFileBytes {
 				return fmt.Errorf("%s@%s: entry %q is too large", p.meta.Name, p.meta.Version, rest)
@@ -565,7 +558,6 @@ func (b *NPMBuilder) addPackage(ctx context.Context, w *artifactWriter, p resolv
 		default:
 		}
 	}
-	// 读完剩余数据，才能得到整个 tarball 的摘要。
 	if _, err := io.Copy(io.Discard, body); err != nil {
 		return fmt.Errorf("download %s@%s: %w", p.meta.Name, p.meta.Version, err)
 	}

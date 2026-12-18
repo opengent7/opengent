@@ -11,14 +11,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-// PGStore is the minimal transactional store interface satisfied by *store.Store.
 type PGStore interface {
 	WithScope(ctx context.Context, sc store.Scope, fn func(*sqlc.Queries) error) error
 	WithScopeTx(ctx context.Context, sc store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error
 }
 
-// PGSessionStore persists replay verification metadata counters in PostgreSQL so Gate B
-// sessions survive both T3 restarts and Gateway process restarts (D-144).
 type PGSessionStore struct {
 	st PGStore
 }

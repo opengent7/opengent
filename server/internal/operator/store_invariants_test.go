@@ -24,9 +24,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// uidAssigningClient wraps a controller-runtime fake client to assign distinct
-// monotonic UIDs on every Create (matching real Kubernetes apiserver semantics
-// when a ConfigMap is deleted and recreated).
 type uidAssigningClient struct {
 	client.Client
 	mu      sync.Mutex
@@ -76,10 +73,6 @@ func readConfigMapPayload(ctx context.Context, c client.Client) (persistedOperat
 	return p, cm.UID, true, nil
 }
 
-// TestOperatorStoreSplitBrainFencingModelCheck exhaustively explores leader
-// interleavings over ConfigMapResultStore (L1/L2 Load/Save, ConfigMap deletion,
-// recreation with same epoch=1 but new UID/fence_id, and leaderCtx cancel) to
-// prove strict split-brain fencing with zero stale overwrites.
 func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 	t.Parallel()
 
@@ -94,8 +87,6 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 		opCount
 	)
 
-	// Enumerate all sequences of length 5 over the 6 actions (6^5 = 7,776 traces)
-	// with prefix pruning on already-redundant terminal traces.
 	const maxDepth = 5
 	var (
 		tracesExplored      int
@@ -119,7 +110,6 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 			s1 := NewConfigMapResultStore(k8sCli, k8sCli, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(l1Ctx)
 			s2 := NewConfigMapResultStore(k8sCli, k8sCli, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(l2Ctx)
 
-			// Ghost model tracking exact expected fencing state.
 			var (
 				l1Loaded, l2Loaded bool
 				l1Canceled         bool
@@ -239,7 +229,6 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 					}
 				}
 
-				// Verify ConfigMap ground truth matches ghost model after every transition.
 				p, uid, exists, err := readConfigMapPayload(ctx, k8sCli)
 				if err != nil {
 					t.Fatalf("trace %v step %d read CM: %v", seq, stepIdx, err)
@@ -262,7 +251,6 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 		}
 
 		for op := opKind(0); op < opCount; op++ {
-			// Prune symmetric no-ops to keep exploration sharp and exhaustive over meaningful states.
 			if len(seq) == 0 && op != opL1Load && op != opL2Load {
 				continue
 			}
@@ -275,8 +263,6 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 		tracesExplored, transitionsExecuted, fencedRejections, canceledRejections)
 }
 
-// assertAgentStoreInvariants verifies all hard memory/store coherence invariants
-// on an Operator Agent with bounded maxTracked cap and ConfigMapResultStore.
 func assertAgentStoreInvariants(ctx context.Context, t *testing.T, a *Agent, k8sCli client.Client, capLimit int, contextLabel string) {
 	t.Helper()
 	a.mu.Lock()
@@ -289,7 +275,6 @@ func assertAgentStoreInvariants(ctx context.Context, t *testing.T, a *Agent, k8s
 	for id := range a.lastResults {
 		lastKeys = append(lastKeys, id)
 	}
-	// Snapshot per-instance storeHasPending & durableRequired for comparison with ConfigMap.
 	type memSnap struct {
 		pendOp          string
 		pendDurable     bool
@@ -317,7 +302,6 @@ func assertAgentStoreInvariants(ctx context.Context, t *testing.T, a *Agent, k8s
 	}
 	a.mu.Unlock()
 
-	// 1. Bounded resultOrder & uniqueness.
 	if len(order) > capLimit {
 		t.Fatalf("%s: resultOrder exceeded cap %d: len=%d order=%v", contextLabel, capLimit, len(order), order)
 	}
@@ -339,9 +323,6 @@ func assertAgentStoreInvariants(ctx context.Context, t *testing.T, a *Agent, k8s
 		}
 	}
 
-	// 2. ConfigMap coherence: every entry present in ConfigMap.Pending that is
-	//    still pending in memory must have storeHasPending=true, and every
-	//    durable persisted Pending/Last entry must exist in ConfigMap.
 	if k8sCli != nil {
 		payload, _, exists, err := readConfigMapPayload(ctx, k8sCli)
 		if err != nil {
@@ -376,10 +357,6 @@ func assertAgentStoreInvariants(ctx context.Context, t *testing.T, a *Agent, k8s
 	}
 }
 
-// TestOperatorAgentBoundedStoreInvariantsModelCheck runs a finite-state
-// verifier with tiny cap (maxTracked=4) over OperatorAgent + ConfigMapResultStore
-// proving bounded resultOrder, durability preservation (non-durable Ensure
-// never evicts durable Stop), storeHasPending coherence, and failover recovery.
 func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -399,9 +376,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 		inst string
 	}
 
-	// Build a deterministic state-space explorer using BFS over abstract slot
-	// configurations + concrete execution on real Agent + ConfigMapResultStore.
-	// Also run targeted boundary storms for all eviction tier transitions.
 	var (
 		statesExplored      int
 		transitionsVerified int
@@ -409,8 +383,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 		quotaRejections     int
 	)
 
-	// Part A: Exhaustive BFS over representative 4-slot finite state machine
-	// (each instance is in one of: Absent, ND_Pend, ND_Last, D_Pend, D_Last).
 	type slotClass uint8
 	const (
 		slotAbsent slotClass = iota
@@ -464,7 +436,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			opID := fmt.Sprintf("%s.%d", ids.New(ids.Operation), stepNum+1)
 			switch act.kind {
 			case actNonDurableEnsure:
-				// Capture durable IDs BEFORE non-durable Ensure to prove NONE are evicted!
 				durableBefore := map[string]string{}
 				a.mu.Lock()
 				for id, lr := range a.lastResults {
@@ -488,7 +459,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 					activeOp[act.inst] = opID
 				}
 
-				// HARD INVARIANT (OP-2): Non-durable Ensure MUST NEVER evict any other instance's durable Stop!
 				a.mu.Lock()
 				for id, wantOp := range durableBefore {
 					if id == act.inst {
@@ -507,7 +477,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 				a.mu.Unlock()
 
 			case actDurableStop:
-				// Capture undelivered durable pending IDs BEFORE durable Stop to prove NONE are evicted!
 				durablePendBefore := map[string]string{}
 				a.mu.Lock()
 				for id, pr := range a.pendingResults {
@@ -520,7 +489,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 				res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
 				_, _, err := a.recordResultForReplayOpts(ctx, act.inst, fence, res, true, false, false, true)
 				if errors.Is(err, ErrResultStoreQuotaExceeded) {
-					// Must ONLY happen when all capLimit slots are already occupied by other undelivered durable stops!
 					if len(durablePendBefore) < capLimit {
 						t.Fatalf("unexpected ErrResultStoreQuotaExceeded with only %d durable pending (< %d): path=%v",
 							len(durablePendBefore), capLimit, path)
@@ -532,7 +500,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 					activeOp[act.inst] = opID
 				}
 
-				// HARD INVARIANT: Undelivered durable pending entries are NEVER evicted!
 				a.mu.Lock()
 				for id, wantOp := range durablePendBefore {
 					if id == act.inst {
@@ -556,7 +523,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 				a.mu.Unlock()
 				if toDeliver != nil {
 					a.markResultDelivered(act.inst, toDeliver)
-					// Verify ConfigMap.Pending no longer contains delivered entry!
 					p, _, exists, err := readConfigMapPayload(ctx, k8sCli)
 					if err != nil {
 						t.Fatal(err)
@@ -570,7 +536,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 				}
 
 			case actFailover:
-				// Capture durable Pending + durable persisted Last before failover.
 				wantDurablePend := map[string]string{}
 				wantDurableLast := map[string]string{}
 				a.mu.Lock()
@@ -618,7 +583,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 		return a, k8sCli, activeOp, nil
 	}
 
-	// BFS over abstract states up to 250 distinct canonical states across 6 instances and cap=4.
 	visited := map[string]bool{"": true}
 	queue := []bfsNode{{path: nil}}
 	const maxBFSStates = 250
@@ -630,8 +594,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			continue
 		}
 
-		// Pick candidate actions to cover: adding new slots, updating existing slots,
-		// delivering pending slots, hitting cap=4 eviction boundaries, and leader failover.
 		curAgent, _, _, err := replayPath(cur.path)
 		if err != nil {
 			t.Fatal(err)
@@ -695,9 +657,6 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 		}
 	}
 
-	// Part B: Explicit stress check of the exact OP-2 counterexample:
-	// 4 durable delivered Stops fill cap=4, then 20 non-durable Ensures arrive ->
-	// all 4 durable Stops MUST survive and len(resultOrder) MUST remain 4.
 	{
 		k8sCli := newUIDAssigningClient(t)
 		cmStore := NewConfigMapResultStore(k8sCli, k8sCli, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
@@ -740,17 +699,10 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 		capLimit, statesExplored, transitionsVerified, failoversVerified, quotaRejections)
 }
 
-// TestOperatorDurableStopCheckCachedAndReconcileInvariants verifies OP-3:
-// neither checkCachedStop nor reconcileSettledStops may ever skip ConfigMap
-// durability when requireDurableStopAck=true.
 func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	// 1. OP-3a: checkCachedStop with a previously non-durable cached result
-	//    (e.g. from earlier unprotected Stop or CR-backed Stop whose CR is now gone)
-	//    MUST persist durably to ConfigMap when replayed with requireDurableStopAck=true,
-	//    and MUST fail closed with STATE_PERSIST_ERROR if ConfigMap Save fails.
 	for _, tc := range []struct {
 		name string
 		res  *tunnelv1.OperationResult
@@ -761,7 +713,6 @@ func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 	} {
 		t.Run("checkCachedStop_"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			// Case A: Healthy ConfigMap -> must upgrade and persist durably to ConfigMap!
 			k8sCli := newUIDAssigningClient(t)
 			cmStore := NewConfigMapResultStore(k8sCli, k8sCli, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 			a := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -804,7 +755,6 @@ func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 				t.Fatalf("OP-3a: checkCachedStop skipped ConfigMap durability for %s: stored=%+v (found=%v)", tc.name, stored, inLast)
 			}
 
-			// Case B: Failing ConfigMap (503) -> MUST fail closed with STATE_PERSIST_ERROR!
 			aFail := New(newFake(), func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			if err := aFail.SetResultStore(ctx, &failingResultStore{failErr: errors.New("apiserver 503")}); err != nil {
 				t.Fatal(err)
@@ -844,10 +794,6 @@ func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 		})
 	}
 
-	// 2. OP-3b: reconcileSettledStops for a requireDurableStopAck=true ambiguous Stop
-	//    MUST persist to ConfigMap even when the settled CR has DeletionTimestamp==nil
-	//    (so deleting the CR immediately afterward + leader failover never loses Ok=true),
-	//    and MUST keep it pending when ConfigMap Save fails.
 	{
 		k8sCli := newUIDAssigningClient(t)
 		cmStore := NewConfigMapResultStore(k8sCli, k8sCli, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
@@ -863,7 +809,6 @@ func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 		if err := a.SetResultStore(ctx, cmStore); err != nil {
 			t.Fatal(err)
 		}
-		// Keep sender disconnected so we verify durable ConfigMap Pending before delivery + failover.
 		a.SetSender(&failingOnceSender{fail: true})
 		a.mu.Lock()
 		ambig := &trackedOperatorResult{
@@ -889,7 +834,6 @@ func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 				payload.Results, payload.Last)
 		}
 
-		// Delete the CR and simulate leader failover: new leader MUST still replay Ok=true!
 		fInst.mu.Lock()
 		delete(fInst.items, instID)
 		fInst.mu.Unlock()
@@ -913,7 +857,6 @@ func TestOperatorDurableStopCheckCachedAndReconcileInvariants(t *testing.T) {
 			t.Fatal("OP-3b: new leader failed to replay durable promoted Ok=true after CR deletion")
 		}
 
-		// Also verify reconcileSettledStops under ConfigMap Save error keeps stop pending (does NOT silently promote unpersisted).
 		aFail := New(fInst, func(context.Context) *tunnelv1.NodeInfo { return &tunnelv1.NodeInfo{} }, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err := aFail.SetResultStore(ctx, &failingResultStore{failErr: errors.New("apiserver 503")}); err != nil {
 			t.Fatal(err)

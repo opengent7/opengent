@@ -166,7 +166,6 @@ it("clips the page range to the 30-day retention of backend costs and flags out-
     oldest: "2026-09-26",
     today: "2026-10-25",
   });
-  // Wholly expired range must not fabricate an invalid API request.
   expect(backendCostRange("2026-09-01", "2026-09-10", now)).toEqual({
     from: "",
     to: "",
@@ -174,7 +173,6 @@ it("clips the page range to the 30-day retention of backend costs and flags out-
     oldest: "2026-09-26",
     today: "2026-10-25",
   });
-  // Wholly future range must not silently display today's costs.
   expect(backendCostRange("2026-11-01", "2026-11-10", now)).toEqual({
     from: "",
     to: "",

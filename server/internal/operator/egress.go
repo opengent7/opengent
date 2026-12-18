@@ -75,7 +75,6 @@ func (e *Egress) kick() {
 	}
 }
 
-// 策略键格式须与 Node Agent 一致。
 func buildPolicyKey(buildID string) string { return "build:" + buildID }
 
 func withBuilds(p *tunnelv1.EgressPolicy, builds map[string]buildEgress) *tunnelv1.EgressPolicy {
@@ -105,7 +104,6 @@ func NewEgress(c client.Client, namespace string, logger *slog.Logger) *Egress {
 	return &Egress{Client: c, Namespace: namespace, Logger: logger, trigger: make(chan event.GenericEvent, 1)}
 }
 
-// 在隧道控制路径调用，仅异步触发重写不阻塞。
 func (e *Egress) SetPolicy(p *tunnelv1.EgressPolicy) {
 	e.mu.Lock()
 	e.policy = p
@@ -130,7 +128,6 @@ func (e *Egress) SetupWithManager(mgr ctrl.Manager) error {
 		}))
 }
 
-// 收到首份策略前绝不改动既有 ConfigMap，防 Operator 重启清空出站规则。
 func (e *Egress) write(ctx context.Context) error {
 	e.mu.Lock()
 	p := e.policy
@@ -188,16 +185,27 @@ func (e *Egress) instanceAddrs(ctx context.Context) (map[string]netip.Addr, erro
 		return nil, fmt.Errorf("list instance pods: %w", err)
 	}
 	out := map[string]netip.Addr{}
+	owners := map[netip.Addr][]string{}
 	for _, pod := range pods.Items {
 		id := pod.Labels[k8s.LabelInstance]
 		if id == "" {
 			id = pod.Labels[k8s.LabelBuild]
 		}
-		if id == "" || !pod.DeletionTimestamp.IsZero() || pod.Status.PodIP == "" {
+		terminal := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
+		if id == "" || terminal || !pod.DeletionTimestamp.IsZero() || pod.Status.PodIP == "" {
 			continue
 		}
 		if a, err := netip.ParseAddr(pod.Status.PodIP); err == nil {
 			out[id] = a
+			owners[a] = append(owners[a], id)
+		}
+	}
+	for a, ids := range owners {
+		if len(ids) > 1 {
+			e.Logger.WarnContext(ctx, "egress: pod IP claimed by multiple identities; dropping", "ip", a.String(), "ids", ids)
+			for _, id := range ids {
+				delete(out, id)
+			}
 		}
 	}
 	return out, nil

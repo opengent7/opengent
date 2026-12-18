@@ -288,8 +288,6 @@ func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
 		return rec
 	}
 
-	// D-150: cross-destination probes without a transient api_key MUST be blocked at Gateway with
-	// zero credential loads and zero outbound network calls.
 	r1 := post(FetchModelsPath, FetchModelsRequest{
 		TenantID:   "tnt_1",
 		ProviderID: "mgw_saved",
@@ -324,7 +322,6 @@ func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
 		t.Fatalf("denied cross-host probes must perform zero cred loads and zero outbound hits, got credLoads=%d hits=%d", mock.credLoads, outboundHits)
 	}
 
-	// Cross-host probe with an explicit transient api_key succeeds without touching saved credentials.
 	rTransient := post(FetchModelsPath, FetchModelsRequest{
 		TenantID:   "tnt_1",
 		ProviderID: "mgw_saved",
@@ -340,7 +337,6 @@ func TestSavedCredentialProbeGuardsAndOverride(t *testing.T) {
 		t.Fatalf("transient api_key probe must not load saved credential, got credLoads=%d", mock.credLoads)
 	}
 
-	// Same-origin+prefix edits (/v1 -> /v1beta, /v1/models on same origin+prefix) STILL reuse saved credentials.
 	mock.probe.ChatBaseURL = editedUpstream.URL + "/v1"
 	rSameModels := post(FetchModelsPath, FetchModelsRequest{
 		TenantID:   "tnt_1",
@@ -618,8 +614,6 @@ func TestVertexDecisionTargetAndTransientBoundDestination(t *testing.T) {
 		t.Fatal("subscription credential bound to chatgpt must be allowed")
 	}
 
-	// Magpie plugin: plugin-only binding allows sentinel and PluginDefaultURL (manifest default_api_url),
-	// but MUST deny custom attacker URLs both at runtime and in transient probes.
 	attackerURL, _ := url.Parse("https://attacker.example/v1")
 	defaultAPIURL, _ := url.Parse("https://api.magpie-vendor.example/v1")
 	sentinelURL, _ := url.Parse(domain.MagpiePluginSentinelBaseURL)

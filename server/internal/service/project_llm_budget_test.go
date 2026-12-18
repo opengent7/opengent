@@ -40,7 +40,6 @@ func TestBudgetValidationAndNumericHelpers(t *testing.T) {
 		t.Fatalf("valid USD budget rejected: %v", err)
 	}
 
-	// 0 clears the limit (NULL in DB).
 	zeroF := 0.0
 	nZero, err := float64OptNumeric(&zeroF)
 	if err != nil || nZero.Valid {

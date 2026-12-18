@@ -310,7 +310,6 @@ func TestResetCooldownAtomicWithSecondSlowStartPromotion(t *testing.T) {
 
 	s.recordSlowStart(c)
 
-	// Pauses inside recordSlowStart while holding rests.mu to verify ResetCooldowns blocks until promotion finishes.
 	resetStarted := make(chan struct{})
 	resetDone := make(chan ResetResult, 1)
 	s.onSlowStartPromote = func() {

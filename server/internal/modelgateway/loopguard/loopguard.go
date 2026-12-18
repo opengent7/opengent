@@ -19,7 +19,6 @@ const (
 	pendingMost   = 1 << 20
 	runOnUnits    = 2
 	runOnDistinct = 8
-	// argsBlankMost terminates runaway whitespace-only tool-call arguments (Magpie 44c7220 / #7511).
 	argsBlankMost = 1 << 15
 )
 
@@ -35,7 +34,6 @@ func New() *Guard { return &Guard{} }
 
 func (g *Guard) Tripped() bool { return g.tripped }
 
-// FeedToolArgs checks streamed tool-call arguments for runaway blank whitespace (raw=true for custom tool input, raw=false for JSON-escaped args).
 func (g *Guard) FeedToolArgs(s string, raw bool) bool {
 	if g.tripped || s == "" {
 		return g.tripped
@@ -63,7 +61,7 @@ func (r *blankRun) add(s string, js bool) bool {
 				r.u, r.n = 0, 0
 				continue
 			}
-			r.hex = r.hex<<4 | rune(v) //nolint:gosec // v is a 0..15 hex digit from hexVal
+			r.hex = r.hex<<4 | rune(v) //nolint:gosec // v is a 0..15 hex digit from hexDigit
 			if r.u++; r.u <= 4 {
 				continue
 			}
@@ -290,7 +288,6 @@ func (r *unitRun) add(s string) bool {
 		r.cur.WriteRune(c)
 		switch c {
 		case '.', '!', '?':
-			// Sentence terminator only after a letter (avoids "1." or decimals).
 			r.stop = r.lettered
 		case '。', '！', '？':
 			if r.end() {
@@ -360,7 +357,6 @@ func (r *unitRun) end() bool {
 	return r.n >= loopWindow
 }
 
-// Requires >=128 units (>=4 rounds) with >=50% word-bearing units to avoid false positives on code/tables.
 type unitCycle struct {
 	ring  [loopWindow]uint64
 	words [loopWindow]bool
@@ -456,7 +452,6 @@ func unitKey(raw string) (string, bool) {
 	return s, true
 }
 
-// Skips tokens containing digits (e.g. hex 0x00, v2) to avoid false positives on dumps/tables.
 func hasWord(s string) bool {
 	letters, digits := false, false
 	for _, c := range s {

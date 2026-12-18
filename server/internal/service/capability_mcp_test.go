@@ -76,7 +76,6 @@ func TestSecretVisibleWithGateway(t *testing.T) {
 func TestRejectNewPlaintextCredentialHeaders(t *testing.T) {
 	t.Parallel()
 
-	// Reject plaintext credential headers on create.
 	for _, hdr := range []string{"Authorization", "authorization", "Cookie", "X-Api-Key", "X-Auth-Token", "Api-Key"} {
 		err := rejectNewPlaintextCredentialHeaders(nil, &domain.MCPRemote{
 			Headers: []domain.MCPValue{{Name: hdr, Value: "Bearer secret-token"}},
@@ -86,7 +85,6 @@ func TestRejectNewPlaintextCredentialHeaders(t *testing.T) {
 		}
 	}
 
-	// Secret-backed credential header and non-credential literal header are allowed.
 	if err := rejectNewPlaintextCredentialHeaders(nil, &domain.MCPRemote{
 		Headers: []domain.MCPValue{
 			{Name: "Authorization", SecretID: "sec_1", Prefix: "Bearer "},
@@ -96,7 +94,6 @@ func TestRejectNewPlaintextCredentialHeaders(t *testing.T) {
 		t.Fatalf("unexpected error for secret-backed header: %v", err)
 	}
 
-	// Unchanged legacy plaintext credential header stays allowed when editing unrelated fields on the same origin.
 	cur := &domain.MCPRemote{
 		URL:     "https://mcp.example.com/v1",
 		Headers: []domain.MCPValue{{Name: "Authorization", Value: "Bearer legacy-token"}},
@@ -111,7 +108,6 @@ func TestRejectNewPlaintextCredentialHeaders(t *testing.T) {
 		t.Fatalf("expected unchanged legacy header on same origin to remain valid: %v", err)
 	}
 
-	// Changing remote origin must NOT exempt legacy plaintext credential headers.
 	if err := rejectNewPlaintextCredentialHeaders(cur, &domain.MCPRemote{
 		URL:     "https://attacker.example.net/v1",
 		Headers: []domain.MCPValue{{Name: "Authorization", Value: "Bearer legacy-token"}},
@@ -119,7 +115,6 @@ func TestRejectNewPlaintextCredentialHeaders(t *testing.T) {
 		t.Fatal("expected legacy plaintext credential header to be rejected when remote origin changes")
 	}
 
-	// Modifying a legacy plaintext credential header to a new plaintext value must be rejected even on same origin.
 	if err := rejectNewPlaintextCredentialHeaders(cur, &domain.MCPRemote{
 		URL:     "https://mcp.example.com/v1",
 		Headers: []domain.MCPValue{{Name: "Authorization", Value: "Bearer rotated-plaintext"}},
@@ -149,8 +144,8 @@ type fakeBucketRow struct {
 }
 
 type fakeProbeBucketDB struct {
-	capBuckets map[string]fakeBucketRow // tenantID + "\x00" + bucket
-	mgBuckets  map[string]fakeBucketRow // tenantID
+	capBuckets map[string]fakeBucketRow
+	mgBuckets  map[string]fakeBucketRow
 }
 
 type fakeSingleRow struct {
@@ -237,7 +232,6 @@ func TestPGCapabilityProbeLimiterBucketIsolation(t *testing.T) {
 	mcpLim := NewPGCapabilityProbeLimiter(st, clk, "mcp_test", MCPTestRateLimitPerMinute)
 	mgLim := NewPGProbeLimiter(st, clk)
 
-	// Exhaust tenant A's skill_git bucket completely.
 	for i := range SkillProbeRateLimitPerMinute {
 		ok, _, err := skillLim.AllowN(context.Background(), "ten_a", 1)
 		if err != nil || !ok {
@@ -248,7 +242,6 @@ func TestPGCapabilityProbeLimiterBucketIsolation(t *testing.T) {
 		t.Fatalf("11th skill_git call = (%v, %v, %v), want rate limited", ok, retry, err)
 	}
 
-	// Exhausting skill_git must NOT affect tenant A's mcp_test bucket, model_gateway bucket, or tenant B's skill_git bucket.
 	if ok, _, err := mcpLim.AllowN(context.Background(), "ten_a", 1); err != nil || !ok {
 		t.Fatalf("mcp_test for ten_a should remain independent: (%v, %v)", ok, err)
 	}
@@ -259,7 +252,6 @@ func TestPGCapabilityProbeLimiterBucketIsolation(t *testing.T) {
 		t.Fatalf("skill_git for ten_b should remain independent: (%v, %v)", ok, err)
 	}
 
-	// Advancing past the 1-minute window resets tenant A's skill_git bucket.
 	clk.Advance(time.Minute + time.Second)
 	if ok, _, err := skillLim.AllowN(context.Background(), "ten_a", 1); err != nil || !ok {
 		t.Fatalf("skill_git after window reset = (%v, %v), want allowed", ok, err)
@@ -375,7 +367,6 @@ func TestProbeSkillSourceAlwaysRecordsAudit(t *testing.T) {
 	baseCtx := auth.WithIdentity(context.Background(), auth.Identity{UserID: "usr_1", IsSuperAdmin: true})
 	baseCtx = tenant.With(baseCtx, tenant.Scope{TenantID: "ten_1", SuperAdmin: true})
 
-	// 1. Zip probe must record audit and satisfy auditWrites tracker.
 	zipCtx, zipTracker := audit.WithTracker(baseCtx)
 	if _, err := svc.ProbeSkillSource(zipCtx, ProbeSkillInput{
 		Scope: "tenant",
@@ -387,7 +378,6 @@ func TestProbeSkillSourceAlwaysRecordsAudit(t *testing.T) {
 		t.Fatal("expected zip ProbeSkillSource to mark audit tracker as recorded")
 	}
 
-	// 2. Public Git probe (without SecretID) must also record audit.
 	gitCtx, gitTracker := audit.WithTracker(baseCtx)
 	if _, err := svc.ProbeSkillSource(gitCtx, ProbeSkillInput{
 		Scope: "tenant",

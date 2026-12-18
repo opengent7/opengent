@@ -63,7 +63,6 @@ type rawTaggedEntry struct {
 	Website     string `json:"website"`
 }
 
-// List 返回 Magpie 社区供应商插件目录（仅筛选供应商插件 kind == ""），远端不可达时回退内置精选清单。
 func (c *CatalogClient) List(ctx context.Context, query string) ([]domain.MagpiePluginCatalogEntry, bool) {
 	items, remote := c.load(ctx)
 	needle := strings.ToLower(strings.TrimSpace(query))
@@ -140,7 +139,6 @@ func (c *CatalogClient) fetchURL(ctx context.Context, rawURL string) ([]domain.M
 	out := make([]domain.MagpiePluginCatalogEntry, 0, len(parsed.Plugins))
 	seen := make(map[string]bool, len(parsed.Plugins))
 	for _, p := range parsed.Plugins {
-		// Only provider plugins (empty kind in Magpie tagged.json; middleware/agent/page are non-provider plugins).
 		if p.Kind != "" {
 			continue
 		}
@@ -169,7 +167,6 @@ func (c *CatalogClient) fetchURL(ctx context.Context, rawURL string) ([]domain.M
 	return out, len(out) > 0
 }
 
-// sanitizeHTTPSURL rejects non-HTTPS or credential-bearing URLs from third-party catalogs/plugins.
 func sanitizeHTTPSURL(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" || len(s) > 1000 {
@@ -182,8 +179,6 @@ func sanitizeHTTPSURL(raw string) string {
 	return u.String()
 }
 
-// curatedFallbackCatalog 默认返回空列表（D-095 / D-099 / D-142）：源码不硬编码推荐未经逐供应商授权的社区订阅认证插件；
-// 离线或远端目录不可达时，由管理员手动输入经平台白名单审批的插件 spec。
 func curatedFallbackCatalog() []domain.MagpiePluginCatalogEntry {
 	return []domain.MagpiePluginCatalogEntry{}
 }

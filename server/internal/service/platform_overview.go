@@ -86,7 +86,6 @@ type PlatformOverviewView struct {
 	SystemStatus SystemStatusView
 }
 
-// 使用只读平台事务返回聚合统计，不涉及租户明细故不写跨租户列表审计。
 func (s *PlatformService) Overview(ctx context.Context, days int, tz string, now time.Time) (*PlatformOverviewView, error) {
 	id, ok := auth.FromContext(ctx)
 	if !ok {

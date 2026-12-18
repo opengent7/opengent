@@ -21,7 +21,6 @@ const (
 
 const blockedLogEvery = time.Minute
 
-// 所有 Prometheus 标签须严格有界，严禁包含 ID、查询串、请求头或正文。
 type ModelGatewayMetrics struct {
 	blocked               *prometheus.CounterVec
 	digestMismatch        *prometheus.GaugeVec
@@ -100,8 +99,6 @@ func (m *ModelGatewayMetrics) Register(reg prometheus.Registerer) error {
 	return m.invariants.Register(reg)
 }
 
-// Invariants exposes the shared bounded InvariantMetrics collector for co-located services
-// (such as eval.Service epoch-fencing counters).
 func (m *ModelGatewayMetrics) Invariants() *telemetry.InvariantMetrics {
 	if m == nil {
 		return nil
@@ -134,7 +131,6 @@ func (m *ModelGatewayMetrics) evalPayloadQueueState(depth int, bytes int64) {
 	m.evalPayloadQueueBytes.Set(float64(bytes))
 }
 
-// RecordInvariantViolation increments opengent_invariant_violation_total{name} with bounded cardinality (D-144 R5).
 func (m *ModelGatewayMetrics) RecordInvariantViolation(name string) {
 	if m == nil {
 		return
@@ -214,7 +210,6 @@ func methodLabel(method string) string {
 	return "other"
 }
 
-// 仅识别已知版本段与资源名，其余路径一律归为 other 以保证标签基数有界。
 var (
 	apiVersions  = map[string]bool{"v1": true, "v1beta": true}
 	apiResources = map[string]bool{

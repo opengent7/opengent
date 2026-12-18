@@ -28,7 +28,6 @@ func (t *opTracker) completedStop(instanceID, opID string) *tunnelv1.OperationRe
 	return nil
 }
 
-// 预检 Status 前先查墓碑，防已删实例 Stop 误走 STOP_NOT_DISPATCHED 复活活跃槽位。
 func (t *opTracker) checkStopTombstone(instanceID, opID string, fenceSeq uint64) (bool, string) {
 	if instanceID == "" || opID == "" {
 		return false, ""
@@ -58,7 +57,6 @@ func (t *opTracker) clearInFlightStop(instanceID, opID string) {
 	}
 }
 
-// 核验同操作更早 Stop 是否已停机，防回执丢失重试被自身淘汰的 LastEnsureOpBase 误拒。
 func (t *opTracker) alreadyCompletedSameStop(instanceID, opID, expectedRunOpID string, fenceSeq uint64) (prevOpID, prevToken string, ok bool) {
 	if instanceID == "" || opID == "" {
 		return "", "", false
@@ -212,11 +210,9 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 	curBase, curAtt, curOK := parseOpAttempt(opID)
 	exBase, exAtt, exOK := parseOpAttempt(existing.OperationID)
 	if curOK && exOK && curBase == exBase {
-		// 控制面 attempt 单调递增，旧尝试无法写回 PG，允许更高序号替换结果（保留 LastStoppedOpID）。
 		return curAtt > exAtt
 	}
 	highFence := max(rec.MaxFenceSeq, existing.FenceSeq)
-	// STALE_STOP 不覆盖未送达的不同操作结果；已送达时仅允许严格更新操作登记重放。
 	if sr.ErrorCode == provider.CodeStaleStop {
 		if isUndelivered {
 			return false
@@ -239,7 +235,6 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 		}
 		return false
 	}
-	// 无围栏拒收不覆盖带围栏未送达结果；对已送达结果须 ULID 严格更新。
 	if fenceSeq == 0 && highFence > 0 {
 		if isUndelivered {
 			return false
@@ -260,7 +255,6 @@ func canReplaceStoredResultLocked(rec *instanceOpRecord, existing *storedResult,
 	return true
 }
 
-// 持久化派发前拒收至 CompletedStops，不改写 PendingStopOpID/LastStoppedOpID/MaxFenceSeq。
 func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenceSeq uint64, res *tunnelv1.OperationResult) error {
 	if instanceID == "" || opID == "" || res == nil {
 		return nil
@@ -272,7 +266,6 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
 	if t.instances[instanceID] == nil {
-		// 墓碑已持久，命中墓碑的 STALE_STOP 无需把已淘汰实例拉回活跃表。
 		if _, hasTomb := t.deletedTombstones[instanceID]; hasTomb && res.GetErrorCode() == provider.CodeStaleStop {
 			return nil
 		}
@@ -285,10 +278,8 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		return err
 	}
 	if res.GetErrorCode() == provider.CodeStopNotDispatched {
-		// STOP_NOT_DISPATCHED 须清 Deleted=false 以保留 CompletedStops 去重与重放，防止被 4096 槽位无墓碑淘汰。
 		rec.Deleted = false
 	} else if mut.created {
-		// 非 STOP_NOT_DISPATCHED 的未知/墓碑实例保持 Deleted=true 避免永久占用 4096 槽位。
 		rec.Deleted = true
 	}
 	putCompletedStopLocked(rec, opID, sr)
@@ -314,7 +305,6 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 	return nil
 }
 
-// runMismatchOnly=true 表示围栏通过仅代次失配，有令牌时由调用方查 Status 核对是否被 N-1 替换。
 func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq uint64) (prev *tunnelv1.OperationResult, stale, runMismatchOnly bool, reason string) {
 	if instanceID == "" || opID == "" {
 		return nil, false, false, ""
@@ -353,10 +343,8 @@ func (t *opTracker) checkStop(instanceID, opID, expectedRunOpID string, fenceSeq
 	if expectedRunOpID != "" && rec.RetiredEnsureOps[expectedRunOpID] {
 		return nil, true, false, fmt.Sprintf("stop %s expected retired run %s", opID, expectedRunOpID)
 	}
-	// 仅 LastEnsureOpBase 仍活跃（未被 Stop 淘汰）时才校验匹配，避免已淘汰运行误拒后续 N-1 新建运行的 Stop。
 	if rec.LastEnsureOpBase != "" && !rec.RetiredEnsureOps[rec.LastEnsureOpBase] {
 		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID {
-			// 放行 N-1 执行的更新 Ensure 与同操作撤回 Stop，其余标 runMismatchOnly 交令牌复核。
 			newerExpectedRun := false
 			if expU, ok1 := parseOpULID(expectedRunOpID); ok1 {
 				if lastU, ok2 := parseOpULID(rec.LastEnsureOpBase); ok2 && expU.Time() > lastU.Time() {
@@ -389,7 +377,6 @@ func (t *opTracker) isStrictlyNewerFence(instanceID string, fenceSeq uint64) boo
 	return rec != nil && rec.MaxFenceSeq > 0 && fenceSeq > rec.MaxFenceSeq
 }
 
-// 清空未生效的 LastEnsureOpBase 且不写 RetiredEnsureOps，保留 MaxFenceSeq/MaxAttemptByOp。
 func (t *opTracker) clearFailedEnsureRun(instanceID, opID string) {
 	base := opBaseOf(opID)
 	if instanceID == "" || base == "" {
@@ -515,7 +502,6 @@ func (t *opTracker) recordRuntimeToken(instanceID, opID, token string) {
 	}
 }
 
-// 仅实机容器 ID 变化（外部/N-1 重建，非自重启）时淘汰旧代次。
 func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	if instanceID == "" || liveToken == "" {
 		return false
@@ -537,7 +523,6 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	}
 	rec.LastContainerToken = ""
 	rec.LastContainerTokenOp = ""
-	// 原容器实体已被替换，同步清除针对原容器的 PendingStopOpID，避免抑制后续拒收重放或误升级。
 	rec.PendingStopOpID = ""
 	rec.PriorPendingStopOpIDs = nil
 	rec.PendingStopTokens = nil
@@ -624,7 +609,6 @@ func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error 
 	return t.beginInternal(instanceID, kind, opID, "", fenceSeq, "", false)
 }
 
-// 持久化意图后在同锁内登记 inFlightStops，防并发 Reconcile 抢先确认。
 func (t *opTracker) beginForExecution(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string) error {
 	return t.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, kind == "stop" && opID != "")
 }
@@ -653,9 +637,7 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 	advanceLastOpBaseLocked(rec, opID, authoritativeNewer)
 	switch kind {
 	case "stop":
-		// 合法 Stop 执行时清除陈旧 Deleted 标志，防止后续 4096 淘汰抹除停机记录与回执。
 		rec.Deleted = false
-		// 瞄准新代次 B 时淘汰旧代次并推进至 B，确保停机后 B 进 RetiredEnsureOps 拦住迟到 Ensure B。
 		if expectedRunOpID != "" && rec.LastEnsureOpBase != expectedRunOpID && expectedRunOpID != opBaseOf(opID) {
 			if rec.LastEnsureOpBase != "" {
 				retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
@@ -666,7 +648,6 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""
 		}
-		// 确认停机前绝不淘汰 LastEnsureOpBase，否则 Stop 超时后重试会被自身误拒。
 		if opID != "" {
 			pushPendingStopLocked(rec, opID, targetToken, fenceSeq)
 		}
@@ -678,7 +659,6 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 		rec.PriorPendingStopOpIDs = nil
 		rec.PendingStopTokens = nil
 		rec.PendingStopFences = nil
-		// 新 Ensure 开始前清除上次容器令牌，防止单次 Inspect 失败残留旧代次令牌误判。
 		rec.LastContainerToken = ""
 		rec.LastContainerTokenOp = ""
 		if base := opBaseOf(opID); base != "" {
@@ -778,7 +758,6 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			rec.PendingStopFences = nil
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""
-			// 同操作 Rebuild（Ensure.1→Delete.2→Ensure.3）仅清空 LastEnsureOpBase，不写 RetiredEnsureOps。
 			if rec.LastEnsureOpBase != "" {
 				if opBaseOf(opID) != rec.LastEnsureOpBase {
 					retireEnsureOpLocked(rec, rec.LastEnsureOpBase)
@@ -787,7 +766,6 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			}
 		}
 	} else if isDefRejection {
-		// 同一 WAL 写入持久化拒收并撤回匹配 PendingStopOpID（保留更早未决尝试），防对账反转为 Ok。
 		recordRejectedStopLocked(rec, opID, sr)
 	}
 	if err := t.persistLocked(); err != nil {
@@ -842,7 +820,6 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		if t.inFlightStops[instanceID] == opID {
 			return "", nil
 		}
-		// 已记为明确拒收的尝试（含旧 WAL）直接撤回，绝不升级 Ok。
 		if isRecordedDefinitiveRejectionLocked(rec, opID) {
 			prevRec := rec.clone()
 			retirePendingStopLocked(rec, opID)
@@ -856,7 +833,6 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 			}
 			continue
 		}
-		// 非 missing 时须精确匹配 liveToken，防同名替换容器 exited 误确认原容器 Stop。
 		expectedToken := rec.PendingStopTokens[opID]
 		if expectedToken == "" && rec.LastContainerToken != "" && rec.LastContainerTokenOp != "" && rec.LastContainerTokenOp == rec.LastEnsureOpBase {
 			expectedToken = rec.LastContainerToken
@@ -923,7 +899,6 @@ func isRecordedDefinitiveRejectionLocked(rec *instanceOpRecord, opID string) boo
 	return false
 }
 
-// 按 (OperationID, Ok, ErrorCode) 全匹配清除，防并发旧 TIMEOUT 误删已升级的 Ok。
 func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResult) {
 	if instanceID == "" || res == nil || res.GetOperationId() == "" {
 		return
@@ -1010,7 +985,6 @@ func (t *opTracker) snapshotReplay(includeLast bool) []replayItem {
 		if rec == nil {
 			continue
 		}
-		// 仍属 PendingStopOpID 的含糊错误绝不先于 Reconcile 重放，防止提前把 PG 一次性 node_result 写死为 error。
 		if rec.PendingResult != nil && rec.PendingResult.OperationID != "" {
 			if !isUnconfirmedPendingStopErrorLocked(rec, rec.PendingResult) {
 				out = append(out, replayItem{instanceID: id, res: rec.PendingResult.toProto()})

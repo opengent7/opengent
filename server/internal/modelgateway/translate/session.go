@@ -28,7 +28,6 @@ func scanObjectFields(src []byte, backing []wire.TopLevelField) ([]wire.TopLevel
 	return obj.Fields, true
 }
 
-// lookupField matches encoding/json struct field precedence: exact match wins over folded match, last wins.
 func lookupField(src []byte, fields []wire.TopLevelField, target string) ([]byte, bool) {
 	var exact, alias []byte
 	hasExact, hasAlias := false, false
@@ -58,7 +57,6 @@ func isNullOrString(raw []byte) bool {
 	return len(raw) == 0 || bytes.Equal(raw, nullLiteral) || raw[0] == '"'
 }
 
-// 对首条 user 消息原样字节做 SHA-256 作为会话粘连前缀摘要（后续轮次不变）；无可用前缀返空串。
 func PrefixHash(p wire.Protocol, body []byte) string {
 	var fieldBuf [16]wire.TopLevelField
 	fields, ok := scanObjectFields(body, fieldBuf[:])
@@ -102,7 +100,6 @@ func PrefixHash(p wire.Protocol, body []byte) string {
 					return true
 				}
 			} else if p == wire.Gemini {
-				// Gemini contents entries without explicit role default to user.
 				first = elem
 				return true
 			}
@@ -302,7 +299,6 @@ func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 			if badBlock || blockCount == 0 {
 				return true
 			}
-			// 末条 user 消息只要含任意 tool_result（即使附带 Claude Code 追加的文本提醒）即属同一工具循环。
 			return !hasToolResult
 		}
 		return true

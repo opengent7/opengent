@@ -264,7 +264,6 @@ func ConfigView(c v1.Config) domain.ImageConfigView {
 	}
 }
 
-// 剥离新增层的 setuid/setgid 位与 security.capability，重写为 gzip OCI 层。
 func rewriteLayer(l v1.Layer, dst string) (v1.Layer, error) {
 	rc, err := l.Uncompressed()
 	if err != nil {

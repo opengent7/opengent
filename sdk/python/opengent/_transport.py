@@ -82,9 +82,6 @@ class _State:
         if self.tenant and not request.headers.get(TENANT_HEADER):
             request.headers[TENANT_HEADER] = self.tenant
         request.headers["User-Agent"] = USER_AGENT
-        # 只为契约声明了幂等键的已认证写请求自动添加：公开接口与返回一次性凭据的接口
-        # （API Token、服务账号 Key、注册令牌、Gateway 票据、实例配对、创建租户等）服务端不重放，
-        # 不添加，也就不会自动重试。
         if self.auto_idempotency and "Idempotency-Key" not in request.headers and (access or explicit) and supported:
             request.headers["Idempotency-Key"] = uuid.uuid4().hex
         return access, explicit

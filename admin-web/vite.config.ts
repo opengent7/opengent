@@ -47,7 +47,6 @@ export default defineConfig({
       "@opengent/sdk": fileURLToPath(new URL("../sdk/typescript/src/index.ts", import.meta.url)),
     },
   },
-  // 与 server/internal/gateway securityHeaders 保持一致的 CSP，让预览/E2E 暴露违规写法。
   preview: {
     headers: {
       "Content-Security-Policy":
@@ -134,11 +133,11 @@ export default defineConfig({
       "react/set-state-in-effect": "error",
       "react/immutability": "error",
       "react/no-array-index-key": "error",
-      // TanStack Table's column definitions intentionally receive render functions as props.
+      // external: TanStack Table column definitions require render functions passed via props.
       "react/no-unstable-nested-components": ["error", { allowAsProps: true }],
       "react/static-components": "error",
       "react/capitalized-calls": "error",
-      // 关闭存在误报或刻意使用的 jsx-a11y 规则（Base UI render prop、可滚动日志 tabIndex、role="status"、autoFocus）。
+      // external: Base UI render props and scrollable log regions trigger false positives in these jsx-a11y rules.
       "jsx-a11y/control-has-associated-label": "off",
       "jsx-a11y/no-noninteractive-tabindex": "off",
       "jsx-a11y/prefer-tag-over-role": "off",
@@ -203,7 +202,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        // shadcn 基础组件尽量不改：Label 在调用处经 htmlFor 关联；InputGroup 点击聚焦仅作鼠标便利。
+        // external: Upstream shadcn UI primitives wire Label via caller htmlFor and InputGroup click focus.
         files: ["src/components/ui/**"],
         rules: {
           "jsx-a11y/label-has-associated-control": "off",
@@ -214,7 +213,7 @@ export default defineConfig({
     ],
   },
   test: {
-    // ICU 的 ESM 入口需经 Vite 转换，避免 Node 将 intl-messageformat 的 CJS 默认导出读成对象。
+    // external: i18next-icu ESM entry imports intl-messageformat CJS default export and needs Vite transform in Vitest.
     server: { deps: { inline: ["i18next-icu"] } },
     projects: [
       {

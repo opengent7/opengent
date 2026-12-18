@@ -36,7 +36,6 @@ function useConnectionOptions(tenant: string, provider: GatewayProvider) {
     invalidate: [modelGatewayKeys.providers(tenant)],
     success: t("connectionOptions.saved"),
     error: (err) => gatewayErrorMessage(err, "providerSave"),
-    // 只替换连接本身：不失效其下的能力与后端上报的读取（它们会重新访问后端）。
     onSuccess: (p) => qc.setQueryData(modelGatewayKeys.provider(tenant, provider.id), p),
   });
 }

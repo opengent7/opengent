@@ -32,7 +32,6 @@ const (
 	VirtualKeyRevokedScopeReduced   = "scope_reduced"
 )
 
-// 仅写入事件与日志，对调用方一律返回相同认证失败（防枚举）。
 const (
 	VirtualKeyDenySecret            = "secret_mismatch"
 	VirtualKeyDenyRevoked           = "revoked"
@@ -95,7 +94,6 @@ func NormalizeModelPatterns(patterns []string) ([]string, error) {
 	return out, nil
 }
 
-// 仅去重校验格式，路由组是否属本租户须由 service 层校验。
 func NormalizeRouteGroupIDs(ids []string) ([]string, error) {
 	out := []string{}
 	for _, id := range ids {
@@ -159,7 +157,6 @@ type VirtualKeyAuthState struct {
 	ProjectID         string
 }
 
-// 必须先校验 secret，防止凭错误 secret 探测 Key 其他状态（返回原因仅记事件与日志）。
 func (s VirtualKeyAuthState) DenyReason(now time.Time) string {
 	switch {
 	case !s.SecretMatches:
@@ -184,7 +181,6 @@ func (s VirtualKeyAuthState) DenyReason(now time.Time) string {
 	return ""
 }
 
-// 刻意不要求实例处于运行态（调用方在实例之外），仅核对归属且未删除。
 func (s VirtualKeyAuthState) instanceUsable() bool {
 	if !s.InstanceFound || s.InstanceOwnerID != s.UserID || s.InstanceProjectID != s.ProjectID {
 		return false

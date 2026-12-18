@@ -111,14 +111,11 @@ type gRequest struct {
 	} `json:"generationConfig,omitempty"`
 }
 
-// geminiOwn holds caller-owned object keys whose children must NOT be snake->camel normalized.
 var geminiOwn = map[string]bool{
 	"args": true, "response": true, "parameters": true, "parametersJsonSchema": true,
 	"responseSchema": true, "responseJsonSchema": true, "labels": true,
 }
 
-// GeminiCamel normalizes proto-JSON snake_case Gemini keys (inline_data, system_instruction, etc.)
-// to camelCase while leaving user-owned maps untouched.
 func GeminiCamel(body []byte) []byte {
 	if !bytes.ContainsRune(body, '_') {
 		return body
@@ -471,7 +468,6 @@ func buildGemini(r *Request, model string) []byte {
 	if len(gen) > 0 {
 		req["generationConfig"] = gen
 	}
-	// Note: Gemini Developer API & Vertex AI carry model and streaming mode in the URL path, never in JSON body.
 	return marshal(req)
 }
 
@@ -903,7 +899,6 @@ func (d *geminiDecoder) decode(data string, emit func(Event)) error {
 		return nil
 	}
 	if len(ch.Error) > 0 && !bytes.Equal(bytes.TrimSpace(ch.Error), []byte("null")) {
-		// Never echo upstream error text into client stream events (D-076/D-122).
 		emit(Event{Kind: KError})
 		return nil
 	}
@@ -998,7 +993,7 @@ func (e *geminiEncoder) chunk(parts []map[string]any, finish string, usage map[s
 	e.w.Event("", msg)
 }
 
-// keepalive MUST be a no-op: Google GenAI SDK parses SSE data lines sequentially and fails on comment lines.
+// external: Google GenAI SDK parses SSE data lines sequentially and fails on SSE comment keepalives.
 func (e *geminiEncoder) keepalive() {}
 
 func (e *geminiEncoder) start(ev Event) {
@@ -1091,7 +1086,6 @@ func renderGemini(res Result, model string) []byte {
 	})
 }
 
-// GeminiUpstreamPathAndQuery builds the standard Gemini Developer API path and query for a model and stream flag.
 func GeminiUpstreamPathAndQuery(model string, stream bool, baseQuery string) (path, query string) {
 	action := "generateContent"
 	if stream {

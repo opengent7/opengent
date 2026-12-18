@@ -8,10 +8,8 @@ import (
 	"unicode"
 )
 
-// Rejects duplicate or non-canonical EqualFold keys to prevent Go encoding/json vs case-sensitive upstream parser differentials.
 var ErrAmbiguousRequestJSON = errors.New("ambiguous or non-canonical JSON fields")
 
-// Internal sentinel: malformed JSON defers to downstream ReadRequestMeta for a 400 response.
 var errMalformedJSON = errors.New("malformed json")
 
 const maxStrictInspectDepth = 16
@@ -24,9 +22,6 @@ const (
 	topInspectArrayOrObject
 )
 
-// Maps strings to a canonical Unicode SimpleFold representative (lowercase ASCII for ASCII
-// and ASCII-folding runes like U+017F -> 's', U+212A -> 'k'; minimum SimpleFold rune otherwise)
-// so foldCanonical(a) == foldCanonical(b) <=> strings.EqualFold(a, b).
 func foldCanonical(s string) string {
 	asciiLower := true
 	for i := range len(s) {
@@ -97,7 +92,6 @@ func classifyProtocolTopKey(proto Protocol, folded []byte) (isProto bool, mode t
 	return false, topInspectNone
 }
 
-// Checked only inside protocol containers (never tool_use.input/metadata/schemas) to avoid rejecting user tool payloads.
 func classifyStructuralSubKey(folded []byte) (bit uint32, recurse bool) {
 	switch string(folded) {
 	case "type":
@@ -142,7 +136,6 @@ func classifyStructuralSubKey(folded []byte) (bit uint32, recurse bool) {
 	return 0, false
 }
 
-// scanStrictKey scans a JSON object key starting at body[pos] without allocating on pure lowercase ASCII keys.
 func scanStrictKey(body []byte, pos int) (end int, folded []byte, isCanonical bool, ok bool) {
 	keyEnd, hasEsc, hasNonASCII, valid := scanJSONStringMeta(body, pos)
 	if !valid {
@@ -173,7 +166,6 @@ func scanStrictKey(body []byte, pos int) (end int, folded []byte, isCanonical bo
 	return keyEnd, []byte(fc), keyStr == fc, true
 }
 
-// Rejects duplicate or EqualFold-aliased protocol keys before meter/policy/pii/translate; non-object/malformed JSON returns nil for meter's 400.
 func RejectAmbiguousRequestKeys(proto Protocol, body []byte) error {
 	n := len(body)
 	pos := skipJSONSpace(body, 0)

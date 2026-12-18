@@ -243,7 +243,6 @@ export function ConnectTargetWizard({
     setK8sCred(next);
   }
 
-  // 节点型机器（Docker / K8s Operator / SSH / 资源池）：创建成功后立即绑定该目标进入安装页；令牌失败时在安装页单独重试，绝不误改已创建目标配置。
   const createAgent = useMutation({
     mutationFn: async (sessionSeq: number) => {
       const created = await api.targets.create({
@@ -304,7 +303,6 @@ export function ConnectTargetWizard({
     },
   });
 
-  // 沙箱平台：仅测试（无副作用预检）
   const testSandbox = useMutation({
     mutationFn: async (_seq: number) =>
       api.targets.checkSandboxDriver({
@@ -326,7 +324,6 @@ export function ConnectTargetWizard({
     },
   });
 
-  // 沙箱平台：原子测试并保存（提交后始终刷新列表并提示结果；仅在当前会话仍打开时关闭并跳转）
   const saveSandbox = useMutation({
     mutationFn: async (_sessionSeq: number) =>
       api.targets.create({
@@ -374,7 +371,6 @@ export function ConnectTargetWizard({
     },
   });
 
-  // K8s API 直连：仅测试（无副作用预检）
   const testK8s = useMutation({
     mutationFn: async (_seq: number) =>
       api.targets.checkK8sCredential({
@@ -393,7 +389,6 @@ export function ConnectTargetWizard({
     },
   });
 
-  // K8s API 直连：原子测试并保存
   const saveK8s = useMutation({
     mutationFn: async (_sessionSeq: number) =>
       api.targets.create({
@@ -478,7 +473,6 @@ export function ConnectTargetWizard({
     onOpenChange(false);
   }
 
-  // 只有「配置」步骤中的输入算作未保存草稿；安装步骤的目标已创建，关闭不拦截。
   const configureDirty =
     view === "configure" &&
     (type !== "docker" ||

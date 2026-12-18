@@ -24,7 +24,7 @@ func SupportsPrefill(proto wire.Protocol, model, host string) bool {
 	h := strings.ToLower(strings.TrimSpace(host))
 	switch proto {
 	case wire.Anthropic:
-		// Claude 3.x / 4.0-4.5 support assistant prefill; 4.6+ removed prefill on official Anthropic.
+		// external: Claude 4.6+ removed trailing assistant prefill on official Anthropic.
 		if !strings.Contains(m, "claude") {
 			return false
 		}
@@ -33,7 +33,7 @@ func SupportsPrefill(proto wire.Protocol, model, host string) bool {
 		}
 		return true
 	case wire.Chat:
-		// OpenAI 官方不支持 trailing assistant prefill；DeepSeek/Qwen/Kimi/GLM/MiniMax 支持。
+		// external: Official OpenAI rejects trailing assistant prefill, while DeepSeek/Qwen/Kimi/GLM/MiniMax accept it.
 		if h == "api.openai.com" {
 			return false
 		}

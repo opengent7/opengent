@@ -88,7 +88,6 @@ func TestMCPSecretOriginsPinsClientSecretToTokenURL(t *testing.T) {
 	require.True(t, got["sec_oauth"]["https://token.idp.example:443"])
 	require.False(t, got["sec_oauth"]["https://mcp.approved.example:443"])
 
-	// Reusing the same secret for both Remote.URL header and a different OAuth TokenURL yields 2 distinct origins so checkMCPSecrets rejects it.
 	cfgSameSecret := cfg
 	rmCopy := *cfg.Remote
 	oaCopy := *cfg.Remote.OAuth

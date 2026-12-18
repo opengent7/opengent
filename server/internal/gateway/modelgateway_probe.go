@@ -25,7 +25,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 )
 
-// 控制面内部 mTLS 探测端点，凭据仅在 Gateway 内存解密。
 const ConnectionTestPath = "/internal/model-gateway/test"
 
 const ModelDiscoveryPath = "/internal/model-gateway/models"
@@ -48,36 +47,34 @@ type ModelConnectionResolver interface {
 	ModelConnectionProbe(ctx context.Context, tenantID, providerID string) (ModelConnectionProbe, error)
 }
 
-// 单条 SQL 按 updated_at 原子校验并解密凭据，防并发改址与换钥将新密钥发往旧地址。
 type ModelAtomicProbeResolver interface {
 	ModelCredentialAtVersion(ctx context.Context, tenantID, providerID, accountID string, expectedUpdatedAt time.Time) (modelgateway.Credential, error)
 }
 
 type ModelConnectionProbe struct {
-	PluginKey           string
-	External            bool
-	Active              bool
-	ProviderUpdatedAt   time.Time
-	BaseURL             *url.URL
-	PathStyle           string
-	AuthHeader          string
-	ModelsURL           string
-	BaseAPI             string
-	UpstreamProvider    string
-	CloudConfig         domain.UpstreamCloudConfig
-	PluginDefaultURL    bool
-	ChatBaseURL         string
-	ResponsesBaseURL    string
-	AnthropicBaseURL    string
-	GeminiBaseURL       string
-	FetchModelsDisabled bool
-	Protocol            wire.Protocol
-	AccountID           string
-	ExternalAccountRef  string
-	TokenVersion        int64
-	PlanType            string
-	ManagementScope     string
-	// 未经探测确认的申请管理级别，仅 scope.probe 可用。
+	PluginKey                string
+	External                 bool
+	Active                   bool
+	ProviderUpdatedAt        time.Time
+	BaseURL                  *url.URL
+	PathStyle                string
+	AuthHeader               string
+	ModelsURL                string
+	BaseAPI                  string
+	UpstreamProvider         string
+	CloudConfig              domain.UpstreamCloudConfig
+	PluginDefaultURL         bool
+	ChatBaseURL              string
+	ResponsesBaseURL         string
+	AnthropicBaseURL         string
+	GeminiBaseURL            string
+	FetchModelsDisabled      bool
+	Protocol                 wire.Protocol
+	AccountID                string
+	ExternalAccountRef       string
+	TokenVersion             int64
+	PlanType                 string
+	ManagementScope          string
 	RequestedManagementScope string
 }
 
@@ -86,7 +83,6 @@ type ConnectionTestRequest struct {
 	ProviderID string `json:"provider_id"`
 }
 
-// 仅含分类与耗时，严禁包含上游正文、地址与凭据。
 type ConnectionTestResult struct {
 	OK         bool      `json:"ok"`
 	ErrorClass string    `json:"error_class,omitempty"`
@@ -173,7 +169,6 @@ type FetchModelsRequest struct {
 	AuthHeader              string                     `json:"auth_header,omitempty"`
 }
 
-// 用于区分“连接不存在”与“Gateway 未开启模型网关”的普通 404。
 const connectionNotFoundBody = `{"error":"connection_not_found"}`
 
 func isControlPlane(leaf *x509.Certificate) bool {
@@ -387,8 +382,6 @@ func (g *ModelGateway) testConnection(ctx context.Context, p *CredentialProxy, r
 		updater := g.CredentialUpdater
 		up.OnCredentialRefresh = func(rctx context.Context, updated []byte) {
 			defer clear(updated)
-			// Sync the rotated credential into the in-memory probe upstream so Health(ctx, up)
-			// does not replay the consumed refresh_token against rotating-token providers.
 			clear(refreshedCredBuf)
 			refreshedCredBuf = append([]byte(nil), updated...)
 			up.Credential.Value = string(refreshedCredBuf)
@@ -461,7 +454,6 @@ func (g *ModelGateway) probeHTTPClient() *http.Client {
 	return g.defaultProbeClient
 }
 
-// 禁代理、禁云元数据，且阻断非字面量域名 DNS 解析到回环（保留运维/测试显式字面量回环）。
 func (g *ModelGateway) savedNativeProbeClient() *http.Client {
 	if g.SavedNativeProbeClient != nil {
 		return g.SavedNativeProbeClient
@@ -505,7 +497,6 @@ func (r *contactRecorder) list() []string {
 	return out
 }
 
-// 仅在真正建立连接（GotConn）或收到响应时记录主机，DNS 失败/拨号拦截绝不计入 ContactedHosts。
 type contactRecordingTransport struct {
 	base     http.RoundTripper
 	recorder *contactRecorder
@@ -667,7 +658,6 @@ func (g *ModelGateway) loadProbeCredential(ctx context.Context, tenantID, provid
 	return g.Routes.ModelCredential(ctx, tenantID, providerID, accountID)
 }
 
-// 仅旧版单 base_url 供应商且本次探测 URL 命中 saved.BaseURL 时返回 Legacy 路径风格。
 func effectiveProbePathStyleForURL(saved *ModelConnectionProbe, target *url.URL) string {
 	if saved == nil || saved.PathStyle != domain.GatewayPathStyleLegacy || saved.BaseURL == nil || target == nil ||
 		strings.TrimSpace(saved.ChatBaseURL) != "" || strings.TrimSpace(saved.ResponsesBaseURL) != "" || strings.TrimSpace(saved.AnthropicBaseURL) != "" || strings.TrimSpace(saved.GeminiBaseURL) != "" {
@@ -732,7 +722,6 @@ func mergeSavedURLs(baseURL, chatURL, responsesURL, anthropicURL, geminiURL, mod
 	if geminiURL == "" && !cleared.gemini {
 		geminiURL = saved.GeminiBaseURL
 	}
-	// 任一协议槽位或 base_url 被显式清空时，禁止回填 saved.BaseURL，防止已清空协议被重新推导出旧地址。
 	anyProtoCleared := cleared.chat || cleared.responses || cleared.anthropic || cleared.gemini
 	if baseURL == "" && !cleared.base && !anyProtoCleared && saved.BaseURL != nil {
 		baseURL = saved.BaseURL.String()
@@ -1049,8 +1038,6 @@ func (g *ModelGateway) fetchTransientModels(ctx context.Context, p *CredentialPr
 		return done(domain.GatewayTestNoAddress)
 	}
 
-	// D-150: Gateway 侧独立目标绑定防线——复用已存凭据前校验最终目标 URL 与自定义 models_url 均落入原已授权目标集合，
-	// 拒绝时零凭据加载、零网络外连。
 	if saved != nil && len(transientKey) == 0 {
 		if !savedProbeAllowsTargets(saved, []string{chosenURL.String()}, modelsURL, upstreamProvider, cloudConfig) {
 			return done(domain.GatewayTestBadRequest)
@@ -1417,8 +1404,6 @@ func defaultProbeModel(proto wire.Protocol) string {
 	}
 }
 
-// isModelMismatchProbeFailure reports whether a probe failure could be caused by an aggregator
-// rejecting a specific model on this protocol (400/404/422), rather than auth, rate limit, or connectivity.
 func isModelMismatchProbeFailure(item ProtocolProbeItem) bool {
 	if item.OK || item.StatusCode == nil {
 		return false
@@ -1431,9 +1416,6 @@ func isModelMismatchProbeFailure(item ProtocolProbeItem) bool {
 	}
 }
 
-// pickProbeCandidates selects up to limit chat-capable candidate model IDs tailored for proto,
-// prioritizing upstream-declared protocol support, protocol-native families, cheap/fast tiers,
-// and diverse model families so fallback probes cover different backends on multi-model aggregators.
 func pickProbeCandidates(models []modelgateway.UpstreamModel, proto wire.Protocol, limit int) []string {
 	if len(models) == 0 || limit <= 0 {
 		return nil
@@ -1441,9 +1423,9 @@ func pickProbeCandidates(models []modelgateway.UpstreamModel, proto wire.Protoco
 	type ranked struct {
 		id         string
 		family     string
-		protoMatch int // 0=explicitly declared, 1=unknown, 2=explicitly excluded
-		nativeRank int // 0=native for proto, 1=other
-		cheapRank  int // 0=fast/small tier, 1=standard
+		protoMatch int
+		nativeRank int
+		cheapRank  int
 		order      int
 	}
 	var usable []ranked
@@ -1496,8 +1478,6 @@ func pickProbeCandidates(models []modelgateway.UpstreamModel, proto wire.Protoco
 		return a.order - b.order
 	})
 
-	// Spread picks across distinct model families first so a single family lacking a protocol
-	// (e.g. minimax on /v1/responses) immediately falls back to another family (e.g. deepseek/glm/qwen).
 	out := make([]string, 0, min(limit, len(usable)))
 	picked := make(map[string]bool, limit)
 	seenFam := make(map[string]bool, limit)
@@ -1563,7 +1543,6 @@ func isNativeModelForProto(id string, proto wire.Protocol) bool {
 	}
 }
 
-// isCheapTierModel matches small/fast tier tokens on delimiter boundaries (avoiding false positives like "minimax" matching "mini").
 func isCheapTierModel(id string) bool {
 	low := strings.ToLower(id)
 	tokens := strings.FieldsFunc(low, func(r rune) bool {

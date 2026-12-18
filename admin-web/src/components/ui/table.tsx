@@ -5,7 +5,7 @@ function Table({ className, ...props }: React.ComponentProps<"table">) {
   return (
     <div
       data-slot="table-container"
-      // 表格比容器宽时横向滚动；滚动区域需要能用键盘聚焦（WCAG 2.1.1）。
+      // external: WCAG 2.1.1 requires horizontally scrollable regions to be keyboard-focusable.
       tabIndex={0}
       className="relative w-full overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-ring/30 [:not(.border)>&]:rounded-lg [:not(.border)>&]:border in-surface:rounded-none! in-surface:border-0!"
     >

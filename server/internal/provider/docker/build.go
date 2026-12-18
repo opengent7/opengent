@@ -22,13 +22,11 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// 构建容器不带 LabelInstance，避免混入实例对账与用量统计。
 const LabelBuild = "opengent.build_id"
 
 const (
-	buildHome = "/home/user"
-	buildUID  = 1000
-	// 构建网络中的固定主机号（代理为 .14），使出站策略可在启动前写入。
+	buildHome       = "/home/user"
+	buildUID        = 1000
 	buildHostNumber = 2
 )
 
@@ -61,7 +59,6 @@ func buildCmd(spec BuildSpec) []string {
 	}
 }
 
-// 容器与网络由调用方通过 CleanupBuild 清理。
 func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) error {
 	if spec.BuildID == "" || spec.TenantID == "" || spec.Image == "" || spec.BaseDigest == "" {
 		return errors.New("build id, tenant id, builder image and base digest are required")
@@ -103,7 +100,7 @@ func (p *Provider) RunBuild(ctx context.Context, spec BuildSpec, log io.Writer) 
 		},
 		HostConfig: &container.HostConfig{
 			RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
-			// rootless BuildKit 需 userns/mount（newuidmap 为 setuid，不能设 no-new-privileges），须放宽 seccomp/AppArmor；多租户下受 gVisor 沙箱内核隔离。
+			// external: Rootless BuildKit requires userns/mount and setuid newuidmap, so seccomp/AppArmor must be unconfined.
 			CapDrop:     []string{"ALL"},
 			CapAdd:      []string{"SETUID", "SETGID"},
 			SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"},
@@ -161,12 +158,11 @@ const stopTimeout = 30 * time.Second
 
 const buildOutputDir = buildHome + "/out"
 
-// 产物目录须用匿名卷：gVisor（--overlay2=root:self）退出后 docker cp 读不到 rootfs 覆盖层，卷经 gofer 落盘。
+// external: gVisor (--overlay2=root:self) hides rootfs overlay changes from docker cp after exit, so artifacts use an anonymous volume.
 func buildMounts(resolv []mount.Mount) []mount.Mount {
 	return append([]mount.Mount{{Type: mount.TypeVolume, Target: buildOutputDir}}, resolv...)
 }
 
-// 必须同时删除匿名卷，避免 BuildKit 缓存卷每次构建泄漏数 GB。
 func (p *Provider) removeBuildContainer(ctx context.Context, name string) error {
 	if _, err := p.cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 		return err

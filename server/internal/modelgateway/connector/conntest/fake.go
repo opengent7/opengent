@@ -38,8 +38,6 @@ type StreamFailure struct {
 	StallBeforeHeaders   bool
 }
 
-// Server provides the shared mutex, request recorder, failure injection, and
-// lifecycle wiring for connector fake HTTP backends.
 type Server[F any] struct {
 	*httptest.Server
 	mu       sync.Mutex
@@ -142,8 +140,6 @@ func (s *Server[F]) FilterRequests(keep func(Request) bool) []Request {
 	return out
 }
 
-// Record reads and restores r.Body, parses model/stream metadata, appends the
-// request under the lock, and returns the recorded request plus its 1-based count.
 func (s *Server[F]) Record(r *http.Request) (Request, int) {
 	raw, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(raw))

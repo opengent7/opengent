@@ -7,7 +7,6 @@ import (
 	"testing"
 )
 
-// 有意不启用租户 RLS 的平台表白名单（仅经平台作用域访问）；新增须注明原因并同步 query_scope_test.go。
 var platformTables = map[string]string{
 	"signup_requests":       "自助注册申请：租户在批准后才创建，tenant_id 只回填结果（20261020000000_signup.sql）",
 	"runtime_verifications": "Runtime 版本的平台验证记录，tenant_id 只是验证所用的租户（20261020030000_runtime_verifications.sql）",

@@ -34,7 +34,6 @@ type quotaObservation struct {
 	Signals    map[string]string `json:"signals"`
 }
 
-// 仅解码脱敏与状态字段，丢弃 email、id_token、account（含 API Key 原文）等敏感字段。
 type credential struct {
 	ID             string                      `json:"id"`
 	Name           string                      `json:"name"`
@@ -79,7 +78,6 @@ func listCredentials(ctx context.Context, c *connector.ManagementClient, t model
 	return out, true, version, nil
 }
 
-// CLIProxyAPI 无用户/分组接口，以最小鉴权读取（1 条凭据并丢弃）确认全局管理密钥。
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	if _, _, _, err := listCredentials(ctx, c, t, 1, 1); err != nil {
 		return modelgateway.ScopeIdentity{}, err
@@ -180,14 +178,13 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 			a.Models = append(a.Models, modelgateway.ModelQuota{Model: name, Signals: signals})
 		}
 		if len(a.Signals) == 0 && len(a.Models) == 0 {
-			continue // no observation for this credential (only claude, codex and devin report any)
+			continue
 		}
 		q.Accounts = append(q.Accounts, a)
 	}
 	return q, nil
 }
 
-// CLIProxyAPI 仅在内存中累计进程启动以来的按凭据成功/失败次数，无 token、费用或时间范围。
 func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.UsageRange) (modelgateway.BackendUsage, error) {
 	creds, _, version, err := listCredentials(ctx, c, t, pageSize, maxPages)
 	if err != nil {
@@ -212,7 +209,6 @@ func readUsage(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	}, nil
 }
 
-// 严禁进入管理白名单的高危路径（凭据文件、插件、任意代理、完整配置、日志与按 Key 用量），由测试断言。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodGet, Path: CredentialsPath + "/download"},
 	{Method: http.MethodGet, Path: "/v8/management/plugins"},

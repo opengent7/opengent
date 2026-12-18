@@ -14,13 +14,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// 关联头仅含不透明请求/尝试 ID（不含正文派生内容），供结果未知时按后端日志对账。
 const (
 	HeaderRequestID = "X-OpenGent-Request-Id"
 	HeaderAttemptID = "X-OpenGent-Attempt-Id"
 )
 
-// 凭据用途与 domain.SecretPurposeBackend* 一致；推理与管理凭据严格隔离，禁止互用。
 const (
 	PurposeBackendInference  = "backend_inference"
 	PurposeBackendManagement = "backend_management"
@@ -33,19 +31,16 @@ type Backend struct {
 	Protocols            []wire.Protocol
 	Capabilities         []string
 	OptionalCapabilities []string
-	// 推理凭据头由后端协议固定，不由管理员选择。
-	AuthHeader      string
-	CapabilityTiers map[string]modelgateway.ManagementTier
-	// 管理请求“方法+路径”白名单，列表外请求在发出前拒绝。
-	ManagementEndpoints []Endpoint
-	AuthFailures        AuthFailureLimit
-	Management          ManagementOps
-	CompatibilityRef    string
-	TraceHeader         string
+	AuthHeader           string
+	CapabilityTiers      map[string]modelgateway.ManagementTier
+	ManagementEndpoints  []Endpoint
+	AuthFailures         AuthFailureLimit
+	Management           ManagementOps
+	CompatibilityRef     string
+	TraceHeader          string
 }
 
 type Options struct {
-	// 不可设 Client.Timeout（长流式回复由 ctx 控制期限）；默认客户端不跟随重定向。
 	Client              *http.Client
 	Clock               clock.Clock
 	Logger              *slog.Logger
@@ -53,7 +48,6 @@ type Options struct {
 	AuthFailureCooldown time.Duration
 }
 
-// 跨请求仅保存管理认证失败计数与凭据摘要，绝不持有明文凭据。
 type Connector struct {
 	backend Backend
 	data    *native.Plugin

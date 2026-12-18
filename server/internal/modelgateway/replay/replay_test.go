@@ -57,7 +57,6 @@ func TestReplayFullConsumptionDuplicateRetryMismatch502AndGatewayRestart(t *test
 	key := SessionKey{TenantID: "tnt_v", VerificationRunID: "rvf_01", InstanceCertID: "cert_serial_1"}
 	ctx := WithSessionContext(context.Background(), SessionContext{Key: key, FixtureDigest: digest})
 
-	// Step 0 with differently ordered JSON keys must still match via CanonicalRequestDigest!
 	req0 := modelgateway.CallRequest{
 		Protocol: wire.Chat,
 		Method:   http.MethodPost,
@@ -73,7 +72,6 @@ func TestReplayFullConsumptionDuplicateRetryMismatch502AndGatewayRestart(t *test
 		t.Fatalf("step 0 body = %q", w0.Body.String())
 	}
 
-	// Exact retry of step 0 counts as duplicate (not unmatched) and replays step 0 safely.
 	wDup := httptest.NewRecorder()
 	if _, err := p1.Call(ctx, req0, wDup); err != nil {
 		t.Fatalf("duplicate retry err = %v", err)
@@ -82,13 +80,11 @@ func TestReplayFullConsumptionDuplicateRetryMismatch502AndGatewayRestart(t *test
 		t.Fatalf("expected duplicate header, got %q", wDup.Header().Get("X-OpenGent-Replay-Duplicate"))
 	}
 
-	// Simulate Gateway process restart: fresh Plugin p2 backed by persisted store + scripted T3 restart.
 	if _, err := store.RecordT3Restart(ctx, key); err != nil {
 		t.Fatal(err)
 	}
 	p2 := New(Options{Sessions: store, Fixtures: []Fixture{f}})
 
-	// Step 1 continues seamlessly across Gateway & T3 restart!
 	req1 := modelgateway.CallRequest{
 		Protocol: wire.Chat,
 		Method:   http.MethodPost,
@@ -111,7 +107,6 @@ func TestReplayFullConsumptionDuplicateRetryMismatch502AndGatewayRestart(t *test
 		t.Fatalf("ValidateCompletion failed: %v", err)
 	}
 
-	// Any extra / unmatched request fails closed with 502 and non-retryable ErrorReplayUnmatched.
 	wBad := httptest.NewRecorder()
 	_, err = p2.Call(ctx, modelgateway.CallRequest{
 		Protocol: wire.Chat,
@@ -130,7 +125,6 @@ func TestReplayFullConsumptionDuplicateRetryMismatch502AndGatewayRestart(t *test
 		t.Fatal("ValidateCompletion must fail when unmatched_hits > 0")
 	}
 
-	// Reject any upstream credential on replay route by construction.
 	wCred := httptest.NewRecorder()
 	_, err = p2.Call(ctx, modelgateway.CallRequest{
 		Protocol: wire.Chat,
@@ -176,14 +170,14 @@ func TestReplayPropertyUnmatchedNeverAdvances(t *testing.T) {
 			expectMatch := false
 			expectDup := false
 			switch choice {
-			case 0: // Next expected step
+			case 0:
 				if consumed < stepsN {
 					body = bodies[consumed]
 					expectMatch = true
 				} else {
 					body = []byte(`{"step":"overflow"}`)
 				}
-			case 1: // Duplicate of last step
+			case 1:
 				if consumed > 0 {
 					body = bodies[consumed-1]
 					expectMatch = true
@@ -191,7 +185,7 @@ func TestReplayPropertyUnmatchedNeverAdvances(t *testing.T) {
 				} else {
 					body = []byte(`{"step":"early-dup"}`)
 				}
-			default: // Tampered request
+			default:
 				body = []byte(`{"tampered":` + g.AlphaNum(1, 8) + `}`)
 			}
 			w := httptest.NewRecorder()
@@ -224,7 +218,6 @@ func TestReplayPropertyUnmatchedNeverAdvances(t *testing.T) {
 
 func TestDefaultGateBFixturesCoversAllD143Variants(t *testing.T) {
 	fixtures := DefaultGateBFixtures()
-	// 2^5 = 32 D-143 subsets (including base/t3 + full 5-CLI) + 2 legacy aliases (claude, claude+codex).
 	if len(fixtures) != 34 {
 		t.Fatalf("DefaultGateBFixtures count = %d, want 34", len(fixtures))
 	}
@@ -269,7 +262,6 @@ func TestDefaultGateBFixturesCoversAllD143Variants(t *testing.T) {
 			clis = []string{"t3"}
 		}
 		sorted := append([]string(nil), clis...)
-		// Replay fixture steps are canonically sorted by CLI name.
 		for i := range sorted {
 			for j := i + 1; j < len(sorted); j++ {
 				if sorted[j] < sorted[i] {

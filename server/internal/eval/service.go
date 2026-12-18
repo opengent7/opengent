@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,9 +23,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
-// Service orchestrates tenant-scoped AgentEval suites, runs, and trials (D-144 M3/M4).
-// It runs strictly on existing tenant execution targets and quotas, defaults to advisory verdicts,
-// and never imports RuntimeVerification, Compute Fleet, or concrete Provider packages.
 type Service struct {
 	store             Store
 	audit             *audit.Recorder
@@ -132,7 +130,7 @@ func (s *Service) CreateSuite(ctx context.Context, in CreateSuiteInput) (Suite, 
 			SeedRef:        strings.TrimSpace(in.SeedRef),
 			SeedDigest:     strings.TrimSpace(in.SeedDigest),
 			VerifyRecipe:   recipeJSON,
-			CaptureEnabled: false, // D-144: capture is always off by default on creation
+			CaptureEnabled: false,
 			CreatedBy:      in.ActorID,
 		})
 		if err != nil {
@@ -159,7 +157,6 @@ type StartRunInput struct {
 	Arms        []ArmSpec
 }
 
-// StartRun creates a tenant AgentEval run (always run_kind='agent_eval', default verdict_mode='advisory').
 func (s *Service) StartRun(ctx context.Context, in StartRunInput) (Run, error) {
 	mode := strings.TrimSpace(in.VerdictMode)
 	if mode == "" {
@@ -220,33 +217,24 @@ func (s *Service) StartRun(ctx context.Context, in StartRunInput) (Run, error) {
 }
 
 type ClaimTrialInput struct {
-	TenantID      string
-	ProjectID     string
-	RunID         string
-	SuiteID       string
-	ActorID       string
-	Arm           ArmSpec
-	TargetID      string
-	InstanceClass string
-	// InstanceID binds a pre-provisioned ephemeral AgentEval instance (internal use only; never
-	// exposed over HTTP). When empty and a provisioner is configured, ClaimTrial provisions a fresh
-	// ephemeral instance whose immutable lease is pinned to the new trial in the same transaction.
+	TenantID       string
+	ProjectID      string
+	RunID          string
+	SuiteID        string
+	ActorID        string
+	Arm            ArmSpec
+	TargetID       string
+	InstanceClass  string
 	InstanceID     string
 	EvalApprovalID string
-	// AutoDrive persists the declarative task specification and enqueues a background River job
-	// in the same transaction so the trial automatically waits for sandbox readiness, checks out
-	// the seed, executes the prompt/coding-agent/recipe, grades, and releases the sandbox.
-	AutoDrive    bool
-	AgentDriver  string
-	MaxTurns     int
-	TaskPrompt   string
-	TaskRecipe   *oginit.VerifyRequest
-	AutoComplete *bool
+	AutoDrive      bool
+	AgentDriver    string
+	MaxTurns       int
+	TaskPrompt     string
+	TaskRecipe     *oginit.VerifyRequest
+	AutoComplete   *bool
 }
 
-// ClaimTrial validates existing tenant target & quota (zero Fleet scaling), verifies any pinned #31
-// plugin_eval_approval is currently active & matches the installed plugin digest, enforces per-route
-// concurrency (default 1 for #31), and creates the trial row pinned to (eval_approval_id, digest).
 func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, error) {
 	hasTaskFields := strings.TrimSpace(in.TaskPrompt) != "" ||
 		(in.TaskRecipe != nil && len(in.TaskRecipe.Command) > 0) ||
@@ -316,17 +304,32 @@ func (s *Service) ClaimTrial(ctx context.Context, in ClaimTrialInput) (Trial, er
 				WithDetails(map[string]any{"field": "suite_id"})
 		}
 		if runModel := mapRunRow(runRow); len(runModel.Arms) > 0 {
-			foundArm := false
-			for _, declared := range runModel.Arms {
-				if declared.ArmKey == arm.ArmKey {
-					foundArm = true
-					break
-				}
-			}
-			if !foundArm {
+			idx := slices.IndexFunc(runModel.Arms, func(d ArmSpec) bool { return d.ArmKey == arm.ArmKey })
+			if idx < 0 {
 				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("arm_key %q is not declared in eval run", arm.ArmKey)).
 					WithDetails(map[string]any{"field": "arm_key"})
 			}
+			declared := runModel.Arms[idx]
+			if field := armMismatch(in.Arm, declared); field != "" {
+				return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("arm %s does not match the declared arm", field)).
+					WithDetails(map[string]any{"field": "arm." + field})
+			}
+			if reqApproval := strings.TrimSpace(in.EvalApprovalID); reqApproval != "" {
+				if declared.EvalApprovalID != "" && reqApproval != declared.EvalApprovalID {
+					return errs.New(errs.CodeInvalidArgument, "eval_approval_id does not match the declared arm").
+						WithDetails(map[string]any{"field": "eval_approval_id"})
+				}
+				approvalID = reqApproval
+			} else {
+				approvalID = declared.EvalApprovalID
+			}
+			arm = declared
+		}
+		if err := q.LockEvalRouteAdmission(ctx, sqlc.LockEvalRouteAdmissionParams{
+			TenantID:     in.TenantID,
+			RouteGroupID: arm.RouteGroupID,
+		}); err != nil {
+			return err
 		}
 		active, err := q.CountActiveEvalTrialsForRoute(ctx, sqlc.CountActiveEvalTrialsForRouteParams{
 			TenantID:     in.TenantID,
@@ -477,9 +480,6 @@ type CompleteTrialInput struct {
 	InfraErr  string
 }
 
-// CompleteTrial executes deterministic in-sandbox verification (when configured), aggregates L5 /m/
-// ledger metadata strictly for caller_kind='instance', re-verifies any #31 approval against live
-// revocation/digest drift, persists the final status, and exports metadata-only OTLP telemetry.
 func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Trial, error) {
 	var (
 		tr            Trial
@@ -521,8 +521,6 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 			WithDetails(map[string]any{"status": tr.Status})
 	}
 	if tr.InstanceID != "" && !instanceBound && strings.TrimSpace(in.InfraErr) == "" {
-		// Never execute verify recipes or read ledgers on an instance whose immutable lease does not
-		// prove it is this trial's ephemeral AgentEval sandbox (owner-private red line, D-144).
 		in.InfraErr = "instance_binding_unverified"
 	}
 	if instanceBound && strings.TrimSpace(in.InfraErr) == "" {
@@ -551,7 +549,6 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	var out Trial
 	instanceReleased := false
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// Lock and re-load current trial state in case concurrent revocation or completion already transitioned it.
 		curRow, err := q.LockEvalTrial(ctx, sqlc.LockEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -640,9 +637,6 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 			return err
 		}
 		out = mapTrialRow(updated)
-		// Release the trial's ephemeral sandbox in the same transaction once its ledger is aggregated.
-		// Only instances whose immutable lease proves agent_eval + this trial are ever released; the
-		// EphemeralLeaseSweeper reclaims anything left behind once max_lifetime expires.
 		if instanceBound && s.provisioner != nil {
 			released, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, in.TenantID, tr.InstanceID, tr.ID)
 			if rerr != nil {
@@ -670,8 +664,6 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	return out, nil
 }
 
-// FinishRun reconciles any abandoned/unfinished trials (marking them infra_error and releasing
-// their ephemeral sandboxes in the same transaction) and aggregates all Trial-level A/B arms.
 func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string) (Run, error) {
 	var out Run
 	scope := store.Scope{TenantID: tenantID, UserID: actorID}
@@ -925,4 +917,18 @@ func mapTrialRow(r sqlc.EvalTrial) Trial {
 		_ = json.Unmarshal(r.LedgerSummary, &out.LedgerSummary)
 	}
 	return out
+}
+
+func armMismatch(req, declared ArmSpec) string {
+	for _, f := range []struct{ name, req, declared string }{
+		{"route_group_id", req.RouteGroupID, declared.RouteGroupID},
+		{"plugin_id", req.PluginID, declared.PluginID},
+		{"requested_model", req.RequestedModel, declared.RequestedModel},
+		{"agent_version", req.AgentVersion, declared.AgentVersion},
+	} {
+		if v := strings.TrimSpace(f.req); v != "" && v != strings.TrimSpace(f.declared) {
+			return f.name
+		}
+	}
+	return ""
 }

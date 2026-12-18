@@ -27,7 +27,7 @@ function runCompletionOnce(code: string): Promise<CompletionResult> {
     pending = completeOIDCLogin(code);
     inFlightCompletions.set(code, pending);
     const cleanup = () => {
-      // Allow StrictMode remount in the same tick/render cycle to observe the settled promise before clearing.
+      // external: React StrictMode double-mounts effects in development and must observe the settled promise before clearing.
       queueMicrotask(() => {
         if (inFlightCompletions.get(code) === pending) {
           inFlightCompletions.delete(code);
@@ -46,14 +46,12 @@ export function completionParamsFromHash(hash: string): { code?: string; nonce?:
   return { code, nonce };
 }
 
-/** SSO v2 两段登录完成页：读取 fragment 中的 code/nonce，立即清除 URL fragment，核对同标签页 initiator_nonce 后原子换取会话。 */
 export function SSOCompletePage() {
   const { t } = useTranslation("auth");
   const navigate = useNavigate();
   const [initial] = useState(() => {
     const parsed = completionParamsFromHash(window.location.hash);
     const expectedNonce = readSSOInitiatorNonce();
-    // D-151 §9.19: 缺失或与发起标签页不匹配的 initiator_nonce 均必须在前端直接拦截，不提交完成 POST。
     const mismatch = Boolean(
       parsed.code && (!parsed.nonce || !expectedNonce || expectedNonce !== parsed.nonce),
     );

@@ -158,7 +158,6 @@ func TestDeviceFlowAndUserQuotaAndSessionCache(t *testing.T) {
 		t.Fatalf("expected ready, got %+v err=%v", p3, err)
 	}
 
-	// Credentials redaction check.
 	creds := copilot.Credentials{GitHubToken: p3.GitHubToken, Login: "octocat", PlanType: "Pro+"}
 	if strings.Contains(fmt.Sprintf("%v %#v", creds, creds), "ghu_SECRET_TOKEN_999") {
 		t.Fatalf("Credentials leaked token")
@@ -185,7 +184,6 @@ func TestDeviceFlowAndUserQuotaAndSessionCache(t *testing.T) {
 		t.Fatalf("expected cached session token, exchanges=%d err=%v", tokenExchanges.Load(), err)
 	}
 
-	// ToS 403 enters hold without re-hitting GitHub until hold expires.
 	_, err = cache.GetOrExchange(ctx, "acct_tos:1", srv.Client(), "", ep, "ghu_TOS_BLOCKED", now)
 	var se *copilot.StatusError
 	if !errors.As(err, &se) || !se.Restricted || se.RetryAfter != 1800*time.Second {

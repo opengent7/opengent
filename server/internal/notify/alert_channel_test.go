@@ -119,7 +119,6 @@ func TestSendAlertChannelEmail(t *testing.T) {
 
 func TestSendAlertChannelNeverLeaksURLSecretsOnError(t *testing.T) {
 	t.Parallel()
-	// Start and immediately close a listener to get a guaranteed refused port.
 	closedSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	closedURL := closedSrv.URL
 	closedSrv.Close()
@@ -260,7 +259,6 @@ func TestSendAlertChannelHardeningEscapingHeadersAndPermanentError(t *testing.T)
 		require.Equal(t, "partial_mail_delivery_failed", errClass)
 		require.True(t, errors.Is(err, ErrAlertPermanent))
 
-		// Total failure stays retryable.
 		code, errClass, err = SendAlertChannel(t.Context(), nil, pm, domain.AlertChannelEmail, domain.AlertChannelConfig{
 			Recipients: []string{"bad@example.com"},
 		}, AlertPayload{EventType: domain.AlertEventBudgetExceeded, Title: "Budget", OccurredAt: eventTime})

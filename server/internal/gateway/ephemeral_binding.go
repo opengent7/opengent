@@ -12,17 +12,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
-// EphemeralLeaseBinding is the server-resolved identity binding derived exclusively
-// from an instance's verified mTLS certificate -> ephemeral_instance_leases row (D-144).
-// Client headers can NEVER supply or override any field here.
 type EphemeralLeaseBinding struct {
-	OwnerKind string
-	// OwnerRefID is verification_run_id (for runtime_verification) or trial_id (for agent_eval).
-	OwnerRefID string
-	// FixtureDigest pins the synthetic Gate B fixture when OwnerKind == runtime_verification.
+	OwnerKind     string
+	OwnerRefID    string
 	FixtureDigest string
 
-	// Eval attribution, Arm pinning & live #31 approval fields (M3/M4, populated only when OwnerKind == agent_eval).
 	SuiteID            string
 	RunID              string
 	TrialID            string
@@ -36,14 +30,10 @@ type EphemeralLeaseBinding struct {
 	EvalCaptureEpoch   int64
 }
 
-// EphemeralLeaseResolver looks up the server-side ephemeral lease for an mTLS-authenticated instance.
-// Returning (nil, nil) means the instance is durable (normal traffic).
 type EphemeralLeaseResolver interface {
 	ResolveEphemeralLease(ctx context.Context, tenantID, instanceID string) (*EphemeralLeaseBinding, error)
 }
 
-// detectAndStripTrialSpoofHeaders strips all X-OpenGent-Trial* headers and records
-// the low-cardinality invariant metric when a client attempts header spoofing (D-144).
 func detectAndStripTrialSpoofHeaders(h http.Header, m *ModelGatewayMetrics) bool {
 	spoofed := false
 	for k := range h {
@@ -58,9 +48,6 @@ func detectAndStripTrialSpoofHeaders(h http.Header, m *ModelGatewayMetrics) bool
 	return spoofed
 }
 
-// dispatchRuntimeVerificationReplay structurally locks an ephemeral runtime_verification
-// instance to the deterministic replay plugin ONLY: zero upstream credentials, zero real-model
-// routes, zero body capture (D-144 M2).
 func (g *ModelGateway) dispatchRuntimeVerificationReplay(
 	ctx context.Context,
 	w http.ResponseWriter,
@@ -97,7 +84,6 @@ func (g *ModelGateway) dispatchRuntimeVerificationReplay(
 		Method:   r.Method,
 		Path:     path,
 		Body:     body,
-		// Upstream intentionally carries zero credentials and zero URL (D-144).
 		Upstream: modelgateway.Upstream{TenantID: mc.TenantID, Protocol: proto},
 	}, w)
 	if err != nil {
@@ -106,7 +92,6 @@ func (g *ModelGateway) dispatchRuntimeVerificationReplay(
 	return res, err
 }
 
-// isRuntimeVerificationLease checks if an mTLS instance caller is bound to a platform RV ephemeral lease.
 func isRuntimeVerificationLease(mc ModelCaller, lease *EphemeralLeaseBinding) bool {
 	return mc.callerKind() == domain.LLMCallerInstance &&
 		lease != nil &&

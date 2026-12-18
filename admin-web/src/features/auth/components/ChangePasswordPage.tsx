@@ -84,7 +84,6 @@ export function ChangePasswordFormCard({
       await api.me.changeMyPassword({
         body: { current_password: v.current, new_password: v.next },
       });
-      // 重新读取当前用户：壳层的 beforeLoad 用缓存判断是否仍需改密；同时刷新被服务端吊销的其他会话与 API Token 列表。
       const refreshed = await queryClient.fetchQuery({ ...meQuery(), staleTime: 0 });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: meKeys.sessions() }),

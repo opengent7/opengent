@@ -37,7 +37,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 	adminB := mustUserID(t, c, w.memberB)
 	ctx := context.Background()
 
-	// Grant tenant_admin role to memberB in tenant B so we test real tenant-admin scoped operations on tenant B.
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `UPDATE memberships SET role = 'tenant_admin' WHERE tenant_id = $1 AND user_id = $2`, w.tenantB, adminB)
 		return err
@@ -62,7 +61,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		Invariants: invariants,
 	})
 
-	// Seed project, target, suite, run, trial for tenant A and tenant B.
 	seedTenantEval := func(tenantID, actorID, slugPrefix string) (prjID, tgtID, suiteID, runID, trialID string) {
 		t.Helper()
 		prjID = ids.New(ids.Project)
@@ -124,14 +122,19 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		return n
 	}
 
-	// 1. Turning on tenant eval_body_capture while platform allow_body_capture=false fails (409).
+	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
+		"allow_body_capture": false,
+	}, bearer(w.super)), http.StatusOK, "")
+	t.Cleanup(func() {
+		_ = c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
+			"allow_body_capture": false,
+		}, bearer(w.super))
+	})
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard",
 		"eval_body_capture": true,
 	}, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
 
-	// 2. Enable platform allow_body_capture=true, tenant eval_body_capture=true (leaving model_gateway_body_capture=false!),
-	// and suite capture_enabled=true.
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_body_capture": true,
 	}, bearer(w.super)), http.StatusOK, "")
@@ -165,7 +168,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("SnapshotCaptureEpochs B = (%v, %+v, %v)", allowedB, snapB, err)
 	}
 
-	// 3. Virtual key caller MUST NEVER be attributed to Eval capture even when all 3 gates are open.
 	vkRecorded, err := evalSvc.RecordEvalTrialPayload(ctx, eval.RecordEvalPayloadInput{
 		TenantID: w.tenantA, SuiteID: suiteA, RunID: runA, TrialID: trialA,
 		RequestID: ids.New(ids.ModelRequest), CallerKind: domain.LLMCallerVirtualKey,
@@ -175,7 +177,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("virtual_key must never record eval trial payload: recorded=%v err=%v", vkRecorded, err)
 	}
 
-	// 4. Record encrypted mTLS instance payload containing synthetic secret markers + LLM-as-judge rationale.
 	const synthSecret = "OPENGENT_SYNTH_SECRET_M4_NEVER_PERSIST_999"
 	score := 0.92
 	recOK, err := evalSvc.RecordEvalTrialPayload(ctx, eval.RecordEvalPayloadInput{
@@ -194,7 +195,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("expected 1 payload in tenant A, got %d", countPayloads(w.tenantA))
 	}
 
-	// Verify ZERO plaintext secret markers in DB raw bytea columns AND in decrypted read view!
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries) error {
 		return nil
 	}); err != nil {
@@ -223,13 +223,10 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("decrypted view leaked synthetic secret marker: %+v", views[0])
 	}
 
-	// 5. Cross-tenant RLS zero leakage: tenant B cannot read tenant A payloads.
 	if _, err := evalSvc.ReadTrialPayloads(ctx, w.tenantB, trialA, adminB); err == nil {
 		t.Fatal("RLS violation: tenant B read tenant A eval payloads")
 	}
 
-	// 6. Tenant-private Recording -> Secret Scan + Human Approval + Digest-Pinned Fixture Pipeline:
-	// 6a. Interactive member session recording MUST be rejected in Go AND by PostgreSQL CHECK constraint!
 	if _, err := evalSvc.CreateRecordedFixtureCandidate(ctx, eval.CreateRecordedFixtureInput{
 		TenantID: w.tenantA, SuiteID: suiteA, SourceTrialID: trialA, SourceKind: "member_session", Name: "bad-member", ActorID: adminA,
 	}); !errors.Is(err, eval.ErrInteractiveSessionRecordingRejected) {
@@ -243,7 +240,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatal("DB CHECK must reject source_kind='member_session'")
 	}
 
-	// 6b. Candidate with synthetic secret marker is blocked by secret scan and cannot be approved.
 	blockedFix, err := evalSvc.CreateRecordedFixtureCandidate(ctx, eval.CreateRecordedFixtureInput{
 		TenantID: w.tenantA, SuiteID: suiteA, SourceTrialID: trialA, Name: "leaky-candidate", ActorID: adminA,
 		OverrideTurns: []eval.RecordedFixtureTurn{{Index: 0, RequestBody: "secret " + synthSecret, ResponseBody: "ok"}},
@@ -258,7 +254,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("expected ErrFixtureSecretScanBlocked on approve, got %v", err)
 	}
 
-	// 6c. Clean candidate from scrubbed captured trial payloads -> unapproved rejected -> human approve -> loadable for agent_eval, FORBIDDEN for runtime_verification & tenant B!
 	cleanFix, err := evalSvc.CreateRecordedFixtureCandidate(ctx, eval.CreateRecordedFixtureInput{
 		TenantID: w.tenantA, SuiteID: suiteA, SourceTrialID: trialA, Name: "clean-fixture", ActorID: adminA,
 	})
@@ -283,12 +278,10 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("LoadApprovedTenantFixture: turns=%d digest=%q err=%v", len(loaded.Turns), loadedDigest, err)
 	}
 
-	// 7. Gate 3 close (Suite capture_enabled=false): same-tx purge + epoch increment + late write fenced even after re-enable!
 	_, purgedSuite, err := evalSvc.SetSuiteCaptureEnabled(ctx, w.tenantA, suiteA, adminA, false)
 	if err != nil || purgedSuite != 1 || countPayloads(w.tenantA) != 0 {
 		t.Fatalf("closing suite gate must purge 1 row in same tx: purged=%d rem=%d err=%v", purgedSuite, countPayloads(w.tenantA), err)
 	}
-	// Re-enable suite gate -> stale snapA MUST still be fenced!
 	if _, _, err := evalSvc.SetSuiteCaptureEnabled(ctx, w.tenantA, suiteA, adminA, true); err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +297,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("expected body_capture_epoch_fence metric >= 1, got %v", got)
 	}
 
-	// 8. Gate 2 close (Tenant eval_body_capture=false): same-tx purge of tenant A ONLY (tenant B preserved) + epoch fencing!
 	_, snapA2, err := evalSvc.SnapshotCaptureEpochs(ctx, w.tenantA, suiteA)
 	if err != nil {
 		t.Fatal(err)
@@ -331,7 +323,6 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 	if countPayloads(w.tenantA) != 0 || countPayloads(w.tenantB) != 1 {
 		t.Fatalf("closing tenant A eval_body_capture must purge ONLY tenant A: A=%d B=%d", countPayloads(w.tenantA), countPayloads(w.tenantB))
 	}
-	// Re-enable tenant A -> stale snapA2 MUST be fenced!
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level": "standard",
 		"eval_body_capture": true,
@@ -344,14 +335,12 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("stale tenant snapshot must be fenced: ok=%v rem=%d err=%v", ok, countPayloads(w.tenantA), err)
 	}
 
-	// 9. Gate 1 close (Platform allow_body_capture=false): same-tx physical purge across ALL tenants + epoch fencing!
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_body_capture": false,
 	}, bearer(w.super)), http.StatusOK, "")
 	if countPayloads(w.tenantA) != 0 || countPayloads(w.tenantB) != 0 {
 		t.Fatalf("closing platform allow_body_capture must purge all tenants: A=%d B=%d", countPayloads(w.tenantA), countPayloads(w.tenantB))
 	}
-	// Re-enable platform gate -> stale snapB MUST still be fenced!
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_body_capture": true,
 	}, bearer(w.super)), http.StatusOK, "")

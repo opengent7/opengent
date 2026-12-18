@@ -15,8 +15,6 @@ const (
 	DefaultGateBModel          = "replay-gate-b"
 )
 
-// GateBStepRequestBody returns the canonical synthetic request body pinned for a single CLI's
-// deterministic Gate B replay interaction (zero secrets, zero real prompts).
 func GateBStepRequestBody(cli string) []byte {
 	c := strings.TrimSpace(cli)
 	if c == "" {
@@ -28,8 +26,6 @@ func GateBStepRequestBody(cli string) []byte {
 	)
 }
 
-// DefaultGateBFixtureForCLIs builds the deterministic, digest-pinned synthetic Gate B fixture
-// matching a RuntimeVersion variant's declared CLI list (D-143 / D-144).
 func DefaultGateBFixtureForCLIs(clis []string) Fixture {
 	norm := make([]string, 0, len(clis))
 	for _, c := range clis {
@@ -70,12 +66,8 @@ func DefaultGateBFixtureForCLIs(clis []string) Fixture {
 	}
 }
 
-// StandardD143CLIs lists all canonical modular CLI keys defined by D-143 in deterministic sorted order.
 var StandardD143CLIs = []string{"antigravity", "claude-code", "codex", "opencode", "pi"}
 
-// DefaultGateBFixtures returns the canonical built-in synthetic Gate B fixtures registered in
-// Model Gateway's replay plugin for all standard D-143 runtime variants (base + all 2^5 CLI
-// subsets including full) as well as legacy test aliases (claude, claude+codex).
 func DefaultGateBFixtures() []Fixture {
 	n := len(StandardD143CLIs)
 	totalSubsets := 1 << n
@@ -98,7 +90,6 @@ func DefaultGateBFixtures() []Fixture {
 		}
 		add(subset)
 	}
-	// Legacy aliases retained for existing unit/integration tests.
 	add([]string{"claude"})
 	add([]string{"claude", "codex"})
 	return fixtures

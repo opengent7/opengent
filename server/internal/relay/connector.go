@@ -32,13 +32,10 @@ const (
 	defaultDrainGrace         = 5 * time.Second
 	defaultNoSessionAlert     = 5 * time.Minute
 	relayHelloTimeout         = 10 * time.Second
-	// 须小于中继的 open_timeout（默认 10s）。
-	enrollDialTimeout  = 5 * time.Second
-	renewalExpiryAlert = 14 * 24 * time.Hour
-	// 限制同一中继签发频率，防被攻破中继无限请求签发。
-	minRenewInterval = 10 * time.Minute
-	// 截断中继声明的不可信沙箱地址，防日志膨胀/注入。
-	maxClientAddrLen = 64
+	enrollDialTimeout         = 5 * time.Second
+	renewalExpiryAlert        = 14 * 24 * time.Hour
+	minRenewInterval          = 10 * time.Minute
+	maxClientAddrLen          = 64
 )
 
 const (
@@ -87,19 +84,16 @@ type ConnectorConfig struct {
 	Hub                *Listener
 	Credential         *Listener
 	EnrollUpstream     string
-	// 校验 CSR 后、签发前调用；返回任一错误均不签发。
-	AuthorizeRenewal func(ctx context.Context, r RenewalRequest) error
-	// 签发后、交付前调用（写审计）；返回错误时不交付证书。
-	OnRenewed      func(ctx context.Context, c CertificateIssued) error
-	Registerer     prometheus.Registerer
-	Logger         *slog.Logger
-	Clock          clock.Clock
-	Backoff        stream.Backoff
-	DrainGrace     time.Duration
-	NoSessionAlert time.Duration
+	AuthorizeRenewal   func(ctx context.Context, r RenewalRequest) error
+	OnRenewed          func(ctx context.Context, c CertificateIssued) error
+	Registerer         prometheus.Registerer
+	Logger             *slog.Logger
+	Clock              clock.Clock
+	Backoff            stream.Backoff
+	DrainGrace         time.Duration
+	NoSessionAlert     time.Duration
 }
 
-// Gateway 中继连接器：中继只能按枚举请求三类固定服务，上游目标仅由连接器决定。
 type Connector struct {
 	cfg     ConnectorConfig
 	metrics *connectorMetrics
@@ -183,7 +177,6 @@ func NewConnector(cfg ConnectorConfig) (*Connector, error) {
 }
 
 func (c *Connector) Run(ctx context.Context) {
-	// 会话与数据流须在 ctx 结束后存活至排空完成，使用独立 context。
 	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	var wg sync.WaitGroup
@@ -196,7 +189,6 @@ func (c *Connector) Run(ctx context.Context) {
 	c.cfg.Logger.InfoContext(ctx, "relay connector started", "peers", len(c.cfg.Peers),
 		"connections_per_peer", c.cfg.ConnectionsPerPeer, "max_streams", c.cfg.MaxStreams)
 	<-ctx.Done()
-	// 排空超时须覆盖 Drain 发送本身，防流控或发送锁阻塞。
 	drainTimer := time.AfterFunc(c.cfg.DrainGrace, cancel)
 	c.drain(streamCtx)
 	drainTimer.Stop()
@@ -257,7 +249,6 @@ func (c *Connector) session(ctx, streamCtx context.Context, p Peer, log *slog.Lo
 	cc, err := grpc.NewClient(p.Addr,
 		grpc.WithTransportCredentials(credentials.NewTLS(c.tlsConfig(p, &leaf))),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second, PermitWithoutStream: true}),
-		// 调大窗口（流 1 MiB、连接 16 MiB），减轻 T3 交互与快照传输之间的队头阻塞。
 		grpc.WithInitialWindowSize(1<<20), grpc.WithInitialConnWindowSize(16<<20),
 	)
 	if err != nil {
@@ -379,7 +370,6 @@ func (c *Connector) watchSessions(ctx context.Context) {
 	}
 }
 
-// 中继证书无 DNS SAN，在 VerifyConnection 中统一校验 CA 链、URI 名称与固定 SPKI 指纹。
 func (c *Connector) tlsConfig(p Peer, leaf *atomic.Pointer[x509.Certificate]) *tls.Config {
 	pin := normalizeFingerprint(p.SPKISHA256)
 	return &tls.Config{
@@ -420,7 +410,6 @@ func verifyRelay(cs tls.ConnectionState, ca *pki.CA, name, pin string, now time.
 	return leaf, nil
 }
 
-// 剩余有效期不足 1/3 时在内存中换发，不落盘。
 func (c *Connector) clientCertificate() (*tls.Certificate, error) {
 	c.certMu.Lock()
 	defer c.certMu.Unlock()
@@ -535,7 +524,6 @@ func (c *Connector) serveOpen(ctx context.Context, s *connectorSession, open *re
 	}
 	conn := stream.NewConn(open.GetStreamId(), ds, cancel, func() { _ = ds.CloseSend() })
 	if target != nil {
-		// net.Pipe 支持 TLS 服务端反复设读写超时（数据流适配器的超时是终结性的）。
 		a, b := net.Pipe()
 		remote := relayAddr("relay/" + s.peer.Name + "/" + clientAddrLabel(open.GetClientAddr()))
 		if err := target.deliver(sctx, &relayedConn{Conn: b, remote: remote}); err != nil {
@@ -576,7 +564,6 @@ func clientAddrLabel(s string) string {
 	return s
 }
 
-// 要求 CSR 公钥与固定 SPKI 一致、名称取配置，仅剩余不足一半且距上次超 minRenewInterval 时签发；审计失败不交付。
 func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byte, log *slog.Logger) *relayv1.RenewResponse {
 	refuse := func(reason string) *relayv1.RenewResponse {
 		log.WarnContext(ctx, "relay certificate renewal refused", "reason", reason)
@@ -599,7 +586,6 @@ func (c *Connector) renew(ctx context.Context, s *connectorSession, csrDER []byt
 	if err != nil || fp != normalizeFingerprint(s.peer.SPKISHA256) {
 		return refuse("CSR public key does not match the pinned relay key")
 	}
-	// 先校验续期频控再查库授权，防止频繁请求绕过限流打压控制面数据库。
 	c.mu.Lock()
 	if last, ok := c.lastRenew[s.peer.Name]; ok && now.Sub(last) < minRenewInterval {
 		c.mu.Unlock()

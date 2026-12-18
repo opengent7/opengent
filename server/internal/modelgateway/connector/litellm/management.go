@@ -20,7 +20,6 @@ const (
 	ModelInfoPath = "/model/info"
 	VersionHeader = "X-LiteLLM-Version"
 
-	// 限制解析的科学计数法指数范围与最大合理金额/倍率，防止恶意后端通过 1e999 / 1e-999 在 big.Rat 中触发 CPU/内存放大 DoS。
 	maxDecimalExponent = 18
 )
 
@@ -35,7 +34,6 @@ var ManagementEndpoints = []connector.Endpoint{
 	{Method: http.MethodGet, Path: ModelInfoPath},
 }
 
-// 严禁进入白名单的管理/写操作/日志/凭据端点，由测试断言。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodPost, Path: "/key/generate"},
 	{Method: http.MethodPost, Path: "/key/delete"},
@@ -52,7 +50,6 @@ var neverReachable = []connector.Endpoint{
 
 func NeverReachable() []connector.Endpoint { return slices.Clone(neverReachable) }
 
-// 仅解码白名单额度/状态字段，丢弃 key、user_id、team_id、metadata、aliases。
 func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet,
@@ -114,7 +111,6 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	if strings.TrimSpace(info.Expires) != "" {
 		exp := parseTimestampUTC(info.Expires)
 		if exp == nil {
-			// 非空但无法解析的过期时间按异常响应拒绝，防止已过期 Key 静默落为 active。
 			return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 		}
 		q.ExpiresAt = exp
@@ -143,7 +139,6 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	return q, nil
 }
 
-// 仅解码模型名与 4 个费率字段，严禁解码可能含上游地址/凭据引用的 litellm_params。
 func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendPricing, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet,
@@ -193,10 +188,8 @@ func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgate
 			return modelgateway.BackendPricing{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
 		}
 		if !hasIn {
-			// 未上报 input_cost_per_token 时单价未知（而非 $0 免费），跳过该条目并避免对 nil inRat 解引用。
 			continue
 		}
-		// 输入免费（$0）但输出或缓存收费时无法在 ratio 口径准确表达，跳过而非误报为 $0 免费模型。
 		if inRat.Sign() == 0 && ((hasOut && outRat.Sign() > 0) || (hasCR && crRat.Sign() > 0) || (hasCW && cwRat.Sign() > 0)) {
 			continue
 		}
@@ -261,7 +254,6 @@ func boundedRatio(num, den *big.Rat) (string, bool) {
 	return formatRatDecimal(q, 6), true
 }
 
-// 返回 (val, present, valid)：缺省为 (nil, false, true)，非法/负数/超界为 (nil, true, false)。
 func parseOptionalNonNegativeRat(n *json.Number) (*big.Rat, bool, bool) {
 	if n == nil {
 		return nil, false, true

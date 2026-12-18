@@ -13,8 +13,6 @@ type attemptEntry struct {
 	err  error
 }
 
-// 按非空 AttemptID 抑制重复 /pause 或 /stop，防迟到重试暂停随后已恢复的沙箱；
-// inFlight 与 completed 分离，completed 按 maxTrackedAttempts 做 FIFO 淘汰防峰值后常驻膨胀。
 type AttemptGate struct {
 	mu             sync.Mutex
 	inFlight       map[string]*attemptEntry

@@ -255,7 +255,6 @@ func TestRenderEphemeralInstanceUsesBarePodAndSharedNetworkPolicy(t *testing.T) 
 		t.Fatalf("ephemeral runtime container ephemeral-storage req/lim = (%v, %v), want %d",
 			rtRes.Requests.StorageEphemeral(), rtRes.Limits.StorageEphemeral(), ai.Spec.Resources.DiskBytes)
 	}
-	// Every initContainer must declare cpu/memory limits <= runtime container so ResourceQuota admission never rejects the Pod.
 	for _, ic := range out.Pod.Spec.InitContainers {
 		if ic.Resources.Limits.Cpu().IsZero() || ic.Resources.Limits.Memory().IsZero() ||
 			ic.Resources.Limits.Cpu().MilliValue() > rtRes.Limits.Cpu().MilliValue() ||
@@ -269,7 +268,6 @@ func TestRenderEphemeralInstanceUsesBarePodAndSharedNetworkPolicy(t *testing.T) 
 	if out.Pod.Spec.HostUsers == nil || *out.Pod.Spec.HostUsers {
 		t.Fatalf("ephemeral L1 pod hostUsers = %v, want false", out.Pod.Spec.HostUsers)
 	}
-	// Verify home/workspace use disk-bounded emptyDir without subPath (Kata block-plain safe).
 	vols := map[string]corev1.Volume{}
 	for _, v := range out.Pod.Spec.Volumes {
 		vols[v.Name] = v
@@ -290,7 +288,6 @@ func TestRenderEphemeralInstanceUsesBarePodAndSharedNetworkPolicy(t *testing.T) 
 		out.NetworkPolicy.Spec.PodSelector.MatchLabels[LabelManagedBy] != ManagedBy {
 		t.Fatalf("ephemeral shared NetworkPolicy = %+v", out.NetworkPolicy)
 	}
-	// Spec hash changes when image changes.
 	ai2 := ai.DeepCopy()
 	ai2.Spec.Image = "registry.example/opengent/runtime@sha256:" + strings.Repeat("b", 64)
 	out2, err := RenderInstance(ai2)
@@ -351,7 +348,6 @@ func TestAdmissionPoliciesManifestAndRenderedPods(t *testing.T) {
 			t.Fatalf("binding %q = %+v, want Deny bound to %q", name, b, name)
 		}
 	}
-	// Verify both durable and ephemeral rendered Pods satisfy every instance-guardrails invariant.
 	for _, ephemeral := range []bool{false, true} {
 		ai := sample()
 		ai.Spec.Ephemeral = ephemeral

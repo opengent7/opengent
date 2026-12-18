@@ -16,7 +16,6 @@ const PinScript = `if [ "$#" -gt 0 ] && ! grep -q ' # opengent-platform$' /etc/h
   for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done >>/etc/hosts || exit 1
 fi`
 
-// 幂等以 root 启 og-init（内存快照恢复时进程仍在，校验纯数字 PID > 1 与进程名后向已注册 SIGHUP 的 runtime-agent 踢重连）并固定 /etc/hosts。
 const BaseStartScript = PinScript + `
 p=/run/opengent-init.pid
 if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then
@@ -40,7 +39,7 @@ setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
 echo $! >"$p"`
 
 type PlatformEgress struct {
-	// 仅含 IP：E2B 家族的 allowOut 一旦包含域名就会自动放行 8.8.8.8（DNS/DoH 且 denyOut 无法屏蔽），留下 DNS 外传通道。
+	// external: E2B allowOut automatically allows 8.8.8.8 whenever domains are present and denyOut cannot block it.
 	Allow []string
 	Pins  []string
 }
@@ -60,7 +59,6 @@ func Network(allow []string, policy *provider.NativeEgress) map[string]any {
 	return map[string]any{"denyOut": denyOut, "allowOut": allowOut}
 }
 
-// 主机名在控制面解 IPv4 放行并固定 /etc/hosts，无 IPv4 即失败（不放域名）。
 func (c *Client) PlatformEgress(ctx context.Context, addrs []string) (PlatformEgress, error) {
 	var eg PlatformEgress
 	add := func(list *[]string, v string) {

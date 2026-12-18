@@ -40,8 +40,6 @@ func ValidContentRouteConfidence(v string) bool {
 	}
 }
 
-// ContentRoutingRuleID derives a deterministic opaque metadata ID (`crr_<8hex>`)
-// for a content-routing rule so free-text rule names never enter the immutable ledger.
 func ContentRoutingRuleID(index int, name string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%d\x00%s", index, strings.TrimSpace(name)))
 	return "crr_" + hex.EncodeToString(sum[:4])
@@ -60,7 +58,6 @@ type ContentRoutingRule struct {
 	ReasoningEffort   string   `json:"reasoning_effort,omitempty"`
 }
 
-// Must reference a project-authorized tenant native connection (external backends excluded).
 type DecisionModelConfig struct {
 	ProviderID   string   `json:"provider_id"`
 	BackendModel string   `json:"backend_model"`
@@ -202,7 +199,6 @@ func NormalizeContentRouting(in *ContentRoutingPolicy, memberCount int) (*Conten
 		if !slices.Contains(validRuleEfforts, effort) {
 			return nil, gatewayErr(prefix+".reasoning_effort", "must be none, low, medium, high, xhigh or max")
 		}
-		// Require at least one matching condition so a rule isn't accidentally an unconditional override.
 		if r.HasTools == nil && r.HasImages == nil && r.MinMessageChars == nil && r.MaxMessageChars == nil && len(kws) == 0 {
 			return nil, gatewayErr(prefix, "must specify at least one condition")
 		}

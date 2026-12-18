@@ -17,8 +17,6 @@ export function createAppRouter(queryClient: QueryClient) {
     scrollRestoration: true,
   });
 
-  // 在已提交匹配挂载前（onBeforeRouteMount）及导航完成时同步全局租户与时区，
-  // 既防止预加载/被取消的慢 beforeLoad 污染全局状态，又确保子组件首次渲染发起 useQuery 前租户头已更新。
   const syncScopeFromMatches = () => {
     const matches = router.state.matches;
     const appMatch = matches.find((m) => m.routeId === "/_app");

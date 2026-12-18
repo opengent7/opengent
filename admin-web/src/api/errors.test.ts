@@ -106,7 +106,6 @@ describe("errorMessage", () => {
       errorMessage(new OpenGentApiError(403, "QUOTA_EXCEEDED", "generic")),
     );
 
-    // Unknown quota names must not echo raw arbitrary strings.
     const unknownQuotaErr = new OpenGentApiError(403, "QUOTA_EXCEEDED", "raw", {
       quota: "secret_internal_token",
     });
@@ -142,13 +141,11 @@ describe("errorMessage", () => {
     expect(errorMessage(digestChanged)).not.toBe(genericPlugin);
     expect(errorMessage(revokedApproval)).not.toBe(errorMessage(digestChanged));
 
-    // Known indexed paths are allowed.
     const indexedErr = new OpenGentApiError(400, "INVALID_ARGUMENT", "bad member", {
       field: "members[0].provider_id",
     });
     expect(errorMessage(indexedErr)).toContain("members[0].provider_id");
 
-    // Recently audited Model Gateway cloud/routing/backend-cost fields are whitelisted.
     for (const field of [
       "upstream_base_url",
       "upstream_config.aws_region",
@@ -165,7 +162,6 @@ describe("errorMessage", () => {
       ).toContain(field);
     }
 
-    // Known reserved env name is allowed.
     const reservedKnown = new OpenGentApiError(400, "INVALID_ARGUMENT", "reserved", {
       field: "secret_ids",
       reason: "reserved_env_name",
@@ -186,14 +182,12 @@ describe("errorMessage", () => {
     );
     const genericState = errorMessage(new OpenGentApiError(409, "INVALID_STATE", "raw"));
 
-    // 1. Unknown field with invalid syntax.
     const badCharsField = new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", {
       field: "foo<script>alert(1)</script>",
     });
     expect(errorMessage(badCharsField)).toBe(genericInvalid);
     expect(errorMessage(badCharsField)).not.toContain("script");
 
-    // 2. Well-formed but unregistered field name must NOT be interpolated.
     const unregisteredInvalid = new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", {
       field: "unregistered_secret_field",
     });
@@ -212,7 +206,6 @@ describe("errorMessage", () => {
     expect(errorMessage(unregisteredIndexed)).toBe(genericInvalid);
     expect(errorMessage(unregisteredIndexed)).not.toContain("secret_token");
 
-    // 3. Unexpected env_name falls back to nameless translation (never echoes unknown names).
     const unknownManagedEnv = new OpenGentApiError(400, "INVALID_ARGUMENT", "raw", {
       reason: "managed_model_env",
       env_name: "CUSTOM_SECRET_API_KEY",
@@ -227,7 +220,6 @@ describe("errorMessage", () => {
     expect(errorMessage(unknownReservedEnv)).toBe(i18n.t("common:errors.details.reservedEnvName"));
     expect(errorMessage(unknownReservedEnv)).not.toContain("T3CODE_ARBITRARY_SECRET");
 
-    // 4. Unknown reason values fall back to base error code translation.
     expect(
       errorMessage(
         new OpenGentApiError(403, "PERMISSION_DENIED", "raw", { reason: "unknown_reason" }),
@@ -244,7 +236,6 @@ describe("errorMessage", () => {
       errorMessage(new OpenGentApiError(409, "INVALID_STATE", "raw", { reason: "unknown_reason" })),
     ).toBe(genericState);
 
-    // 5. Non-finite or non-positive numbers are ignored.
     expect(
       errorMessage(
         new OpenGentApiError(429, "RATE_LIMITED", "raw", { retry_after_seconds: Number.NaN }),
@@ -269,7 +260,6 @@ describe("errorMessage", () => {
       ),
     ).toBe(genericScan);
 
-    // 6. Raw backend message is never echoed.
     const rawMsgErr = new OpenGentApiError(500, "INTERNAL", "pg: password=super-secret-xyz");
     expect(errorMessage(rawMsgErr)).not.toContain("super-secret-xyz");
     expect(errorMessage(rawMsgErr)).not.toContain("pg:");

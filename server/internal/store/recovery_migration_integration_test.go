@@ -78,7 +78,6 @@ func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
 		id                     string
 		snapshots              [2]string
 	}
-	// -1: 无恢复标记；-2: 未知来源标记。
 	cases := []fixture{
 		{name: "failed", state: "failed", history: []history{failed}, wantSource: 0, wantBackup: 1},
 		{name: "stopped", state: "stopped", history: []history{failed, {"stop", "succeeded", "await_stop", -1, -1}}, wantSource: 0, wantBackup: 1},

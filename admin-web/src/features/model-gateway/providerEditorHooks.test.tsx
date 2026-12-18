@@ -154,7 +154,6 @@ describe("useProviderAccounts", () => {
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.addingAccount).toBe(false));
 
-    // Delete failure preserves dialog target and captures error.
     act(() => {
       result.current.onRequestDeleteAccount(account);
     });
@@ -171,7 +170,6 @@ describe("useProviderAccounts", () => {
     expect(result.current.deletingAccount?.id).toBe("acc_1");
     expect(result.current.deleteAccountError).toBeInstanceOf(Error);
 
-    // Retry succeeds and clears deletingAccount.
     await act(async () => {
       await result.current.onConfirmDeleteAccount();
     });
@@ -266,7 +264,6 @@ describe("useProviderModels", () => {
 
     act(() => {
       result.current.setDiscoveredModels(discovered);
-      // Simulate only an old model previously checked before clicking "选每系最新".
       result.current.onToggleModelSelected("claude-3-haiku-20240307", true);
     });
     expect(result.current.selectedModels.map((m) => m.id)).toEqual(["claude-3-haiku-20240307"]);
@@ -286,7 +283,6 @@ describe("useProviderModels", () => {
       "grok-4.7",
     ]);
 
-    // When a search filter is active, "选每系最新" only modifies matching models.
     act(() => {
       result.current.onToggleModelSelected("gpt-4o-2024-08-06", true);
       result.current.onToggleModelSelected("claude-3-haiku-20240307", true);
@@ -295,7 +291,6 @@ describe("useProviderModels", () => {
     act(() => {
       result.current.onSelectLatestPerFamily();
     });
-    // Old gpt-4o-2024-08-06 unchecked, while non-matching claude-3-haiku-20240307 stays untouched.
     expect(result.current.selectedModels.map((m) => m.id)).not.toContain("gpt-4o-2024-08-06");
     expect(result.current.selectedModels.map((m) => m.id)).toContain("claude-3-haiku-20240307");
   });

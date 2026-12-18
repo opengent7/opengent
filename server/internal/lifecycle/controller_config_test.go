@@ -167,7 +167,6 @@ func TestStartupPollIntervalAdaptsToPhaseAge(t *testing.T) {
 		t.Fatalf("tail phase 150s = %v, want cap %v", got, tailStartupPollCap)
 	}
 
-	// Larger configured PollInterval (> 5s) must never shrink below PollInterval in the tail.
 	slowCtrl := NewController(Options{PollInterval: 10 * time.Second, PollJitter: identity})
 	if got := slowCtrl.startupPollInterval(sqlc.Operation{
 		PhaseStartedAt: pgtype.Timestamptz{Time: now.Add(-150 * time.Second), Valid: true},
@@ -175,7 +174,6 @@ func TestStartupPollIntervalAdaptsToPhaseAge(t *testing.T) {
 		t.Fatalf("slow PollInterval tail = %v, want 10s", got)
 	}
 
-	// Tiny test PollInterval (< 50ms) skips default jitter so fast unit tests remain deterministic.
 	tinyCtrl := NewController(Options{PollInterval: 25 * time.Millisecond})
 	for range 20 {
 		if got := tinyCtrl.startupPollInterval(sqlc.Operation{
@@ -185,7 +183,6 @@ func TestStartupPollIntervalAdaptsToPhaseAge(t *testing.T) {
 		}
 	}
 
-	// Default jitter for PollInterval >= 50ms stays strictly within ±25% and varies across samples.
 	jitterCtrl := NewController(Options{PollInterval: time.Second})
 	for _, tc := range []struct {
 		name string

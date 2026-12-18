@@ -56,7 +56,6 @@ func TestFetchSkillBySkillID(t *testing.T) {
 
 	f := &Fetcher{allowLocal: true}
 
-	// Match by frontmatter name (even when directory name differs).
 	files, commit, err := f.Fetch(context.Background(), GitSource{URL: repoDir, SkillID: "my-frontmatter-skill"}, "")
 	if err != nil {
 		t.Fatalf("fetch by frontmatter name failed: %v", err)
@@ -65,19 +64,16 @@ func TestFetchSkillBySkillID(t *testing.T) {
 		t.Fatalf("expected SKILL.md and commit, got commit=%q files=%v", commit, files)
 	}
 
-	// Match nested skill with extra files.
 	files, _, err = f.Fetch(context.Background(), GitSource{URL: repoDir, SkillID: "frontend-design"}, "")
 	if err != nil || !files.Has("SKILL.md") || !files.Has("helper.txt") {
 		t.Fatalf("fetch frontend-design = (%v, %v), want SKILL.md + helper.txt", files, err)
 	}
 
-	// Match by directory name when frontmatter is absent.
 	files, _, err = f.Fetch(context.Background(), GitSource{URL: repoDir, SkillID: "dir-only"}, "")
 	if err != nil || !files.Has("SKILL.md") || !files.Has("ref.md") {
 		t.Fatalf("fetch dir-only = (%v, %v), want SKILL.md + ref.md", files, err)
 	}
 
-	// node_modules and depth > 6 must be skipped.
 	if _, _, err := f.Fetch(context.Background(), GitSource{URL: repoDir, SkillID: "ignored-skill"}, ""); err == nil {
 		t.Fatal("expected node_modules skill to be ignored")
 	}
@@ -85,7 +81,6 @@ func TestFetchSkillBySkillID(t *testing.T) {
 		t.Fatal("expected skill deeper than depth 6 to be ignored")
 	}
 
-	// Path + SkillID mutually exclusive.
 	if _, _, err := f.Fetch(context.Background(), GitSource{URL: repoDir, Path: "skills", SkillID: "frontend-design"}, ""); err == nil {
 		t.Fatal("expected path + skill_id to be rejected")
 	}

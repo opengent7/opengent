@@ -30,8 +30,6 @@ func TestGatewayTicketPurposeAndPortBinding(t *testing.T) {
 	preview5173Host := "5173-" + inst + "." + previewDomain
 	preview3000Host := "3000-" + inst + "." + previewDomain
 
-	// 1. Preview ticket for port 5173 must NOT work on instance /_og/session or port 3000 preview,
-	//    and rejected mismatched probes must not burn the ticket before its legitimate use on 5173.
 	pv := c.do(http.MethodPost, "/instances/"+inst+"/previews", map[string]any{"port": 5173}, bearer(w.memberA), h)
 	expect(t, pv, http.StatusCreated, "")
 	pvURL, err := url.Parse(pv.str("url"))
@@ -53,7 +51,6 @@ func TestGatewayTicketPurposeAndPortBinding(t *testing.T) {
 		t.Fatalf("preview ticket must still succeed on matching port 5173: %d", resp.StatusCode)
 	}
 
-	// 2. Instance gateway ticket must NOT work on preview /_og/preview-session, and still work on instance /_og/session.
 	tkResp := c.do(http.MethodPost, "/instances/"+inst+"/gateway-tickets", nil, bearer(w.memberA), h)
 	expect(t, tkResp, http.StatusCreated, "")
 	instTicket := tkResp.str("ticket")
@@ -77,7 +74,6 @@ func TestRefreshRevokedReplayRateLimitAndAbsoluteExpiry(t *testing.T) {
 	expect(t, login, http.StatusOK, "")
 	firstRefresh := login.str("refresh_token")
 
-	// Backdate initial session expires_at by 1 hour so a sliding refresh would visibly extend it.
 	if _, err := db.DB().ExecContext(context.Background(),
 		`UPDATE auth_sessions SET expires_at = expires_at - interval '1 hour' WHERE user_id = $1`, uid); err != nil {
 		t.Fatal(err)
@@ -101,8 +97,6 @@ func TestRefreshRevokedReplayRateLimitAndAbsoluteExpiry(t *testing.T) {
 		t.Fatalf("refresh must not extend absolute family deadline: orig=%v rotated=%v", origExp, rotatedExp)
 	}
 
-	// Logout revokes the family; replaying the revoked refresh token repeatedly must hit 429
-	// and bound audit_logs rows instead of allowing unbounded audit table amplification.
 	expect(t, c.do(http.MethodPost, "/auth/logout", nil, cookie(secondRefresh)), http.StatusNoContent, "")
 	replayIP := fromIP("198.51.100.88")
 	for range 3 {
@@ -125,7 +119,6 @@ func TestMCPStdioEnvPlaintextRejectionAndViewerRedaction(t *testing.T) {
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
 
-	// Plaintext credential in stdio.env must be rejected at create time.
 	expect(t, c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "bad-stdio-" + uniqueSlug("m"), "kind": "stdio",
 		"stdio": map[string]any{
@@ -137,7 +130,6 @@ func TestMCPStdioEnvPlaintextRejectionAndViewerRedaction(t *testing.T) {
 		},
 	}, bearer(w.adminA), h), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-	// Create a tenant secret to bind via secret_id alongside a non-credential literal env value.
 	envSec := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "tenant", "name": "stdio-ref-" + uniqueSlug("s"),
 		"type": "env", "env_name": "STDIO_REF_SECRET", "value": "secret-val-1234",
@@ -145,7 +137,6 @@ func TestMCPStdioEnvPlaintextRejectionAndViewerRedaction(t *testing.T) {
 	expect(t, envSec, http.StatusCreated, "")
 	envSecID := envSec.str("id")
 
-	// Non-credential literal values and secret_id references are allowed, but non-managers see literal values redacted.
 	created := c.do(http.MethodPost, "/mcp-servers", map[string]any{
 		"scope": "tenant", "name": "ok-stdio-" + uniqueSlug("m"), "kind": "stdio",
 		"stdio": map[string]any{
@@ -169,7 +160,6 @@ func TestMCPStdioEnvPlaintextRejectionAndViewerRedaction(t *testing.T) {
 		return out
 	}
 
-	// Admin (canManage) sees unredacted literal value.
 	adminView := c.do(http.MethodGet, "/mcp-servers/"+mcpID, nil, bearer(w.adminA), h)
 	expect(t, adminView, http.StatusOK, "")
 	adminEnv := envMap(adminView)
@@ -177,7 +167,6 @@ func TestMCPStdioEnvPlaintextRejectionAndViewerRedaction(t *testing.T) {
 		t.Fatalf("admin view env = %v", adminEnv)
 	}
 
-	// Non-manager member sees literal value stripped (omitted), while secret_id reference stays intact.
 	memberView := c.do(http.MethodGet, "/mcp-servers/"+mcpID, nil, bearer(w.memberA), h)
 	expect(t, memberView, http.StatusOK, "")
 	memberEnv := envMap(memberView)
@@ -191,7 +180,6 @@ func TestControlPlaneExistenceOraclesClosed(t *testing.T) {
 	w := setupWorld(t, c)
 	h := tenantHeader(w.slugA)
 
-	// 1. Gateway-MCP secret: invisible to regular member on GET, PATCH, and DELETE (must return 404, not 403).
 	sec := c.do(http.MethodPost, "/secrets", map[string]any{
 		"scope": "tenant", "name": "gw-mcp-sec-" + uniqueSlug("s"),
 		"type": "env", "env_name": "GW_MCP_TOKEN_TEST", "value": "secret-gw-val-9999",
@@ -215,7 +203,6 @@ func TestControlPlaneExistenceOraclesClosed(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/secrets/"+secID, map[string]any{"value": "new-val"}, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 	expect(t, c.do(http.MethodDelete, "/secrets/"+secID, nil, bearer(w.memberA), h), http.StatusNotFound, "NOT_FOUND")
 
-	// 2. Custom image filter on GET /instances?custom_image_id=<p3-image> must return 404 for memberA (not in p3).
 	spec := map[string]any{"version": 1, "apt": []string{"jq"}}
 	img := c.do(http.MethodPost, "/custom-images", map[string]any{
 		"key": "hidden-" + uniqueSlug("i"), "name": "Hidden P3 Image", "project_id": w.p3, "spec": spec,

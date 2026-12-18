@@ -27,7 +27,6 @@ const llmUsageRecompute = time.Hour
 
 const LLMAttemptUnknownAfter = time.Hour
 
-// 仅记录元数据白名单字段，严禁含正文与请求头值。
 type LLMUsageService struct {
 	store               Store
 	logger              *slog.Logger
@@ -120,7 +119,6 @@ func validAttemptResult(r gateway.ModelAttemptResult) error {
 	return domain.ValidateLLMAttemptResult(r.Status, r.ErrorClass, r.StatusCode, r.LatencyMS, r.FirstByteMS)
 }
 
-// 失败切换中带用量的被替换尝试同事务记账（幂等去重），跨已汇总小时则标记重算。
 func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptResult) error {
 	if _, err := q.FinishLLMAttempt(ctx, sqlc.FinishLLMAttemptParams{
 		TenantID: r.TenantID, RequestID: r.RequestID, AttemptID: r.AttemptID, Status: r.Status,
@@ -168,7 +166,6 @@ func finishAttempt(ctx context.Context, q *sqlc.Queries, r gateway.ModelAttemptR
 	return markLateHour(ctx, q, r.TenantID, at)
 }
 
-// 须与账本写入在同一事务内调用（仅事件早于 2h 自动重算窗口时标记）。
 func markLateHour(ctx context.Context, q *sqlc.Queries, tenantID string, at time.Time) error {
 	return q.MarkLateModelUsageHour(ctx, sqlc.MarkLateModelUsageHourParams{TenantID: tenantID, PeriodStart: ts(at.UTC().Truncate(time.Hour))})
 }
@@ -183,7 +180,6 @@ func llmCallerKind(kind, instanceID, virtualKeyID string) (string, bool) {
 	return "", false
 }
 
-// 崩溃恢复：将超时仍为 dispatching 的尝试标为 unknown（待对账，不自动重放）。
 func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time) (int64, error) {
 	tenants, err := s.tenants(ctx)
 	if err != nil {
@@ -243,7 +239,6 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if usage == "" {
 		usage = domain.LLMUsageUnknown
 	}
-	// unknown 时 Token 为空（不是 0）
 	tokens := func(n int64) pgtype.Int8 { return pgtype.Int8{Int64: n, Valid: usage != domain.LLMUsageUnknown} }
 	cost, err := llmCost(e, usage)
 	if err != nil {
@@ -289,8 +284,6 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 	if err != nil {
 		return fmt.Errorf("record model request %s: %w", e.RequestID, err)
 	}
-	// Persist optional D-129 body/PII/error preview in an independent transaction so payload failures never roll back billing.
-	// 写库前持平台/租户留存共享锁并复核当前开关与策略代次，拒绝跨关闸（含关后重开）窗口的在途请求回写历史正文（D-142）。
 	otlpBodyAllowed := false
 	if inserted && e.Payload != nil {
 		expiresAt := e.Payload.ExpiresAt
@@ -365,7 +358,6 @@ func (s *LLMUsageService) RecordModelRequest(ctx context.Context, e gateway.Mode
 				s.logger.WarnContext(ctx, "persist d129 llm request payload failed", "tenant_id", e.TenantID, "request_id", e.RequestID, "error", perr)
 			}
 		} else {
-			// 仅在留存校验事务提交成功后才允许向 OTLP 附加正文预览。
 			otlpBodyAllowed = txBodyAllowed
 		}
 	}
@@ -413,7 +405,6 @@ type eventCost struct {
 	amount   pgtype.Numeric
 }
 
-// 价格快照随事件落库（不追溯历史价格）；代换路径不计费；原生订阅账户记 cost_status='subscription'。
 func llmCost(e gateway.ModelRequestEvent, usage string) (eventCost, error) {
 	if e.RouteGroupID == "" {
 		return eventCost{}, nil
@@ -459,7 +450,6 @@ func (s *LLMUsageService) RollupUsage(ctx context.Context, now time.Time) error 
 		errs = append(errs, err)
 	}
 	current := now.UTC().Truncate(time.Hour)
-	// 保留期起点向后取整：部分事件已被清理的小时不再重算，以免把历史合计改小。
 	floor := now.UTC().Add(-UsageEventRetention).Truncate(time.Hour).Add(time.Hour)
 	tenants, err := s.tenants(ctx)
 	if err != nil {
@@ -536,7 +526,6 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 	start = start.UTC().Truncate(time.Hour)
 	var n int
 	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		// 先删标记再读事件：并发写标记持行锁会阻塞删除直至提交，确保本次读到该写入，之后的新标记留待下轮。
 		if _, err := q.DeleteModelUsageRollupMark(ctx, sqlc.DeleteModelUsageRollupMarkParams{TenantID: tenantID, PeriodStart: ts(start)}); err != nil {
 			return err
 		}
@@ -546,7 +535,6 @@ func (s *LLMUsageService) RollupPeriod(ctx context.Context, tenantID string, sta
 		if err != nil {
 			return err
 		}
-		// 同事务删整小时后重写，防止重跑或维度变化残留旧行。
 		if _, err := q.DeleteModelUsageHour(ctx, sqlc.DeleteModelUsageHourParams{TenantID: tenantID, PeriodStart: ts(start)}); err != nil {
 			return err
 		}

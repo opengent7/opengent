@@ -26,12 +26,10 @@ const (
 
 	defaultVerifyTimeoutSec = 300
 	maxVerifyTimeoutSec     = 1800
-	maxVerifyLogBytes       = 16 << 20 // 16 MiB cap on instance-local log file
+	maxVerifyLogBytes       = 16 << 20
 	maxVerifyArgs           = 64
 )
 
-// VerifyRequest declares a bounded, declarative verification recipe executed inside
-// the instance as the unprivileged agent user (D-144 R2/R4).
 type VerifyRequest struct {
 	RecipeID       string   `json:"recipe_id"`
 	Workdir        string   `json:"workdir,omitempty"`
@@ -41,8 +39,6 @@ type VerifyRequest struct {
 	EgressProfile  string   `json:"egress_profile,omitempty"`
 }
 
-// VerifyResult carries STRICTLY metadata back to the control plane (D-144 R2).
-// Raw stdout/stderr MUST stay inside the instance volume at LogPath and never cross init.sock.
 type VerifyResult struct {
 	RecipeID      string `json:"recipe_id"`
 	RecipeDigest  string `json:"recipe_digest"`
@@ -57,13 +53,10 @@ type VerifyResult struct {
 	LogTruncated  bool   `json:"log_truncated,omitempty"`
 }
 
-// VerifyRunner is optionally implemented by oginit.Agent implementations that support OpRunVerify.
 type VerifyRunner interface {
 	RunVerify(ctx context.Context, req VerifyRequest) (*VerifyResult, error)
 }
 
-// VerifyRunnerWithEnv extends VerifyRunner with allowlisted internal loopback routing env
-// (e.g., T3 address and loopback model proxy URL/placeholder) for platform Gate B recipes.
 type VerifyRunnerWithEnv interface {
 	RunVerifyWithEnv(ctx context.Context, req VerifyRequest, extraEnv map[string]string) (*VerifyResult, error)
 }
@@ -84,8 +77,6 @@ func allowedVerifyEnvEntry(k, v string) bool {
 	if allowedVerifyExtraEnv[k] {
 		return true
 	}
-	// Non-secret Arm-pinned agent package home path (/opt/opengent/agents/<agent>/<ver>)
-	// so headless CLI wrappers (/opt/opengent/bin/claude, codex, ...) select the Arm version.
 	if strings.HasPrefix(k, AgentHomeEnvPrefix) &&
 		strings.HasPrefix(v, "/opt/opengent/agents/") &&
 		!strings.Contains(v, "..") &&
@@ -97,7 +88,6 @@ func allowedVerifyEnvEntry(k, v string) bool {
 
 var recipeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-// CanonicalVerifyDigest returns the deterministic SHA-256 digest of a verification recipe.
 func CanonicalVerifyDigest(req VerifyRequest) string {
 	profile := req.EgressProfile
 	if profile == "" {
@@ -118,7 +108,6 @@ func CanonicalVerifyDigest(req VerifyRequest) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// ValidateVerifyRequest checks recipe bounds, safe relative workdir, and egress profile enum.
 func ValidateVerifyRequest(req VerifyRequest) error {
 	if !recipeIDPattern.MatchString(req.RecipeID) {
 		return fmt.Errorf("invalid verify recipe_id %q", req.RecipeID)
@@ -151,15 +140,12 @@ func ValidateVerifyRequest(req VerifyRequest) error {
 	return nil
 }
 
-// PrePRGateConfig models R3 optional /opt/opengent/bin Pre-PR gate switch (off by default).
 type PrePRGateConfig struct {
 	Enabled        bool   `json:"enabled"`
 	VerifyCommand  string `json:"verify_command,omitempty"`
 	HermeticEgress bool   `json:"hermetic_egress,omitempty"`
 }
 
-// RenderPrePRGateEnv builds the non-secret environment variables for /opt/opengent/bin
-// pre-PR gate wrappers; returns nil when disabled (default off per D-144 R3).
 func RenderPrePRGateEnv(cfg PrePRGateConfig) map[string]string {
 	if !cfg.Enabled {
 		return nil
@@ -191,9 +177,6 @@ func (a *AgentExec) verifyWorkspace() string {
 	return "/workspace"
 }
 
-// RunVerifyFromStdin executes the internal "og-init run-verify" subcommand already running
-// as the unprivileged agent UID/GID (required in hardened containers without CAP_DAC_OVERRIDE
-// so .opengent/verify and workspace paths are accessed natively as agent:agent).
 func RunVerifyFromStdin(ctx context.Context, workspace string) error {
 	var in runVerifySubcommandInput
 	if err := json.NewDecoder(io.LimitReader(os.Stdin, MaxRequestBytes)).Decode(&in); err != nil {
@@ -206,14 +189,10 @@ func RunVerifyFromStdin(ctx context.Context, workspace string) error {
 	return json.NewEncoder(os.Stdout).Encode(res)
 }
 
-// RunVerify executes a declarative verification recipe inside the instance workspace as the
-// agent user, keeping raw output strictly in an instance-local log file and returning metadata only.
 func (a *AgentExec) RunVerify(ctx context.Context, req VerifyRequest) (*VerifyResult, error) {
 	return a.RunVerifyWithEnv(ctx, req, nil)
 }
 
-// RunVerifyWithEnv executes a declarative verification recipe with allowlisted internal
-// loopback routing variables (never logged or echoed in VerifyResult).
 func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, extraEnv map[string]string) (*VerifyResult, error) {
 	if err := ValidateVerifyRequest(req); err != nil {
 		return nil, err
@@ -233,8 +212,6 @@ func (a *AgentExec) RunVerifyWithEnv(ctx context.Context, req VerifyRequest, ext
 		if timeout <= 0 {
 			timeout = defaultVerifyTimeoutSec * time.Second
 		}
-		// Give the re-execed helper a small grace margin past the inner command timeout so it can
-		// flush the VerifyResult JSON (including TimedOut=true) cleanly on timeout.
 		out, err := a.runFor(ctx, timeout+10*time.Second, payload, a.Self, "run-verify")
 		if err != nil {
 			return nil, err
@@ -299,7 +276,6 @@ func runVerifyDirect(
 		}
 	}
 	if profile == EgressProfileHermetic {
-		// D-144 R4: Temporary hermetic egress blocks all outbound HTTP(S) proxy traffic fail-closed.
 		env = append(env,
 			"HTTP_PROXY=http://127.0.0.1:9",
 			"HTTPS_PROXY=http://127.0.0.1:9",
@@ -408,8 +384,6 @@ func (b *boundedBufferWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// parseVerifyCounts extracts test pass/fail/skip counts from `go test -json` streams when
-// present, falling back to 1 pass or 1 fail from the process exit code (metadata only).
 func parseVerifyCounts(stdout []byte, exitCode int) (passed, failed, skipped int) {
 	sc := bufio.NewScanner(bytes.NewReader(stdout))
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
@@ -445,7 +419,6 @@ func parseVerifyCounts(stdout []byte, exitCode int) (passed, failed, skipped int
 	return 0, 1, 0
 }
 
-// resolveContainedWorkdir 解析 workspace 与相对 workdir 的真实符号链接路径，防止工作区内符号链接将验证命令工作目录逃逸到工作区外。
 func resolveContainedWorkdir(workspace, relWorkdir string) (string, error) {
 	realRoot, err := filepath.EvalSymlinks(workspace)
 	if err != nil {

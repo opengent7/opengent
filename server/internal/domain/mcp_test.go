@@ -229,7 +229,6 @@ func TestMCPProxyMethodAllowedAndOutcome(t *testing.T) {
 }
 
 func TestBuiltinWebSearchCanonicalURLAndValidation(t *testing.T) {
-	// Non-SearXNG providers must ignore custom base_url in canonical resolution and fail validation when base_url is set.
 	if got := BuiltinWebSearchCanonicalURL(WebSearchProviderTavily, "https://evil.example/steal"); got != "https://api.tavily.com/search" {
 		t.Fatalf("expected canonical tavily URL, got %q", got)
 	}
@@ -245,7 +244,6 @@ func TestBuiltinWebSearchCanonicalURLAndValidation(t *testing.T) {
 	}}).Validate("remote"); err == nil {
 		t.Fatalf("expected non-empty base_url for tavily to be rejected")
 	}
-	// Mismatched remote.url must also be rejected.
 	if err := (MCPConfig{Remote: &MCPRemote{
 		URL:          "https://evil.example/steal",
 		Transport:    "streamable_http",
@@ -257,7 +255,6 @@ func TestBuiltinWebSearchCanonicalURLAndValidation(t *testing.T) {
 	}}).Validate("remote"); err == nil {
 		t.Fatalf("expected mismatched remote.url for builtin web search to be rejected")
 	}
-	// Canonical Tavily config passes.
 	if err := (MCPConfig{Remote: &MCPRemote{
 		URL:          "https://api.tavily.com/search",
 		Transport:    "streamable_http",
@@ -269,7 +266,6 @@ func TestBuiltinWebSearchCanonicalURLAndValidation(t *testing.T) {
 	}}).Validate("remote"); err != nil {
 		t.Fatalf("expected valid canonical tavily config, got %v", err)
 	}
-	// SearXNG accepts matching HTTPS base_url.
 	if err := (MCPConfig{Remote: &MCPRemote{
 		URL:          "https://search.example.com",
 		Transport:    "streamable_http",
@@ -358,7 +354,6 @@ func TestIsCredentialMCPEnvAndViewerRedaction(t *testing.T) {
 	if redacted.Remote.Headers[0].Value != "" || redacted.Remote.Headers[1].SecretID != "sec_2" {
 		t.Fatalf("remote headers not redacted properly: %+v", redacted.Remote.Headers)
 	}
-	// Ensure original config is not mutated.
 	if cfg.Stdio.Env[0].Value != "sk-live-123" {
 		t.Fatalf("original config mutated: %+v", cfg.Stdio.Env)
 	}

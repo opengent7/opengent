@@ -97,7 +97,6 @@ func (s *EgressService) CreateRequest(ctx context.Context, in EgressRequestInput
 		if err := authz.CanProject(p, role, authz.ProjectUpdate); err != nil {
 			return err
 		}
-		// 隐藏租户规则时跳过已覆盖检查，防 409 泄露租户白名单域名。
 		hide, err := hideTenantEgressRules(ctx, q, sc.TenantID)
 		if err != nil {
 			return err
@@ -255,7 +254,6 @@ func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListIn
 	return page, nil
 }
 
-// 隐藏租户规则时抹去指向租户级或已删规则的 rule_id，防 ID 泄露。
 func hideTenantRuleIDs(ctx context.Context, q *sqlc.Queries, tenantID string, reqs []sqlc.EgressRuleRequest) error {
 	hide, err := hideTenantEgressRules(ctx, q, tenantID)
 	if err != nil || !hide {

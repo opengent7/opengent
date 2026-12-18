@@ -35,7 +35,6 @@ func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
 		ManagedPolicyLinkPath: link,
 	}
 
-	// Symlink absent -> ManagedPolicy must report false and reject start with policy.
 	st := srv.Handle(context.Background(), Request{Op: OpStatus})
 	if !st.OK || st.Status == nil || st.Status.ManagedPolicy {
 		t.Fatalf("expected ManagedPolicy=false before symlink exists, got %+v", st)
@@ -52,7 +51,6 @@ func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
 		t.Fatalf("expected fail-closed when managed policy link missing, got %+v (starts=%d)", resp, rt.starts)
 	}
 
-	// Create symlink mimicking runtime/Dockerfile (/etc/t3code/policy.json -> /run/opengent/t3code-policy.json).
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +59,6 @@ func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
 		t.Fatalf("expected ManagedPolicy=true with valid symlink, got %+v", st)
 	}
 
-	// Start runtime writes 0644 file readable through symlink before Runtime.Start.
 	resp = srv.Handle(context.Background(), Request{Op: OpStartRuntime, ManagedPolicy: raw})
 	if !resp.OK || rt.starts != 1 {
 		t.Fatalf("expected start success, got %+v (starts=%d)", resp, rt.starts)
@@ -81,14 +78,12 @@ func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
 		t.Fatalf("policy via symlink invalid: %v (%s)", err, viaLink)
 	}
 
-	// Invalid ManagedPolicy (unknown field / empty allowedDrivers) rejected before touching state.
 	bad := json.RawMessage(`{"schemaVersion":1,"organization":"OpenGent","unknownKey":true}`)
 	resp = srv.Handle(context.Background(), Request{Op: OpStartRuntime, ManagedPolicy: bad})
 	if resp.OK || rt.starts != 1 {
 		t.Fatalf("expected invalid managed policy rejected, got %+v (starts=%d)", resp, rt.starts)
 	}
 
-	// Starting without ManagedPolicy while managedPolicyAvailable() is true MUST fail closed (R2).
 	resp = srv.Handle(context.Background(), Request{Op: OpStartRuntime})
 	if resp.OK || rt.starts != 1 {
 		t.Fatalf("expected start without managed policy to fail closed, got %+v (starts=%d)", resp, rt.starts)
@@ -97,7 +92,6 @@ func TestManagedPolicyStatusAndAtomicWrite(t *testing.T) {
 		t.Fatalf("existing policy file must not be removed on fail-closed reject: %v", err)
 	}
 
-	// Group/world-writable parent dir must be treated as unavailable (hardening #1).
 	if err := os.Chmod(runDir, 0o777); err != nil { //nolint:gosec // 测试校验宽松目录权限被拒绝
 		t.Fatal(err)
 	}

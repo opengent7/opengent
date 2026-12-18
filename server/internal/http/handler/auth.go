@@ -11,7 +11,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/service"
 )
 
-// __Host- 前缀强制 Secure、Path=/ 且无 Domain，防止实例子域名覆盖 Refresh Token Cookie。
+// external: Browsers enforce Secure, Path=/, and host-only scope for __Host- cookies, blocking subdomain overwrites.
 const RefreshCookieName = "__Host-og_refresh"
 
 func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginResponseObject, error) {
@@ -27,7 +27,6 @@ func (a *API) Login(ctx context.Context, req gen.LoginRequestObject) (gen.LoginR
 		delivery = *b.RefreshTokenDelivery
 	}
 	device := deref(b.Device)
-	// 与 domain.ValidateNewPassword 对齐按 Unicode 字符数计数（AUTH-02），同时限制 UTF-8 字节上限防大载荷消耗 Argon2。
 	if len(b.Email) > 254 || utf8.RuneCountInString(b.Password) > domain.MaxPasswordLength || len(b.Password) > domain.MaxPasswordLength*utf8.UTFMax || len(device) > 128 {
 		return nil, errs.New(errs.CodeInvalidArgument, "field too long")
 	}
@@ -99,7 +98,6 @@ func (a *API) tokenResponse(t *service.Tokens, useCookie bool) (gen.TokenRespons
 	return body, &c
 }
 
-// SameSite=Strict 防跨站携带，使刷新与登出端点免受 CSRF 攻击。
 func refreshCookie(value string, maxAge int) string {
 	c := http.Cookie{
 		Name: RefreshCookieName, Value: value, Path: "/", MaxAge: maxAge,

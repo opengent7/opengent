@@ -98,29 +98,27 @@ var statusByCode = map[Code]int{
 	CodeContinuationUnsupported:           http.StatusBadRequest,
 	CodePolicyDenied:                      http.StatusForbidden,
 
-	// 修改密码时当前密码错误用 400 而不是 401，避免客户端误以为令牌过期而反复刷新。
-	CodeInvalidCredentials:      http.StatusUnauthorized,
-	CodeInvalidCurrentPassword:  http.StatusBadRequest,
-	CodeAccountLocked:           http.StatusForbidden,
-	CodeAccountDisabled:         http.StatusForbidden,
-	CodePasswordChangeRequired:  http.StatusForbidden,
-	CodeWeakPassword:            http.StatusBadRequest,
-	CodeSSORequired:             http.StatusForbidden,
-	CodeTenantSuspended:         http.StatusForbidden,
-	CodeInvitationInvalid:       http.StatusGone,
-	CodeInstanceWaking:          http.StatusServiceUnavailable,
-	CodeInstanceStopped:         http.StatusConflict,
-	CodeInstanceUnavailable:     http.StatusConflict,
-	CodeInstanceWakeFailed:      http.StatusConflict,
-	CodeEgressApprovalRequired:  http.StatusForbidden,
-	CodeImageSpecInvalid:        http.StatusBadRequest,
-	CodeImageInUse:              http.StatusConflict,
-	CodeBuildServiceUnavailable: http.StatusServiceUnavailable,
-	CodeImageNotReady:           http.StatusConflict,
-	CodeImageScanBlocked:        http.StatusConflict,
-	CodeImageApprovalRequired:   http.StatusConflict,
-	CodeAddressNotAllowed:       http.StatusBadRequest,
-	// 部署配置不满足：重试不会成功，所以不用 503。
+	CodeInvalidCredentials:             http.StatusUnauthorized,
+	CodeInvalidCurrentPassword:         http.StatusBadRequest,
+	CodeAccountLocked:                  http.StatusForbidden,
+	CodeAccountDisabled:                http.StatusForbidden,
+	CodePasswordChangeRequired:         http.StatusForbidden,
+	CodeWeakPassword:                   http.StatusBadRequest,
+	CodeSSORequired:                    http.StatusForbidden,
+	CodeTenantSuspended:                http.StatusForbidden,
+	CodeInvitationInvalid:              http.StatusGone,
+	CodeInstanceWaking:                 http.StatusServiceUnavailable,
+	CodeInstanceStopped:                http.StatusConflict,
+	CodeInstanceUnavailable:            http.StatusConflict,
+	CodeInstanceWakeFailed:             http.StatusConflict,
+	CodeEgressApprovalRequired:         http.StatusForbidden,
+	CodeImageSpecInvalid:               http.StatusBadRequest,
+	CodeImageInUse:                     http.StatusConflict,
+	CodeBuildServiceUnavailable:        http.StatusServiceUnavailable,
+	CodeImageNotReady:                  http.StatusConflict,
+	CodeImageScanBlocked:               http.StatusConflict,
+	CodeImageApprovalRequired:          http.StatusConflict,
+	CodeAddressNotAllowed:              http.StatusBadRequest,
 	CodeObjectStorageNotConfigured:     http.StatusConflict,
 	CodeSkillScanBlocked:               http.StatusConflict,
 	CodeMCPScanBlocked:                 http.StatusConflict,
@@ -128,12 +126,11 @@ var statusByCode = map[Code]int{
 	CodeSubscriptionProviderNotAllowed: http.StatusForbidden,
 	CodeDeviceSigninExpired:            http.StatusGone,
 	CodeDeviceSigninUnavailable:        http.StatusServiceUnavailable,
-	// 上游订阅令牌被吊销返回 409 而非 401，避免触发 Admin Web 会话过期登出。
-	CodeUpstreamAccountRevoked:    http.StatusConflict,
-	CodeEphemeralActionNotAllowed: http.StatusConflict,
-	CodeDataCleanupRequired:       http.StatusConflict,
-	CodeSessionChanged:            http.StatusConflict,
-	CodeCredentialRebindRequired:  http.StatusConflict,
+	CodeUpstreamAccountRevoked:         http.StatusConflict,
+	CodeEphemeralActionNotAllowed:      http.StatusConflict,
+	CodeDataCleanupRequired:            http.StatusConflict,
+	CodeSessionChanged:                 http.StatusConflict,
+	CodeCredentialRebindRequired:       http.StatusConflict,
 }
 
 type Error struct {
@@ -143,7 +140,6 @@ type Error struct {
 	cause   error
 }
 
-// 包含底层原因，对外响应须使用 ToBody 防止泄露内部错误。
 func (e *Error) Error() string {
 	if e.cause != nil {
 		return string(e.Code) + ": " + e.Message + ": " + e.cause.Error()
@@ -162,7 +158,6 @@ func (e *Error) Status() int {
 
 func New(code Code, message string) *Error { return &Error{Code: code, Message: message} }
 
-// cause 仅用于日志，不进入对外响应。
 func Wrap(code Code, message string, cause error) *Error {
 	return &Error{Code: code, Message: message, cause: cause}
 }
@@ -181,7 +176,6 @@ func From(err error) *Error {
 	return Wrap(CodeInternal, "internal error", err)
 }
 
-// 跨租户访问同样返回 NotFound，不泄露资源存在性。
 func NotFound(resource string) *Error {
 	return New(CodeNotFound, resource+" not found").WithDetails(map[string]any{"resource": resource})
 }

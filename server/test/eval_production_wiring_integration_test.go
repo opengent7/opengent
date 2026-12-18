@@ -46,15 +46,12 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	hA := tenantHeader(w.slugA)
 	require.NotNil(t, lp.built.Evals, "app.BuildServer must wire eval.Service")
 
-	// Preserve platform model-gateway settings across test runs.
 	origMGSettings, err := db.Queries().GetModelGatewaySettings(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.Pool().Exec(ctx, `UPDATE platform_settings SET model_gateway_settings = $1 WHERE id = 'default'`, origMGSettings)
 	})
 
-	// 1. Seed a real execution target backed by a fake node (so provisioned trial sandboxes truly reach
-	//    running and are purged on release), runtime, upstream fake LLM, and published route group.
 	_, targetID, _ := lp.setupFakeNode(t)
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	ownerID := mustUserID(t, c, w.memberA)
@@ -93,7 +90,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		w.tenantA, gwProvID, upstream.URL)
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, gwProvID)
 
-	// 2. Suite CRUD + RBAC check (member denied, admin allowed).
 	suitePayload := map[string]any{
 		"project_id":  w.p1,
 		"name":        "prod-wired-suite-" + uniqueSlug("s"),
@@ -113,7 +109,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.NotEmpty(t, items(listSuites))
 	expect(t, c.do(http.MethodGet, "/eval/suites/"+suiteID, nil, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 3. 3-level capture gate: blocked while platform/tenant switches are off; enabled independently of model_gateway_body_capture.
 	expect(t, c.do(http.MethodPut, "/eval/suites/"+suiteID+"/capture", map[string]any{"capture_enabled": true}, bearer(w.adminA), hA),
 		http.StatusConflict, "INVALID_STATE")
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
@@ -123,7 +118,7 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		"min_sandbox_level":          "standard",
 		"allow_member_capabilities":  true,
 		"allow_model_virtual_keys":   true,
-		"model_gateway_body_capture": false, // explicitly OFF to prove eval_body_capture independence!
+		"model_gateway_body_capture": false,
 		"eval_body_capture":          true,
 	}, bearer(w.adminA)), http.StatusOK, "")
 	capOnResp := c.do(http.MethodPut, "/eval/suites/"+suiteID+"/capture", map[string]any{"capture_enabled": true}, bearer(w.adminA), hA)
@@ -131,7 +126,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	suiteObj := capOnResp.body["suite"].(map[string]any)
 	require.True(t, suiteObj["capture_enabled"].(bool))
 
-	// 4. Start Run: shadow_duplicate rejected (D-144 (e)); valid A/B arms accepted.
 	expect(t, c.do(http.MethodPost, "/eval/suites/"+suiteID+"/runs", map[string]any{
 		"verdict_mode": "advisory",
 		"arms": []any{
@@ -149,14 +143,11 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	expect(t, c.do(http.MethodGet, "/eval/suites/"+suiteID+"/runs", nil, bearer(w.adminA), hA), http.StatusOK, "")
 	expect(t, c.do(http.MethodGet, "/eval/runs/"+runID, nil, bearer(w.adminA), hA), http.StatusOK, "")
 
-	// 5. Claim Trial: nonexistent target rejected (zero Fleet auto-scaling); existing target + ephemeral instance accepted.
 	expect(t, c.do(http.MethodPost, "/eval/runs/"+runID+"/trials", map[string]any{
 		"arm":       map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
 		"target_id": ids.New(ids.Target),
 	}, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
 
-	// Red line: even the internal (non-HTTP) binding path must never accept a member's durable
-	// (owner-private) instance; the HTTP API no longer accepts instance_id at all.
 	durableInstID := ids.New(ids.Instance)
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.CreateInstance(ctx, sqlc.CreateInstanceParams{
@@ -176,9 +167,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, errs.CodeInvalidArgument, errs.From(err).Code)
 
-	// Production path: claiming a trial provisions a fresh ephemeral sandbox on the existing target,
-	// with its immutable lease pinned to (agent_eval, trial_id) in the same transaction. The claiming
-	// admin owns the sandbox and must be a project member (Gateway owner_in_project rule).
 	claimBody := map[string]any{
 		"arm":       map[string]any{"arm_key": "control", "route_group_id": rgID, "max_concurrency": 1},
 		"target_id": targetID,
@@ -210,12 +198,10 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.Equal(t, trialID, provLease.OwnerRefID)
 	require.WithinDuration(t, time.Now().Add(eval.DefaultTrialInstanceLifetime), provLease.ExpiresAt.Time, 5*time.Minute)
 	lp.waitState(t, evalInstID, "running")
-	// Trial sandboxes never show up in the member-facing instance list.
 	for _, it := range items(c.do(http.MethodGet, "/instances?project_id="+w.p1, nil, bearer(w.adminA), hA)) {
 		require.NotEqual(t, evalInstID, it["id"])
 	}
 
-	// 6. Real Gateway /m/ call from mTLS ephemeral agent_eval instance + real virtual-key /m/ call.
 	credAddr := freeLocalAddr(t)
 	gcfg := &config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
@@ -237,7 +223,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 		return derr == nil
 	})
 
-	// Enroll ephemeral instance via mTLS bootstrap and send a real /m/chat/v1/chat/completions request.
 	install := service.InstallInfo{
 		EnrollAddr:    lp.enrollAddr,
 		ServerName:    "localhost",
@@ -266,7 +251,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(gwBody))
 
-	// Virtual key call through ModelKeyEntry must NEVER be written to eval_trial_payloads.
 	proxy, err := app.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, discard)
 	require.NoError(t, err)
 	entryHandler, err := app.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, discard)
@@ -286,7 +270,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	_ = vkHTTPResp.Body.Close()
 	require.Equal(t, http.StatusOK, vkHTTPResp.StatusCode)
 
-	// 7. Read decrypted trial payloads via HTTP API: verify scrubbing + single mTLS payload + audit log.
 	var payloadsResp response
 	eventually(t, "eval trial payload captured by Gateway", func() bool {
 		payloadsResp = c.do(http.MethodGet, "/eval/trials/"+trialID+"/payloads", nil, bearer(w.adminA), hA)
@@ -300,7 +283,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.Contains(t, respStr, "[REDACTED")
 	require.NotContains(t, respStr, leakedUpstreamSecret)
 
-	// Verify readEvalTrialPayloads emitted an audit_logs entry (queried under tenant RLS scope).
 	var readAuditCount int64
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
@@ -309,7 +291,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	}))
 	require.GreaterOrEqual(t, readAuditCount, int64(1))
 
-	// 8. Tenant-private recorded fixture candidate (secret scan clean) + human approval gate.
 	fixResp := c.do(http.MethodPost, "/eval/suites/"+suiteID+"/fixtures", map[string]any{
 		"source_trial_id": trialID,
 		"source_kind":     "eval_trial",
@@ -328,7 +309,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	expect(t, approveResp, http.StatusOK, "")
 	require.NotEmpty(t, approveResp.str("approved_by"))
 
-	// 9. Complete Trial (aggregates real L5 /m/ ledger!) & Finish Run (advisory comparison summary).
 	eventually(t, "L5 llm_usage_events flushed for eval instance", func() bool {
 		var cnt int64
 		_ = db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -345,8 +325,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.GreaterOrEqual(t, int64(ledgerMap["request_count"].(float64)), int64(1))
 	require.GreaterOrEqual(t, int64(ledgerMap["input_tokens"].(float64)), int64(18))
 
-	// Completion releases the trial sandbox in the same transaction; the purge runs through the normal
-	// lifecycle (fake node) and the lease leaves the active state.
 	eventually(t, "trial sandbox released after completion", func() bool {
 		var st string
 		var leaseState string
@@ -365,8 +343,6 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 			w.tenantA, trialID).Scan(&releasedAudit)
 	}))
 	require.Equal(t, int64(1), releasedAudit)
-	// An ephemeral instance without an agent_eval lease pinned to the trial must never be verified
-	// or have its ledger read: completion fails closed as infra_error with an empty ledger.
 	unboundInstID := ids.New(ids.Instance)
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.CreateEphemeralInstance(ctx, sqlc.CreateEphemeralInstanceParams{
@@ -395,13 +371,11 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	require.True(t, summaryMap["shadow_traffic_denied"].(bool))
 	require.Equal(t, "NOT RUN (PRD §18.2 #29/#30 open)", summaryMap["fleet_scaling_status"])
 
-	// 10. Disabling suite capture physically purges eval_trial_payloads in the same tx & hides read endpoint (404).
 	capOffResp := c.do(http.MethodPut, "/eval/suites/"+suiteID+"/capture", map[string]any{"capture_enabled": false}, bearer(w.adminA), hA)
 	expect(t, capOffResp, http.StatusOK, "")
 	require.Equal(t, float64(1), capOffResp.body["purged_payload_rows"])
 	expect(t, c.do(http.MethodGet, "/eval/trials/"+trialID+"/payloads", nil, bearer(w.adminA), hA), http.StatusNotFound, "NOT_FOUND")
 
-	// 11. TTL sweeper: eval.PruneExpiredPayloads deletes only expired rows and preserves non-expired rows.
 	now := time.Now().UTC()
 	expiredID := ids.New(ids.EvalTrialPayload)
 	freshID := ids.New(ids.EvalTrialPayload)
@@ -458,7 +432,6 @@ func TestDBEphemeralLeaseResolverIntegrationLiveAndCached(t *testing.T) {
 		"min_sandbox_level": "standard", "eval_body_capture": true,
 	}, bearer(w.adminA)), http.StatusOK, "")
 
-	// Create 1 durable instance and 1 ephemeral agent_eval instance with an active #31 plugin_eval_approval + suite capture ON.
 	durableInstID := ids.New(ids.Instance)
 	evalInstID := ids.New(ids.Instance)
 	suiteResp := c.do(http.MethodPost, "/eval/suites", map[string]any{
@@ -540,7 +513,6 @@ func TestDBEphemeralLeaseResolverIntegrationLiveAndCached(t *testing.T) {
 
 	resolver := service.NewDBEphemeralLeaseResolver(db)
 
-	// Durable instance: 1 DB miss + 4 zero-DB cache hits.
 	for range 5 {
 		b, err := resolver.ResolveEphemeralLease(ctx, w.tenantA, durableInstID)
 		require.NoError(t, err)
@@ -551,7 +523,6 @@ func TestDBEphemeralLeaseResolverIntegrationLiveAndCached(t *testing.T) {
 	require.Equal(t, uint64(4), stats.DurableHits)
 	require.Equal(t, 1, stats.CachedDurableEntries)
 
-	// Ephemeral agent_eval instance: live DB lookup shows active approval + capture enabled.
 	b1, err := resolver.ResolveEphemeralLease(ctx, w.tenantA, evalInstID)
 	require.NoError(t, err)
 	require.NotNil(t, b1)
@@ -559,7 +530,6 @@ func TestDBEphemeralLeaseResolverIntegrationLiveAndCached(t *testing.T) {
 	require.True(t, b1.EvalApprovalActive)
 	require.True(t, b1.CaptureEnabled)
 
-	// Immediately revoke #31 approval and disable suite capture: next lookup MUST observe both with zero stale window.
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		_, err := q.RevokeActivePluginEvalApprovalsForPlugin(ctx, sqlc.RevokeActivePluginEvalApprovalsForPluginParams{
 			RevokedBy: adminID, RevokeReason: "test_revocation", TenantID: w.tenantA, PluginID: pluginID,

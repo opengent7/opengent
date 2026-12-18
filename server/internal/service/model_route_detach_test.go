@@ -75,19 +75,16 @@ func TestPruneRouteGroupDraft(t *testing.T) {
 		}
 		matchDel := func(m domain.RouteMember) bool { return m.ProviderID == "mgw_del" }
 
-		// Explicit manual_member_ref pointing to deleted member.
 		r1 := pruneRouteGroupDraft(domain.RouteStrategyManual, "mrm_a", nil, members, matchDel, nil)
 		if !r1.ManualPickRemoved || r1.ManualMemberRef != "" || !r1.ManualRefChanged {
 			t.Fatalf("expected explicit manual pick removal flagged, got %+v", r1)
 		}
 
-		// Explicit manual_member_ref pointing to surviving member.
 		r2 := pruneRouteGroupDraft(domain.RouteStrategyManual, "mrm_b", nil, members, matchDel, nil)
 		if r2.ManualPickRemoved || r2.ManualMemberRef != "mrm_b" || r2.ManualRefChanged {
 			t.Fatalf("expected surviving manual pick preserved, got %+v", r2)
 		}
 
-		// Implicit manual_member_ref="" defaults to first enabled member (mrm_a).
 		r3 := pruneRouteGroupDraft(domain.RouteStrategyManual, "", nil, members, matchDel, nil)
 		if !r3.ManualPickRemoved {
 			t.Fatalf("expected implicit first-enabled manual pick removal flagged, got %+v", r3)
@@ -120,9 +117,9 @@ func TestPublishedRevisionMatches(t *testing.T) {
 type fakeDetachDB struct {
 	groups    map[string]*sqlc.ModelRouteGroup
 	members   map[string][]sqlc.ModelRouteMember
-	revisions map[string]sqlc.ModelRouteRevision // revisionID -> row
+	revisions map[string]sqlc.ModelRouteRevision
 	providers map[string]sqlc.ModelGatewayProvider
-	catalog   map[string]sqlc.ModelCatalogEntry // providerID + "\x00" + backendModel + "\x00" + routeRef
+	catalog   map[string]sqlc.ModelCatalogEntry
 	audits    []string
 }
 
@@ -317,7 +314,6 @@ func (d *fakeDetachDB) QueryRow(_ context.Context, sql string, args ...any) pgx.
 		g.PublishedDraftVersion = pgtype.Int8{Int64: g.DraftVersion, Valid: true}
 		return fakeSingleRow{scanFn: func(dest ...any) error { scanRouteGroup(*g, dest); return nil }}
 	case strings.Contains(sql, "UPDATE model_route_groups"):
-		// UpdateModelRouteGroupDraft
 		gid := args[17].(string)
 		g := d.groups[gid]
 		if g == nil {
@@ -467,35 +463,30 @@ func TestDetachFromRouteGroupsTxScenarios(t *testing.T) {
 			},
 		},
 		groups: map[string]*sqlc.ModelRouteGroup{
-			// 1. Published multi-provider group -> should seamlessly republish with mgw_keep.
 			"mrg_1_multi": {
 				ID: "mrg_1_multi", TenantID: "ten_1", Name: "Multi", ModelSlug: "multi",
 				Strategy: domain.RouteStrategyOrder, Status: domain.RouteGroupPublished,
 				DraftVersion: 2, PublishedRevisionID: text("mrr_1"), ManagedMode: domain.RouteGroupManagedManual,
 				AffinityMode: domain.RouteAffinitySession, SinkMode: domain.RouteSinkSink, ContentRouting: []byte("{}"),
 			},
-			// 2. Published single-provider group -> becomes empty, must auto-disable.
 			"mrg_2_single": {
 				ID: "mrg_2_single", TenantID: "ten_1", Name: "Single", ModelSlug: "single",
 				Strategy: domain.RouteStrategyOrder, Status: domain.RouteGroupPublished,
 				DraftVersion: 2, PublishedRevisionID: text("mrr_2"), ManagedMode: domain.RouteGroupManagedManual,
 				AffinityMode: domain.RouteAffinitySession, SinkMode: domain.RouteSinkSink, ContentRouting: []byte("{}"),
 			},
-			// 3. Published manual-pinned group whose pinned member is deleted -> must auto-disable (no silent reroute).
 			"mrg_3_manual": {
 				ID: "mrg_3_manual", TenantID: "ten_1", Name: "Manual", ModelSlug: "manual",
 				Strategy: domain.RouteStrategyManual, ManualMemberRef: "mrm_4", Status: domain.RouteGroupPublished,
 				DraftVersion: 2, PublishedRevisionID: text("mrr_3"), ManagedMode: domain.RouteGroupManagedManual,
 				AffinityMode: domain.RouteAffinitySession, SinkMode: domain.RouteSinkSink, ContentRouting: []byte("{}"),
 			},
-			// 4. Draft-only group -> stays draft with member removed.
 			"mrg_4_draft": {
 				ID: "mrg_4_draft", TenantID: "ten_1", Name: "DraftOnly", ModelSlug: "draft-only",
 				Strategy: domain.RouteStrategyOrder, Status: domain.RouteGroupDraft,
 				DraftVersion: 1, ManagedMode: domain.RouteGroupManagedManual,
 				AffinityMode: domain.RouteAffinitySession, SinkMode: domain.RouteSinkSink, ContentRouting: []byte("{}"),
 			},
-			// 5. Published group whose draft ALREADY removed mgw_del, but published revision still has it -> republishes clean draft.
 			"mrg_5_stale_pub": {
 				ID: "mrg_5_stale_pub", TenantID: "ten_1", Name: "StalePub", ModelSlug: "stale-pub",
 				Strategy: domain.RouteStrategyOrder, Status: domain.RouteGroupPublished,

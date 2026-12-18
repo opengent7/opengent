@@ -88,7 +88,7 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 	if push := pushAfter("on_next_start"); push.ApplyRemovals {
 		t.Fatalf("the default must not apply removals: %+v", push)
 	}
-	time.Sleep(500 * time.Millisecond) // the job commits after the push
+	time.Sleep(500 * time.Millisecond)
 	if marker() || warnings() != 0 {
 		t.Fatalf("on_next_start must not mark or warn: marked=%v warnings=%d", marker(), warnings())
 	}
@@ -187,7 +187,6 @@ func TestLegacyModelProviderRestartHint(t *testing.T) {
 	h := tenantHeader(w.slugA)
 	ctx := context.Background()
 
-	// Disable model gateway so tenant A uses legacy non-gateway model providers with warn policy.
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":             "standard",
 		"allow_member_capabilities":     true,
@@ -204,7 +203,6 @@ func TestLegacyModelProviderRestartHint(t *testing.T) {
 	id := instOf(r)["id"].(string)
 	lp.waitState(t, id, "running")
 
-	// Initially model_restart_required_at must be absent on the running instance DTO.
 	getInst := func() map[string]any {
 		t.Helper()
 		res := c.do(http.MethodGet, "/instances/"+id, nil, bearer(w.memberA), h)
@@ -226,7 +224,6 @@ func TestLegacyModelProviderRestartHint(t *testing.T) {
 		return n
 	}
 
-	// Creating a legacy non-gateway provider scoped to p1 must mark model_restart_required_at and emit warning once.
 	createProv := c.do(http.MethodPost, "/model-providers", map[string]any{
 		"name":                "Legacy OpenAI",
 		"type":                "openai",
@@ -242,15 +239,12 @@ func TestLegacyModelProviderRestartHint(t *testing.T) {
 		t.Fatalf("expected 1 model_restart_required warning after legacy provider create, got %d", n)
 	}
 
-	// Restarting the instance must clear model_restart_required_at.
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":restart", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 	eventually(t, "model_restart_required_at cleared after restart", func() bool {
 		return getInst()["model_restart_required_at"] == nil
 	})
 
-	// No-op runtime PATCH (only changing display name while resending identical models / allowed_project_ids / credential_mode,
-	// matching Admin Web ProviderDialog) must NOT mark model_restart_required_at (D-151 Codex P1-10).
 	provID := createProv.str("id")
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
 		"name":                "Legacy OpenAI Renamed",
@@ -262,7 +256,6 @@ func TestLegacyModelProviderRestartHint(t *testing.T) {
 		t.Fatalf("name-only PATCH with unchanged runtime fields must not mark model_restart_required_at, got %v", got)
 	}
 
-	// Rotating a substitute provider key when allow_direct_model_keys=false must NOT mark model_restart_required_at (live /p/ substitution).
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":             "standard",
 		"allow_member_capabilities":     true,
@@ -277,7 +270,6 @@ func TestLegacyModelProviderRestartHint(t *testing.T) {
 		t.Fatalf("substitute key rotation with allow_direct_model_keys=false must not mark restart, got %v", got)
 	}
 
-	// Toggling instance_model_gateway back to true must mark running instances as requiring restart.
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":             "standard",
 		"allow_member_capabilities":     true,
@@ -300,8 +292,6 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 
-	// Legacy non-gateway providers with proxy configured on the server, allow_direct_model_keys=true,
-	// and an OLD runtime instance whose credentialProxy is unavailable (actual direct-injection fallback).
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":             "standard",
 		"allow_member_capabilities":     true,
@@ -341,7 +331,6 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 	provID := provRes.str("id")
 
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	// Leave credentialProxy empty ("") to simulate an old runtime without credential proxy -> direct-injection fallback (!opts.Substitute).
 	_, _, _ = lp.setupFakeNode(t)
 
 	r := c.do(http.MethodPost, "/instances", map[string]any{"name": "df-fallback-box", "project_id": w.p1}, bearer(w.memberA), h)
@@ -364,11 +353,9 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 		})
 	}
 
-	// 1. Secret metadata-only edit (description) MUST NOT cause a false positive restart mark (Codex P1-11).
 	expect(t, c.do(http.MethodPatch, "/secrets/"+sec1ID, map[string]any{
 		"description": "updated description without rotating value",
 	}, bearer(w.adminA), h), http.StatusOK, "")
-	// Trigger a no-op name-only provider PATCH so capability sync actually runs against the instance.
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
 		"name": "Direct Fallback OpenAI Renamed",
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -377,7 +364,6 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 		t.Fatalf("secret metadata edit + name-only provider PATCH must NOT mark restart, got %v", got)
 	}
 
-	// 2. Same-target Base URL path change (/v1 -> /v1beta shares CredentialDestinationKey) MUST mark direct-fallback instance for restart (Codex P1-11).
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
 		"base_url": "https://api.openai.com/v1beta",
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -386,7 +372,6 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 	})
 	restartAndWaitClear()
 
-	// 3. Switching to a pre-existing Secret created BEFORE instance start MUST mark direct-fallback restart (Codex P1-11).
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
 		"secret_id": sec2ID,
 	}, bearer(w.adminA), h), http.StatusOK, "")
@@ -395,7 +380,6 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 	})
 	restartAndWaitClear()
 
-	// 4. Rotating the bound Secret value MUST mark direct-fallback restart (Codex P1-11).
 	expect(t, c.do(http.MethodPatch, "/secrets/"+sec2ID, map[string]any{
 		"value": "sk-direct-fallback-2-rotated-987654321",
 	}, bearer(w.adminA), h), http.StatusOK, "")

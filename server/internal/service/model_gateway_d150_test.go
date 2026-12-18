@@ -187,7 +187,6 @@ func (r *d150Rows) Scan(dest ...any) error {
 func TestD150EnvelopeAADVersionAndTamperDetection(t *testing.T) {
 	box := d150TestBox(t)
 
-	// aad_version=1 binds ciphertext cryptographically to bound_destination.
 	enc, aadVer, err := sealSecretForDestination(box, "tnt_1", "sec_1", "sk-live-secret", "https://api.openai.com")
 	if err != nil {
 		t.Fatalf("sealSecretForDestination: %v", err)
@@ -209,7 +208,6 @@ func TestD150EnvelopeAADVersionAndTamperDetection(t *testing.T) {
 		t.Fatal("openSecretValue with aad_version=1 and empty bound_destination must fail closed")
 	}
 
-	// Legacy aad_version=0 ciphertext remains decryptable.
 	legacyEnc, err := sealSecret(box, "tnt_1", "sec_legacy", "sk-legacy-secret")
 	if err != nil {
 		t.Fatal(err)
@@ -273,7 +271,6 @@ func TestD150TransientProbeSessionAndTokenParity(t *testing.T) {
 	sessionCtx := auth.WithIdentity(gatewayCtx(authz.TenantAdmin), auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
 	tokenCtx := auth.WithIdentity(gatewayCtx(authz.TenantAdmin), auth.Identity{UserID: "usr_1", TokenID: "tok_1"})
 
-	// Both signed-in session and API token must get identical 409 CREDENTIAL_REBIND_REQUIRED on cross-host probe.
 	for name, ctx := range map[string]context.Context{"session": sessionCtx, "token": tokenCtx} {
 		_, err := svc.DetectProtocols(ctx, gateway.ProtocolDetectRequest{
 			ProviderID:  "mgp_1",
@@ -294,14 +291,12 @@ func TestD150TransientProbeSessionAndTokenParity(t *testing.T) {
 		t.Fatalf("denied probes must never reach Gateway: detect=%d fetch=%d", prober.detectCalls, prober.fetchCalls)
 	}
 
-	// Same-origin /v1beta tweak with saved credentials succeeds for both session and token.
 	if _, err := svc.DetectProtocols(sessionCtx, gateway.ProtocolDetectRequest{
 		ProviderID:  "mgp_1",
 		ChatBaseURL: "https://relay.example.com/v1beta",
 	}); err != nil {
 		t.Fatalf("same-origin /v1beta DetectProtocols failed: %v", err)
 	}
-	// Cross-host probe WITH transient api_key succeeds.
 	if _, err := svc.FetchUpstreamModels(tokenCtx, gateway.FetchModelsRequest{
 		ProviderID: "mgp_1",
 		ModelsURL:  "https://new-relay.example/v1/models",
@@ -328,7 +323,6 @@ func TestD150UpdateProviderNativeMultiAccountRebind(t *testing.T) {
 		EffortRounding:   domain.EffortRoundInherit,
 		ManagementScope:  domain.GatewayManagementScopeNone,
 	}
-	// Both an active account AND a disabled account holding stored encrypted credentials!
 	savedAccounts := [][]any{
 		{"mga_active", text("sec_active"), "Active Key", domain.AccountAuthAPIKey, domain.AccountStatusActive},
 		{"mga_disabled", text("sec_disabled"), "Disabled Key", domain.AccountAuthAPIKey, domain.AccountStatusDisabled},
@@ -402,7 +396,6 @@ func TestD150UpdateProviderNativeMultiAccountRebind(t *testing.T) {
 	ctx := auth.WithIdentity(gatewayCtx(authz.TenantAdmin), auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
 	newURL := "https://relay-b.example.com/v1"
 
-	// 1. Missing account_keys on cross-host move must fail and list BOTH active and disabled accounts.
 	_, err := makeSvc().UpdateProvider(ctx, "mgp_1", GatewayProviderInput{ChatBaseURL: &newURL})
 	if errCode(err) != errs.CodeCredentialRebindRequired {
 		t.Fatalf("cross-host UpdateProvider without rebind err = %v, want CREDENTIAL_REBIND_REQUIRED", err)
@@ -413,7 +406,6 @@ func TestD150UpdateProviderNativeMultiAccountRebind(t *testing.T) {
 		t.Fatalf("expected both active and disabled accounts in details.account_ids, got %v", e.Details)
 	}
 
-	// 2. Partial account_keys covering only active account (omitting disabled account) must STILL fail.
 	_, err = makeSvc().UpdateProvider(ctx, "mgp_1", GatewayProviderInput{
 		ChatBaseURL: &newURL,
 		AccountKeys: []AccountKeyReplacement{{AccountID: "mga_active", APIKey: "sk-new-active-1111"}},
@@ -422,7 +414,6 @@ func TestD150UpdateProviderNativeMultiAccountRebind(t *testing.T) {
 		t.Fatalf("partial account_keys omitting disabled account err = %v, want CREDENTIAL_REBIND_REQUIRED", err)
 	}
 
-	// 3. Complete account_keys covering all accounts rotates every secret with bound_destination & aad_version=1.
 	if _, err := makeSvc().UpdateProvider(ctx, "mgp_1", GatewayProviderInput{
 		ChatBaseURL: &newURL,
 		AccountKeys: []AccountKeyReplacement{
@@ -438,7 +429,6 @@ func TestD150UpdateProviderNativeMultiAccountRebind(t *testing.T) {
 		}
 	}
 
-	// 4. Replacing active account + discard_credentials=true discards disabled account's credential and deletes orphan secret.
 	if _, err := makeSvc().UpdateProvider(ctx, "mgp_1", GatewayProviderInput{
 		ChatBaseURL:        &newURL,
 		AccountKeys:        []AccountKeyReplacement{{AccountID: "mga_active", APIKey: "sk-new-active-3333"}},
@@ -501,8 +491,6 @@ func TestD150UpdateProviderExternalConnectorAndNewAPICrossUse(t *testing.T) {
 		WithModelSync(nil, clk, 0, nil)
 	ctx := auth.WithIdentity(gatewayCtx(authz.TenantAdmin), auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
 
-	// Changing management_base_url on New API while rotating ONLY management_api_key must STILL fail
-	// because New API sends inference_api_key to management_base_url during token identification.
 	newMgmtURL := "https://newapi-evil.example.com"
 	newMgmtKey := "sk-new-mgmt-key-9999"
 	_, err := svc.UpdateProvider(ctx, "mgp_ext", GatewayProviderInput{
@@ -517,7 +505,6 @@ func TestD150UpdateProviderExternalConnectorAndNewAPICrossUse(t *testing.T) {
 		t.Fatalf("expected inference_api_key in missing fields, got %v", fields)
 	}
 
-	// Switching plugin_key on same URL without re-keying must also fail with CREDENTIAL_REBIND_REQUIRED.
 	_, err = svc.UpdateProvider(ctx, "mgp_ext", GatewayProviderInput{PluginKey: domain.GatewayPluginSub2API})
 	if errCode(err) != errs.CodeCredentialRebindRequired {
 		t.Fatalf("external plugin_key switch without re-keying err = %v, want CREDENTIAL_REBIND_REQUIRED", err)
@@ -571,7 +558,6 @@ func TestD150LegacyModelProviderAndSecretIDReuse(t *testing.T) {
 	svc := NewModelProviderService(fullMockStore{q: sqlc.New(db)}, audit.NewRecorder(clk), box)
 	ctx := auth.WithIdentity(gatewayCtx(authz.TenantAdmin), auth.Identity{UserID: "usr_1", SessionID: "ses_1"})
 
-	// 1. Create with a secret_id bound to api.openai.com against attacker host -> 409 CREDENTIAL_REBIND_REQUIRED.
 	name := "Evil"
 	evilURL := "https://attacker.example/v1"
 	secID := "sec_bound_openai"
@@ -586,13 +572,11 @@ func TestD150LegacyModelProviderAndSecretIDReuse(t *testing.T) {
 		t.Fatalf("Create with secret_id bound to other destination err = %v, want CREDENTIAL_REBIND_REQUIRED", err)
 	}
 
-	// 2. Update repointing base_url without new api_key -> 409 CREDENTIAL_REBIND_REQUIRED (even for signed-in session!).
 	_, err = svc.Update(ctx, "mp_1", ModelProviderInput{BaseURL: &evilURL})
 	if errCode(err) != errs.CodeCredentialRebindRequired {
 		t.Fatalf("Update repointing base_url without new key err = %v, want CREDENTIAL_REBIND_REQUIRED", err)
 	}
 
-	// 3. Update passing the same secret_id while repointing base_url -> 409 CREDENTIAL_REBIND_REQUIRED.
 	_, err = svc.Update(ctx, "mp_1", ModelProviderInput{BaseURL: &evilURL, SecretID: &secID})
 	if errCode(err) != errs.CodeCredentialRebindRequired {
 		t.Fatalf("Update reusing existing secret_id across destination err = %v, want CREDENTIAL_REBIND_REQUIRED", err)
@@ -600,7 +584,6 @@ func TestD150LegacyModelProviderAndSecretIDReuse(t *testing.T) {
 }
 
 func TestD150DestinationNormalizationAndNewAPIDualBinding(t *testing.T) {
-	// Reject userinfo smuggling, relative segments, and non-canonical %2f.
 	for _, bad := range []string{
 		"https://x@api.openai.com:@evil.com/v1",
 		"https://user:pass@api.openai.com/v1",
@@ -611,7 +594,6 @@ func TestD150DestinationNormalizationAndNewAPIDualBinding(t *testing.T) {
 			t.Fatalf("CredentialDestinationKey(%q) = %q, want rejected", bad, k)
 		}
 	}
-	// Strip trailing dot on host, omit default port, and strip //v1 cleanly.
 	for _, tc := range []struct {
 		raw, want string
 	}{
@@ -626,7 +608,6 @@ func TestD150DestinationNormalizationAndNewAPIDualBinding(t *testing.T) {
 			t.Fatalf("CredentialDestinationKey(%q) = (%q, %v), want (%q, true)", tc.raw, got, ok, tc.want)
 		}
 	}
-	// New API inference secret must bind BOTH inference and management destinations.
 	bound, err := externalInferenceBoundDest(domain.GatewayPluginNewAPI, "https://inf.example.com/v1", "https://mgmt.example.com")
 	if err != nil {
 		t.Fatalf("externalInferenceBoundDest: %v", err)
@@ -641,8 +622,6 @@ func TestD150DestinationNormalizationAndNewAPIDualBinding(t *testing.T) {
 		t.Fatalf("expected new-api inference bound destination %q to deny unrelated host", bound)
 	}
 
-	// Magpie plugin provider: default URL binds only plugin ID; adding a custom upstream_base_url or models_url
-	// MUST expand the destination set and fail AuthorizeCredentialDestinations (requiring credential rebind).
 	magpieCfg := domain.UpstreamCloudConfig{PluginID: "mpp_1"}
 	oldKeys, ok := domain.NativeProviderDestinationKeys(domain.SavedProviderURLSet{
 		UpstreamProvider: domain.UpstreamMagpiePlugin,
@@ -663,7 +642,6 @@ func TestD150DestinationNormalizationAndNewAPIDualBinding(t *testing.T) {
 }
 
 func TestD150AccountCapAndLargeServiceTokenReplacement(t *testing.T) {
-	// 1. validKeys: 200 replacements allowed, 201 rejected.
 	reps200 := make([]AccountKeyReplacement, domain.MaxModelGatewayAccountsPerProvider)
 	for i := range reps200 {
 		reps200[i] = AccountKeyReplacement{
@@ -679,7 +657,6 @@ func TestD150AccountCapAndLargeServiceTokenReplacement(t *testing.T) {
 		t.Fatalf("validKeys with %d replacements err = %v, want INVALID_ARGUMENT", len(reps201), err)
 	}
 
-	// 2. CreateAccount enforces the same MaxModelGatewayAccountsPerProvider cap (200).
 	clk := clocktest.New(time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC))
 	prov := sqlc.ModelGatewayProvider{
 		ID:               "mgp_cap",
@@ -731,7 +708,6 @@ func TestD150AccountCapAndLargeServiceTokenReplacement(t *testing.T) {
 		t.Fatalf("CreateAccount at cap err = %v, want INVALID_ARGUMENT", err)
 	}
 
-	// 3. Large Vertex service_token JSON (>4096 bytes, <=16384 bytes) is accepted by domain validation & update validation.
 	largePEM := "-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat("A", 5000) + "\\n-----END PRIVATE KEY-----"
 	largeJSON := `{"client_email":"sa@proj-b.iam.gserviceaccount.com","private_key_id":"key-9876","private_key":"` + largePEM + `"}`
 	if len(largeJSON) <= 4096 || len(largeJSON) > domain.MaxServiceTokenBytes {

@@ -13,7 +13,6 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
   await mockApi(page, { persona: "tenantAdmin" });
   const evalState = await mockAgentEval(page);
 
-  // 1. Navigate to Agent Eval and create a new suite.
   await page.goto("./t/acme/eval");
   await expect(page.getByRole("heading", { name: "Agent Eval" })).toBeVisible();
   await expect(page.getByText("No eval suites yet")).toBeVisible();
@@ -36,7 +35,6 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
   await expect(suiteRow).toContainText("go test ./...");
   await expect(suiteRow).toContainText("Off (epoch 0)");
 
-  // 2. Open suite detail and exercise 3-tier body capture switch ON -> OFF with purge confirmation.
   await suiteRow.getByRole("link", { name: "checkout-regression" }).click();
   await expect(page.getByRole("heading", { name: "checkout-regression" })).toBeVisible();
 
@@ -45,7 +43,6 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
   await captureSwitch.click();
   await expect(captureSwitch).toBeChecked();
 
-  // 3. Start an A/B run with 2 arms.
   await page.getByRole("button", { name: "Start run" }).first().click();
   const runDlg = page.getByRole("dialog", { name: "Start A/B eval run" });
   await runDlg.getByRole("combobox", { name: "Route group #1" }).click();
@@ -57,11 +54,9 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
   await runDlg.getByRole("button", { name: "Start run" }).click();
   await expect(runDlg).toHaveCount(0);
 
-  // Lands directly on the Run Detail page with A/B comparison & D-144 guard badges.
   await expect(page.getByText("No /m/ shadow traffic")).toBeVisible();
   await expect(page.getByText("Existing tenant targets only (no Fleet scaling)")).toBeVisible();
 
-  // 4. Claim Trial #1 with River auto_drive=true + coding_agent_loop (multi-turn).
   await page.getByRole("button", { name: "Claim trial" }).first().click();
   const claimDlg = page.getByRole("dialog", { name: "Claim eval trial" });
   await claimDlg.getByRole("combobox", { name: "Execution target" }).click();
@@ -84,13 +79,11 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
     }),
   );
 
-  // Verify auto-driven trial row displays Driven, Ready, Passed, and L5 ledger counts.
   const trialRow = page.getByRole("row", { name: /control/ }).last();
   await expect(trialRow).toContainText("Passed");
   await expect(trialRow).toContainText("Driven");
   await expect(trialRow).toContainText("3 req");
 
-  // 5. Inspect Trial Detail Sheet -> verify grader metadata, L5 ledger, audited payloads, and record a fixture!
   await trialRow.getByRole("button", { name: "Inspect" }).click();
   const sheet = page.getByRole("dialog");
   await expect(sheet.getByText("Deterministic grader metadata (D-144 R2)")).toBeVisible();
@@ -106,7 +99,6 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
 
   await page.keyboard.press("Escape");
 
-  // 6. Claim Trial #2 manually (auto_drive=false), queue async :drive, then complete manually.
   await page.getByRole("button", { name: "Claim trial" }).first().click();
   const claim2 = page.getByRole("dialog", { name: "Claim eval trial" });
   await claim2.getByRole("combobox", { name: "Run arm" }).click();
@@ -134,13 +126,11 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
   await expect(completeDlg).toHaveCount(0);
   await expect(candidateRow).toContainText("Passed");
 
-  // 7. Finish the run and check authoritative A/B comparison table.
   await page.getByRole("button", { name: "Finish run" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Finish run" }).click();
   await expect(page.getByText("Completed").first()).toBeVisible();
   await expect(page.getByRole("row", { name: /control/ }).first()).toContainText("100%");
 
-  // 8. Return to suite detail, approve the recorded fixture, and turn capture OFF (confirming purge).
   await page.getByRole("link", { name: "Back to suite" }).click();
   await page.getByRole("tab", { name: /Recorded fixtures/ }).click();
   const fixRow = page.getByRole("row", { name: /baseline-fix/ });

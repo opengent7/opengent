@@ -77,8 +77,6 @@ type mcpGatewaySecretInfo struct {
 	origins   map[string]bool
 }
 
-// mcpSecretOrigins maps each referenced secret ID to the exact remote origin(s) it will be transmitted to:
-// header & web-search secrets go to Remote.URL, while OAuth ClientSecretID goes to OAuth.TokenURL.
 func mcpSecretOrigins(cfg domain.MCPConfig) map[string]map[string]bool {
 	out := map[string]map[string]bool{}
 	if cfg.Remote == nil {
@@ -175,7 +173,6 @@ func checkMCPSecrets(ctx context.Context, q *sqlc.Queries, tenantID, scope, proj
 	if len(secretIDs) == 0 {
 		return []string{}, nil
 	}
-	// 按密钥 ID 升序加行锁，与实例绑定/插件绑定共用锁序，消除并发跨模式复用竞态。
 	for _, id := range secretIDs {
 		if _, err := q.GetSecretForUpdate(ctx, sqlc.GetSecretForUpdateParams{TenantID: tenantID, ID: id}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -257,7 +254,6 @@ func checkGatewayMCPRemoteEgress(ctx context.Context, q *sqlc.Queries, a capAcce
 	return nil
 }
 
-// 非租户出网管理员（如项目管理员）配置 Gateway 代理型 MCP 时，目标域名/IP 须已被租户出网策略放行，防止借 Gateway 绕过出网审批。
 func checkGatewayMCPEgress(ctx context.Context, q *sqlc.Queries, a capAccess, projectID, rawURL string) error {
 	if authz.CanTenant(a.p, authz.EgressManage) == nil {
 		return nil
@@ -383,8 +379,6 @@ func rejectNewPlaintextCredentialHeaders(cur *domain.MCPRemote, next *domain.MCP
 		return nil
 	}
 	existingLiterals := map[string]string{}
-	// 仅在远端源（scheme + host + port）未变化时豁免未改动的存量明文凭据头，
-	// 防止修改 URL 到其他主机时将既有明文凭据转发给新目标。
 	if cur != nil && sameRemoteOrigin(cur.URL, next.URL) {
 		for _, h := range cur.Headers {
 			if h.SecretID == "" && h.Value != "" {
@@ -401,7 +395,6 @@ func rejectNewPlaintextCredentialHeaders(cur *domain.MCPRemote, next *domain.MCP
 		}
 		lk := strings.ToLower(strings.TrimSpace(h.Name))
 		if prev, ok := existingLiterals[lk]; ok && prev == h.Value {
-			// 未改动的存量字面值保持兼容，不阻断编辑其他字段。
 			continue
 		}
 		return invalidArgument("remote.headers", fmt.Errorf("header %s is a credential header and must reference a platform secret (secret_id) instead of a plaintext value", h.Name))
@@ -430,7 +423,6 @@ func rejectNewPlaintextCredentialEnv(cur *domain.MCPStdio, next *domain.MCPStdio
 		}
 		uk := strings.ToUpper(strings.TrimSpace(e.Name))
 		if prev, ok := existingLiterals[uk]; ok && prev == e.Value {
-			// 未改动的存量字面值保持兼容，不阻断编辑其他字段。
 			continue
 		}
 		return invalidArgument("stdio.env", fmt.Errorf("env %s looks like a credential and must reference a platform secret (secret_id) instead of a plaintext value", e.Name))
@@ -438,7 +430,6 @@ func rejectNewPlaintextCredentialEnv(cur *domain.MCPStdio, next *domain.MCPStdio
 	return nil
 }
 
-// 仅限 stdio/直连；Gateway 代理型须走 CreateGatewayMcpServer，防旧副本滚动升级期忽略 delivery_mode 误存为直连。
 func (s *CapabilityService) CreateMcpServer(ctx context.Context, in McpInput) (McpView, error) {
 	return s.createDirectMcpServer(ctx, in, "createMcpServer", nil)
 }
@@ -461,7 +452,6 @@ func (s *CapabilityService) createDirectMcpServer(ctx context.Context, in McpInp
 	return s.createMcpServer(ctx, in, auditAction, extraAudit)
 }
 
-// 专用端点确保旧版控制面直接 404，不静默存为直连。
 func (s *CapabilityService) CreateGatewayMcpServer(ctx context.Context, in McpInput) (McpView, error) {
 	return s.createGatewayMcpServerWithAudit(ctx, in, "createGatewayMcpServer", nil)
 }
@@ -685,7 +675,6 @@ func (s *CapabilityService) UpdateMcpServer(ctx context.Context, id string, in M
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServer")
 }
 
-// 专用端点带必填乐观锁版本，确保旧版控制面直接 404 而不静默跳过校验。
 func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string, in McpInput) (McpView, error) {
 	if in.ExpectedConfigVersion == nil || *in.ExpectedConfigVersion < 1 {
 		return McpView{}, invalidArgument("expected_config_version", errors.New("is required and must be at least 1"))
@@ -696,7 +685,6 @@ func (s *CapabilityService) UpdateMcpServerConfig(ctx context.Context, id string
 	return s.updateMcpServer(ctx, id, in, false, "updateMcpServerConfig")
 }
 
-// 专用端点确保旧版控制面直接 404。
 func (s *CapabilityService) UpdateGatewayMcpServer(ctx context.Context, id string, in McpInput) (McpView, error) {
 	if in.Remote == nil {
 		return McpView{}, invalidArgument("remote", errors.New("remote config is required"))
@@ -780,7 +768,6 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 					}
 					switch {
 					case rm.DeliveryMode == "" && curCfg.Remote != nil:
-						// 保留原有连接方式，避免旧版客户端提交省略 delivery_mode 的完整 remote 对象时把 Gateway 条目静默降级为 direct。
 						rm.DeliveryMode = curCfg.Remote.EffectiveDeliveryMode()
 					case rm.DeliveryMode == domain.MCPDeliveryDirect && curCfg.Remote.IsGatewayProxied():
 						explicitGatewayDowngrade = true
@@ -839,8 +826,6 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			if err != nil {
 				return err
 			}
-			// Reject reusing any previously-referenced secret at a new sending origin (covers changing Remote.URL,
-			// changing OAuth.TokenURL, OR adding OAuth pointing a previously header-bound secret to a different token_url).
 			if cur.Kind == "remote" && curCfg.Remote != nil && cfg.Remote != nil {
 				oldOrigins := mcpSecretOrigins(curCfg)
 				newOrigins := mcpSecretOrigins(cfg)
@@ -855,7 +840,6 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 					}
 				}
 			}
-			// Revoke all stored OAuth tokens whenever the remote origin or OAuth configuration changes (prevents cross-user token exfiltration).
 			if cur.Kind == "remote" && curCfg.Remote != nil && curCfg.Remote.OAuth != nil {
 				oldFP := domain.MCPOAuthConfigFingerprint(curCfg.Remote.URL, curCfg.Remote.OAuth)
 				newFP := ""
@@ -904,7 +888,6 @@ func (s *CapabilityService) updateMcpServer(ctx context.Context, id string, in M
 			}
 		}
 		if explicitGatewayDowngrade {
-			// 显式降级为 direct 时在事务内放行数据库触发器（该触发器用于防止旧版副本误覆写 gateway_v1）。
 			if err := q.AllowMcpGatewayDowngrade(ctx); err != nil {
 				return err
 			}

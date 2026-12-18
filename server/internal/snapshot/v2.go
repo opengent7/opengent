@@ -30,7 +30,6 @@ var (
 	ErrPackExhausted = errors.New("snapshot: more packs than upload slots")
 )
 
-// 由实例快照密钥派生（同实例所有 v2 快照共用以跨快照去重）。
 type Keys struct {
 	id, chunk, index []byte
 	chunkAEAD        cipher.AEAD
@@ -64,7 +63,6 @@ func DeriveKeys(instanceKey []byte) (*Keys, error) {
 	return k, nil
 }
 
-// HMAC-SHA256(块 ID 密钥, 明文)，防止存储方用已知内容哈希探测存在性。
 func (k *Keys) ChunkID(plain []byte) [idSize]byte {
 	m := hmac.New(sha256.New, k.id)
 	m.Write(plain)
@@ -78,7 +76,6 @@ var (
 	chunkDecoder, _ = zstd.NewReader(nil, zstd.WithDecoderMaxWindow(maxDecoderWindow), zstd.WithDecoderConcurrency(1))
 )
 
-// 格式 nonce‖AES-256-GCM(zstd(plain))，AAD 为块 ID。
 func (k *Keys) SealChunk(id [idSize]byte, plain []byte) ([]byte, error) {
 	nonce := make([]byte, nonceSize, nonceSize+len(plain)/2+64)
 	if _, err := rand.Read(nonce); err != nil {
@@ -87,7 +84,6 @@ func (k *Keys) SealChunk(id [idSize]byte, plain []byte) ([]byte, error) {
 	return k.chunkAEAD.Seal(nonce, nonce, chunkEncoder.EncodeAll(plain, nil), id[:]), nil
 }
 
-// 解密解压后重算并校验块 ID，防替换为同密钥下的其他块。
 func (k *Keys) OpenChunk(id [idSize]byte, blob []byte, plainLen int) ([]byte, error) {
 	if len(blob) < nonceSize+tagSize {
 		return nil, ErrChunkCorrupt
@@ -223,11 +219,10 @@ type BackupOptions struct {
 	Keys       *Keys
 	SnapshotID string
 	Previous   *Index
-	// 预分配 pack 名称；PutPack 返回后数据缓冲可被重用。
-	Packs    []string
-	PutPack  func(i int, data []byte) error
-	PackSize int
-	Chunker  func(io.Reader) *Chunker
+	Packs      []string
+	PutPack    func(i int, data []byte) error
+	PackSize   int
+	Chunker    func(io.Reader) *Chunker
 }
 
 type BackupResult struct {

@@ -129,7 +129,6 @@ func TestDeviceFlowAndExchangeAndRefreshAndRevoke(t *testing.T) {
 	if creds.AccountID != "acct_12345" || creds.PlanType != "plus" || creds.Email != "alice@example.com" {
 		t.Fatalf("unexpected claims: account=%q plan=%q email=%q", creds.AccountID, creds.PlanType, creds.Email)
 	}
-	// Redaction check: String / fmt / JSON must never leak token.
 	if strings.Contains(fmt.Sprintf("%v %#v", creds, creds), "SECRET_REFRESH_1") {
 		t.Fatalf("Credentials leaked token via String/GoString")
 	}
@@ -146,13 +145,11 @@ func TestDeviceFlowAndExchangeAndRefreshAndRevoke(t *testing.T) {
 		t.Fatalf("ParseCredentials roundtrip failed: %v", err)
 	}
 
-	// Refresh succeeds and rotates token.
 	refreshed, gone, err := chatgpt.RefreshToken(ctx, srv.Client(), ep, creds, chatgpt.RefreshReasonExpiry, now)
 	if err != nil || gone || refreshed.RefreshToken != "SECRET_REFRESH_2" || refreshed.AccessToken != newAccessTok {
 		t.Fatalf("RefreshToken failed: gone=%v err=%v", gone, err)
 	}
 
-	// Permanent revocation error does not echo secret token.
 	revokedCreds := creds
 	revokedCreds.RefreshToken = "SECRET_REFRESH_REVOKED"
 	_, gone, err = chatgpt.RefreshToken(ctx, srv.Client(), ep, revokedCreds, chatgpt.RefreshReasonRecovery, now)
@@ -163,7 +160,6 @@ func TestDeviceFlowAndExchangeAndRefreshAndRevoke(t *testing.T) {
 		t.Fatalf("RefreshToken error leaked secret: %v", err)
 	}
 
-	// Revoke token via discovered same-origin endpoint.
 	if err := chatgpt.RevokeToken(ctx, srv.Client(), ep, "SECRET_REFRESH_2"); err != nil {
 		t.Fatalf("RevokeToken: %v", err)
 	}
@@ -327,7 +323,6 @@ func TestFetchUsageAndParseRateLimitHeadersAndModels(t *testing.T) {
 	if len(wins) != 1 || wins[0].UsedPercent != 88 || wins[0].WindowSeconds != 18000 || creditsOn == nil || *creditsOn {
 		t.Fatalf("unexpected header limits: wins=%+v credits=%v", wins, creditsOn)
 	}
-	// Image limit headers must be ignored.
 	hdr.Set("x-codex-active-limit", "imagegen_premium")
 	if wins2, _ := chatgpt.ParseRateLimitHeaders(hdr, now); len(wins2) != 0 {
 		t.Fatalf("expected image active limit headers to be ignored, got %+v", wins2)

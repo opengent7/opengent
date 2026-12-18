@@ -856,7 +856,6 @@ func (s *CustomImageService) Build(ctx context.Context, id string, in BuildInput
 		return CustomImageBuildView{}, fmt.Errorf("build custom image %s: %w", id, err)
 	}
 	if s.enqueueBuild != nil {
-		// 周期清扫会兜底派发已排队构建。
 		_ = s.enqueueBuild(ctx)
 	}
 	return out, nil

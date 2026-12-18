@@ -37,15 +37,13 @@ var (
 	bootstrapLog        bytes.Buffer
 	initialPasswordFile string
 	discard             = slog.New(slog.NewTextHandler(io.Discard, nil))
-	// 超级用户连接串（绕过 RLS），供红线测试全库扫描。
-	dbURL        string
-	testLogLevel = new(slog.LevelVar)
-	testLogTee   *syncBuffer
+	dbURL               string
+	testLogLevel        = new(slog.LevelVar)
+	testLogTee          *syncBuffer
 )
 
 func TestMain(m *testing.M) {
 	flag.Parse()
-	// 仅枚举用例（go test -list）时不启动 PostgreSQL / Docker，供 CI 分片与盘点工具毫秒级枚举。
 	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
 		os.Exit(m.Run())
 	}
@@ -77,7 +75,6 @@ func run(m *testing.M) int {
 		return 1
 	}
 	defer db.Close()
-	// 首次组装触发超管初始化，bootstrapLog 供后续启动测试断言。
 	if _, err := app.NewServerHandler(ctx, testConfig(), db, fastArgon, slog.New(slog.NewJSONHandler(&bootstrapLog, nil))); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -91,12 +88,10 @@ func testConfig() *config.Server {
 			AccessTokenTTL: 15 * time.Minute, RefreshTokenTTL: 720 * time.Hour,
 			RefreshReuseGrace: 0, LockoutThreshold: 5, LockoutDuration: 15 * time.Minute,
 			LoginRateLimit: 1000, LoginRateWindow: time.Minute, ServiceAccountRateLimit: 1000,
-			// 固定签名密钥，使多个处理链实例签发的令牌互认。
 			SigningKey:         "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
 			NativeRedirectURIs: []string{"opengent://auth/callback"},
 		},
-		Signup: config.Signup{Mode: config.SignupDisabled, RateLimit: 1000},
-		// 缩短默认 10 分钟等待，避免 NO_CAPACITY 用例超时。
+		Signup:    config.Signup{Mode: config.SignupDisabled, RateLimit: 1000},
 		Lifecycle: config.Lifecycle{ScheduleTimeout: 3 * time.Second},
 		Bootstrap: config.Bootstrap{
 			AdminEmail: "admin@opengent.test", AdminName: "Admin", InitialPasswordFile: initialPasswordFile,
@@ -272,7 +267,6 @@ func createUser(t *testing.T, email, password string) string {
 
 func auditCount(t *testing.T, action, resourceID, result string) int {
 	t.Helper()
-	// audit_logs 受 RLS 约束，平台作用域必须与查询处于同一事务。
 	ctx := context.Background()
 	tx, err := db.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -373,7 +367,6 @@ func TestBootstrapSuperAdminAndForcedPasswordChange(t *testing.T) {
 		}
 		return n
 	}
-	// 共享库中其他测试也会建超管，只断言增量而非绝对数量。
 	before := countSuperAdmins()
 	c := newClient(t, nil)
 	if n := countSuperAdmins(); before < 1 || n != before {
@@ -536,11 +529,8 @@ func TestLogoutRevokesSession(t *testing.T) {
 	if r := c.do(http.MethodPost, "/auth/logout", nil, cookie(refresh)); r.status != http.StatusNoContent {
 		t.Fatalf("repeated logout with revoked cookie: %d", r.status)
 	}
-	// AUTH-04: logout without any refresh token or valid Bearer session must return 401 UNAUTHENTICATED,
-	// preventing callers from mistaking a no-op for a revoked session.
 	expect(t, c.do(http.MethodPost, "/auth/logout", nil), http.StatusUnauthorized, "UNAUTHENTICATED")
 	expect(t, c.do(http.MethodPost, "/auth/logout", map[string]any{"refresh_token": "ogr_nonexistent_token_0000"}), http.StatusUnauthorized, "UNAUTHENTICATED")
-	// Valid Bearer-only logout revokes the session family immediately.
 	login2 := c.login("logout@example.com", "logout-password-1")
 	expect(t, login2, http.StatusOK, "")
 	access2, refresh2 := login2.str("access_token"), login2.refreshCookie()
@@ -557,8 +547,6 @@ func TestAccountLockout(t *testing.T) {
 	attackerIP := fromIP("198.51.100.41")
 	legitIP := fromIP("198.51.100.42")
 
-	// Attempts 1..5 from attacker IP must be completely indistinguishable from an unknown email:
-	// HTTP 401 INVALID_CREDENTIALS and no Retry-After / ACCOUNT_LOCKED oracle.
 	for range 5 {
 		r := c.login("lock@example.com", "wrong-password", attackerIP)
 		expect(t, r, http.StatusUnauthorized, "INVALID_CREDENTIALS")
@@ -572,8 +560,6 @@ func TestAccountLockout(t *testing.T) {
 		}
 	}
 
-	// Attempt 6 from the SAME attacker IP must remain blocked even with the valid password,
-	// still returning uniform 401 INVALID_CREDENTIALS without Retry-After.
 	blocked := c.login("lock@example.com", "lock-password-12", attackerIP)
 	expect(t, blocked, http.StatusUnauthorized, "INVALID_CREDENTIALS")
 	if blocked.header.Get("Retry-After") != "" {
@@ -583,17 +569,13 @@ func TestAccountLockout(t *testing.T) {
 		t.Fatalf("expected 6 failed login audit records, got %d", n)
 	}
 
-	// Single-IP attacker cannot DoS the legitimate user signing in from another IP.
 	expect(t, c.login("lock@example.com", "lock-password-12", legitIP), http.StatusOK, "")
 
-	// Even when the attacker IP retries repeatedly while locked, it must not exhaust global email quota.
 	for range 25 {
 		expect(t, c.login("lock@example.com", "wrong-password", attackerIP), http.StatusUnauthorized, "INVALID_CREDENTIALS")
 	}
 	expect(t, c.login("lock@example.com", "lock-password-12", legitIP), http.StatusOK, "")
 
-	// A DB-level lock (e.g., set by ChangeMyPassword or admin) must still block Login while
-	// returning uniform 401 INVALID_CREDENTIALS instead of leaking ACCOUNT_LOCKED.
 	if _, err := db.DB().ExecContext(context.Background(), `UPDATE users SET locked_until = now() + interval '15 minutes' WHERE id = $1`, uid); err != nil {
 		t.Fatal(err)
 	}
@@ -612,8 +594,6 @@ func TestLoginGlobalEmailRateLimitIndistinguishable(t *testing.T) {
 	})
 	createUser(t, "dist-target@example.com", "dist-password-12")
 
-	// Distributed failures across distinct IPs must trigger identical 429 RATE_LIMITED + Retry-After
-	// for both a registered email and a non-existent email (zero account-existence oracle).
 	for _, email := range []string{"dist-target@example.com", "dist-unknown@example.invalid"} {
 		for i, ip := range []string{"198.51.100.61", "198.51.100.61", "198.51.100.62", "198.51.100.62"} {
 			r := c.login(email, "wrong-password", fromIP(ip))
@@ -674,8 +654,6 @@ func TestChangePasswordLockoutAndRateLimit(t *testing.T) {
 	for range 5 {
 		expect(t, change("wrong-password"), http.StatusBadRequest, "INVALID_CURRENT_PASSWORD")
 	}
-	// AUTH-03: ChangePassword failures trigger an isolated password-change throttle (429 + Retry-After),
-	// NOT global users.locked_until, so a stolen session cannot lock out password login.
 	r := change("change-password-12")
 	expect(t, r, http.StatusTooManyRequests, "RATE_LIMITED")
 	if r.header.Get("Retry-After") == "" {

@@ -25,15 +25,13 @@ func TestRPMGiveBackPreservesSortedOrderAndPrunesExpired(t *testing.T) {
 
 	_ = mustReserve(t0)
 	_ = mustReserve(t0.Add(1 * time.Second))
-	at3 := mustReserve(t0.Add(2 * time.Second)) // t0 + 61s
-	at4 := mustReserve(t0.Add(3 * time.Second)) // t0 + 62s
-	at5 := mustReserve(t0.Add(4 * time.Second)) // t0 + 122s
+	at3 := mustReserve(t0.Add(2 * time.Second))
+	at4 := mustReserve(t0.Add(3 * time.Second))
+	at5 := mustReserve(t0.Add(4 * time.Second))
 
-	// Cancel both intermediate future slots so ts = [t0, t0+1s, t0+122s].
 	l.giveBack(who, at3)
 	l.giveBack(who, at4)
 
-	// Next reservation computes at = t0+1s + 61s = t0+62s < t0+122s.
 	at6 := mustReserve(t0.Add(7 * time.Second))
 	if !at6.Before(at5) {
 		t.Fatalf("expected at6 (%v) < at5 (%v) to exercise out-of-order insertion", at6, at5)
@@ -46,7 +44,6 @@ func TestRPMGiveBackPreservesSortedOrderAndPrunesExpired(t *testing.T) {
 		t.Fatalf("ts must remain sorted after out-of-order reserve: %v", ts)
 	}
 
-	// Advance past at6 + rpmSpan (t0 + 123s) while at5 (t0 + 122s) is still active.
 	tLater := t0.Add(125 * time.Second)
 	if !l.free(who, limit, tLater) {
 		t.Fatalf("expected account to have free RPM capacity after expired slot pruned")
@@ -93,7 +90,6 @@ func TestRPMSortedAndPruneInvariant(t *testing.T) {
 			t.Fatalf("step %d: ts unsorted: %v", step, ts)
 		}
 
-		// After prune(who, now), no element may remain at or before now - rpmSpan.
 		l.mu.Lock()
 		pruned := slices.Clone(l.prune(who, now))
 		l.mu.Unlock()

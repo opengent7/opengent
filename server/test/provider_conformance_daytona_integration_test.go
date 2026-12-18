@@ -323,7 +323,6 @@ func (rt *fakeDaytonaRuntime) stop(instanceID string) {
 	}
 }
 
-// 驱动仅放行公网 IPv4、拒绝回环，故解析为测试公网地址。
 func fakeDaytonaResolve(context.Context, string) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("203.0.113.50")}, nil
 }
@@ -372,8 +371,6 @@ func TestDaytonaConformanceFake(t *testing.T) {
 	}
 }
 
-// 真实 Daytona Cloud 一致性与出站隔离测试（需 Tier 3+ 组织与公网可达平台地址）：
-// 设 OPENGENT_TEST_DAYTONA_{API_KEY,IMAGE,PLATFORM_HOST}（可选 ENDPOINT、REGION）。
 func TestDaytonaConformance(t *testing.T) {
 	apiKey, endpoint, region := os.Getenv("OPENGENT_TEST_DAYTONA_API_KEY"), os.Getenv("OPENGENT_TEST_DAYTONA_ENDPOINT"), os.Getenv("OPENGENT_TEST_DAYTONA_REGION")
 	image, platformHost := os.Getenv("OPENGENT_TEST_DAYTONA_IMAGE"), os.Getenv("OPENGENT_TEST_DAYTONA_PLATFORM_HOST")
@@ -428,7 +425,6 @@ func TestDaytonaConformance(t *testing.T) {
 	eh := &daytonaEgressHarness{daytonaHarness: h, allowed: hubPublic}
 	providertest.Run(t, eh)
 
-	// Docker 内嵌 DNS 在容器网络外转发不受 iptables 约束，须验证其不递归解析任意域名防 DNS 外传。
 	req := h.NewInstance(t)
 	req.AttemptID = "op_conformance.resolver"
 	if err := driver.Ensure(ctx, target, req); err != nil {

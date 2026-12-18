@@ -10,8 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 )
 
-// runVerify proxies declarative verification requests to og-init and returns strictly
-// metadata (exit code, counts, duration, recipe digest, local log path) per D-144 R2.
 func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
 	var req oginit.VerifyRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
@@ -61,7 +59,6 @@ func (a *Agent) runVerify(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp.Verify)
 }
 
-// RunVerify invokes POST /v1/run-verify on the runtime agent and returns metadata only.
 func (c *Client) RunVerify(ctx context.Context, req oginit.VerifyRequest) (*oginit.VerifyResult, error) {
 	var out oginit.VerifyResult
 	if err := c.do(ctx, http.MethodPost, "/v1/run-verify", req, &out, http.StatusOK); err != nil {

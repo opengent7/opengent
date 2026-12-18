@@ -41,7 +41,6 @@ func Create(name string) error {
 	}
 	errc := make(chan error, 1)
 	go func() {
-		// 刻意不调用 UnlockOSThread：让新命名空间随线程销毁，防止污染其他 goroutine。
 		runtime.LockOSThread()
 		if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
 			errc <- fmt.Errorf("unshare: %w", err)
@@ -102,7 +101,6 @@ func Do(name string, fn func() error) error {
 	errc := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
-		// 切回原命名空间失败时不解锁线程，交由 runtime 销毁该 OS 线程。
 		orig, err := os.Open(fmt.Sprintf("/proc/self/task/%d/ns/net", unix.Gettid()))
 		if err != nil {
 			errc <- err

@@ -55,7 +55,6 @@ func TestPropSnapshotPackTarDeterminismAndRoundTrip(t *testing.T) {
 				}
 				wantFiles[rootName+"/"+filepath.ToSlash(rel)] = data
 			}
-			// Add 1 relative symlink.
 			linkName := "lnk_" + strings.ToLower(g.AlphaNum(2, 6))
 			linkTarget := "target_" + strings.ToLower(g.AlphaNum(2, 6))
 			if err := os.Symlink(linkTarget, filepath.Join(rootDir, linkName)); err != nil {
@@ -75,7 +74,6 @@ func TestPropSnapshotPackTarDeterminismAndRoundTrip(t *testing.T) {
 		if err := PackTar(&tar2, srcRoots); err != nil {
 			t.Fatalf("PackTar 2: %v", err)
 		}
-		// Compare entry order, metadata (excluding OS-updated atime), and body bytes for determinism.
 		tr1, tr2 := tar.NewReader(bytes.NewReader(tar1.Bytes())), tar.NewReader(bytes.NewReader(tar2.Bytes()))
 		for {
 			h1, err1 := tr1.Next()
@@ -137,7 +135,6 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Always create surviving regular files that must stay in the archive.
 		keepFiles := map[string][]byte{
 			"keep_" + strings.ToLower(g.AlphaNum(2, 6)):                     g.Bytes(1, 64),
 			sub + "/keep_" + strings.ToLower(g.AlphaNum(2, 6)):              g.Bytes(1, 64),
@@ -152,7 +149,6 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 		scenario := g.Int(0, 3)
 		switch scenario {
 		case 0:
-			// Vanishing regular .og-tmp-* files (root and nested) MUST be skipped cleanly.
 			vanishSet := map[string]bool{}
 			for range g.Int(1, 3) {
 				parent := dir
@@ -174,7 +170,6 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 			if err != nil {
 				t.Fatalf("vanishing regular %s* files must be skipped, got err: %v", WriterTempPrefix, err)
 			}
-			// Verify all kept files are present and vanished temp files are absent.
 			tr := tar.NewReader(&buf)
 			seen := map[string][]byte{}
 			for {
@@ -204,7 +199,6 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 			}
 
 		case 1:
-			// Vanishing non-temp regular file (including near-miss prefixes) MUST fail.
 			nearMiss := proptest.OneOf(g,
 				"regular_"+strings.ToLower(g.AlphaNum(3, 6)),
 				".og-tm-"+strings.ToLower(g.AlphaNum(3, 6)),
@@ -224,7 +218,6 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 			}
 
 		case 2:
-			// Vanishing temp-prefixed directory MUST fail.
 			tmpDir := filepath.Join(dir, WriterTempPrefix+"dir_"+strings.ToLower(g.AlphaNum(3, 6)))
 			if err := os.MkdirAll(filepath.Join(tmpDir, "inner"), 0o700); err != nil {
 				t.Fatal(err)
@@ -240,7 +233,6 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 			}
 
 		case 3:
-			// Vanishing temp-prefixed symlink MUST fail.
 			tmpLink := filepath.Join(dir, WriterTempPrefix+"lnk_"+strings.ToLower(g.AlphaNum(3, 6)))
 			if err := os.Symlink("some-target", tmpLink); err != nil {
 				t.Fatal(err)

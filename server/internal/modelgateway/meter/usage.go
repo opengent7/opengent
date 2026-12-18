@@ -13,7 +13,7 @@ type Usage struct {
 	Output     int `json:"output"`
 	CacheRead  int `json:"cache_read"`
 	CacheWrite int `json:"cache_write"`
-	// Subset of CacheWrite billed at Anthropic's 1h tier (2x vs 1.25x for 5m); do not add on top of CacheWrite.
+	// external: Subset of CacheWrite billed at Anthropic 1h tier (2x vs 1.25x for 5m); do not double-count.
 	CacheWrite1h      int    `json:"cache_write_1h,omitempty"`
 	Reasoning         int    `json:"reasoning"`
 	WebSearchRequests int    `json:"web_search_requests,omitempty"`
@@ -115,18 +115,16 @@ type cUsage struct {
 	CompletionTokensDetails *struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details,omitempty"`
-	// Vendor cache-read aliases: DeepSeek, Moonshot, Mistral, and Claude relays.
-	PromptCacheHitTokens     int `json:"prompt_cache_hit_tokens"`
-	CachedTokens             int `json:"cached_tokens"`
-	NumCachedTokens          int `json:"num_cached_tokens"`
-	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
-	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-	// Top-level reasoning_tokens sent by some relays.
-	ReasoningTokens int            `json:"reasoning_tokens"`
-	ServerToolUse   *serverToolUse `json:"server_tool_use,omitempty"`
+	// external: Vendor cache-read token aliases across DeepSeek, Moonshot, Mistral, and Claude relays.
+	PromptCacheHitTokens     int            `json:"prompt_cache_hit_tokens"`
+	CachedTokens             int            `json:"cached_tokens"`
+	NumCachedTokens          int            `json:"num_cached_tokens"`
+	CacheReadInputTokens     int            `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens int            `json:"cache_creation_input_tokens"`
+	ReasoningTokens          int            `json:"reasoning_tokens"`
+	ServerToolUse            *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
-// Deduplicates Chat streams whose chunks repeat prompt_tokens (which includes cached tokens).
 type promptCount struct{ prompt, read, write int }
 
 func (p *promptCount) fit(u Usage, prompt int) Usage {
@@ -162,7 +160,7 @@ func (u cUsage) counted() (Usage, bool) {
 	whole := true
 	if out.CacheRead == 0 && out.CacheWrite == 0 {
 		out.CacheRead, out.CacheWrite = u.CacheReadInputTokens, u.CacheCreationInputTokens
-		// Relays forwarding Anthropic fields exclude cached tokens from prompt_tokens when prompt_tokens < cache_read+cache_write.
+		// external: Relays forwarding Anthropic fields exclude cached tokens from prompt_tokens when prompt_tokens < cache_read+cache_write.
 		whole = u.PromptTokens >= out.CacheRead+out.CacheWrite
 	}
 	out.Input = u.PromptTokens
@@ -203,7 +201,6 @@ type rUsage struct {
 	ServerToolUse *serverToolUse `json:"server_tool_use,omitempty"`
 }
 
-// Responses input_tokens includes both cache_read and cache_write.
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
 	out := Usage{
@@ -249,8 +246,6 @@ type responsesIncompleteDetails struct {
 	Reason string `json:"reason"`
 }
 
-// responsesStopReason maps OpenAI Responses terminal status/incomplete_details strictly through a 4-constant
-// static allow-list so zero free-text upstream content can ever enter ledger stop_reason (D-076).
 func responsesStopReason(status string, inc *responsesIncompleteDetails, output []responsesOutputType) string {
 	switch status {
 	case "completed":
@@ -274,7 +269,6 @@ func responsesStopReason(status string, inc *responsesIncompleteDetails, output 
 	return ""
 }
 
-// upstreamStop extracts stop_reason / finish_reason / finishReason for Anthropic, Chat, and Gemini payloads.
 func upstreamStop(b []byte) string {
 	if !bytes.Contains(b, []byte(`stop_reason"`)) && !bytes.Contains(b, []byte(`finish_reason"`)) && !bytes.Contains(b, []byte(`finishReason"`)) {
 		return ""

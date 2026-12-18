@@ -33,9 +33,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 构建信任边界：prepare/scan(结构检查)/publish 在本进程受信执行，build(rootless BuildKit) 与冒烟/Trivy 扫描在一次性容器中执行。
-// 推拉令牌只留在本进程内存，不进任何容器、不写日志。
-
 type Builder interface {
 	RunBuild(ctx context.Context, spec docker.BuildSpec, log io.Writer) error
 	CleanupBuild(ctx context.Context, buildID string) error
@@ -46,11 +43,10 @@ type BuildOptions struct {
 	Builder       Builder
 	WorkDir       string
 	BuildKitImage string
-	// 写策略后等待代理重载时长（代理每 5s 轮询，默认 6s）。
-	EgressSettle time.Duration
-	Transport    http.RoundTripper
-	Scanner      Scanner
-	TrivyImage   string
+	EgressSettle  time.Duration
+	Transport     http.RoundTripper
+	Scanner       Scanner
+	TrivyImage    string
 }
 
 const DefaultBuildKitImage = imagebuild.DefaultBuildKitImage
@@ -215,7 +211,6 @@ func (a *Agent) runBuild(ctx context.Context, m *tunnelv1.RunImageBuild) {
 		}
 	}
 	log.Close()
-	// 状态消息不经过日志分块器，上游错误中的凭据必须在此单独掩码。
 	st.Message = redact(st.Message, secrets...)
 	st.BuildId, st.TenantId = m.GetBuildId(), m.GetTenantId()
 	a.sendBuildStatus(st)
@@ -373,7 +368,6 @@ func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 	if err != nil {
 		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "invalid spec: %v", err)
 	}
-	// 此处仅按文件内容做密钥扫描；环境变量与构建命令扫描属租户策略，已由控制面执行。
 	rendered, _, err := domain.RenderCustomImageWith(spec, domain.SecretScanFilesOnly)
 	if err != nil {
 		return fail(domain.BuildFailed, domain.BuildErrPrepareFailed, "render spec: %v", err)
@@ -385,7 +379,7 @@ func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 	files := append([]domain.ContextFile{{Path: "Dockerfile", Mode: "0644", Content: rendered.Dockerfile}}, rendered.Files...)
 	for _, f := range files {
 		p := filepath.Join(dir, filepath.FromSlash(f.Path))
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // 复制进镜像的目录权限（plan 2.2：父目录 0755）
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil { //nolint:gosec // 复制进镜像的父目录权限（0755）
 			return err
 		}
 		var mode uint32
@@ -395,7 +389,7 @@ func renderBuildContext(m *tunnelv1.RunImageBuild, dir string) error {
 		if err := os.WriteFile(p, []byte(f.Content), os.FileMode(mode&0o777)); err != nil {
 			return err
 		}
-		if err := os.Chmod(p, os.FileMode(mode&0o777)); err != nil { // 不受 umask 影响
+		if err := os.Chmod(p, os.FileMode(mode&0o777)); err != nil {
 			return err
 		}
 	}
@@ -547,7 +541,6 @@ func (r *buildRunner) publish(ctx context.Context, m *tunnelv1.RunImageBuild, ba
 		r.logWarn("run smoke checks", m.GetBuildId(), err)
 		return nil, fail(domain.BuildFailed, domain.BuildErrSmokeFailed, "the smoke checks could not run")
 	}
-	// 扫描失败不在此中止：上报后由控制面阻断并支持重扫。
 	diffs, err := diffIDs(img)
 	if err != nil {
 		return nil, err

@@ -64,7 +64,6 @@ func TestEnrichCatalogFromModelsDev(t *testing.T) {
 		t.Fatalf("expected context_tokens > 0, got %d", gotSpec.ContextTokens)
 	}
 
-	// Admin-supplied price must not be overwritten.
 	manual := &domain.ModelPrice{Currency: "USD", InputPerMTok: "1", OutputPerMTok: "2"}
 	manualRaw, _ := json.Marshal(manual)
 	_, gotPrice2, _, src2 := enrichCatalogFromModelsDev(spec, "anthropic", manual, manualRaw, false)
@@ -72,7 +71,6 @@ func TestEnrichCatalogFromModelsDev(t *testing.T) {
 		t.Fatalf("manual price should be preserved: src=%q price=%+v", src2, gotPrice2)
 	}
 
-	// Explicit clearPrice suppresses auto-fill.
 	_, gotPrice3, _, src3 := enrichCatalogFromModelsDev(spec, "anthropic", nil, nil, true)
 	if src3 != domain.PriceSourceManual || gotPrice3 != nil {
 		t.Fatalf("clearPrice should suppress auto-fill: src=%q price=%+v", src3, gotPrice3)
@@ -92,7 +90,6 @@ func TestEntryPriceRateAndCountFree(t *testing.T) {
 		t.Fatalf("half rate blended=(%v, %v, %v), want (5, 0.1, true)", blended, cacheRead, ok)
 	}
 
-	// count_free yields $0 even when catalog entry has no stored price.
 	unpricedRow := sqlc.ListModelRouteCatalogEntriesRow{ID: "mce_2"}
 	freeSnap := entryPrice(unpricedRow, pgtype.Numeric{}, true)
 	blendedFree, cacheFree, okFree := blendedPricePerMillion(freeSnap)

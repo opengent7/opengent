@@ -121,7 +121,6 @@ func TestPropSSEEndpointHMACBinding(t *testing.T) {
 			t.Fatalf("valid signature failed verification")
 		}
 
-		// Mutating ANY bound field must fail verification.
 		if proxy.verifySSEEndpoint(instID+"x", mcpID, origin, cfgVer, cleanPath, rawQuery, sig) {
 			t.Fatalf("mutated instanceID verified")
 		}
@@ -150,7 +149,6 @@ func TestPropSSEEndpointHMACBinding(t *testing.T) {
 		if proxy.verifySSEEndpoint(instID, mcpID, origin, cfgVer, cleanPath, rawQuery, "") {
 			t.Fatalf("empty signature verified")
 		}
-		// Bit-flip in signature must fail.
 		badSig := []byte(sig)
 		badSig[0] ^= 0x01
 		if string(badSig) != sig && proxy.verifySSEEndpoint(instID, mcpID, origin, cfgVer, cleanPath, rawQuery, string(badSig)) {
@@ -171,7 +169,6 @@ func TestPropRewriteSSEEndpointURLSameOriginAndAdversarial(t *testing.T) {
 			return proxy.signSSEEndpoint(inst, id, origin, cfgVer, cleanPath, rawQuery)
 		}
 
-		// Valid same-origin endpoint forms must rewrite and round-trip through resolveMCPTarget.
 		seg1 := g.AlphaNum(1, 10)
 		seg2 := g.AlphaNum(1, 10)
 		q := "session=" + g.AlphaNum(4, 12)
@@ -201,7 +198,6 @@ func TestPropRewriteSSEEndpointURLSameOriginAndAdversarial(t *testing.T) {
 			t.Fatalf("resolveMCPTarget failed for rewritten %q: ok=%v status=%d target=%v base=%v", rewritten, ok, status, target, base)
 		}
 
-		// Adversarial cross-origin / traversal / injection endpoints must ALWAYS be rejected.
 		otherPort := ":8444"
 		if base.Port() == "8444" {
 			otherPort = ":9444"
@@ -244,7 +240,6 @@ func TestPropJoinEscapedUnderConfinement(t *testing.T) {
 		base := genHTTPSBaseURL(g)
 		basePrefix := strings.TrimSuffix(base.EscapedPath(), "/")
 
-		// Valid subpaths stay same-origin and confined under base prefix.
 		parts := make([]string, g.Int(1, 4))
 		for i := range parts {
 			parts[i] = url.PathEscape(g.AlphaNum(1, 8))
@@ -264,7 +259,6 @@ func TestPropJoinEscapedUnderConfinement(t *testing.T) {
 			t.Fatalf("unexpected user/query/fragment in joined URL: %s", got)
 		}
 
-		// Traversal & smuggling subpaths must ALWAYS fail.
 		badSubs := []string{
 			"..",
 			".",
@@ -310,25 +304,20 @@ func TestPropSSEEndpointRewriterChunkingInvariance(t *testing.T) {
 			sb.WriteString(": keepalive-" + g.AlphaNum(1, 16) + eol)
 		}
 
-		// Randomly emit either valid stream or adversarial stream (>8KiB endpoint / cross-origin).
 		expectReject := g.Int(0, 3) == 0
 		if expectReject {
 			switch g.Int(0, 2) {
 			case 0:
-				// Cross-origin endpoint after message
 				sb.WriteString("event: message" + eol + "data: ok" + eol + eol)
 				sb.WriteString("event: endpoint" + eol + "data: https://evil.example.com/pwn" + eol + eol)
 			case 1:
-				// Oversized >8KiB endpoint block
 				pad := strings.Repeat("a", maxSSEEndpointBlockBytes+g.Int(1, 256))
 				sb.WriteString("event: endpoint" + eol + ": " + pad + eol + "data: /messages" + eol + eol)
 			case 2:
-				// Oversized non-endpoint prefix followed by smuggled event: endpoint in same block
 				pad := strings.Repeat("p", maxSSEEndpointBlockBytes+g.Int(1, 256))
 				sb.WriteString("id: 1" + eol + ": " + pad + eol + "event: endpoint" + eol + "data: /messages" + eol + eol)
 			}
 		} else {
-			// Mix of valid endpoint events, normal messages, and occasional >8KiB / >16KiB message payloads.
 			nBlocks := g.Int(1, 5)
 			for i := range nBlocks {
 				if i == 0 || g.Int(0, 3) == 0 {
@@ -336,7 +325,6 @@ func TestPropSSEEndpointRewriterChunkingInvariance(t *testing.T) {
 					if g.Bool() {
 						sb.WriteString("event: endpoint" + eol + "data: " + path + eol + eol)
 					} else {
-						// data before event
 						sb.WriteString("data: " + path + eol + "event: endpoint" + eol + eol)
 					}
 				} else {
@@ -347,7 +335,6 @@ func TestPropSSEEndpointRewriterChunkingInvariance(t *testing.T) {
 					case 1:
 						payload = strings.Repeat("L", maxSSELineChunk+g.Int(10, 200))
 					case 2:
-						// Exact chunk boundary
 						payload = strings.Repeat("E", maxSSELineChunk-6)
 					default:
 						payload = g.AlphaNum(1, 128)
@@ -359,13 +346,11 @@ func TestPropSSEEndpointRewriterChunkingInvariance(t *testing.T) {
 
 		raw := []byte(sb.String())
 
-		// Run 1: single contiguous read.
 		var rej1 bool
 		out1, err1 := io.ReadAll(newSSEEndpointRewriter(
 			io.NopCloser(bytes.NewReader(raw)), base, instID, mcpID, sign, func() { rej1 = true },
 		))
 
-		// Run 2: random 1..32 byte chunks.
 		chunks := g.ChunkSplit(raw, 1, 32)
 		var rej2 bool
 		out2, err2 := io.ReadAll(newSSEEndpointRewriter(

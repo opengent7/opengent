@@ -29,8 +29,6 @@ func TestProviderCatalogMatchesT3CodeKnownDrivers(t *testing.T) {
 		}
 	}
 
-	// Drift guard: if t3code submodule is checked out, parse KNOWN_DRIVERS (direct known(...) entries + packaged clients)
-	// and assert 1:1 equality with ProviderCatalog.
 	t3Root := filepath.Join("..", "..", "..", "t3code")
 	managedProvidersPath := filepath.Join(t3Root, "apps", "server", "src", "policy", "managedProviders.ts")
 	raw, err := os.ReadFile(managedProvidersPath)
@@ -155,7 +153,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		{Slug: "model-b", Name: "Model B"},
 	}
 
-	// Claude Code
 	claudeSpec, ok := BuildProviderRewriteSpec(ProviderRewriteInput{
 		Driver: ProviderDriverClaudeAgent, Protocol: GatewayProtocolAnthropic, DefaultModel: "model-b", Models: models,
 	})
@@ -166,7 +163,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		t.Fatalf("unexpected claude spec: %+v", claudeSpec)
 	}
 
-	// Codex
 	codexSpec, ok := BuildProviderRewriteSpec(ProviderRewriteInput{
 		Driver: ProviderDriverCodex, Protocol: GatewayProtocolResponses, Models: models,
 	})
@@ -177,7 +173,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		t.Fatalf("unexpected codex spec: %+v", codexSpec)
 	}
 
-	// OpenCode (anthropic appends /v1 for @ai-sdk/anthropic; no plaintext apiKey in config JSON)
 	ocSpec, ok := BuildProviderRewriteSpec(ProviderRewriteInput{
 		Driver: ProviderDriverOpenCode, Protocol: GatewayProtocolAnthropic, Models: models,
 	})
@@ -207,7 +202,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		t.Fatalf("unexpected opencode config content: %s", ocConfigEnv)
 	}
 
-	// OpenCode (chat uses @ai-sdk/openai-compatible without extra /v1)
 	ocChatSpec, ok := BuildProviderRewriteSpec(ProviderRewriteInput{
 		Driver: ProviderDriverOpenCode, Protocol: GatewayProtocolChat, Models: models,
 	})
@@ -222,7 +216,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		}
 	}
 
-	// Pi (models.json uses $OPENGENT_PI_API_KEY env interpolation, never literal key)
 	piSpec, ok := BuildProviderRewriteSpec(ProviderRewriteInput{
 		Driver: ProviderDriverPi, Protocol: GatewayProtocolAnthropic, Models: models,
 	})
@@ -239,7 +232,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		t.Fatalf("pi display slug = %q, want opengent/model-a", piSpec.Models[0].DisplaySlug)
 	}
 
-	// ACP Qwen Code
 	qwenSpec, ok := BuildProviderRewriteSpec(ProviderRewriteInput{
 		Driver: ProviderDriverACPRegistry, ACPKey: QwenCodeKey, Protocol: GatewayProtocolChat, Models: models,
 	})
@@ -250,7 +242,6 @@ func TestBuildProviderRewriteSpecAllGatewayDrivers(t *testing.T) {
 		t.Fatalf("unexpected qwen-code spec: %+v", qwenSpec)
 	}
 
-	// Account-only returns false
 	if _, ok := BuildProviderRewriteSpec(ProviderRewriteInput{Driver: ProviderDriverCursor, Models: models}); ok {
 		t.Fatal("account_only driver must not produce a gateway rewrite spec")
 	}

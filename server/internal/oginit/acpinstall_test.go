@@ -377,7 +377,6 @@ func TestInstallBinary(t *testing.T) {
 			if err != nil || st.Mode()&0o100 == 0 {
 				t.Fatalf("entry must be executable: %v %v", st, err)
 			}
-			// Re-installing identical sha256/sha512 payload must hit receipt cache.
 			cached, err = i.Install(context.Background(), in)
 			if err != nil || !cached {
 				t.Fatalf("second install must hit cache: cached=%v err=%v", cached, err)
@@ -543,12 +542,10 @@ func TestACPInstallVerifiesPlatformPackagesSHA512(t *testing.T) {
 	require.Contains(t, capturedInstallArgs, "--omit=optional")
 	require.True(t, strings.HasSuffix(capturedInstallArgs[len(capturedInstallArgs)-1], "plat.tgz"))
 
-	// Second call with identical platform digest uses cache.
 	cached, err = installer.Install(context.Background(), in)
 	require.NoError(t, err)
 	require.True(t, cached)
 
-	// Tampered platform digest fails BEFORE npm install executes.
 	capturedInstallArgs = nil
 	badIn := in
 	badSum := sha512.Sum512([]byte("wrong-bytes"))
@@ -583,7 +580,6 @@ func TestInstallAllParallelBoundedConcurrencyAndDeterministicOrder(t *testing.T)
 		}
 		defer inFlight.Add(-1)
 
-		// Hold earlier items longer so completions arrive out of order and overlap cleanly.
 		switch r.URL.Path {
 		case "/agent-0.tgz":
 			select {

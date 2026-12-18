@@ -1,7 +1,7 @@
 # 平台 API 错误码
 
 > 状态：有效
-> 最后核对：2026-12-15（更新 `RATE_LIMITED` 与 `ACCOUNT_LOCKED` 边界：`POST /auth/login` 统一返回 `401 INVALID_CREDENTIALS`，`ACCOUNT_LOCKED` 仅用于已认证改密）
+> 最后核对：2026-12-18（基线提交 211d970d；补充 4 个生命周期失败原因）
 > 关联代码：`server/internal/pkg/errs/`、`server/internal/i18n/locales/`、`server/internal/http/`、`server/internal/gateway/`、`server/internal/service/`
 
 ## 响应格式
@@ -96,6 +96,10 @@
 | `DATA_NOT_PROTECTED` | 重建无法保全当前数据而被拒绝（D-079）：实例原为 `failed`、无法创建重建前快照且没有可恢复快照，或原沙箱的卷会随它删除；没有删除任何数据，需管理员人工导出或修复 |
 | `SNAPSHOT_FALLBACK_NOT_CONFIRMED` | 原为 `failed` 的沙箱做不出重建前快照、可以从历史快照恢复，但租户安全策略 `rebuild_snapshot_fallback=require_confirmation` 而请求没有确认；没有删除任何数据，再次发起 `:rebuild` 并带 `confirm_snapshot_fallback=true` 后从快照恢复到新卷 |
 | `RESTORE_FAILED` | 重建时未能在新卷上恢复快照（快照不可用、下载或解密失败、Runtime Agent 未接受）；可以再次重建 |
+| `POOL_GRANT_REVOKED` | 实例尚未放置到节点时，所在平台资源池目标已不再授权给该租户；重建实例以迁移到其他目标 |
+| `REGISTRY_SECRET_FORBIDDEN` | 节点拒绝使用镜像仓库凭据拉取镜像（凭据不允许用于该节点或目标），直接失败不重试 |
+| `IMAGE_PREPARE_FAILED` | 节点准备镜像失败（拉取、校验或解包），按重试策略重试后仍失败 |
+| `INSTANCE_NOT_FOUND` | 仅作为操作的 `error_code`：执行期间实例已不存在，操作以失败结束 |
 | `INSTANCE_CLASS_DELETED` | 实例尚未放置到节点时，其规格已被删除，无法确定可用的目标类型；需用现有规格重新创建实例。已放置的实例不受影响，重试时回到原节点 |
 
 ## 维护规则

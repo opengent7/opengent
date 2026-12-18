@@ -90,7 +90,7 @@ func TestUsageMetering(t *testing.T) {
 
 	hour := time.Now().UTC().Truncate(time.Hour)
 	if segs[0].started.Before(hour) {
-		hour = segs[0].started.UTC().Truncate(time.Hour) // 测试跨整点时汇总区间开始的小时
+		hour = segs[0].started.UTC().Truncate(time.Hour)
 	}
 	if _, err := usage.RollupPeriod(ctx, hour); err != nil {
 		t.Fatal(err)

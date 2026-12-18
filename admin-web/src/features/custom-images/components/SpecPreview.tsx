@@ -15,7 +15,6 @@ type SpecPreviewProps = { tenant: string; spec: CustomImageSpec };
 
 export function SpecPreview({ tenant, spec }: SpecPreviewProps) {
   const { t } = useTranslation("customImages");
-  // 按内容去抖：表单每次渲染都会产生新对象，用 JSON 比较内容是否变化。
   const specJSON = useDebouncedValue(JSON.stringify(spec), 400);
   const query = useQuery({
     ...renderQuery(tenant, JSON.parse(specJSON) as CustomImageSpec),

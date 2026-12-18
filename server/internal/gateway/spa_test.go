@@ -29,7 +29,6 @@ func TestSPAPrecompressedStaticServing(t *testing.T) {
 
 	h := spa(http.Dir(dir))
 
-	// Prefer brotli when both br and gzip are accepted.
 	req := httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
 	req.Header.Set("Accept-Encoding", "gzip, deflate, br")
 	rec := httptest.NewRecorder()
@@ -47,7 +46,6 @@ func TestSPAPrecompressedStaticServing(t *testing.T) {
 		t.Fatalf("body=%q", rec.Body.String())
 	}
 
-	// Respect q=0 exclusion on br and fall back to gzip.
 	req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
 	req.Header.Set("Accept-Encoding", "br;q=0.0, gzip;q=0.8")
 	rec = httptest.NewRecorder()
@@ -59,7 +57,6 @@ func TestSPAPrecompressedStaticServing(t *testing.T) {
 		t.Fatalf("body=%q", rec.Body.String())
 	}
 
-	// Range requests bypass precompressed variant so byte ranges remain valid.
 	req = httptest.NewRequest(http.MethodGet, "/assets/app.js", nil)
 	req.Header.Set("Accept-Encoding", "br, gzip")
 	req.Header.Set("Range", "bytes=0-6")
@@ -72,7 +69,6 @@ func TestSPAPrecompressedStaticServing(t *testing.T) {
 		t.Fatalf("Content-Encoding=%q on range request", got)
 	}
 
-	// Missing asset returns 404 without immutable caching header.
 	req = httptest.NewRequest(http.MethodGet, "/assets/missing.js", nil)
 	req.Header.Set("Accept-Encoding", "br, gzip")
 	rec = httptest.NewRecorder()
@@ -84,7 +80,6 @@ func TestSPAPrecompressedStaticServing(t *testing.T) {
 		t.Fatalf("404 Cache-Control=%q, want empty", got)
 	}
 
-	// SPA route falls back to index.html with no-cache.
 	req = httptest.NewRequest(http.MethodGet, "/settings/providers", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

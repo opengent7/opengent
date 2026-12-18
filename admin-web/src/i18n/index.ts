@@ -9,10 +9,8 @@ export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
 const DEFAULT_LOCALE: Locale = "zh-CN";
 
-/** 本地语言偏好的存储键；public/boot.js（首屏脚本）读取同一个键。 */
 export const LOCALE_STORAGE_KEY = "opengent:locale";
 
-/** 按语言拆分的独立单包分块：用户只下载当前语言的全部命名空间。 */
 const LOCALE_BUNDLES: Record<Locale, () => Promise<{ default: LocaleMessages }>> = {
   "zh-CN": () => import("./bundles/zh-CN"),
   "en-US": () => import("./bundles/en-US"),
@@ -41,7 +39,6 @@ function addLocaleBundles(locale: Locale, messages: LocaleMessages) {
   }
 }
 
-/** 预加载某语言的全部命名空间并注册到 i18next。 */
 export async function loadLocale(locale: Locale): Promise<void> {
   const messages = await fetchLocaleMessages(locale);
   addLocaleBundles(locale, messages);
@@ -98,9 +95,7 @@ async function applyLocale(
   if (remember) {
     try {
       localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-    } catch {
-      // 存储不可用时只在本次会话中生效。
-    }
+    } catch {}
   }
   if (typeof document !== "undefined") document.documentElement.lang = locale;
   await i18n.changeLanguage(locale);

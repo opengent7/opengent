@@ -30,8 +30,7 @@ func main() {
 }
 
 type spec struct {
-	Paths map[string]map[string]yaml.Node `yaml:"paths"`
-	// 保留 paths 文件顺序，使同名冲突处理与 TypeScript SDK 一致。
+	Paths      map[string]map[string]yaml.Node `yaml:"paths"`
 	order      []string
 	Components struct {
 		Schemas struct {
@@ -412,8 +411,6 @@ func run(specPath, dir string) error {
 	return writeErrorCodes(dir, s.Components.Schemas.ErrorCode.Enum)
 }
 
-// 在已发布 Go SDK 后才新增可选 query 参数的操作：保留原无 params 方法签名（内部传 nil）以维护源码兼容，
-// 并额外生成 <Name>WithOptions 供需要显式传 params 的新调用方使用。
 var compatOptionalParamsOps = map[string]bool{
 	"connectInstance":        true,
 	"connectBreakGlassGrant": true,

@@ -16,14 +16,11 @@ const (
 	GatewayTierDedicated = "dedicated"
 )
 
-// 与 modelgateway.ErrorClass 同名；仅含类别，严禁含后端正文、地址或凭据。
 const (
 	GatewayManagementNotConfigured = "management_not_configured"
-	// 后端 401/403 拒凭据，触发 Gateway 熔断直至凭据更新。
-	GatewayManagementForbidden = "management_forbidden"
-	GatewayIsolationRequired   = "isolation_required"
-	// 后端前置条件未满足（如 Sub2API 423 合规确认）。
-	GatewayBackendPrecondition = "backend_precondition"
+	GatewayManagementForbidden     = "management_forbidden"
+	GatewayIsolationRequired       = "isolation_required"
+	GatewayBackendPrecondition     = "backend_precondition"
 )
 
 const (
@@ -33,13 +30,12 @@ const (
 )
 
 const (
-	GatewayManageQuotaRead    = "quota.read"
-	GatewayManageUsageRead    = "usage.read"
-	GatewayManagePricingRead  = "pricing.read"
-	GatewayManageRoutesRead   = "routes.read"
-	GatewayManageAccountsRead = "accounts.read"
-	GatewayManageScopeProbe   = "scope.probe"
-	// 同时控制对账读取与 usage.read 请求明细。
+	GatewayManageQuotaRead      = "quota.read"
+	GatewayManageUsageRead      = "usage.read"
+	GatewayManagePricingRead    = "pricing.read"
+	GatewayManageRoutesRead     = "routes.read"
+	GatewayManageAccountsRead   = "accounts.read"
+	GatewayManageScopeProbe     = "scope.probe"
 	GatewayManageUsageReconcile = "usage.reconcile"
 )
 
@@ -62,14 +58,11 @@ const (
 	GatewayManagementProbePending          = "pending"
 	GatewayManagementProbeOK               = "ok"
 	GatewayManagementProbeIdentityMismatch = "identity_mismatch"
-	// 凭据属后端全局管理权限，禁止作为 self 级别使用。
-	GatewayManagementProbePrivileged    = "privileged_credential"
-	GatewayManagementProbeUnavailable   = "unavailable"
-	GatewayManagementProbeNotPrivileged = "not_privileged"
-	// 跨租户唯一性冲突：仅报冲突，严禁暴露冲突租户。
-	GatewayManagementProbeSharedBackend = "shared_backend"
-	// 指向平台自带 Sub2API，仅允许 inference 级别。
-	GatewayManagementProbeBundledBackend = "bundled_backend"
+	GatewayManagementProbePrivileged       = "privileged_credential"
+	GatewayManagementProbeUnavailable      = "unavailable"
+	GatewayManagementProbeNotPrivileged    = "not_privileged"
+	GatewayManagementProbeSharedBackend    = "shared_backend"
+	GatewayManagementProbeBundledBackend   = "bundled_backend"
 )
 
 type ManagementScopeInput struct {
@@ -81,7 +74,6 @@ type ManagementScopeInput struct {
 	ScopeRefRequired bool
 }
 
-// dedicated 的平台开关、租户确认与跨租户唯一性须由调用方另行校验。
 func ValidateManagementScope(in ManagementScopeInput) error {
 	switch in.Scope {
 	case GatewayManagementScopeNone:
@@ -143,7 +135,6 @@ type ManagementScopeState struct {
 	Bundled                    bool
 }
 
-// dedicated 隔离条件不满足时返回空（仅 inference），全局凭据严禁降级当作 self 使用。
 func (s ManagementScopeState) Effective() string {
 	c := ConfirmedManagementScope(s.Scope, s.Result)
 	if c == GatewayManagementScopeDedicated && (!s.DedicatedAllowed || !s.Attested || s.Bundled) {
@@ -154,7 +145,6 @@ func (s ManagementScopeState) Effective() string {
 
 var hostKeyRE = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::([0-9]*))?`)
 
-// 须与 SQL 生成列函数 og_backend_host_key 逻辑完全一致（由集成测试比对）；DNS 别名/异端口属尽力而为检查。
 func BackendHostKey(raw string) string {
 	m := hostKeyRE.FindStringSubmatch(raw)
 	if m == nil {
@@ -174,7 +164,6 @@ func BackendHostKey(raw string) string {
 	return host + ":" + port
 }
 
-// 同 BackendHostKey，但回环/localhost 无法唯一标识后端，返回空串防误冲突。
 func BackendIdentityKey(address string) string {
 	key := BackendHostKey(address)
 	if key == "" {
@@ -217,7 +206,6 @@ func ConfirmedManagementScope(scope, result string) string {
 	return ""
 }
 
-// Sub2API 每日用量上限为 90 天。
 const MaxExternalUsageDays = 90
 
 const (

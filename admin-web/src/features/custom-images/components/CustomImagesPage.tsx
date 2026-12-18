@@ -69,7 +69,6 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
   const query = useQuery(customImagesQuery(tenant, filters.project));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const canManagePolicy = useCan("settings.view");
-  // 镜像策略抽屉：由 URL 的 ?tab=policy 驱动，兼容旧链接直接打开；关闭时 replace 清除 tab。
   const policyOpen = canManagePolicy && filters.tab === "policy";
   const tenantDetail = useQuery({ ...tenantQuery(tenant), enabled: policyOpen });
   const [policyDirty, setPolicyDirty] = useState(false);

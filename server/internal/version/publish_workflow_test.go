@@ -298,7 +298,6 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 	}
 	serverDir := filepath.Join(repoRoot, "server")
 
-	// 以真实 `go list` 的传递依赖作为基准，核对代表性跨组件包不会漏报任何镜像目标。
 	const modPrefix = "github.com/opengent7/opengent/server/"
 	cmdToTarget := map[string]string{
 		"server":        "server",
@@ -384,7 +383,6 @@ func TestPublishChangedIncrementalExecution(t *testing.T) {
 			}
 		}
 
-		// 复制真实增量检测、发布与 PR 准备脚本。
 		for _, name := range []string{"detect-publish-targets.sh", "publish-changed.sh", "pr-prep.sh", "t3-version.sh"} {
 			raw, readErr := os.ReadFile(filepath.Join(repoRoot, "scripts", name)) //nolint:gosec // 读取仓库内固定脚本
 			if readErr != nil {
@@ -399,7 +397,6 @@ func TestPublishChangedIncrementalExecution(t *testing.T) {
 			}
 		}
 
-		// Stub 子脚本：记录调用参数而非执行真实 Go/Docker 构建。
 		stubScript := func(name string) {
 			body := "#!/usr/bin/env bash\nprintf '%s %s\\n' " + strconvQuote(name) + " \"$*\" >> " + strconvQuote(logFile) + "\nexit 0\n"
 			p := filepath.Join(scriptsDir, name)
@@ -426,7 +423,6 @@ func TestPublishChangedIncrementalExecution(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// Mock docker：记录所有 docker buildx bake / imagetools create 调用，并支持通过 MOCK_MISSING_IMAGES 模拟远端缺失镜像。
 		mockDocker := filepath.Join(binDir, "docker")
 		mockDockerSrc := `#!/usr/bin/env python3
 import os, sys
@@ -455,7 +451,6 @@ sys.exit(0)
 			t.Fatal(err)
 		}
 
-		// 初始化含真实 gitlink（t3code）的临时 git 仓库。
 		runGit := func(workDir string, gitArgs ...string) string {
 			c := exec.Command("git", gitArgs...) //nolint:gosec // 测试临时 git 仓库
 			c.Dir = workDir
@@ -765,7 +760,6 @@ func TestBuildImageBinariesSelectiveTargets(t *testing.T) {
 		if err := os.Chmod(dst, 0o700); err != nil { //nolint:gosec // 测试脚本需要执行位
 			t.Fatal(err)
 		}
-		// Mock go build：记录 GOARCH 与编译目标，并在 -o 目录下创建占位可执行文件。
 		mockGo := filepath.Join(binDir, "go")
 		mockGoSrc := `#!/usr/bin/env python3
 import os, sys

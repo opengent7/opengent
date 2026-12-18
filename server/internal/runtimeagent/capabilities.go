@@ -7,7 +7,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
-// MCP 与插件密钥仅在内存中经此结构进入 T3 进程环境，传给 og-init 的同步计划只含环境变量名。
 type Capabilities struct {
 	ManagedOnly        bool                  `json:"managed_only,omitempty"`
 	Revision           int64                 `json:"revision,omitempty"`
@@ -20,31 +19,28 @@ type Capabilities struct {
 }
 
 type MCPValue struct {
-	Name   string `json:"name"`
-	Value  string `json:"value"`
-	Secret bool   `json:"secret,omitempty"`
-	// 仅控制面内部版本引用（secret_id@updated_at），严禁含密钥明文。
+	Name      string `json:"name"`
+	Value     string `json:"value"`
+	Secret    bool   `json:"secret,omitempty"`
 	SecretRef string `json:"-"`
 }
 
-// 所有代理型远程 MCP 共用占位认证变量（新增免重启），前缀与直连 OG_MCP_* 互斥。
 const MCPGatewayAuthEnv = "OG_GATEWAY_MCP_AUTH"
 
 const mcpHeaderEnvPrefix = "OG_MCP_"
 
 type MCPPayload struct {
-	ID        string     `json:"id"`
-	TenantID  string     `json:"tenant_id,omitempty"`
-	ProjectID string     `json:"project_id,omitempty"`
-	Name      string     `json:"name"`
-	Agents    []string   `json:"agents,omitempty"`
-	Kind      string     `json:"kind"`
-	Command   string     `json:"command,omitempty"`
-	Args      []string   `json:"args,omitempty"`
-	Env       []MCPValue `json:"env,omitempty"`
-	URL       string     `json:"url,omitempty"`
-	Transport string     `json:"transport,omitempty"`
-	// true 时改写为本地回环与占位凭据由 Gateway 代理，不下发上游地址与密钥。
+	ID            string     `json:"id"`
+	TenantID      string     `json:"tenant_id,omitempty"`
+	ProjectID     string     `json:"project_id,omitempty"`
+	Name          string     `json:"name"`
+	Agents        []string   `json:"agents,omitempty"`
+	Kind          string     `json:"kind"`
+	Command       string     `json:"command,omitempty"`
+	Args          []string   `json:"args,omitempty"`
+	Env           []MCPValue `json:"env,omitempty"`
+	URL           string     `json:"url,omitempty"`
+	Transport     string     `json:"transport,omitempty"`
 	GatewayProxy  bool       `json:"gateway_proxy,omitempty"`
 	Headers       []MCPValue `json:"headers,omitempty"`
 	DisabledTools []string   `json:"disabled_tools,omitempty"`

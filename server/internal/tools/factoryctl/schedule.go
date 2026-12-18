@@ -29,7 +29,7 @@ type ScheduleDiffItem struct {
 	Automation      string   `json:"automation"`
 	ScheduledTaskID string   `json:"scheduledTaskId,omitempty"`
 	ActualProjectID string   `json:"actualProjectId,omitempty"`
-	Status          string   `json:"status"` // in_sync | drift | missing | incomplete
+	Status          string   `json:"status"`
 	Differences     []string `json:"differences,omitempty"`
 }
 
@@ -182,7 +182,6 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			var actual T3ScheduledTask
 			var ok bool
 			if exp.ScheduledTaskID != "" {
-				// Strict ID match whenever scheduledTaskId is declared in automation.md.
 				actual, ok = byID[exp.ScheduledTaskID]
 			} else if matches := byTitle[exp.DisplayName]; len(matches) == 1 {
 				actual, ok = matches[0], true
@@ -209,7 +208,6 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 			if projectIDFilter != "" && actual.ProjectID != projectIDFilter {
 				diffs = append(diffs, fmt.Sprintf("projectId: actual=%q expected=%q", actual.ProjectID, projectIDFilter))
 			}
-			// R22 P2-13: Detect ownership drift or nested non-canonical qualified boundThreadId prefixes!
 			if boundRaw := strings.TrimSpace(actual.BoundThreadID); boundRaw != "" {
 				if berr := validateThreadIDCanonical("boundThreadId", boundRaw); berr != nil {
 					diffs = append(diffs, fmt.Sprintf("boundThreadId: %v", berr))
@@ -268,8 +266,6 @@ func BuildSchedulePlan(loaded *LoadedFactory, current *T3ScheduledTaskList, proj
 				Differences:     diffs,
 			})
 		}
-		// R21 P2-15: If --project-id was omitted and matched schedules span multiple distinct projects,
-		// flag drift rather than silently reporting in_sync across mixed project ownership.
 		if projectIDFilter == "" {
 			seenProj := map[string]bool{}
 			for _, d := range out.Diffs {
@@ -352,11 +348,11 @@ func validateStandardCron(expr string) error {
 		return fmt.Errorf("expected 5-field UTC cron expression or standard @macro, got %d fields", len(fields))
 	}
 	bounds := [5][2]int{
-		{0, 59}, // minute
-		{0, 23}, // hour
-		{1, 31}, // day of month
-		{1, 12}, // month
-		{0, 7},  // day of week (0 and 7 both mean Sunday)
+		{0, 59},
+		{0, 23},
+		{1, 31},
+		{1, 12},
+		{0, 7},
 	}
 	names := [5]string{"minute", "hour", "day-of-month", "month", "day-of-week"}
 	for i, f := range fields {
@@ -477,7 +473,6 @@ func utcCronToLocalFixedTime(expr string, loc *time.Location) (string, []int, er
 		return "", nil, fmt.Errorf("day-of-month/month (%s %s) must be '* *' for T3 fixed_time mapping", fields[2], fields[3])
 	}
 
-	// Fixed reference Sunday (2026-12-06 is Sunday) so day-of-week shifts convert accurately.
 	refSunday := time.Date(2026, 12, 6, hourVal, minVal, 0, 0, time.UTC)
 	localRef := refSunday.In(loc)
 	localTime := localRef.Format("15:04")

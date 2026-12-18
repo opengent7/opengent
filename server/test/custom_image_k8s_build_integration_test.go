@@ -42,7 +42,6 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-// 拒绝非本租户遗留构建，避免共享库其他测试占用构建机。
 type simulatedKubelet struct {
 	mu       sync.Mutex
 	builds   map[string]*simulatedBuild
@@ -53,7 +52,6 @@ type simulatedKubelet struct {
 	noDB     atomic.Bool
 }
 
-// 字段受 simulatedKubelet.mu 保护。
 type simulatedBuild struct {
 	ib     *v1alpha1.ImageBuild
 	pod    *corev1.Pod
@@ -436,7 +434,6 @@ func TestCustomImageBuildOnKubernetesBuilder(t *testing.T) {
 		expect(t, c.do(http.MethodPatch, "/targets/"+id, map[string]any{"role": "builder"}, bearer(w.super), ph), http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
 
-	// 屏蔽共享库中其他测试残留的宽限期内构建机，避免抢占派发。
 	cordonOtherBuilders := func(keep string) {
 		t.Helper()
 		if _, err := platformExec(`UPDATE target_nodes SET cordoned = true WHERE target_id <> $1 AND target_id IN (

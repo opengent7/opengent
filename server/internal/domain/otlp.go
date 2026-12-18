@@ -26,7 +26,6 @@ func ValidateOTLPExporterName(name string) (string, error) {
 	return n, nil
 }
 
-// ValidateTenantOTLPEndpoint enforces HTTPS and rejects private/loopback/metadata addresses for tenant-configured endpoints.
 func ValidateTenantOTLPEndpoint(raw string) (string, error) {
 	s := strings.TrimRight(strings.TrimSpace(raw), "/")
 	u, err := url.Parse(s)

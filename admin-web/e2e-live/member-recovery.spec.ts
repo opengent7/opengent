@@ -60,7 +60,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
   }) => {
     test.skip(!recovery.providers.length, noModelReason);
     const page = client.page;
-    // Share BrowserContext so rotating refresh cookies & Web Lock stay synchronized (copying cookies invalidates the original context).
     const observer = await recovery.context.newPage();
     const network = await recovery.context.newCDPSession(page);
     const setOffline = (offline: boolean) =>
@@ -132,14 +131,12 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
     const url = await seedThread(client.page, recovery.providers);
     const draft = marker("WAKEDRAFT");
     await composer(client.page).fill(draft);
-    // Close gracefully before hibernating: avoids auto-wake on reconnect and runs beforeunload to flush debounced composer drafts.
     await closeClientPage(client.page);
     await recovery.api.action(recovery.instanceID, "hibernate");
     await recovery.api.waitState(recovery.instanceID, "hibernated");
     const page = await client.reopen({ navigate: false });
     const row = instanceRow(page, recovery.instanceID);
     await page.goto("/");
-    // Local wake can finish before the row renders; record observed phases instead of requiring transient waking text.
     const phases = new Set<string>();
     await expect
       .poll(
@@ -235,7 +232,6 @@ test.describe("member recovery on a real Runtime (§11.4.4)", () => {
   test("browser preview renders an in-instance page; annotate key-to-frame P50/P95", async ({
     client,
   }, testInfo) => {
-    // Includes T3's first-use headless Chrome download (see memberRecoveryStreams.ts).
     test.setTimeout(20 * 60_000);
     await checkBrowserPreview(client.page, testInfo);
   });

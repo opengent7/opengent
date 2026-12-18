@@ -301,7 +301,6 @@ func TestResponseWriterSSEBoundsAndCROnly(t *testing.T) {
 	defer sess.Clear()
 	maskedEmail, _ := MaskText("alice@corp.example", sess)
 
-	// CR-only SSE line delimiter must still restore PII placeholders.
 	rec := httptest.NewRecorder()
 	rw := NewResponseWriter(rec, wire.Chat, sess)
 	rw.Header().Set("Content-Type", "text/event-stream")
@@ -317,7 +316,6 @@ func TestResponseWriterSSEBoundsAndCROnly(t *testing.T) {
 		t.Fatalf("CR-only SSE failed to restore placeholder: %q", rec.Body.String())
 	}
 
-	// Cardinality cap on rw.streams bounds distinct block indices.
 	rec2 := httptest.NewRecorder()
 	rw2 := NewResponseWriter(rec2, wire.Anthropic, sess)
 	rw2.Header().Set("Content-Type", "text/event-stream")

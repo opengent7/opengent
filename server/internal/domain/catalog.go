@@ -51,7 +51,6 @@ func ValidateImageRef(ref string) error {
 	return nil
 }
 
-// 允许 published 再次 publish 以切换发布通道。
 func NextAgentVersionStatus(current, op string) (string, error) {
 	switch op {
 	case "verify":

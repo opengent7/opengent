@@ -171,7 +171,6 @@ func TestSynthesizeRuntimeVariantMultiArchAndLayerIdentity(t *testing.T) {
 		TargetRepository: "opengent/platform/runtime-variants",
 	}
 
-	// 1. Synthesize single-provider codex variant on linux/amd64.
 	got, err := SynthesizeRuntimeVariant(t.Context(), fullRef, "linux/amd64", []string{"codex"}, opts)
 	if err != nil {
 		t.Fatalf("SynthesizeRuntimeVariant(codex): %v", err)
@@ -187,7 +186,6 @@ func TestSynthesizeRuntimeVariantMultiArchAndLayerIdentity(t *testing.T) {
 		t.Fatalf("InstalledCLIs = %v, want %v", got.InstalledCLIs, wantCLIs)
 	}
 
-	// Verify pulled synthesized image from dstSrv has bit-for-bit identical base + codex layer digests!
 	dstURL, _ := url.Parse(dstSrv.URL)
 	_, digestPart, _ := strings.Cut(got.ImageRef, "@")
 	pulledRef, err := name.NewDigest(dstURL.Host+"/opengent/platform/runtime-variants@"+digestPart, name.Insecure)
@@ -227,7 +225,6 @@ func TestSynthesizeRuntimeVariantMultiArchAndLayerIdentity(t *testing.T) {
 		t.Fatalf("entrypoint lost: %v", pulledCfg.Config.Entrypoint)
 	}
 
-	// 2. Synthesize 0-provider base variant on linux/arm64.
 	gotBase, err := SynthesizeRuntimeVariant(t.Context(), fullRef, "linux/arm64", []string{}, opts)
 	if err != nil {
 		t.Fatalf("SynthesizeRuntimeVariant(base, arm64): %v", err)
@@ -289,7 +286,6 @@ func TestSynthesizeRuntimeVariantRejectsNonModularImage(t *testing.T) {
 		t.Fatalf("legacy image err = %v, want %v", err, ErrRuntimeVariantsUnsupported)
 	}
 
-	// BuildKit history with indistinguishable generic "COPY /out/ / # buildkit" must also be rejected.
 	badLayer := makeTarLayer(t, map[string]string{"usr/local/bin/codex": "x"})
 	baseLayer := makeTarLayer(t, map[string]string{"opt/opengent/runtime.json": "{}"})
 	ambiguousImg, err := mutate.Append(empty.Image,
@@ -350,7 +346,6 @@ func TestSynthesizeRuntimeVariantRejectsMismatchedArchAndOversizedConfig(t *test
 		TargetRepository: "opengent/platform/runtime-variants",
 	}
 
-	// 1. Multi-arch index whose descriptor claims linux/amd64 but underlying config is linux/arm64 must be rejected.
 	armImg, _ := buildModularFullImage(t, "arm64")
 	spoofIdx := mutate.AppendManifests(empty.Index,
 		mutate.IndexAddendum{Add: armImg, Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}},
@@ -364,7 +359,6 @@ func TestSynthesizeRuntimeVariantRejectsMismatchedArchAndOversizedConfig(t *test
 		t.Fatalf("spoofed multi-arch index err = %v, want %v", err, ErrRegistryInspect)
 	}
 
-	// 2. Single-arch image with empty OS/Architecture must be rejected.
 	noArchImg, _ := buildModularFullImage(t, "amd64")
 	ncfg, _ := noArchImg.ConfigFile()
 	ncfg = ncfg.DeepCopy()
@@ -382,7 +376,6 @@ func TestSynthesizeRuntimeVariantRejectsMismatchedArchAndOversizedConfig(t *test
 		t.Fatalf("empty arch single-arch err = %v, want %v", err, ErrRegistryInspect)
 	}
 
-	// 3. Oversized config blob (> 1 MiB) must be rejected before decoding.
 	bigCfgImg, _ := buildModularFullImage(t, "amd64")
 	bcfg, _ := bigCfgImg.ConfigFile()
 	bcfg = bcfg.DeepCopy()
@@ -400,7 +393,6 @@ func TestSynthesizeRuntimeVariantRejectsMismatchedArchAndOversizedConfig(t *test
 		t.Fatalf("oversized config blob err = %v, want %v", err, ErrRegistryInspect)
 	}
 
-	// 4. Uppercase OS/Architecture (LINUX/AMD64) must be rejected strictly (single-arch and multi-arch index).
 	upperImg, _ := buildModularFullImage(t, "amd64")
 	ucfg, _ := upperImg.ConfigFile()
 	ucfg = ucfg.DeepCopy()
@@ -446,7 +438,6 @@ func TestVariantMetaLimitedTransportManifestPathMatching(t *testing.T) {
 		t.Fatal("malformed manifest path must NOT match")
 	}
 
-	// Verify >4 MiB blob response succeeds in layer streaming mode even when repo name contains "/manifests/".
 	const blobSize = maxInspectResponseBytes + 128*1024
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", strconv.Itoa(blobSize))
@@ -498,7 +489,6 @@ func TestVariantHistoryExactDestAndVersionLabelRequired(t *testing.T) {
 		}
 	}
 
-	// Selected CLI present in cli_order but missing version label must be rejected (P3 #4).
 	srv := httptest.NewServer(ggcrregistry.New())
 	defer srv.Close()
 	u, err := url.Parse(srv.URL)

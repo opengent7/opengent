@@ -75,12 +75,10 @@ type TargetService struct {
 	probeBudget         TargetProbeBudget
 }
 
-// SetBlockLoopback 在生产模式下禁止 SSH 安装、K8s 与自建沙箱目标连接控制面本机回环地址。
 func (s *TargetService) SetBlockLoopback(block bool) {
 	s.blockLoopback = block
 }
 
-// SetPrivateTargetGuard 配置控制面目标探测与接入（K8s / SSH 安装）的私网拦截及白名单。
 func (s *TargetService) SetPrivateTargetGuard(block bool, cidrs []netip.Prefix, hosts []string) {
 	s.blockPrivateTargets = block
 	s.allowedPrivateCIDRs = cidrs
@@ -103,7 +101,6 @@ func (s *TargetService) SetProbeLimiter(l ProbeLimiter) {
 	s.probeMu.Unlock()
 }
 
-// acquireProbeSlot 对租户级的预检与凭据探测统一施加频率与并发预算（生产环境经 PGTargetProbeBudget 多副本共享）。
 func (s *TargetService) acquireProbeSlot(ctx context.Context, tenantID string) (func(), error) {
 	s.probeMu.Lock()
 	if s.probeBudget == nil {
@@ -132,7 +129,6 @@ func (s *TargetService) runK8sProbe(ctx context.Context, tenantID string, parsed
 	return s.checkK8s(ctx, parsed), nil
 }
 
-// recordProbeAudit 使用脱离客户端取消的有界上下文落盘探测审计，防止探测发出后客户端断连导致漏审。
 func (s *TargetService) recordProbeAudit(ctx context.Context, entry audit.Entry) error {
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -141,7 +137,6 @@ func (s *TargetService) recordProbeAudit(ctx context.Context, entry audit.Entry)
 	})
 }
 
-// sanitizeAuditURL 剥离可能携带凭据的用户信息、查询参数与片段，仅保留 scheme://host/path 记入审计。
 func sanitizeAuditURL(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -175,7 +170,6 @@ func (s *TargetService) view(ctx context.Context, q *sqlc.Queries, t sqlc.Execut
 	}
 	s.fillNodes(v, nodes)
 	if sc, ok := tenant.FromContext(ctx); v.Pool && (!ok || sc.TenantID != ids.PoolTenant) {
-		// 资源池对使用方租户隐藏节点主机名、地址、容量与标签，仅暴露池标记、名称与状态。
 		v.Nodes = []NodeInfo{}
 		v.Labels = map[string]string{}
 		return v, nil
@@ -268,7 +262,6 @@ func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetVi
 	return out, nil
 }
 
-// viewsBatch 批量加载目标列表关联数据（节点、K8s 凭据、项目分配、沙箱配置与模板计数），将 List 从 O(N) 次串行 SQL 降为 O(1)。
 func (s *TargetService) viewsBatch(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, targets []sqlc.ExecutionTarget) ([]*TargetView, error) {
 	if len(targets) == 0 {
 		return []*TargetView{}, nil
@@ -501,7 +494,6 @@ func targetsHiddenFrom(ctx context.Context, q *sqlc.Queries, tenantID, userID st
 	return !member, err
 }
 
-// 非机器管理员仅可看到机器白名单中自己所属的项目，避免借机器详情泄露其他项目 ID。
 func ownProjectFilter(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (func(*TargetView), error) {
 	if authz.CanTenant(p, authz.TargetListAll) == nil {
 		return func(*TargetView) {}, nil
@@ -723,7 +715,6 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 		return nil, err
 	}
 
-	// 若携带初始凭据，先鉴权并校验策略/重名，再在事务外完成网络探测，未通过直接失败、不留脏目标。
 	var (
 		rawSandboxCheck provider.SandboxCheck
 		effSandboxCheck provider.SandboxCheck
@@ -1254,7 +1245,6 @@ func (s *TargetService) issueRegistrationToken(ctx context.Context, q *sqlc.Quer
 
 func (s *TargetService) installCommand(targetType, token string) string {
 	i := s.install
-	// Quote even deployment configuration: this command is pasted into a shell.
 	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
 	protocols, dev := "=https", ""
 	u, _ := url.Parse(i.PublicURL)
@@ -1262,10 +1252,9 @@ func (s *TargetService) installCommand(targetType, token string) string {
 		protocols, dev = "=https,http", " --development"
 	}
 	if targetType == "kubernetes" {
-		// 令牌经 --set-file 从临时文件读取，避免暴露于进程参数。
-		// 先 curl 落盘再安装：helm 直接装 URL 会扫描本机全部仓库，任一缺索引即失败。
 		fetch, chart := "", `"$og_tmp/opengent-operator.tgz"`
 		if i.OperatorChart == "" {
+			// external: helm install on a direct URL scans all local repositories and fails if any repo lacks an index; download first with curl.
 			fetch = fmt.Sprintf(`curl -fsSL --proto %s --proto-redir '=https' %s -o "$og_tmp/opengent-operator.tgz"; `,
 				quote(protocols), quote(strings.TrimRight(i.PublicURL, "/")+"/install/opengent-operator.tgz"))
 		} else {
@@ -1277,7 +1266,6 @@ func (s *TargetService) installCommand(targetType, token string) string {
 		return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_tmp=$(mktemp -d); trap 'rm -rf "$og_tmp"' EXIT; printf '%%s' %s > "$og_tmp/token"; %shelm upgrade --install opengent-operator %s --namespace opengent-system --create-namespace --set-string platform.enrollAddr=%s --set-string platform.hubAddr=%s --set-string platform.serverName=%s --set-string platform.caFingerprint=%s --set-file registration.token="$og_tmp/token")`,
 			quote(token), fetch, chart, quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint))
 	}
-	// printf is a shell builtin; the one-time token never becomes a subprocess argument.
 	return fmt.Sprintf(`(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%%s' %s > "$og_token_file"; curl -fsSL --proto %s --proto-redir '=https' %s | sudo bash -s -- --url %s --mode %s --enroll %s --hub %s --server-name %s --ca-fingerprint %s --token-file "$og_token_file"%s)`,
 		quote(token), quote(protocols), quote(strings.TrimRight(i.PublicURL, "/")+"/install/node.sh"), quote(i.PublicURL), quote(targetType), quote(i.EnrollAddr), quote(i.HubAddr), quote(i.ServerName), quote(i.CAFingerprint), dev)
 }
@@ -1377,7 +1365,6 @@ func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, t
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
 	if sc.TenantID == ids.PoolTenant {
-		// 资源池节点承载多租户实例，排空/移除须切平台作用域（仅超管可进资源池租户）。
 		scope.Platform = true
 	}
 	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {

@@ -8,10 +8,9 @@ import (
 )
 
 type Scope struct {
-	TenantID string
-	Slug     string
-	Status   string
-	// 超级管理员非租户成员时为空。
+	TenantID   string
+	Slug       string
+	Status     string
 	Role       string
 	SuperAdmin bool
 }

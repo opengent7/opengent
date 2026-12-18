@@ -11,11 +11,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector"
 )
 
-// 新 Key 仅驻留内存不返回不记录；任一步失败保留旧 Key 并清理新建 Key（失败标 cleanup_pending）。
-
 const RotationTimeout = 2 * time.Minute
 
-// CLIProxyAPI 保存配置后异步重载，需重试窗口等待新 Key 生效。
 const DefaultRotationVerifyWindow = 20 * time.Second
 
 var ErrRotationConflict = errors.New("the connection's inference key changed during the rotation")
@@ -34,7 +31,6 @@ func (r ManagedRef) backend() modelgateway.BackendTokenRef {
 	return modelgateway.BackendTokenRef{ExternalID: r.ExternalID, KeyHash: r.KeyHash, Name: r.Name}
 }
 
-// 密钥摘要未知（如 New API reveal 失败）时同时匹配 ID 与 Name，防连接改址后误删另一后端同 ID 对象。
 func (r ManagedRef) holds(cur modelgateway.BackendTokenRef) bool {
 	switch {
 	case cur.KeyHash != "" && r.KeyHash == cur.KeyHash:
@@ -55,7 +51,6 @@ type ModelKeyRotationStore interface {
 	KeyRotationState(ctx context.Context, tenantID, providerID string) (KeyRotationState, error)
 	CreateManagedRef(ctx context.Context, tenantID, providerID, operationID string, ref ManagedRef) (ManagedRef, error)
 	UpdateManagedRef(ctx context.Context, tenantID string, ref ManagedRef) error
-	// 单事务 CAS 写入新 Key（校验版本与 oldKey 未变），将 newRef 标 active、oldRef 标 revoking。
 	StoreRotatedKey(ctx context.Context, tenantID string, state KeyRotationState, newRef, oldRef ManagedRef, oldKey, key string) error
 }
 
@@ -145,7 +140,6 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 	if err != nil {
 		return fail(err), tier
 	}
-	// 人工替换的旧 active ref 仅标 detached，绝不删除。
 	var current ManagedRef
 	for _, r := range state.Refs {
 		switch {
@@ -159,7 +153,6 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 		}
 	}
 	if current.ID == "" {
-		// 若之前待清理的 Key 被人工恢复使用，须重新接管以免误删。
 		for _, r := range slices.Backward(state.Refs) {
 			if r.Status != domain.ManagedRefActive && r.holds(cur) {
 				r.Status, r.KeyHash = domain.ManagedRefActive, cur.KeyHash
@@ -217,7 +210,6 @@ func (g *ModelGateway) rotateKey(ctx context.Context, p *CredentialProxy, req Ma
 		}
 		out.Cleaned++
 	}
-	// Register the successor before creating anything on the backend so failures can still be cleaned up.
 	next, err := g.KeyRotations.CreateManagedRef(ctx, req.TenantID, req.ProviderID, req.OperationID, ManagedRef{
 		Origin: domain.ManagedRefIssued, Status: domain.ManagedRefCreating,
 	})
@@ -296,7 +288,6 @@ type KeyCleanupOutcome struct {
 	Code    string `json:"code,omitempty"`
 }
 
-// 仅删 OpenGent 签发的 issued Key（绝不删 adopted/未登记 Key），版本不符即中止；支持在已停用连接上执行。
 func (g *ModelGateway) cleanupKeys(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe) (ManagementResult, modelgateway.ManagementTier) {
 	out := &KeyCleanupOutcome{}
 	done := func(class string) ManagementResult {
@@ -344,7 +335,6 @@ func (g *ModelGateway) cleanupKeys(ctx context.Context, p *CredentialProxy, req 
 		out.Failed = len(refs)
 		return done(domain.GatewayManagementForbidden), tier
 	}
-	// 脱离请求取消更新清理状态，防超时丢弃已删除记录。
 	sctx := context.WithoutCancel(ctx)
 	for i, r := range refs {
 		err := issuer.RevokeToken(ctx, target, r.backend())

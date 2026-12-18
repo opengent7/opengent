@@ -51,7 +51,6 @@ func TestSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	// 每份快照在独立事务中插入，确保 created_at 严格递增以验证游标顺序。
 	for _, s := range []struct {
 		name, tenant, project, instance, owner, key, status string
 		size                                                int64

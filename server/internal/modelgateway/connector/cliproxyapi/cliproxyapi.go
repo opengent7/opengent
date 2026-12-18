@@ -26,8 +26,7 @@ func Backend() connector.Backend {
 		OptionalCapabilities: []string{modelgateway.CapabilityOAuth},
 		CapabilityTiers:      CapabilityTiers,
 		ManagementEndpoints:  ManagementEndpoints,
-		// 同一客户端 IP 连续 5 次管理密钥错误会被封禁 30 分钟：本进程对同一地址最多发出 4 次连续被拒的请求。
-		AuthFailures: connector.AuthFailureLimit{Limit: 4},
+		AuthFailures:         connector.AuthFailureLimit{Limit: 4},
 		Management: connector.ManagementOps{
 			Quota: readQuota, Usage: readUsage, Accounts: listAccounts, ProbeScope: probeScope,
 			CurrentToken: currentToken, IssueToken: issueToken, RevokeToken: revokeToken,
@@ -35,7 +34,6 @@ func Backend() connector.Backend {
 	}
 }
 
-// 全部限定为 dedicated：CLIProxyAPI 仅单一全局管理密钥，可改写全部配置与客户端 Key。
 var CapabilityTiers = map[string]modelgateway.ManagementTier{
 	modelgateway.CapabilityQuotaRead:    modelgateway.TierDedicated,
 	modelgateway.CapabilityUsageRead:    modelgateway.TierDedicated,

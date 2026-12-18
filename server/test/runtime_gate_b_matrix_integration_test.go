@@ -50,7 +50,7 @@ type gateBMatrixVariant struct {
 	imageRef      string
 	installedCLIs map[string]string
 	cliOrder      []string
-	expectedCLIs  []string // sorted expected scenario CLI keys
+	expectedCLIs  []string
 	expectFull    bool
 }
 
@@ -111,17 +111,6 @@ func loadGateBKubeConfig(t *testing.T) (*rest.Config, string) {
 	return nil, ""
 }
 
-// TestRuntimeGateBMatrixKubernetes executes the M2 deterministic Gate B acceptance matrix
-// against a real Kubernetes cluster (e.g., 3-node k3s master/work1/work2) across both
-// D-143 `full` (5 CLIs) and `base` (0 CLIs -> t3) Runtime variants for N consecutive runs
-// (default 5 each = 10 real Kubernetes Pod verification runs).
-//
-// Safe cluster isolation:
-//   - Connects a disposable TunnelOnly=true operator in an isolated namespace `og-gateb-op-*`.
-//   - Never touches `opengent-system`, existing `opengent-operator`/`opengent-egress`, or other namespaces.
-//   - Uses an additive NetworkPolicy in the ephemeral test project namespace allowing egress ONLY to
-//     the test Control Plane Enroll and mTLS CredentialProxy ports (zero public internet/model egress).
-//   - Explicitly enables all 3 body-capture switches to prove RuntimeVerification hard-forces 0 body rows.
 func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	restCfg, kubeSource := loadGateBKubeConfig(t)
 	fullImage := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_FULL_IMAGE"))
@@ -137,7 +126,6 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	dyn := dynamic.NewForConfigOrDie(restCfg)
 	aiGVR := schema.GroupVersionResource{Group: "opengent.io", Version: "v1alpha1", Resource: "agentinstances"}
 
-	// Verify cluster reachability and snapshot existing opengent-system pods to prove zero disruption.
 	sysPodsBefore, err := kube.CoreV1().Pods(k8s.SystemNamespace).List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
 	beforePodUIDs := make(map[string]string, len(sysPodsBefore.Items))
@@ -193,7 +181,6 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(stopCred)
 
-	// Create isolated operator namespace and test project namespace with strict additive NetworkPolicy.
 	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "gate-b-k3s-matrix", "type": "kubernetes"}, bearer(w.adminA), hA).str("id")
 	regToken := c.do(http.MethodPost, "/targets/"+targetID+"/registration-tokens", nil, bearer(w.adminA), hA).str("token")
 
@@ -219,7 +206,6 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 				time.Sleep(500 * time.Millisecond)
 			}
 		}
-		// Assert live opengent-system pods were completely untouched.
 		sysPodsAfter, lerr := kube.CoreV1().Pods(k8s.SystemNamespace).List(cleanCtx, metav1.ListOptions{})
 		if lerr == nil {
 			for name, uid := range beforePodUIDs {
@@ -242,7 +228,6 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	require.NoError(t, os.WriteFile(tokenFile, []byte(regToken), 0o600))
 
-	// Run TunnelOnly=true operator in isolated opNS so existing cluster opengent-operator reconciles CRs cleanly.
 	opCtx, stopOp := context.WithCancel(ctx)
 	opDone := make(chan struct{})
 	go func() {
@@ -307,9 +292,6 @@ func TestRuntimeGateBMatrixKubernetes(t *testing.T) {
 	runGateBMatrixSuite(t, lp, fullImage, baseImage, runs, hooks)
 }
 
-// TestRuntimeGateBMatrixDocker executes the identical M2 deterministic Gate B acceptance matrix
-// against a real hardened Docker Node Agent across both `full` (5 CLIs) and `base` (0 CLIs -> t3)
-// Runtime variants for N consecutive runs (default 5 each = 10 real Docker container runs).
 func TestRuntimeGateBMatrixDocker(t *testing.T) {
 	fullImage := strings.TrimSpace(os.Getenv("OPENGENT_GATE_B_DOCKER_FULL_IMAGE"))
 	if fullImage == "" {
@@ -433,8 +415,6 @@ func allowGateBMatrixNetworkPolicy(t *testing.T, kube kubernetes.Interface, tena
 				From:  []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: "0.0.0.0/0"}}},
 				Ports: []networkingv1.NetworkPolicyPort{port(k8s.ForwardPort), port(k8s.ControlPort)},
 			}},
-			// Strictly allow egress ONLY to the test Control Plane Enroll and mTLS CredentialProxy ports.
-			// All external internet / real model provider endpoints remain blocked by default-deny NetworkPolicy.
 			Egress: []networkingv1.NetworkPolicyEgressRule{{
 				To: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: advertiseHost + "/32"}}},
 				Ports: []networkingv1.NetworkPolicyPort{
@@ -461,8 +441,6 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 		return aerr
 	}))
 
-	// Deliberately enable ALL body-capture opt-in switches (platform + tenant MG + tenant Eval)
-	// to prove D-144 invariant: RuntimeVerification HARD-FORCES body capture OFF (0 persisted rows).
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_body_capture": true,
 	}, bearer(w.super)), http.StatusOK, "")
@@ -546,7 +524,6 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 				expect(t, verResp, http.StatusAccepted, "")
 				verID := verResp.str("id")
 
-				// Kick off pending -> running instance creation.
 				require.NoError(t, lp.built.RuntimeVerifications.SweepVerifications(ctx, time.Now().UTC()))
 
 				var (
@@ -591,7 +568,6 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 					"[%s/%s run %d/%d] gate_b did not pass: report=%s",
 					hooks.environment, v.name, runIdx, runs, string(latestVer.Report))
 
-				// Verify D-143 selfcheck expectations for full vs base.
 				checkMap := map[string]string{}
 				for _, ch := range report.Checks {
 					checkMap[ch.Name] = ch.Status
@@ -607,7 +583,6 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 					require.Equal(t, "skip", checkMap["codex"], "base variant selfcheck must skip codex")
 				}
 
-				// Verify complete Gate B evidence contract (D-144).
 				require.NotNil(t, report.GateB)
 				gb := report.GateB
 				require.Equal(t, v.imageRef, gb.RuntimeDigest)
@@ -632,7 +607,6 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 				}
 				require.Equal(t, v.expectedCLIs, gotCLIs)
 
-				// Double-check DB payload tables directly via RLS tenant scope for this instance.
 				require.NotEmpty(t, instID)
 				var directLLM, directEval int64
 				require.NoError(t, db.WithTenant(ctx, w.tenantA, "", func(q *sqlc.Queries) error {
@@ -651,7 +625,6 @@ func runGateBMatrixSuite(t *testing.T, lp *lifecyclePlatform, fullImage, baseIma
 				require.Equal(t, int64(0), directLLM, "direct DB check: llm_request_payloads must be 0")
 				require.Equal(t, int64(0), directEval, "direct DB check: eval_trial_payloads must be 0")
 
-				// Verify ephemeral verification instance cleanly purges in both DB and provider backend.
 				eventuallyFor(t, 2*time.Minute, fmt.Sprintf("%s %s run %d instance purged in DB", hooks.environment, v.name, runIdx), func() bool {
 					_ = lp.built.RuntimeVerifications.SweepVerifications(ctx, time.Now().UTC())
 					var row sqlc.AgentInstance

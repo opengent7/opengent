@@ -342,7 +342,6 @@ func (s *AlertService) UpdateChannel(ctx context.Context, id string, in AlertCha
 		metaJSON := cur.ConfigMeta
 		auditParams := map[string]any{"name": name, "enabled": enabled, "events": events}
 		if in.Config != nil {
-			// Always open previous config so custom headers/URL/secret are preserved unless explicitly replaced or cleared.
 			merged := *in.Config
 			secretRotated := merged.Secret != "" || merged.ClearSecret
 			plain, derr := s.box.Open(cur.ConfigEnc, alertChannelPurpose(sc.TenantID, cur.ID))
@@ -581,7 +580,6 @@ func (s *AlertService) ListDeliveries(ctx context.Context, channelID string, lim
 	return out, nil
 }
 
-// PruneAlertDeliveries deletes alert delivery history older than the retention horizon.
 func PruneAlertDeliveries(ctx context.Context, s Store, now time.Time) (int64, error) {
 	return pruneBatched(ctx, s, store.Scope{Platform: true}, func(q *sqlc.Queries) (int64, error) {
 		return q.PruneAlertDeliveries(ctx, ts(now.Add(-alertDeliveryRetain)))
@@ -626,8 +624,6 @@ func (s *AlertService) allowEmitDedup(key string, now time.Time) bool {
 	return true
 }
 
-// EmitAlert deduplicates alerts per (tenant, event, scope) window and dispatches DB/River work asynchronously
-// off the inference/usage hot path. Never blocks or returns errors to callers.
 func (s *AlertService) EmitAlert(ctx context.Context, tenantID string, payload notify.AlertPayload) {
 	if s == nil || tenantID == "" || payload.EventType == "" {
 		return
@@ -653,7 +649,6 @@ func (s *AlertService) EmitAlert(ctx context.Context, tenantID string, payload n
 			s.emitAlertSync(ectx, tenantID, payload)
 		}()
 	default:
-		// Roll back dedup reservation so a dropped alert under saturation does not suppress subsequent alerts for 5 minutes.
 		s.dedupMu.Lock()
 		delete(s.dedup, dedupKey)
 		s.dedupMu.Unlock()
@@ -706,7 +701,6 @@ func (s *AlertService) emitAlertSync(ctx context.Context, tenantID string, paylo
 				if s.logger != nil {
 					s.logger.WarnContext(ctx, "enqueue alert delivery failed", "tenant_id", tenantID, "channel_id", ch.ID, "error", err)
 				}
-				// Mark delivery failed so rows never stay stuck in "pending" forever.
 				_ = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
 					return q.UpdateAlertDeliveryResult(ctx, sqlc.UpdateAlertDeliveryResultParams{
 						TenantID:     tenantID,
@@ -728,7 +722,6 @@ func (s *AlertService) emitAlertSync(ctx context.Context, tenantID string, paylo
 	}
 }
 
-// DeliverAlertJob is invoked by the River alertDeliverWorker.
 func (s *AlertService) DeliverAlertJob(
 	ctx context.Context,
 	tenantID, channelID, deliveryID, eventType, severity, title, summary, metadataJSON string,
@@ -759,7 +752,7 @@ func (s *AlertService) DeliverAlertJob(
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // channel deleted; drop job cleanly
+		return nil
 	}
 	if err != nil {
 		if decryptErr {
@@ -777,7 +770,6 @@ func (s *AlertService) DeliverAlertJob(
 		}
 		return err
 	}
-	// Stop retrying if the channel was disabled or unsubscribed from this event after the job was enqueued.
 	if !ch.Enabled || (eventType != domain.AlertEventTest && len(ch.Events) > 0 && !slices.Contains(ch.Events, eventType)) {
 		errClass := "channel_disabled"
 		if ch.Enabled {

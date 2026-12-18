@@ -13,7 +13,6 @@ import (
 
 func TestApplyCapabilitiesMCP(t *testing.T) {
 	home := t.TempDir()
-	// Pre-populate a user-defined MCP server to verify merge & ManagedOnly pruning.
 	cfgPath := filepath.Join(home, MCPConfig)
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
 		t.Fatal(err)
@@ -79,7 +78,6 @@ func TestApplyCapabilitiesMCP(t *testing.T) {
 		t.Fatalf("unexpected remote sse entry: %#v", doc.MCPServers["remote-sse"])
 	}
 
-	// ManagedOnly prunes unmanaged user-custom entry.
 	plan.ManagedOnly = true
 	if err := ApplyCapabilities(context.Background(), env, plan); err != nil {
 		t.Fatalf("ApplyCapabilities managed_only: %v", err)
@@ -99,7 +97,6 @@ func TestApplyCapabilitiesMCP(t *testing.T) {
 
 func TestApplyCapabilitiesInstructionsPathAndLegacyCleanup(t *testing.T) {
 	home := t.TempDir()
-	// Pre-populate legacy ~/.gemini/GEMINI.md with both member text and an old OpenGent managed block.
 	legacyPath := filepath.Join(home, legacyInstrFile)
 	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o750); err != nil {
 		t.Fatal(err)

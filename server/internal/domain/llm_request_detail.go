@@ -7,7 +7,6 @@ const (
 	LLMClientGemini    = "gemini"
 )
 
-// 不读请求头与正文，仅按协议推断调用方应用。
 const (
 	LLMAppClaudeCode = "claude_code"
 	LLMAppCodex      = "codex"
@@ -41,7 +40,6 @@ func LLMRequestProtocol(clientProtocol, protocolPath string) string {
 	return LLMClientProtocolForPath(protocolPath)
 }
 
-// 协议未知时 openai 同时供 Codex 与 Qwen Code 使用，刻意返回空不猜测。
 func LLMRequestApp(protocol, providerType string) string {
 	switch protocol {
 	case LLMClientAnthropic:

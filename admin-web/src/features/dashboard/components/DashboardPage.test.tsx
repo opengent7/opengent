@@ -323,7 +323,6 @@ it("aggregates pending egress, provider requests, and image approvals in the pen
     "href",
     expect.stringContaining("/t/acme/config/custom-images?approval=pending"),
   );
-  // Alerts card remains clean ("一切正常") instead of duplicating egress requests.
   expect(await screen.findByText("一切正常")).toBeVisible();
 });
 

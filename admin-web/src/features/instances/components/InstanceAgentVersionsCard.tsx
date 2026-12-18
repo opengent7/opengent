@@ -59,7 +59,6 @@ export function InstanceAgentVersionsCard({
   const upgradableCount = agents.filter((a) => a.upgrade_available).length;
   const resolvedMap = instance.resolved_agent_versions ?? {};
 
-  // 仅当存在已保留版本、可升级版本或模式生效时展示，避免镜像模式下对无数据实例增加噪音。
   if (
     !query.isPending &&
     !query.isError &&

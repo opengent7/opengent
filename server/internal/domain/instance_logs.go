@@ -31,15 +31,12 @@ func (s InstanceLogSettings) JSON() []byte {
 
 const RedactedMarker = "[REDACTED]"
 
-// 匹配单词边界或 URL 编码字节（如 %3Dsk- 无 \b），作为第 1 分组保留。
 const tokenPrefix = `(\b|%[0-9A-Fa-f]{2})` //nolint:gosec // G101: a regular expression, not a credential
 
 func tok(pattern string) *regexp.Regexp { return regexp.MustCompile(tokenPrefix + `(` + pattern + `)`) }
 
 const secretAssignmentNames = `[A-Za-z0-9_.\-]*(?:password|passwd|passphrase|secret|secret[_\-]?access[_\-]?key|api[_\-]?key|access[_\-]?token|auth[_\-]?token|refresh[_\-]?token|private[_\-]?key)` //nolint:gosec // G101: key names of a regular expression, not a credential
 
-// 仅匹配有前缀/结构/键名的已知密钥（防误伤长 ID）；带分组模式仅替换第 2 分组，保留第 1/3 分组。
-// 保留完整正则表供含 Unicode 折叠字符（ſ/K）时的精确回退及测试基准校验。
 var logSecretPatterns = []secretPattern{
 	{re: tok(`sk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}`)},
 	{re: tok(`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}`)},
@@ -54,14 +51,11 @@ var logSecretPatterns = []secretPattern{
 	{re: regexp.MustCompile(tokenPrefix + `(npm_[A-Za-z0-9]{36})\b`)},
 	{re: regexp.MustCompile(`(_authToken\s*=\s*)([^\s"']+)`)},
 	{re: regexp.MustCompile(`(?i)(\b(?:bearer|basic)\s+)([A-Za-z0-9._~+/\-]{16,}=*)`), fold: true},
-	// 须排在 Bearer/Basic 之后，且跳过已替换为 [REDACTED] 的值。
 	{re: regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9\-]*\s+)?)([A-Za-z0-9._~+/\-]{16,}=*)`), fold: true},
 	{re: regexp.MustCompile(`(?i)((?:aws_?)?secret_?access_?key["']?\s*[:=]\s*["']?)([A-Za-z0-9/+=]{40})`), fold: true},
-	// 跳过 "[" 开头的值，避免重复匹配 [REDACTED]。
 	{re: regexp.MustCompile(`(?i)(\b` + secretAssignmentNames + `\s*=\s*["']?)([^\s"'&,;\[][^\s"'&,;]*)`), fold: true},
 	{re: regexp.MustCompile(`(?i)("` + secretAssignmentNames + `"\s*:\s*")((?:[^"\\\[]|\\.)(?:[^"\\]|\\.)*)`), fold: true},
 	{re: regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:)([^/\s@]+)(@)`)},
-	// 同行替换至结束行，无结束行则替至行尾并由 RedactLines 跨行接续。
 	{re: pemPrivateKey},
 }
 
@@ -72,28 +66,25 @@ type secretPattern struct {
 
 var pemPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 
-// 凭据代换占位符非真实密钥，刻意跳过脱敏以便排障。
 const placeholderPrefix = "og-ph-"
 
-// 字节分类位掩码，避免每字节多次范围比较。
 const (
-	clsWord       uint16 = 1 << iota // [A-Za-z0-9_]
-	clsAlnum                         // [A-Za-z0-9]
-	clsAlpha                         // [A-Za-z]
-	clsUpperAlnum                    // [0-9A-Z]
-	clsHex                           // [0-9A-Fa-f]
-	clsSpace                         // [ \t\n\f\r]
-	clsTokenDash                     // [A-Za-z0-9_\-]
-	clsXoxVal                        // [A-Za-z0-9\-]
-	clsBearerVal                     // [A-Za-z0-9._~+/\-]
-	clsAWSSecret                     // [A-Za-z0-9/+=]
-	clsName                          // [A-Za-z0-9_.\-]
-	clsURLScheme                     // [A-Za-z0-9+.\-]
-	clsAssignStop                    // [\s"'&,;]
-	clsPEMLabel                      // [A-Z0-9 ]
+	clsWord uint16 = 1 << iota
+	clsAlnum
+	clsAlpha
+	clsUpperAlnum
+	clsHex
+	clsSpace
+	clsTokenDash
+	clsXoxVal
+	clsBearerVal
+	clsAWSSecret
+	clsName
+	clsURLScheme
+	clsAssignStop
+	clsPEMLabel
 )
 
-// 单遍触发字节分类，仅 12 个字节非零（1..11）。
 const (
 	trigDash uint8 = iota + 1
 	trigUnderscore
@@ -206,7 +197,6 @@ func isOgSingle(c byte) bool {
 	return c == 't' || c == 'r' || c == 'i' || c == 'n' || c == 's' || c == 'v'
 }
 
-// equalFoldASCII compares s against an all-lowercase ASCII literal of equal length.
 func equalFoldASCII(s, lower string) bool {
 	if len(s) != len(lower) {
 		return false
@@ -223,8 +213,6 @@ func equalFoldASCII(s, lower string) bool {
 	return true
 }
 
-// hasTokenPrefix checks (\b|%[0-9A-Fa-f]{2}) immediately before token start pos (with match start >= minPos).
-// All token patterns begin with an ASCII word byte.
 func hasTokenPrefix(line string, pos, minPos int) bool {
 	if pos < minPos {
 		return false
@@ -235,8 +223,6 @@ func hasTokenPrefix(line string, pos, minPos int) bool {
 	return pos >= minPos+3 && line[pos-3] == '%' && isHexByte(line[pos-2]) && isHexByte(line[pos-1])
 }
 
-// hasWordBoundaryPrefix checks whether \b[A-Za-z0-9_.\-]* can precede sufStart without crossing before minPos.
-// line[sufStart] is guaranteed to be an ASCII word byte.
 func hasWordBoundaryPrefix(line string, minPos, sufStart int) bool {
 	k := sufStart
 	for k > minPos && isWordByte(line[k-1]) {
@@ -245,7 +231,6 @@ func hasWordBoundaryPrefix(line string, minPos, sufStart int) bool {
 	return k == 0 || !isWordByte(line[k-1])
 }
 
-// matchSecretKeySuffix matches any suffix in secretAssignmentNames ending at j with start >= minPos.
 func matchSecretKeySuffix(line string, minPos, j int) (int, bool) {
 	if j <= minPos {
 		return 0, false
@@ -310,7 +295,6 @@ func matchSecretKeySuffix(line string, minPos, j int) (int, bool) {
 	return 0, false
 }
 
-// matchAWSSecretKey matches secret_?access_?key ending at j with start >= minPos.
 func matchAWSSecretKey(line string, minPos, j int) bool {
 	if j-3 < minPos || !equalFoldASCII(line[j-3:j], "key") {
 		return false
@@ -329,8 +313,6 @@ func matchAWSSecretKey(line string, minPos, j int) bool {
 	return k-6 >= minPos && equalFoldASCII(line[k-6:k], "secret")
 }
 
-// scanTriggers scans line in a single pass with zero allocations and returns a bitmask
-// of candidate patterns (bits 0..18) plus whether line contains ſ (U+017F) or K (U+212A).
 func scanTriggers(line string) (mask uint32, foldRune bool) {
 	n := len(line)
 	i := 0
@@ -531,12 +513,10 @@ func checkTriggerAt(line string, i int, t uint8, mask uint32, foldRune bool) (ui
 	return mask, foldRune
 }
 
-// appendRedaction appends line[last:from] + RedactedMarker into b, sizing b cleanly on first write.
 func appendRedaction(b *strings.Builder, line string, last, from, end int) {
 	if b.Cap() == 0 {
 		est := len(line) - (end - from) + len(RedactedMarker)
 		if end < len(line) {
-			// Leave modest headroom when matches expand short values (e.g. x -> [REDACTED]).
 			est += max(32, len(line)/2)
 		}
 		b.Grow(est)
@@ -553,7 +533,6 @@ func finishRedaction(b *strings.Builder, line string, last int) string {
 	return b.String()
 }
 
-// Pat 0: sk-[A-Za-z0-9][A-Za-z0-9_\-]{19,}
 func redactPat0(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -583,7 +562,6 @@ func redactPat0(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 1: gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}
 func redactPat1(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -623,7 +601,6 @@ func redactPat1(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 2: glpat-[A-Za-z0-9_\-]{20,}
 func redactPat2(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -653,7 +630,6 @@ func redactPat2(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 3: ((?:AKIA|ASIA)[0-9A-Z]{16})\b
 func redactPat3(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -687,7 +663,6 @@ func redactPat3(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 4: AIza[0-9A-Za-z_\-]{35}
 func redactPat4(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -721,7 +696,6 @@ func redactPat4(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 5: xox[abposr]-[A-Za-z0-9\-]{10,}
 func redactPat5(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -751,7 +725,6 @@ func redactPat5(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 6: hf_[A-Za-z0-9]{30,}
 func redactPat6(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -781,7 +754,6 @@ func redactPat6(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 7: eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}
 func redactPat7(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -823,7 +795,6 @@ func redactPat7(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 8: ogvk\.[A-Za-z0-9_]+\.[A-Za-z0-9_\-]{20,}
 func redactPat8(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -859,7 +830,6 @@ func redactPat8(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 9: og(?:t|r|i|n|s|sa|v)_[A-Za-z0-9_\-]{20,}
 func redactPat9(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -894,7 +864,6 @@ func redactPat9(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 10: (npm_[A-Za-z0-9]{36})\b
 func redactPat10(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos := 0, 0, 0
@@ -928,7 +897,6 @@ func redactPat10(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 11: (_authToken\s*=\s*)([^\s"']+)
 func redactPat11(line string, count *int) string {
 	var b strings.Builder
 	last, pos := 0, 0
@@ -966,7 +934,6 @@ func redactPat11(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 12: (?i)(\b(?:bearer|basic)\s+)([A-Za-z0-9._~+/\-]{16,}=*)
 func redactPat12(line string, count *int) string {
 	var b strings.Builder
 	last, n := 0, len(line)
@@ -1025,7 +992,6 @@ func scanBearerVal(line string, v int) (int, bool) {
 	return end, true
 }
 
-// Pat 13: (?i)(\bauthorization["']?\s*[:=]\s*["']?(?:[A-Za-z][A-Za-z0-9\-]*\s+)?)([A-Za-z0-9._~+/\-]{16,}=*)
 func redactPat13(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, n := 0, 0, len(line)
@@ -1055,7 +1021,6 @@ func redactPat13(line string, count *int) string {
 			v0++
 		}
 		v, end, matched := 0, 0, false
-		// Greedy optional scheme: try with [A-Za-z][A-Za-z0-9\-]*\s+ first.
 		if v0 < n && isAlphaByte(line[v0]) {
 			q := v0 + 1
 			for q < n && isXoxValByte(line[q]) {
@@ -1091,7 +1056,6 @@ func redactPat13(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 14: (?i)((?:aws_?)?secret_?access_?key["']?\s*[:=]\s*["']?)([A-Za-z0-9/+=]{40})
 func redactPat14(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, n := 0, 0, len(line)
@@ -1142,7 +1106,6 @@ func redactPat14(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 15: (?i)(\b` + secretAssignmentNames + `\s*=\s*["']?)([^\s"'&,;\[][^\s"'&,;]*)
 func redactPat15(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos, n := 0, 0, 0, len(line)
@@ -1184,7 +1147,6 @@ func redactPat15(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 16: (?i)("` + secretAssignmentNames + `"\s*:\s*")((?:[^"\\\[]|\\.)(?:[^"\\]|\\.)*)
 func redactPat16(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos, n := 0, 0, 0, len(line)
@@ -1270,7 +1232,6 @@ func redactPat16(line string, count *int) string {
 	return finishRedaction(&b, line, last)
 }
 
-// Pat 17: (\b[A-Za-z][A-Za-z0-9+.\-]*://[^/\s:@]+:)([^/\s@]+)(@)
 func redactPat17(line string, count *int) string {
 	var b strings.Builder
 	last, minPos, pos, n := 0, 0, 0, len(line)
@@ -1280,7 +1241,6 @@ func redactPat17(line string, count *int) string {
 			break
 		}
 		at := pos + idx
-		// Walk backward across user:pass (no /, \s, @).
 		k := at
 		for k > minPos && line[k-1] != '/' && line[k-1] != '@' && !isSpaceByte(line[k-1]) {
 			k--
@@ -1353,7 +1313,6 @@ func findPEMEnd(line string, from int) int {
 	return -1
 }
 
-// Pat 18: (?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)
 func redactPat18(line string, count *int) string {
 	var b strings.Builder
 	last, pos := 0, 0

@@ -59,7 +59,6 @@ func PlatformScope() Scope { return Scope{prefix: "platform/"} }
 
 var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-// 每段仅允许字母数字及 ._-（不以符号开头），阻断 ..、空段与绝对路径穿越。
 func (s Scope) Key(segments ...string) (string, error) {
 	if s.prefix == "" {
 		return "", fmt.Errorf("%w: empty scope", ErrInvalidKey)
@@ -161,7 +160,6 @@ func (s *Store) EnsureBucket(ctx context.Context) error {
 	return nil
 }
 
-// size 未知传 -1，走流式分片上传。
 func (s *Store) Put(ctx context.Context, scope Scope, key string, r io.Reader, size int64, contentType string) (ObjectInfo, error) {
 	if err := scope.check(key); err != nil {
 		return ObjectInfo{}, err
@@ -196,7 +194,6 @@ func (s *Store) Stat(ctx context.Context, scope Scope, key string) (ObjectInfo, 
 	return ObjectInfo{Key: key, Size: st.Size, ETag: st.ETag, ContentType: st.ContentType, LastModified: st.LastModified}, nil
 }
 
-// 幂等：对象不存在时不报错。
 func (s *Store) Delete(ctx context.Context, scope Scope, key string) error {
 	if err := scope.check(key); err != nil {
 		return err
@@ -236,7 +233,6 @@ func (s *Store) List(ctx context.Context, scope Scope, prefix string) ([]ObjectI
 	return out, nil
 }
 
-// 返回含签名的 URL，严禁写入日志。
 func (s *Store) PresignPut(ctx context.Context, scope Scope, key string) (*url.URL, error) {
 	return s.PresignPutFor(ctx, scope, key, s.ttl)
 }

@@ -29,19 +29,16 @@ func TestBuildMarketplaceMCPValuesSecurityAndDefaults(t *testing.T) {
 		{Name: "EMPTY_OPT", Required: false, Secret: false},
 	}
 
-	// Secret param passed as literal value must be rejected.
 	if _, err := buildMarketplaceMCPValues(specs, []MarketplaceBindingInput{
 		{Name: "Authorization", Value: "plaintext-token"},
 	}, true); err == nil {
 		t.Fatal("expected literal value for secret param to be rejected")
 	}
 
-	// Missing required secret_id must be rejected.
 	if _, err := buildMarketplaceMCPValues(specs, nil, true); err == nil {
 		t.Fatal("expected missing required secret param to be rejected")
 	}
 
-	// Valid binding: secret_id carries prefix, optional empty omitted, non-secret default applied without prefix.
 	vals, err := buildMarketplaceMCPValues(specs, []MarketplaceBindingInput{
 		{Name: "Authorization", SecretID: "sec_01abc"},
 	}, true)

@@ -32,7 +32,6 @@ var (
 	aiGVR  = schema.GroupVersionResource{Group: "opengent.io", Version: "v1alpha1", Resource: "agentinstances"}
 )
 
-// 需设置 OPENGENT_TEST_KUBECONTEXT 在真实集群运行。
 func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 	cfg := testClusterConfig(t)
 	kube := kubernetes.NewForConfigOrDie(cfg)
@@ -145,7 +144,6 @@ func TestRenderedResourcesOnARealAPIServer(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create ephemeral AgentInstance: %v", err)
 		}
-		// 服务端 CRD CEL transition rule 必须拒绝将 spec.ephemeral 从 true 改为 false。
 		flipped := created.DeepCopy()
 		if err := unstructured.SetNestedField(flipped.Object, false, "spec", "ephemeral"); err != nil {
 			t.Fatal(err)
@@ -188,7 +186,6 @@ func testClusterConfig(t *testing.T) *rest.Config {
 	if err := yaml.Unmarshal(raw, &crd.Object); err != nil {
 		t.Fatal(err)
 	}
-	// 上一个测试删除的 CRD 可能仍在删除中：等它消失后重新安装。
 	deadline := time.Now().Add(time.Minute)
 	for {
 		cur, err := dyn.Resource(crdGVR).Get(ctx, crd.GetName(), metav1.GetOptions{})

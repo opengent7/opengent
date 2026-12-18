@@ -107,13 +107,10 @@ func TestProductionServerAndGatewayD144Wiring(t *testing.T) {
 	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Lifecycle.IdleCheckInterval = time.Hour })
 	ctx := context.Background()
 
-	// 1. Assert BuildServer wires BOTH EphemeralLeaseSweeper and ScriptedGateBRunner.
 	require.NotNil(t, lp.built.EphemeralSweeper)
 	require.True(t, lp.built.Lifecycle.Controller.HasEphemeralLeaseSweeper())
 	require.True(t, lp.built.RuntimeVerifications.HasGateBRunner())
 
-	// 2. Assert RuntimeVerificationGate on a legacy/fake node without /v1/run-verify reports
-	//    honest coverage.selfcheck=passed, coverage.gate_b=blocked (never fake pass) and purges the lease cleanly.
 	_, _, _ = lp.setupFakeNode(t)
 	owner := mustUserID(t, lp.c, lp.w.memberA)
 	original, err := db.Queries().GetPlatformSettings(ctx)
@@ -157,7 +154,6 @@ func TestProductionServerAndGatewayD144Wiring(t *testing.T) {
 	require.Equal(t, domain.GateCoveragePassed, rep.Coverage.SelfCheck)
 	require.Equal(t, domain.GateCoverageBlocked, rep.Coverage.GateB)
 
-	// Ephemeral lease must transition to purged with purge_verified_at after OpPurge completes.
 	eventually(t, "rv ephemeral lease purged", func() bool {
 		var lease sqlc.EphemeralInstanceLease
 		qerr := db.WithTenant(ctx, ver.TenantID, "", func(q *sqlc.Queries) error {
@@ -170,9 +166,6 @@ func TestProductionServerAndGatewayD144Wiring(t *testing.T) {
 		return qerr == nil && lease.State == domain.EphemeralLeasePurged && lease.PurgeVerifiedAt.Valid
 	})
 
-	// 3. End-to-end REAL gatewayapp.NewCredentialProxy + PGSessionStore + DefaultGateBFixtures
-	//    + DBEphemeralLeaseResolver + ScriptedGateBRunner + RuntimeAgentGateBDriver + NewPGGateBBodyCounter
-	//    across a simulated Gateway process restart!
 	fullRTID := uniqueSlug("rtv")
 	fullVerID := uniqueSlug("ver")
 	fullInstID := uniqueSlug("ins")
@@ -228,7 +221,6 @@ func TestProductionServerAndGatewayD144Wiring(t *testing.T) {
 	}
 
 	gwReplay, leaseResolver := newProductionGatewayProxy()
-	// Before Gate B pins a session, DBEphemeralLeaseResolver returns empty FixtureDigest -> fail-closed 502.
 	preBinding, err := leaseResolver.ResolveEphemeralLease(ctx, lp.w.tenantA, fullInstID)
 	require.NoError(t, err)
 	require.NotNil(t, preBinding)
@@ -247,8 +239,6 @@ func TestProductionServerAndGatewayD144Wiring(t *testing.T) {
 	require.Error(t, preErr)
 	require.Equal(t, http.StatusBadGateway, preW.Code)
 
-	// Drive full Gate B using RuntimeAgentGateBDriver, restarting the production Gateway proxy
-	// mid-run between CLI 1 and CLI 2 to prove PGSessionStore counter durability across restarts.
 	streamCalls := 0
 	client := &stubGateBClient{
 		onStep: func(sctx context.Context, cli, step string) error {
@@ -385,7 +375,6 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 		return l, i
 	}
 
-	// Case A: Unplaced expired ephemeral instance purges immediately with positive absence.
 	unplacedID := seedExpiredLease("eph-unplaced-"+uniqueSlug("u"), "", "", "")
 	require.NoError(t, lp.built.EphemeralSweeper.Sweep(ctx, time.Now().UTC()))
 	lA, iA := loadLease(unplacedID)
@@ -394,7 +383,6 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 	require.Equal(t, string(domain.StatePurged), iA.State)
 	require.Equal(t, 1, auditCount(t, "purgeEphemeralInstance", unplacedID, "success"))
 
-	// Case B: Node-placed expired ephemeral instance requires positive node absence confirmation (actual_state='missing').
 	placedID := seedExpiredLease("eph-node-"+uniqueSlug("n"), targetID, nodeID, "running")
 	_ = lp.built.EphemeralSweeper.Sweep(ctx, time.Now().UTC())
 	lB1, _ := loadLease(placedID)
@@ -412,7 +400,6 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 	require.True(t, lB2.PurgeVerifiedAt.Valid)
 	require.Equal(t, string(domain.StatePurged), iB2.State)
 
-	// Case C: Sandbox driver without EphemeralAbsenceVerifier fails closed -> cleanup_required (never fake purge).
 	plainDrv := &unverifiableSandboxDriver{}
 	origE2B := lp.built.Lifecycle.Sandboxes.Drivers["e2b"]
 	origOpenSandbox := lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"]
@@ -433,8 +420,6 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 	require.Equal(t, int32(5), plainDrv.deletes.Load())
 	require.Equal(t, 1, auditCount(t, "ephemeralCleanupRequired", plainInstID, "success"))
 
-	// Case D: Sandbox driver with EphemeralAbsenceVerifier (like OpenSandbox) deletes synchronously
-	// and positively confirms absence in a single sweep pass -> purged!
 	verDrv := &verifiableSandboxDriver{}
 	lp.built.Lifecycle.Sandboxes.Drivers["opensandbox"] = verDrv
 	verTargetID := seedSandboxTarget("opensandbox")

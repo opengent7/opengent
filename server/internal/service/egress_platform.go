@@ -27,12 +27,10 @@ import (
 )
 
 const (
-	// 收紧类变更超时后回退最小策略，仍失败则停止实例（fail-closed）。
 	PlatformEgressTightenDeadline = 60 * time.Second
 	PlatformEgressRetryInterval   = 10 * time.Second
 	platformEgressCallTimeout     = 20 * time.Second
-	// 跨副本按实例同步租约须显著长于单次远端调用超时（20s），在不长占数据库连接的前提下保证同实例全局互斥。
-	platformEgressLeaseTTL = platformEgressCallTimeout + 15*time.Second
+	platformEgressLeaseTTL        = platformEgressCallTimeout + 15*time.Second
 )
 
 const (
@@ -67,7 +65,6 @@ func (a PlatformAddrs) List() []string {
 	return out
 }
 
-// 不含平台隐式端点：平台地址由翻译单独放行，对象存储经实例隧道访问。
 func (s *EgressService) instanceEgressRules(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, now time.Time) ([]egress.Rule, error) {
 	projects := []string{}
 	if projectID != "" {
@@ -137,7 +134,6 @@ func (s *EgressService) platformAddrList(entry string) ([]string, error) {
 	return a.List(), nil
 }
 
-// 切回 tunnel 且曾下发过原生策略时返回最小策略，收回已放宽规则。
 func (s *EgressService) PlatformEgressFor(ctx context.Context, inst provider.Instance, t sandbox.Target, spec provider.EgressSpec, addrs []string) (*provider.NativeEgress, error) {
 	var out *provider.NativeEgress
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -362,14 +358,10 @@ loop:
 	return retry.Load(), nil
 }
 
-// 调和状态机：通过按实例数据库租约实现跨副本全局串行（且远端 20s 调用期间不长占数据库连接）；
-// 摘要未变且无未决失败记录时跳过下发；已暂停沙箱留待恢复时 Ensure 下发；放宽失败等下轮重试。
-// 收紧失败 60s 内每 10s 重试，超时回退最小策略（告警+审计+通知），最小策略也失败则停止实例。
 func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPlatformEgressInstancesRow, now time.Time, force bool) (bool, error) {
 	muAny, _ := s.platformSyncLocks.LoadOrStore(r.ID, &sync.Mutex{})
 	mu := muAny.(*sync.Mutex)
 	if !mu.TryLock() {
-		// 本副本已有协程正在推送同一实例：立即交还 worker 槽位并延后复核，避免阻塞队列。
 		return true, nil
 	}
 	defer mu.Unlock()
@@ -404,7 +396,6 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 		return false, err
 	}
 	if !acquired {
-		// 另一副本正持有该实例的同步租约：立即交还 worker 槽位并短延后复核，杜绝跨副本 A/B 交错下发。
 		return true, nil
 	}
 	defer func() {
@@ -492,13 +483,10 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 			if terr == nil {
 				desired = pol
 			} else {
-				// 整个策略不能下发（例如超过平台上限）：按收紧处理，下发最小策略。
 				translateErr = terr
 			}
 		}
 		digest := desired.Digest()
-		// 仅当非漂移强制重试、数据库无未决失败记录（pendingDigest == ""）且已生效摘要与目标一致时才跳过远端下发；
-		// 若存在 pendingDigest（上次下发超时/失败/崩溃、远端状态不确定）或漂移后强制重试，须重新下发 desired 确认远端收敛。
 		if !forceApply && haveState && state.AppliedDigest == digest && pendingDigest == "" {
 			if r.EgressMode != domain.SandboxEgressModePlatform && desired.Minimal {
 				return false, s.withTenant(ctx, r.TenantID, func(q *sqlc.Queries) error {
@@ -509,12 +497,9 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 			return false, nil
 		}
 		if !haveState {
-			// 尚无已生效记录的实例是以 tunnel 方式创建的沙箱：当前只放行平台地址。
 			applied = domain.MinimalPlatformEgress(addrs, spec)
 		}
-		// 若为漂移后重推或存在未决失败记录，远端状态不确定（可能已生效更宽松策略），按收紧 fail-closed 处理以确保超时触发回退/停机。
 		tightening := forceApply || translateErr != nil || pendingDigest != "" || desired.Tightens(applied)
-		// 远端推送前先续期、递增围栏版本并写入在途 pending_digest；若租约已失活则不发远端调用。
 		ln := leaseNowFn()
 		var marked bool
 		if err := s.withTenant(ctx, r.TenantID, func(q *sqlc.Queries) error {
@@ -543,8 +528,6 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 				s.logger.WarnContext(ctx, "platform egress policy cannot be applied; only platform addresses are allowed",
 					"instance_id", inst.ID, "error", translateErr)
 			}
-			// 远端推送已生效：使用独立有界 context 提交围栏结果，避免调用方取消导致跳过落库与失效标记；
-			// 若提交失败或期间发生迟到写入令 lease_version 递增，必须执行无取消失效 UPSERT 并向上传播错误触发重试。
 			var appliedOK bool
 			commitCtx, commitCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			recErr := s.withTenant(commitCtx, r.TenantID, func(q *sqlc.Queries) error {
@@ -614,7 +597,6 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 			return true, errors.Join(failErr, invErr)
 		}
 		if failRecorded == 0 {
-			// 失败调用期间租约已失活：远端可能已收到本次超时请求，递增围栏版本并置未决，绝不继续执行回退或停机。
 			if invErr := s.invalidateOnLeaseLoss(ctx, inst, digest, leaseNowFn(), "platform egress sync lease lost during failed apply"); invErr != nil {
 				return true, invErr
 			}
@@ -640,7 +622,6 @@ func (s *EgressService) syncPlatformInstance(ctx context.Context, r sqlc.ListPla
 			return false, err
 		}
 		minimal := domain.MinimalPlatformEgress(addrs, spec)
-		// 回退最小策略调用前必须重新续租并递增围栏版本，避免首调 20s + 回退 19s 累计超过 35s 租约后与新副本冲突。
 		fln := leaseNowFn()
 		var fallbackMarked bool
 		if err := s.withTenant(ctx, r.TenantID, func(q *sqlc.Queries) error {
@@ -745,7 +726,6 @@ func (s *EgressService) stopUnenforcedFenced(ctx context.Context, inst provider.
 		if err != nil {
 			return err
 		}
-		// 在停机事务内同时核验租约归属、围栏版本与未过期，防止失活副本误停已被新副本收敛的实例。
 		leaseNow := s.clock.Now()
 		if leaseNow.Before(now) {
 			leaseNow = now

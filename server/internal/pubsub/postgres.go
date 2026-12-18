@@ -12,7 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// 写满时直接关闭慢订阅者，防止拖慢广播。
 const subscriberBuffer = 256
 
 type Postgres struct {
@@ -37,14 +36,12 @@ func NewPostgres(pool *pgxpool.Pool, logger *slog.Logger) *Postgres {
 }
 
 func (p *Postgres) Close() {
-	// 与 Subscribe 的检查和 wg.Add 串行化，避免 Wait 在首次监听注册前返回。
 	p.mu.Lock()
 	p.cancel()
 	p.mu.Unlock()
 	p.wg.Wait()
 }
 
-// channel 须为合法 PG 标识符常量；返回前等待 LISTEN 生效，避免订阅后读积压期间漏掉中间事件。
 func (p *Postgres) Subscribe(ctx context.Context, channel string) (<-chan []byte, error) {
 	if !validChannel(channel) {
 		return nil, fmt.Errorf("invalid channel name %q", channel)
@@ -139,7 +136,6 @@ func (p *Postgres) listen(channel string) {
 	p.dropAll(channel)
 }
 
-// 关闭断线前已返回的订阅者促其重连续传；仍在等 LISTEN 生效的订阅者尚未读积压，保留继续等待。
 func (p *Postgres) listenerDown(channel string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -160,7 +156,7 @@ func (p *Postgres) listenOnce(channel string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("acquire listener connection: %w", err)
 	}
-	conn := pc.Hijack() // 只用于 LISTEN，结束时直接关闭不归还池
+	conn := pc.Hijack()
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

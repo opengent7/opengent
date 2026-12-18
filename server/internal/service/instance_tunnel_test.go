@@ -28,7 +28,7 @@ type fakeInstanceTunnelDB struct {
 	mu           sync.Mutex
 	tokens       map[string]*sqlc.InstanceTunnelToken
 	instances    map[string]*sqlc.GetInstanceTunnelIdentityRow
-	ops          map[string][]sqlc.Operation // key: tenantID + "/" + instanceID
+	ops          map[string][]sqlc.Operation
 	opQueryCount int
 	opQueried    chan struct{}
 }

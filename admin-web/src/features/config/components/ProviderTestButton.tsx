@@ -13,7 +13,6 @@ type Provider = components["schemas"]["ModelProvider"];
 
 type ProviderTestButtonProps = { tenant: string; provider: Provider; invalidate?: QueryKey[] };
 
-/** 失败的连通性测试也返回 200（仅含分类与耗时），分类文案与模型网关连接测试共用。 */
 export function ProviderTestButton({ tenant, provider, invalidate }: ProviderTestButtonProps) {
   const { t } = useTranslation(["config", "modelGateway"]);
   const test = useApiMutation({

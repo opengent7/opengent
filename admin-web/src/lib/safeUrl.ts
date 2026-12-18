@@ -1,7 +1,3 @@
-/**
- * Validates that an untrusted third-party URL uses strict https: with no embedded credentials.
- * Returns the normalized URL string or null when rejected.
- */
 export function safeHttpsUrl(raw?: string | null): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();

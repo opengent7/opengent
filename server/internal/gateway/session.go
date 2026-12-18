@@ -59,7 +59,6 @@ func (c cookieCodec) mac(payload string) []byte {
 	return h.Sum(nil)
 }
 
-// 独立派生 og_gw 签名密钥，与 Access Token 密钥用途隔离。
 func DeriveCookieKey(seed []byte) []byte {
 	h := hmac.New(sha256.New, seed)
 	_, _ = h.Write([]byte("opengent/gateway/og_gw/v1"))

@@ -421,13 +421,11 @@ func TestQuotasImageFields(t *testing.T) {
 }
 
 func TestCustomImageSpecV2Providers(t *testing.T) {
-	// v1 rejects providers field.
 	v1Bad := CustomImageSpec{Version: 1, Providers: &[]string{"codex"}}
 	if vs := v1Bad.Validate(); len(vs) == 0 || vs[0].Field != "providers" {
 		t.Fatalf("v1 with providers: want providers violation, got %+v", vs)
 	}
 
-	// v2 with empty providers [] means 0-provider base; distinct from nil (full).
 	emptyProviders := []string{}
 	v2Base := CustomImageSpec{Version: 2, Providers: &emptyProviders}
 	if vs := v2Base.Validate(); len(vs) != 0 {
@@ -444,7 +442,6 @@ func TestCustomImageSpecV2Providers(t *testing.T) {
 		t.Fatal("v2 empty providers [] must hash differently from omitted providers")
 	}
 
-	// v2 with unordered providers normalizes deterministically and renders FROM base.
 	p1 := []string{"codex", "claude-code"}
 	p2 := []string{"claude-code", "codex"}
 	s1 := CustomImageSpec{Version: 2, Providers: &p1}
@@ -464,7 +461,6 @@ func TestCustomImageSpecV2Providers(t *testing.T) {
 		t.Fatalf("unexpected v2 dockerfile:\n%s", rendered.Dockerfile)
 	}
 
-	// Rejects unknown or duplicate providers.
 	bad := []string{"codex", "unknown", "codex"}
 	if vs := (CustomImageSpec{Version: 2, Providers: &bad}).Validate(); len(vs) != 2 {
 		t.Fatalf("bad providers violations = %+v, want 2", vs)

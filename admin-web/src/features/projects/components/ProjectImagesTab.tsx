@@ -138,7 +138,6 @@ function DefaultImageForm({
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
   const save = useApiMutation({
-    // 只提交改动的字段：配置的默认镜像已不可选时，只改"成员可选"不会因为原默认镜像被拒绝。
     mutationFn: () =>
       api.projects.update({
         headers: { "X-OpenGent-Tenant": tenant },

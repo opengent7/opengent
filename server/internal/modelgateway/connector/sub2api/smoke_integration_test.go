@@ -25,8 +25,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// 真实 Sub2API 0.2.16 冒烟（默认跳过）：需先完成管理员合规确认（否则 /api/v1/admin/* 返 423），设
-// OPENGENT_SUB2API_SMOKE_URL / _ADMIN_EMAIL / _ADMIN_PASSWORD，运行 go test -tags=integration -run RealSub2API。
 func TestRealSub2APISmoke(t *testing.T) {
 	raw := os.Getenv("OPENGENT_SUB2API_SMOKE_URL")
 	if raw == "" {
@@ -144,7 +142,6 @@ func smokeSetupFull(ctx context.Context, t *testing.T, base, upstreamURL, upstre
 		"email": os.Getenv("OPENGENT_SUB2API_SMOKE_ADMIN_EMAIL"), "password": os.Getenv("OPENGENT_SUB2API_SMOKE_ADMIN_PASSWORD"),
 	})
 	token, _ = login["access_token"].(string)
-	// 推理 Key 扣管理员余额（0 余额返 403），须先充值测试额度。
 	user, _ := login["user"].(map[string]any)
 	api(http.MethodPost, fmt.Sprintf("/api/v1/admin/users/%v/balance", user["id"]), map[string]any{
 		"balance": 100, "operation": "add", "notes": "opengent smoke",

@@ -28,7 +28,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 		digest     = "sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	)
 
-	// 1. Default platform delegation is off -> tenant approval must be rejected (409 INVALID_STATE).
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_provider_plugins": true,
 	}, bearer(w.super)), http.StatusOK, "")
@@ -40,7 +39,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 		},
 	}, bearer(w.adminA), hA), http.StatusConflict, "INVALID_STATE")
 
-	// 2. Enable platform delegation switch -> invalid approvals (unpinned, tos_ack=false, bad digest) rejected 400.
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_provider_plugins":                    true,
 		"allow_tenant_subscription_plugin_approval": true,
@@ -59,7 +57,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 		}, bearer(w.adminA), hA), http.StatusBadRequest, "INVALID_ARGUMENT")
 	}
 
-	// 3. Valid pinned approval succeeds and stamps tos_ack_actor + approved_at.
 	okResp := c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":              "standard",
 		"model_gateway_provider_plugins": true,
@@ -78,7 +75,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 		t.Fatalf("expected actor=%s and approved_at stamped, got %v", adminID, first)
 	}
 
-	// Helper to seed an installed #31 plugin + bound magpie_plugin provider + oauth_subscription account + secret.
 	seedInstalled := func(suffix string) (pluginID, providerID, accountID, secretID string) {
 		t.Helper()
 		ctx := context.Background()
@@ -189,7 +185,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 		}
 	}
 
-	// 4. Tenant revokes approval -> same-tx disables plugin & provider and purges OAuth account + secret.
 	pl1, pr1, _, sec1 := seedInstalled("tenant-revoke")
 	expect(t, c.do(http.MethodPut, "/tenants/"+w.slugA+"/security-policy", map[string]any{
 		"min_sandbox_level":             "standard",
@@ -197,7 +192,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 	}, bearer(w.adminA), hA), http.StatusOK, "")
 	assertPurged("tenant-revoke", pl1, pr1, sec1)
 
-	// Re-approve, re-seed another instance (delete old plugin first so spec is unique), then platform turns off delegation.
 	if err := db.WithTenant(context.Background(), w.tenantA, adminID, func(q *sqlc.Queries) error {
 		_, err := q.DeleteTenantProviderPlugin(context.Background(), sqlc.DeleteTenantProviderPluginParams{TenantID: w.tenantA, ID: pl1})
 		return err
@@ -212,7 +206,6 @@ func TestSubscriptionPluginTwoLayerAdmissionAndRevocationPurge(t *testing.T) {
 	}, bearer(w.adminA), hA), http.StatusOK, "")
 	pl2, pr2, _, sec2 := seedInstalled("platform-revoke")
 
-	// 5. Platform turns off delegation switch -> same-tx platform-wide disable + OAuth purge.
 	expect(t, c.do(http.MethodPatch, "/platform/model-gateway-settings", map[string]any{
 		"allow_tenant_subscription_plugin_approval": false,
 	}, bearer(w.super)), http.StatusOK, "")

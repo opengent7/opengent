@@ -70,7 +70,6 @@ func FuzzForbiddenHostSpellings(f *testing.F) {
 	})
 }
 
-// 仅转换 ASCII a-z：strings.ToUpper 会把部分非 ASCII 字符折叠为 ASCII 字母。
 func asciiUpper(s string) string {
 	b := []byte(s)
 	for i, c := range b {

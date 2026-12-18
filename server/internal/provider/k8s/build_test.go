@@ -559,7 +559,6 @@ func buildScheme(t *testing.T) *runtime.Scheme {
 	return s
 }
 
-// fake client 不支持 NetworkPolicy 的 server-side apply，改为 Create。
 func fakeBuildClient(t *testing.T, objs ...client.Object) client.WithWatch {
 	t.Helper()
 	return fake.NewClientBuilder().WithScheme(buildScheme(t)).WithObjects(objs...).WithStatusSubresource(&v1alpha1.ImageBuild{}).

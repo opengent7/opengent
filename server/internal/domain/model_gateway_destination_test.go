@@ -58,7 +58,6 @@ func TestNativeProviderDestinationKeysAndAuthorization(t *testing.T) {
 		if !ok || len(oldKeys) != 2 {
 			t.Fatalf("oldKeys = (%v, %v), want 2 keys", oldKeys, ok)
 		}
-		// Removing one protocol narrows the destination set -> allowed.
 		narrowed, ok := NativeProviderDestinationKeys(SavedProviderURLSet{
 			UpstreamProvider: UpstreamOpenAICompatible,
 			ChatBaseURL:      "https://api.synthetic.new/openai/v1beta",
@@ -66,7 +65,6 @@ func TestNativeProviderDestinationKeysAndAuthorization(t *testing.T) {
 		if !ok || !AuthorizeCredentialDestinations(oldKeys, narrowed) {
 			t.Fatalf("narrowed same-prefix destination must be authorized: old=%v new=%v", oldKeys, narrowed)
 		}
-		// Moving to another path prefix on the same host -> rejected.
 		expanded, ok := NativeProviderDestinationKeys(SavedProviderURLSet{
 			UpstreamProvider: UpstreamOpenAICompatible,
 			ChatBaseURL:      "https://api.synthetic.new/attacker/v1",

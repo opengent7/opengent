@@ -162,7 +162,6 @@ func TestSandboxInstanceLifecycle(t *testing.T) {
 		t.Fatalf("running instances on the target: %v", got)
 	}
 
-	// 续期器跨租户列出实例，仅统计本测试租户以避免受共享库其他测试干扰。
 	var renewed []provider.Instance
 	renew := func(_ context.Context, inst provider.Instance) error {
 		if inst.TenantID == w.tenantA {

@@ -24,7 +24,6 @@ type QueryArgs<Op> = [Location<Op, "query">] extends [never]
   : object extends Location<Op, "query">
     ? { query?: Location<Op, "query"> }
     : { query: Location<Op, "query"> };
-// 请求头一律可选：租户头由客户端注入，Idempotency-Key 等按需传入。
 type HeaderArgs<Op> = [Location<Op, "header">] extends [never]
   ? { headers?: Record<string, string> }
   : { headers?: Partial<Location<Op, "header">> & Record<string, string> };
@@ -34,13 +33,11 @@ type BodyArgs<Op> = Op extends { requestBody: { content: { "application/json": i
     ? { body?: B }
     : object;
 
-/** 一次调用的参数：路径参数、查询参数、请求体、请求头与取消信号。 */
 export type CallArgs<Op> = PathArgs<Op> &
   QueryArgs<Op> &
   HeaderArgs<Op> &
   BodyArgs<Op> & { signal?: AbortSignal };
 
-/** 成功响应的 JSON 体；没有响应体（204）时为 undefined。 */
 export type CallResult<Op> =
   Op extends Record<string, unknown>
     ? [SuccessResponseJSON<Op>] extends [never]
@@ -50,7 +47,6 @@ export type CallResult<Op> =
 
 type RequiredKeys<T> = { [K in keyof T]-?: object extends Pick<T, K> ? never : K }[keyof T];
 
-/** 资源方法：参数全部可选时可以不传。 */
 export type ResourceMethod<D extends OperationDef> = [
   RequiredKeys<CallArgs<OperationOf<D>>>,
 ] extends [never]
@@ -59,7 +55,6 @@ export type ResourceMethod<D extends OperationDef> = [
 
 type Operations = typeof operations;
 
-/** 按 tag 分组的资源命名空间（client.instances.create 等）。 */
 export type Resources = {
   [NS in keyof Operations]: {
     [M in keyof Operations[NS]]: Operations[NS][M] extends OperationDef
@@ -68,7 +63,6 @@ export type Resources = {
   };
 };
 
-/** 某个接口的响应类型，例如 `ResultOf<"instances", "get">`。 */
 export type ResultOf<
   NS extends keyof Operations,
   M extends keyof Operations[NS],

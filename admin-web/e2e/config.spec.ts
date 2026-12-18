@@ -135,11 +135,9 @@ test.describe("configuration", () => {
     await expect(page.getByRole("row", { name: /10\.20\.0\.0\/16/ })).toBeVisible();
     expect(state.rules.at(-1)?.expires_at).toBe("2026-10-20T13:30:00.000Z");
 
-    // 内置预设已并入白名单规则页顶部的紧凑开关区。
     await expect(page.getByRole("region", { name: "内置预设" })).toBeVisible();
     await expect(page).not.toHaveURL(/tab=/);
 
-    // 放行申请：规则页顶部的待审批横幅打开宽抽屉，关闭后清除 tab 参数。
     await page.getByTestId("egress-pending-banner").getByRole("button", { name: "去审批" }).click();
     await expect(page).toHaveURL(/tab=requests/);
     const sheet = page.getByRole("dialog", { name: "放行申请" });
@@ -170,7 +168,6 @@ test.describe("configuration", () => {
     await expect(sheet).toBeHidden();
     await expect(page).not.toHaveURL(/tab=/);
 
-    // 旧链接 ?tab=requests&status=pending 仍落到规则页并自动打开申请抽屉。
     await page.goto("./t/acme/config/egress?tab=requests&status=pending");
     await expect(page.getByRole("dialog", { name: "放行申请" })).toBeVisible();
     await page.keyboard.press("Escape");

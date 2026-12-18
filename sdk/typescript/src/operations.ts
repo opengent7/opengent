@@ -8,7 +8,6 @@ export type InstanceEnvironmentView = Pick<
   "environment_id" | "environment_id_status" | "environment_id_pending"
 >;
 
-/** 报告实例是否已确认采用平台分配的 environment_id（兼容省略新字段的旧服务端响应）。 */
 export function environmentIdApplied(instance: InstanceEnvironmentView): boolean {
   return (
     typeof instance.environment_id === "string" &&
@@ -19,19 +18,12 @@ export function environmentIdApplied(instance: InstanceEnvironmentView): boolean
 }
 
 export type WaitOptions = {
-  /** 超时（毫秒），默认 10 分钟。 */
   timeoutMs?: number;
-  /** 轮询间隔（毫秒），默认 1 秒。 */
   intervalMs?: number;
-  /** 附加请求头（如显式固定 X-OpenGent-Tenant，防止轮询期间租户切换漂移）。 */
   headers?: Record<string, string>;
   signal?: AbortSignal;
 };
 
-/**
- * 等待异步操作完成：成功时返回操作；失败时抛出 OpenGentOperationError；超时抛出 Error。
- * 只做轮询，不在 SDK 中复制状态机等业务规则。
- */
 export async function waitForOperation(
   client: OpenGentClient,
   operationId: string,

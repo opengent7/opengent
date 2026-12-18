@@ -124,7 +124,6 @@ function ResourceUsagePage({
     tz,
   };
   const { from, to } = filters;
-  // 首次访问也保存实际日期和时区，分享链接与稍后导出不会改变统计范围。
   useEffect(() => {
     if (search.from === undefined || search.to === undefined || search.tz === undefined) {
       onSearch({ ...search, from, to, tz });

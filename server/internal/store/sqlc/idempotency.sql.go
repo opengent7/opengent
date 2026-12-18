@@ -13,23 +13,28 @@ import (
 
 const completeHTTPIdempotency = `-- name: CompleteHTTPIdempotency :execrows
 UPDATE http_idempotency_records
-SET status = 'completed', response_ciphertext = $1, updated_at = now()
-WHERE tenant_id = $2 AND user_id = $3
-  AND idempotency_key = $4 AND request_fingerprint = $5
+SET status = 'completed',
+    response_ciphertext = $1,
+    authorization_fingerprint = COALESCE(NULLIF($2::text, ''), authorization_fingerprint),
+    updated_at = now()
+WHERE tenant_id = $3 AND user_id = $4
+  AND idempotency_key = $5 AND request_fingerprint = $6
   AND status = 'pending'
 `
 
 type CompleteHTTPIdempotencyParams struct {
-	ResponseCiphertext []byte
-	TenantID           string
-	UserID             string
-	IdempotencyKey     string
-	RequestFingerprint string
+	ResponseCiphertext       []byte
+	AuthorizationFingerprint string
+	TenantID                 string
+	UserID                   string
+	IdempotencyKey           string
+	RequestFingerprint       string
 }
 
 func (q *Queries) CompleteHTTPIdempotency(ctx context.Context, arg CompleteHTTPIdempotencyParams) (int64, error) {
 	result, err := q.db.Exec(ctx, completeHTTPIdempotency,
 		arg.ResponseCiphertext,
+		arg.AuthorizationFingerprint,
 		arg.TenantID,
 		arg.UserID,
 		arg.IdempotencyKey,

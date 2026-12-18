@@ -31,10 +31,6 @@ type SessionExpiredRouter = {
   }) => Promise<unknown>;
 };
 
-/**
- * 构造会话过期回调：无论当前位于受保护路由还是公开/独立登录页（如 /native-login），
- * 都立即推进会话版本并清理本地缓存/导航历史/轮询；仅在 /_app 路由内才强制重定向至 /login。
- */
 export function createSessionExpiredHandler(
   router: SessionExpiredRouter,
   queryClient: { clear: () => void },
@@ -42,7 +38,6 @@ export function createSessionExpiredHandler(
   let handlingRedirect = false;
   return () => {
     if (isSigningOut() || handlingRedirect) return;
-    // advanceSessionEpoch 与登录取消序列解耦：即使登录进行中也推进缓存代数并清缓存，不误中止当前登录。
     advanceSessionEpoch();
     abortActiveOperationPollers();
     useShellStore.getState().clearNavigationHistory();
@@ -69,7 +64,6 @@ export function createSessionExpiredHandler(
   };
 }
 
-/** 跨标签页身份变更或 409 SESSION_CHANGED：立即清缓存/内存令牌并整页重载以同步新身份。 */
 export function createSessionChangedHandler(
   queryClient: { clear: () => void },
   reload: () => void = () => window.location.reload(),

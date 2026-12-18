@@ -10,7 +10,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/pii"
 )
 
-// PIITestPath is the control-plane mTLS endpoint that dry-runs PII masking strictly inside Gateway memory.
 const PIITestPath = "/internal/model-gateway/pii-test"
 
 const (
@@ -29,7 +28,6 @@ type PIITestResponse struct {
 	CategoriesHit    []string `json:"categories_hit"`
 }
 
-// servePIITest executes a stateless in-memory PII masking dry run without logging or persisting text.
 func (p *CredentialProxy) servePIITest(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
 	if p.ModelGateway == nil {
 		http.NotFound(w, r)

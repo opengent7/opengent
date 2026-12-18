@@ -28,7 +28,6 @@ import users from "../locales/zh-CN/users.json";
 import visibilitySwitches from "../locales/zh-CN/visibilitySwitches.json";
 import type { LocaleMessages } from "./namespaces";
 
-/** 中文单包全量命名空间：首屏与切换语言时一次拉取并立即注册，避免路由切换暴露原始 i18n key。 */
 const zhCNMessages: LocaleMessages = {
   agentEval,
   agents,

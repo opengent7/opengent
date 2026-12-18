@@ -117,7 +117,6 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 				return invalidArgument("upgrade_policy", err)
 			}
 		}
-		// 先锁租户行再读取：tenant_agents 记录可能尚不存在而无法加行锁，避免并发局部更新互相覆盖。
 		if err := q.LockTenantSettings(ctx, tenantID); err != nil {
 			return err
 		}
@@ -152,7 +151,6 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 		if in.VersionRange != nil {
 			versionRange = strings.TrimSpace(*in.VersionRange)
 			params["version_range"] = versionRange
-			// 显式设置 version_range 时清空旧版 pinned_version 避免歧义，并在审计参数中记录隐式变更。
 			if versionRange != "" && in.PinnedVersion == nil && pinned.Valid {
 				pinned = pgtype.Text{}
 				params["pinned_version"] = ""
@@ -175,7 +173,6 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 					return errs.Wrap(errs.CodeInvalidArgument, err.Error(), err).WithDetails(map[string]any{"field": "pinned_version", "status": v.Status})
 				}
 				pinned = text(v.ID)
-				// 显式设置 pinned_version 时清空旧版 version_range，避免 ResolveAgentVersion 静默忽略固定版本，并在审计参数中记录隐式变更。
 				if (in.VersionRange == nil || strings.TrimSpace(*in.VersionRange) == "") && versionRange != "" {
 					versionRange = ""
 					params["version_range"] = ""
@@ -214,7 +211,6 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 	return out, err
 }
 
-// UpgradeTenantAgentInstances 批量清除本租户所有持久实例对指定 Agent 的已保留版本记录，下次启动时升级到最新可用版本（D-146 §4）。
 func (s *CatalogService) UpgradeTenantAgentInstances(ctx context.Context, ref string) (UpgradeTenantAgentInstancesResult, error) {
 	var out UpgradeTenantAgentInstancesResult
 	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {

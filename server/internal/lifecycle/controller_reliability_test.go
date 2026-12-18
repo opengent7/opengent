@@ -598,7 +598,6 @@ func TestAuditScrubbedSubscriptionsRecordsAuditAndNotifiesOwnerAndAdmins(t *test
 	if params.Count != 2 || !reflect.DeepEqual(params.Files, []string{".claude/.credentials.json", ".codex/auth.json"}) {
 		t.Fatalf("audit params = %+v, want sorted deduplicated relative paths", params)
 	}
-	// Owner (en-US) + non-owner tenant admin (zh-CN) -> exactly 2 notifications (owner-admin deduplicated).
 	if len(db.notifications) != 2 {
 		t.Fatalf("notifications = %d, want 2 (owner + distinct tenant admin)", len(db.notifications))
 	}
@@ -680,7 +679,6 @@ func TestPushModelsSecurityRestartRunsEvenWhenAuditFailsAndRetainsPendingAudit(t
 				_, _ = w.Write([]byte(`{"restart_required":true,"security_restart_required":true,"scrubbed_subscriptions":[".claude/.credentials.json"]}`))
 				return
 			}
-			// On retry the file is already deleted from disk, so Runtime reports empty scrubbed_subscriptions.
 			_, _ = w.Write([]byte(`{"restart_required":false,"security_restart_required":false}`))
 		}
 	}))
@@ -704,7 +702,6 @@ func TestPushModelsSecurityRestartRunsEvenWhenAuditFailsAndRetainsPendingAudit(t
 	db.lockedInst = &inst
 	db.auditErr = errors.New("transient pg write failure")
 
-	// Attempt 1: audit fails, yet SecurityRestartRequired STILL triggers handleModelRestart.
 	err := c.pushModelsWithOptions(context.Background(), inst, ConfigOptions{ModelGateway: true})
 	if err == nil || !errors.Is(err, db.auditErr) || !errors.Is(err, ErrQueueNotStarted) {
 		t.Fatalf("expected joined audit error and security restart attempt, got %v", err)
@@ -716,7 +713,6 @@ func TestPushModelsSecurityRestartRunsEvenWhenAuditFailsAndRetainsPendingAudit(t
 		t.Fatalf("failed audit must not be recorded yet, got %d", len(db.audits))
 	}
 
-	// Attempt 2: DB recovers; Runtime reports empty scrubbed list, yet retained pending audit flushes cleanly.
 	db.auditErr = nil
 	if err := c.pushModelsWithOptions(context.Background(), inst, ConfigOptions{ModelGateway: true}); err != nil {
 		t.Fatalf("retry after DB recovery should succeed, got %v", err)
@@ -726,7 +722,6 @@ func TestPushModelsSecurityRestartRunsEvenWhenAuditFailsAndRetainsPendingAudit(t
 	}
 }
 
-// pgTxSimStore 模拟 PostgreSQL 严格事务中止语义：单个 WithScope 事务内任一 SQL 出错会中止并回滚该事务内此前所有写入。
 type pgTxSimStore struct {
 	mu             sync.Mutex
 	users          map[string]sqlc.User
@@ -742,7 +737,6 @@ func (s *pgTxSimStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc
 	txDB := &pgTxSimDB{store: s}
 	err := fn(sqlc.New(txDB))
 	if err != nil || txDB.aborted {
-		// 模拟 PostgreSQL 事务中止回滚：丢弃本事务全部未提交写入。
 		if err == nil && txDB.aborted {
 			return errors.New("SQLSTATE 25P02: current transaction is aborted")
 		}
@@ -857,8 +851,6 @@ func TestAuditScrubbedSubscriptionsIsolatedFromNotificationFailureAndRetainedOnA
 	c.SetNotifier(notify.New(nil, tr, "https://opengent.example.com"))
 	inst := sqlc.AgentInstance{ID: "ins_pg", TenantID: "tnt_test", OwnerID: "usr_owner", Name: "pg-box"}
 
-	// 1. Owner + admin_bad notification DB failures must NOT roll back the audit or block admin_ok.
-	// Also verify dynamic profile segments & untrusted paths are sanitized before audit/notification.
 	if err := c.auditScrubbedSubscriptions(context.Background(), inst, []string{
 		".t3/userdata/providers/codex/secret-profile/shadow/auth.json",
 		"../etc/passwd",
@@ -885,7 +877,6 @@ func TestAuditScrubbedSubscriptionsIsolatedFromNotificationFailureAndRetainedOnA
 		t.Fatalf("healthy admin notification should still commit independently, got %v", st.notifications)
 	}
 
-	// 2. When audit.Record fails transiently, pending event retains stable event_id and flushes once on retry without duplicate notifications.
 	st.audits = nil
 	st.notifications = nil
 	st.failNotifUsers = nil
@@ -901,7 +892,6 @@ func TestAuditScrubbedSubscriptionsIsolatedFromNotificationFailureAndRetainedOnA
 		t.Fatalf("unexpected pending scrub audit: %+v", pendingBefore)
 	}
 
-	// Retry after DB recovery with empty incoming slice (file already removed on disk).
 	st.failAudit = false
 	if err := c.auditScrubbedSubscriptions(context.Background(), inst, nil); err != nil {
 		t.Fatalf("retry flush failed: %v", err)
@@ -920,7 +910,6 @@ func TestAuditScrubbedSubscriptionsIsolatedFromNotificationFailureAndRetainedOnA
 		t.Fatalf("retry audit event_id = %q, want stable pending event_id %q", p2.EventID, pendingBefore.eventID)
 	}
 
-	// Subsequent retry emits zero duplicate audits or notifications.
 	if err := c.auditScrubbedSubscriptions(context.Background(), inst, nil); err != nil {
 		t.Fatalf("post-commit no-op retry failed: %v", err)
 	}
@@ -953,7 +942,6 @@ func TestAuditScrubbedSubscriptionsConcurrentRetriesDeduplicateAuditAndNotificat
 	c.SetNotifier(notify.New(nil, tr, "https://opengent.example.com"))
 	inst := sqlc.AgentInstance{ID: "ins_conc", TenantID: "tnt_test", OwnerID: "usr_owner", Name: "conc-box"}
 
-	// Seed a pending event via a failed initial audit attempt, then race two concurrent retries.
 	st.failAudit = true
 	if err := c.auditScrubbedSubscriptions(context.Background(), inst, []string{".claude/.credentials.json"}); err == nil {
 		t.Fatal("expected seeded failure")
@@ -974,13 +962,11 @@ func TestAuditScrubbedSubscriptionsConcurrentRetriesDeduplicateAuditAndNotificat
 		errs[0] = c.auditScrubbedSubscriptions(context.Background(), inst, []string{".claude/.credentials.json"})
 	}()
 	<-entered
-	// Start second concurrent retry while first audit transaction is in flight.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		errs[1] = c.auditScrubbedSubscriptions(context.Background(), inst, []string{".claude/.credentials.json"})
 	}()
-	// Wait briefly until goroutine B has merged and blocked on inFlight waitCh, then release goroutine A.
 	time.Sleep(25 * time.Millisecond)
 	close(release)
 	wg.Wait()
@@ -994,7 +980,6 @@ func TestAuditScrubbedSubscriptionsConcurrentRetriesDeduplicateAuditAndNotificat
 		t.Fatalf("concurrent retries must notify each recipient once (owner + admin = 2), got %d", len(st.notifications))
 	}
 
-	// Verify a concurrent arrival with a NEW file commits only the new file under a distinct event_id.
 	entered2 := make(chan struct{})
 	release2 := make(chan struct{})
 	var enterOnce2 sync.Once

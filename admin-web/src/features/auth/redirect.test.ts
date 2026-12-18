@@ -6,6 +6,8 @@ describe("safeRedirect", () => {
   it.each([
     ["/t/acme/projects?x=1", "/t/acme/projects?x=1"],
     ["//evil.example.com", "/"],
+    ["/\\evil.example.com", "/"],
+    ["/x\nSet-Cookie:a=b", "/"],
     ["https://evil.example.com", "/"],
     ["/login?redirect=/x", "/"],
     [undefined, "/"],

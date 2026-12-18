@@ -82,7 +82,6 @@ export function SSHInstallForm({
     if (busy) return;
     setError(null);
     const body = sshInstallBody(values);
-    // Clear both inputs immediately, including when the request fails.
     form.resetField("private_key");
     form.resetField("password");
     try {
@@ -104,7 +103,6 @@ export function SSHInstallForm({
         setError(err);
       }
     } finally {
-      // Detach the mutation observer so gcTime: 0 releases its credential variables.
       create.reset();
     }
   }

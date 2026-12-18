@@ -70,7 +70,6 @@ func main() {
 				}
 				logger.Error("instance certificate unavailable", "error", err)
 				if cfg.InstanceTunnel {
-					// 隧道是平台到达实例的唯一路径：让 Runtime Agent 退出，由 og-init 重启并在控制面的就绪检查中暴露问题。
 					stop()
 				}
 				return
@@ -158,7 +157,6 @@ func tunnelConfig(cfg config.RuntimeAgentEntrypoint, id *runtimeagent.Identity) 
 	return runtimeagent.TunnelConfig{
 		InstanceID: cfg.InstanceID, HubAddr: cfg.TunnelHub, ServerName: cfg.TunnelServerName, Identity: id,
 		Version: version.Version, Targets: targets,
-		// egress=platform 时 Agent 进程直连，仅保留 CONNECT 入口供 Runtime Agent 经隧道访问快照对象存储。
 		Egress: &runtimeagent.EgressEntryConfig{ConnectOnly: platformEgress(cfg)},
 	}, nil
 }
@@ -175,7 +173,6 @@ func platformEgress(cfg config.RuntimeAgentEntrypoint) bool {
 	return cfg.InstanceTunnel && cfg.EgressMode == "platform"
 }
 
-// egress=platform 时返回空串使 Agent 直连，Gateway 隧道出站仍对旧版或显式走 127.0.0.1:3128 的流量生效。
 func agentProxy(cfg config.RuntimeAgentEntrypoint) string {
 	if platformEgress(cfg) {
 		return ""

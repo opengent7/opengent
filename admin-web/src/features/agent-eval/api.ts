@@ -53,7 +53,6 @@ export const EVAL_VERDICT_MODES = [
 
 const tenantHeaders = (tenant: string) => ({ "X-OpenGent-Tenant": tenant });
 
-/** All AgentEval query keys derive from tenantKeys so switching/deleting tenants clears caches cleanly. */
 export const evalKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "agent-eval"] as const,
   suitesAll: (tenant: string) => [...evalKeys.all(tenant), "suites"] as const,

@@ -14,7 +14,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-// MagpiePluginRunner 抽象 Magpie / OpenCode v1 供应商插件运行时（生产实现为 *magpieplugin.Manager）。
 type MagpiePluginRunner interface {
 	Inspect(ctx context.Context, tgt magpieplugin.Target, authJSON json.RawMessage) (magpieplugin.InspectResult, error)
 	Check(ctx context.Context, tgt magpieplugin.Target, accountKey string, authJSON json.RawMessage) (magpieplugin.CheckResult, error)

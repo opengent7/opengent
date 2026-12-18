@@ -16,9 +16,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/egress"
 )
 
-// installProxy 为 bun add / npm install 提供临时本机认证 HTTP/CONNECT 正向代理，
-// 所有出站连接均经 egress.GuardedDialer(BlockPrivate+BlockLoopback) 与 GuardPublicTransport 校验，
-// 防止传递依赖或 github: tarball URL 在安装阶段触发内网或云元数据 SSRF。
 type installProxy struct {
 	ln     net.Listener
 	srv    *http.Server

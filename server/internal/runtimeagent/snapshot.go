@@ -24,16 +24,15 @@ type VolumeStreamer interface {
 }
 
 type SnapshotRequest struct {
-	SnapshotID  string   `json:"snapshot_id"`
-	Key         []byte   `json:"key"`
-	SegmentSize int      `json:"segment_size"`
-	URLs        []string `json:"urls"`
-	// Format=2 启用分块去重，Key 为实例级快照密钥并复用 Previous 块。
-	Format   int            `json:"format,omitempty"`
-	Packs    []PackSlot     `json:"packs,omitempty"`
-	PackSize int            `json:"pack_size,omitempty"`
-	IndexURL string         `json:"index_url,omitempty"`
-	Previous *PreviousIndex `json:"previous,omitempty"`
+	SnapshotID  string         `json:"snapshot_id"`
+	Key         []byte         `json:"key"`
+	SegmentSize int            `json:"segment_size"`
+	URLs        []string       `json:"urls"`
+	Format      int            `json:"format,omitempty"`
+	Packs       []PackSlot     `json:"packs,omitempty"`
+	PackSize    int            `json:"pack_size,omitempty"`
+	IndexURL    string         `json:"index_url,omitempty"`
+	Previous    *PreviousIndex `json:"previous,omitempty"`
 }
 
 type PackSlot struct {
@@ -41,7 +40,6 @@ type PackSlot struct {
 	URL  string `json:"url"`
 }
 
-// SnapshotID 用作索引解密 AAD。
 type PreviousIndex struct {
 	SnapshotID string `json:"snapshot_id"`
 	URL        string `json:"url"`
@@ -64,20 +62,17 @@ const (
 
 const RestoreProtocolStagedV1 = oginit.RestoreProtocolStagedV1
 
-// Error 严禁包含预签名 URL 或密钥。
 type JobStatus struct {
-	// RestoreProtocol is set only after a staged restore finishes successfully; legacy success is insufficient.
-	RestoreProtocol string `json:"restore_protocol,omitempty"`
-	SnapshotID      string `json:"snapshot_id"`
-	State           string `json:"state"`
-	Segments        int    `json:"segments,omitempty"`
-	Bytes           int64  `json:"bytes,omitempty"`
-	Error           string `json:"error,omitempty"`
-	// v2 仅上报 pack 名，不含块 ID。
-	Packs        []string            `json:"packs,omitempty"`
-	NewPacks     []snapshot.PackInfo `json:"new_packs,omitempty"`
-	IndexBytes   int64               `json:"index_bytes,omitempty"`
-	LogicalBytes int64               `json:"logical_bytes,omitempty"`
+	RestoreProtocol string              `json:"restore_protocol,omitempty"`
+	SnapshotID      string              `json:"snapshot_id"`
+	State           string              `json:"state"`
+	Segments        int                 `json:"segments,omitempty"`
+	Bytes           int64               `json:"bytes,omitempty"`
+	Error           string              `json:"error,omitempty"`
+	Packs           []string            `json:"packs,omitempty"`
+	NewPacks        []snapshot.PackInfo `json:"new_packs,omitempty"`
+	IndexBytes      int64               `json:"index_bytes,omitempty"`
+	LogicalBytes    int64               `json:"logical_bytes,omitempty"`
 }
 
 type snapshotJobs struct {
@@ -93,7 +88,7 @@ func (j *snapshotJobs) start(kind, id string) (*JobStatus, error) {
 		j.last = map[string]*JobStatus{}
 	}
 	if cur := j.last[kind]; cur != nil && cur.SnapshotID == id && (cur.State == JobRunning || cur.State == JobSucceeded) {
-		return nil, nil // 同快照重试：沿用已有任务
+		return nil, nil
 	}
 	if j.running {
 		return nil, errors.New("another snapshot or restore is running")
@@ -264,7 +259,6 @@ func (a *Agent) jobStatus(kind string) http.HandlerFunc {
 	}
 }
 
-// 出站代理仅接受 CONNECT（Go 对 http:// 默认发绝对 URI），故 http/https 均手建 CONNECT 隧道。
 func (a *Agent) objectClient() *http.Client {
 	a.objOnce.Do(func() {
 		tr := http.DefaultTransport.(*http.Transport).Clone()
@@ -295,7 +289,6 @@ func connectDialer(proxy string) func(ctx context.Context, network, addr string)
 	}
 }
 
-// 实例隧道建连后出站策略异步下发，窗口内重试被拒 CONNECT。
 var (
 	egressRetryWindow       = 30 * time.Second
 	egressRetryInitialDelay = 500 * time.Millisecond
@@ -367,7 +360,6 @@ func (a *Agent) getSegmentOnce(ctx context.Context, rawURL string) (io.ReadClose
 	return resp.Body, nil
 }
 
-// 剥离 *url.Error 中的预签名 URL，防凭据泄漏到日志或状态。
 func stripURL(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -601,7 +593,6 @@ func (a *Agent) getRangeOnce(ctx context.Context, rawURL string, off, n int64) (
 		return nil, fmt.Errorf("download: object storage returned %s", resp.Status)
 	}
 	if resp.StatusCode == http.StatusOK {
-		// 不支持 Range 的服务返回整个对象：跳过前面的部分。
 		if _, err := io.CopyN(io.Discard, resp.Body, off); err != nil {
 			_ = resp.Body.Close()
 			return nil, err

@@ -64,7 +64,6 @@ func NewSignupService(s Store, h PasswordHasher, rec *audit.Recorder, c clock.Cl
 	return &SignupService{store: s, hasher: h, audit: rec, clock: c, notifier: n, limiter: limiter, auth: authSvc, cfg: cfg, logger: logger}
 }
 
-// SetVerifyLimiter 注入 POST /auth/signup:verify 专用的每 IP 限流器（与注册提交限流桶隔离）。
 func (s *SignupService) SetVerifyLimiter(l SignupLimiter) {
 	if l != nil {
 		s.verifyLimiter = l
@@ -87,7 +86,6 @@ func errSignupDisabled() error {
 	return errs.New(errs.CodePermissionDenied, "self-service signup is disabled")
 }
 
-// 邮箱已注册时仅发提醒邮件并返回相同响应，防账号枚举。
 func (s *SignupService) Request(ctx context.Context, in SignupInput) error {
 	if s.cfg.Mode == config.SignupDisabled {
 		return errSignupDisabled()

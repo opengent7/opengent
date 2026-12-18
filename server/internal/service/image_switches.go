@@ -160,7 +160,6 @@ func (s *RuntimeRolloutService) restartForImage(ctx context.Context, candidate s
 	return txErr
 }
 
-// 无可用构建时 lifecycle.ApplyPending 会保留当前镜像，此时不必打断成员重启。
 func pendingImageReady(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, pending *domain.PendingImage) (bool, error) {
 	if pending.CustomImageID == nil {
 		return true, nil
@@ -264,7 +263,6 @@ func tenantSecretScanScope(ctx context.Context, q *sqlc.Queries, tenantID string
 	return policy.SecretScanScope, nil
 }
 
-// 开关由关变开时补发 K8s 拉取凭据告警；多副本并发启动时仅成功更新记录的副本执行补发。
 func (s *TargetService) RecordImageBuildService(ctx context.Context, buildOn bool) (int, error) {
 	var (
 		mails    []pendingMail

@@ -55,12 +55,11 @@ const (
 	PricingPath    = "/api/pricing"
 )
 
-// New API 管理员角色阈值（root=100）：role >= 10 的用户 PAT 为全局凭据。
+// external: New API admin role threshold is 10 (root=100); PATs with role >= 10 have global scope.
 const roleAdminUser = 10
 
 const maxUsernameLen = 64
 
-// PAT 调 /api/user/self 无需 New-Api-User 头；仅解码 ID/用户名/角色并探测 api_key:reveal。
 func probeScope(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.ScopeIdentity, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: SelfPath, Header: connector.BearerHeader(t.Credential)})
 	if err != nil {
@@ -134,7 +133,6 @@ func quotaPerUnit(ctx context.Context, c *connector.ManagementClient, base *url.
 
 const VersionHeader = "X-New-Api-Version"
 
-// 仅停用令牌 401（过期/用尽仍可读）；丢弃令牌名与模型限制。
 func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendQuota, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{
 		Method: http.MethodGet, Path: "/api/usage/token/", Header: connector.BearerHeader(t.Credential),
@@ -155,7 +153,7 @@ func readQuota(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 	}
 	dec := json.NewDecoder(bytes.NewReader(res.Body))
 	dec.UseNumber()
-	// New API 错误也可能返回 HTTP 200 + success:false，且须校验 object=="token_usage"。
+	// external: New API returns HTTP 200 with success:false on errors and requires checking object==token_usage.
 	if err := dec.Decode(&body); err != nil || body.Data == nil || body.Data.Object != "token_usage" ||
 		(body.Success != nil && !*body.Success) {
 		return modelgateway.BackendQuota{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, res.Status, nil)
@@ -336,7 +334,6 @@ type logPage struct {
 	Items []logItem `json:"items"`
 }
 
-// 仅解码白名单字段（丢弃 content/ip/username/token_name/channel 等）；普通用户 id 仅为页内序号，须用 request_id。
 type logItem struct {
 	RequestID        string      `json:"request_id"`
 	CreatedAt        int64       `json:"created_at"`
@@ -363,16 +360,15 @@ func (it logItem) request() (modelgateway.UsageRequest, bool) {
 	}, true
 }
 
-// New API GetPageQuery 上限为 100。
+// external: New API GetPageQuery caps page size at 100.
 const logPageSize = 100
 
-// 分页读消费日志（type=2）并按 request_id 去重，应对翻页期间新写入导致的页偏移。
 func readReconciliation(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, r modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
 	logPath := LogSelfPath
 	if t.Tier == modelgateway.TierDedicated {
 		logPath = LogAllPath
 	}
-	since, until := r.Since.UTC().Unix(), r.Until.UTC().Unix()-1 // end_timestamp is inclusive
+	since, until := r.Since.UTC().Unix(), r.Until.UTC().Unix()-1
 	out := modelgateway.BackendRequests{Unit: modelgateway.UnitQuotaPoints, Requests: []modelgateway.UsageRequest{}}
 	token := ""
 	if r.CurrentToken != nil {
@@ -381,7 +377,6 @@ func readReconciliation(ctx context.Context, c *connector.ManagementClient, t mo
 			return modelgateway.BackendRequests{}, err
 		}
 		if name == "" {
-			// an unnamed token cannot be told apart from the user's other tokens by name
 			return modelgateway.BackendRequests{}, modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 0, nil)
 		}
 		token, out.TokenScoped = name, true
@@ -427,7 +422,6 @@ func readReconciliation(ctx context.Context, c *connector.ManagementClient, t mo
 	return out, nil
 }
 
-// 丢弃自由文本 desc；启用模型须读 /api/user/models（非全局 /api/models）。
 func readRoutes(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendRoutes, error) {
 	if t.Tier == modelgateway.TierDedicated {
 		return readAllRoutes(ctx, c, t)
@@ -484,7 +478,6 @@ func readRoutes(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	return out, nil
 }
 
-// 非 root 用户遇到 403 表示定价页被关闭，归为 unsupported 而非凭据被拒。
 func readPricing(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget) (modelgateway.BackendPricing, error) {
 	res, err := c.Do(ctx, t.BaseURL, connector.ManagementRequest{Method: http.MethodGet, Path: PricingPath, Header: connector.BearerHeader(t.Credential)})
 	var me *modelgateway.Error
@@ -673,7 +666,6 @@ func listAccounts(ctx context.Context, c *connector.ManagementClient, t modelgat
 	return out, nil
 }
 
-// 严禁进入白名单的高危路径（批量读/删/改令牌、渠道密钥、写配置等），由测试断言；单令牌 reveal 仅限托管轮换。
 var neverReachable = []connector.Endpoint{
 	{Method: http.MethodPost, Path: "/api/token/batch/keys"},
 	{Method: http.MethodPost, Path: "/api/token/batch"},

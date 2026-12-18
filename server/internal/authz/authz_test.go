@@ -89,7 +89,6 @@ func TestCanProjectMatrix(t *testing.T) {
 		{"outsider", ""},
 	}
 	want := map[ProjectAction][]outcome{
-		//                     super  tadmin tadmin+pm  m+padmin m+pm    m      aud    aud+pm  out+pa   out
 		ProjectRead:               {allow, allow, allow, allow, allow, notFound, notFound, allow, notFound, notFound},
 		ProjectUpdate:             {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},
 		ProjectManageMembers:      {allow, allow, allow, allow, forbid, notFound, notFound, forbid, notFound, notFound},

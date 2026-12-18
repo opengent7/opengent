@@ -16,8 +16,6 @@ var sessionHeaders = []string{
 	"x-claude-code-session-id", "x-session-affinity", "x-session-id", "session_id", "session-id", "x-opencode-session",
 }
 
-// SessionHeaderValue returns the first non-empty trimmed client session header value
-// (truncated to 256 bytes) without logging or storing it.
 func SessionHeaderValue(h http.Header) string {
 	for _, name := range sessionHeaders {
 		if s := strings.TrimSpace(h.Get(name)); s != "" {
@@ -27,7 +25,6 @@ func SessionHeaderValue(h http.Header) string {
 	return ""
 }
 
-// 返回 SHA-256 十六进制会话键（含 scope 隔离实例/路由版本），不保存原始会话 ID 或正文；无信号返回空。
 func SessionKey(scope string, h http.Header, prefixHash string) string {
 	v := ""
 	if s := SessionHeaderValue(h); s != "" {
@@ -91,7 +88,6 @@ func (s *State) StickWithUsage(key string, c Candidate, cacheTokens int64) {
 	s.sticky.m[key] = st
 }
 
-// Caller must hold s.sticky.mu.
 func (s *State) evict(now time.Time) {
 	oldest, at := "", time.Time{}
 	for k, st := range s.sticky.m {
@@ -133,7 +129,6 @@ func (s *State) Sticky() int {
 	return len(s.sticky.m)
 }
 
-// 预判本次请求是否会被粘连保留，供 rotate 避免浪费或漏推轮询游标。
 func (s *State) willKeepSticky(key string, policy Policy, cs []Candidate) bool {
 	if key == "" {
 		return false
@@ -177,7 +172,6 @@ func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
 		}
 	}
 	if strict {
-		// In strict mode, never silently jump to a different model or reasoning effort.
 		return -1
 	}
 	if st.model != "" {
@@ -186,7 +180,6 @@ func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
 				return i
 			}
 		}
-		// Never silently jump to a different model on the same account when model was recorded.
 		return -1
 	}
 	for i, c := range cs {
@@ -197,7 +190,6 @@ func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
 	return -1
 }
 
-// bool 返回值表示 AffinityStrict 是否已将结果锁定为单一候选。
 func (s *State) affineWithPolicy(strategy, group, key string, cs []Candidate, policy Policy) ([]Candidate, bool) {
 	mode := policy.AffinityMode
 	if mode == "" {
@@ -227,7 +219,6 @@ func (s *State) affineWithPolicy(strategy, group, key string, cs []Candidate, po
 		return cs, false
 	}
 	if mode == AffinityStrict {
-		// strict: 即使处于冷却也不切换。
 		if strategy == StrategyWeighted && at > 0 {
 			s.weightedKept(group, cs[0], cs[at])
 		}

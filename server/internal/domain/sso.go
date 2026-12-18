@@ -75,7 +75,6 @@ func GroupsFromClaim(v any) []string {
 	return nil
 }
 
-// 仅接受单斜杠站内相对路径，防登录开放重定向。
 func SafeReturnTo(p string) string {
 	if p == "" || !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") || len(p) > 1024 ||
 		strings.IndexFunc(p, func(r rune) bool { return r <= 0x1f || r == 0x7f || r == '\\' }) >= 0 {

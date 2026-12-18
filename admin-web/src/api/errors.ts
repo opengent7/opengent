@@ -14,7 +14,6 @@ function detailNumber(details: unknown, key: string): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
-// 仅允许明确登记的 OpenAPI/校验字段名与受限数组索引路径参与错误文案插值，防止任意后端字符串透传。
 const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
   "Idempotency-Key",
   "Last-Event-ID",

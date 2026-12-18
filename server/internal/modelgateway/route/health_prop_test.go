@@ -62,8 +62,6 @@ func newRouteHealthMachine(g *proptest.Gen) proptest.Machine {
 	cands := make([]propCand, n)
 	specs := make([]CandidateHealthSpec, n)
 	for i := range n {
-		// Guarantee candidate 0 is native and candidate 1 is an external connector with conversion=backend;
-		// remaining candidates are randomly native or external.
 		isExt := false
 		if i == 1 || (i >= 2 && g.Bool()) {
 			isExt = true
@@ -225,7 +223,7 @@ func otherProtocol(g *proptest.Gen, p wire.Protocol) wire.Protocol {
 func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 	protocols := wire.Protocols()
 	switch g.Int(0, 9) {
-	case 0: // AdvanceClock
+	case 0:
 		d := proptest.OneOf(g,
 			time.Second,
 			5*time.Second,
@@ -240,7 +238,7 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			Run:  func(*testing.T) { m.clk.advance(d) },
 		}
 
-	case 1, 2: // RecordFailure(401|403|429|500, proto)
+	case 1, 2:
 		pc := proptest.OneOf(g, m.cands...)
 		status := proptest.OneOf(g, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusInternalServerError)
 		p1 := proptest.OneOf(g, protocols...)
@@ -262,7 +260,6 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 					class = modelgateway.ErrorUpstreamHTTP
 				}
 
-				// Capture pre-state for external connector 403 isolation invariant.
 				p2Before, p2HasBefore := m.rawRest(scopedKey(pc.base.Who(), p2))
 				acctBefore, acctHasBefore := m.rawRest(pc.base.Who())
 
@@ -289,7 +286,7 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			},
 		}
 
-	case 3: // RecordSuccess(proto, ttft, tps)
+	case 3:
 		pc := proptest.OneOf(g, m.cands...)
 		p2 := proptest.OneOf(g, protocols...)
 		p1 := otherProtocol(g, p2)
@@ -308,7 +305,6 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 				m.state.RecordUsage(cP2, usageTok)
 
 				if pc.external {
-					// Success on (M, P2) MUST NEVER clear or modify (M, P1).
 					p1After, p1HasAfter := m.rawRest(scopedKey(pc.base.Who(), p1))
 					if p1HasAfter != p1HasBefore || p1After != p1Before {
 						t.Fatalf("external success on (%s, %s) modified (%s, %s) rest: before=(%v,%+v) after=(%v,%+v)",
@@ -322,7 +318,7 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			},
 		}
 
-	case 4: // AcquireLane / ReleaseLane
+	case 4:
 		pc := proptest.OneOf(g, m.cands...)
 		who := pc.base.Who()
 		if len(m.heldReleases[who]) > 0 && g.Bool() {
@@ -333,7 +329,6 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 					rel := m.heldReleases[who][idx]
 					m.heldReleases[who] = slices.Delete(m.heldReleases[who], idx, idx+1)
 					rel()
-					// Releasing a second time must be an idempotent no-op (sync.Once).
 					rel()
 				},
 			}
@@ -350,7 +345,6 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 					m.heldReleases[who] = append(m.heldReleases[who], rel)
 					return
 				}
-				// Lane is full: exercise canceled wait queue path without sleeping.
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 				rel, err := m.state.lanes.take(ctx, who, limit, 4, time.Millisecond)
@@ -360,7 +354,7 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			},
 		}
 
-	case 5: // ReserveRPM (including cancellations/giveBack and prune)
+	case 5:
 		pc := proptest.OneOf(g, m.cands...)
 		who := pc.base.Who()
 		limit := max(pc.base.Limits.MaxRPM, 1)
@@ -370,19 +364,19 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			Run: func(t *testing.T) {
 				now := m.clk.Now()
 				switch subOp {
-				case 0, 1: // Reserve (possibly multiple bursts to create future slots).
+				case 0, 1:
 					at, err := m.state.rpms.reserve(who, limit, 10*time.Minute, now)
 					if err == nil {
 						m.rpmReserved[who] = append(m.rpmReserved[who], at)
 					}
-				case 2: // Cancel / giveBack a previously reserved slot (including intermediate future slots!).
+				case 2:
 					if slots := m.rpmReserved[who]; len(slots) > 0 {
 						pick := g.Int(0, len(slots)-1)
 						at := slots[pick]
 						m.rpmReserved[who] = slices.Delete(slots, pick, pick+1)
 						m.state.rpms.giveBack(who, at)
 					}
-				default: // Explicit prune check via free().
+				default:
 					_ = m.state.rpms.free(who, limit, now)
 					m.state.rpms.mu.Lock()
 					ts := slices.Clone(m.state.rpms.m[who])
@@ -397,7 +391,7 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			},
 		}
 
-	case 6: // SnapshotCandidates(strategy)
+	case 6:
 		strategy := proptest.OneOf(g, all11Strategies...)
 		return proptest.Action{
 			Name: fmt.Sprintf("SnapshotCandidates(%s)", strategy),
@@ -410,11 +404,10 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			},
 		}
 
-	case 7, 8: // ResetCooldowns(targets, explicitProto, resetDrain)
+	case 7, 8:
 		explicitProto := g.Bool()
 		resetDrain := g.Bool()
 		if explicitProto {
-			// Pick an external connector candidate to test ProtocolExplicit=true surgical reset.
 			var exts []propCand
 			for _, pc := range m.cands {
 				if pc.external {
@@ -456,11 +449,9 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 						ProtocolExplicit:  true,
 					}}, resetDrain)
 
-					// (M, P1) must be cleared.
 					if _, hasP1 := m.rawRest(scopedKey(who, p1)); hasP1 {
 						t.Fatalf("ProtocolExplicit=true reset failed to clear (%s, %s)", who, p1)
 					}
-					// Every other protocol (M, P2) MUST be untouched.
 					for p2, want := range otherProtos {
 						got, gotOk := m.rawRest(scopedKey(who, p2))
 						if gotOk != want.ok || got != want.r {
@@ -468,7 +459,6 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 								who, p1, who, p2, want.ok, want.r, gotOk, got)
 						}
 					}
-					// Account-wide rest, model rest, sunk state, and slow-starts MUST be untouched.
 					if got, ok := m.rawRest(who); ok != acctOk || got != acctBefore {
 						t.Fatalf("ProtocolExplicit=true reset touched account-wide rest of %s", who)
 					}
@@ -485,7 +475,6 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			}
 		}
 
-		// Non-explicit whole-member reset on 1..2 targets.
 		picked := proptest.Shuffle(g, m.cands)[:g.Int(1, min(2, len(m.cands)))]
 		targets := make([]ResetTarget, len(picked))
 		for i, pc := range picked {
@@ -511,7 +500,7 @@ func (m *routeHealthMachine) Step(g *proptest.Gen) proptest.Action {
 			},
 		}
 
-	default: // Select(all 11 strategies) + occasional slow-start record
+	default:
 		proto := proptest.OneOf(g, protocols...)
 		reqTokens := proptest.OneOf(g, int64(0), int64(0), int64(16384))
 		doSlow := g.Int(0, 2) == 0
@@ -563,7 +552,6 @@ func assertAllStrategiesValid(t *testing.T, s *State, group string, view []Candi
 			}
 			seen[k] = struct{}{}
 		}
-		// Within the usable (fits) partition, NO cooled candidate may precede ANY uncooled candidate.
 		sawResting := false
 		for _, c := range ordered {
 			if _, inFits := fitsSet[c.key()]; !inFits {
@@ -582,7 +570,6 @@ func assertAllStrategiesValid(t *testing.T, s *State, group string, view []Candi
 func (m *routeHealthMachine) Check(t *testing.T) {
 	t.Helper()
 
-	// 1. SnapshotCandidates idempotence at same clock + non-negative counters + PartialCooldown consistency.
 	for _, strategy := range []string{StrategyOrder, StrategyDrain} {
 		snap1 := m.state.SnapshotCandidates(m.group, strategy, m.specs)
 		snap2 := m.state.SnapshotCandidates(m.group, strategy, m.specs)
@@ -620,7 +607,6 @@ func (m *routeHealthMachine) Check(t *testing.T) {
 		}
 	}
 
-	// 2. PeekTenant must NEVER grow len(reg.tenants).
 	m.peekSeq++
 	m.reg.mu.Lock()
 	beforeTenants := len(m.reg.tenants)
@@ -641,11 +627,8 @@ func (m *routeHealthMachine) Check(t *testing.T) {
 		t.Fatalf("PeekTenant grew reg.tenants from %d to %d", beforeTenants, afterTenants)
 	}
 
-	// 3. All 11 strategies return a valid duplicate-free ordering and never pick a cooled candidate
-	// over an uncooled usable candidate.
 	assertAllStrategiesValid(t, m.state, m.group, m.viewForProto(m.activeProto), 0)
 
-	// 4. RPM ts slices stay strictly non-decreasing (sorted) with no empty leaked keys.
 	m.state.rpms.mu.Lock()
 	for who, ts := range m.state.rpms.m {
 		if len(ts) == 0 {

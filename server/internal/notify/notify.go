@@ -37,7 +37,6 @@ type Invitation struct {
 	Timezone    string
 }
 
-// 令牌置于 URL 片段（#）中，避免进入服务端访问日志与 Referer。
 func (n *Notifier) SendInvitation(ctx context.Context, inv Invitation) error {
 	link := n.link("/admin/invite", url.Values{}) + "#token=" + url.QueryEscape(inv.Token)
 	data := map[string]any{
@@ -136,7 +135,6 @@ func (n *Notifier) SendTemplate(ctx context.Context, to, locale, key string, dat
 
 func (n *Notifier) Link(path string) string { return n.link(path, nil) }
 
-// 验证邮箱所有权，防租户 IdP 抢占他人平台身份。
 func (n *Notifier) SendSSOVerification(ctx context.Context, to, locale, tenantName, token string) error {
 	return n.send(ctx, to, locale, "mail.sso_verification", map[string]any{
 		"TenantName": tenantName, "VerifyURL": n.link("/admin/sso/verify", url.Values{}) + "#token=" + url.QueryEscape(token),

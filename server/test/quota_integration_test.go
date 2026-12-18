@@ -12,7 +12,6 @@ func TestQuotaManagement(t *testing.T) {
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())
-	// 需有可用节点保持运行中计数，否则异步 NO_CAPACITY 会提前释放运行配额导致 CI 抖动。
 	lp.setupFakeNode(t)
 	memberID := mustUserID(t, c, w.memberA)
 

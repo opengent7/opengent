@@ -510,7 +510,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 		}
 	}
 
-	// Legacy single-base saved provider must accept equivalent per-protocol overrides (e.g. responses with /v1).
 	var legacyModelsHits, legacyRespHits atomic.Int32
 	legacySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -579,9 +578,6 @@ func TestFetchTransientModelsModelsURLCleared(t *testing.T) {
 }
 
 func TestDetectProtocolsAggregatorPerProtocolModelFallback(t *testing.T) {
-	// Simulates a multi-model aggregator (like tokenrhythm.studio) where early models such as
-	// glm-5.1 and minimax-m2.7 support Chat + Anthropic only (rejecting /v1/responses with 400),
-	// while other models (deepseek-v4-flash / qwen3.7-flash) support /v1/responses.
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -620,8 +616,6 @@ func TestDetectProtocolsAggregatorPerProtocolModelFallback(t *testing.T) {
 	e.proxy.ModelGateway.AllowLoopbackProbe = true
 	c := e.controlClient(t, ControlPlaneComponent)
 
-	// 1. Blank model: must not get stuck on minimax-* (which fails /v1/responses with 400);
-	// must fall back across families and detect all 3 protocols as OK.
 	det, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
 		TenantID: "tnt_x",
 		BaseURL:  upstream.URL + "/v1",
@@ -644,7 +638,6 @@ func TestDetectProtocolsAggregatorPerProtocolModelFallback(t *testing.T) {
 		t.Fatalf("unexpected responses model %q", byProto["responses"].Model)
 	}
 
-	// 2. Explicitly pinned model: must respect caller's exact model without silent substitution.
 	detPinned, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
 		TenantID: "tnt_x",
 		BaseURL:  upstream.URL + "/v1",
@@ -661,7 +654,6 @@ func TestDetectProtocolsAggregatorPerProtocolModelFallback(t *testing.T) {
 		}
 	}
 
-	// 3. PerModel matrix: promotes passing Responses row into summary results.
 	detMatrix, err := c.DetectProtocols(context.Background(), ProtocolDetectRequest{
 		TenantID:            "tnt_x",
 		BaseURL:             upstream.URL + "/v1",

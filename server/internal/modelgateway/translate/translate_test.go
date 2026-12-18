@@ -128,7 +128,6 @@ func TestBuildRequestAcrossProtocols(t *testing.T) {
 				got := shapeOf(t, up, built)
 				wantShape := want
 				if up == wire.Gemini {
-					// Gemini carries model & stream in the URL path, never in JSON body.
 					wantShape.model = ""
 					wantShape.stream = false
 				}
@@ -476,7 +475,6 @@ func TestCollectorLinearAndContinuationBufferCap(t *testing.T) {
 		t.Fatalf("unexpected collected parts: len=%d textLen=%d", len(res.Parts), len(res.Parts[0].Text))
 	}
 
-	// StreamContinued must cap continuation accumulator at maxContinuationAccBytes and skip resume on overflow.
 	chunk := strings.Repeat("a", 64<<10)
 	var sse strings.Builder
 	sse.WriteString("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"claude\",\"usage\":{\"input_tokens\":1}}}\n\n")

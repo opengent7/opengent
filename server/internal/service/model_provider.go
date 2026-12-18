@@ -45,7 +45,6 @@ type ModelProviderService struct {
 
 func (s *ModelProviderService) SetInstanceSyncer(syncer CapabilitySyncer) { s.instanceSync = syncer }
 
-// 控制面仅传供应商 ID，真实 Key 仅在 Gateway 侧使用，不跨进程传递。
 type ModelProviderTester interface {
 	TestModelProvider(ctx context.Context, tenantID, providerID string) (gateway.ConnectionTestResult, error)
 }
@@ -142,7 +141,6 @@ func providerView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelProvider) (*
 	return newModelProvider(p, models, keyLast4), nil
 }
 
-// 旧版供应商自存 API Key 时的加密用途（仅用于迁移历史数据，不可修改）。
 func legacyKeyPurpose(tenantID, providerID string) string {
 	return "model_provider:" + tenantID + ":" + providerID
 }
@@ -229,8 +227,6 @@ func mergeModelRestartProjectScope(a, b []string) []string {
 	return slices.Compact(out)
 }
 
-// markRunningInstancesModelRestartRequired 标记受影响的运行中实例存在需重启生效的模型配置变更（D-151 §9.7 / PRV-5），
-// 并在租户策略为 warn 时对新标记实例发送一次 model_restart_required 实例警告（on_next_start 仅持久标记供环境行提示、不主动告警）。
 func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string, mode string) error {
 	if projectIDs == nil {
 		projectIDs = []string{}
@@ -262,9 +258,6 @@ func markRunningInstancesModelRestartRequired(ctx context.Context, q *sqlc.Queri
 	return nil
 }
 
-// markLegacyProviderModelRestartRequired 仅当租户当前实际模型来源为旧非网关供应商（InstanceModelSourceFor == ModelSourceProviders，
-// 即 instance_model_gateway=false；开启 instance_model_gateway 时即便平台网关关闭实例来源也为 ModelSourceNone）时，
-// 标记受影响的运行中实例需要重启生效（D-151 §9.7）。
 func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
@@ -280,8 +273,6 @@ func markLegacyProviderModelRestartRequired(ctx context.Context, q *sqlc.Queries
 	return markRunningInstancesModelRestartRequired(ctx, q, tenantID, projectIDs, policy.RestartChanges())
 }
 
-// markDirectFallbackModelRestartRequired 当集群未配置凭据代换入口且租户允许直注时，
-// substitute 模式供应商在非资源池运行实例上会实际回退为 DeliverDirect，改址或换钥须标记重启。
 func markDirectFallbackModelRestartRequired(ctx context.Context, q *sqlc.Queries, tenantID string, projectIDs []string) error {
 	rawPolicy, err := q.GetTenantSecurityPolicy(ctx, tenantID)
 	if err != nil {
@@ -474,8 +465,6 @@ func checkLegacySecretDestination(ctx context.Context, q *sqlc.Queries, tenantID
 				WithDetails(map[string]any{"fields": []string{"api_key", "secret_id"}, "reason": "secret_bound_to_other_destination"})
 		}
 	}
-	// D-150 / SSRF-03: 尚未绑定目标的通用 api_key 密钥（如 POST /secrets 新建或历史孤儿密钥）仅允许创建者本人首次绑定目标，
-	// 防止其他租户管理员借 secret_id 将他人创建的未绑定密钥劫持绑定到恶意 URL。
 	if sec.BoundDestination == "" && len(using) == 0 && (!sec.CreatedBy.Valid || sec.CreatedBy.String != callerUserID) {
 		return errs.New(errs.CodeCredentialRebindRequired, "an unbound api_key secret created by another member cannot be bound to a destination; provide a new api_key").
 			WithDetails(map[string]any{"fields": []string{"api_key", "secret_id"}, "reason": "unbound_secret_owner_mismatch"})
@@ -483,7 +472,6 @@ func checkLegacySecretDestination(ctx context.Context, q *sqlc.Queries, tenantID
 	return nil
 }
 
-// 先查后写而非依赖唯一约束报错：PG 事务内约束冲突会中止整笔事务。
 func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queries, tenantID, userID, providerType, value, boundDest string) (string, error) {
 	baseName := providerKeyName(providerType)
 	rows, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: tenantID, UserID: userID})
@@ -502,7 +490,6 @@ func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queri
 			return "", errs.New(errs.CodeConflict, "a tenant secret named "+baseName+" already exists").
 				WithDetails(map[string]any{"field": "api_key"})
 		}
-		// 仅当该同名密钥未被其他供应商引用且目标不冲突时原地轮换；否则新建独立密钥避免影响其他消费者。
 		cnt, cerr := q.CountProvidersUsingSecret(ctx, sqlc.CountProvidersUsingSecretParams{TenantID: tenantID, SecretID: text(existing.ID)})
 		if cerr != nil {
 			return "", cerr
@@ -707,7 +694,6 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			return invalidArgument("base_url", errors.New("invalid base_url"))
 		}
 		destChanged := nextType != cur.Type || !sameModelProviderEndpoint(cur.Type, cur.BaseUrl, nextType, nextBaseURL)
-		// D-150: 跨目标变更（无论交互会话还是 API Token）必须提供新明文 api_key 或独立目标绑定的 secret_id。
 		if destChanged {
 			if in.APIKey == nil && in.SecretID == nil {
 				return errs.New(errs.CodeCredentialRebindRequired, "changing a model provider destination requires providing a new api_key or independently bound secret_id").
@@ -769,7 +755,6 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 			if err != nil {
 				return err
 			}
-			// 跨目标改址且原 secret 被多个供应商共享时，分配独立密钥避免通过 syncLegacyProviderKeys 影响其他消费者。
 			if destChanged && sharedCount > 1 {
 				secretID, err := s.newProviderKey(ctx, q, tenantID, userID, nextType, *in.APIKey, targetDest)
 				if err != nil {
@@ -810,8 +795,6 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 		baseURLChanged := p.BaseUrl != cur.BaseUrl
 		keyChanged := changed["api_key_changed"] == true || p.SecretID.String != cur.SecretID.String
 		if baseURLChanged || keyChanged {
-			// 记录供直注回退运行实例（!opts.Substitute && AllowDirectModelKeys）按审计精确判定重启的信号，
-			// 覆盖同目标路径改写与切换至已有密钥，同时排除仅改名称或无实质变更的 PATCH（D-151 Codex P1-11）。
 			changed["direct_fallback_changed"] = true
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{
@@ -838,7 +821,6 @@ func (s *ModelProviderService) Update(ctx context.Context, id string, in ModelPr
 	return out, err
 }
 
-// 删除供应商时保留其引用的密钥，由管理员按需在密钥列表中撤销。
 func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	return s.change(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
 		cur, err := q.GetModelProvider(ctx, sqlc.GetModelProviderParams{TenantID: tenantID, ID: id})
@@ -859,7 +841,6 @@ func (s *ModelProviderService) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// 幂等迁移旧版自存 Key 为租户级密钥：需应用主密钥重加密，无法在 SQL 迁移完成。
 func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, error) {
 	if !s.box.Configured() {
 		return 0, nil
@@ -940,7 +921,6 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 	return n, nil
 }
 
-// 仅返回值含明文并写拉取审计；开启 instance_model_gateway 时不读取/解密模型供应商。
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
@@ -1004,7 +984,6 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err != nil {
 				return err
 			}
-			// 平台共享资源池禁止真实 Key 进入实例，覆盖租户策略中的直接注入设置。
 			directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
 			type deliverableRow struct {
 				row      sqlc.ListModelProvidersWithKeysRow
@@ -1020,7 +999,6 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				}
 				delivery := domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed)
 				if delivery == domain.DeliverNone {
-					// 不能代换（旧版 Runtime 或平台未配置代换端点）且不允许直接注入：不下发，真实 Key 不进入实例。
 					continue
 				}
 				var models []adapter.Model

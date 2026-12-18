@@ -13,7 +13,6 @@ import (
 )
 
 func TestExpandD129PersonalLoginDriversIsolationAndManagedPolicy(t *testing.T) {
-	// 1. Untrusted env and member secrets cannot spoof OPENGENT_PERSONAL_LOGIN_DRIVERS.
 	ex, err := Expand(ConfigRequest{
 		Env: map[string]string{
 			domain.EnvPersonalLoginDrivers: "claudeAgent,codex",
@@ -37,7 +36,6 @@ func TestExpandD129PersonalLoginDriversIsolationAndManagedPolicy(t *testing.T) {
 		t.Fatalf("expected warning about blocked secret for %s, got %v", domain.EnvPersonalLoginDrivers, ex.Warnings)
 	}
 
-	// 2. Leniently drops unknown future drivers & acpRegistry without failing boot (D-131 H2).
 	exLenient, err := Expand(ConfigRequest{
 		PersonalLoginDrivers: []string{"futureDriver2027", domain.ProviderDriverACPRegistry, domain.ProviderDriverAntigravity},
 	})
@@ -51,8 +49,6 @@ func TestExpandD129PersonalLoginDriversIsolationAndManagedPolicy(t *testing.T) {
 		t.Fatalf("lenient env = %q, want antigravity", exLenient.Env[domain.EnvPersonalLoginDrivers])
 	}
 
-	// 3. Valid PersonalLoginDrivers enables antigravity alongside gateway claudeAgent,
-	// injects OPENGENT_PERSONAL_LOGIN_DRIVERS, and pins binaryPath in ManagedPolicy.
 	ex2, err := Expand(ConfigRequest{
 		ModelGatewayOnly:     true,
 		DriverPolicyEnforced: true,
@@ -135,7 +131,6 @@ func TestPutModelsPersonalLoginTightenTriggersOpSyncAndSecurityRestart(t *testin
 		t.Fatalf("putConfig: %d %s", rec.Code, rec.Body)
 	}
 
-	// Expanding personal login allowlist reports RestartRequired=true, SecurityRestartRequired=false, and does NOT call OpSyncPersonalLogin.
 	beforeExpand := init.count()
 	recExpand := callJSON(t, a.putModels, ModelsRequest{
 		ModelProviders:         []adapter.ModelProvider{gatewayEntry(adapter.GatewayAnthropic, "claude-a")},
@@ -155,8 +150,6 @@ func TestPutModelsPersonalLoginTightenTriggersOpSyncAndSecurityRestart(t *testin
 		t.Fatalf("expand must not invoke OpSyncPersonalLogin, got %d new init calls", init.count()-beforeExpand)
 	}
 
-	// Shrinking personal login allowlist (removing claudeAgent) MUST immediately call OpSyncPersonalLogin,
-	// propagate scrubbed relative credential paths, and set SecurityRestartRequired=true (D-131 B1 / PRD §18.1).
 	beforeTighten := init.count()
 	init.mu.Lock()
 	init.scrubbed = map[string][]string{
@@ -230,8 +223,6 @@ func TestPutModelsPreservesScrubbedAndSecurityRestartOnExpandError(t *testing.T)
 		t.Fatalf("putConfig failed: HTTP %d %s", rec.Code, rec.Body)
 	}
 
-	// Tighten personal login allowlist (triggers OpSyncPersonalLogin + scrub) AND pass a provider with
-	// a non-gateway entry under ModelGatewayOnly so Expand(next) returns HTTP 400 after OpSyncPersonalLogin.
 	badModels := callJSON(t, a.putModels, ModelsRequest{
 		ModelProviders: []adapter.ModelProvider{
 			gatewayEntry(adapter.GatewayAnthropic, "claude-a"),

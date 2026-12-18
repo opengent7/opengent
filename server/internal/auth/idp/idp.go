@@ -21,14 +21,12 @@ const (
 var ErrNoEmail = errors.New("the identity provider returned no email address")
 
 type Identity struct {
-	// 应用内稳定唯一 ID：飞书 open_id、钉钉 unionId、企业微信 userid。
 	Subject string
 	Email   string
 	Name    string
 	OrgID   string
 }
 
-// 企业微信中 ClientID 为 corpid，AgentID 为应用 AgentId。
 type Config struct {
 	ClientID, ClientSecret, AgentID, RedirectURL string
 }
@@ -63,7 +61,6 @@ type InAppAuthenticator interface {
 
 func Protocols() []string { return []string{Feishu, DingTalk, WeCom} }
 
-// client 须为仅允许公网 HTTPS 的受限出站客户端。
 func New(protocol string, cfg Config, client *http.Client, ep Endpoints) (Provider, error) {
 	if client != nil && client.CheckRedirect == nil {
 		copied := *client
@@ -91,14 +88,12 @@ const maxResponse = 1 << 20
 
 type httpClient struct{ client *http.Client }
 
-// 保留错误链判定能力但阻止底层错误原文（重定向/JSON 错误可能含凭据）进入日志。
 type redactedCause struct{ cause error }
 
 func (e redactedCause) Error() string { return fmt.Sprintf("details omitted (%T)", e.cause) }
 
 func (e redactedCause) Unwrap() error { return e.cause }
 
-// 非 2xx 禁止回显响应原文，防止泄露上游令牌。
 func (h httpClient) do(ctx context.Context, method, u string, header http.Header, body, out any) error {
 	var rd io.Reader
 	if body != nil {

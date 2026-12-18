@@ -38,11 +38,6 @@ export type SkillRepoGroup = {
   totalInstalls: number;
 };
 
-/**
- * RepoSkillsInstallDialog mirrors Magpie's `repoSheet`: probes the full GitHub repository
- * via `probeSkillSource` to list every SKILL.md candidate, falling back to the catalog's listed skills
- * if probing fails, and installs picked skills in one batch.
- */
 export function RepoSkillsInstallDialog({
   tenant,
   projectId,
@@ -94,7 +89,6 @@ export function RepoSkillsInstallDialog({
             commit: res.source.commit,
             candidates: res.candidates,
           });
-          // Carry over pre-selected marketplace items onto probed paths.
           const wantedIds = new Set(
             group.items
               .filter((x) => !x.installed)
@@ -195,7 +189,6 @@ export function RepoSkillsInstallDialog({
           error: it.error,
         }));
       }
-      // Fallback: install listed marketplace items sequentially with pinned tenant header.
       const headers = { "X-OpenGent-Tenant": targetTenant };
       const out: {
         key: string;

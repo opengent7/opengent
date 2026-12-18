@@ -14,7 +14,6 @@ const (
 	ReasonResolveFailed   = "resolve_failed"
 )
 
-// 只记录被拦截的目标元数据，严禁记录请求内容。
 type BlockEvent struct {
 	Client   Client
 	ClientIP netip.Addr

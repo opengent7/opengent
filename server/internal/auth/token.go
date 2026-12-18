@@ -107,7 +107,6 @@ func NewOpaqueToken(prefix string) (token, hash string, err error) {
 	return token, HashToken(token), nil
 }
 
-// 令牌已有 256 位随机熵，SHA-256 即可，无需加盐慢哈希。
 func HashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])

@@ -20,9 +20,6 @@ const (
 
 var ErrInvalidPIIConfig = errors.New("invalid model_gateway_pii_config")
 
-// PIIMaskingConfig controls tenant-level in-memory PII masking categories and zero-regex literal terms.
-// Nil boolean pointers default to enabled (true) for Emails/Phones/Secrets/CreditCards/NationalIDs,
-// and disabled (false) for IPs (opt-in to avoid masking routine dev/local IP addresses).
 type PIIMaskingConfig struct {
 	Emails         *bool    `json:"emails,omitempty"`
 	Phones         *bool    `json:"phones,omitempty"`

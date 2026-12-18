@@ -1,6 +1,5 @@
 //go:build agentcli
 
-// 手动集成测试：go test -tags=agentcli（需本机 codex，隔离 HOME/CODEX_HOME）。
 package codex
 
 import (

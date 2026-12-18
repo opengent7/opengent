@@ -23,7 +23,6 @@ func DefaultSandboxSwitches() SandboxSwitches {
 	return SandboxSwitches{SandboxUpgradeApply: SandboxUpgradeOnRebuild}
 }
 
-// 滚动升级宽松读取：未知取值回退更保守的 on_rebuild，避免自动触发重建。
 func (s SandboxSwitches) normalized() SandboxSwitches {
 	switch s.SandboxUpgradeApply {
 	case SandboxUpgradeOnRebuild, SandboxUpgradeAutoRebuild:
@@ -51,7 +50,6 @@ func (s SandboxImage) Stale() bool {
 	return s.SandboxImage != "" && (s.SandboxImage != s.Image || s.SandboxRuntimeVersionID != s.RuntimeVersionID)
 }
 
-// 仅已有沙箱落后于实例或存在待生效变更时为真；尚未建沙箱时随创建生效，不算待重建。
 func (s SandboxImage) UpgradePending() bool {
 	return s.Stale() || (s.SandboxImage != "" && (s.PendingRuntime || s.PendingImage))
 }

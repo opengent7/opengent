@@ -57,8 +57,6 @@ type ProviderDeletion struct {
 	ManagedKeys gateway.KeyCleanupOutcome
 }
 
-// 删托管 Key 须先于删连接（依赖凭据），此前先加锁复核无轮换并停用连接以防继续承接流量。
-// 删除连接时会自动从引用该连接的路由组解绑成员：有可用剩余成员的已发布路由组将自动重新发布，否则自动停用。
 func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, deleteManagedKeys bool) (*ProviderDeletion, error) {
 	var out *ProviderDeletion
 	if deleteManagedKeys {
@@ -68,7 +66,6 @@ func (s *ModelGatewayService) DeleteProvider(ctx context.Context, id string, del
 		}
 		out = &ProviderDeletion{ManagedKeys: res}
 	}
-	// Best-effort upstream OAuth revocation before deleting a native subscription provider.
 	type subRevokeItem struct {
 		tenantID, upstream, accountID, secretID string
 		tokenVer                                int64
@@ -163,7 +160,6 @@ func (s *ModelGatewayService) deleteProviderTx(
 	})
 }
 
-// 在删连接前经 Gateway 尽力清理托管 Key；清理结果单独记审计，即使后续删连接失败也能留痕。
 func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string) (gateway.KeyCleanupOutcome, error) {
 	sc, pr, err := scopeAndPrincipal(ctx)
 	if err != nil {
@@ -192,7 +188,6 @@ func (s *ModelGatewayService) cleanupManagedKeys(ctx context.Context, id string)
 		if err := deletable(q); err != nil {
 			return err
 		}
-		// Evaluate capability as active so connections disabled prior to deletion can still clean up managed keys.
 		p.Status = domain.GatewayStatusActive
 		capability, dedicated, keys, err = s.tokensIssue(ctx, q, sc.TenantID, p)
 		return err

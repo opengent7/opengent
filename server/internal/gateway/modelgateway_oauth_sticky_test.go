@@ -84,7 +84,6 @@ func TestConnectionTestClientOAuthStickyMultiReplica(t *testing.T) {
 	addrA := replicaA.Listener.Addr().String()
 	addrB := replicaB.Listener.Addr().String()
 
-	// 1. Same control-plane replica fast path: Start on A caches A, Finish hits A directly.
 	client1 := NewConnectionTestClient(addrA, "gateway.internal", cpCert, ca)
 	client1.resolvePeersFn = func(context.Context) []string { return []string{addrB, addrA} }
 
@@ -107,7 +106,6 @@ func TestConnectionTestClientOAuthStickyMultiReplica(t *testing.T) {
 		t.Fatalf("expected 1 hit on A and 0 on B, got A=%d B=%d", replicaAFinishHits.Load(), replicaBFinishHits.Load())
 	}
 
-	// 2. Cold control-plane replica (no cache): DNS returns [B, A]; B fails fast with 409, client fails over to A.
 	client2 := NewConnectionTestClient(addrB, "gateway.internal", cpCert, ca)
 	client2.resolvePeersFn = func(context.Context) []string { return []string{addrB, addrA} }
 	finRes2, err := client2.FinishProviderPluginOAuth(context.Background(), ProviderPluginOAuthFinishRequest{
@@ -123,7 +121,6 @@ func TestConnectionTestClientOAuthStickyMultiReplica(t *testing.T) {
 		t.Fatalf("expected B=1 (409) and A=2, got A=%d B=%d", replicaAFinishHits.Load(), replicaBFinishHits.Load())
 	}
 
-	// 3. Unknown replica returns ErrGatewayInstanceConflict across all peers.
 	_, err = client2.FinishProviderPluginOAuth(context.Background(), ProviderPluginOAuthFinishRequest{
 		TenantID:                  "ten_1",
 		Spec:                      "test-plugin",

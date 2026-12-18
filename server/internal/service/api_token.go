@@ -59,7 +59,6 @@ type CreateAPITokenInput struct {
 	ExpiresInDays int
 }
 
-// 禁止用 API Token 调用（防止令牌自我派生）；明文仅返回一次。
 func (s *AuthService) CreateAPIToken(ctx context.Context, id auth.Identity, in CreateAPITokenInput) (APITokenView, string, error) {
 	if id.TokenID != "" {
 		return APITokenView{}, "", errTokenNotAllowed

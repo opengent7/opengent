@@ -18,10 +18,9 @@ import (
 )
 
 type ModelGatewayPluginService struct {
-	store Store
-	audit *audit.Recorder
-	byKey map[string]catalog.Entry
-	// 本进程启动时摘要校验失败的插件，对所有租户以 digest_mismatch 禁用且不可启用。
+	store  Store
+	audit  *audit.Recorder
+	byKey  map[string]catalog.Entry
 	failed []string
 }
 
@@ -97,7 +96,6 @@ func (s *ModelGatewayPluginService) DisableTenantPlugin(ctx context.Context, id 
 func (s *ModelGatewayPluginService) setTenantStatus(ctx context.Context, id, status, action string) (TenantGatewayPlugin, error) {
 	var out TenantGatewayPlugin
 	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, userID string) error {
-		// FOR SHARE: serialized with the platform's allow / deny, so no tenant enables a plugin after it was denied
 		plugin, err := q.LockModelGatewayPlugin(ctx, id)
 		if err != nil {
 			return notFoundOr(err, "model gateway plugin")
@@ -358,7 +356,6 @@ func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKe
 	state := domain.GatewayPluginState{Kind: kind, IntegrityFailed: slices.Contains(failed, pluginKey)}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		// not registered on the platform: unavailable (fail closed)
 	case err != nil:
 		return err
 	default:
@@ -367,7 +364,6 @@ func checkGatewayPlugin(ctx context.Context, q *sqlc.Queries, tenantID, pluginKe
 	return gatewayPluginError(pluginKey, state.CheckAvailable())
 }
 
-// 返回 plugin_key -> 不可用原因（空串表示可用）；未登记插件不在 map 中，调用方须按不可用处理。
 func gatewayPluginStates(ctx context.Context, q *sqlc.Queries, tenantID string, failed []string) (map[string]string, error) {
 	rows, err := q.ListTenantModelGatewayPluginStates(ctx, tenantID)
 	if err != nil {

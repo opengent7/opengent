@@ -22,7 +22,6 @@ func TestPropMCPConfigValidation(t *testing.T) {
 		pubPath := "/" + strings.ToLower(g.AlphaNum(2, 10))
 		pubURL := "https://" + pubHost + pubPath
 
-		// Valid public HTTPS remote MCP spec MUST be accepted.
 		validHdrs := []MCPValue{
 			{Name: "Authorization", SecretID: "sec_" + g.AlphaNum(8, 12), Prefix: "Bearer "},
 			{Name: "X-Custom-" + g.AlphaNum(2, 6), Value: g.AlphaNum(4, 16)},
@@ -39,7 +38,6 @@ func TestPropMCPConfigValidation(t *testing.T) {
 			t.Fatalf("valid remote MCP config rejected (%+v): %v", validRemote.Remote, err)
 		}
 
-		// Gateway wire-format JSON round-trip preserves proxied mode.
 		raw, err := json.Marshal(validRemote)
 		if err != nil {
 			t.Fatalf("marshal MCPConfig: %v", err)
@@ -53,30 +51,24 @@ func TestPropMCPConfigValidation(t *testing.T) {
 			t.Fatalf("MCPConfig JSON round-trip mismatch: got %+v", roundTripped.Remote)
 		}
 
-		// Adversarial remote URLs: red-line/private/loopback/transition hosts, fragments, userinfo, non-https, control chars.
 		badURLs := []string{
-			// Non-HTTPS schemes
 			"http://" + pubHost + pubPath,
 			"ws://" + pubHost + pubPath,
 			"wss://" + pubHost + pubPath,
 			"ftp://" + pubHost + pubPath,
 			"file:///etc/passwd",
-			// Userinfo & fragments
 			"https://user:pass@" + pubHost + pubPath,
 			"https://user@" + pubHost + pubPath,
 			pubURL + "#frag",
 			pubURL + "#",
-			// Control chars
 			pubURL + "\r\nX-Inject: 1",
 			pubURL + "\x00",
-			// Red-line metadata & link-local
 			"https://169.254.169.254/latest/meta-data",
 			"https://169.254.170.2/v2/credentials",
 			"https://100.100.100.200/latest/meta-data",
 			"https://metadata.google.internal/computeMetadata/v1/",
 			"https://[fe80::1]/mcp",
 			"https://[fd00:ec2::254]/mcp",
-			// Loopback & RFC1918 & CGNAT & ULA
 			"https://127.0.0.1/mcp",
 			"https://127.0.0.2/mcp",
 			"https://localhost/mcp",
@@ -88,7 +80,6 @@ func TestPropMCPConfigValidation(t *testing.T) {
 			"https://[fc00::1]/mcp",
 			"https://[fd12:3456::1]/mcp",
 			"https://0.0.0.0/mcp",
-			// Transition & legacy IP encodings
 			"https://[::ffff:127.0.0.1]/mcp",
 			"https://[::ffff:169.254.169.254]/mcp",
 			"https://[::ffff:10.0.0.1]/mcp",
@@ -96,13 +87,13 @@ func TestPropMCPConfigValidation(t *testing.T) {
 			"https://[64:ff9b::169.254.169.254]/mcp",
 			"https://[2002:0a00:0001::1]/mcp",
 			"https://[2001:0000:4136:e378:8000:63bf:f5ff:fffe]/mcp",
-			"https://2130706433/mcp",    // decimal 127.0.0.1
-			"https://2852039166/mcp",    // decimal 169.254.169.254
-			"https://0x7f000001/mcp",    // hex 127.0.0.1
-			"https://0x0a000001/mcp",    // hex 10.0.0.1
-			"https://0177.0.0.1/mcp",    // octal 127.0.0.1
-			"https://127.1/mcp",         // shorthand loopback
-			"https://169.254.43518/mcp", // shorthand metadata
+			"https://2130706433/mcp",
+			"https://2852039166/mcp",
+			"https://0x7f000001/mcp",
+			"https://0x0a000001/mcp",
+			"https://0177.0.0.1/mcp",
+			"https://127.1/mcp",
+			"https://169.254.43518/mcp",
 		}
 		badURL := proptest.OneOf(g, badURLs...)
 		badCfg := MCPConfig{Remote: &MCPRemote{URL: badURL, Transport: transport, DeliveryMode: delivery}}
@@ -110,7 +101,6 @@ func TestPropMCPConfigValidation(t *testing.T) {
 			t.Fatalf("adversarial MCP remote URL %q accepted or wrong error: %v", badURL, err)
 		}
 
-		// Forbidden hop-by-hop / framing headers MUST be rejected.
 		forbiddenHdr := proptest.OneOf(g,
 			"Connection", "Upgrade", "Proxy-Connection", "Keep-Alive",
 			"Transfer-Encoding", "TE", "Trailer", "Host", "Content-Length", "Proxy-Authorization",
@@ -128,7 +118,6 @@ func TestPropMCPConfigValidation(t *testing.T) {
 			t.Fatalf("forbidden MCP header %q accepted", forbiddenHdr)
 		}
 
-		// Control characters in header values/prefixes or stdio command/args MUST be rejected.
 		ctrl := proptest.OneOf(g, "\x00", "\n", "\r", "\x1f", "\x7f")
 		badCtrlRemote := MCPConfig{
 			Remote: &MCPRemote{
@@ -197,7 +186,6 @@ func TestPropQuotaAndImageStorageBigIntOracle(t *testing.T) {
 		add := genEdgeOrRandomInt64(g)
 		limitGiB := genEdgeOrRandomInt64(g)
 
-		// 1. Differential oracle for ImageStorageExceeded.
 		limitSat := clampInt64(new(big.Int).Mul(big.NewInt(limitGiB), bigGiB))
 		effAdd := add
 		if effAdd < 0 {
@@ -214,7 +202,6 @@ func TestPropQuotaAndImageStorageBigIntOracle(t *testing.T) {
 			t.Fatalf("ImageStorageExceeded with nil limit must be false")
 		}
 
-		// 2. Differential oracle for ImageStorageHeadroom.
 		diff := new(big.Int).Sub(limitSat, big.NewInt(used))
 		var wantHeadroom int64
 		switch {
@@ -231,7 +218,6 @@ func TestPropQuotaAndImageStorageBigIntOracle(t *testing.T) {
 				used, limitGiB, gotHeadroom, wantHeadroom)
 		}
 
-		// 3. Differential oracle for domain/quota.go exceedsLimit (exact 128-bit math vs big.Int).
 		limit := genEdgeOrRandomInt64(g)
 		current := genEdgeOrRandomInt64(g)
 		increment := genEdgeOrRandomInt64(g)
@@ -251,7 +237,6 @@ func TestPropQuotaAndImageStorageBigIntOracle(t *testing.T) {
 				limit, current, increment, factor, gotQuotaExceeded, wantQuotaExceeded)
 		}
 
-		// 4. Differential oracle for BuildMinutesExceeded (non-negative limits).
 		if limit >= 0 {
 			wantBuildExceeded := big.NewInt(used).Cmp(new(big.Int).Mul(big.NewInt(limit), big.NewInt(60))) >= 0
 			gotBuildExceeded := BuildMinutesExceeded(used, &limit)
@@ -302,7 +287,6 @@ func TestPropDomainUTF8RuneBoundaries(t *testing.T) {
 		checkMin := func(label string, minRunes int, validate func(string) error) {
 			t.Helper()
 			tooShort := genMultibyteString(g, minRunes-1)
-			// Multi-byte string has byte length >= 3*(minRunes-1) > minRunes, yet rune count == minRunes-1!
 			if len(tooShort) <= minRunes {
 				t.Fatalf("%s: expected byte len %d > minRunes %d", label, len(tooShort), minRunes)
 			}
@@ -368,7 +352,6 @@ func TestPropBuilderSelectionAndSandboxInvariants(t *testing.T) {
 			otherTenant  = "tnt_other"
 		)
 
-		// 1. Direct BuilderSandboxRuntime invariant: Docker NEVER uses Kata.
 		rtPool := make([]string, 0, 4)
 		for range g.Int(0, 4) {
 			rtPool = append(rtPool, proptest.OneOf(g, allRuntimes...))
@@ -386,7 +369,6 @@ func TestPropBuilderSelectionAndSandboxInvariants(t *testing.T) {
 			t.Fatalf("Docker without runsc passed require=true: rt=%q runtimes=%v", rt, rtPool)
 		}
 
-		// 2. Random BuilderNode pool over SelectBuilder and BuilderPlatformHasSlot.
 		nNodes := g.Int(0, 12)
 		nodes := make([]BuilderNode, nNodes)
 		for i := range nNodes {
@@ -445,30 +427,25 @@ func TestPropBuilderSelectionAndSandboxInvariants(t *testing.T) {
 			return
 		}
 
-		// Invariant A: Platform pool builder NEVER runs unsandboxed (even if req.RequireSandbox == false!).
 		isPoolBuilder := chosen.Role == "builder" && chosen.TenantID == req.PoolTenantID
 		if isPoolBuilder && chosenRT == "" {
 			t.Fatalf("platform pool builder %+v selected WITHOUT sandbox runtime (req=%+v)", chosen, req)
 		}
 
-		// Invariant B: Docker NEVER uses Kata.
 		if chosen.TargetType == "docker" && slices.Contains(kataRuntimes, chosenRT) {
 			t.Fatalf("Docker builder %+v selected Kata runtime %q", chosen, chosenRT)
 		}
 
-		// Invariant C: If req.RequireSandbox, chosenRT must be non-empty.
 		if req.RequireSandbox && chosenRT == "" {
 			t.Fatalf("SelectBuilder returned unsandboxed node %+v despite RequireSandbox=true", chosen)
 		}
 
-		// Invariant D: Tenant isolation — never pick another tenant's node, and never pick caller node unless BuildEnabled && AllowTenantBuilders.
 		if !isPoolBuilder {
 			if chosen.TenantID != req.TenantID || !chosen.BuildEnabled || !req.AllowTenantBuilders {
 				t.Fatalf("unauthorized builder selected: node=%+v req=%+v", chosen, req)
 			}
 		}
 
-		// Invariant E: Arch support & slot bounds.
 		wantArch := archOf(req.Platform)
 		if !slices.Contains(SplitArches(chosen.Arch), wantArch) {
 			t.Fatalf("selected builder %+v does not support arch %q", chosen, wantArch)
@@ -477,7 +454,6 @@ func TestPropBuilderSelectionAndSandboxInvariants(t *testing.T) {
 			t.Fatalf("selected saturated builder %+v", chosen)
 		}
 
-		// Invariant F: BuilderPlatformHasSlot must agree that a slot exists when SelectBuilder succeeded.
 		if !BuilderPlatformHasSlot(nodes, req.Platform, req.PoolTenantID, req.CPUMillis, req.MemoryBytes, req.RequireSandbox, req.AllowTenantBuilders) {
 			t.Fatalf("SelectBuilder found %+v but BuilderPlatformHasSlot returned false", chosen)
 		}

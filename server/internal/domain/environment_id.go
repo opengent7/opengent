@@ -11,7 +11,6 @@ const (
 	EnvironmentIDRolloutComplete = "complete"
 )
 
-// 闸门未 complete 时忽略行状态一律返回 confirming（混跑期新旧写入均不可信）。
 func EnvironmentIDStatusFor(rollout, rowStatus string) (status string, pending bool) {
 	if rollout != EnvironmentIDRolloutComplete {
 		return EnvironmentIDConfirming, true

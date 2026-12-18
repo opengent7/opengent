@@ -14,13 +14,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
 
-// MaxRPM tracks request send times in a 60s sliding window; canceled waiters return their reserved slot.
-
 const (
 	rpmWindow = time.Minute
-	// Covers dial/TLS delay between local count and upstream arrival.
-	rpmSlack = time.Second
-	rpmSpan  = rpmWindow + rpmSlack
+	rpmSlack  = time.Second
+	rpmSpan   = rpmWindow + rpmSlack
 )
 
 type RPMError struct {

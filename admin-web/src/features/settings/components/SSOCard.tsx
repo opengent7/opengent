@@ -116,6 +116,7 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
       }),
     invalidate: [queryKey],
     success: t("settings:saved"),
+    onSuccess: () => setV((cur) => ({ ...cur, client_secret: "" })),
   });
   const runTest = useApiMutation({
     mutationFn: () => api.tenants.testSSO({ path: { tenant: tenant.slug } }),
@@ -132,7 +133,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
     setV({
       ...v,
       protocol,
-      // 国内协议没有组信息，必须有默认角色。
       default_role: protocol !== "oidc" && v.default_role === "" ? "member" : v.default_role,
     });
 

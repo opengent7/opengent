@@ -16,7 +16,6 @@ import { formatNumber } from "~/lib/format";
 
 type Rollout = components["schemas"]["RuntimeRollout"];
 type RuntimeRolloutsSectionProps = { versions: components["schemas"]["RuntimeVersion"][] };
-/** waiting_image 表示等待自定义镜像在目标 Runtime 上构建完成，不计入失败率。 */
 const counts = [
   "pending",
   "waiting_image",

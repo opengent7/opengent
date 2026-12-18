@@ -23,9 +23,6 @@ export function slugifyCapabilityName(raw: string): string {
   return s.slice(0, 64).replace(/-+$/g, "");
 }
 
-/**
- * Strips trailing commas before `}` or `]` outside JSON strings (ported from Magpie's client.js).
- */
 export function jsonWithoutTrailingCommas(text: string): string {
   const closer = /\s*[}\]]/y;
   let out = "";
@@ -98,15 +95,6 @@ function parseOneServer(rawName: string, rawEntry: unknown): ParsedMcpServer | n
   return null;
 }
 
-/**
- * Parses pasted MCP JSON configs in any common README format (aligned with Magpie's `serversIn`):
- * - `{"mcpServers": {...}}` (Claude Code / Cursor / Windsurf)
- * - `{"servers": {...}}` (VS Code)
- * - `{"mcp": {...}}` / `{"context_servers": {...}}` (OpenCode / Zed)
- * - bare entry `{"command": ...}` or `{"url": ...}`
- * - bare map `{"linear": {"url": ...}}` or unwrapped fragment `"linear": {"url": ...}`
- * - tolerates trailing commas
- */
 export function parseMcpJson(text: string): ParsedMcpServer[] | null {
   const source = text.trim();
   if (!source) return null;
@@ -158,10 +146,6 @@ export type CommandSplitResult =
   | { ok: true; command: string; args: string[] }
   | { ok: false; reason: "unclosed_quote" | "shell_operator" };
 
-/**
- * Splits a single stdio command line into command + args using quote-aware rules
- * (no shell variable expansion or piping; rejects shell operators to avoid ambiguity).
- */
 export function splitCommandLine(line: string): CommandSplitResult {
   const normalized = line.replace(/\\\r?\n/g, " ").trim();
   if (!normalized) return { ok: true, command: "", args: [] };
@@ -234,9 +218,6 @@ const PACKAGE_NAME_RE = /^(@[a-z0-9][a-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]{0,
 
 export type DetectedInstall = { type: "npm" | "pypi"; package: string; version: string };
 
-/**
- * Suggests a pinned stdio install spec when a command runs `npx -y @pkg@1.2.3` or `uvx pkg==1.2.3`.
- */
 export function detectPackageInstall(
   command: string,
   args: readonly string[],
@@ -312,10 +293,6 @@ export function formatMcpJson(params: {
   return JSON.stringify({ mcpServers: { [key]: entry } }, null, 2);
 }
 
-/**
- * Converts a parsed key-value record from pasted JSON into OpenGent `ValueRef[]`,
- * automatically resolving `${secret:NAME}` placeholders against visible secrets.
- */
 export function recordToValueRefs(
   record: Record<string, string> | undefined,
   secretsByName: ReadonlyMap<string, string[]>,

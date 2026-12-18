@@ -74,7 +74,6 @@ func effectiveRequestPorts(ports []int32) []int32 {
 	return ports
 }
 
-// 前置条件：调用方须已完成条目访问权限校验。
 func (s *EgressService) CapabilityEgress(ctx context.Context, projectID string, targets []domain.EgressTarget) ([]CapabilityEgress, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

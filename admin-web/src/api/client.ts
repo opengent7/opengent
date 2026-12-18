@@ -19,7 +19,6 @@ export function setSessionChangedHandler(fn: (() => void) | undefined): void {
   sessionChangedHandler = fn;
 }
 
-/** 同源 API 客户端：Access Token 仅存内存，Refresh Token 走 HttpOnly Cookie。 */
 export const api = createClient({
   baseUrl: window.location.origin,
   credentials: "include",

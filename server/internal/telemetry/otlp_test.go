@@ -32,7 +32,6 @@ func TestBuildTracesPayloadMetadataOnlyByDefault(t *testing.T) {
 		ResponseBodyPreview: "secret completion text",
 	}
 
-	// includeBodies=false MUST NEVER emit prompt/completion previews.
 	metaOnly := BuildTracesPayload("opengent-gateway", []LLMSpanEvent{ev}, false)
 	rawMeta, err := json.Marshal(metaOnly)
 	require.NoError(t, err)
@@ -41,7 +40,6 @@ func TestBuildTracesPayloadMetadataOnlyByDefault(t *testing.T) {
 	require.NotContains(t, string(rawMeta), "secret prompt text")
 	require.NotContains(t, string(rawMeta), "gen_ai.prompt.preview")
 
-	// includeBodies=true emits already-scrubbed previews.
 	withBodies := BuildTracesPayload("opengent-gateway", []LLMSpanEvent{ev}, true)
 	rawBodies, err := json.Marshal(withBodies)
 	require.NoError(t, err)
@@ -202,7 +200,6 @@ func TestBuildTracesAndMetricsEdgeCases(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
-	// 1. Empty RequestID must generate distinct random trace/span IDs.
 	p := BuildTracesPayload("opengent-gateway", []LLMSpanEvent{
 		{TenantID: "tnt_1", RequestedModel: "gpt-5.2", Status: "failed", StatusCode: 500, OccurredAt: now},
 		{TenantID: "tnt_1", RequestedModel: "gpt-5.2", Status: "ok", StatusCode: 200, OccurredAt: now},
@@ -227,11 +224,9 @@ func TestBuildTracesAndMetricsEdgeCases(t *testing.T) {
 	require.Len(t, spans, 2)
 	require.NotEqual(t, spans[0].TraceID, spans[1].TraceID)
 	require.NotEqual(t, spans[0].SpanID, spans[1].SpanID)
-	// Failed span without ErrorClass must still have status code ERROR (2).
 	require.Equal(t, 2, spans[0].Status.Code)
 	require.Equal(t, 1, spans[1].Status.Code)
 
-	// 2. DELTA metrics must set startTimeUnixNano and aggregate matching attributes per batch.
 	m := BuildMetricsPayload("opengent-gateway", []LLMSpanEvent{
 		{TenantID: "tnt_1", RequestedModel: "gpt-5.2", ClientProtocol: "openai", Status: "ok", InputTokens: 100, OutputTokens: 50, LatencyMS: 200, OccurredAt: now},
 		{TenantID: "tnt_1", RequestedModel: "gpt-5.2", ClientProtocol: "openai", Status: "ok", InputTokens: 40, OutputTokens: 10, LatencyMS: 100, OccurredAt: now.Add(time.Second)},

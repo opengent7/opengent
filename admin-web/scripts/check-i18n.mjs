@@ -1,4 +1,3 @@
-// 检查各语言 locales/ 下的命名空间文件与键集合完全一致且非空。
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 

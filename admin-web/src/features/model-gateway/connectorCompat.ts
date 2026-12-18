@@ -8,7 +8,6 @@ export type ConnectorCompat = {
   dedicatedTier: boolean;
 };
 
-/** 静态兜底表：version 仅在插件目录拉取失败时显示；selfTier/dedicatedTier 为权威配置，升级 connector 时需同步维护。 */
 export const CONNECTOR_COMPAT: Record<ExternalPluginKey, ConnectorCompat> = {
   cliproxyapi: { version: "v8.0.36", selfTier: false, dedicatedTier: true },
   litellm: { version: "v1.72.2", selfTier: false, dedicatedTier: false },

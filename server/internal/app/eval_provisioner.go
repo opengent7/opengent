@@ -15,11 +15,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-// evalTrialProvisioner provisions one ephemeral AgentEval sandbox per trial through the regular
-// InstanceService create path (existing tenant targets, instance classes, default Runtime and
-// quotas; never Compute Fleet). The instance is owned by the claiming tenant admin, hidden from
-// member instance lists, and its immutable lease is pinned to (agent_eval, trial_id) in the same
-// transaction as the trial row.
 type evalTrialProvisioner struct {
 	instances *service.InstanceService
 }
@@ -29,9 +24,6 @@ func (p evalTrialProvisioner) ProvisionTrialInstance(ctx context.Context, q *sql
 	if !ok || principal.UserID != req.OwnerID {
 		return "", errors.New("eval trial provisioning requires the claiming principal in context")
 	}
-	// The Model Gateway only serves instances whose owner is an active member of the instance's
-	// project (owner_in_project). Fail fast with a clear error instead of provisioning a sandbox
-	// whose /m/ traffic would be denied.
 	if _, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
 		TenantID: req.TenantID, ProjectID: req.ProjectID, UserID: req.OwnerID,
 	}); err != nil {

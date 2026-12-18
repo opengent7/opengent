@@ -956,6 +956,21 @@ func (q *Queries) ListPluginEvalApprovalsByPlugin(ctx context.Context, arg ListP
 	return items, nil
 }
 
+const lockEvalRouteAdmission = `-- name: LockEvalRouteAdmission :exec
+SELECT pg_advisory_xact_lock(hashtextextended('opengent.eval_route:' || $1::text || ':' || $2::text, 0))
+`
+
+type LockEvalRouteAdmissionParams struct {
+	TenantID     string
+	RouteGroupID string
+}
+
+// 串行化同一路由的试验准入，使计数与插入之间不被并发认领穿插。
+func (q *Queries) LockEvalRouteAdmission(ctx context.Context, arg LockEvalRouteAdmissionParams) error {
+	_, err := q.db.Exec(ctx, lockEvalRouteAdmission, arg.TenantID, arg.RouteGroupID)
+	return err
+}
+
 const lockEvalTrial = `-- name: LockEvalTrial :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,

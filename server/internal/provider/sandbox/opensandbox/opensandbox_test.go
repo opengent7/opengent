@@ -662,7 +662,6 @@ func TestEphemeralStoragePolicyAndPositiveAbsence(t *testing.T) {
 		t.Fatalf("ephemeral delete left %d volumes behind", volCount)
 	}
 
-	// If a retained-v1 sandbox somehow matches an ephemeral delete, fail closed with ErrDataCleanupRequired.
 	f.mu.Lock()
 	f.sandboxes["sb-retained"] = &fakeSandbox{
 		id: "sb-retained", instance: inst.ID, state: "Running",
@@ -675,7 +674,6 @@ func TestEphemeralStoragePolicyAndPositiveAbsence(t *testing.T) {
 	}
 }
 
-// 回归验证 SSRF-04：非 OpenSandbox HTTP 200 响应（如 SPA HTML 或空体）不得误报 authorized=true/ok=true。
 func TestCheckRejectsNonOpenSandbox200Responses(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -22,7 +22,6 @@ const (
 )
 
 type DrainResult struct {
-	// true 表示已拒新 run 且无在途/到期 outbox 副作用（T3 未运行时也为 true）。
 	Settled        bool `json:"settled"`
 	RuntimeRunning bool `json:"runtime_running"`
 	RunningEffects int  `json:"running_effects"`
@@ -192,7 +191,6 @@ func (d *drainer) drainIfIdle(ctx context.Context, holder, expectedRunOpID strin
 		}
 		t3Drained = t3Res.Drained
 	case errors.Is(t3Err, errDrainIfIdleEndpointUnsupported):
-		// 旧版 T3 无 /api/opengent/drain-if-idle：先查活跃度，空闲再排空并复核。
 		if reader != nil {
 			pre := reader.read(ctx)
 			if ideConnections != nil {
@@ -209,7 +207,6 @@ func (d *drainer) drainIfIdle(ctx context.Context, holder, expectedRunOpID strin
 		}
 		st, derr := d.callT3Drain(ctx)
 		if derr != nil {
-			// T3 可能在超时/断连前已关闸，按需尝试撤回避免门闸泄漏。
 			_ = rollbackHolder(true)
 			return DrainIfIdleResult{}, derr
 		}
@@ -229,7 +226,6 @@ func (d *drainer) drainIfIdle(ctx context.Context, holder, expectedRunOpID strin
 			Activity:       act,
 		}
 	default:
-		// 请求异常时 T3 可能已开启排空门闸，尝试撤回并由控制面继续保留/补偿释放 holder。
 		_ = rollbackHolder(true)
 		return DrainIfIdleResult{}, t3Err
 	}
@@ -358,7 +354,6 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 	d.setDraining(true)
 
 	rollbackHolder := func() {
-		// AlreadyHeld 时复核失败绝不回滚既有持有权，防其他持有者释放后提前开闸。
 		if holder == "" || stateResp.Drain.AlreadyHeld {
 			return
 		}
@@ -394,7 +389,7 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 		body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		_ = resp.Body.Close()
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
-			continue // 会话过期或被吊销，重新签发一次
+			continue
 		}
 		if err != nil || resp.StatusCode != http.StatusOK {
 			rollbackHolder()
@@ -474,7 +469,6 @@ func (d *drainer) undrain(ctx context.Context, holder, expectedRunOpID string) (
 	return false, errors.New("undrain runtime: unauthorized")
 }
 
-// undrainLocked 在调用方已持有 opSem 且 og-init DrainTracker 已为新轮次重置时直接解除存活 T3 的排空态。
 func (d *drainer) undrainLocked(ctx context.Context) error {
 	url := "http://" + d.runtimeAddr + "/api/opengent/drain"
 	for attempt := 0; attempt < 2; attempt++ {

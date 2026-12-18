@@ -1,4 +1,3 @@
-// Package sub2api 对接外部 Sub2API 0.2.16；该版本上游错误路径会无条件记录前 1000 字节上游错误体且无法关闭。
 package sub2api
 
 import (
@@ -14,7 +13,6 @@ const Version = "1.2.2"
 
 const BackendVersion = "0.2.16"
 
-// 不提供 self（仅支持 JWT，不宜持久化）与 tokens.issue（0.2.16 不支持）。
 var CapabilityTiers = map[string]modelgateway.ManagementTier{
 	modelgateway.CapabilityQuotaRead:      modelgateway.TierInference,
 	modelgateway.CapabilityUsageRead:      modelgateway.TierInference,

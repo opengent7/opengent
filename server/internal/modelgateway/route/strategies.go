@@ -191,7 +191,6 @@ type drainCursors struct {
 	m  map[string]string
 }
 
-// 仅永久额度耗尽推进 drain 游标，临时 429/5xx 只冷却不推进。
 func (s *State) MarkQuotaExhausted(group string, c Candidate, ordered []Candidate) {
 	if group == "" || len(ordered) < 2 {
 		return
@@ -232,7 +231,6 @@ type slowRunTrack struct {
 	m  map[string]int
 }
 
-// 连续两次慢启动按模型冷却；锁序 rests.mu → slowRuns.mu 保证与并发 ResetCooldowns 原子不可分割。
 func (s *State) recordSlowStart(c Candidate) {
 	key := modelKey(c.Who(), c.BackendModel)
 	s.rests.mu.Lock()
@@ -266,7 +264,6 @@ func (s *State) clearSlowStart(c Candidate) {
 	}
 }
 
-// 排序管线（不修改 cs）：基础序 → 拆出过小窗口兜底 → 主策略 → sink 沉底 → 冷却后置 → 会话粘连（strict 仅返回单候选）。
 func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, policy Policy) []Candidate {
 	if len(cs) == 0 {
 		return nil
@@ -280,7 +277,6 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 		return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Member, b.Member), cmp.Compare(a.Rank, b.Rank))
 	})
 
-	// 先拆分过小窗口防主策略/粘连提至首位，同时保留作最终兜底以防全员限流时丢失超长提示。
 	var tooSmall []Candidate
 	if policy.RequestTokens > 0 {
 		out, tooSmall = RoomySplit(out, policy.RequestTokens)
@@ -340,7 +336,6 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	return out
 }
 
-// FilterStandIns prevents requests primarily routed to a non-protected candidate from spilling over onto a NoStandIn candidate (Magpie standInsOut).
 func FilterStandIns(cs []Candidate) []Candidate {
 	if len(cs) < 2 || cs[0].NoStandIn {
 		return cs
@@ -367,7 +362,6 @@ func isNearLimit(c Candidate) bool {
 	return c.Quota.Known && c.Quota.UsedPercent >= nearLimitShare
 }
 
-// spentFirst orders near-limit/spent candidates per Magpie 2899400: <100% first, then 100%+credits, then 100% exhausted.
 func spentRank(c Candidate) int {
 	if !isQuotaExhausted(c) {
 		return 0
@@ -631,7 +625,6 @@ func (s *State) fastestOrder(group string, cs []Candidate, sticky string, policy
 		awake = append(awake, unmeasured...)
 	}
 	probed := false
-	// Magpie 71d7116: probe unmeasured seats even when none is measured yet, and skip advancing probe counter when affinity keeps the request.
 	if turns := fastestProbeTurns(measured, unmeasured); len(turns) > 0 && !s.willKeepSticky(sticky, policy, cs) {
 		s.speeds.mu.Lock()
 		if s.speeds.probes == nil {
@@ -746,7 +739,6 @@ func smallContextOrder(cs []Candidate, reqTokens int64) []Candidate {
 		}
 	}
 	sort.SliceStable(fits, func(i, j int) bool { return fits[i].ContextTokens < fits[j].ContextTokens })
-	// 全员过小时按最大窗口优先兜底（而非拒绝），让最大模型承接或触发客户端压缩。
 	sort.SliceStable(tooSmall, func(i, j int) bool { return tooSmall[i].ContextTokens > tooSmall[j].ContextTokens })
 	out := make([]Candidate, 0, len(cs))
 	out = append(out, fits...)
@@ -754,7 +746,6 @@ func smallContextOrder(cs []Candidate, reqTokens int64) []Candidate {
 	return append(out, tooSmall...)
 }
 
-// 全部过小或全部可容纳时返回 (cs, nil)，保留原列表兜底。
 func RoomySplit(cs []Candidate, reqTokens int64) ([]Candidate, []Candidate) {
 	if len(cs) < 2 || reqTokens <= 0 {
 		return cs, nil

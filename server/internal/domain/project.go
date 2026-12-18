@@ -26,7 +26,6 @@ const InvitationTTL = 7 * 24 * time.Hour
 
 const MaxInvitationProjects = 50
 
-// 在去重前按请求原始条目数校验。
 func ValidateInvitationProjects(projectIDs []string) error {
 	if len(projectIDs) > MaxInvitationProjects {
 		return ErrTooManyInvitationProjects

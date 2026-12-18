@@ -38,7 +38,6 @@ func Cancellable(op sqlc.Operation) bool {
 	return false
 }
 
-// 兼容旧版副本写入的在途撤回操作（withdraw_reason 为空但已请求取消且非策略停止）。
 func effectiveWithdrawReason(op sqlc.Operation, inst sqlc.AgentInstance) string {
 	if op.WithdrawReason != "" {
 		return op.WithdrawReason
@@ -52,7 +51,6 @@ func effectiveWithdrawReason(op sqlc.Operation, inst sqlc.AgentInstance) string 
 	return ""
 }
 
-// 单事务内按 agent_instances → operations 锁序重读状态，消除与 step 只读快照的竞态。
 func (c *Controller) cancelWaiting(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (bool, next, error) {
 	switch op.Type {
 	case OpCreate, OpRetry, OpStart, OpWake:

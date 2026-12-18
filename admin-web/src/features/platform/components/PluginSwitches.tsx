@@ -16,7 +16,6 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 
 type TenantDefault = "enabled" | "disabled";
 
-/** 旧版服务端未返回 tenant_default_status 时的兜底默认值。 */
 export function builtInTenantDefault(plugin: PlatformPlugin): TenantDefault {
   return plugin.manifest.plugin_kind === "native" ? "enabled" : "disabled";
 }

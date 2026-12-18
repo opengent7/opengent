@@ -201,7 +201,6 @@ export function PolicyDialog({
     sysPromptMode,
     sysPromptContent,
   ]);
-  // 初始化后的快照作为未保存修改的基线。
   const [baselineSignature] = useState(draftSignature);
   const tenantDetail = useQuery(tenantQuery(tenant));
   const sp = tenantDetail.data?.security_policy;
