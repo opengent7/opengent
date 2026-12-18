@@ -55,12 +55,14 @@ func LLMRequestApp(protocol, providerType string) string {
 	return ""
 }
 
+const MinLLMGenerationWindowMS int64 = 50
+
 func LLMTokensPerSecond(outputTokens int64, hasOutput bool, latencyMS, firstByteMS int64, hasFirstByte bool) (float64, bool) {
 	if !hasOutput || !hasFirstByte || outputTokens <= 0 {
 		return 0, false
 	}
 	gen := latencyMS - firstByteMS
-	if gen <= 0 {
+	if gen <= MinLLMGenerationWindowMS {
 		return 0, false
 	}
 	return float64(outputTokens) * 1000 / float64(gen), true
