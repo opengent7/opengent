@@ -203,6 +203,93 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 	}); err != nil {
 		return err
 	}
+	if err := mustReject("stage-result.schema.json (empty reviewers array)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers":        []any{},
+		"findings":         []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (single approved with non-approved reviewer)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "single",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "changes_requested", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (dual review with 1 reviewer)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "dual",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (dual review missing threadLink)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "dual",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved"},
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (dual approved with non-approved reviewer)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "dual",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "changes_requested", "threadLink": "[r2](t3-thread://v2/env/t2)"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (dual approved with should_fix)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "dual",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r2](t3-thread://v2/env/t2)"},
+		},
+		"findings": []any{
+			map[string]any{"severity": "should_fix", "category": "c", "evidence": "e", "requiredAction": "a"},
+		},
+	}); err != nil {
+		return err
+	}
+	if err := mustAccept("stage-result.schema.json (valid dual review)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "dual",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r2](t3-thread://v2/env/t2)"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
 	if err := mustReject("ledger-event.schema.json (empty object)", s.ledgerEvent, map[string]any{}); err != nil {
 		return err
 	}

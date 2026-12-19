@@ -9966,3 +9966,122 @@ func TestRound29FinalRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateResultDualReviewContract(t *testing.T) {
+	repo := repoRootForTest(t)
+
+	validPayloads := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "legacy single review without reviewMode",
+			body: `{"stage":"review","reviewedRevision":"e2906517","verdict":"approved","findings":[]}`,
+		},
+		{
+			name: "dual review with distinct Claude and Codex models bound to same revision with threadLink",
+			body: `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","providerInstanceId":"claudeAgent","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[claude](t3-thread://v2/env/c1)"},{"model":"auto/gpt-6.3-astra","providerInstanceId":"codex","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[codex](t3-thread://v2/env/x1)"}],"findings":[]}`,
+		},
+		{
+			name: "dual review with slash inside bracketed context suffix",
+			body: `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"anthropic/claude-opus-5-5[1m/200k]","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[claude](t3-thread://v2/env/c1)"},{"model":"auto/gpt-6.3-astra[medium/200k]","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[codex](t3-thread://v2/env/x1)"}],"findings":[]}`,
+		},
+	}
+	for _, tc := range validPayloads {
+		var out bytes.Buffer
+		if err := run([]string{"validate-result", "--repo", repo, "--input", "-"}, strings.NewReader(tc.body), &out); err != nil {
+			t.Fatalf("%s must pass validate-result: %v", tc.name, err)
+		}
+	}
+
+	invalidPayloads := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "empty reviewers array",
+			body: `{"stage":"review","reviewedRevision":"e2906517","verdict":"approved","reviewers":[],"findings":[]}`,
+		},
+		{
+			name: "single review approved while reviewer requested changes",
+			body: `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"changes_requested","threadLink":"[c1](t3-thread://v2/env/c1)"}],"findings":[]}`,
+		},
+		{
+			name:    "whitespace-only reviewedRevision",
+			body:    `{"stage":"review","reviewedRevision":"       ","verdict":"approved","findings":[]}`,
+			wantErr: "non-whitespace",
+		},
+		{
+			name:    "whitespace-only reviewer threadLink",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"   "},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[x1](t3-thread://v2/env/x1)"}],"findings":[]}`,
+			wantErr: "threadLink must not be blank",
+		},
+		{
+			name:    "duplicate reviewer threadLink",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[same](t3-thread://v2/env/s1)"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":" [same](t3-thread://v2/env/s1) "}],"findings":[]}`,
+			wantErr: "duplicate reviewer threadLink",
+		},
+		{
+			name:    "hybrid model string claiming both families",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-gpt-hybrid","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"},{"model":"gemini-4-carbon","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[g1](t3-thread://v2/env/g1)"}],"findings":[]}`,
+			wantErr: "multiple reviewer families",
+		},
+		{
+			name:    "three-entry dual review containing duplicate canonical model",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5[1m/200k]","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"},{"model":"anthropic/Claude Opus 5.5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c2](t3-thread://v2/env/c2)"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[x1](t3-thread://v2/env/x1)"}],"findings":[]}`,
+			wantErr: "duplicate canonical reviewer model",
+		},
+		{
+			name: "dual review with single reviewer",
+			body: `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"}],"findings":[]}`,
+		},
+		{
+			name: "dual review missing threadLink",
+			body: `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved"}],"findings":[]}`,
+		},
+		{
+			name:    "dual review with punctuation/spacing alias of same model",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","providerInstanceId":"claudeAgent","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"},{"model":"Claude Opus 5.5","providerInstanceId":"antigravity","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c2](t3-thread://v2/env/c2)"}],"findings":[]}`,
+			wantErr: "distinct reviewer models",
+		},
+		{
+			name:    "dual review with provider-prefix alias of same model",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[x1](t3-thread://v2/env/x1)"},{"model":"gpt-6.3-astra[1m]","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[x2](t3-thread://v2/env/x2)"}],"findings":[]}`,
+			wantErr: "distinct reviewer models",
+		},
+		{
+			name:    "dual review missing required Claude + Codex/GPT pair",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"gemini-4-carbon","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[g1](t3-thread://v2/env/g1)"},{"model":"llama-4","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[l1](t3-thread://v2/env/l1)"}],"findings":[]}`,
+			wantErr: "both Claude-family and Codex/GPT-family reviewers",
+		},
+		{
+			name:    "dual review with mismatched reviewer revision",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"deadbeef","verdict":"approved","threadLink":"[x1](t3-thread://v2/env/x1)"}],"findings":[]}`,
+			wantErr: "does not match top-level reviewedRevision",
+		},
+		{
+			name:    "single review with mismatched reviewer revision",
+			body:    `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"deadbeef","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"}],"findings":[]}`,
+			wantErr: "does not match top-level reviewedRevision",
+		},
+		{
+			name: "dual review approved while one reviewer requested changes",
+			body: `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"changes_requested","threadLink":"[x1](t3-thread://v2/env/x1)"}],"findings":[]}`,
+		},
+		{
+			name: "dual review approved with unresolved should_fix finding",
+			body: `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"claude-opus-5-5","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[c1](t3-thread://v2/env/c1)"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[x1](t3-thread://v2/env/x1)"}],"findings":[{"severity":"should_fix","category":"contract","evidence":"x","requiredAction":"fix"}]}`,
+		},
+	}
+	for _, tc := range invalidPayloads {
+		var out bytes.Buffer
+		err := run([]string{"validate-result", "--repo", repo, "--input", "-"}, strings.NewReader(tc.body), &out)
+		if err == nil {
+			t.Fatalf("%s must be rejected by validate-result", tc.name)
+		}
+		if tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("%s error = %q, want substring %q", tc.name, err.Error(), tc.wantErr)
+		}
+	}
+}
