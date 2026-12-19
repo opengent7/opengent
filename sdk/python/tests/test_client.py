@@ -833,3 +833,102 @@ def test_binary_upload_helpers_sync_and_async(tmp_path: object) -> None:
             assert imp2.items == []
 
     asyncio.run(run_async())
+
+
+def test_public_operation_401_does_not_refresh_or_replay() -> None:
+    calls: list[str] = []
+
+    def handler(r: httpx.Request) -> httpx.Response:
+        calls.append(r.url.path)
+        if r.url.path == "/api/v1/auth/login":
+            return err(401, "INVALID_CREDENTIALS")
+        if r.url.path == "/api/v1/auth/refresh":
+            return httpx.Response(200, json={"access_token": "at-2", "refresh_token": "rt-2"})
+        return httpx.Response(200, json={"items": []})
+
+    c = client(handler, api_key=None, access_token="at-1", refresh_token="rt-1")
+    with pytest.raises(APIError) as e:
+        c.login("a@b.c", "wrong")
+    assert e.value.status == 401 and e.value.code == "INVALID_CREDENTIALS"
+    assert calls == ["/api/v1/auth/login"]
+    c.close()
+
+    calls.clear()
+
+    async def run_async() -> None:
+        async with AsyncClient(
+            "https://og.test",
+            access_token="at-1",
+            refresh_token="rt-1",
+            retry=FAST,
+            transport=httpx.MockTransport(handler),
+        ) as ac:
+            with pytest.raises(APIError) as ae:
+                await ac.login("a@b.c", "wrong")
+            assert ae.value.status == 401
+
+    asyncio.run(run_async())
+    assert calls == ["/api/v1/auth/login"]
+
+
+def test_rejected_and_malformed_refresh_behavior() -> None:
+    refresh_calls = 0
+
+    def reject_handler(r: httpx.Request) -> httpx.Response:
+        nonlocal refresh_calls
+        if r.url.path == "/api/v1/auth/refresh":
+            refresh_calls += 1
+            return err(401, "UNAUTHENTICATED")
+        return err(401, "UNAUTHENTICATED")
+
+    c = client(reject_handler, api_key=None, access_token="at-1", refresh_token="rt-1")
+    with pytest.raises(APIError):
+        c.projects.list()
+    assert c._state.access_token is None
+    assert c._state.refresh_token is None
+    with pytest.raises(APIError):
+        c.projects.list()
+    assert refresh_calls == 1
+    c.close()
+
+    def malformed_handler(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/v1/auth/refresh":
+            return httpx.Response(200, text="<html>bad gateway</html>")
+        return err(401, "UNAUTHENTICATED")
+
+    c2 = client(malformed_handler, api_key=None, access_token="at-1", refresh_token="rt-1")
+    with pytest.raises(APIError) as e2:
+        c2.projects.list()
+    assert e2.value.status == 401
+    assert c2._state.access_token == "at-1"
+    assert c2._state.refresh_token == "rt-1"
+    c2.close()
+
+    async def run_async_concurrent() -> None:
+        async_refreshes = 0
+
+        def async_reject_handler(r: httpx.Request) -> httpx.Response:
+            nonlocal async_refreshes
+            if r.url.path == "/api/v1/auth/refresh":
+                async_refreshes += 1
+                return err(403, "PERMISSION_DENIED")
+            return err(401, "UNAUTHENTICATED")
+
+        async with AsyncClient(
+            "https://og.test",
+            access_token="at-1",
+            refresh_token="rt-1",
+            retry=FAST,
+            transport=httpx.MockTransport(async_reject_handler),
+        ) as ac:
+            results = await asyncio.gather(
+                ac.projects.list(),
+                ac.projects.list(),
+                return_exceptions=True,
+            )
+            assert all(isinstance(r, APIError) and r.status == 401 for r in results)
+            assert ac._state.access_token is None
+            assert ac._state.refresh_token is None
+            assert async_refreshes == 1
+
+    asyncio.run(run_async_concurrent())

@@ -83,7 +83,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
   const credentialValid =
     keySource === "secret"
       ? secretId !== "" && (!destinationChanged || secretId !== (initial?.secret_id ?? ""))
-      : (!destinationChanged && initial !== null) || apiKey !== "";
+      : (!destinationChanged && initial !== null) || apiKey.trim() !== "";
   const valid =
     name.trim() !== "" && urlValid && cleaned.length > 0 && credentialValid && scopeValid;
   const save = useApiMutation({
@@ -95,7 +95,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
         allowed_project_ids: projects,
         ...(keySource === "secret"
           ? { secret_id: secretId || undefined }
-          : { api_key: apiKey || undefined }),
+          : { api_key: apiKey.trim() || undefined }),
         credential_mode: mode,
       };
       return initial

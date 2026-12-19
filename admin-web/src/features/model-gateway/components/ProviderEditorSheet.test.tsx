@@ -1043,4 +1043,49 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(update.mock.calls[0]![0].body.account_keys).toBeUndefined();
     expect(update.mock.calls[0]![0].body.discard_credentials).toBeUndefined();
   });
+
+  it("D-150: requires discard_credentials when cross-host editing a provider with OAuth saved accounts", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [
+        {
+          id: "mga_oauth",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "OAuth Account",
+          auth_kind: "oauth_subscription",
+          credential_last4: "ABCD",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue({
+      ...CREATED_PROVIDER,
+      chat_base_url: "https://oauth-new.example.com/v1",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText("OAuth Account")).toBeVisible();
+
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://oauth-new.example.com/v1");
+    expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(update).not.toHaveBeenCalled();
+
+    const discardSwitch = document.getElementById("mgw-rebind-discard");
+    expect(discardSwitch).not.toBeNull();
+    await user.click(discardSwitch!);
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body.discard_credentials).toBe(true);
+  });
 });

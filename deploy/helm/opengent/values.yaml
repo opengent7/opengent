@@ -22,7 +22,7 @@ previewDomain: ""
 allowedOrigins: []
 
 secrets:
-  # 已有 Secret（键：signing-key、master-key、admin-password，外部库另需 database-url）；为空时由 Chart 生成并在升级时沿用。
+  # 已有 Secret（键：signing-key、master-key、admin-password；使用外部库或自带 PG 均需 database-url，自带 PG 另需 postgres-password，开启 SMTP 认证另需 mail-password）；为空时由 Chart 生成并在升级时沿用。
   existingSecret: ""
   # D-150 滚动升级兼容开关：旧版本二进制未全部下线前可短暂设为 true（保持写 aad_version=0，读取兼容 v0/v1），全量升级后恢复 false。
   legacyAADWrite: false

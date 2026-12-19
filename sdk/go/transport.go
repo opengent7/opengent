@@ -65,7 +65,8 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req.Header.Set("User-Agent", userAgent)
 	retryable := req.Method == http.MethodGet || req.Method == http.MethodHead ||
 		(supported && req.Header.Get("Authorization") != "" && req.Header.Get("Idempotency-Key") != "")
-	canRefresh := !explicitAuth && req.URL.Path != t.c.refreshPath && t.c.opts.APIKey == "" && refreshToken != ""
+	isPublic := t.c.isPublicOperation(req)
+	canRefresh := !explicitAuth && !isPublic && t.c.opts.APIKey == "" && refreshToken != ""
 	if req.Body != nil && req.GetBody == nil && (retryable || canRefresh) {
 		b, err := io.ReadAll(req.Body)
 		_ = req.Body.Close()
@@ -76,7 +77,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b)), nil }
 	}
 	resp, err := t.withRetry(req, retryable)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || req.URL.Path == t.c.refreshPath {
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || explicitAuth || isPublic {
 		return resp, err
 	}
 	// external: net/http cannot reuse a single-connection pool slot until the 401 body is drained and closed.

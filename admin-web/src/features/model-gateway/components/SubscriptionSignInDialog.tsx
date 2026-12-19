@@ -123,8 +123,12 @@ function SubscriptionSignInBody({
       completedRef.current = false;
       setSignin(res);
     },
-    onError: (err) => {
-      if (isChatGPT && isApiError(err, "DEVICE_SIGNIN_UNAVAILABLE")) {
+    onError: (err, requestedFlow) => {
+      if (
+        isChatGPT &&
+        requestedFlow === "device_code" &&
+        isApiError(err, "DEVICE_SIGNIN_UNAVAILABLE")
+      ) {
         setFlowKind("oauth_pkce");
         setFallbackNotice(true);
         setError(null);
@@ -232,7 +236,7 @@ function SubscriptionSignInBody({
       </DialogHeader>
 
       <div className="flex flex-col gap-4 py-1">
-        {error ? <ErrorAlert error={error} /> : null}
+        {error || pollQuery.error ? <ErrorAlert error={error ?? pollQuery.error} /> : null}
         {fallbackNotice ? (
           <Alert data-testid="device-fallback-notice">
             <AlertDescription className="text-xs">

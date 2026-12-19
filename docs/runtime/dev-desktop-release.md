@@ -1,7 +1,7 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-12-12（基线 main@978e594c；迁移至 dev- 前缀并收口抬头，保留自签名、防脏树预检与多平台构建手册）
+> 最后核对：2026-12-19（基线提交 e2906517；同步 D-147 最低版本仅挂起云端环境说明）
 > 关联代码：server/internal/gateway/downloads.go、server/internal/app/gatewayapp/gateway.go、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、scripts/t3code-preflight.sh、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
@@ -202,4 +202,4 @@ AWS CLI 对应 `aws s3 cp … s3://<bucket>/platform/downloads/desktop/stable/ -
 4. 在 Admin Web → 平台 → 系统设置 → 桌面端版本，查看登记列表并分别设置 stable / beta 的推荐版本与最低版本。两者都设置时最低版本不能高于推荐版本；留空可清除。公开的 `GET /api/v1/desktop-releases/policy` 返回两个通道及更新地址，使用控制面的 `http.public_url`，未配置地址时返回相对路径。
 5. 验证 `GET` / `HEAD /downloads/desktop/stable/latest-mac.yml` 及清单引用的文件。YAML 响应 `Cache-Control: no-cache`，安装包与 blockmap 长期缓存（immutable），所以发布新版本必须使用新的文件名；不要覆盖已经发布的同名安装包。下载支持 Range，缺失或非法文件返回 404。
 
-桌面端 generic provider 使用策略中的 `update_url` 作为 base URL，再请求相应的通道 YAML；目录和构建器的清单文件名必须与 electron-updater 的 channel 设置一致。客户端按 `arch-client.md`"桌面端更新"读取策略：推荐 / 最低版本为空表示不限制，低于最低版本时只阻止平台模式。已有产品负责人确认自签名安装包经平台更新源从 0.0.45 自动升级至 0.0.46 的记录（见 M3 计划 D3）；各平台与 CI 的验收仍以各自执行记录为准。
+桌面端 generic provider 使用策略中的 `update_url` 作为 base URL，再请求相应的通道 YAML；目录和构建器的清单文件名必须与 electron-updater 的 channel 设置一致。客户端按 `arch-client.md`"桌面端更新"读取策略：推荐 / 最低版本为空表示不限制，低于最低版本时仅挂起云端环境连接，本机第一环境不受影响。已有产品负责人确认自签名安装包经平台更新源从 0.0.45 自动升级至 0.0.46 的记录（见 M3 计划 D3）；各平台与 CI 的验收仍以各自执行记录为准。

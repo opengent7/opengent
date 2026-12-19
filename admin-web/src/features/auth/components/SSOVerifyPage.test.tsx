@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { toast } from "~/components/ui/toast";
 import { SSOVerifyPage } from "~/features/auth/components/SSOVerifyPage";
+import { setUnconfirmedPreviousLogoutNotice } from "~/features/auth/crossTab";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -131,5 +133,26 @@ describe("SSOVerifyPage", () => {
     expect(window.location.hash).toBe("");
     expect(await screen.findByText(/租户:\s*Acme/)).toBeVisible();
     expect(mocks.getOIDCVerificationInfo).toHaveBeenCalledWith("ogv_strict");
+  });
+
+  it("strips _og_sso_nonce from returnTo and surfaces unconfirmed previous logout notice", async () => {
+    setToken("ogv_nonce");
+    setUnconfirmedPreviousLogoutNotice(true);
+    const toastSpy = vi.spyOn(toast, "add");
+    mocks.verifyOIDCEmail.mockResolvedValue({
+      mustChangePassword: false,
+      returnTo: "/admin/t/acme/projects?view=mine&_og_sso_nonce=nonce-123",
+    });
+    const user = userEvent.setup();
+    render(<SSOVerifyPage />);
+
+    const submit = await screen.findByRole("button", { name: "确认并登录" });
+    await user.click(submit);
+
+    await waitFor(() =>
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: "/t/acme/projects?view=mine" }),
+    );
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "warning" }));
+    toastSpy.mockRestore();
   });
 });

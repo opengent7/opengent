@@ -1,7 +1,7 @@
 # SSH 主机目标运维
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；明确离线 `--binary` 安装前 SHA-256 校验要求与代装中断边界）
+> 最后核对：2026-12-19（基线提交 e2906517；同步 D-147 客户端本机侧 SSH 环境措辞）
 > 关联代码：`server/internal/provider/systemd/`、`server/internal/service/target_ssh_install.go`、`server/internal/pkg/netns/`、`server/internal/app/nodeapp/`、`deploy/scripts/`
 
 SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机（包括装不了 Docker 的 VPS）。实例与 Docker 目标运行同一个 Runtime 镜像、og-init 与 Runtime Agent，快照、重建、凭据代换与 Skill / MCP 同步的行为相同。实现决策见 D-065。
@@ -31,7 +31,7 @@ SSH 主机目标（`type=ssh`，PRD §8.5）用于没有 Docker 的 Linux 主机
 
 ## 接入
 
-1. 租户管理员在接入向导中选择"SSH 主机"（或调用 `POST /targets`，`type=ssh`），再签发注册令牌。成员不能接入机器（D-098）：成员自己的主机用客户端本地模式的 SSH 环境，见 `guide-member-client.md`。
+1. 租户管理员在接入向导中选择"SSH 主机"（或调用 `POST /targets`，`type=ssh`），再签发注册令牌。成员不能接入机器（D-098）：成员自己的主机在客户端本机侧使用 SSH 环境，见 `guide-member-client.md`。
 2. 二选一：在主机上以 root 执行安装命令；或让平台经 SSH 代为安装（见下文）。手动执行时，安装命令会以 `--mode ssh` 调用 `install-node.sh`，脚本依次：
    - 检查上述主机要求；
    - 下载并校验 `opengent-node`（在线模式自动校验 SHA-256；离线使用 `--binary <本地路径>` 时脚本跳过在线校验，运维须预先用离线包内的 `SHA256SUMS` / `.sha256` 核验二进制完整性）；

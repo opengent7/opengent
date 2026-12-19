@@ -167,14 +167,14 @@ export function useProviderAccounts({
       for (const key of keys) {
         if (!API_KEY_RE.test(key)) throw new Error(t("modelGateway:validation.apiKeyFormat"));
       }
-      const conc = newAccConc.trim() === "" ? undefined : Number.parseInt(newAccConc, 10);
+      const conc = newAccConc.trim() === "" ? undefined : Number(newAccConc.trim());
       if (
         conc !== undefined &&
         (!Number.isInteger(conc) || conc < 0 || conc > MAX_ACCOUNT_CONCURRENCY)
       ) {
         throw new Error(t("modelGateway:validation.maxConcurrency"));
       }
-      const rpm = newAccRpm.trim() === "" ? undefined : Number.parseInt(newAccRpm, 10);
+      const rpm = newAccRpm.trim() === "" ? undefined : Number(newAccRpm.trim());
       if (rpm !== undefined && (!Number.isInteger(rpm) || rpm < 0 || rpm > MAX_ACCOUNT_RPM)) {
         throw new Error(t("modelGateway:validation.maxRpm"));
       }
@@ -579,8 +579,16 @@ export function useProviderAccounts({
       setDraftAccounts((prev) =>
         prev.map((a) => (a.tempId === tempId ? { ...a, maxRpm: val } : a)),
       ),
-    onRemoveDraftAccount: (tempId: string) =>
-      setDraftAccounts((prev) => prev.filter((a) => a.tempId !== tempId)),
+    onRemoveDraftAccount: (tempId: string) => {
+      const next = draftAccounts.filter((a) => a.tempId !== tempId);
+      if (
+        draftAccounts.some((a) => a.apiKey.trim() !== "") &&
+        !next.some((a) => a.apiKey.trim() !== "")
+      ) {
+        onAllDraftKeysCleared();
+      }
+      setDraftAccounts(next);
+    },
     onAddDraftAccount: () =>
       setDraftAccounts((prev) => {
         const used = new Set(prev.map((a) => a.label.trim().toLowerCase()).filter(Boolean));

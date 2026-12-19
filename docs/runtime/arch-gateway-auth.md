@@ -1,7 +1,7 @@
 # Gateway 路由与实例访问鉴权
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；补齐回环配对/吊销与外部屏蔽、私网阻断/DNS 回环、`/m/gemini`、内部动态证书轮换及 D-141）
+> 最后核对：2026-12-19（基线提交 e2906517；补齐 /install 白名单、只读分享与 provider_hot_reload 说明）
 > 关联代码：`server/internal/gateway/`、`server/internal/service/`、`server/internal/pki/`、`server/internal/egress/`、`server/internal/runtimeagent/`、`server/internal/app/gatewayapp/`
 
 需求来源为 PRD §7.2、§7.3、§7.6、§7.7；实现决策见 D-019、D-021、D-023、D-038。错误码见 `spec-api-errors.md`。
@@ -12,7 +12,7 @@ Gateway 按 `Host` 分流：
 
 | Host | 处理 |
 | --- | --- |
-| 平台域名 | `/api/v1/*` 反向代理到控制面（`http.control_plane_url`）；`/install/*` 下载节点安装文件（`http.install_dir` 白名单：`node.sh`、`uninstall-node.sh`、`opengent-node-linux-{amd64,arm64}`）；`/healthz`；`/admin/` 为 Admin Web；其他路径为用户 Web（`http.web_root`，T3 改造版客户端的 `OPENGENT_REMOTE=1` 构建，单页应用回退到 `index.html`；未配置或目录中没有 `index.html` 时首页跳转到 `/admin/`）。平台域名响应带 HSTS、CSP、`X-Frame-Options: DENY`、`nosniff` |
+| 平台域名 | `/api/v1/*` 反向代理到控制面（`http.control_plane_url`）；`/install/*` 下载节点安装文件（`http.install_dir` 白名单：`node.sh`、`uninstall-node.sh`、`opengent-node-linux-{amd64,arm64}`、`opengent-node-linux-{amd64,arm64}.sha256`、`opengent-operator.tgz`）；`/healthz`；`/admin/` 为 Admin Web；其他路径为用户 Web（`http.web_root`，T3 改造版客户端的 `OPENGENT_REMOTE=1` 构建，单页应用回退到 `index.html`；未配置或目录中没有 `index.html` 时首页跳转到 `/admin/`）。平台域名响应带 HSTS、CSP、`X-Frame-Options: DENY`、`nosniff` |
 | `{实例 ID}.{env_domain}` | 实例代理（本文其余部分）；实例域名上的 `/api/v1` 不会到达控制面 |
 | `{端口}-{实例 ID}.{preview_domain}` | 端口预览（见"端口预览"一节）；`http.preview_domain` 为空时不提供 |
 | `model_gateway.public_url` 的主机 | 实例外调用方的模型网关推理入口（虚拟 Key，P1）：只有 `/m/{protocol}/…`，以 `Authorization: Bearer ogvk.…` 或 `x-api-key` 鉴权，其他路径 `404`；为空时不提供。见文末"实例外调用方（虚拟 Key，P1）" |
@@ -37,9 +37,9 @@ Gateway 按 `Host` 分流：
 
 优先级：请求头 > 票据（仅 WebSocket 升级）> Cookie。每次校验都检查：登录会话未吊销、用户未停用且已修改初始密码、租户未停用、用户是实例所有者、所有者仍是租户有效成员与项目成员。因此会话吊销、成员停用、移出项目后，已发出的 Cookie 立即失效。
 
-### 受控访问（Break-glass）
+### 受控访问（Break-glass）与只读分享
 
-持有实例生效中、未到期的受控访问授权的申请人，按所有者同样的方式通过平台层鉴权（Access Token、`og_ticket` 与 `og_gw`），申请人须仍是该租户的有效成员。授权到期或吊销后，下一次请求与已建立连接的定期重验都会拒绝。
+持有实例生效中、未到期的受控访问授权（`kind=break_glass`）或只读分享授权（`kind=share`）的持有人，按同样方式通过平台层鉴权（Access Token、`og_ticket` 与 `og_gw`；持有人须仍是该租户的有效成员，且只读分享仅限实例访问，不可用于端口预览、IDE 与 MCP 端点）。授权到期或吊销后，下一次请求与已建立连接的定期重验都会拒绝。
 
 申请人经 `POST /break-glass-grants/{id}:connect` 拿到的配对凭据只含 `orchestration:read`（申请时选择文件时另加 `filesystem:read`），带标签 `opengent-break-glass-<授权 ID>`。授权结束后，回收任务按标签吊销实例内的这类会话。规则见 `spec-access-control.md`"受控访问"。
 
@@ -48,7 +48,7 @@ Gateway 按 `Host` 分流：
 | 情况 | 响应 |
 | --- | --- |
 | 没有平台层凭据、凭据无效、票据已使用或不属于该实例 | `401 UNAUTHENTICATED` |
-| 不是实例所有者（包括租户管理员、超级管理员、其他租户的用户），也没有该实例生效中的受控访问授权，或实例不存在 | `404 NOT_FOUND`（成员私有，PRD §3.2） |
+| 不是实例所有者（包括租户管理员、超级管理员、其他租户的用户），也没有该实例生效中的受控访问或只读分享授权，或实例不存在 | `404 NOT_FOUND`（成员私有，PRD §3.2） |
 | 所有者已被停用或移出项目 | `403 PERMISSION_DENIED` |
 | 租户已停用 | `403 TENANT_SUSPENDED` |
 | 只有 Cookie 的状态变更请求（非 GET / HEAD）或 WebSocket 升级 | `403 PERMISSION_DENIED` |
@@ -160,7 +160,7 @@ Gateway 在独立的端口（`tunnel.credential_listen_addr`，Helm / Compose �
 | 模型供应商或其密钥移出项目、删除 | 不受影响 | `403` |
 | Gateway 代换监听不可用（断线） | 连接失败（Runtime Agent 回 `502`），不回退到其他凭据 | 同左 |
 
-需要重启（或休眠后唤醒）才生效的是实例配置：协议走网关还是模型供应商、Codex `config.toml` 中的托管供应商、绑定的密钥，以及模型供应商模式下的模型列表。网关专用模式下运行中实例的模型列表（T3 `customModels`）在路由组、连接、目录与账户变更后经能力同步任务热更新，协议增减仍需重启（见 [arch-platform.md](arch-platform.md#模型供应商与模型网关)）。
+需要重启（或休眠后唤醒）才生效的是实例启动级配置：协议走网关还是模型供应商、绑定的密钥，以及模型供应商模式下的模型列表。网关专用模式下运行中实例的模型列表（T3 `customModels`）在路由组、连接、目录与账户变更后经能力同步任务热更新；声明 `provider_hot_reload`（D-147 Phase 3）的 Runtime 可将协议增减一并热同步，不支持该特性的旧版 Runtime 协议增减仍需重启（见 [arch-platform.md](arch-platform.md#模型供应商与模型网关)）。
 
 实例侧（M2 V3）：
 

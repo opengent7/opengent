@@ -1,7 +1,7 @@
 # 能力中心、Runtime 镜像目录与 Provider 策略架构
 
 > 状态：有效
-> 最后核对：2026-12-18（基线提交 211d970d；修正 Runtime 自描述登记与 MCP 探测接口路径）
+> 最后核对：2026-12-19（基线提交 e2906517；修正能力作用域与存储、OCI 标签名及 Runtime features 清单）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/eval/`、`server/internal/runtimeagent/`、`server/internal/gateway/`、`server/internal/oginit/`
 
 本文沉淀 OpenGent 两套紧密耦合的能力治理子系统：
@@ -16,10 +16,10 @@
 
 | 能力类型 | 作用域 | 存储与交付形式 | 安全门控 |
 |---|---|---|---|
-| **Skill** | 平台 / 租户 / 项目 | ZIP 包（`SKILL.md` + 附件）存对象存储；`runtime-agent` 解压至各 Agent Skills 目录并写托管标记 | 发布前与下发前静态安全扫描（`skillscan`）；命中 `high` 风险按 `skill_scan_high_action`（默认 `warn`，可设为 `block` 阻断发布与下发） |
-| **MCP Server** | 平台 / 租户 / 项目 | 支持 `stdio`（实例内进程）与 `remote`（`http` / `sse`）；远程 MCP 支持 `delivery_mode="gateway"`（推荐）或 `direct` | `stdio` 静态安全扫描按 `mcp_stdio_scan_high_action`（默认 `warn`，可设为 `block` 阻断保存与下发）；`remote` 校验外网出口与非私有网段；`headers`/`env` 密钥统一以环境变量引用，永不落盘明文 |
-| **Agent Plugin** | 平台 / 租户 / 项目 | 审批通过的插件包；由 `runtime-agent` 在实例内构建本地受管 Marketplace 并启用 | 未审批版本不分发；托管模式（`allow_member_capabilities=false`）下禁用成员自定义及项目级未受管插件 |
-| **Instructions** | 租户 / 项目 | 规则文本（`CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `QWEN.md` / `.mdc`）；按平台→租户→项目顺序合并 | 受管块使用起止标记维护，不破坏成员自有段落 |
+| **Skill** | 租户 / 项目 | ZIP 包（`SKILL.md` + 附件）存控制面 PostgreSQL（大包对象存储迁移见规划）；`runtime-agent` 解压至各 Agent Skills 目录并写托管标记 | 发布前与下发前静态安全扫描（`skillscan`）；命中 `high` 风险按 `skill_scan_high_action`（默认 `warn`，可设为 `block` 阻断发布与下发） |
+| **MCP Server** | 租户 / 项目 | 支持 `stdio`（实例内进程）与 `remote`（`http` / `sse`）；远程 MCP 支持 `delivery_mode="gateway"`（推荐）或 `direct` | `stdio` 静态安全扫描按 `mcp_stdio_scan_high_action`（默认 `warn`，可设为 `block` 阻断保存与下发）；`remote` 校验外网出口与非私有网段；`headers`/`env` 密钥统一以环境变量引用，永不落盘明文 |
+| **Agent Plugin** | 租户 | 审批通过的插件包；由 `runtime-agent` 在实例内构建本地受管 Marketplace 并启用 | 未审批版本不分发；托管模式（`allow_member_capabilities=false`）下禁用成员自定义及项目级未受管插件 |
+| **Instructions** | 租户 / 项目 | 规则文本（`CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `QWEN.md` / `.mdc`）；按租户→项目顺序合并 | 受管块使用起止标记维护，不破坏成员自有段落 |
 | **Subagents** | 租户 / 项目 | 角色定义文件（Markdown + frontmatter） | 托管模式下自动清理未受管 Subagent 文件 |
 
 ### 1.2 7-Agent 适配器能力矩阵
@@ -58,7 +58,7 @@
 ### 2.1 镜像契约与自发现
 
 Runtime 镜像构建时写入双份自描述清单：
-- **OCI Labels**：`io.opengent.runtime.schema`、`io.opengent.runtime.version`、`io.opengent.runtime.features`、`io.opengent.runtime.agents`、`io.opengent.runtime.t3code_version` 等。
+- **OCI Labels**：`io.opengent.runtime.schema`、`io.opengent.runtime.version`、`io.opengent.runtime.t3_version`、`io.opengent.runtime.min_client_version`、`io.opengent.runtime.features`、`io.opengent.runtime.variant`、`io.opengent.runtime.cli_order`、`io.opengent.runtime.cli.<name>`。
 - **容器内清单元数据**：`/opt/opengent/runtime.json`。
 
 控制面支持两种自动化登记路径：
@@ -67,7 +67,7 @@ Runtime 镜像构建时写入双份自描述清单：
    - `auto_verify_on_register`：默认 `true`，登记后自动触发验证流水线。
    - `auto_promote`：默认 `manual`（可设为 `on_verified`），防止未经人工确认自动切换全平台默认 Runtime。
 
-已登记 Runtime 的有效 `features` 集合由 `domain.NormalizeRuntimeFeatures` 校验，当前包括：`trusted_issuer`、`mcp_assertion`、`ide:code-server`、`agent-packages`（旧通道兼容）、`managed_policy`（启用 `/etc/t3code/policy.json`），以及 `acp:*`（如 `acp:qwen-code`）。
+已登记 Runtime 的有效 `features` 集合由 `domain.NormalizeRuntimeFeatures` 校验，当前包括：`trusted_issuer`、`mcp_assertion`、`ide:code-server`、`agent-packages`（旧通道兼容）、`managed_policy`（启用 `/etc/t3code/policy.json`）、`run_verify`、`hermetic_egress`、`pre_pr_gate`、`provider_hot_reload`（D-147 运行期模型/协议热同步），以及 `acp:*`（如 `acp:qwen-code`）。
 
 ### 2.2 三通道 Agent CLI 交付收敛
 
@@ -107,7 +107,7 @@ Runtime 镜像构建时写入双份自描述清单：
    - T3 Server 启动时加载策略，隐藏被禁用驱动、锁定受控配置字段（如 `binaryPath`、`ANTHROPIC_BASE_URL`、`OPENAI_BASE_URL` 等），防止绕过企业模型网关。
 2. **双轨 `ProviderRewriteSpec`**：
    - **远端平台模式实例**：网关凭据走实例内 loopback 代理与占位环境变量，实例内不持有真实上游 API Key。
-   - **本地模式（桌面端直连企业模型网关）**：声明式 `ProviderRewriteSpec` 统一适配所有支持模型网关的驱动（`claudeAgent`、`codex`、`opencode`、`pi`、`acpRegistry`），复用成员已签发的项目级模型虚拟 Key。
+   - **本机环境（桌面端直连企业模型网关，D-147）**：声明式 `ProviderRewriteSpec` 统一适配所有支持模型网关的驱动（`claudeAgent`、`codex`、`opencode`、`pi`、`acpRegistry`），复用成员已签发的项目级模型虚拟 Key。
 3. **成员自助开通审批流（`provider_enable_requests`）**：
    - 当租户 `allow_member_provider_requests=true`（默认）时，成员可在客户端 Provider 目录卡片一键发起开通申请（`requested_mode`: `gateway` 或 `personal_login`，附带 ≤1000 字申请理由）。
    - 租户管理员在 Admin Web 审批通过后自动更新对应租户/项目 Provider 策略并记录审计日志；若申请 `personal_login`，仍受 [spec-opt-in-switches.md](spec-opt-in-switches.md) 的平台总闸门与驱动白名单约束。

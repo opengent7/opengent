@@ -1682,4 +1682,96 @@ describe("events", () => {
       refresh_token: "ogrt_valid_refresh_token_1234567890",
     });
   });
+
+  it("preserves existing accessToken when verifySignup returns 200 pending_approval", async () => {
+    const { fetch } = mockFetch((req) => {
+      if (new URL(req.url).pathname.endsWith("/auth/signup:verify")) {
+        return json(200, { status: "pending_approval", message: "awaiting admin review" });
+      }
+      return json(200, {});
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      accessToken: "existing.active.token",
+      fetch,
+    });
+    const res = await client.auth.verifySignup({ body: { token: "tok_123" } });
+    expect((res as { status?: string }).status).toBe("pending_approval");
+    expect(client.session.accessToken).toBe("existing.active.token");
+  });
+
+  it("clears existing accessToken when verifySignup returns 200 approved without access_token", async () => {
+    const { fetch } = mockFetch((req) => {
+      if (new URL(req.url).pathname.endsWith("/auth/signup:verify")) {
+        return json(200, { status: "approved", tenant_slug: "acme" });
+      }
+      return json(200, {});
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      accessToken: "previous.user.token",
+      fetch,
+    });
+    const res = await client.auth.verifySignup({ body: { token: "tok_456" } });
+    expect((res as { status?: string }).status).toBe("approved");
+    expect(client.session.accessToken).toBeUndefined();
+  });
+
+  it("serializes direct cookie-auth operations and client.login through withRefreshLock", async () => {
+    const events: string[] = [];
+    let releaseLock!: () => void;
+    let locked = false;
+    const withRefreshLock = async <T,>(fn: () => Promise<T>): Promise<T> => {
+      events.push("lock:wait");
+      while (locked) {
+        await new Promise<void>((r) => {
+          releaseLock = r;
+        });
+      }
+      locked = true;
+      events.push("lock:enter");
+      try {
+        return await fn();
+      } finally {
+        locked = false;
+        events.push("lock:exit");
+        releaseLock?.();
+      }
+    };
+    const { fetch } = mockFetch((req) => {
+      const path = new URL(req.url).pathname;
+      events.push(`fetch:${path}`);
+      if (path.endsWith("/auth/logout")) return new Response(null, { status: 204 });
+      if (path.endsWith("/auth/login")) {
+        return json(200, {
+          access_token: "a-new",
+          token_type: "Bearer",
+          expires_in: 900,
+          must_change_password: false,
+        });
+      }
+      return json(200, {});
+    });
+    const client = createClient({
+      baseUrl: "https://og.test",
+      credentials: "include",
+      accessToken: "a-old",
+      withRefreshLock,
+      fetch,
+    });
+    await client.auth.logout({ body: {} });
+    await client.login("a@example.com", "pw");
+    expect(events).toEqual([
+      "lock:wait",
+      "lock:enter",
+      "fetch:/api/v1/auth/logout",
+      "lock:exit",
+      "lock:wait",
+      "lock:enter",
+      "fetch:/api/v1/auth/login",
+      "lock:exit",
+    ]);
+  });
 });

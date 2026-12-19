@@ -70,7 +70,10 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["sh", "-c"]
           args:
-            - 'printf "save \"\"\nappendonly no\nrequirepass \"%s\"\n" "$REDIS_PASSWORD" | exec valkey-server -'
+            - |
+              [ "$(printf '%s' "$REDIS_PASSWORD" | tr -cd '\r\n' | wc -c | tr -d ' ')" = "0" ] || { echo "REDIS_PASSWORD must not contain newlines" >&2; exit 1; }
+              escaped=$(printf '%s' "$REDIS_PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g')
+              printf 'save ""\nappendonly no\nrequirepass "%s"\n' "$escaped" | exec valkey-server -
           env:
             - name: REDIS_PASSWORD
               valueFrom:

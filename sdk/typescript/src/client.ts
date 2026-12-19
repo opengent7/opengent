@@ -288,6 +288,7 @@ export class Session {
     const apiPath = apiPathOf(request.url);
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
     const isLogoutOp = method === "POST" && apiPath === operations.auth.logout.path;
+    const isVerifySignupOp = method === "POST" && apiPath === operations.auth.verifySignup.path;
     if (isRefreshCookieOperation(request) && !holdsCookieLock) {
       let outbound = request;
       if (isLogoutOp) {
@@ -316,11 +317,15 @@ export class Session {
           }
         }
       }
-      if (!isRefreshOp) {
+      if (!isRefreshOp && !isVerifySignupOp) {
         this.accessToken = undefined;
       }
-      const clearOnAcquire = !isRefreshOp && (isLogoutOp || method === "GET");
-      return this.enqueueCookieAuth(() => this.sendDirect(outbound), clearOnAcquire);
+      const clearOnAcquire = !isRefreshOp && !isVerifySignupOp && (isLogoutOp || method === "GET");
+      const runWithLock = this.options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      return this.enqueueCookieAuth(
+        () => runWithLock(() => this.sendDirect(outbound)),
+        clearOnAcquire,
+      );
     }
     return this.sendDirect(request);
   }
@@ -332,6 +337,7 @@ export class Session {
     const apiPath = apiPathOf(request.url);
     const isRefreshCookieOp = isRefreshCookieOperation(request);
     const isRefreshOp = method === "POST" && apiPath === operations.auth.refreshToken.path;
+    const isVerifySignupOp = method === "POST" && apiPath === operations.auth.verifySignup.path;
     const hasAuth = Boolean(
       this.accessToken ||
       this.options.credentials === "include" ||
@@ -356,7 +362,20 @@ export class Session {
       !isRefreshOp &&
       (res.type === "opaqueredirect" || (res.status >= 200 && res.status < 400))
     ) {
-      this.accessToken = undefined;
+      let shouldClear = true;
+      if (isVerifySignupOp && res.status >= 200 && res.status < 300) {
+        try {
+          const parsed = (await res.clone().json()) as {
+            status?: unknown;
+          };
+          shouldClear = parsed?.status !== "pending_approval";
+        } catch {
+          shouldClear = true;
+        }
+      }
+      if (shouldClear) {
+        this.accessToken = undefined;
+      }
     }
     if (res.status !== 401 || !spare || this.tokenEpoch !== sendEpoch) return res;
     if (!(await this.refresh(used, sendEpoch))) return res;
@@ -622,20 +641,23 @@ export function createClient(options: ClientOptions = {}): OpenGentClient {
     setTokens: (t: Tokens) => session.setTokens(t),
     async login(email: string, password: string, device?: string): Promise<Tokens> {
       session.accessToken = undefined;
-      return session.runCookieAuth(async (cookieHeaders) => {
-        const res = (await call("post", operations.auth.login.path, {
-          headers: cookieHeaders,
-          body: {
-            email,
-            password,
-            device,
-            refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
-          },
-        })) as { access_token: string; refresh_token?: string };
-        const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
-        session.setTokens(tokens);
-        return tokens;
-      });
+      const runWithLock = options.withRefreshLock ?? (<T>(fn: () => Promise<T>) => fn());
+      return session.runCookieAuth((cookieHeaders) =>
+        runWithLock(async () => {
+          const res = (await call("post", operations.auth.login.path, {
+            headers: cookieHeaders,
+            body: {
+              email,
+              password,
+              device,
+              refresh_token_delivery: options.credentials === "include" ? "cookie" : "body",
+            },
+          })) as { access_token: string; refresh_token?: string };
+          const tokens = { accessToken: res.access_token, refreshToken: res.refresh_token };
+          session.setTokens(tokens);
+          return tokens;
+        }),
+      );
     },
   });
   return client;

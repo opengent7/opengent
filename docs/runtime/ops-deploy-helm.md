@@ -1,7 +1,7 @@
 # Helm 部署
 
 > 状态：有效
-> 最后核对：2026-12-17（统一 D-118/D-147 环境 ID 开闸口径，补齐 D-150 两阶段滚动升级与回滚说明、Gateway 最低迁移版本等待及 `targets.blockPrivateTargets` 默认值）
+> 最后核对：2026-12-19（基线提交 e2906517；补齐 LiteLLM 外部连接器与 secrets.existingSecret 键清单）
 > 关联代码：`deploy/helm/opengent/`、`deploy/helm/opengent-operator/`、`scripts/package-charts.sh`、`.github/workflows/images.yml`、`scripts/verify-model-gateway-upgrade.sh`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
@@ -132,7 +132,7 @@ CI 工作流 `images` 向 `registry.cn-hangzhou.aliyuncs.com/opengent` 推送多
    - 首选关闭开关：`modelGateway.enabled=false` 后 `helm upgrade`，Gateway 的 `/m/` 回到 `404`，不需要回退数据库，模型网关的配置、账本与小时汇总都保留，`/p/` 不受影响；租户策略 `instance_model_gateway` 已关闭的租户，实例在下一次启动类操作（start、wake、restart、rebuild、restore）时改回模型供应商（代换 / 直接注入）；策略仍开启的租户只走模型网关，下一次启动类操作后不再下发模型（`instance.warning`，`code=no_model_route`、`reason=gateway_unavailable`），需要租户管理员关闭策略才恢复模型供应商。运行中的实例在重启前调用 `/m/` 会失败。重新打开开关即恢复，不需要重新配置。
    - 回退二进制到不含这些迁移的版本时，先停掉全部 server 与 Gateway，用当前版本的迁移文件以表所有者（server 启动时执行迁移的数据库账号）身份在 `server/` 目录执行 `go tool goose -dir internal/store/migrations postgres "$DATABASE_URL" down-to <目标版本的最后一个迁移>`（每个迁移都有 down），再部署旧镜像；旧二进制不认识新迁移，不能自己回退。`down-to` 回退目标之后的**全部**迁移，包括与模型网关无关的（例如自定义镜像、镜像仓库凭据），它们的数据随之删除，执行前核对目标版本与要删除的迁移（`goose … status`）。
    - 回退 `20261023100000` 与 `20261022090000` 会把只在服务模型 / 路由组 / 费用维度上不同的小时汇总合并回旧键：请求、Token 合计不变，小时汇总的费用列删除（费用合计丢失），事件表的费用列保留。回退 `20261021180000_model_gateway` 会删除模型网关的连接、账户（含密文与账户密钥）、目录、路由组与发布版本；回退 `20261021120000_llm_usage` 会删除全部 LLM 用量（事件、尝试、小时汇总，包括 `/p/` 的记录）。执行前先导出或确认不再需要。再次升级时迁移重新执行，模型网关需要重新配置，账本从空开始。
-5. **外部 connector 兼容性**：三个 connector 锁定外部后端版本——CLIProxyAPI `v8.0.36`、New API `v1.0.0-rc.44`、Sub2API `0.2.16`（版本、错误分类与部署条件见 arch-model-gateway.md“外部 connector 与发布状态”，fixture 在 `server/internal/modelgateway/connector/`）。三者都已放行成员流量（产品负责人 2026-10-22）；已知情况与部署条件记在各插件的兼容性记录（`server/internal/modelgateway/catalog/compatibility/<plugin_key>.json` 的 `known_issues`：外部后端在上游出错时把上游错误文本写进它自己的日志；Sub2API openai 平台分组需要 `allow_messages_dispatch` 才接受 Messages；New API OpenAI 渠道上 Messages 客户端在 `conversion=backend` 时流缺 `message_stop`，用 `conversion=opengent`；CLIProxyAPI 未配置的模型为 400），Admin Web 在连接的新建 / 编辑对话框与详情页读插件目录显示锁定版本与这些说明（文案按 `code` 本地化）。升级 connector 的锁定版本时，同时修改兼容性记录、`admin-web/src/features/model-gateway/connectorCompat.ts`（目录读不到时的版本与管理级别）、arch-model-gateway.md 与本清单。CLIProxyAPI、New API 的镜像由服务运维方按锁定版本（建议用摘要固定）自行部署；Sub2API 可由本 Chart 按需部署（见下节），只引用其官方仓库的锁定镜像，不转存。
+5. **外部 connector 兼容性**：四个 connector 锁定外部后端版本——CLIProxyAPI `v8.0.36`、LiteLLM Proxy `v1.72.2`、New API `v1.0.0-rc.44`、Sub2API `0.2.16`（版本、错误分类与部署条件见 arch-model-gateway.md“外部 connector 与发布状态”，fixture 在 `server/internal/modelgateway/connector/`）。四者都已放行成员流量；已知情况与部署条件记在各插件的兼容性记录（`server/internal/modelgateway/catalog/compatibility/<plugin_key>.json` 的 `known_issues`：外部后端在上游出错时把上游错误文本写进它自己的日志；Sub2API openai 平台分组需要 `allow_messages_dispatch` 才接受 Messages；New API OpenAI 渠道上 Messages 客户端在 `conversion=backend` 时流缺 `message_stop`，用 `conversion=opengent`；CLIProxyAPI 未配置的模型为 400；LiteLLM Proxy 仅开放推理凭据只读预算与单价查询，不持有 master key），Admin Web 在连接的新建 / 编辑对话框与详情页读插件目录显示锁定版本与这些说明（文案按 `code` 本地化）。升级 connector 的锁定版本时，同时修改兼容性记录、`admin-web/src/features/model-gateway/connectorCompat.ts`（目录读不到时的版本与管理级别）、arch-model-gateway.md 与本清单。CLIProxyAPI、LiteLLM Proxy、New API 的镜像由服务运维方按锁定版本（建议用摘要固定）自行部署；Sub2API 可由本 Chart 按需部署（见下节），只引用其官方仓库的锁定镜像，不转存。
 6. **升级 / 回滚实测**：`scripts/verify-model-gateway-upgrade.sh`（不在 `make test` / `make test-int` 中运行，约 1 分钟）从 git 构建四个版本（`old`、`mid`、`preimg` 与当前检出），用临时 PostgreSQL 容器与假上游本地运行 `server/test/mgupgrade`（可用 `MGUP_RUN` 指定单项）：
    - `TestModelGatewayUpgradeRollback`：验证 `old` 在新迁移上存活、开关关闭时 `/m/` 返回 404 且 `/p/` 正常、开启后 `/m/anthropic` 与 `/m/chat` 记账与重算、回滚至 `mid`/`old` 后再次升级。
    - `TestPlanQuotasRollingUpgrade`：验证 `plans.image_quotas` 迁移期间 `preimg` 读取套餐与配额不报 `500`，`down-to 20261024010000` 合并回 `default_quotas` 并可再次升级。
@@ -184,7 +184,7 @@ helm upgrade --install opengent deploy/helm/opengent -n opengent --reuse-values 
 
 | Secret | 键 |
 | --- | --- |
-| `secrets.existingSecret` | `signing-key`、`master-key`（各为 32 字节的 Base64）、`admin-password`、外部数据库时 `database-url` |
+| `secrets.existingSecret` | `signing-key`、`master-key`（各为 32 字节的 Base64）、`admin-password`、自带数据库时 `postgres-password`、外部数据库时 `database-url`、配置 SMTP 认证时 `mail-password` |
 | `ca.existingSecret` | `ca.pem`、`ca-key.pem`（PKCS#8、PKCS#1 RSA 或 SEC1 EC 私钥） |
 
 初始管理员密码：`kubectl -n <ns> get secret <release>-secrets -o jsonpath='{.data.admin-password}' | base64 -d`。

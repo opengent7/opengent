@@ -1,12 +1,12 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-12-17（统一 D-118/D-147 环境 ID 开闸步骤，补充 D-150 滚动升级开关、`OPENGENT_AUTH__SSO_FLOW_V2` 与 `OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS` 说明）
+> 最后核对：2026-12-19（基线提交 e2906517；修正 Compose 多副本说明、镜像清单与沙箱自定义镜像说明）
 > 关联代码：`deploy/compose/`、`deploy/docker/`、`scripts/build-image-binaries.sh`、`scripts/build-runtime-multiarch.sh`、`scripts/e2e-m1a.sh`、`Makefile`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
 
-单机部署包含 PostgreSQL（默认 `postgres:18-alpine`，数据卷挂载 `/var/lib/postgresql`，由镜像默认 `PGDATA=/var/lib/postgresql/18/docker` 初始化；已有 PostgreSQL 16 数据卷升级前需先逻辑导出 `pg_dumpall`，清空或新建卷后再导入恢复）、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；多副本部署使用 Helm（后续阶段）。
+单机部署包含 PostgreSQL（默认 `postgres:18-alpine`，数据卷挂载 `/var/lib/postgresql`，由镜像默认 `PGDATA=/var/lib/postgresql/18/docker` 初始化；已有 PostgreSQL 16 数据卷升级前需先逻辑导出 `pg_dumpall`，清空或新建卷后再导入恢复）、Mailpit、本地镜像仓库、控制面、Gateway，以及可选的同机 Docker 机器（Node Agent）。适用于本地体验、演示与小规模试用；生产多副本部署使用 Helm（见 [ops-deploy-helm.md](ops-deploy-helm.md)）。
 
 > **目录**：[前置条件](#前置条件) · [首次启动](#首次启动) · [接入同机 Docker 机器](#接入同机-docker-机器) · [Runtime 镜像与模型供应商](#runtime-镜像与模型供应商) · [模型网关安全与第三方插件变体（D-134）](#模型网关安全与第三方插件变体d-134) · [对象存储（可选）](#对象存储可选) · [平台内置镜像仓库（可选，自定义镜像）](#平台内置镜像仓库可选自定义镜像) · [Sub2API（可选）](#sub2api可选) · [公网中继连接器（可选）](#公网中继连接器可选) · [使用实例](#使用实例) · [端到端检查](#端到端检查) · [对外部署：端口、域名与反向代理（OpenResty / Nginx）](#对外部署端口域名与反向代理openresty--nginx) · [对外部署注意事项](#对外部署注意事项) · [排障](#排障)
 
@@ -49,7 +49,7 @@ make node-up TOKEN_FILE=/安全路径/node.token ARGS='--enroll 127.0.0.1:8443 -
 rm /安全路径/node.token
 ```
 
-Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,node,egress,operator}` 五个镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`；Operator Chart 随 Gateway 镜像提供，见 `ops-deploy-helm.md`"发布"）；内网环境用 `--egress-image` 指定可拉取的镜像。
+Node Agent 默认以出站代理模式运行（`.env` 中 `OPENGENT_NODE_EGRESS=proxy`）：`make node-up` 同时构建出站代理镜像 `opengent/egress:local`，Node Agent 在本机创建 `opengent-egress` 容器，实例只能访问内置预设与出站规则中的地址（`/egress-presets`、`/egress-rules`）。本地开发需要实例直接出站时设置 `OPENGENT_NODE_EGRESS=open` 与 `OPENGENT_NODE_DEV=1`。其他主机上的 Node Agent 默认拉取与自身同版本的 `registry.cn-hangzhou.aliyuncs.com/opengent/egress:{版本}`（CI 工作流 `images` 在 main 与 `v*` 标签上发布 `registry.cn-hangzhou.aliyuncs.com/opengent/{server,gateway,gateway-plugins,node,egress,operator,relay,runtime}` 镜像，需要仓库 Secrets `ALIYUN_REGISTRY_USERNAME` / `ALIYUN_REGISTRY_PASSWORD`；Operator Chart 随 Gateway 镜像提供，见 `ops-deploy-helm.md`"发布"）；内网环境用 `--egress-image` 指定可拉取的镜像。
 
 默认的 `OPENGENT_NODE_HOST_FIREWALL=nftables` 会先只读枚举已有托管路由网络，一次性安装覆盖当前地址池与全部旧子网的默认拒绝，再创建或启动网络与实例；这样修改 `OPENGENT_SUBNET_POOL` 后，旧实例也不会在策略重发前裸露。直连公网 IP 会被 nftables 拦截并以目标地址、端口写入 `/egress-blocks`。新路由网络关闭地址伪装与 IPv6；代理外网网络的网关优先级固定为 1，实例网络保持 0，防止接入实例后改变代理出口。这些实例容器使用 `restart=no`，Node Agent 在启动、重连及每个心跳周期对账，覆盖异常退出、OOM 和 Docker 重启；恢复前先验证防火墙，控制面只恢复期望状态仍为 running 的实例。把旧版 internal 网络或仍启用地址伪装的路由网络升级为该模式时，运行中实例不会自动重建：在平台中先停止再启动即可完成迁移，持久卷不受影响。不要在已有路由实例网络时把防火墙改成 `off`；Node Agent 会先维持默认拒绝再拒绝启动。网络枚举失败时拒绝启动，不猜测操作其他资源。nftables 恢复失败时记录 Error，并立即尝试停止已识别的托管路由实例，保留容器、网络和卷；此保护会中断实例中的进程。心跳把故障通知租户管理员，控制面暂停新调度与恢复任务，健康恢复后继续。规则丢失后仍有检测窗口（默认检查周期 10 秒，另加检查与执行耗时），且停止依赖 Docker API；维护前须先排空节点，不要直接 flush OpenGent 规则。完整故障边界见 `arch-egress.md`。
 
@@ -150,7 +150,7 @@ OPENGENT_IMAGE_BUILD_ENABLED=false             # 构建服务（CI3 起）；开
 - 仓库命名：`<仓库地址>/opengent/t-<租户 ULID>/<镜像 key>@sha256:…`；`opengent/platform/…` 为平台镜像，任何已认证主体只读。
 - 拉取凭据：Docker / SSH 节点每次拉取得到单仓库、10 分钟的令牌（随 Ensure 下发，Node Agent 不落盘）；K8s 目标的
   实例命名空间中写入 `og-registry`（`kubernetes.io/dockerconfigjson`，按"目标 × 租户"签发的机器人凭据，60 天有效、
-  剩余 30 天时轮换；数据库只保存哈希与 Secret Box 密文）。沙箱平台在 CI7 核对私有仓库拉取之前不调度使用自定义镜像的实例。
+  剩余 30 天时轮换；数据库只保存哈希与 Secret Box 密文）。沙箱平台自定义镜像支持边界按驱动能力表执行（见 [ops-image-build.md](ops-image-build.md)）。
 - 回收：构建产物不再被引用 7 天后，回收任务（`image_build.enabled` 时每小时）把构建标记为 `pruned` 并经仓库 API 删除
   manifest；blob 由仓库自己的垃圾回收释放，定期在维护窗口执行（只读模式下运行，避免与推送并发）：
 

@@ -12,8 +12,8 @@
 | `TestMain` `-test.list` 跳过 PG 启动 | 已落地 | `server/test/auth_integration_test.go`（毫秒级枚举，提速 CI 分片） |
 | Gateway 实例/预览凭据剥离对等守卫 | 已落地 | `server/internal/gateway/invariants_test.go` (`TestInstanceAndPreviewStripIdenticalPlatformCredentials`) |
 | `RuntimeVerification` 禁引 `internal/eval` | 已落地 | `server/.golangci.yml` (`depguard.rules.runtime-verification-no-eval`) |
-| 审计分类契约与精确断言 | 续做 | 基于嵌入 OpenAPI 操作清单 + 显式例外表，在真实 DB 集成测试中断言精确 `action` / `resource` / `actor` 与敏感读角色矩阵（不做按文件 grep `audit.Record`） |
-| Gateway 实例转发凭据清理收敛 | 续做 | 将 `gateway/instance.go` 与 `gateway/preview.go` 的共享剥离逻辑提取为单函数，并保持 `/p/` 无缓冲流式契约 |
+| 审计分类契约与精确断言 | 续做 | `operations_test.go` 与 `audit_log_integration_test.go` 已覆盖全部 OpenAPI 写操作与例外表；剩余：敏感读契约化、4 个动作名对齐与扩展 `TestHighSensitivityAuditPrecision` |
+| Gateway 实例转发凭据清理收敛 | 已落地 | `gateway/instance.go` 与 `gateway/preview.go` 共用 `scrubInstanceForwardRequest` 与 `stripGatewayCookie`，`/p/` 保持无缓冲流式契约 |
 
 ## P1（深模块、死代码与跨组件故障模型）
 

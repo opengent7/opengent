@@ -269,12 +269,17 @@ function NativeProviderEditor({
   const [rebindProbeKey, setRebindProbeKey] = useState("");
   const [rebindAccountKeys, setRebindAccountKeys] = useState<Record<string, string>>({});
   const [discardCredentials, setDiscardCredentials] = useState(false);
-  const [forceRebindPanel, setForceRebindPanel] = useState(false);
+  const [forceProbeRebind, setForceProbeRebind] = useState(false);
+  const [forceSaveRebind, setForceSaveRebind] = useState(false);
   const [serverRequiredAccountIds, setServerRequiredAccountIds] = useState<string[]>([]);
 
-  const captureRebindError = (err: unknown) => {
+  const captureRebindError = (err: unknown, source: "probe" | "save") => {
     if (!isApiError(err, "CREDENTIAL_REBIND_REQUIRED")) return;
-    setForceRebindPanel(true);
+    if (source === "save") {
+      setForceSaveRebind(true);
+    } else {
+      setForceProbeRebind(true);
+    }
     const details = (err as { details?: { account_ids?: unknown } }).details;
     if (Array.isArray(details?.account_ids)) {
       setServerRequiredAccountIds(
@@ -463,12 +468,16 @@ function NativeProviderEditor({
     setRebindProbeKey("");
     setRebindAccountKeys({});
     setDiscardCredentials(false);
-    setForceRebindPanel(false);
+    setForceProbeRebind(false);
+    setForceSaveRebind(false);
     setServerRequiredAccountIds([]);
   }, [editing, rebindTargetSig, destinationChanged]);
 
   const savedCredentialAccounts = accounts.existingAccounts.filter((acc) =>
     Boolean(acc.credential_last4),
+  );
+  const hasNonApiKeySavedAccounts = savedCredentialAccounts.some(
+    (acc) => acc.auth_kind === "oauth_subscription" || acc.auth_kind === "device_code",
   );
   const rebindDisplayAccounts = [
     ...savedCredentialAccounts.filter(
@@ -483,8 +492,10 @@ function NativeProviderEditor({
         auth_kind: "api_key" as const,
       })),
   ];
+  const saveRequiresRebind =
+    editing && !isSubscriptionProvider && (destinationChanged || forceSaveRebind);
   const showRebindPanel =
-    editing && !isSubscriptionProvider && (destinationChanged || forceRebindPanel);
+    editing && !isSubscriptionProvider && (saveRequiresRebind || forceProbeRebind);
 
   const probeConfigSig = buildProbeConfigSig(baseApi, {
     chat: chatBaseUrl,
@@ -559,7 +570,7 @@ function NativeProviderEditor({
     },
     onError: (err, vars) => {
       if (!guard.isEpochCurrent(vars.epoch)) return;
-      captureRebindError(err);
+      captureRebindError(err, "probe");
       setProbeError(err);
       const id = errorRequestId(err);
       toast.add({
@@ -637,7 +648,7 @@ function NativeProviderEditor({
     },
     onError: (err, vars) => {
       if (!guard.isEpochCurrent(vars.epoch)) return;
-      captureRebindError(err);
+      captureRebindError(err, "probe");
       models.setFetchError(err);
       const id = errorRequestId(err);
       toast.add({
@@ -931,18 +942,23 @@ function NativeProviderEditor({
 
       const upstreamChanged =
         editUpstreamProvider !== "" && editUpstreamProvider !== (initial.upstream_provider ?? "");
-      const accountKeysPayload = showRebindPanel
+      const accountKeysPayload = saveRequiresRebind
         ? Object.entries(rebindAccountKeys)
             .map(([account_id, api_key]) => ({ account_id, api_key: api_key.trim() }))
             .filter((item) => item.api_key !== "")
         : [];
       const requiredAccounts =
         rebindDisplayAccounts.length > 0 ? rebindDisplayAccounts : savedCredentialAccounts;
-      if (showRebindPanel && requiredAccounts.length > 0 && !discardCredentials) {
+      if (
+        saveRequiresRebind &&
+        (requiredAccounts.length > 0 || hasNonApiKeySavedAccounts) &&
+        !discardCredentials
+      ) {
         const covered = new Set(accountKeysPayload.map((item) => item.account_id));
-        const missing = requiredAccounts.some((acc) => !covered.has(acc.id));
+        const missing =
+          hasNonApiKeySavedAccounts || requiredAccounts.some((acc) => !covered.has(acc.id));
         if (missing) {
-          setForceRebindPanel(true);
+          setForceSaveRebind(true);
           throw new Error(t("modelGateway:providerEditor.rebindRequiredError"));
         }
       }
@@ -1000,12 +1016,12 @@ function NativeProviderEditor({
             disable_on_empty_list: advanced.autoDisableMissing && advanced.disableOnEmptyList,
             notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
             account_keys:
-              showRebindPanel && accountKeysPayload.length > 0 ? accountKeysPayload : undefined,
-            discard_credentials: (showRebindPanel && discardCredentials) || undefined,
+              saveRequiresRebind && accountKeysPayload.length > 0 ? accountKeysPayload : undefined,
+            discard_credentials: (saveRequiresRebind && discardCredentials) || undefined,
           },
         })
         .catch((err: unknown) => {
-          captureRebindError(err);
+          captureRebindError(err, "save");
           throw err;
         });
 
@@ -1334,7 +1350,18 @@ function NativeProviderEditor({
                 upstreamConfig={upstreamConfig}
                 onUpstreamConfigChange={setUpstreamConfig}
                 currentDraftUrls={currentDraftUrls}
-                onApplySyncedUrls={(urls) => applyDraftUrls(urls, true)}
+                onApplySyncedUrls={(urls) => {
+                  setUrlsTouched(true);
+                  invalidateAsyncProbes();
+                  guard.reconcileKeysForUrls(
+                    editing,
+                    accounts.hasDraftKey,
+                    urls,
+                    accounts.clearDraftKeysUi,
+                    { upstreamProvider: effectiveCloudProvider },
+                  );
+                  applyDraftUrls(urls, true);
+                }}
                 onBaseApiChange={setBaseApi}
               />
             ) : null}

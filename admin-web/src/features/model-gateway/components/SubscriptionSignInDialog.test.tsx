@@ -345,4 +345,56 @@ describe("SubscriptionSignInDialog", () => {
       dialog.getByRole("button", { name: i18n.t("modelGateway:accounts.signInDialog.retry") }),
     ).toBeVisible();
   });
+
+  it("does not retry with oauth_pkce when oauth_pkce itself fails with DEVICE_SIGNIN_UNAVAILABLE", async () => {
+    const user = userEvent.setup();
+    const startSpy = vi
+      .spyOn(api.modelGateway, "startDeviceSignin")
+      .mockRejectedValueOnce(new OpenGentApiError(503, "DEVICE_SIGNIN_UNAVAILABLE", "unavailable"));
+
+    renderWithQueryClient(
+      <SubscriptionSignInDialog
+        tenant="acme"
+        provider={CHATGPT_PROVIDER}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+    expect(dialog.queryByTestId("device-fallback-notice")).not.toBeInTheDocument();
+  });
+
+  it("renders poll errors when getDeviceSignin fails during device-code waiting", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "startDeviceSignin").mockResolvedValue(WAITING_DEVICE);
+    vi.spyOn(api.modelGateway, "getDeviceSignin").mockRejectedValue(
+      new OpenGentApiError(502, "UPSTREAM_UNAVAILABLE", "poll failed"),
+    );
+
+    renderWithQueryClient(
+      <SubscriptionSignInDialog
+        tenant="acme"
+        provider={CHATGPT_PROVIDER}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    await user.click(
+      dialog.getByRole("button", {
+        name: i18n.t("modelGateway:accounts.signInDialog.flowDeviceCode"),
+      }),
+    );
+    await user.click(dialog.getByRole("checkbox"));
+    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+
+    expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
+    await waitFor(() => expect(document.querySelector("[data-api-error]")).toBeVisible());
+  });
 });

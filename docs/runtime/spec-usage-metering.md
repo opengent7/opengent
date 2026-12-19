@@ -1,7 +1,7 @@
 # 用量计量
 
 > 状态：有效
-> 最后核对：2026-12-13（同步 D-145 原生订阅费用口径 `cost_status = subscription` 与 `subscription_request_count`）
+> 最后核对：2026-12-19（基线提交 e2906517；对齐载荷详情读取角色矩阵）
 > 关联代码：`server/internal/domain/`、`server/internal/service/`、`server/internal/gateway/`、`server/internal/nodeagent/`、`server/internal/store/queries/`、`server/internal/store/migrations/`
 
 需求见 PRD §6.9。采集与按小时汇总；`GET /usage/daily` 供管理概览使用，`GET /usage/report` 与 CSV 导出提供报表（M5 P3）。不计费。表结构以迁移为准，这里说明口径。
@@ -132,7 +132,7 @@ River 周期任务 `usage_rollup`（选主节点，每 10 分钟，启动时也�
 | 状态 | `status`、`error_class`、`status_code` | 终态与错误类别、写给实例的状态码 |
 | 尝试 | `attempt_count`、`failover_usage` | 上游尝试数（`llm_attempts` 中该请求的记录数，模型网关路径；代换路径与没有调用上游时省略）；失败切换中被替换的尝试的用量合计（含 `cache_write_1h_tokens`、`reasoning_tokens`、`web_search_requests` 与 `cost_usd`；没有被替换的尝试时省略）。行上的 Token 与成本只是最后一条尝试的 |
 
-列表响应始终仅返回上述元数据，不返回连接账户、上游响应 ID、价格快照、请求头与任何正文；仅当平台与租户双层开启 D-129 载荷采集时，租户管理员/审计员可通过独立的 `/usage/llm/requests/{request_id}/payload` 详情接口查看经脱敏截断的载荷（见 [spec-opt-in-switches.md](spec-opt-in-switches.md)）。
+列表响应始终仅返回上述元数据，不返回连接账户、上游响应 ID、价格快照、请求头与任何正文；仅当平台与租户双层开启 D-129 载荷采集时，租户管理员（及租户视图中的超级管理员）可通过独立的 `/usage/llm/requests/{request_id}/payload` 详情接口查看经脱敏截断的载荷（需要 `RouteGroupManage` 权限，审计员不可读，见 [spec-opt-in-switches.md](spec-opt-in-switches.md)）。
 
 ## LLM 用量报表（M6 L 阶段 3）
 
