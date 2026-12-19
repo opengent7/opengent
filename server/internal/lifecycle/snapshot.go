@@ -66,6 +66,9 @@ func SegmentPlan(diskBytes int64) (segmentSize, count int) {
 }
 
 func snapshotResumeState(op sqlc.Operation, inst sqlc.AgentInstance) domain.InstanceState {
+	if inst.DesiredState == "stopped" {
+		return domain.StateStopped
+	}
 	switch op.ResumeState {
 	case string(domain.StateHibernated):
 		return domain.StateHibernated

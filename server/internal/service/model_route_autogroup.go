@@ -339,8 +339,9 @@ func bestAutoGroupProtocol(e sqlc.ListEnabledCatalogEntriesForAutoGroupsRow) str
 			}
 			continue
 		}
+		cloudCfg, _ := domain.ParseUpstreamCloudConfig(e.UpstreamConfig)
 		if _, ok := domain.ResolveNativeProviderURLWithGemini(
-			e.UpstreamProvider, domain.UpstreamCloudConfig{}, e.UpstreamBaseUrl, e.ChatBaseUrl, e.ResponsesBaseUrl, e.AnthropicBaseUrl, e.GeminiBaseUrl, want,
+			e.UpstreamProvider, cloudCfg, e.UpstreamBaseUrl, e.ChatBaseUrl, e.ResponsesBaseUrl, e.AnthropicBaseUrl, e.GeminiBaseUrl, want,
 		); ok {
 			return want
 		}

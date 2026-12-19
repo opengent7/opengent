@@ -627,7 +627,7 @@ func (s *ModelGatewayService) upsertSubscriptionAccountTx(
 	if !tosAt.Valid {
 		tosAt = ts(now)
 	}
-	created, err := q.CreateSubscriptionGatewayAccount(ctx, sqlc.CreateSubscriptionGatewayAccountParams{
+	created, err := q.CreateSubscriptionGatewayAccountIfLabelFree(ctx, sqlc.CreateSubscriptionGatewayAccountIfLabelFreeParams{
 		ID:                 acctID,
 		TenantID:           tenantID,
 		ProviderID:         signin.ProviderID,
@@ -644,30 +644,28 @@ func (s *ModelGatewayService) upsertSubscriptionAccountTx(
 		TosAcceptedAt:      tosAt,
 		CreatedBy:          text(actorID),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		suffix := acctID[max(0, len(acctID)-6):]
+		created, err = q.CreateSubscriptionGatewayAccount(ctx, sqlc.CreateSubscriptionGatewayAccountParams{
+			ID:                 acctID,
+			TenantID:           tenantID,
+			ProviderID:         signin.ProviderID,
+			SecretID:           text(sid),
+			ExternalAccountRef: payload.ExternalAccountID,
+			AccountLabel:       label + "-" + suffix,
+			AuthKind:           payload.AuthKind,
+			Status:             domain.AccountStatusActive,
+			PlanType:           payload.PlanType,
+			TokenExpiresAt:     tokenExp,
+			QuotaSnapshot:      quotaRaw,
+			ObservedAt:         observedAt,
+			TosAcceptedBy:      tosBy,
+			TosAcceptedAt:      tosAt,
+			CreatedBy:          text(actorID),
+		})
+	}
 	if err != nil {
-		if isUniqueViolation(err) {
-			suffix := acctID[max(0, len(acctID)-6):]
-			created, err = q.CreateSubscriptionGatewayAccount(ctx, sqlc.CreateSubscriptionGatewayAccountParams{
-				ID:                 acctID,
-				TenantID:           tenantID,
-				ProviderID:         signin.ProviderID,
-				SecretID:           text(sid),
-				ExternalAccountRef: payload.ExternalAccountID,
-				AccountLabel:       label + "-" + suffix,
-				AuthKind:           payload.AuthKind,
-				Status:             domain.AccountStatusActive,
-				PlanType:           payload.PlanType,
-				TokenExpiresAt:     tokenExp,
-				QuotaSnapshot:      quotaRaw,
-				ObservedAt:         observedAt,
-				TosAcceptedBy:      tosBy,
-				TosAcceptedAt:      tosAt,
-				CreatedBy:          text(actorID),
-			})
-		}
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
 	return newGatewayAccount(created, last4), nil
 }

@@ -97,7 +97,12 @@ DELETE FROM oidc_email_verifications WHERE tenant_id = $1 AND token_hash = $2 RE
 
 -- name: PruneOIDCVerifications :exec
 -- scope: platform 定期清理过期的邮箱验证。
-DELETE FROM oidc_email_verifications WHERE expires_at < $1;
+DELETE FROM oidc_email_verifications
+WHERE token_hash IN (
+    SELECT v.token_hash FROM oidc_email_verifications v
+    WHERE v.expires_at < $1
+    FOR UPDATE SKIP LOCKED
+);
 
 -- name: DeleteOIDCVerificationsForSubject :exec
 DELETE FROM oidc_email_verifications

@@ -93,8 +93,7 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 		},
 		FlushInterval: -1,
 		ModifyResponse: func(resp *http.Response) error {
-			stripResponseCookie(resp.Header, PreviewCookie)
-			stripResponseCookie(resp.Header, SessionCookie)
+			stripGatewayCookie(resp.Header)
 			if resp.Request != nil && !previewRequestSameOrigin(resp.Request, p.o.PublicScheme) {
 				resp.Header.Del("Access-Control-Allow-Credentials")
 				resp.Header.Del("Access-Control-Allow-Origin")
@@ -247,14 +246,6 @@ func (p *previewProxy) authorize(w http.ResponseWriter, r *http.Request, id stri
 		p.setCookie(w, route, port)
 	}
 	return route, nil
-}
-
-func previewCrossOrigin(r *http.Request) bool {
-	scheme := "https"
-	if r.TLS == nil && strings.EqualFold(r.URL.Scheme, "http") {
-		scheme = "http"
-	}
-	return previewCrossOriginForScheme(r, scheme)
 }
 
 func previewCrossOriginForScheme(r *http.Request, expectedScheme string) bool {

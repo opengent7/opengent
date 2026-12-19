@@ -1245,7 +1245,18 @@ func (s *ModelGatewayProviderPluginService) ApproveEval(ctx context.Context, id 
 		})
 		if err == nil {
 			out = mapPluginEvalApprovalRow(existing)
-			return nil
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action:       "approveModelGatewayProviderPluginEval",
+				ResourceType: "model_gateway_provider_plugin",
+				ResourceID:   id,
+				Params: map[string]any{
+					"approval_id":      out.ID,
+					"spec":             out.Spec,
+					"version":          out.Version,
+					"integrity_digest": out.IntegrityDigest,
+					"noop":             true,
+				},
+			})
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err

@@ -849,6 +849,7 @@ func (s *CapabilityService) BatchImportSkills(ctx context.Context, in BatchImpor
 
 	results := make([]ImportSkillItemResult, 0, len(items))
 	seenNames := map[string]bool{}
+	createdCount := 0
 	for _, it := range items {
 		normPath := strings.Trim(strings.TrimPrefix(it.Path, "./"), "/")
 		name := strings.TrimSpace(it.Name)
@@ -949,7 +950,28 @@ func (s *CapabilityService) BatchImportSkills(ctx context.Context, in BatchImpor
 		res.Status = "created"
 		res.SkillID = skillView.ID
 		res.VersionID = verView.ID
+		createdCount++
 		results = append(results, res)
+	}
+	if createdCount == 0 {
+		if err := s.withAccess(ctx, func(q *sqlc.Queries, _ capAccess) error {
+			resID := projectID
+			if resID == "" {
+				resID = tenantID
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action:       "batchImportSkills",
+				ResourceType: "skill",
+				ResourceID:   resID,
+				Params: map[string]any{
+					"scope":   scope,
+					"created": 0,
+					"total":   len(results),
+				},
+			})
+		}); err != nil {
+			return nil, fmt.Errorf("audit batch import skills: %w", err)
+		}
 	}
 	return results, nil
 }

@@ -136,7 +136,7 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 						hasHolder = true
 						return nil
 					}); herr == nil && hasHolder && holderRow.UnackedStopAttempt == 0 {
-						outcome, n, derr := c.deferAutoCapabilityRestart(ctx, updated, inst, holderRow, false,
+						outcome, n, derr := c.deferAutoCapabilityRestart(ctx, updated, inst, holderRow, false, sendPhase,
 							"deferred automatic capability restart because the live node session does not advertise durable_stop_ack")
 						if derr != nil || outcome == autoRestartVerifyDeferred {
 							return n, derr
@@ -779,7 +779,7 @@ func (c *Controller) handleUnavailableRunIDBeforeStop(ctx context.Context, op sq
 					outcome, n, derr = c.deferIdleRestart(ctx, op, inst, holderRow, false, sendPhase,
 						"deferred idle restart because sandbox run identity could not be read before stop: "+reason)
 				} else {
-					outcome, n, derr = c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false,
+					outcome, n, derr = c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false, sendPhase,
 						"deferred automatic capability restart because sandbox run identity could not be read before stop: "+reason)
 				}
 				if derr != nil || outcome == autoRestartVerifyDeferred {

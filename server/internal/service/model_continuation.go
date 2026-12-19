@@ -165,6 +165,14 @@ func boundMember(rt gateway.ModelRoute, b gateway.ContinuationBinding) (gateway.
 		if byProto := rt.ProviderURLs[m.ProviderID]; len(byProto) > 0 {
 			out.ProviderURLs = map[string]map[wire.Protocol]gateway.ResolvedUpstreamURL{m.ProviderID: byProto}
 		}
+		if updatedAt, ok := rt.ProviderUpdatedAt[m.ProviderID]; ok && !updatedAt.IsZero() {
+			out.ProviderUpdatedAt = map[string]time.Time{m.ProviderID: updatedAt}
+		}
+		if !m.ConnectionCredential && b.AccountID != "" {
+			if meta, ok := rt.AccountMeta[b.AccountID]; ok {
+				out.AccountMeta = map[string]gateway.AccountRouteMeta{b.AccountID: meta}
+			}
+		}
 		if i < len(rt.Prices) {
 			out.Prices = []*gateway.ModelPriceSnapshot{rt.Prices[i]}
 		}

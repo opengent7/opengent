@@ -350,6 +350,86 @@ func (q *Queries) CreateSubscriptionGatewayAccount(ctx context.Context, arg Crea
 	return i, err
 }
 
+const createSubscriptionGatewayAccountIfLabelFree = `-- name: CreateSubscriptionGatewayAccountIfLabelFree :one
+INSERT INTO model_gateway_accounts (
+    id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind,
+    status, plan_type, token_expires_at, token_version, last_error_code,
+    quota_snapshot, observed_at, tos_accepted_by, tos_accepted_at, created_by
+)
+VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $7,
+    $8, $9, $10, 1, '',
+    $11, $12,
+    $13, $14, $15
+)
+ON CONFLICT (tenant_id, provider_id, account_label) DO NOTHING
+RETURNING id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind, status, observed_at, quota_snapshot, created_by, created_at, updated_at, max_concurrency, max_rpm, plan_type, token_expires_at, token_version, last_error_code, tos_accepted_by, tos_accepted_at
+`
+
+type CreateSubscriptionGatewayAccountIfLabelFreeParams struct {
+	ID                 string
+	TenantID           string
+	ProviderID         string
+	SecretID           pgtype.Text
+	ExternalAccountRef string
+	AccountLabel       string
+	AuthKind           string
+	Status             string
+	PlanType           string
+	TokenExpiresAt     pgtype.Timestamptz
+	QuotaSnapshot      []byte
+	ObservedAt         pgtype.Timestamptz
+	TosAcceptedBy      pgtype.Text
+	TosAcceptedAt      pgtype.Timestamptz
+	CreatedBy          pgtype.Text
+}
+
+func (q *Queries) CreateSubscriptionGatewayAccountIfLabelFree(ctx context.Context, arg CreateSubscriptionGatewayAccountIfLabelFreeParams) (ModelGatewayAccount, error) {
+	row := q.db.QueryRow(ctx, createSubscriptionGatewayAccountIfLabelFree,
+		arg.ID,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.SecretID,
+		arg.ExternalAccountRef,
+		arg.AccountLabel,
+		arg.AuthKind,
+		arg.Status,
+		arg.PlanType,
+		arg.TokenExpiresAt,
+		arg.QuotaSnapshot,
+		arg.ObservedAt,
+		arg.TosAcceptedBy,
+		arg.TosAcceptedAt,
+		arg.CreatedBy,
+	)
+	var i ModelGatewayAccount
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProviderID,
+		&i.SecretID,
+		&i.ExternalAccountRef,
+		&i.AccountLabel,
+		&i.AuthKind,
+		&i.Status,
+		&i.ObservedAt,
+		&i.QuotaSnapshot,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MaxConcurrency,
+		&i.MaxRpm,
+		&i.PlanType,
+		&i.TokenExpiresAt,
+		&i.TokenVersion,
+		&i.LastErrorCode,
+		&i.TosAcceptedBy,
+		&i.TosAcceptedAt,
+	)
+	return i, err
+}
+
 const disableTenantSubscriptionProviders = `-- name: DisableTenantSubscriptionProviders :execrows
 UPDATE model_gateway_providers
 SET status = 'disabled', updated_at = now()

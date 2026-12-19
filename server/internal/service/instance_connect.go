@@ -56,6 +56,18 @@ func ownedInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID st
 	if inst.OwnerID != p.UserID {
 		return inst, errs.New(errs.CodePermissionDenied, "only the owner can enter the instance")
 	}
+	row, err := q.GetInstanceAccessRow(ctx, sqlc.GetInstanceAccessRowParams{TenantID: tenantID, ID: instanceID})
+	if err != nil {
+		return inst, notFoundOr(err, "instance")
+	}
+	switch {
+	case row.TenantStatus != "active":
+		return inst, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
+	case row.ProjectStatus != "active":
+		return inst, errs.New(errs.CodePermissionDenied, "project is archived")
+	case row.MembershipStatus != "active" || !row.OwnerInProject:
+		return inst, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+	}
 	return inst, nil
 }
 

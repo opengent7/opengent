@@ -24,6 +24,12 @@ INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages,
 VALUES ($1, $2, $3, $4, $5, sqlc.narg('upstream_published_at'))
 RETURNING *;
 
+-- name: CreateAgentVersionIfNotExists :one
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages, upstream_published_at)
+VALUES ($1, $2, $3, $4, $5, sqlc.narg('upstream_published_at'))
+ON CONFLICT (agent_id, version) DO NOTHING
+RETURNING *;
+
 -- name: UpdateAgentVersionStatus :one
 UPDATE agent_versions
 SET status = sqlc.arg('status'), channel = sqlc.narg('channel'), blocked_reason = sqlc.arg('blocked_reason'),

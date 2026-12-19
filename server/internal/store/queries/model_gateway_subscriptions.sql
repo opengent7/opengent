@@ -92,6 +92,22 @@ VALUES (
 )
 RETURNING *;
 
+-- name: CreateSubscriptionGatewayAccountIfLabelFree :one
+INSERT INTO model_gateway_accounts (
+    id, tenant_id, provider_id, secret_id, external_account_ref, account_label, auth_kind,
+    status, plan_type, token_expires_at, token_version, last_error_code,
+    quota_snapshot, observed_at, tos_accepted_by, tos_accepted_at, created_by
+)
+VALUES (
+    sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('provider_id'), sqlc.narg('secret_id'),
+    sqlc.arg('external_account_ref'), sqlc.arg('account_label'), sqlc.arg('auth_kind'),
+    sqlc.arg('status'), sqlc.arg('plan_type'), sqlc.narg('token_expires_at'), 1, '',
+    sqlc.narg('quota_snapshot'), sqlc.narg('observed_at'),
+    sqlc.narg('tos_accepted_by'), sqlc.narg('tos_accepted_at'), sqlc.narg('created_by')
+)
+ON CONFLICT (tenant_id, provider_id, account_label) DO NOTHING
+RETURNING *;
+
 -- name: FindSubscriptionAccountByExternalRef :one
 SELECT sqlc.embed(a), coalesce(s.last4, '')::text AS credential_last4
 FROM model_gateway_accounts a

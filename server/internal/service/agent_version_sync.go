@@ -3,12 +3,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/agentartifact"
@@ -257,7 +259,7 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 			if item.publishedAt != nil {
 				upTS = ts(*item.publishedAt)
 			}
-			created, err := q.CreateAgentVersion(ctx, sqlc.CreateAgentVersionParams{
+			created, err := q.CreateAgentVersionIfNotExists(ctx, sqlc.CreateAgentVersionIfNotExistsParams{
 				ID:                  ids.New(ids.AgentVersion),
 				AgentID:             a.ID,
 				Version:             item.version,
@@ -265,11 +267,11 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 				Packages:            rawPkgs,
 				UpstreamPublishedAt: upTS,
 			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				res.SkippedCount++
+				continue
+			}
 			if err != nil {
-				if isUniqueViolation(err) {
-					res.SkippedCount++
-					continue
-				}
 				return err
 			}
 			res.Discovered = append(res.Discovered, created.Version)

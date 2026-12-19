@@ -3,10 +3,12 @@ package service
 import (
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/modelgateway/route"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestContinuationCallerID(t *testing.T) {
@@ -102,6 +104,16 @@ func TestBoundMember(t *testing.T) {
 		Mode:    domain.PolicyModeEnforce,
 		Actions: domain.ModelGatewayPolicyActions{Deny: true},
 	}}
+	updatedAt := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	expAt := updatedAt.Add(time.Hour)
+	rt.ProviderUpdatedAt = map[string]time.Time{
+		"mgw_a": updatedAt,
+		"mgw_x": updatedAt.Add(time.Minute),
+	}
+	rt.AccountMeta = map[string]gateway.AccountRouteMeta{
+		"mga_1": {TokenVersion: 1, PlanType: "pro"},
+		"mga_2": {TokenVersion: 7, PlanType: "enterprise", ExternalAccountRef: "acct_ext_2", TokenExpiresAt: &expAt},
+	}
 	outWithPol, ok := boundMember(rt, gateway.ContinuationBinding{MemberIndex: 0, ProviderID: "mgw_a", AccountID: "mga_2"})
 	if !ok {
 		t.Fatal("expected boundMember ok")
@@ -114,5 +126,35 @@ func TestBoundMember(t *testing.T) {
 	}
 	if outWithPol.PIIMaskingOverride != domain.RoutePIIBypass || outWithPol.PIIConfig != piiCfg {
 		t.Fatalf("boundMember dropped PIIMaskingOverride or PIIConfig: override=%q cfg=%+v", outWithPol.PIIMaskingOverride, outWithPol.PIIConfig)
+	}
+	if got := outWithPol.ProviderUpdatedAt["mgw_a"]; !got.Equal(updatedAt) || len(outWithPol.ProviderUpdatedAt) != 1 {
+		t.Fatalf("boundMember dropped ProviderUpdatedAt: %+v", outWithPol.ProviderUpdatedAt)
+	}
+	if got, ok := outWithPol.AccountMeta["mga_2"]; !ok || got.TokenVersion != 7 || got.PlanType != "enterprise" || got.ExternalAccountRef != "acct_ext_2" || got.TokenExpiresAt == nil || !got.TokenExpiresAt.Equal(expAt) || len(outWithPol.AccountMeta) != 1 {
+		t.Fatalf("boundMember dropped AccountMeta: %+v", outWithPol.AccountMeta)
+	}
+}
+
+func TestBestAutoGroupProtocolUsesUpstreamCloudConfig(t *testing.T) {
+	bedrockRow := sqlc.ListEnabledCatalogEntriesForAutoGroupsRow{
+		BackendModel:     "anthropic.claude-sonnet-4-5-v1:0",
+		Protocols:        []string{domain.GatewayProtocolAnthropic},
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamBedrock,
+		UpstreamConfig:   []byte(`{"aws_region":"us-east-1"}`),
+	}
+	if got := bestAutoGroupProtocol(bedrockRow); got != domain.GatewayProtocolAnthropic {
+		t.Fatalf("bedrock bestAutoGroupProtocol = %q, want %q", got, domain.GatewayProtocolAnthropic)
+	}
+
+	vertexRow := sqlc.ListEnabledCatalogEntriesForAutoGroupsRow{
+		BackendModel:     "gemini-2.5-pro",
+		Protocols:        []string{domain.GatewayProtocolGemini},
+		ProviderKind:     domain.GatewayKindNative,
+		UpstreamProvider: domain.UpstreamVertex,
+		UpstreamConfig:   []byte(`{"gcp_location":"us-central1","gcp_project_id":"demo-proj"}`),
+	}
+	if got := bestAutoGroupProtocol(vertexRow); got != domain.GatewayProtocolGemini {
+		t.Fatalf("vertex bestAutoGroupProtocol = %q, want %q", got, domain.GatewayProtocolGemini)
 	}
 }

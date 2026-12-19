@@ -28,6 +28,7 @@ func TestPreviewCrossOrigin(t *testing.T) {
 		{"CORS GET from sibling preview", http.MethodGet, map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-site", "Origin": sibling}, true},
 		{"CORS GET from cross-site", http.MethodGet, map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site"}, true},
 		{"same-origin CORS GET", http.MethodGet, map[string]string{"Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin"}, false},
+		{"scheme mismatch POST", http.MethodPost, map[string]string{"Origin": "http://" + host}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -35,8 +36,8 @@ func TestPreviewCrossOrigin(t *testing.T) {
 			for k, v := range tt.headers {
 				r.Header.Set(k, v)
 			}
-			if got := previewCrossOrigin(r); got != tt.want {
-				t.Fatalf("previewCrossOrigin = %v, want %v", got, tt.want)
+			if got := previewCrossOriginForScheme(r, "https"); got != tt.want {
+				t.Fatalf("previewCrossOriginForScheme = %v, want %v", got, tt.want)
 			}
 		})
 	}

@@ -203,6 +203,9 @@ func (s *SSOService) VerifyEmail(ctx context.Context, token, bindingCookie strin
 		if pending.FlowVersion == 2 && !bindingMatches(bindingCookie, pending.BrowserBindingHash) {
 			return invalidOIDCVerification()
 		}
+		if !pending.ExpiresAt.Time.After(s.clock.Now()) {
+			return invalidOIDCVerification()
+		}
 		if err := q.PruneOIDCVerifications(ctx, ts(s.clock.Now())); err != nil {
 			return err
 		}

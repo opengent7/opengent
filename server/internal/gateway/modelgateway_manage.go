@@ -390,6 +390,22 @@ func (g *ModelGateway) resolveTarget(ctx context.Context, p *CredentialProxy, re
 	return target, ""
 }
 
+func (g *ModelGateway) loadManagementTarget(ctx context.Context, p *CredentialProxy, req ManagementRequest, tier modelgateway.ManagementTier, logMsg string) (modelgateway.ManagementTarget, string) {
+	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
+	switch {
+	case errors.Is(err, ErrManagementNotConfigured):
+		return modelgateway.ManagementTarget{}, domain.GatewayManagementNotConfigured
+	case err != nil:
+		p.Logger.ErrorContext(ctx, logMsg, "tenant_id", req.TenantID,
+			"provider_id", req.ProviderID, "error", err)
+		return modelgateway.ManagementTarget{}, domain.GatewayTestInternal
+	}
+	if mc.BaseURL == nil || !domain.BoundDestinationAllowsURL(mc.Credential.BoundDestination, mc.BaseURL.String(), false) {
+		return modelgateway.ManagementTarget{}, domain.GatewayTestNoCredential
+	}
+	return modelgateway.ManagementTarget{BaseURL: mc.BaseURL, Tier: tier, Credential: mc.Credential, ScopeRef: mc.ScopeRef}, ""
+}
+
 func (g *ModelGateway) requests(ctx context.Context, p *CredentialProxy, req ManagementRequest, probe ModelConnectionProbe, plugin modelgateway.Plugin, usageTier modelgateway.ManagementTier, res *ManagementResult) {
 	rp, ok := plugin.(modelgateway.RequestsPlugin)
 	manifest := plugin.Manifest()
@@ -401,18 +417,11 @@ func (g *ModelGateway) requests(ctx context.Context, p *CredentialProxy, req Man
 	if tier != modelgateway.TierDedicated || probe.ManagementScope != string(modelgateway.TierDedicated) || !req.Dedicated {
 		return
 	}
-	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
-	switch {
-	case errors.Is(err, ErrManagementNotConfigured):
-		res.RequestsErrorClass = domain.GatewayManagementNotConfigured
-		return
-	case err != nil:
-		p.Logger.ErrorContext(ctx, "load model gateway management credential for the request details", "tenant_id", req.TenantID,
-			"provider_id", req.ProviderID, "error", err)
-		res.RequestsErrorClass = domain.GatewayTestInternal
+	target, errClass := g.loadManagementTarget(ctx, p, req, tier, "load model gateway management credential for the request details")
+	if errClass != "" {
+		res.RequestsErrorClass = errClass
 		return
 	}
-	target := modelgateway.ManagementTarget{BaseURL: mc.BaseURL, Tier: tier, Credential: mc.Credential, ScopeRef: mc.ScopeRef}
 	const op = "usage.reconcile"
 	key := breakerKey(req.TenantID, req.ProviderID, tier, target.Credential)
 	if g.breaker.tripped(key, op) {
@@ -437,18 +446,11 @@ func (g *ModelGateway) userQuota(ctx context.Context, p *CredentialProxy, req Ma
 	if !ok || g.Management == nil || probe.ManagementScope != string(modelgateway.TierSelf) {
 		return
 	}
-	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
-	switch {
-	case errors.Is(err, ErrManagementNotConfigured):
-		res.UserQuotaErrorClass = domain.GatewayManagementNotConfigured
-		return
-	case err != nil:
-		p.Logger.ErrorContext(ctx, "load model gateway management credential for the user quota", "tenant_id", req.TenantID,
-			"provider_id", req.ProviderID, "error", err)
-		res.UserQuotaErrorClass = domain.GatewayTestInternal
+	target, errClass := g.loadManagementTarget(ctx, p, req, modelgateway.TierSelf, "load model gateway management credential for the user quota")
+	if errClass != "" {
+		res.UserQuotaErrorClass = errClass
 		return
 	}
-	target := modelgateway.ManagementTarget{BaseURL: mc.BaseURL, Tier: modelgateway.TierSelf, Credential: mc.Credential, ScopeRef: mc.ScopeRef}
 	const op = "quota.read.user"
 	key := breakerKey(req.TenantID, req.ProviderID, modelgateway.TierSelf, target.Credential)
 	if g.breaker.tripped(key, op) {
@@ -482,16 +484,10 @@ func (g *ModelGateway) probeScope(ctx context.Context, p *CredentialProxy, req M
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.managementTimeout())
 	defer cancel()
-	mc, err := g.Management.ModelManagementCredential(ctx, req.TenantID, req.ProviderID)
-	switch {
-	case errors.Is(err, ErrManagementNotConfigured):
-		return done(domain.GatewayManagementNotConfigured), tier
-	case err != nil:
-		p.Logger.ErrorContext(ctx, "load model gateway management credential for a scope probe", "tenant_id", req.TenantID,
-			"provider_id", req.ProviderID, "error", err)
-		return done(domain.GatewayTestInternal), tier
+	target, errClass := g.loadManagementTarget(ctx, p, req, tier, "load model gateway management credential for a scope probe")
+	if errClass != "" {
+		return done(errClass), tier
 	}
-	target := modelgateway.ManagementTarget{BaseURL: mc.BaseURL, Tier: tier, Credential: mc.Credential, ScopeRef: mc.ScopeRef}
 	key := breakerKey(req.TenantID, req.ProviderID, tier, target.Credential)
 	id, err := sp.ProbeScope(ctx, target)
 	if err != nil {
