@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-18（基线提交 211d970d；修正 CORS 契约测试名）
+> 最后核对：2026-12-19（基线提交 e2906517；上游基线更新至 a547990295 / t3code#127）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/pr-prep.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、runtime/Dockerfile、t3code/、.gitmodules
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前上游基线为上游 `main` 的 `31e5588e9c`（2026-12-17，版本 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 1574 个提交、`v0.1.17-nightly.20261216.6329`（`9bb27ecf60`）之后 57 个提交），经 t3code#125（`f7a2cecd65`）以 merge commit 合并进镜像 `main`（含 `03fb4d99` TypeScript SDK 副本同步），后续经 t3code#126（`a0ec097830`）补齐平台模式 `GET /api/opengent/activity` 活跃度探测与条件空闲排空门闸，并已校验 `0.1.16` TypeScript SDK 副本一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `a0ec097830`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:a0ec097830`）。
+当前上游基线为上游 `main` 的 `a547990295`（2026-12-17，版本 `0.1.16`，`v0.1.16`（`64fe9a63cd`）之后 2157 个提交、`v0.1.17-nightly.20261217.6386`（`180b54c5c5`）之后 1 个提交），经 t3code#127（`7d17d5dc9a`）以 merge commit 合并进镜像 `main`（含 `59e38dc2` TypeScript SDK 副本同步），并已校验 `0.1.16` TypeScript SDK 副本一致（`make t3code-sdk CHECK=1`），主仓库 gitlink 锁定 `7d17d5dc9a`。`runtime/Dockerfile` 的 npm 回退版本保持 `t3@0.1.16`；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:7d17d5dc9a`）。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -84,7 +84,8 @@ scripts/sync-t3code-upstream.sh
 
 | 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
 | --- | --- | --- | --- |
-| 2026-12-17 | `31e5588e9c`（v0.1.16+1574 / nightly.20261216+57） | t3code#125 / `f7a2cecd65` | 常规同步（D-140）；保留 `hasCloudPublicConfig` 平台禁连 T3 Connect、R6 `heldEffectTypes` 兼容上游 `EffectLane`、`provider-cursor` 懒加载禁嵌套沙箱与 `registry.opengent.test.ts`，同步 `03fb4d99` TS SDK（后续叠加 t3code#126 补齐运行态活跃度探测与条件空闲排空至 `a0ec097830`） |
+| 2026-12-19 | `a547990295`（v0.1.16+2157 / nightly.20261217+1） | t3code#127 / `7d17d5dc9a` | 常规同步（D-140）；适配上游 `EffectOutbox` `ClaimOptions`/`launchSlot`、补齐 `provider-turn.restart` 与 `prepareProjectCheckpoint` R6 排空生命周期、统一平台目录浏览策略前置拦截与 `ManagedPolicy` 契约单测，跨仓边界 3a–3d 无变更，同步 `59e38dc2` TS SDK |
+| 2026-12-17 | `31e5588e9c`（v0.1.16+1574 / nightly.20261216+57） | t3code#125 / `f7a2cecd65` | 常规同步（D-140）；保留 `hasCloudPublicConfig` 平台禁连 T3 Connect、R6 `heldEffectTypes` 兼容上游 `EffectLane`、`provider-cursor` 懒加载禁嵌套沙箱与 `registry.opengent.test.ts`，同步 `03fb4d99` TS SDK（后续叠加 t3code#126 与 D-151 §9 至 `9c0d5bc04e`） |
 | 2026-12-16 | `d1fdac1c23`（v0.1.16+1237 / nightly.20261215+87） | t3code#123 / `7b67ec0315` | 常规同步（D-140）；适配上游 WS RPC 拆分、ProviderSessionManager idleFiber 与 GT v12，跨仓边界 3a–3d 无变更（后续叠加 t3code#124 与安全加固/SDK 同步至 `77a2a4779e`） |
 | 2026-12-15 | `e305ce735b`（v0.1.16+794 / nightly.20261214+87） | t3code#121 / `74a76ce7a4` | 常规同步（D-140）；保留 OpenGent 桌面更新门控与 R6 排空/热重载逻辑，补齐 4 个租户管理员模型网关订阅错误码归类，跨仓边界 3a–3d 无变更（后续叠加 t3code#122 至 `909edef34d`） |
 | 2026-12-14 | `b3ecdeb7f1`（v0.1.16+410 / nightly.20261213+27） | t3code#120 / `f64ae422b9` | 常规同步（D-140）；桌面平台模式首页防 5s 等待、D-144 错误码归类，跨仓边界 3a–3d 无变更（后续叠加 Break-Glass 与 SDK 同步至 `ba9b58bba2`） |
@@ -93,7 +94,6 @@ scripts/sync-t3code-upstream.sh
 | 2026-12-11 | `5693969761` | t3code#115 / `3d7a131205` | 常规同步（D-138） |
 | 2026-12-10 | `03aa57aa65` | t3code#114 / `53977ef5e2` | 桌面端 Origin 保留、平台模式修复 + `make check-t3-sync`（D-135） |
 | 2026-12-09 | `378973a2e0` | t3code#113 / `b3c4968a84` | 常规同步（D-132） |
-| 2026-12-08 | `d6af543d8f`（v0.1.15） | t3code#110-111 / `11aa99c1fb` | 上游升级 Node 26.14.0 / pnpm 12.26.0，平台发布 v0.1.15（D-130） |
 
 ## 构建与发布 Runtime 用的 t3（M3 R-B）
 
