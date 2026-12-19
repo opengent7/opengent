@@ -3,7 +3,6 @@
 key=qwen-code
 entry="${HOME}/.opengent/acp/${key}/current/opengent-entry"
 for arg in "$@"; do
-  case "$arg" in -*) continue ;; esac
   case "$arg" in
     auth | login)
       echo "OpenGent: personal sign-in (Qwen OAuth) is disabled in this workspace; models are provided by the platform." >&2
@@ -11,7 +10,6 @@ for arg in "$@"; do
       exit 1
       ;;
   esac
-  break
 done
 if [ ! -x "$entry" ]; then
   echo "OpenGent: Qwen Code is not installed in this workspace (it is installed when the instance starts, if the tenant enabled it)." >&2

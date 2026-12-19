@@ -210,6 +210,12 @@ func (r *Reconciler) reconcileEphemeral(ctx context.Context, ai *v1alpha1.AgentI
 					pod = existing
 				}
 			case apierrors.IsForbidden(err):
+				if strings.Contains(strings.ToLower(err.Error()), "exceeded quota") {
+					if serr := r.setStatus(ctx, ai, v1alpha1.PhasePending, fmt.Sprintf("waiting for namespace quota: %v", err)); serr != nil {
+						return reconcile.Result{}, serr
+					}
+					return reconcile.Result{RequeueAfter: pendingRequeue}, nil
+				}
 				msg := fmt.Sprintf("the cluster does not allow creating ephemeral instance pods (upgrade the operator chart or re-apply the RBAC manifest): %v", err)
 				return reconcile.Result{}, r.setStatus(ctx, ai, v1alpha1.PhaseFailed, msg)
 			case apierrors.IsInvalid(err):

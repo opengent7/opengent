@@ -111,6 +111,50 @@ func (q *Queries) CreateAgentVersion(ctx context.Context, arg CreateAgentVersion
 	return i, err
 }
 
+const createAgentVersionIfNotExists = `-- name: CreateAgentVersionIfNotExists :one
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages, upstream_published_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (agent_id, version) DO NOTHING
+RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at
+`
+
+type CreateAgentVersionIfNotExistsParams struct {
+	ID                  string
+	AgentID             string
+	Version             string
+	CompatibleRuntime   string
+	Packages            []byte
+	UpstreamPublishedAt pgtype.Timestamptz
+}
+
+func (q *Queries) CreateAgentVersionIfNotExists(ctx context.Context, arg CreateAgentVersionIfNotExistsParams) (AgentVersion, error) {
+	row := q.db.QueryRow(ctx, createAgentVersionIfNotExists,
+		arg.ID,
+		arg.AgentID,
+		arg.Version,
+		arg.CompatibleRuntime,
+		arg.Packages,
+		arg.UpstreamPublishedAt,
+	)
+	var i AgentVersion
+	err := row.Scan(
+		&i.ID,
+		&i.AgentID,
+		&i.Version,
+		&i.Status,
+		&i.Channel,
+		&i.Packages,
+		&i.CompatibleRuntime,
+		&i.Verification,
+		&i.ReleasedAt,
+		&i.BlockedReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.UpstreamPublishedAt,
+	)
+	return i, err
+}
+
 const createRuntimeVersion = `-- name: CreateRuntimeVersion :one
 INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source, cli_order)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9::jsonb, $10, COALESCE($11::text[], '{}'::text[]))

@@ -114,6 +114,9 @@ type t3DrainIfIdleStatus struct {
 var errDrainIfIdleEndpointUnsupported = errors.New("loopback runtime drain-if-idle endpoint unsupported")
 
 func (d *drainer) drainIfIdle(ctx context.Context, holder, expectedRunOpID string, reader *activityReader, ideConnections func() int) (DrainIfIdleResult, error) {
+	if holder == "" {
+		return DrainIfIdleResult{}, errors.New("drain holder is required")
+	}
 	unlock, err := d.acquireOp(ctx)
 	if err != nil {
 		return DrainIfIdleResult{}, err
@@ -365,6 +368,7 @@ func (d *drainer) drain(ctx context.Context, holder, expectedRunOpID string) (Dr
 			RunOpID: expectedRunOpID,
 		}); rerr == nil && rb != nil && rb.Drain != nil && !rb.Drain.StillHeld {
 			d.setDraining(false)
+			_ = d.undrainLocked(rctx)
 		}
 	}
 
@@ -540,10 +544,11 @@ func (a *Agent) drainRuntime(w http.ResponseWriter, r *http.Request) {
 func (a *Agent) drainIfIdleRuntime(w http.ResponseWriter, r *http.Request) {
 	holder := strings.TrimSpace(r.URL.Query().Get("holder"))
 	runOpID := strings.TrimSpace(r.URL.Query().Get("run_op_id"))
-	if len(holder) > 128 || len(runOpID) > 128 {
+	if holder == "" || len(holder) > 128 || len(runOpID) > 128 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid drain parameter"})
 		return
 	}
+	a.syncIDEPort(r.Context())
 	res, err := a.drain.drainIfIdle(r.Context(), holder, runOpID, a.activity, func() int {
 		if port := int(a.idePort.Load()); port != 0 {
 			return a.previewConnections(port)

@@ -920,6 +920,22 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				"provider_id", c.ProviderID, "account_id", c.AccountID)
 			return false, modelgateway.NewError(modelgateway.ErrorAuth, 0, nil)
 		}
+		acctMeta := rt.AccountMeta[c.AccountID]
+		if resolved.UpstreamProvider == domain.UpstreamChatGPT && g.SubscriptionOps != nil && c.AccountID != "" &&
+			acctMeta.TokenExpiresAt != nil && !acctMeta.TokenExpiresAt.After(p.now().UTC().Add(5*time.Minute)) {
+			if freshCred, freshMeta, gone, rerr := g.SubscriptionOps.RefreshChatGPTAccountToken(
+				ctx, caller.TenantID, c.ProviderID, c.AccountID, "", chatgpt.RefreshReasonExpiry,
+				func(rctx context.Context, prev chatgpt.Credentials, reason string) (chatgpt.Credentials, bool, error) {
+					return chatgpt.RefreshToken(rctx, g.savedNativeProbeClient(), g.ChatGPTEndpoints, prev, reason, p.now().UTC())
+				},
+			); rerr == nil {
+				cred = freshCred
+				acctMeta = freshMeta
+			} else if gone {
+				g.emitSubscriptionRevokedAlert(ctx, caller.TenantID, c.ProviderID, c.AccountID, p.now().UTC())
+				return false, modelgateway.NewError(modelgateway.ErrorAuth, http.StatusUnauthorized, nil)
+			}
+		}
 		if prev := rec.gateway.FinalAttempt; prev != nil {
 			prev.Usage = lastUsage
 			g.finishAttempt(ctx, p, prev)
@@ -967,22 +983,6 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 		}
 		isSubProvider := domain.IsSubscriptionUpstreamProvider(resolved.UpstreamProvider)
 		lastSub = isSubProvider
-		acctMeta := rt.AccountMeta[c.AccountID]
-		if resolved.UpstreamProvider == domain.UpstreamChatGPT && g.SubscriptionOps != nil && c.AccountID != "" &&
-			acctMeta.TokenExpiresAt != nil && !acctMeta.TokenExpiresAt.After(p.now().UTC().Add(5*time.Minute)) {
-			if freshCred, freshMeta, gone, rerr := g.SubscriptionOps.RefreshChatGPTAccountToken(
-				ctx, caller.TenantID, c.ProviderID, c.AccountID, "", chatgpt.RefreshReasonExpiry,
-				func(rctx context.Context, prev chatgpt.Credentials, reason string) (chatgpt.Credentials, bool, error) {
-					return chatgpt.RefreshToken(rctx, g.savedNativeProbeClient(), g.ChatGPTEndpoints, prev, reason, p.now().UTC())
-				},
-			); rerr == nil {
-				cred = freshCred
-				acctMeta = freshMeta
-			} else if gone {
-				g.emitSubscriptionRevokedAlert(ctx, caller.TenantID, c.ProviderID, c.AccountID, p.now().UTC())
-				return false, modelgateway.NewError(modelgateway.ErrorAuth, http.StatusUnauthorized, nil)
-			}
-		}
 		callBody := reqBody
 		if isInferencePath && c.ReasoningEffort != "" && !contentAppliedEffort && !continuation {
 			if rewritten := contentroute.ApplyReasoningEffort(proto, reqBody, c.ReasoningEffort); len(rewritten) > 0 && (len(reqBody) == 0 || &rewritten[0] != &reqBody[0]) {

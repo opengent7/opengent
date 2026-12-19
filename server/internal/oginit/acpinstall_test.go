@@ -56,12 +56,12 @@ func TestACPRunBoundsNPMNetworkRetriesAndTimeouts(t *testing.T) {
 
 func TestACPClientConfiguresBoundedTransportTimeouts(t *testing.T) {
 	c := (&ACPInstaller{}).client()
-	tr, ok := c.Transport.(*http.Transport)
+	dt, ok := c.Transport.(acpDownloadTransport)
 	require.True(t, ok)
-	require.NotNil(t, tr.DialContext)
+	require.NotNil(t, dt.baseTransport)
 	require.NotNil(t, c.CheckRedirect)
-	require.Equal(t, 10*time.Second, tr.TLSHandshakeTimeout)
-	require.Equal(t, 15*time.Second, tr.ResponseHeaderTimeout)
+	require.Equal(t, 10*time.Second, dt.baseTransport.TLSHandshakeTimeout)
+	require.Equal(t, 15*time.Second, dt.baseTransport.ResponseHeaderTimeout)
 
 	for _, bad := range []string{
 		"http://127.0.0.1:7447/p/foo",
@@ -73,10 +73,34 @@ func TestACPClientConfiguresBoundedTransportTimeouts(t *testing.T) {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, bad, nil)
 		require.NoError(t, err)
 		require.Error(t, c.CheckRedirect(req, []*http.Request{req}), "redirect to %s must be blocked", bad)
+		_, rerr := c.Transport.RoundTrip(req)
+		require.Error(t, rerr, "initial request to %s must be blocked", bad)
 	}
 	goodReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://objects.githubusercontent.com/release.tar.gz", nil)
 	require.NoError(t, err)
 	require.NoError(t, c.CheckRedirect(goodReq, []*http.Request{goodReq}))
+
+	proxyHit := make(chan string, 1)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case proxyHit <- r.Host:
+		default:
+		}
+		http.Error(w, "proxy reached", http.StatusBadGateway)
+	}))
+	defer proxySrv.Close()
+	t.Setenv("HTTPS_PROXY", proxySrv.URL)
+	t.Setenv("NO_PROXY", "")
+	proxied := newDefaultACPHTTPClient()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://93.184.216.34/release.tar.gz", nil)
+	require.NoError(t, err)
+	_, _ = proxied.Do(req)
+	select {
+	case gotHost := <-proxyHit:
+		require.Equal(t, "93.184.216.34:443", gotHost)
+	case <-time.After(2 * time.Second):
+		t.Fatal("default ACP client failed to dial loopback HTTPS_PROXY")
+	}
 }
 
 func TestCommandErrorWithoutArguments(t *testing.T) {

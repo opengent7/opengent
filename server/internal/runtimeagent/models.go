@@ -153,9 +153,9 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		writeErrorWithSync(http.StatusBadRequest, err, false)
 		return
 	}
-	a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
-	settings, files := splitSettingsFile(ex.Files)
-	_, appliedFiles := splitSettingsFile(a.appliedFiles)
+	a.finalizeProcessEnv(ex.Env, a.pkgEnv, substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
+	settings, hotSyncFiles, files := splitHotSyncModelFiles(ex.Files)
+	_, _, appliedFiles := splitHotSyncModelFiles(a.appliedFiles)
 	codexChanged := !sameCodexEndpoint(ex.Plan.CodexProvider, a.provider)
 	canHotSyncCodex := next.EntryModelEnv && a.hasAppliedPlan
 	needsRestart := func(expanded Expanded, sFile *oginit.File, otherFiles []oginit.File, codexDiff bool) bool {
@@ -192,8 +192,8 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 			writeErrorWithSync(http.StatusBadRequest, err, false)
 			return
 		}
-		a.processEnv(ex.Env, substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
-		settings, files = splitSettingsFile(ex.Files)
+		a.finalizeProcessEnv(ex.Env, a.pkgEnv, substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
+		settings, hotSyncFiles, files = splitHotSyncModelFiles(ex.Files)
 		codexChanged = !sameCodexEndpoint(ex.Plan.CodexProvider, a.provider)
 		if needsRestart(ex, settings, files, codexChanged) {
 			a.cfg.Logger.Info("model list change needs a runtime restart after ACP install", "model_providers", len(providers), "security_restart_required", personalShrank)
@@ -241,19 +241,25 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		if resp, serr := a.cfg.Init.Do(r.Context(), oginit.Request{
 			Op:           oginit.OpSyncCapabilities,
 			Capabilities: rawPlan,
-		}); serr != nil || (resp != nil && !resp.OK) {
+		}); serr != nil || (resp != nil && (!resp.OK || resp.Stale)) {
+			status := http.StatusUnprocessableEntity
 			if serr == nil && resp != nil {
-				serr = fmt.Errorf("sync codex provider: %s", resp.Error)
+				if resp.Stale {
+					status = http.StatusConflict
+					serr = errors.New("sync codex provider: stale capability revision")
+				} else {
+					serr = fmt.Errorf("sync codex provider: %s", resp.Error)
+				}
 			}
 			a.cfg.Logger.Warn("sync codex provider config", "error", serr)
-			writeErrorWithSync(http.StatusUnprocessableEntity, serr, true)
+			writeErrorWithSync(status, serr, true)
 			return
 		}
 		updatedPlan = &plan
 	}
 	if _, err := a.cfg.Init.Do(r.Context(), oginit.Request{
 		Op:                 oginit.OpSyncModels,
-		Files:              []oginit.File{*settings},
+		Files:              hotSyncFiles,
 		CapabilityBaseline: rawBaseline,
 	}); err != nil {
 		if updatedPlan != nil {
@@ -307,9 +313,9 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	if err != nil {
 		return false, err
 	}
-	a.processEnv(full.Env, a.modelSubstituted || substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
-	settings, files := splitSettingsFile(full.Files)
-	_, appliedFiles := splitSettingsFile(a.appliedFiles)
+	a.finalizeProcessEnv(full.Env, a.pkgEnv, a.modelSubstituted || substituted || hasGatewayProxyMCP(next.Capabilities) || next.EntryModelEnv)
+	settings, _, files := splitHotSyncModelFiles(full.Files)
+	_, _, appliedFiles := splitHotSyncModelFiles(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(full.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
 		!sameCodexEndpoint(full.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(full.ManagedPolicy) != a.appliedManagedPolicy {
 		return false, nil
@@ -374,6 +380,24 @@ func emptyModelLists(settings oginit.File, drivers []string) (oginit.File, error
 	}
 	settings.Content, settings.ModelLists = string(b)+"\n", lists
 	return settings, nil
+}
+
+func splitHotSyncModelFiles(files []oginit.File) (*oginit.File, []oginit.File, []oginit.File) {
+	var settings *oginit.File
+	hotSync := make([]oginit.File, 0, 2)
+	rest := make([]oginit.File, 0, len(files))
+	for i := range files {
+		switch files[i].Path {
+		case T3SettingsPath:
+			settings = &files[i]
+			hotSync = append(hotSync, files[i])
+		case domain.PiModelsFilePath:
+			hotSync = append(hotSync, files[i])
+		default:
+			rest = append(rest, files[i])
+		}
+	}
+	return settings, hotSync, rest
 }
 
 func splitSettingsFile(files []oginit.File) (*oginit.File, []oginit.File) {

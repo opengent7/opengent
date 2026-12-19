@@ -1,7 +1,7 @@
 # 平台组件与通信
 
 > 状态：有效
-> 最后核对：2026-12-15（补齐 D-147 Phase 3 条目级 `environment` 协议热增减、运行中 `install_acp` 热安装与 `provider_hot_reload` 能力声明）
+> 最后核对：2026-12-19（基线提交 e2906517；同步 D-147 桌面端共存、10 原生上游计数与 Python SDK 上传封装现状）
 > 关联代码：`server/cmd/`、`server/internal/app/`、`server/internal/tunnel/`、`server/internal/lifecycle/`、`server/internal/oginit/`、`server/internal/runtimeagent/`、`server/internal/service/`
 
 本文描述当前已实现的平台组件架构、通信链路与运行边界。执行目标的统一接口见 [arch-provider.md](arch-provider.md)，K8s / K3s 见 [arch-k8s.md](arch-k8s.md)，能力中心与 10 驱动 Provider 目录见 [arch-capabilities.md](arch-capabilities.md)，可配置开关边界见 [spec-opt-in-switches.md](spec-opt-in-switches.md)。需求来源为 PRD §4、§7、§8；实现决策见 `design/decisions.md`。接口以 `server/api/openapi.yaml` 为准，协议以 `server/proto/tunnel/v1/tunnel.proto` 为准。
@@ -235,14 +235,14 @@ Agent 之间的差异只在 Runtime Agent 的适配层与 Runtime 镜像中处�
 | 能力 | 当前实现 | 后续演进 / 已知限制 |
 | --- | --- | --- |
 | 管理界面 | Admin Web（`/admin/`）覆盖平台区与租户区全模块（含模型网关、能力中心、Provider 策略与审批、自定义镜像、用量/告警/OTLP、K8s/沙箱接入） | 平台对象存储与外部仓库 UI 化配置 |
-| 成员客户端 | 改造版用户 Web（Gateway 提供）与桌面端（平台 + 本地双模式），全界面 `zh-CN` / `en-US`（D-113），仅 Cookie 时只读（D-038） | 移动端独立评估（D-100） |
-| 模型与虚拟 Key | 模型网关 `/m/`（4 协议 + 8 原生/云上游 + 4 外部连接器 + 策略引擎 + 虚拟 Key + 沙箱 Magpie 插件），`instance_model_gateway` 默认开启（D-123）；保留单连接 `/p/` 代换兼容 | — |
+| 成员客户端 | 改造版用户 Web（Gateway 提供）与桌面端（本机第一环境与云端环境共存，D-147），全界面 `zh-CN` / `en-US`（D-113），仅 Cookie 时只读（D-038） | 移动端独立评估（D-100） |
+| 模型与虚拟 Key | 模型网关 `/m/`（4 协议 + 10 原生/云/订阅上游 + 4 外部连接器 + 策略引擎 + 虚拟 Key + 沙箱 Magpie 插件），`instance_model_gateway` 默认开启（D-123）；保留单连接 `/p/` 代换兼容 | — |
 | Agent CLI 与 ACP | Runtime 镜像预装 5 核心 CLI（`claude-code`、`codex`、`opencode`、`pi`、`antigravity`）+ `og-init` 摘要校验扩展（`qwen-code` 等），统一 10 驱动目录与 `ManagedPolicy`（D-131） | Gemini CLI ACP 尚未验收上架 |
 | 能力中心 | 5 类托管能力（Skill / MCP / Plugin / Instructions / Subagents）与 7-Agent 适配器均已交付，支持远程 MCP Gateway 代理、工具发现、`disabled_tools` 与静态安全扫描（[arch-capabilities.md](arch-capabilities.md)） | `direct` / `stdio` 模式 `disabled_tools` 属客户端尽力生效；大包对象存储迁移 |
 | 实例出站 | Docker（隔离网络 + `opengent-egress` + nftables）、K8s（代理 DaemonSet + NetworkPolicy）、沙箱平台（实例隧道或 `egress=platform` 原生策略） | — |
 | 生命周期 | 完整状态机、默认 `0h` 删除宽限（D-100）、被动不唤醒 `409`（D-141）、快照 v2 FastCDC、归档回收与 Runtime 发布计划 | v2 快照部分引用 pack 紧缩（repack） |
 | 实例规格 | 租户自定义规格；Docker 支持 `standard` / `gvisor`（runsc），SSH 支持 `standard`，K8s 支持 RuntimeClass 映射 | Docker 上的 Kata 运行时；SSH 仅支持 `standard` |
 | 密钥 | 实例启动/重启注入 tmpfs 与进程环境；模型列表与能力支持热同步 | 通用 `env`/`file` 密钥免重启热加载 |
-| SDK | Go、Python、TypeScript SDK（生成层 + 封装层），`make sdk-contract` 契约验收 | Python SDK 暂未收录二进制流上传封装 |
+| SDK | Go、Python、TypeScript SDK（生成层 + 封装层，含同步/异步二进制上传封装），`make sdk-contract` 契约验收 | — |
 | 执行目标 | Docker、SSH、K8s / K3s（模式 A/B）、6 个沙箱驱动（`opensandbox`、`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`）；其中 OpenSandbox、E2B、Daytona Cloud 已完成真机验证 | Vercel Sandbox 真机账号验收待补；OpenSandbox 缺独立卷删除 API（`DATA_CLEANUP_REQUIRED`） |
 | 部署 | 单机 Compose（含离线包全依赖闭环）与 Helm Chart（server / Gateway 多副本 + PDB + 安全上下文） | 外部高可用 PostgreSQL / Redis 托管拓扑模板 |

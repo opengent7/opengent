@@ -826,10 +826,17 @@ func (s *SSOService) CompleteLogin(ctx context.Context, code, bindingCookie stri
 				}
 				if domain.CheckTenantAdminChange(admins, m.Role, m.Status, role, m.Status) != nil {
 					s.logger.WarnContext(ctx, "sso completion role sync skipped to keep the last tenant admin", "tenant_id", t.ID, "user_id", user.ID)
-				} else if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{
-					TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status,
-				}); err != nil {
-					return err
+				} else {
+					if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{
+						TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status,
+					}); err != nil {
+						return err
+					}
+					if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
+						if err := revokeBreakGlassOnTenantAdminDemotion(ctx, q, t.ID, user.ID, s.clock.Now(), ""); err != nil {
+							return err
+						}
+					}
 				}
 			}
 			tokens, err = s.auth.startSessionWithQueries(ctx, q, user, "sso", actionSSO, t.ID, map[string]any{
@@ -969,7 +976,28 @@ func (s *SSOService) syncMembershipWithQueries(
 		s.logger.WarnContext(ctx, "sso role sync skipped to keep the last tenant admin", "tenant_id", t.ID, "user_id", user.ID)
 		return nil
 	}
-	return q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status})
+	if err := q.UpdateMembership(ctx, sqlc.UpdateMembershipParams{TenantID: t.ID, UserID: user.ID, Role: role, Status: m.Status}); err != nil {
+		return err
+	}
+	if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
+		return revokeBreakGlassOnTenantAdminDemotion(ctx, q, t.ID, user.ID, s.clock.Now(), "")
+	}
+	return nil
+}
+
+func revokeBreakGlassOnTenantAdminDemotion(ctx context.Context, q *sqlc.Queries, tenantID, userID string, now time.Time, actorID string) error {
+	projRows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: userID})
+	if err != nil {
+		return err
+	}
+	keepAdmins := map[string]bool{}
+	for _, pr := range projRows {
+		if pr.Role == authz.ProjectAdmin {
+			keepAdmins[pr.ProjectID] = true
+		}
+	}
+	_, err = revokeBreakGlassGrantsFor(ctx, q, tenantID, "", userID, domain.GrantKindBreakGlass, keepAdmins, false, now, actorID)
+	return err
 }
 
 func randomToken() string {

@@ -134,7 +134,7 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 	if !c.providerStopGenerationFenced(ctx, inst) {
 		c.o.Logger.InfoContext(ctx, "defer capability auto-restart before first stop: target does not advertise generation-fenced stop",
 			"instance_id", inst.ID, "operation_id", op.ID, "node_id", inst.NodeID.String)
-		return c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false,
+		return c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, false, op.Phase,
 			"deferred automatic capability restart because the target no longer supports generation-fenced stop")
 	}
 
@@ -191,18 +191,20 @@ func (c *Controller) verifyAutoCapabilityRestartBeforeStop(ctx context.Context, 
 			"activity_error", actErr, "active_runs", act.ActiveRuns, "pending_approval", act.PendingApprovalSince != nil)
 	}
 
-	return c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, staleRunOp,
+	return c.deferAutoCapabilityRestart(ctx, op, inst, holderRow, staleRunOp, op.Phase,
 		"deferred automatic capability restart because the runtime became active or could not be confirmed drained before stop")
 }
 
-func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, errMsg string) (autoRestartVerifyOutcome, next, error) {
+func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, holderRow sqlc.CapabilityDrainHolder, staleRunOp bool, expectedPhase string, errMsg string) (autoRestartVerifyOutcome, next, error) {
 	wantStop := false
 	alreadyFinished := false
 	hasUnackedStop := false
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	phaseAdvanced := false
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
 		wantStop = false
 		alreadyFinished = false
 		hasUnackedStop = false
+		phaseAdvanced = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: op.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			if err := q.DeleteCapabilityDrainHolder(ctx, sqlc.DeleteCapabilityDrainHolderParams{
@@ -227,12 +229,19 @@ func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Ope
 		if err != nil {
 			return err
 		}
+		if expectedPhase != "" && curOp.Phase != "" && curOp.Phase != expectedPhase {
+			phaseAdvanced = true
+			return nil
+		}
 		if curHolder, herr := q.GetCapabilityDrainHolderByRestartOp(ctx, sqlc.GetCapabilityDrainHolderByRestartOpParams{
 			TenantID: op.TenantID, RestartOpID: op.ID,
-		}); herr == nil && curHolder.UnackedStopAttempt > 0 {
+		}); errors.Is(herr, pgx.ErrNoRows) {
+			phaseAdvanced = true
+			return nil
+		} else if herr == nil && curHolder.UnackedStopAttempt > 0 {
 			hasUnackedStop = true
 			return nil
-		} else if herr != nil && !errors.Is(herr, pgx.ErrNoRows) {
+		} else if herr != nil {
 			return herr
 		}
 		if cur.DesiredState != "running" {
@@ -278,13 +287,24 @@ func (c *Controller) deferAutoCapabilityRestart(ctx context.Context, op sqlc.Ope
 				TenantID: cur.TenantID, Holder: holderRow.Holder,
 			})
 		}
-		return q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
+		if err := q.DeferCapabilityRestartDrainHolder(ctx, sqlc.DeferCapabilityRestartDrainHolderParams{
 			TenantID: cur.TenantID, Holder: holderRow.Holder,
-		})
+		}); err != nil {
+			return err
+		}
+		if c.queue != nil {
+			return c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
+				TenantID:   cur.TenantID,
+				InstanceID: cur.ID,
+				RunOpID:    holderRow.RunOpID,
+				Holder:     holderRow.Holder,
+			})
+		}
+		return nil
 	}); err != nil {
 		return autoRestartVerifyDeferred, next{}, fmt.Errorf("defer auto capability restart %s: %w", op.ID, err)
 	}
-	if hasUnackedStop {
+	if hasUnackedStop || phaseAdvanced {
 		return autoRestartVerifyRetry, waitFor(c.o.PollInterval), nil
 	}
 	if wantStop {
@@ -700,6 +720,10 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	}
 	status := OpStatusSucceeded
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if err != nil {
+			return err
+		}
 		var to domain.InstanceState
 		switch op.Type {
 		case OpStop:
@@ -707,34 +731,31 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		case OpHibernate:
 			to = domain.StateHibernated
 		case OpSnapshot, OpReclaim:
-			to = snapshotResumeState(op, inst)
+			to = snapshotResumeState(op, cur)
 		case OpCreate, OpRetry, OpStart, OpWake, OpRestart, OpRebuild, OpRestore:
-			switch inst.DesiredState {
+			switch cur.DesiredState {
 			case "stopped":
 				to = domain.StateStopped
 			case "hibernated":
 				to = domain.StateHibernated
 			}
 		}
-		var cur sqlc.AgentInstance
 		if to != "" {
-			var err error
 			if cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-				TenantID: inst.TenantID, ID: inst.ID, State: string(to),
+				TenantID: cur.TenantID, ID: cur.ID, State: string(to),
 			}); err != nil {
 				return err
 			}
 		}
 		if op.Type == OpHibernate && cur.DesiredState == "running" {
 			if err := q.SetInstanceDesiredState(ctx, sqlc.SetInstanceDesiredStateParams{
-				TenantID: inst.TenantID, ID: inst.ID, DesiredState: string(domain.StateHibernated),
+				TenantID: cur.TenantID, ID: cur.ID, DesiredState: string(domain.StateHibernated),
 			}); err != nil {
 				return err
 			}
 			cur.DesiredState = string(domain.StateHibernated)
 		}
 		var code, msg string
-		var err error
 		status, code, msg, err = snapshotOutcome(ctx, q, op)
 		if err != nil {
 			return err
@@ -744,7 +765,7 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}); err != nil {
 			return err
 		}
-		if err := clearRebuildWarningOnSuccess(ctx, q, op, inst, status); err != nil {
+		if err := clearRebuildWarningOnSuccess(ctx, q, op, cur, status); err != nil {
 			return err
 		}
 		if isSystemDrainTrackedOp(op) {

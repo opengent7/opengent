@@ -20,20 +20,65 @@ USER_AGENT = f"opengent-sdk-python/{__version__}"
 TENANT_HEADER = "X-OpenGent-Tenant"
 RETRY_STATUS = {429, 502, 503, 504}
 API_PREFIX = "/api/v1"
-_IDEMPOTENT_WRITES = [
-    (method, re.compile("^" + "[^/]+".join(re.escape(part) for part in re.split(r"\{[^}]+\}", path)) + "$"))
-    for method, path in IDEMPOTENT_WRITES
-]
+_PUBLIC_OPERATIONS: tuple[tuple[str, str], ...] = (
+    ("POST", "/auth/login"),
+    ("POST", "/auth/logout"),
+    ("POST", "/auth/native/token"),
+    ("POST", "/auth/oidc:complete"),
+    ("POST", "/auth/oidc:verification-info"),
+    ("POST", "/auth/oidc:verify"),
+    ("GET", "/auth/oidc/{tenant_slug}/authorize"),
+    ("GET", "/auth/oidc/{tenant_slug}/callback"),
+    ("POST", "/auth/refresh"),
+    ("POST", "/auth/signup"),
+    ("GET", "/auth/signup-options"),
+    ("POST", "/auth/signup:verify"),
+    ("GET", "/auth/sso-route"),
+    ("GET", "/brand-assets/{asset}"),
+    ("GET", "/branding"),
+    ("GET", "/desktop-releases/policy"),
+    ("GET", "/healthz"),
+    ("POST", "/invitations:accept"),
+    ("POST", "/invitations:preview"),
+    ("GET", "/mcp-oauth/callback"),
+    ("GET", "/registry/token"),
+)
+
+
+def _compile_templates(ops: tuple[tuple[str, str], ...]) -> list[tuple[str, re.Pattern[str]]]:
+    return [
+        (method, re.compile("^" + "[^/]+".join(re.escape(part) for part in re.split(r"\{[^}]+\}", path)) + "$"))
+        for method, path in ops
+    ]
+
+
+_IDEMPOTENT_WRITES = _compile_templates(IDEMPOTENT_WRITES)
+_PUBLIC_OPERATION_PATTERNS = _compile_templates(_PUBLIC_OPERATIONS)
+
+
+def _api_path(request: httpx.Request) -> str | None:
+    path = request.url.path
+    i = path.find(API_PREFIX + "/")
+    if i < 0:
+        return None
+    return path[i + len(API_PREFIX) :]
 
 
 def supports_idempotency(request: httpx.Request) -> bool:
     """契约是否为该写请求声明了 Idempotency-Key（与 Go、TypeScript SDK 同一规则）；未知路径按不支持处理。"""
-    path = request.url.path
-    i = path.find(API_PREFIX + "/")
-    if i < 0:
+    path = _api_path(request)
+    if path is None:
         return False
-    path = path[i + len(API_PREFIX) :]
-    return any(m == request.method and p.match(path) for m, p in _IDEMPOTENT_WRITES)
+    method = request.method.upper()
+    return any(m == method and p.match(path) for m, p in _IDEMPOTENT_WRITES)
+
+
+def _is_public_operation(request: httpx.Request) -> bool:
+    path = _api_path(request)
+    if path is None:
+        return False
+    method = request.method.upper()
+    return any(m == method and p.match(path) for m, p in _PUBLIC_OPERATION_PATTERNS)
 
 
 @dataclass
@@ -100,7 +145,13 @@ class _State:
         return d * (0.5 + random.random() / 2)
 
     def can_refresh(self, request: httpx.Request, explicit: bool) -> bool:
-        return not explicit and not self.api_key and bool(self.refresh_token) and str(request.url) != self.refresh_url
+        return (
+            not explicit
+            and not self.api_key
+            and bool(self.refresh_token)
+            and str(request.url) != self.refresh_url
+            and not _is_public_operation(request)
+        )
 
     def refresh_request(self) -> httpx.Request:
         return httpx.Request(
@@ -115,9 +166,21 @@ class _State:
             if response.status_code in (401, 403):
                 with self.lock:
                     self.access_token = None
+                    self.refresh_token = None
             return False
-        body = response.json()
-        self.set_tokens(Tokens(body["access_token"], body.get("refresh_token")))
+        try:
+            body = response.json()
+        except ValueError:
+            return False
+        if not isinstance(body, dict):
+            return False
+        access = body.get("access_token")
+        if not isinstance(access, str) or not access:
+            return False
+        refresh = body.get("refresh_token")
+        if refresh is not None and not isinstance(refresh, str):
+            return False
+        self.set_tokens(Tokens(access, refresh))
         return True
 
 
@@ -158,7 +221,7 @@ class SyncTransport(httpx.BaseTransport):
         try:
             with self._refresh_lock:
                 ok = self._s.access_token not in (None, used)
-                if not ok:
+                if not ok and self._s.refresh_token:
                     r = self._inner.handle_request(self._s.refresh_request())
                     try:
                         r.read()
@@ -215,7 +278,7 @@ class AsyncTransport(httpx.AsyncBaseTransport):
         try:
             async with self._refresh_lock:
                 ok = self._s.access_token not in (None, used)
-                if not ok:
+                if not ok and self._s.refresh_token:
                     r = await self._inner.handle_async_request(self._s.refresh_request())
                     try:
                         await r.aread()

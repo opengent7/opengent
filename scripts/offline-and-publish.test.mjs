@@ -668,3 +668,81 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis password", () => {
+  const buildScript = readFileSync(join(root, "scripts/build-offline-bundle.sh"), "utf8");
+  assert.match(buildScript, /deploy\/helm\/opengent\/files\/sub2api-init-db\.sh.*\$OUT\/compose\//);
+
+  const installScript = readFileSync(join(root, "deploy/offline/install.sh"), "utf8");
+  const sedMatch = installScript.match(/sed '([^']+sub2api-init-db[^']+)'/);
+  assert.ok(sedMatch, "expected sub2api-init-db sed rewrite in deploy/offline/install.sh");
+  const rewrittenCompose = execFileSync(
+    "sed",
+    [sedMatch[1], join(root, "deploy/compose/docker-compose.yml")],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.ok(
+    !rewrittenCompose.includes("../helm/opengent/files/sub2api-init-db.sh"),
+    "install.sh sed rewrite must replace relative Helm sub2api-init-db.sh mount path",
+  );
+  assert.ok(
+    rewrittenCompose.includes("./sub2api-init-db.sh"),
+    "install.sh sed rewrite must mount ./sub2api-init-db.sh",
+  );
+
+  let hasHelm = false;
+  try {
+    execFileSync("helm", ["version", "--short"], { stdio: "ignore" });
+    hasHelm = true;
+  } catch {
+    hasHelm = false;
+  }
+  if (hasHelm) {
+    const rendered = execFileSync(
+      "helm",
+      [
+        "template",
+        "opengent",
+        join(root, "deploy/helm/opengent"),
+        "--set",
+        "sub2api.enabled=true",
+        "--set",
+        "redis.bundled.enabled=true",
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    const valkeyScripts = [];
+    const lines = rendered.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trim() !== "args:" || lines[i + 1]?.trim() !== "- |") continue;
+      const body = [];
+      let j = i + 2;
+      while (j < lines.length && !/^\s*env:\s*$/.test(lines[j])) {
+        body.push(lines[j].trim());
+        j++;
+      }
+      if (lines[j + 1]?.trim() === "- name: REDIS_PASSWORD") {
+        valkeyScripts.push(body.join("\n").replace(/exec valkey-server -/, "cat"));
+      }
+    }
+    assert.equal(valkeyScripts.length, 2, "expected both sub2api and bundled redis valkey scripts");
+    for (const script of valkeyScripts) {
+      const okOut = execFileSync("sh", ["-c", script], {
+        env: { ...process.env, REDIS_PASSWORD: 'p"a\\s$1' },
+        encoding: "utf8",
+      });
+      assert.match(okOut, /requirepass "p\\"a\\\\s\$1"/);
+      for (const badPw of ["bad\npass", "bad\rpass", "trailing\n"]) {
+        assert.throws(
+          () =>
+            execFileSync("sh", ["-c", script], {
+              env: { ...process.env, REDIS_PASSWORD: badPw },
+              encoding: "utf8",
+              stdio: ["ignore", "pipe", "pipe"],
+            }),
+          /must not contain newlines/,
+        );
+      }
+    }
+  }
+});

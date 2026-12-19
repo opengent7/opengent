@@ -58,7 +58,13 @@ compose() {
   verify
   load_images
   mkdir -p "$dir"
-  cp "$HERE/compose/docker-compose.yml" "$dir/docker-compose.yml"
+  if [ -f "$HERE/compose/sub2api-init-db.sh" ]; then
+    cp "$HERE/compose/sub2api-init-db.sh" "$dir/sub2api-init-db.sh"
+    sed 's|\.\./helm/opengent/files/sub2api-init-db\.sh|./sub2api-init-db.sh|g' \
+      "$HERE/compose/docker-compose.yml" > "$dir/docker-compose.yml"
+  else
+    cp "$HERE/compose/docker-compose.yml" "$dir/docker-compose.yml"
+  fi
   if [ ! -f "$dir/.env" ]; then
     echo "==> writing $dir/.env (new keys; keep this file secret and backed up)"
     (

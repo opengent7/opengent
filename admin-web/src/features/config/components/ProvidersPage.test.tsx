@@ -278,7 +278,12 @@ describe("config/ProvidersPage legacy notices", () => {
     expect(saveBtn).toBeDisabled();
     expect(dialog.getByText(/目标后端地址已变更/)).toBeInTheDocument();
 
-    await user.type(dialog.getByLabelText("API Key"), "sk-new-relay-key-9999");
+    const keyInput = dialog.getByLabelText("API Key");
+    await user.type(keyInput, "   ");
+    expect(saveBtn).toBeDisabled();
+
+    await user.clear(keyInput);
+    await user.type(keyInput, "  sk-new-relay-key-9999  ");
     expect(saveBtn).toBeEnabled();
     await user.click(saveBtn);
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));

@@ -169,7 +169,7 @@ if command -v helm >/dev/null 2>&1; then
 else
   tar -czf "$OUT/charts/opengent-$VERSION.tgz" -C "$ROOT/deploy/helm" opengent
 fi
-cp "$ROOT/deploy/compose/docker-compose.yml" "$ROOT/deploy/compose/.env.example" "$OUT/compose/"
+cp "$ROOT/deploy/compose/docker-compose.yml" "$ROOT/deploy/compose/.env.example" "$ROOT/deploy/helm/opengent/files/sub2api-init-db.sh" "$OUT/compose/"
 cp "$ROOT/deploy/offline/install.sh" "$OUT/install.sh"
 chmod +x "$OUT/install.sh"
 

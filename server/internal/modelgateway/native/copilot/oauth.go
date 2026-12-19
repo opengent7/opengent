@@ -753,27 +753,43 @@ func (c *SessionCache) GetOrExchange(
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	c.mu.Lock()
-	if until, held := c.holds[cacheKey]; held {
-		if now.Before(until) {
-			c.mu.Unlock()
-			return SessionToken{}, &StatusError{
-				Operation:  "token exchange",
-				StatusCode: http.StatusForbidden,
-				Restricted: true,
-				RetryAfter: until.Sub(now),
+	checkCached := func() (SessionToken, bool, error) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if until, held := c.holds[cacheKey]; held {
+			if now.Before(until) {
+				return SessionToken{}, false, &StatusError{
+					Operation:  "token exchange",
+					StatusCode: http.StatusForbidden,
+					Restricted: true,
+					RetryAfter: until.Sub(now),
+				}
 			}
+			delete(c.holds, cacheKey)
 		}
-		delete(c.holds, cacheKey)
+		if s, ok := c.entries[cacheKey]; ok && now.Add(2*time.Minute).Before(s.ExpiresAt) {
+			return s, true, nil
+		}
+		return SessionToken{}, false, nil
 	}
-	if s, ok := c.entries[cacheKey]; ok && now.Add(2*time.Minute).Before(s.ExpiresAt) {
-		c.mu.Unlock()
+	if s, ok, err := checkCached(); err != nil {
+		return SessionToken{}, err
+	} else if ok {
 		return s, nil
 	}
-	c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return SessionToken{}, err
+	}
 
-	v, err, _ := c.sf.Do(cacheKey, func() (any, error) {
-		s, err := ExchangeSessionToken(ctx, client, enterpriseHost, ep, githubToken, now)
+	ch := c.sf.DoChan(cacheKey, func() (any, error) {
+		if s, ok, err := checkCached(); err != nil {
+			return SessionToken{}, err
+		} else if ok {
+			return s, nil
+		}
+		exCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		s, err := ExchangeSessionToken(exCtx, client, enterpriseHost, ep, githubToken, now)
 		if err != nil {
 			var se *StatusError
 			if errors.As(err, &se) && se.Restricted {
@@ -793,10 +809,15 @@ func (c *SessionCache) GetOrExchange(
 		c.set(cacheKey, s, now)
 		return s, nil
 	})
-	if err != nil {
-		return SessionToken{}, err
+	select {
+	case <-ctx.Done():
+		return SessionToken{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return SessionToken{}, res.Err
+		}
+		return res.Val.(SessionToken), nil
 	}
-	return v.(SessionToken), nil
 }
 
 func (c *SessionCache) set(key string, s SessionToken, now time.Time) {

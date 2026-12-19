@@ -1,7 +1,7 @@
 # 访问控制、审计与安全矩阵
 
 > 状态：有效
-> 最后核对：2026-12-15（收口 AUTH-01 登录反枚举与 `(IP, 邮箱)` 锁定、AUTH-02 全公开认证接口限流与 OIDC 回调匿名审计防刷写）
+> 最后核对：2026-12-19（基线提交 e2906517；补齐模型网关凭据用途 `upstream_oauth`）
 > 关联代码：`server/internal/authz/`、`server/internal/audit/`、`server/internal/gateway/`、`server/internal/http/`、`server/internal/service/`、`server/internal/ratelimit/`、`admin-web/src/features/access/`
 
 需求来源为 PRD §3.2、§6.7、§6.8；安全红线见仓库根目录 `AGENTS.md`「Non-Enforceable Security & Isolation Red Lines」，可配置治理开关边界见 [spec-opt-in-switches.md](spec-opt-in-switches.md)。Gateway 上的实例访问鉴权见 [arch-gateway-auth.md](arch-gateway-auth.md)。
@@ -153,7 +153,7 @@ Admin Web 的菜单与按钮显隐集中在 `admin-web/src/features/access/permi
 ## 凭据与日志
 
 - 日志、错误响应、审计参数、队列参数中不得出现：密码、Access / Refresh Token、配对凭据、邀请令牌、Gateway 票据、`og_gw`、模型供应商 Key、密钥的值、生产模式下的初始密码。Gateway 访问日志不记录查询串。
-- 密钥类配置（三作用域密钥、模型供应商引用的 `api_key` 密钥、模型网关的账户与外部连接凭据、SSO Client Secret）用主密钥信封加密，只写不读，接口只返回末 4 位。模型网关凭据是 `secrets.purpose` 为 `upstream_credential` / `backend_inference` / `backend_management` 的租户级 `api_key` 密钥，只经模型网关接口维护：`/secrets` 看不到（单条读取、修改、删除均 404），模型供应商的 `secret_id`、实例绑定、Skill / MCP / 插件都不能引用；推理与管理凭据分开保存。实例密钥只由所有者绑定，项目级与成员级密钥只注入有权的实例（D-032）。
+- 密钥类配置（三作用域密钥、模型供应商引用的 `api_key` 密钥、模型网关的账户与外部连接凭据、SSO Client Secret）用主密钥信封加密，只写不读，接口只返回末 4 位。模型网关凭据是 `secrets.purpose` 为 `upstream_credential` / `upstream_oauth` / `backend_inference` / `backend_management` 的租户级密钥，只经模型网关接口维护：`/secrets` 看不到（单条读取、修改、删除均 404），模型供应商的 `secret_id`、实例绑定、Skill / MCP / 插件都不能引用；推理与管理凭据分开保存。实例密钥只由所有者绑定，项目级与成员级密钥只注入有权的实例（D-032）。
 - 实例内：Key 只进入 T3 进程环境变量，不写入家目录文件、进程参数与容器日志；平台自身凭据（Runtime Agent 证书）只有 og-runtime 用户可读。
 
 ## 生产模式启动检查

@@ -121,7 +121,7 @@ services:
       - sh
       - -c
       - |
-        case "$$REDISCLI_AUTH" in *$$'\n'*|*$$'\r'*) echo "REDISCLI_AUTH must not contain newlines" >&2; exit 1 ;; esac
+        [ "$$(printf '%s' "$$REDISCLI_AUTH" | tr -cd '\r\n' | wc -c | tr -d ' ')" = "0" ] || { echo "REDISCLI_AUTH must not contain newlines" >&2; exit 1; }
         escaped=$$(printf '%s' "$$REDISCLI_AUTH" | sed 's/\\/\\\\/g; s/"/\\"/g')
         printf 'appendonly yes\nrequirepass "%s"\n' "$$escaped" | exec valkey-server -
     environment:

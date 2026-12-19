@@ -55,6 +55,7 @@ type Proc struct {
 	Signal Signaler
 
 	cancelLaunch      context.CancelFunc
+	launchDone        chan struct{}
 	stopHook          func()
 	outputDrainGrace  time.Duration
 	groupCleanupGrace time.Duration
@@ -149,25 +150,47 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 }
 
 func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
-	if spec.BeforeStart != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for {
 		p.mu.Lock()
 		if p.gen != gen {
 			p.mu.Unlock()
 			return nil, nil
 		}
-		ctx, cancel := context.WithCancel(context.Background())
 		p.cancelLaunch = cancel
+		if waitPrev := p.launchDone; waitPrev != nil {
+			p.mu.Unlock()
+			select {
+			case <-waitPrev:
+				continue
+			case <-ctx.Done():
+				return nil, nil
+			}
+		}
+		if spec.BeforeStart == nil {
+			p.cancelLaunch = nil
+			p.mu.Unlock()
+			break
+		}
+		done := make(chan struct{})
+		p.launchDone = done
 		p.mu.Unlock()
+
 		err := spec.BeforeStart(ctx)
 		p.mu.Lock()
 		if p.gen == gen {
 			p.cancelLaunch = nil
 		}
+		if p.launchDone == done {
+			p.launchDone = nil
+		}
 		p.mu.Unlock()
-		cancel()
+		close(done)
 		if err != nil {
 			return nil, fmt.Errorf("prepare %s: %w", p.name, err)
 		}
+		break
 	}
 	p.mu.Lock()
 	stale := p.gen != gen

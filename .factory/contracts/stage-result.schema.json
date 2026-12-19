@@ -221,6 +221,13 @@
             "type": "string",
             "minLength": 7
           },
+          "reviewMode": {
+            "type": "string",
+            "enum": [
+              "single",
+              "dual"
+            ]
+          },
           "verdict": {
             "type": "string",
             "enum": [
@@ -228,6 +235,47 @@
               "changes_requested",
               "blocked"
             ]
+          },
+          "reviewers": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "model",
+                "reviewedRevision",
+                "verdict",
+                "threadLink"
+              ],
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "providerInstanceId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reviewedRevision": {
+                  "type": "string",
+                  "minLength": 7
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "approved",
+                    "changes_requested",
+                    "blocked"
+                  ]
+                },
+                "threadLink": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
           },
           "findings": {
             "type": "array",
@@ -265,31 +313,109 @@
             }
           }
         },
-        "if": {
-          "required": [
-            "verdict"
-          ],
-          "properties": {
-            "verdict": {
-              "const": "approved"
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "verdict"
+              ],
+              "properties": {
+                "verdict": {
+                  "const": "approved"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "reviewers": {
+                  "items": {
+                    "properties": {
+                      "verdict": {
+                        "const": "approved"
+                      }
+                    }
+                  }
+                },
+                "findings": {
+                  "items": {
+                    "properties": {
+                      "severity": {
+                        "not": {
+                          "const": "blocker"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
-          }
-        },
-        "then": {
-          "properties": {
-            "findings": {
-              "items": {
-                "properties": {
-                  "severity": {
-                    "not": {
-                      "const": "blocker"
+          },
+          {
+            "if": {
+              "required": [
+                "reviewMode"
+              ],
+              "properties": {
+                "reviewMode": {
+                  "const": "dual"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "reviewers"
+              ],
+              "properties": {
+                "reviewers": {
+                  "minItems": 2
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "reviewMode",
+                "verdict"
+              ],
+              "properties": {
+                "reviewMode": {
+                  "const": "dual"
+                },
+                "verdict": {
+                  "const": "approved"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "reviewers": {
+                  "items": {
+                    "properties": {
+                      "verdict": {
+                        "const": "approved"
+                      }
+                    }
+                  }
+                },
+                "findings": {
+                  "items": {
+                    "properties": {
+                      "severity": {
+                        "not": {
+                          "enum": [
+                            "blocker",
+                            "should_fix"
+                          ]
+                        }
+                      }
                     }
                   }
                 }
               }
             }
           }
-        }
+        ]
       }
     },
     {

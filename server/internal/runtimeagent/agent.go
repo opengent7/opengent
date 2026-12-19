@@ -260,6 +260,9 @@ func (a *Agent) pipe(ctx context.Context, c net.Conn) {
 				return
 			}
 			port := addrPort(target)
+			if a.drain.isDraining() {
+				a.syncIDEPort(ctx)
+			}
 			if idePort := int(a.idePort.Load()); idePort != 0 && port == idePort && a.drain.isDraining() {
 				a.cfg.Logger.Info("refusing new IDE preview connection while runtime is draining", "port", port)
 				return
@@ -722,6 +725,9 @@ func (a *Agent) resolveInitStatus(ctx context.Context) (managedPolicy bool, runO
 		}
 		return false, "", errors.New("check managed policy status: unavailable")
 	}
+	if resp.IDE != nil && resp.IDE.Running && resp.IDE.Port > 0 && resp.IDE.Port <= 65535 {
+		a.idePort.Store(int32(resp.IDE.Port)) //nolint:gosec // 端口在 1–65535
+	}
 	if resp.Status.ManagedPolicy {
 		return true, resp.Status.RunOpID, nil
 	}
@@ -800,7 +806,19 @@ func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": revoked})
 }
 
+func (a *Agent) syncIDEPort(ctx context.Context) {
+	if a.idePort.Load() != 0 || a.cfg.Init == nil {
+		return
+	}
+	qctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if resp, err := a.cfg.Init.Do(qctx, oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.IDE != nil && resp.IDE.Running && resp.IDE.Port > 0 && resp.IDE.Port <= 65535 {
+		a.idePort.Store(int32(resp.IDE.Port)) //nolint:gosec // 端口在 1–65535
+	}
+}
+
 func (a *Agent) getActivity(w http.ResponseWriter, r *http.Request) {
+	a.syncIDEPort(r.Context())
 	act := a.activity.read(r.Context())
 	if port := int(a.idePort.Load()); port != 0 {
 		act.IDEConnections = a.previewConnections(port)
@@ -893,6 +911,9 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		if resp.Status.LastExitCode != nil {
 			code := *resp.Status.LastExitCode
 			out.LastExitCode = &code
+		}
+		if resp.IDE != nil && resp.IDE.Running && resp.IDE.Port > 0 && resp.IDE.Port <= 65535 {
+			a.idePort.Store(int32(resp.IDE.Port)) //nolint:gosec // 端口在 1–65535
 		}
 		out.ManagedPolicy = resp.Status.ManagedPolicy
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {

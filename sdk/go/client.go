@@ -235,6 +235,7 @@ func (c *Client) runRefresh(ctx context.Context, flight *tokenRefresh, version u
 			flight.success = true
 		} else if rejected {
 			c.accessToken = ""
+			c.refreshToken = ""
 			c.tokenVersion++
 		}
 	}

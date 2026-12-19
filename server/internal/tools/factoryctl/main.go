@@ -996,7 +996,97 @@ func runValidateResult(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := validateAgainstSchema(loaded.Schemas.stageResult, obj, "stage-result"); err != nil {
 		return err
 	}
+	if err := validateReviewResultSemantics(obj); err != nil {
+		return err
+	}
 	return writeJSON(stdout, map[string]any{"status": "ok"})
+}
+
+func validateReviewResultSemantics(obj any) error {
+	m, ok := obj.(map[string]any)
+	if !ok {
+		return nil
+	}
+	stage, _ := m["stage"].(string)
+	if stage != "review" {
+		return nil
+	}
+	topRev, _ := m["reviewedRevision"].(string)
+	if len(strings.TrimSpace(topRev)) < 7 {
+		return errors.New("stage-result: reviewedRevision must contain at least 7 non-whitespace characters")
+	}
+	rawReviewers, _ := m["reviewers"].([]any)
+	models := make(map[string]struct{}, len(rawReviewers))
+	threadLinks := make(map[string]struct{}, len(rawReviewers))
+	hasClaude := false
+	hasCodexOrGPT := false
+	for i, item := range rawReviewers {
+		entry, _ := item.(map[string]any)
+		rev, _ := entry["reviewedRevision"].(string)
+		if rev != topRev {
+			return fmt.Errorf("stage-result: reviewers[%d].reviewedRevision %q does not match top-level reviewedRevision %q", i, rev, topRev)
+		}
+		threadLink := strings.TrimSpace(asString(entry["threadLink"]))
+		if threadLink == "" {
+			return fmt.Errorf("stage-result: reviewers[%d].threadLink must not be blank", i)
+		}
+		if _, dup := threadLinks[threadLink]; dup {
+			return fmt.Errorf("stage-result: duplicate reviewer threadLink %q", threadLink)
+		}
+		threadLinks[threadLink] = struct{}{}
+		canon := canonicalModelIdentity(asString(entry["model"]))
+		if canon == "" {
+			return fmt.Errorf("stage-result: reviewers[%d].model must contain alphanumeric model identifier", i)
+		}
+		if _, dup := models[canon]; dup {
+			return fmt.Errorf("stage-result: duplicate canonical reviewer model %q (reviewers must use distinct reviewer models)", canon)
+		}
+		models[canon] = struct{}{}
+		isClaude := strings.Contains(canon, "claude")
+		isCodexOrGPT := strings.Contains(canon, "gpt") || strings.Contains(canon, "codex") || strings.Contains(canon, "astra")
+		if isClaude && isCodexOrGPT {
+			return fmt.Errorf("stage-result: reviewers[%d].model %q ambiguously matches multiple reviewer families", i, asString(entry["model"]))
+		}
+		if isClaude {
+			hasClaude = true
+		} else if isCodexOrGPT {
+			hasCodexOrGPT = true
+		}
+	}
+	mode, _ := m["reviewMode"].(string)
+	if mode != "dual" {
+		return nil
+	}
+	if len(models) < 2 {
+		return fmt.Errorf("stage-result: reviewMode \"dual\" requires at least 2 distinct reviewer models (got %d)", len(models))
+	}
+	if !hasClaude || !hasCodexOrGPT {
+		return errors.New(`stage-result: reviewMode "dual" requires both Claude-family and Codex/GPT-family reviewers`)
+	}
+	return nil
+}
+
+func canonicalModelIdentity(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.Index(s, "["); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.LastIndex(s, "/"); idx >= 0 {
+		s = s[idx+1:]
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range strings.ToLower(s) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func asString(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 func renderMarkdownReport(w io.Writer, st LedgerStateV2) error {

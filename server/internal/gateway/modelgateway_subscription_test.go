@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -487,5 +488,73 @@ func TestModelGatewayChatGPTTokenRevokedMarksAccountAndEmitsAlert(t *testing.T) 
 	alerts.mu.Unlock()
 	if !foundRevokedAlert {
 		t.Fatalf("expected critical upstream_account_revoked alert, got %+v", alerts.alerts)
+	}
+}
+
+func TestChatGPTProactiveRefreshGoneLeavesNoOrphanedAttempt(t *testing.T) {
+	codexSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("upstream must not be called when proactive refresh returns gone")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer codexSrv.Close()
+
+	e := newCredEnv(t, codexSrv, true)
+	oldCred, err := (chatgpt.Credentials{AccessToken: "at_old", RefreshToken: "rt_old", AccountID: "acct_1"}).MarshalSecretJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	soonExp := time.Now().UTC().Add(time.Minute)
+	baseURL, _ := url.Parse(codexSrv.URL)
+	routes := &subHotpathRoutes{
+		base:        baseURL,
+		credJSON:    string(oldCred),
+		upstreamPrv: domain.UpstreamChatGPT,
+		acctMeta: AccountRouteMeta{
+			AuthKind:           domain.AccountAuthOAuthSubscription,
+			ExternalAccountRef: "acct_1",
+			TokenVersion:       1,
+			PlanType:           "plus",
+			TokenExpiresAt:     &soonExp,
+		},
+	}
+	subOps := &fakeSubOps{
+		refreshGone: true,
+		refreshErr:  errors.New("token revoked"),
+	}
+	attempts := &fakeAttempts{}
+	alerts := &fakeAlertCapture{}
+	e.proxy.ModelGateway = &ModelGateway{
+		Routes:           routes,
+		Registry:         route.NewRegistry(route.Options{}),
+		SubscriptionOps:  subOps,
+		Attempts:         attempts,
+		Alerts:           alerts,
+		ChatGPTEndpoints: chatgpt.Endpoints{BackendBase: codexSrv.URL},
+		Plugins: map[string]modelgateway.Plugin{
+			native.PluginKey: native.New(native.Options{
+				Client:           codexSrv.Client(),
+				Logger:           e.proxy.Logger,
+				ChatGPTEndpoints: chatgpt.Endpoints{BackendBase: codexSrv.URL},
+			}),
+		},
+	}
+
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+"/m/responses/v1/responses", strings.NewReader(`{"model":"gpt-5.4","stream":true,"input":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer og-ph-test")
+	resp, err := e.clientWith(e.cert).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	attempts.mu.Lock()
+	started, finished := len(attempts.started), len(attempts.finished)
+	attempts.mu.Unlock()
+	if started != finished {
+		t.Fatalf("proactive refresh gone left orphaned in_progress attempts: started=%d finished=%d", started, finished)
 	}
 }

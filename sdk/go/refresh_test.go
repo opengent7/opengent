@@ -286,3 +286,59 @@ func TestRefreshReleasesUnauthorizedConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicOperationUnauthorizedDoesNotRefreshOrReplay(t *testing.T) {
+	var loginCalls, refreshCalls atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/auth/login":
+			loginCalls.Add(1)
+			writeJSON(w, http.StatusUnauthorized, map[string]any{
+				"error": map[string]string{"code": "INVALID_CREDENTIALS", "message": "wrong password"},
+			})
+		case "/api/v1/auth/refresh":
+			refreshCalls.Add(1)
+			writeJSON(w, http.StatusOK, map[string]string{"access_token": "new", "refresh_token": "new-refresh"})
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}, func(o *Options) { o.APIKey, o.AccessToken, o.RefreshToken = "", "old", "old-refresh" })
+
+	_, err := c.Login(context.Background(), "user@example.com", "bad-pass")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusUnauthorized || apiErr.Code != "INVALID_CREDENTIALS" {
+		t.Fatalf("Login err = %v, want 401 INVALID_CREDENTIALS", err)
+	}
+	if loginCalls.Load() != 1 || refreshCalls.Load() != 0 {
+		t.Fatalf("loginCalls=%d refreshCalls=%d, want 1 and 0", loginCalls.Load(), refreshCalls.Load())
+	}
+}
+
+func TestRejectedRefreshClearsRefreshToken(t *testing.T) {
+	var refreshCalls atomic.Int32
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/refresh" {
+			refreshCalls.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error": map[string]string{"code": "UNAUTHENTICATED", "message": "expired"},
+		})
+	}, func(o *Options) { o.APIKey, o.AccessToken, o.RefreshToken = "", "old", "old-refresh" })
+
+	if err := c.Do(context.Background(), http.MethodGet, "/me", nil, nil, nil); err == nil {
+		t.Fatal("first /me call should fail with 401")
+	}
+	access, refresh, _ := c.state()
+	if access != "" || refresh != "" {
+		t.Fatalf("state after rejected refresh = (%q, %q), want empty tokens", access, refresh)
+	}
+	if err := c.Do(context.Background(), http.MethodGet, "/me", nil, nil, nil); err == nil {
+		t.Fatal("second /me call should fail with 401")
+	}
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("refreshCalls = %d, want 1", refreshCalls.Load())
+	}
+}

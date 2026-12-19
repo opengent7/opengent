@@ -12,20 +12,15 @@ case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
   *,claudeAgent,*) personal_login_allowed=1 ;;
 esac
 if [ "$personal_login_allowed" != 1 ]; then
-  first=""
   for arg in "$@"; do
-    case "$arg" in -*) continue ;; esac
-    if [ -z "$first" ]; then first=$arg; continue; fi
-    if [ "$first" = auth ] && [ "$arg" = login ]; then first="auth login"; fi
-    break
+    case "$arg" in
+      login | setup-token)
+        echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+        echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+        exit 1
+        ;;
+    esac
   done
-  case "$first" in
-    login | setup-token | "auth login")
-      echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
-      echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
-      exit 1
-      ;;
-  esac
 fi
 if [ ! -x "$real" ]; then
   echo "OpenGent: Claude Code CLI is not installed in this runtime image." >&2

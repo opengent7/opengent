@@ -335,17 +335,7 @@ func (s *MemberService) Update(ctx context.Context, userID string, in MemberUpda
 				return err
 			}
 		} else if m.Role == authz.TenantAdmin && role != authz.TenantAdmin {
-			projRows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: userID})
-			if err != nil {
-				return err
-			}
-			keepAdmins := map[string]bool{}
-			for _, pr := range projRows {
-				if pr.Role == authz.ProjectAdmin {
-					keepAdmins[pr.ProjectID] = true
-				}
-			}
-			if _, err = revokeBreakGlassGrantsFor(ctx, q, sc.TenantID, "", userID, domain.GrantKindBreakGlass, keepAdmins, false, s.clock.Now(), p.UserID); err != nil {
+			if err = revokeBreakGlassOnTenantAdminDemotion(ctx, q, sc.TenantID, userID, s.clock.Now(), p.UserID); err != nil {
 				return err
 			}
 		}

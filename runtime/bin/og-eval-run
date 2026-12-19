@@ -203,6 +203,21 @@ def scrubbed_tool_env(workspace_real: pathlib.Path) -> dict[str, str]:
     return env
 
 
+def _validate_path_value(workspace_real: pathlib.Path, candidate: str) -> None:
+    if not candidate:
+        return
+    if candidate.startswith("~"):
+        raise ValueError("home-directory path expansion is not allowed")
+    parts = pathlib.PurePosixPath(candidate).parts
+    for part in parts:
+        if part.lower() in (".git", ".opengent"):
+            raise ValueError(f"access to {part} directory is forbidden")
+    if candidate.startswith("/") or ".." in parts:
+        resolve_safe_path(workspace_real, candidate, allow_root=True)
+        return
+    resolve_safe_path(workspace_real, candidate, allow_root=True)
+
+
 def validate_command_arg(workspace_real: pathlib.Path, arg: str) -> None:
     if "\x00" in arg or "\n" in arg or "\r" in arg:
         raise ValueError("command argument contains forbidden control characters")
@@ -212,19 +227,26 @@ def validate_command_arg(workspace_real: pathlib.Path, arg: str) -> None:
     for marker in FORBIDDEN_PATH_MARKERS:
         if marker.lower() in lower:
             raise ValueError(f"forbidden path or process reference: {marker}")
-    candidate = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
-    if not candidate:
+    if arg.startswith("-"):
+        if "=" in arg:
+            _validate_path_value(workspace_real, arg.split("=", 1)[1])
+            return
+        if not arg.startswith("--") and len(arg) > 2:
+            tail = arg[2:]
+            tail_lower = tail.lower()
+            if (
+                "/" in arg[1:]
+                or ".." in tail
+                or tail.startswith(("~", "."))
+                or ".git" in tail_lower
+                or ".opengent" in tail_lower
+            ):
+                _validate_path_value(workspace_real, tail)
+                slash = arg.find("/", 1)
+                if slash >= 0:
+                    _validate_path_value(workspace_real, arg[slash:])
         return
-    if candidate.startswith("~"):
-        raise ValueError("home-directory path expansion is not allowed")
-    parts = pathlib.PurePosixPath(candidate).parts
-    if candidate.startswith("/") or ".." in parts:
-        resolve_safe_path(workspace_real, candidate, allow_root=True)
-        return
-    if not arg.startswith("-"):
-        joined = workspace_real / candidate
-        if joined.exists() or joined.is_symlink():
-            resolve_safe_path(workspace_real, candidate, allow_root=True)
+    _validate_path_value(workspace_real, arg)
 
 
 def validate_allowlisted_argv(workspace_real: pathlib.Path, argv: list[str]) -> None:
@@ -235,35 +257,31 @@ def validate_allowlisted_argv(workspace_real: pathlib.Path, argv: list[str]) -> 
         raise ValueError(f"command {prog!r} is not in the workspace allowlist")
     args = argv[1:]
     if prog == "git":
-        sub = ""
-        for a in args:
+        sub = args[0] if args else ""
+        if sub not in ALLOWED_GIT_SUBCOMMANDS:
+            raise ValueError(f"git subcommand {sub!r} is not allowed")
+        for a in args[1:]:
             flag = a.split("=", 1)[0]
             if flag in FORBIDDEN_GIT_FLAGS:
                 raise ValueError(f"git flag {flag!r} is not allowed")
-            if not a.startswith("-") and not sub:
-                sub = a
-        if sub not in ALLOWED_GIT_SUBCOMMANDS:
-            raise ValueError(f"git subcommand {sub!r} is not allowed")
     elif prog == "find":
         for a in args:
             if a.split("=", 1)[0] in FORBIDDEN_FIND_FLAGS:
                 raise ValueError(f"find option {a!r} is not allowed")
     elif prog == "go":
-        sub = ""
-        for a in args:
+        sub = args[0] if args else ""
+        if sub not in ALLOWED_GO_SUBCOMMANDS:
+            raise ValueError(f"go subcommand {sub!r} is not allowed")
+        for a in args[1:]:
             flag = a.split("=", 1)[0]
             if flag in FORBIDDEN_GO_FLAGS:
                 raise ValueError(f"go flag {flag!r} is not allowed")
-            if not a.startswith("-") and not sub:
-                sub = a
-        if sub not in ALLOWED_GO_SUBCOMMANDS:
-            raise ValueError(f"go subcommand {sub!r} is not allowed")
     elif prog == "cargo":
-        sub = next((a for a in args if not a.startswith("-")), "")
+        sub = args[0] if args else ""
         if sub not in ALLOWED_CARGO_SUBCOMMANDS:
             raise ValueError(f"cargo subcommand {sub!r} is not allowed")
     elif prog in ("npm", "pnpm", "yarn"):
-        sub = next((a for a in args if not a.startswith("-")), "")
+        sub = args[0] if args else ""
         if sub not in ALLOWED_PKG_SUBCOMMANDS:
             raise ValueError(f"{prog} subcommand {sub!r} is not allowed")
     for a in args:
@@ -389,6 +407,12 @@ def _wrap_command_for_sandbox(workspace_real: pathlib.Path, argv: list[str]) -> 
     git_dir = workspace_real / ".git"
     if git_dir.exists() and not git_dir.is_symlink():
         wrapped.extend(["--ro-bind", str(git_dir), str(git_dir)])
+    opengent_dir = workspace_real / ".opengent"
+    if opengent_dir.exists() and not opengent_dir.is_symlink():
+        if opengent_dir.is_dir():
+            wrapped.extend(["--tmpfs", str(opengent_dir)])
+        else:
+            wrapped.extend(["--ro-bind", str(opengent_dir), str(opengent_dir)])
     wrapped.extend(["--chdir", ws, "--"])
     wrapped.extend(argv)
     return wrapped

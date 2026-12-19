@@ -423,7 +423,7 @@ test.describe("custom images", () => {
     await mockApi(page, { persona: "projectAdmin" });
     await mockCustomImages(page);
     await page.goto("./t/acme/config/custom-images");
-    await expect(page.getByRole("link", { name: "自定义镜像" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "自定义镜像", exact: true })).toBeVisible();
     await page.getByRole("link", { name: "新建镜像" }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/new$/);
     await expect(page.getByRole("button", { name: "租户公用" })).toBeDisabled();

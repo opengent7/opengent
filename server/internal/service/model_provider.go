@@ -193,7 +193,7 @@ func syncLegacyProviderKeys(ctx context.Context, q *sqlc.Queries, box *secret.Bo
 			return false, err
 		}
 	}
-	return hasSubstitute, nil
+	return hasSubstitute || hasDirect, nil
 }
 
 func sortedUniqueStrings(in []string) []string {
@@ -494,7 +494,17 @@ func (s *ModelProviderService) newProviderKey(ctx context.Context, q *sqlc.Queri
 		if cerr != nil {
 			return "", cerr
 		}
-		if cnt == 0 && (existing.BoundDestination == "" || domain.BoundDestinationAllowsKey(existing.BoundDestination, boundDest)) {
+		bound, berr := q.SecretHasBindings(ctx, sqlc.SecretHasBindingsParams{TenantID: tenantID, SecretID: existing.ID})
+		if berr != nil {
+			return "", berr
+		}
+		capCnt, ccerr := q.CountCapabilitiesUsingSecret(ctx, sqlc.CountCapabilitiesUsingSecretParams{TenantID: tenantID, SecretID: existing.ID})
+		if ccerr != nil {
+			return "", ccerr
+		}
+		destAllowed := (existing.BoundDestination != "" && domain.BoundDestinationAllowsKey(existing.BoundDestination, boundDest)) ||
+			(existing.BoundDestination == "" && existing.CreatedBy.Valid && existing.CreatedBy.String == userID)
+		if cnt == 0 && !bound && capCnt == 0 && len(existing.AllowedProjectIds) == 0 && destAllowed {
 			return existing.ID, s.rotateKey(ctx, q, tenantID, existing.ID, value, boundDest)
 		}
 		chosenName = baseName + "-" + ids.New(ids.ModelProvider)

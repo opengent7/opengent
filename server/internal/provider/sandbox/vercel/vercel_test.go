@@ -756,11 +756,12 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	mu404.Unlock()
 
 	var (
-		muBusy     sync.Mutex
-		busyMode   = "switch"
-		curBusy    = "sess_snap"
-		hits404    int
-		cancelSeen = make(chan struct{}, 1)
+		muBusy      sync.Mutex
+		busyMode    = "switch"
+		curBusy     = "sess_snap"
+		hits404     int
+		cancelSeen  = make(chan struct{}, 1)
+		spin404Done = make(chan struct{}, 1)
 	)
 	srvBusy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		muBusy.Lock()
@@ -788,6 +789,12 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 				hits404++
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"error":{"code":"not_found"}}`))
+				if hits404 == 2 {
+					select {
+					case spin404Done <- struct{}{}:
+					default:
+					}
+				}
 			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -824,14 +831,26 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	curBusy = "sess_snap"
 	hits404 = 0
 	muBusy.Unlock()
-	sctx, scancel := context.WithTimeout(context.Background(), 70*time.Millisecond)
-	err = dBusy.Stop(sctx, tgtBusy, provider.StopRequest{AttemptID: "op_spin404.1", Instance: inst, ExpectedRunID: "sess_snap"})
+	dSpin := &Driver{HTTP: srvBusy.Client(), PollInterval: 40 * time.Millisecond}
+	spinStart := time.Now()
+	sctx, scancel := context.WithTimeout(context.Background(), 2*time.Second)
+	go func() {
+		select {
+		case <-spin404Done:
+			time.Sleep(10 * time.Millisecond)
+			scancel()
+		case <-sctx.Done():
+		}
+	}()
+	err = dSpin.Stop(sctx, tgtBusy, provider.StopRequest{AttemptID: "op_spin404.1", Instance: inst, ExpectedRunID: "sess_snap"})
 	scancel()
+	spinElapsed := time.Since(spinStart)
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched)
 	muBusy.Lock()
 	gotHits := hits404
 	muBusy.Unlock()
-	assert.LessOrEqual(t, gotHits, 5, "404 on /stop must sleep PollInterval instead of zero-delay spin-looping (got %d hits in 70ms)", gotHits)
+	assert.LessOrEqual(t, gotHits, 4, "404 on /stop must sleep PollInterval instead of zero-delay spin-looping (got %d hits)", gotHits)
+	assert.GreaterOrEqual(t, spinElapsed, 35*time.Millisecond, "404 on /stop must sleep PollInterval between retries")
 
 	mu.Lock()
 	missing = true

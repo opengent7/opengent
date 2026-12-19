@@ -540,11 +540,11 @@ func (s *SecretService) Update(ctx context.Context, id string, in SecretInput) (
 			return conflictOr(err, "a secret with this name already exists", "name")
 		}
 		if in.Value != nil {
-			hasSubstitute, err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value))
+			hasLegacyProviders, err := syncLegacyProviderKeys(ctx, q, s.box, a.tenantID, id, []byte(*in.Value))
 			if err != nil {
 				return err
 			}
-			if hasSubstitute && s.instanceSync != nil {
+			if hasLegacyProviders && s.instanceSync != nil {
 				if err := s.instanceSync.EnqueueCapabilitySync(ctx, tx, a.tenantID, ""); err != nil {
 					return err
 				}
@@ -622,6 +622,9 @@ func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	if !owner {
 		return inst, errs.New(errs.CodePermissionDenied, "only the owner can manage the secrets of an instance").
 			WithDetails(map[string]any{"action": "instance.manage_secrets"})
+	}
+	if role == "" {
+		return inst, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
 	return inst, nil
 }

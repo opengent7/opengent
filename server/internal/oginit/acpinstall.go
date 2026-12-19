@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -533,34 +532,53 @@ func fileDigest(p string, h hash.Hash, limit int64) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
-var defaultACPHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
-		DialContext: (&egress.GuardedDialer{
-			Dialer:           net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second},
-			BlockLoopback:    true,
-			BlockDNSLoopback: true,
-		}).DialContext,
+type acpDownloadTransport struct {
+	base          http.RoundTripper
+	baseTransport *http.Transport
+}
+
+func (t acpDownloadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := validateACPDownloadURL(req.URL); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	return t.base.RoundTrip(req)
+}
+
+func validateACPDownloadURL(u *url.URL) error {
+	if u == nil || !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("%w: download target must use https", egress.ErrForbiddenDestination)
+	}
+	if err := egress.CheckURL(u); err != nil {
+		return err
+	}
+	if egresspolicy.IsLoopbackHost(u.Hostname()) {
+		return fmt.Errorf("%w: download target loopback address is not allowed", egress.ErrForbiddenDestination)
+	}
+	return nil
+}
+
+func newDefaultACPHTTPClient() *http.Client {
+	base := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ResponseHeaderTimeout: 15 * time.Second,
-	},
-	CheckRedirect: checkACPDownloadRedirect,
+	}
+	return &http.Client{
+		Transport:     acpDownloadTransport{base: egress.GuardDNSNoLoopbackTransport(base, nil), baseTransport: base},
+		CheckRedirect: checkACPDownloadRedirect,
+	}
 }
+
+var defaultACPHTTPClient = newDefaultACPHTTPClient()
 
 func checkACPDownloadRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		return errors.New("stopped after 10 redirects")
 	}
-	if req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") {
-		return fmt.Errorf("%w: redirect target must use https", egress.ErrForbiddenDestination)
-	}
-	if err := egress.CheckURL(req.URL); err != nil {
-		return err
-	}
-	if egresspolicy.IsLoopbackHost(req.URL.Hostname()) {
-		return fmt.Errorf("%w: redirect to loopback address is not allowed", egress.ErrForbiddenDestination)
-	}
-	return nil
+	return validateACPDownloadURL(req.URL)
 }
 
 func (i *ACPInstaller) client() *http.Client {

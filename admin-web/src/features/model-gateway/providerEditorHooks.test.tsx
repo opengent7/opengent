@@ -105,6 +105,57 @@ describe("useProviderAccounts", () => {
     expect(result.current.hasDraftKey).toBe(false);
   });
 
+  it("rejects trailing-garbage numeric limits and fires onAllDraftKeysCleared when removing the last keyed row", () => {
+    const onBind = vi.fn();
+    const onCleared = vi.fn();
+    const { result } = renderHook(
+      () =>
+        useProviderAccounts({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          onBindDraftKeyDestinations: onBind,
+          onAllDraftKeysCleared: onCleared,
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.onDraftKeyChange("k1", "sk-alpha-111111");
+      result.current.onDraftConcChange("k1", "12abc");
+    });
+    expect(() => result.current.buildCreateAccountsPayload()).toThrow();
+
+    act(() => {
+      result.current.onDraftConcChange("k1", "");
+      result.current.onDraftRpmChange("k1", "50x");
+    });
+    expect(() => result.current.buildCreateAccountsPayload()).toThrow();
+
+    act(() => {
+      result.current.onDraftRpmChange("k1", "60");
+    });
+    expect(result.current.buildCreateAccountsPayload()).toEqual([
+      {
+        auth_kind: "api_key",
+        account_label: "Key 1",
+        api_key: "sk-alpha-111111",
+        status: "active",
+        limits: { max_concurrency: undefined, max_rpm: 60 },
+      },
+    ]);
+
+    act(() => {
+      result.current.onAddDraftAccount();
+    });
+    const keyedRowId = result.current.draftAccounts[0]!.tempId;
+    act(() => {
+      result.current.onRemoveDraftAccount(keyedRowId);
+    });
+    expect(onCleared).toHaveBeenCalledTimes(1);
+    expect(result.current.hasDraftKey).toBe(false);
+  });
+
   it("bulk-creates existing provider accounts and records delete success and failure states", async () => {
     const provider = {
       id: "mgw_1",

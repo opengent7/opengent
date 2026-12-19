@@ -7,8 +7,13 @@ import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
 import { Spinner } from "~/components/ui/spinner";
+import { toast } from "~/components/ui/toast";
 import { AuthLayout } from "~/features/auth/components/AuthLayout";
-import { readSSOInitiatorNonce } from "~/features/auth/crossTab";
+import {
+  consumeUnconfirmedPreviousLogoutNotice,
+  readSSOInitiatorNonce,
+  stripSSOReturnNonce,
+} from "~/features/auth/crossTab";
 import { hasUnsafeReturnCharacter } from "~/features/auth/redirect";
 import { getOIDCVerificationInfo, verifyOIDCEmail } from "~/features/auth/session";
 
@@ -95,7 +100,13 @@ export function SSOVerifyPage() {
     setError(null);
     try {
       const { mustChangePassword, returnTo } = await verifyOIDCEmail(token);
-      const destination = safeOIDCReturnTo(returnTo);
+      if (consumeUnconfirmedPreviousLogoutNotice()) {
+        toast.add({
+          type: "warning",
+          title: t("login.previous_session_unconfirmed"),
+        });
+      }
+      const destination = stripSSOReturnNonce(safeOIDCReturnTo(returnTo));
       const adminRoutePath =
         destination === "/admin" || destination.startsWith("/admin/")
           ? destination.slice("/admin".length) || "/"

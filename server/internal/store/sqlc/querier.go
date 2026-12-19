@@ -161,6 +161,7 @@ type Querier interface {
 	CreateAgentPlugin(ctx context.Context, arg CreateAgentPluginParams) (AgentPlugin, error)
 	CreateAgentPluginVersion(ctx context.Context, arg CreateAgentPluginVersionParams) (CreateAgentPluginVersionRow, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
+	CreateAgentVersionIfNotExists(ctx context.Context, arg CreateAgentVersionIfNotExistsParams) (AgentVersion, error)
 	CreateAlertChannel(ctx context.Context, arg CreateAlertChannelParams) (AlertChannel, error)
 	CreateApiToken(ctx context.Context, arg CreateApiTokenParams) (ApiToken, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
@@ -243,6 +244,7 @@ type Querier interface {
 	CreateSnapshotRestoreGrant(ctx context.Context, arg CreateSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) (Subagent, error)
 	CreateSubscriptionGatewayAccount(ctx context.Context, arg CreateSubscriptionGatewayAccountParams) (ModelGatewayAccount, error)
+	CreateSubscriptionGatewayAccountIfLabelFree(ctx context.Context, arg CreateSubscriptionGatewayAccountIfLabelFreeParams) (ModelGatewayAccount, error)
 	CreateTarget(ctx context.Context, arg CreateTargetParams) (ExecutionTarget, error)
 	CreateTargetNode(ctx context.Context, arg CreateTargetNodeParams) error
 	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)

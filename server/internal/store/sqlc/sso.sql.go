@@ -449,7 +449,12 @@ func (q *Queries) LockOIDCVerification(ctx context.Context, tokenHash string) (O
 }
 
 const pruneOIDCVerifications = `-- name: PruneOIDCVerifications :exec
-DELETE FROM oidc_email_verifications WHERE expires_at < $1
+DELETE FROM oidc_email_verifications
+WHERE token_hash IN (
+    SELECT v.token_hash FROM oidc_email_verifications v
+    WHERE v.expires_at < $1
+    FOR UPDATE SKIP LOCKED
+)
 `
 
 // scope: platform 定期清理过期的邮箱验证。

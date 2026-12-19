@@ -51,9 +51,28 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 		{"claude", []string{"login"}},
 		{"claude", []string{"setup-token"}},
 		{"claude", []string{"auth", "login"}},
+		{"claude", []string{"--model", "sonnet", "login"}},
+		{"claude", []string{"--model", "sonnet", "setup-token"}},
+		{"claude", []string{"--model", "sonnet", "auth", "login"}},
+		{"claude", []string{"--", "auth", "login"}},
+		{"claude", []string{"--", "setup-token"}},
+		{"claude", []string{"-p", "auth", "login"}},
+		{"claude", []string{"--print", "auth", "login"}},
+		{"claude", []string{"--add-dir", "/a", "/b", "auth", "login"}},
 		{"codex", []string{"login"}},
+		{"codex", []string{"--model", "o3", "login"}},
+		{"codex", []string{"-p", "prof", "login"}},
+		{"codex", []string{"-m", "exec", "login"}},
+		{"codex", []string{"-m", "--", "login"}},
+		{"codex", []string{"-p", "login", "login"}},
 		{"qwen", []string{"auth"}},
 		{"qwen", []string{"login"}},
+		{"qwen", []string{"--model", "qwen3", "login"}},
+		{"qwen", []string{"--model", "qwen3", "auth"}},
+		{"qwen", []string{"--model", "acp", "auth"}},
+		{"qwen", []string{"--model", "exec", "login"}},
+		{"qwen", []string{"-p", "foo", "auth"}},
+		{"qwen", []string{"--", "auth"}},
 		{"opencode", []string{"login"}},
 		{"opencode", []string{"auth", "login"}},
 		{"opencode", []string{"--log-level", "DEBUG", "auth", "login"}},
@@ -124,6 +143,47 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("allowed non-login invocations pass through", func(t *testing.T) {
+		home := t.TempDir()
+		for _, pathParts := range [][]string{
+			{".opengent", "cli", "claude-code", "current", "opengent-entry"},
+			{".opengent", "cli", "codex", "current", "opengent-entry"},
+			{".opengent", "acp", "qwen-code", "current", "opengent-entry"},
+		} {
+			entry := filepath.Join(append([]string{home}, pathParts...)...)
+			if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(entry, []byte("#!/bin/sh\necho \"PASS:$*\"\n"), 0o700); err != nil { //nolint:gosec // test mock executable
+				t.Fatal(err)
+			}
+		}
+		allowedCases := []struct {
+			wrapper string
+			args    []string
+		}{
+			{"claude", []string{"auth", "status"}},
+			{"claude", []string{"-p", "fix the login page"}},
+			{"codex", []string{"exec", "fix the login page"}},
+			{"codex", []string{"-p", "login", "--version"}},
+			{"codex", []string{"--", "login"}},
+			{"qwen", []string{"acp"}},
+			{"qwen", []string{"-p", "explain auth flow"}},
+		}
+		for _, tc := range allowedCases {
+			cmd := exec.CommandContext(t.Context(), "sh", append([]string{filepath.Join(binDir, tc.wrapper)}, tc.args...)...)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("expected %s %v to pass through, err=%v out=%s", tc.wrapper, tc.args, err, out)
+			}
+			want := "PASS:" + strings.Join(tc.args, " ")
+			if strings.TrimSpace(string(out)) != want {
+				t.Fatalf("%s %v output = %q, want %q", tc.wrapper, tc.args, string(out), want)
+			}
+		}
+	})
 }
 
 func TestWriteRuntimeManifestScriptRoundTrip(t *testing.T) {
