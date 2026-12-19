@@ -1,8 +1,8 @@
 # 版本与发布
 
 > 状态：有效
-> 最后核对：2026-12-18（基线提交 211d970d；补充非超级用户表所有者迁移的 RLS 作用域修补与历史 'true' 迁移修复）
-> 关联代码：.github/workflows/images.yml、.github/workflows/charts.yml、.github/workflows/ci.yml、deploy/docker/、deploy/helm/、scripts/detect-publish-targets.sh、scripts/publish-changed.sh、scripts/build-image-binaries.sh、scripts/package-charts.sh、server/cmd/ogctl/ops_runtime.go、server/internal/tools/apicompat/、server/internal/tools/gensdk/
+> 最后核对：2026-12-20（基线提交 94bfc841；补充跨境/离线 SSH 镜像架构校验流式传输脚本 scripts/stream-images-ssh.sh）
+> 关联代码：.github/workflows/、deploy/docker/、deploy/helm/、scripts/detect-publish-targets.sh、scripts/publish-changed.sh、scripts/stream-images-ssh.sh、scripts/build-image-binaries.sh、scripts/package-charts.sh、server/cmd/ogctl/ops_runtime.go、server/internal/tools/apicompat/、server/internal/tools/gensdk/
 
 ## 版本号
 
@@ -63,7 +63,7 @@ make platform-images TARGETS="gateway" VERSION=v0.1.16 PUSH=1                   
 在一台能访问镜像仓库的机器上，优先使用 `make publish-changed` 按改动增量发布；如需全量重建可传 `TARGETS=all` 或按以下步骤分步执行：
 
 1. Runtime 镜像与启动引导回填（D-131，仅当 `make publish-plan` 包含 `runtime` 时需要）：`make t3-fetch`（命中已校验本地缓存时秒级复用）拉取当前 `t3code` 提交的双架构归档后，执行 `make runtime-image-multiarch VERSION=v0.1.7 PUSH=1 UPDATE_BOOTSTRAP=1`（需要直接向线上平台登记时追加 `REGISTER=1`，需配置 `OPENGENT_BASE_URL` 与 `OPENGENT_PLATFORM_TOKEN` / `OGCTL_TOKEN_FILE`）；确认 `deploy/helm/opengent/values.yaml` 的 `runtime.bootstrapImageRef` 与 `deploy/compose/.env.example` 已更新为新 digest 后并入发布提交并打标签。
-2. 平台镜像：正式 `v*` 发版执行 `make platform-images VERSION=v0.1.7 PUSH=1` 全量编译并推送 6 个平台组件（保证每个组件二进制 `--version` 与 `v0.1.7` 一致，D-142，自动关闭 OCI 证明清单）；日常联调/热修定向重打可传 `TARGETS="server gateway"` 或使用 `make publish-changed`（非正式标签可配 `ALIAS_FROM`）。登录凭据不写入文件。
+2. 平台镜像：正式 `v*` 发版执行 `make platform-images VERSION=v0.1.7 PUSH=1` 全量编译并推送 6 个平台组件（保证每个组件二进制 `--version` 与 `v0.1.7` 一致，D-142，自动关闭 OCI 证明清单）；日常联调/热修定向重打可传 `TARGETS="server gateway"` 或使用 `make publish-changed`（非正式标签可配 `ALIAS_FROM`）。若远端 Compose / SSH 主机因跨境网络无法直连镜像仓库拉取，统一使用 `./scripts/stream-images-ssh.sh --host <ssh-host> --pull-missing <image-ref>...`（自动探测远端 Docker 架构、拒绝 `arm64`/`amd64` 错配流式加载并强制 `COPYFILE_DISABLE=1`，禁止裸跑无 `--platform` 校验的 `docker save | ssh docker load`）。登录凭据不写入文件。
 3. Chart：`scripts/package-charts.sh v0.1.7 .build/charts`，`gh release create v0.1.7 --title "OpenGent v0.1.7" --notes-file <发布说明>`，`gh release upload v0.1.7 .build/charts/*`。
 4. 桌面端：仅在 `t3code` 或桌面签名脚本变更时按 [dev-desktop-release.md](dev-desktop-release.md) 构建与签名，上传到发布页或下载地址，再经 `POST /api/v1/desktop-releases` 在平台登记。
 

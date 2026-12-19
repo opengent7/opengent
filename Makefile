@@ -279,7 +279,7 @@ define runtime_binaries
 endef
 runtime-image: ## 构建实例 Runtime 镜像（T3 + Codex + Claude Code + code-server + og-init + runtime-agent），一次一种架构（RUNTIME_ARCH）
 	$(call runtime_binaries,$(RUNTIME_ARCH))
-	@key=$$(case "$(RUNTIME_ARCH)" in amd64) echo x64 ;; arm64) echo arm64 ;; *) echo "$(RUNTIME_ARCH)" ;; esac); \
+	@case "$(RUNTIME_ARCH)" in amd64) key=x64 ;; arm64) key=arm64 ;; *) key="$(RUNTIME_ARCH)" ;; esac; \
 	archive=$$(find runtime/.build/t3-archive -maxdepth 1 -name "t3-*-linux-$$key.tar.gz" 2>/dev/null | sort | tail -n 1); \
 	meta_args=(--build-arg "RUNTIME_VERSION=$(VERSION)"); \
 	if [ -n "$$archive" ]; then \

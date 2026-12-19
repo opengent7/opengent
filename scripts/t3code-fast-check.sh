@@ -1,0 +1,569 @@
+#!/usr/bin/env bash
+# t3code 子模块快速差分内循环预检（秒级校验变更文件格式、lint 与同目录单测，避免反复空跑 9,500+ 文件全量 pnpm check）。
+# 退出码语义：
+#   0 = 实际执行并通过检查
+#   1 = 确定性格式 / lint / 单测失败
+#   2 = BLOCKED（Node/vp 工具链缺失、基线引用不可达或 Git 发现失败）
+#   3 = NOT_RUN（无 t3code 内部可检变更，或变更文件数超过单次快速上限 50 需改跑 pnpm run check:changed）
+#
+# 用法：
+#   scripts/t3code-fast-check.sh [选项] [t3code-relative-file...]
+#     --t3-dir DIR      t3code 目录路径（默认 <repo>/t3code）
+#     --base REF        t3code 内对比基线提交/引用（合并已提交 + 暂存 + 工作区 + 未跟踪改动）
+#     --max-files N     快速单次检查文件数上限（默认 50；超出返回退出码 3 NOT_RUN）
+#     --dry-run         当存在待检源文件时校验 Node/vp 工具链并输出待执行命令，不实际运行 vp
+set -euo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+
+EXIT_PASS=0
+EXIT_FAIL=1
+EXIT_BLOCKED=2
+EXIT_NOT_RUN=3
+
+PWD_PHYS_VAL=""
+pwd_physical() {
+  local raw=""
+  PWD_PHYS_VAL=""
+  raw=$(cd -P "$1" 2>/dev/null && pwd -P && printf 'X') || return 1
+  raw=${raw%X}
+  PWD_PHYS_VAL=${raw%$'\n'}
+  [ -n "$PWD_PHYS_VAL" ] || return 1
+  return 0
+}
+
+READLINK_VAL=""
+readlink_exact() {
+  local raw=""
+  READLINK_VAL=""
+  raw=$(readlink -n "$1" 2>/dev/null && printf 'X') || return 1
+  READLINK_VAL=${raw%X}
+  [ -n "$READLINK_VAL" ] || return 1
+  return 0
+}
+
+if ! pwd_physical "$(dirname "$0")/.."; then
+  echo "t3code-fast-check: failed to canonicalize repository root" >&2
+  exit "$EXIT_BLOCKED"
+fi
+ROOT="$PWD_PHYS_VAL"
+T3_DIR="$ROOT/t3code"
+BASE_REF=""
+MAX_FILES=50
+DRY_RUN=0
+EXPLICIT_FILES=()
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --t3-dir)
+      [ $# -ge 2 ] || { echo "t3code-fast-check: --t3-dir requires a value" >&2; exit "$EXIT_BLOCKED"; }
+      T3_DIR=$2
+      shift 2
+      ;;
+    --base)
+      [ $# -ge 2 ] || { echo "t3code-fast-check: --base requires a value" >&2; exit "$EXIT_BLOCKED"; }
+      case "$2" in
+        -*) echo "t3code-fast-check: --base value must not start with '-'" >&2; exit "$EXIT_BLOCKED" ;;
+      esac
+      BASE_REF=$2
+      shift 2
+      ;;
+    --max-files)
+      [ $# -ge 2 ] || { echo "t3code-fast-check: --max-files requires a value" >&2; exit "$EXIT_BLOCKED"; }
+      case "$2" in
+        ''|*[!0-9]*|0) echo "t3code-fast-check: --max-files must be a positive integer" >&2; exit "$EXIT_BLOCKED" ;;
+      esac
+      MAX_FILES=$2
+      shift 2
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      sed -n '2,15p' "$0"
+      exit "$EXIT_PASS"
+      ;;
+    --)
+      shift
+      while [ $# -gt 0 ]; do
+        EXPLICIT_FILES+=("$1")
+        shift
+      done
+      ;;
+    -*)
+      echo "t3code-fast-check: unknown option: $1" >&2
+      exit "$EXIT_BLOCKED"
+      ;;
+    *)
+      EXPLICIT_FILES+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [ ! -d "$T3_DIR" ]; then
+  echo "t3code-fast-check: directory '$T3_DIR' not found" >&2
+  exit "$EXIT_BLOCKED"
+fi
+if ! pwd_physical "$T3_DIR"; then
+  echo "t3code-fast-check: failed to canonicalize directory '$T3_DIR'" >&2
+  exit "$EXIT_BLOCKED"
+fi
+T3_DIR="$PWD_PHYS_VAL"
+
+RUN_TMPDIR=""
+cleanup_run_tmpdir() {
+  if [ -n "${RUN_TMPDIR:-}" ] && [ -d "$RUN_TMPDIR" ]; then
+    rm -rf "$RUN_TMPDIR"
+  fi
+}
+on_interrupt_signal() {
+  local sig=$1 code=$2
+  cleanup_run_tmpdir
+  trap - "$sig" EXIT
+  kill -s "$sig" "$$" 2>/dev/null || exit "$code"
+  exit "$code"
+}
+trap 'cleanup_run_tmpdir' EXIT
+trap 'on_interrupt_signal INT 130' INT
+trap 'on_interrupt_signal TERM 143' TERM
+trap 'on_interrupt_signal HUP 129' HUP
+RUN_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/og-t3-fast.XXXXXXXX")
+chmod 700 "$RUN_TMPDIR"
+
+node_major_of() {
+  local bin=$1
+  [ -x "$bin" ] || return 1
+  "$bin" -p 'process.versions.node.split(".")[0]' 2>/dev/null || return 1
+}
+
+collect_node_candidate_bins() {
+  local pattern=$1 mise_root d nvm_root
+  mise_root="${MISE_DATA_DIR:-${HOME:-}/.local/share/mise}"
+  if [ -n "$mise_root" ] && [ -d "$mise_root/installs/node" ]; then
+    while IFS= read -r d; do
+      if [ -n "$d" ]; then
+        printf '%s\n' "$d/bin"
+      fi
+    done < <(find "$mise_root/installs/node" -maxdepth 1 \( -type d -o -type l \) -name "$pattern" 2>/dev/null | sort -r)
+  fi
+  for nvm_root in "${NVM_DIR:-}" "${HOME:-}/.nvm" "${HOME:-}/devel/soft/nvm"; do
+    if [ -n "$nvm_root" ] && [ -d "$nvm_root/versions/node" ]; then
+      while IFS= read -r d; do
+        if [ -n "$d" ]; then
+          printf '%s\n' "$d/bin"
+        fi
+      done < <(find "$nvm_root/versions/node" -maxdepth 1 -type d -name "v${pattern}" 2>/dev/null | sort -r)
+    fi
+  done
+  return 0
+}
+
+ensure_modern_node() {
+  local cur_node cur_major cand cand_major
+  cur_node=$(command -v node 2>/dev/null || true)
+  cur_major=0
+  if [ -n "$cur_node" ]; then
+    cur_major=$(node_major_of "$cur_node" || echo 0)
+  fi
+  if [ "$cur_major" -ge 26 ]; then
+    return 0
+  fi
+
+  local tier26=()
+  if [ -n "${T3_NODE26_BIN:-}" ]; then
+    tier26+=("$T3_NODE26_BIN")
+  fi
+  while IFS= read -r d; do
+    if [ -n "$d" ]; then
+      tier26+=("$d")
+    fi
+  done < <(collect_node_candidate_bins '26*')
+
+  for cand in "${tier26[@]+"${tier26[@]}"}"; do
+    if [ -x "$cand/node" ]; then
+      cand_major=$(node_major_of "$cand/node" || echo 0)
+      if [ "$cand_major" -ge 26 ]; then
+        export PATH="$cand:$PATH"
+        return 0
+      fi
+    fi
+  done
+
+  if [ "$cur_major" -ge 24 ]; then
+    return 0
+  fi
+
+  local tier24=()
+  while IFS= read -r d; do
+    if [ -n "$d" ]; then
+      tier24+=("$d")
+    fi
+  done < <(collect_node_candidate_bins '25*'; collect_node_candidate_bins '24*')
+
+  for cand in "${tier24[@]+"${tier24[@]}"}"; do
+    if [ -x "$cand/node" ]; then
+      cand_major=$(node_major_of "$cand/node" || echo 0)
+      if [ "$cand_major" -ge 24 ]; then
+        export PATH="$cand:$PATH"
+        return 0
+      fi
+    fi
+  done
+
+  echo "t3code-fast-check: Node >= 24 (recommended 26) required for t3code checks, found '${cur_major}'" >&2
+  return "$EXIT_BLOCKED"
+}
+
+verify_git_repo_toplevel() {
+  local repo_dir=$1 label=$2 canon_dir="" top_raw="" toplevel=""
+  if ! pwd_physical "$repo_dir"; then
+    echo "t3code-fast-check: $label '$repo_dir' is inaccessible" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  canon_dir="$PWD_PHYS_VAL"
+  if ! git -C "$canon_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "t3code-fast-check: $label '$canon_dir' is not a valid git working tree" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  if ! top_raw=$(git -C "$canon_dir" rev-parse --show-toplevel 2>/dev/null && printf 'X'); then
+    echo "t3code-fast-check: failed to resolve git top-level for $label '$canon_dir'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  top_raw=${top_raw%X}
+  toplevel=${top_raw%$'\n'}
+  if [ -z "$toplevel" ] || ! pwd_physical "$toplevel"; then
+    echo "t3code-fast-check: failed to canonicalize git top-level for $label '$canon_dir'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  toplevel="$PWD_PHYS_VAL"
+  if [ "$toplevel" != "$canon_dir" ]; then
+    echo "t3code-fast-check: $label '$canon_dir' is not an initialized git repository/submodule (resolved top-level '$toplevel'; run 'git submodule update --init t3code')" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+}
+
+PROBE_HAS_HEAD=0
+probe_git_head_state() {
+  local repo_dir=$1 label=$2 rc=0 symref="" existing_ref="" canon_dir=""
+  verify_git_repo_toplevel "$repo_dir" "$label"
+  pwd_physical "$repo_dir" || exit "$EXIT_BLOCKED"
+  canon_dir="$PWD_PHYS_VAL"
+  if git -C "$canon_dir" rev-parse --verify --quiet "HEAD^{commit}" >/dev/null 2>&1; then
+    PROBE_HAS_HEAD=1
+    return 0
+  else
+    rc=$?
+  fi
+  if [ "$rc" -ne 1 ]; then
+    echo "t3code-fast-check: failed to verify git HEAD commit in $label '$canon_dir' (exit $rc)" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  if ! symref=$(git -C "$canon_dir" symbolic-ref -q HEAD 2>/dev/null) || [ -z "$symref" ]; then
+    echo "t3code-fast-check: failed to resolve git HEAD in $label '$canon_dir'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  if ! existing_ref=$(git -C "$canon_dir" for-each-ref --format='%(refname)' -- "$symref" 2>/dev/null); then
+    echo "t3code-fast-check: failed to verify unborn branch ref '$symref' in $label '$canon_dir'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  existing_ref=$(printf '%s' "$existing_ref" | tr -d '\r\n[:space:]')
+  if [ -n "$existing_ref" ]; then
+    echo "t3code-fast-check: git HEAD commit verification failed on populated branch '$symref' in $label '$canon_dir'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  PROBE_HAS_HEAD=0
+  return 0
+}
+
+CHANGED_RAW=()
+is_ignored_t3_relpath() {
+  case "$1" in
+    node_modules/*|*/node_modules/*|dist/*|*/dist/*|dist-electron/*|*/dist-electron/*|.repos/*|.vite-plus/*|*/.vite-plus/*|packages/opengent-sdk/lib/*|*/routeTree.gen.ts|routeTree.gen.ts)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+add_raw_unique() {
+  local p=$1 existing
+  p=${p#./}
+  if [ -z "$p" ] || is_ignored_t3_relpath "$p"; then
+    return 0
+  fi
+  for existing in ${CHANGED_RAW[@]+"${CHANGED_RAW[@]}"}; do
+    if [ "$existing" = "$p" ]; then
+      return 0
+    fi
+  done
+  CHANGED_RAW+=("$p")
+}
+
+append_git_z() {
+  local tmp_z="$RUN_TMPDIR/gitz.out" entry
+  if ! git -C "$T3_DIR" "$@" >"$tmp_z"; then
+    rm -f "$tmp_z"
+    echo "t3code-fast-check: git discovery command failed in '$T3_DIR': git $*" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  while IFS= read -r -d '' entry; do
+    if [ -n "$entry" ]; then
+      add_raw_unique "$entry"
+    fi
+  done <"$tmp_z"
+  rm -f "$tmp_z"
+  return 0
+}
+
+verify_git_repo_toplevel "$T3_DIR" "repository"
+
+if [ "${#EXPLICIT_FILES[@]}" -gt 0 ]; then
+  for f in "${EXPLICIT_FILES[@]}"; do
+    case "$f" in
+      /*|..|../*|*/../*|*/..)
+        echo "t3code-fast-check: explicit file path must be relative to t3code/ without '..' traversal" >&2
+        exit "$EXIT_BLOCKED"
+        ;;
+    esac
+    f=${f#./}
+    f=${f#t3code/}
+    f=${f#./}
+    case "$f" in
+      /*|..|../*|*/../*|*/..)
+        echo "t3code-fast-check: explicit file path must be relative to t3code/ without '..' traversal" >&2
+        exit "$EXIT_BLOCKED"
+        ;;
+    esac
+    add_raw_unique "$f"
+  done
+else
+  probe_git_head_state "$T3_DIR" "repository"
+  has_head=$PROBE_HAS_HEAD
+
+  effective_base="$BASE_REF"
+  if [ -z "$effective_base" ] && [ "$has_head" -eq 1 ] && [ "$T3_DIR" = "$ROOT/t3code" ]; then
+    probe_git_head_state "$ROOT" "outer repository"
+    if [ "$PROBE_HAS_HEAD" -eq 1 ]; then
+      if ! outer_ls=$(git -C "$ROOT" ls-tree HEAD t3code); then
+        echo "t3code-fast-check: failed to resolve outer HEAD gitlink for t3code in '$ROOT'" >&2
+        exit "$EXIT_BLOCKED"
+      fi
+      outer_gitlink=$(printf '%s\n' "$outer_ls" | awk '{print $3}')
+      if ! t3_head=$(git -C "$T3_DIR" rev-parse "HEAD^{commit}"); then
+        echo "t3code-fast-check: failed to resolve inner HEAD commit in '$T3_DIR'" >&2
+        exit "$EXIT_BLOCKED"
+      fi
+      if [ -n "$outer_gitlink" ] && [ "$outer_gitlink" != "$t3_head" ]; then
+        effective_base="$outer_gitlink"
+      fi
+    fi
+  fi
+
+  if [ -n "$effective_base" ]; then
+    if ! git -C "$T3_DIR" rev-parse --verify --quiet "${effective_base}^{commit}" >/dev/null 2>&1; then
+      echo "t3code-fast-check: base commit '$effective_base' is unavailable in '$T3_DIR'" >&2
+      exit "$EXIT_BLOCKED"
+    fi
+    if [ "$has_head" -ne 1 ]; then
+      echo "t3code-fast-check: cannot compare base '$effective_base' against unborn HEAD in '$T3_DIR'" >&2
+      exit "$EXIT_BLOCKED"
+    fi
+    if ! merge_base_sha=$(git -C "$T3_DIR" merge-base "$effective_base" HEAD 2>/dev/null) || [ -z "$merge_base_sha" ]; then
+      echo "t3code-fast-check: cannot resolve merge-base between '$effective_base' and HEAD in '$T3_DIR' (shallow clone or unrelated history)" >&2
+      exit "$EXIT_BLOCKED"
+    fi
+    append_git_z diff -z --name-only --diff-filter=ACMRT "${effective_base}...HEAD" --
+  fi
+
+  if [ "$has_head" -eq 1 ]; then
+    append_git_z diff -z --name-only --diff-filter=ACMRT HEAD --
+  fi
+  append_git_z diff -z --cached --name-only --diff-filter=ACMRT --
+  append_git_z ls-files -z --others --exclude-standard
+fi
+
+if [ "${#CHANGED_RAW[@]}" -eq 0 ]; then
+  echo "t3code-fast-check: no changed files detected in $T3_DIR"
+  exit "$EXIT_NOT_RUN"
+fi
+
+if [ "${#CHANGED_RAW[@]}" -gt "$MAX_FILES" ]; then
+  echo "t3code-fast-check: ${#CHANGED_RAW[@]} changed files exceed fast single-shot cap ($MAX_FILES); deferring to 'cd t3code && pnpm run check:changed'"
+  exit "$EXIT_NOT_RUN"
+fi
+
+FMT_FILES=()
+LINT_FILES=()
+TEST_FILES=()
+
+add_unique() {
+  local kind=$1 val=$2 safe_rel existing
+  val=${val#./}
+  safe_rel="./${val}"
+  case "$kind" in
+    fmt)
+      for existing in ${FMT_FILES[@]+"${FMT_FILES[@]}"}; do
+        if [ "$existing" = "$safe_rel" ]; then return 0; fi
+      done
+      FMT_FILES+=("$safe_rel")
+      ;;
+    lint)
+      for existing in ${LINT_FILES[@]+"${LINT_FILES[@]}"}; do
+        if [ "$existing" = "$safe_rel" ]; then return 0; fi
+      done
+      LINT_FILES+=("$safe_rel")
+      ;;
+    test)
+      for existing in ${TEST_FILES[@]+"${TEST_FILES[@]}"}; do
+        if [ "$existing" = "$safe_rel" ]; then return 0; fi
+      done
+      TEST_FILES+=("$safe_rel")
+      ;;
+  esac
+}
+
+RESOLVED_PHYS_PATH=""
+resolve_physical_target() {
+  local target=$1 dir base link hops=0 phys_dir
+  RESOLVED_PHYS_PATH=""
+  while [ "${#target}" -gt 1 ] && [ "${target%/}" != "$target" ]; do
+    target=${target%/}
+  done
+  while [ -L "$target" ]; do
+    hops=$((hops + 1))
+    if [ "$hops" -gt 40 ]; then
+      return 1
+    fi
+    dir=${target%/*}
+    [ -n "$dir" ] || dir="/"
+    pwd_physical "$dir" || return 1
+    phys_dir="$PWD_PHYS_VAL"
+    readlink_exact "$target" || return 1
+    link="$READLINK_VAL"
+    case "$link" in
+      /*) target="$link" ;;
+      *)
+        if [ "$phys_dir" = "/" ]; then
+          target="/$link"
+        else
+          target="$phys_dir/$link"
+        fi
+        ;;
+    esac
+    while [ "${#target}" -gt 1 ] && [ "${target%/}" != "$target" ]; do
+      target=${target%/}
+    done
+  done
+  if [ -d "$target" ]; then
+    pwd_physical "$target" || return 1
+    RESOLVED_PHYS_PATH="$PWD_PHYS_VAL"
+    return 0
+  fi
+  dir=${target%/*}
+  [ -n "$dir" ] || dir="/"
+  base=${target##*/}
+  pwd_physical "$dir" || return 1
+  phys_dir="$PWD_PHYS_VAL"
+  if [ "$phys_dir" = "/" ]; then
+    RESOLVED_PHYS_PATH="/$base"
+  else
+    RESOLVED_PHYS_PATH="$phys_dir/$base"
+  fi
+  return 0
+}
+
+verify_physical_containment_in_t3() {
+  local full_path="$T3_DIR/$1"
+  if [ ! -e "$full_path" ] && [ ! -L "$full_path" ]; then
+    return 0
+  fi
+  if ! resolve_physical_target "$full_path"; then
+    echo "t3code-fast-check: failed to resolve physical path under '$T3_DIR'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  case "$RESOLVED_PHYS_PATH" in
+    "$T3_DIR"|"$T3_DIR"/*)
+      return 0
+      ;;
+    *)
+      echo "t3code-fast-check: refusing path escaping '$T3_DIR' via symlink" >&2
+      exit "$EXIT_BLOCKED"
+      ;;
+  esac
+}
+
+for rel in "${CHANGED_RAW[@]}"; do
+  case "$rel" in
+    node_modules/*|*/node_modules/*|dist/*|*/dist/*|dist-electron/*|*/dist-electron/*|.repos/*|.vite-plus/*|*/.vite-plus/*|packages/opengent-sdk/lib/*|*/routeTree.gen.ts|routeTree.gen.ts)
+      continue
+      ;;
+  esac
+  verify_physical_containment_in_t3 "$rel"
+  [ -f "$T3_DIR/$rel" ] || continue
+
+  case "$rel" in
+    *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.json|*.css)
+      add_unique fmt "$rel"
+      ;;
+  esac
+
+  case "$rel" in
+    *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs)
+      add_unique lint "$rel"
+      ;;
+  esac
+
+  case "$rel" in
+    *.browser.test.ts|*.browser.test.tsx|*.e2e.ts|*.e2e.tsx)
+      ;;
+    *.test.ts|*.test.tsx)
+      add_unique test "$rel"
+      ;;
+    *.ts|*.tsx)
+      stem=${rel%.*}
+      for cand in "${stem}.test.ts" "${stem}.test.tsx"; do
+        if [ -f "$T3_DIR/$cand" ] || [ -L "$T3_DIR/$cand" ]; then
+          verify_physical_containment_in_t3 "$cand"
+          if [ -f "$T3_DIR/$cand" ]; then
+            add_unique test "$cand"
+          fi
+        fi
+      done
+      ;;
+  esac
+done
+
+if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ]; then
+  echo "t3code-fast-check: no fmt/lint/unit-testable source files among ${#CHANGED_RAW[@]} changed path(s)"
+  exit "$EXIT_NOT_RUN"
+fi
+
+ensure_modern_node || exit $?
+
+VP_BIN="$T3_DIR/node_modules/.bin/vp"
+if [ ! -x "$VP_BIN" ]; then
+  echo "t3code-fast-check: missing '$VP_BIN' (run pnpm install inside t3code first)" >&2
+  exit "$EXIT_BLOCKED"
+fi
+
+NODE_VER=$(node -v)
+echo "t3code-fast-check: node=$NODE_VER fmt=${#FMT_FILES[@]} lint=${#LINT_FILES[@]} tests=${#TEST_FILES[@]}"
+
+if [ "$DRY_RUN" -eq 1 ]; then
+  if [ "${#FMT_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp fmt --check ${FMT_FILES[*]}"; fi
+  if [ "${#LINT_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp lint ${LINT_FILES[*]}"; fi
+  if [ "${#TEST_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${TEST_FILES[*]}"; fi
+  exit "$EXIT_PASS"
+fi
+
+cd "$T3_DIR"
+if [ "${#FMT_FILES[@]}" -gt 0 ]; then
+  "$VP_BIN" fmt --check "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
+fi
+if [ "${#LINT_FILES[@]}" -gt 0 ]; then
+  "$VP_BIN" lint "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
+fi
+if [ "${#TEST_FILES[@]}" -gt 0 ]; then
+  "$VP_BIN" test run "${TEST_FILES[@]}" || exit "$EXIT_FAIL"
+fi

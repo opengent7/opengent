@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 
+import { GIT_HOOK_ENV_VARS, sanitizedGitEnv } from "./harness-audit.mjs";
+
+for (const key of GIT_HOOK_ENV_VARS) {
+  delete process.env[key];
+}
+const cleanBaseEnv = sanitizedGitEnv(process.env);
 const root = join(dirname(new URL(import.meta.url).pathname), "..");
 
 test("build-offline-bundle includes all default non-profiled compose images (including mailpit)", () => {
@@ -254,7 +260,7 @@ test("publish-changed warns on same-commit base and formal-tag alias reuse", () 
       "-c",
       "scripts/publish-changed.sh --base HEAD --head HEAD --dry-run 2>&1",
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
   );
   assert.match(res, /WARNING: --base 'HEAD' resolves to the same commit as --head 'HEAD'/);
 
@@ -264,7 +270,7 @@ test("publish-changed warns on same-commit base and formal-tag alias reuse", () 
       "-c",
       "scripts/publish-changed.sh --base HEAD --head HEAD --version v0.1.16 --alias-from v0.1.15 --push --dry-run 2>&1",
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
   );
   assert.match(aliasRes, /WARNING: --alias-from 'v0\.1\.15' on formal release tag 'v0\.1\.16'/);
 });
@@ -273,23 +279,23 @@ test("publish-changed rejects historical --head outside dry-run (shallow-clone s
   // Run historical --head test inside a self-contained 2-commit repo so it succeeds even in depth=1 CI checkouts.
   const shallowWork = mkdtempSync(join(tmpdir(), "og-publish-hist-"));
   try {
-    execFileSync("git", ["init", "-q", shallowWork]);
-    execFileSync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"]);
-    execFileSync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"]);
-    execFileSync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")]);
+    execFileSync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
+    execFileSync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
     writeFileSync(join(shallowWork, "README.md"), "v1\n");
-    execFileSync("git", ["-C", shallowWork, "add", "."]);
-    execFileSync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"]);
+    execFileSync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
     writeFileSync(join(shallowWork, "README.md"), "v2\n");
-    execFileSync("git", ["-C", shallowWork, "add", "README.md"]);
-    execFileSync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"]);
+    execFileSync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
 
     let errOutput = "";
     try {
       execFileSync(
         "bash",
         ["scripts/publish-changed.sh", "--head", "HEAD~1", "--targets", "server"],
-        { cwd: shallowWork, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        { cwd: shallowWork, env: cleanBaseEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       );
       assert.fail("expected publish-changed to reject --head HEAD~1 outside --dry-run");
     } catch (err) {
@@ -305,7 +311,7 @@ test("publish-changed rejects historical --head outside dry-run (shallow-clone s
   const nodeRes = execFileSync(
     "bash",
     ["scripts/publish-changed.sh", "--targets", "node", "--push", "--dry-run"],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
   );
   assert.match(nodeRes, /promoting egress to build list/);
   assert.match(nodeRes, /built=\[node egress\]/);
@@ -320,7 +326,7 @@ test("publish-changed rejects historical --head outside dry-run (shallow-clone s
       "gateway,runtime",
       "--dry-run",
     ],
-    { cwd: root, encoding: "utf8" },
+    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
   );
   assert.match(nsRes, /T3_ARTIFACT_REPO=registry\.example\.test\/custom\/t3code \.\/scripts\/fetch-t3-runtime\.sh/);
   assert.match(nsRes, /T3_ARTIFACT=registry\.example\.test\/custom\/t3code:/);
@@ -345,7 +351,7 @@ test("build-offline-bundle manifest label extractor parses labels without stdin 
     const outFile = join(work, "runtime-manifest.json");
     execFileSync("bash", ["-euo", "pipefail", "-c", match[0]], {
       cwd: root,
-      env: { ...process.env, runtime_labels: labels, OUT: work },
+      env: { ...cleanBaseEnv, runtime_labels: labels, OUT: work },
       encoding: "utf8",
     });
     const doc = JSON.parse(readFileSync(outFile, "utf8"));
@@ -410,7 +416,7 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
       ["scripts/build-runtime-multiarch.sh", "--image", "registry.example.test/opengent/runtime:v0.2.0", "--dry-run"],
       {
         cwd: root,
-        env: { ...process.env, VERSION: "main" },
+        env: { ...cleanBaseEnv, VERSION: "main" },
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
       },
@@ -435,7 +441,7 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
   const makeDryRun = execFileSync("make", ["-n", "runtime-image-multiarch", "VERSION=v0.2.0"], {
     cwd: root,
     env: {
-      ...process.env,
+      ...cleanBaseEnv,
       RUNTIME_BUILD_ARGS: '--label "name=$(shell printf probe_confirmed)"',
     },
     encoding: "utf8",
@@ -444,12 +450,15 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
 });
 
 test("publish-changed warns when explicit --targets omits diff-affected sibling binaries (shallow-clone safe)", () => {
+  if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
+    appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "offline-publish-omit\n");
+  }
   const work = mkdtempSync(join(tmpdir(), "og-publish-omit-warn-"));
   try {
-    execFileSync("git", ["init", "-q", work]);
-    execFileSync("git", ["-C", work, "config", "user.email", "test@opengent.local"]);
-    execFileSync("git", ["-C", work, "config", "user.name", "OpenGent Test"]);
-    execFileSync("cp", ["-R", join(root, "scripts"), join(work, "scripts")]);
+    execFileSync("git", ["init", "-q", work], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", work, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", work, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
+    execFileSync("cp", ["-R", join(root, "scripts"), join(work, "scripts")], { env: cleanBaseEnv });
 
     mkdirSync(join(work, "server/cmd/server"), { recursive: true });
     mkdirSync(join(work, "server/cmd/gateway"), { recursive: true });
@@ -465,17 +474,17 @@ test("publish-changed warns when explicit --targets omits diff-affected sibling 
     );
     writeFileSync(join(work, "server/internal/shared/shared.go"), "package shared\nconst V = 1\n");
 
-    execFileSync("git", ["-C", work, "add", "."]);
-    execFileSync("git", ["-C", work, "commit", "-q", "-m", "base"]);
+    execFileSync("git", ["-C", work, "add", "."], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", work, "commit", "-q", "-m", "base"], { env: cleanBaseEnv });
 
     writeFileSync(join(work, "server/internal/shared/shared.go"), "package shared\nconst V = 2\n");
-    execFileSync("git", ["-C", work, "add", "server/internal/shared/shared.go"]);
-    execFileSync("git", ["-C", work, "commit", "-q", "-m", "shared change affecting server and gateway"]);
+    execFileSync("git", ["-C", work, "add", "server/internal/shared/shared.go"], { env: cleanBaseEnv });
+    execFileSync("git", ["-C", work, "commit", "-q", "-m", "shared change affecting server and gateway"], { env: cleanBaseEnv });
 
     const res = spawnSync(
       "bash",
       ["scripts/publish-changed.sh", "--base", "HEAD~1", "--head", "HEAD", "--targets", "server", "--skip-t3", "--dry-run"],
-      { cwd: work, encoding: "utf8" },
+      { cwd: work, env: cleanBaseEnv, encoding: "utf8" },
     );
     assert.equal(res.status, 0, `unexpected status ${res.status}: ${res.stderr}`);
     assert.match(res.stderr, /WARNING: explicit --targets 'server' omits diff-affected target\(s\):.*gateway/);
@@ -487,7 +496,7 @@ test("publish-changed warns when explicit --targets omits diff-affected sibling 
 test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment across sync, follow-up, stale, pre-merge, and offline cases", () => {
   const work = mkdtempSync(join(tmpdir(), "og-t3-ledger-"));
   const gitEnv = {
-    ...process.env,
+    ...cleanBaseEnv,
     GIT_AUTHOR_NAME: "Test",
     GIT_AUTHOR_EMAIL: "test@example.com",
     GIT_COMMITTER_NAME: "Test",
@@ -728,7 +737,7 @@ test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis pa
     assert.equal(valkeyScripts.length, 2, "expected both sub2api and bundled redis valkey scripts");
     for (const script of valkeyScripts) {
       const okOut = execFileSync("sh", ["-c", script], {
-        env: { ...process.env, REDIS_PASSWORD: 'p"a\\s$1' },
+        env: { ...cleanBaseEnv, REDIS_PASSWORD: 'p"a\\s$1' },
         encoding: "utf8",
       });
       assert.match(okOut, /requirepass "p\\"a\\\\s\$1"/);
@@ -736,7 +745,7 @@ test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis pa
         assert.throws(
           () =>
             execFileSync("sh", ["-c", script], {
-              env: { ...process.env, REDIS_PASSWORD: badPw },
+              env: { ...cleanBaseEnv, REDIS_PASSWORD: badPw },
               encoding: "utf8",
               stdio: ["ignore", "pipe", "pipe"],
             }),
@@ -744,5 +753,1206 @@ test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis pa
         );
       }
     }
+  }
+});
+
+test("Makefile runtime-image recipe avoids Bash 3.2 $(case ... in pat) hazard and parses under /bin/bash", () => {
+  const makefileRaw = readFileSync(join(root, "Makefile"), "utf8");
+  assert.equal(
+    /\$\$\(\s*case\b[^\n]*?\bin\s+[^(\n]/.test(makefileRaw),
+    false,
+    "Makefile must not embed unparenthesized 'case ... in pat)' inside $$(...) command substitution (breaks macOS /bin/bash 3.2)",
+  );
+  const dryMake = execFileSync("make", ["-n", "runtime-image", "RUNTIME_ARCH=amd64", "VERSION=v0.1.16-test"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const syntaxRes = spawnSync("/bin/bash", ["-n"], {
+    cwd: root,
+    input: dryMake,
+    encoding: "utf8",
+  });
+  assert.equal(syntaxRes.status, 0, `/bin/bash -n rejected runtime-image recipe:\n${syntaxRes.stderr}`);
+});
+
+test("stream-images-ssh.sh enforces remote arch vs --platform, RootFS.Layers parity, credential redaction, and multi-platform guards", () => {
+  const work = mkdtempSync(join(tmpdir(), "og-stream-ssh-"));
+  try {
+    const binDir = join(work, "bin");
+    const stateDir = join(work, "state");
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(stateDir, { recursive: true });
+
+    const layerA = `sha256:${"a".repeat(64)}`;
+    const layerB = `sha256:${"b".repeat(64)}`;
+    const staleLayer = `sha256:${"9".repeat(64)}`;
+
+    writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
+    writeFileSync(join(stateDir, "local_version_rc"), "0\n");
+    writeFileSync(join(stateDir, "local_version_raw_override"), "0\n");
+    writeFileSync(join(stateDir, "local_version_raw_msg"), "\n");
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
+    writeFileSync(join(stateDir, "local_info_rc"), "0\n");
+    writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
+    writeFileSync(join(stateDir, "local_inspect_err_msg"), "Error response from daemon: unexpected inspect error (permission/template)\n");
+    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
+    writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
+    writeFileSync(join(stateDir, "local_pull_rc"), "0\n");
+    writeFileSync(join(stateDir, "local_pull_out_msg"), "\n");
+    writeFileSync(join(stateDir, "local_pull_err_msg"), "\n");
+    writeFileSync(join(stateDir, "local_save_rc"), "0\n");
+    writeFileSync(join(stateDir, "local_save_err_msg"), "\n");
+    writeFileSync(join(stateDir, "local_amd64_present"), "0\n");
+    writeFileSync(join(stateDir, "local_amd64_layers"), `${layerA},${layerB}\n`);
+    writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
+    writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
+    writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.index.v1+json\n");
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
+    writeFileSync(join(stateDir, "remote_info_rc"), "0\n");
+    writeFileSync(join(stateDir, "remote_info_err_msg"), "ssh: permission denied or docker daemon unreachable\n");
+    writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
+    writeFileSync(join(stateDir, "remote_load_stdout"), "Loaded image: opengent/gateway:v0.1.16\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
+    writeFileSync(join(stateDir, "remote_inspect_rc"), "0\n");
+    writeFileSync(join(stateDir, "remote_inspect_err_msg"), "\n");
+    writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
+    writeFileSync(join(stateDir, "remote_inspect_raw_msg"), "\n");
+    writeFileSync(join(stateDir, "remote_loaded_arch"), "amd64\n");
+    writeFileSync(join(stateDir, "remote_loaded_layers"), `${layerA},${layerB}\n`);
+    writeFileSync(join(stateDir, "interrupt_stage"), "none\n");
+    writeFileSync(join(stateDir, "interrupt_marker"), "\n");
+    writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
+    const remoteMockBin = join(work, "remote-mock-bin");
+    mkdirSync(remoteMockBin, { recursive: true });
+
+    writeFileSync(
+      join(binDir, "docker"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+STATE="${stateDir}"
+echo "docker $*" >> "$STATE/log.txt"
+api_ver="$(tr -d '\\n' < "$STATE/daemon_api_version")"
+api_minor="\${api_ver#1.}"
+case "$1" in
+  version)
+    if [ "$(tr -d '\\n' < "$STATE/local_version_raw_override")" = "1" ]; then
+      cat "$STATE/local_version_raw_msg"
+    else
+      printf '%s\\n' "$api_ver"
+    fi
+    lver_rc="$(tr -d '\\n' < "$STATE/local_version_rc")"
+    exit "$lver_rc"
+    ;;
+  info)
+    cat "$STATE/local_driver_info"
+    linfo_rc="$(tr -d '\\n' < "$STATE/local_info_rc")"
+    exit "$linfo_rc"
+    ;;
+  image)
+    if [ "$2" = "inspect" ]; then
+      if [ "\${3:-}" = "--help" ]; then
+        if [ "$(tr -d '\\n' < "$STATE/inspect_supports_platform")" = "1" ]; then
+          echo "--platform string"
+        fi
+        exit 0
+      fi
+      if [ "$(tr -d '\\n' < "$STATE/local_inspect_force_err")" = "1" ]; then
+        cat "$STATE/local_inspect_err_msg" >&2
+        exit 64
+      fi
+      if [ "$(tr -d '\\n' < "$STATE/local_inspect_force_ok_raw")" = "1" ]; then
+        cat "$STATE/local_inspect_ok_raw_msg"
+        exit 0
+      fi
+      req_plat=""
+      req_fmt=""
+      for ((i=3; i<=$#; i++)); do
+        arg="\${!i}"
+        if [ "$arg" = "--platform" ]; then
+          next=$((i + 1))
+          req_plat="\${!next}"
+        elif [ "$arg" = "--format" ]; then
+          next=$((i + 1))
+          req_fmt="\${!next}"
+        fi
+      done
+      if [ "$api_minor" -lt 48 ] && [[ "$req_fmt" == *".Descriptor"* ]]; then
+        echo "Template parsing error: template: :1: can't evaluate field Descriptor in type inspect.ImageInspect" >&2
+        exit 64
+      fi
+      mt="$(tr -d '\\n' < "$STATE/local_mediatype")"
+      if [ -n "$req_plat" ]; then
+        if [ "$(tr -d '\\n' < "$STATE/inspect_supports_platform")" != "1" ]; then
+          echo "unknown flag: --platform" >&2
+          exit 125
+        fi
+        if [ "$api_minor" -lt 49 ]; then
+          echo "Error response from daemon: \\"--platform\\" requires API version 1.49, but the Docker daemon API version is $api_ver" >&2
+          exit 1
+        fi
+        if [ "$req_plat" = "linux/amd64" ]; then
+          if [ "$(tr -d '\\n' < "$STATE/local_amd64_present")" = "1" ]; then
+            printf 'amd64|%s|%s\\n' "$(tr -d '\\n' < "$STATE/local_amd64_layers")" "$mt"
+            exit 0
+          fi
+          echo "Error response from daemon: image was found but does not provide the specified platform (linux/amd64)" >&2
+          exit 1
+        fi
+      fi
+      if [ "$api_minor" -lt 48 ]; then
+        printf '%s|%s|\\n' "$(tr -d '\\n' < "$STATE/local_default_arch")" "$(tr -d '\\n' < "$STATE/local_default_layers")"
+      else
+        printf '%s|%s|%s\\n' "$(tr -d '\\n' < "$STATE/local_default_arch")" "$(tr -d '\\n' < "$STATE/local_default_layers")" "$mt"
+      fi
+      exit 0
+    fi
+    ;;
+  pull)
+    pull_rc="$(tr -d '\\n' < "$STATE/local_pull_rc")"
+    if [ "$pull_rc" != "0" ]; then
+      cat "$STATE/local_pull_out_msg"
+      cat "$STATE/local_pull_err_msg" >&2
+      exit "$pull_rc"
+    fi
+    if [[ "$*" == *"--platform linux/amd64"* ]]; then
+      echo "1" > "$STATE/local_amd64_present"
+      exit 0
+    fi
+    exit 1
+    ;;
+  save)
+    if [ "\${2:-}" = "--help" ]; then
+      if [ "$(tr -d '\\n' < "$STATE/save_supports_platform")" = "1" ]; then
+        echo "--platform string"
+      fi
+      exit 0
+    fi
+    if [[ "$*" == *"--platform"* ]]; then
+      if [ "$(tr -d '\\n' < "$STATE/save_supports_platform")" != "1" ]; then
+        echo "unknown flag: --platform" >&2
+        exit 125
+      fi
+      if [ "$api_minor" -lt 48 ]; then
+        echo "Error response from daemon: \\"--platform\\" requires API version 1.48, but the Docker daemon API version is $api_ver" >&2
+        exit 1
+      fi
+    fi
+    echo "COPYFILE_DISABLE=\${COPYFILE_DISABLE:-unset}" >> "$STATE/save_env.txt"
+    save_rc="$(tr -d '\\n' < "$STATE/local_save_rc")"
+    if [ "$save_rc" != "0" ]; then
+      cat "$STATE/local_save_err_msg" >&2
+      exit "$save_rc"
+    fi
+    printf 'mock-image-tar-stream'
+    exit 0
+    ;;
+esac
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    writeFileSync(
+      join(binDir, "ssh"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+STATE="${stateDir}"
+echo "ssh $*" >> "$STATE/log.txt"
+printf 'ssh' >> "$STATE/ssh_argv.txt"
+for a in "$@"; do
+  printf ' [%s]' "$a" >> "$STATE/ssh_argv.txt"
+done
+printf '\\n' >> "$STATE/ssh_argv.txt"
+int_stage="$(tr -d '\\n' < "$STATE/interrupt_stage")"
+cmd="\${@: -1}"
+if [[ "$cmd" == *"docker info"* ]]; then
+  if [ "$int_stage" = "probe" ]; then
+    cat "$STATE/interrupt_marker" >&2
+    target_pid="$(tr -d '\\n ' < "$STATE/target_script_pid")"
+    kill -TERM "$target_pid"
+    exit 143
+  fi
+  cat "$STATE/remote_arch"
+  info_rc="$(tr -d '\\n' < "$STATE/remote_info_rc")"
+  if [ "$info_rc" != "0" ]; then
+    cat "$STATE/remote_info_err_msg" >&2
+  fi
+  exit "$info_rc"
+fi
+if [[ "$cmd" == *"docker load"* ]]; then
+  if [ "$int_stage" = "load" ]; then
+    cat >/dev/null
+    cat "$STATE/interrupt_marker" >&2
+    target_pid="$(tr -d '\\n ' < "$STATE/target_script_pid")"
+    kill -TERM "$target_pid"
+    exit 143
+  fi
+  if [ "$(tr -d '\\n' < "$STATE/exec_real_remote_load")" = "1" ]; then
+    PATH="${remoteMockBin}:/usr/bin:/bin" eval "$cmd"
+    exit $?
+  fi
+  load_rc="$(tr -d '\\n' < "$STATE/remote_load_rc")"
+  if [ "$load_rc" = "0" ]; then
+    gzip -dc >/dev/null
+  else
+    cat >/dev/null
+  fi
+  cat "$STATE/remote_load_stdout"
+  cat "$STATE/remote_load_stderr" >&2
+  exit "$load_rc"
+fi
+if [[ "$cmd" == *"docker image inspect"* ]]; then
+  if [ "$int_stage" = "post" ]; then
+    cat "$STATE/interrupt_marker" >&2
+    target_pid="$(tr -d '\\n ' < "$STATE/target_script_pid")"
+    kill -TERM "$target_pid"
+    exit 143
+  fi
+  rc="$(tr -d '\\n' < "$STATE/remote_inspect_rc")"
+  if [ "$rc" != "0" ]; then
+    cat "$STATE/remote_inspect_err_msg" >&2
+    exit "$rc"
+  fi
+  if [ "$(tr -d '\\n' < "$STATE/remote_inspect_raw_override")" = "1" ]; then
+    cat "$STATE/remote_inspect_raw_msg"
+    exit 0
+  fi
+  printf '%s|%s\\n' "$(tr -d '\\n' < "$STATE/remote_loaded_arch")" "$(tr -d '\\n' < "$STATE/remote_loaded_layers")"
+  exit 0
+fi
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = { ...cleanBaseEnv, PATH: `${binDir}:${cleanBaseEnv.PATH || ""}` };
+
+    const probeMarkerInput = "DUMMY_SENTINEL_MARKER_987654";
+    const badImg = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", `user:${probeMarkerInput}@registry.example/repo:v1`],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(badImg.status, 2);
+    assert.equal(badImg.stdout.includes(probeMarkerInput), false, "stdout leaked credential sentinel");
+    assert.equal(badImg.stderr.includes(probeMarkerInput), false, "stderr leaked credential sentinel");
+
+    const badHost = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", `ops:${probeMarkerInput}@stream-host.example.invalid`, "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(badHost.status, 2);
+    assert.equal(badHost.stdout.includes(probeMarkerInput), false);
+    assert.equal(badHost.stderr.includes(probeMarkerInput), false);
+
+    const bracketIpv6Host = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "[::1]", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(bracketIpv6Host.status, 2, "bracketed IPv6 host syntax must be rejected");
+
+    // Digest-only references (@sha256:...) must be rejected upfront because docker save | docker load drops digest refs on classic stores.
+    const digestOnlyRef = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", `opengent/gateway@${layerA}`],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(digestOnlyRef.status, 2);
+    assert.match(digestOnlyRef.stderr, /digest-only/);
+
+    const conflictPlat = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--platform", "linux/arm64", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(conflictPlat.status, 1, "explicit --platform arm64 must fail against remote amd64 host");
+    assert.match(conflictPlat.stderr, /conflicts with remote host/);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+
+    // Missing docker CLI on PATH must fail upfront (exit 2) even under --pull-missing --dry-run (without /usr/bin on PATH so /usr/bin/docker on Linux CI cannot leak in)!
+    const noDockerBin = join(work, "no-docker-bin");
+    mkdirSync(noDockerBin, { recursive: true });
+    writeFileSync(join(noDockerBin, "ssh"), "#!/bin/bash\necho x86_64\nexit 0\n", { mode: 0o755 });
+    const missingDockerRes = spawnSync(
+      "/bin/bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...cleanBaseEnv, PATH: noDockerBin }, encoding: "utf8" },
+    );
+    assert.equal(missingDockerRes.status, 2, "missing docker CLI must exit 2 before planning pulls");
+    assert.match(missingDockerRes.stderr, /'docker' CLI not found/);
+    assert.equal(missingDockerRes.stdout.includes("planned pull"), false);
+
+    // Partial stdout ("x86_64") with non-zero SSH exit (255) AND synthetic proxy credential in stderr must fail closed
+    // using a fixed allowlisted category without leaking any raw stderr/stdout credentials!
+    const proxySentinel = "DUMMY_SSH_PROXY_MARKER_111";
+    writeFileSync(join(stateDir, "remote_info_rc"), "255\n");
+    writeFileSync(join(stateDir, "remote_info_err_msg"), `ssh proxy Permission denied (Authorization: Bearer ${proxySentinel})\n`);
+    const sshProbeFail = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(sshProbeFail.status, 1, "non-zero SSH exit on architecture probe must fail closed");
+    assert.match(sshProbeFail.stderr, /failed to detect remote Docker architecture.*category=ssh_auth_or_permission_denied.*exit=255/);
+    assert.equal(sshProbeFail.stdout.includes(proxySentinel), false, "stdout leaked SSH proxy credential");
+    assert.equal(sshProbeFail.stderr.includes(proxySentinel), false, "stderr leaked SSH proxy credential");
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+
+    // Docker daemon socket permission denied and zsh 'command not found: docker' must classify as remote_docker_unavailable.
+    writeFileSync(
+      join(stateDir, "remote_info_err_msg"),
+      `permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock (Bearer ${proxySentinel})\n`,
+    );
+    const socketDeniedProbe = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(socketDeniedProbe.status, 1);
+    assert.match(socketDeniedProbe.stderr, /category=remote_docker_unavailable/);
+    assert.equal(socketDeniedProbe.stderr.includes(proxySentinel), false);
+
+    writeFileSync(join(stateDir, "remote_info_rc"), "127\n");
+    writeFileSync(join(stateDir, "remote_info_err_msg"), "zsh:1: command not found: docker\n");
+    const zshMissingDockerProbe = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(zshMissingDockerProbe.status, 1);
+    assert.match(zshMissingDockerProbe.stderr, /category=remote_docker_unavailable.*exit=127/);
+    writeFileSync(join(stateDir, "remote_info_rc"), "0\n");
+
+    const stdoutSentinel = "Bearer_DUMMY_REMOTE_STDOUT_222";
+    writeFileSync(join(stateDir, "remote_arch"), `${stdoutSentinel}\n`);
+    const badRemoteStdout = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(badRemoteStdout.status, 1);
+    assert.match(badRemoteStdout.stderr, /unsupported remote Docker architecture returned/);
+    assert.equal(badRemoteStdout.stdout.includes(stdoutSentinel), false);
+    assert.equal(badRemoteStdout.stderr.includes(stdoutSentinel), false);
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
+
+    // Unexpected local inspect errors — INCLUDING ambiguous 'context ... not found' and unrelated daemon resource errors —
+    // must fail closed on qualified path without triggering planned or actual docker pull!
+    for (const errMsg of [
+      "Error response from daemon: unexpected inspect error (permission/template)",
+      'unable to resolve docker endpoint: context "review": context not found',
+      "Error response from daemon: network review_net not found",
+      "Error response from daemon: No such object: another:tag",
+      "Error response from daemon: No such image: unrelated/repo:v9",
+      "Error response from daemon: wrapper failed (No such image: opengent/gateway:v0.1.16)",
+      "Error response from daemon: No such image: opengent/gateway:v0.1.16\nextra unexpected diagnostic line",
+      "Error response from daemon: manifest for opengent/gateway:v0.1.16 not found: manifest unknown; permission denied",
+      "Error response from daemon: image with reference opengent/gateway:v0.1.16 was found but does not match the specified platform: wanted linux/amd64, actual: linux/arm64; context failed",
+      "Error response from daemon: image with reference opengent/gateway:v0.1.16 was found but does not match the specified platform: wanted linux/amd64, actual: linux/arm64 EXTRA junk",
+    ]) {
+      writeFileSync(join(stateDir, "local_inspect_force_err"), "1\n");
+      writeFileSync(join(stateDir, "local_inspect_err_msg"), `${errMsg}\n`);
+      writeFileSync(join(stateDir, "log.txt"), "");
+      const unexpectedQualInspectDry = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(unexpectedQualInspectDry.status, 1, `expected dry-run failure for inspect stderr: ${errMsg}`);
+      assert.match(unexpectedQualInspectDry.stderr, /inspect failed unexpectedly/);
+      assert.equal(unexpectedQualInspectDry.stdout.includes("planned pull"), false);
+
+      const unexpectedQualInspectLive = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(unexpectedQualInspectLive.status, 1, `expected live failure for inspect stderr: ${errMsg}`);
+      assert.match(unexpectedQualInspectLive.stderr, /inspect failed unexpectedly/);
+      assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+      assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+    }
+    writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
+
+    // Malformed, empty, unrecognized-architecture, or invalid-layer inspect responses that STILL exit 0
+    // must fail closed without planning or executing docker pull or echoing raw unrecognized stdout!
+    const inspectStdoutSentinel = "SYNTHETIC_INSPECT_STDOUT_MARKER_705";
+    for (const badInspectOk of [
+      "invalid-response",
+      "",
+      `${inspectStdoutSentinel}|${layerA}|application/vnd.oci.image.manifest.v1+json`,
+      "arm64|not-a-valid-sha256-digest|application/vnd.oci.image.manifest.v1+json",
+      "arm64||application/vnd.oci.image.manifest.v1+json",
+      `arm64|${staleLayer}|application/vnd.oci.image.manifest.v1+json\nmalformed-second-line`,
+      `arm 64|${staleLayer}|application/vnd.oci.image.manifest.v1+json`,
+      `arm64|sha256:${"9".repeat(32)} ${"9".repeat(32)}|application/vnd.oci.image.manifest.v1+json`,
+    ]) {
+      writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "1\n");
+      writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), `${badInspectOk}\n`);
+      writeFileSync(join(stateDir, "log.txt"), "");
+      const malformedInspectDry = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(malformedInspectDry.status, 1, `expected dry-run failure for malformed exit-0 inspect output: '${badInspectOk}'`);
+      assert.equal(malformedInspectDry.stdout.includes("planned pull"), false);
+      assert.equal(malformedInspectDry.stdout.includes(inspectStdoutSentinel), false);
+      assert.equal(malformedInspectDry.stderr.includes(inspectStdoutSentinel), false);
+
+      const malformedInspectLive = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(malformedInspectLive.status, 1, `expected live failure for malformed exit-0 inspect output: '${badInspectOk}'`);
+      assert.equal(malformedInspectLive.stdout.includes(inspectStdoutSentinel), false);
+      assert.equal(malformedInspectLive.stderr.includes(inspectStdoutSentinel), false);
+      const malformedLog = readFileSync(join(stateDir, "log.txt"), "utf8");
+      assert.equal(malformedLog.includes("docker pull"), false, `malformed exit-0 inspect '${badInspectOk}' must never trigger docker pull`);
+      assert.equal(malformedLog.includes("docker save"), false);
+    }
+    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
+    writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
+
+    const missingVariant = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(missingVariant.status, 1, "missing linux/amd64 variant must not fall back to default arm64");
+    assert.match(missingVariant.stderr, /refusing to stream/);
+
+    const dryPlanned = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(dryPlanned.status, 0);
+    assert.match(dryPlanned.stdout, /verified 0 local image\(s\), planned pull for 1 unverified image\(s\)/);
+
+    // Failing docker pull must privately capture stdout/stderr, report an allowlisted category + underlying exit code,
+    // normalize script exit status to 1, and never proceed to docker save or docker load!
+    const pullOutSentinel = "SYNTHETIC_PULL_STDOUT_MARKER_701";
+    const pullErrSentinel = "SYNTHETIC_PULL_STDERR_MARKER_702";
+    writeFileSync(join(stateDir, "local_pull_rc"), "125\n");
+    writeFileSync(join(stateDir, "local_pull_out_msg"), `registry helper banner ${pullOutSentinel}\n`);
+    writeFileSync(join(stateDir, "local_pull_err_msg"), `Error response from daemon: unauthorized: authentication required (${pullErrSentinel})\n`);
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const failedPull = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(failedPull.status, 1, `failing docker pull exiting 125 must normalize to exit 1, got ${failedPull.status}`);
+    assert.match(failedPull.stderr, /docker pull failed.*category=registry_auth_or_access_denied, exit=125/);
+    assert.equal(failedPull.stdout.includes(pullOutSentinel), false, "docker pull stdout leaked sensitive marker");
+    assert.equal(failedPull.stderr.includes(pullOutSentinel), false);
+    assert.equal(failedPull.stdout.includes(pullErrSentinel), false);
+    assert.equal(failedPull.stderr.includes(pullErrSentinel), false, "docker pull stderr leaked sensitive marker");
+    const failedPullLog = readFileSync(join(stateDir, "log.txt"), "utf8");
+    assert.equal(failedPullLog.includes("docker save"), false);
+    assert.equal(failedPullLog.includes("docker load"), false);
+    writeFileSync(join(stateDir, "local_pull_rc"), "0\n");
+    writeFileSync(join(stateDir, "local_pull_out_msg"), "\n");
+    writeFileSync(join(stateDir, "local_pull_err_msg"), "\n");
+
+    writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+    const pulled = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(pulled.status, 0, `expected pull-missing stream with matching RootFS.Layers to pass: ${pulled.stderr}`);
+    assert.match(readFileSync(join(stateDir, "save_env.txt"), "utf8"), /COPYFILE_DISABLE=1/);
+    assert.match(readFileSync(join(stateDir, "log.txt"), "utf8"), /docker save --platform linux\/amd64/);
+
+    // Verify exact SSH argument boundaries and default '-o BatchMode=yes' across all 3 SSH invocations (probe, load, post-load inspect).
+    const defaultSshCalls = readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").trim().split("\n");
+    assert.equal(defaultSshCalls.length, 3, `expected 3 SSH invocations, got:\n${defaultSshCalls.join("\n")}`);
+    for (const line of defaultSshCalls) {
+      assert.match(line, /^ssh \[-o\] \[BatchMode=yes\] \[ops@stream-host\.example\.invalid\] \[/);
+    }
+
+    // Explicit --ssh-opt overrides must appear BEFORE '-o BatchMode=yes' so OpenSSH first-match-wins honors user overrides.
+    writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+    const overrideBatchMode = spawnSync(
+      "bash",
+      [
+        "scripts/stream-images-ssh.sh",
+        "--host",
+        "ops@stream-host.example.invalid",
+        "--ssh-opt",
+        "-o",
+        "--ssh-opt",
+        "BatchMode=no",
+        "opengent/gateway:v0.1.16",
+      ],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(overrideBatchMode.status, 0, `expected explicit --ssh-opt BatchMode=no override to pass: ${overrideBatchMode.stderr}`);
+    const overrideSshCalls = readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").trim().split("\n");
+    assert.equal(overrideSshCalls.length, 3);
+    for (const line of overrideSshCalls) {
+      assert.match(line, /^ssh \[-o\] \[BatchMode=no\] \[-o\] \[BatchMode=yes\] \[ops@stream-host\.example\.invalid\] \[/);
+    }
+
+    // Independent pipeline stage failures:
+    // (1) Local docker save failing while remote docker load succeeds must classify as local_docker_save_failed (not SSH) and skip post-load inspect.
+    const saveErrSentinel = "SYNTHETIC_LOCAL_SAVE_MARKER_703";
+    writeFileSync(join(stateDir, "local_save_rc"), "42\n");
+    writeFileSync(join(stateDir, "local_save_err_msg"), `local save daemon error (${saveErrSentinel})\n`);
+    writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+    const failedLocalSave = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(failedLocalSave.status, 1);
+    assert.match(failedLocalSave.stderr, /streaming docker save\/load pipeline failed.*category=local_docker_save_failed, exit=42/);
+    assert.equal(failedLocalSave.stdout.includes(saveErrSentinel), false);
+    assert.equal(failedLocalSave.stderr.includes(saveErrSentinel), false);
+    assert.equal(
+      readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").includes("docker image inspect"),
+      false,
+      "post-load inspect must not run after local docker save failure",
+    );
+    writeFileSync(join(stateDir, "local_save_rc"), "0\n");
+    writeFileSync(join(stateDir, "local_save_err_msg"), "\n");
+
+    // (2) Local gzip compression failing must classify as local_gzip_failed, redact gzip stderr, clean RUN_TMPDIR, and skip post-load inspect.
+    const realGzip = execFileSync("bash", ["-c", "command -v gzip"], { env: cleanBaseEnv, encoding: "utf8" }).trim();
+    const localGzipSentinel = "SYNTHETIC_LOCAL_GZIP_MARKER_706";
+    const isolatedGzipTmp = mkdtempSync(join(work, "isolated-gzip-tmp-"));
+    const badGzipBin = join(work, "bad-gzip-bin");
+    mkdirSync(badGzipBin, { recursive: true });
+    writeFileSync(
+      join(badGzipBin, "gzip"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "-1" ]; then
+  cat >/dev/null
+  echo "local compressor error (${localGzipSentinel})" >&2
+  exit 7
+fi
+exec "${realGzip}" "$@"
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+    const failedLocalGzip = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env: { ...env, PATH: `${badGzipBin}:${env.PATH}`, TMPDIR: isolatedGzipTmp }, encoding: "utf8" },
+    );
+    assert.equal(failedLocalGzip.status, 1);
+    assert.match(failedLocalGzip.stderr, /streaming docker save\/load pipeline failed.*category=local_gzip_failed, exit=7/);
+    assert.equal(failedLocalGzip.stdout.includes(localGzipSentinel), false, "local gzip marker leaked on stdout");
+    assert.equal(failedLocalGzip.stderr.includes(localGzipSentinel), false, "local gzip marker leaked on stderr");
+    assert.deepEqual(readdirSync(isolatedGzipTmp), [], "leftover temp files after local gzip failure");
+    assert.equal(readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").includes("docker image inspect"), false);
+
+    // (2b) Execute the actual remote POSIX sh pipeline ('gzip -dc | docker load'):
+    // when remote gzip emits partial data + stderr marker and exits 1 while remote docker load exits 0,
+    // the remote pipeline must propagate exit 1, redact the marker, and never run post-load inspect or report verified!
+    const remoteGzipSentinel = "SYNTHETIC_REMOTE_GZIP_MARKER_707";
+    writeFileSync(
+      join(remoteMockBin, "docker"),
+      `#!/bin/sh
+cat >/dev/null
+echo "Loaded image: opengent/gateway:v0.1.16"
+exit 0
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(remoteMockBin, "gzip"),
+      `#!/bin/sh
+cat >/dev/null
+printf 'partial-tar-payload'
+echo "remote gzip corrupt stream (${remoteGzipSentinel})" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(join(stateDir, "exec_real_remote_load"), "1\n");
+    writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+    const failedRemoteDecompress = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(failedRemoteDecompress.status, 1, "remote gzip exit 1 must fail even when remote docker load returns 0");
+    assert.match(failedRemoteDecompress.stderr, /streaming docker save\/load pipeline failed.*exit=1/);
+    assert.equal(/verified .* image\(s\) loaded/.test(failedRemoteDecompress.stdout), false);
+    assert.equal(failedRemoteDecompress.stdout.includes(remoteGzipSentinel), false);
+    assert.equal(failedRemoteDecompress.stderr.includes(remoteGzipSentinel), false);
+    assert.equal(readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").includes("docker image inspect"), false);
+
+    // Real remote POSIX sh pipeline with real gzip -dc and mock docker load exiting 0 must succeed end-to-end.
+    rmSync(join(remoteMockBin, "gzip"), { force: true });
+    const okRealRemotePipeline = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(okRealRemotePipeline.status, 0, `real remote POSIX sh pipeline should pass: ${okRealRemotePipeline.stderr}`);
+    assert.match(okRealRemotePipeline.stdout, /verified 1 linux\/amd64 image\(s\) loaded/);
+    writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
+
+    // (3) Remote gzip missing (exit 127) must classify as remote_gzip_unavailable (not remote_docker_unavailable) and skip post-load inspect.
+    writeFileSync(join(stateDir, "remote_load_rc"), "127\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "bash: line 1: gzip: command not found\n");
+    writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+    const missingRemoteGzip = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(missingRemoteGzip.status, 1);
+    assert.match(missingRemoteGzip.stderr, /streaming docker save\/load pipeline failed.*category=remote_gzip_unavailable, exit=127/);
+    assert.equal(readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").includes("docker image inspect"), false);
+    writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
+
+    // SIGTERM interruption during probe, streaming load, and post-load inspect must remove RUN_TMPDIR and all secret-bearing temp files!
+    for (const stage of ["probe", "load", "post"]) {
+      const isolatedTmp = mkdtempSync(join(work, `isolated-tmp-${stage}-`));
+      const interruptSentinel = `SYNTHETIC_INTERRUPT_${stage.toUpperCase()}_MARKER_704`;
+      writeFileSync(join(stateDir, "interrupt_stage"), `${stage}\n`);
+      writeFileSync(join(stateDir, "interrupt_marker"), `proxy diagnostic ${interruptSentinel}\n`);
+      const interrupted = spawnSync(
+        "/bin/bash",
+        [
+          "-c",
+          'printf "%s\\n" "$$" > "$1"; shift; exec /bin/bash "$@"',
+          "_",
+          join(stateDir, "target_script_pid"),
+          "scripts/stream-images-ssh.sh",
+          "--host",
+          "ops@stream-host.example.invalid",
+          "opengent/gateway:v0.1.16",
+        ],
+        { cwd: root, env: { ...env, TMPDIR: isolatedTmp }, encoding: "utf8" },
+      );
+      assert.equal(
+        interrupted.signal === "SIGTERM" || interrupted.status === 143,
+        true,
+        `expected SIGTERM termination on '${stage}' interruption, got status=${interrupted.status} signal=${interrupted.signal}`,
+      );
+      assert.deepEqual(
+        readdirSync(isolatedTmp),
+        [],
+        `leftover temporary files remained in TMPDIR after SIGTERM during '${stage}'`,
+      );
+      assert.equal((interrupted.stdout || "").includes(interruptSentinel), false);
+      assert.equal((interrupted.stderr || "").includes(interruptSentinel), false);
+    }
+    writeFileSync(join(stateDir, "interrupt_stage"), "none\n");
+    writeFileSync(join(stateDir, "interrupt_marker"), "\n");
+
+    // Bare untagged repositories (including registry:port/repo) must normalize to :latest so docker save never exports all tags.
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const bareRepoOk = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway", "localhost:5000/opengent/server"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(bareRepoOk.status, 0, `expected bare repo normalization to :latest to pass: ${bareRepoOk.stderr}`);
+    const bareLog = readFileSync(join(stateDir, "log.txt"), "utf8");
+    assert.match(
+      bareLog,
+      /^docker save --platform linux\/amd64 opengent\/gateway:latest localhost:5000\/opengent\/server:latest$/m,
+      `bare repositories must never reach docker save untagged:\n${bareLog}`,
+    );
+
+    writeFileSync(join(stateDir, "remote_loaded_layers"), "\n");
+    const emptyRemoteLayers = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(emptyRemoteLayers.status, 1, "empty remote RootFS.Layers must fail");
+    assert.match(emptyRemoteLayers.stderr, /missing or invalid RootFS\.Layers/);
+
+    writeFileSync(join(stateDir, "remote_loaded_layers"), `${layerA},${layerB}\n`);
+    const loadOutSentinel = "SYNTHETIC_LOAD_STDOUT_MARKER_333";
+    const loadErrSentinel = "SYNTHETIC_LOAD_STDERR_MARKER_444";
+    writeFileSync(join(stateDir, "remote_load_rc"), "255\n");
+    writeFileSync(join(stateDir, "remote_load_stdout"), `proxy banner ${loadOutSentinel}\n`);
+    writeFileSync(join(stateDir, "remote_load_stderr"), `ssh proxy Permission denied (${loadErrSentinel})\n`);
+    const failedLoadStream = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(failedLoadStream.status, 1, "failing SSH docker load must exit 1");
+    assert.match(failedLoadStream.stderr, /streaming docker save\/load pipeline failed.*category=ssh_auth_or_permission_denied.*exit=255/);
+    assert.equal(failedLoadStream.stdout.includes(loadOutSentinel), false, "load stdout leaked proxy credential");
+    assert.equal(failedLoadStream.stderr.includes(loadOutSentinel), false);
+    assert.equal(failedLoadStream.stdout.includes(loadErrSentinel), false);
+    assert.equal(failedLoadStream.stderr.includes(loadErrSentinel), false, "load stderr leaked proxy credential");
+
+    // Even when docker load exits 0, noisy SSH load stdout/stderr must never leak to terminal output.
+    writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
+    const quietLoadOk = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(quietLoadOk.status, 0);
+    assert.equal(quietLoadOk.stdout.includes(loadOutSentinel), false);
+    assert.equal(quietLoadOk.stderr.includes(loadErrSentinel), false);
+    writeFileSync(join(stateDir, "remote_load_stdout"), "Loaded image: opengent/gateway:v0.1.16\n");
+    writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
+
+    const postInspectSentinel = "SYNTHETIC_POST_INSPECT_MARKER_555";
+    writeFileSync(join(stateDir, "remote_inspect_rc"), "255\n");
+    writeFileSync(join(stateDir, "remote_inspect_err_msg"), `Permission denied (${postInspectSentinel})\n`);
+    const remoteInspectFail = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(remoteInspectFail.status, 1, "remote post-load inspect non-zero exit must fail");
+    assert.match(remoteInspectFail.stderr, /remote post-load docker image inspect failed.*category=ssh_auth_or_permission_denied.*exit=255/);
+    assert.equal(remoteInspectFail.stdout.includes(postInspectSentinel), false);
+    assert.equal(remoteInspectFail.stderr.includes(postInspectSentinel), false);
+    writeFileSync(join(stateDir, "remote_inspect_rc"), "0\n");
+    writeFileSync(join(stateDir, "remote_inspect_err_msg"), "\n");
+
+    // Malformed / banner post-load stdout must be rejected as 'unrecognized' without interpolating the raw banner!
+    const bannerSentinel = "SYNTHETIC_BANNER_MARKER_666";
+    writeFileSync(join(stateDir, "remote_loaded_arch"), `${bannerSentinel}\n`);
+    const bannerPostLoad = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(bannerPostLoad.status, 1);
+    assert.match(bannerPostLoad.stderr, /expected arch 'amd64', got 'unrecognized'/);
+    assert.equal(bannerPostLoad.stdout.includes(bannerSentinel), false);
+    assert.equal(bannerPostLoad.stderr.includes(bannerSentinel), false);
+
+    // Multi-line or embedded-whitespace remote post-load inspect output must fail closed rather than truncating via head -n 1.
+    for (const badRemoteLoadedArch of [`amd64|${layerA},${layerB}\nextra-line`, "amd 64"]) {
+      writeFileSync(join(stateDir, "remote_loaded_arch"), `${badRemoteLoadedArch}\n`);
+      const multilinePostLoad = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(multilinePostLoad.status, 1);
+      assert.match(multilinePostLoad.stderr, /malformed multi-line or whitespace-containing inspect output/);
+    }
+    writeFileSync(join(stateDir, "remote_loaded_arch"), "amd64\n");
+
+    writeFileSync(join(stateDir, "local_amd64_layers"), "\n");
+    const emptyLocalLayers = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(emptyLocalLayers.status, 1, "empty local RootFS.Layers must fail before streaming");
+    assert.match(emptyLocalLayers.stderr, /local image .* missing or invalid RootFS\.Layers/);
+    writeFileSync(join(stateDir, "local_amd64_layers"), `${layerA},${layerB}\n`);
+
+    writeFileSync(join(stateDir, "remote_loaded_layers"), `${staleLayer}\n`);
+    const mismatchedLayers = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(mismatchedLayers.status, 1, "mismatched remote RootFS.Layers must fail");
+    assert.match(mismatchedLayers.stderr, /RootFS\.Layers mismatch/);
+
+    // Inspect --platform unsupported while save --platform IS supported must STILL reject an OCI index at inspect time,
+    // INCLUDING when default arch (arm64) mismatches target arch (amd64) under --pull-missing --dry-run and --pull-missing!
+    writeFileSync(join(stateDir, "remote_loaded_layers"), `${layerA},${layerB}\n`);
+    writeFileSync(join(stateDir, "inspect_supports_platform"), "0\n");
+    writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
+    writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const mismatchedArchIndexPullDry = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(mismatchedArchIndexPullDry.status, 1, "unqualified arm64 OCI index against amd64 target must fail even with --pull-missing --dry-run");
+    assert.match(mismatchedArchIndexPullDry.stderr, /refusing unverified multi-platform index image/);
+    assert.equal(mismatchedArchIndexPullDry.stdout.includes("planned pull"), false);
+
+    const mismatchedArchIndexPullLive = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(mismatchedArchIndexPullLive.status, 1, "unqualified arm64 OCI index must fail before docker pull/save");
+    assert.match(mismatchedArchIndexPullLive.stderr, /refusing unverified multi-platform index image/);
+    const mismatchLog = readFileSync(join(stateDir, "log.txt"), "utf8");
+    assert.equal(mismatchLog.includes("docker pull"), false);
+    assert.equal(mismatchLog.includes("docker save --platform"), false);
+    assert.equal(mismatchLog.includes("docker load"), false);
+
+    writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
+    writeFileSync(join(stateDir, "local_default_layers"), `${layerA},${layerB}\n`);
+    const multiIndexDryNoInspectPlat = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(multiIndexDryNoInspectPlat.status, 1, "unqualified inspect of multi-platform index must fail even in --dry-run");
+    assert.match(multiIndexDryNoInspectPlat.stderr, /refusing unverified multi-platform index image/);
+
+    const multiIndexLiveNoInspectPlat = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(multiIndexLiveNoInspectPlat.status, 1, "unqualified inspect of multi-platform index must fail before docker save --platform");
+    assert.match(multiIndexLiveNoInspectPlat.stderr, /refusing unverified multi-platform index image/);
+
+    // Daemon API 1.48: supports save --platform & .Descriptor.MediaType, but NOT inspect --platform (requires 1.49).
+    // Multi-platform OCI index must be refused (including mismatched arch + --pull-missing --dry-run); single-platform manifest passes.
+    writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.48\n");
+    writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
+    const api148MismatchIndex = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api148MismatchIndex.status, 1);
+    assert.match(api148MismatchIndex.stderr, /refusing unverified multi-platform index image/);
+
+    writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
+    writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.manifest.v1+json\n");
+    const api148SingleManifest = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api148SingleManifest.status, 0, `expected daemon API 1.48 single-platform manifest to pass: ${api148SingleManifest.stderr}`);
+
+    // Daemon API 1.43 (< 1.48): neither inspect --platform nor save --platform nor .Descriptor exist!
+    // Containerd store (real daemons report Driver=overlayfs with io.containerd.snapshotter.v1) must be refused;
+    // classic store single-platform passes without save --platform.
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.43\n");
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
+    writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const api143ContainerdRefused = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api143ContainerdRefused.status, 1, "daemon API 1.43 with containerd store must fail closed");
+    assert.match(api143ContainerdRefused.stderr, /refusing unverifiable containerd-store image/);
+
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlay2|[["Backing Filesystem","extfs"]]\n');
+    writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const api143ClassicOk = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api143ClassicOk.status, 0, `expected daemon API 1.43 classic store to fall back to unqualified save and pass: ${api143ClassicOk.stderr}`);
+    const api143Log = readFileSync(join(stateDir, "log.txt"), "utf8");
+    assert.match(api143Log, /^docker save opengent\/gateway:v0\.1\.16$/m, "API 1.43 must not pass --platform to docker save");
+
+    // Failed, partial-stdout+nonzero, or empty local docker info must mark storage backend 'unknown' and fail closed on API 1.43!
+    writeFileSync(join(stateDir, "local_info_rc"), "1\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const api143PartialFailedInfo = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api143PartialFailedInfo.status, 1, "failed docker info with classic partial stdout must not permit unqualified export");
+    assert.match(api143PartialFailedInfo.stderr, /refusing unverifiable unknown-store image/);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save opengent"), false);
+
+    writeFileSync(join(stateDir, "local_info_rc"), "0\n");
+    for (const badStoreInfo of [
+      "",
+      "overlayfs|null",
+      "overlay2|null",
+      'unknownfs|[["k","v"]]',
+      "overlay2|[[invalid]]",
+      "overlay2|[[]]",
+      'overlay2|[["","extfs"]]',
+      'overlay2|[["k",""]]',
+      // Drivers reporting empty DriverStatus values (e.g. devicemapper ["Metadata file",""]) deliberately classify as unknown and fail closed.
+      'devicemapper|[["Metadata file",""]]',
+      'overlay2|[["key","a\\q"]]',
+      'overlay2|[["key","a\\u00"]]',
+      'overlay2|[["key","\\u0020"]]',
+      'overlay2|[["key","   "]]',
+      'overlay2|[["only_one"]]',
+      'overlay2|[["Backing Filesystem","extfs"',
+    ]) {
+      writeFileSync(join(stateDir, "local_driver_info"), `${badStoreInfo}\n`);
+      writeFileSync(join(stateDir, "log.txt"), "");
+      const api143BadStore = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(api143BadStore.status, 1, `unrecognized/malformed store '${badStoreInfo}' must not permit unqualified export`);
+      assert.match(api143BadStore.stderr, /refusing unverifiable unknown-store image/);
+      assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save opengent"), false);
+    }
+
+    // Unexpected unqualified inspect errors — including 'context ... not found' and unrelated object names — on API 1.43 classic store must fail closed without pulling!
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlay2|[["Backing Filesystem","extfs"]]\n');
+    for (const unqualErr of [
+      'unable to resolve docker endpoint: context "review": context not found',
+      "Error response from daemon: No such object: another:tag",
+      "Error response from daemon: wrapper failed (No such image: opengent/gateway:v0.1.16)",
+      "Error response from daemon: manifest for opengent/gateway:v0.1.16 not found: manifest unknown; permission denied",
+      "Error response from daemon: image with reference opengent/gateway:v0.1.16 was found but does not match the specified platform: wanted linux/amd64, actual: linux/arm64; context failed",
+    ]) {
+      writeFileSync(join(stateDir, "local_inspect_force_err"), "1\n");
+      writeFileSync(join(stateDir, "local_inspect_err_msg"), `${unqualErr}\n`);
+      writeFileSync(join(stateDir, "log.txt"), "");
+      const api143UnexpectedInspectDry = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(api143UnexpectedInspectDry.status, 1);
+      assert.match(api143UnexpectedInspectDry.stderr, /inspect failed unexpectedly/);
+      assert.equal(api143UnexpectedInspectDry.stdout.includes("planned pull"), false);
+
+      const api143UnexpectedInspectLive = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(api143UnexpectedInspectLive.status, 1);
+      assert.match(api143UnexpectedInspectLive.stderr, /inspect failed unexpectedly/);
+      assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+      assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save opengent"), false);
+    }
+    writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
+
+    // Multi-line exit-0 unqualified inspect output on API 1.43 classic store must also fail closed without planning or running docker pull!
+    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "1\n");
+    writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), `arm64|${staleLayer}|\nextra-corrupt-line\n`);
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const api143MultilineInspectDry = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api143MultilineInspectDry.status, 1);
+    assert.equal(api143MultilineInspectDry.stdout.includes("planned pull"), false);
+    const api143MultilineInspectLive = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(api143MultilineInspectLive.status, 1);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
+    writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
+
+    // Modern qualified path (daemon API 1.51 + CLI --platform on both inspect and save) continues to work even if docker info fails.
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
+    writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "local_info_rc"), "1\n");
+    const modernQualifiedUnknownStoreOk = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(
+      modernQualifiedUnknownStoreOk.status,
+      0,
+      `modern qualified inspect+save path should remain operational when docker info fails: ${modernQualifiedUnknownStoreOk.stderr}`,
+    );
+    writeFileSync(join(stateDir, "local_info_rc"), "0\n");
+
+    // Modern daemon (1.51) with older CLI whose save lacks --platform must still reject multi-platform index at save guard.
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
+    writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "save_supports_platform"), "0\n");
+    writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.index.v1+json\n");
+    const multiIndexNoSavePlat = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(multiIndexNoSavePlat.status, 1, "unqualified docker save must refuse multi-platform index");
+    assert.match(multiIndexNoSavePlat.stderr, /refusing unqualified 'docker save' for multi-platform index/);
+
+    // Partial failed 'docker version' (printing 1.51 then exiting 1) or malformed/multiline version output
+    // must NOT grant platform capabilities!
+    writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
+    writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
+    writeFileSync(join(stateDir, "local_default_layers"), `${layerA},${layerB}\n`);
+    writeFileSync(join(stateDir, "local_version_rc"), "1\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const failedVersionProbe = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(failedVersionProbe.status, 1, "failed docker version probe printing 1.51 must not grant platform capabilities");
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+    writeFileSync(join(stateDir, "local_version_rc"), "0\n");
+
+    for (const badVerRaw of ["1.51\n1.43\n", "1.51-corrupt\n", "1. 51\n"]) {
+      writeFileSync(join(stateDir, "local_version_raw_override"), "1\n");
+      writeFileSync(join(stateDir, "local_version_raw_msg"), badVerRaw);
+      writeFileSync(join(stateDir, "log.txt"), "");
+      const malformedVersionProbe = spawnSync(
+        "bash",
+        ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+        { cwd: root, env, encoding: "utf8" },
+      );
+      assert.equal(malformedVersionProbe.status, 1, `malformed docker version '${badVerRaw.trim()}' must not grant platform capabilities`);
+      assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+    }
+    writeFileSync(join(stateDir, "local_version_raw_override"), "0\n");
+
+    // Conflicting multiline 'docker info' output (valid overlay2 first line followed by containerd second line) on API 1.47
+    // must keep LOCAL_STORE_KIND='unknown' and never authorize unqualified docker save!
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.47\n");
+    writeFileSync(
+      join(stateDir, "local_driver_info"),
+      'overlay2|[["Backing Filesystem","extfs"]]\noverlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n',
+    );
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const multilineDriverInfo = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(multilineDriverInfo.status, 1, "conflicting multiline docker info must not classify as classic store");
+    assert.match(multilineDriverInfo.stderr, /refusing unverifiable unknown-store image/);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+
+    // Unqualified inspect (API 1.48 containerd store) returning unknown/garbage descriptor media type
+    // must fail closed without planning or running docker pull or docker save!
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.48\n");
+    writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
+    writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
+    writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
+    writeFileSync(join(stateDir, "local_mediatype"), "garbage\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const garbageDescriptorDry = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(garbageDescriptorDry.status, 1, "unknown descriptor media type on API 1.48 must fail in dry-run");
+    assert.match(garbageDescriptorDry.stderr, /unrecognized descriptor media type/);
+    assert.equal(garbageDescriptorDry.stdout.includes("planned pull"), false);
+
+    const garbageDescriptorLive = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(garbageDescriptorLive.status, 1, "unknown descriptor media type on API 1.48 must fail before docker pull");
+    assert.match(garbageDescriptorLive.stderr, /unrecognized descriptor media type/);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+
+    // Trailing blank records (\n\n) must NOT be silently stripped by Bash command substitution across
+    // remote arch probe, docker version, docker info, local inspect, missing-image stderr, and post-load inspect!
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
+    writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.manifest.v1+json\n");
+    writeFileSync(join(stateDir, "local_amd64_present"), "1\n");
+    writeFileSync(join(stateDir, "local_amd64_layers"), `${layerA},${layerB}\n`);
+
+    // (a) Remote architecture probe with trailing blank record ("x86_64\n\n") -> exit 1
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n\n");
+    const trailingBlankRemoteArch = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(trailingBlankRemoteArch.status, 1, "trailing blank record in remote arch probe must fail closed");
+    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
+
+    // (b) Local docker version with trailing blank record ("1.51\n\n") on containerd store -> SERVER_API_VER="" -> exit 1
+    writeFileSync(join(stateDir, "local_version_raw_override"), "1\n");
+    writeFileSync(join(stateDir, "local_version_raw_msg"), "1.51\n\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const trailingBlankVersion = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(trailingBlankVersion.status, 1, "trailing blank record in docker version must not grant platform capabilities");
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+    writeFileSync(join(stateDir, "local_version_raw_override"), "0\n");
+
+    // (c) Local docker info with trailing blank record on API 1.47 -> LOCAL_STORE_KIND="unknown" -> exit 1
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.47\n");
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlay2|[["Backing Filesystem","extfs"]]\n\n');
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const trailingBlankDriverInfo = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(trailingBlankDriverInfo.status, 1, "trailing blank record in docker info must not classify as classic store");
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
+    writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
+
+    // (d) Local inspect stdout with trailing blank record -> exit 1, zero pull!
+    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "1\n");
+    writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), `arm64|${staleLayer}|application/vnd.oci.image.manifest.v1+json\n\n`);
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const trailingBlankLocalInspect = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(trailingBlankLocalInspect.status, 1, "trailing blank record in local inspect stdout must fail closed");
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
+
+    // (e) Missing-image stderr with trailing blank record -> exit 1, zero pull!
+    writeFileSync(join(stateDir, "local_inspect_force_err"), "1\n");
+    writeFileSync(join(stateDir, "local_inspect_err_msg"), "Error response from daemon: No such image: opengent/gateway:v0.1.16\n\n");
+    writeFileSync(join(stateDir, "log.txt"), "");
+    const trailingBlankMissingErr = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(trailingBlankMissingErr.status, 1, "trailing blank record in inspect missing-image stderr must fail closed");
+    assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
+    writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
+
+    // (f) Post-load remote inspect stdout with trailing blank record -> exit 1!
+    writeFileSync(join(stateDir, "remote_inspect_raw_override"), "1\n");
+    writeFileSync(join(stateDir, "remote_inspect_raw_msg"), `amd64|${layerA},${layerB}\n\n`);
+    const trailingBlankPostInspect = spawnSync(
+      "bash",
+      ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
+      { cwd: root, env, encoding: "utf8" },
+    );
+    assert.equal(trailingBlankPostInspect.status, 1, "trailing blank record in remote post-load inspect must fail closed");
+    assert.match(trailingBlankPostInspect.stderr, /malformed multi-line or whitespace-containing inspect output/);
+    writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });

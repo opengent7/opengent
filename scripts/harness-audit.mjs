@@ -15,7 +15,7 @@
 //   NOT RUN     本轮显式未选中的检查项
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -237,11 +237,40 @@ function defaultRepoRoot() {
   return resolve(dirname(fileURLToPath(import.meta.url)), "..");
 }
 
+export const GIT_HOOK_ENV_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_PREFIX",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+  "GIT_NAMESPACE",
+  "GIT_CEILING_DIRECTORIES",
+];
+
+export function sanitizedGitEnv(env = process.env) {
+  const copy = { ...env };
+  for (const key of GIT_HOOK_ENV_VARS) {
+    delete copy[key];
+  }
+  return copy;
+}
+
+export function sanitizedNodeTestEnv(env = process.env) {
+  const copy = sanitizedGitEnv(env);
+  delete copy.NODE_TEST_CONTEXT;
+  delete copy.NODE_TEST_WORKER_ID;
+  return copy;
+}
+
 function runCmd(cmd, args, { cwd, env } = {}) {
   const started = Date.now();
+  const rawEnv = env ?? process.env;
+  const effectiveEnv = cmd === "git" ? sanitizedGitEnv(rawEnv) : rawEnv;
   const res = spawnSync(cmd, args, {
     cwd,
-    env: env ?? process.env,
+    env: effectiveEnv,
     encoding: "utf8",
     maxBuffer: 20 * 1024 * 1024,
   });
@@ -683,10 +712,96 @@ export function classifyChangedFiles(files) {
   return { matched, unmatched: unmatched.sort() };
 }
 
-function collectChangedFiles(repoRoot, baseRef) {
+function probeGitHeadState(repoRoot, { env = process.env } = {}) {
+  const gitEnv = sanitizedGitEnv(env);
+  const inside = runCmd("git", ["rev-parse", "--is-inside-work-tree"], { cwd: repoRoot, env: gitEnv });
+  if (!inside.ok || inside.stdout.trim() !== "true") {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git working tree discovery failed in ${JSON.stringify(repoRoot)}: ${summarizeStderr(inside)}`,
+    };
+  }
+  const topRes = runCmd("git", ["rev-parse", "--show-toplevel"], { cwd: repoRoot, env: gitEnv });
+  const topRaw = topRes.stdout.trim();
+  if (!topRes.ok || !topRaw) {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git top-level discovery failed in ${JSON.stringify(repoRoot)}: ${summarizeStderr(topRes)}`,
+    };
+  }
+  let canonRoot = "";
+  let canonTop = "";
+  try {
+    canonRoot = realpathSync(repoRoot);
+    canonTop = realpathSync(topRaw);
+  } catch (err) {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git top-level path canonicalization failed in ${JSON.stringify(repoRoot)}: ${String(err)}`,
+    };
+  }
+  if (canonRoot !== canonTop) {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `${JSON.stringify(repoRoot)} is not an initialized git repository root (resolved top-level ${JSON.stringify(canonTop)})`,
+    };
+  }
+  const headCommit = runCmd("git", ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { cwd: repoRoot, env: gitEnv });
+  if (headCommit.ok) {
+    return { ok: true, hasHead: true, reason: "" };
+  }
+  if (headCommit.status !== 1) {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git HEAD commit verification failed in ${JSON.stringify(repoRoot)}: ${summarizeStderr(headCommit)}`,
+    };
+  }
+  const symrefRes = runCmd("git", ["symbolic-ref", "-q", "HEAD"], { cwd: repoRoot, env: gitEnv });
+  const symref = symrefRes.stdout.trim();
+  if (!symrefRes.ok || !symref) {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git HEAD discovery failed in ${JSON.stringify(repoRoot)}: ${summarizeStderr(symrefRes)}`,
+    };
+  }
+  const refCheck = runCmd("git", ["for-each-ref", "--format=%(refname)", "--", symref], { cwd: repoRoot, env: gitEnv });
+  if (!refCheck.ok) {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git branch ref verification failed for ${JSON.stringify(symref)} in ${JSON.stringify(repoRoot)}: ${summarizeStderr(refCheck)}`,
+    };
+  }
+  if (refCheck.stdout.trim() !== "") {
+    return {
+      ok: false,
+      hasHead: false,
+      reason: `git HEAD commit verification failed on populated branch ${JSON.stringify(symref)} in ${JSON.stringify(repoRoot)}`,
+    };
+  }
+  return { ok: true, hasHead: false, reason: "" };
+}
+
+function collectChangedFiles(repoRoot, baseRef, { env = process.env } = {}) {
+  const gitEnv = sanitizedGitEnv(env);
+  const headState = probeGitHeadState(repoRoot, { env: gitEnv });
+  if (!headState.ok) {
+    return {
+      ok: false,
+      reason: headState.reason,
+      files: [],
+    };
+  }
+
   const files = new Set();
   if (baseRef) {
-    const verify = runCmd("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { cwd: repoRoot });
+    const verify = runCmd("git", ["rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`], { cwd: repoRoot, env: gitEnv });
     if (!verify.ok) {
       return {
         ok: false,
@@ -694,20 +809,41 @@ function collectChangedFiles(repoRoot, baseRef) {
         files: [],
       };
     }
-    const committed = runCmd("git", ["diff", "--name-only", "-z", `${baseRef}...HEAD`], { cwd: repoRoot });
-    if (committed.ok) {
-      for (const p of committed.stdout.split("\0").filter(Boolean)) files.add(p);
+    if (!headState.hasHead) {
+      return {
+        ok: false,
+        reason: `cannot compare --base ${JSON.stringify(baseRef)} against an unborn git HEAD in ${JSON.stringify(repoRoot)}`,
+        files: [],
+      };
     }
+    const committed = runCmd("git", ["diff", "--name-only", "-z", `${baseRef}...HEAD`], { cwd: repoRoot, env: gitEnv });
+    if (!committed.ok) {
+      return {
+        ok: false,
+        reason: `git diff against ${JSON.stringify(baseRef)} failed: ${summarizeStderr(committed)}`,
+        files: [],
+      };
+    }
+    for (const p of committed.stdout.split("\0").filter(Boolean)) files.add(p);
   }
-  for (const args of [
+  const workingTreeCmds = [
     ["diff", "--name-only", "-z"],
     ["diff", "--cached", "--name-only", "-z"],
     ["ls-files", "--others", "--exclude-standard", "-z"],
-  ]) {
-    const r = runCmd("git", args, { cwd: repoRoot });
-    if (r.ok) {
-      for (const p of r.stdout.split("\0").filter(Boolean)) files.add(p);
+  ];
+  if (headState.hasHead) {
+    workingTreeCmds.unshift(["diff", "--name-only", "-z", "HEAD"]);
+  }
+  for (const args of workingTreeCmds) {
+    const r = runCmd("git", args, { cwd: repoRoot, env: gitEnv });
+    if (!r.ok) {
+      return {
+        ok: false,
+        reason: `git ${args[0]} discovery failed: ${summarizeStderr(r)}`,
+        files: [],
+      };
     }
+    for (const p of r.stdout.split("\0").filter(Boolean)) files.add(p);
   }
   return { ok: true, files: [...files].sort() };
 }
@@ -1592,7 +1728,388 @@ function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
   );
 }
 
-export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null } = {}) {
+function buildAdminWebAuditParityCheck() {
+  const commands = [
+    {
+      command: process.execPath,
+      args: ["admin-web/scripts/check-i18n.mjs"],
+      displayCommand: "node admin-web/scripts/check-i18n.mjs",
+      displayArgs: [],
+    },
+    {
+      command: "pnpm",
+      args: ["-C", "admin-web", "exec", "vp", "test", "run", "--passWithNoTests", "src/features/audit/auditLabels.test.ts"],
+      displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
+      displayArgs: ["src/features/audit/auditLabels.test.ts"],
+    },
+  ];
+  return plannedCheck(
+    {
+      id: "admin-web-audit-parity",
+      layer: "L2/L3",
+      command: commands.map((item) => commandText(item.displayCommand, item.displayArgs)).join(" && "),
+      reason: "server/internal production Go files changed; verify audit.Entry action/resourceType i18n parity before full suite",
+    },
+    (root, { env = process.env } = {}) => {
+      if (!existsSync(join(root, "admin-web/node_modules"))) {
+        return {
+          status: "NOT RUN",
+          durationMs: 0,
+          reason: "admin-web/node_modules not installed; audit label parity deferred to frontend gate",
+        };
+      }
+      if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
+      return runCommandSequence(root, commands, { env });
+    },
+  );
+}
+
+const COMMENTLINT_SKIP_SEGMENTS = new Set([".git", ".build", "vendor", "node_modules", "testdata"]);
+
+function isCommentLintableGoPath(filePath) {
+  if (!(hasPathUnder(filePath, "server") || hasPathUnder(filePath, "sdk/go")) || !filePath.endsWith(".go")) {
+    return false;
+  }
+  if (
+    hasPathUnder(filePath, "server/internal/http/gen") ||
+    hasPathUnder(filePath, "server/internal/store/sqlc") ||
+    hasPathUnder(filePath, "server/proto/gen") ||
+    hasPathUnder(filePath, "sdk/go/gen")
+  ) {
+    return false;
+  }
+  const parts = filePath.split("/");
+  const baseName = parts[parts.length - 1] ?? "";
+  if (
+    baseName.startsWith("zz_generated.") ||
+    baseName.endsWith(".gen.go") ||
+    baseName.endsWith(".pb.go") ||
+    baseName.endsWith("_gen.go")
+  ) {
+    return false;
+  }
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (COMMENTLINT_SKIP_SEGMENTS.has(parts[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const CHECK_COMMENTS_SKIP_SEGMENTS = new Set([
+  ".git",
+  ".build",
+  "node_modules",
+  "dist",
+  "playwright-report",
+  "test-results",
+  "__pycache__",
+  ".venv",
+  ".pytest_cache",
+  ".ruff_cache",
+]);
+
+function hasSkippedCommentSegment(relPath) {
+  const parts = relPath.split("/");
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (CHECK_COMMENTS_SKIP_SEGMENTS.has(parts[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildCommentHygieneCheck(repoRoot, mainChangedFiles) {
+  const existingFiles = existingRepoPaths(repoRoot, mainChangedFiles);
+  const hasGoTool = existsSync(join(repoRoot, "server/internal/tools/commentlint"));
+  const hasNodeTool = existsSync(join(repoRoot, "scripts/check-comments.mjs"));
+
+  const goFiles = hasGoTool
+    ? existingFiles
+        .filter(isCommentLintableGoPath)
+        .map((f) => relative(join(repoRoot, "server"), join(repoRoot, f)).replaceAll("\\", "/"))
+    : [];
+  const pyFiles = hasNodeTool
+    ? existingFiles.filter((f) => hasPathUnder(f, "sdk/python") && f.endsWith(".py") && !hasSkippedCommentSegment(f))
+    : [];
+  const tsFiles = hasNodeTool
+    ? existingFiles.filter(
+        (f) =>
+          (hasPathUnder(f, "admin-web") || hasPathUnder(f, "sdk/typescript")) &&
+          /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(f) &&
+          !hasSkippedCommentSegment(f),
+      )
+    : [];
+  const allScriptFiles = [...tsFiles, ...pyFiles];
+
+  if (goFiles.length === 0 && allScriptFiles.length === 0) return null;
+
+  const displayParts = [];
+  if (goFiles.length > 0) {
+    displayParts.push(commandText("cd server && go run ./internal/tools/commentlint", goFiles));
+  }
+  if (allScriptFiles.length > 0) {
+    displayParts.push(commandText("node scripts/check-comments.mjs", allScriptFiles));
+  }
+
+  return plannedCheck(
+    {
+      id: "comment-hygiene",
+      layer: "L2",
+      command: displayParts.join(" && "),
+      reason: `diff-scoped comment hygiene: go=${goFiles.length}, ts=${tsFiles.length}, py=${pyFiles.length}`,
+    },
+    (root, { env = process.env } = {}) => {
+      if (goFiles.length > 0 && !commandExists("go", env)) return goBlockedResult();
+      const hasTsCompiler = existsSync(join(root, "admin-web/node_modules/typescript"));
+      const runnableScriptFiles = hasTsCompiler ? allScriptFiles : pyFiles;
+
+      const commands = [];
+      if (goFiles.length > 0) {
+        commands.push({
+          command: "go",
+          args: ["run", "./internal/tools/commentlint", ...goFiles],
+          cwd: join(root, "server"),
+          displayCommand: "cd server && go run ./internal/tools/commentlint",
+          displayArgs: goFiles,
+        });
+      }
+      if (runnableScriptFiles.length > 0) {
+        commands.push({
+          command: process.execPath,
+          args: ["scripts/check-comments.mjs", ...runnableScriptFiles],
+          cwd: root,
+          displayCommand: "node scripts/check-comments.mjs",
+          displayArgs: runnableScriptFiles,
+        });
+      }
+
+      const seqRes = commands.length > 0 ? runCommandSequence(root, commands, { env }) : { status: "PASS", durationMs: 0, reason: "" };
+      if (seqRes.status !== "PASS") {
+        return seqRes;
+      }
+      if (tsFiles.length > 0 && !hasTsCompiler) {
+        return {
+          status: "BLOCKED",
+          durationMs: seqRes.durationMs,
+          reason: "admin-web/node_modules/typescript missing; cannot verify TypeScript/JavaScript comment hygiene",
+        };
+      }
+      return seqRes;
+    },
+  );
+}
+
+const EXIT_T3_NOT_RUN = 3;
+
+function resolveOuterT3Gitlink(repoRoot, ref, { env = process.env } = {}) {
+  if (!ref) return { ok: true, sha: null };
+  const gitEnv = sanitizedGitEnv(env);
+  if (ref === "HEAD") {
+    const headState = probeGitHeadState(repoRoot, { env: gitEnv });
+    if (!headState.ok) {
+      return { ok: false, sha: null, reason: `git HEAD discovery failed while resolving t3code gitlink: ${headState.reason}` };
+    }
+    if (!headState.hasHead) {
+      return { ok: true, sha: null };
+    }
+  }
+  const res = runCmd("git", ["ls-tree", ref, "t3code"], { cwd: repoRoot, env: gitEnv });
+  if (!res.ok) {
+    return {
+      ok: false,
+      sha: null,
+      reason: `git ls-tree ${ref} t3code failed: ${summarizeStderr(res)}`,
+    };
+  }
+  for (const line of res.stdout.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(/^160000\s+commit\s+([0-9a-f]{40})\s+t3code$/);
+    if (match?.[1]) return { ok: true, sha: match[1] };
+  }
+  return { ok: true, sha: null };
+}
+
+function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env = process.env } = {}) {
+  const explicitT3Files = changedFiles
+    .filter((filePath) => filePath.startsWith("t3code/"))
+    .map((filePath) => filePath.slice("t3code/".length));
+  const planGitlink =
+    explicitT3Files.length === 0 ? resolveOuterT3Gitlink(repoRoot, baseRef || "HEAD", { env }) : { ok: true, sha: null };
+  const planArgs = [];
+  if (planGitlink.sha) {
+    planArgs.push("--base", planGitlink.sha);
+  }
+  if (explicitT3Files.length > 0) {
+    planArgs.push("--", ...explicitT3Files);
+  }
+
+  return plannedCheck(
+    {
+      id: "t3code-preflight",
+      layer: "L2/L3",
+      command: commandText("./scripts/t3code-fast-check.sh", planArgs),
+      preBlockedReason: !planGitlink.ok ? planGitlink.reason : undefined,
+      reason:
+        explicitT3Files.length > 0
+          ? `fast diff-scoped t3code fmt/lint/colocated tests for ${explicitT3Files.length} file(s)`
+          : !planGitlink.ok
+            ? planGitlink.reason
+            : planGitlink.sha
+              ? `fast diff-scoped t3code fmt/lint/colocated tests against outer gitlink ${planGitlink.sha.slice(0, 10)}`
+              : "fast diff-scoped t3code fmt/lint/colocated tests when t3code working tree has edits",
+    },
+    (root, { env = process.env } = {}) => {
+      const runtimeArgs = [];
+      if (explicitT3Files.length === 0) {
+        const liveGitlink = resolveOuterT3Gitlink(root, baseRef || "HEAD", { env });
+        if (!liveGitlink.ok) {
+          return {
+            status: "BLOCKED",
+            durationMs: 0,
+            reason: liveGitlink.reason,
+          };
+        }
+        if (liveGitlink.sha) {
+          runtimeArgs.push("--base", liveGitlink.sha);
+        }
+      } else {
+        runtimeArgs.push("--", ...explicitT3Files);
+      }
+
+      if (!existsSync(join(root, "scripts/t3code-fast-check.sh"))) {
+        return {
+          status: "BLOCKED",
+          durationMs: 0,
+          reason: "scripts/t3code-fast-check.sh missing from repository",
+        };
+      }
+      if (!commandExists("bash", env)) {
+        return { status: "BLOCKED", durationMs: 0, reason: "bash not found in PATH" };
+      }
+      const res = runCmd("bash", ["scripts/t3code-fast-check.sh", ...runtimeArgs], { cwd: root, env });
+      if (res.ok) {
+        return {
+          status: "PASS",
+          durationMs: res.durationMs,
+          reason: summarizeStderr(res) || "t3code fast inner-loop checks passed",
+        };
+      }
+      if (res.status === EXIT_T3_NOT_RUN) {
+        return {
+          status: "NOT RUN",
+          durationMs: res.durationMs,
+          reason: summarizeStderr(res) || "no fast-checkable t3code changes in single-shot scope",
+        };
+      }
+      return {
+        status: res.status === EXIT_BLOCKED ? "BLOCKED" : "FAIL",
+        durationMs: res.durationMs,
+        reason: summarizeStderr(res),
+      };
+    },
+  );
+}
+
+export function computePreCloseoutSuites(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return [];
+  const suites = [];
+
+  const changedE2ESpecs = changedFiles
+    .filter((f) => /^admin-web\/e2e\/[^/]+\.spec\.ts$/.test(f))
+    .map(adminWebRelativePath);
+  const adminUiFlowChanged = changedFiles.some(
+    (f) =>
+      hasPathUnder(f, "admin-web/src/routes") ||
+      hasPathUnder(f, "admin-web/src/components") ||
+      /^admin-web\/src\/features\/[^/]+\/components\//.test(f) ||
+      changedE2ESpecs.length > 0,
+  );
+  const adminChangedCount = changedFiles.filter(isAdminWebPath).length;
+  if (adminUiFlowChanged) {
+    const cmd =
+      adminChangedCount >= 15
+        ? "make e2e"
+        : changedE2ESpecs.length > 0
+          ? commandText("pnpm -C admin-web exec playwright test", changedE2ESpecs)
+          : "pnpm -C admin-web exec playwright test e2e/<affected>.spec.ts";
+    suites.push({
+      id: "pre-closeout-playwright-e2e",
+      command: cmd,
+      reason: "Admin Web routes/components/dialogs changed; run Playwright E2E before final make lint && make test",
+    });
+  }
+
+  const profiles = new Set();
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, "server/internal/gateway") ||
+        hasPathUnder(f, "server/internal/modelgateway") ||
+        hasPathUnder(f, "server/internal/egress") ||
+        hasPathUnder(f, "server/internal/secret") ||
+        hasPathUnder(f, "server/internal/authz") ||
+        hasPathUnder(f, "server/internal/ratelimit"),
+    )
+  ) {
+    profiles.add("security");
+  }
+  if (changedFiles.some((f) => hasPathUnder(f, "server/internal/lifecycle") || hasPathUnder(f, "server/internal/snapshot"))) {
+    profiles.add("recovery");
+  }
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, "server/internal/oginit") ||
+        hasPathUnder(f, "server/internal/runtimeagent") ||
+        hasPathUnder(f, "runtime") ||
+        f.includes("runtime_verification") ||
+        f.includes("runtime_rollout"),
+    )
+  ) {
+    profiles.add("runtime");
+  }
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, "server/internal/provider") ||
+        hasPathUnder(f, "server/internal/nodeagent") ||
+        hasPathUnder(f, "server/internal/operator"),
+    )
+  ) {
+    profiles.add("provider");
+  }
+  for (const profile of profiles) {
+    suites.push({
+      id: `pre-closeout-harness-int-${profile}`,
+      command: `make harness-int PROFILE=${profile}`,
+      reason: `Backend ${profile} boundary changed; execute real Docker/PG integration profile before final make lint && make test`,
+    });
+  }
+
+  const goSourceCount = changedFiles.filter((f) => f.startsWith("server/") && f.endsWith(".go")).length;
+  const storeOrIntTestChanged = changedFiles.some(
+    (f) => hasPathUnder(f, "server/internal/store") || hasPathUnder(f, "server/test"),
+  );
+  if (storeOrIntTestChanged || goSourceCount >= 30) {
+    suites.push({
+      id: "pre-closeout-go-integration",
+      command:
+        goSourceCount >= 30
+          ? "make test-int"
+          : "cd server && go test -tags=integration -p 1 ./internal/store/... ./test -run '<TargetedTest>'",
+      reason:
+        goSourceCount >= 30
+          ? `Broad backend refactor (${goSourceCount} Go files); run make test-int before final closeout`
+          : "Store/SQL or server/test integration files changed; execute -tags=integration tests (compiling alone is not coverage)",
+    });
+  }
+
+  return suites;
+}
+
+export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env = process.env } = {}) {
   const mainChangedFiles = changedFiles.filter((filePath) => !isT3codePath(filePath));
   const checks = [];
   if (changedFiles.length === 0) return checks;
@@ -1754,8 +2271,20 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null } = 
     );
   }
 
-  if (mainChangedFiles.some(isAdminWebPath) || mainChangedFiles.includes("server/api/openapi.yaml")) {
+  const adminPreflightScheduled =
+    mainChangedFiles.some(isAdminWebPath) || mainChangedFiles.includes("server/api/openapi.yaml");
+  if (adminPreflightScheduled) {
     checks.push(buildAdminWebPreflightCheck(repoRoot, mainChangedFiles));
+  } else if (
+    mainChangedFiles.some((f) => hasPathUnder(f, "server/internal") && f.endsWith(".go") && !f.endsWith("_test.go")) &&
+    existsSync(join(repoRoot, "admin-web/src/features/audit/auditLabels.test.ts"))
+  ) {
+    checks.push(buildAdminWebAuditParityCheck());
+  }
+
+  const commentHygieneCheck = buildCommentHygieneCheck(repoRoot, mainChangedFiles);
+  if (commentHygieneCheck) {
+    checks.push(commentHygieneCheck);
   }
 
   const scriptTestFiles = collectScriptTestFiles(repoRoot, mainChangedFiles);
@@ -1769,7 +2298,10 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null } = 
           reason: `scripts changed; running ${scriptTestFiles.length} Node script test file(s)`,
         },
         (root, { env = process.env } = {}) => {
-          const result = runCmd(process.execPath, ["--test", ...scriptTestFiles], { cwd: root, env });
+          const result = runCmd(process.execPath, ["--test", ...scriptTestFiles], {
+            cwd: root,
+            env: sanitizedNodeTestEnv(env),
+          });
           return {
             status: result.ok ? "PASS" : result.notFound ? "BLOCKED" : "FAIL",
             durationMs: result.durationMs,
@@ -1806,24 +2338,13 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null } = 
   }
 
   if (changedFiles.some(isT3codePath)) {
-    checks.push(
-      plannedCheck(
-        {
-          id: "t3code-preflight",
-          layer: "L2/L3",
-          status: "NOT RUN",
-          command: "cd t3code && vp run check:changed",
-          reason: "t3code changes are excluded from main-repository preflight; run the t3code check in its own toolchain",
-        },
-        () => ({ status: "NOT RUN", durationMs: 0, reason: "t3code check is informational only" }),
-      ),
-    );
+    checks.push(buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef, env }));
   }
   return checks;
 }
 
 export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = process.env } = {}) {
-  const changed = collectChangedFiles(repoRoot, baseRef);
+  const changed = collectChangedFiles(repoRoot, baseRef, { env });
   if (!changed.ok) {
     return {
       mode: "preflight",
@@ -1833,6 +2354,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
       dryRun,
       reason: changed.reason,
       changedFiles: [],
+      preCloseoutSuites: [],
       checks: [],
     };
   }
@@ -1844,27 +2366,41 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
       exitCode: EXIT_PASS,
       dryRun,
       changedFiles: [],
+      preCloseoutSuites: [],
       checks: [],
     };
   }
 
-  const plan = buildPreflightPlan(repoRoot, changed.files, { baseRef });
+  const plan = buildPreflightPlan(repoRoot, changed.files, { baseRef, env });
   const checks = dryRun
-    ? plan.map((check) => ({ ...check, status: "NOT RUN", durationMs: 0 }))
+    ? plan.map((check) =>
+        check.preBlockedReason
+          ? { ...check, status: "BLOCKED", reason: check.preBlockedReason, durationMs: 0 }
+          : { ...check, status: "NOT RUN", durationMs: 0 },
+      )
     : plan.map((check) => {
         const result = check.runner(repoRoot, { env });
         return { ...check, ...result };
       });
   const publishImpact = computePublishImpact(repoRoot, changed.files, { env });
+  const preCloseoutSuites = computePreCloseoutSuites(changed.files);
   const exitCode = computeExitCode(checks);
   return {
     mode: "preflight",
     base: baseRef,
-    status: dryRun ? "NOT RUN" : exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL",
+    status:
+      exitCode === EXIT_BLOCKED
+        ? "BLOCKED"
+        : dryRun
+          ? "NOT RUN"
+          : exitCode === EXIT_PASS
+            ? "PASS"
+            : "FAIL",
     exitCode,
     dryRun,
     changedFiles: changed.files,
     publishImpact,
+    preCloseoutSuites,
     checks,
   };
 }
@@ -2148,9 +2684,24 @@ function printMarkdown(report) {
     console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
     const impactSummary = formatPublishImpactSummary(report.publishImpact);
     if (impactSummary) console.log(`${impactSummary}\n`);
+    if (Array.isArray(report.preCloseoutSuites) && report.preCloseoutSuites.length > 0) {
+      console.log("Pre-closeout E2E / Integration suites (run BEFORE final `make lint && make test` or review):");
+      for (const s of report.preCloseoutSuites) {
+        console.log(`- \`${s.command}\` — ${s.reason}`);
+      }
+      console.log("");
+    }
     if (report.checks.length === 0) {
       console.log("No affected preflight checks.\n");
       return;
+    }
+    if (!report.dryRun) {
+      const unverified = report.checks.filter((c) => c.status === "NOT RUN");
+      if (unverified.length > 0) {
+        console.log(
+          `Unverified checks (NOT RUN): ${unverified.map((c) => `${c.id} (${String(c.reason || "").replaceAll("\n", " ")})`).join("; ")}\n`,
+        );
+      }
     }
     console.log("| Check | Layer | Status | Duration | Detail |");
     console.log("| --- | --- | --- | ---: | --- |");
@@ -2198,6 +2749,13 @@ function printMarkdown(report) {
     console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
     const impactSummary = formatPublishImpactSummary(report.publishImpact);
     if (impactSummary) console.log(`${impactSummary}\n`);
+    if (Array.isArray(report.preCloseoutSuites) && report.preCloseoutSuites.length > 0) {
+      console.log("Pre-closeout E2E / Integration suites (run BEFORE final `make lint && make test` or review):");
+      for (const s of report.preCloseoutSuites) {
+        console.log(`- \`${s.command}\` — ${s.reason}`);
+      }
+      console.log("");
+    }
     for (const m of report.routing.matched) {
       console.log(`## ${m.surface} (${m.verdict})`);
       console.log(`- Red line / stop gate: ${m.redLine}`);

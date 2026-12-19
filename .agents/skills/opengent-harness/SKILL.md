@@ -19,8 +19,11 @@ description: Applies OpenGent's 7-layer verification harness and dual-loop Code/
 # 1) 非平凡改动前/后：离线快速门禁（文档、符号链接、conventions/domain/doccontract/proptest、migrations.sum、Gateway 凭据剥离对等）
 make harness-fast
 
-# 2) 按当前 git 变更执行差分内循环预检（变更 Go 包、OpenAPI/Go SDK 兼容、Admin Web 规范守卫与同目录单测、文档契约）
+# 2) 按当前 git 变更执行差分内循环预检（变更 Go 包、注释守卫、后端 audit.Entry -> Admin Web 审计文案对等、OpenAPI/Go SDK 兼容、Admin Web 规范守卫与同目录单测、t3code 快速差分检查、文档契约及闭环前必跑 E2E/集成提示）
 make harness-preflight BASE=origin/main
+
+# 2b) t3code 子模块单文件/差分快速内循环（自动校准 Node 26 PATH，仅跑变更文件 vp fmt/lint 与同目录单测，避免反复空跑 9500+ 文件全量 pnpm check）
+./scripts/t3code-fast-check.sh
 
 # 3) 按当前 git 变更自动路由到受影响曲面、必守不变量与内循环命令（传 BASE=origin/main 一并跑迁移 git diff 不可变检查）
 make harness-changed BASE=origin/main
@@ -61,8 +64,8 @@ make harness-int PROFILE=security    # 可选：security | provider | recovery |
 - **任务目标**：把可机械判定的不变量持续下推至 L1–L6（详见 [layers-and-ratchet.md](references/layers-and-ratchet.md)），让 L7 仅保留语义权衡与安全/产品裁决；改动 Runtime / Sandbox / Gateway / Snapshot 时对照 [product-track.md](references/product-track.md) 评估沉淀为平台原语（严守三裁决分离）。
 - **自主执行与证据优先**：排查问题先核验一手状态（HTTP 响应、日志、目标/项目/成员状态、`make harness-changed` / `make harness-fast`），在授权边界内自主完成修复与下推；保留无关脏文件（如 `t3code` 子模块）；属性测试失败直接用日志输出的 `PROPTEST_SEED=... PROPTEST_ITER=...` 单次复现；新增迁移仅向 `server/internal/store/migrations.sum` 追加新行，绝不改写已有行。
 - **验收与发布标准**：
-  - 完整 `make lint && make test` 或跨模型评审前必须先运行 `make harness-preflight BASE=origin/main`（内置 `go-cmd-wiring-parity` 机械接线守卫）与 `make harness-fast`；每轮评审合并处理全部发现，中间修复轮仅运行 `make harness-preflight` 复验，临时跨模型评审最多进行 2 轮修复与复检（仍有非阻塞问题或取舍时提交用户裁决）；收敛后的最终差异运行一次完整 `make lint && make test`。
-  - 构建镜像或滚动更新环境时，必须以 `make publish-plan` / `scripts/publish-changed.sh`（或 `make harness-changed` 的 `Affected deploy targets`）覆盖全部受影响二进制，避免遗漏关联组件；后台镜像构建/拉取/推送必须设置明确的通知超时（`NotificationTimeoutSeconds`），并在超时后核验实际状态。
+  - 完整 `make lint && make test` 或跨模型评审前必须先运行 `make harness-preflight BASE=origin/main`（内置 `go-cmd-wiring-parity`、`comment-hygiene`、`admin-web-audit-parity` 与 `t3code-fast-check.sh` 差分守卫）与 `make harness-fast`，并**先完成 `harness-preflight` 提示的 `Pre-closeout E2E / Integration suites`（Playwright E2E / `make harness-int` / `-tags=integration`）再跑最终一次完整 `make lint && make test`**，避免 E2E 或集成测试检出修复后重跑整套全量门禁；每轮评审合并处理全部发现，中间修复轮仅运行 `make harness-preflight`（涉及 `t3code/` 时运行 `./scripts/t3code-fast-check.sh`）复验，临时跨模型评审最多进行 2 轮修复与复检（仍有非阻塞问题或取舍时提交用户裁决）。
+  - 构建镜像或滚动更新环境时，必须以 `make publish-plan` / `scripts/publish-changed.sh`（或 `make harness-changed` 的 `Affected deploy targets`）覆盖全部受影响二进制，避免遗漏关联组件；当远端 SSH 主机无法直连镜像仓库需流式传镜时，必须使用 `./scripts/stream-images-ssh.sh --host <host> --pull-missing <image>...` 机械校验远端与镜像架构一致并开启 `COPYFILE_DISABLE=1`（严禁裸跑无架构校验的 `docker save | ssh docker load`）；后台镜像构建/拉取/推送必须设置明确的通知超时（`NotificationTimeoutSeconds`），并在超时后核验实际状态。
   - 交付汇报逐项区分 `PASS / FAIL / BLOCKED / NOT RUN`，并显式说明尚未覆盖的真实环境验证或待拍板事项；遇局部外部阻塞时完成其余可验证部分并精确说明阻塞原因。
 
 ---
