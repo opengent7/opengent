@@ -4,7 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { SandboxDriverSettingsForm } from "~/features/platform/components/SandboxDriverSettingsCard";
+import {
+  SandboxDriverSettingsCard,
+  SandboxDriverSettingsForm,
+} from "~/features/platform/components/SandboxDriverSettingsCard";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -67,4 +70,41 @@ it("collapses experimental drivers by default when they are all hidden", async (
   );
   expect(screen.getByRole("switch", { name: "Daytona" })).not.toBeChecked();
   expect(screen.getByRole("switch", { name: "Vercel Sandbox" })).not.toBeChecked();
+});
+
+it("keeps experimental drivers expanded after saving when disabling the last one", async () => {
+  let currentHidden: components["schemas"]["SandboxDriverSettings"]["hidden_drivers"] = [];
+  vi.spyOn(api.platform, "getSandboxDriverSettings").mockImplementation(async () => ({
+    hidden_drivers: currentHidden,
+    registered_drivers: ["e2b", "daytona", "vercel"],
+  }));
+  const update = vi
+    .spyOn(api.platform, "updateSandboxDriverSettings")
+    .mockImplementation(async ({ body }) => {
+      currentHidden = [...body.hidden_drivers];
+      return {
+        hidden_drivers: currentHidden,
+        registered_drivers: ["e2b", "daytona", "vercel"],
+      };
+    });
+  const user = userEvent.setup();
+  renderWithQueryClient(<SandboxDriverSettingsCard />);
+
+  const vercel = await screen.findByRole("switch", { name: "Vercel Sandbox" });
+  const daytona = screen.getByRole("switch", { name: "Daytona" });
+  expect(vercel).toBeChecked();
+  expect(daytona).toBeChecked();
+
+  await user.click(vercel);
+  await user.click(daytona);
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith({ body: { hidden_drivers: ["vercel", "daytona"] } }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled(),
+  );
+  expect(screen.getByRole("switch", { name: "Vercel Sandbox" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "Daytona" })).not.toBeChecked();
 });

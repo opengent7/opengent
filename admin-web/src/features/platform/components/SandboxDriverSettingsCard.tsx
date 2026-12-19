@@ -51,9 +51,7 @@ export function SandboxDriverSettingsCard() {
       description={t("sandboxDrivers.description")}
       query={query}
     >
-      {(settings) => (
-        <SandboxDriverSettingsForm key={JSON.stringify(settings)} settings={settings} />
-      )}
+      {(settings) => <SandboxDriverSettingsForm settings={settings} />}
     </QuerySettingsCard>
   );
 }
@@ -62,7 +60,13 @@ type SandboxDriverSettingsFormProps = { settings: Settings };
 
 export function SandboxDriverSettingsForm({ settings }: SandboxDriverSettingsFormProps) {
   const { t } = useTranslation(["platform", "machines", "settings"]);
+  const serverHiddenKey = [...settings.hidden_drivers].sort().join(",");
+  const [prevServerHiddenKey, setPrevServerHiddenKey] = useState(serverHiddenKey);
   const [hidden, setHidden] = useState<HiddenDriver[]>(settings.hidden_drivers);
+  if (serverHiddenKey !== prevServerHiddenKey) {
+    setPrevServerHiddenKey(serverHiddenKey);
+    setHidden(settings.hidden_drivers);
+  }
   const registered = (settings.registered_drivers ?? []).filter(isKnown);
   const verified = registered.filter((d) => !UNVERIFIED_DRIVERS.has(d));
   const experimental = registered.filter((d) => UNVERIFIED_DRIVERS.has(d));
@@ -110,6 +114,7 @@ export function SandboxDriverSettingsForm({ settings }: SandboxDriverSettingsFor
             title={t("platform:sandboxDrivers.experimentalTitle")}
             description={t("platform:sandboxDrivers.experimentalDescription")}
             defaultOpen={anyExperimentalEnabled}
+            forceOpen={anyExperimentalEnabled}
             testId="experimental-sandbox-drivers"
           >
             <FieldGroup>{experimental.map(renderDriver)}</FieldGroup>
