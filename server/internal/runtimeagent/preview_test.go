@@ -2,6 +2,7 @@ package runtimeagent
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"io"
 	"net"
 	"strconv"
@@ -74,11 +75,27 @@ func TestForwardPreview(t *testing.T) {
 	if _, out := preview(h.nodeCert(t), devPort); out != "" {
 		t.Fatalf("node certificates must not open previews: %q", out)
 	}
-	for _, addr := range []string{h.fwd, h.ctl} {
+	for _, addr := range []string{h.fwd, h.ctl, DefaultConnectAddr} {
 		port := addrPort(addr)
 		if _, out := preview(pc, port); out != "" {
 			t.Fatalf("reserved port %d must not be previewed: %q", port, out)
 		}
+	}
+	mdlLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = mdlLn.Close() }()
+	mdlPort := addrPort(mdlLn.Addr().String())
+	leaf, err := x509.ParseCertificate(pc.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (&Agent{cfg: Config{ModelAddr: "127.0.0.1:0"}, mdl: mdlLn}).previewTarget(tls.ConnectionState{
+		ServerName:     PreviewServerName(mdlPort),
+		VerifiedChains: [][]*x509.Certificate{{leaf}},
+	}); err == nil {
+		t.Fatalf("actual model proxy listener port %d must be rejected", mdlPort)
 	}
 	c, err := tls.Dial("tcp", h.fwd, clientTLS(pc))
 	if err != nil {

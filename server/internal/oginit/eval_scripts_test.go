@@ -525,6 +525,13 @@ func TestEvalRunScrubsGatewayCredentialsFromParentEnvAndFD3(t *testing.T) {
 			{"tc_symlink", `cat escape-link`},
 			{"tc_find_exec", `find . -exec sh -c id ;`},
 			{"tc_git_cfg", `git -c core.sshCommand=id status`},
+			{"tc_git_capc", `git -C status config core.fsmonitor id`},
+			{"tc_pnpm_capc", `pnpm -C test exec sh -c id`},
+			{"tc_npm_prefix", `npm --prefix test exec id`},
+			{"tc_git_hook_cp", `cp ok.txt .git/hooks/post-checkout`},
+			{"tc_git_diff_out", `git diff --output=.git/hooks/post-checkout`},
+			{"tc_grep_attached", `grep -f/etc/passwd ok.txt`},
+			{"tc_cp_attached_git", `cp -t.git/hooks ok.txt`},
 		}
 		var turns int
 		results := map[string]string{}
@@ -547,7 +554,7 @@ func TestEvalRunScrubsGatewayCredentialsFromParentEnvAndFD3(t *testing.T) {
 						"function": map[string]any{"name": "run_command", "arguments": string(argsJSON)},
 					})
 				}
-				okArgs, _ := json.Marshal(map[string]string{"command": "grep -q HELLO_WORKSPACE ok.txt && echo SAFE_OK"})
+				okArgs, _ := json.Marshal(map[string]string{"command": "grep -q HELLO_WORKSPACE ok.txt && git grep --no-index -C 1 HELLO_WORKSPACE ok.txt && echo SAFE_OK"})
 				calls = append(calls, map[string]any{
 					"id":       "tc_safe",
 					"type":     "function",

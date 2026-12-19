@@ -245,23 +245,56 @@ func ValidateEnv(env map[string]string) error {
 	return nil
 }
 
-const T3SettingsFile = t3StateDir + "/settings.json"
+const (
+	T3SettingsFile = t3StateDir + "/settings.json"
+	PiModelsFile   = ".pi/agent/models.json"
+)
 
 func ValidModelSettingsFiles(files []File) error {
 	if err := ValidateFiles(files); err != nil {
 		return err
 	}
-	if len(files) != 1 || path.Clean(files[0].Path) != T3SettingsFile || !files[0].MergeJSON {
-		return errors.New("sync_models accepts exactly one merged T3 settings file")
+	if len(files) == 0 || len(files) > 2 {
+		return errors.New("sync_models accepts one merged T3 settings file and an optional Pi models file")
 	}
-	var patch map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(files[0].Content), &patch); err != nil || patch == nil {
-		return errors.New("sync_models settings patch is not a JSON object")
-	}
-	for key := range patch {
-		if key != "providerInstances" {
-			return fmt.Errorf("sync_models cannot change the T3 setting %q", key)
+	var seenSettings, seenPi bool
+	for _, f := range files {
+		clean := path.Clean(f.Path)
+		switch clean {
+		case T3SettingsFile:
+			if seenSettings || !f.MergeJSON || f.Delete {
+				return errors.New("sync_models requires a single merged T3 settings file")
+			}
+			seenSettings = true
+			var patch map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(f.Content), &patch); err != nil || patch == nil {
+				return errors.New("sync_models settings patch is not a JSON object")
+			}
+			for key := range patch {
+				if key != "providerInstances" {
+					return fmt.Errorf("sync_models cannot change the T3 setting %q", key)
+				}
+			}
+		case PiModelsFile:
+			if seenPi || f.MergeJSON || f.Delete {
+				return errors.New("sync_models accepts at most one non-merged Pi models file")
+			}
+			seenPi = true
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(f.Content), &doc); err != nil || doc == nil {
+				return errors.New("sync_models Pi models file is not a JSON object")
+			}
+			for key := range doc {
+				if key != "providers" {
+					return fmt.Errorf("sync_models cannot change the Pi models key %q", key)
+				}
+			}
+		default:
+			return fmt.Errorf("sync_models cannot modify %q", f.Path)
 		}
+	}
+	if !seenSettings {
+		return errors.New("sync_models requires a merged T3 settings file")
 	}
 	return nil
 }

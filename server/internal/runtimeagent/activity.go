@@ -381,6 +381,9 @@ func (r *activityReader) readerToken(ctx context.Context, renew bool) (string, e
 	if r.token != "" && !renew {
 		return r.token, nil
 	}
+	if r.init == nil {
+		return "", errors.New("issue reader session: init client is not configured")
+	}
 	resp, err := r.init.Do(ctx, oginit.Request{Op: oginit.OpIssueReaderSession})
 	if err != nil {
 		return "", fmt.Errorf("issue reader session: %w", err)
@@ -529,6 +532,9 @@ func markSupervisedSubtree(allProcs map[int]procInfo, children map[int][]int) ma
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		for _, child := range children[cur] {
+			if childInfo, ok := allProcs[child]; ok && (childInfo.ttyNr != 0 || interactiveShells[childInfo.comm]) {
+				continue
+			}
 			if !marked[child] {
 				marked[child] = true
 				stack = append(stack, child)

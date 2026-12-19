@@ -684,7 +684,14 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		st.RestoreProtocol = RestoreProtocolStagedV1
 		st.RunOpID = s.drain.RunOpID()
 		st.ManagedPolicy = s.managedPolicyAvailable()
-		return Response{OK: true, Status: &st}
+		var ide *IDEStatus
+		if sr, ok := s.IDE.(IDEStatusReader); ok {
+			cur := sr.Status()
+			if cur.Running && cur.Port > 0 {
+				ide = &cur
+			}
+		}
+		return Response{OK: true, Status: &st, IDE: ide}
 	}
 	return fail(errors.New("unknown operation"))
 }
@@ -702,6 +709,8 @@ func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []st
 		return nil, nil
 	}
 	s.Runtime.Stop()
+	s.drain.ResetForRun("")
+	s.setCapabilityBaseline(nil)
 	removed, err := s.Agent.ScrubSubscriptions(ctx, false, allowDrivers)
 	removed = SanitizeScrubbedSubscriptionPaths(removed)
 	if len(removed) > 0 {

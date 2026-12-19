@@ -403,7 +403,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		}
 		doc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
 			EnabledDrivers: policyDrivers,
-			HasACPAgents:   len(out.ACPAgents) > 0,
+			HasACPAgents:   len(out.ACPAgents) > 0 || req.EntryModelEnv,
 			DriverEnv:      managedDriverEnv,
 		})
 		raw, err := domain.MarshalManagedPolicy(doc)

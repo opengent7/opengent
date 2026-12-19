@@ -41,6 +41,10 @@ type IDE interface {
 	Start(ctx context.Context, env map[string]string, opts IDEOptions) (IDEStatus, error)
 }
 
+type IDEStatusReader interface {
+	Status() IDEStatus
+}
+
 const (
 	IDEMarketplaceDefault  = "default"
 	IDEMarketplaceDisabled = "disabled"
@@ -120,6 +124,18 @@ func (c *CodeServer) port() int {
 		return IDEPort
 	}
 	return c.Port
+}
+
+func (c *CodeServer) Status() IDEStatus {
+	c.mu.Lock()
+	active := c.active
+	c.mu.Unlock()
+	running := active
+	if c.Proc != nil {
+		procRunning, _ := c.Proc.State()
+		running = procRunning
+	}
+	return IDEStatus{Running: running, Port: c.port()}
 }
 
 func (c *CodeServer) idleTimeout() time.Duration {

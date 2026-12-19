@@ -12,14 +12,26 @@ case ",${OPENGENT_PERSONAL_LOGIN_DRIVERS:-}," in
   *,codex,*) personal_login_allowed=1 ;;
 esac
 if [ "$personal_login_allowed" != 1 ]; then
+  skip_next=0
   for arg in "$@"; do
-    case "$arg" in -*) continue ;; esac
-    if [ "$arg" = login ]; then
-      echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
-      echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
-      exit 1
+    if [ "$skip_next" = 1 ]; then
+      skip_next=0
+      continue
     fi
-    break
+    case "$arg" in
+      --)
+        break
+        ;;
+      -c | --config | --enable | --disable | --remote | --remote-auth-token-env | --env | -i | --image | -m | --model | --local-provider | -p | --profile | -s | --sandbox | -C | --cd | --add-dir | -a | --ask-for-approval)
+        skip_next=1
+        continue
+        ;;
+      login)
+        echo "OpenGent: personal subscription sign-in is disabled in this workspace; models are provided by the platform." >&2
+        echo "OpenGent：此工作区不允许登录个人订阅，模型由平台提供。" >&2
+        exit 1
+        ;;
+    esac
   done
 fi
 if [ ! -x "$real" ]; then

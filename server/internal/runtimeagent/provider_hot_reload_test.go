@@ -100,6 +100,7 @@ type hotReloadInit struct {
 	capSyncs         int
 	failNextModels   error
 	onFailNextModels func()
+	staleNextSyncCap bool
 	lastPlan         capsync.Plan
 }
 
@@ -141,10 +142,12 @@ func (h *hotReloadInit) Do(ctx context.Context, req oginit.Request) (*oginit.Res
 		h.mu.Lock()
 		h.reqs = append(h.reqs, req)
 		h.capSyncs++
+		stale := h.staleNextSyncCap
+		h.staleNextSyncCap = false
 		h.lastPlan = capsync.Plan{}
 		_ = json.Unmarshal(req.Capabilities, &h.lastPlan)
 		h.mu.Unlock()
-		return &oginit.Response{OK: true}, nil
+		return &oginit.Response{OK: true, Stale: stale}, nil
 	default:
 		return h.fakeInit.Do(ctx, req)
 	}

@@ -54,7 +54,11 @@ func (a *Agent) previewTarget(cs tls.ConnectionState) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("invalid preview server name %q", cs.ServerName)
 	}
-	for _, reserved := range []string{a.cfg.RuntimeAddr, a.cfg.ForwardAddr, a.cfg.ControlAddr, a.cfg.ModelAddr} {
+	reservedAddrs := []string{a.cfg.RuntimeAddr, a.cfg.ForwardAddr, a.cfg.ControlAddr, a.cfg.ModelAddr, a.cfg.AgentProxy, DefaultConnectAddr}
+	if a.mdl != nil {
+		reservedAddrs = append(reservedAddrs, a.mdl.Addr().String())
+	}
+	for _, reserved := range reservedAddrs {
 		if reserved != "" && addrPort(reserved) == port {
 			return "", fmt.Errorf("port %d is reserved", port)
 		}
