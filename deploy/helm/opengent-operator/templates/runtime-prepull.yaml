@@ -1,0 +1,86 @@
+{{- $prepull := .Values.runtimePrepull | default dict }}
+{{- if $prepull.enabled }}
+{{- $images := $prepull.images | default list }}
+{{- if eq (len $images) 0 }}
+{{- fail "runtimePrepull.images must contain at least one digest-pinned Runtime image when runtimePrepull.enabled=true" }}
+{{- end }}
+{{- range $idx, $img := $images }}
+{{- if not (and (kindIs "string" $img) (regexMatch "^.+@sha256:[0-9a-f]{64}$" $img)) }}
+{{- fail (printf "runtimePrepull.images[%d] must be pinned by sha256 digest (...@sha256:<64 hex chars>)" $idx) }}
+{{- end }}
+{{- end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: opengent-runtime-prepull
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opengent-operator.labels" . | nindent 4 }}
+spec:
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opengent-runtime-prepull
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opengent-runtime-prepull
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $prepull.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $prepull.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $prepull.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if gt (len $images) 1 }}
+      initContainers:
+        {{- range $idx, $img := $images }}
+        {{- if gt $idx 0 }}
+        - name: prepull-{{ $idx }}
+          image: {{ $img | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -c, "true"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml $prepull.resources | nindent 12 }}
+        {{- end }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: hold
+          image: {{ index $images 0 | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/sh, -c, "trap : TERM INT; sleep infinity & wait"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml $prepull.resources | nindent 12 }}
+{{- end }}
