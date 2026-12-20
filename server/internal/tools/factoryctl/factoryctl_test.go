@@ -10063,6 +10063,11 @@ func TestValidateResultReviewContract(t *testing.T) {
 			wantErr: "requires configured reviewer model",
 		},
 		{
+			name:    "single review substituted with colliding major version gpt-63-astra",
+			body:    `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"gpt-63-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[x1](t3-thread://v2/env/x1)"}],"findings":[]}`,
+			wantErr: "requires configured reviewer model",
+		},
+		{
 			name:    "single review substituted with unknown model",
 			body:    `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"unknown-model-v1","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[u1](t3-thread://v2/env/u1)"}],"findings":[]}`,
 			wantErr: "requires configured reviewer model",
@@ -10139,6 +10144,21 @@ func TestValidateResultReviewContract(t *testing.T) {
 			name:    "duplicate reviewer threadLink mixing angle-bracketed Markdown URI and plain URI",
 			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"gemini-4-neon","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[Fix [v2]](<t3-thread://v2/env/s1> \"review ](copy)\")"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"t3-thread://v2/env/s1"}],"findings":[]}`,
 			wantErr: "duplicate reviewer threadLink",
+		},
+		{
+			name:    "duplicate reviewer threadLink mixing standalone angle-bracket autolink and plain URI",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"gemini-4-neon","reviewedRevision":"e2906517","verdict":"approved","threadLink":"<t3-thread://v2/env/s1>"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"t3-thread://v2/env/s1"}],"findings":[]}`,
+			wantErr: "duplicate reviewer threadLink",
+		},
+		{
+			name:    "duplicate reviewer threadLink mixing standalone angle-bracket autolink and Markdown link",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"gemini-4-neon","reviewedRevision":"e2906517","verdict":"approved","threadLink":"<t3-thread://v2/env/s1>"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[GPT](t3-thread://v2/env/s1)"}],"findings":[]}`,
+			wantErr: "duplicate reviewer threadLink",
+		},
+		{
+			name:    "blank standalone angle-bracket reviewer threadLink",
+			body:    `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"<   >"}],"findings":[]}`,
+			wantErr: "threadLink must not be blank",
 		},
 		{
 			name:    "blank target inside Markdown reviewer threadLink",

@@ -1058,7 +1058,7 @@ func validateReviewResultSemantics(loaded *LoadedFactory, obj any) error {
 			if serr != nil {
 				return fmt.Errorf("stage-result: reviewers[%d].model %q %w", i, rawModel, serr)
 			}
-			canon = canonicalizeStrippedModel(stripped)
+			canon = canonicalizeExplicitModel(stripped)
 		} else {
 			canon = legacyCanonicalModelIdentity(rawModel)
 		}
@@ -1100,7 +1100,7 @@ func validateReviewResultSemantics(loaded *LoadedFactory, obj any) error {
 		expectedStripped, serr := stripModelQualifiers(expectedRaw)
 		expectedCanon := ""
 		if serr == nil {
-			expectedCanon = canonicalizeStrippedModel(expectedStripped)
+			expectedCanon = canonicalizeExplicitModel(expectedStripped)
 		}
 		if expectedCanon == "" {
 			return errors.New(`stage-result: reviewMode "single" requires a configured reviewer worker model in .factory/workers/reviewer/worker.md`)
@@ -1217,6 +1217,10 @@ func stripModelQualifiers(raw string) (string, error) {
 	return s, nil
 }
 
+func canonicalizeExplicitModel(stripped string) string {
+	return strings.Join(modelIdentityTokens(stripped), "-")
+}
+
 func canonicalizeStrippedModel(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -1277,6 +1281,13 @@ func canonicalThreadLinkIdentity(raw string) string {
 	if s == "" {
 		return ""
 	}
+	if strings.HasPrefix(s, "<") && strings.IndexByte(s, '>') == len(s)-1 {
+		inner := strings.TrimSpace(s[1 : len(s)-1])
+		if inner == "" || strings.ContainsAny(inner, "<>") {
+			return ""
+		}
+		return inner
+	}
 	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, ")") {
 		depth := 0
 		escaped := false
@@ -1308,7 +1319,11 @@ func canonicalThreadLinkIdentity(raw string) string {
 			}
 			if strings.HasPrefix(target, "<") {
 				if end := strings.IndexByte(target, '>'); end > 0 {
-					return strings.TrimSpace(target[1:end])
+					inner := strings.TrimSpace(target[1:end])
+					if inner == "" || strings.ContainsAny(inner, "<>") {
+						return ""
+					}
+					return inner
 				}
 				return ""
 			}
