@@ -386,6 +386,10 @@ PY
     [ -z "$TOKEN_FILE" ] || reg_cmd+=(--token-file "$TOKEN_FILE")
     "${reg_cmd[@]}" >&2
   fi
+  if [ "$TARGET" = "full" ]; then
+    echo "reminder: update K8s runtimePrepull DaemonSet with the new digest (keep explicit image.tag=v... matching existing operator/egress):" >&2
+    echo "  helm upgrade opengent-operator deploy/helm/opengent-operator -n opengent-system --reuse-values --set runtimePrepull.enabled=true --set 'runtimePrepull.images={$pushed_ref}'" >&2
+  fi
   echo "$pushed_ref"
 else
   echo "built $PLATFORMS without pushing (add PUSH=1 to publish the index)"
