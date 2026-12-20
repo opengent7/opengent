@@ -1281,7 +1281,10 @@ func canonicalThreadLinkIdentity(raw string) string {
 	if s == "" {
 		return ""
 	}
-	if strings.HasPrefix(s, "<") && strings.IndexByte(s, '>') == len(s)-1 {
+	if strings.HasPrefix(s, "<") || strings.HasSuffix(s, ">") {
+		if !strings.HasPrefix(s, "<") || strings.IndexByte(s, '>') != len(s)-1 {
+			return ""
+		}
 		inner := strings.TrimSpace(s[1 : len(s)-1])
 		if inner == "" || strings.ContainsAny(inner, "<>") {
 			return ""
@@ -1318,14 +1321,16 @@ func canonicalThreadLinkIdentity(raw string) string {
 				return ""
 			}
 			if strings.HasPrefix(target, "<") {
-				if end := strings.IndexByte(target, '>'); end > 0 {
-					inner := strings.TrimSpace(target[1:end])
-					if inner == "" || strings.ContainsAny(inner, "<>") {
-						return ""
-					}
-					return inner
+				end := strings.IndexByte(target, '>')
+				if end <= 0 {
+					return ""
 				}
-				return ""
+				inner := strings.TrimSpace(target[1:end])
+				rest := strings.TrimSpace(target[end+1:])
+				if inner == "" || strings.ContainsAny(inner, "<>") || strings.ContainsAny(rest, "<>") {
+					return ""
+				}
+				return inner
 			}
 			if fields := strings.Fields(target); len(fields) > 0 {
 				target = fields[0]
