@@ -546,13 +546,20 @@ if [ ! -x "$VP_BIN" ]; then
   echo "t3code-fast-check: missing '$VP_BIN' (run pnpm install inside t3code first)" >&2
   exit "$EXIT_BLOCKED"
 fi
+EFFECT_TSGO_CLI="$T3_DIR/node_modules/@effect/tsgo/dist/effect-tsgo.cjs"
 
 NODE_VER=$(node -v)
 echo "t3code-fast-check: node=$NODE_VER fmt=${#FMT_FILES[@]} lint=${#LINT_FILES[@]} tests=${#TEST_FILES[@]}"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   if [ "${#FMT_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp fmt --check ${FMT_FILES[*]}"; fi
-  if [ "${#LINT_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp lint ${LINT_FILES[*]}"; fi
+  if [ "${#LINT_FILES[@]}" -gt 0 ]; then
+    if [ -f "$EFFECT_TSGO_CLI" ]; then
+      echo "  [dry-run] effect-tsgo vp lint --no-error-on-unmatched-pattern ${LINT_FILES[*]}"
+    else
+      echo "  [dry-run] vp lint ${LINT_FILES[*]}"
+    fi
+  fi
   if [ "${#TEST_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${TEST_FILES[*]}"; fi
   exit "$EXIT_PASS"
 fi
@@ -562,8 +569,12 @@ if [ "${#FMT_FILES[@]}" -gt 0 ]; then
   "$VP_BIN" fmt --check "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
 fi
 if [ "${#LINT_FILES[@]}" -gt 0 ]; then
-  "$VP_BIN" lint "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
+  if [ -f "$EFFECT_TSGO_CLI" ]; then
+    env -u NODE_PATH node "$EFFECT_TSGO_CLI" vp lint --no-error-on-unmatched-pattern "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
+  else
+    "$VP_BIN" lint "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
+  fi
 fi
 if [ "${#TEST_FILES[@]}" -gt 0 ]; then
-  "$VP_BIN" test run "${TEST_FILES[@]}" || exit "$EXIT_FAIL"
+  env -u OPENGENT_REMOTE "$VP_BIN" test run "${TEST_FILES[@]}" || exit "$EXIT_FAIL"
 fi

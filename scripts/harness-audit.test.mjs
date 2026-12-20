@@ -653,6 +653,7 @@ exec "${process.execPath}" "$@"
 
     mkdirSync(join(t3Dir, "node_modules/.bin"), { recursive: true });
     const vpLog = join(work, "vp.log");
+    const vpTestEnvLog = join(work, "vp-test-env.log");
     const vpExitFile = join(work, "vp.exit");
     writeFileSync(vpExitFile, "0\n");
     writeFileSync(
@@ -663,6 +664,13 @@ for a in "$@"; do
   printf ' [%s]' "$a" >> "${vpLog}"
 done
 printf '\\n' >> "${vpLog}"
+if [ "\${1:-}" = "test" ]; then
+  if [ "\${OPENGENT_REMOTE+set}" = "set" ]; then
+    printf 'set:%s\\n' "$OPENGENT_REMOTE" >> "${vpTestEnvLog}"
+  else
+    printf 'unset\\n' >> "${vpTestEnvLog}"
+  fi
+fi
 exit "$(tr -d '\\n' < "${vpExitFile}")"
 `,
       { mode: 0o755 },
@@ -726,6 +734,60 @@ exit "$(tr -d '\\n' < "${vpExitFile}")"
     const vpExit2Res = mixedCheck.runner(outerRepo, { env: envNode22WithMise24 });
     assert.equal(vpExit2Res.status, "FAIL", "vp failure exiting 2 must map to FAIL, not BLOCKED");
     writeFileSync(vpExitFile, "0\n");
+
+    // When @effect/tsgo is installed, lint dispatches through effect-tsgo.cjs with NODE_PATH unset,
+    // dry-run reports effect-tsgo without invoking tools, non-zero exit (2) maps to FAIL stopping tests,
+    // and tests run with OPENGENT_REMOTE unset.
+    mkdirSync(join(t3Dir, "node_modules/@effect/tsgo/dist"), { recursive: true });
+    const tsgoLog = join(work, "tsgo.log");
+    const tsgoExitFile = join(work, "tsgo.exit");
+    writeFileSync(tsgoExitFile, "0\n");
+    writeFileSync(
+      join(t3Dir, "node_modules/@effect/tsgo/dist/effect-tsgo.cjs"),
+      `const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(tsgoLog)}, JSON.stringify({ nodePath: process.env.NODE_PATH ?? null, argv: process.argv.slice(2) }) + "\\n");
+process.exit(Number(fs.readFileSync(${JSON.stringify(tsgoExitFile)}, "utf8").trim()));
+`,
+    );
+    writeFileSync(
+      join(node24Bin, "node"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "-p" ]; then echo "24"; exit 0; fi
+if [ "\${1:-}" = "-v" ]; then echo "v24.19.0"; exit 0; fi
+exec ${JSON.stringify(process.execPath)} "$@"
+`,
+      { mode: 0o755 },
+    );
+    const tsgoEnv = { ...envNode22WithMise24, NODE_PATH: "/stale/main-checkout", OPENGENT_REMOTE: "1" };
+    writeFileSync(vpLog, "");
+    writeFileSync(vpTestEnvLog, "");
+    writeFileSync(tsgoLog, "");
+    const tsgoDryRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--dry-run", "--", "--config=custom.ts"], {
+      cwd: outerRepo,
+      env: tsgoEnv,
+      encoding: "utf8",
+    });
+    assert.equal(tsgoDryRun.status, 0, `dry-run with effect-tsgo must exit 0: ${tsgoDryRun.stderr}`);
+    assert.match(tsgoDryRun.stdout, /\[dry-run\] effect-tsgo vp lint --no-error-on-unmatched-pattern \.\/--config=custom\.ts/);
+    assert.equal(readFileSyncSafe(tsgoLog), "", "dry-run must not invoke effect-tsgo.cjs");
+    assert.equal(readFileSyncSafe(vpLog), "", "dry-run must not invoke vp");
+
+    const tsgoRes = explicitDashCheck.runner(outerRepo, { env: tsgoEnv });
+    assert.equal(tsgoRes.status, "PASS", `expected PASS with effect-tsgo lint wrapper: ${tsgoRes.reason}`);
+    const tsgoEntry = JSON.parse(readFileSyncSafe(tsgoLog).trim());
+    assert.equal(tsgoEntry.nodePath, null, "NODE_PATH must be cleared for effect-tsgo lint");
+    assert.deepEqual(tsgoEntry.argv, ["vp", "lint", "--no-error-on-unmatched-pattern", "./--config=custom.ts"]);
+    const tsgoVpLog = readFileSyncSafe(vpLog);
+    assert.equal(tsgoVpLog.includes("vp [lint]"), false, "plain vp lint must not run when effect-tsgo is present");
+    assert.match(tsgoVpLog, /^vp \[test\] \[run\] \[\.\/--config=custom\.test\.ts\]$/m, "colocated test must execute");
+    assert.equal(readFileSyncSafe(vpTestEnvLog).trim(), "unset", "OPENGENT_REMOTE must be unset during vp test run");
+
+    writeFileSync(vpLog, "");
+    writeFileSync(tsgoExitFile, "2\n");
+    const tsgoExit2Res = explicitDashCheck.runner(outerRepo, { env: tsgoEnv });
+    assert.equal(tsgoExit2Res.status, "FAIL", "effect-tsgo lint exiting 2 must map to FAIL, not BLOCKED");
+    assert.equal(readFileSyncSafe(vpLog).includes("vp [test]"), false, "test step must not run after effect-tsgo lint fails");
+    rmSync(join(t3Dir, "node_modules/@effect"), { recursive: true, force: true });
 
     // > 50 changed files must return exit 3 -> NOT RUN, never false PASS.
     for (let i = 0; i < 51; i++) {
