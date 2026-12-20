@@ -206,6 +206,22 @@ export const SURFACE_ROUTES = Object.freeze([
     redLine: "Fast inner-loop / i18n parity",
   },
   {
+    id: "t3code-submodule",
+    match: (p) => p === "t3code" || p.startsWith("t3code/"),
+    surface: "T3 Code Submodule (Local-First + OPENGENT_REMOTE Coexistence)",
+    verdict: "Submodule Fast Inner-Loop + Cross-Repo Contract (L2/L3)",
+    invariants: [
+      "保持本地模式零平台耦合（平台特性严格受 OPENGENT_REMOTE 门控），保留上游 MIT 许可证声明",
+      "内循环与评审修订轮统一使用 ./scripts/t3code-fast-check.sh --fix [--browser]（勿在独立盲审收敛前反复空跑全量 pnpm check 或双模式生产构建）",
+    ],
+    commands: [
+      "./scripts/t3code-fast-check.sh --fix",
+      "./scripts/t3code-fast-check.sh --browser",
+      "cd server && go test -short ./internal/gateway -run '^TestDesktopOriginAndHeadersCORSContract$'",
+    ],
+    redLine: "OPENGENT_REMOTE gating / Exact release sequence / Review-before-heavy-suite",
+  },
+  {
     id: "docs-harness-ci",
     match: (p) =>
       p.startsWith("docs/") ||
@@ -2106,7 +2122,67 @@ export function computePreCloseoutSuites(changedFiles) {
     });
   }
 
+  const t3Changed = changedFiles.some((f) => isT3codePath(f));
+  if (t3Changed) {
+    suites.push({
+      id: "pre-closeout-t3code-changed",
+      command: "cd t3code && ./node_modules/.bin/vp run check:changed --compact",
+      reason:
+        "t3code changed; iterate with './scripts/t3code-fast-check.sh --fix [--browser]' across inner-loop & review rounds, then run full 'vp run check:changed' once after review converges",
+    });
+  }
+
   return suites;
+}
+
+export function computeReviewSequencingHint(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return null;
+  const triggers = [];
+  if (changedFiles.some((f) => isT3codePath(f))) {
+    triggers.push("t3code");
+  }
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, "server/internal/auth") ||
+        hasPathUnder(f, "server/internal/authz") ||
+        hasPathUnder(f, "server/internal/secret") ||
+        hasPathUnder(f, "server/internal/gateway") ||
+        hasPathUnder(f, "server/internal/modelgateway") ||
+        hasPathUnder(f, "server/internal/egress") ||
+        hasPathUnder(f, "server/internal/lifecycle") ||
+        hasPathUnder(f, "server/internal/oginit") ||
+        hasPathUnder(f, "server/internal/provider") ||
+        hasPathUnder(f, "server/internal/snapshot"),
+    )
+  ) {
+    triggers.push("security-isolation");
+  }
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, ".factory") ||
+        hasPathUnder(f, "server/internal/tools/factoryctl") ||
+        hasPathUnder(f, ".agents/skills") ||
+        hasPathUnder(f, "scripts") ||
+        f === "AGENTS.md" ||
+        f === "Makefile",
+    )
+  ) {
+    triggers.push("workflow-harness");
+  }
+  if (triggers.length === 0) return null;
+
+  return {
+    triggered: true,
+    triggers,
+    gateOrder: "inner-loop -> boundary-matrix-self-audit -> blind-review-convergence (<=2 rounds) -> heavy-closeout-once",
+    guidance: [
+      "Inner-loop & review-fix rounds: run fast diff-scoped checks only ('make harness-preflight BASE=origin/main', './scripts/t3code-fast-check.sh --fix [--browser]', targeted 'go test -race ./internal/<pkg>').",
+      "Whole-class boundary matrix before review/re-review: enumerate all input/key shapes, trust-domain/lifecycle transitions, and nil/malformed cases in one table test instead of reactive single-counterexample patches.",
+      "Gate 10m+ heavy closeout suites ('make test-race', full 'make lint && make test', monorepo 'pnpm run check', dual Web builds) strictly AFTER blind review returns approved—never launch them in parallel with an unapproved review turn.",
+    ],
+  };
 }
 
 export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env = process.env } = {}) {
@@ -2384,6 +2460,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
       });
   const publishImpact = computePublishImpact(repoRoot, changed.files, { env });
   const preCloseoutSuites = computePreCloseoutSuites(changed.files);
+  const reviewSequencing = computeReviewSequencingHint(changed.files);
   const exitCode = computeExitCode(checks);
   return {
     mode: "preflight",
@@ -2401,6 +2478,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
     changedFiles: changed.files,
     publishImpact,
     preCloseoutSuites,
+    reviewSequencing,
     checks,
   };
 }
@@ -2691,6 +2769,13 @@ function printMarkdown(report) {
       }
       console.log("");
     }
+    if (report.reviewSequencing && report.reviewSequencing.triggered) {
+      console.log(`Review & closeout sequencing (${report.reviewSequencing.triggers.join(", ")} -> \`${report.reviewSequencing.gateOrder}\`):`);
+      for (const item of report.reviewSequencing.guidance) {
+        console.log(`- ${item}`);
+      }
+      console.log("");
+    }
     if (report.checks.length === 0) {
       console.log("No affected preflight checks.\n");
       return;
@@ -2753,6 +2838,13 @@ function printMarkdown(report) {
       console.log("Pre-closeout E2E / Integration suites (run BEFORE final `make lint && make test` or review):");
       for (const s of report.preCloseoutSuites) {
         console.log(`- \`${s.command}\` — ${s.reason}`);
+      }
+      console.log("");
+    }
+    if (report.reviewSequencing && report.reviewSequencing.triggered) {
+      console.log(`Review & closeout sequencing (${report.reviewSequencing.triggers.join(", ")} -> \`${report.reviewSequencing.gateOrder}\`):`);
+      for (const item of report.reviewSequencing.guidance) {
+        console.log(`- ${item}`);
       }
       console.log("");
     }
@@ -2824,10 +2916,23 @@ function main() {
     } else {
       const routing = classifyChangedFiles(changed.files);
       const publishImpact = computePublishImpact(opts.root, changed.files);
+      const preCloseoutSuites = computePreCloseoutSuites(changed.files);
+      const reviewSequencing = computeReviewSequencingHint(changed.files);
       const migrationCheck = opts.base ? checkGitMigrationImmutability(opts.root, opts.base) : null;
       exitCode = migrationCheck && migrationCheck.status === "FAIL" ? EXIT_FAIL : migrationCheck && migrationCheck.status === "BLOCKED" ? EXIT_BLOCKED : EXIT_PASS;
       const status = exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL";
-      report = { mode: "changed", status, exitCode, base: opts.base, changedFiles: changed.files, publishImpact, routing, migrationCheck };
+      report = {
+        mode: "changed",
+        status,
+        exitCode,
+        base: opts.base,
+        changedFiles: changed.files,
+        publishImpact,
+        preCloseoutSuites,
+        reviewSequencing,
+        routing,
+        migrationCheck,
+      };
     }
   } else if (opts.mode === "int") {
     const r = runIntProfile(opts.root, opts.profile, { dryRun: opts.dryRun });

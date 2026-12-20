@@ -8,10 +8,13 @@
 #
 # 用法：
 #   scripts/t3code-fast-check.sh [选项] [t3code-relative-file...]
-#     --t3-dir DIR      t3code 目录路径（默认 <repo>/t3code）
-#     --base REF        t3code 内对比基线提交/引用（合并已提交 + 暂存 + 工作区 + 未跟踪改动）
-#     --max-files N     快速单次检查文件数上限（默认 50；超出返回退出码 3 NOT_RUN）
-#     --dry-run         当存在待检源文件时校验 Node/vp 工具链并输出待执行命令，不实际运行 vp
+#     --t3-dir DIR           t3code 目录路径（默认 <repo>/t3code）
+#     --base REF             t3code 内对比基线提交/引用（合并已提交 + 暂存 + 工作区 + 未跟踪改动）
+#     --max-files N          快速单次检查文件数上限（默认 50；超出返回退出码 3 NOT_RUN）
+#     --fix, --format        先用已校准 Node/vp 原地格式化变更文件（vp fmt --write），再跑 lint 与单测
+#     --browser              将变更及同目录 *.browser.test.ts(x) 一并纳入单次 vp test run（默认仅跑无头单测）
+#     --no-react-compiler    跳过 apps/{web,mobile}/src 变更文件的单文件 React Compiler 快速检查
+#     --dry-run              当存在待检源文件时校验 Node/vp 工具链并输出待执行命令，不实际运行 vp
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES
 
@@ -50,6 +53,9 @@ T3_DIR="$ROOT/t3code"
 BASE_REF=""
 MAX_FILES=50
 DRY_RUN=0
+FIX_MODE=0
+INCLUDE_BROWSER_TESTS=0
+RUN_REACT_COMPILER=1
 EXPLICIT_FILES=()
 
 while [ $# -gt 0 ]; do
@@ -75,12 +81,24 @@ while [ $# -gt 0 ]; do
       MAX_FILES=$2
       shift 2
       ;;
+    --fix|--format)
+      FIX_MODE=1
+      shift
+      ;;
+    --browser|--with-browser-tests)
+      INCLUDE_BROWSER_TESTS=1
+      shift
+      ;;
+    --no-react-compiler)
+      RUN_REACT_COMPILER=0
+      shift
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
       ;;
     -h|--help)
-      sed -n '2,15p' "$0"
+      sed -n '2,18p' "$0"
       exit "$EXIT_PASS"
       ;;
     --)
@@ -396,6 +414,9 @@ fi
 FMT_FILES=()
 LINT_FILES=()
 TEST_FILES=()
+BROWSER_SKIPPED_FILES=()
+WEB_COMPILER_FILES=()
+MOBILE_COMPILER_FILES=()
 
 add_unique() {
   local kind=$1 val=$2 safe_rel existing
@@ -420,7 +441,35 @@ add_unique() {
       done
       TEST_FILES+=("$safe_rel")
       ;;
+    browser_skipped)
+      for existing in ${BROWSER_SKIPPED_FILES[@]+"${BROWSER_SKIPPED_FILES[@]}"}; do
+        if [ "$existing" = "$val" ]; then return 0; fi
+      done
+      BROWSER_SKIPPED_FILES+=("$val")
+      ;;
+    web_compiler)
+      for existing in ${WEB_COMPILER_FILES[@]+"${WEB_COMPILER_FILES[@]}"}; do
+        if [ "$existing" = "$val" ]; then return 0; fi
+      done
+      WEB_COMPILER_FILES+=("$val")
+      ;;
+    mobile_compiler)
+      for existing in ${MOBILE_COMPILER_FILES[@]+"${MOBILE_COMPILER_FILES[@]}"}; do
+        if [ "$existing" = "$val" ]; then return 0; fi
+      done
+      MOBILE_COMPILER_FILES+=("$val")
+      ;;
   esac
+}
+
+has_test_file() {
+  local needle=$1 existing
+  for existing in ${TEST_FILES[@]+"${TEST_FILES[@]}"}; do
+    if [ "$existing" = "$needle" ]; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 RESOLVED_PHYS_PATH=""
@@ -493,6 +542,65 @@ verify_physical_containment_in_t3() {
   esac
 }
 
+discover_colocated_tests_for() {
+  local src_rel=$1 rel_dir="" rel_base="" base_stem="" search_dir="" prefix="" cand_abs="" cand_base="" cand_rel=""
+  case "$src_rel" in
+    */*)
+      rel_dir=${src_rel%/*}
+      rel_base=${src_rel##*/}
+      search_dir="$T3_DIR/$rel_dir"
+      ;;
+    *)
+      rel_dir=""
+      rel_base=$src_rel
+      search_dir="$T3_DIR"
+      ;;
+  esac
+  case "$rel_base" in
+    *.d.ts) base_stem=${rel_base%.d.ts} ;;
+    *)      base_stem=${rel_base%.*} ;;
+  esac
+  [ -n "$base_stem" ] || return 0
+  [ -d "$search_dir" ] || return 0
+  prefix="${base_stem}."
+  for cand_abs in \
+    "$search_dir"/*.test.ts \
+    "$search_dir"/.[!.]*.test.ts \
+    "$search_dir"/..?*.test.ts \
+    "$search_dir"/*.test.tsx \
+    "$search_dir"/.[!.]*.test.tsx \
+    "$search_dir"/..?*.test.tsx; do
+    if [ ! -e "$cand_abs" ] && [ ! -L "$cand_abs" ]; then
+      continue
+    fi
+    cand_base=${cand_abs##*/}
+    if [ "${cand_base#"$prefix"}" = "$cand_base" ]; then
+      continue
+    fi
+    if [ -n "$rel_dir" ]; then
+      cand_rel="$rel_dir/$cand_base"
+    else
+      cand_rel="$cand_base"
+    fi
+    verify_physical_containment_in_t3 "$cand_rel"
+    [ -f "$T3_DIR/$cand_rel" ] || continue
+    case "$cand_base" in
+      *.e2e.ts|*.e2e.tsx)
+        ;;
+      *.browser.test.ts|*.browser.test.tsx)
+        if [ "$INCLUDE_BROWSER_TESTS" -eq 1 ]; then
+          add_unique test "$cand_rel"
+        else
+          add_unique browser_skipped "$cand_rel"
+        fi
+        ;;
+      *.test.ts|*.test.tsx)
+        add_unique test "$cand_rel"
+        ;;
+    esac
+  done
+}
+
 for rel in "${CHANGED_RAW[@]}"; do
   case "$rel" in
     node_modules/*|*/node_modules/*|dist/*|*/dist/*|dist-electron/*|*/dist-electron/*|.repos/*|.vite-plus/*|*/.vite-plus/*|packages/opengent-sdk/lib/*|*/routeTree.gen.ts|routeTree.gen.ts)
@@ -515,23 +623,39 @@ for rel in "${CHANGED_RAW[@]}"; do
   esac
 
   case "$rel" in
-    *.browser.test.ts|*.browser.test.tsx|*.e2e.ts|*.e2e.tsx)
+    *.e2e.ts|*.e2e.tsx)
+      ;;
+    *.browser.test.ts|*.browser.test.tsx)
+      if [ "$INCLUDE_BROWSER_TESTS" -eq 1 ]; then
+        add_unique test "$rel"
+      else
+        add_unique browser_skipped "$rel"
+      fi
       ;;
     *.test.ts|*.test.tsx)
       add_unique test "$rel"
       ;;
-    *.ts|*.tsx)
-      stem=${rel%.*}
-      for cand in "${stem}.test.ts" "${stem}.test.tsx"; do
-        if [ -f "$T3_DIR/$cand" ] || [ -L "$T3_DIR/$cand" ]; then
-          verify_physical_containment_in_t3 "$cand"
-          if [ -f "$T3_DIR/$cand" ]; then
-            add_unique test "$cand"
-          fi
-        fi
-      done
+    *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs)
+      discover_colocated_tests_for "$rel"
       ;;
   esac
+
+  if [ "$RUN_REACT_COMPILER" -eq 1 ]; then
+    case "$rel" in
+      apps/web/src/*.ts|apps/web/src/*.tsx)
+        case "$rel" in
+          *.test.ts|*.test.tsx|*.browser.ts|*.browser.tsx|*.e2e.ts|*.e2e.tsx|*.gen.ts) ;;
+          *) add_unique web_compiler "$rel" ;;
+        esac
+        ;;
+      apps/mobile/src/*.ts|apps/mobile/src/*.tsx)
+        case "$rel" in
+          *.test.ts|*.test.tsx|*.e2e.ts|*.e2e.tsx|*.d.ts) ;;
+          *) add_unique mobile_compiler "${rel#apps/mobile/}" ;;
+        esac
+        ;;
+    esac
+  fi
 done
 
 if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ]; then
@@ -539,7 +663,52 @@ if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_F
   exit "$EXIT_NOT_RUN"
 fi
 
+COMPILER_SUITES=()
+COMPILER_TARGETS=()
+COMPILER_INCLUDE_MOBILE_ALWAYS=0
+COMPILER_REGEX=""
+
+if [ "$RUN_REACT_COMPILER" -eq 1 ]; then
+  if [ "${#WEB_COMPILER_FILES[@]}" -gt 0 ] && ! has_test_file "./apps/web/src/reactCompilerCoverage.test.ts"; then
+    if [ -e "$T3_DIR/apps/web/src/reactCompilerCoverage.test.ts" ] || [ -L "$T3_DIR/apps/web/src/reactCompilerCoverage.test.ts" ]; then
+      verify_physical_containment_in_t3 "apps/web/src/reactCompilerCoverage.test.ts"
+      if [ -f "$T3_DIR/apps/web/src/reactCompilerCoverage.test.ts" ]; then
+        COMPILER_SUITES+=("./apps/web/src/reactCompilerCoverage.test.ts")
+        for cf in "${WEB_COMPILER_FILES[@]}"; do
+          COMPILER_TARGETS+=("$cf")
+        done
+      fi
+    fi
+  fi
+  if [ "${#MOBILE_COMPILER_FILES[@]}" -gt 0 ] && ! has_test_file "./apps/mobile/src/reactCompilerCoverage.test.ts"; then
+    if [ -e "$T3_DIR/apps/mobile/src/reactCompilerCoverage.test.ts" ] || [ -L "$T3_DIR/apps/mobile/src/reactCompilerCoverage.test.ts" ]; then
+      verify_physical_containment_in_t3 "apps/mobile/src/reactCompilerCoverage.test.ts"
+      if [ -f "$T3_DIR/apps/mobile/src/reactCompilerCoverage.test.ts" ]; then
+        COMPILER_SUITES+=("./apps/mobile/src/reactCompilerCoverage.test.ts")
+        COMPILER_INCLUDE_MOBILE_ALWAYS=1
+        for cf in "${MOBILE_COMPILER_FILES[@]}"; do
+          COMPILER_TARGETS+=("$cf")
+        done
+      fi
+    fi
+  fi
+fi
+
 ensure_modern_node || exit $?
+
+if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
+  if ! COMPILER_REGEX=$(node -e '
+    const includeAlways = process.argv[1] === "1";
+    const files = process.argv.slice(2);
+    const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
+    const parts = files.map((f) => `compiles ${esc(f)}$`);
+    if (includeAlways) parts.push("^(?!.*compiles )");
+    process.stdout.write(parts.join("|"));
+  ' "$COMPILER_INCLUDE_MOBILE_ALWAYS" "${COMPILER_TARGETS[@]}"); then
+    echo "t3code-fast-check: failed to construct React Compiler test filter" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+fi
 
 VP_BIN="$T3_DIR/node_modules/.bin/vp"
 if [ ! -x "$VP_BIN" ]; then
@@ -549,10 +718,22 @@ fi
 EFFECT_TSGO_CLI="$T3_DIR/node_modules/@effect/tsgo/dist/effect-tsgo.cjs"
 
 NODE_VER=$(node -v)
-echo "t3code-fast-check: node=$NODE_VER fmt=${#FMT_FILES[@]} lint=${#LINT_FILES[@]} tests=${#TEST_FILES[@]}"
+EXTRA_META=""
+if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
+  EXTRA_META="${EXTRA_META} react_compiler=${#COMPILER_TARGETS[@]}"
+fi
+if [ "${#BROWSER_SKIPPED_FILES[@]}" -gt 0 ]; then
+  EXTRA_META="${EXTRA_META} browser_skipped=${#BROWSER_SKIPPED_FILES[@]}"
+fi
+echo "t3code-fast-check: node=$NODE_VER fmt=${#FMT_FILES[@]} lint=${#LINT_FILES[@]} tests=${#TEST_FILES[@]}${EXTRA_META}"
+
+FMT_ACTION="--check"
+if [ "$FIX_MODE" -eq 1 ]; then
+  FMT_ACTION="--write"
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  if [ "${#FMT_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp fmt --check ${FMT_FILES[*]}"; fi
+  if [ "${#FMT_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp fmt $FMT_ACTION ${FMT_FILES[*]}"; fi
   if [ "${#LINT_FILES[@]}" -gt 0 ]; then
     if [ -f "$EFFECT_TSGO_CLI" ]; then
       echo "  [dry-run] effect-tsgo vp lint --no-error-on-unmatched-pattern ${LINT_FILES[*]}"
@@ -561,12 +742,20 @@ if [ "$DRY_RUN" -eq 1 ]; then
     fi
   fi
   if [ "${#TEST_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${TEST_FILES[*]}"; fi
+  if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${COMPILER_SUITES[*]} -t $COMPILER_REGEX"; fi
   exit "$EXIT_PASS"
 fi
 
 cd "$T3_DIR"
 if [ "${#FMT_FILES[@]}" -gt 0 ]; then
-  "$VP_BIN" fmt --check "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
+  if [ "$FIX_MODE" -eq 1 ]; then
+    "$VP_BIN" fmt --write "${FMT_FILES[@]}" || exit "$EXIT_FAIL"
+  else
+    if ! "$VP_BIN" fmt --check "${FMT_FILES[@]}"; then
+      echo "t3code-fast-check: formatting drift detected; run './scripts/t3code-fast-check.sh --fix' (or 'make t3-fast-fix') to format with calibrated Node/vp" >&2
+      exit "$EXIT_FAIL"
+    fi
+  fi
 fi
 if [ "${#LINT_FILES[@]}" -gt 0 ]; then
   if [ -f "$EFFECT_TSGO_CLI" ]; then
@@ -577,4 +766,7 @@ if [ "${#LINT_FILES[@]}" -gt 0 ]; then
 fi
 if [ "${#TEST_FILES[@]}" -gt 0 ]; then
   env -u OPENGENT_REMOTE "$VP_BIN" test run "${TEST_FILES[@]}" || exit "$EXIT_FAIL"
+fi
+if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
+  env -u OPENGENT_REMOTE "$VP_BIN" test run "${COMPILER_SUITES[@]}" -t "$COMPILER_REGEX" || exit "$EXIT_FAIL"
 fi
