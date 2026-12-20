@@ -33,6 +33,14 @@ func TestBuildManagedPolicyDocumentGatewayAndACP(t *testing.T) {
 	if doc.SchemaVersion != 1 || doc.Organization != DefaultManagedPolicyOrganization {
 		t.Fatalf("unexpected header: %+v", doc)
 	}
+	baseDir, ok := doc.Settings["addProjectBaseDirectory"]
+	if !ok || !baseDir.Locked || baseDir.Value != "/workspace" {
+		t.Fatalf("unexpected addProjectBaseDirectory setting: %+v", doc.Settings)
+	}
+	ghq, ok := doc.Settings["ghqCloneLayout"]
+	if !ok || !ghq.Locked || ghq.Value != false {
+		t.Fatalf("unexpected ghqCloneLayout setting: %+v", doc.Settings)
+	}
 	if doc.Limits == nil || doc.Limits.Connect == nil || *doc.Limits.Connect ||
 		doc.Limits.Telemetry == nil || *doc.Limits.Telemetry ||
 		doc.Limits.Updates == nil || doc.Limits.Updates.Mode != "off" {
@@ -109,6 +117,7 @@ func TestValidateManagedPolicyJSONRejections(t *testing.T) {
 		{"unknown limit key", `{"schemaVersion":1,"organization":"OpenGent","limits":{"bogus":1}}`},
 		{"wrong schemaVersion", `{"schemaVersion":2,"organization":"OpenGent"}`},
 		{"blank organization", `{"schemaVersion":1,"organization":"   "}`},
+		{"blank settings key", `{"schemaVersion":1,"organization":"OpenGent","settings":{"   ":{"value":"/workspace","locked":true}}}`},
 		{"empty allowedDrivers", `{"schemaVersion":1,"organization":"OpenGent","limits":{"providers":{"allowedDrivers":[]}}}`},
 		{"unknown allowedDriver", `{"schemaVersion":1,"organization":"OpenGent","limits":{"providers":{"allowedDrivers":["nonexistent"]}}}`},
 		{"acpRegistry binaryPath", `{"schemaVersion":1,"organization":"OpenGent","limits":{"providers":{"instances":{"acpRegistry":{"locked":true,"binaryPath":"/opt/opengent/bin/qwen"}}}}}`},
@@ -137,7 +146,7 @@ func TestValidateManagedPolicyJSONRejections(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k := range m {
-		if k != "schemaVersion" && k != "organization" && k != "limits" {
+		if k != "schemaVersion" && k != "organization" && k != "settings" && k != "limits" {
 			t.Fatalf("unexpected top-level key %q in %s", k, b)
 		}
 	}
