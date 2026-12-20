@@ -490,9 +490,35 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   const srvDeployDoc = findDoc(platformReuseDocs, "Deployment", "opengent-server");
   assert.ok(srvDeployDoc, "missing opengent-server Deployment");
   assert.match(srvDeployDoc, /name:\s+OPENGENT_AUTH__SSO_FLOW_V2\n\s+value:\s+"false"/);
+  assert.match(srvDeployDoc, /name:\s+OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS\n\s+value:\s+"true"/);
+  const gwDeployDoc = findDoc(platformReuseDocs, "Deployment", "opengent-gateway");
+  assert.ok(gwDeployDoc, "missing opengent-gateway Deployment");
+  assert.match(gwDeployDoc, /name:\s+OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS\n\s+value:\s+"true"/);
   const siloStsDoc = findDoc(platformReuseDocs, "StatefulSet", "opengent-silo");
   assert.ok(siloStsDoc, "missing opengent-silo StatefulSet");
   assert.match(siloStsDoc, /^\s{10}resources:\n\s{12}\{\}$/m, "objectstore.silo.resources=null must render {} on Silo container");
+
+  // Explicit opt-out of private-range blocking must preserve boolean false on both Server and Gateway.
+  const platformPrivateOptOut = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent",
+      join(root, "deploy/helm/opengent"),
+      "--set",
+      "targets.blockPrivateTargets=false",
+      "--set",
+      "modelGateway.blockPrivateUpstreams=false",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  const optOutDocs = splitDocs(platformPrivateOptOut);
+  const optOutSrv = findDoc(optOutDocs, "Deployment", "opengent-server");
+  const optOutGw = findDoc(optOutDocs, "Deployment", "opengent-gateway");
+  assert.ok(optOutSrv, "missing opengent-server Deployment for private opt-out");
+  assert.ok(optOutGw, "missing opengent-gateway Deployment for private opt-out");
+  assert.match(optOutSrv, /name:\s+OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS\n\s+value:\s+"false"/);
+  assert.match(optOutGw, /name:\s+OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS\n\s+value:\s+"false"/);
 
   // Nullifying whole modelGateway and gateway.relay maps must render typed defaults and never "<nil>".
   const platformNullSections = execFileSync(
@@ -549,6 +575,9 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
     ["--set-string", "auth.ssoFlowV2=false", /auth\.ssoFlowV2 must be a boolean/],
     ["--set", "modelGateway=false", /modelGateway must be a map or null/],
     ["--set-string", "modelGateway.enabled=false", /modelGateway\.enabled must be a boolean/],
+    ["--set-string", "modelGateway.blockPrivateUpstreams=false", /modelGateway\.blockPrivateUpstreams must be a boolean/],
+    ["--set", "targets=false", /targets must be a map or null/],
+    ["--set-string", "targets.blockPrivateTargets=false", /targets\.blockPrivateTargets must be a boolean/],
   ]) {
     assert.throws(
       () =>

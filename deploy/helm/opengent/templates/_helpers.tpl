@@ -174,6 +174,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "modelGateway.enabled must be a boolean (true or false)" }}
 {{- end }}
 {{- end }}
+{{- $blockPrivateUpstreams := true }}
+{{- if hasKey $mg "blockPrivateUpstreams" }}
+{{- if kindIs "bool" $mg.blockPrivateUpstreams }}
+{{- $blockPrivateUpstreams = $mg.blockPrivateUpstreams }}
+{{- else if not (kindIs "invalid" $mg.blockPrivateUpstreams) }}
+{{- fail "modelGateway.blockPrivateUpstreams must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
 {{- if and $mgEnabled (not .root.Values.tunnel.credentialPublicAddr) }}
 {{- fail "modelGateway.enabled requires tunnel.credentialPublicAddr (the model gateway is served on the credential listener, port 8446)" }}
 {{- end }}
@@ -243,7 +251,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ . | quote }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS
-  value: {{ ($mg.blockPrivateUpstreams | default false) | toString | quote }}
+  value: {{ $blockPrivateUpstreams | toString | quote }}
 {{- with $mg.allowedPrivateUpstreams }}
 - name: OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS
   value: {{ join "," . | quote }}

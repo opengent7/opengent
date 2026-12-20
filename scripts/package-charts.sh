@@ -64,13 +64,19 @@ for chart in opengent opengent-operator; do
     if ! grep -A1 'name: OPENGENT_AUTH__SSO_FLOW_V2' <<<"$srv_v2" | grep -q 'value: "true"'; then
       echo "server auth.ssoFlowV2=true must render OPENGENT_AUTH__SSO_FLOW_V2=true" >&2; exit 1
     fi
-    # 兼容旧版 --reuse-values 升级（新增嵌套键为 nil 时不得崩溃，且保持默认 PDB 渲染）。
+    # 兼容旧版 --reuse-values 升级（新增嵌套键为 nil 时不得崩溃，且保持默认 PDB 与私网拦截渲染）。
     platform_reuse=$(helm template t "$root/deploy/helm/$chart" \
       --set server.replicas=2 --set gateway.replicas=2 --set redis.bundled.enabled=true \
       --set server.pdb=null --set gateway.pdb=null --set gateway.plugins=null \
-      --set auth=null --set targets=null --set runtime=null)
+      --set auth=null --set targets=null --set modelGateway.blockPrivateUpstreams=null --set runtime=null)
     if [ "$(grep -c '^kind: PodDisruptionBudget$' <<<"$platform_reuse")" -ne 2 ]; then
       echo "opengent chart must render server & gateway PDBs when server.pdb/gateway.pdb are nil (--reuse-values)" >&2; exit 1
+    fi
+    if ! grep -A1 'name: OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS' <<<"$platform_reuse" | grep -q 'value: "true"'; then
+      echo "opengent chart must default OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS=true when targets is nil (--reuse-values)" >&2; exit 1
+    fi
+    if ! grep -A1 'name: OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS' <<<"$platform_reuse" | grep -q 'value: "true"'; then
+      echo "opengent chart must default OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS=true when modelGateway.blockPrivateUpstreams is nil (--reuse-values)" >&2; exit 1
     fi
   elif [ "$chart" = opengent-operator ]; then
     # 兼容旧版 --reuse-values 升级（v0.1.15 无 pdb/metricsService/admissionPolicies/security 键）。
