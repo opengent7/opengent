@@ -54,33 +54,69 @@ spec:
               value: "1"
             - name: OPENGENT_OPERATOR_SCHEDULE_TIMEOUT
               value: {{ .Values.scheduleTimeout | default "10m" | quote }}
-            {{- if and .Values.security .Values.security.l1UserNamespaces }}
+            {{- $security := dict }}
+            {{- if kindIs "map" .Values.security }}
+            {{- $security = .Values.security }}
+            {{- else if not (kindIs "invalid" .Values.security) }}
+            {{- fail "security must be a map or null" }}
+            {{- end }}
+            {{- $l1UserNamespaces := false }}
+            {{- if hasKey $security "l1UserNamespaces" }}
+            {{- if kindIs "bool" $security.l1UserNamespaces }}
+            {{- $l1UserNamespaces = $security.l1UserNamespaces }}
+            {{- else if not (kindIs "invalid" $security.l1UserNamespaces) }}
+            {{- fail "security.l1UserNamespaces must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
+            {{- if $l1UserNamespaces }}
             - name: OPENGENT_OPERATOR_L1_USER_NAMESPACES
               value: "1"
             {{- end }}
             # 构建 Pod 的受信步骤（prepare / publish）复用 Operator 镜像。
             - name: OPENGENT_OPERATOR_IMAGE
               value: {{ include "opengent-operator.image" . | quote }}
+            {{- $builds := dict }}
+            {{- if kindIs "map" .Values.builds }}
+            {{- $builds = .Values.builds }}
+            {{- else if not (kindIs "invalid" .Values.builds) }}
+            {{- fail "builds must be a map or null" }}
+            {{- end }}
+            {{- $buildsEnabled := false }}
+            {{- if hasKey $builds "enabled" }}
+            {{- if kindIs "bool" $builds.enabled }}
+            {{- $buildsEnabled = $builds.enabled }}
+            {{- else if not (kindIs "invalid" $builds.enabled) }}
+            {{- fail "builds.enabled must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
+            {{- $buildsJavaDB := false }}
+            {{- if hasKey $builds "javaDB" }}
+            {{- if kindIs "bool" $builds.javaDB }}
+            {{- $buildsJavaDB = $builds.javaDB }}
+            {{- else if not (kindIs "invalid" $builds.javaDB) }}
+            {{- fail "builds.javaDB must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
             # 关闭时 Operator 不监视 ImageBuild，派发来的构建以 PREPARE_FAILED 结束。
             - name: OPENGENT_OPERATOR_BUILDS_ENABLED
-              value: {{ ternary "1" "0" (.Values.builds.enabled | default false) | quote }}
-            {{- with .Values.builds.buildkitImage }}
+              value: {{ ternary "1" "0" $buildsEnabled | quote }}
+            {{- with $builds.buildkitImage }}
             - name: OPENGENT_OPERATOR_BUILDKIT_IMAGE
               value: {{ . | quote }}
             {{- end }}
-            {{- with .Values.builds.trivyImage }}
+            {{- with $builds.trivyImage }}
             - name: OPENGENT_OPERATOR_TRIVY_IMAGE
               value: {{ . | quote }}
             {{- end }}
-            {{- if .Values.builds.javaDB }}
+            {{- if $buildsJavaDB }}
             - name: OPENGENT_OPERATOR_BUILD_JAVA_DB
               value: "1"
             {{- end }}
-            {{- with .Values.builds.baseCacheClaim }}
+            {{- with $builds.baseCacheClaim }}
             - name: OPENGENT_OPERATOR_BUILD_BASE_CACHE_CLAIM
               value: {{ . | quote }}
             {{- end }}
-            {{- with .Values.builds.trivyCacheClaim }}
+            {{- with $builds.trivyCacheClaim }}
             - name: OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM
               value: {{ . | quote }}
             {{- end }}

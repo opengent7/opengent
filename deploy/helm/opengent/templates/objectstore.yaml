@@ -97,7 +97,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           resources:
-            {{- toYaml .Values.objectstore.silo.resources | nindent 12 }}
+            {{- toYaml (.Values.objectstore.silo.resources | default dict) | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /data

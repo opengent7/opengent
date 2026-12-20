@@ -247,6 +247,351 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
   }
 });
 
+test("Helm charts remain nil-safe under --reuse-values upgrades from older releases", (t) => {
+  try {
+    execFileSync("helm", ["version", "--short"], { stdio: "ignore" });
+  } catch {
+    t.skip("helm binary not available");
+    return;
+  }
+
+  const splitDocs = (rendered) =>
+    rendered
+      .split(/^---$/m)
+      .map((doc) => doc.trim())
+      .filter(Boolean);
+  const findDoc = (docs, kind, name) =>
+    docs.find((doc) => new RegExp(`^kind:\\s+${kind}$`, "m").test(doc) && new RegExp(`^  name:\\s+${name}$`, "m").test(doc));
+
+  // 1. opengent-operator: simulate --reuse-values from v0.1.7 / v0.1.15 where newly added sections are absent (nil).
+  const opReuse = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent-operator",
+      join(root, "deploy/helm/opengent-operator"),
+      "--namespace",
+      "opengent-system",
+      "--set",
+      "image.digest=null",
+      "--set",
+      "egress.digest=null",
+      "--set",
+      "egress.priorityClassName=null",
+      "--set",
+      "scheduleTimeout=null",
+      "--set",
+      "security=null",
+      "--set",
+      "admissionPolicies=null",
+      "--set",
+      "pdb=null",
+      "--set",
+      "metricsService=null",
+      "--set",
+      "builds=null",
+      "--set",
+      "registration=null",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.ok(!opReuse.includes("<nil>"), "opengent-operator --reuse-values render must not emit <nil>");
+  const opReuseDocs = splitDocs(opReuse);
+  const opPdbDoc = findDoc(opReuseDocs, "PodDisruptionBudget", "opengent-operator");
+  assert.ok(opPdbDoc, "pdb=null must still render default operator PodDisruptionBudget");
+  assert.match(opPdbDoc, /^\s+minAvailable:\s+1$/m);
+  const opMetricsSvcDoc = findDoc(opReuseDocs, "Service", "opengent-operator-metrics");
+  assert.ok(opMetricsSvcDoc, "metricsService=null must still render default opengent-operator-metrics Service");
+  assert.match(opMetricsSvcDoc, /^\s+port:\s+8080$/m);
+  const opDeployDoc = findDoc(opReuseDocs, "Deployment", "opengent-operator");
+  assert.ok(opDeployDoc, "missing opengent-operator Deployment");
+  assert.match(opDeployDoc, /name:\s+OPENGENT_OPERATOR_BUILDS_ENABLED\n\s+value:\s+"0"/);
+  assert.ok(!opDeployDoc.includes("OPENGENT_OPERATOR_L1_USER_NAMESPACES"), "security=null must not enable L1 user namespaces");
+  assert.ok(!opReuseDocs.some((d) => /^kind:\s+ValidatingAdmissionPolicy$/m.test(d)), "admissionPolicies=null must not render policies");
+
+  // Explicit opt-out and egress=null must suppress their respective resources without crashing.
+  const opDisabled = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent-operator",
+      join(root, "deploy/helm/opengent-operator"),
+      "--namespace",
+      "opengent-system",
+      "--set",
+      "pdb.enabled=false",
+      "--set",
+      "metricsService.enabled=false",
+      "--set",
+      "egress=null",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  const opDisabledDocs = splitDocs(opDisabled);
+  assert.ok(!findDoc(opDisabledDocs, "PodDisruptionBudget", "opengent-operator"), "pdb.enabled=false must suppress operator PDB");
+  assert.ok(!findDoc(opDisabledDocs, "Service", "opengent-operator-metrics"), "metricsService.enabled=false must suppress metrics Service");
+  assert.ok(!findDoc(opDisabledDocs, "DaemonSet", "opengent-egress"), "egress=null must suppress opengent-egress DaemonSet");
+  assert.ok(!findDoc(opDisabledDocs, "Service", "opengent-egress"), "egress=null must suppress opengent-egress Service");
+
+  // Admission policies must include opengent-builds when builds.enabled=true and exclude it when builds=null.
+  const opPoliciesWithBuilds = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent-operator",
+      join(root, "deploy/helm/opengent-operator"),
+      "--namespace",
+      "opengent-system",
+      "--set",
+      "admissionPolicies.enabled=true",
+      "--set",
+      "builds.enabled=true",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  const scopePolicyWithBuilds = findDoc(splitDocs(opPoliciesWithBuilds), "ValidatingAdmissionPolicy", "opengent-operator-scope");
+  assert.ok(scopePolicyWithBuilds, "missing opengent-operator-scope ValidatingAdmissionPolicy");
+  assert.match(scopePolicyWithBuilds, /'opengent-builds'/);
+
+  const opPoliciesNoBuilds = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent-operator",
+      join(root, "deploy/helm/opengent-operator"),
+      "--namespace",
+      "opengent-system",
+      "--set",
+      "admissionPolicies.enabled=true",
+      "--set",
+      "builds=null",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  const scopePolicyNoBuilds = findDoc(splitDocs(opPoliciesNoBuilds), "ValidatingAdmissionPolicy", "opengent-operator-scope");
+  assert.ok(scopePolicyNoBuilds, "missing opengent-operator-scope ValidatingAdmissionPolicy with builds=null");
+  assert.ok(!scopePolicyNoBuilds.includes("'opengent-builds'"), "builds=null must not allow opengent-builds namespace");
+
+  for (const [flag, value, pattern] of [
+    ["--set", "pdb=false", /pdb must be a map or null/],
+    ["--set-string", "pdb.enabled=false", /pdb\.enabled must be a boolean/],
+    ["--set", "metricsService=false", /metricsService must be a map or null/],
+    ["--set-string", "metricsService.enabled=false", /metricsService\.enabled must be a boolean/],
+    ["--set", "admissionPolicies=false", /admissionPolicies must be a map or null/],
+    ["--set-string", "admissionPolicies.enabled=false", /admissionPolicies\.enabled must be a boolean/],
+    ["--set", "security=false", /security must be a map or null/],
+    ["--set-string", "security.l1UserNamespaces=false", /security\.l1UserNamespaces must be a boolean/],
+    ["--set", "egress=false", /egress must be a map or null/],
+    ["--set-string", "egress.enabled=false", /egress\.enabled must be a boolean/],
+    ["--set", "builds=false", /builds must be a map or null/],
+    ["--set-string", "builds.enabled=false", /builds\.enabled must be a boolean/],
+    ["--set-string", "builds.javaDB=false", /builds\.javaDB must be a boolean/],
+  ]) {
+    assert.throws(
+      () =>
+        execFileSync(
+          "helm",
+          [
+            "template",
+            "opengent-operator",
+            join(root, "deploy/helm/opengent-operator"),
+            "--namespace",
+            "opengent-system",
+            flag,
+            value,
+          ],
+          { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        ),
+      pattern,
+      `expected ${flag} ${value} to fail validation`,
+    );
+  }
+
+  // 2. opengent platform chart: simulate --reuse-values from v0.1.7 / v0.1.15.
+  const platformReuse = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent",
+      join(root, "deploy/helm/opengent"),
+      "--set",
+      "server.replicas=2",
+      "--set",
+      "gateway.replicas=2",
+      "--set",
+      "redis.bundled.enabled=true",
+      "--set",
+      "objectstore.silo.enabled=true",
+      "--set",
+      "secrets.legacyAADWrite=null",
+      "--set",
+      "auth=null",
+      "--set",
+      "database.requiredMigrationVersion=null",
+      "--set",
+      "server.terminationGracePeriodSeconds=null",
+      "--set",
+      "server.preStopSleepSeconds=null",
+      "--set",
+      "server.affinity=null",
+      "--set",
+      "server.topologySpreadConstraints=null",
+      "--set",
+      "server.pdb=null",
+      "--set",
+      "gateway.terminationGracePeriodSeconds=null",
+      "--set",
+      "gateway.preStopSleepSeconds=null",
+      "--set",
+      "gateway.affinity=null",
+      "--set",
+      "gateway.topologySpreadConstraints=null",
+      "--set",
+      "gateway.pdb=null",
+      "--set",
+      "gateway.trustedProxies=null",
+      "--set",
+      "gateway.pluginsEnabled=null",
+      "--set",
+      "gateway.plugins=null",
+      "--set",
+      "tunnel.k8sOperatorImage=null",
+      "--set",
+      "tunnel.k8sEgressImage=null",
+      "--set",
+      "modelGateway.pluginDigestMismatch=null",
+      "--set",
+      "modelGateway.pluginSandboxMode=null",
+      "--set",
+      "modelGateway.blockPrivateUpstreams=null",
+      "--set",
+      "modelGateway.allowedPrivateUpstreams=null",
+      "--set",
+      "targets=null",
+      "--set",
+      "imageBuild.allowTenantBuilders=null",
+      "--set",
+      "imageBuild.requireSandboxedBuilders=null",
+      "--set",
+      "runtime=null",
+      "--set",
+      "objectstore.existingSecret=null",
+      "--set",
+      "objectstore.silo.resources=null",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.ok(!platformReuse.includes("<nil>"), "opengent --reuse-values render must not emit <nil>");
+  const platformReuseDocs = splitDocs(platformReuse);
+  const srvPdbDoc = findDoc(platformReuseDocs, "PodDisruptionBudget", "opengent-server");
+  const gwPdbDoc = findDoc(platformReuseDocs, "PodDisruptionBudget", "opengent-gateway");
+  assert.ok(srvPdbDoc && /^\s+minAvailable:\s+1$/m.test(srvPdbDoc), "server.pdb=null must render server PDB with minAvailable=1");
+  assert.ok(gwPdbDoc && /^\s+minAvailable:\s+1$/m.test(gwPdbDoc), "gateway.pdb=null must render gateway PDB with minAvailable=1");
+  const srvDeployDoc = findDoc(platformReuseDocs, "Deployment", "opengent-server");
+  assert.ok(srvDeployDoc, "missing opengent-server Deployment");
+  assert.match(srvDeployDoc, /name:\s+OPENGENT_AUTH__SSO_FLOW_V2\n\s+value:\s+"false"/);
+  assert.match(srvDeployDoc, /name:\s+OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS\n\s+value:\s+"true"/);
+  const gwDeployDoc = findDoc(platformReuseDocs, "Deployment", "opengent-gateway");
+  assert.ok(gwDeployDoc, "missing opengent-gateway Deployment");
+  assert.match(gwDeployDoc, /name:\s+OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS\n\s+value:\s+"true"/);
+  const siloStsDoc = findDoc(platformReuseDocs, "StatefulSet", "opengent-silo");
+  assert.ok(siloStsDoc, "missing opengent-silo StatefulSet");
+  assert.match(siloStsDoc, /^\s{10}resources:\n\s{12}\{\}$/m, "objectstore.silo.resources=null must render {} on Silo container");
+
+  // Explicit opt-out of private-range blocking must preserve boolean false on both Server and Gateway.
+  const platformPrivateOptOut = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent",
+      join(root, "deploy/helm/opengent"),
+      "--set",
+      "targets.blockPrivateTargets=false",
+      "--set",
+      "modelGateway.blockPrivateUpstreams=false",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  const optOutDocs = splitDocs(platformPrivateOptOut);
+  const optOutSrv = findDoc(optOutDocs, "Deployment", "opengent-server");
+  const optOutGw = findDoc(optOutDocs, "Deployment", "opengent-gateway");
+  assert.ok(optOutSrv, "missing opengent-server Deployment for private opt-out");
+  assert.ok(optOutGw, "missing opengent-gateway Deployment for private opt-out");
+  assert.match(optOutSrv, /name:\s+OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS\n\s+value:\s+"false"/);
+  assert.match(optOutGw, /name:\s+OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS\n\s+value:\s+"false"/);
+
+  // Nullifying whole modelGateway and gateway.relay maps must render typed defaults and never "<nil>".
+  const platformNullSections = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent",
+      join(root, "deploy/helm/opengent"),
+      "--set",
+      "modelGateway=null",
+      "--set",
+      "gateway.relay=null",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.ok(!platformNullSections.includes("<nil>"), "modelGateway=null / gateway.relay=null must never emit <nil>");
+  const nullSectionDocs = splitDocs(platformNullSections);
+  for (const deployName of ["opengent-server", "opengent-gateway"]) {
+    const dep = findDoc(nullSectionDocs, "Deployment", deployName);
+    assert.ok(dep, `missing ${deployName} Deployment when modelGateway=null`);
+    assert.match(dep, /name:\s+OPENGENT_MODEL_GATEWAY__ENABLED\n\s+value:\s+"false"/);
+    assert.match(dep, /name:\s+OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER\n\s+value:\s+"1h"/);
+  }
+
+  const platformPdbDisabled = execFileSync(
+    "helm",
+    [
+      "template",
+      "opengent",
+      join(root, "deploy/helm/opengent"),
+      "--set",
+      "server.replicas=2",
+      "--set",
+      "gateway.replicas=2",
+      "--set",
+      "redis.bundled.enabled=true",
+      "--set",
+      "server.pdb.enabled=false",
+      "--set",
+      "gateway.pdb.enabled=false",
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  const platformPdbDisabledDocs = splitDocs(platformPdbDisabled);
+  assert.ok(!findDoc(platformPdbDisabledDocs, "PodDisruptionBudget", "opengent-server"), "server.pdb.enabled=false must suppress server PDB");
+  assert.ok(!findDoc(platformPdbDisabledDocs, "PodDisruptionBudget", "opengent-gateway"), "gateway.pdb.enabled=false must suppress gateway PDB");
+
+  for (const [flag, value, pattern] of [
+    ["--set", "server.pdb=false", /server\.pdb must be a map or null/],
+    ["--set-string", "server.pdb.enabled=false", /server\.pdb\.enabled must be a boolean/],
+    ["--set", "gateway.pdb=false", /gateway\.pdb must be a map or null/],
+    ["--set-string", "gateway.pdb.enabled=false", /gateway\.pdb\.enabled must be a boolean/],
+    ["--set", "auth=false", /auth must be a map or null/],
+    ["--set-string", "auth.ssoFlowV2=false", /auth\.ssoFlowV2 must be a boolean/],
+    ["--set", "modelGateway=false", /modelGateway must be a map or null/],
+    ["--set-string", "modelGateway.enabled=false", /modelGateway\.enabled must be a boolean/],
+    ["--set-string", "modelGateway.blockPrivateUpstreams=false", /modelGateway\.blockPrivateUpstreams must be a boolean/],
+    ["--set", "targets=false", /targets must be a map or null/],
+    ["--set-string", "targets.blockPrivateTargets=false", /targets\.blockPrivateTargets must be a boolean/],
+  ]) {
+    assert.throws(
+      () =>
+        execFileSync("helm", ["template", "opengent", join(root, "deploy/helm/opengent"), flag, value], {
+          cwd: root,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      pattern,
+      `expected ${flag} ${value} to fail validation`,
+    );
+  }
+});
+
 test("publish-changed warns on same-commit base and formal-tag alias reuse", () => {
   const res = execFileSync(
     "bash",

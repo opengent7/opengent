@@ -1,5 +1,19 @@
 {{- $fullname := include "opengent.fullname" . }}
-{{- if and .Values.server.pdb.enabled (gt (int .Values.server.replicas) 1) }}
+{{- $serverPdb := dict }}
+{{- if kindIs "map" .Values.server.pdb }}
+{{- $serverPdb = .Values.server.pdb }}
+{{- else if not (kindIs "invalid" .Values.server.pdb) }}
+{{- fail "server.pdb must be a map or null" }}
+{{- end }}
+{{- $serverPdbEnabled := true }}
+{{- if hasKey $serverPdb "enabled" }}
+{{- if kindIs "bool" $serverPdb.enabled }}
+{{- $serverPdbEnabled = $serverPdb.enabled }}
+{{- else if not (kindIs "invalid" $serverPdb.enabled) }}
+{{- fail "server.pdb.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if and $serverPdbEnabled (gt (int .Values.server.replicas) 1) }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -8,13 +22,27 @@ metadata:
     {{- include "opengent.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
 spec:
-  minAvailable: {{ if or (kindIs "invalid" .Values.server.pdb.minAvailable) (eq (toString .Values.server.pdb.minAvailable) "") }}1{{ else }}{{ .Values.server.pdb.minAvailable }}{{ end }}
+  minAvailable: {{ if or (kindIs "invalid" $serverPdb.minAvailable) (eq (toString $serverPdb.minAvailable) "") }}1{{ else }}{{ $serverPdb.minAvailable }}{{ end }}
   selector:
     matchLabels:
       {{- include "opengent.selector" . | nindent 6 }}
       app.kubernetes.io/component: server
 {{- end }}
-{{- if and .Values.gateway.pdb.enabled (gt (int .Values.gateway.replicas) 1) }}
+{{- $gatewayPdb := dict }}
+{{- if kindIs "map" .Values.gateway.pdb }}
+{{- $gatewayPdb = .Values.gateway.pdb }}
+{{- else if not (kindIs "invalid" .Values.gateway.pdb) }}
+{{- fail "gateway.pdb must be a map or null" }}
+{{- end }}
+{{- $gatewayPdbEnabled := true }}
+{{- if hasKey $gatewayPdb "enabled" }}
+{{- if kindIs "bool" $gatewayPdb.enabled }}
+{{- $gatewayPdbEnabled = $gatewayPdb.enabled }}
+{{- else if not (kindIs "invalid" $gatewayPdb.enabled) }}
+{{- fail "gateway.pdb.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if and $gatewayPdbEnabled (gt (int .Values.gateway.replicas) 1) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -24,7 +52,7 @@ metadata:
     {{- include "opengent.labels" . | nindent 4 }}
     app.kubernetes.io/component: gateway
 spec:
-  minAvailable: {{ if or (kindIs "invalid" .Values.gateway.pdb.minAvailable) (eq (toString .Values.gateway.pdb.minAvailable) "") }}1{{ else }}{{ .Values.gateway.pdb.minAvailable }}{{ end }}
+  minAvailable: {{ if or (kindIs "invalid" $gatewayPdb.minAvailable) (eq (toString $gatewayPdb.minAvailable) "") }}1{{ else }}{{ $gatewayPdb.minAvailable }}{{ end }}
   selector:
     matchLabels:
       {{- include "opengent.selector" . | nindent 6 }}

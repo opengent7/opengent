@@ -1,6 +1,34 @@
-{{- if .Values.admissionPolicies.enabled }}
+{{- $ap := dict }}
+{{- if kindIs "map" .Values.admissionPolicies }}
+{{- $ap = .Values.admissionPolicies }}
+{{- else if not (kindIs "invalid" .Values.admissionPolicies) }}
+{{- fail "admissionPolicies must be a map or null" }}
+{{- end }}
+{{- $apEnabled := false }}
+{{- if hasKey $ap "enabled" }}
+{{- if kindIs "bool" $ap.enabled }}
+{{- $apEnabled = $ap.enabled }}
+{{- else if not (kindIs "invalid" $ap.enabled) }}
+{{- fail "admissionPolicies.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if $apEnabled }}
 {{- $allowedSystemNS := list .Release.Namespace }}
-{{- if .Values.builds.enabled }}
+{{- $builds := dict }}
+{{- if kindIs "map" .Values.builds }}
+{{- $builds = .Values.builds }}
+{{- else if not (kindIs "invalid" .Values.builds) }}
+{{- fail "builds must be a map or null" }}
+{{- end }}
+{{- $buildsEnabled := false }}
+{{- if hasKey $builds "enabled" }}
+{{- if kindIs "bool" $builds.enabled }}
+{{- $buildsEnabled = $builds.enabled }}
+{{- else if not (kindIs "invalid" $builds.enabled) }}
+{{- fail "builds.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if $buildsEnabled }}
 {{- $allowedSystemNS = append $allowedSystemNS "opengent-builds" }}
 {{- end }}
 {{- $operatorSA := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "opengent-operator.name" .) }}
@@ -68,7 +96,7 @@ metadata:
 spec:
   policyName: {{ include "opengent-operator.name" . }}-instance-guardrails
   validationActions:
-    {{- toYaml (.Values.admissionPolicies.validationActions | default (list "Deny")) | nindent 4 }}
+    {{- toYaml ($ap.validationActions | default (list "Deny")) | nindent 4 }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -136,5 +164,5 @@ metadata:
 spec:
   policyName: {{ include "opengent-operator.name" . }}-scope
   validationActions:
-    {{- toYaml (.Values.admissionPolicies.validationActions | default (list "Deny")) | nindent 4 }}
+    {{- toYaml ($ap.validationActions | default (list "Deny")) | nindent 4 }}
 {{- end }}

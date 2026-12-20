@@ -30,5 +30,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{- define "opengent-operator.registrationSecret" -}}
-{{- .Values.registration.existingSecret | default "opengent-operator-registration" }}
+{{- $reg := .Values.registration | default dict }}
+{{- $reg.existingSecret | default "opengent-operator-registration" }}
 {{- end }}

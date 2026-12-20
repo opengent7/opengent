@@ -91,8 +91,22 @@ spec:
             {{- end }}
             - name: OPENGENT_LIFECYCLE__WORKERS
               value: {{ .Values.server.lifecycle.workers | quote }}
+            {{- $auth := dict }}
+            {{- if kindIs "map" .Values.auth }}
+            {{- $auth = .Values.auth }}
+            {{- else if not (kindIs "invalid" .Values.auth) }}
+            {{- fail "auth must be a map or null" }}
+            {{- end }}
+            {{- $ssoFlowV2 := false }}
+            {{- if hasKey $auth "ssoFlowV2" }}
+            {{- if kindIs "bool" $auth.ssoFlowV2 }}
+            {{- $ssoFlowV2 = $auth.ssoFlowV2 }}
+            {{- else if not (kindIs "invalid" $auth.ssoFlowV2) }}
+            {{- fail "auth.ssoFlowV2 must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
             - name: OPENGENT_AUTH__SSO_FLOW_V2
-              value: {{ (.Values.auth).ssoFlowV2 | default false | quote }}
+              value: {{ $ssoFlowV2 | toString | quote }}
             {{- if .Values.mail.smtpAddr }}
             - name: OPENGENT_MAIL__SMTP_ADDR
               value: {{ .Values.mail.smtpAddr | quote }}
@@ -118,13 +132,25 @@ spec:
             {{- end }}
             {{- include "opengent.objectstoreEnv" . | nindent 12 }}
             {{- include "opengent.modelGatewayEnv" (dict "root" . "full" false) | nindent 12 }}
-            {{- with .Values.targets }}
+            {{- $targets := dict }}
+            {{- if kindIs "map" .Values.targets }}
+            {{- $targets = .Values.targets }}
+            {{- else if not (kindIs "invalid" .Values.targets) }}
+            {{- fail "targets must be a map or null" }}
+            {{- end }}
+            {{- $blockPrivateTargets := true }}
+            {{- if hasKey $targets "blockPrivateTargets" }}
+            {{- if kindIs "bool" $targets.blockPrivateTargets }}
+            {{- $blockPrivateTargets = $targets.blockPrivateTargets }}
+            {{- else if not (kindIs "invalid" $targets.blockPrivateTargets) }}
+            {{- fail "targets.blockPrivateTargets must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
             - name: OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS
-              value: {{ (.blockPrivateTargets | default false) | toString | quote }}
-            {{- with .allowedPrivateTargets }}
+              value: {{ $blockPrivateTargets | toString | quote }}
+            {{- with $targets.allowedPrivateTargets }}
             - name: OPENGENT_TARGETS__ALLOWED_PRIVATE_TARGETS
               value: {{ join "," . | quote }}
-            {{- end }}
             {{- end }}
             {{- include "opengent.registryEnv" . | nindent 12 }}
             {{- include "opengent.runtimeEnv" . | nindent 12 }}

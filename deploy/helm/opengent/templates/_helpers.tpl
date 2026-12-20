@@ -160,14 +160,35 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/* 模型网关环境变量：控制面仅需基础项（.full=false），Gateway 需要全部（.full=true）。 */}}
 {{- define "opengent.modelGatewayEnv" -}}
-{{- $mg := .root.Values.modelGateway }}
-{{- if and $mg.enabled (not .root.Values.tunnel.credentialPublicAddr) }}
+{{- $mg := dict }}
+{{- if kindIs "map" .root.Values.modelGateway }}
+{{- $mg = .root.Values.modelGateway }}
+{{- else if not (kindIs "invalid" .root.Values.modelGateway) }}
+{{- fail "modelGateway must be a map or null" }}
+{{- end }}
+{{- $mgEnabled := false }}
+{{- if hasKey $mg "enabled" }}
+{{- if kindIs "bool" $mg.enabled }}
+{{- $mgEnabled = $mg.enabled }}
+{{- else if not (kindIs "invalid" $mg.enabled) }}
+{{- fail "modelGateway.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- $blockPrivateUpstreams := true }}
+{{- if hasKey $mg "blockPrivateUpstreams" }}
+{{- if kindIs "bool" $mg.blockPrivateUpstreams }}
+{{- $blockPrivateUpstreams = $mg.blockPrivateUpstreams }}
+{{- else if not (kindIs "invalid" $mg.blockPrivateUpstreams) }}
+{{- fail "modelGateway.blockPrivateUpstreams must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if and $mgEnabled (not .root.Values.tunnel.credentialPublicAddr) }}
 {{- fail "modelGateway.enabled requires tunnel.credentialPublicAddr (the model gateway is served on the credential listener, port 8446)" }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__ENABLED
-  value: {{ $mg.enabled | toString | quote }}
+  value: {{ $mgEnabled | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER
-  value: {{ $mg.attemptUnknownAfter | toString | quote }}
+  value: {{ $mg.attemptUnknownAfter | default "1h" | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__BACKEND_COST_SYNC_INTERVAL
   value: {{ $mg.backendCostSyncInterval | default "0s" | toString | quote }}
 {{- $mismatch := $mg.pluginDigestMismatch | default .root.Values.gateway.pluginDigestMismatch | default "fail" }}
@@ -184,7 +205,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ printf "http://%s:8080,http://%s.%s:8080,http://%s.%s.svc:8080,http://%s.%s.svc.cluster.local:8080" $s2a $s2a $ns $s2a $ns $s2a $ns | quote }}
 {{- end }}
 {{- if $mg.publicURL }}
-{{- if not $mg.enabled }}
+{{- if not $mgEnabled }}
 {{- fail "modelGateway.publicURL requires modelGateway.enabled" }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__PUBLIC_URL
@@ -200,19 +221,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if and .full $mg.enabled }}
+{{- if and .full $mgEnabled }}
 - name: OPENGENT_MODEL_GATEWAY__MAX_REQUEST_BYTES
-  value: {{ $mg.maxRequestBytes | int64 | toString | quote }}
+  value: {{ $mg.maxRequestBytes | default 134217728 | int64 | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__REQUEST_READ_TIMEOUT
-  value: {{ $mg.requestReadTimeout | toString | quote }}
+  value: {{ $mg.requestReadTimeout | default "60s" | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__MAX_ATTEMPTS
-  value: {{ $mg.maxAttempts | int64 | toString | quote }}
+  value: {{ $mg.maxAttempts | default 3 | int64 | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__ACCOUNT_MAX_CONCURRENCY
   value: {{ $mg.accountMaxConcurrency | int64 | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__ACCOUNT_MAX_RPM
   value: {{ $mg.accountMaxRPM | int64 | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__AFFINITY_TTL
-  value: {{ $mg.affinityTTL | toString | quote }}
+  value: {{ $mg.affinityTTL | default "1h" | toString | quote }}
 - name: OPENGENT_MODEL_GATEWAY__CONTINUATION_TTL
   value: {{ $mg.continuationTTL | default "168h" | toString | quote }}
 {{- $lockout := $mg.managementLockoutRecovery | default "restart" }}
@@ -230,7 +251,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   value: {{ . | quote }}
 {{- end }}
 - name: OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS
-  value: {{ ($mg.blockPrivateUpstreams | default false) | toString | quote }}
+  value: {{ $blockPrivateUpstreams | toString | quote }}
 {{- with $mg.allowedPrivateUpstreams }}
 - name: OPENGENT_MODEL_GATEWAY__ALLOWED_PRIVATE_UPSTREAMS
   value: {{ join "," . | quote }}

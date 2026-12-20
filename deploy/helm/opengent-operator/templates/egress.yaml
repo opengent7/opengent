@@ -1,4 +1,18 @@
-{{- if .Values.egress.enabled }}
+{{- $egress := dict }}
+{{- if kindIs "map" .Values.egress }}
+{{- $egress = .Values.egress }}
+{{- else if not (kindIs "invalid" .Values.egress) }}
+{{- fail "egress must be a map or null" }}
+{{- end }}
+{{- $egressEnabled := false }}
+{{- if hasKey $egress "enabled" }}
+{{- if kindIs "bool" $egress.enabled }}
+{{- $egressEnabled = $egress.enabled }}
+{{- else if not (kindIs "invalid" $egress.enabled) }}
+{{- fail "egress.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if $egressEnabled }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
