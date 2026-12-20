@@ -64,6 +64,29 @@ for chart in opengent opengent-operator; do
     if ! grep -A1 'name: OPENGENT_AUTH__SSO_FLOW_V2' <<<"$srv_v2" | grep -q 'value: "true"'; then
       echo "server auth.ssoFlowV2=true must render OPENGENT_AUTH__SSO_FLOW_V2=true" >&2; exit 1
     fi
+    # 兼容旧版 --reuse-values 升级（新增嵌套键为 nil 时不得崩溃，且保持默认 PDB 渲染）。
+    platform_reuse=$(helm template t "$root/deploy/helm/$chart" \
+      --set server.replicas=2 --set gateway.replicas=2 --set redis.bundled.enabled=true \
+      --set server.pdb=null --set gateway.pdb=null --set gateway.plugins=null \
+      --set auth=null --set targets=null --set runtime=null)
+    if [ "$(grep -c '^kind: PodDisruptionBudget$' <<<"$platform_reuse")" -ne 2 ]; then
+      echo "opengent chart must render server & gateway PDBs when server.pdb/gateway.pdb are nil (--reuse-values)" >&2; exit 1
+    fi
+  elif [ "$chart" = opengent-operator ]; then
+    # 兼容旧版 --reuse-values 升级（v0.1.15 无 pdb/metricsService/admissionPolicies/security 键）。
+    op_reuse=$(helm template t "$root/deploy/helm/$chart" --namespace opengent-system \
+      --set pdb=null --set metricsService=null --set admissionPolicies=null --set security=null)
+    if ! grep -q '^kind: PodDisruptionBudget$' <<<"$op_reuse"; then
+      echo "opengent-operator chart must render default PDB when pdb is nil (--reuse-values)" >&2; exit 1
+    fi
+    if ! grep -q '^  name: opengent-operator-metrics$' <<<"$op_reuse"; then
+      echo "opengent-operator chart must render default metrics Service when metricsService is nil (--reuse-values)" >&2; exit 1
+    fi
+    op_disabled=$(helm template t "$root/deploy/helm/$chart" --namespace opengent-system \
+      --set pdb.enabled=false --set metricsService.enabled=false)
+    if grep -q '^kind: PodDisruptionBudget$' <<<"$op_disabled" || grep -q '^  name: opengent-operator-metrics$' <<<"$op_disabled"; then
+      echo "opengent-operator chart must suppress PDB and metrics Service when explicitly disabled" >&2; exit 1
+    fi
   fi
   helm package "$root/deploy/helm/$chart" --version "$chart_version" --app-version "$version" -d "$out" >/dev/null
 done

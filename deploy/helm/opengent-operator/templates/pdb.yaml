@@ -1,4 +1,18 @@
-{{- if and .Values.pdb.enabled (gt (int .Values.replicaCount) 1) }}
+{{- $pdb := dict }}
+{{- if kindIs "map" .Values.pdb }}
+{{- $pdb = .Values.pdb }}
+{{- else if not (kindIs "invalid" .Values.pdb) }}
+{{- fail "pdb must be a map or null" }}
+{{- end }}
+{{- $pdbEnabled := true }}
+{{- if hasKey $pdb "enabled" }}
+{{- if kindIs "bool" $pdb.enabled }}
+{{- $pdbEnabled = $pdb.enabled }}
+{{- else if not (kindIs "invalid" $pdb.enabled) }}
+{{- fail "pdb.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if and $pdbEnabled (gt (int .Values.replicaCount) 1) }}
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
@@ -7,12 +21,26 @@ metadata:
   labels:
     {{- include "opengent-operator.labels" . | nindent 4 }}
 spec:
-  minAvailable: {{ if or (kindIs "invalid" .Values.pdb.minAvailable) (eq (toString .Values.pdb.minAvailable) "") }}1{{ else }}{{ .Values.pdb.minAvailable }}{{ end }}
+  minAvailable: {{ if or (kindIs "invalid" $pdb.minAvailable) (eq (toString $pdb.minAvailable) "") }}1{{ else }}{{ $pdb.minAvailable }}{{ end }}
   selector:
     matchLabels:
       {{- include "opengent-operator.selector" . | nindent 6 }}
 {{- end }}
-{{- if .Values.metricsService.enabled }}
+{{- $metrics := dict }}
+{{- if kindIs "map" .Values.metricsService }}
+{{- $metrics = .Values.metricsService }}
+{{- else if not (kindIs "invalid" .Values.metricsService) }}
+{{- fail "metricsService must be a map or null" }}
+{{- end }}
+{{- $metricsEnabled := true }}
+{{- if hasKey $metrics "enabled" }}
+{{- if kindIs "bool" $metrics.enabled }}
+{{- $metricsEnabled = $metrics.enabled }}
+{{- else if not (kindIs "invalid" $metrics.enabled) }}
+{{- fail "metricsService.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if $metricsEnabled }}
 ---
 apiVersion: v1
 kind: Service
@@ -26,6 +54,6 @@ spec:
     {{- include "opengent-operator.selector" . | nindent 6 }}
   ports:
     - name: metrics
-      port: {{ .Values.metricsService.port | default 8080 }}
+      port: {{ $metrics.port | default 8080 }}
       targetPort: metrics
 {{- end }}

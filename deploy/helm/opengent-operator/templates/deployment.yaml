@@ -54,33 +54,45 @@ spec:
               value: "1"
             - name: OPENGENT_OPERATOR_SCHEDULE_TIMEOUT
               value: {{ .Values.scheduleTimeout | default "10m" | quote }}
-            {{- if and .Values.security .Values.security.l1UserNamespaces }}
+            {{- $security := dict }}
+            {{- if kindIs "map" .Values.security }}
+            {{- $security = .Values.security }}
+            {{- else if not (kindIs "invalid" .Values.security) }}
+            {{- fail "security must be a map or null" }}
+            {{- end }}
+            {{- if $security.l1UserNamespaces }}
             - name: OPENGENT_OPERATOR_L1_USER_NAMESPACES
               value: "1"
             {{- end }}
             # 构建 Pod 的受信步骤（prepare / publish）复用 Operator 镜像。
             - name: OPENGENT_OPERATOR_IMAGE
               value: {{ include "opengent-operator.image" . | quote }}
+            {{- $builds := dict }}
+            {{- if kindIs "map" .Values.builds }}
+            {{- $builds = .Values.builds }}
+            {{- else if not (kindIs "invalid" .Values.builds) }}
+            {{- fail "builds must be a map or null" }}
+            {{- end }}
             # 关闭时 Operator 不监视 ImageBuild，派发来的构建以 PREPARE_FAILED 结束。
             - name: OPENGENT_OPERATOR_BUILDS_ENABLED
-              value: {{ ternary "1" "0" (.Values.builds.enabled | default false) | quote }}
-            {{- with .Values.builds.buildkitImage }}
+              value: {{ ternary "1" "0" ($builds.enabled | default false) | quote }}
+            {{- with $builds.buildkitImage }}
             - name: OPENGENT_OPERATOR_BUILDKIT_IMAGE
               value: {{ . | quote }}
             {{- end }}
-            {{- with .Values.builds.trivyImage }}
+            {{- with $builds.trivyImage }}
             - name: OPENGENT_OPERATOR_TRIVY_IMAGE
               value: {{ . | quote }}
             {{- end }}
-            {{- if .Values.builds.javaDB }}
+            {{- if $builds.javaDB }}
             - name: OPENGENT_OPERATOR_BUILD_JAVA_DB
               value: "1"
             {{- end }}
-            {{- with .Values.builds.baseCacheClaim }}
+            {{- with $builds.baseCacheClaim }}
             - name: OPENGENT_OPERATOR_BUILD_BASE_CACHE_CLAIM
               value: {{ . | quote }}
             {{- end }}
-            {{- with .Values.builds.trivyCacheClaim }}
+            {{- with $builds.trivyCacheClaim }}
             - name: OPENGENT_OPERATOR_BUILD_TRIVY_CACHE_CLAIM
               value: {{ . | quote }}
             {{- end }}

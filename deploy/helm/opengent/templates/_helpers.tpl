@@ -160,7 +160,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/* 模型网关环境变量：控制面仅需基础项（.full=false），Gateway 需要全部（.full=true）。 */}}
 {{- define "opengent.modelGatewayEnv" -}}
-{{- $mg := .root.Values.modelGateway }}
+{{- $mg := .root.Values.modelGateway | default dict }}
 {{- if and $mg.enabled (not .root.Values.tunnel.credentialPublicAddr) }}
 {{- fail "modelGateway.enabled requires tunnel.credentialPublicAddr (the model gateway is served on the credential listener, port 8446)" }}
 {{- end }}

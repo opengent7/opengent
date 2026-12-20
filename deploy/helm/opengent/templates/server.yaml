@@ -91,8 +91,14 @@ spec:
             {{- end }}
             - name: OPENGENT_LIFECYCLE__WORKERS
               value: {{ .Values.server.lifecycle.workers | quote }}
+            {{- $auth := dict }}
+            {{- if kindIs "map" .Values.auth }}
+            {{- $auth = .Values.auth }}
+            {{- else if not (kindIs "invalid" .Values.auth) }}
+            {{- fail "auth must be a map or null" }}
+            {{- end }}
             - name: OPENGENT_AUTH__SSO_FLOW_V2
-              value: {{ (.Values.auth).ssoFlowV2 | default false | quote }}
+              value: {{ $auth.ssoFlowV2 | default false | quote }}
             {{- if .Values.mail.smtpAddr }}
             - name: OPENGENT_MAIL__SMTP_ADDR
               value: {{ .Values.mail.smtpAddr | quote }}
