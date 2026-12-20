@@ -727,6 +727,35 @@ exit "$(tr -d '\\n' < "${vpExitFile}")"
     assert.equal(vpExit2Res.status, "FAIL", "vp failure exiting 2 must map to FAIL, not BLOCKED");
     writeFileSync(vpExitFile, "0\n");
 
+    // When @effect/tsgo is installed, lint dispatches through effect-tsgo.cjs with NODE_PATH unset,
+    // and tests run with OPENGENT_REMOTE unset.
+    mkdirSync(join(t3Dir, "node_modules/@effect/tsgo/dist"), { recursive: true });
+    const tsgoLog = join(work, "tsgo.log");
+    writeFileSync(
+      join(t3Dir, "node_modules/@effect/tsgo/dist/effect-tsgo.cjs"),
+      `const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(tsgoLog)}, JSON.stringify({ nodePath: process.env.NODE_PATH ?? null, argv: process.argv.slice(2) }) + "\\n");
+`,
+    );
+    writeFileSync(
+      join(node24Bin, "node"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "-p" ]; then echo "24"; exit 0; fi
+if [ "\${1:-}" = "-v" ]; then echo "v24.19.0"; exit 0; fi
+exec ${JSON.stringify(process.execPath)} "$@"
+`,
+      { mode: 0o755 },
+    );
+    const tsgoEnv = { ...envNode22WithMise24, NODE_PATH: "/stale/main-checkout", OPENGENT_REMOTE: "1" };
+    writeFileSync(vpLog, "");
+    const tsgoRes = explicitDashCheck.runner(outerRepo, { env: tsgoEnv });
+    assert.equal(tsgoRes.status, "PASS", `expected PASS with effect-tsgo lint wrapper: ${tsgoRes.reason}`);
+    const tsgoEntry = JSON.parse(readFileSyncSafe(tsgoLog).trim());
+    assert.equal(tsgoEntry.nodePath, null, "NODE_PATH must be cleared for effect-tsgo lint");
+    assert.deepEqual(tsgoEntry.argv, ["vp", "lint", "--no-error-on-unmatched-pattern", "./--config=custom.ts"]);
+    assert.equal(readFileSyncSafe(vpLog).includes("vp [lint]"), false, "plain vp lint must not run when effect-tsgo is present");
+    rmSync(join(t3Dir, "node_modules/@effect"), { recursive: true, force: true });
+
     // > 50 changed files must return exit 3 -> NOT RUN, never false PASS.
     for (let i = 0; i < 51; i++) {
       writeFileSync(join(t3Dir, `apps/server/src/extra_${i}.ts`), `export const v${i} = ${i};\n`);
