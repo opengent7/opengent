@@ -11,6 +11,22 @@ case "$version" in
 esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
+yaml_doc() {
+  local kind=$1 name=$2
+  awk -v k="$kind" -v n="$name" '
+    function flush() {
+      if (doc != "" && has_k && has_n) { printf "%s", doc; found = 1 }
+      doc = ""; has_k = 0; has_n = 0
+    }
+    /^---$/ { flush(); next }
+    {
+      doc = doc $0 "\n"
+      if ($0 == "kind: " k) has_k = 1
+      if ($0 == "  name: " n) has_n = 1
+    }
+    END { flush(); exit (found ? 0 : 1) }
+  '
+}
 for chart in opengent opengent-operator; do
   helm lint "$root/deploy/helm/$chart" --namespace opengent-system >/dev/null
   if [ "$chart" = opengent ]; then
@@ -69,28 +85,36 @@ for chart in opengent opengent-operator; do
       --set server.replicas=2 --set gateway.replicas=2 --set redis.bundled.enabled=true \
       --set server.pdb=null --set gateway.pdb=null --set gateway.plugins=null \
       --set auth=null --set targets=null --set modelGateway.blockPrivateUpstreams=null --set runtime=null)
-    if [ "$(grep -c '^kind: PodDisruptionBudget$' <<<"$platform_reuse")" -ne 2 ]; then
+    if ! yaml_doc PodDisruptionBudget t-opengent-server <<<"$platform_reuse" >/dev/null || \
+       ! yaml_doc PodDisruptionBudget t-opengent-gateway <<<"$platform_reuse" >/dev/null; then
       echo "opengent chart must render server & gateway PDBs when server.pdb/gateway.pdb are nil (--reuse-values)" >&2; exit 1
     fi
-    if ! grep -A1 'name: OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS' <<<"$platform_reuse" | grep -q 'value: "true"'; then
-      echo "opengent chart must default OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS=true when targets is nil (--reuse-values)" >&2; exit 1
+    platform_reuse_srv=$(yaml_doc Deployment t-opengent-server <<<"$platform_reuse") || {
+      echo "opengent chart missing Deployment/t-opengent-server under --reuse-values" >&2; exit 1
+    }
+    platform_reuse_gw=$(yaml_doc Deployment t-opengent-gateway <<<"$platform_reuse") || {
+      echo "opengent chart missing Deployment/t-opengent-gateway under --reuse-values" >&2; exit 1
+    }
+    if ! grep -A1 'name: OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS' <<<"$platform_reuse_srv" | grep -q 'value: "true"'; then
+      echo "opengent server Deployment must default OPENGENT_TARGETS__BLOCK_PRIVATE_TARGETS=true when targets is nil (--reuse-values)" >&2; exit 1
     fi
-    if ! grep -A1 'name: OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS' <<<"$platform_reuse" | grep -q 'value: "true"'; then
-      echo "opengent chart must default OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS=true when modelGateway.blockPrivateUpstreams is nil (--reuse-values)" >&2; exit 1
+    if ! grep -A1 'name: OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS' <<<"$platform_reuse_gw" | grep -q 'value: "true"'; then
+      echo "opengent gateway Deployment must default OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS=true when modelGateway.blockPrivateUpstreams is nil (--reuse-values)" >&2; exit 1
     fi
   elif [ "$chart" = opengent-operator ]; then
     # 兼容旧版 --reuse-values 升级（v0.1.15 无 pdb/metricsService/admissionPolicies/security 键）。
     op_reuse=$(helm template t "$root/deploy/helm/$chart" --namespace opengent-system \
       --set pdb=null --set metricsService=null --set admissionPolicies=null --set security=null)
-    if ! grep -q '^kind: PodDisruptionBudget$' <<<"$op_reuse"; then
+    if ! yaml_doc PodDisruptionBudget opengent-operator <<<"$op_reuse" >/dev/null; then
       echo "opengent-operator chart must render default PDB when pdb is nil (--reuse-values)" >&2; exit 1
     fi
-    if ! grep -q '^  name: opengent-operator-metrics$' <<<"$op_reuse"; then
+    if ! yaml_doc Service opengent-operator-metrics <<<"$op_reuse" >/dev/null; then
       echo "opengent-operator chart must render default metrics Service when metricsService is nil (--reuse-values)" >&2; exit 1
     fi
     op_disabled=$(helm template t "$root/deploy/helm/$chart" --namespace opengent-system \
       --set pdb.enabled=false --set metricsService.enabled=false)
-    if grep -q '^kind: PodDisruptionBudget$' <<<"$op_disabled" || grep -q '^  name: opengent-operator-metrics$' <<<"$op_disabled"; then
+    if yaml_doc PodDisruptionBudget opengent-operator <<<"$op_disabled" >/dev/null || \
+       yaml_doc Service opengent-operator-metrics <<<"$op_disabled" >/dev/null; then
       echo "opengent-operator chart must suppress PDB and metrics Service when explicitly disabled" >&2; exit 1
     fi
   fi
