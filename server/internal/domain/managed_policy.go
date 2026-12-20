@@ -31,10 +31,16 @@ var (
 
 // external: Upstream T3Code validates policy.json with onExcessProperty: "error" and exits on unknown fields.
 type ManagedPolicyDocument struct {
-	SchemaVersion int                  `json:"schemaVersion"`
-	Organization  string               `json:"organization"`
-	SupportURL    string               `json:"supportUrl,omitempty"`
-	Limits        *ManagedPolicyLimits `json:"limits,omitempty"`
+	SchemaVersion int                             `json:"schemaVersion"`
+	Organization  string                          `json:"organization"`
+	SupportURL    string                          `json:"supportUrl,omitempty"`
+	Settings      map[string]ManagedPolicySetting `json:"settings,omitempty"`
+	Limits        *ManagedPolicyLimits            `json:"limits,omitempty"`
+}
+
+type ManagedPolicySetting struct {
+	Value  any  `json:"value"`
+	Locked bool `json:"locked"`
 }
 
 type ManagedPolicyLimits struct {
@@ -129,6 +135,10 @@ func BuildManagedPolicyDocument(in ManagedPolicyInput) ManagedPolicyDocument {
 	doc := ManagedPolicyDocument{
 		SchemaVersion: ManagedPolicySchemaVersion,
 		Organization:  org,
+		Settings: map[string]ManagedPolicySetting{
+			"addProjectBaseDirectory": {Value: "/workspace", Locked: true},
+			"ghqCloneLayout":          {Value: false, Locked: true},
+		},
 		Limits: &ManagedPolicyLimits{
 			Connect:             &falseVal,
 			Telemetry:           &falseVal,
@@ -201,6 +211,11 @@ func ValidateManagedPolicyDocument(doc ManagedPolicyDocument) error {
 	}
 	if strings.TrimSpace(doc.Organization) == "" {
 		return fmt.Errorf("%w: organization must be non-empty", ErrInvalidManagedPolicy)
+	}
+	for key := range doc.Settings {
+		if strings.TrimSpace(key) == "" {
+			return fmt.Errorf("%w: settings key must be non-empty", ErrInvalidManagedPolicy)
+		}
 	}
 	if doc.Limits == nil {
 		return nil
