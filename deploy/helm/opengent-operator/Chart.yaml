@@ -3,7 +3,7 @@ name: opengent-operator
 description: OpenGent Operator for Kubernetes / K3s execution targets (mode A) — reconciles AgentInstance resources and connects the cluster to the platform's Tunnel Hub
 type: application
 # 与平台 Chart 同步发布；appVersion 为默认镜像标签，须与平台版本一致。
-version: 0.1.16
-appVersion: "0.1.16"
+version: 0.1.17
+appVersion: "0.1.17"
 home: https://github.com/opengent7/opengent
 kubeVersion: ">=1.27.0-0"
