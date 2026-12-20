@@ -155,11 +155,11 @@ spec:
               containerPort: 8445
             - name: credentials
               containerPort: 8446
-            {{- if and .Values.gateway.relay .Values.gateway.relay.peers (gt (int .Values.gateway.relay.metricsPort) 0) }}
+            {{- if and (kindIs "map" .Values.gateway.relay) .Values.gateway.relay.peers (gt (int .Values.gateway.relay.metricsPort) 0) }}
             - name: relay-metrics
               containerPort: {{ .Values.gateway.relay.metricsPort | int }}
             {{- end }}
-            {{- if and .Values.modelGateway .Values.modelGateway.enabled (gt (int .Values.modelGateway.metricsPort) 0) }}
+            {{- if and (kindIs "map" .Values.modelGateway) (kindIs "bool" .Values.modelGateway.enabled) .Values.modelGateway.enabled (gt (int .Values.modelGateway.metricsPort) 0) }}
             - name: mg-metrics
               containerPort: {{ .Values.modelGateway.metricsPort | int }}
             {{- end }}

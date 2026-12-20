@@ -60,7 +60,15 @@ spec:
             {{- else if not (kindIs "invalid" .Values.security) }}
             {{- fail "security must be a map or null" }}
             {{- end }}
-            {{- if $security.l1UserNamespaces }}
+            {{- $l1UserNamespaces := false }}
+            {{- if hasKey $security "l1UserNamespaces" }}
+            {{- if kindIs "bool" $security.l1UserNamespaces }}
+            {{- $l1UserNamespaces = $security.l1UserNamespaces }}
+            {{- else if not (kindIs "invalid" $security.l1UserNamespaces) }}
+            {{- fail "security.l1UserNamespaces must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
+            {{- if $l1UserNamespaces }}
             - name: OPENGENT_OPERATOR_L1_USER_NAMESPACES
               value: "1"
             {{- end }}
@@ -73,9 +81,25 @@ spec:
             {{- else if not (kindIs "invalid" .Values.builds) }}
             {{- fail "builds must be a map or null" }}
             {{- end }}
+            {{- $buildsEnabled := false }}
+            {{- if hasKey $builds "enabled" }}
+            {{- if kindIs "bool" $builds.enabled }}
+            {{- $buildsEnabled = $builds.enabled }}
+            {{- else if not (kindIs "invalid" $builds.enabled) }}
+            {{- fail "builds.enabled must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
+            {{- $buildsJavaDB := false }}
+            {{- if hasKey $builds "javaDB" }}
+            {{- if kindIs "bool" $builds.javaDB }}
+            {{- $buildsJavaDB = $builds.javaDB }}
+            {{- else if not (kindIs "invalid" $builds.javaDB) }}
+            {{- fail "builds.javaDB must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
             # 关闭时 Operator 不监视 ImageBuild，派发来的构建以 PREPARE_FAILED 结束。
             - name: OPENGENT_OPERATOR_BUILDS_ENABLED
-              value: {{ ternary "1" "0" ($builds.enabled | default false) | quote }}
+              value: {{ ternary "1" "0" $buildsEnabled | quote }}
             {{- with $builds.buildkitImage }}
             - name: OPENGENT_OPERATOR_BUILDKIT_IMAGE
               value: {{ . | quote }}
@@ -84,7 +108,7 @@ spec:
             - name: OPENGENT_OPERATOR_TRIVY_IMAGE
               value: {{ . | quote }}
             {{- end }}
-            {{- if $builds.javaDB }}
+            {{- if $buildsJavaDB }}
             - name: OPENGENT_OPERATOR_BUILD_JAVA_DB
               value: "1"
             {{- end }}

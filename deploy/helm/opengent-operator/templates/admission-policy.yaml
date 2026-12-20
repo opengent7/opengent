@@ -20,7 +20,15 @@
 {{- else if not (kindIs "invalid" .Values.builds) }}
 {{- fail "builds must be a map or null" }}
 {{- end }}
-{{- if $builds.enabled }}
+{{- $buildsEnabled := false }}
+{{- if hasKey $builds "enabled" }}
+{{- if kindIs "bool" $builds.enabled }}
+{{- $buildsEnabled = $builds.enabled }}
+{{- else if not (kindIs "invalid" $builds.enabled) }}
+{{- fail "builds.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if $buildsEnabled }}
 {{- $allowedSystemNS = append $allowedSystemNS "opengent-builds" }}
 {{- end }}
 {{- $operatorSA := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "opengent-operator.name" .) }}

@@ -97,8 +97,16 @@ spec:
             {{- else if not (kindIs "invalid" .Values.auth) }}
             {{- fail "auth must be a map or null" }}
             {{- end }}
+            {{- $ssoFlowV2 := false }}
+            {{- if hasKey $auth "ssoFlowV2" }}
+            {{- if kindIs "bool" $auth.ssoFlowV2 }}
+            {{- $ssoFlowV2 = $auth.ssoFlowV2 }}
+            {{- else if not (kindIs "invalid" $auth.ssoFlowV2) }}
+            {{- fail "auth.ssoFlowV2 must be a boolean (true or false)" }}
+            {{- end }}
+            {{- end }}
             - name: OPENGENT_AUTH__SSO_FLOW_V2
-              value: {{ $auth.ssoFlowV2 | default false | quote }}
+              value: {{ $ssoFlowV2 | toString | quote }}
             {{- if .Values.mail.smtpAddr }}
             - name: OPENGENT_MAIL__SMTP_ADDR
               value: {{ .Values.mail.smtpAddr | quote }}

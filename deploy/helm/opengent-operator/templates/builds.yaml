@@ -4,7 +4,15 @@
 {{- else if not (kindIs "invalid" .Values.builds) }}
 {{- fail "builds must be a map or null" }}
 {{- end }}
-{{- if $builds.enabled }}
+{{- $buildsEnabled := false }}
+{{- if hasKey $builds "enabled" }}
+{{- if kindIs "bool" $builds.enabled }}
+{{- $buildsEnabled = $builds.enabled }}
+{{- else if not (kindIs "invalid" $builds.enabled) }}
+{{- fail "builds.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- end }}
+{{- if $buildsEnabled }}
 # 构建命名空间与 Operator 权限（详见 docs/runtime/ops-image-build.md）：rootless BuildKit 需放宽 seccomp/AppArmor，
 # 因此命名空间为 privileged；仅 Operator 拥有创建 Pod 权限，其余加固由 Operator 渲染保证。
 # 升级已有集群时需手动 kubectl apply -f crds/ 更新构建 CRD。
