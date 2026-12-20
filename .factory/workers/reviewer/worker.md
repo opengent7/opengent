@@ -1,10 +1,10 @@
 ---
-description: Independent read-only cross-model reviewer auditing diffs, tests, security red lines, and cross-repo contracts.
+description: Independent read-only GPT reviewer auditing diffs, tests, security red lines, and cross-repo contracts.
 workerRole: review
 harness:
-  type: claudeAgent
-  model: claude-opus-5-5
-  reasoningLevel: high
+  type: codex
+  model: codex/gpt-6.3-astra
+  reasoningLevel: medium
 x-opengent:
   role: review
 ---

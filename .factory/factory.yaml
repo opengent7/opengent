@@ -137,7 +137,7 @@ blueprint:
 
     review:
       displayName: Independent Review
-      description: Perform independent cross-model read-only review bound to the exact diff or commit fingerprint.
+      description: Perform independent read-only review bound to the exact diff or commit fingerprint.
       worker: reviewer
       inputs: Task scope, acceptance matrix, reviewed revision/diff fingerprint, and verification outputs.
       outputs: Bound reviewedRevision, structured verdict (approved / changes_requested / blocked), and evidence-backed findings.

@@ -212,13 +212,61 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 	}); err != nil {
 		return err
 	}
+	if err := mustReject("stage-result.schema.json (single review missing reviewers)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "single",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"findings":         []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (single review with 2 reviewers)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "single",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "gemini-4-neon", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r2](t3-thread://v2/env/t2)"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
 	if err := mustReject("stage-result.schema.json (single approved with non-approved reviewer)", s.stageResult, map[string]any{
 		"stage":            "review",
 		"reviewMode":       "single",
 		"reviewedRevision": "1234567",
 		"verdict":          "approved",
 		"reviewers": []any{
-			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "changes_requested", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "changes_requested", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+		},
+		"findings": []any{},
+	}); err != nil {
+		return err
+	}
+	if err := mustReject("stage-result.schema.json (single approved with should_fix)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "single",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+		},
+		"findings": []any{
+			map[string]any{"severity": "should_fix", "category": "c", "evidence": "e", "requiredAction": "a"},
+		},
+	}); err != nil {
+		return err
+	}
+	if err := mustAccept("stage-result.schema.json (valid single GPT review)", s.stageResult, map[string]any{
+		"stage":            "review",
+		"reviewMode":       "single",
+		"reviewedRevision": "1234567",
+		"verdict":          "approved",
+		"reviewers": []any{
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
 		},
 		"findings": []any{},
 	}); err != nil {
@@ -230,7 +278,7 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		"reviewedRevision": "1234567",
 		"verdict":          "approved",
 		"reviewers": []any{
-			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
 		},
 		"findings": []any{},
 	}); err != nil {
@@ -242,7 +290,7 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		"reviewedRevision": "1234567",
 		"verdict":          "approved",
 		"reviewers": []any{
-			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved"},
+			map[string]any{"model": "gemini-4-neon", "reviewedRevision": "1234567", "verdict": "approved"},
 			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved"},
 		},
 		"findings": []any{},
@@ -255,7 +303,7 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		"reviewedRevision": "1234567",
 		"verdict":          "approved",
 		"reviewers": []any{
-			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "gemini-4-neon", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
 			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "changes_requested", "threadLink": "[r2](t3-thread://v2/env/t2)"},
 		},
 		"findings": []any{},
@@ -268,7 +316,7 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		"reviewedRevision": "1234567",
 		"verdict":          "approved",
 		"reviewers": []any{
-			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "gemini-4-neon", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
 			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r2](t3-thread://v2/env/t2)"},
 		},
 		"findings": []any{
@@ -283,7 +331,7 @@ func verifyContractSchemaStrength(s *compiledSchemas) error {
 		"reviewedRevision": "1234567",
 		"verdict":          "approved",
 		"reviewers": []any{
-			map[string]any{"model": "claude-opus-5-5", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
+			map[string]any{"model": "gemini-4-neon", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r1](t3-thread://v2/env/t1)"},
 			map[string]any{"model": "auto/gpt-6.3-astra", "reviewedRevision": "1234567", "verdict": "approved", "threadLink": "[r2](t3-thread://v2/env/t2)"},
 		},
 		"findings": []any{},

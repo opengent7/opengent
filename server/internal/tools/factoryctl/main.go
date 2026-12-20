@@ -996,13 +996,13 @@ func runValidateResult(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := validateAgainstSchema(loaded.Schemas.stageResult, obj, "stage-result"); err != nil {
 		return err
 	}
-	if err := validateReviewResultSemantics(obj); err != nil {
+	if err := validateReviewResultSemantics(loaded, obj); err != nil {
 		return err
 	}
 	return writeJSON(stdout, map[string]any{"status": "ok"})
 }
 
-func validateReviewResultSemantics(obj any) error {
+func validateReviewResultSemantics(loaded *LoadedFactory, obj any) error {
 	m, ok := obj.(map[string]any)
 	if !ok {
 		return nil
@@ -1015,26 +1015,53 @@ func validateReviewResultSemantics(obj any) error {
 	if len(strings.TrimSpace(topRev)) < 7 {
 		return errors.New("stage-result: reviewedRevision must contain at least 7 non-whitespace characters")
 	}
+	mode, _ := m["reviewMode"].(string)
+	explicitMode := mode == "single" || mode == "dual"
 	rawReviewers, _ := m["reviewers"].([]any)
 	models := make(map[string]struct{}, len(rawReviewers))
+	families := make(map[string]struct{}, len(rawReviewers))
 	threadLinks := make(map[string]struct{}, len(rawReviewers))
-	hasClaude := false
-	hasCodexOrGPT := false
+	type parsedReviewer struct {
+		rawModel string
+		canon    string
+		family   string
+		known    bool
+	}
+	parsed := make([]parsedReviewer, 0, len(rawReviewers))
 	for i, item := range rawReviewers {
 		entry, _ := item.(map[string]any)
 		rev, _ := entry["reviewedRevision"].(string)
 		if rev != topRev {
 			return fmt.Errorf("stage-result: reviewers[%d].reviewedRevision %q does not match top-level reviewedRevision %q", i, rev, topRev)
 		}
-		threadLink := strings.TrimSpace(asString(entry["threadLink"]))
-		if threadLink == "" {
+		var threadLinkKey string
+		if explicitMode {
+			threadLinkKey = canonicalThreadLinkIdentity(asString(entry["threadLink"]))
+		} else {
+			threadLinkKey = strings.TrimSpace(asString(entry["threadLink"]))
+		}
+		if threadLinkKey == "" {
 			return fmt.Errorf("stage-result: reviewers[%d].threadLink must not be blank", i)
 		}
-		if _, dup := threadLinks[threadLink]; dup {
-			return fmt.Errorf("stage-result: duplicate reviewer threadLink %q", threadLink)
+		if _, dup := threadLinks[threadLinkKey]; dup {
+			return fmt.Errorf("stage-result: duplicate reviewer threadLink %q", threadLinkKey)
 		}
-		threadLinks[threadLink] = struct{}{}
-		canon := canonicalModelIdentity(asString(entry["model"]))
+		threadLinks[threadLinkKey] = struct{}{}
+		rawModel := asString(entry["model"])
+		var (
+			stripped string
+			canon    string
+		)
+		if explicitMode {
+			var serr error
+			stripped, serr = stripModelQualifiers(rawModel)
+			if serr != nil {
+				return fmt.Errorf("stage-result: reviewers[%d].model %q %w", i, rawModel, serr)
+			}
+			canon = canonicalizeStrippedModel(stripped)
+		} else {
+			canon = legacyCanonicalModelIdentity(rawModel)
+		}
 		if canon == "" {
 			return fmt.Errorf("stage-result: reviewers[%d].model must contain alphanumeric model identifier", i)
 		}
@@ -1042,38 +1069,155 @@ func validateReviewResultSemantics(obj any) error {
 			return fmt.Errorf("stage-result: duplicate canonical reviewer model %q (reviewers must use distinct reviewer models)", canon)
 		}
 		models[canon] = struct{}{}
-		isClaude := strings.Contains(canon, "claude")
-		isCodexOrGPT := strings.Contains(canon, "gpt") || strings.Contains(canon, "codex") || strings.Contains(canon, "astra")
-		if isClaude && isCodexOrGPT {
-			return fmt.Errorf("stage-result: reviewers[%d].model %q ambiguously matches multiple reviewer families", i, asString(entry["model"]))
+		var (
+			family string
+			known  bool
+		)
+		if explicitMode {
+			var ferr error
+			family, known, ferr = detectReviewerModelFamily(stripped)
+			if ferr != nil {
+				return fmt.Errorf("stage-result: reviewers[%d].model %q %w", i, rawModel, ferr)
+			}
+			if known {
+				families[family] = struct{}{}
+			}
+		} else {
+			isClaude := strings.Contains(canon, "claude")
+			isCodexOrGPT := strings.Contains(canon, "gpt") || strings.Contains(canon, "codex") || strings.Contains(canon, "astra")
+			if isClaude && isCodexOrGPT {
+				return fmt.Errorf("stage-result: reviewers[%d].model %q ambiguously matches multiple reviewer families", i, rawModel)
+			}
 		}
-		if isClaude {
-			hasClaude = true
-		} else if isCodexOrGPT {
-			hasCodexOrGPT = true
-		}
+		parsed = append(parsed, parsedReviewer{rawModel: rawModel, canon: canon, family: family, known: known})
 	}
-	mode, _ := m["reviewMode"].(string)
-	if mode != "dual" {
+	switch mode {
+	case "single":
+		if len(parsed) != 1 {
+			return fmt.Errorf("stage-result: reviewMode \"single\" requires exactly 1 reviewer entry (got %d)", len(parsed))
+		}
+		expectedRaw := configuredSingleReviewerModel(loaded)
+		expectedStripped, serr := stripModelQualifiers(expectedRaw)
+		expectedCanon := ""
+		if serr == nil {
+			expectedCanon = canonicalizeStrippedModel(expectedStripped)
+		}
+		if expectedCanon == "" {
+			return errors.New(`stage-result: reviewMode "single" requires a configured reviewer worker model in .factory/workers/reviewer/worker.md`)
+		}
+		if parsed[0].canon != expectedCanon {
+			return fmt.Errorf("stage-result: reviewMode \"single\" requires configured reviewer model %q (got %q)", expectedRaw, parsed[0].rawModel)
+		}
+		return nil
+	case "dual":
+		if len(models) < 2 {
+			return fmt.Errorf("stage-result: reviewMode \"dual\" requires at least 2 distinct reviewer models (got %d)", len(models))
+		}
+		for i, r := range parsed {
+			if !r.known {
+				return fmt.Errorf("stage-result: reviewMode \"dual\" requires recognized reviewer model families (reviewers[%d].model %q is unrecognized)", i, r.rawModel)
+			}
+		}
+		if len(families) < 2 {
+			return fmt.Errorf("stage-result: reviewMode \"dual\" requires reviewers from at least 2 distinct model families (got %d)", len(families))
+		}
+		return nil
+	default:
 		return nil
 	}
-	if len(models) < 2 {
-		return fmt.Errorf("stage-result: reviewMode \"dual\" requires at least 2 distinct reviewer models (got %d)", len(models))
-	}
-	if !hasClaude || !hasCodexOrGPT {
-		return errors.New(`stage-result: reviewMode "dual" requires both Claude-family and Codex/GPT-family reviewers`)
-	}
-	return nil
 }
 
-func canonicalModelIdentity(raw string) string {
+func configuredSingleReviewerModel(loaded *LoadedFactory) string {
+	if loaded == nil {
+		return ""
+	}
+	workerSlug := "reviewer"
+	if info, ok := loaded.BlueprintAll["review"]; ok && strings.TrimSpace(info.Worker) != "" {
+		workerSlug = strings.TrimSpace(info.Worker)
+	}
+	w := loaded.Workers[workerSlug]
+	if w == nil {
+		return ""
+	}
+	if w.Harness != nil && w.Harness.Model != nil && strings.TrimSpace(*w.Harness.Model) != "" {
+		return strings.TrimSpace(*w.Harness.Model)
+	}
+	if w.Model != nil && strings.TrimSpace(*w.Model) != "" {
+		return strings.TrimSpace(*w.Model)
+	}
+	return ""
+}
+
+type reviewerFamilySpec struct {
+	name   string
+	tokens []string
+}
+
+var reviewerModelFamilies = []reviewerFamilySpec{
+	{name: "claude", tokens: []string{"claude"}},
+	{name: "openai", tokens: []string{"gpt", "codex", "astra", "chatgpt"}},
+	{name: "gemini", tokens: []string{"gemini"}},
+	{name: "kimi", tokens: []string{"kimi"}},
+	{name: "deepseek", tokens: []string{"deepseek"}},
+	{name: "glm", tokens: []string{"glm"}},
+	{name: "qwen", tokens: []string{"qwen"}},
+	{name: "grok", tokens: []string{"grok"}},
+	{name: "llama", tokens: []string{"llama"}},
+	{name: "minimax", tokens: []string{"minimax"}},
+	{name: "mistral", tokens: []string{"mistral"}},
+}
+
+func detectReviewerModelFamily(stripped string) (string, bool, error) {
+	tokens := modelIdentityTokens(stripped)
+	if len(tokens) == 0 {
+		return "", false, nil
+	}
+	tokenSet := make(map[string]struct{}, len(tokens))
+	for _, tok := range tokens {
+		tokenSet[tok] = struct{}{}
+	}
+	var matched []string
+	for _, spec := range reviewerModelFamilies {
+		for _, kw := range spec.tokens {
+			if _, ok := tokenSet[kw]; ok {
+				matched = append(matched, spec.name)
+				break
+			}
+		}
+	}
+	if len(matched) > 1 {
+		return "", false, fmt.Errorf("ambiguously matches multiple reviewer families (%s)", strings.Join(matched, ", "))
+	}
+	if len(matched) == 1 {
+		return matched[0], true, nil
+	}
+	return "", false, nil
+}
+
+func stripModelQualifiers(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
-	if idx := strings.Index(s, "["); idx >= 0 {
-		s = s[:idx]
+	if strings.ContainsAny(s, "[]") {
+		openIdx := strings.IndexByte(s, '[')
+		closeIdx := strings.IndexByte(s, ']')
+		if openIdx < 0 || closeIdx != len(s)-1 || openIdx >= closeIdx {
+			return "", errors.New("contains malformed bracketed model qualifier")
+		}
+		qual := strings.TrimSpace(s[openIdx+1 : closeIdx])
+		if qual == "" || strings.ContainsAny(qual, "[]") {
+			return "", errors.New("contains malformed bracketed model qualifier")
+		}
+		if _, known, ferr := detectReviewerModelFamily(qual); ferr != nil || known {
+			return "", errors.New("contains model family name inside bracketed qualifier")
+		}
+		s = strings.TrimSpace(s[:openIdx])
 	}
-	if idx := strings.LastIndex(s, "/"); idx >= 0 {
-		s = s[idx+1:]
+	if idx := strings.LastIndexByte(s, '/'); idx >= 0 {
+		s = strings.TrimSpace(s[idx+1:])
 	}
+	return s, nil
+}
+
+func canonicalizeStrippedModel(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range strings.ToLower(s) {
@@ -1082,6 +1226,99 @@ func canonicalModelIdentity(raw string) string {
 		}
 	}
 	return b.String()
+}
+
+func modelIdentityTokens(s string) []string {
+	lower := strings.ToLower(s)
+	var tokens []string
+	var cur strings.Builder
+	var lastKind byte
+	flush := func() {
+		if cur.Len() > 0 {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+		}
+		lastKind = 0
+	}
+	for _, r := range lower {
+		var kind byte
+		switch {
+		case r >= 'a' && r <= 'z':
+			kind = 'a'
+		case r >= '0' && r <= '9':
+			kind = 'd'
+		default:
+			flush()
+			continue
+		}
+		if lastKind != 0 && kind != lastKind {
+			flush()
+		}
+		cur.WriteRune(r)
+		lastKind = kind
+	}
+	flush()
+	return tokens
+}
+
+func legacyCanonicalModelIdentity(raw string) string {
+	s := strings.TrimSpace(raw)
+	if idx := strings.Index(s, "["); idx >= 0 {
+		s = s[:idx]
+	}
+	if idx := strings.LastIndex(s, "/"); idx >= 0 {
+		s = s[idx+1:]
+	}
+	return canonicalizeStrippedModel(s)
+}
+
+func canonicalThreadLinkIdentity(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, ")") {
+		depth := 0
+		escaped := false
+		closeLabel := -1
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '[' {
+				depth++
+			} else if ch == ']' {
+				depth--
+				if depth == 0 {
+					closeLabel = i
+					break
+				}
+			}
+		}
+		if closeLabel > 0 && closeLabel+1 < len(s) && s[closeLabel+1] == '(' {
+			target := strings.TrimSpace(s[closeLabel+2 : len(s)-1])
+			if target == "" {
+				return ""
+			}
+			if strings.HasPrefix(target, "<") {
+				if end := strings.IndexByte(target, '>'); end > 0 {
+					return strings.TrimSpace(target[1:end])
+				}
+				return ""
+			}
+			if fields := strings.Fields(target); len(fields) > 0 {
+				target = fields[0]
+			}
+			return target
+		}
+	}
+	return s
 }
 
 func asString(v any) string {
