@@ -391,13 +391,13 @@ else
       echo "t3code-fast-check: cannot resolve merge-base between '$effective_base' and HEAD in '$T3_DIR' (shallow clone or unrelated history)" >&2
       exit "$EXIT_BLOCKED"
     fi
-    append_git_z diff -z --name-only --diff-filter=ACMRT "${effective_base}...HEAD" --
+    append_git_z diff -z --no-renames --name-only --diff-filter=ACMRTD "${effective_base}...HEAD" --
   fi
 
   if [ "$has_head" -eq 1 ]; then
-    append_git_z diff -z --name-only --diff-filter=ACMRT HEAD --
+    append_git_z diff -z --no-renames --name-only --diff-filter=ACMRTD HEAD --
   fi
-  append_git_z diff -z --cached --name-only --diff-filter=ACMRT --
+  append_git_z diff -z --cached --no-renames --name-only --diff-filter=ACMRTD --
   append_git_z ls-files -z --others --exclude-standard
 fi
 
@@ -417,6 +417,7 @@ TEST_FILES=()
 BROWSER_SKIPPED_FILES=()
 WEB_COMPILER_FILES=()
 MOBILE_COMPILER_FILES=()
+REMOVED_MOBILE_COMPILER_FILES=()
 
 add_unique() {
   local kind=$1 val=$2 safe_rel existing
@@ -459,7 +460,25 @@ add_unique() {
       done
       MOBILE_COMPILER_FILES+=("$val")
       ;;
+    removed_mobile_compiler)
+      for existing in ${REMOVED_MOBILE_COMPILER_FILES[@]+"${REMOVED_MOBILE_COMPILER_FILES[@]}"}; do
+        if [ "$existing" = "$val" ]; then return 0; fi
+      done
+      REMOVED_MOBILE_COMPILER_FILES+=("$val")
+      ;;
   esac
+}
+
+is_mobile_compiler_source_relpath() {
+  case "$1" in
+    apps/mobile/src/*.ts|apps/mobile/src/*.tsx)
+      case "$1" in
+        *.test.ts|*.test.tsx|*.d.ts) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+  esac
+  return 1
 }
 
 has_test_file() {
@@ -608,7 +627,19 @@ for rel in "${CHANGED_RAW[@]}"; do
       ;;
   esac
   verify_physical_containment_in_t3 "$rel"
-  [ -f "$T3_DIR/$rel" ] || continue
+  if [ ! -f "$T3_DIR/$rel" ]; then
+    case "$rel" in
+      *.e2e.ts|*.e2e.tsx|*.test.ts|*.test.tsx)
+        ;;
+      *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs)
+        discover_colocated_tests_for "$rel"
+        ;;
+    esac
+    if [ "$RUN_REACT_COMPILER" -eq 1 ] && is_mobile_compiler_source_relpath "$rel"; then
+      add_unique removed_mobile_compiler "${rel#apps/mobile/}"
+    fi
+    continue
+  fi
 
   case "$rel" in
     *.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.json|*.css)
@@ -644,24 +675,16 @@ for rel in "${CHANGED_RAW[@]}"; do
     case "$rel" in
       apps/web/src/*.ts|apps/web/src/*.tsx)
         case "$rel" in
-          *.test.ts|*.test.tsx|*.browser.ts|*.browser.tsx|*.e2e.ts|*.e2e.tsx|*.gen.ts) ;;
+          *.test.ts|*.test.tsx|*.browser.ts|*.browser.tsx|*.gen.ts) ;;
           *) add_unique web_compiler "$rel" ;;
         esac
         ;;
-      apps/mobile/src/*.ts|apps/mobile/src/*.tsx)
-        case "$rel" in
-          *.test.ts|*.test.tsx|*.e2e.ts|*.e2e.tsx|*.d.ts) ;;
-          *) add_unique mobile_compiler "${rel#apps/mobile/}" ;;
-        esac
-        ;;
     esac
+    if is_mobile_compiler_source_relpath "$rel"; then
+      add_unique mobile_compiler "${rel#apps/mobile/}"
+    fi
   fi
 done
-
-if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ]; then
-  echo "t3code-fast-check: no fmt/lint/unit-testable source files among ${#CHANGED_RAW[@]} changed path(s)"
-  exit "$EXIT_NOT_RUN"
-fi
 
 COMPILER_SUITES=()
 COMPILER_TARGETS=()
@@ -674,24 +697,29 @@ if [ "$RUN_REACT_COMPILER" -eq 1 ]; then
       verify_physical_containment_in_t3 "apps/web/src/reactCompilerCoverage.test.ts"
       if [ -f "$T3_DIR/apps/web/src/reactCompilerCoverage.test.ts" ]; then
         COMPILER_SUITES+=("./apps/web/src/reactCompilerCoverage.test.ts")
-        for cf in "${WEB_COMPILER_FILES[@]}"; do
+        for cf in ${WEB_COMPILER_FILES[@]+"${WEB_COMPILER_FILES[@]}"}; do
           COMPILER_TARGETS+=("$cf")
         done
       fi
     fi
   fi
-  if [ "${#MOBILE_COMPILER_FILES[@]}" -gt 0 ] && ! has_test_file "./apps/mobile/src/reactCompilerCoverage.test.ts"; then
+  if { [ "${#MOBILE_COMPILER_FILES[@]}" -gt 0 ] || [ "${#REMOVED_MOBILE_COMPILER_FILES[@]}" -gt 0 ]; } && ! has_test_file "./apps/mobile/src/reactCompilerCoverage.test.ts"; then
     if [ -e "$T3_DIR/apps/mobile/src/reactCompilerCoverage.test.ts" ] || [ -L "$T3_DIR/apps/mobile/src/reactCompilerCoverage.test.ts" ]; then
       verify_physical_containment_in_t3 "apps/mobile/src/reactCompilerCoverage.test.ts"
       if [ -f "$T3_DIR/apps/mobile/src/reactCompilerCoverage.test.ts" ]; then
         COMPILER_SUITES+=("./apps/mobile/src/reactCompilerCoverage.test.ts")
         COMPILER_INCLUDE_MOBILE_ALWAYS=1
-        for cf in "${MOBILE_COMPILER_FILES[@]}"; do
+        for cf in ${MOBILE_COMPILER_FILES[@]+"${MOBILE_COMPILER_FILES[@]}"}; do
           COMPILER_TARGETS+=("$cf")
         done
       fi
     fi
   fi
+fi
+
+if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ] && [ "${#COMPILER_SUITES[@]}" -eq 0 ]; then
+  echo "t3code-fast-check: no fmt/lint/unit-testable source files among ${#CHANGED_RAW[@]} changed path(s)"
+  exit "$EXIT_NOT_RUN"
 fi
 
 ensure_modern_node || exit $?
@@ -704,7 +732,7 @@ if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
     const parts = files.map((f) => `compiles ${esc(f)}$`);
     if (includeAlways) parts.push("^(?!.*compiles )");
     process.stdout.write(parts.join("|"));
-  ' "$COMPILER_INCLUDE_MOBILE_ALWAYS" "${COMPILER_TARGETS[@]}"); then
+  ' "$COMPILER_INCLUDE_MOBILE_ALWAYS" ${COMPILER_TARGETS[@]+"${COMPILER_TARGETS[@]}"}); then
     echo "t3code-fast-check: failed to construct React Compiler test filter" >&2
     exit "$EXIT_BLOCKED"
   fi
@@ -721,6 +749,9 @@ NODE_VER=$(node -v)
 EXTRA_META=""
 if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
   EXTRA_META="${EXTRA_META} react_compiler=${#COMPILER_TARGETS[@]}"
+fi
+if [ "${#REMOVED_MOBILE_COMPILER_FILES[@]}" -gt 0 ]; then
+  EXTRA_META="${EXTRA_META} mobile_compiler_removed=${#REMOVED_MOBILE_COMPILER_FILES[@]}"
 fi
 if [ "${#BROWSER_SKIPPED_FILES[@]}" -gt 0 ]; then
   EXTRA_META="${EXTRA_META} browser_skipped=${#BROWSER_SKIPPED_FILES[@]}"
