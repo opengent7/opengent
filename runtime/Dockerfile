@@ -164,7 +164,7 @@ RUN mkdir -p /etc/t3code && chown root:root /etc/t3code && chmod 0755 /etc/t3cod
 # 注：构建期 /etc/t3code/policy.json 为指向尚未创建的 /run/opengent/t3code-policy.json 的悬空软链，t3code 的 readManagedPolicyFile
 # 经 fs.exists(access) 视其为无策略，与 T3CODE_OPENGENT_PLATFORM=1 兼容；环境变量在 su 内部 export 防止 util-linux su 将 HOME 重置回 /home/agent。
 # ARG 紧贴使用层声明，仅改动 og-init / runtime-agent 时本层同样命中缓存。
-ARG T3_VERSION=0.1.16
+ARG T3_VERSION=0.1.17
 RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
     set -eu; case "$(uname -m)" in x86_64) key=linux-x64 ;; aarch64) key=linux-arm64 ;; *) key=unknown ;; esac; \
     archive="$(find /tmp/t3-archive -maxdepth 1 -name "*-$key.tar.gz" | sort | tail -n 1)"; \
