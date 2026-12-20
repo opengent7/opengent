@@ -357,6 +357,29 @@
               ],
               "properties": {
                 "reviewMode": {
+                  "const": "single"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "reviewers"
+              ],
+              "properties": {
+                "reviewers": {
+                  "minItems": 1,
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "reviewMode"
+              ],
+              "properties": {
+                "reviewMode": {
                   "const": "dual"
                 }
               }
@@ -380,7 +403,10 @@
               ],
               "properties": {
                 "reviewMode": {
-                  "const": "dual"
+                  "enum": [
+                    "single",
+                    "dual"
+                  ]
                 },
                 "verdict": {
                   "const": "approved"
