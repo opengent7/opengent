@@ -10176,6 +10176,16 @@ func TestValidateResultReviewContract(t *testing.T) {
 			wantErr: "threadLink must not be blank",
 		},
 		{
+			name:    "unmatched closing angle bracket in Markdown reviewer threadLink (single mode)",
+			body:    `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[GPT](>)"}],"findings":[]}`,
+			wantErr: "threadLink must not be blank",
+		},
+		{
+			name:    "trailing closing angle bracket in Markdown reviewer threadLink (dual mode)",
+			body:    `{"stage":"review","reviewMode":"dual","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"gemini-4-neon","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[Gemini](t3-thread://v2/env/s1>)"},{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"t3-thread://v2/env/s1"}],"findings":[]}`,
+			wantErr: "threadLink must not be blank",
+		},
+		{
 			name:    "blank target inside Markdown reviewer threadLink",
 			body:    `{"stage":"review","reviewMode":"single","reviewedRevision":"e2906517","verdict":"approved","reviewers":[{"model":"auto/gpt-6.3-astra","reviewedRevision":"e2906517","verdict":"approved","threadLink":"[GPT](   )"}],"findings":[]}`,
 			wantErr: "threadLink must not be blank",

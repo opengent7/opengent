@@ -1286,7 +1286,7 @@ func canonicalThreadLinkIdentity(raw string) string {
 			return ""
 		}
 		inner := strings.TrimSpace(s[1 : len(s)-1])
-		if inner == "" || strings.ContainsAny(inner, "<>") {
+		if inner == "" || strings.ContainsAny(inner, "<> \t\r\n") {
 			return ""
 		}
 		return inner
@@ -1327,7 +1327,7 @@ func canonicalThreadLinkIdentity(raw string) string {
 				}
 				inner := strings.TrimSpace(target[1:end])
 				rest := strings.TrimSpace(target[end+1:])
-				if inner == "" || strings.ContainsAny(inner, "<>") || strings.ContainsAny(rest, "<>") {
+				if inner == "" || strings.ContainsAny(inner, "<> \t\r\n") || strings.ContainsAny(rest, "<>") {
 					return ""
 				}
 				return inner
@@ -1335,8 +1335,14 @@ func canonicalThreadLinkIdentity(raw string) string {
 			if fields := strings.Fields(target); len(fields) > 0 {
 				target = fields[0]
 			}
+			if strings.ContainsAny(target, "<>") {
+				return ""
+			}
 			return target
 		}
+	}
+	if strings.ContainsAny(s, "<>") {
+		return ""
 	}
 	return s
 }
