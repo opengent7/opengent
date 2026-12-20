@@ -24,6 +24,21 @@ egress:
       memory: 256Mi
   tolerations: []
 
+# 可选预拉取 Runtime 镜像到所有目标节点（DaemonSet，imagePullPolicy: IfNotPresent），消除新 Runtime 版本首次唤醒/重启时的拉镜像抖动。
+# 默认关闭；images 必须使用固定 digest（...@sha256:<64 位十六进制>）。
+runtimePrepull:
+  enabled: false
+  images: []
+  priorityClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  resources:
+    requests:
+      cpu: 1m
+      memory: 16Mi
+    limits:
+      memory: 32Mi
+
 # 自定义镜像构建机（详见 docs/runtime/ops-image-build.md）：开启后创建 privileged 命名空间 opengent-builds（rootless BuildKit 需要）。
 builds:
   enabled: false
