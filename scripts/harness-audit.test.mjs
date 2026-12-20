@@ -1858,18 +1858,29 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     mkdirSync(nonGitDir, { recursive: true });
     mkdirSync(t3BareOrigin, { recursive: true });
     mkdirSync(join(outerRepo, "admin-web/src/routes"), { recursive: true });
+    mkdirSync(join(outerRepo, "scripts"), { recursive: true });
     mkdirSync(join(t3Dir, "apps/web/src"), { recursive: true });
 
-    const auditCliPath = join(repoRoot, "scripts/harness-audit.mjs");
+    writeFileSync(
+      join(outerRepo, "scripts/t3code-fast-check.sh"),
+      readFileSyncSafe(join(repoRoot, "scripts/t3code-fast-check.sh")),
+      { mode: 0o755 },
+    );
 
-    // 0) Blocked-tree JSON parity across preflight and changed: normalized fields must always exist.
+    const auditCliPath = join(repoRoot, "scripts/harness-audit.mjs");
+    const modeHeadingPrefix = {
+      preflight: "# OpenGent Harness Preflight",
+      changed: "# OpenGent Changed-Surface Routing",
+    };
+
+    // 0) Blocked-tree JSON + Markdown parity across preflight and changed: normalized fields & clean Markdown diagnostics.
     for (const mode of ["preflight", "changed"]) {
       const blockedRun = spawnSync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode, "--json"], {
         cwd: nonGitDir,
         env: cleanBaseEnv,
         encoding: "utf8",
       });
-      assert.equal(blockedRun.status, EXIT_BLOCKED, `${mode} non-git must return BLOCKED`);
+      assert.equal(blockedRun.status, EXIT_BLOCKED, `${mode} non-git JSON must return BLOCKED`);
       const blockedReport = JSON.parse(blockedRun.stdout);
       assert.equal(blockedReport.status, "BLOCKED");
       assert.equal(Object.hasOwn(blockedReport, "base"), true, `${mode} blocked report missing base`);
@@ -1878,6 +1889,18 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(Object.hasOwn(blockedReport, "reviewSequencing"), true, `${mode} blocked report missing reviewSequencing`);
       assert.deepEqual(blockedReport.preCloseoutSuites, []);
       assert.equal(blockedReport.reviewSequencing, null);
+
+      const blockedMdRun = spawnSync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode], {
+        cwd: nonGitDir,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      });
+      assert.equal(blockedMdRun.status, EXIT_BLOCKED, `${mode} non-git Markdown must return BLOCKED`);
+      assert.match(blockedMdRun.stdout, new RegExp(`^${modeHeadingPrefix[mode]} \\(BLOCKED\\)`, "m"));
+      assert.match(blockedMdRun.stdout, /^> .*git working tree discovery failed/m);
+      assert.equal(blockedMdRun.stdout.includes("Pre-review E2E / Integration suites"), false);
+      assert.equal(blockedMdRun.stdout.includes("Review & closeout sequencing"), false);
+      assert.equal(blockedMdRun.stdout.includes("Post-review closeout suites"), false);
     }
 
     const gitEnv = {
@@ -1898,7 +1921,13 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
 
     assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
     writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => null;\n");
-    assert.equal(spawnSync("git", ["add", "admin-web/src/routes/index.tsx"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(
+      spawnSync("git", ["add", "admin-web/src/routes/index.tsx", "scripts/t3code-fast-check.sh"], {
+        cwd: outerRepo,
+        env: gitEnv,
+      }).status,
+      0,
+    );
     assert.equal(
       spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
       0,
@@ -1906,7 +1935,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv }).status, 0);
     const outerBaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
 
-    // 1) Clean-tree parity across preflight and changed: normalized fields must always exist.
+    // 1) Clean-tree JSON + Markdown parity across preflight and changed: normalized fields & zero suite/review sections.
     for (const mode of ["preflight", "changed"]) {
       const cleanJsonRun = spawnSync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode, "--json"], {
         cwd: outerRepo,
@@ -1921,10 +1950,23 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(Object.hasOwn(cleanReport, "reviewSequencing"), true, `${mode} clean report missing reviewSequencing`);
       assert.deepEqual(cleanReport.preCloseoutSuites, []);
       assert.equal(cleanReport.reviewSequencing, null);
+
+      const cleanMdRun = spawnSync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode], {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      });
+      assert.equal(cleanMdRun.status, 0, `${mode} clean Markdown failed: ${cleanMdRun.stderr}`);
+      assert.match(cleanMdRun.stdout, new RegExp(`^${modeHeadingPrefix[mode]} \\(PASS\\)`, "m"));
+      assert.match(cleanMdRun.stdout, /^Changed files \(0\): <none>$/m);
+      assert.equal(cleanMdRun.stdout.includes("Pre-review E2E / Integration suites"), false);
+      assert.equal(cleanMdRun.stdout.includes("Review & closeout sequencing"), false);
+      assert.equal(cleanMdRun.stdout.includes("Post-review closeout suites"), false);
     }
 
-    // 2) Advance t3code AND push to t3code origin/main so git -C t3code merge-base HEAD origin/main === HEAD!
+    // 2) Advance t3code (2 files) AND push to t3code origin/main so git -C t3code merge-base HEAD origin/main === HEAD!
     writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 2;\n");
+    writeFileSync(join(t3Dir, "apps/web/src/extra.ts"), "export const extra = 1;\n");
     assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
     assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-merged-leg1"], { cwd: t3Dir, env: gitEnv }).status, 0);
     const t3MergedSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
@@ -1936,6 +1978,19 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     }).stdout.trim();
     assert.equal(t3MergeBaseWithOrigin, t3MergedSha, "fixture precondition: t3code HEAD must equal t3code origin/main");
 
+    // Verify over-cap fallback in t3code-fast-check.sh (both outer-gitlink auto-resolution and explicit --base)
+    // preserves the verified baseline t3BaseSha and labels it as post-review closeout!
+    const autoBaseOverCap = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--max-files", "1", "--dry-run"], {
+      cwd: outerRepo,
+      env: cleanBaseEnv,
+      encoding: "utf8",
+    });
+    assert.equal(autoBaseOverCap.status, 3, `expected NOT_RUN (3) over cap: ${autoBaseOverCap.stderr}`);
+    assert.match(
+      autoBaseOverCap.stdout,
+      new RegExp(`deferring to post-review closeout 'cd t3code && \\./node_modules/\\.bin/vp run check:changed ${t3BaseSha} --compact'`),
+    );
+
     // Advance parent repo gitlink + edit Admin Web route so both pre-review and post-review suites emit together.
     writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => 'v2';\n");
     assert.equal(spawnSync("git", ["add", "admin-web/src/routes/index.tsx"], { cwd: outerRepo, env: gitEnv }).status, 0);
@@ -1944,6 +1999,17 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       0,
     );
     assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-bump-gitlink"], { cwd: outerRepo, env: gitEnv }).status, 0);
+
+    const explicitBaseOverCap = spawnSync(
+      "bash",
+      ["scripts/t3code-fast-check.sh", "--base", t3BaseSha, "--max-files", "1", "--dry-run"],
+      { cwd: outerRepo, env: cleanBaseEnv, encoding: "utf8" },
+    );
+    assert.equal(explicitBaseOverCap.status, 3, `expected NOT_RUN (3) over cap with --base: ${explicitBaseOverCap.stderr}`);
+    assert.match(
+      explicitBaseOverCap.stdout,
+      new RegExp(`deferring to post-review closeout 'cd t3code && \\./node_modules/\\.bin/vp run check:changed ${t3BaseSha} --compact'`),
+    );
 
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];

@@ -4,7 +4,7 @@
 #   0 = 实际执行并通过检查
 #   1 = 确定性格式 / lint / 单测失败
 #   2 = BLOCKED（Node/vp 工具链缺失、基线引用不可达或 Git 发现失败）
-#   3 = NOT_RUN（无 t3code 内部可检变更，或变更文件数超过单次快速上限 50 需改跑 pnpm run check:changed）
+#   3 = NOT_RUN（无 t3code 内部可检变更，或变更文件数超过单次快速上限 50 需延后至审后收口 vp run check:changed [base-ref] --compact）
 #
 # 用法：
 #   scripts/t3code-fast-check.sh [选项] [t3code-relative-file...]
@@ -336,6 +336,8 @@ append_git_z() {
 
 verify_git_repo_toplevel "$T3_DIR" "repository"
 
+VERIFIED_BASE=""
+
 if [ "${#EXPLICIT_FILES[@]}" -gt 0 ]; then
   for f in "${EXPLICIT_FILES[@]}"; do
     case "$f" in
@@ -391,6 +393,7 @@ else
       echo "t3code-fast-check: cannot resolve merge-base between '$effective_base' and HEAD in '$T3_DIR' (shallow clone or unrelated history)" >&2
       exit "$EXIT_BLOCKED"
     fi
+    VERIFIED_BASE="$effective_base"
     append_git_z diff -z --no-renames --name-only --diff-filter=ACMRTD "${effective_base}...HEAD" --
   fi
 
@@ -407,7 +410,18 @@ if [ "${#CHANGED_RAW[@]}" -eq 0 ]; then
 fi
 
 if [ "${#CHANGED_RAW[@]}" -gt "$MAX_FILES" ]; then
-  echo "t3code-fast-check: ${#CHANGED_RAW[@]} changed files exceed fast single-shot cap ($MAX_FILES); deferring to 'cd t3code && pnpm run check:changed'"
+  if [ -z "$VERIFIED_BASE" ] && [ -n "$BASE_REF" ]; then
+    if git -C "$T3_DIR" rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null 2>&1 &&
+      mb_check=$(git -C "$T3_DIR" merge-base "$BASE_REF" HEAD 2>/dev/null) && [ -n "$mb_check" ]; then
+      VERIFIED_BASE="$BASE_REF"
+    fi
+  fi
+  if [ -n "$VERIFIED_BASE" ]; then
+    CLOSEOUT_T3_CMD="cd t3code && ./node_modules/.bin/vp run check:changed $VERIFIED_BASE --compact"
+  else
+    CLOSEOUT_T3_CMD="cd t3code && ./node_modules/.bin/vp run check:changed --compact"
+  fi
+  echo "t3code-fast-check: ${#CHANGED_RAW[@]} changed files exceed fast single-shot cap ($MAX_FILES); deferring to post-review closeout '$CLOSEOUT_T3_CMD'"
   exit "$EXIT_NOT_RUN"
 fi
 
