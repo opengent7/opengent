@@ -315,23 +315,15 @@ func WriteFilesFromStdin(home, t3Home string) error {
 		}
 		content := []byte(f.Content)
 		if f.MergeJSON {
-			merged, err := mergeJSONFile(dst, content)
-			if err != nil {
-				return fmt.Errorf("merge %q: %w", f.Path, err)
+			cleanPath := filepath.ToSlash(filepath.Clean(f.Path))
+			mode := os.FileMode(f.Mode)
+			if mode == 0 {
+				mode = 0o600
 			}
-			content = merged
-			if filepath.ToSlash(filepath.Clean(f.Path)) == T3SettingsFile {
-				content, err = applyPlatformSettingsDefaults(content)
-				if err != nil {
-					return fmt.Errorf("apply platform defaults in %q: %w", f.Path, err)
-				}
+			if err := mergeAndWriteJSONFile(dst, cleanPath, f, mode); err != nil {
+				return err
 			}
-			if len(f.ModelLists) > 0 {
-				content, err = normalizeModelSelections(content, f.ModelLists)
-				if err != nil {
-					return fmt.Errorf("normalize model selections in %q: %w", f.Path, err)
-				}
-			}
+			continue
 		}
 		mode := os.FileMode(f.Mode)
 		if mode == 0 {
@@ -511,17 +503,101 @@ func commandError(path string, args []string, err error) error {
 	return fmt.Errorf("%s: %w", command, err)
 }
 
-func mergeJSONFile(path string, patch []byte) ([]byte, error) {
+const (
+	settingsFileLockSuffix   = ".lock"
+	settingsFileLockWait     = 5 * time.Second
+	settingsFileLockRetry    = 15 * time.Millisecond
+	settingsFileLockStaleAge = 30 * time.Second
+)
+
+func readOptionalFile(path string) ([]byte, bool, error) {
+	raw, err := os.ReadFile(path) //nolint:gosec // 路径已校验在 agent 家目录内
+	if err == nil {
+		return raw, true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	return nil, false, err
+}
+
+func acquireSettingsFileLock(dst string, timeout time.Duration) (func(), error) {
+	lockPath := dst + settingsFileLockSuffix
+	ownerToken := fmt.Sprintf("%d-%d\n", os.Getpid(), time.Now().UnixNano())
+	deadline := time.Now().Add(timeout)
+	for {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // 固定锁文件路径位于已校验的 agent 家目录内
+		if err == nil {
+			_, _ = f.WriteString(ownerToken)
+			_ = f.Close()
+			return func() {
+				if raw, readErr := os.ReadFile(lockPath); readErr == nil && string(raw) == ownerToken { //nolint:gosec // 仅在锁内容仍属于当前持有者时释放
+					_ = os.Remove(lockPath)
+				}
+			}, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("acquire lock %q: %w", lockPath, err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out waiting for lock %q", lockPath)
+		}
+		if info, statErr := os.Stat(lockPath); statErr == nil && time.Since(info.ModTime()) > settingsFileLockStaleAge {
+			if rmErr := os.Remove(lockPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				time.Sleep(settingsFileLockRetry)
+				continue
+			}
+			continue
+		}
+		time.Sleep(settingsFileLockRetry)
+	}
+}
+
+func mergeAndWriteJSONFile(dst, cleanPath string, f File, mode os.FileMode) error {
+	if cleanPath == T3SettingsFile {
+		unlock, err := acquireSettingsFileLock(dst, settingsFileLockWait)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+	patch := []byte(f.Content)
+	existing, existed, err := readOptionalFile(dst)
+	if err != nil {
+		return fmt.Errorf("read existing %q: %w", f.Path, err)
+	}
+	content, err := mergeJSONBytes(existing, existed, patch)
+	if err != nil {
+		return fmt.Errorf("merge %q: %w", f.Path, err)
+	}
+	if cleanPath == T3SettingsFile {
+		content, err = preserveProviderUsageAccess(existing, content)
+		if err != nil {
+			return fmt.Errorf("preserve provider usage access in %q: %w", f.Path, err)
+		}
+		content, err = applyPlatformSettingsDefaults(content)
+		if err != nil {
+			return fmt.Errorf("apply platform defaults in %q: %w", f.Path, err)
+		}
+	}
+	if len(f.ModelLists) > 0 {
+		content, err = normalizeModelSelections(content, f.ModelLists)
+		if err != nil {
+			return fmt.Errorf("normalize model selections in %q: %w", f.Path, err)
+		}
+	}
+	return writeAtomicFile(dst, content, mode)
+}
+
+func mergeJSONBytes(existing []byte, existed bool, patch []byte) ([]byte, error) {
 	merged := map[string]json.RawMessage{}
-	if existing, err := os.ReadFile(path); err == nil { //nolint:gosec // 路径已校验在 agent 家目录内
+	if existed {
 		if err := json.Unmarshal(existing, &merged); err != nil {
 			return nil, fmt.Errorf("existing file is not a JSON object: %w", err)
 		}
 		if merged == nil {
 			return nil, errors.New("existing file is not a JSON object")
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 	var updates map[string]json.RawMessage
 	if err := json.Unmarshal(patch, &updates); err != nil {

@@ -109,3 +109,61 @@ func TestNormalizeModelSelections(t *testing.T) {
 		})
 	}
 }
+
+func TestPreserveProviderUsageAccessAndDefaults(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing string
+		merged   string
+		want     map[string]string
+	}{
+		{
+			name:   "fresh settings default usageAccess to allowed",
+			merged: `{"providerInstances":{"codex":{"driver":"codex"},"claudeAgent":{"driver":"claudeAgent"}}}`,
+			want:   map[string]string{"codex": "allowed", "claudeAgent": "allowed"},
+		},
+		{
+			name:     "existing denied choice survives incoming allowed default",
+			existing: `{"providerInstances":{"codex":{"driver":"codex","usageAccess":"denied"},"claudeAgent":{"driver":"claudeAgent","usageAccess":"allowed"}}}`,
+			merged:   `{"providerInstances":{"codex":{"driver":"codex","usageAccess":"allowed"},"claudeAgent":{"driver":"claudeAgent"},"opencode":{"driver":"opencode"}}}`,
+			want:     map[string]string{"codex": "denied", "claudeAgent": "allowed", "opencode": "allowed"},
+		},
+		{
+			name:     "removed providers stay removed and invalid usageAccess resets to allowed",
+			existing: `{"providerInstances":{"stale":{"driver":"pi","usageAccess":"denied"},"codex":{"driver":"codex","usageAccess":"bogus"}}}`,
+			merged:   `{"providerInstances":{"codex":{"driver":"codex"}}}`,
+			want:     map[string]string{"codex": "allowed"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			preserved, err := preserveProviderUsageAccess([]byte(tt.existing), []byte(tt.merged))
+			if err != nil {
+				t.Fatalf("preserveProviderUsageAccess: %v", err)
+			}
+			gotBytes, err := applyPlatformSettingsDefaults(preserved)
+			if err != nil {
+				t.Fatalf("applyPlatformSettingsDefaults: %v", err)
+			}
+			var got struct {
+				EnableProviderUpdateChecks bool                      `json:"enableProviderUpdateChecks"`
+				ProviderInstances          map[string]map[string]any `json:"providerInstances"`
+			}
+			if err := json.Unmarshal(gotBytes, &got); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if got.EnableProviderUpdateChecks {
+				t.Fatal("expected enableProviderUpdateChecks=false")
+			}
+			if len(got.ProviderInstances) != len(tt.want) {
+				t.Fatalf("providerInstances keys = %v, want %v", got.ProviderInstances, tt.want)
+			}
+			for id, wantAccess := range tt.want {
+				if got.ProviderInstances[id]["usageAccess"] != wantAccess {
+					t.Fatalf("provider %s usageAccess = %v, want %q", id, got.ProviderInstances[id]["usageAccess"], wantAccess)
+				}
+			}
+		})
+	}
+}

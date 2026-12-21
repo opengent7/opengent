@@ -70,8 +70,9 @@ func TestExpandModelProviders(t *testing.T) {
 	}
 	var settings struct {
 		ProviderInstances map[string]struct {
-			Driver string `json:"driver"`
-			Config struct {
+			Driver      string `json:"driver"`
+			UsageAccess string `json:"usageAccess"`
+			Config      struct {
 				CustomModels []map[string]string `json:"customModels"`
 			} `json:"config"`
 		} `json:"providerInstances"`
@@ -80,11 +81,11 @@ func TestExpandModelProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	claude := settings.ProviderInstances["claudeAgent"]
-	if claude.Driver != "claudeAgent" || len(claude.Config.CustomModels) != 1 || claude.Config.CustomModels[0]["slug"] != "glm-5.3-flash" ||
+	if claude.Driver != "claudeAgent" || claude.UsageAccess != "allowed" || len(claude.Config.CustomModels) != 1 || claude.Config.CustomModels[0]["slug"] != "glm-5.3-flash" ||
 		claude.Config.CustomModels[0]["name"] != "GLM Flash" {
 		t.Fatalf("claude settings: %+v", claude)
 	}
-	if cx := settings.ProviderInstances["codex"]; cx.Driver != "codex" || len(cx.Config.CustomModels) != 2 {
+	if cx := settings.ProviderInstances["codex"]; cx.Driver != "codex" || cx.UsageAccess != "allowed" || len(cx.Config.CustomModels) != 2 {
 		t.Fatalf("codex settings: %+v", cx)
 	}
 }

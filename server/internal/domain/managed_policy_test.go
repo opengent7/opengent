@@ -41,6 +41,10 @@ func TestBuildManagedPolicyDocumentGatewayAndACP(t *testing.T) {
 	if !ok || !ghq.Locked || ghq.Value != false {
 		t.Fatalf("unexpected ghqCloneLayout setting: %+v", doc.Settings)
 	}
+	updateChecks, ok := doc.Settings["enableProviderUpdateChecks"]
+	if !ok || !updateChecks.Locked || updateChecks.Value != false {
+		t.Fatalf("unexpected enableProviderUpdateChecks setting: %+v", doc.Settings)
+	}
 	if doc.Limits == nil || doc.Limits.Connect == nil || *doc.Limits.Connect ||
 		doc.Limits.Telemetry == nil || *doc.Limits.Telemetry ||
 		doc.Limits.Updates == nil || doc.Limits.Updates.Mode != "off" {
