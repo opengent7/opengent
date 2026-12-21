@@ -247,6 +247,13 @@ harness-int: ## 按风险 Profile 运行白名单集成测试并校验 go test -
 harness-deadcode: ## 死代码增量诊断报告（Go deadcode + admin-web knip；仅周期巡检使用，不阻塞内循环）
 	node scripts/deadcode-report.mjs $(if $(filter 1,$(STRICT)),--strict)
 
+T3_FAST_ARGS ?=
+t3-fast-check: ## t3code 子模块快速差分内循环检查（自动校准 Node 26/vp，校验格式、lint/tsgo、同目录单测与单文件 React Compiler；可传 T3_FAST_ARGS="--browser"）
+	./scripts/t3code-fast-check.sh $(T3_FAST_ARGS)
+
+t3-fast-fix: ## t3code 子模块一键原地格式化（vp fmt --write）并执行快速差分内循环检查（避免裸调 vp/pnpm 触发 PATH 或 Corepack 版本冲突）
+	./scripts/t3code-fast-check.sh --fix $(T3_FAST_ARGS)
+
 PR_PREP_ARGS ?=
 pr-prep: ## 提交 PR 前一键快速准备：按改动范围跳过无关镜像构建，仅在 t3code 变更且远端缺失制品时单次构建推送 t3code:<rev>
 	./scripts/pr-prep.sh $(PR_PREP_ARGS)

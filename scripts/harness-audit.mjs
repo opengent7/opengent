@@ -206,6 +206,22 @@ export const SURFACE_ROUTES = Object.freeze([
     redLine: "Fast inner-loop / i18n parity",
   },
   {
+    id: "t3code-submodule",
+    match: (p) => p === "t3code" || p.startsWith("t3code/"),
+    surface: "T3 Code Submodule (Local-First + OPENGENT_REMOTE Coexistence)",
+    verdict: "Submodule Fast Inner-Loop + Cross-Repo Contract (L2/L3)",
+    invariants: [
+      "保持本地模式零平台耦合（平台特性严格受 OPENGENT_REMOTE 门控），保留上游 MIT 许可证声明",
+      "内循环与评审修订轮统一使用 ./scripts/t3code-fast-check.sh --fix [--browser]（勿在独立盲审收敛前反复空跑全量 pnpm check 或双模式生产构建）",
+    ],
+    commands: [
+      "./scripts/t3code-fast-check.sh --fix",
+      "./scripts/t3code-fast-check.sh --browser",
+      "cd server && go test -short ./internal/gateway -run '^TestDesktopOriginAndHeadersCORSContract$'",
+    ],
+    redLine: "OPENGENT_REMOTE gating / Exact release sequence / Review-before-heavy-suite",
+  },
+  {
     id: "docs-harness-ci",
     match: (p) =>
       p.startsWith("docs/") ||
@@ -2012,7 +2028,131 @@ function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env
   );
 }
 
-export function computePreCloseoutSuites(changedFiles) {
+export function resolveT3CloseoutBaseline(repoRoot, { baseRef = null, env = process.env } = {}) {
+  const effectiveOuterRef = baseRef || "HEAD";
+  if (!repoRoot) {
+    return {
+      status: "unavailable",
+      sha: null,
+      outerRef: effectiveOuterRef,
+      reason: "repository root not provided; supply explicit <base-t3code-sha>",
+    };
+  }
+  const outer = resolveOuterT3Gitlink(repoRoot, effectiveOuterRef, { env });
+  if (!outer.ok) {
+    return {
+      status: "unavailable",
+      sha: null,
+      outerRef: effectiveOuterRef,
+      reason: outer.reason,
+    };
+  }
+  if (!outer.sha) {
+    return {
+      status: "unavailable",
+      sha: null,
+      outerRef: effectiveOuterRef,
+      reason: `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
+    };
+  }
+
+  const t3Dir = join(repoRoot, "t3code");
+  if (!existsSync(t3Dir)) {
+    return {
+      status: "unavailable",
+      sha: outer.sha,
+      outerRef: effectiveOuterRef,
+      reason: "t3code directory missing",
+    };
+  }
+
+  let canonT3Dir;
+  try {
+    canonT3Dir = realpathSync(t3Dir);
+  } catch (err) {
+    return {
+      status: "unavailable",
+      sha: outer.sha,
+      outerRef: effectiveOuterRef,
+      reason: `failed to canonicalize t3code directory: ${String(err?.message || err)}`,
+    };
+  }
+
+  const gitEnv = sanitizedGitEnv(env);
+  const topRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--show-toplevel"], {
+    cwd: canonT3Dir,
+    env: gitEnv,
+  });
+  if (!topRes.ok || !topRes.stdout.trim()) {
+    return {
+      status: "unavailable",
+      sha: outer.sha,
+      outerRef: effectiveOuterRef,
+      reason: "t3code submodule is not a valid git working tree",
+    };
+  }
+  let canonTop;
+  try {
+    canonTop = realpathSync(topRes.stdout.trim());
+  } catch {
+    canonTop = "";
+  }
+  if (canonTop !== canonT3Dir) {
+    return {
+      status: "unavailable",
+      sha: outer.sha,
+      outerRef: effectiveOuterRef,
+      reason: "t3code submodule is not initialized",
+    };
+  }
+
+  const verifyCommit = runCmd(
+    "git",
+    ["-C", canonT3Dir, "rev-parse", "--verify", "--quiet", `${outer.sha}^{commit}`],
+    { cwd: canonT3Dir, env: gitEnv },
+  );
+  if (!verifyCommit.ok) {
+    return {
+      status: "unavailable",
+      sha: outer.sha,
+      outerRef: effectiveOuterRef,
+      reason: `baseline commit ${outer.sha.slice(0, 10)} is not present in t3code submodule (shallow clone or unfetched history)`,
+    };
+  }
+
+  const headState = probeGitHeadState(canonT3Dir, { env: gitEnv });
+  if (!headState.ok) {
+    return {
+      status: "unavailable",
+      sha: outer.sha,
+      outerRef: effectiveOuterRef,
+      reason: `t3code HEAD verification failed: ${headState.reason}`,
+    };
+  }
+  if (headState.hasHead) {
+    const mb = runCmd("git", ["-C", canonT3Dir, "merge-base", outer.sha, "HEAD"], {
+      cwd: canonT3Dir,
+      env: gitEnv,
+    });
+    if (!mb.ok || !mb.stdout.trim()) {
+      return {
+        status: "unavailable",
+        sha: outer.sha,
+        outerRef: effectiveOuterRef,
+        reason: `cannot compute merge-base between ${outer.sha.slice(0, 10)} and t3code HEAD`,
+      };
+    }
+  }
+
+  return {
+    status: "resolved",
+    sha: outer.sha,
+    outerRef: effectiveOuterRef,
+    reason: null,
+  };
+}
+
+export function computePreCloseoutSuites(changedFiles, { repoRoot = null, baseRef = null, env = process.env } = {}) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return [];
   const suites = [];
 
@@ -2036,8 +2176,9 @@ export function computePreCloseoutSuites(changedFiles) {
           : "pnpm -C admin-web exec playwright test e2e/<affected>.spec.ts";
     suites.push({
       id: "pre-closeout-playwright-e2e",
+      phase: "pre-review",
       command: cmd,
-      reason: "Admin Web routes/components/dialogs changed; run Playwright E2E before final make lint && make test",
+      reason: "Admin Web routes/components/dialogs changed; run Playwright E2E before blind review and final make lint && make test",
     });
   }
 
@@ -2083,8 +2224,9 @@ export function computePreCloseoutSuites(changedFiles) {
   for (const profile of profiles) {
     suites.push({
       id: `pre-closeout-harness-int-${profile}`,
+      phase: "pre-review",
       command: `make harness-int PROFILE=${profile}`,
-      reason: `Backend ${profile} boundary changed; execute real Docker/PG integration profile before final make lint && make test`,
+      reason: `Backend ${profile} boundary changed; execute real Docker/PG integration profile before blind review and final make lint && make test`,
     });
   }
 
@@ -2095,18 +2237,87 @@ export function computePreCloseoutSuites(changedFiles) {
   if (storeOrIntTestChanged || goSourceCount >= 30) {
     suites.push({
       id: "pre-closeout-go-integration",
+      phase: "pre-review",
       command:
         goSourceCount >= 30
           ? "make test-int"
           : "cd server && go test -tags=integration -p 1 ./internal/store/... ./test -run '<TargetedTest>'",
       reason:
         goSourceCount >= 30
-          ? `Broad backend refactor (${goSourceCount} Go files); run make test-int before final closeout`
-          : "Store/SQL or server/test integration files changed; execute -tags=integration tests (compiling alone is not coverage)",
+          ? `Broad backend refactor (${goSourceCount} Go files); run make test-int before blind review and final closeout`
+          : "Store/SQL or server/test integration files changed; execute -tags=integration tests before blind review (compiling alone is not coverage)",
+    });
+  }
+
+  const t3Changed = changedFiles.some((f) => isT3codePath(f));
+  if (t3Changed) {
+    const baseline = resolveT3CloseoutBaseline(repoRoot, { baseRef, env });
+    const refArg = baseline.sha || "<base-t3code-sha>";
+    suites.push({
+      id: "post-review-t3code-changed",
+      phase: "post-review",
+      baselineStatus: baseline.status,
+      baselineRef: baseline.sha,
+      ...(baseline.reason ? { baselineError: baseline.reason } : {}),
+      command: `cd t3code && ./node_modules/.bin/vp run check:changed ${refArg} --compact`,
+      reason:
+        baseline.status === "resolved"
+          ? `t3code changed against outer ${baseline.outerRef} gitlink ${baseline.sha.slice(0, 10)}; iterate with './scripts/t3code-fast-check.sh --fix [--browser]' across inner-loop & review rounds, then run once after blind review returns approved`
+          : `t3code outer ${baseline.outerRef} baseline unavailable (${baseline.reason}); supply an explicit reachable <base-t3code-sha> once after blind review returns approved (argless check:changed defaults to t3code origin/main and misses merged gitlink updates)`,
     });
   }
 
   return suites;
+}
+
+export function computeReviewSequencingHint(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return null;
+  const triggers = [];
+  if (changedFiles.some((f) => isT3codePath(f))) {
+    triggers.push("t3code");
+  }
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, "server/internal/auth") ||
+        hasPathUnder(f, "server/internal/authz") ||
+        hasPathUnder(f, "server/internal/secret") ||
+        hasPathUnder(f, "server/internal/gateway") ||
+        hasPathUnder(f, "server/internal/modelgateway") ||
+        hasPathUnder(f, "server/internal/egress") ||
+        hasPathUnder(f, "server/internal/lifecycle") ||
+        hasPathUnder(f, "server/internal/oginit") ||
+        hasPathUnder(f, "server/internal/provider") ||
+        hasPathUnder(f, "server/internal/snapshot"),
+    )
+  ) {
+    triggers.push("security-isolation");
+  }
+  if (
+    changedFiles.some(
+      (f) =>
+        hasPathUnder(f, ".factory") ||
+        hasPathUnder(f, "server/internal/tools/factoryctl") ||
+        hasPathUnder(f, ".agents/skills") ||
+        hasPathUnder(f, "scripts") ||
+        f === "AGENTS.md" ||
+        f === "Makefile",
+    )
+  ) {
+    triggers.push("workflow-harness");
+  }
+  if (triggers.length === 0) return null;
+
+  return {
+    triggered: true,
+    triggers,
+    gateOrder: "inner-loop -> boundary-matrix-self-audit -> blind-review-convergence (<=2 rounds) -> heavy-closeout-once",
+    guidance: [
+      "Inner-loop & review-fix rounds: run fast diff-scoped checks only ('make harness-preflight BASE=origin/main', './scripts/t3code-fast-check.sh --fix [--browser]', targeted 'go test -race ./internal/<pkg>').",
+      "Whole-class boundary matrix before review/re-review: enumerate all input/key shapes, trust-domain/lifecycle transitions, and nil/malformed cases in one table test instead of reactive single-counterexample patches.",
+      "Gate 10m+ heavy closeout suites ('make test-race', full 'make lint && make test', monorepo 'pnpm run check', dual Web builds) strictly AFTER blind review returns approved—never launch them in parallel with an unapproved review turn.",
+    ],
+  };
 }
 
 export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env = process.env } = {}) {
@@ -2354,7 +2565,9 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
       dryRun,
       reason: changed.reason,
       changedFiles: [],
+      publishImpact: computePublishImpact(repoRoot, [], { env }),
       preCloseoutSuites: [],
+      reviewSequencing: null,
       checks: [],
     };
   }
@@ -2366,7 +2579,9 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
       exitCode: EXIT_PASS,
       dryRun,
       changedFiles: [],
+      publishImpact: computePublishImpact(repoRoot, [], { env }),
       preCloseoutSuites: [],
+      reviewSequencing: null,
       checks: [],
     };
   }
@@ -2383,7 +2598,8 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
         return { ...check, ...result };
       });
   const publishImpact = computePublishImpact(repoRoot, changed.files, { env });
-  const preCloseoutSuites = computePreCloseoutSuites(changed.files);
+  const preCloseoutSuites = computePreCloseoutSuites(changed.files, { repoRoot, baseRef, env });
+  const reviewSequencing = computeReviewSequencingHint(changed.files);
   const exitCode = computeExitCode(checks);
   return {
     mode: "preflight",
@@ -2401,6 +2617,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
     changedFiles: changed.files,
     publishImpact,
     preCloseoutSuites,
+    reviewSequencing,
     checks,
   };
 }
@@ -2667,6 +2884,34 @@ function parseArgs(argv) {
   return opts;
 }
 
+function printSuitesAndReviewSequencing(report) {
+  const suites = Array.isArray(report.preCloseoutSuites) ? report.preCloseoutSuites : [];
+  const preReviewSuites = suites.filter((s) => (s.phase || "pre-review") !== "post-review");
+  const postReviewSuites = suites.filter((s) => s.phase === "post-review");
+
+  if (preReviewSuites.length > 0) {
+    console.log("Pre-review E2E / Integration suites (run BEFORE blind review and final closeout gates):");
+    for (const s of preReviewSuites) {
+      console.log(`- \`${s.command}\` — ${s.reason}`);
+    }
+    console.log("");
+  }
+  if (report.reviewSequencing && report.reviewSequencing.triggered) {
+    console.log(`Review & closeout sequencing (${report.reviewSequencing.triggers.join(", ")} -> \`${report.reviewSequencing.gateOrder}\`):`);
+    for (const item of report.reviewSequencing.guidance) {
+      console.log(`- ${item}`);
+    }
+    console.log("");
+  }
+  if (postReviewSuites.length > 0) {
+    console.log("Post-review closeout suites (run ONCE after blind review returns approved):");
+    for (const s of postReviewSuites) {
+      console.log(`- \`${s.command}\` — ${s.reason}`);
+    }
+    console.log("");
+  }
+}
+
 function printMarkdown(report) {
   if (report.mode === "fast") {
     console.log(`# OpenGent Harness Fast Audit (${report.status})\n`);
@@ -2684,13 +2929,7 @@ function printMarkdown(report) {
     console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
     const impactSummary = formatPublishImpactSummary(report.publishImpact);
     if (impactSummary) console.log(`${impactSummary}\n`);
-    if (Array.isArray(report.preCloseoutSuites) && report.preCloseoutSuites.length > 0) {
-      console.log("Pre-closeout E2E / Integration suites (run BEFORE final `make lint && make test` or review):");
-      for (const s of report.preCloseoutSuites) {
-        console.log(`- \`${s.command}\` — ${s.reason}`);
-      }
-      console.log("");
-    }
+    printSuitesAndReviewSequencing(report);
     if (report.checks.length === 0) {
       console.log("No affected preflight checks.\n");
       return;
@@ -2749,13 +2988,7 @@ function printMarkdown(report) {
     console.log(`Changed files (${report.changedFiles.length}): ${report.changedFiles.slice(0, 20).join(", ") || "<none>"}\n`);
     const impactSummary = formatPublishImpactSummary(report.publishImpact);
     if (impactSummary) console.log(`${impactSummary}\n`);
-    if (Array.isArray(report.preCloseoutSuites) && report.preCloseoutSuites.length > 0) {
-      console.log("Pre-closeout E2E / Integration suites (run BEFORE final `make lint && make test` or review):");
-      for (const s of report.preCloseoutSuites) {
-        console.log(`- \`${s.command}\` — ${s.reason}`);
-      }
-      console.log("");
-    }
+    printSuitesAndReviewSequencing(report);
     for (const m of report.routing.matched) {
       console.log(`## ${m.surface} (${m.verdict})`);
       console.log(`- Red line / stop gate: ${m.redLine}`);
@@ -2820,14 +3053,42 @@ function main() {
     const changed = collectChangedFiles(opts.root, opts.base);
     if (!changed.ok) {
       exitCode = EXIT_BLOCKED;
-      report = { mode: "changed", status: "BLOCKED", exitCode, reason: changed.reason, changedFiles: [], routing: { matched: [], unmatched: [] } };
+      report = {
+        mode: "changed",
+        status: "BLOCKED",
+        exitCode,
+        base: opts.base,
+        reason: changed.reason,
+        changedFiles: [],
+        publishImpact: computePublishImpact(opts.root, []),
+        preCloseoutSuites: [],
+        reviewSequencing: null,
+        routing: { matched: [], unmatched: [] },
+        migrationCheck: null,
+      };
     } else {
       const routing = classifyChangedFiles(changed.files);
       const publishImpact = computePublishImpact(opts.root, changed.files);
+      const preCloseoutSuites = computePreCloseoutSuites(changed.files, {
+        repoRoot: opts.root,
+        baseRef: opts.base,
+      });
+      const reviewSequencing = computeReviewSequencingHint(changed.files);
       const migrationCheck = opts.base ? checkGitMigrationImmutability(opts.root, opts.base) : null;
       exitCode = migrationCheck && migrationCheck.status === "FAIL" ? EXIT_FAIL : migrationCheck && migrationCheck.status === "BLOCKED" ? EXIT_BLOCKED : EXIT_PASS;
       const status = exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL";
-      report = { mode: "changed", status, exitCode, base: opts.base, changedFiles: changed.files, publishImpact, routing, migrationCheck };
+      report = {
+        mode: "changed",
+        status,
+        exitCode,
+        base: opts.base,
+        changedFiles: changed.files,
+        publishImpact,
+        preCloseoutSuites,
+        reviewSequencing,
+        routing,
+        migrationCheck,
+      };
     }
   } else if (opts.mode === "int") {
     const r = runIntProfile(opts.root, opts.profile, { dryRun: opts.dryRun });
