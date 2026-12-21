@@ -22,11 +22,11 @@ ARG ANTIGRAVITY_SHA512_ARM64=e4c21ab9f2d4e201f987eac13a57a984874d5ac5baea8f8aed7
 FROM ghcr.io/tencentcloud/cubesandbox-base:2026.16@sha256:a1dd972a4eef85448f967daed3bda42c6be2b7f42bf64c1f4d38e63b3e935472 AS cube-envd
 
 FROM ${NODE_BASE_IMAGE} AS os-deps
-# libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱；同时装 T3 chrome-headless-shell 系统依赖（Debian 13 使用 t64 后缀）。
+# openssh-client / gh 供实例内 Git SSH 克隆与 GitHub 工作流；libatomic1 为原生 t3 二进制依赖；bubblewrap 为 Codex Linux 沙箱；同时装 T3 chrome-headless-shell 系统依赖（Debian 13 使用 t64 后缀）。
 # 基础镜像尚无 ca-certificates，apt 保持默认签名校验的 HTTP 源。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-    git ca-certificates curl tini ripgrep fd-find jq procps python3 sqlite3 libatomic1 bubblewrap \
+    git openssh-client gh ca-certificates curl tini ripgrep fd-find jq procps python3 sqlite3 libatomic1 bubblewrap \
     libnss3 libglib2.0-0t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 \
     libdbus-1-3 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxrandr2 libxkbcommon0 libgbm1 libasound2t64 libexpat1 \
     fonts-liberation \
