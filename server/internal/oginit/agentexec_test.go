@@ -156,6 +156,86 @@ func TestWriteFilesFromStdinPreservesExplicitProviderUpdateChecks(t *testing.T) 
 	require.Equal(t, true, got["enableProviderUpdateChecks"])
 }
 
+func TestWriteFilesFromStdinPreservesProviderUsageAccessOnMerge(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".t3", "userdata", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"providerInstances":{"codex":{"driver":"codex","usageAccess":"denied","config":{"customModels":["old"]}}}}`), 0o600))
+
+	oldStdin := os.Stdin
+	defer func() { os.Stdin = oldStdin }()
+	input, err := os.CreateTemp(t.TempDir(), "files-*.json")
+	require.NoError(t, err)
+	defer func() { _ = input.Close() }()
+	require.NoError(t, json.NewEncoder(input).Encode([]File{
+		{
+			Path:      ".t3/userdata/settings.json",
+			Content:   `{"providerInstances":{"codex":{"driver":"codex","usageAccess":"allowed","config":{"customModels":["new"]}},"claudeAgent":{"driver":"claudeAgent","config":{"customModels":["c1"]}}}}`,
+			Mode:      0o600,
+			MergeJSON: true,
+		},
+	}))
+	_, err = input.Seek(0, 0)
+	require.NoError(t, err)
+	os.Stdin = input
+	require.NoError(t, WriteFilesFromStdin(home, filepath.Join(home, ".t3")))
+
+	b, err := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	var got struct {
+		ProviderInstances map[string]map[string]any `json:"providerInstances"`
+	}
+	require.NoError(t, json.Unmarshal(b, &got))
+	require.Equal(t, "denied", got.ProviderInstances["codex"]["usageAccess"])
+	require.Equal(t, "allowed", got.ProviderInstances["claudeAgent"]["usageAccess"])
+}
+
+func TestMergeAndWriteJSONFileSerializesWithCrossProcessSettingsLock(t *testing.T) {
+	home := t.TempDir()
+	settingsPath := filepath.Join(home, ".t3", "userdata", "settings.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(settingsPath), 0o700))
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"providerInstances":{"codex":{"driver":"codex","usageAccess":"allowed","config":{"customModels":["old"]}}}}`), 0o600))
+
+	unlockT3, err := acquireSettingsFileLock(settingsPath, time.Second)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	file := File{
+		Path:      T3SettingsFile,
+		Content:   `{"providerInstances":{"codex":{"driver":"codex","usageAccess":"allowed","config":{"customModels":["new"]}}}}`,
+		Mode:      0o600,
+		MergeJSON: true,
+	}
+	go func() {
+		done <- mergeAndWriteJSONFile(settingsPath, T3SettingsFile, file, 0o600)
+	}()
+
+	select {
+	case err := <-done:
+		t.Fatalf("mergeAndWriteJSONFile did not wait for shared lock (err=%v)", err)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	require.NoError(t, os.WriteFile(settingsPath, []byte(`{"providerInstances":{"codex":{"driver":"codex","usageAccess":"denied","config":{"customModels":["old"]}}}}`), 0o600))
+	unlockT3()
+
+	require.NoError(t, <-done)
+
+	b, err := os.ReadFile(settingsPath) //nolint:gosec // 测试临时目录中的文件
+	require.NoError(t, err)
+	var got struct {
+		ProviderInstances map[string]struct {
+			UsageAccess string `json:"usageAccess"`
+			Config      struct {
+				CustomModels []string `json:"customModels"`
+			} `json:"config"`
+		} `json:"providerInstances"`
+	}
+	require.NoError(t, json.Unmarshal(b, &got))
+	require.Equal(t, "denied", got.ProviderInstances["codex"].UsageAccess)
+	require.Equal(t, []string{"new"}, got.ProviderInstances["codex"].Config.CustomModels)
+}
+
 func TestSeedT3CompileCacheCopiesMissingEntriesWithoutOverwriting(t *testing.T) {
 	home := t.TempDir()
 	seed := t.TempDir()

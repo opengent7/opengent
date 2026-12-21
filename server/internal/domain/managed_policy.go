@@ -136,8 +136,9 @@ func BuildManagedPolicyDocument(in ManagedPolicyInput) ManagedPolicyDocument {
 		SchemaVersion: ManagedPolicySchemaVersion,
 		Organization:  org,
 		Settings: map[string]ManagedPolicySetting{
-			"addProjectBaseDirectory": {Value: "/workspace", Locked: true},
-			"ghqCloneLayout":          {Value: false, Locked: true},
+			"addProjectBaseDirectory":    {Value: "/workspace", Locked: true},
+			"ghqCloneLayout":             {Value: false, Locked: true},
+			"enableProviderUpdateChecks": {Value: false, Locked: true},
 		},
 		Limits: &ManagedPolicyLimits{
 			Connect:             &falseVal,

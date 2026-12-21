@@ -223,7 +223,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				out.Warnings = append(out.Warnings, fmt.Sprintf("environment variable %s dropped: it is reserved by the platform %s configuration", k, o.T3Driver))
 			}
 		}
-		inst := map[string]any{"driver": o.T3Driver}
+		inst := map[string]any{"driver": o.T3Driver, "usageAccess": "allowed"}
 		if req.EntryModelEnv && p.Gateway != "" {
 			if envList := toProviderEnvList(o.Env); len(envList) > 0 {
 				inst["environment"] = envList
@@ -342,7 +342,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 				enabledDrivers = append(enabledDrivers, drv)
 			}
 			if _, exists := instances[drv]; !exists {
-				instances[drv] = map[string]any{"driver": drv, "config": map[string]any{}}
+				instances[drv] = map[string]any{"driver": drv, "usageAccess": "allowed", "config": map[string]any{}}
 			}
 		}
 		for _, drv := range enabledDrivers {
