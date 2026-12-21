@@ -63,9 +63,14 @@ func startClosableFakeForward(t *testing.T, np *nodePlatform) (string, func()) {
 			cookies = append(cookies, c.Name+"="+c.Value)
 		}
 		w.Header().Set("Access-Control-Allow-Origin", "*")
+		if r.Header.Get("Range") != "" {
+			w.Header().Set("Access-Control-Expose-Headers", "etag, content-range")
+			w.Header().Set("Content-Range", "bytes 512-1023/1024")
+			w.WriteHeader(http.StatusPartialContent)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"path": r.URL.Path, "query": r.URL.RawQuery, "host": r.Host, "authorization": r.Header.Get("Authorization"),
-			"platform_auth": r.Header.Get("X-OpenGent-Authorization"), "cookies": cookies,
+			"platform_auth": r.Header.Get("X-OpenGent-Authorization"), "range": r.Header.Get("Range"), "cookies": cookies,
 			"proto": r.Header.Get("X-Forwarded-Proto"), "xff": r.Header.Get("X-Forwarded-For"),
 			"sni": r.TLS.ServerName, "alpn": r.TLS.NegotiatedProtocol, "forwarded_host": r.Header.Get("X-Forwarded-Host"),
 		})
@@ -189,16 +194,28 @@ func TestInstanceProxy(t *testing.T) {
 		t.Fatalf("unknown instance: %d", resp.StatusCode)
 	}
 
-	pre := map[string]string{"Origin": "t3code://app", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "x-opengent-authorization"}
+	headerTokens := func(values []string) map[string]bool {
+		out := map[string]bool{}
+		for _, raw := range values {
+			for tok := range strings.SplitSeq(raw, ",") {
+				if trimmed := strings.ToLower(strings.TrimSpace(tok)); trimmed != "" {
+					out[trimmed] = true
+				}
+			}
+		}
+		return out
+	}
+
+	pre := map[string]string{"Origin": "t3code://app", "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "x-opengent-authorization, range"}
 	resp, _ = gwRequest(t, gw, http.MethodOptions, host, "/api/rpc", pre)
-	allowed := resp.Header.Get("Access-Control-Allow-Headers")
+	allowedTokens := headerTokens(resp.Header.Values("Access-Control-Allow-Headers"))
 	if resp.StatusCode != http.StatusNoContent || resp.Header.Get("Access-Control-Allow-Origin") != "t3code://app" ||
-		!strings.Contains(allowed, "X-OpenGent-Authorization") {
+		!allowedTokens["x-opengent-authorization"] {
 		t.Fatalf("preflight: %d %v", resp.StatusCode, resp.Header)
 	}
-	for _, h := range []string{"traceparent", "b3", "X-T3-Orchestration-Protocol", "DPoP"} {
-		if !strings.Contains(allowed, h) {
-			t.Fatalf("preflight must allow %s: %q", h, allowed)
+	for _, h := range []string{"traceparent", "b3", "x-t3-orchestration-protocol", "dpop", "range"} {
+		if !allowedTokens[h] {
+			t.Fatalf("preflight must allow exact token %s: %v", h, resp.Header.Values("Access-Control-Allow-Headers"))
 		}
 	}
 	pre["Origin"] = "https://evil.example"
@@ -212,6 +229,18 @@ func TestInstanceProxy(t *testing.T) {
 		len(resp.Header.Values("Access-Control-Allow-Credentials")) != 1 ||
 		resp.Header.Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatalf("cors headers must replace the runtime's wildcard: %v", resp.Header)
+	}
+	hdr = platform(w.memberA)
+	hdr["Origin"] = "https://opengent.test"
+	hdr["Range"] = "bytes=-512"
+	if resp, body := gwRequest(t, gw, http.MethodGet, host, "/api/fs/read", hdr); resp.StatusCode != http.StatusPartialContent ||
+		body["range"] != "bytes=-512" ||
+		resp.Header.Get("Access-Control-Allow-Origin") != "https://opengent.test" ||
+		resp.Header.Get("Access-Control-Allow-Credentials") != "true" ||
+		resp.Header.Get("Content-Range") != "bytes 512-1023/1024" ||
+		!headerTokens(resp.Header.Values("Access-Control-Expose-Headers"))["etag"] ||
+		!headerTokens(resp.Header.Values("Access-Control-Expose-Headers"))["content-range"] {
+		t.Fatalf("range proxy must forward Range and preserve Content-Range + Expose-Headers: status=%d hdr=%v body=%v", resp.StatusCode, resp.Header, body)
 	}
 
 	conn, err := net.Dial("tcp", strings.TrimPrefix(gw.URL, "http://"))
