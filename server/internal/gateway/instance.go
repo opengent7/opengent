@@ -616,7 +616,7 @@ func (p *instanceProxy) corsHeaders(h http.Header, origin string) {
 	h.Add("Vary", "Origin")
 }
 
-const preflightAllowedHeaders = "Authorization, Content-Type, Content-Encoding, DPoP, If-None-Match, If-Modified-Since, " +
+const preflightAllowedHeaders = "Authorization, Content-Type, Content-Encoding, DPoP, If-None-Match, If-Modified-Since, Range, " +
 	AuthorizationHeader + ", X-Requested-With, X-T3-Orchestration-Protocol, traceparent, tracestate, b3"
 
 func (p *instanceProxy) preflight(w http.ResponseWriter, _ *http.Request, origin string) {

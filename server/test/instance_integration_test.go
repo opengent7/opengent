@@ -223,6 +223,7 @@ type fakeRuntime struct {
 	runOpID                 string
 	opInstance              map[string]string
 	runOpByInstance         map[string]string
+	connInstance            map[string]string
 	drainTrace              []string
 	onAfterCapsPush         func()
 	onDrain                 func(holder string)
@@ -310,6 +311,15 @@ func (r *fakeRuntime) registerEnsure(opID, instanceID string) {
 	r.opInstance[baseOp] = instanceID
 }
 
+func (r *fakeRuntime) registerConn(localAddr, instanceID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.connInstance == nil {
+		r.connInstance = map[string]string{}
+	}
+	r.connInstance[localAddr] = instanceID
+}
+
 func (r *fakeRuntime) matchesRunOpLocked(runOpID string) bool {
 	if runOpID == "" {
 		return true
@@ -346,7 +356,10 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		if rt.runOpByInstance == nil {
 			rt.runOpByInstance = map[string]string{}
 		}
-		instKey := rt.opInstance[req.RunOpID]
+		instKey := rt.connInstance[r.RemoteAddr]
+		if instKey == "" {
+			instKey = rt.opInstance[req.RunOpID]
+		}
 		rt.runOpByInstance[instKey] = rt.runOpID
 		rt.drainHolders = nil
 		rt.drainUnconditional = false
@@ -441,7 +454,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		_ = json.NewEncoder(w).Encode(checks)
 	})
-	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		cp, _ := rt.credentialProxy.Load().(string)
 		protocol := runtimeagent.RestoreProtocolStagedV1
 		if rt.legacyRestoreCapability.Load() {
@@ -449,9 +462,19 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		}
 		rt.mu.Lock()
 		curRunOpID := rt.runOpID
+		ready := configs.Load() > 0
+		if instKey := rt.connInstance[r.RemoteAddr]; instKey != "" {
+			if opID, ok := rt.runOpByInstance[instKey]; ok {
+				curRunOpID = opID
+				ready = true
+			} else if len(rt.runOpByInstance) > 0 {
+				curRunOpID = ""
+				ready = false
+			}
+		}
 		rt.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
-			Ready: configs.Load() > 0, RuntimeRunning: configs.Load() > 0, CredentialProxy: cp, RestoreProtocol: protocol,
+			Ready: ready, RuntimeRunning: ready, CredentialProxy: cp, RestoreProtocol: protocol,
 			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
 			Undrain: !rt.noUndrain.Load(), DrainRunID: curRunOpID,
 		})
@@ -754,7 +777,7 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 			return &tunnelv1.Heartbeat{HostFirewall: &tunnelv1.HostFirewallStatus{Healthy: true, TransitionSequence: 1}}
 		},
 		Handler: f,
-		Dial: func(ctx context.Context, _ string, port uint32) (net.Conn, error) {
+		Dial: func(ctx context.Context, instanceID string, port uint32) (net.Conn, error) {
 			addr := f.runtime
 			if port == 7443 && f.forward != "" {
 				addr = f.forward
@@ -762,7 +785,14 @@ func (np *nodePlatform) runFakeNode(token string, f *fakeNode) string {
 				return nil, fmt.Errorf("port %d is not served", port)
 			}
 			var d net.Dialer
-			return d.DialContext(ctx, "tcp", addr)
+			conn, err := d.DialContext(ctx, "tcp", addr)
+			if err != nil {
+				return nil, err
+			}
+			if port == runtimeagent.ControlPort && f.rt != nil && instanceID != "" {
+				f.rt.registerConn(conn.LocalAddr().String(), instanceID)
+			}
+			return conn, nil
 		},
 		Backoff: tunnel.Backoff{Initial: 50 * time.Millisecond, Max: 300 * time.Millisecond},
 		Logger:  discard,

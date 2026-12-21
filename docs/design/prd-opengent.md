@@ -1,12 +1,12 @@
 # OpenGent 远程 Coding Agent 控制平台：需求设计文档
 
 > 状态：有效
-> 最后核对：2026-12-17（同步 D-151 收口客户端融合方案 §9 全部 12 项待确认项，更新 §11.4 与 §18.2）
+> 最后核对：2026-12-21（同步 D-152 更新 §7.3 实例代理 CORS 预检放行 Range 请求头与 Content-Range 响应暴露透传契约）
 > 关联代码：server/、t3code/、deploy/
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | v1.63（见下方变更记录） |
+| 文档版本 | v1.64（见下方变更记录） |
 | 基线确认日期 | 2026-10-10 |
 | 产品代号 | OpenGent |
 | 适用读者 | 产品、后端、前端、运维、测试、安全 |
@@ -16,6 +16,7 @@
 
 | 版本 | 日期 | 摘要 |
 | --- | --- | --- |
+| v1.64 | 2026-12-21 | 同步 D-152（§7.3）：配合 T3 Runtime 上游磁盘镜像后缀范围预览（`t3code#134`），Gateway 实例代理 `OPTIONS` 预检白名单新增放行 `Range` 请求头，明确透传 T3 Runtime 返回的 `Access-Control-Expose-Headers`（含 `etag`、`content-range`）与 `Content-Range` 响应头，并将 `browserApiCorsExposedHeaders` 实时一致性纳入 `cors_contract_test.go` 契约门禁。 |
 | v1.63 | 2026-12-17 | 同步 D-151（§11.4、§18.2）：收口客户端融合方案 §9 全部 12 项待确认项：明确桌面端 30 天固定 TTL 云端会话复用与 ENV-8 自动恢复（60s 冷却/3 次上限 + 手动重连）、Web 云 Bearer 仅驻留内存；明确按需自动创建（复用优先 + 提交前预览改选 + 不传规格由服务端取租户默认）与显式新建（`forceCreate`）分流及按配额类型区分休眠自愈与总配额管理引导；明确 V1 热生效仅覆盖模型网关与 ACP Agent、兼容旧单连接供应商持久化 `model_restart_required_at` 并展示一键重启；明确登出/切换账号确认窗告知本机/个人 SSH 模型 API Key 计费归属并按属主隔离本机组织模型条目；确认草稿等待就绪/唤醒绝不自动发送与同源单账号语义，其余 5 项扩展需求定案暂缓独立立项。 |
 | v1.62 | 2026-12-15 | 全面核对并补齐 §18.1 全部可工程化风险缓解措施及陈旧术语（§6.5、§11.2、C12、§17.1、§17.2、§18.1）：补齐 R8 个人订阅清理回传控制面写审计（`scrubPersonalSubscriptionCredentials`）并通知所有者与租户管理员；落地平台资源池强制 gVisor 下不兼容驱动自动禁用、实例告警与 `PoolPage` 提示；新增 `http.require_distinct_env_domain` SaaS 独立域名校验、生产同站启动告警与前端兄弟子域检测；扩展 `og-init selfcheck` 覆盖 D-131 全量核心预装 CLI 与 `capability_adapters` 目录就绪检查；落地 D-148 桌面 T3 Connect 首次开启确认弹窗与 Admin Web 模型虚拟 Key 风险提示、直注密钥实例内可读提示及 SSH Fleet 排除提示；补齐 `t3code/apps/web` `zh.json` 1:1 机械键校验。 |
 | v1.61 | 2026-12-15 | 同步 D-148 / D-149（§8.9、§11.10、§18.2 #28–#30）：收口 §18.2 全部待决项。#28 阶段性沿用上游 T3 Connect（桌面个人环境独立显式开关、默认关，明确第三方中继例外与首次开启告知、D-098 双向风险提示、OpenGent 移动端纯云端定位及退出重开条件，暂缓自建个人中继）；#29/#30 确立 Compute Fleet“共享主机 + 独立实例”模型（排除 SSH 共享，保留项目专用主机覆盖），首期租户内跨项目共享 + 租户 BYOC（Phase 1A 已有 K8s/K3s 独立实例扩缩 → Phase 1B 单云 Docker VM，跨租户平台池维持 P2 + `gvisor`），按云账号归属确立管理员分级治理与物理硬上限控费（预授权上限内自动开停机保盘、新建 VM 默认手动、退役删盘一律人工确认 + D-068 硬拦截、非受保护普通历史快照支持管理员策略轮转、Eval 严禁触发自动扩缩或删盘）。 |
@@ -793,7 +794,7 @@ Runtime Agent 每 30 秒上报一次活跃度。实例同时满足以下条件�
 1. 普通 HTTP 请求：请求头 `X-OpenGent-Authorization: Bearer {平台 Access Token}`。T3 自己的凭据仍放在 `Authorization` 头，两者互不干扰。
 2. WebSocket 升级请求（浏览器无法设置自定义头）：查询参数 `og_ticket={一次性票据}`。票据通过 `POST /api/v1/instances/{id}/gateway-tickets` 获取，60 秒有效，只能使用一次。
 3. 无法附加头的资源请求（如 `<img>` 加载签名资源 URL）：Gateway Cookie `og_gw`（host-only，即不设置 `Domain` 属性，只对当前实例子域名有效；`HttpOnly`、`Secure`、`SameSite=None`；Cookie 值绑定 instance_id，Gateway 校验其与请求 Host 一致，见 7.7），由客户端登录后访问 `https://{instanceId}.env.{domain}/_og/session` 建立，15 分钟有效并自动续期。
-4. 跨域：用户 Web（`{domain}`）与桌面端（自定义协议源）访问实例子域名属于跨域请求。Gateway 自行处理 `OPTIONS` 预检，对白名单源返回允许的方法与头（含 `X-OpenGent-Authorization`），并把 T3 Runtime 的 CORS 响应头与之合并。
+4. 跨域：用户 Web（`{domain}`）与桌面端（自定义协议源）访问实例子域名属于跨域请求。Gateway 自行处理 `OPTIONS` 预检，对白名单源返回允许的方法与头（含 `X-OpenGent-Authorization`、`Range` 等 T3 Runtime 所需请求头，见 D-152），改写 `Access-Control-Allow-Origin` 为精确白名单源并透传 T3 Runtime 的 `Access-Control-Expose-Headers`（含 `etag`、`content-range`）等响应暴露头。
 
 **Runtime 层凭据的签发（P0：平台代签）**：
 
