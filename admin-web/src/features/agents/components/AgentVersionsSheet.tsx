@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ArrowUpCircleIcon, BotIcon, TriangleAlertIcon } from "lucide-react";
+import { BotIcon, RocketIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -412,7 +412,7 @@ function TenantVersionPolicyPanel({
               {upgradeAll.isPending ? (
                 <Spinner data-icon="inline-start" />
               ) : (
-                <ArrowUpCircleIcon data-icon="inline-start" />
+                <RocketIcon data-icon="inline-start" />
               )}
               {t("tenant.upgradeInstances")}
             </Button>

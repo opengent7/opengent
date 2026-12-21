@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  ArrowRightIcon,
   CheckIcon,
   ChevronDownIcon,
   FlaskConicalIcon,
@@ -11,7 +10,7 @@ import {
   SearchIcon,
   SlidersHorizontalIcon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -117,7 +116,6 @@ export function RouteGroupsPage({
                 }
               >
                 {t("modelGateway:healthOverview.openRequests")}
-                <ArrowRightIcon data-icon="inline-end" />
               </Button>
             ) : null}
             <GatewaySettingsButton
@@ -446,7 +444,7 @@ function RouteGroupCard({
             <Link
               to="/t/$tenantSlug/config/route-groups/$routeGroupId"
               params={{ tenantSlug: tenant, routeGroupId: g.id }}
-              className="text-base font-semibold hover:underline"
+              className="text-sm font-medium hover:underline"
             >
               {g.name}
             </Link>
@@ -473,7 +471,7 @@ function RouteGroupCard({
               <Badge
                 variant="secondary"
                 title={t("modelGateway:autoGroups.badgeTitle")}
-                className="text-[11px] font-normal"
+                className="text-xs font-normal"
               >
                 {t("modelGateway:autoGroups.badge")}
               </Badge>
@@ -526,21 +524,21 @@ function RouteGroupCard({
                 <span className="font-medium">{provName}</span>
                 <span className="text-muted-foreground">/</span>
                 <span className="font-mono">{m.backend_model}</span>
-                <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
+                <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
                   {protoTag(m.protocol)}
                 </span>
                 {g.strategy === "weighted" && mEnabled ? (
-                  <span className="text-[10px] text-muted-foreground tabular-nums">
+                  <span className="text-xs text-muted-foreground tabular-nums">
                     ×{m.weight ?? 1}
                   </span>
                 ) : null}
                 {m.reasoning_effort ? (
-                  <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground">
+                  <span className="rounded bg-muted px-1 text-xs text-muted-foreground">
                     {t(`modelGateway:effort.${m.reasoning_effort}` as never)}
                   </span>
                 ) : null}
                 {!mEnabled ? (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     ({t("modelGateway:routeEditor.memberDisabledTag")})
                   </span>
                 ) : null}
@@ -626,7 +624,7 @@ function RouteGroupCard({
                         <span className="text-xs font-medium text-foreground">
                           {t(`modelGateway:strategies.${s}`)}
                         </span>
-                        <span className="text-[11px] leading-snug text-muted-foreground">
+                        <span className="text-xs leading-snug text-muted-foreground">
                           {t(`modelGateway:strategyHints.${s}`)}
                         </span>
                       </div>
@@ -649,37 +647,36 @@ function RouteGroupCard({
           </Popover>
 
           {g.affinity_mode && g.affinity_mode !== "session" ? (
-            <Badge variant="secondary" className="text-[11px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               {t("modelGateway:affinity.label")}: {t(`modelGateway:affinity.${g.affinity_mode}`)}
             </Badge>
           ) : null}
           {isSinkableStrategy(g.strategy) && g.sink_mode === "keep" ? (
-            <Badge variant="secondary" className="text-[11px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               {t("modelGateway:sink.keep")}
             </Badge>
           ) : null}
           {(g.first_token_timeout_sec ?? 0) > 0 ? (
-            <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+            <Badge variant="secondary" className="text-xs font-normal tabular-nums">
               {t("modelGateway:firstToken.label")} {g.first_token_timeout_sec}s
             </Badge>
           ) : null}
           {(g.patience_sec ?? 0) > 0 ? (
-            <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+            <Badge variant="secondary" className="text-xs font-normal tabular-nums">
               {t("modelGateway:patience.label")} {g.patience_sec}s
             </Badge>
           ) : null}
           {rulesCount > 0 ? (
-            <Badge variant="secondary" className="text-[11px] font-normal tabular-nums">
+            <Badge variant="secondary" className="text-xs font-normal tabular-nums">
               {t("modelGateway:routeEditor.rulesCount", { count: rulesCount })}
             </Badge>
           ) : null}
         </div>
 
-        <div className="flex items-center gap-2 text-muted-foreground tabular-nums">
+        <div className="flex items-center gap-3 text-muted-foreground tabular-nums">
           <span className="font-mono">
             {t("modelGateway:routeGroups.version", { n: g.draft_version })}
           </span>
-          <span>·</span>
           <span>
             {g.published_at
               ? formatDateTime(g.published_at)

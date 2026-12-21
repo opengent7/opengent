@@ -73,7 +73,7 @@ export function ManagementScopeStatus({ tenant, provider: p }: ManagementScopeSt
       </p>
       <p className="text-xs text-muted-foreground tabular-nums">
         {p.management_identity && state !== "identity_mismatch"
-          ? `${t("managementScope.identity", { id: p.management_identity })} · `
+          ? `${t("managementScope.identity", { id: p.management_identity })}, `
           : null}
         {p.management_checked_at
           ? t("managementScope.checkedAt", {

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -147,17 +147,14 @@ export function AgentPicker({
         {opt.label}
       </FieldLabel>
       {syncedWithPolicy && !opt.enabled ? (
-        <Badge
-          variant="outline"
-          className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
-        >
+        <Badge variant="outline" className="px-1.5 py-0 text-xs font-normal text-muted-foreground">
           {t("agentPicker.disabledBadge")}
         </Badge>
       ) : null}
       {!opt.synced ? (
         <Badge
           variant="secondary"
-          className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+          className="px-1.5 py-0 text-xs font-normal text-muted-foreground"
         >
           {t(
             capability === "subagent"

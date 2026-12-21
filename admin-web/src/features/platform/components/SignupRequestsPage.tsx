@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { UsersIcon } from "lucide-react";
+import { UsersIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { z } from "zod";

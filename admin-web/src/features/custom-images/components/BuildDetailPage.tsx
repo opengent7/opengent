@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ChevronLeftIcon, RocketIcon } from "lucide-react";
+import { ChevronLeftIcon, RocketIcon } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -132,7 +132,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
       value: b.source_build_id ? (
         <span>
           {t(`triggers.${b.trigger}`)}
-          {" · "}
+          {" / "}
           <Link
             to="/t/$tenantSlug/config/custom-images/builds/$buildId"
             params={{ tenantSlug: tenant, buildId: b.source_build_id }}
@@ -196,7 +196,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">{t("buildTitle")}</h1>
+            <h1 className="text-xl font-medium tracking-tight">{t("buildTitle")}</h1>
             <StatusBadge kind="imageBuild" status={b.status} />
           </div>
           <div className="flex items-center gap-1.5">

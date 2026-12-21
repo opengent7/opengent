@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BoxIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
+import { BoxIcon, CopyIcon, ExternalLinkIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -1198,7 +1198,7 @@ function NativeProviderEditor({
               <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/50 text-foreground">
                 <BoxIcon className="size-4" />
               </div>
-              <SheetTitle className="truncate text-base font-semibold">
+              <SheetTitle className="truncate text-sm font-medium">
                 {name.trim() || t("modelGateway:providerEditor.createTitle")}
               </SheetTitle>
               {onSwitchToExternal ? (

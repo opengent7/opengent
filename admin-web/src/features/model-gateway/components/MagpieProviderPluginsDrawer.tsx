@@ -14,7 +14,7 @@ import {
   StarIcon,
   Trash2Icon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -362,7 +362,7 @@ function MagpieProviderPluginsPanel({
                   <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 pb-3">
                     <div className="flex min-w-0 flex-col gap-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <CardTitle className="text-base">{name}</CardTitle>
+                        <CardTitle className="text-sm">{name}</CardTitle>
                         <Badge
                           variant={
                             plugin.status === "ready"
@@ -375,7 +375,7 @@ function MagpieProviderPluginsPanel({
                           {t(`modelGateway:magpiePlugins.installed.status.${plugin.status}`)}
                         </Badge>
                         {plugin.resolved_version ? (
-                          <Badge variant="outline" className="font-mono text-[11px]">
+                          <Badge variant="outline" className="font-mono text-xs">
                             v{plugin.resolved_version}
                           </Badge>
                         ) : null}
@@ -469,7 +469,7 @@ function MagpieProviderPluginsPanel({
                                     {pickLang(opt.label, opt.labels)}
                                   </span>
                                   {opt.filters_models ? (
-                                    <Badge variant="outline" className="h-4 px-1 text-[10px]">
+                                    <Badge variant="outline" className="h-4 px-1 text-xs">
                                       {t("modelGateway:magpiePlugins.installed.filtersModels")}
                                     </Badge>
                                   ) : null}
@@ -687,7 +687,7 @@ function MagpieProviderPluginsPanel({
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-medium">{item.name}</span>
                             {item.provider_id ? (
-                              <Badge variant="outline" className="font-mono text-[11px]">
+                              <Badge variant="outline" className="font-mono text-xs">
                                 {item.provider_id}
                               </Badge>
                             ) : null}
@@ -698,10 +698,7 @@ function MagpieProviderPluginsPanel({
                               </span>
                             ) : null}
                             {!item.installed && !item.allowed ? (
-                              <Badge
-                                variant="outline"
-                                className="text-[11px] text-muted-foreground"
-                              >
+                              <Badge variant="outline" className="text-xs text-muted-foreground">
                                 {t("modelGateway:magpiePlugins.catalog.notAllowed")}
                               </Badge>
                             ) : null}

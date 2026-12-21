@@ -64,7 +64,7 @@
   },
   "overview": {
     "general": "General",
-    "meta": "ID {id} · created {created}",
+    "meta": "ID {id}, created {created}",
     "danger": "Danger zone",
     "dangerDescription": "Archiving stops the project's instances; deletion cannot be undone."
   },

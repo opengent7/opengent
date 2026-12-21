@@ -7,6 +7,7 @@ import {
   getCurrentTimeZone,
   initials,
   localDateTimeToRFC3339,
+  maskSecretLast4,
   rfc3339ToLocalDateTime,
   setCurrentTimeZone,
 } from "~/lib/format";
@@ -99,5 +100,11 @@ describe("formatBytes", () => {
     [150 * 1024 ** 2, "150 MiB"],
   ])("%d", (n, want) => {
     expect(formatBytes(n, "en-US")).toBe(want);
+  });
+});
+
+describe("maskSecretLast4", () => {
+  it("masks secret suffixes with asterisks instead of bullet dots", () => {
+    expect(maskSecretLast4("9f3c")).toBe("****9f3c");
   });
 });

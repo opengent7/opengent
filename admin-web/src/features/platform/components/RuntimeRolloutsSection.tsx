@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PackageIcon } from "lucide-react";
+import { PackageIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -136,7 +136,7 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
     <section className="flex flex-col gap-4" aria-label={t("platform:rollouts.title")}>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-base font-semibold">{t("platform:rollouts.title")}</h2>
+          <h2 className="text-sm font-medium">{t("platform:rollouts.title")}</h2>
           <p className="text-xs text-muted-foreground">{t("platform:rollouts.description")}</p>
         </div>
         <div className="flex flex-col items-end gap-1">

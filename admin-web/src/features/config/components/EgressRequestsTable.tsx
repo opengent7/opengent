@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { InboxIcon, RotateCcwIcon, SearchIcon, TriangleAlertIcon } from "lucide-react";
+import { InboxIcon, RotateCcwIcon, SearchIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

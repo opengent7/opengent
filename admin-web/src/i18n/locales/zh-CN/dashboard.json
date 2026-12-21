@@ -33,7 +33,7 @@
     "nodes": "节点",
     "nodesReady": "就绪 / 全部",
     "instances": "实例",
-    "instancesBreakdown": "运行 {running} · 休眠 {hibernated} · 停止 {stopped}",
+    "instancesBreakdown": "运行 {running}，休眠 {hibernated}，停止 {stopped}",
     "resources": "运行中占用",
     "memory": "内存 {memory}",
     "capabilities": "能力与工具",
@@ -47,7 +47,7 @@
       "7": "7 天",
       "30": "30 天"
     },
-    "today": "今天已唤醒 {wakes} 次 · 近 {days} 天平均唤醒 {average} 秒 · 唤醒成功率 {rate}（运行小时与今日唤醒按整点小时汇总）",
+    "today": "今日唤醒 {wakes} 次，近 {days} 天平均 {average} 秒，成功率 {rate}",
     "hours": "运行小时"
   },
   "llmUsage": {

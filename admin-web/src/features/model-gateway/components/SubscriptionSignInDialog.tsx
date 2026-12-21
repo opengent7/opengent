@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLinkIcon, KeyRoundIcon, ShieldAlertIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, ShieldAlertIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -323,7 +323,7 @@ function SubscriptionSignInBody({
             <div className="flex flex-col items-center gap-3 rounded-lg border bg-muted/20 p-5 text-center">
               <div className="flex items-center gap-2">
                 <span
-                  className="font-mono text-2xl font-bold tracking-widest text-foreground select-all"
+                  className="font-mono text-xl font-medium tracking-widest text-foreground select-all"
                   data-testid="device-user-code"
                 >
                   {activeSignin.user_code}

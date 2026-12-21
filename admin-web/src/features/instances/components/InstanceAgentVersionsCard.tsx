@@ -1,13 +1,13 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowUpCircleIcon } from "lucide-react";
+import { RocketIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { instanceAgentVersionsQuery, instanceKeys } from "~/features/instances/api";
@@ -73,7 +73,6 @@ export function InstanceAgentVersionsCard({
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <CardTitle>{t("instances:agentVersions.title")}</CardTitle>
-          <CardDescription>{t("instances:agentVersions.description")}</CardDescription>
         </div>
         {allowUpgrade && upgradableCount > 0 ? (
           <Button
@@ -85,7 +84,7 @@ export function InstanceAgentVersionsCard({
             {upgrade.isPending ? (
               <Spinner data-icon="inline-start" />
             ) : (
-              <ArrowUpCircleIcon data-icon="inline-start" />
+              <RocketIcon data-icon="inline-start" />
             )}
             {t("instances:agentVersions.upgradeAll")}
           </Button>
@@ -145,7 +144,7 @@ export function InstanceAgentVersionsCard({
                         upgrade.mutate({ agentKeys: [a.agent_key], label: a.display_name })
                       }
                     >
-                      <ArrowUpCircleIcon data-icon="inline-start" />
+                      <RocketIcon data-icon="inline-start" />
                       {t("instances:agentVersions.upgradeOne")}
                     </Button>
                   ) : null}

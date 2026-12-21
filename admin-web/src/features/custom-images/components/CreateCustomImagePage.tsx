@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "lucide-react";
+import { ChevronLeftIcon } from "~/components/icons";
 import { useState } from "react";
 import { Controller, FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";

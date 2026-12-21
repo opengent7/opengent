@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ExternalLinkIcon, ShieldCheckIcon } from "lucide-react";
+import { ExternalLinkIcon, ShieldCheckIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

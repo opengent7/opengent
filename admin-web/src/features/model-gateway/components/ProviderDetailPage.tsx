@@ -4,6 +4,7 @@ import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BackLink } from "~/components/BackLink";
+import { maskSecretLast4 } from "~/lib/format";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Button } from "~/components/ui/button";
@@ -89,7 +90,7 @@ function ProviderDetail({ tenant, providerId, tab, onTabChange }: ProviderDetail
     <>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">{p.name}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{p.name}</h1>
           <ProviderKindBadge kind={p.provider_kind} />
           <StatusBadge kind="gatewayProvider" status={p.status} />
           <span className="text-xs text-muted-foreground">
@@ -309,14 +310,14 @@ function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
           [
             t("modelGateway:providers.fields.inferenceKey"),
             <span key="key" className="font-mono">
-              ••••{p.inference_key_last4}
+              {maskSecretLast4(p.inference_key_last4)}
             </span>,
           ],
           [
             t("modelGateway:providers.fields.managementUrl"),
             p.management_base_url ? (
               <span key="murl" className="font-mono break-all">
-                {p.management_base_url} · ••••{p.management_key_last4}
+                {p.management_base_url} / {maskSecretLast4(p.management_key_last4)}
               </span>
             ) : (
               t("modelGateway:providers.noManagement")

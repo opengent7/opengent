@@ -6,7 +6,7 @@ import {
   SearchIcon,
   SparklesIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -518,12 +518,12 @@ function SkillCreateDialog({
                       {gitProbe.source.url}
                     </span>
                     {gitProbe.source.ref ? (
-                      <Badge variant="outline" className="font-mono text-[10px]">
+                      <Badge variant="outline" className="font-mono text-xs">
                         {gitProbe.source.ref}
                       </Badge>
                     ) : null}
                     {gitProbe.source.commit ? (
-                      <span className="font-mono text-[11px]">
+                      <span className="font-mono text-xs">
                         @{gitProbe.source.commit.slice(0, 8)}
                       </span>
                     ) : null}

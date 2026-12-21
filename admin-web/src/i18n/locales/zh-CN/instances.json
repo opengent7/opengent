@@ -396,7 +396,7 @@
     "keepCurrent": "保持当前执行目标",
     "autoSchedule": "使用原目标或自动调度",
     "current": "当前",
-    "currentOption": "{name}（{type} · 当前）",
+    "currentOption": "{name}（{type}，当前）",
     "option": "{name}（{type}）",
     "hint": "保持默认将沿用原执行目标；也可选择该项目可用的其他就绪执行目标进行跨目标迁移。"
   },
@@ -476,11 +476,11 @@
     "failed": "{count} 台实例「{action}」失败",
     "hibernate": {
       "title": "批量休眠 {count} 台实例？",
-      "description": "将休眠这 {count} 台实例以释放计算资源，成员显式进入或触发唤醒操作后恢复运行。"
+      "description": "将释放计算资源，成员显式进入或唤醒后恢复运行。"
     },
     "stop": {
       "title": "批量停止 {count} 台实例？",
-      "description": "这 {count} 台实例停止后不会自动唤醒，所有者需要手动启动。"
+      "description": "停止后不会自动唤醒，所有者需要手动启动。"
     },
     "delete": {
       "title": "批量删除 {count} 台实例？",

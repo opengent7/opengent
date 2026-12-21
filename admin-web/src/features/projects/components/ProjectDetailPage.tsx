@@ -104,7 +104,7 @@ export function ProjectDetailPage({
           <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">{query.data.name}</h1>
+            <h1 className="text-xl font-medium tracking-tight">{query.data.name}</h1>
             <StatusBadge kind="project" status={query.data.status} />
             <span className="font-mono text-xs text-muted-foreground">{query.data.slug}</span>
           </div>

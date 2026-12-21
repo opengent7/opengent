@@ -1,4 +1,4 @@
-import { AlertTriangleIcon, InfinityIcon, SparklesIcon } from "lucide-react";
+import { AlertTriangleIcon, InfinityIcon, SparklesIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -31,21 +31,21 @@ export function SubscriptionQuotaSummary({
   const plan = account.plan_type || snap?.plan_type || "";
 
   return (
-    <div className={cn("flex flex-col gap-1.5", compact ? "text-[11px]" : "text-xs")}>
+    <div className={cn("flex flex-col gap-1.5", compact ? "text-xs" : "text-xs")}>
       <div className="flex flex-wrap items-center gap-1.5">
         {plan ? (
-          <Badge variant="secondary" className="px-1.5 py-0 text-[10px] uppercase">
+          <Badge variant="secondary" className="px-1.5 py-0 text-xs">
             {plan}
           </Badge>
         ) : null}
         {snap?.has_credits ? (
-          <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[10px]">
+          <Badge variant="outline" className="gap-1 px-1.5 py-0 text-xs">
             <SparklesIcon className="size-2.5" />
             {t("accounts.quotaCredits")}
           </Badge>
         ) : null}
         {account.last_error_code ? (
-          <Badge variant="destructive" className="gap-1 px-1.5 py-0 text-[10px]">
+          <Badge variant="destructive" className="gap-1 px-1.5 py-0 text-xs">
             <AlertTriangleIcon className="size-2.5" />
             {account.last_error_code === "UPSTREAM_ACCOUNT_REVOKED"
               ? t("accounts.revokedHint")
@@ -85,7 +85,7 @@ export function SubscriptionQuotaSummary({
                   </div>
                 ) : null}
                 {w.resets_at && !compact ? (
-                  <span className="text-[10px] text-muted-foreground tabular-nums">
+                  <span className="text-xs text-muted-foreground tabular-nums">
                     {t("accounts.quotaResetAt", { time: formatDateTime(w.resets_at) })}
                   </span>
                 ) : null}
@@ -98,7 +98,7 @@ export function SubscriptionQuotaSummary({
       ) : null}
 
       {account.token_expires_at && !compact ? (
-        <span className="text-[10px] text-muted-foreground tabular-nums">
+        <span className="text-xs text-muted-foreground tabular-nums">
           {t("accounts.tokenExpires", { time: formatDateTime(account.token_expires_at) })}
         </span>
       ) : null}

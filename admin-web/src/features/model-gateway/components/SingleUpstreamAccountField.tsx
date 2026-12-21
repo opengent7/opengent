@@ -1,4 +1,4 @@
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { HelpTip } from "~/components/HelpTip";

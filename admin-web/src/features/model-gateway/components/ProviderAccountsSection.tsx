@@ -8,10 +8,11 @@ import {
   RefreshCwIcon,
   Trash2Icon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { StatusBadge } from "~/components/StatusBadge";
+import { maskSecretLast4 } from "~/lib/format";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -122,7 +123,7 @@ export function ProviderAccountsSection({
                           )}
                         </button>
                         <span className="font-mono text-xs font-medium">
-                          ••••{acc.credential_last4}
+                          {maskSecretLast4(acc.credential_last4)}
                         </span>
                         <span className="truncate text-xs text-muted-foreground">
                           {acc.account_label}

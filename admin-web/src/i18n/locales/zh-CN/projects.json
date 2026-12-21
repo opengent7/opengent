@@ -64,7 +64,7 @@
   },
   "overview": {
     "general": "基本信息",
-    "meta": "ID {id} · 创建于 {created}",
+    "meta": "ID {id}，创建于 {created}",
     "danger": "危险操作",
     "dangerDescription": "归档会停止项目中的实例；删除不可撤销。"
   },

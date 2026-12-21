@@ -106,7 +106,7 @@ it("validates the account form and never shows the API key after saving", async 
     }),
   );
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(await screen.findByText("••••1234")).toBeVisible();
+  expect(await screen.findByText("****1234")).toBeVisible();
   expect(screen.queryByDisplayValue("sk-ant-secret-1234")).not.toBeInTheDocument();
   expect(document.body.textContent).not.toContain("sk-ant-secret-1234");
 });
@@ -185,7 +185,7 @@ it("sets account limits, validates them and shows them in the list", async () =>
 it("edits limits as a whole: an empty field goes back to the platform default", async () => {
   const user = userEvent.setup();
   const { update } = setup(NATIVE, [{ ...ACCOUNT, limits: { max_concurrency: 2, max_rpm: 0 } }]);
-  expect(await screen.findByText("并发 2 · 每分钟 不限")).toBeVisible();
+  expect(await screen.findByText("并发 2，每分钟 不限")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "编辑" }));
   const dialog = within(await screen.findByRole("dialog"));
   expect(dialog.getByLabelText("同时请求数上限")).toHaveValue("2");

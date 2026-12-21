@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -105,16 +105,16 @@ export function SectionTabs() {
           const badgeCount = tabBadges[tab.key] ?? 0;
           const label = t(`nav:items.${tab.key}` as never);
           const linkClass = cn(
-            "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 pt-1 pb-3 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            "-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 pt-1 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring focus-visible:outline-solid",
             active
-              ? "border-foreground font-medium text-foreground"
+              ? "border-foreground text-foreground"
               : "border-transparent text-muted-foreground hover:text-foreground",
           );
           const badge =
             badgeCount > 0 ? (
               <span
                 aria-hidden="true"
-                className="rounded-full bg-warning/15 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-warning-foreground tabular-nums"
+                className="rounded-full bg-warning/15 px-1.5 py-0.5 text-xs leading-none font-medium text-warning-foreground tabular-nums"
               >
                 {badgeCount > 99 ? "99+" : badgeCount}
               </span>

@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
+import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -208,7 +208,7 @@ export function NodesTable({
       cell: ({ row }) => (
         <div className="flex flex-col">
           <span>
-            {row.original.os} / {row.original.arch} ·{" "}
+            {row.original.os} / {row.original.arch} /{" "}
             {t(`machines:formFactor.${row.original.form_factor}` as never, {
               defaultValue: row.original.form_factor,
             })}

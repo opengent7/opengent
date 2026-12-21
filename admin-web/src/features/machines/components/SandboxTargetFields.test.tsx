@@ -362,7 +362,7 @@ it("fills Daytona defaults and prompts inline for unknown data residency region"
   expect(screen.getByText(i18n.t("machines:sandbox.hibernateStopHelp"))).toBeVisible();
   expect(
     screen.getByText(
-      i18n.t("machines:sandbox.driverLimits", { limits: "4 vCPU · 8 GiB · 10 GiB" }),
+      i18n.t("machines:sandbox.driverLimits", { limits: "4 vCPU / 8 GiB / 10 GiB" }),
     ),
   ).toBeVisible();
 });

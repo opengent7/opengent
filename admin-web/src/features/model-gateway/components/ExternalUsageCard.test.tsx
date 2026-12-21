@@ -155,7 +155,7 @@ it("reads the supported backend figures and labels them as backend reported", as
   expect(within(quota).getByText("37.5 美元")).toBeInTheDocument();
   expect(within(quota).getByText("推理 Key")).toBeInTheDocument();
   const usage = await screen.findByTestId("external-usage");
-  expect(within(usage).getByText(/标准费用 0\.75 美元 · 实际扣除 0\.375 美元/)).toBeInTheDocument();
+  expect(within(usage).getByText(/标准费用 0\.75 美元, 实际扣除 0\.375 美元/)).toBeInTheDocument();
   expect(within(usage).getByText(/后端版本与锁定版本不同/)).toBeInTheDocument();
   expect(await screen.findByText("后端拒绝了凭据；更新凭据前不再读取")).toBeInTheDocument();
   expect(spies.quota).toHaveBeenCalledWith({
@@ -287,7 +287,7 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
   const requests = await screen.findByTestId("external-requests");
   expect(within(requests).getByText("20261025REQ1")).toBeInTheDocument();
   expect(within(requests).getByText("700 / 300")).toBeInTheDocument();
-  expect(within(requests).getByText("2 秒 · 流式")).toBeInTheDocument();
+  expect(within(requests).getByText("2 秒，流式")).toBeInTheDocument();
   expect(within(requests).getByText(/范围内还有更早的请求/)).toBeInTheDocument();
   expect(screen.getByText(/后端的聚合只上报 Token 总数/)).toBeInTheDocument();
   expect(screen.getByText(/所选范围/)).toBeInTheDocument();
@@ -385,7 +385,7 @@ it("shows CLIProxyAPI account watermarks and request counts at the dedicated lev
   expect(within(quotas).getByText(/gpt-5: retry-after=30/)).toBeInTheDocument();
   const usage = await screen.findByTestId("external-usage");
   expect(within(usage).getByText("后端启动以来")).toBeInTheDocument();
-  expect(within(usage).getByText("10 次请求 · 其中失败 2 次")).toBeInTheDocument();
+  expect(within(usage).getByText("10 次请求，其中失败 2 次")).toBeInTheDocument();
   expect(within(usage).getByText(/只上报请求次数/)).toBeInTheDocument();
 });
 
@@ -422,7 +422,7 @@ it("shows Sub2API admin request details and a failed detail read separately", as
   } as never);
   renderCard();
   const requests = await screen.findByTestId("external-requests");
-  expect(within(requests).getByText(/标准费用 0\.2 美元 · 实际扣除 0\.3 美元/)).toBeInTheDocument();
+  expect(within(requests).getByText(/标准费用 0\.2 美元, 实际扣除 0\.3 美元/)).toBeInTheDocument();
   expect(within(requests).getByText("缓存读 / 写 50 / 5")).toBeInTheDocument();
   expect(within(requests).getByText("账户 b049cab6ae86bf1b")).toBeInTheDocument();
   expect(within(requests).getByText(/2,500 毫秒/)).toBeInTheDocument();

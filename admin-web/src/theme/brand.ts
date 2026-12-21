@@ -42,13 +42,26 @@ export function brandColors(hex: string | undefined, dark: boolean): BrandColors
 }
 
 export function applyBrand(root: HTMLElement, colors: BrandColors | null): void {
-  const props = ["--primary", "--primary-foreground", "--ring", "--sidebar-primary"] as const;
+  const props = [
+    "--action-primary",
+    "--text-on-action",
+    "--border-focus",
+    "--primary",
+    "--primary-foreground",
+    "--ring",
+    "--sidebar-primary",
+    "--sidebar-primary-foreground",
+  ] as const;
   if (!colors) {
     for (const p of props) root.style.removeProperty(p);
     return;
   }
+  root.style.setProperty("--action-primary", colors.primary);
+  root.style.setProperty("--text-on-action", colors.foreground);
+  root.style.setProperty("--border-focus", colors.primary);
   root.style.setProperty("--primary", colors.primary);
   root.style.setProperty("--primary-foreground", colors.foreground);
   root.style.setProperty("--ring", colors.primary);
   root.style.setProperty("--sidebar-primary", colors.primary);
+  root.style.setProperty("--sidebar-primary-foreground", colors.foreground);
 }

@@ -1,7 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -68,12 +67,12 @@ export function RequestDiagnosticsDrawer({
                 </span>
                 <StatusBadge kind="llmRequest" status={request.status} />
                 {request.stream ? (
-                  <Badge variant="outline" className="text-[10px] font-normal">
+                  <Badge variant="outline" className="text-xs font-normal">
                     {t("llmUsage:requests.diagnostics.streamTag")}
                   </Badge>
                 ) : null}
                 {request.stop_reason ? (
-                  <Badge variant="secondary" className="font-mono text-[10px] font-normal">
+                  <Badge variant="secondary" className="font-mono text-xs font-normal">
                     {t("llmUsage:requests.diagnostics.stopReason", { reason: request.stop_reason })}
                   </Badge>
                 ) : null}
@@ -92,7 +91,7 @@ export function RequestDiagnosticsDrawer({
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
                 {request.provider_label ? <span>{request.provider_label}</span> : null}
-                {request.route_group_label ? <span>· {request.route_group_label}</span> : null}
+                {request.route_group_label ? <span>{request.route_group_label}</span> : null}
                 {request.bytes_in !== undefined || request.bytes_out !== undefined ? (
                   <span className="tabular-nums">
                     {t("llmUsage:requests.diagnostics.bytes", {
@@ -135,7 +134,7 @@ export function RequestDiagnosticsDrawer({
               {request.system_bytes !== undefined ||
               request.tools_bytes !== undefined ||
               request.messages_bytes !== undefined ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
                   <span>
                     {t("llmUsage:requests.diagnostics.contextSegments", {
                       system: formatBytes(request.system_bytes ?? 0),
@@ -203,7 +202,6 @@ export function RequestDiagnosticsDrawer({
                         }
                       >
                         {t("llmUsage:requests.diagnostics.openRouteGroup")}
-                        <ArrowRightIcon data-icon="inline-end" />
                       </Button>
                     ) : null}
                   </div>
@@ -224,9 +222,9 @@ export function RequestDiagnosticsDrawer({
                       </span>
                     )}
                     {attempt.account_label || attempt.account_id ? (
-                      <span>· {attempt.account_label || attempt.account_id}</span>
+                      <span>{attempt.account_label || attempt.account_id}</span>
                     ) : null}
-                    {attempt.route_group_name ? <span>· {attempt.route_group_name}</span> : null}
+                    {attempt.route_group_name ? <span>{attempt.route_group_name}</span> : null}
                     {attempt.first_byte_ms !== undefined ? (
                       <span className="tabular-nums">
                         {t("llmUsage:requests.diagnostics.firstByte", {
@@ -246,7 +244,7 @@ export function RequestDiagnosticsDrawer({
                   {attempt.input_tokens !== undefined ||
                   attempt.output_tokens !== undefined ||
                   attempt.cost_usd ? (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground tabular-nums">
                       {attempt.input_tokens !== undefined || attempt.output_tokens !== undefined ? (
                         <span>
                           {t("llmUsage:requests.diagnostics.tokensLine", {
@@ -295,40 +293,40 @@ export function RequestDiagnosticsDrawer({
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {attempt.continuation ? (
-                      <Badge variant="secondary" className="text-[11px] font-normal">
+                      <Badge variant="secondary" className="text-xs font-normal">
                         {t("llmUsage:requests.diagnostics.continuationTag")}
                       </Badge>
                     ) : null}
                     {attempt.wrote ? (
-                      <Badge variant="outline" className="text-[11px] font-normal">
+                      <Badge variant="outline" className="text-xs font-normal">
                         {t("llmUsage:requests.diagnostics.wroteBody")}
                       </Badge>
                     ) : null}
                     {attempt.content_route_source === "rule" ? (
-                      <Badge variant="secondary" className="text-[11px] font-normal">
+                      <Badge variant="secondary" className="text-xs font-normal">
                         {t("llmUsage:requests.diagnostics.contentRouteRule")}
                       </Badge>
                     ) : attempt.content_route_source === "decision_model" ? (
-                      <Badge variant="secondary" className="text-[11px] font-normal">
+                      <Badge variant="secondary" className="text-xs font-normal">
                         {t("llmUsage:requests.diagnostics.contentRouteDecision")}
                       </Badge>
                     ) : null}
                     {attempt.content_route_rule_id ? (
-                      <Badge variant="outline" className="font-mono text-[11px] font-normal">
+                      <Badge variant="outline" className="font-mono text-xs font-normal">
                         {t("llmUsage:requests.diagnostics.contentRouteRuleId", {
                           id: attempt.content_route_rule_id,
                         })}
                       </Badge>
                     ) : null}
                     {attempt.content_route_confidence ? (
-                      <Badge variant="outline" className="text-[11px] font-normal">
+                      <Badge variant="outline" className="text-xs font-normal">
                         {t(
                           `llmUsage:requests.diagnostics.contentRouteConfidence.${attempt.content_route_confidence}` as never,
                         )}
                       </Badge>
                     ) : null}
                     {attempt.matched_policy_ids.length > 0 ? (
-                      <Badge variant="outline" className="font-mono text-[11px] font-normal">
+                      <Badge variant="outline" className="font-mono text-xs font-normal">
                         {t("llmUsage:requests.diagnostics.matchedPolicies")}:{" "}
                         {attempt.matched_policy_ids.join(", ")}
                       </Badge>
@@ -337,7 +335,7 @@ export function RequestDiagnosticsDrawer({
 
                   {attempt.backend_trace_id ? (
                     <div className="flex items-center justify-between gap-2 rounded bg-muted/40 px-2.5 py-1.5">
-                      <span className="truncate font-mono text-[11px] text-muted-foreground">
+                      <span className="truncate font-mono text-xs text-muted-foreground">
                         {t("llmUsage:requests.diagnostics.traceId")}: {attempt.backend_trace_id}
                       </span>
                       <CopyButton
@@ -359,7 +357,7 @@ export function RequestDiagnosticsDrawer({
           {request ? (
             <div className="flex flex-col gap-3 border-t pt-4">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                <h3 className="text-sm font-medium text-foreground">
                   {t("llmUsage:requests.diagnostics.payloadHeading")}
                 </h3>
                 {!payloadEnabled ? (
@@ -395,7 +393,7 @@ export function RequestDiagnosticsDrawer({
                         <span className="font-medium text-destructive">
                           {t("llmUsage:requests.diagnostics.upstreamErrorDetail")}
                         </span>
-                        <pre className="max-h-36 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">
+                        <pre className="max-h-36 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
                           {payloadQuery.data.upstream_error_detail}
                         </pre>
                       </div>
@@ -406,7 +404,7 @@ export function RequestDiagnosticsDrawer({
                           {t("llmUsage:requests.diagnostics.piiAuditHeading")}
                         </span>
                         <div className="overflow-x-auto">
-                          <table className="w-full text-left text-[11px]">
+                          <table className="w-full text-left text-xs">
                             <thead>
                               <tr className="border-b text-muted-foreground">
                                 <th className="py-1 pr-2 font-medium">
@@ -446,12 +444,12 @@ export function RequestDiagnosticsDrawer({
                             {t("llmUsage:requests.diagnostics.requestPreview")}
                           </span>
                           {payloadQuery.data.request_truncated ? (
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               {t("llmUsage:requests.diagnostics.truncated")}
                             </Badge>
                           ) : null}
                         </div>
-                        <pre className="max-h-48 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">
+                        <pre className="max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
                           {payloadQuery.data.request_body_preview}
                         </pre>
                       </div>
@@ -463,12 +461,12 @@ export function RequestDiagnosticsDrawer({
                             {t("llmUsage:requests.diagnostics.responsePreview")}
                           </span>
                           {payloadQuery.data.response_truncated ? (
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               {t("llmUsage:requests.diagnostics.truncated")}
                             </Badge>
                           ) : null}
                         </div>
-                        <pre className="max-h-48 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">
+                        <pre className="max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
                           {payloadQuery.data.response_body_preview}
                         </pre>
                       </div>

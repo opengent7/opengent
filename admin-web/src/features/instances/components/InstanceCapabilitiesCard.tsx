@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RotateCcwIcon } from "lucide-react";
+import { RotateCcwIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -68,7 +68,7 @@ export function InstanceCapabilitiesCard({
             ) : null}
             {instance.capability_sync_revision !== undefined &&
             instance.capability_sync_revision > 0 ? (
-              <Badge variant="outline" className="font-mono text-[11px] tabular-nums">
+              <Badge variant="outline" className="font-mono text-xs tabular-nums">
                 {t("capabilities.syncRevision", { rev: instance.capability_sync_revision })}
               </Badge>
             ) : null}
@@ -99,17 +99,17 @@ export function InstanceCapabilitiesCard({
               >
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-xs">
                       {t(`capabilities.types.${item.capability_type}`)}
                     </Badge>
                     <span className="font-medium text-sm">{item.name}</span>
-                    <Badge variant="secondary" className="text-[10px]">
+                    <Badge variant="secondary" className="text-xs">
                       {t(`capabilities.sources.${item.source}`)}
                     </Badge>
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-xs">
                       {t(`capabilities.modes.${item.mode}`)}
                     </Badge>
-                    <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
                       {t("capabilities.version", { version: item.version })}
                     </span>
                   </div>

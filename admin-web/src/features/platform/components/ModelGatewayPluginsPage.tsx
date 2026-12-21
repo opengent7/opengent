@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BlocksIcon } from "lucide-react";
+import { BlocksIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -95,7 +95,7 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <CardTitle className="text-base">{name}</CardTitle>
+            <CardTitle className="text-sm">{name}</CardTitle>
             <PluginKindBadge kind={plugin.manifest.plugin_kind} />
             <StatusBadge kind="gatewayPluginPlatform" status={plugin.platform_status} />
           </div>

@@ -121,13 +121,13 @@ export function VersionsSheet({
                 <span className="font-mono break-all text-muted-foreground">sha256:{v.sha256}</span>
                 <span className="text-muted-foreground">
                   {v.source.type === "git"
-                    ? `${v.source.url}${v.source.path ? ` · ${v.source.path}` : ""} @ ${(v.git_commit || v.source.ref || "").slice(0, 12)}`
+                    ? `${v.source.url}${v.source.path ? ` / ${v.source.path}` : ""} @ ${(v.git_commit || v.source.ref || "").slice(0, 12)}`
                     : t("versions.uploaded")}{" "}
-                  · {formatBytes(v.size_bytes)} · {formatDateTime(v.created_at)}
+                  / {formatBytes(v.size_bytes)} / {formatDateTime(v.created_at)}
                 </span>
                 {kind === "skill" && v.scan_report && v.scan_report.findings.length > 0 ? (
                   <div className="mt-1.5 flex flex-col gap-1 rounded-md border bg-muted/30 p-2">
-                    <span className="font-medium text-[11px]">
+                    <span className="font-medium text-xs">
                       {t("scan.findingsHeading", {
                         count: v.scan_report.findings.length,
                         score: v.scan_report.score,
@@ -137,7 +137,7 @@ export function VersionsSheet({
                       {v.scan_report.findings.map((f) => (
                         <li
                           key={`${f.rule_id}:${f.path}:${f.line ?? 0}:${f.message}`}
-                          className="flex flex-col gap-0.5 text-[11px]"
+                          className="flex flex-col gap-0.5 text-xs"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Badge
@@ -146,7 +146,7 @@ export function VersionsSheet({
                                   ? "destructive"
                                   : "outline"
                               }
-                              className="px-1 py-0 text-[10px]"
+                              className="px-1 py-0 text-xs"
                             >
                               {t(`scan.severity.${f.severity}`)}
                             </Badge>
@@ -154,7 +154,7 @@ export function VersionsSheet({
                               {f.path}
                               {f.line ? `:${f.line}` : ""}
                             </span>
-                            <span className="font-mono text-[10px] text-muted-foreground">
+                            <span className="font-mono text-xs text-muted-foreground">
                               {f.rule_id}
                             </span>
                           </div>

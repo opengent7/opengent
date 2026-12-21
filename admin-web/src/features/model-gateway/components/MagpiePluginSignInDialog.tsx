@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 

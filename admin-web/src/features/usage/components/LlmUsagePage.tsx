@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BotMessageSquareIcon, DownloadIcon } from "lucide-react";
+import { BotMessageSquareIcon, DownloadIcon } from "~/components/icons";
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -217,7 +217,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           {row.requested_model ? (
             <span className="text-xs text-muted-foreground">
               {t("models.requested")}: {row.requested_model}
-              {row.served_model ? ` · ${t("models.served")}: ${row.served_model}` : ""}
+              {row.served_model ? ` / ${t("models.served")}: ${row.served_model}` : ""}
             </span>
           ) : null}
           {row.key && row.key !== row.label ? (
@@ -246,9 +246,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
           <div className="flex flex-col items-end">
             <span>{formatNumber(r.metrics.cache_read_tokens, locale)}</span>
             {rate !== null && r.metrics.cache_read_tokens > 0 ? (
-              <span className="text-[11px] text-muted-foreground">
-                {formatPercent(rate, locale)}
-              </span>
+              <span className="text-xs text-muted-foreground">{formatPercent(rate, locale)}</span>
             ) : null}
           </div>
         );
@@ -262,7 +260,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
         <div className="flex flex-col items-end">
           <span>{formatNumber(r.metrics.cache_write_tokens, locale)}</span>
           {(r.metrics.cache_write_1h_tokens ?? 0) > 0 ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {t("metrics.cacheWrite1h", {
                 tokens: formatNumber(r.metrics.cache_write_1h_tokens ?? 0, locale),
               })}
@@ -582,7 +580,7 @@ export function LlmUsagePage({ access, search, onSearch, tabs }: LlmUsagePagePro
                           </CardDescription>
                         </CardHeader>
                         <CardContent className="flex flex-col gap-0.5">
-                          <span className="text-xl font-semibold tabular-nums">{card.value}</span>
+                          <span className="text-xl font-medium tabular-nums">{card.value}</span>
                           {card.hint ? (
                             <span className="text-xs text-muted-foreground tabular-nums">
                               {card.hint}

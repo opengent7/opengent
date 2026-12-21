@@ -79,7 +79,7 @@ export default defineConfig({
             },
             {
               name: "vendor-ui",
-              test: /node_modules\/(@base-ui|lucide-react|cmdk|class-variance-authority|clsx|tailwind-merge)\//,
+              test: /node_modules\/(@base-ui|@tabler\/icons-react|cmdk|class-variance-authority|clsx|tailwind-merge)\//,
               priority: 25,
             },
             {
@@ -184,6 +184,8 @@ export default defineConfig({
             },
             {
               group: [
+                "lucide-react",
+                "@tabler/icons-react",
                 "antd",
                 "@mui/*",
                 "element-plus",
@@ -194,13 +196,20 @@ export default defineConfig({
                 "axios",
               ],
               message:
-                "Forbidden UI/state/HTTP library; use shadcn (Base UI), Tailwind CSS, Zustand/TanStack Query, and @opengent/sdk.",
+                "Import icons through ~/components/icons; forbidden UI/state/HTTP libraries are disallowed.",
             },
           ],
         },
       ],
     },
     overrides: [
+      {
+        // external: Single unified Tabler icon facade allowed to import @tabler/icons-react directly.
+        files: ["src/components/icons.ts"],
+        rules: {
+          "eslint/no-restricted-imports": "off",
+        },
+      },
       {
         // external: Upstream shadcn UI primitives wire Label via caller htmlFor and InputGroup click focus.
         files: ["src/components/ui/**"],

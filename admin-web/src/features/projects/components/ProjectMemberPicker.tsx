@@ -40,7 +40,7 @@ export function ProjectMemberPicker({
   const names = useMemberNames(tenant, picked?.value === value ? [] : [value]);
   const options = (results.data?.items ?? [])
     .filter((m) => !exclude.includes(m.user_id))
-    .map((m) => ({ value: m.user_id, label: m.name ? `${m.name} · ${m.email}` : m.email }));
+    .map((m) => ({ value: m.user_id, label: m.name ? `${m.name} / ${m.email}` : m.email }));
   const selected: SearchPickerOption | null = !value
     ? null
     : picked?.value === value

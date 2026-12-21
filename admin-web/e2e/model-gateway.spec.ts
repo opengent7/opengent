@@ -64,7 +64,7 @@ test.describe("model gateway administration", () => {
     await account.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("已保存，凭据末 4 位为 9f3c")).toBeVisible();
     const row = page.getByRole("row", { name: /主账户/ });
-    await expect(row).toContainText("••••9f3c");
+    await expect(row).toContainText("****9f3c");
     await expect(row).toContainText("API Key");
     expect(gw.writes.find((w) => w.key.endsWith("/accounts"))?.body.api_key).toBe(UPSTREAM_KEY);
     expect(gw.responses.some((r) => r.includes(UPSTREAM_KEY))).toBe(false);
@@ -76,7 +76,7 @@ test.describe("model gateway administration", () => {
     await expect(rotate.getByLabel("API Key")).toHaveAttribute("placeholder", /9f3c/);
     await rotate.getByRole("button", { name: "取消" }).click();
     await page.reload();
-    await expect(page.getByRole("row", { name: /主账户/ })).toContainText("••••9f3c");
+    await expect(page.getByRole("row", { name: /主账户/ })).toContainText("****9f3c");
     await expectNoPlaintext(page, UPSTREAM_KEY);
 
     await page.getByRole("tab", { name: "模型目录" }).click();
@@ -136,7 +136,7 @@ test.describe("model gateway administration", () => {
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(page.getByRole("heading", { name: "CLIProxy 备用" })).toBeVisible();
     await expect(page.getByText("外部连接", { exact: true })).toBeVisible();
-    await expect(page.getByText("••••k7q2")).toBeVisible();
+    await expect(page.getByText("****k7q2")).toBeVisible();
     await expect(page.getByRole("button", { name: "添加账户" })).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "账户", exact: true })).toHaveCount(0);
     await expectNoPlaintext(page, INFERENCE_KEY);
@@ -200,7 +200,7 @@ test.describe("model gateway administration", () => {
     await expect(revision).toContainText("当前");
     await expect(revision.getByRole("cell").nth(1)).toHaveText("2");
     await revision.getByRole("button", { name: "查看" }).click();
-    const sheet = page.getByRole("dialog", { name: "Claude 主路由 · 版本 #1" });
+    const sheet = page.getByRole("dialog", { name: "Claude 主路由 / 版本 #1" });
     await expect(sheet).toContainText("claude-sonnet-4-5-cpa");
     await expect(sheet).toContainText("CLIProxy 备用");
   });
@@ -234,7 +234,7 @@ test.describe("model gateway administration", () => {
     await expect(card.getByText("额度与用量（后端上报，不用于结算）")).toBeVisible();
     await expect(card.getByTestId("external-quota")).toContainText("37.5 美元");
     await expect(card.getByTestId("external-usage")).toContainText(
-      "标准费用 10.5 美元 · 实际扣除 5.25 美元",
+      "标准费用 10.5 美元, 实际扣除 5.25 美元",
     );
     await expect(card.getByTestId("external-pricing")).toContainText("× 1.2");
     const badges = card.getByRole("list", { name: "管理能力" });
@@ -348,7 +348,7 @@ test.describe("model gateway administration", () => {
     const row = table.getByRole("row", { name: /20261025NAPIREQ1/ });
     await expect(row).toContainText("Token 不一致");
     await expect(row).toContainText("req_napi_1");
-    await expect(row).toContainText("输入 700 · 输出 290");
+    await expect(row).toContainText("输入 700，输出 290");
     await expect(row).toContainText("实际扣除 100 额度点数");
     const today = new Date().toISOString().slice(0, 10);
     const reconciliations = () => gw.externalReads.filter((r) => r.includes("reconciliation"));
@@ -405,7 +405,7 @@ test.describe("model gateway administration", () => {
     await page.getByRole("tab", { name: "外部账号" }).click();
     const card = page.getByTestId("key-rotation-card");
     await expect(card.getByTestId("key-rotation-empty")).toBeVisible();
-    await expect(page.getByText("••••k7q2")).toBeVisible();
+    await expect(page.getByText("****k7q2")).toBeVisible();
     await card.getByRole("button", { name: "轮换推理 Key" }).click();
     const dialog = page.getByRole("alertdialog");
     await expect(dialog).toContainText("轮换 New API 研发 的推理 Key？");
@@ -416,7 +416,7 @@ test.describe("model gateway administration", () => {
     const latest = card.getByTestId("key-rotation-latest");
     await expect(latest).toContainText("成功", { timeout: 10_000 });
     await expect(latest).toContainText("新 Key 已生效");
-    await expect(page.getByText("••••rot1")).toBeVisible();
+    await expect(page.getByText("****rot1")).toBeVisible();
     expect(gw.writes.filter((w) => w.key.endsWith(":rotate-inference-key"))).toHaveLength(1);
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi_inf");
@@ -471,7 +471,7 @@ test.describe("model gateway administration", () => {
     await expect(card.getByTestId("external-account-quotas")).toContainText(
       "x-codex-primary-used-percent=45",
     );
-    await expect(card.getByTestId("external-usage")).toContainText("9 次请求 · 其中失败 2 次");
+    await expect(card.getByTestId("external-usage")).toContainText("9 次请求，其中失败 2 次");
 
     await page.getByRole("tab", { name: "外部账号" }).click();
     const accounts = page.getByTestId("external-accounts-card");

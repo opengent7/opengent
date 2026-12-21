@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { PencilIcon, RouteIcon, TriangleAlertIcon } from "lucide-react";
+import { PencilIcon, RouteIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -227,7 +227,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">{g.name}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{g.name}</h1>
           <StatusBadge kind="routeGroup" status={g.status} />
           {g.published_revision_id && unpublished ? (
             <Badge variant="outline">{t("modelGateway:routeGroups.unpublishedChanges")}</Badge>
@@ -238,13 +238,13 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
             {g.model_slug}
             <CopyButton value={g.model_slug} label={g.model_slug} />
           </span>
-          {" · "}
+          {" / "}
           {t(`modelGateway:strategies.${g.strategy}`)}
-          {" · "}
+          {" / "}
           <span className="tabular-nums">
             {t("modelGateway:routeGroups.version", { n: g.draft_version })}
           </span>
-          {g.description ? ` · ${g.description}` : null}
+          {g.description ? ` / ${g.description}` : null}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -362,7 +362,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
                     <span className="truncate font-medium text-foreground">{p.name}</span>
                     <Badge
                       variant={p.will_disable ? "destructive" : "secondary"}
-                      className="shrink-0 text-[11px]"
+                      className="shrink-0 text-xs"
                     >
                       {p.will_disable
                         ? t("modelGateway:cascadePreview.policyWillDisable")

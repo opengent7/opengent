@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon } from "lucide-react";
+import { KeyRoundIcon } from "~/components/icons";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -28,7 +28,7 @@ function BudgetMeter({ used, limit, label }: { used: number; limit: number; labe
   const barTone = ratio >= 0.95 ? "bg-destructive" : ratio >= 0.75 ? "bg-warning" : "bg-primary";
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[11px] text-muted-foreground tabular-nums">{label}</span>
+      <span className="text-xs text-muted-foreground tabular-nums">{label}</span>
       <div className="h-1.5 w-28 overflow-hidden rounded-full bg-muted">
         <div
           className={cn("h-full rounded-full transition-all", barTone)}
@@ -130,14 +130,14 @@ export function ModelKeysTable({
               {hasGroups ? (
                 <Badge
                   variant="outline"
-                  className="text-[10px] tabular-nums"
+                  className="text-xs tabular-nums"
                   title={k.route_group_ids.join(", ")}
                 >
                   {t("modelKeys:routeGroupCount", { count: k.route_group_ids.length })}
                 </Badge>
               ) : null}
               {hasInstance ? (
-                <Badge variant="secondary" className="font-mono text-[10px]" title={k.instance_id}>
+                <Badge variant="secondary" className="font-mono text-xs" title={k.instance_id}>
                   {t("modelKeys:boundInstance", { id: k.instance_id!.slice(-6) })}
                 </Badge>
               ) : null}
@@ -193,7 +193,7 @@ export function ModelKeysTable({
               />
             ) : null}
             {k.max_concurrency !== undefined ? (
-              <Badge variant="outline" className="w-fit text-[10px] tabular-nums">
+              <Badge variant="outline" className="w-fit text-xs tabular-nums">
                 {t("modelKeys:concurrencyCap", { max: k.max_concurrency })}
               </Badge>
             ) : null}

@@ -7,7 +7,7 @@ import {
   PlusIcon,
   SearchIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -142,7 +142,7 @@ export function CapabilityDiscoverSection({
       {!compact ? (
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-t pt-5">
           <div>
-            <h2 className="text-base font-semibold">{t(`capabilities:discover.title.${kind}`)}</h2>
+            <h2 className="text-sm font-medium">{t(`capabilities:discover.title.${kind}`)}</h2>
             <p className="text-xs text-muted-foreground">
               {t(`capabilities:discover.description.${kind}`)}
             </p>
@@ -150,7 +150,7 @@ export function CapabilityDiscoverSection({
           {query.data ? (
             <div className="flex items-center gap-2 text-xs text-muted-foreground tabular-nums">
               {query.data.source && query.data.source !== "offline" ? (
-                <Badge variant="outline" className="text-[11px]">
+                <Badge variant="outline" className="text-xs">
                   {t(`capabilities:marketplace.sources.${query.data.source}`)}
                 </Badge>
               ) : null}
@@ -253,7 +253,7 @@ export function CapabilityDiscoverSection({
                           <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" />
                           <span className="truncate">{entry.repo}</span>
                         </CardTitle>
-                        <p className="text-[11px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           {t("capabilities:discover.repoSkillCount", { count: entry.items.length })}
                         </p>
                       </div>
@@ -270,11 +270,11 @@ export function CapabilityDiscoverSection({
                   </CardHeader>
                   <CardContent className="pb-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant="outline" className="text-[11px]">
+                      <Badge variant="outline" className="text-xs">
                         {t("capabilities:discover.repoBadge")}
                       </Badge>
                       {entry.totalInstalls > 0 ? (
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                        <span className="text-xs text-muted-foreground tabular-nums">
                           {t("capabilities:marketplace.installs", { count: entry.totalInstalls })}
                         </span>
                       ) : null}
@@ -316,7 +316,7 @@ export function CapabilityDiscoverSection({
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <CardTitle className="truncate text-sm">{entry.item.title}</CardTitle>
-                        <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        <p className="truncate font-mono text-xs text-muted-foreground">
                           {entry.item.suggested_name}
                         </p>
                       </div>
@@ -334,37 +334,37 @@ export function CapabilityDiscoverSection({
                   <CardContent className="pb-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {entry.item.match ? (
-                        <Badge variant="secondary" className="text-[11px]">
+                        <Badge variant="secondary" className="text-xs">
                           {t("capabilities:discover.exactMatch")}
                         </Badge>
                       ) : null}
                       {entry.item.origin === "online" ? (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {t("capabilities:marketplace.originOnline")}
                         </Badge>
                       ) : null}
                       {entry.item.category ? (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {entry.item.category}
                         </Badge>
                       ) : null}
                       {entry.item.mcp_remote ? (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {t("capabilities:marketplace.transportRemote")}
                         </Badge>
                       ) : null}
                       {entry.item.mcp_stdio ? (
-                        <Badge variant="outline" className="text-[11px]">
+                        <Badge variant="outline" className="text-xs">
                           {t("capabilities:marketplace.transportStdio")}
                         </Badge>
                       ) : null}
                       {entry.item.stars ? (
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                        <span className="text-xs text-muted-foreground tabular-nums">
                           {t("capabilities:marketplace.stars", { count: entry.item.stars })}
                         </span>
                       ) : null}
                       {entry.item.installs ? (
-                        <span className="text-[11px] text-muted-foreground tabular-nums">
+                        <span className="text-xs text-muted-foreground tabular-nums">
                           {t("capabilities:marketplace.installs", { count: entry.item.installs })}
                         </span>
                       ) : null}

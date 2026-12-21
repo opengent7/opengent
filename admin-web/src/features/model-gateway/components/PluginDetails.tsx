@@ -1,4 +1,4 @@
-import { CircleCheckIcon, CircleMinusIcon, TriangleAlertIcon } from "lucide-react";
+import { CircleCheckIcon, CircleMinusIcon, TriangleAlertIcon } from "~/components/icons";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 

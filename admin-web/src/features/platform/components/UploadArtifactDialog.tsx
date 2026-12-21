@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { FileArchiveIcon } from "lucide-react";
+import { FileArchiveIcon } from "~/components/icons";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 

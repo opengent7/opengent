@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { AlertTriangleIcon, FlaskConicalIcon } from "lucide-react";
+import { AlertTriangleIcon, FlaskConicalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -257,7 +257,7 @@ export function PolicySimulatorSheet({
               />
               {routeGroups.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t("policies.simulator.modelSlugQuickPick")}
                   </span>
                   {[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
@@ -266,7 +266,7 @@ export function PolicySimulatorSheet({
                         key={slug}
                         type="button"
                         onClick={() => setModelSlug(slug)}
-                        className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-muted"
+                        className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-muted"
                       >
                         {slug}
                       </button>
@@ -303,7 +303,7 @@ export function PolicySimulatorSheet({
                 />
                 {projects.length > 0 ? (
                   <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {t("policies.simulator.projectQuickPick")}
                     </span>
                     {projects.map((p) => (
@@ -311,7 +311,7 @@ export function PolicySimulatorSheet({
                         key={p.id}
                         type="button"
                         onClick={() => setProjectId(p.id)}
-                        className="rounded border bg-muted/40 px-1.5 py-0.5 text-[11px] text-foreground transition-colors hover:bg-muted"
+                        className="rounded border bg-muted/40 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-muted"
                       >
                         {p.name}
                       </button>
@@ -352,7 +352,7 @@ export function PolicySimulatorSheet({
                   placeholder={t("policies.simulator.routeGroupIdPlaceholder")}
                 />
                 {!canManage ? (
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {t("policies.simulator.routeGroupReadOnlyHint")}
                   </p>
                 ) : null}
@@ -591,17 +591,17 @@ export function PolicySimulatorSheet({
                             <span className="font-medium text-foreground">{c.provider_name}</span>
                             <span>/</span>
                             <span>{c.backend_model}</span>
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               {c.protocol}
                             </Badge>
                           </div>
                           <div className="flex items-center gap-1">
                             {c.promoted_by === "content_rule" ? (
-                              <Badge variant="secondary" className="text-[10px]">
+                              <Badge variant="secondary" className="text-xs">
                                 {t("policies.simulator.promotedByRule")}
                               </Badge>
                             ) : c.promoted_by === "policy_prefer" ? (
-                              <Badge variant="default" className="text-[10px]">
+                              <Badge variant="default" className="text-xs">
                                 {t("policies.simulator.promotedByPolicy")}
                               </Badge>
                             ) : null}

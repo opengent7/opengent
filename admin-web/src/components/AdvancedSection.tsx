@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -50,7 +50,7 @@ export function AdvancedSection({
             <span>{title}</span>
           </Button>
           {badge ? (
-            <Badge variant="secondary" className="text-[11px] font-normal">
+            <Badge variant="secondary" className="text-xs font-normal">
               {badge}
             </Badge>
           ) : null}

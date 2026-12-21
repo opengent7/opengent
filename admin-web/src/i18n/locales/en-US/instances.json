@@ -396,7 +396,7 @@
     "keepCurrent": "Keep current target",
     "autoSchedule": "Original target or auto-schedule",
     "current": "current",
-    "currentOption": "{name} ({type} · current)",
+    "currentOption": "{name} ({type}, current)",
     "option": "{name} ({type})",
     "hint": "Leave on the default to stay on the current target, or pick another ready target available to this project to migrate across targets."
   },

@@ -24,17 +24,17 @@
   "metrics": {
     "running": "运行时长（小时）",
     "vcpu": "vCPU 小时",
-    "memory": "内存 GiB·小时",
-    "storage": "存储 GiB·小时",
-    "snapshots": "快照存储 GiB·小时",
+    "memory": "内存 GiB-小时",
+    "storage": "存储 GiB-小时",
+    "snapshots": "快照存储 GiB-小时",
     "wakes": "唤醒次数",
     "imageBuild": "镜像构建（分钟）",
-    "imageStorage": "镜像存储 GiB·小时"
+    "imageStorage": "镜像存储 GiB-小时"
   },
   "totals": "用量合计",
   "allProjects": "全部项目",
   "managedProjects": "所管理的项目",
-  "timezone": "统计时区：{tz} · 日期包含起止两端，最长 366 天。",
+  "timezone": "统计时区：{tz}，日期包含起止两端，最长 366 天。",
   "invalidRange": "请选择有效的起止日期，结束日期不能早于开始日期，范围不能超过 366 天。",
   "unassigned": "未分配",
   "export": "导出 CSV",

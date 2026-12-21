@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BoxesIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { BoxesIcon, PlusIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -165,7 +165,7 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
           return (
             <div className="flex flex-col items-end gap-0.5">
               <span className="font-mono text-xs tabular-nums">$0 / $0</span>
-              <Badge variant="secondary" className="text-[10px] font-normal">
+              <Badge variant="secondary" className="text-xs font-normal">
                 {t("modelGateway:models.providerFreeTag")}
               </Badge>
             </div>
@@ -186,15 +186,12 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
             </span>
             <div className="flex items-center gap-1">
               {row.original.price_source === "catalog" ? (
-                <Badge variant="outline" className="h-4 px-1 text-[10px] font-normal">
+                <Badge variant="outline" className="h-4 px-1 text-xs font-normal">
                   {t("modelGateway:models.priceSourceCatalog")}
                 </Badge>
               ) : null}
               {rate !== 1 ? (
-                <Badge
-                  variant="secondary"
-                  className="h-4 px-1 text-[10px] font-normal tabular-nums"
-                >
+                <Badge variant="secondary" className="h-4 px-1 text-xs font-normal tabular-nums">
                   {t("modelGateway:models.priceRateTag", { rate })}
                 </Badge>
               ) : null}

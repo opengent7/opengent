@@ -1,4 +1,4 @@
-import { CloudDownloadIcon, InfoIcon, XIcon } from "lucide-react";
+import { CloudDownloadIcon, InfoIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -128,7 +128,7 @@ export function UpstreamModelPicker({ tenant, provider, onPick }: UpstreamModelP
                             : undefined,
                         ]
                           .filter(Boolean)
-                          .join(" · ")}
+                          .join(", ")}
                       </span>
                     </button>
                   </li>

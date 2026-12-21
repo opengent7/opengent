@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DownloadIcon, ScrollTextIcon, XIcon } from "lucide-react";
+import { DownloadIcon, ScrollTextIcon, XIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -656,7 +656,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
               <SheetHeader>
                 <SheetTitle>{actionLabel(open.action)}</SheetTitle>
                 <SheetDescription>
-                  <span className="font-mono">{open.action}</span> ·{" "}
+                  <span className="font-mono">{open.action}</span> /{" "}
                   {formatDateTime(open.created_at)}
                 </SheetDescription>
               </SheetHeader>
@@ -744,7 +744,7 @@ export function AuditPage({ tenant, search, onSearch }: AuditPageProps) {
                       label={t("audit:fields.params")}
                     />
                   </div>
-                  <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-[0.6875rem] whitespace-pre-wrap">
+                  <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-xs whitespace-pre-wrap">
                     {JSON.stringify(open.params, null, 2)}
                   </pre>
                 </dd>

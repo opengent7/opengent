@@ -438,7 +438,7 @@
   },
   "review": {
     "title": "审查 {name} v{version}",
-    "description": "清单 {manifest} · sha256:{sha}",
+    "description": "清单 {manifest}，sha256:{sha}",
     "hooksWarning": "插件带有钩子，会在 Agent 事件发生时执行命令，请确认命令可信。",
     "commands": "命令",
     "agents": "子 Agent",

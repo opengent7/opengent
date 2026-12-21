@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FolderGit2Icon, InfoIcon, TriangleAlertIcon } from "lucide-react";
+import { FolderGit2Icon, InfoIcon, TriangleAlertIcon } from "~/components/icons";
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -350,12 +350,12 @@ export function RepoSkillsInstallDialog({
                         {r.title}
                       </label>
                       {r.installed ? (
-                        <Badge variant="secondary" className="text-[10px]">
+                        <Badge variant="secondary" className="text-xs">
                           {t("capabilities:marketplace.installed")}
                         </Badge>
                       ) : null}
                       {r.frontmatterError ? (
-                        <Badge variant="outline" className="text-[10px]">
+                        <Badge variant="outline" className="text-xs">
                           {t("capabilities:skill.import.frontmatterWarning")}
                         </Badge>
                       ) : null}

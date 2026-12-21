@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon, CircleCheckIcon } from "lucide-react";
+import { CircleCheckIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -57,7 +57,6 @@ export function PlatformOverviewFeeds({
               className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               {t("platform:overview.feeds.reviewSignups")}
-              <ArrowRightIcon className="size-3.5" />
             </Link>
           </CardAction>
         </CardHeader>
@@ -84,7 +83,7 @@ export function PlatformOverviewFeeds({
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="truncate font-medium">{req.tenant_name}</span>
                     <span className="truncate text-xs text-muted-foreground">
-                      {req.email} · {formatDate(req.created_at)}
+                      {req.email} / {formatDate(req.created_at)}
                     </span>
                   </div>
                   <StatusBadge kind="signup" status={req.status} />
@@ -104,7 +103,6 @@ export function PlatformOverviewFeeds({
               className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               {t("platform:overview.feeds.viewAll")}
-              <ArrowRightIcon className="size-3.5" />
             </Link>
           </CardAction>
         </CardHeader>
@@ -148,7 +146,6 @@ export function PlatformOverviewFeeds({
               className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               {t("platform:overview.feeds.viewAll")}
-              <ArrowRightIcon className="size-3.5" />
             </Link>
           </CardAction>
         </CardHeader>
@@ -202,7 +199,6 @@ export function PlatformOverviewFeeds({
                     className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
                   >
                     {t("platform:overview.feeds.openBuildQueue")}
-                    <ArrowRightIcon className="size-3" />
                   </Link>
                 </div>
               ) : null}

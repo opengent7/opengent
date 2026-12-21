@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
-import { PlugIcon, TriangleAlertIcon } from "lucide-react";
+import { PlugIcon, TriangleAlertIcon } from "~/components/icons";
 import { useEffect, useState } from "react";
 import { Controller, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -455,7 +455,7 @@ export function ExternalConnectorEditor({
               <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/50 text-foreground">
                 <PlugIcon className="size-4" />
               </div>
-              <SheetTitle className="truncate text-base font-semibold">
+              <SheetTitle className="truncate text-sm font-medium">
                 {initial
                   ? t("modelGateway:providers.edit", { name: initial.name })
                   : watchedName.trim() || t("modelGateway:providerEditor.externalCreateTitle")}

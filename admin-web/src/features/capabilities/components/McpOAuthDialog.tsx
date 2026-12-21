@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import { ExternalLinkIcon, KeyRoundIcon, ShieldCheckIcon, Trash2Icon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

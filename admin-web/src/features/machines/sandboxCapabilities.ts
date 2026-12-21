@@ -13,5 +13,5 @@ export function formatLimits(l: Limits): string {
   if (l.max_cpu_millis > 0) parts.push(`${formatNumber(l.max_cpu_millis / 1000)} vCPU`);
   if (l.max_memory_bytes > 0) parts.push(formatBytes(l.max_memory_bytes));
   if (l.max_disk_bytes > 0) parts.push(formatBytes(l.max_disk_bytes));
-  return parts.join(" · ");
+  return parts.join(" / ");
 }

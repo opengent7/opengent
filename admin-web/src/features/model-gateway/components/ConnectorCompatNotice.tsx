@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { InfoIcon, TriangleAlertIcon } from "lucide-react";
+import { InfoIcon, TriangleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";

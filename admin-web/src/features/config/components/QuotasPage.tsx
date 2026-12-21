@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { FolderKanbanIcon, RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "lucide-react";
+import { FolderKanbanIcon, RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -59,7 +59,7 @@ export function QuotasPage({ tenant }: TenantScopedProps) {
   const tenantDetail = useQuery(tenantQuery(tenant));
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.quotas")} description={t("nav:descriptions.quotas")} />
+      <PageHeader title={t("nav:items.quotas")} />
       <TenantCard tenant={tenant} tenantData={tenantDetail.data} />
       {tenantDetail.data ? <SelfServicePlansCard tenant={tenantDetail.data} /> : null}
       <ImageQuotaCard tenant={tenant} />

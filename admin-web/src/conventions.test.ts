@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import { IntlMessageFormat } from "intl-messageformat";
 import ts from "typescript";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,6 +19,7 @@ const allSources = import.meta.glob<string>(
 );
 
 const FORBIDDEN_PACKAGES = [
+  "lucide-react",
   "antd",
   "@mui/material",
   "@mui/icons-material",
@@ -29,6 +31,18 @@ const FORBIDDEN_PACKAGES = [
   "@reduxjs/toolkit",
   "axios",
 ];
+
+const localeSources = import.meta.glob<Record<string, unknown>>("./i18n/locales/**/*.json", {
+  import: "default",
+  eager: true,
+});
+
+function readCssSources(): Record<string, string> {
+  return {
+    "./index.css": fs.readFileSync(new URL("./index.css", import.meta.url), "utf8"),
+    "./theme/themes.css": fs.readFileSync(new URL("./theme/themes.css", import.meta.url), "utf8"),
+  };
+}
 
 function stripComments(source: string): string {
   let out = "";
@@ -857,5 +871,306 @@ describe("admin-web conventions", () => {
     for (const mode of THEME_MODES) expect(bootSource).toContain(`"${mode}"`);
     for (const color of COLOR_THEMES) expect(bootSource).toContain(`"${color}"`);
     for (const locale of LOCALES) expect(bootSource).toContain(`"${locale}"`);
+  });
+
+  it("routes all icons through ~/components/icons without direct lucide-react or @tabler/icons-react imports", () => {
+    const bad: string[] = [];
+    for (const [file, source] of Object.entries(allSources)) {
+      const sf = ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      for (const stmt of sf.statements) {
+        if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
+          const spec = stmt.moduleSpecifier.text;
+          if (spec === "lucide-react") bad.push(`${file}: imports lucide-react`);
+          if (spec === "@tabler/icons-react") {
+            if (file !== "./components/icons.ts") {
+              bad.push(`${file}: imports @tabler/icons-react directly`);
+            } else if (
+              stmt.importClause?.namedBindings &&
+              ts.isNamespaceImport(stmt.importClause.namedBindings)
+            ) {
+              bad.push(`${file}: uses namespace import for @tabler/icons-react`);
+            }
+          }
+        }
+        if (
+          ts.isExportDeclaration(stmt) &&
+          stmt.moduleSpecifier &&
+          ts.isStringLiteral(stmt.moduleSpecifier)
+        ) {
+          const spec = stmt.moduleSpecifier.text;
+          if (spec === "lucide-react") bad.push(`${file}: exports from lucide-react`);
+          if (spec === "@tabler/icons-react") {
+            if (file !== "./components/icons.ts") {
+              bad.push(`${file}: re-exports @tabler/icons-react outside facade`);
+            } else if (!stmt.exportClause) {
+              bad.push(`${file}: uses wildcard re-export for @tabler/icons-react`);
+            }
+          }
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("enforces single sans font family, three font sizes, no serif, and no bold weights", () => {
+    const ALLOWED_SIZES = new Set(["xs", "sm", "xl"]);
+    const bad: string[] = [];
+    const sizeTokenRe =
+      /(?:^|[\s"'`])(?:[^\s"'`]+:)?!?text-(xs|sm|base|lg|[1-9]?xl|\[[0-9.]+(?:px|rem|em|vw|vh|ch|pt)\])(?:\/[a-z0-9.[\]-]+)?!?(?=$|[\s"'`])/g;
+    const forbiddenWeight =
+      /(?:^|[\s"'`])(?:[^\s"'`]+:)?!?font-(?:semibold|bold|extrabold|black|serif|\[(?:[6-9]\d\d|1000|bold|bolder)\])!?(?=$|[\s"'`])/;
+    const boldTag = /<(?:strong|b)\b/;
+    const inlineTypography = /\b(?:fontSize|fontWeight|fontFamily)\s*:/;
+
+    for (const sample of [
+      "data-[state=open]:text-6xl",
+      "sm:hover:data-[state=open]:text-6xl",
+      "text-[11px]!",
+      "hover:!text-base",
+      "sm:text-2xl/tight",
+    ]) {
+      const matched = [...sample.matchAll(sizeTokenRe)].some((m) => !ALLOWED_SIZES.has(m[1]!));
+      expect(matched, `sizeTokenRe failed to reject ${sample}`).toBe(true);
+    }
+    for (const sample of [
+      "font-bold!",
+      "hover:font-[700]!",
+      "sm:hover:data-[active=true]:font-semibold",
+    ]) {
+      expect(forbiddenWeight.test(sample), `forbiddenWeight failed to reject ${sample}`).toBe(true);
+    }
+    const colonChain = `${"a:".repeat(40)}flex`;
+    expect([...colonChain.matchAll(sizeTokenRe)]).toEqual([]);
+    expect(forbiddenWeight.test(colonChain)).toBe(false);
+
+    for (const [file, source] of Object.entries(allSources)) {
+      const code = stripComments(source);
+      for (const m of code.matchAll(sizeTokenRe)) {
+        if (!ALLOWED_SIZES.has(m[1]!)) {
+          bad.push(`${file}: forbidden font size token ${m[0].trim()}`);
+        }
+      }
+      if (forbiddenWeight.test(code)) bad.push(`${file}: forbidden bold or serif class`);
+      if (boldTag.test(code)) bad.push(`${file}: forbidden <strong> or <b> tag`);
+      if (inlineTypography.test(code)) bad.push(`${file}: inline typography style`);
+    }
+
+    const cssSources = readCssSources();
+    const indexCss = cssSources["./index.css"] ?? "";
+    expect(indexCss).toContain("--font-sans: var(--font-ui)");
+    expect(indexCss).toContain("--font-mono: var(--font-ui)");
+    for (const [file, css] of Object.entries(cssSources)) {
+      const noComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+      if (/\bserif\b/i.test(noComments.replace(/sans-serif/gi, ""))) {
+        bad.push(`${file}: contains serif font`);
+      }
+      if (/font-weight\s*:\s*(?:[6-9]\d\d|bold|bolder)\b/i.test(noComments)) {
+        bad.push(`${file}: contains bold font-weight`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("defines purpose-named CSS design tokens and avoids high-chroma purple hues", () => {
+    const cssSources = readCssSources();
+    const indexCss = cssSources["./index.css"] ?? "";
+    for (const token of [
+      "--surface-page",
+      "--surface-panel",
+      "--surface-subtle",
+      "--text-default",
+      "--text-secondary",
+      "--border-default",
+      "--border-control",
+      "--border-control-strong",
+      "--action-primary",
+      "--action-danger",
+      "--status-danger",
+      "--viz-series-1",
+      "--viz-series-4",
+    ]) {
+      expect(indexCss).toContain(token);
+    }
+
+    const purpleViolations: string[] = [];
+    const oklchRe = /oklch\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)/g;
+    for (const [file, css] of Object.entries(cssSources)) {
+      for (const m of css.matchAll(oklchRe)) {
+        const chroma = Number(m[2]);
+        const hue = Number(m[3]);
+        if (chroma > 0.1 && hue >= 270 && hue <= 330) {
+          purpleViolations.push(`${file}: ${m[0]})`);
+        }
+      }
+    }
+    expect(purpleViolations).toEqual([]);
+  });
+
+  it("disallows PageHeader descriptions, visible SidebarGroupLabel, and uppercase section labels", () => {
+    const bad: string[] = [];
+    for (const [file, source] of Object.entries(allSources)) {
+      const code = stripComments(source);
+      if (/\buppercase\b/.test(code)) bad.push(`${file}: uppercase class`);
+      if (file !== "./components/ui/sidebar.tsx" && /\bSidebarGroupLabel\b/.test(code)) {
+        bad.push(`${file}: uses SidebarGroupLabel`);
+      }
+      if (!source.includes("PageHeader")) continue;
+      const sf = ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      const visit = (n: ts.Node) => {
+        if (
+          (ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) &&
+          ts.isIdentifier(n.tagName) &&
+          n.tagName.text === "PageHeader"
+        ) {
+          for (const prop of n.attributes.properties) {
+            if (
+              ts.isJsxAttribute(prop) &&
+              ts.isIdentifier(prop.name) &&
+              prop.name.text === "description"
+            ) {
+              bad.push(`${file}: PageHeader uses description prop`);
+            }
+          }
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("bans middle dots, Unicode arrow symbols, and arrow icons across source and locale JSON", () => {
+    const forbiddenGlyph = /[·•・→←↑↓↗↘↖↙⟶➜›»]/;
+    const forbiddenArrowIcon =
+      /\b(?:Arrow(?:Left|Right|Up|Down|UpCircle|DownCircle)Icon|Icon(?:Circle)?Arrow(?:Left|Right|Up|Down))\b/;
+    const bad: string[] = [];
+
+    for (const [file, source] of Object.entries(allSources)) {
+      const code = stripComments(source);
+      if (forbiddenArrowIcon.test(code)) {
+        bad.push(`${file}: uses forbidden arrow icon`);
+      }
+      const sf = ts.createSourceFile(
+        file,
+        source,
+        ts.ScriptTarget.Latest,
+        true,
+        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      const visit = (node: ts.Node) => {
+        if (
+          ts.isStringLiteral(node) ||
+          ts.isNoSubstitutionTemplateLiteral(node) ||
+          ts.isTemplateHead(node) ||
+          ts.isTemplateMiddle(node) ||
+          ts.isTemplateTail(node) ||
+          ts.isJsxText(node)
+        ) {
+          if (forbiddenGlyph.test(node.text)) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            bad.push(`${file}:${line}: ${node.text.trim().slice(0, 60)}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    const walkJson = (file: string, obj: unknown, prefix = "") => {
+      if (typeof obj === "string") {
+        if (forbiddenGlyph.test(obj)) bad.push(`${file}:${prefix}: ${obj.slice(0, 60)}`);
+        return;
+      }
+      if (obj && typeof obj === "object") {
+        for (const [k, v] of Object.entries(obj)) {
+          walkJson(file, v, prefix ? `${prefix}.${k}` : k);
+        }
+      }
+    };
+    for (const [file, data] of Object.entries(localeSources)) {
+      walkJson(file, data);
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("validates ICU syntax compilation and bilingual placeholder parity across locales", () => {
+    const LITERAL_JSON_EXAMPLES = new Set([
+      "capabilities.json:mcp.jsonHelp",
+      "modelGateway.json:accounts.serviceTokenHint",
+      "modelGateway.json:accounts.serviceTokenPlaceholder",
+    ]);
+    const bad: string[] = [];
+    const byNamespace = new Map<string, Map<string, Set<string>>>();
+
+    const collectAstVars = (nodes: ReturnType<IntlMessageFormat["getAst"]>, out: Set<string>) => {
+      for (const node of nodes) {
+        if (node.type === 1 || node.type === 2 || node.type === 3 || node.type === 4) {
+          out.add(node.value);
+        } else if (node.type === 5 || node.type === 6) {
+          out.add(node.value);
+          for (const opt of Object.values(node.options)) {
+            collectAstVars(opt.value, out);
+          }
+        }
+      }
+    };
+
+    const walkJson = (file: string, locale: string, nsFile: string, obj: unknown, prefix = "") => {
+      if (typeof obj === "string") {
+        const nsKey = `${nsFile}:${prefix}`;
+        if (!LITERAL_JSON_EXAMPLES.has(nsKey)) {
+          try {
+            const mf = new IntlMessageFormat(obj, locale, undefined, { ignoreTag: true });
+            const vars = new Set<string>();
+            collectAstVars(mf.getAst(), vars);
+            let map = byNamespace.get(nsKey);
+            if (!map) {
+              map = new Map();
+              byNamespace.set(nsKey, map);
+            }
+            map.set(locale, vars);
+          } catch (err) {
+            bad.push(`${file}:${prefix}: ${(err as Error).message}`);
+          }
+        }
+        return;
+      }
+      if (obj && typeof obj === "object") {
+        for (const [k, v] of Object.entries(obj)) {
+          walkJson(file, locale, nsFile, v, prefix ? `${prefix}.${k}` : k);
+        }
+      }
+    };
+
+    for (const [file, data] of Object.entries(localeSources)) {
+      const locale = file.includes("/zh-CN/") ? "zh-CN" : "en-US";
+      const nsFile = file.split("/").pop() ?? file;
+      walkJson(file, locale, nsFile, data);
+    }
+
+    for (const [nsKey, localeVars] of byNamespace) {
+      if (LITERAL_JSON_EXAMPLES.has(nsKey)) continue;
+      const zh = localeVars.get("zh-CN");
+      const en = localeVars.get("en-US");
+      if (!zh || !en) continue;
+      const zhSorted = [...zh].sort().join(",");
+      const enSorted = [...en].sort().join(",");
+      if (zhSorted !== enSorted) {
+        bad.push(`${nsKey}: placeholder mismatch zh-CN=[${zhSorted}] en-US=[${enSorted}]`);
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });

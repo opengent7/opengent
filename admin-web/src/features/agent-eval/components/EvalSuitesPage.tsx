@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { FlaskConicalIcon, PlusIcon } from "lucide-react";
+import { FlaskConicalIcon, PlusIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -51,7 +51,6 @@ export function EvalSuitesPage({ tenant, projectId }: EvalSuitesPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.agentEval")}
-        description={t("nav:descriptions.agentEval")}
         actions={
           <Button size="sm" onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />

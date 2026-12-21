@@ -6,7 +6,7 @@ import {
   PlusIcon,
   RefreshCwIcon,
   ShieldCheckIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -169,7 +169,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">{t("agentEval:runDetail.armComparisonTitle")}</CardTitle>
+          <CardTitle className="text-sm">{t("agentEval:runDetail.armComparisonTitle")}</CardTitle>
           {runActive ? (
             <CardDescription>{t("agentEval:runDetail.armComparisonLiveNote")}</CardDescription>
           ) : null}
@@ -252,7 +252,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
+          <CardTitle className="text-sm">
             {t("agentEval:runDetail.trialsTitle", { count: trials.length })}
           </CardTitle>
         </CardHeader>
@@ -319,7 +319,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
                           </span>
                           {tr.requested_model ? (
                             <span
-                              className="truncate font-mono text-[11px] text-muted-foreground"
+                              className="truncate font-mono text-xs text-muted-foreground"
                               title={tr.requested_model}
                             >
                               {tr.requested_model}
@@ -339,7 +339,7 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
                           )}
                           {tr.instance_id ? (
                             <span
-                              className="truncate font-mono text-[11px] text-muted-foreground"
+                              className="truncate font-mono text-xs text-muted-foreground"
                               title={tr.instance_id}
                             >
                               {tr.instance_id}
@@ -364,13 +364,13 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
                             </span>
                           )}
                           {tr.drive_attempts ? (
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {t("agentEval:runDetail.driveAttempts", { count: tr.drive_attempts })}
                             </span>
                           ) : null}
                           {tr.drive_last_error ? (
                             <span
-                              className="truncate font-mono text-[11px] text-destructive"
+                              className="truncate font-mono text-xs text-destructive"
                               title={tr.drive_last_error}
                             >
                               {tr.drive_last_error}

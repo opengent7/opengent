@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowRightIcon,
   BlocksIcon,
   BotIcon,
   CircleCheckIcon,
@@ -9,7 +8,7 @@ import {
   FileTextIcon,
   PlugIcon,
   ServerCogIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -102,7 +101,6 @@ function MoreLink({ to, tenant, children }: MoreLinkProps) {
       className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
     >
       {children}
-      <ArrowRightIcon className="size-3.5" />
     </Link>
   );
 }
@@ -168,7 +166,7 @@ function RecentTasks({ tenant }: FeedsProps) {
             >
               <div className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm font-medium">
-                  {opTypeLabel(op.type)} · {op.instance_name || op.instance_id}
+                  {opTypeLabel(op.type)} / {op.instance_name || op.instance_id}
                 </span>
                 {actor ? (
                   <span className="truncate text-xs text-muted-foreground">{actor}</span>
@@ -318,7 +316,7 @@ function RecentActivity({ tenant }: FeedsProps) {
               <div className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate text-sm font-medium">{actionLabel(log.action)}</span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {resourceTypeLabel(log.resource_type)} · {actor}
+                  {resourceTypeLabel(log.resource_type)} / {actor}
                 </span>
               </div>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

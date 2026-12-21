@@ -7,7 +7,7 @@ import {
   SearchIcon,
   SparklesIcon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -221,7 +221,7 @@ export function ProviderPresetPicker({
                     aria-label={t("providerPresets.subscriptionLockedBadge")}
                   />
                 ) : preset.regions?.length ? (
-                  <span className="shrink-0 text-[10px] text-muted-foreground/80">
+                  <span className="shrink-0 text-xs text-muted-foreground/80">
                     {preset.regions.length}
                   </span>
                 ) : null}

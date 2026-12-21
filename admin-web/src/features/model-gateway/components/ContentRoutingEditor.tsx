@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightIcon, PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { PlusIcon, Trash2Icon, TriangleAlertIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -279,7 +279,7 @@ export function ContentRoutingEditor({
                   className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3"
                 >
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline" className="shrink-0 text-[11px]">
+                    <Badge variant="outline" className="shrink-0 text-xs">
                       {t("modelGateway:routeEditor.ruleWhen")}
                     </Badge>
 
@@ -503,7 +503,6 @@ export function ContentRoutingEditor({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <ArrowRightIcon className="size-3.5 text-muted-foreground" />
                     <span className="text-xs text-muted-foreground">
                       {t("modelGateway:routeEditor.ruleThen")}
                     </span>

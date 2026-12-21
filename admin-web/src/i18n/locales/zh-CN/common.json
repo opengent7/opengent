@@ -96,9 +96,9 @@
       "reservedEnvNameNamed": "环境变量 {env} 为平台保留变量，不能通过密钥绑定设置。",
       "reservedEnvName": "该密钥对应的环境变量为平台保留变量，不能通过密钥绑定设置。",
       "providerPlugin": {
-        "allowlist": "该插件包不在平台审批通过的 Magpie 供应商插件白名单中，请联系超级管理员在「平台设置 → 模型网关」中添加后重试。",
-        "platform_disabled": "平台总闸门 allow_provider_plugins（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
-        "tenant_disabled": "本租户未开启 Magpie 供应商插件开关，请先在「模型网关 → 设置」中启用。",
+        "allowlist": "该插件包不在平台审批通过的 Magpie 供应商插件白名单中，请联系超级管理员在「平台设置 / 模型网关」中添加后重试。",
+        "platform_disabled": "平台总闸门 allow_provider_plugins（D-129）未开启，请联系超级管理员在「平台设置 / 模型网关」中放开。",
+        "tenant_disabled": "本租户未开启 Magpie 供应商插件开关，请先在「模型网关 / 设置」中启用。",
         "integrity_mismatch": "插件解析得到的完整性摘要与租户批准记录不一致，请核对版本及 SRI 摘要后重试。",
         "approval_revoked": "所选插件的 Eval 专项审批已被撤销，请重新审批或更换有效的审批 ID。",
         "digest_changed": "已安装插件的摘要已变更，不再匹配原 Eval 审批记录，请重新批准该插件用于 Eval。"
@@ -153,8 +153,8 @@
         "plugin_install_failed": "插件安装或元数据校验失败，请检查包名、版本号及网络连通性后重试。",
         "plugin_oauth_failed": "插件 OAuth 授权失败，请重新发起授权并核对授权码。",
         "plugin_apikey_failed": "插件 API Key 校验失败，请检查凭据与选项后重试。",
-        "eval_capture_platform_disabled": "平台总闸门 allow_body_capture（D-129）未开启，请联系超级管理员在「平台设置 → 模型网关」中放开。",
-        "eval_capture_tenant_disabled": "本租户尚未开启 AgentEval 试炼加密正文留存开关，请先在「模型 → 网关设置」中启用。",
+        "eval_capture_platform_disabled": "平台总闸门 allow_body_capture（D-129）未开启，请联系超级管理员在「平台设置 / 模型网关」中放开。",
+        "eval_capture_tenant_disabled": "本租户尚未开启 AgentEval 试炼加密正文留存开关，请先在「模型 / 网关设置」中启用。",
         "target_has_instances": "该执行目标上仍有未清除的实例，请先移除或清除实例后再操作。",
         "eval_trials_reference": "该执行目标仍被评测（AgentEval）试炼记录引用，无法删除。",
         "saas_not_allowed": "当前租户套餐不允许接入 SaaS 托管沙箱目标。",

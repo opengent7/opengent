@@ -2,16 +2,15 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowRightIcon,
   BoxIcon,
   Building2Icon,
   CircleAlertIcon,
   CircleCheckIcon,
   GaugeIcon,
-  type LucideIcon,
+  type AppIcon,
   PackageIcon,
   UsersIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from "recharts";
@@ -19,14 +18,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   type ChartConfig,
   ChartContainer,
@@ -54,7 +46,7 @@ type Agent = components["schemas"]["AgentDefinition"];
 type PlatformMetricRoute = "/platform/tenants" | "/platform/projects" | "/platform/runtimes";
 
 type MetricProps = {
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   value: string;
   hint: ReactNode;
@@ -349,22 +341,28 @@ export function PlatformOverviewPage() {
                 ))}
               </ToggleGroup>
             </CardAction>
-            {today ? (
-              <CardDescription>
-                {t("platform:overview.trend.today", {
-                  wakes: formatNumber(today.wake_count),
-                  days,
-                  average: avgWakeSeconds,
-                  rate: wakeRate,
-                })}
-              </CardDescription>
-            ) : null}
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex min-h-5 items-center text-xs text-muted-foreground tabular-nums">
+              {overview.isPending ? (
+                <Skeleton className="h-4 w-64" />
+              ) : today ? (
+                <span>
+                  {t("platform:overview.trend.today", {
+                    wakes: formatNumber(today.wake_count),
+                    days,
+                    average: avgWakeSeconds,
+                    rate: wakeRate,
+                  })}
+                </span>
+              ) : null}
+            </div>
             {overview.isPending ? (
-              <Skeleton className="h-56" />
+              <Skeleton className="h-56 w-full" />
             ) : overview.isError ? (
-              <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
+              <div className="flex min-h-56 items-center">
+                <ErrorAlert error={overview.error} onRetry={() => void overview.refetch()} />
+              </div>
             ) : (
               <ChartContainer
                 config={trendConfig}
@@ -491,7 +489,6 @@ export function PlatformOverviewPage() {
                 className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
               >
                 {t("platform:overview.topTenants.viewAll")}
-                <ArrowRightIcon className="size-3.5" />
               </Link>
             </CardAction>
           </CardHeader>
@@ -537,7 +534,7 @@ export function PlatformOverviewPage() {
                           running: formatNumber(item.running_instances),
                           total: formatNumber(item.instances_total),
                         })}
-                        {" · "}
+                        {" / "}
                         {t("platform:overview.topTenants.compute", {
                           cpu: formatNumber(item.running_cpu_millis / 1000),
                           memory: formatBytes(item.running_memory_bytes),
@@ -620,24 +617,29 @@ function Metric({ icon: Icon, label, value, hint, loading, bad, to, className }:
   const body = (
     <div
       className={cn(
-        "flex h-full flex-col gap-5 bg-card p-5",
-        to && "transition-colors hover:bg-muted/40",
+        "flex h-full flex-col justify-between gap-4 bg-card p-4 @5xl:p-5",
+        to &&
+          "transition-colors hover:bg-muted/40 group-focus-visible/metric:ring-2 group-focus-visible/metric:ring-ring group-focus-visible/metric:ring-inset group-active/metric:bg-muted/70",
       )}
     >
-      <div className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <Icon className="size-5" />
+      <div className="flex items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+          <Icon className="size-4" />
         </span>
-        <span className="text-sm font-medium">{label}</span>
+        <span className="truncate text-sm font-medium">{label}</span>
       </div>
       {loading ? (
-        <Skeleton className="h-8 w-24" />
+        <div className="flex items-end justify-between gap-3">
+          <Skeleton className="h-7 w-20" />
+          <Skeleton className="h-5 w-24" />
+        </div>
       ) : (
         <div className="flex items-end justify-between gap-3">
-          <span className="text-3xl font-semibold tracking-tight tabular-nums">{value}</span>
+          <span className="truncate text-xl font-medium tracking-tight tabular-nums">{value}</span>
           <span
+            title={typeof hint === "string" ? hint : undefined}
             className={cn(
-              "text-right text-xs text-muted-foreground",
+              "min-h-5 truncate text-right text-xs text-muted-foreground",
               bad && "text-warning-foreground",
             )}
           >
@@ -648,7 +650,7 @@ function Metric({ icon: Icon, label, value, hint, loading, bad, to, className }:
     </div>
   );
   return to ? (
-    <Link to={to} className={cn("h-full bg-card", className)}>
+    <Link to={to} className={cn("group/metric relative h-full bg-card outline-none", className)}>
       {body}
     </Link>
   ) : (

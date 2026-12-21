@@ -145,7 +145,7 @@ export function RecordFixtureDialog({
                         placeholder={t("agentEval:recordFixtureDialog.pickTrialPlaceholder")}
                         options={trials.map((tr) => ({
                           value: tr.id,
-                          label: `${tr.arm_key} · ${tr.id} (${tr.status})`,
+                          label: `${tr.arm_key} / ${tr.id} (${tr.status})`,
                         }))}
                         onChange={setSourceTrialId}
                       />

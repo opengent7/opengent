@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { InfoIcon, MoreHorizontalIcon, PinIcon } from "lucide-react";
+import { InfoIcon, MoreHorizontalIcon, PinIcon } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -246,7 +246,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       <div className="flex flex-col gap-2">
         {back}
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">{inst.name}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{inst.name}</h1>
           <StatusBadge kind="instance" status={s} />
           {inst.pinned ? (
             <Badge variant="outline">
@@ -422,7 +422,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               <Row label={t("instances:fields.owner")}>
                 {owner ? (
                   owner.name ? (
-                    `${owner.name} · ${owner.email}`
+                    `${owner.name} / ${owner.email}`
                   ) : (
                     owner.email
                   )

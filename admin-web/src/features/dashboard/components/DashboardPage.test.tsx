@@ -215,21 +215,21 @@ it("renders capability tile, wake success rate, system status, localized audit a
   expect(await screen.findByText("能力与工具")).toBeVisible();
   expect(await screen.findByText("已启用 1")).toBeVisible();
 
-  expect(await screen.findByText(/唤醒成功率 75%/)).toBeVisible();
+  expect(await screen.findByText(/成功率 75%/)).toBeVisible();
 
   expect(await screen.findByText("平台服务")).toBeVisible();
   expect(screen.getByText("1 / 1 就绪")).toBeVisible();
 
   expect(await screen.findByText("创建实例")).toBeVisible();
 
-  expect(await screen.findByText(/唤醒 · backend-dev/)).toBeVisible();
-  expect(screen.queryByText(/休眠 · idle-box/)).toBeNull();
+  expect(await screen.findByText(/唤醒 \/ backend-dev/)).toBeVisible();
+  expect(screen.queryByText(/休眠 \/ idle-box/)).toBeNull();
   expect(ops).toHaveBeenCalledWith(
     expect.objectContaining({ query: { page_size: 6, actor_type: "user" } }),
   );
 
   await user.click(screen.getByRole("button", { name: "全部" }));
-  expect(await screen.findByText(/休眠 · idle-box/)).toBeVisible();
+  expect(await screen.findByText(/休眠 \/ idle-box/)).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "30 天" }));
   expect(await screen.findByText("近 30 天运行时长")).toBeVisible();

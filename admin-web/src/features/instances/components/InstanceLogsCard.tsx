@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -78,11 +78,11 @@ function RunningInstanceLogsCard({ tenant, instanceId }: { tenant: string; insta
           {query.data.truncated
             ? t("instances:logs.truncated", { count: query.data.lines.length })
             : t("instances:logs.count", { count: query.data.lines.length })}
-          {" · "}
+          {" / "}
           {t("instances:logs.collectedAt", { time: formatDateTime(query.data.collected_at) })}
           {query.data.redactions !== undefined ? (
             <>
-              {" · "}
+              {" / "}
               {t("visibilitySwitches:instanceLogs.redacted", { count: query.data.redactions })}
             </>
           ) : null}

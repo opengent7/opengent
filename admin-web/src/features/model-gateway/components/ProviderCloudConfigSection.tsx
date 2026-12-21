@@ -64,10 +64,11 @@ export function ProviderCloudConfigSection({
   };
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
-      <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-        {t("modelGateway:cloudConfig.heading")}
-      </span>
+    <div
+      role="group"
+      aria-label={t("modelGateway:cloudConfig.heading")}
+      className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5"
+    >
       {effectiveCloudProvider === "bedrock" ? (
         <div className="flex flex-col gap-3">
           <div className="grid gap-3 sm:grid-cols-2">

@@ -1,4 +1,4 @@
-import { SparklesIcon } from "lucide-react";
+import { SparklesIcon } from "~/components/icons";
 import type { MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 

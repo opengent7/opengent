@@ -167,7 +167,7 @@ it("reads only when asked and shows the counts and differences", async () => {
   expect(within(rows[1]!).getByText("20261025NAPIREQ1")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("req_01")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("估算 0.0123 美元")).toBeInTheDocument();
-  expect(within(rows[1]!).getByText("输入 700 · 输出 310")).toBeInTheDocument();
+  expect(within(rows[1]!).getByText("输入 700，输出 310")).toBeInTheDocument();
   expect(within(rows[1]!).getByText("实际扣除 100 额度点数")).toBeInTheDocument();
   expect(within(rows[2]!).getByText("OpenGent 缺失")).toBeInTheDocument();
   expect(within(rows[2]!).getAllByText("—")).toHaveLength(2);

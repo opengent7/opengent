@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { PlayIcon, RocketIcon } from "lucide-react";
+import { PlayIcon, RocketIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -102,7 +102,7 @@ function ImageView({
             <TabsTrigger key={x} value={x}>
               {t(`customImages:tabs.${x}`)}
               {x === "revisions" && image.pending_revisions > 0 ? (
-                <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[10px] tabular-nums">
+                <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-xs tabular-nums">
                   {image.pending_revisions}
                 </Badge>
               ) : null}
@@ -211,7 +211,7 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-semibold tracking-tight">{image.name}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{image.name}</h1>
           <StatusBadge kind="customImage" status={image.status} />
           {image.pending_revisions > 0 ? (
             <Badge
@@ -226,17 +226,17 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
         <p className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
           <span className="font-mono text-foreground">{image.key}</span>
           <CopyButton value={image.key} label={image.name} />
-          {" · "}
+          {" / "}
           {image.scope === "project"
             ? t("customImages:scope.projectOf", { name: projectName })
             : t("customImages:scope.tenant")}
-          {" · "}
+          {" / "}
           <span className="tabular-nums">
             {image.published_revision
               ? t("customImages:revisionPublished", { n: image.published_revision })
               : t("customImages:unpublished")}
           </span>
-          {image.description ? ` · ${image.description}` : null}
+          {image.description ? ` / ${image.description}` : null}
         </p>
       </div>
       {canManage ? (

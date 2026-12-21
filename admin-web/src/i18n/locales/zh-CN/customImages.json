@@ -81,7 +81,7 @@
   "scope": {
     "tenant": "租户公用",
     "project": "项目自用",
-    "projectOf": "项目自用 · {name}",
+    "projectOf": "项目自用，{name}",
     "tenantHelp": "租户管理员维护，可限定可用项目；修订无需审批。",
     "projectHelp": "只供该项目使用；项目管理员提交的修订需要租户管理员审批后才能发布。"
   },
@@ -484,9 +484,9 @@
     "description": "构建前审批、密钥检测、在线验证、Runtime 被拉黑与升级时镜像未就绪的处理，以及发布新修订的生效方式。",
     "floorTitle": "平台限制",
     "floorHelp": "超级管理员设置的限制，租户开关不能比它宽松：",
-    "floorSummary": "在线验证至少为“{mode}” · {stay, select, yes {允许保留原版本} other {不允许保留原版本}} · 等待不超过 {hours} 小时",
+    "floorSummary": "在线验证至少为“{mode}”，{stay, select, yes {允许保留原版本} other {不允许保留原版本}}，等待不超过 {hours} 小时",
     "effective": "实际执行：",
-    "effectiveSummary": "在线验证“{mode}” · 拉黑时{action} · 等待 {hours} 小时",
+    "effectiveSummary": "在线验证“{mode}”，拉黑时{action}，等待 {hours} 小时",
     "buildBeforeApproval": "待审批的修订可以先构建",
     "buildBeforeApprovalHelp": "审批人可以先查看构建与扫描结果。关闭后项目自用镜像的修订要等批准后才能构建或重新扫描。",
     "secretScanScope": "疑似密钥检测范围",

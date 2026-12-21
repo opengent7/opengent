@@ -112,7 +112,7 @@ test("pages run under the platform CSP without violations", async ({ page }) => 
   });
   await mockApi(page, { persona: "tenantAdmin" });
   await page.goto("./t/acme");
-  await expect(page.getByText("今天已唤醒 4 次")).toBeVisible();
+  await expect(page.getByText("今日唤醒 4 次")).toBeVisible();
   await expect(page.locator("[data-slot=chart]").first()).toBeVisible();
   await page.goto("./t/acme/settings?tab=branding");
   await expect(page.getByLabel("主色", { exact: true })).toBeVisible();

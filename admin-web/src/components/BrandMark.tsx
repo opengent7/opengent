@@ -65,7 +65,7 @@ export function BrandMark({
   return (
     <span
       className={cn(
-        "flex shrink-0 items-center justify-center rounded-md font-semibold",
+        "flex shrink-0 items-center justify-center rounded-md font-medium",
         boxSize,
         textSize,
         tone === "primary"

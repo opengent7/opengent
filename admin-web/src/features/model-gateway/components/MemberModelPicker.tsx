@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { CheckIcon, PlusIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, PlusIcon, SearchIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -152,19 +152,19 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
                       ) : null}
                       <div className="flex min-w-0 flex-col">
                         <span className="truncate font-mono font-medium">{o.backendModel}</span>
-                        <span className="truncate text-[11px] text-muted-foreground">
+                        <span className="truncate text-xs text-muted-foreground">
                           {o.providerName}
-                          {o.backendRouteRef ? ` · ${o.backendRouteRef}` : ""}
+                          {o.backendRouteRef ? ` / ${o.backendRouteRef}` : ""}
                         </span>
                       </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       {ctx ? (
-                        <Badge variant="outline" className="h-4 px-1 text-[10px] tabular-nums">
+                        <Badge variant="outline" className="h-4 px-1 text-xs tabular-nums">
                           {ctx}
                         </Badge>
                       ) : null}
-                      <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                      <Badge variant="secondary" className="h-4 px-1.5 text-xs">
                         {o.protocol}
                       </Badge>
                     </div>
@@ -175,9 +175,7 @@ export function MemberModelPicker({ tenant, existing, disabled, onAdd }: MemberM
           )}
         </div>
         <div className="flex items-center justify-between border-t pt-2">
-          <span className="text-[11px] text-muted-foreground">
-            {t("routeEditor.pickerMultiHint")}
-          </span>
+          <span className="text-xs text-muted-foreground">{t("routeEditor.pickerMultiHint")}</span>
           <Button
             type="button"
             variant="ghost"

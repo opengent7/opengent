@@ -25,8 +25,7 @@ describe("SystemSettingsPage", () => {
     renderWithQueryClient(<SystemSettingsPage tab="general" onTabChange={onTabChange} />);
 
     expect(await screen.findByText(i18n.t("platform:system.domains"))).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:system.domainsDescription"))).toBeVisible();
-    expect(screen.getByText(i18n.t("platform:system.brandingDescription"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:system.branding"))).toBeVisible();
     expect(screen.queryByText(i18n.t("platform:verification.settingsTitle"))).toBeNull();
     expect(screen.queryByTestId("platform-provider-policy-card")).toBeNull();
 

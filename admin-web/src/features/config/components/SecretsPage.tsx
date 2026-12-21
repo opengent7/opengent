@@ -9,7 +9,7 @@ export function SecretsPage({ tenant }: SecretsPageProps) {
   const { t } = useTranslation("nav");
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("items.secrets")} description={t("descriptions.secrets")} />
+      <PageHeader title={t("items.secrets")} />
       <SecretsTable tenant={tenant} scope="tenant" />
     </div>
   );

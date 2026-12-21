@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheckIcon, CircleXIcon, PlusIcon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleXIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -362,7 +368,7 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                                     : "",
                                 ]
                                   .filter(Boolean)
-                                  .join(" · ")}
+                                  .join(", ")}
                               </span>
                             ) : null}
                           </div>

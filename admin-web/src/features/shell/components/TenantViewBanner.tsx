@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { ShieldAlertIcon } from "lucide-react";
+import { ShieldAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { buttonVariants } from "~/components/ui/button";

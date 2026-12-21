@@ -598,9 +598,8 @@ export function SandboxTargetFields({
               />
               {plainHttp ? <FieldError>{t("sandbox.plainHttp")}</FieldError> : null}
               {value.driver === "cubesandbox" && cubeAutoTraffic && endpointInfo.valid ? (
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span>{t("sandbox.sandboxUrlSameAsApi")}</span>
-                  <span>·</span>
                   <Button
                     type="button"
                     variant="link"

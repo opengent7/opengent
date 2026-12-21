@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { PlusIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,14 +10,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   Field,
   FieldDescription,
@@ -140,7 +133,6 @@ function SSOForm({ tenant, config, queryKey }: SSOFormProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings:sso.title")}</CardTitle>
-        <CardDescription>{t("settings:sso.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <FieldGroup>

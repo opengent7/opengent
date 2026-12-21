@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ShieldAlertIcon, TriangleAlertIcon } from "lucide-react";
+import { ShieldAlertIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,14 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Field,
@@ -64,7 +57,6 @@ export function TenantPersonalLoginCard({ tenant }: TenantPersonalLoginCardProps
     <Card data-testid="tenant-personal-login-card">
       <CardHeader>
         <CardTitle>{t("personalLogin.title")}</CardTitle>
-        <CardDescription>{t("personalLogin.description")}</CardDescription>
       </CardHeader>
       {tenantRes.isPending || providersRes.isPending ? (
         <CardContent>

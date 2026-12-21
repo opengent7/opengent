@@ -1,5 +1,5 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCwIcon } from "lucide-react";
+import { RefreshCwIcon } from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -360,7 +360,7 @@ function costText(
   basis: (b: BackendCost["cost_basis"]) => string,
 ) {
   if (!costs?.length) return "—";
-  return costs.map((c) => `${basis(c.cost_basis)} ${c.amount} ${unit}`).join(" · ");
+  return costs.map((c) => `${basis(c.cost_basis)} ${c.amount} ${unit}`).join(", ");
 }
 
 type UsageViewProps = {

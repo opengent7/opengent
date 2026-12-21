@@ -8,7 +8,7 @@ import {
   ShieldCheckIcon,
   TriangleAlertIcon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -429,7 +429,7 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
       meta: { label: t("customImages:findings.target") },
       cell: ({ row }) => (
         <span className="text-xs text-muted-foreground">
-          {[row.original.target, row.original.type].filter(Boolean).join(" · ")}
+          {[row.original.target, row.original.type].filter(Boolean).join(" / ")}
         </span>
       ),
     },
@@ -438,7 +438,7 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
   return (
     <section className="flex flex-col gap-3" aria-label={t("customImages:findings.title")}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-base font-semibold">{t("customImages:findings.title")}</h2>
+        <h2 className="text-sm font-medium">{t("customImages:findings.title")}</h2>
         <p className="text-xs text-muted-foreground tabular-nums">
           {report.truncated
             ? t("customImages:findings.truncated", {

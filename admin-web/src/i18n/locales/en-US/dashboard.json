@@ -33,7 +33,7 @@
     "nodes": "Nodes",
     "nodesReady": "Ready / total",
     "instances": "Instances",
-    "instancesBreakdown": "{running} running · {hibernated} hibernated · {stopped} stopped",
+    "instancesBreakdown": "{running} running, {hibernated} hibernated, {stopped} stopped",
     "resources": "Running usage",
     "memory": "Memory {memory}",
     "capabilities": "Skills & tools",
@@ -47,7 +47,7 @@
       "7": "7d",
       "30": "30d"
     },
-    "today": "{wakes} wake-ups today · {average}s avg wake ({days}d) · {rate} wake success (running hours & today's wakes rolled up hourly)",
+    "today": "{wakes} wake-ups today, {average}s avg ({days}d), {rate} success",
     "hours": "Hours"
   },
   "llmUsage": {

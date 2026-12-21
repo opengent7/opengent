@@ -121,7 +121,7 @@
   },
   "backendCost": {
     "label": "Record external backend actual costs",
-    "help": "Off by default: costs reported by New API and Sub2API backends are only shown live on the external connection's Quota & usage and Reconciliation tabs and are not recorded. When on, you can sync backend costs from the connection's Reconciliation tab: the backend's actual charge (Sub2API actual cost, New API quota points) is recorded per backend request ID as a separate cost type, and the matching request's catalog estimate is shown as reversed under Model usage → Backend actual costs. Only tenant admins can see it; it is never split across members and does not change the usage and costs members and project admins see. Kept for 30 days."
+    "help": "Off by default: costs reported by New API and Sub2API backends are only shown live on the external connection's Quota & usage and Reconciliation tabs and are not recorded. When on, you can sync backend costs from the connection's Reconciliation tab: the backend's actual charge (Sub2API actual cost, New API quota points) is recorded per backend request ID as a separate cost type, and the matching request's catalog estimate is shown as reversed under Model usage / Backend actual costs. Only tenant admins can see it; it is never split across members and does not change the usage and costs members and project admins see. Kept for 30 days."
   },
   "loopGuard": {
     "label": "Auto-stop model repetition loops",
@@ -141,7 +141,7 @@
   },
   "d129": {
     "platformLocked": "Disabled by platform",
-    "platformLockedFieldError": "Cannot enable “{field}”: the corresponding platform D-129 master gate is disabled. Ask a super-admin to enable it under Platform Settings → Model gateway.",
+    "platformLockedFieldError": "Cannot enable “{field}”: the corresponding platform D-129 master gate is disabled. Ask a super-admin to enable it under Platform Settings / Model gateway.",
     "bodyCapture": "Capture scrubbed request & response previews",
     "bodyCaptureHelp": "Off by default (requires platform master gate). Stores secret-scrubbed, byte-bounded request and response previews for audited inspection in Request diagnostics (retained up to {days} days, max {bytes} B per side).",
     "evalBodyCapture": "Allow encrypted AgentEval trial body & judge capture (D-144)",

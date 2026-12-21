@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RotateCcwIcon, SearchIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react";
+import { RotateCcwIcon, SearchIcon, UserPlusIcon, UsersIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

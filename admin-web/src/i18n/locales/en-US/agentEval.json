@@ -85,7 +85,7 @@
     "captureLabel": "Enable suite payload capture",
     "captureDescription": "Effective only when platform allow_body_capture, tenant eval_body_capture, and this suite switch are all enabled. Applies strictly to mTLS ephemeral trial traffic; virtual keys are always excluded.",
     "captureEpoch": "Capture epoch: {epoch}",
-    "capturePlatformGateHint": "Platform gate allow_body_capture (D-129) is off. Ask a super admin to enable it in Platform Settings → Model Gateway first.",
+    "capturePlatformGateHint": "Platform gate allow_body_capture (D-129) is off. Ask a super admin to enable it in Platform Settings / Model Gateway first.",
     "captureTenantGateHint": "Tenant AgentEval body capture (eval_body_capture) is off. Enable it in Model Gateway Settings first.",
     "openGatewaySettings": "Open Model Gateway settings",
     "captureEnabledToast": "Suite payload capture enabled",
@@ -216,7 +216,7 @@
       "actions": "Actions"
     },
     "driveAttempts": "{count} attempt(s)",
-    "ledgerSummary": "{requests} req · {tokens} tok · ${cost}",
+    "ledgerSummary": "{requests} req, {tokens} tok, ${cost}",
     "actions": {
       "inspect": "Inspect",
       "drive": "Drive",
@@ -314,7 +314,7 @@
     "mutationCounts": "{killed} / {total} killed",
     "skipped": "Skipped",
     "contractSummary": "L2/L6 contract checks",
-    "contractCounts": "{passed} passed · {failed} failed / {total} total",
+    "contractCounts": "{passed} passed, {failed} failed / {total} total",
     "ledgerTitle": "L5 /m/ ledger (mTLS instance traffic only)",
     "requests": "Requests",
     "attempts": "Attempts",

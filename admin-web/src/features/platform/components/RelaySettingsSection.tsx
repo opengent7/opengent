@@ -1,6 +1,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { useQuery } from "@tanstack/react-query";
-import { KeyRoundIcon, TriangleAlertIcon } from "lucide-react";
+import { KeyRoundIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,9 +10,10 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
@@ -62,11 +63,16 @@ function RelaySettingsCard({ settings }: RelaySettingsCardProps) {
   return (
     <SettingsCardForm
       title={t("platform:relay.title")}
-      description={!settings.relay_available ? t("platform:relay.notConfigured") : undefined}
       canSave={dirty}
       saving={save.isPending}
       onSave={() => save.mutate()}
     >
+      {!settings.relay_available ? (
+        <Alert>
+          <TriangleAlertIcon />
+          <AlertDescription>{t("platform:relay.notConfigured")}</AlertDescription>
+        </Alert>
+      ) : null}
       <FieldGroup>
         <Field>
           <div className="flex items-center gap-1.5">
@@ -201,7 +207,6 @@ function RelayRenewalsCard({ manual }: RelayRenewalsCardProps) {
     <Card>
       <CardHeader>
         <CardTitle>{t("platform:relay.renewalsTitle")}</CardTitle>
-        <CardDescription>{t("platform:relay.renewalsDescription")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {urgent ? (

@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { BarChart3Icon, ListIcon, RefreshCwIcon, SearchIcon, XIcon } from "lucide-react";
+import { BarChart3Icon, ListIcon, RefreshCwIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
@@ -337,7 +337,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
         <div className="flex flex-col items-end">
           <span>{num(r.output_tokens)}</span>
           {(r.reasoning_tokens ?? 0) > 0 ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {t("llmUsage:metrics.reasoningSub", {
                 tokens: formatNumber(r.reasoning_tokens ?? 0, locale),
               })}
@@ -356,9 +356,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
           <div className="flex flex-col items-end">
             <span>{num(r.cache_read_tokens)}</span>
             {rate !== null && (r.cache_read_tokens ?? 0) > 0 ? (
-              <span className="text-[11px] text-muted-foreground">
-                {formatPercent(rate, locale)}
-              </span>
+              <span className="text-xs text-muted-foreground">{formatPercent(rate, locale)}</span>
             ) : null}
           </div>
         );
@@ -370,7 +368,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
       meta: right(t("llmUsage:requests.columns.cost")),
       cell: ({ row }) =>
         row.original.cost_status === "subscription" ? (
-          <Badge variant="secondary" className="text-[11px] font-normal">
+          <Badge variant="secondary" className="text-xs font-normal">
             {t("llmUsage:cost.subscriptionBadge")}
           </Badge>
         ) : row.original.cost_usd ? (
@@ -403,7 +401,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
           <StatusBadge kind="llmRequest" status={r.status} />
           {r.error_class !== "none" ? (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {t(`llmUsage:requests.errorClasses.${r.error_class}`)} · {r.status_code}
+              {t(`llmUsage:requests.errorClasses.${r.error_class}`)} / {r.status_code}
             </span>
           ) : null}
         </div>
@@ -529,7 +527,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("llmUsage:mine.title")} description={t("llmUsage:mine.description")} />
+      <PageHeader title={t("llmUsage:mine.title")} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           className="flex flex-wrap items-center gap-1.5"
@@ -639,7 +637,7 @@ export function MyLlmUsagePage({ search }: { search: MyLlmUsageSearch }) {
                           </CardDescription>
                         </CardHeader>
                         <CardContent className="flex flex-col gap-0.5">
-                          <span className="text-xl font-semibold tabular-nums">{card.value}</span>
+                          <span className="text-xl font-medium tabular-nums">{card.value}</span>
                           {card.hint ? (
                             <span className="text-xs text-muted-foreground tabular-nums">
                               {card.hint}

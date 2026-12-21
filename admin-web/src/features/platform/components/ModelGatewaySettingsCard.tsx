@@ -89,7 +89,6 @@ export function ModelGatewaySettingsCard() {
   return (
     <QuerySettingsCard
       title={t("platformSettings.title")}
-      description={t("platformSettings.description")}
       query={query}
       skeletonClassName="h-24"
       testId="model-gateway-settings"
@@ -213,15 +212,14 @@ function SettingsForm({ settings }: { settings: Settings }) {
               }}
             />
           </Field>
-          <div className="mt-2 flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                {t("gatewaySwitches:platformSettings.d129Heading")}
-              </span>
-              <p className="text-xs text-muted-foreground">
-                {t("gatewaySwitches:platformSettings.d129Hint")}
-              </p>
-            </div>
+          <div
+            role="group"
+            aria-label={t("gatewaySwitches:platformSettings.d129Heading")}
+            className="mt-2 flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5"
+          >
+            <p className="text-xs text-muted-foreground">
+              {t("gatewaySwitches:platformSettings.d129Hint")}
+            </p>
             {D129_SWITCHES.map((s) => {
               const id = `mgw-d129-${s.key}`;
               return (

@@ -1,4 +1,4 @@
-import { PlugIcon } from "lucide-react";
+import { PlugIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

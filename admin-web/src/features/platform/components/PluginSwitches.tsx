@@ -1,4 +1,4 @@
-import { ShieldAlertIcon } from "lucide-react";
+import { ShieldAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

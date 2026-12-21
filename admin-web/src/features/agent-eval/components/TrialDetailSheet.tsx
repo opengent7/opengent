@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { EyeIcon, FileCode2Icon, ShieldAlertIcon } from "lucide-react";
+import { EyeIcon, FileCode2Icon, ShieldAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -51,7 +51,7 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
       <Sheet open onOpenChange={(open) => !open && onClose()}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
           <SheetHeader className="p-6 pb-2">
-            <SheetTitle className="font-mono text-base">
+            <SheetTitle className="font-mono text-sm">
               {t("agentEval:trialSheet.title", { id: trial.id })}
             </SheetTitle>
             <SheetDescription>{t("agentEval:trialSheet.description")}</SheetDescription>
@@ -346,7 +346,7 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
                           <span className="font-medium">
                             {t("agentEval:trialSheet.requestBody")}
                           </span>
-                          <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap">
+                          <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
                             {p.request_body}
                           </pre>
                         </div>
@@ -354,7 +354,7 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
                           <span className="font-medium">
                             {t("agentEval:trialSheet.responseBody")}
                           </span>
-                          <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap">
+                          <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
                             {p.response_body}
                           </pre>
                         </div>

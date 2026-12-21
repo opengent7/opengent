@@ -29,11 +29,7 @@ export function InstanceLogSettingsCard() {
   const { t } = useTranslation("visibilitySwitches");
   const query = useQuery(instanceLogSettingsQuery());
   return (
-    <QuerySettingsCard
-      title={t("instanceLogs.title")}
-      description={t("instanceLogs.description")}
-      query={query}
-    >
+    <QuerySettingsCard title={t("instanceLogs.title")} query={query}>
       {(settings) => <InstanceLogForm key={String(settings.redact_secrets)} settings={settings} />}
     </QuerySettingsCard>
   );
@@ -54,6 +50,9 @@ function InstanceLogForm({ settings }: InstanceLogFormProps) {
       onSave={() => save.mutate()}
     >
       <FieldGroup>
+        <p className="text-xs text-muted-foreground">
+          {t("visibilitySwitches:instanceLogs.description")}
+        </p>
         <Field orientation="horizontal">
           <Switch id="instance-log-redact" checked={redact} onCheckedChange={setRedact} />
           <div className="flex items-center gap-1.5">

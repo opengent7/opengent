@@ -1,5 +1,5 @@
 import { defaultParseSearch, Link } from "@tanstack/react-router";
-import { ChevronLeftIcon } from "lucide-react";
+import { ChevronLeftIcon } from "~/components/icons";
 import type { ReactNode } from "react";
 
 import { buttonVariants } from "~/components/ui/button";

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import type { QueryKey } from "@tanstack/react-query";
-import { ActivityIcon } from "lucide-react";
+import { ActivityIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";

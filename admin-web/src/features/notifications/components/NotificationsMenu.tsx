@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { BellIcon, ChevronRightIcon } from "lucide-react";
+import { BellIcon, ChevronRightIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -107,7 +107,7 @@ export function NotificationsMenu() {
       >
         <BellIcon />
         {unread > 0 ? (
-          <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-[0.5625rem] font-semibold text-primary-foreground tabular-nums">
+          <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-primary px-0.5 text-xs font-medium text-primary-foreground tabular-nums">
             {unread > 99 ? "99+" : unread}
           </span>
         ) : null}

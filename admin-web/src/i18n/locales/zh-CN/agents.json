@@ -6,7 +6,7 @@
   "description": "平台目录中的 Agent 版本、状态与通道。经审核的 ACP Agent 默认未启用，可在这里启用并固定版本，变更在实例下次启动时生效。",
   "empty": "平台目录中还没有 Agent。",
   "noVersions": "还没有版本",
-  "recommended": "stable：{stable} · beta：{beta}",
+  "recommended": "stable：{stable}，beta：{beta}",
   "fields": {
     "version": "版本",
     "status": "状态",
@@ -57,7 +57,7 @@
       "version": "托管版本",
       "image": "镜像预装",
       "override": "紧急覆盖",
-      "fallback_image": "无匹配·回退镜像",
+      "fallback_image": "无匹配（回退镜像）",
       "none": "无可用版本"
     }
   },
@@ -112,7 +112,7 @@
   "versions": {
     "open": "版本",
     "openAria": "{name} 版本",
-    "title": "{name} · 版本",
+    "title": "{name} / 版本",
     "description": "选择发布通道或固定版本，并查看该 Agent 的全部发行版本。",
     "notFound": "平台目录中没有这个 Agent 的版本信息。"
   },

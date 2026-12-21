@@ -1,0 +1,244 @@
+import { OpenGentApiError } from "@opengent/sdk";
+import type { ColumnDef } from "@tanstack/react-table";
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { DataTable } from "~/components/DataTable";
+import { InboxIcon } from "~/components/icons";
+import { renderWithQueryClient } from "~/test/render";
+
+type Item = { id: string; name: string; role: string };
+
+const COLUMNS: ColumnDef<Item>[] = [
+  { id: "name", header: "Name", accessorKey: "name", meta: { label: "Name" } },
+  { id: "role", header: "Role", accessorKey: "role", meta: { label: "Role" } },
+];
+
+const ROWS: Item[] = [
+  { id: "1", name: "Alice", role: "Admin" },
+  { id: "2", name: "Bob", role: "Member" },
+];
+
+describe("DataTable states", () => {
+  it("renders a screen-reader accessible progressbar skeleton while pending without fake table rows", () => {
+    renderWithQueryClient(
+      <DataTable
+        columns={COLUMNS}
+        data={undefined}
+        isPending={true}
+        error={null}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
+    const loader = screen.getByRole("progressbar", { name: "加载中" });
+    expect(loader).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("keeps existing rows visible during background refresh and shows an overlay progressbar", () => {
+    renderWithQueryClient(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        isRefreshing={true}
+        error={null}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.getByText("Alice")).toBeVisible();
+    expect(screen.getByRole("progressbar", { name: "加载中" })).toBeVisible();
+  });
+
+  it("preserves stale rows alongside a retryable error banner on transient failures", async () => {
+    const onRetry = vi.fn();
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        error={new OpenGentApiError(503, "UNAVAILABLE", "service unavailable")}
+        onRetry={onRetry}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.getByText("Alice")).toBeVisible();
+    expect(screen.getByRole("alert")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "重试" }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [401, "UNAUTHENTICATED"],
+    [403, "PERMISSION_DENIED"],
+    [404, "NOT_FOUND"],
+  ] as const)(
+    "hides stale cached rows immediately when refresh fails with HTTP %i (%s)",
+    (status, code) => {
+      renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={ROWS}
+          isPending={false}
+          error={new OpenGentApiError(status, code, "denied")}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.queryByText("Alice")).toBeNull();
+      expect(screen.queryAllByRole("row")).toHaveLength(0);
+      expect(screen.getByRole("alert")).toBeVisible();
+    },
+  );
+
+  it("keeps revoked cached rows hidden across 200 -> 403 -> 503 retries until a fresh 200 succeeds", () => {
+    const { rerender } = renderWithQueryClient(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        error={null}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.getByText("Alice")).toBeVisible();
+
+    rerender(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        error={new OpenGentApiError(403, "PERMISSION_DENIED", "forbidden")}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.queryByText("Alice")).toBeNull();
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    rerender(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        error={new OpenGentApiError(503, "UNAVAILABLE", "service unavailable")}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.queryByText("Alice")).toBeNull();
+    expect(screen.queryAllByRole("row")).toHaveLength(0);
+    expect(screen.getByRole("alert")).toBeVisible();
+
+    rerender(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        isRefreshing={false}
+        error={null}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    expect(screen.getByText("Alice")).toBeVisible();
+  });
+
+  it("re-attaches horizontal overflow ResizeObserver after 200 -> 403 -> refreshing -> 200 recovery", () => {
+    let activeObservers = 0;
+    const observed = new Set<Element>();
+    class FakeResizeObserver {
+      private readonly targets = new Set<Element>();
+      observe(target: Element) {
+        if (this.targets.size === 0) activeObservers += 1;
+        this.targets.add(target);
+        observed.add(target);
+      }
+      unobserve(target: Element) {
+        this.targets.delete(target);
+        observed.delete(target);
+      }
+      disconnect() {
+        if (this.targets.size > 0) activeObservers -= 1;
+        for (const t of this.targets) observed.delete(t);
+        this.targets.clear();
+      }
+    }
+    const origResizeObserver = globalThis.ResizeObserver;
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+    try {
+      const { rerender, unmount } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={ROWS}
+          isPending={false}
+          isRefreshing={false}
+          error={null}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(activeObservers).toBe(1);
+      expect(observed.size).toBe(2);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={ROWS}
+          isPending={false}
+          isRefreshing={false}
+          error={new OpenGentApiError(403, "PERMISSION_DENIED", "forbidden")}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(activeObservers).toBe(0);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={ROWS}
+          isPending={false}
+          isRefreshing={true}
+          error={null}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(activeObservers).toBe(0);
+      expect(screen.getByRole("progressbar", { name: "加载中" })).toBeVisible();
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={ROWS}
+          isPending={false}
+          isRefreshing={false}
+          error={null}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.getByText("Alice")).toBeVisible();
+      expect(activeObservers).toBe(1);
+      expect(observed.size).toBe(2);
+
+      unmount();
+      expect(activeObservers).toBe(0);
+    } finally {
+      vi.stubGlobal("ResizeObserver", origResizeObserver);
+    }
+  });
+
+  it("prevents hiding the last remaining visible column", async () => {
+    const user = userEvent.setup();
+    renderWithQueryClient(
+      <DataTable
+        columns={COLUMNS}
+        data={ROWS}
+        isPending={false}
+        error={null}
+        empty={{ icon: InboxIcon, title: "Empty" }}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "列" }));
+    const roleItem = await screen.findByRole("menuitemcheckbox", { name: "Role" });
+    await user.click(roleItem);
+    const nameItem = await screen.findByRole("menuitemcheckbox", { name: "Name" });
+    expect(nameItem).toHaveAttribute("aria-disabled", "true");
+  });
+});

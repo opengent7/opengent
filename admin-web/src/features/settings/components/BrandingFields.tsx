@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { ImageUpIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ImageUpIcon, TriangleAlertIcon, XIcon } from "~/components/icons";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 

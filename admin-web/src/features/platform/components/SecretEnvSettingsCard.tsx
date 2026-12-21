@@ -29,11 +29,7 @@ export function SecretEnvSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(secretEnvSettingsQuery());
   return (
-    <QuerySettingsCard
-      title={t("secretEnv.title")}
-      description={t("secretEnv.description")}
-      query={query}
-    >
+    <QuerySettingsCard title={t("secretEnv.title")} query={query}>
       {(settings) => (
         <SecretEnvForm key={settings.bindable_t3code_env_names.join(",")} settings={settings} />
       )}
@@ -55,6 +51,7 @@ function SecretEnvForm({ settings }: SecretEnvFormProps) {
   return (
     <SettingsCardForm canSave={dirty} saving={save.isPending} onSave={() => save.mutate()}>
       <FieldGroup>
+        <p className="text-xs text-muted-foreground">{t("platform:secretEnv.description")}</p>
         {settings.candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("platform:secretEnv.empty")}</p>
         ) : null}

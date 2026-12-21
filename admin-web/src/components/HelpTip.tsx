@@ -1,4 +1,4 @@
-import { CircleHelpIcon } from "lucide-react";
+import { CircleHelpIcon } from "~/components/icons";
 import type * as React from "react";
 import { useTranslation } from "react-i18next";
 

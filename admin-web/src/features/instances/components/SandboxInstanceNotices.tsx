@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { RefreshCwIcon, ShieldAlertIcon } from "lucide-react";
+import { RefreshCwIcon, ShieldAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";

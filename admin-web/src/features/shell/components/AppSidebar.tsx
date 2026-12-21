@@ -1,14 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
-  ArrowLeftIcon,
   BarChart3Icon,
   BotIcon,
+  ChevronLeftIcon,
   KeyIcon,
   KeyRoundIcon,
   MonitorSmartphoneIcon,
   ShieldIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -18,7 +18,6 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuBadge,
@@ -85,7 +84,7 @@ function NavPendingBadge({ count }: { count: number }) {
     <>
       <SidebarMenuBadge
         aria-hidden="true"
-        className="top-1/2! right-2 -translate-y-1/2 rounded-full bg-warning/15 px-1.5 text-[11px] font-semibold text-warning-foreground"
+        className="top-1/2! right-2 -translate-y-1/2 rounded-full bg-warning/15 px-1.5 text-xs font-medium text-warning-foreground tabular-nums"
       >
         {count > 99 ? "99+" : count}
       </SidebarMenuBadge>
@@ -127,7 +126,7 @@ function TenantHeader() {
     </>
   );
   const className =
-    "flex h-10 items-center gap-2.5 rounded-md px-1.5 text-sm font-semibold transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none";
+    "flex h-9 items-center gap-2.5 rounded-md px-1.5 text-sm font-medium transition-colors hover:bg-sidebar-accent/70 active:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none";
   return tenant ? (
     <Link to="/t/$tenantSlug" params={{ tenantSlug: tenant.slug }} className={className}>
       {content}
@@ -144,9 +143,9 @@ function PlatformHeader() {
   return (
     <Link
       to="/platform"
-      className="flex h-10 items-center gap-2.5 rounded-md px-1.5 text-sm font-semibold transition-colors hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
+      className="flex h-9 items-center gap-2.5 rounded-md px-1.5 text-sm font-medium transition-colors hover:bg-sidebar-accent/70 active:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
     >
-      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-warning/15 text-warning-foreground ring-1 ring-warning/30">
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-sidebar-accent text-sidebar-foreground ring-1 ring-sidebar-border">
         <ShieldIcon className="size-3.5" />
       </span>
       <span className="truncate group-data-[collapsible=icon]:hidden">{t("platformBadge")}</span>
@@ -176,17 +175,22 @@ function TenantNav({ access }: TenantNavProps) {
   };
 
   return visibleNav(TENANT_NAV, (action) => !action || can(access, action), { gatewayEnabled }).map(
-    (group) => {
+    (group, idx) => {
       const items = group.items;
       return (
-        <SidebarGroup key={group.key}>
-          <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
+        <SidebarGroup
+          key={group.key}
+          role="group"
+          aria-label={t(`nav:groups.${group.key}` as never)}
+          className={idx > 0 ? "border-t border-sidebar-border/60" : undefined}
+        >
           <SidebarGroupContent>
             <SidebarMenu>
               {items.map((item) => {
                 const labelKey = item.children?.length === 1 ? item.children[0]!.key : item.key;
                 const label = t(`nav:items.${labelKey}` as never);
                 const badgeCount = pendingCounts[item.key] ?? 0;
+                const supportsBadge = item.key in pendingCounts;
                 const tooltipText =
                   badgeCount > 0
                     ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
@@ -198,7 +202,7 @@ function TenantNav({ access }: TenantNavProps) {
                       tooltip={tooltipText}
                       aria-label={badgeCount > 0 ? tooltipText : undefined}
                       isActive={isNavItemActive(item, params, pathname)}
-                      className={badgeCount > 0 ? "pr-9" : undefined}
+                      className={supportsBadge ? "pr-9" : undefined}
                       render={
                         <Link to={item.to} params={params} search={actionableSearch as never} />
                       }
@@ -244,16 +248,19 @@ function PlatformNav() {
   const pendingCounts: Record<string, number> = {
     tenantManagement: pending.signupRequests,
   };
-  return PLATFORM_NAV.map((group) => (
-    <SidebarGroup key={group.key}>
-      {group.hideLabel ? null : (
-        <SidebarGroupLabel>{t(`nav:groups.${group.key}` as never)}</SidebarGroupLabel>
-      )}
+  return PLATFORM_NAV.map((group, idx) => (
+    <SidebarGroup
+      key={group.key}
+      role="group"
+      aria-label={t(`nav:groups.${group.key}` as never)}
+      className={idx > 0 ? "border-t border-sidebar-border/60" : undefined}
+    >
       <SidebarGroupContent>
         <SidebarMenu>
           {group.items.map((item) => {
             const label = t(`nav:items.${item.key}` as never);
             const badgeCount = pendingCounts[item.key] ?? 0;
+            const supportsBadge = item.key in pendingCounts;
             const tooltipText =
               badgeCount > 0
                 ? t("shell:sidebar.pendingTooltip", { label, count: badgeCount })
@@ -264,7 +271,7 @@ function PlatformNav() {
                   tooltip={tooltipText}
                   aria-label={badgeCount > 0 ? tooltipText : undefined}
                   isActive={isNavItemActive(item, {}, pathname)}
-                  className={badgeCount > 0 ? "pr-9" : undefined}
+                  className={supportsBadge ? "pr-9" : undefined}
                   render={<Link to={item.to} />}
                 >
                   <item.icon />
@@ -302,7 +309,7 @@ function AccountNav() {
                   tooltip={t("sidebar.backToConsole")}
                   render={<Link to={back.to as never} search={back.search as never} />}
                 >
-                  <ArrowLeftIcon />
+                  <ChevronLeftIcon />
                   <span>{t("sidebar.backToConsole")}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -310,8 +317,11 @@ function AccountNav() {
           </SidebarGroupContent>
         </SidebarGroup>
       ) : null}
-      <SidebarGroup>
-        <SidebarGroupLabel>{t("command.account")}</SidebarGroupLabel>
+      <SidebarGroup
+        role="group"
+        aria-label={t("command.account")}
+        className={hasConsoleAccess ? "border-t border-sidebar-border/60" : undefined}
+      >
         <SidebarGroupContent>
           <SidebarMenu>
             <SidebarMenuItem>

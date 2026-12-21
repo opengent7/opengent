@@ -1,14 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  CheckIcon,
+  ChevronUpIcon,
   RouteIcon,
   TriangleAlertIcon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -415,7 +414,7 @@ export function RouteGroupEditorSheet({
               <div className="flex size-8 items-center justify-center rounded-lg border bg-muted/50">
                 <RouteIcon className="size-4" />
               </div>
-              <SheetTitle className="text-base font-semibold">
+              <SheetTitle className="text-sm font-medium">
                 {editing
                   ? t("modelGateway:routeEditor.editTitle", { name: initial.name })
                   : t("modelGateway:routeEditor.createTitle")}
@@ -604,18 +603,18 @@ export function RouteGroupEditorSheet({
                               <span className="truncate font-mono text-xs font-medium">
                                 {m.backend_model}
                               </span>
-                              <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">
+                              <Badge variant="secondary" className="h-4 px-1.5 text-xs">
                                 {m.protocol}
                               </Badge>
                               {!isEnabled ? (
-                                <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                                <Badge variant="outline" className="h-4 px-1.5 text-xs">
                                   {t("modelGateway:routeEditor.memberDisabledTag")}
                                 </Badge>
                               ) : null}
                             </div>
-                            <span className="truncate text-[11px] text-muted-foreground">
+                            <span className="truncate text-xs text-muted-foreground">
                               {providerNames.get(m.provider_id) ?? m.provider_id}
-                              {m.backend_route_ref ? ` · ${m.backend_route_ref}` : ""}
+                              {m.backend_route_ref ? ` / ${m.backend_route_ref}` : ""}
                             </span>
                           </div>
                         </div>
@@ -665,7 +664,7 @@ export function RouteGroupEditorSheet({
                                 }}
                               />
                               {pct !== null ? (
-                                <span className="w-11 text-right text-[11px] text-muted-foreground tabular-nums">
+                                <span className="w-11 text-right text-xs text-muted-foreground tabular-nums">
                                   {t("modelGateway:routeEditor.weightShare", { pct })}
                                 </span>
                               ) : null}
@@ -708,7 +707,7 @@ export function RouteGroupEditorSheet({
                             disabled={idx === 0}
                             onClick={() => moveMember(idx, idx - 1)}
                           >
-                            <ArrowUpIcon className="size-3.5" />
+                            <ChevronUpIcon className="size-3.5" />
                           </Button>
                           <Button
                             type="button"
@@ -718,7 +717,7 @@ export function RouteGroupEditorSheet({
                             disabled={idx === members.length - 1}
                             onClick={() => moveMember(idx, idx + 1)}
                           >
-                            <ArrowDownIcon className="size-3.5" />
+                            <ChevronDownIcon className="size-3.5" />
                           </Button>
                           <Button
                             type="button"

@@ -30,14 +30,14 @@ export function AgentsPage({ tenant, tab, onTabChange }: AgentsPageProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={t("nav:items.agents")} description={t("nav:descriptions.agents")} />
+      <PageHeader title={t("nav:items.agents")} />
       <Tabs value={activeTab} onValueChange={(v) => setTab(v as AgentTab)}>
         <TabsList variant="line">
           {AGENT_TABS.map((x) => (
             <TabsTrigger key={x} value={x} className="gap-1.5">
               <span>{t(`agents:tabs.${x}`)}</span>
               {x === "requests" && pendingCount > 0 ? (
-                <Badge variant="secondary" className="h-4 px-1.5 text-[10px] tabular-nums">
+                <Badge variant="secondary" className="h-4 px-1.5 text-xs tabular-nums">
                   {pendingCount}
                 </Badge>
               ) : null}

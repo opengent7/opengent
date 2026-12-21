@@ -1,4 +1,4 @@
-import { CheckIcon, XCircleIcon } from "lucide-react";
+import { CheckIcon, XCircleIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -78,7 +78,7 @@ export function ProviderProbeResultsPanel({
                     : null,
                 ]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .join(", ")}
               </Badge>
             )}
           </div>

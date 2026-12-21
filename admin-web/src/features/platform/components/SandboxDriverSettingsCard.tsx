@@ -46,11 +46,7 @@ export function SandboxDriverSettingsCard() {
   const { t } = useTranslation("platform");
   const query = useQuery(sandboxDriverSettingsQuery());
   return (
-    <QuerySettingsCard
-      title={t("sandboxDrivers.title")}
-      description={t("sandboxDrivers.description")}
-      query={query}
-    >
+    <QuerySettingsCard title={t("sandboxDrivers.title")} query={query}>
       {(settings) => <SandboxDriverSettingsForm settings={settings} />}
     </QuerySettingsCard>
   );

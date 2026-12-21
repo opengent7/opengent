@@ -8,7 +8,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   WifiOffIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -431,7 +431,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
                       <GaugeIcon className="size-3.5" />
                       {t("modelGateway:routeHealth.ttftValue", { ms: member.ttft_ms })}
                       {member.tps !== undefined
-                        ? ` · ${t("modelGateway:routeHealth.tpsValue", { tps: member.tps })}`
+                        ? `, ${t("modelGateway:routeHealth.tpsValue", { tps: member.tps })}`
                         : ""}
                     </span>
                   ) : null}
@@ -570,9 +570,9 @@ function CooldownSummary({
       </Badge>
       <span className="font-medium text-foreground">{reasonText}</span>
       <span className="text-muted-foreground">
-        · {scopeText} · {byText}
+        , {scopeText}, {byText}
         {cooldown.failures > 1
-          ? ` · ${t("routeHealth.failures", { count: cooldown.failures })}`
+          ? `, ${t("routeHealth.failures", { count: cooldown.failures })}`
           : ""}
       </span>
     </div>
@@ -596,12 +596,12 @@ function AccountHealthRow({
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium">{ac.account_label}</span>
           {ac.account_status !== "active" ? (
-            <Badge variant="outline" className="text-[11px] text-muted-foreground">
+            <Badge variant="outline" className="text-xs text-muted-foreground">
               {t(`routeHealth.accountKind.${ac.account_status}`)}
             </Badge>
           ) : null}
           {ac.drain_active ? (
-            <Badge variant="outline" className="border-primary/40 text-primary text-[11px]">
+            <Badge variant="outline" className="border-primary/40 text-primary text-xs">
               {t("routeHealth.drainActive")}
             </Badge>
           ) : null}
@@ -624,7 +624,7 @@ function AccountHealthRow({
               {ac.sunk ? (
                 <Badge
                   variant="outline"
-                  className="border-warning/30 bg-warning/10 text-warning-foreground text-[11px]"
+                  className="border-warning/30 bg-warning/10 text-warning-foreground text-xs"
                 >
                   {t("routeHealth.sunkTag")}
                 </Badge>
@@ -632,7 +632,7 @@ function AccountHealthRow({
               {ac.slow_starts > 0 ? (
                 <Badge
                   variant="outline"
-                  className="border-warning/30 bg-warning/10 text-warning-foreground text-[11px]"
+                  className="border-warning/30 bg-warning/10 text-warning-foreground text-xs"
                 >
                   {t("routeHealth.slowStarts", { count: ac.slow_starts })}
                 </Badge>
@@ -679,14 +679,14 @@ function AccountHealthRow({
                     max: ac.max_concurrency,
                   })
                 : t("routeHealth.loadInflightUnlimited", { inflight: ac.inflight })}
-              {ac.queued > 0 ? ` · ${t("routeHealth.loadQueued", { queued: ac.queued })}` : ""}
+              {ac.queued > 0 ? `, ${t("routeHealth.loadQueued", { queued: ac.queued })}` : ""}
             </span>
             <span>
               {ac.max_rpm > 0 && ac.recent_rpm !== undefined
                 ? t("routeHealth.loadRpm", { rpm: ac.recent_rpm, max: ac.max_rpm })
                 : t("routeHealth.loadRpmUnlimited")}
               {ac.decayed_tokens > 0
-                ? ` · ${t("routeHealth.loadTokens", { tokens: formatCompactTokens(ac.decayed_tokens) })}`
+                ? `, ${t("routeHealth.loadTokens", { tokens: formatCompactTokens(ac.decayed_tokens) })}`
                 : ""}
             </span>
           </div>

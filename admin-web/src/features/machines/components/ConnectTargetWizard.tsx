@@ -7,7 +7,7 @@ import {
   ChevronRightIcon,
   CircleIcon,
   LoaderCircleIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -558,7 +558,7 @@ export function ConnectTargetWizard({
               >
                 <span
                   className={cn(
-                    "flex size-5 items-center justify-center rounded-full border text-[0.625rem] tabular-nums",
+                    "flex size-5 items-center justify-center rounded-full border text-xs tabular-nums",
                     i < stepIndex && "border-primary bg-primary text-primary-foreground",
                     i === stepIndex && "border-primary",
                   )}

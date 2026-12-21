@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "lucide-react";
+import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -204,27 +204,27 @@ export function SkillCandidateList({
                     {c.name || c.suggested_name}
                   </label>
                   {c.path && c.path !== "." ? (
-                    <span className="truncate font-mono text-[11px] text-muted-foreground">
+                    <span className="truncate font-mono text-xs text-muted-foreground">
                       {c.path}
                     </span>
                   ) : null}
                   {c.conflict && !isCreated ? (
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-xs">
                       {t("capabilities:skill.import.conflictBadge")}
                     </Badge>
                   ) : null}
                   {c.frontmatter_error ? (
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-xs">
                       {t("capabilities:skill.import.frontmatterWarning")}
                     </Badge>
                   ) : null}
                   {result?.status === "created" ? (
-                    <Badge variant="secondary" className="gap-1 text-[10px]">
+                    <Badge variant="secondary" className="gap-1 text-xs">
                       <CheckCircle2Icon className="size-3" />
                       {t("capabilities:skill.import.statusCreated")}
                     </Badge>
                   ) : result ? (
-                    <Badge variant="destructive" className="gap-1 text-[10px]">
+                    <Badge variant="destructive" className="gap-1 text-xs">
                       <XCircleIcon className="size-3" />
                       {result.error ||
                         (result.status === "exists"

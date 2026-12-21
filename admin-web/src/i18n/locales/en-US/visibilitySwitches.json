@@ -22,7 +22,7 @@
     "never": "Not tested",
     "ok": "Healthy",
     "failed": "Failed",
-    "checked": "{time} · {ms} ms",
+    "checked": "{time}, {ms} ms",
     "automatic": "Automatic test",
     "manual": "Manual test"
   }

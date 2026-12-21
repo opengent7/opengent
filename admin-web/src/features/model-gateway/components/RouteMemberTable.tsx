@@ -87,12 +87,12 @@ export function RouteMemberTable({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Badge variant="secondary">{t(`modelGateway:protocols.${m.protocol}`)}</Badge>
                     {m.enabled === false ? (
-                      <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                      <Badge variant="outline" className="text-xs text-muted-foreground">
                         {t("modelGateway:routeEditor.memberDisabledTag")}
                       </Badge>
                     ) : null}
                     {m.reasoning_effort ? (
-                      <Badge variant="outline" className="text-[11px]">
+                      <Badge variant="outline" className="text-xs">
                         {t(`modelGateway:effort.${m.reasoning_effort}` as never)}
                       </Badge>
                     ) : null}

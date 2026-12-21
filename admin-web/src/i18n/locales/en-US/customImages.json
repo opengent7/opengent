@@ -81,7 +81,7 @@
   "scope": {
     "tenant": "Tenant-wide",
     "project": "Project",
-    "projectOf": "Project · {name}",
+    "projectOf": "Project, {name}",
     "tenantHelp": "Maintained by tenant admins and optionally limited to some projects; revisions need no approval.",
     "projectHelp": "Only for this project. Revisions submitted by project admins must be approved by a tenant admin before publishing."
   },
@@ -484,9 +484,9 @@
     "description": "Building before approval, secret detection, online verification, handling of blocked Runtimes and of upgrades when the image is not ready, and how new revisions roll out.",
     "floorTitle": "Platform limits",
     "floorHelp": "Set by super admins; tenant switches cannot be looser:",
-    "floorSummary": "verification at least \"{mode}\" · {stay, select, yes {staying on the old version allowed} other {staying on the old version not allowed}} · wait at most {hours} h",
+    "floorSummary": "verification at least \"{mode}\", {stay, select, yes {staying on the old version allowed} other {staying on the old version not allowed}}, wait at most {hours} h",
     "effective": "Enforced:",
-    "effectiveSummary": "verification \"{mode}\" · on block: {action} · wait {hours} h",
+    "effectiveSummary": "verification \"{mode}\", on block: {action}, wait {hours} h",
     "buildBeforeApproval": "Pending revisions can be built before approval",
     "buildBeforeApprovalHelp": "Lets approvers review the build and scan results. When off, project image revisions can be built or rescanned only after approval.",
     "secretScanScope": "Suspected secret detection",

@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { InfoIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { InfoIcon, PlusIcon, RotateCcwIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -78,7 +78,6 @@ export function TenantModelKeysPage({
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.modelVirtualKeys")}
-        description={t("nav:descriptions.modelVirtualKeys")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <GatewaySettingsButton tenant={tenant} focusSection="keys" />
