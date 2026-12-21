@@ -2,7 +2,8 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ArrowRightIcon, BotIcon, InfoIcon, PlusIcon } from "lucide-react";
+import { BotIcon, InfoIcon, PlusIcon } from "~/components/icons";
+import { maskSecretLast4 } from "~/lib/format";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -42,7 +43,6 @@ export function ProvidersPage({ tenant }: ProvidersPageProps) {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.modelProviders")}
-        description={t("nav:descriptions.modelProviders")}
         actions={
           <Button
             variant="outline"
@@ -51,7 +51,6 @@ export function ProvidersPage({ tenant }: ProvidersPageProps) {
             render={<Link to="/t/$tenantSlug/config/secrets" params={{ tenantSlug: tenant }} />}
           >
             {t("nav:items.secrets")}
-            <ArrowRightIcon data-icon="inline-end" />
           </Button>
         }
       />
@@ -163,7 +162,9 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
       id: "key",
       header: t("config:providers.fields.apiKey"),
       cell: ({ row }) => (
-        <span className="font-mono text-muted-foreground">••••{row.original.api_key_last4}</span>
+        <span className="font-mono text-muted-foreground">
+          {maskSecretLast4(row.original.api_key_last4)}
+        </span>
       ),
     },
     {
@@ -209,7 +210,6 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
                   }
                 >
                   {t("config:providers.gatewayDefaultBanner.goGateway")}
-                  <ArrowRightIcon data-icon="inline-end" />
                 </Button>
                 <Button
                   variant="ghost"
@@ -241,7 +241,6 @@ function ProvidersTable({ tenant }: ProvidersTableProps) {
                 }
               >
                 {t("config:providers.legacyLimitBanner.goGateway")}
-                <ArrowRightIcon data-icon="inline-end" />
               </Button>
             </div>
           </AlertDescription>

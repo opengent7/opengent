@@ -48,7 +48,7 @@ test.describe("machines", () => {
     await expect(page.getByText("prod-cluster")).toBeVisible();
     await expect(page.getByText(/Kubernetes v1\.36\.2\+k3s1，1 \/ 2 个节点就绪/)).toBeVisible();
     await expect(page.getByRole("row", { name: /k3s-b/ }).getByText("未就绪")).toBeVisible();
-    await expect(page.getByText("local-path · 默认")).toBeVisible();
+    await expect(page.getByText("local-path, 默认")).toBeVisible();
     await expect(page.getByText("gvisor (runsc)")).toBeVisible();
     await expect(page.getByRole("button", { name: "添加节点" })).toHaveCount(0);
   });
@@ -89,7 +89,7 @@ test.describe("machines", () => {
       },
     });
 
-    await expect(page.getByText("••••9xYz")).toBeVisible();
+    await expect(page.getByText("****9xYz")).toBeVisible();
     await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
     await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
     await expect(page.getByText("自定义镜像的实例无法在该集群启动")).toBeVisible();
@@ -140,7 +140,7 @@ test.describe("machines", () => {
 
     await expect(page.getByText("http://10.0.0.5:8090")).toBeVisible();
     await expect(page.getByText("0 / 3")).toBeVisible();
-    await expect(page.getByText("••••-key")).toBeVisible();
+    await expect(page.getByText("****-key")).toBeVisible();
     await expect(page.getByRole("button", { name: "添加节点" })).toHaveCount(0);
     await page.getByRole("button", { name: "更换 API Key" }).click();
     await page.getByLabel("API Key").fill("wrong-key-2222");
@@ -189,7 +189,7 @@ test.describe("machines", () => {
     const template = page
       .getByRole("listitem")
       .filter({ hasText: "registry.example.com/opengent/runtime:1.0.0" });
-    await expect(template.getByText("2 vCPU · 4096 MiB")).toBeVisible();
+    await expect(template.getByText("2 vCPU / 4096 MiB")).toBeVisible();
     await expect(template.getByText("就绪", { exact: true })).toBeVisible();
   });
 

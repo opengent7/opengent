@@ -85,7 +85,7 @@
     "captureLabel": "启用本套件正文采集",
     "captureDescription": "仅当平台 allow_body_capture、租户 eval_body_capture 与本套件开关三层同时开启时生效。仅采集 mTLS 临时试炼沙箱流量，结构性排除虚拟 Key。",
     "captureEpoch": "当前 Epoch：{epoch}",
-    "capturePlatformGateHint": "平台总闸门 allow_body_capture（D-129）未开启，需超级管理员在「平台设置 → 模型网关」中放开后才可启用。",
+    "capturePlatformGateHint": "平台总闸门 allow_body_capture（D-129）未开启，需超级管理员在「平台设置 / 模型网关」中放开后才可启用。",
     "captureTenantGateHint": "本租户尚未开启 AgentEval 试炼加密正文留存开关，请先在模型网关设置中启用。",
     "openGatewaySettings": "前往模型网关设置",
     "captureEnabledToast": "已启用本套件正文采集",
@@ -216,7 +216,7 @@
       "actions": "操作"
     },
     "driveAttempts": "已尝试 {count} 次",
-    "ledgerSummary": "{requests} 次请求 · {tokens} tok · ${cost}",
+    "ledgerSummary": "{requests} 次请求，{tokens} tok，${cost}",
     "actions": {
       "inspect": "详情",
       "drive": "驱动",
@@ -314,7 +314,7 @@
     "mutationCounts": "击杀 {killed} / 共 {total}",
     "skipped": "已跳过",
     "contractSummary": "L2/L6 契约检查",
-    "contractCounts": "通过 {passed} · 失败 {failed} / 共 {total}",
+    "contractCounts": "通过 {passed}，失败 {failed} / 共 {total}",
     "ledgerTitle": "L5 /m/ 账本（仅 mTLS 实例流量）",
     "requests": "请求数",
     "attempts": "尝试次数",

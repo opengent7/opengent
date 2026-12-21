@@ -27,12 +27,17 @@ describe("brandColors", () => {
 });
 
 describe("applyBrand", () => {
-  it("sets and clears the inline overrides", () => {
+  it("sets and clears both purpose tokens and compatibility aliases", () => {
     const root = document.createElement("html");
     applyBrand(root, { primary: "#7c3aed", foreground: "#ffffff" });
+    expect(root.style.getPropertyValue("--action-primary")).toBe("#7c3aed");
+    expect(root.style.getPropertyValue("--text-on-action")).toBe("#ffffff");
+    expect(root.style.getPropertyValue("--border-focus")).toBe("#7c3aed");
     expect(root.style.getPropertyValue("--primary")).toBe("#7c3aed");
     expect(root.style.getPropertyValue("--ring")).toBe("#7c3aed");
     applyBrand(root, null);
+    expect(root.style.getPropertyValue("--action-primary")).toBe("");
+    expect(root.style.getPropertyValue("--text-on-action")).toBe("");
     expect(root.style.getPropertyValue("--primary")).toBe("");
   });
 });

@@ -4,20 +4,12 @@ import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 
 type QuerySettingsCardProps<T> = {
   title: ReactNode;
-  description?: ReactNode;
   query: UseQueryResult<T>;
   skeletonClassName?: string;
   testId?: string;
@@ -26,7 +18,6 @@ type QuerySettingsCardProps<T> = {
 
 export function QuerySettingsCard<T>({
   title,
-  description,
   query,
   skeletonClassName = "h-12",
   testId,
@@ -36,7 +27,6 @@ export function QuerySettingsCard<T>({
     <Card data-testid={testId}>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
       </CardHeader>
       {query.isPending ? (
         <CardContent>
@@ -55,7 +45,6 @@ export function QuerySettingsCard<T>({
 
 type SettingsCardFormProps = {
   title?: ReactNode;
-  description?: ReactNode;
   testId?: string;
   canSave: boolean;
   saving: boolean;
@@ -66,7 +55,6 @@ type SettingsCardFormProps = {
 
 export function SettingsCardForm({
   title,
-  description,
   testId,
   canSave,
   saving,
@@ -94,7 +82,6 @@ export function SettingsCardForm({
     <Card data-testid={testId}>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
       </CardHeader>
       {body}
     </Card>

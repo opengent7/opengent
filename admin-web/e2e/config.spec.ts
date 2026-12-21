@@ -94,7 +94,7 @@ test.describe("configuration", () => {
     await dialog.getByRole("button", { name: "直接注入" }).click();
     await expect(dialog.getByText(/实例内的进程能读到它/)).toBeVisible();
     await dialog.getByRole("button", { name: "保存" }).click();
-    await expect(page.getByText("••••9876")).toBeVisible();
+    await expect(page.getByText("****9876")).toBeVisible();
     await expect(page.getByRole("row", { name: /Anthropic/ }).getByText("直接注入")).toBeVisible();
     expect(JSON.stringify(state.providers)).not.toContain("sk-ant-secret");
     expect(state.providers[0]?.credential_mode).toBe("direct");
@@ -115,7 +115,7 @@ test.describe("configuration", () => {
     await dialog.getByLabel("环境变量名").fill("GH_TOKEN");
     await dialog.getByLabel("值").fill("ghp_abcdef1234");
     await dialog.getByRole("button", { name: "保存" }).click();
-    await expect(page.getByRole("row", { name: /github/ }).getByText("••••1234")).toBeVisible();
+    await expect(page.getByRole("row", { name: /github/ }).getByText("****1234")).toBeVisible();
   });
 
   test("egress: rules with a private-range warning, approvals and blocks", async ({ page }) => {

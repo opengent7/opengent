@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ContainerIcon, InfoIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
+import { ContainerIcon, InfoIcon, PlusIcon, TriangleAlertIcon } from "~/components/icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -306,7 +306,7 @@ function AvailableImages({ tenant, query }: AvailableImagesProps) {
   ];
   return (
     <section className="flex flex-col gap-3" aria-label={t("projectImages.availableTitle")}>
-      <h2 className="text-base font-semibold">{t("projectImages.availableTitle")}</h2>
+      <h2 className="text-sm font-medium">{t("projectImages.availableTitle")}</h2>
       <DataTable
         columns={columns}
         data={list?.items}
@@ -380,7 +380,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
   return (
     <section className="flex flex-col gap-3" aria-label={t("projectImages.ownTitle")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">{t("projectImages.ownTitle")}</h2>
+        <h2 className="text-sm font-medium">{t("projectImages.ownTitle")}</h2>
         {canManage && !readOnly ? (
           <Button
             size="sm"

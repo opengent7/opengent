@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "~/lib/utils";
 
 import { Button } from "~/components/ui/button";
-import { XIcon } from "lucide-react";
+import { XIcon } from "~/components/icons";
 
 function Sheet({ ...props }: SheetPrimitive.Root.Props) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />;
@@ -105,7 +105,7 @@ function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
   return (
     <SheetPrimitive.Title
       data-slot="sheet-title"
-      className={cn("text-sm font-medium text-foreground", className)}
+      className={cn("text-xl font-medium tracking-tight text-foreground", className)}
       {...props}
     />
   );
@@ -115,7 +115,7 @@ function SheetDescription({ className, ...props }: SheetPrimitive.Description.Pr
   return (
     <SheetPrimitive.Description
       data-slot="sheet-description"
-      className={cn("text-sm text-muted-foreground", className)}
+      className={cn("text-xs text-muted-foreground", className)}
       {...props}
     />
   );

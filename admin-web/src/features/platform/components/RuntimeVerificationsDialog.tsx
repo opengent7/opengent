@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { PackageIcon } from "lucide-react";
+import { PackageIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";

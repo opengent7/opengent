@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { MoreHorizontalIcon } from "lucide-react";
+import { MoreHorizontalIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";

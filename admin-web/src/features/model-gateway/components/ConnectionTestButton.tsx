@@ -1,4 +1,4 @@
-import { ActivityIcon, CircleCheckIcon, CircleXIcon } from "lucide-react";
+import { ActivityIcon, CircleCheckIcon, CircleXIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -70,7 +70,7 @@ function ConnectionTestResultText({ result }: ConnectionTestResultTextProps) {
   const time = t("connectionTest.checkedAt", { time: formatDateTime(result.checked_at) });
   return (
     <span
-      className="flex items-center gap-1 text-xs text-muted-foreground"
+      className="flex items-center gap-1.5 text-xs text-muted-foreground"
       data-testid="connection-test-result"
       role="status"
     >

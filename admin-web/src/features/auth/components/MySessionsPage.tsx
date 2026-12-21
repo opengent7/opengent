@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon } from "lucide-react";
+import { LogOutIcon, MonitorSmartphoneIcon, RefreshCwIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -144,7 +144,6 @@ export function MySessionsPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("auth:sessions.title")}
-        description={t("auth:sessions.description")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

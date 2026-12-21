@@ -1,4 +1,4 @@
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -27,13 +27,13 @@ export function AffectedRouteGroupsAlert({ items }: AffectedRouteGroupsAlertProp
               </span>
               <span className="flex shrink-0 flex-wrap items-center gap-1">
                 {g.decisionModelCleared ? (
-                  <Badge variant="outline" className="shrink-0 text-[11px]">
+                  <Badge variant="outline" className="shrink-0 text-xs">
                     {t("modelGateway:routeDetach.decisionModelCleared")}
                   </Badge>
                 ) : null}
                 <Badge
                   variant={g.impact === "disable" ? "destructive" : "secondary"}
-                  className="shrink-0 text-[11px]"
+                  className="shrink-0 text-xs"
                 >
                   {t(`modelGateway:routeDetach.impacts.${g.impact}`)}
                 </Badge>

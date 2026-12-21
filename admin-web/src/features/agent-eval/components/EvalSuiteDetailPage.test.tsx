@@ -55,7 +55,7 @@ describe("EvalSuiteDetailPage", () => {
 
     renderWithQueryClient(<EvalSuiteDetailPage tenant="acme" suiteId="evs_1" tab="fixtures" />);
 
-    expect(await screen.findByText(/openai_api_key \(#1 · response_body\)/)).toBeVisible();
+    expect(await screen.findByText(/openai_api_key \(#1 \/ response_body\)/)).toBeVisible();
     expect(screen.queryByText(/\[object Object\]/)).toBeNull();
   });
 });

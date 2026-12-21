@@ -226,14 +226,14 @@ describe("PlatformOverviewPage", () => {
     renderPlatformOverview();
 
     expect(await screen.findByText("1 个正常，1 个已暂停")).toBeVisible();
-    expect(await screen.findByText("3 个活跃项目 · 10 / 12 位用户")).toBeVisible();
-    expect(await screen.findByText("运行 3 · 休眠 2 · 停止 1")).toBeVisible();
+    expect(await screen.findByText("3 个活跃项目，10 / 12 位用户")).toBeVisible();
+    expect(await screen.findByText("运行 3，休眠 2，停止 1")).toBeVisible();
     expect(await screen.findByText("6 vCPU")).toBeVisible();
 
     expect(await screen.findByText("租户 Globex 已暂停")).toBeVisible();
     expect(await screen.findByText("1 条新租户注册申请待审批")).toBeVisible();
 
-    expect(await screen.findByText(/唤醒成功率 80%/)).toBeVisible();
+    expect(await screen.findByText(/成功率 80%/)).toBeVisible();
 
     expect(await screen.findByText("Acme")).toBeVisible();
     expect(await screen.findByText("控制面数据库")).toBeVisible();

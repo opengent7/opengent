@@ -3,14 +3,13 @@ import { Link } from "@tanstack/react-router";
 import {
   ActivityIcon,
   AlertTriangleIcon,
-  ArrowRightIcon,
   CheckCircle2Icon,
   ClockIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   RouteIcon,
   WifiOffIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -241,7 +240,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
               </CardTitle>
             </CardHeader>
             <CardContent className="flex items-baseline gap-2">
-              <span className="text-2xl font-semibold tabular-nums">{items.length}</span>
+              <span className="text-xl font-medium tabular-nums">{items.length}</span>
               <span className="text-xs text-success-foreground tabular-nums">
                 {t("modelGateway:healthOverview.cards.healthyCount", { count: healthyCount })}
               </span>
@@ -256,7 +255,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
             <CardContent className="flex items-baseline gap-2">
               <span
                 className={cn(
-                  "text-2xl font-semibold tabular-nums",
+                  "text-xl font-medium tabular-nums",
                   issueCount > 0 ? "text-warning-foreground" : "text-foreground",
                 )}
               >
@@ -273,7 +272,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
             <CardContent>
               <span
                 className={cn(
-                  "text-2xl font-semibold tabular-nums",
+                  "text-xl font-medium tabular-nums",
                   totalCooling > 0 ? "text-destructive" : "text-foreground",
                 )}
               >
@@ -288,7 +287,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <span className="text-2xl font-semibold tabular-nums">{totalInflight}</span>
+              <span className="text-xl font-medium tabular-nums">{totalInflight}</span>
             </CardContent>
           </Card>
         </div>
@@ -423,7 +422,6 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
                     }
                   >
                     {t("modelGateway:healthOverview.inspect")}
-                    <ArrowRightIcon data-icon="inline-end" />
                   </Button>
                 </div>
               </CardHeader>
@@ -440,7 +438,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
                         <span className="font-mono text-muted-foreground">
                           {member.backend_model}
                         </span>
-                        <span className="text-muted-foreground">· {account.account_label}</span>
+                        <span className="text-muted-foreground">{account.account_label}</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {account.cooldown ? (
@@ -453,7 +451,7 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
                               checkedAt={health.checked_at}
                               remainingSeconds={account.cooldown.remaining_seconds}
                             />
-                            {" · "}
+                            {" / "}
                             {t(
                               `modelGateway:routeHealth.cooldownReason.${account.cooldown.reason}`,
                             )}

@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ArrowRightIcon, InfoIcon, MoreHorizontalIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { InfoIcon, MoreHorizontalIcon, PlusIcon, TerminalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -264,14 +264,13 @@ export function RuntimeCliOverridesSection({
               render={<Link to="/platform/agents" />}
             >
               {t("platform:runtimes.cliOverrides.manageInCatalog")}
-              <ArrowRightIcon data-icon="inline-end" />
             </Button>
           </AlertDescription>
         </Alert>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h2 className="text-base font-semibold">
+          <h2 className="text-sm font-medium">
             {title ?? t("platform:runtimes.cliOverrides.title")}
           </h2>
           <p className="text-xs text-muted-foreground">

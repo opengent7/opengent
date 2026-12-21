@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ClockIcon, KeyRoundIcon, LogInIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import { ClockIcon, KeyRoundIcon, LogInIcon, PlusIcon, RefreshCwIcon } from "~/components/icons";
+import { maskSecretLast4 } from "~/lib/format";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -147,7 +148,7 @@ export function AccountsTable({ tenant, provider }: AccountsTableProps) {
       cell: ({ row }) =>
         row.original.credential_last4 ? (
           <span className="font-mono text-muted-foreground">
-            ••••{row.original.credential_last4}
+            {maskSecretLast4(row.original.credential_last4)}
           </span>
         ) : (
           <span className="text-muted-foreground">—</span>

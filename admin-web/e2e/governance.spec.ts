@@ -9,7 +9,7 @@ test.describe("dashboard, audit and settings", () => {
     state.instances[0]!.state = "failed";
     await page.goto("./t/acme");
     await expect(page.getByRole("link", { name: /^实例/ }).last()).toContainText("3");
-    await expect(page.getByText("今天已唤醒 4 次")).toBeVisible();
+    await expect(page.getByText("今日唤醒 4 次")).toBeVisible();
     const alerts = page.getByRole("list", { name: "告警" });
     await expect(alerts).toContainText("main 的节点 worker-2 离线");
     await expect(alerts).toContainText("1 个实例失败或不可用");
@@ -17,10 +17,10 @@ test.describe("dashboard, audit and settings", () => {
     await expect(pending).toContainText("出站放行申请");
     await expect(pending).toContainText("2 项");
     await expect(page.getByText("平台服务", { exact: true })).toBeVisible();
-    await expect(page.getByText(/唤醒 · bob-dev/)).toBeVisible();
-    await expect(page.getByText(/休眠 · alice-api/)).toHaveCount(0);
+    await expect(page.getByText(/唤醒 \/ bob-dev/)).toBeVisible();
+    await expect(page.getByText(/休眠 \/ alice-api/)).toHaveCount(0);
     await page.getByRole("button", { name: "全部", exact: true }).click();
-    await expect(page.getByText(/休眠 · alice-api/)).toBeVisible();
+    await expect(page.getByText(/休眠 \/ alice-api/)).toBeVisible();
     await expect(page.getByText("创建项目")).toBeVisible();
   });
 
@@ -99,7 +99,7 @@ test.describe("dashboard, audit and settings", () => {
     await page.goto("./t/acme/agents");
     await page.getByRole("button", { name: "Claude Code 版本" }).click();
     const sheet = page.getByRole("dialog");
-    await expect(sheet.getByText("stable：2.1.40 · beta：—")).toBeVisible();
+    await expect(sheet.getByText("stable：2.1.40，beta：—")).toBeVisible();
     await expect(sheet.getByRole("row", { name: /2\.1\.10/ })).toContainText("已拉黑");
   });
 });
@@ -141,6 +141,6 @@ test.describe("project tabs", () => {
     await dialog.getByLabel("环境变量名").fill("NPM_TOKEN");
     await dialog.getByLabel("值").fill("npm_0000aaaa");
     await dialog.getByRole("button", { name: "保存" }).click();
-    await expect(page.getByRole("row", { name: /npm/ }).getByText("••••aaaa")).toBeVisible();
+    await expect(page.getByRole("row", { name: /npm/ }).getByText("****aaaa")).toBeVisible();
   });
 });

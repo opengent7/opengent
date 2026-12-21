@@ -320,10 +320,10 @@
       "saasNotAllowed": "当前套餐未开放 SaaS 托管的沙箱平台。"
     },
     "noDriver": "暂无可用驱动",
-    "saasPlanDisabled": "当前套餐未开放 SaaS 托管沙箱（仅支持自托管）。如需接入 E2B 云，请联系超级管理员在「平台管理 → 套餐定义」中开启「允许接入 SaaS 托管沙箱平台」。",
+    "saasPlanDisabled": "当前套餐未开放 SaaS 托管沙箱（仅支持自托管）。如需接入 E2B 云，请联系超级管理员在「平台管理 / 套餐定义」中开启「允许接入 SaaS 托管沙箱平台」。",
     "templates": "模板",
     "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
-    "templateResources": "{cpu} vCPU · {memory} MiB",
+    "templateResources": "{cpu} vCPU / {memory} MiB",
     "platformEntry": "平台入口",
     "platformEntries": {
       "direct": "直连",

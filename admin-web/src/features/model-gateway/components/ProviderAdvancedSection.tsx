@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Input } from "~/components/ui/input";

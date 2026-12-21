@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon, XIcon } from "lucide-react";
+import { ListIcon, RefreshCwIcon, SearchIcon, StethoscopeIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -159,7 +159,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         <div className="flex flex-col items-start gap-0.5">
           <span>{app(r)}</span>
           {(r.web_search_requests ?? 0) > 0 ? (
-            <Badge variant="outline" className="text-[10px] font-normal tabular-nums">
+            <Badge variant="outline" className="text-xs font-normal tabular-nums">
               {t("metrics.webSearchSub", {
                 count: formatNumber(r.web_search_requests ?? 0, locale),
               })}
@@ -174,7 +174,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
       meta: { label: t("requests.columns.model") },
       cell: ({ row: { original: r } }) => {
         const model = r.requested_model ?? r.served_model;
-        const routingLine = [r.provider_label, r.route_group_label].filter(Boolean).join(" · ");
+        const routingLine = [r.provider_label, r.route_group_label].filter(Boolean).join(" / ");
         return (
           <div className="flex flex-col gap-0.5">
             <span className="font-mono text-xs">{model ?? dash}</span>
@@ -184,10 +184,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
               </span>
             ) : null}
             {routingLine ? (
-              <span
-                className="max-w-44 truncate text-[11px] text-muted-foreground"
-                title={routingLine}
-              >
+              <span className="max-w-44 truncate text-xs text-muted-foreground" title={routingLine}>
                 {routingLine}
               </span>
             ) : null}
@@ -209,7 +206,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         <div className="flex flex-col items-end">
           <span>{num(r.output_tokens)}</span>
           {(r.reasoning_tokens ?? 0) > 0 ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {t("metrics.reasoningSub", {
                 tokens: formatNumber(r.reasoning_tokens ?? 0, locale),
               })}
@@ -228,12 +225,10 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           <div className="flex flex-col items-end">
             <span>{num(r.cache_read_tokens)}</span>
             {rate !== null && (r.cache_read_tokens ?? 0) > 0 ? (
-              <span className="text-[11px] text-muted-foreground">
-                {formatPercent(rate, locale)}
-              </span>
+              <span className="text-xs text-muted-foreground">{formatPercent(rate, locale)}</span>
             ) : null}
             {(r.cache_write_tokens ?? 0) > 0 ? (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("metrics.cacheWriteSub", {
                   tokens: formatNumber(r.cache_write_tokens ?? 0, locale),
                 })}
@@ -253,7 +248,7 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         return (
           <div className="flex flex-col items-end gap-0.5">
             {isSubscription ? (
-              <Badge variant="secondary" className="text-[11px] font-normal">
+              <Badge variant="secondary" className="text-xs font-normal">
                 {t("cost.subscriptionBadge")}
               </Badge>
             ) : (
@@ -301,14 +296,14 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
           <StatusBadge kind="llmRequest" status={r.status} />
           {r.error_class !== "none" ? (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {t(`requests.errorClasses.${r.error_class}`)} · {r.status_code}
+              {t(`requests.errorClasses.${r.error_class}`)} / {r.status_code}
             </span>
           ) : null}
           {(r.attempt_count ?? 0) > 1 ? (
             <span className="text-xs text-muted-foreground tabular-nums">
               {t("requests.attempts", { count: r.attempt_count })}
               {r.failover_usage && r.failover_usage.usage_reported_count > 0
-                ? ` · ${t("requests.failoverTokens", { tokens: formatNumber(failoverTokens(r.failover_usage), locale) })}`
+                ? ` / ${t("requests.failoverTokens", { tokens: formatNumber(failoverTokens(r.failover_usage), locale) })}`
                 : ""}
             </span>
           ) : null}

@@ -11,7 +11,7 @@ import {
   RotateCcwIcon,
   SearchIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -155,7 +155,7 @@ export function AgentCatalogPage({ selectedAgent, onSelectAgent }: AgentCatalogP
               <TabsTrigger key={a.key} value={a.key}>
                 <span>{a.display_name}</span>
                 {a.kind === "acp" ? (
-                  <Badge variant="outline" className="text-[10px]">
+                  <Badge variant="outline" className="text-xs">
                     {t("agents:kinds.acp")}
                   </Badge>
                 ) : null}
@@ -209,7 +209,6 @@ function AgentCliDeliveryCard({
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="flex flex-col gap-1">
           <CardTitle>{t("platform:agents.cliSource.title")}</CardTitle>
-          <CardDescription>{t("platform:agents.cliSource.description")}</CardDescription>
         </div>
         {isPending ? (
           <Skeleton className="h-9 w-72" />
@@ -335,7 +334,7 @@ function AgentTabPanel({
         <div className="flex items-center gap-1.5">
           <span className="font-mono font-medium">{row.original.version}</span>
           {row.original.semver_valid === false ? (
-            <Badge variant="outline" className="text-[10px]">
+            <Badge variant="outline" className="text-xs">
               {t("platform:agents.nonSemverBadge")}
             </Badge>
           ) : null}
@@ -355,7 +354,7 @@ function AgentTabPanel({
           <div className="flex flex-col gap-0.5">
             <span className="font-mono text-xs text-muted-foreground">{desc ?? "—"}</span>
             {platformCount > 0 ? (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t("platform:agents.packages.platformCount", { count: platformCount })}
               </span>
             ) : null}
@@ -406,7 +405,7 @@ function AgentTabPanel({
         <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
           <span>{formatDate(row.original.created_at)}</span>
           {row.original.upstream_published_at ? (
-            <span className="text-[11px]">
+            <span className="text-xs">
               {t("platform:agents.upstreamPublished")}:{" "}
               {formatDate(row.original.upstream_published_at)}
             </span>
@@ -904,7 +903,6 @@ function AgentVersionPolicyCard({
     <Card data-testid={`agent-policy-${agent.key}`}>
       <CardHeader>
         <CardTitle>{t("platform:agents.policy.title")}</CardTitle>
-        <CardDescription>{t("platform:agents.policy.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {savePolicy.error ? <ErrorAlert error={savePolicy.error} /> : null}
@@ -1094,7 +1092,6 @@ function AgentResolutionPreviewCard({ agent, draftRange }: { agent: Agent; draft
     <Card data-testid={`agent-preview-${agent.key}`}>
       <CardHeader>
         <CardTitle>{t("platform:agents.preview.title")}</CardTitle>
-        <CardDescription>{t("platform:agents.preview.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {preview.isPending ? (

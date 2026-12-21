@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { SendIcon } from "lucide-react";
+import { SendIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,13 +25,13 @@ export function ProjectEgressTab({ tenant, project }: ProjectEgressTabProps) {
   return (
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-2">
-        <h2 className="text-base font-semibold">{t("egress.projectRules")}</h2>
+        <h2 className="text-sm font-medium">{t("egress.projectRules")}</h2>
         <EgressRulesTable tenant={tenant} projectId={project.id} />
       </section>
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-col gap-0.5">
-            <h2 className="text-base font-semibold">{t("egress.tabs.requests")}</h2>
+            <h2 className="text-sm font-medium">{t("egress.tabs.requests")}</h2>
             {admin ? null : (
               <p className="text-xs text-muted-foreground">{t("egress.requestHelp")}</p>
             )}

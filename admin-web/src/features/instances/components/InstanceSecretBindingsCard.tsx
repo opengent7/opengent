@@ -1,13 +1,14 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { InfoIcon } from "lucide-react";
+import { InfoIcon } from "~/components/icons";
+import { maskSecretLast4 } from "~/lib/format";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Switch } from "~/components/ui/switch";
 import { secretsQuery } from "~/features/config/api";
@@ -125,7 +126,6 @@ export function InstanceSecretBindingsCard({
     <Card>
       <CardHeader className="border-b">
         <CardTitle>{t("secretBindings.title")}</CardTitle>
-        <CardDescription>{t("secretBindings.description")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {instance.state === "running" ? (
@@ -160,22 +160,22 @@ export function InstanceSecretBindingsCard({
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-sm">{item.name}</span>
-                    <Badge variant="secondary" className="text-[10px]">
+                    <Badge variant="secondary" className="text-xs">
                       {t(`secretBindings.scopes.${item.scope}`)}
                     </Badge>
-                    <Badge variant="outline" className="text-[10px]">
+                    <Badge variant="outline" className="text-xs">
                       {t(`secretBindings.types.${item.type}`)}
                     </Badge>
                     {!item.usable ? (
                       <Badge
                         variant="outline"
-                        className="bg-warning/15 text-warning-foreground text-[10px]"
+                        className="bg-warning/15 text-warning-foreground text-xs"
                       >
                         {t("secretBindings.unusable")}
                       </Badge>
                     ) : null}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     {item.type === "env" && item.envName ? (
                       <code className="font-mono">{item.envName}</code>
                     ) : null}
@@ -183,7 +183,7 @@ export function InstanceSecretBindingsCard({
                       <code className="font-mono">/run/opengent/secrets/{item.fileName}</code>
                     ) : null}
                     {item.last4 ? (
-                      <span className="font-mono tabular-nums">••••{item.last4}</span>
+                      <span className="font-mono tabular-nums">{maskSecretLast4(item.last4)}</span>
                     ) : null}
                     {item.description ? <span>{item.description}</span> : null}
                   </div>

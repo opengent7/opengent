@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
+import { CheckIcon, CopyIcon, TriangleAlertIcon } from "~/components/icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 

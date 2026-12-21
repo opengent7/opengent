@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { InfoIcon, ShieldAlertIcon } from "lucide-react";
+import { InfoIcon, ShieldAlertIcon } from "~/components/icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -268,12 +268,12 @@ export function MarketplaceInstallDialog({
                     <FieldLabel className="flex items-center gap-1.5 font-mono text-xs">
                       <span>{p.name}</span>
                       {p.required ? (
-                        <Badge variant="destructive" className="h-4 px-1 text-[10px]">
+                        <Badge variant="destructive" className="h-4 px-1 text-xs">
                           {t("capabilities:marketplace.dialog.requiredTag")}
                         </Badge>
                       ) : null}
                       {p.secret ? (
-                        <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+                        <Badge variant="secondary" className="h-4 px-1 text-xs">
                           {t("capabilities:marketplace.dialog.secretTag")}
                         </Badge>
                       ) : null}

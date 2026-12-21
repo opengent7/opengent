@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ReceiptIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
+import { ReceiptIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";

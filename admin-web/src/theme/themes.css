@@ -1,64 +1,125 @@
 /*
  * 色彩主题（<html data-theme="…">，默认 zinc）。同时匹配子元素用于外观设置色块预览；
- * index.css 使用零优先级的 :where(:root)，因此本文件与运行时行内品牌主色可按序覆盖。
+ * 子元素上的自定义属性不会重算根级兼容别名，因此同时声明用途变量与兼容别名。
+ * 全套主题采用克制低饱和色阶，避免高饱和紫色干扰内容层级。
  */
 
 [data-theme="zinc"] {
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
+  --action-primary: oklch(0.205 0 0);
+  --text-on-action: oklch(0.985 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 .dark[data-theme="zinc"],
 .dark [data-theme="zinc"] {
-  --primary: oklch(0.943 0 0);
-  --primary-foreground: oklch(0.145 0 0);
+  --action-primary: oklch(0.943 0 0);
+  --text-on-action: oklch(0.145 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 
 [data-theme="slate"] {
-  --primary: oklch(0.279 0.041 260.031);
-  --primary-foreground: oklch(0.984 0.003 247.858);
+  --action-primary: oklch(0.28 0.025 258);
+  --text-on-action: oklch(0.985 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 .dark[data-theme="slate"],
 .dark [data-theme="slate"] {
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
+  --action-primary: oklch(0.92 0.01 258);
+  --text-on-action: oklch(0.18 0.02 258);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 
 [data-theme="blue"] {
-  --primary: oklch(0.488 0.217 264);
-  --primary-foreground: oklch(1 0 0);
+  --action-primary: oklch(0.48 0.16 256);
+  --text-on-action: oklch(0.99 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 .dark[data-theme="blue"],
 .dark [data-theme="blue"] {
-  --primary: oklch(0.623 0.188 259.815);
-  --primary-foreground: oklch(1 0 0);
+  --action-primary: oklch(0.76 0.12 252);
+  --text-on-action: oklch(0.14 0.02 256);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 
 [data-theme="violet"] {
-  --primary: oklch(0.541 0.281 293.009);
-  --primary-foreground: oklch(0.969 0.016 293.756);
+  --action-primary: oklch(0.44 0.065 282);
+  --text-on-action: oklch(0.99 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 .dark[data-theme="violet"],
 .dark [data-theme="violet"] {
-  --primary: oklch(0.606 0.25 292.717);
-  --primary-foreground: oklch(0.969 0.016 293.756);
+  --action-primary: oklch(0.78 0.06 282);
+  --text-on-action: oklch(0.14 0.02 282);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 
 [data-theme="green"] {
-  --primary: oklch(0.527 0.154 150.069);
-  --primary-foreground: oklch(0.982 0.018 155.826);
+  --action-primary: oklch(0.47 0.11 158);
+  --text-on-action: oklch(0.99 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 .dark[data-theme="green"],
 .dark [data-theme="green"] {
-  --primary: oklch(0.723 0.219 149.579);
-  --primary-foreground: oklch(0.266 0.065 152.934);
+  --action-primary: oklch(0.76 0.13 158);
+  --text-on-action: oklch(0.15 0.03 158);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 
 [data-theme="orange"] {
-  --primary: oklch(0.646 0.222 41.116);
-  --primary-foreground: oklch(0.98 0.016 73.684);
+  --action-primary: oklch(0.51 0.15 45);
+  --text-on-action: oklch(0.99 0 0);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }
 .dark[data-theme="orange"],
 .dark [data-theme="orange"] {
-  --primary: oklch(0.705 0.213 47.604);
-  --primary-foreground: oklch(0.98 0.016 73.684);
+  --action-primary: oklch(0.78 0.13 55);
+  --text-on-action: oklch(0.16 0.03 45);
+  --primary: var(--action-primary);
+  --primary-foreground: var(--text-on-action);
+  --ring: var(--action-primary);
+  --sidebar-primary: var(--action-primary);
+  --sidebar-primary-foreground: var(--text-on-action);
 }

@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { RefreshCwIcon, RotateCcwIcon, SearchIcon, ShieldCheckIcon, XIcon } from "lucide-react";
+import {
+  RefreshCwIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  XIcon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

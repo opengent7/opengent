@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -21,7 +21,7 @@ import { configKeys, secretsQuery } from "~/features/config/api";
 import { SecretDialog } from "~/features/config/components/SecretDialog";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
-import { formatRelative } from "~/lib/format";
+import { formatRelative, maskSecretLast4 } from "~/lib/format";
 
 type Secret = components["schemas"]["Secret"];
 
@@ -100,7 +100,9 @@ export function SecretsTable({ tenant, scope, projectId }: SecretsTableProps) {
       id: "value",
       header: t("config:secrets.fields.value"),
       cell: ({ row }) => (
-        <span className="font-mono text-muted-foreground">••••{row.original.last4}</span>
+        <span className="font-mono text-muted-foreground">
+          {maskSecretLast4(row.original.last4)}
+        </span>
       ),
     },
     ...(scope === "tenant"

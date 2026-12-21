@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon, CheckCircle2Icon, CircleAlertIcon } from "lucide-react";
+import { CheckCircle2Icon, CircleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -108,7 +108,6 @@ export function PlatformSetupChecklist({ runtimes, settings }: PlatformSetupChec
                   className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
                 >
                   {item.actionLabel}
-                  <ArrowRightIcon className="size-3" />
                 </Link>
               )}
             </li>

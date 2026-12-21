@@ -1,7 +1,7 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
-import { PencilIcon } from "lucide-react";
+import { PencilIcon } from "~/components/icons";
 import { useState } from "react";
 import { FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";

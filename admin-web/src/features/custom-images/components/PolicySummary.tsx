@@ -11,11 +11,11 @@ export function PolicySummary({ policy }: { policy: ScanPolicy }) {
         : t("customImages:policy.thresholdAt", {
             severity: t(`status:vulnSeverity.${policy.block_severity}`),
           })}
-      {" · "}
+      {", "}
       {policy.block_unfixed
         ? t("customImages:policy.unfixedBlocked")
         : t("customImages:policy.unfixedAllowed")}
-      {" · "}
+      {", "}
       {policy.allow_waiver
         ? t("customImages:policy.waiverAllowed")
         : t("customImages:policy.waiverForbidden")}

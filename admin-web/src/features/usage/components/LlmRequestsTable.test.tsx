@@ -176,13 +176,13 @@ it("lists requests with the core columns, formatted in the report time zone", as
   expect(failed.getByText("模型列表")).toBeVisible();
   expect(failed.getAllByText("—")).toHaveLength(7);
   expect(failed.getByText("失败")).toBeVisible();
-  expect(failed.getByText("上游错误 · 502")).toBeVisible();
+  expect(failed.getByText("上游错误 / 502")).toBeVisible();
 });
 
 it("shows upstream attempts and the usage of attempts replaced by failover", async () => {
   setup(ADMIN);
   const row = within(await screen.findByRole("row", { name: /Carol/ }));
-  expect(row.getByText("3 次尝试 · 失败切换消耗 1,010 Token")).toBeVisible();
+  expect(row.getByText("3 次尝试 / 失败切换消耗 1,010 Token")).toBeVisible();
   expect(row.getByText("US$0.0075")).toBeVisible();
   expect(row.getByText("另含失败切换 US$0.00315")).toBeVisible();
   const single = within(screen.getByRole("row", { name: /Alice/ }));
@@ -286,7 +286,7 @@ it("passes error_class and retried_only filters and renders rich inline metadata
       }),
     ),
   );
-  expect(await screen.findByText("Anthropic Primary · Claude Sonnet")).toBeVisible();
+  expect(await screen.findByText("Anthropic Primary / Claude Sonnet")).toBeVisible();
   expect(screen.getByText("推理 450")).toBeVisible();
   expect(screen.getByText("写入 2,000")).toBeVisible();
   expect(screen.getByText("搜索 2 次")).toBeVisible();

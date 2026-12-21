@@ -85,7 +85,7 @@ it("shows the last sync and the upstream models missing from the catalog", async
   expect(screen.getByText("定期同步已开启、上游下线自动停用")).toBeInTheDocument();
   const list = screen.getByRole("list", { name: "上游有、目录中没有的模型" });
   expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-  expect(within(list).getByText("Claude Opus 5 · 上下文 200,000")).toBeInTheDocument();
+  expect(within(list).getByText("Claude Opus 5, 上下文 200,000")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "添加 claude-opus-5 到模型目录" }));
   expect(onAdd).toHaveBeenCalledWith(STATE.addable[0]);
 });

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleCheckIcon, FileSearchIcon } from "lucide-react";
+import { CircleCheckIcon, FileSearchIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -259,7 +259,7 @@ function ReportView({ report: r }: { report: ReconciliationReport }) {
         {COUNTS.map((c) => (
           <div key={c} className="flex flex-col gap-1">
             <dt className="text-xs text-muted-foreground">{t(`external.reconcile.counts.${c}`)}</dt>
-            <dd className="text-lg font-semibold tabular-nums">{formatNumber(r.counts[c])}</dd>
+            <dd className="text-xl font-medium tabular-nums">{formatNumber(r.counts[c])}</dd>
           </div>
         ))}
       </dl>

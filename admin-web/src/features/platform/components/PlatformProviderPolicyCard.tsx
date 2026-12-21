@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -9,14 +9,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Field,
@@ -58,7 +51,6 @@ export function PlatformProviderPolicyCard() {
     <Card data-testid="platform-provider-policy-card">
       <CardHeader>
         <CardTitle>{t("providerPolicy.title")}</CardTitle>
-        <CardDescription>{t("providerPolicy.description")}</CardDescription>
       </CardHeader>
       {policyQuery.isPending || defsQuery.isPending ? (
         <CardContent>

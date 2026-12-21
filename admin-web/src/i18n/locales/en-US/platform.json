@@ -20,14 +20,14 @@
     "tenants": "Tenants",
     "tenantsHint": "{active} active, {suspended} suspended",
     "projectsAndUsers": "Projects & users",
-    "projectsAndUsersHint": "{activeProjects} active projects · {activeUsers} / {totalUsers} users",
+    "projectsAndUsersHint": "{activeProjects} active projects, {activeUsers} / {totalUsers} users",
     "instances": "All-tenant instances",
-    "instancesBreakdown": "{running} running · {hibernated} hibernated · {stopped} stopped",
+    "instancesBreakdown": "{running} running, {hibernated} hibernated, {stopped} stopped",
     "resources": "Running compute",
-    "resourcesHint": "Memory {memory} · {readyTargets}/{totalTargets} targets ready",
+    "resourcesHint": "Memory {memory}, {readyTargets}/{totalTargets} targets ready",
     "defaultRuntime": "Runtime & agents",
-    "runtimesHint": "{count, plural, one {# version} other {# versions}} · {agents} agents",
-    "runtimesBlockedHint": "{count} versions ({blocked} blocked) · {agents} agents",
+    "runtimesHint": "{count, plural, one {# version} other {# versions}}, {agents} agents",
+    "runtimesBlockedHint": "{count} versions ({blocked} blocked), {agents} agents",
     "noDefaultRuntime": "No default Runtime version is set, so new instances cannot be created",
     "blockedRuntimes": "{count, plural, one {# Runtime version is} other {# Runtime versions are}} blocked",
     "agents": "Agents",
@@ -52,7 +52,7 @@
         "7": "7d",
         "30": "30d"
       },
-      "today": "{wakes} wake-ups today across tenants · {average}s avg wake ({days}d) · {rate} wake success (running hours & today's wakes rolled up hourly)",
+      "today": "{wakes} wake-ups today, {average}s avg ({days}d), {rate} success",
       "hours": "Hours"
     },
     "setup": {
@@ -82,8 +82,8 @@
       "title": "Tenants by instances & compute",
       "description": "Tenants ranked by running and total instances.",
       "empty": "No tenants yet.",
-      "summary": "{projects} projects · {running} running / {total} total",
-      "compute": "{cpu} vCPU · {memory}",
+      "summary": "{projects} projects, {running} running / {total} total",
+      "compute": "{cpu} vCPU, {memory}",
       "viewAll": "Manage tenants"
     },
     "systemStatus": {
@@ -113,7 +113,7 @@
       "agentsAndBuilds": "Agent catalog & build queue",
       "agentDefaultEnabled": "Default on",
       "agentOptIn": "Opt-in",
-      "imageBuildSummary": "{active} active builds · {failed} failed (24h)",
+      "imageBuildSummary": "{active} active builds, {failed} failed (24h)",
       "openBuildQueue": "Build queue",
       "viewAll": "View all",
       "empty": "Nothing yet."
@@ -340,7 +340,7 @@
       "deprecateTitle": "Take {name} {version} offline?",
       "deprecateDescription": "This version immediately exits the candidate set. Tenants and instances on it will re-resolve to another valid version on next start. You can republish it later to restore."
     },
-    "acpInfo": "ACP registry {registry} · model provider {provider} · auth method {auth}",
+    "acpInfo": "ACP registry {registry}, model provider {provider}, auth method {auth}",
     "acpTenantEnable": "Enabled per tenant by tenant admins",
     "addAcpVersionDescription": "ACP agent versions must pin their packages; instances install them by package and digest. New versions start unverified and can be published to a channel once verified",
     "packages": {
@@ -722,15 +722,15 @@
     "reportsTitle": "Verification reports for {version}",
     "reportsHelp": "Newest reports first. Verification covers runtime self-checks; a finished report does not imply temporary instance data has been cleaned up.",
     "report": "Report",
-    "finished": " · Finished {date}",
-    "duration": " · Duration {duration} ms",
+    "finished": ", Finished {date}",
+    "duration": ", Duration {duration} ms",
     "failure": "Failure: {error}",
     "noChecks": "No checks yet",
     "empty": "No verification reports",
     "started": "Verification accepted. View progress in the reports.",
     "force": "Force continue",
     "reason": "Reason for override",
-    "gateHelp": "This version has not passed automated verification yet. Running verification under Runtime versions → Runtime verification is recommended; for testing or emergencies, provide a reason (up to 500 characters) to set it as default directly. The reason is recorded in the audit log.",
+    "gateHelp": "This version has not passed automated verification yet. Running verification under Runtime versions / Runtime verification is recommended; for testing or emergencies, provide a reason (up to 500 characters) to set it as default directly. The reason is recorded in the audit log.",
     "checks": {
       "t3": "T3 version",
       "codex": "Codex version",

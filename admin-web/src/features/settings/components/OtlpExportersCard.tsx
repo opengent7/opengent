@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ActivityIcon, PencilIcon, PlusIcon, SendIcon, Trash2Icon } from "lucide-react";
+import { ActivityIcon, PencilIcon, PlusIcon, SendIcon, Trash2Icon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -11,14 +11,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
@@ -173,7 +166,6 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
             <ActivityIcon className="size-4" />
             {t("settings:otlp.title")}
           </CardTitle>
-          <CardDescription>{t("settings:otlp.description")}</CardDescription>
           <CardAction>
             <Button size="sm" onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" />
@@ -224,7 +216,7 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
                         {exp.header_names.length > 0 ? (
                           <div className="mt-1 flex flex-wrap gap-1">
                             {exp.header_names.map((h) => (
-                              <Badge key={h} variant="outline" className="font-mono text-[10px]">
+                              <Badge key={h} variant="outline" className="font-mono text-xs">
                                 {h}
                               </Badge>
                             ))}
@@ -234,17 +226,17 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
                           {exp.export_traces ? (
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               {t("settings:otlp.tracesBadge")}
                             </Badge>
                           ) : null}
                           {exp.export_metrics ? (
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="text-xs">
                               {t("settings:otlp.metricsBadge")}
                             </Badge>
                           ) : null}
                           {exp.include_bodies ? (
-                            <Badge variant="secondary" className="text-[10px]">
+                            <Badge variant="secondary" className="text-xs">
                               {t("settings:otlp.bodiesBadge")}
                             </Badge>
                           ) : null}
@@ -458,7 +450,7 @@ function OtlpExporterDialog({
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                   <span>{t("settings:otlp.existingHeaders")}</span>
                   {initial.header_names.map((h) => (
-                    <Badge key={h} variant="secondary" className="font-mono text-[10px]">
+                    <Badge key={h} variant="secondary" className="font-mono text-xs">
                       {h}
                     </Badge>
                   ))}

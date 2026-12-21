@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCwIcon, ShieldCheckIcon } from "lucide-react";
+import { RefreshCwIcon, ShieldCheckIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

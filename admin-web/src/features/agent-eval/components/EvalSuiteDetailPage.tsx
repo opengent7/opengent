@@ -7,7 +7,7 @@ import {
   PlayIcon,
   PlusIcon,
   ShieldCheckIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -142,7 +142,6 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
         </BackLink>
         <PageHeader
           title={suite.name}
-          description={suite.description || undefined}
           actions={
             <Button size="sm" onClick={() => setStartingRun(true)}>
               <PlayIcon data-icon="inline-start" />
@@ -150,12 +149,15 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
             </Button>
           }
         />
+        {suite.description ? (
+          <p className="text-xs text-muted-foreground">{suite.description}</p>
+        ) : null}
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">{t("agentEval:suiteDetail.seedCard")}</CardTitle>
+            <CardTitle className="text-sm">{t("agentEval:suiteDetail.seedCard")}</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-2 text-sm">
             <div className="flex items-center justify-between gap-2">
@@ -185,7 +187,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
 
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2 text-sm">
               <ShieldCheckIcon className="size-4 text-muted-foreground" />
               {t("agentEval:suiteDetail.captureCard")}
             </CardTitle>
@@ -430,11 +432,11 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                             {fix.secret_scan_findings.length > 0
                               ? (() => {
                                   const formatted = fix.secret_scan_findings.map(
-                                    (f) => `${f.rule} (#${f.turn_index} · ${f.field})`,
+                                    (f) => `${f.rule} (#${f.turn_index} / ${f.field})`,
                                   );
                                   return (
                                     <span
-                                      className="max-w-[260px] truncate font-mono text-[11px] text-destructive"
+                                      className="max-w-[260px] truncate font-mono text-xs text-destructive"
                                       title={formatted.join(", ")}
                                     >
                                       {t("agentEval:suiteDetail.secretScanFindings", {

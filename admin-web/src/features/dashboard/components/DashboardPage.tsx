@@ -10,10 +10,10 @@ import {
   ContainerIcon,
   CpuIcon,
   GaugeIcon,
-  type LucideIcon,
+  type AppIcon,
   NetworkIcon,
   ServerIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, XAxis, YAxis } from "recharts";
@@ -22,14 +22,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
   type ChartConfig,
   ChartContainer,
@@ -79,7 +72,7 @@ type MetricRoute =
   | "/t/$tenantSlug/config/quotas"
   | "/t/$tenantSlug/capabilities";
 type MetricProps = {
-  icon: LucideIcon;
+  icon: AppIcon;
   label: string;
   value: string;
   hint: ReactNode;
@@ -238,7 +231,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
     ? llmOverview.data.total_cost?.estimated.find((c) => c.currency === "USD")
     : undefined;
 
-  const error = targets.error ?? nodes.error ?? instances.error ?? quota.error ?? capsError ?? null;
+  const error = targets.error ?? nodes.error ?? instances.error ?? quota.error ?? null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -350,22 +343,28 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                 ))}
               </ToggleGroup>
             </CardAction>
-            {today ? (
-              <CardDescription>
-                {t("dashboard:trend.today", {
-                  wakes: formatNumber(today.wake_count),
-                  days,
-                  average: avgWakeSeconds,
-                  rate: wakeRate,
-                })}
-              </CardDescription>
-            ) : null}
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex min-h-5 items-center text-xs text-muted-foreground tabular-nums">
+              {usage.isPending ? (
+                <Skeleton className="h-4 w-64" />
+              ) : today ? (
+                <span>
+                  {t("dashboard:trend.today", {
+                    wakes: formatNumber(today.wake_count),
+                    days,
+                    average: avgWakeSeconds,
+                    rate: wakeRate,
+                  })}
+                </span>
+              ) : null}
+            </div>
             {usage.isPending ? (
-              <Skeleton className="h-56" />
+              <Skeleton className="h-56 w-full" />
             ) : usage.isError ? (
-              <ErrorAlert error={usage.error} onRetry={() => void usage.refetch()} />
+              <div className="flex min-h-56 items-center">
+                <ErrorAlert error={usage.error} onRetry={() => void usage.refetch()} />
+              </div>
             ) : (
               <ChartContainer
                 config={trendConfig}
@@ -407,7 +406,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   ) : null}
                 </CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="min-h-16">
                 {pendingLoading && totalPending === 0 ? (
                   <Skeleton className="h-16" />
                 ) : totalPending === 0 && pendingError ? (
@@ -509,7 +508,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             <CardHeader className="border-b">
               <CardTitle>{t("dashboard:alerts.title")}</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-h-24">
               {alertsError && alerts === null ? (
                 <ErrorAlert
                   error={alertsError}
@@ -519,7 +518,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   }}
                 />
               ) : alerts === null ? (
-                <Skeleton className="h-40" />
+                <Skeleton className="h-24" />
               ) : alerts.length === 0 ? (
                 <p className="flex items-center gap-2 text-xs text-muted-foreground">
                   <CircleCheckIcon className="size-4 text-success-foreground" />
@@ -620,11 +619,11 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
               </Link>
             </CardAction>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-h-18">
             {llmOverview.isPending ? (
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {Array.from({ length: 4 }, (_, i) => (
-                  <Skeleton key={i} className="h-14" />
+                  <Skeleton key={i} className="h-18" />
                 ))}
               </div>
             ) : llmOverview.isError ? (
@@ -637,7 +636,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   <span className="text-xs text-muted-foreground">
                     {t("dashboard:llmUsage.requests")}
                   </span>
-                  <span className="text-xl font-semibold tabular-nums">
+                  <span className="text-xl font-medium tabular-nums">
                     {formatNumber(llmTotals.request_count, i18n.language)}
                   </span>
                   <span className="text-xs text-muted-foreground tabular-nums">
@@ -651,7 +650,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   <span className="text-xs text-muted-foreground">
                     {t("dashboard:llmUsage.tokens")}
                   </span>
-                  <span className="text-xl font-semibold tabular-nums">
+                  <span className="text-xl font-medium tabular-nums">
                     {formatNumber(llmTokens, i18n.language)}
                   </span>
                   {llmCacheHit !== null ? (
@@ -666,7 +665,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                   <span className="text-xs text-muted-foreground">
                     {t("dashboard:llmUsage.avgLatency")}
                   </span>
-                  <span className="text-xl font-semibold tabular-nums">
+                  <span className="text-xl font-medium tabular-nums">
                     {formatDuration(llmTotals.avg_latency_ms, i18n.language)}
                   </span>
                 </div>
@@ -675,7 +674,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
                     <span className="text-xs text-muted-foreground">
                       {t("dashboard:llmUsage.estimatedCost")}
                     </span>
-                    <span className="text-xl font-semibold tabular-nums">
+                    <span className="text-xl font-medium tabular-nums">
                       {formatCurrency(llmUsd.amount, i18n.language)}
                     </span>
                   </div>
@@ -692,7 +691,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
             <CardHeader className="border-b">
               <CardTitle>{t("dashboard:stateBreakdown.title")}</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-h-48">
               {instances.isPending ? (
                 <Skeleton className="h-48" />
               ) : instances.isError ? (
@@ -779,7 +778,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:capacity.title")}</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-h-48">
             {nodes.isPending ? (
               <Skeleton className="h-48" />
             ) : capacity.length === 0 ? (
@@ -820,7 +819,7 @@ export function DashboardPage({ tenant }: DashboardPageProps) {
           <CardHeader className="border-b">
             <CardTitle>{t("dashboard:systemStatus.title")}</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-h-48">
             {systemStatus.isPending ? (
               <div className="flex flex-col gap-3">
                 {Array.from({ length: 4 }, (_, i) => (
@@ -881,25 +880,28 @@ function Metric({
     <div
       className={cn(
         "flex h-full flex-col justify-between gap-3 bg-card p-4 @5xl:gap-5 @5xl:p-5",
-        to && "transition-colors hover:bg-muted/40",
+        to &&
+          "transition-colors hover:bg-muted/40 group-focus-visible/metric:ring-2 group-focus-visible/metric:ring-ring group-focus-visible/metric:ring-inset group-active/metric:bg-muted/70",
       )}
     >
-      <div className="flex items-center gap-2.5 @5xl:gap-3">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground @5xl:size-10">
-          <Icon className="size-4 @5xl:size-5" />
+      <div className="flex items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+          <Icon className="size-4" />
         </span>
         <span className="truncate text-sm font-medium">{label}</span>
       </div>
       {loading ? (
-        <Skeleton className="h-8 w-24" />
+        <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
+          <Skeleton className="h-7 w-20" />
+          <Skeleton className="h-5 w-24" />
+        </div>
       ) : (
         <div className="flex flex-col gap-1 @6xl:flex-row @6xl:items-end @6xl:justify-between @6xl:gap-3">
-          <span className="text-2xl font-semibold tracking-tight tabular-nums @5xl:text-3xl">
-            {value}
-          </span>
+          <span className="truncate text-xl font-medium tracking-tight tabular-nums">{value}</span>
           <span
+            title={typeof hint === "string" ? hint : undefined}
             className={cn(
-              "text-xs text-muted-foreground @6xl:text-right",
+              "min-h-5 truncate text-xs text-muted-foreground @6xl:text-right",
               bad && "text-warning-foreground",
             )}
           >
@@ -910,7 +912,11 @@ function Metric({
     </div>
   );
   return to && tenant ? (
-    <Link to={to} params={{ tenantSlug: tenant }} className={cn("h-full bg-card", className)}>
+    <Link
+      to={to}
+      params={{ tenantSlug: tenant }}
+      className={cn("group/metric relative h-full bg-card outline-none", className)}
+    >
       {body}
     </Link>
   ) : (

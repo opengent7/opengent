@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightIcon, BlocksIcon, CircleAlertIcon } from "lucide-react";
+import { BlocksIcon, CircleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -121,7 +121,7 @@ function PluginCard({ tenant, plugin, onAddConnector, compact }: PluginCardProps
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <CardTitle className="text-base">{name}</CardTitle>
+            <CardTitle className="text-sm">{name}</CardTitle>
             <PluginKindBadge kind={plugin.manifest.plugin_kind} />
             <StatusBadge kind="gatewayPlugin" status={plugin.status} />
             {plugin.status_source === "default" ? (
@@ -146,7 +146,6 @@ function PluginCard({ tenant, plugin, onAddConnector, compact }: PluginCardProps
                 onClick={() => onAddConnector(plugin.plugin_key as ExternalPluginKey)}
               >
                 {t("pluginCatalog.actions.addConnector")}
-                <ArrowRightIcon data-icon="inline-end" />
               </Button>
             ) : null}
             {enabled ? (

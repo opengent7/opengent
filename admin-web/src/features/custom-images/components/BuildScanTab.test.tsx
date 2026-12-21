@@ -166,7 +166,7 @@ describe("scan report", () => {
     expect(screen.getByText("漏洞库超过 7 天没有更新")).toBeVisible();
     expect(screen.getByText("扫描时已有 10 天未更新")).toBeVisible();
     expect(screen.getByText(/jar \/ war/)).toBeVisible();
-    expect(screen.getByText("严重及以上阻断 · 只阻断有修复版本的 · 允许豁免")).toBeVisible();
+    expect(screen.getByText("严重及以上阻断, 只阻断有修复版本的, 允许豁免")).toBeVisible();
 
     const rows = within(findingsTable()).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(2);

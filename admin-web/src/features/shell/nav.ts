@@ -17,7 +17,7 @@ import {
   KeyIcon,
   KeyRoundIcon,
   LayersIcon,
-  type LucideIcon,
+  type AppIcon,
   MailPlusIcon,
   MonitorDownIcon,
   NetworkIcon,
@@ -39,7 +39,7 @@ import {
   UserPlusIcon,
   UsersIcon,
   WalletCardsIcon,
-} from "lucide-react";
+} from "~/components/icons";
 
 import type { Action } from "~/features/access/permissions";
 
@@ -85,7 +85,7 @@ export type PlatformRoute =
 export type NavItem<To extends string = TenantRoute | PlatformRoute> = {
   key: string;
   to: To;
-  icon: LucideIcon;
+  icon: AppIcon;
   action?: Action;
   legacyOnly?: boolean;
   children?: NavItem<To>[];
@@ -95,7 +95,7 @@ export type CommandAlias<To extends string = TenantRoute | PlatformRoute> = {
   to: To;
   search?: Record<string, string>;
   keywordsKey?: string;
-  icon: LucideIcon;
+  icon: AppIcon;
   action?: Action;
   gatewayOnly?: boolean;
 };

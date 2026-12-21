@@ -289,7 +289,7 @@ test("tenant admin opens the LLM request log, filters it and pages with the curs
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page).toHaveURL(/req_cursor=req_p2/);
   const bob = page.getByRole("row", { name: /Bob Li/ });
-  await expect(bob.getByText("上游错误 · 502")).toBeVisible();
+  await expect(bob.getByText("上游错误 / 502")).toBeVisible();
   await expect(bob.getByRole("cell", { name: "—" })).toHaveCount(6);
 
   await page.getByRole("combobox", { name: "状态筛选" }).click();

@@ -10,7 +10,7 @@ import {
   ShieldCheckIcon,
   Trash2Icon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -24,14 +24,7 @@ import { FilterSelect } from "~/components/FilterSelect";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
@@ -253,7 +246,6 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
             <BellIcon className="size-4" />
             {t("settings:alerts.title")}
           </CardTitle>
-          <CardDescription>{t("settings:alerts.description")}</CardDescription>
           <CardAction>
             <Button size="sm" onClick={() => setEditing("new")}>
               <PlusIcon data-icon="inline-start" />
@@ -356,7 +348,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                               {t(`settings:alerts.types.${ch.channel_type}`)}
                             </Badge>
                             {ch.has_secret ? (
-                              <Badge variant="secondary" className="gap-1 text-[10px]">
+                              <Badge variant="secondary" className="gap-1 text-xs">
                                 <ShieldCheckIcon className="size-3" />
                                 {t("settings:alerts.signedBadge")}
                               </Badge>
@@ -372,7 +364,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                           {ch.header_names.length > 0 ? (
                             <div className="mt-1 flex flex-wrap gap-1">
                               {ch.header_names.map((h) => (
-                                <Badge key={h} variant="outline" className="font-mono text-[10px]">
+                                <Badge key={h} variant="outline" className="font-mono text-xs">
                                   {h}
                                 </Badge>
                               ))}
@@ -387,7 +379,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                           ) : (
                             <div className="flex flex-wrap gap-1">
                               {ch.events.map((ev) => (
-                                <Badge key={ev} variant="outline" className="text-[10px]">
+                                <Badge key={ev} variant="outline" className="text-xs">
                                   {t(`settings:alerts.eventNames.${ev}`)}
                                 </Badge>
                               ))}
@@ -872,7 +864,7 @@ function AlertChannelDialog({
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                         <span>{t("settings:otlp.existingHeaders")}</span>
                         {initial.header_names.map((h) => (
-                          <Badge key={h} variant="secondary" className="font-mono text-[10px]">
+                          <Badge key={h} variant="secondary" className="font-mono text-xs">
                             {h}
                           </Badge>
                         ))}

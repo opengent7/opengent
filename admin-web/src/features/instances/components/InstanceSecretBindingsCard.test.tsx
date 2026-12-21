@@ -170,9 +170,9 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
     query: { project_id: "prj_1" },
   });
   expect(screen.getByText("GH_TOKEN")).toBeVisible();
-  expect(screen.getByText("••••9f3a")).toBeVisible();
+  expect(screen.getByText("****9f3a")).toBeVisible();
   expect(screen.getByText("/run/opengent/secrets/npmrc")).toBeVisible();
-  expect(screen.getByText("••••12cd")).toBeVisible();
+  expect(screen.getByText("****12cd")).toBeVisible();
   expect(screen.getByText("项目")).toBeVisible();
   expect(screen.getByText("个人")).toBeVisible();
   expect(screen.getByText("租户")).toBeVisible();

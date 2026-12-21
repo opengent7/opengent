@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MoreHorizontalIcon, PlusIcon, SlidersHorizontalIcon, StarIcon } from "lucide-react";
+import { MoreHorizontalIcon, PlusIcon, SlidersHorizontalIcon, StarIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -92,8 +92,8 @@ export function InstanceClassesPage({ tenant }: InstanceClassesPageProps) {
       header: t("config:classes.fields.resources"),
       cell: ({ row }) => (
         <span className="tabular-nums">
-          {formatNumber(row.original.cpu_millis / 1000)} vCPU ·{" "}
-          {formatBytes(row.original.memory_bytes)} · {formatBytes(row.original.disk_bytes)}
+          {formatNumber(row.original.cpu_millis / 1000)} vCPU /{" "}
+          {formatBytes(row.original.memory_bytes)} / {formatBytes(row.original.disk_bytes)}
         </span>
       ),
     },

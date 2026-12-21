@@ -49,7 +49,7 @@
     "webSearch": "联网搜索",
     "attempts": "上游尝试数",
     "failureRate": "失败率 {rate}",
-    "deniedAborted": "拒绝 {denied} · 中止 {aborted}",
+    "deniedAborted": "拒绝 {denied}，中止 {aborted}",
     "reasoningSub": "推理 {tokens}",
     "cacheWriteSub": "写入 {tokens}",
     "webSearchSub": "搜索 {count} 次"
@@ -65,7 +65,7 @@
   "totals": "模型用量合计",
   "allProjects": "全部项目",
   "managedProjects": "所管理的项目",
-  "timezone": "统计时区：{tz} · 日期包含起止两端，最长 366 天。",
+  "timezone": "统计时区：{tz}，日期包含起止两端，最长 366 天。",
   "invalidRange": "请选择有效的起止日期，结束日期不能早于开始日期，范围不能超过 366 天。",
   "unassigned": "未分配",
   "export": "导出 CSV",
@@ -185,7 +185,7 @@
         "fallback": "决策降级"
       },
       "sessionHash": "会话 {hash}",
-      "contextSegments": "上下文段：系统 {system} · 工具 {tools} · 消息 {messages}",
+      "contextSegments": "上下文段：系统 {system}，工具 {tools}，消息 {messages}",
       "matchedPolicies": "命中策略",
       "traceId": "上游追踪 ID",
       "traceCopied": "已复制上游追踪 ID",
@@ -201,7 +201,7 @@
       "virtualKey": "虚拟 Key {id}",
       "virtualKeyTableOnlyNote": "当前仅对下方请求明细按此虚拟 Key 筛选；上方汇总卡片与趋势图展示当前时间范围内全部个人请求。",
       "requestId": "请求 ID {id}",
-      "tokensLine": "输入 {in} · 输出 {out}",
+      "tokensLine": "输入 {in}，输出 {out}",
       "cacheRead": "缓存命中 {tokens}",
       "cacheWrite": "缓存写入 {tokens}",
       "reasoning": "推理 {tokens}",
@@ -226,7 +226,7 @@
     }
   },
   "backendCosts": {
-    "timezone": "统计时区：UTC · 日期包含起止两端，保留最近 30 天。",
+    "timezone": "统计时区：UTC，日期包含起止两端，保留最近 30 天。",
     "description": "外部后端上报、已同步的实际费用（{from} 至 {to}，UTC；只保留 30 天）。只有租户管理员看得到，不分摊到成员；每条记录对应请求的目录估算在这里标为已冲销，账本与其他报表中的估算不变。",
     "rangeClamped": "后端费用仅保留最近 {days} 天（UTC），当前显示 {from} 至 {to}。",
     "rangeOutOfRetention": "所选日期范围完全超出最近 {days} 天（UTC，{oldest} 至 {today}）的保留窗口。请选择该窗口内的日期以查看后端费用。",

@@ -3,14 +3,13 @@ import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   CircleCheckIcon,
   HistoryIcon,
   LockIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,7 +18,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -99,7 +98,6 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
       <Card>
         <CardHeader>
           <CardTitle>{t("providers.title")}</CardTitle>
-          <CardDescription>{t("providers.description")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           {allProvidersDisabled ? (
@@ -271,7 +269,6 @@ function GatewayProviderRow({
               className="inline-flex items-center gap-1 font-medium text-foreground"
             >
               {t("providers.manageRouteGroups")}
-              <ArrowRightIcon className="size-3.5" />
             </Link>
           </AlertDescription>
         </Alert>

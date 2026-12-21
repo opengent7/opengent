@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ChartNoAxesCombinedIcon, DownloadIcon } from "lucide-react";
+import { ChartNoAxesCombinedIcon, DownloadIcon } from "~/components/icons";
 import { type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -262,7 +262,7 @@ function ResourceUsagePage({
                   <CardHeader>
                     <CardDescription>{t(`metrics.${metric}`)}</CardDescription>
                   </CardHeader>
-                  <CardContent className="text-xl font-semibold tabular-nums">
+                  <CardContent className="text-xl font-medium tabular-nums">
                     {formatNumber(totals[metric])}
                   </CardContent>
                 </Card>

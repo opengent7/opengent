@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MonitorDownIcon, PlusIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
+import { MonitorDownIcon, PlusIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -15,14 +15,7 @@ import { FilterSelect } from "~/components/FilterSelect";
 import { HelpTip } from "~/components/HelpTip";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -100,11 +93,8 @@ export function DesktopReleasesSection() {
   return (
     <section className="flex flex-col gap-4" aria-labelledby="desktop-releases-title">
       <Card>
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
-          <div className="flex flex-col gap-1">
-            <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
-            <CardDescription>{t("platform:desktop.description")}</CardDescription>
-          </div>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>
           <Button size="sm" onClick={() => setCreating(true)}>
             <PlusIcon data-icon="inline-start" />
             {t("platform:desktop.register")}
@@ -229,7 +219,6 @@ function ChannelPolicyForm({ policy }: { policy: Policy }) {
               channel: t(`platform:desktop.channels.${policy.channel}`),
             })}
           </CardTitle>
-          <CardDescription>{t("platform:desktop.policyDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>

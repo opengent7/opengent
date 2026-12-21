@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, SparklesIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, SparklesIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Field, FieldDescription, FieldError, FieldLabel } from "~/components/ui/field";

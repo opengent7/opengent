@@ -1,4 +1,4 @@
-import { CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { errorRequestId } from "~/api/errors";

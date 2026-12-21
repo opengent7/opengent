@@ -111,7 +111,7 @@ export function AddProjectMemberDialog({
     : [];
   const userItems = candidates.map((m) => ({
     value: m.user_id,
-    label: m.name ? `${m.name} · ${m.email}` : m.email,
+    label: m.name ? `${m.name} / ${m.email}` : m.email,
   }));
   const pickerLoading =
     members.isFetching || (verifyIds.length > 0 && existingInProject.isFetching);

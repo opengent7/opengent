@@ -22,7 +22,7 @@
     "never": "未测试",
     "ok": "正常",
     "failed": "失败",
-    "checked": "{time} · {ms} ms",
+    "checked": "{time}，{ms} ms",
     "automatic": "自动测试",
     "manual": "手动测试"
   }

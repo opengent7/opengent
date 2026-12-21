@@ -14,7 +14,7 @@ import {
   ShieldCheckIcon,
   TriangleAlertIcon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -181,7 +181,7 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
                       ? "outline"
                       : "secondary"
                 }
-                className="cursor-pointer text-[10px] hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                className="cursor-pointer text-xs hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 render={<button type="button" onClick={() => setHistory(row.original)} />}
               >
                 {t(`capabilities:scan.status.${row.original.scan_status}`)}
@@ -446,7 +446,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                               ? "outline"
                               : "secondary"
                         }
-                        className="text-[10px]"
+                        className="text-xs"
                       >
                         {t(`capabilities:scan.status.${row.original.scan_status}`)}
                         {(row.original.scan_report?.findings.length ?? 0) > 0
@@ -714,7 +714,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                               ? "destructive"
                               : "outline"
                           }
-                          className="text-[10px]"
+                          className="text-xs"
                         >
                           {t(`capabilities:scan.severity.${f.severity}`)}
                         </Badge>
@@ -1083,12 +1083,12 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="font-mono font-medium">{row.original.name}</span>
             {row.original.model ? (
-              <Badge variant="outline" className="font-mono text-[10px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 {row.original.model}
               </Badge>
             ) : null}
             {row.original.effort ? (
-              <Badge variant="secondary" className="text-[10px]">
+              <Badge variant="secondary" className="text-xs">
                 {t(`capabilities:subagent.efforts.${row.original.effort}`)}
               </Badge>
             ) : null}

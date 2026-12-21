@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { KeyRoundIcon, PlusIcon, RotateCcwIcon, SearchIcon, XIcon } from "lucide-react";
+import { KeyRoundIcon, PlusIcon, RotateCcwIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -224,7 +224,6 @@ export function ServiceAccountsPage({
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("serviceAccounts:title")}
-        description={t("serviceAccounts:description")}
         actions={
           <Button onClick={() => setEditing("new")}>
             <PlusIcon data-icon="inline-start" />

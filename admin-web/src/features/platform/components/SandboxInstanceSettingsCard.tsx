@@ -36,12 +36,7 @@ export function SandboxInstanceSettingsCard() {
   const { t } = useTranslation("sandboxSwitches");
   const query = useQuery(sandboxInstanceSettingsQuery());
   return (
-    <QuerySettingsCard
-      title={t("settings.title")}
-      description={t("settings.description")}
-      query={query}
-      skeletonClassName="h-24"
-    >
+    <QuerySettingsCard title={t("settings.title")} query={query} skeletonClassName="h-24">
       {(settings) => <SandboxInstanceForm key={JSON.stringify(settings)} settings={settings} />}
     </QuerySettingsCard>
   );

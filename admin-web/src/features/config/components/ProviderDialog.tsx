@@ -1,7 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { PlusIcon, XIcon } from "lucide-react";
+import { PlusIcon, XIcon } from "~/components/icons";
+import { maskSecretLast4 } from "~/lib/format";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -250,7 +251,7 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                   placeholder={t("config:providers.keySource.selectPlaceholder")}
                   options={apiKeySecrets.map((s) => ({
                     value: s.id,
-                    label: s.last4 ? `${s.name} (****${s.last4})` : s.name,
+                    label: s.last4 ? `${s.name} (${maskSecretLast4(s.last4)})` : s.name,
                   }))}
                   onChange={setSecretId}
                 />

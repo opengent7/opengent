@@ -58,18 +58,20 @@ export function AppShell() {
     <SidebarProvider defaultOpen={readSidebarDefaultOpen()}>
       <AppSidebar />
       <SidebarInset>
-        <TopBar />
-        {isPending ? (
-          <div
-            role="progressbar"
-            aria-label={t("status.loading")}
-            className="h-0.5 w-full animate-pulse bg-primary"
-          />
-        ) : null}
-        <TenantViewBanner />
-        <div className="@container flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-10">
-          <SectionTabs />
-          <Outlet />
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <TopBar />
+          {isPending ? (
+            <div
+              role="progressbar"
+              aria-label={t("status.loading")}
+              className="pointer-events-none absolute inset-x-0 top-14 z-20 h-0.5 animate-pulse bg-primary"
+            />
+          ) : null}
+          <TenantViewBanner />
+          <div className="@container flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+            <SectionTabs />
+            <Outlet />
+          </div>
         </div>
       </SidebarInset>
       <CommandMenu />

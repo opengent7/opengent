@@ -1,6 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { KeyRoundIcon, PlusIcon, ShieldAlertIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import {
+  KeyRoundIcon,
+  PlusIcon,
+  ShieldAlertIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -297,7 +303,7 @@ function InlineSecretCreator({
       {err ? <ErrorAlert error={err} /> : null}
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-muted-foreground">
+          <label className="text-xs text-muted-foreground">
             {t("capabilities:mcp.inlineSecretName")}
           </label>
           <Input
@@ -308,7 +314,7 @@ function InlineSecretCreator({
           />
         </div>
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-muted-foreground">
+          <label className="text-xs text-muted-foreground">
             {t("capabilities:mcp.inlineSecretEnvName")}
           </label>
           <Input
@@ -319,7 +325,7 @@ function InlineSecretCreator({
             onChange={(e) => setEnvName(e.target.value.toUpperCase())}
           />
           {envReserved ? (
-            <span className="text-[11px] text-destructive">
+            <span className="text-xs text-destructive">
               {t("capabilities:mcp.inlineSecretReservedEnv")}
             </span>
           ) : null}
@@ -327,7 +333,7 @@ function InlineSecretCreator({
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
-          <label className="text-[11px] text-muted-foreground">
+          <label className="text-xs text-muted-foreground">
             {t("capabilities:mcp.inlineSecretValue")}
           </label>
           <Input
@@ -340,7 +346,7 @@ function InlineSecretCreator({
         </div>
         {withPrefix ? (
           <div className="flex flex-col gap-1">
-            <label className="text-[11px] text-muted-foreground">
+            <label className="text-xs text-muted-foreground">
               {t("capabilities:mcp.inlineSecretPrefix")}
             </label>
             <Input

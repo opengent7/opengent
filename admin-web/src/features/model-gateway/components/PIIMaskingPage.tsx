@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { PlayIcon, PlusIcon, ShieldCheckIcon, XIcon } from "lucide-react";
+import { PlayIcon, PlusIcon, ShieldCheckIcon, XIcon } from "~/components/icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -325,7 +325,6 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
       <Card className="lg:col-span-2">
         <CardHeader>
           <CardTitle>{t("modelGateway:piiPage.tryIt.title")}</CardTitle>
-          <CardDescription>{t("modelGateway:piiPage.tryIt.description")}</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <Field>
@@ -378,7 +377,7 @@ function PIIMaskingEditor({ tenant, policy }: { tenant: string; policy: Policy }
                     const key = `modelGateway:piiPage.categories.${cat}`;
                     const label = i18n.exists(key) ? t(key as never) : cat;
                     return (
-                      <Badge key={cat} variant="outline" className="text-[11px]">
+                      <Badge key={cat} variant="outline" className="text-xs">
                         {label}
                       </Badge>
                     );

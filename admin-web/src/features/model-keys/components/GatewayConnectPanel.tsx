@@ -1,9 +1,9 @@
-import { ChevronDownIcon, ChevronRightIcon, TerminalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, TerminalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import type { ModelGatewayEndpoints } from "~/features/model-keys/api";
 
@@ -35,10 +35,7 @@ export function GatewayConnectPanel({ endpoints, defaultOpen = true }: GatewayCo
         >
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <TerminalIcon className="size-4 shrink-0 text-muted-foreground" />
-            <span className="flex min-w-0 flex-col">
-              <CardTitle className="text-sm">{t("connect.title")}</CardTitle>
-              <CardDescription className="text-xs">{t("connect.description")}</CardDescription>
-            </span>
+            <CardTitle className="text-sm">{t("connect.title")}</CardTitle>
           </span>
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground">
             {open ? (

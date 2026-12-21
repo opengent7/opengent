@@ -114,10 +114,13 @@ test.describe("menus by role", () => {
       await expect(page).toHaveURL(c.url);
       await expect.poll(() => menu(page)).toEqual(c.items);
       if (c.persona === "tenantAdmin") {
-        const groups = await page
-          .locator("[data-sidebar=sidebar] [data-sidebar=group-label]")
-          .allInnerTexts();
-        expect(groups.map((s) => s.trim())).toEqual(TENANT_GROUPS);
+        await expect(page.locator("[data-sidebar=sidebar] [data-sidebar=group-label]")).toHaveCount(
+          0,
+        );
+        const groupLabels = await page
+          .locator("[data-sidebar=sidebar] [data-sidebar=group]")
+          .evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+        expect(groupLabels).toEqual(TENANT_GROUPS);
       }
     });
   }

@@ -1,6 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { FlaskConicalIcon, PencilIcon, PlusIcon, ShieldCheckIcon, Trash2Icon } from "lucide-react";
+import {
+  FlaskConicalIcon,
+  PencilIcon,
+  PlusIcon,
+  ShieldCheckIcon,
+  Trash2Icon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -266,7 +272,6 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("nav:items.modelGatewayPolicies")}
-        description={t("modelGateway:policies.subtitle")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canManage ? <GatewaySettingsButton tenant={tenant} focusSection="protection" /> : null}

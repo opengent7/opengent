@@ -75,11 +75,11 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
                     </Badge>
                   </TableCell>
                   <TableCell className="text-muted-foreground">
-                    {[n.os_image, n.arch, n.kernel].filter(Boolean).join(" · ")}
+                    {[n.os_image, n.arch, n.kernel].filter(Boolean).join(", ")}
                   </TableCell>
                   <TableCell className="text-muted-foreground">{n.container_runtime}</TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {formatNumber(n.allocatable.cpu_millis / 1000)} vCPU ·{" "}
+                    {formatNumber(n.allocatable.cpu_millis / 1000)} vCPU /{" "}
                     {formatBytes(n.allocatable.memory_bytes)}
                   </TableCell>
                 </TableRow>
@@ -95,7 +95,7 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
               {(cluster.storage_classes ?? []).map((sc) => (
                 <Badge key={sc.name} variant="outline" title={sc.provisioner}>
                   {sc.name}
-                  {sc.is_default ? ` · ${t("cluster.default")}` : ""}
+                  {sc.is_default ? `, ${t("cluster.default")}` : ""}
                 </Badge>
               ))}
             </dd>

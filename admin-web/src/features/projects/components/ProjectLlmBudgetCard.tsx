@@ -6,14 +6,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "~/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldError, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
@@ -70,7 +63,6 @@ export function ProjectLlmBudgetCard({
     <Card data-testid="project-llm-budget">
       <CardHeader>
         <CardTitle>{t("projects:llmBudget.title")}</CardTitle>
-        <CardDescription>{t("projects:llmBudget.description")}</CardDescription>
       </CardHeader>
       {budgetQuery.isError ? (
         <CardContent>

@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRoundIcon } from "lucide-react";
+import { KeyRoundIcon } from "~/components/icons";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 

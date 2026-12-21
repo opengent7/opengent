@@ -34,7 +34,7 @@
   "totals": "Usage totals",
   "allProjects": "All projects",
   "managedProjects": "Managed projects",
-  "timezone": "Reporting time zone: {tz} · Dates are inclusive, up to 366 days.",
+  "timezone": "Reporting time zone: {tz}. Dates are inclusive, up to 366 days.",
   "invalidRange": "Choose valid dates with the end on or after the start, spanning at most 366 days.",
   "unassigned": "Unassigned",
   "export": "Export CSV",

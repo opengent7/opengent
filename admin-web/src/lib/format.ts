@@ -196,3 +196,7 @@ export function formatDate(
     timeZone: resolveTimeZone(timeZone, getCurrentTimeZone()),
   }).format(new Date(date));
 }
+
+export function maskSecretLast4(last4: string): string {
+  return `****${last4}`;
+}

@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "lucide-react";
+import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "~/components/icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -350,27 +350,27 @@ export function McpPasteManyDialog({
                       >
                         {p.server.name || `#${p.index + 1}`}
                       </label>
-                      <Badge variant="outline" className="text-[10px]">
+                      <Badge variant="outline" className="text-xs">
                         {t(`capabilities:mcp.kinds.${p.server.kind}`)}
                       </Badge>
                       {alreadyExists && !isCreated ? (
-                        <Badge variant="secondary" className="text-[10px]">
+                        <Badge variant="secondary" className="text-xs">
                           {t("capabilities:mcp.pasteMany.existsBadge")}
                         </Badge>
                       ) : null}
                       {result?.status === "created" ? (
-                        <Badge variant="secondary" className="gap-1 text-[10px]">
+                        <Badge variant="secondary" className="gap-1 text-xs">
                           <CheckCircle2Icon className="size-3" />
                           {t("capabilities:skill.import.statusCreated")}
                         </Badge>
                       ) : result?.status === "failed" ? (
-                        <Badge variant="destructive" className="gap-1 text-[10px]">
+                        <Badge variant="destructive" className="gap-1 text-xs">
                           <XCircleIcon className="size-3" />
                           {result.error}
                         </Badge>
                       ) : null}
                     </div>
-                    <p className="truncate font-mono text-[11px] text-muted-foreground">
+                    <p className="truncate font-mono text-xs text-muted-foreground">
                       {p.server.kind === "remote"
                         ? p.server.url
                         : [p.server.command, ...(p.server.args ?? [])].join(" ")}

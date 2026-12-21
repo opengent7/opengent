@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
-  ArrowLeftIcon,
   BarChart3Icon,
   BotIcon,
   Building2Icon,
+  ChevronLeftIcon,
   Clock3Icon,
   KeyIcon,
   KeyRoundIcon,
@@ -15,7 +15,7 @@ import {
   MoonIcon,
   ShieldIcon,
   SunIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -193,7 +193,7 @@ export function CommandMenu() {
                     )
                   }
                 >
-                  <ArrowLeftIcon />
+                  <ChevronLeftIcon />
                   {t("shell:sidebar.backToConsole")}
                 </CommandItem>
               ) : null}

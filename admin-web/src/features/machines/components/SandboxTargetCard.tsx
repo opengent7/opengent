@@ -1,5 +1,6 @@
 import type { components } from "@opengent/sdk";
-import { PencilIcon } from "lucide-react";
+import { PencilIcon } from "~/components/icons";
+import { maskSecretLast4 } from "~/lib/format";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -159,7 +160,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             {missing ? null : (
               <>
                 <dt className="text-muted-foreground">{t("machines:sandbox.apiKey")}</dt>
-                <dd className="font-mono text-muted-foreground">••••{sb.key_last4}</dd>
+                <dd className="font-mono text-muted-foreground">{maskSecretLast4(sb.key_last4)}</dd>
               </>
             )}
             {sb.check ? (

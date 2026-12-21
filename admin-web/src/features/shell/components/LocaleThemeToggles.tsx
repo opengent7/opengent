@@ -1,4 +1,4 @@
-import { LanguagesIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
+import { LanguagesIcon, MonitorIcon, MoonIcon, SunIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "~/components/ui/button";
@@ -6,7 +6,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
-  DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
@@ -57,8 +56,7 @@ export function LocaleThemeToggles() {
           <ModeIcon />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-44">
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{t("appearance.mode")}</DropdownMenuLabel>
+          <DropdownMenuGroup aria-label={t("appearance.mode")}>
             <DropdownMenuRadioGroup value={mode} onValueChange={(v: ThemeMode) => setMode(v)}>
               {THEME_MODES.map((m) => (
                 <DropdownMenuRadioItem key={m} value={m} closeOnClick>
@@ -68,8 +66,7 @@ export function LocaleThemeToggles() {
             </DropdownMenuRadioGroup>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{t("appearance.color")}</DropdownMenuLabel>
+          <DropdownMenuGroup aria-label={t("appearance.color")}>
             <DropdownMenuRadioGroup value={color} onValueChange={(v: ColorTheme) => setColor(v)}>
               {COLOR_THEMES.map((c) => (
                 <DropdownMenuRadioItem key={c} value={c} closeOnClick>

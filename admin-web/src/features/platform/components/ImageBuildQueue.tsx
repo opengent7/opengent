@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { HammerIcon, SearchIcon, XIcon } from "lucide-react";
+import { HammerIcon, SearchIcon, XIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -122,7 +122,7 @@ export function ImageBuildQueue({ search, onSearchChange }: ImageBuildQueueProps
             {row.original.custom_image_name}
           </Link>
           <span className="font-mono text-muted-foreground">
-            {row.original.custom_image_key} ·{" "}
+            {row.original.custom_image_key} /{" "}
             {t("customImages:revisionN", { n: row.original.revision })}
           </span>
         </div>

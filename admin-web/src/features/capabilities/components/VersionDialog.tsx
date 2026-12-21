@@ -1,5 +1,5 @@
 import { type QueryKey, useMutation, useQuery } from "@tanstack/react-query";
-import { FileArchiveIcon, SearchIcon } from "lucide-react";
+import { FileArchiveIcon, SearchIcon } from "~/components/icons";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 

@@ -78,7 +78,7 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
         <Card>
           <CardHeader>
             <CardTitle className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-base">{operation.id}</span>
+              <span className="font-mono text-sm">{operation.id}</span>
               <CopyButton value={operation.id} label={operation.id} />
               <StatusBadge kind="operation" status={operation.status} />
               <CancelWaitingButton tenant={tenant} operation={operation} />
@@ -147,7 +147,7 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
                   <span>
                     {t(`operation.waiting.reasons.${operation.waiting_reason}`)}
                     {operation.waiting_since
-                      ? ` · ${t("operation.waiting.since", { time: formatDateTime(operation.waiting_since) })}`
+                      ? ` / ${t("operation.waiting.since", { time: formatDateTime(operation.waiting_since) })}`
                       : ""}
                   </span>
                   {operation.waiting_message ? (

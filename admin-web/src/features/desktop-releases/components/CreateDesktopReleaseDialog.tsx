@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { PlusIcon, Trash2Icon } from "lucide-react";
+import { PlusIcon, Trash2Icon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

@@ -49,7 +49,7 @@
     "webSearch": "Web searches",
     "attempts": "Upstream attempts",
     "failureRate": "{rate} failed",
-    "deniedAborted": "{denied} denied · {aborted} aborted",
+    "deniedAborted": "{denied} denied, {aborted} aborted",
     "reasoningSub": "Reasoning {tokens}",
     "cacheWriteSub": "Write {tokens}",
     "webSearchSub": "{count} web searches"
@@ -65,7 +65,7 @@
   "totals": "Model usage totals",
   "allProjects": "All projects",
   "managedProjects": "Managed projects",
-  "timezone": "Reporting time zone: {tz} · Dates are inclusive, up to 366 days.",
+  "timezone": "Reporting time zone: {tz}. Dates are inclusive, up to 366 days.",
   "invalidRange": "Choose valid dates with the end on or after the start, spanning at most 366 days.",
   "unassigned": "Unassigned",
   "export": "Export CSV",
@@ -185,7 +185,7 @@
         "fallback": "Decision fallback"
       },
       "sessionHash": "Session {hash}",
-      "contextSegments": "Context: system {system} · tools {tools} · messages {messages}",
+      "contextSegments": "Context: system {system}, tools {tools}, messages {messages}",
       "matchedPolicies": "Matched policies",
       "traceId": "Upstream trace ID",
       "traceCopied": "Copied upstream trace ID",
@@ -201,7 +201,7 @@
       "virtualKey": "Virtual key {id}",
       "virtualKeyTableOnlyNote": "Virtual key filtering applies only to the request list below; the summary cards and trend chart above reflect all of your requests in this date range.",
       "requestId": "Request ID {id}",
-      "tokensLine": "In {in} · Out {out}",
+      "tokensLine": "In {in}, Out {out}",
       "cacheRead": "Cache read {tokens}",
       "cacheWrite": "Cache write {tokens}",
       "reasoning": "Reasoning {tokens}",
@@ -226,7 +226,7 @@
     }
   },
   "backendCosts": {
-    "timezone": "Reporting time zone: UTC · Dates are inclusive; retained for the last 30 days.",
+    "timezone": "Reporting time zone: UTC. Dates are inclusive; retained for the last 30 days.",
     "description": "Actual costs reported by external backends and synced ({from} to {to}, UTC; kept for 30 days). Only tenant admins can see them and they are never split across members; the catalog estimate of each matching request is shown as reversed here, while the ledger and other reports keep the estimate.",
     "rangeClamped": "Backend costs are retained for the last {days} days (UTC). Showing {from} to {to}.",
     "rangeOutOfRetention": "The selected date range is outside the {days}-day UTC retention window ({oldest} to {today}). Choose a range within this window to view backend costs.",

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ServerIcon, SlidersHorizontalIcon } from "lucide-react";
+import { ServerIcon, SlidersHorizontalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 

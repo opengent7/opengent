@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { SparklesIcon } from "lucide-react";
+import { SparklesIcon } from "~/components/icons";
 import { useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -487,29 +487,29 @@ export function CatalogDialog({ tenant, provider, initial, prefill, onClose }: C
                     data-testid="catalog-lookup-caps"
                   >
                     {lookupCaps.outputTokens ? (
-                      <Badge variant="outline" className="text-[11px] font-normal tabular-nums">
+                      <Badge variant="outline" className="text-xs font-normal tabular-nums">
                         {t("modelGateway:models.caps.maxOutput", {
                           tokens: formatNumber(lookupCaps.outputTokens, i18n.language),
                         })}
                       </Badge>
                     ) : null}
                     {lookupCaps.reasoning ? (
-                      <Badge variant="secondary" className="text-[11px] font-normal">
+                      <Badge variant="secondary" className="text-xs font-normal">
                         {t("modelGateway:models.caps.reasoning")}
                       </Badge>
                     ) : null}
                     {lookupCaps.toolCall ? (
-                      <Badge variant="secondary" className="text-[11px] font-normal">
+                      <Badge variant="secondary" className="text-xs font-normal">
                         {t("modelGateway:models.caps.toolCall")}
                       </Badge>
                     ) : null}
                     {lookupCaps.vision ? (
-                      <Badge variant="secondary" className="text-[11px] font-normal">
+                      <Badge variant="secondary" className="text-xs font-normal">
                         {t("modelGateway:models.caps.vision")}
                       </Badge>
                     ) : null}
                     {lookupCaps.family ? (
-                      <Badge variant="outline" className="font-mono text-[11px] font-normal">
+                      <Badge variant="outline" className="font-mono text-xs font-normal">
                         {lookupCaps.family}
                       </Badge>
                     ) : null}

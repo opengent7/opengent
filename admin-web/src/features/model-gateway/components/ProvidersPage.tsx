@@ -10,11 +10,12 @@ import {
   SearchIcon,
   Trash2Icon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { maskSecretLast4 } from "~/lib/format";
 import { DataTable } from "~/components/DataTable";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -95,7 +96,6 @@ export function ProvidersPage({
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t("items.modelGateway")}
-        description={t("descriptions.modelGateway")}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <MagpieProviderPluginsDrawerButton
@@ -258,7 +258,7 @@ function ProvidersTable({
           <span className="text-muted-foreground">{t("modelGateway:providers.inAccounts")}</span>
         ) : (
           <span className="font-mono text-muted-foreground">
-            ••••{row.original.inference_key_last4}
+            {maskSecretLast4(row.original.inference_key_last4)}
           </span>
         ),
     },
@@ -447,7 +447,7 @@ function ProviderEndpoint({ provider }: ProviderEndpointProps) {
             {provider.upstream_provider ? t(`upstreams.${provider.upstream_provider}`) : "—"}
           </span>
           {protoBadges.map((b) => (
-            <Badge key={b} variant="secondary" className="h-4 px-1.5 text-[10px]">
+            <Badge key={b} variant="secondary" className="h-4 px-1.5 text-xs">
               {b}
             </Badge>
           ))}

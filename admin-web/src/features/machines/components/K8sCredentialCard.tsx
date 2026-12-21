@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { maskSecretLast4 } from "~/lib/format";
 import { isApiError } from "~/api/errors";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { Button } from "~/components/ui/button";
@@ -70,7 +71,9 @@ export function K8sCredentialCard({ tenant, targetId }: K8sCredentialCardProps) 
               <dt className="text-muted-foreground">{t("machines:k8sApi.apiServer")}</dt>
               <dd className="font-mono break-all">{query.data.api_server}</dd>
               <dt className="text-muted-foreground">{t("machines:k8sApi.token")}</dt>
-              <dd className="font-mono text-muted-foreground">••••{query.data.token_last4}</dd>
+              <dd className="font-mono text-muted-foreground">
+                {maskSecretLast4(query.data.token_last4)}
+              </dd>
               <dt className="text-muted-foreground">{t("machines:k8sApi.checkedAt")}</dt>
               <dd className="tabular-nums">{formatDateTime(query.data.check.checked_at)}</dd>
             </dl>

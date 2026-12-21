@@ -25,7 +25,7 @@ export function ArtifactList({ artifacts }: ArtifactListProps) {
             />
             {a.status === "ready" ? (
               <span className="text-xs text-muted-foreground tabular-nums">
-                {formatBytes(a.size_bytes)} · {a.sha256.slice(0, 12)} ·{" "}
+                {formatBytes(a.size_bytes)} / {a.sha256.slice(0, 12)} /{" "}
                 {t(`agents.artifacts.sources.${a.source}`)}
               </span>
             ) : null}

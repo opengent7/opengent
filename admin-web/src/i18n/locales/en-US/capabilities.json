@@ -438,7 +438,7 @@
   },
   "review": {
     "title": "Review {name} v{version}",
-    "description": "Manifest {manifest} · sha256:{sha}",
+    "description": "Manifest {manifest}, sha256:{sha}",
     "hooksWarning": "This plugin has hooks that run commands on agent events. Make sure you trust them.",
     "commands": "Commands",
     "agents": "Sub-agents",

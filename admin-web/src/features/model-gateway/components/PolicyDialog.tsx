@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -564,7 +564,7 @@ export function PolicyDialog({
               />
               {routeGroups.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {t("modelGateway:policies.dialog.modelSlugsQuickPick")}
                   </span>
                   {[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
@@ -868,10 +868,7 @@ export function PolicyDialog({
                             onClick={() => toggleIn(preferProviderIds, p.id, setPreferProviderIds)}
                           >
                             {rank >= 0 ? (
-                              <Badge
-                                variant="secondary"
-                                className="mr-1.5 px-1 font-mono text-[10px]"
-                              >
+                              <Badge variant="secondary" className="mr-1.5 px-1 font-mono text-xs">
                                 #{rank + 1}
                               </Badge>
                             ) : null}
@@ -890,10 +887,7 @@ export function PolicyDialog({
                             onClick={() => toggleIn(preferProviderIds, id, setPreferProviderIds)}
                           >
                             {rank >= 0 ? (
-                              <Badge
-                                variant="outline"
-                                className="mr-1.5 px-1 font-mono text-[10px]"
-                              >
+                              <Badge variant="outline" className="mr-1.5 px-1 font-mono text-xs">
                                 #{rank + 1}
                               </Badge>
                             ) : null}

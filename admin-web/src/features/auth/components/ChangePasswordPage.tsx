@@ -36,7 +36,7 @@ export function AccountPasswordPage() {
   const { t } = useTranslation("auth");
   return (
     <div className="flex max-w-lg flex-col gap-6">
-      <PageHeader title={t("changePassword.title")} description={t("changePassword.description")} />
+      <PageHeader title={t("changePassword.title")} />
       <ChangePasswordFormCard forced={false} inShell />
     </div>
   );

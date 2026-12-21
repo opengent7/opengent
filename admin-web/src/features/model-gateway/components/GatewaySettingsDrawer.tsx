@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRightIcon, SlidersHorizontalIcon } from "lucide-react";
+import { SlidersHorizontalIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -16,14 +16,7 @@ import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "~/components/ui/sheet";
+import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "~/components/ui/sheet";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { meKeys } from "~/features/auth/api";
@@ -50,6 +43,7 @@ import { tenantKeys, tenantQuery } from "~/features/tenants/api";
 import { llmUsageKeys } from "~/features/usage/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { cn } from "~/lib/utils";
 
 type Policy = components["schemas"]["TenantSecurityPolicy"];
 
@@ -100,7 +94,7 @@ export function GatewaySettingsButton({
         <SlidersHorizontalIcon data-icon="inline-start" />
         {label ?? t("gatewaySettings.trigger")}
         {activeGuardCount > 0 ? (
-          <Badge variant="secondary" className="ml-1 h-4 px-1.5 text-[10px] tabular-nums">
+          <Badge variant="secondary" className="ml-1 h-4 px-1.5 text-xs tabular-nums">
             {activeGuardCount}
           </Badge>
         ) : null}
@@ -422,16 +416,15 @@ export function GatewaySettingsForm({
     <>
       <SheetHeader className="border-b">
         <SheetTitle>{t("modelGateway:gatewaySettings.title")}</SheetTitle>
-        <SheetDescription>{t("modelGateway:gatewaySettings.description")}</SheetDescription>
       </SheetHeader>
 
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-6">
         {error ? <ErrorAlert error={error} message={errorOverride} /> : null}
 
-        <section className={highlight("protection")}>
-          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {t("modelGateway:gatewaySettings.sections.protection")}
-          </h3>
+        <section
+          aria-label={t("modelGateway:gatewaySettings.sections.protection")}
+          className={highlight("protection")}
+        >
           <FieldGroup>
             <Field orientation="horizontal">
               <Switch
@@ -471,7 +464,6 @@ export function GatewaySettingsForm({
                   }}
                 >
                   {t("modelGateway:gatewaySettings.piiManage")}
-                  <ArrowRightIcon data-icon="inline-end" />
                 </Button>
               ) : null}
             </div>
@@ -504,10 +496,10 @@ export function GatewaySettingsForm({
           </FieldGroup>
         </section>
 
-        <section className={highlight("d129")}>
-          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {t("modelGateway:gatewaySettings.sections.d129")}
-          </h3>
+        <section
+          aria-label={t("modelGateway:gatewaySettings.sections.d129")}
+          className={cn("border-t pt-5", highlight("d129"))}
+        >
           <FieldGroup>
             {(
               [
@@ -588,7 +580,7 @@ export function GatewaySettingsForm({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <FieldLabel htmlFor={item.id}>{item.label}</FieldLabel>
                     {!item.allowed ? (
-                      <Badge variant="outline" className="text-[10px] font-normal">
+                      <Badge variant="outline" className="text-xs font-normal">
                         {t("gatewaySwitches:d129.platformLocked")}
                       </Badge>
                     ) : null}
@@ -614,7 +606,7 @@ export function GatewaySettingsForm({
                   {t("gatewaySwitches:d129.subscriptionApprovalsTitle")}
                 </span>
                 {!delegationAllowed ? (
-                  <Badge variant="outline" className="text-[10px] font-normal">
+                  <Badge variant="outline" className="text-xs font-normal">
                     {t("gatewaySwitches:d129.subscriptionApprovalsPlatformLocked")}
                   </Badge>
                 ) : null}
@@ -633,7 +625,7 @@ export function GatewaySettingsForm({
                     >
                       <div className="min-w-0">
                         <div className="truncate font-mono font-medium">{entry.spec}</div>
-                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                        <div className="truncate font-mono text-xs text-muted-foreground">
                           {entry.integrity}
                         </div>
                       </div>
@@ -777,10 +769,10 @@ export function GatewaySettingsForm({
           </FieldGroup>
         </section>
 
-        <section className={highlight("runtime")}>
-          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {t("modelGateway:gatewaySettings.sections.runtime")}
-          </h3>
+        <section
+          aria-label={t("modelGateway:gatewaySettings.sections.runtime")}
+          className={cn("border-t pt-5", highlight("runtime"))}
+        >
           <FieldGroup>
             <Field orientation="horizontal">
               <Switch
@@ -841,10 +833,10 @@ export function GatewaySettingsForm({
           </FieldGroup>
         </section>
 
-        <section className={highlight("keys")}>
-          <h3 className="mb-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {t("modelGateway:gatewaySettings.sections.keys")}
-          </h3>
+        <section
+          aria-label={t("modelGateway:gatewaySettings.sections.keys")}
+          className={cn("border-t pt-5", highlight("keys"))}
+        >
           <FieldGroup>
             <Field orientation="horizontal">
               <Switch
@@ -902,7 +894,6 @@ export function GatewaySettingsForm({
                 onClick={() => (onOpenLegacy ? onOpenLegacy() : (onRequestClose ?? onClose)())}
               >
                 {t("modelGateway:gatewaySettings.openLegacy")}
-                <ArrowRightIcon data-icon="inline-end" />
               </Button>
             </div>
           </section>

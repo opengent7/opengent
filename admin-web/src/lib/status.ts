@@ -9,16 +9,16 @@ import {
   CircleXIcon,
   InfoIcon,
   LoaderCircleIcon,
-  type LucideIcon,
+  type AppIcon,
   MoonIcon,
   OctagonAlertIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
-} from "lucide-react";
+} from "~/components/icons";
 
 export type Tone = "success" | "warning" | "error" | "info" | "neutral" | "progress";
 
-export type StatusStyle = { tone: Tone; icon: LucideIcon };
+export type StatusStyle = { tone: Tone; icon: AppIcon };
 
 export const STATUS_STYLES = {
   signup: {

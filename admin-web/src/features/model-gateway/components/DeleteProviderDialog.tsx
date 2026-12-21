@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -212,7 +212,7 @@ function DeleteProviderDialogContent({
                   <span className="truncate font-medium text-foreground">{p.name}</span>
                   <Badge
                     variant={p.will_disable ? "destructive" : "secondary"}
-                    className="shrink-0 text-[11px]"
+                    className="shrink-0 text-xs"
                   >
                     {p.will_disable
                       ? t("modelGateway:cascadePreview.policyWillDisable")

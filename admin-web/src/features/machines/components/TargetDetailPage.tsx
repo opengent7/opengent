@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PlusIcon, ShareIcon } from "lucide-react";
+import { PlusIcon, ShareIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -108,7 +108,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
           <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">{query.data.name}</h1>
+            <h1 className="text-xl font-medium tracking-tight">{query.data.name}</h1>
             <StatusBadge kind="target" status={query.data.status} />
             <span className="text-xs text-muted-foreground">
               {t(`machines:types.${query.data.type}`)}

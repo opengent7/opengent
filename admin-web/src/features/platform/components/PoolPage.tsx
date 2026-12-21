@@ -11,7 +11,7 @@ import {
   ShareIcon,
   Trash2Icon,
   XIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -283,7 +283,7 @@ export function PoolPage() {
       </Alert>
       <section className="flex flex-col gap-3" aria-labelledby="pool-machines">
         <div className="flex flex-col gap-0.5">
-          <h2 id="pool-machines" className="text-base font-semibold">
+          <h2 id="pool-machines" className="text-sm font-medium">
             {t("platform:pool.machines.title")}
           </h2>
           <p className="text-xs text-muted-foreground">{t("platform:pool.machines.description")}</p>
@@ -384,7 +384,7 @@ export function PoolPage() {
       <section className="flex flex-col gap-3" aria-labelledby="pool-grants">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex flex-col gap-0.5">
-            <h2 id="pool-grants" className="text-base font-semibold">
+            <h2 id="pool-grants" className="text-sm font-medium">
               {t("platform:pool.grants.title")}
             </h2>
             <p className="text-xs text-muted-foreground">{t("platform:pool.grants.description")}</p>

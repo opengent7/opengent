@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { InboxIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
+import { InboxIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,7 +12,7 @@ import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Checkbox } from "~/components/ui/checkbox";
 import {
   Dialog,
@@ -79,7 +79,6 @@ function ProviderRequestsScope({ tenant }: ProviderRequestsSectionProps) {
     <Card data-testid="provider-requests-section">
       <CardHeader>
         <CardTitle>{t("providerRequests.title")}</CardTitle>
-        <CardDescription>{t("providerRequests.description")}</CardDescription>
       </CardHeader>
       <CardContent>
         <ProviderRequestsTableContent
@@ -182,7 +181,7 @@ function ProviderRequestsTableContent({
         <div className="flex flex-col">
           <span>{projectName(row.original.project_id)}</span>
           <span className="text-xs text-muted-foreground">
-            {members.name(row.original.requested_by)} · {formatRelative(row.original.created_at)}
+            {members.name(row.original.requested_by)} / {formatRelative(row.original.created_at)}
           </span>
         </div>
       ),

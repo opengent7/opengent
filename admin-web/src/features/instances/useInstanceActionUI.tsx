@@ -111,7 +111,7 @@ function InstanceTargetSelectField({
                   {targetTypeLabel(target.type)}
                 </span>
                 {target.id === currentTargetId ? (
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary" className="text-xs">
                     {t("instances:targetSelect.current")}
                   </Badge>
                 ) : null}

@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ActivityIcon, RotateCcwIcon, SearchIcon } from "lucide-react";
+import { ActivityIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
@@ -101,7 +101,7 @@ export function OperationsPage({ tenant, search, onSearchChange }: OperationsPag
           return (
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
               <span>{label}</span>
-              <Badge variant="outline" className="text-[10px]">
+              <Badge variant="outline" className="text-xs">
                 {t("instances:operation.instancePurged")}
               </Badge>
             </span>
@@ -156,10 +156,7 @@ export function OperationsPage({ tenant, search, onSearchChange }: OperationsPag
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("instances:operation.listTitle")}
-        description={t("instances:operation.listDescription")}
-      />
+      <PageHeader title={t("instances:operation.listTitle")} />
       <DataTable
         columns={columns}
         data={items}

@@ -74,7 +74,7 @@ it("disables choices looser than the platform floor", async () => {
     "true",
   );
   expect(
-    screen.getAllByText("高危及以上阻断 · 含无修复版本 · 禁止豁免").length,
+    screen.getAllByText("高危及以上阻断, 含无修复版本, 禁止豁免").length,
   ).toBeGreaterThanOrEqual(2);
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });
@@ -142,7 +142,7 @@ it("saves the build and rollout switches and shows the effective values", async 
   setup();
   const region = await screen.findByRole("group", { name: "构建与发布" });
   expect(
-    within(region).getByText(/在线验证“每个修订的首个构建” · 拉黑时回退到标准镜像 · 等待 24 小时/),
+    within(region).getByText(/在线验证“每个修订的首个构建”，拉黑时回退到标准镜像，等待 24 小时/),
   ).toBeVisible();
   await user.click(within(region).getByRole("switch", { name: "待审批的修订可以先构建" }));
   await user.click(within(region).getByRole("button", { name: "仅文件内容" }));

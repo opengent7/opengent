@@ -120,7 +120,7 @@ it("lists builds of all tenants with metadata only", async () => {
   const row = await screen.findByRole("row", { name: /cib_1/ });
   expect(row).toHaveTextContent("Acme");
   expect(row).toHaveTextContent("Java 21");
-  expect(row).toHaveTextContent("java-21 · r2");
+  expect(row).toHaveTextContent("java-21 / r2");
   expect(row).toHaveTextContent("1.4.0");
   expect(row).toHaveTextContent("构建中");
   expect(row).toHaveTextContent("builder-1");

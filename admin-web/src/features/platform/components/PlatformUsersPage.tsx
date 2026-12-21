@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "lucide-react";
+import { RotateCcwIcon, SearchIcon, UsersIcon, XIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -112,7 +112,7 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
                 />
               }
             >
-              {x.slug} · {t(`users:roles.${x.role}`)}
+              {x.slug} / {t(`users:roles.${x.role}`)}
             </Badge>
           ))}
         </div>

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
+import { ShieldAlertIcon, ShieldCheckIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -56,7 +56,7 @@ export function SkillScanPolicyBar({ tenant }: { tenant: string }) {
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">{t("capabilities:scan.policy.title")}</span>
-              <Badge variant={blocking ? "secondary" : "outline"} className="text-[11px]">
+              <Badge variant={blocking ? "secondary" : "outline"} className="text-xs">
                 {t(`capabilities:scan.policy.options.${action}`)}
               </Badge>
             </div>

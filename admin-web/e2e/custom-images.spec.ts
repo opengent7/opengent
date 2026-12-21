@@ -232,7 +232,7 @@ test.describe("custom images", () => {
       revision_rollout: "when_idle",
     });
     await expect(
-      switches.getByText("在线验证“每次构建” · 拉黑时保留原版本 · 等待 36 小时"),
+      switches.getByText("在线验证“每次构建”，拉黑时保留原版本，等待 36 小时"),
     ).toBeVisible();
   });
 

@@ -9,7 +9,7 @@ import {
   LogOutIcon,
   MonitorSmartphoneIcon,
   UserPenIcon,
-} from "lucide-react";
+} from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Avatar, AvatarFallback } from "~/components/ui/avatar";

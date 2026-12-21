@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { TriangleAlertIcon } from "lucide-react";
+import { TriangleAlertIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +10,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
 import { SearchPicker } from "~/components/SearchPicker";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -76,10 +76,7 @@ export function SystemSettingsPage({ tab, hash, scrollKey, onTabChange }: System
   }, [tab, activeHash, scrollKey, gatewaySettled]);
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
-        title={t("nav:items.systemSettings")}
-        description={t("nav:descriptions.systemSettings")}
-      />
+      <PageHeader title={t("nav:items.systemSettings")} />
       <Tabs value={tab} onValueChange={(v) => onTabChange(v as SystemSettingsTab)}>
         <TabsList variant="line">
           {SYSTEM_SETTINGS_TABS.map((x) => (
@@ -112,9 +109,7 @@ export function SystemSettingsPage({ tab, hash, scrollKey, onTabChange }: System
           <ModelGatewaySettingsCard />
           <section id="model-gateway-plugins" className="flex scroll-mt-6 flex-col gap-3">
             <div className="flex flex-col gap-0.5">
-              <h2 className="text-base font-semibold">
-                {t("nav:items.platformModelGatewayPlugins")}
-              </h2>
+              <h2 className="text-sm font-medium">{t("nav:items.platformModelGatewayPlugins")}</h2>
               <p className="text-xs text-muted-foreground">
                 {t("nav:descriptions.platformModelGatewayPlugins")}
               </p>
@@ -197,7 +192,6 @@ function SettingsForm({ settings }: SettingsFormProps) {
       <Card>
         <CardHeader>
           <CardTitle>{t("platform:system.domains")}</CardTitle>
-          <CardDescription>{t("platform:system.domainsDescription")}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -228,7 +222,6 @@ function SettingsForm({ settings }: SettingsFormProps) {
       </Card>
       <SettingsCardForm
         title={t("platform:system.branding")}
-        description={t("platform:system.brandingDescription")}
         canSave={dirty && brandingValid(branding)}
         saving={save.isPending}
         onSave={() => save.mutate()}

@@ -380,7 +380,7 @@ export function CreateModelKeyDialog({
                             type="button"
                             variant={picked ? "default" : "outline"}
                             size="xs"
-                            className="h-6 font-mono text-[11px]"
+                            className="h-6 font-mono text-xs"
                             disabled={isSubmitting}
                             onClick={() => toggleModelSlug(m.slug)}
                           >
@@ -417,7 +417,7 @@ export function CreateModelKeyDialog({
                             <span className="text-muted-foreground">{g.name}</span>
                           ) : null}
                         </span>
-                        <Badge variant="outline" className="font-mono text-[10px]">
+                        <Badge variant="outline" className="font-mono text-xs">
                           {g.id}
                         </Badge>
                       </label>

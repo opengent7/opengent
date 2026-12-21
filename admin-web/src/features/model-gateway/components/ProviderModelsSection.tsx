@@ -1,4 +1,4 @@
-import { CheckIcon, PencilIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, PencilIcon, RefreshCwIcon, SearchIcon } from "~/components/icons";
 import type { MouseEvent, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -200,19 +200,19 @@ export function ProviderModelsSection({
                             {m.selected ? <CheckIcon className="size-3 text-primary" /> : null}
                             <span className="font-mono">{m.id}</span>
                             {ctx ? (
-                              <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
+                              <span className="rounded bg-muted px-1 text-xs font-normal text-muted-foreground tabular-nums">
                                 {ctx}
                               </span>
                             ) : null}
                             {price ? (
-                              <span className="rounded bg-muted px-1 text-[10px] font-normal text-muted-foreground tabular-nums">
+                              <span className="rounded bg-muted px-1 text-xs font-normal text-muted-foreground tabular-nums">
                                 ${price.input_per_mtok}/${price.output_per_mtok}
                               </span>
                             ) : null}
                             {m.protocols.length > 1 ||
                             protocolOverrides[m.id] ||
                             m.protocols[0] !== baseApi ? (
-                              <span className="text-[10px] text-muted-foreground">
+                              <span className="text-xs text-muted-foreground">
                                 {m.protocols.map(protoShortTag).join("/")}
                               </span>
                             ) : null}
