@@ -1,7 +1,7 @@
 # 以 T3 Code 为核心底座的企业多用户任意云沙箱平台架构重塑与优化方案
 
-> 状态：进行中
-> 最后核对：2026-12-22（基线提交 444e5f49；规划经 GPT-6.3 Astra 15 轮 APPROVED，全范围代码实现经 GPT-6.3 Astra 4 轮独立盲审 APPROVED：0 blocker / 0 should_fix / 0 nit；全量门禁与 PR 待审合入，`t3code` 薄插槽 PR：https://github.com/opengent7/t3code/pull/139）
+> 状态：已完成
+> 最后核对：2026-12-22（主仓 PR #578 合并提交 `52133f93`、`t3code` PR #139 合并提交 `0b93ece9ad`；双架构 T3 制品 `t3code:0b93ece9ad` 与平台/Runtime 镜像 `52133f9` 已发布，移入 archive；架构决策沉淀见 `docs/design/decisions.md` D-153）
 > 关联代码：server/api/、server/proto/、server/cmd/、server/internal/domain/、server/internal/service/、server/internal/oginit/、server/internal/runtimeagent/、server/internal/gateway/、server/internal/lifecycle/、server/internal/provider/、admin-web/src/、t3code/
 
 本文基于主仓 `444e5f49`（PR #577）与 `t3code/` 子模块 `cf9e58f3ab`（PR #138，云容器原生 T3 对齐 v5）基线，以 **`t3code` 现有原生体系为第一基准**，系统性盘点并规划 OpenGent Go 服务端（`server/`）、管理后台（`admin-web/`）与必要最小客户端/运行时薄插槽（`t3code/`）的架构重塑与深度打磨，将 OpenGent 收敛为**以 T3 Code 为核心底座、可在任意租户自有/云上沙箱零特判运行的企业级多用户治理平台**。

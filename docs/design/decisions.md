@@ -38,7 +38,7 @@
   3. **统一沙箱驱动描述子与 `Ephemeral` 最小权限删除证明**：建立 `domain.SandboxDriverDescriptor` 单一事实源并由 `Router.Register` / 机械契约测试强校验 `Ephemeral => EphemeralAbsenceVerifier` 与 `Hibernate=stop => TokenDeliverer`，前后端清除硬编码驱动列表；K8s 严守 `secrets: [create, patch]` 最小 RBAC，以 `OwnerReference` + `DryRunAll` `MergePatch` 孤儿清空 + 严格 `target.Type=="kubernetes" && target.AccessMode=="api"` 控制面复核完成两模式删除证明，并与 `EphemeralLeaseSweeper` 共用唯一双锁 CAS 提交。
   4. **零 Schema 改动受控访问 v2 与串行五态灰度回滚**：Gateway 注入可信 `X-OpenGent-Expected-Grant` / `X-OpenGent-Expected-Scopes` 并做 WebSocket 重验；`t3code/` 薄插槽在不改本地模式（`OPENGENT_REMOTE=0`）与 SQLite Schema 前提下，于 `connectTrustLock` 内提供 `revoke_grant`（墓碑 + 清理未兑换配对码 + 非重入删会话）与 `abort_pairing`；Runtime 发布与回滚经 `default_runtime_revision` 串行协调器互斥，逐实例回滚经 6 条件 `t3_migration_config_seq` / `og_init_boot_epoch` 权威握手与 `CheckT3MigrationHistoryCompatible` 1:1 校验保护，并通过 `X-OpenGent-Client-Version` 强制执行 `min_client_version`。
 - 影响：
-  - 方案全景与验收台账见 [plan-t3-first-sandbox-platform.md](plan-t3-first-sandbox-platform.md)；主仓同步落地机械契约守卫 `managed_policy_contract_test.go`、`descriptor_contract_test.go`、`public_only_contract_test.go` 与 `admin-web/src/conventions.test.ts` 动态沙箱守卫。
+  - 方案全景与验收台账见 [plan-t3-first-sandbox-platform.md](../archive/plan-t3-first-sandbox-platform.md)；主仓同步落地机械契约守卫 `managed_policy_contract_test.go`、`descriptor_contract_test.go`、`public_only_contract_test.go` 与 `admin-web/src/conventions.test.ts` 动态沙箱守卫。
 
 ## D-152 实例代理 CORS 预检放行 Range 请求头并校验 Content-Range 响应暴露透传（2026-12-21，有效；修订 PRD §7.3）
 
