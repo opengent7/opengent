@@ -794,6 +794,10 @@ s=/var/lib/opengent-runtime
 if ! grep -qs " $s " /proc/mounts; then
   mkdir -p "$s" && mount -t tmpfs -o mode=0700,size=16m,nosuid,nodev,noexec og-runtime "$s" 2>/dev/null || echo "opengent: $s is not a tmpfs" >&2
 fi
+e=/run/opengent/t3-ephemeral
+if ! grep -qs " $e " /proc/mounts; then
+  mkdir -p "$e" && mount -t tmpfs -o mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral "$e" 2>/dev/null || echo "opengent: $e is not a tmpfs" >&2
+fi
 init=/opt/opengent/runtime/og-init
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &

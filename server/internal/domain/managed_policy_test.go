@@ -34,11 +34,11 @@ func TestBuildManagedPolicyDocumentGatewayAndACP(t *testing.T) {
 		t.Fatalf("unexpected header: %+v", doc)
 	}
 	baseDir, ok := doc.Settings["addProjectBaseDirectory"]
-	if !ok || !baseDir.Locked || baseDir.Value != "/workspace" {
+	if !ok || baseDir.Locked || baseDir.Value != "/workspace" {
 		t.Fatalf("unexpected addProjectBaseDirectory setting: %+v", doc.Settings)
 	}
 	ghq, ok := doc.Settings["ghqCloneLayout"]
-	if !ok || !ghq.Locked || ghq.Value != false {
+	if !ok || ghq.Locked || ghq.Value != false {
 		t.Fatalf("unexpected ghqCloneLayout setting: %+v", doc.Settings)
 	}
 	updateChecks, ok := doc.Settings["enableProviderUpdateChecks"]

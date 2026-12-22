@@ -46,12 +46,13 @@ type PreviousIndex struct {
 }
 
 type RestoreRequest struct {
-	SnapshotID string            `json:"snapshot_id"`
-	Key        []byte            `json:"key"`
-	URLs       []string          `json:"urls"`
-	Format     int               `json:"format,omitempty"`
-	IndexURL   string            `json:"index_url,omitempty"`
-	PackURLs   map[string]string `json:"pack_urls,omitempty"`
+	SnapshotID    string            `json:"snapshot_id"`
+	Key           []byte            `json:"key"`
+	URLs          []string          `json:"urls"`
+	Format        int               `json:"format,omitempty"`
+	IndexURL      string            `json:"index_url,omitempty"`
+	PackURLs      map[string]string `json:"pack_urls,omitempty"`
+	CrossInstance bool              `json:"cross_instance,omitempty"`
 }
 
 const (
@@ -63,16 +64,17 @@ const (
 const RestoreProtocolStagedV1 = oginit.RestoreProtocolStagedV1
 
 type JobStatus struct {
-	RestoreProtocol string              `json:"restore_protocol,omitempty"`
-	SnapshotID      string              `json:"snapshot_id"`
-	State           string              `json:"state"`
-	Segments        int                 `json:"segments,omitempty"`
-	Bytes           int64               `json:"bytes,omitempty"`
-	Error           string              `json:"error,omitempty"`
-	Packs           []string            `json:"packs,omitempty"`
-	NewPacks        []snapshot.PackInfo `json:"new_packs,omitempty"`
-	IndexBytes      int64               `json:"index_bytes,omitempty"`
-	LogicalBytes    int64               `json:"logical_bytes,omitempty"`
+	RestoreProtocol        string              `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitized bool                `json:"cross_instance_sanitized,omitempty"`
+	SnapshotID             string              `json:"snapshot_id"`
+	State                  string              `json:"state"`
+	Segments               int                 `json:"segments,omitempty"`
+	Bytes                  int64               `json:"bytes,omitempty"`
+	Error                  string              `json:"error,omitempty"`
+	Packs                  []string            `json:"packs,omitempty"`
+	NewPacks               []snapshot.PackInfo `json:"new_packs,omitempty"`
+	IndexBytes             int64               `json:"index_bytes,omitempty"`
+	LogicalBytes           int64               `json:"logical_bytes,omitempty"`
 }
 
 type snapshotJobs struct {
@@ -204,6 +206,10 @@ func (a *Agent) startRestore(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "og-init does not support safe staged restore; upgrade the runtime image", http.StatusNotImplemented)
 		return
 	}
+	if req.CrossInstance && !resp.Status.CrossInstanceSanitize {
+		http.Error(w, "og-init does not support cross-instance secret sanitization; upgrade the runtime image", http.StatusNotImplemented)
+		return
+	}
 	st, err := a.jobs.start("restore", req.SnapshotID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusConflict)
@@ -234,7 +240,15 @@ func (a *Agent) runRestore(vs VolumeStreamer, req RestoreRequest, st *JobStatus)
 		if err != nil {
 			return err
 		}
-		return vs.UnpackVolumes(ctx, dec, snapshot.FormatV1)
+		if err := vs.UnpackVolumes(ctx, dec, snapshot.FormatV1); err != nil {
+			return err
+		}
+		if req.CrossInstance {
+			if _, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpSanitizeCrossInstanceSecrets}); err != nil {
+				return fmt.Errorf("sanitize cross-instance secrets: %w", err)
+			}
+		}
+		return nil
 	}()
 	a.jobs.finish(st, func(s *JobStatus) {
 		if err != nil {
@@ -243,6 +257,7 @@ func (a *Agent) runRestore(vs VolumeStreamer, req RestoreRequest, st *JobStatus)
 			return
 		}
 		s.State, s.RestoreProtocol = JobSucceeded, RestoreProtocolStagedV1
+		s.CrossInstanceSanitized = req.CrossInstance
 		a.cfg.Logger.Info("snapshot restored", "snapshot_id", req.SnapshotID)
 	})
 }
@@ -555,7 +570,15 @@ func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatu
 		if uerr := <-unpackErr; err == nil {
 			err = uerr
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if req.CrossInstance {
+			if _, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpSanitizeCrossInstanceSecrets}); err != nil {
+				return fmt.Errorf("sanitize cross-instance secrets: %w", err)
+			}
+		}
+		return nil
 	}()
 	a.jobs.finish(st, func(s *JobStatus) {
 		if err != nil {
@@ -564,6 +587,7 @@ func (a *Agent) runRestoreV2(vs VolumeStreamer, req RestoreRequest, st *JobStatu
 			return
 		}
 		s.State, s.RestoreProtocol = JobSucceeded, RestoreProtocolStagedV1
+		s.CrossInstanceSanitized = req.CrossInstance
 		a.cfg.Logger.Info("snapshot restored", "snapshot_id", req.SnapshotID, "format", 2)
 	})
 }

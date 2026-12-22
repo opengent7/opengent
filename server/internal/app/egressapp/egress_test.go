@@ -1,6 +1,7 @@
 package egressapp
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -213,4 +215,151 @@ func queryA(network, server, host string) ([]netip.Addr, error) {
 		}
 	}
 	return out, nil
+}
+
+func startMockDualStackDNS(t *testing.T, records map[string]struct {
+	a    [][4]byte
+	aaaa [][16]byte
+},
+) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var q dnsmessage.Message
+			if err := q.Unpack(buf[:n]); err != nil || len(q.Questions) == 0 {
+				continue
+			}
+			quest := q.Questions[0]
+			name := quest.Name.String()
+			rec := records[name]
+			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{
+				ID: q.ID, Response: true, RecursionDesired: q.RecursionDesired, RecursionAvailable: true,
+			})
+			_ = b.StartQuestions()
+			_ = b.Question(quest)
+			_ = b.StartAnswers()
+			hdr := dnsmessage.ResourceHeader{Name: quest.Name, Type: quest.Type, Class: dnsmessage.ClassINET, TTL: 30}
+			switch quest.Type {
+			case dnsmessage.TypeA:
+				for _, ip := range rec.a {
+					_ = b.AResource(hdr, dnsmessage.AResource{A: ip})
+				}
+			case dnsmessage.TypeAAAA:
+				for _, ip := range rec.aaaa {
+					_ = b.AAAAResource(hdr, dnsmessage.AAAAResource{AAAA: ip})
+				}
+			}
+			if raw, err := b.Finish(); err == nil {
+				_, _ = pc.WriteTo(raw, addr)
+			}
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func TestNewEgressProxyPublicOnlyRejectsMixedPublicAAndPrivateAAAA(t *testing.T) {
+	dnsAddr := startMockDualStackDNS(t, map[string]struct {
+		a    [][4]byte
+		aaaa [][16]byte
+	}{
+		"mixed-v6.example.": {
+			a:    [][4]byte{{140, 82, 121, 4}},
+			aaaa: [][16]byte{netip.MustParseAddr("fd00::1").As16()},
+		},
+		"linklocal-v6.example.": {
+			a:    [][4]byte{{140, 82, 121, 4}},
+			aaaa: [][16]byte{netip.MustParseAddr("fe80::1").As16()},
+		},
+		"public-dual.example.": {
+			a:    [][4]byte{{140, 82, 121, 4}},
+			aaaa: [][16]byte{netip.MustParseAddr("2606:4700::1111").As16()},
+		},
+	})
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, dnsAddr)
+		},
+	}
+	tables := &egress.Tables{}
+	tbl, err := egress.NewTable(egress.PolicyFile{
+		Instances: []egress.Client{{IP: netip.MustParseAddr("127.0.0.1"), InstanceID: "ins_1", TenantID: "tnt_1", Policy: "p"}},
+		Policies: map[string]egress.Policy{
+			"p": {Rules: []egress.Rule{
+				{Domain: "mixed-v6.example", Ports: []uint16{443}, Action: egress.ActionAllow},
+				{Domain: "linklocal-v6.example", Ports: []uint16{443}, Action: egress.ActionAllow},
+				{Domain: "public-dual.example", Ports: []uint16{443}, Action: egress.ActionAllow},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables.Set(tbl)
+
+	var dialed string
+	proxy := newEgressProxy(
+		tables,
+		resolver,
+		&net.Dialer{Timeout: time.Second},
+		egress.LogReporter{Logger: slog.New(slog.DiscardHandler)},
+		func() time.Time { return time.Now().UTC() },
+		slog.New(slog.DiscardHandler),
+	)
+	proxy.Dial = func(_ context.Context, _, address string) (net.Conn, error) {
+		dialed = address
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	lc, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = proxy.ServeConnect(ctx, lc) }()
+
+	doPublicConnect := func(target string) *http.Response {
+		t.Helper()
+		conn, err := net.DialTimeout("tcp", lc.Addr().String(), 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		_, err = io.WriteString(conn, fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s: 1\r\n\r\n", target, target, egress.HeaderPublicOnly))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	if resp := doPublicConnect("mixed-v6.example:443"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("public A + private AAAA must be rejected, got %d", resp.StatusCode)
+	}
+	if resp := doPublicConnect("linklocal-v6.example:443"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("public A + link-local AAAA must be rejected, got %d", resp.StatusCode)
+	}
+	resp := doPublicConnect("public-dual.example:443")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(egress.HeaderPublicOnly) != egress.HeaderPublicOnlyEnforced {
+		t.Fatalf("public A + public AAAA should succeed, got status=%d hdr=%q", resp.StatusCode, resp.Header.Get(egress.HeaderPublicOnly))
+	}
+	if dialed != "140.82.121.4:443" {
+		t.Fatalf("expected IPv4 dial target 140.82.121.4:443, got %q", dialed)
+	}
 }

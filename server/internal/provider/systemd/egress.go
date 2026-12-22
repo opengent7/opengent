@@ -44,6 +44,10 @@ type entrySet struct {
 }
 
 func NewHostEgress(logger *slog.Logger) *HostEgress {
+	return newHostEgressWithResolver(logger, net.DefaultResolver)
+}
+
+func newHostEgressWithResolver(logger *slog.Logger, resolver *net.Resolver) *HostEgress {
 	logs := &blockLog{}
 	tables := &egress.Tables{}
 	report := egress.LogReporter{Logger: slog.New(slog.NewJSONHandler(io.MultiWriter(logs, logWriter{logger}), nil))}
@@ -54,7 +58,10 @@ func NewHostEgress(logger *slog.Logger) *HostEgress {
 		Proxy: &egress.Proxy{
 			Tables: tables,
 			Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
-				return net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
+				return resolver.LookupNetIP(ctx, "ip4", host)
+			},
+			ResolveAll: func(ctx context.Context, host string) ([]netip.Addr, error) {
+				return resolver.LookupNetIP(ctx, "ip", host)
 			},
 			Dial: dialer.DialContext, Report: report, Now: now, Logger: logger,
 			SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second,

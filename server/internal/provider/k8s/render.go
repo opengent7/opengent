@@ -346,6 +346,7 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 		corev1.VolumeMount{Name: "run", MountPath: "/run"},
 		corev1.VolumeMount{Name: "runtime-state", MountPath: "/var/lib/opengent-runtime"},
 		corev1.VolumeMount{Name: "secrets", MountPath: "/run/opengent/secrets"},
+		corev1.VolumeMount{Name: "t3-ephemeral", MountPath: "/run/opengent/t3-ephemeral"},
 	)
 	container := corev1.Container{
 		Name:            "runtime",
@@ -355,6 +356,7 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 			{Name: "forward", ContainerPort: ForwardPort, Protocol: corev1.ProtocolTCP},
 			{Name: "control", ContainerPort: ControlPort, Protocol: corev1.ProtocolTCP},
 		},
+		Env:     []corev1.EnvVar{{Name: "OPENGENT_EPHEMERAL_TMPFS_MODE", Value: "k8s-emptydir"}},
 		EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{LocalObjectReference: corev1.LocalObjectReference{Name: secretName}}}},
 		Resources: corev1.ResourceRequirements{
 			Limits:   limits,
@@ -387,7 +389,8 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 			"/bin/sh", "-c",
 			"chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime && " +
 				"chown 0:0 /run && chmod 0755 /run && " +
-				"chown 10001:10001 /run/opengent/secrets && chmod 0700 /run/opengent/secrets",
+				"chown 10001:10001 /run/opengent/secrets && chmod 0700 /run/opengent/secrets && " +
+				"chown 10001:10001 /run/opengent/t3-ephemeral && chmod 0700 /run/opengent/t3-ephemeral",
 		},
 		Resources: corev1.ResourceRequirements{
 			Limits:   corev1.ResourceList{corev1.ResourceCPU: initCPU, corev1.ResourceMemory: initMem},
@@ -406,11 +409,12 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 			{Name: "run", MountPath: "/run"},
 			{Name: "runtime-state", MountPath: "/var/lib/opengent-runtime"},
 			{Name: "secrets", MountPath: "/run/opengent/secrets"},
+			{Name: "t3-ephemeral", MountPath: "/run/opengent/t3-ephemeral"},
 		},
 	}
 	onRootMismatch := corev1.FSGroupChangeOnRootMismatch
 	volumes := append(dataVolumes,
-		memory("tmp", "1Gi"), memory("run", "64Mi"), memory("runtime-state", "16Mi"), memory("secrets", "4Mi"),
+		memory("tmp", "1Gi"), memory("run", "64Mi"), memory("runtime-state", "16Mi"), memory("secrets", "4Mi"), memory("t3-ephemeral", "16Mi"),
 	)
 	pod := corev1.PodSpec{
 		InitContainers:                []corev1.Container{prepInit},

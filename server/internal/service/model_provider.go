@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1085,6 +1088,27 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		}
 		withheld := withholdModelEnv(policy, secrets)
 		cfg.Secrets = secrets
+		if s.box != nil && s.box.Configured() {
+			t3Key, err := deriveInstanceT3SecretStoreKey(s.box, inst)
+			if err != nil {
+				return err
+			}
+			if err := s.audit.Record(ctx, q, audit.Entry{
+				TenantID:     inst.TenantID,
+				ActorType:    audit.ActorSystem,
+				ActorID:      "lifecycle",
+				Action:       "useInstanceSecretStoreKey",
+				ResourceType: "instance",
+				ResourceID:   inst.ID,
+				Params: map[string]any{
+					"operation":   "derive",
+					"key_version": t3SecretStoreActiveKeyVersion,
+				},
+			}); err != nil {
+				return err
+			}
+			cfg.T3SecretStoreKey = t3Key
+		}
 		if len(routes.RouteGroupIDs) > 0 {
 			entries := routes.entriesForProtocols(allowedGatewayProtocols)
 			if len(entries) > 0 {
@@ -1117,4 +1141,65 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		return runtimeagent.ConfigRequest{}, fmt.Errorf("instance %s config: %w", inst.ID, err)
 	}
 	return cfg, nil
+}
+
+const t3SecretStoreActiveKeyVersion = 1
+
+type t3SecretStorePreviousKey struct {
+	Version int    `json:"version"`
+	Key     string `json:"key"`
+}
+
+type t3SecretStoreKeyPayload struct {
+	Version      int                        `json:"version"`
+	InstanceID   string                     `json:"instanceId"`
+	Key          string                     `json:"key"`
+	PreviousKeys []t3SecretStorePreviousKey `json:"previousKeys,omitempty"`
+}
+
+func deriveVersionedT3SecretStoreKey(masterKey []byte, instanceID string, version int) ([]byte, error) {
+	info := fmt.Sprintf("opengent:t3-secret-store:v%d:%s", version, instanceID)
+	return hkdf.Key(sha256.New, masterKey, nil, info, 32)
+}
+
+func buildInstanceT3SecretStoreKeyPayload(masterKey []byte, instanceID string, activeVersion int) (string, error) {
+	if activeVersion < 1 {
+		return "", fmt.Errorf("invalid t3 secret store key version %d", activeVersion)
+	}
+	activeKey, err := deriveVersionedT3SecretStoreKey(masterKey, instanceID, activeVersion)
+	if err != nil {
+		return "", fmt.Errorf("derive t3 secret store key: %w", err)
+	}
+	var previous []t3SecretStorePreviousKey
+	for v := 1; v < activeVersion; v++ {
+		prevKey, err := deriveVersionedT3SecretStoreKey(masterKey, instanceID, v)
+		if err != nil {
+			return "", fmt.Errorf("derive previous t3 secret store key v%d: %w", v, err)
+		}
+		previous = append(previous, t3SecretStorePreviousKey{
+			Version: v,
+			Key:     base64.StdEncoding.EncodeToString(prevKey),
+		})
+	}
+	payload, err := json.Marshal(t3SecretStoreKeyPayload{
+		Version:      activeVersion,
+		InstanceID:   instanceID,
+		Key:          base64.StdEncoding.EncodeToString(activeKey),
+		PreviousKeys: previous,
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode t3 secret store key: %w", err)
+	}
+	return string(payload), nil
+}
+
+func deriveInstanceT3SecretStoreKey(box *secret.Box, inst sqlc.AgentInstance) (string, error) {
+	if box == nil || !box.Configured() {
+		return "", secret.ErrNotConfigured
+	}
+	rootKey, err := box.DeriveKey(fmt.Sprintf("t3-secret-store:%s:%s", inst.TenantID, inst.ID))
+	if err != nil {
+		return "", fmt.Errorf("derive instance t3 secret store root key: %w", err)
+	}
+	return buildInstanceT3SecretStoreKeyPayload(rootKey, inst.ID, t3SecretStoreActiveKeyVersion)
 }

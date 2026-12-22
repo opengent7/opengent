@@ -17,14 +17,15 @@ import (
 )
 
 type ProcSpec struct {
-	Path        string
-	Args        []string
-	Env         []string
-	UID         uint32
-	GID         uint32
-	Dir         string
-	DropLine    func(line string) bool
-	BeforeStart func(ctx context.Context) error
+	Path         string
+	Args         []string
+	Env          []string
+	UID          uint32
+	GID          uint32
+	Dir          string
+	DropLine     func(line string) bool
+	BeforeStart  func(ctx context.Context) error
+	AfterAttempt func()
 }
 
 type Signaler func(pgid int, sig syscall.Signal, uid, gid uint32) error
@@ -149,6 +150,18 @@ func (p *Proc) runOnce(gen int, spec ProcSpec) error {
 	return err
 }
 
+func (p *Proc) cleanupAttemptIfCurrent(gen int, spec ProcSpec) {
+	if spec.AfterAttempt == nil {
+		return
+	}
+	p.mu.Lock()
+	current := p.gen == gen
+	p.mu.Unlock()
+	if current {
+		spec.AfterAttempt()
+	}
+}
+
 func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -188,6 +201,7 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 		p.mu.Unlock()
 		close(done)
 		if err != nil {
+			p.cleanupAttemptIfCurrent(gen, spec)
 			return nil, fmt.Errorf("prepare %s: %w", p.name, err)
 		}
 		break
@@ -217,6 +231,7 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
 		p.mu.Unlock()
+		p.cleanupAttemptIfCurrent(gen, spec)
 		return nil, err
 	}
 	cmd.Stdout = stdoutW
@@ -225,6 +240,7 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 		p.mu.Unlock()
 		_ = stdoutW.Close()
 		_ = stdout.Close()
+		p.cleanupAttemptIfCurrent(gen, spec)
 		return nil, err
 	}
 	_ = stdoutW.Close()
@@ -259,6 +275,7 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 		p.cmd, p.running = nil, false
 	}
 	p.mu.Unlock()
+	p.cleanupAttemptIfCurrent(gen, spec)
 
 	drainGrace := p.outputDrainGrace
 	if drainGrace <= 0 {

@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,15 +49,42 @@ func (a *AgentExec) baseEnv() []string {
 	}
 }
 
+func parseTrustedEgressProxy(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Opaque != "" {
+		return ""
+	}
+	host, portStr, err := net.SplitHostPort(u.Host)
+	if err != nil || host == "" {
+		return ""
+	}
+	port, err := strconv.ParseUint(portStr, 10, 16)
+	if err != nil || port == 0 {
+		return ""
+	}
+	return "http://" + net.JoinHostPort(host, strconv.FormatUint(port, 10))
+}
+
 func (a *AgentExec) RuntimeSpec(env map[string]string) ProcSpec {
 	e := a.baseEnv()
 	for k, v := range env {
+		if k == EnvT3EgressProxy {
+			continue
+		}
 		e = append(e, k+"="+v)
 	}
 	for _, k := range []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"} {
 		if v := env[k]; v != "" {
 			e = append(e, strings.ToLower(k)+"="+v)
 		}
+	}
+	if proxy := parseTrustedEgressProxy(os.Getenv("OPENGENT_EGRESS_PROXY")); proxy != "" { //nolint:forbidigo // container-injected egress proxy set by provider spec, not server config
+		e = append(e, EnvT3EgressProxy+"="+proxy)
 	}
 	e = append(e, "T3CODE_SERVER_BROWSER_SANDBOX=0")
 	e = append(e, "T3CODE_OPENGENT_PLATFORM=1")
@@ -127,6 +156,15 @@ func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error 
 		return err
 	}
 	_, err = a.run(ctx, b, a.Self, "write-secrets")
+	return err
+}
+
+func (a *AgentExec) WriteT3EphemeralKey(ctx context.Context, key string) error {
+	var extraEnv []string
+	if mode := os.Getenv(EnvEphemeralTmpfsMode); mode != "" { //nolint:forbidigo // pod-injected tmpfs mode set by K8s provider spec, not server config
+		extraEnv = append(extraEnv, EnvEphemeralTmpfsMode+"="+mode)
+	}
+	_, err := a.runEnv(ctx, 60*time.Second, extraEnv, []byte(key), a.Self, "write-ephemeral-key")
 	return err
 }
 
@@ -592,7 +630,7 @@ func mergeAndWriteJSONFile(dst, cleanPath string, f File, mode os.FileMode) erro
 func mergeJSONBytes(existing []byte, existed bool, patch []byte) ([]byte, error) {
 	merged := map[string]json.RawMessage{}
 	if existed {
-		if err := json.Unmarshal(existing, &merged); err != nil {
+		if err := unmarshalLenientJSON(existing, &merged); err != nil {
 			return nil, fmt.Errorf("existing file is not a JSON object: %w", err)
 		}
 		if merged == nil {
@@ -618,6 +656,11 @@ func (a *AgentExec) PackVolumes(ctx context.Context, w io.Writer, format int) er
 
 func (a *AgentExec) UnpackVolumes(ctx context.Context, r io.Reader, format int) error {
 	return a.stream(ctx, "snapshot-unpack", format, r, nil)
+}
+
+func (a *AgentExec) SanitizeCrossInstanceSecrets(ctx context.Context) error {
+	_, err := a.run(ctx, nil, a.Self, "sanitize-cross-instance-secrets")
+	return err
 }
 
 func (a *AgentExec) stream(ctx context.Context, sub string, format int, stdin io.Reader, stdout io.Writer) error {
