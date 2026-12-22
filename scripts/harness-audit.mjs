@@ -2271,6 +2271,113 @@ export function computePreCloseoutSuites(changedFiles, { repoRoot = null, baseRe
   return suites;
 }
 
+const BOUNDARY_MATRIX_RULES = [
+  {
+    id: "parser-config-grammar",
+    requiredCases:
+      "quoting/escaping, backslash line continuations across all keys, %(prefix)/~user interpolation, empty directives, ASCII control chars (0x00-0x1F/0x7F), and malformed/trailing tokens",
+    matches: (f) =>
+      f === "t3code/apps/server/src/workspace/WorkspaceFolders.ts" ||
+      f === "t3code/apps/server/src/workspace/TaskFolders.ts" ||
+      f === "t3code/packages/shared/src/cloneUrl.ts" ||
+      f === "t3code/packages/shared/src/mcpUrlSafety.ts" ||
+      f === "t3code/packages/contracts/src/agentTools.ts" ||
+      f === "server/internal/gateway/cors_contract_test.go" ||
+      f === "server/internal/oginit/lenient_json.go" ||
+      f === "server/internal/registry/inspect.go" ||
+      f === "server/internal/registry/variant.go" ||
+      /(?:^|\/)[^/]*(?:parser|lexer|grammar)[^/]*\.(?:go|ts|tsx|mjs)$/i.test(f),
+  },
+  {
+    id: "path-symlink-cleanup-containment",
+    requiredCases:
+      "multi-hop/chained symlinks and Git metadata ([include]/[includeIf]/config.worktree/alternates), missing/HEAD-less/unborn targets, post-open FD/inode identity (O_CREAT|O_EXCL and hardlinks), fsGroup setgid stripping (chmod a-s), and decoupling cleanup stop-protection from repository discovery",
+    matches: (f) =>
+      f === "t3code/apps/server/src/opengent/filesystem.ts" ||
+      f === "t3code/apps/server/src/workspace/WorkspaceFileSystem.ts" ||
+      f === "t3code/apps/server/src/workspace/WorkspaceFolders.ts" ||
+      f === "t3code/apps/server/src/workspace/TaskFolders.ts" ||
+      f === "scripts/t3code-fast-check.sh" ||
+      f === "server/internal/provider/k8s/render.go" ||
+      (hasPathUnder(f, "server/internal/oginit") && /(?:^|\/)ephemeral[^/]*\.go$/.test(f)) ||
+      hasPathUnder(f, "server/internal/provider/docker") ||
+      hasPathUnder(f, "server/internal/provider/sandbox"),
+  },
+  {
+    id: "secret-scrubbing-and-destination-binding",
+    requiredCases:
+      "environment + project overrides, non-exclusive HTTP + stdio MCP fields (url/serverUrl/headers/env/oauth/args/execution-affecting env), ${VAR} env-ref preservation vs redacted-sentinel rejection, Smart-HTTP method/query/header allowlists, and cross-restart/degraded-tmpfs fail-closed state",
+    matches: (f) =>
+      f === "server/internal/oginit/cross_instance_secrets.go" ||
+      f === "t3code/apps/server/src/mcpServerSecrets.ts" ||
+      f === "t3code/apps/server/src/serverSettings.ts" ||
+      f === "t3code/packages/shared/src/serverSettings.ts" ||
+      f === "t3code/packages/contracts/src/settings.ts" ||
+      f === "t3code/apps/server/src/auth/ServerSecretStore.ts" ||
+      f === "t3code/packages/client-runtime/src/mcpServerForm.ts" ||
+      f === "t3code/apps/mobile/src/features/settings/mcpServerEditor.logic.ts" ||
+      f === "t3code/apps/mobile/src/features/settings/mcpServerSheet.logic.ts" ||
+      f === "t3code/apps/web/src/opengent/cloudSecretPatchGuard.ts" ||
+      f === "t3code/apps/web/src/opengent/syncLocalSettingsToCloud.ts" ||
+      f === "t3code/apps/desktop/src/opengent/syncLocalSecrets.ts" ||
+      f === "t3code/apps/server/src/sourceControl/ServerGitTransportProxy.ts" ||
+      hasPathUnder(f, "server/internal/secret") ||
+      hasPathUnder(f, "server/internal/egress"),
+  },
+  {
+    id: "trust-domain-draft-and-session-epoch",
+    requiredCases:
+      "(partitionId, authGen, environmentId) revocation epochs, delayed pre-logout/pre-switch async writes, special/URL-encoded storage key prefixes (queued-edit:/:question-), and stale catalog/connectionId bindings",
+    matches: (f) =>
+      f === "t3code/apps/web/src/opengent/trustDomain.ts" ||
+      f === "t3code/apps/web/src/opengent/draftPartitionStorage.ts" ||
+      f === "t3code/apps/web/src/lib/voiceRecordingStore.ts" ||
+      f === "t3code/apps/web/src/opengent/cloudStorageWrapper.ts" ||
+      f === "t3code/apps/web/src/opengent/useOpengentCloudRuntime.ts" ||
+      f === "t3code/apps/mobile-nitro/src/opengent/threadOutbox.ts" ||
+      f === "t3code/apps/server/src/auth/EnvironmentAuth.ts" ||
+      f === "t3code/apps/server/src/auth/PairingGrantStore.ts" ||
+      f === "t3code/apps/server/src/opengent/RuntimeAccessHttp.ts",
+  },
+];
+
+function isBoundaryTestOnlyPath(filePath) {
+  if (filePath === "server/internal/gateway/cors_contract_test.go") return false;
+  return (
+    filePath.endsWith("_test.go") ||
+    filePath.endsWith(".test.ts") ||
+    filePath.endsWith(".test.tsx") ||
+    filePath.endsWith(".spec.ts") ||
+    filePath.endsWith(".spec.tsx") ||
+    filePath.endsWith(".test.mjs")
+  );
+}
+
+export function computeBoundaryMatrixClasses(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return [];
+  const normalized = [
+    ...new Set(
+      changedFiles
+        .map((raw) => String(raw || "").replaceAll("\\", "/").replace(/^\.\//, "").trim())
+        .filter((f) => f.length > 0 && !isBoundaryTestOnlyPath(f)),
+    ),
+  ].sort();
+  if (normalized.length === 0) return [];
+
+  const matchedClasses = [];
+  for (const rule of BOUNDARY_MATRIX_RULES) {
+    const matchedFiles = normalized.filter((f) => rule.matches(f));
+    if (matchedFiles.length > 0) {
+      matchedClasses.push({
+        id: rule.id,
+        matchedFiles,
+        requiredCases: rule.requiredCases,
+      });
+    }
+  }
+  return matchedClasses;
+}
+
 export function computeReviewSequencingHint(changedFiles) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return null;
   const triggers = [];
@@ -2307,17 +2414,23 @@ export function computeReviewSequencingHint(changedFiles) {
   ) {
     triggers.push("workflow-harness");
   }
+  const boundaryMatrices = computeBoundaryMatrixClasses(changedFiles);
+  if (triggers.length === 0 && boundaryMatrices.length > 0) {
+    triggers.push("boundary-matrix");
+  }
   if (triggers.length === 0) return null;
 
   return {
     triggered: true,
     triggers,
+    maxAutonomousReviewRounds: 2,
     gateOrder: "inner-loop -> boundary-matrix-self-audit -> blind-review-convergence (<=2 rounds) -> heavy-closeout-once",
     guidance: [
       "Inner-loop & review-fix rounds: run fast diff-scoped checks only ('make harness-preflight BASE=origin/main', './scripts/t3code-fast-check.sh --fix [--browser]', targeted 'go test -race ./internal/<pkg>').",
       "Whole-class boundary matrix before review/re-review: enumerate all input/key shapes, trust-domain/lifecycle transitions, and nil/malformed cases in one table test instead of reactive single-counterexample patches.",
       "Gate 10m+ heavy closeout suites ('make test-race', full 'make lint && make test', monorepo 'pnpm run check', dual Web builds) strictly AFTER blind review returns approved—never launch them in parallel with an unapproved review turn.",
     ],
+    boundaryMatrices,
   };
 }
 
@@ -2901,6 +3014,15 @@ function printSuitesAndReviewSequencing(report) {
     console.log(`Review & closeout sequencing (${report.reviewSequencing.triggers.join(", ")} -> \`${report.reviewSequencing.gateOrder}\`):`);
     for (const item of report.reviewSequencing.guidance) {
       console.log(`- ${item}`);
+    }
+    if (Array.isArray(report.reviewSequencing.boundaryMatrices) && report.reviewSequencing.boundaryMatrices.length > 0) {
+      const maxRounds = report.reviewSequencing.maxAutonomousReviewRounds || 2;
+      console.log(
+        `- Boundary-matrix classes matched (table-test full class matrix BEFORE review; cap autonomous ping-pong at <= ${maxRounds} rounds):`,
+      );
+      for (const bm of report.reviewSequencing.boundaryMatrices) {
+        console.log(`  - \`${bm.id}\` (${bm.matchedFiles.join(", ")}): ${bm.requiredCases}`);
+      }
     }
     console.log("");
   }
