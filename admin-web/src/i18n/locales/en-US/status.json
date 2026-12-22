@@ -284,6 +284,20 @@
     "completed": "Completed",
     "cancelled": "Cancelled"
   },
+  "runtimeRolloutRollback": {
+    "rolling_back": "Rolling back",
+    "rolled_back": "Rolled back"
+  },
+  "runtimeRolloutRollbackCategory": {
+    "pending": "Pending rollback",
+    "rolling_back": "Rolling back",
+    "rolled_back": "Rolled back",
+    "failed": "Rollback failed",
+    "skipped_incompatible": "Skipped (incompatible V2 migration)",
+    "skipped_overridden": "Skipped (overridden)",
+    "skipped_not_applied": "Skipped (not applied)",
+    "waiting_active_op": "Waiting active operation"
+  },
   "capability": {
     "active": "Active",
     "disabled": "Disabled",

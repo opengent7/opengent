@@ -99,6 +99,12 @@ describe("PoolPage", () => {
     });
     expect(screen.getByText(i18n.t("platform:pool.gvisorCompatTitle"))).toBeVisible();
     expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toHaveTextContent(
+      /Docker.*K8s|Kubernetes.*模式 A|Mode A/i,
+    );
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toHaveTextContent(
+      /模式 B|Mode B/i,
+    );
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     expect(within(row).getByText("1 / 2 就绪")).toBeVisible();
     expect(within(row).getByText(i18n.t("machines:sandboxLevels.gvisor"))).toBeVisible();
@@ -162,6 +168,12 @@ describe("PoolPage", () => {
     });
     expect(screen.getByText(i18n.t("platform:pool.gvisorCompatTitle"))).toBeVisible();
     expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toBeVisible();
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toHaveTextContent(
+      /Docker.*K8s|Kubernetes.*模式 A|Mode A/i,
+    );
+    expect(screen.getByText(i18n.t("platform:pool.gvisorCompatDescription"))).toHaveTextContent(
+      /模式 B|Mode B/i,
+    );
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     await user.click(within(row).getByRole("button", { name: i18n.t("platform:pool.grants.add") }));
 

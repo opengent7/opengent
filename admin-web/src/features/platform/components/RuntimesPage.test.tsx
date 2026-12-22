@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { RuntimesPage } from "~/features/platform/components/RuntimesPage";
+import { parseOfflineManifest, RuntimesPage } from "~/features/platform/components/RuntimesPage";
 import { missingTrustedIssuer } from "~/features/platform/runtimeFeatures";
 import { i18n } from "~/i18n";
 
@@ -35,8 +35,37 @@ const RUNTIME: Runtime = {
 const label = (key: "trusted_issuer" | "mcp_assertion" | "acp_qwen_code" | "ide_code_server") =>
   i18n.t(`platform:runtimes.features.items.${key}.label`);
 
-function setup(items: Runtime[] = [RUNTIME]) {
+function setup(
+  items: Runtime[] = [RUNTIME],
+  desktopPolicies: components["schemas"]["DesktopChannelPolicy"][] = [
+    {
+      channel: "stable",
+      recommended_version: "1.2.0",
+      minimum_version: "1.0.0",
+      update_url: "/downloads/desktop/stable/",
+    },
+    {
+      channel: "beta",
+      recommended_version: "",
+      minimum_version: "",
+      update_url: "/downloads/desktop/beta/",
+    },
+  ],
+) {
   vi.spyOn(api.runtimes, "list").mockResolvedValue({ items });
+  vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: desktopPolicies });
+  vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
+    organization: "OpenGent",
+    support_url: "",
+    max_runtime_mode_ceiling: "full-access",
+    allowed_clients: ["desktop", "local-browser", "remote"],
+    allow_webhook_tasks: false,
+    allow_preview_tunnel: true,
+    allow_worktree_layout_commands: true,
+    allow_linked_environments: false,
+    managed_settings: {},
+    allowed_setting_keys: ["defaultRuntimeMode"],
+  });
   vi.spyOn(api.platform, "getRuntimeRegistrationSettings").mockResolvedValue({
     auto_verify_on_register: true,
     auto_promote: "manual",
@@ -101,6 +130,95 @@ describe("RuntimesPage compatibility & metadata", () => {
     expect(screen.getByText(i18n.t("platform:runtimes.sources.manual"))).toBeVisible();
     expect(screen.getByText("codex >=0.150.0")).toBeVisible();
     expect(screen.getByText(i18n.t("platform:runtimes.anyAgent"))).toBeVisible();
+  });
+
+  it("shows controlled_access_v2, t3_v2_migrations count, settings_defaults_digest, and desktop policy alignment warning", async () => {
+    setup(
+      [
+        {
+          ...RUNTIME,
+          min_client_version: "1.5.0",
+          controlled_access_v2: true,
+          t3_v2_migrations: [1, 2, 3, 4],
+          settings_defaults_digest: "sha256:abcdef1234567890",
+        },
+      ],
+      [
+        {
+          channel: "stable",
+          recommended_version: "1.4.0",
+          minimum_version: "1.0.0",
+          update_url: "/downloads/desktop/stable/",
+        },
+      ],
+    );
+    expect(await screen.findByText(i18n.t("platform:runtimes.controlledAccessV2"))).toBeVisible();
+    expect(
+      screen.getByText(i18n.t("platform:runtimes.v2MigrationsCount", { count: 4 })),
+    ).toBeVisible();
+    expect(
+      screen.getByText(i18n.t("platform:runtimes.settingsDigest", { digest: "sha256:abcde" })),
+    ).toBeVisible();
+    const warning = await screen.findByTestId("runtime-desktop-policy-warning");
+    expect(warning).toBeVisible();
+    expect(warning).toHaveTextContent("1.5.0");
+    expect(warning).toHaveTextContent("1.0.0");
+  });
+
+  it("returns structured validation hints for offline RuntimeManifest inputs", () => {
+    const syntaxErr = parseOfflineManifest("{bad");
+    expect(syntaxErr.ok).toBe(false);
+    if (!syntaxErr.ok) expect(syntaxErr.issues[0]?.code).toBe("syntax");
+
+    const arrayErr = parseOfflineManifest("[]");
+    expect(arrayErr.ok).toBe(false);
+    if (!arrayErr.ok) expect(arrayErr.issues).toEqual([{ code: "notObject" }]);
+
+    const fieldsErr = parseOfflineManifest(
+      JSON.stringify({
+        schema: 2,
+        version: "latest",
+        t3_version: "",
+        features: "not-array",
+        t3_v2_migrations: [0, -1],
+        controlled_access_v2: "yes",
+      }),
+    );
+    expect(fieldsErr.ok).toBe(false);
+    if (!fieldsErr.ok) {
+      expect(fieldsErr.issues.map((i) => i.code)).toEqual([
+        "schema",
+        "version",
+        "t3_version",
+        "features",
+        "t3_v2_migrations",
+        "controlled_access_v2",
+      ]);
+    }
+
+    const valid = parseOfflineManifest(
+      JSON.stringify({
+        schema: 1,
+        version: "0.6.0",
+        t3_version: "0.2.0",
+        features: ["trusted_issuer"],
+        settings_defaults_digest: "deadbeef1234",
+        t3_v2_migrations: [1, 2, 3],
+        controlled_access_v2: true,
+      }),
+    );
+    expect(valid).toEqual({
+      ok: true,
+      value: {
+        schema: 1,
+        version: "0.6.0",
+        t3_version: "0.2.0",
+        features: ["trusted_issuer"],
+        settings_defaults_digest: "deadbeef1234",
+        t3_v2_migrations: [1, 2, 3],
+        controlled_access_v2: true,
+      },
+    });
   });
 });
 
@@ -351,6 +469,19 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
 
   it("switches between versions, rollouts, and policy tabs and renders the active section", async () => {
     vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [RUNTIME] });
+    vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({ items: [] });
+    vi.spyOn(api.platform, "getT3Policy").mockResolvedValue({
+      organization: "OpenGent",
+      support_url: "",
+      max_runtime_mode_ceiling: "full-access",
+      allowed_clients: ["desktop", "local-browser", "remote"],
+      allow_webhook_tasks: false,
+      allow_preview_tunnel: true,
+      allow_worktree_layout_commands: true,
+      allow_linked_environments: false,
+      managed_settings: {},
+      allowed_setting_keys: ["defaultRuntimeMode"],
+    });
     vi.spyOn(api.platform, "getRuntimeRegistrationSettings").mockResolvedValue({
       auto_verify_on_register: true,
       auto_promote: "manual",
@@ -395,6 +526,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
         <RuntimesPage tab="policy" onTabChange={onTabChange} />
       </QueryClientProvider>,
     );
+    expect(await screen.findByTestId("platform-t3-policy-card")).toBeVisible();
     expect(await screen.findByText(i18n.t("platform:verification.settingsTitle"))).toBeVisible();
   });
 });

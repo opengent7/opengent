@@ -22,7 +22,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
-import { Alert, AlertDescription } from "~/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
@@ -55,13 +55,16 @@ import { Input } from "~/components/ui/input";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
+import { desktopReleasePolicyQuery } from "~/features/desktop-releases/api";
 import { platformKeys, runtimesQuery, systemSettingsQuery } from "~/features/platform/api";
+import { PlatformT3PolicyCard } from "~/features/platform/components/PlatformT3PolicyCard";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { RuntimeCliOverridesSection } from "~/features/platform/components/RuntimeCliOverridesSection";
 import { RuntimeRegistrationSettingsCard } from "~/features/platform/components/RuntimeRegistrationSettingsCard";
 import { RuntimeRolloutsSection } from "~/features/platform/components/RuntimeRolloutsSection";
 import { RuntimeVerificationSettingsCard } from "~/features/platform/components/RuntimeVerificationSettingsCard";
 import { RuntimeVerificationsDialog } from "~/features/platform/components/RuntimeVerificationsDialog";
+import { findDesktopPolicyMismatches } from "~/features/platform/desktopPolicyAlignment";
 import {
   missingTrustedIssuer,
   RUNTIME_FEATURES,
@@ -84,56 +87,152 @@ function isValidRuntimeVersion(raw: string): boolean {
   return VERSION_RE.test(v) && v.toLowerCase() !== "latest";
 }
 
-function parseOfflineManifest(raw: string): { ok: true; value?: RuntimeManifest } | { ok: false } {
+export type ManifestValidationIssue =
+  | { code: "syntax"; detail: string }
+  | {
+      code:
+        | "notObject"
+        | "schema"
+        | "version"
+        | "t3_version"
+        | "features"
+        | "runtime_agent_version"
+        | "min_client_version"
+        | "variant"
+        | "cli_order"
+        | "clis"
+        | "settings_defaults_digest"
+        | "t3_v2_migrations"
+        | "controlled_access_v2";
+    };
+
+export type ParseOfflineManifestResult =
+  | { ok: true; value?: RuntimeManifest }
+  | { ok: false; issues: ManifestValidationIssue[] };
+
+export function parseOfflineManifest(raw: string): ParseOfflineManifestResult {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true };
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false };
-    const obj = parsed as Record<string, unknown>;
-    if (
-      obj.schema !== 1 ||
-      typeof obj.version !== "string" ||
-      !isValidRuntimeVersion(obj.version) ||
-      typeof obj.t3_version !== "string" ||
-      !VERSION_RE.test(obj.t3_version.trim()) ||
-      !Array.isArray(obj.features) ||
-      !obj.features.every((f): f is RuntimeFeature => typeof f === "string")
-    ) {
-      return { ok: false };
-    }
-    if (
-      obj.min_client_version !== undefined &&
-      (typeof obj.min_client_version !== "string" ||
-        (obj.min_client_version.trim() !== "" && !VERSION_RE.test(obj.min_client_version.trim())))
-    ) {
-      return { ok: false };
-    }
-    if (obj.clis !== undefined) {
-      if (
-        !obj.clis ||
-        typeof obj.clis !== "object" ||
-        Array.isArray(obj.clis) ||
-        !Object.values(obj.clis).every((v) => typeof v === "string")
-      ) {
-        return { ok: false };
-      }
-    }
+    parsed = JSON.parse(trimmed);
+  } catch (err) {
     return {
-      ok: true,
-      value: {
-        schema: 1,
-        version: obj.version.trim(),
-        t3_version: obj.t3_version.trim(),
-        min_client_version:
-          typeof obj.min_client_version === "string" ? obj.min_client_version.trim() : undefined,
-        features: obj.features,
-        clis: obj.clis as Record<string, string> | undefined,
-      },
+      ok: false,
+      issues: [{ code: "syntax", detail: err instanceof Error ? err.message : String(err) }],
     };
-  } catch {
-    return { ok: false };
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { ok: false, issues: [{ code: "notObject" }] };
+  }
+  const obj = parsed as Record<string, unknown>;
+  const issues: ManifestValidationIssue[] = [];
+
+  if (obj.schema !== 1) issues.push({ code: "schema" });
+  if (typeof obj.version !== "string" || !isValidRuntimeVersion(obj.version)) {
+    issues.push({ code: "version" });
+  }
+  if (typeof obj.t3_version !== "string" || !VERSION_RE.test(obj.t3_version.trim())) {
+    issues.push({ code: "t3_version" });
+  }
+  if (
+    !Array.isArray(obj.features) ||
+    !obj.features.every((f): f is RuntimeFeature => typeof f === "string")
+  ) {
+    issues.push({ code: "features" });
+  }
+  if (
+    obj.runtime_agent_version !== undefined &&
+    (typeof obj.runtime_agent_version !== "string" ||
+      (obj.runtime_agent_version.trim() !== "" &&
+        !VERSION_RE.test(obj.runtime_agent_version.trim())))
+  ) {
+    issues.push({ code: "runtime_agent_version" });
+  }
+  if (
+    obj.min_client_version !== undefined &&
+    (typeof obj.min_client_version !== "string" ||
+      (obj.min_client_version.trim() !== "" && !VERSION_RE.test(obj.min_client_version.trim())))
+  ) {
+    issues.push({ code: "min_client_version" });
+  }
+  if (obj.variant !== undefined && typeof obj.variant !== "string") {
+    issues.push({ code: "variant" });
+  }
+  if (
+    obj.cli_order !== undefined &&
+    (!Array.isArray(obj.cli_order) ||
+      !obj.cli_order.every(
+        (item): item is string => typeof item === "string" && item.trim() !== "",
+      ))
+  ) {
+    issues.push({ code: "cli_order" });
+  }
+  if (obj.clis !== undefined) {
+    if (
+      !obj.clis ||
+      typeof obj.clis !== "object" ||
+      Array.isArray(obj.clis) ||
+      !Object.values(obj.clis).every((v) => typeof v === "string")
+    ) {
+      issues.push({ code: "clis" });
+    }
+  }
+  if (
+    obj.settings_defaults_digest !== undefined &&
+    typeof obj.settings_defaults_digest !== "string"
+  ) {
+    issues.push({ code: "settings_defaults_digest" });
+  }
+  if (
+    obj.t3_v2_migrations !== undefined &&
+    (!Array.isArray(obj.t3_v2_migrations) ||
+      !obj.t3_v2_migrations.every(
+        (n): n is number => typeof n === "number" && Number.isInteger(n) && n > 0,
+      ))
+  ) {
+    issues.push({ code: "t3_v2_migrations" });
+  }
+  if (obj.controlled_access_v2 !== undefined && typeof obj.controlled_access_v2 !== "boolean") {
+    issues.push({ code: "controlled_access_v2" });
+  }
+
+  if (issues.length > 0) return { ok: false, issues };
+
+  const manifest: RuntimeManifest = {
+    schema: 1,
+    version: (obj.version as string).trim(),
+    t3_version: (obj.t3_version as string).trim(),
+    features: obj.features as RuntimeFeature[],
+  };
+  if (typeof obj.runtime_agent_version === "string" && obj.runtime_agent_version.trim() !== "") {
+    manifest.runtime_agent_version = obj.runtime_agent_version.trim();
+  }
+  if (typeof obj.min_client_version === "string") {
+    manifest.min_client_version = obj.min_client_version.trim();
+  }
+  if (typeof obj.variant === "string" && obj.variant.trim() !== "") {
+    manifest.variant = obj.variant.trim();
+  }
+  if (Array.isArray(obj.cli_order)) {
+    manifest.cli_order = obj.cli_order as string[];
+  }
+  if (obj.clis !== undefined) {
+    manifest.clis = obj.clis as Record<string, string>;
+  }
+  if (
+    typeof obj.settings_defaults_digest === "string" &&
+    obj.settings_defaults_digest.trim() !== ""
+  ) {
+    manifest.settings_defaults_digest = obj.settings_defaults_digest.trim();
+  }
+  if (Array.isArray(obj.t3_v2_migrations)) {
+    manifest.t3_v2_migrations = obj.t3_v2_migrations as number[];
+  }
+  if (typeof obj.controlled_access_v2 === "boolean") {
+    manifest.controlled_access_v2 = obj.controlled_access_v2;
+  }
+  return { ok: true, value: manifest };
 }
 
 type RuntimesPageProps = {
@@ -151,6 +250,11 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
     onTabChange?.(next);
   };
   const query = useQuery(runtimesQuery());
+  const desktopPolicies = useQuery(desktopReleasePolicyQuery());
+  const desktopMismatches = findDesktopPolicyMismatches(
+    query.data?.items,
+    desktopPolicies.data?.items,
+  );
   const [statusFilter, setStatusFilter] = useState<Runtime["status"] | undefined>();
   const [adding, setAdding] = useState(false);
   const [blocking, setBlocking] = useState<Runtime | null>(null);
@@ -248,7 +352,35 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
       id: "t3",
       header: "T3",
       meta: { label: "T3" },
-      cell: ({ row }) => <span className="font-mono">{row.original.t3_version}</span>,
+      cell: ({ row }) => {
+        const rt = row.original;
+        const digest = rt.settings_defaults_digest?.trim();
+        const shortDigest = digest && digest.length > 12 ? digest.slice(0, 12) : digest;
+        return (
+          <div className="flex flex-col gap-1">
+            <span className="font-mono">{rt.t3_version}</span>
+            <div className="flex flex-wrap items-center gap-1">
+              {rt.controlled_access_v2 === true ? (
+                <Badge variant="secondary">{t("platform:runtimes.controlledAccessV2")}</Badge>
+              ) : rt.controlled_access_v2 === false ? (
+                <Badge variant="outline">{t("platform:runtimes.controlledAccessLegacy")}</Badge>
+              ) : null}
+              {rt.t3_v2_migrations !== undefined ? (
+                <Badge variant="outline" className="font-mono tabular-nums">
+                  {t("platform:runtimes.v2MigrationsCount", {
+                    count: rt.t3_v2_migrations.length,
+                  })}
+                </Badge>
+              ) : null}
+            </div>
+            {shortDigest ? (
+              <span className="font-mono text-xs text-muted-foreground" title={digest}>
+                {t("platform:runtimes.settingsDigest", { digest: shortDigest })}
+              </span>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "installedClis",
@@ -427,7 +559,28 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="versions" className="pt-4">
+        <TabsContent value="versions" className="flex flex-col gap-4 pt-4">
+          {desktopMismatches.length > 0 ? (
+            <Alert data-testid="runtime-desktop-policy-warning">
+              <TriangleAlertIcon />
+              <AlertTitle>{t("platform:runtimes.desktopPolicyWarning.title")}</AlertTitle>
+              <AlertDescription className="flex flex-col gap-1.5">
+                <p>{t("platform:runtimes.desktopPolicyWarning.description")}</p>
+                <ul className="list-disc pl-4 text-xs">
+                  {desktopMismatches.map((m) => (
+                    <li key={`${m.runtimeVersion}:${m.channel}:${m.reason}`}>
+                      {t(`platform:runtimes.desktopPolicyWarning.${m.reason}`, {
+                        runtime: m.runtimeVersion,
+                        required: m.requiredClient,
+                        channel: t(`platform:desktop.channels.${m.channel}`),
+                        actual: m.actual ?? "",
+                      })}
+                    </li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          ) : null}
           <DataTable
             columns={columns}
             data={
@@ -499,6 +652,7 @@ export function RuntimesPage({ tab, onTabChange }: RuntimesPageProps = {}) {
           <RuntimeCliOverridesSection readOnly />
         </TabsContent>
         <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
+          <PlatformT3PolicyCard />
           <RuntimeRegistrationSettingsCard />
           <RuntimeVerificationSection />
         </TabsContent>
@@ -755,7 +909,20 @@ function AddRuntimeDialog({ onClose }: AddRuntimeDialogProps) {
                   />
                   <FieldDescription>{t("platform:runtimes.manifestJsonHelp")}</FieldDescription>
                   {!activeManifest.ok ? (
-                    <FieldError>{t("platform:runtimes.manifestJsonInvalid")}</FieldError>
+                    <div className="flex flex-col gap-1" data-testid="manifest-validation-hints">
+                      <FieldError>{t("platform:runtimes.manifestJsonInvalid")}</FieldError>
+                      <ul className="list-disc pl-4 text-xs text-destructive">
+                        {activeManifest.issues.map((issue) => (
+                          <li key={issue.code}>
+                            {issue.code === "syntax"
+                              ? t("platform:runtimes.manifestErrors.syntax", {
+                                  detail: issue.detail,
+                                })
+                              : t(`platform:runtimes.manifestErrors.${issue.code}`)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ) : null}
                 </Field>
                 <Field orientation="horizontal">

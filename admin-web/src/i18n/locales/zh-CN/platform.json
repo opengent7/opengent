@@ -537,6 +537,33 @@
     "manifestJson": "离线 runtime.json 清单（可选）",
     "manifestJsonHelp": "控制面无法访问镜像仓库时，可粘贴镜像内 /opt/opengent/runtime.json 的内容（schema=1）。",
     "manifestJsonInvalid": "请输入合法的 runtime.json（需包含 schema: 1、version、t3_version 与 features 数组）",
+    "manifestErrors": {
+      "syntax": "JSON 语法错误：{detail}",
+      "notObject": "顶层值必须是 JSON 对象。",
+      "schema": "字段 schema 必须为整数 1。",
+      "version": "字段 version 必须是合法版本号（不能为 latest）。",
+      "t3_version": "字段 t3_version 必须是合法版本号。",
+      "features": "字段 features 必须是字符串数组。",
+      "runtime_agent_version": "可选字段 runtime_agent_version 必须是合法版本号。",
+      "min_client_version": "可选字段 min_client_version 必须为空或合法版本号。",
+      "variant": "可选字段 variant 必须是字符串。",
+      "cli_order": "可选字段 cli_order 必须是非空字符串数组。",
+      "clis": "可选字段 clis 必须是键值均为字符串的对象。",
+      "settings_defaults_digest": "可选字段 settings_defaults_digest 必须是字符串。",
+      "t3_v2_migrations": "可选字段 t3_v2_migrations 必须是正整数数组。",
+      "controlled_access_v2": "可选字段 controlled_access_v2 必须是布尔值。"
+    },
+    "controlledAccessV2": "受控访问 v2",
+    "controlledAccessLegacy": "旧版受控访问",
+    "v2MigrationsCount": "{count} 项 V2 迁移",
+    "settingsDigest": "默认配置摘要 {digest}",
+    "desktopPolicyWarning": {
+      "title": "Runtime 最低客户端版本高于桌面端更新策略",
+      "description": "当前已发布或默认 Runtime 版本要求的最低客户端版本高于桌面端通道策略。请同步更新桌面端策略，以便旧版客户端及时收到升级提示。",
+      "minimumBelow": "Runtime {runtime} 要求客户端不低于 {required}，但 {channel} 最低版本为 {actual}。",
+      "recommendedBelow": "Runtime {runtime} 要求客户端不低于 {required}，但 {channel} 推荐版本为 {actual}。",
+      "minimumUnset": "Runtime {runtime} 要求客户端不低于 {required}，但 {channel} 尚未配置最低版本。"
+    },
     "skipAutoVerify": "本次跳过自动验证",
     "skipAutoVerifyHelp": "默认按平台「自动登记与晋升策略」执行；勾选后本次仅登记，不自动发起验证。",
     "switchToManual": "兼容旧镜像（无 OCI Labels）：改用手工登记",
@@ -686,6 +713,14 @@
     "cancelHelp": "停止继续调度；平台默认版本、已登记的待升级版本和已开始的操作会保留。",
     "promote": "扩大灰度",
     "promoteHelp": "只能增加灰度比例，最大 100%。",
+    "rollback": "回滚发布计划",
+    "rollbackTitle": "回滚 {version} 发布计划",
+    "rollbackDescription": "暂停当前发布计划，并按各实例进入本灰度前记录的版本或自定义镜像构建逐实例回滚。存在不兼容 T3 V2 SQLite 迁移或已被外部覆盖的实例会自动安全跳过。",
+    "rollbackReason": "回滚原因（可选）",
+    "rollbackStarted": "已对 {version} 发起回滚",
+    "rolledBackAt": "回滚于 {date}",
+    "rollbackSummary": "回滚分类明细",
+    "rollbackSummaryItem": "{label}：{count}",
     "empty": "暂无发布计划"
   },
   "signupRequests": {
@@ -720,6 +755,7 @@
     "verify": "验证",
     "reports": "验证报告",
     "reportsTitle": "{version} 验证报告",
+    "autoRefreshing": "验证进行中，页面自动刷新",
     "reportsHelp": "最新报告优先。验证只覆盖运行环境自检；报告完成不代表临时实例数据已清理。",
     "report": "报告",
     "finished": "，完成于 {date}",
@@ -757,13 +793,13 @@
   },
   "pool": {
     "connect": "接入资源池机器",
-    "gvisorCompatTitle": "平台资源池强制使用 gVisor（L2+）沙箱",
-    "gvisorCompatDescription": "仅支持已验证兼容 gVisor 的网关 / ACP 智能体（Claude Code、Codex、OpenCode、Pi、ACP）；不兼容的账号型或桌面守护类智能体（Antigravity、Cursor、Kiro、FX、Muse）会在资源池实例上自动禁用。如需使用这些智能体，请引导租户接入自有机器；SSH 与仅支持 L1 的节点不得加入资源池。",
+    "gvisorCompatTitle": "平台资源池仅支持 Docker（Agent）与 K8s 模式 A（最低 gVisor L2+）",
+    "gvisorCompatDescription": "跨租户平台资源池（platform-pool）仅支持接入 Docker（Agent）与 Kubernetes / K3s 模式 A（Agent/Operator）且最低隔离级别为 gVisor（L2+）的机器。Kubernetes 模式 B（API 直连）、SSH、仅支持 L1 的节点与云沙箱平台均不得加入平台资源池；如需使用上述目标或不兼容 gVisor 的智能体（Antigravity、Cursor、Kiro、FX、Muse），请引导租户接入租户自有目标。",
     "machines": {
       "title": "资源池机器",
-      "description": "在保留系统租户 platform-pool 中接入的机器，只支持 Docker 与 Kubernetes / K3s。",
+      "description": "在保留系统租户 platform-pool 中接入的机器，仅支持 Docker（Agent）与 Kubernetes / K3s 模式 A（最低 gVisor），不支持 K8s 模式 B、SSH 与云沙箱平台。",
       "empty": "还没有资源池机器",
-      "emptyDescription": "接入一台 Docker 主机或 K8s 集群，再分配给租户或套餐。",
+      "emptyDescription": "接入一台 Docker（Agent）主机或开启 gVisor 的 K8s 模式 A 集群，再分配给租户或套餐。",
       "emptyAction": "接入首台资源池机器",
       "deleteDescription": "删除资源池机器 {name} 将不可恢复，并会同时撤销该机器关联的全部租户与套餐分配。请输入机器名称确认。"
     },
@@ -958,5 +994,57 @@
     "egressDomains": "官方预设出站域名（HTTPS 443）：{domains}",
     "noEgressDomains": "无内置出站域名预设",
     "saved": "平台个人订阅登录策略已保存"
+  },
+  "t3Policy": {
+    "title": "平台 T3 Policy 基线",
+    "description": "配置全平台 T3 ManagedPolicy 基线与安全上限。收紧上限后所有租户的生效策略会即时收敛，受影响的运行中实例将标记为需要重启以应用新策略。",
+    "organization": "组织展示名",
+    "organizationHelp": "全平台 T3 Code 中展示的默认 ManagedPolicy.organization 名称。",
+    "supportUrl": "支持链接",
+    "supportUrlPlaceholder": "https://support.example.com",
+    "supportUrlHelp": "可选的 ManagedPolicy.supportUrl 链接，留空表示不配置。",
+    "supportUrlInvalid": "请输入合法的 http:// 或 https:// 链接，或留空。",
+    "maxRuntimeModeCeiling": "最高运行权限上限",
+    "maxRuntimeModeCeilingHelp": "全平台租户可允许的最高 T3 运行权限级别。",
+    "runtimeModes": {
+      "approval-required": "需要审批（approval-required）",
+      "auto-accept-edits": "自动接受编辑（auto-accept-edits）",
+      "auto": "自动执行（auto）",
+      "full-access": "完全访问（full-access）"
+    },
+    "allowedClients": "允许连接的客户端类型",
+    "allowedClientsHelp": "全平台允许连接到 T3 实例的客户端形态。",
+    "allowedClientsInvalid": "至少选择一种允许的客户端类型。",
+    "clients": {
+      "desktop": "桌面端",
+      "local-browser": "本地浏览器",
+      "remote": "远程 Web"
+    },
+    "features": {
+      "title": "功能上限开关",
+      "allowWebhookTasks": "允许 Webhook 任务",
+      "allowWebhookTasksHelp": "允许租户开启由 Webhook 触发的 T3 任务。",
+      "allowPreviewTunnel": "允许端口预览隧道",
+      "allowPreviewTunnelHelp": "允许租户对外暴露实例端口预览。",
+      "allowWorktreeLayoutCommands": "允许 Worktree 布局命令",
+      "allowWorktreeLayoutCommandsHelp": "允许执行 T3 Worktree 初始化与布局命令。",
+      "allowLinkedEnvironments": "允许关联环境（linkedEnvironments）",
+      "allowLinkedEnvironmentsHelp": "允许跨实例启用 T3 ManagedPolicy limits.linkedEnvironments。"
+    },
+    "managedSettings": {
+      "title": "受管 ServerSettings 配置",
+      "description": "基于白名单配置 T3 ServerSettings 键的默认值或强制锁定项。",
+      "addKey": "添加配置键",
+      "selectKey": "选择白名单键",
+      "empty": "尚未配置受管 ServerSettings。",
+      "noAllowedKeys": "当前没有可用的白名单 ServerSettings 键。",
+      "valueLabel": "JSON 值",
+      "valuePlaceholder": "例如 \"auto\"、false、120",
+      "valueInvalid": "请输入合法 JSON（例如 \"auto\"、true 或 120）。",
+      "locked": "强制锁定",
+      "defaultOnly": "仅默认值",
+      "remove": "移除"
+    },
+    "saved": "平台 T3 Policy 基线已保存"
   }
 }

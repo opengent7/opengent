@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -13,7 +13,7 @@ import { renderWithQueryClient } from "~/test/render";
 
 afterEach(() => vi.restoreAllMocks());
 
-it("offers every registered driver by default and saves the hidden ones", async () => {
+it("dynamically renders every registered driver from the API including custom drivers and saves hidden ones", async () => {
   const update = vi.spyOn(api.platform, "updateSandboxDriverSettings").mockResolvedValue({
     hidden_drivers: ["daytona"],
   } as components["schemas"]["SandboxDriverSettings"]);
@@ -22,7 +22,7 @@ it("offers every registered driver by default and saves the hidden ones", async 
     <SandboxDriverSettingsForm
       settings={{
         hidden_drivers: [],
-        registered_drivers: ["cubesandbox", "daytona", "e2b", "space", "unknown"],
+        registered_drivers: ["cubesandbox", "daytona", "e2b", "space", "custom-sandbox"],
       }}
     />,
   );
@@ -37,12 +37,9 @@ it("offers every registered driver by default and saves the hidden ones", async 
   expect(
     screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.space") }),
   ).toBeChecked();
-  expect(screen.getAllByRole("switch")).toHaveLength(4);
-  const daytonaField = daytona.closest('[data-slot="field"]') as HTMLElement;
-  await user.click(
-    within(daytonaField).getByRole("button", { name: i18n.t("common:actions.helpTip") }),
-  );
-  expect(await screen.findByText(i18n.t("platform:sandboxDrivers.unverifiedHelp"))).toBeVisible();
+  expect(screen.getByRole("switch", { name: "custom-sandbox" })).toBeChecked();
+  expect(screen.getAllByRole("switch")).toHaveLength(5);
+
   expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
   await user.click(daytona);
   await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
@@ -51,28 +48,20 @@ it("offers every registered driver by default and saves the hidden ones", async 
   );
 });
 
-it("collapses experimental drivers by default when they are all hidden", async () => {
-  const user = userEvent.setup();
+it("shows empty notice when no sandbox drivers are registered", () => {
   renderWithQueryClient(
     <SandboxDriverSettingsForm
       settings={{
-        hidden_drivers: ["daytona", "vercel"],
-        registered_drivers: ["e2b", "daytona", "vercel"],
+        hidden_drivers: [],
+        registered_drivers: [],
       }}
     />,
   );
-  expect(
-    screen.getByRole("switch", { name: i18n.t("machines:sandbox.drivers.e2b") }),
-  ).toBeVisible();
-  expect(screen.queryByRole("switch", { name: "Daytona" })).toBeNull();
-  await user.click(
-    screen.getByRole("button", { name: i18n.t("platform:sandboxDrivers.experimentalTitle") }),
-  );
-  expect(screen.getByRole("switch", { name: "Daytona" })).not.toBeChecked();
-  expect(screen.getByRole("switch", { name: "Vercel Sandbox" })).not.toBeChecked();
+  expect(screen.getByText(i18n.t("platform:sandboxDrivers.empty"))).toBeVisible();
+  expect(screen.queryAllByRole("switch")).toHaveLength(0);
 });
 
-it("keeps experimental drivers expanded after saving when disabling the last one", async () => {
+it("loads registered drivers from API and persists toggled switches", async () => {
   let currentHidden: components["schemas"]["SandboxDriverSettings"]["hidden_drivers"] = [];
   vi.spyOn(api.platform, "getSandboxDriverSettings").mockImplementation(async () => ({
     hidden_drivers: currentHidden,

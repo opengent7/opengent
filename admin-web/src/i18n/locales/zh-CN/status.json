@@ -284,6 +284,20 @@
     "completed": "已完成",
     "cancelled": "已取消"
   },
+  "runtimeRolloutRollback": {
+    "rolling_back": "回滚中",
+    "rolled_back": "已回滚"
+  },
+  "runtimeRolloutRollbackCategory": {
+    "pending": "待回滚",
+    "rolling_back": "回滚中",
+    "rolled_back": "已回滚",
+    "failed": "回滚失败",
+    "skipped_incompatible": "跳过（V2 迁移不兼容）",
+    "skipped_overridden": "跳过（已被覆盖）",
+    "skipped_not_applied": "跳过（尚未应用）",
+    "waiting_active_op": "等待在途操作"
+  },
   "capability": {
     "active": "启用",
     "disabled": "已停用",

@@ -1,21 +1,28 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PackageIcon } from "~/components/icons";
+import { PackageIcon, RotateCcwIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { rolloutsQuery, useRolloutMutations } from "~/features/platform/api";
+import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+import { statusStyle, type Tone } from "~/lib/status";
+import { cn } from "~/lib/utils";
 
 type Rollout = components["schemas"]["RuntimeRollout"];
+type RollbackSummary = components["schemas"]["RuntimeRolloutRollbackSummary"];
+type RollbackCategoryKey = keyof RollbackSummary;
 type RuntimeRolloutsSectionProps = { versions: components["schemas"]["RuntimeVersion"][] };
+
 const counts = [
   "pending",
   "waiting_image",
@@ -25,21 +32,51 @@ const counts = [
   "remaining_eligible",
 ] as const;
 
+const ROLLBACK_SUMMARY_KEYS: readonly RollbackCategoryKey[] = [
+  "pending",
+  "rolling_back",
+  "rolled_back",
+  "failed",
+  "skipped_incompatible",
+  "skipped_overridden",
+  "skipped_not_applied",
+  "waiting_active_op",
+];
+
+const TONE_CLASS: Record<Tone, string> = {
+  success: "bg-success/10 text-success-foreground",
+  warning: "bg-warning/10 text-warning-foreground",
+  error: "bg-error/10 text-error-foreground",
+  info: "bg-info/10 text-info-foreground",
+  neutral: "bg-muted text-muted-foreground",
+  progress: "bg-info/10 text-info-foreground",
+};
+
+function canRollbackRollout(rollout: Rollout): boolean {
+  if (rollout.rollback_status) return false;
+  if (rollout.status === "cancelled") return (rollout.progress.applied ?? 0) > 0;
+  return true;
+}
+
 export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps) {
-  const { t } = useTranslation(["platform", "common"]);
+  const { t } = useTranslation(["platform", "common", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const query = useQuery(rolloutsQuery());
   const mutations = useRolloutMutations();
   const [creating, setCreating] = useState(false);
   const [promoting, setPromoting] = useState<Rollout | null>(null);
   const [cancelling, setCancelling] = useState<Rollout | null>(null);
+  const [rollingBack, setRollingBack] = useState<Rollout | null>(null);
+
+  const versionLabel = (rollout: Rollout) =>
+    versions.find((rt) => rt.id === rollout.runtime_version_id)?.version ??
+    rollout.runtime_version_id;
+
   const columns: ColumnDef<Rollout>[] = [
     {
       id: "version",
       header: t("platform:rollouts.version"),
-      cell: ({ row }) =>
-        versions.find((rt) => rt.id === row.original.runtime_version_id)?.version ??
-        row.original.runtime_version_id,
+      cell: ({ row }) => versionLabel(row.original),
     },
     {
       id: "strategy",
@@ -61,16 +98,66 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
     {
       id: "status",
       header: t("platform:rollouts.status"),
-      cell: ({ row }) => (
-        <div className="flex flex-col gap-1">
-          <StatusBadge kind="runtimeRollout" status={row.original.status} className="w-fit" />
-          {row.original.pause_reason ? (
-            <span className="text-muted-foreground">
-              {t("platform:rollouts.pauseReason", { reason: row.original.pause_reason })}
-            </span>
-          ) : null}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const rollout = row.original;
+        const summary = rollout.rollback_summary;
+        const summaryItems = summary
+          ? ROLLBACK_SUMMARY_KEYS.filter((key) => (summary[key] ?? 0) > 0)
+          : [];
+        return (
+          <div className="flex flex-col gap-1.5 whitespace-normal">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge kind="runtimeRollout" status={rollout.status} className="w-fit" />
+              {rollout.rollback_status ? (
+                <StatusBadge
+                  kind="runtimeRolloutRollback"
+                  status={rollout.rollback_status}
+                  className="w-fit"
+                />
+              ) : null}
+            </div>
+            {rollout.rolled_back_at ? (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {t("platform:rollouts.rolledBackAt", {
+                  date: formatDateTime(rollout.rolled_back_at),
+                })}
+              </span>
+            ) : null}
+            {rollout.pause_reason ? (
+              <span className="text-xs text-muted-foreground">
+                {t("platform:rollouts.pauseReason", { reason: rollout.pause_reason })}
+              </span>
+            ) : null}
+            {summaryItems.length > 0 && summary ? (
+              <div
+                className="flex flex-wrap gap-1"
+                aria-label={t("platform:rollouts.rollbackSummary")}
+              >
+                {summaryItems.map((key) => {
+                  const style = statusStyle("runtimeRolloutRollbackCategory", key);
+                  const label = t(`status:runtimeRolloutRollbackCategory.${key}`);
+                  return (
+                    <Badge
+                      key={key}
+                      variant="ghost"
+                      className={cn(TONE_CLASS[style.tone], "tabular-nums")}
+                    >
+                      <style.icon
+                        data-icon="inline-start"
+                        className={cn(style.tone === "progress" && "animate-spin")}
+                      />
+                      {t("platform:rollouts.rollbackSummaryItem", {
+                        label,
+                        count: formatNumber(summary[key]),
+                      })}
+                    </Badge>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        );
+      },
     },
     ...counts.map((key): ColumnDef<Rollout> => ({
       id: key,
@@ -89,42 +176,67 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
       header: t("common:table.actions"),
       cell: ({ row }) => {
         const rollout = row.original;
-        if (rollout.status !== "active" && rollout.status !== "paused") return null;
+        const inProgressStatus =
+          !rollout.rollback_status && (rollout.status === "active" || rollout.status === "paused");
+        const allowRollback = canRollbackRollout(rollout);
+        if (!inProgressStatus && !allowRollback) return null;
         return (
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={mutations.action.isPending}
-              onClick={() =>
-                mutations.action.mutate({
-                  id: rollout.id,
-                  action: rollout.status === "active" ? "pause" : "resume",
-                })
-              }
-            >
-              {t(
-                rollout.status === "active"
-                  ? "platform:rollouts.pause"
-                  : "platform:rollouts.resume",
-              )}
-            </Button>
-            {rollout.strategy === "canary" && rollout.canary_percent < 100 ? (
+            {inProgressStatus ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={mutations.action.isPending}
+                onClick={() =>
+                  mutations.action.mutate({
+                    id: rollout.id,
+                    action: rollout.status === "active" ? "pause" : "resume",
+                  })
+                }
+              >
+                {t(
+                  rollout.status === "active"
+                    ? "platform:rollouts.pause"
+                    : "platform:rollouts.resume",
+                )}
+              </Button>
+            ) : null}
+            {inProgressStatus && rollout.strategy === "canary" && rollout.canary_percent < 100 ? (
               <Button size="sm" variant="outline" onClick={() => setPromoting(rollout)}>
                 {t("platform:rollouts.promote")}
               </Button>
             ) : null}
-            <Button size="sm" variant="destructive-outline" onClick={() => setCancelling(rollout)}>
-              {t("platform:rollouts.cancel")}
-            </Button>
+            {allowRollback ? (
+              <Button
+                size="sm"
+                variant="destructive-outline"
+                disabled={mutations.rollback.isPending}
+                onClick={() => setRollingBack(rollout)}
+              >
+                <RotateCcwIcon data-icon="inline-start" />
+                {t("platform:rollouts.rollback")}
+              </Button>
+            ) : null}
+            {inProgressStatus ? (
+              <Button
+                size="sm"
+                variant="destructive-outline"
+                onClick={() => setCancelling(rollout)}
+              >
+                {t("platform:rollouts.cancel")}
+              </Button>
+            ) : null}
           </div>
         );
       },
     },
   ];
+
   const hasPublished = versions.some((rt) => rt.status === "published");
   const hasActiveRollout = Boolean(
-    query.data?.some((r) => r.status === "active" || r.status === "paused"),
+    query.data?.some(
+      (r) => r.status === "active" || r.status === "paused" || r.rollback_status === "rolling_back",
+    ),
   );
   const createDisabled = !query.isSuccess || !hasPublished || hasActiveRollout;
   const createDisabledReason = !hasPublished
@@ -132,6 +244,7 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
     : hasActiveRollout
       ? t("platform:rollouts.disabledActiveExists")
       : undefined;
+
   return (
     <section className="flex flex-col gap-4" aria-label={t("platform:rollouts.title")}>
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -169,6 +282,23 @@ export function RuntimeRolloutsSection({ versions }: RuntimeRolloutsSectionProps
           versions={versions}
           rollout={promoting}
           onClose={() => setPromoting(null)}
+        />
+      ) : null}
+      {rollingBack ? (
+        <ReasonDialog
+          title={t("platform:rollouts.rollbackTitle", { version: versionLabel(rollingBack) })}
+          description={t("platform:rollouts.rollbackDescription")}
+          label={t("platform:rollouts.rollbackReason")}
+          confirmLabel={t("platform:rollouts.rollback")}
+          optional
+          maxLength={500}
+          onConfirm={(reason) =>
+            mutations.rollback.mutateAsync({
+              id: rollingBack.id,
+              reason: reason || undefined,
+            })
+          }
+          onClose={() => setRollingBack(null)}
         />
       ) : null}
       {cancelling ? (
