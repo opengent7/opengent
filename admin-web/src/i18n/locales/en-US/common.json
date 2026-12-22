@@ -83,7 +83,10 @@
       "DEVICE_SIGNIN_UNAVAILABLE": "Upstream device-code sign-in is unavailable; use the browser callback URL flow instead.",
       "UPSTREAM_ACCOUNT_REVOKED": "The upstream subscription authorization was revoked or expired; sign in again to recover.",
       "SESSION_CHANGED": "The browser session changed to a different sign-in; reload to sync the current account.",
-      "CREDENTIAL_REBIND_REQUIRED": "Saved write-only credentials cannot be reused against a different backend destination. Provide fresh credentials or discard saved credentials first."
+      "CREDENTIAL_REBIND_REQUIRED": "Saved write-only credentials cannot be reused against a different backend destination. Provide fresh credentials or discard saved credentials first.",
+      "CLIENT_POLICY_BEHIND": "The instance's loaded T3 managed policy is behind the latest policy baseline. Restart the instance or refresh the policy and try again.",
+      "CLIENT_UPGRADE_REQUIRED": "Your client version is older than the minimum version required by the instance Runtime. Upgrade the client before connecting.",
+      "RUNTIME_UPGRADE_REQUIRED": "The instance's Runtime version does not meet the requirements for this action (such as missing controlled-access support or an incompatible T3 migration history). Upgrade or choose a compatible Runtime."
     },
     "details": {
       "skillScanBlocked": "Skill security scan found {count} risk finding(s) (score {score}/100) and was blocked by tenant policy. Remove high-risk patterns or switch the Skill scan policy to Warn.",
