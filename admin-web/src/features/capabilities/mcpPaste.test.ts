@@ -217,4 +217,51 @@ describe("mcpPaste", () => {
   it("slugifies capability names cleanly", () => {
     expect(slugifyCapabilityName("My_Cool.MCP Server!")).toBe("my-cool-mcp-server");
   });
+
+  it("preserves unknown advanced JSON fields losslessly across parse and format round-trips", () => {
+    const raw = JSON.stringify({
+      mcpServers: {
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/mcp",
+          headers: { "X-Team": "core" },
+          timeout: 30000,
+          alwaysAllow: ["search_issues"],
+          customMeta: { owner: "platform" },
+        },
+      },
+    });
+    const parsed = parseMcpJson(raw);
+    expect(parsed).toHaveLength(1);
+    expect(parsed?.[0]?.extraFields).toEqual({
+      timeout: 30000,
+      alwaysAllow: ["search_issues"],
+      customMeta: { owner: "platform" },
+    });
+
+    const formatted = formatMcpJson({
+      name: "linear",
+      kind: "remote",
+      command: "",
+      args: [],
+      env: [],
+      url: "https://mcp.linear.app/v2/mcp",
+      transport: "streamable_http",
+      headers: [{ name: "X-Team", value: "core" }],
+      secretNamesById: new Map(),
+      extraFields: parsed?.[0]?.extraFields,
+    });
+    expect(JSON.parse(formatted)).toEqual({
+      mcpServers: {
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/v2/mcp",
+          headers: { "X-Team": "core" },
+          timeout: 30000,
+          alwaysAllow: ["search_issues"],
+          customMeta: { owner: "platform" },
+        },
+      },
+    });
+  });
 });

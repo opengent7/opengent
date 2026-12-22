@@ -6,7 +6,8 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Alert, AlertDescription } from "~/components/ui/alert";
+import { LockIcon } from "~/components/icons";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import {
   Dialog,
@@ -21,6 +22,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Textarea } from "~/components/ui/textarea";
 import { toast } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
 import { capKeys, mcpQuery } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import {
@@ -66,6 +68,7 @@ import {
   gatewayMcpSecretIds,
 } from "~/features/capabilities/secretFilter";
 import { secretsQuery } from "~/features/config/api";
+import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 
@@ -87,9 +90,17 @@ export function McpDialog({
   onCreated,
 }: McpDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
+  const canViewSettings = useCan("settings.view");
   const scope = projectId ? "project" : "tenant";
   const nameRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLInputElement>(null);
+
+  const tenantRes = useQuery({
+    ...tenantQuery(tenant),
+    enabled: Boolean(tenant) && canViewSettings,
+    retry: false,
+  });
+  const managedOnly = tenantRes.data?.security_policy.allow_member_capabilities === false;
 
   const secrets = useQuery(
     secretsQuery(tenant, projectId ? { project_id: projectId } : { scope: "tenant" }),
@@ -179,6 +190,7 @@ export function McpDialog({
   const [mode, setMode] = useState<"default" | "optional">("default");
   const [jsonText, setJsonText] = useState("");
   const [jsonBaseline, setJsonBaseline] = useState("");
+  const [jsonExtraFields, setJsonExtraFields] = useState<Record<string, unknown>>({});
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [jsonManyHint, setJsonManyHint] = useState<ParsedMcpServer[] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -292,6 +304,7 @@ export function McpDialog({
     disabledToolsText,
     agents,
     mode,
+    jsonExtraFields,
   ]);
   const [baselineSignature] = useState(draftSignature);
   const isDirty =
@@ -396,7 +409,9 @@ export function McpDialog({
 
   const parseServerIntoDraft = (
     server: ParsedMcpServer,
-  ): { ok: true; draft: ResolvedDraft } | { ok: false; error: string } => {
+  ):
+    | { ok: true; draft: ResolvedDraft; extraFields: Record<string, unknown> }
+    | { ok: false; error: string } => {
     if (initial && server.kind !== initial.kind) {
       return { ok: false, error: t("capabilities:mcp.jsonKindImmutable") };
     }
@@ -429,10 +444,10 @@ export function McpDialog({
         server.kind === "remote" ? (server.transport ?? "streamable_http") : currentDraft.transport,
       headers: server.kind === "remote" ? headerRes.rows : currentDraft.headers,
     };
-    return { ok: true, draft: nextDraft };
+    return { ok: true, draft: nextDraft, extraFields: server.extraFields ?? {} };
   };
 
-  const applyDraft = (d: ResolvedDraft) => {
+  const applyDraft = (d: ResolvedDraft, extraFields?: Record<string, unknown>) => {
     setName(d.name);
     setKind(d.kind);
     setCommand(d.command);
@@ -448,10 +463,13 @@ export function McpDialog({
     setUrl(d.url);
     setTransport(d.transport);
     setHeaders(d.headers);
+    if (extraFields !== undefined) {
+      setJsonExtraFields(extraFields);
+    }
   };
 
   const resolveJsonDraft = ():
-    | { ok: true; draft: ResolvedDraft }
+    | { ok: true; draft: ResolvedDraft; extraFields: Record<string, unknown> }
     | { ok: false; error: string } => {
     setJsonManyHint(null);
     const parsed = parseMcpJson(jsonText);
@@ -470,17 +488,23 @@ export function McpDialog({
     if (next === "json") {
       setJsonError(null);
       setJsonManyHint(null);
+      const effectiveRemoteUrl =
+        kind === "remote" && deliveryMode === "gateway" && remoteMode === "web_search"
+          ? url.trim() ||
+            webSearchCanonicalUrl(wsProvider, wsProvider === "searxng" ? wsBaseUrl : "")
+          : url;
       const formatted = formatMcpJson({
         name,
         kind,
         command,
         args: effectiveArgs,
         env,
-        url,
+        url: effectiveRemoteUrl,
         transport,
         headers,
         secretNamesById,
         secretNameCounts,
+        extraFields: jsonExtraFields,
       });
       setJsonText(formatted);
       setJsonBaseline(formatted);
@@ -494,7 +518,7 @@ export function McpDialog({
         return;
       }
       setJsonError(null);
-      applyDraft(res.draft);
+      applyDraft(res.draft, res.extraFields);
     }
     setViewMode(next);
   };
@@ -524,7 +548,7 @@ export function McpDialog({
       toast.add({ type: "error", title: res.error });
       return;
     }
-    applyDraft(res.draft);
+    applyDraft(res.draft, res.extraFields);
     toast.add({ type: "success", title: t("capabilities:mcp.pasteFilled") });
   };
 
@@ -798,7 +822,7 @@ export function McpDialog({
       }
       setJsonError(null);
       if (hasBlockedCreds(res.draft.kind, res.draft.url, res.draft.headers, res.draft.env)) {
-        applyDraft(res.draft);
+        applyDraft(res.draft, res.extraFields);
         setViewMode("form");
         toast.add({
           type: "info",
@@ -810,7 +834,7 @@ export function McpDialog({
         setJsonError(t("capabilities:mcp.jsonValidationFailed"));
         return;
       }
-      applyDraft(res.draft);
+      applyDraft(res.draft, res.extraFields);
       save.mutate(res.draft, { onError: setError });
       return;
     }
@@ -911,6 +935,30 @@ export function McpDialog({
           <div className="max-h-[65vh] overflow-y-auto pr-1">
             <FieldGroup>
               {error ? <ErrorAlert error={error} /> : null}
+              {managedOnly || initial ? (
+                <Alert data-testid="mcp-managed-policy-guidance">
+                  <LockIcon className="text-muted-foreground" />
+                  <AlertTitle>
+                    {managedOnly
+                      ? t("capabilities:mcp.managedPolicy.managedOnlyTitle")
+                      : t("capabilities:mcp.managedPolicy.lockedTitle")}
+                  </AlertTitle>
+                  <AlertDescription>
+                    {managedOnly
+                      ? t("capabilities:mcp.managedPolicy.managedOnlyDescription")
+                      : t("capabilities:mcp.managedPolicy.lockedDescription")}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              {Object.keys(jsonExtraFields).length > 0 ? (
+                <Alert data-testid="mcp-preserved-json-fields">
+                  <AlertDescription>
+                    {t("capabilities:mcp.preservedJsonFields", {
+                      keys: Object.keys(jsonExtraFields).join(", "),
+                    })}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
               {!initial ? (
                 <p className="text-xs text-muted-foreground">{t("capabilities:mcp.pasteHint")}</p>
               ) : null}

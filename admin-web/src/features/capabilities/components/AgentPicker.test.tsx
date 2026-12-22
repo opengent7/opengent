@@ -129,7 +129,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     }
     expect(screen.queryByRole("checkbox", { name: "Cursor" })).not.toBeInTheDocument();
     expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
-    expect(screen.getByText(/已启用但暂不支持能力自动下发的 Agent：Kiro/)).toBeVisible();
+    expect(screen.getByText(/已启用但暂不支持能力自动下发的 T3 Provider：Kiro/)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "显示未启用的 Agent（2）" }));
     expect(screen.getByRole("checkbox", { name: "OpenCode" })).toBeVisible();
@@ -255,5 +255,51 @@ describe("AgentPicker aligned with tenant provider policy", () => {
       name: "ego-browser",
       applicable_agents: ["pi", "antigravity", "qwen-code"],
     });
+  });
+
+  it("keeps all supported Agent CLI options selectable when tenant provider policy returns a partial subset or omits agent_key", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.providers, "listTenant").mockResolvedValue({
+      items: [
+        makeProvider({
+          driver: "claudeAgent",
+          display_name: "Claude Code",
+          category: "gateway",
+          enabled: true,
+        }),
+        makeProvider({
+          driver: "acpRegistry",
+          acp_key: "qwen-code",
+          display_name: "Qwen Code",
+          category: "acp",
+          enabled: true,
+        }),
+      ],
+    });
+    const onChange = vi.fn();
+
+    renderWithQueryClient(
+      <AgentPicker
+        tenant="acme"
+        capability="skill"
+        idPrefix="subset-agent"
+        value={[]}
+        onChange={onChange}
+      />,
+    );
+
+    const expandDisabled = await screen.findByRole("button", {
+      name: "显示未启用的 Agent（5）",
+    });
+    expect(screen.getByRole("checkbox", { name: "Claude Code" })).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Qwen Code" })).toBeVisible();
+
+    await user.click(expandDisabled);
+    for (const label of ["Codex", "OpenCode", "Pi", "Antigravity", "Cursor"]) {
+      expect(screen.getByRole("checkbox", { name: label })).toBeVisible();
+    }
+
+    await user.click(screen.getByRole("checkbox", { name: "Cursor" }));
+    expect(onChange).toHaveBeenCalledWith(["cursor"]);
   });
 });

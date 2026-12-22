@@ -1,0 +1,272 @@
+import type { components } from "@opengent/sdk";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import { TenantT3PolicySection } from "~/features/agents/components/TenantT3PolicySection";
+import { i18n } from "~/i18n";
+import { renderWithQueryClient } from "~/test/render";
+
+type TenantT3Policy = components["schemas"]["TenantT3Policy"];
+
+vi.mock("~/features/access/useCan", () => ({
+  useCan: () => true,
+}));
+
+const BASE_POLICY: TenantT3Policy = {
+  organization: "",
+  support_url: "",
+  max_runtime_mode: "inherit",
+  allowed_clients: [],
+  allow_webhook_tasks: "inherit",
+  allow_preview_tunnel: "inherit",
+  allow_worktree_layout_commands: "inherit",
+  allow_linked_environments: "inherit",
+  managed_settings: {
+    pullRequestMergeMethod: { value: "squash", locked: true },
+  },
+  allowed_setting_keys: [
+    "defaultRuntimeMode",
+    "pullRequestMergeMethod",
+    "promptSuggestionsEnabled",
+  ],
+  effective_organization: "OpenGent",
+  effective_support_url: "https://platform.example.com/help",
+  effective_max_runtime_mode: "auto",
+  effective_clients: ["desktop", "remote"],
+  effective_webhook_tasks: false,
+  effective_preview_tunnel: true,
+  effective_worktree_layout_commands: true,
+  effective_linked_environments: false,
+  platform_max_runtime_mode_ceiling: "auto",
+  platform_allowed_clients: ["desktop", "remote"],
+  platform_allow_webhook_tasks: false,
+  platform_allow_preview_tunnel: true,
+  platform_allow_worktree_layout_commands: true,
+  platform_allow_linked_environments: false,
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("TenantT3PolicySection", () => {
+  it("renders platform ceilings, edits policy fields and managed_settings, and saves via PATCH /t3-policy", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue(BASE_POLICY);
+    const updateSpy = vi.spyOn(api.agents, "updateTenantT3Policy").mockResolvedValue({
+      ...BASE_POLICY,
+      organization: "Acme Engineering",
+      support_url: "https://acme.example.com/support",
+      max_runtime_mode: "auto-accept-edits",
+      effective_max_runtime_mode: "auto-accept-edits",
+      allowed_clients: ["remote"],
+      effective_clients: ["remote"],
+      allow_preview_tunnel: "disabled",
+      effective_preview_tunnel: false,
+      managed_settings: {
+        pullRequestMergeMethod: { value: "squash", locked: true },
+        promptSuggestionsEnabled: { value: false, locked: false },
+      },
+    });
+
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+
+    expect(await screen.findByTestId("tenant-t3-policy-section")).toBeVisible();
+    expect(screen.getByTestId("t3-policy-mode-ceiling")).toHaveTextContent(
+      i18n.t("agents:t3Policy.runtimeModes.auto"),
+    );
+
+    const webhookCard = screen.getByTestId("t3-policy-toggle-allow_webhook_tasks");
+    await user.click(
+      within(webhookCard).getByRole("button", { name: i18n.t("agents:t3Policy.toggles.enabled") }),
+    );
+    expect(
+      within(webhookCard).getByText(i18n.t("agents:t3Policy.limits.clampedByPlatform")),
+    ).toBeVisible();
+    await user.click(
+      within(webhookCard).getByRole("button", { name: i18n.t("agents:t3Policy.toggles.inherit") }),
+    );
+
+    fireEvent.change(screen.getByLabelText(i18n.t("agents:t3Policy.fields.organization")), {
+      target: { value: "Acme Engineering" },
+    });
+    fireEvent.change(screen.getByLabelText(i18n.t("agents:t3Policy.fields.supportUrl")), {
+      target: { value: "https://acme.example.com/support" },
+    });
+
+    await user.click(
+      screen.getByRole("combobox", { name: i18n.t("agents:t3Policy.fields.maxRuntimeMode") }),
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: i18n.t("agents:t3Policy.runtimeModes.auto-accept-edits"),
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.clientModes.custom") }),
+    );
+    await user.click(
+      screen.getByRole("checkbox", { name: i18n.t("agents:t3Policy.clients.desktop") }),
+    );
+
+    const previewTunnelCard = screen.getByTestId("t3-policy-toggle-allow_preview_tunnel");
+    await user.click(
+      within(previewTunnelCard).getByRole("button", {
+        name: i18n.t("agents:t3Policy.toggles.disabled"),
+      }),
+    );
+
+    await user.click(
+      screen.getByRole("combobox", {
+        name: i18n.t("agents:t3Policy.managedSettings.selectKey"),
+      }),
+    );
+    await user.click(await screen.findByRole("option", { name: "promptSuggestionsEnabled" }));
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("agents:t3Policy.managedSettings.add") }),
+    );
+
+    const newRow = await screen.findByTestId("t3-managed-setting-promptSuggestionsEnabled");
+    const valueInput = within(newRow).getByLabelText(
+      i18n.t("agents:t3Policy.managedSettings.valueAria", { key: "promptSuggestionsEnabled" }),
+    );
+    fireEvent.change(valueInput, { target: { value: "not-valid-json" } });
+    expect(
+      within(newRow).getByText(i18n.t("agents:t3Policy.managedSettings.invalidJson")),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
+
+    fireEvent.change(valueInput, { target: { value: "false" } });
+    await user.click(
+      within(newRow).getByRole("switch", {
+        name: i18n.t("agents:t3Policy.managedSettings.lockedAria", {
+          key: "promptSuggestionsEnabled",
+        }),
+      }),
+    );
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: {
+        organization: "Acme Engineering",
+        support_url: "https://acme.example.com/support",
+        max_runtime_mode: "auto-accept-edits",
+        allowed_clients: ["remote"],
+        allow_webhook_tasks: "inherit",
+        allow_preview_tunnel: "disabled",
+        allow_worktree_layout_commands: "inherit",
+        allow_linked_environments: "inherit",
+        managed_settings: {
+          pullRequestMergeMethod: { value: "squash", locked: true },
+          promptSuggestionsEnabled: { value: false, locked: false },
+        },
+      },
+    });
+  });
+
+  it("previews template-level draft policy.json and instance-level digests with restart_required", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue(BASE_POLICY);
+    vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [
+        {
+          id: "ins_123",
+          name: "dev-box",
+          state: "running",
+        } as components["schemas"]["Instance"],
+      ],
+    });
+    const previewSpy = vi
+      .spyOn(api.agents, "previewTenantT3Policy")
+      .mockResolvedValueOnce({
+        scope: "template",
+        policy_json: {
+          schemaVersion: 1,
+          organization: "Draft Org",
+          limits: { maxRuntimeMode: "auto" },
+        },
+        effective_digest: "sha256_template_abc",
+        restart_required: false,
+        locked_settings: ["enableProviderUpdateChecks", "pullRequestMergeMethod"],
+      })
+      .mockResolvedValueOnce({
+        scope: "instance",
+        instance_id: "ins_123",
+        policy_json: {
+          schemaVersion: 1,
+          organization: "Draft Org",
+          limits: { maxRuntimeMode: "auto", providers: { allowedDrivers: ["claudeAgent"] } },
+        },
+        effective_digest: "sha256_effective_new",
+        desired_digest: "sha256_desired_old",
+        applied_digest: "sha256_applied_old",
+        restart_required: true,
+        locked_settings: ["enableProviderUpdateChecks", "mcpServers.github.transport"],
+      });
+
+    renderWithQueryClient(<TenantT3PolicySection tenant="acme" />);
+
+    fireEvent.change(await screen.findByLabelText(i18n.t("agents:t3Policy.fields.organization")), {
+      target: { value: "Draft Org" },
+    });
+    await user.click(screen.getByTestId("t3-policy-preview-button"));
+
+    const sheet = await screen.findByTestId("t3-policy-preview-sheet");
+    expect(await within(sheet).findByTestId("t3-policy-effective-digest")).toHaveTextContent(
+      "sha256_template_abc",
+    );
+    expect(within(sheet).getByTestId("t3-policy-preview-json")).toHaveTextContent(
+      '"organization": "Draft Org"',
+    );
+    expect(within(sheet).getByTestId("t3-policy-locked-settings")).toHaveTextContent(
+      "pullRequestMergeMethod",
+    );
+    expect(within(sheet).getByTestId("t3-policy-restart-badge")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.noRestartRequired"),
+    );
+    expect(previewSpy).toHaveBeenNthCalledWith(1, {
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: {
+        draft_policy: expect.objectContaining({ organization: "Draft Org" }),
+      },
+    });
+
+    const instanceInput = within(sheet).getByLabelText(
+      i18n.t("agents:t3Policy.preview.instanceLabel"),
+    );
+    await user.click(instanceInput);
+    await user.click(await screen.findByRole("option", { name: "dev-box (ins_123)" }));
+    await user.click(
+      within(sheet).getByRole("button", { name: i18n.t("agents:t3Policy.preview.run") }),
+    );
+
+    expect(await within(sheet).findByTestId("t3-policy-effective-digest")).toHaveTextContent(
+      "sha256_effective_new",
+    );
+    expect(within(sheet).getByTestId("t3-policy-desired-digest")).toHaveTextContent(
+      "sha256_desired_old",
+    );
+    expect(within(sheet).getByTestId("t3-policy-applied-digest")).toHaveTextContent(
+      "sha256_applied_old",
+    );
+    expect(within(sheet).getByTestId("t3-policy-restart-badge")).toHaveTextContent(
+      i18n.t("agents:t3Policy.preview.restartRequired"),
+    );
+    expect(within(sheet).getByTestId("t3-policy-locked-settings")).toHaveTextContent(
+      "mcpServers.github.transport",
+    );
+    expect(previewSpy).toHaveBeenNthCalledWith(2, {
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: {
+        instance_id: "ins_123",
+        draft_policy: expect.objectContaining({ organization: "Draft Org" }),
+      },
+    });
+  });
+});

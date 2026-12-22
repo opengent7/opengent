@@ -1,0 +1,385 @@
+import type { components } from "@opengent/sdk";
+import { Autocomplete } from "@base-ui/react/autocomplete";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { api } from "~/api/client";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import {
+  CircleCheckIcon,
+  CopyIcon,
+  LockIcon,
+  RefreshCwIcon,
+  TriangleAlertIcon,
+} from "~/components/icons";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import { Input } from "~/components/ui/input";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "~/components/ui/sheet";
+import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
+import { toast } from "~/components/ui/toast";
+import { useCan } from "~/features/access/useCan";
+import { tenantT3PolicyKeys } from "~/features/agents/api";
+import { instancesQuery } from "~/features/instances/api";
+
+type UpdateTenantT3PolicyRequest = components["schemas"]["UpdateTenantT3PolicyRequest"];
+
+type T3PolicyPreviewSheetProps = {
+  tenant: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  draftPolicy?: UpdateTenantT3PolicyRequest;
+  hasUnsavedChanges: boolean;
+  draftValid: boolean;
+};
+
+type PreviewRequestState = {
+  instanceId: string;
+  includeDraft: boolean;
+  nonce: number;
+};
+
+export function T3PolicyPreviewSheet({
+  tenant,
+  open,
+  onOpenChange,
+  draftPolicy,
+  hasUnsavedChanges,
+  draftValid,
+}: T3PolicyPreviewSheetProps) {
+  const { t } = useTranslation(["agents", "common"]);
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        data-testid="t3-policy-preview-sheet"
+        className="flex w-full flex-col gap-0 p-0 data-[side=right]:sm:max-w-2xl"
+      >
+        <SheetHeader className="border-b px-6 py-4">
+          <SheetTitle>{t("agents:t3Policy.preview.title")}</SheetTitle>
+          <SheetDescription>{t("agents:t3Policy.preview.description")}</SheetDescription>
+        </SheetHeader>
+
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          {open ? (
+            <T3PolicyPreviewPanel
+              tenant={tenant}
+              draftPolicy={draftPolicy}
+              hasUnsavedChanges={hasUnsavedChanges}
+              draftValid={draftValid}
+            />
+          ) : null}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+function T3PolicyPreviewPanel({
+  tenant,
+  draftPolicy,
+  hasUnsavedChanges,
+  draftValid,
+}: Omit<T3PolicyPreviewSheetProps, "open" | "onOpenChange">) {
+  const { t } = useTranslation(["agents", "common"]);
+  const canViewInstances = useCan("instances.view");
+  const [instanceId, setInstanceId] = useState("");
+  const [includeDraft, setIncludeDraft] = useState(hasUnsavedChanges && draftValid);
+  const [request, setRequest] = useState<PreviewRequestState>(() => ({
+    instanceId: "",
+    includeDraft: hasUnsavedChanges && draftValid,
+    nonce: 0,
+  }));
+
+  const instancesRes = useQuery({
+    ...instancesQuery(tenant, {}),
+    enabled: canViewInstances,
+    retry: false,
+  });
+  const instanceSuggestions = (instancesRes.data?.items ?? []).map((inst) => ({
+    id: inst.id,
+    label: inst.name ? `${inst.name} (${inst.id})` : inst.id,
+  }));
+  const instanceIds = instanceSuggestions.map((item) => item.id);
+
+  const previewQuery = useQuery({
+    queryKey: [
+      ...tenantT3PolicyKeys.all(tenant),
+      "preview",
+      request.instanceId,
+      request.includeDraft,
+      request.includeDraft ? JSON.stringify(draftPolicy ?? null) : "",
+      request.nonce,
+    ],
+    queryFn: () => {
+      const body: components["schemas"]["PreviewTenantT3PolicyRequest"] = {
+        ...(request.instanceId ? { instance_id: request.instanceId } : {}),
+        ...(request.includeDraft && draftPolicy && draftValid ? { draft_policy: draftPolicy } : {}),
+      };
+      return api.agents.previewTenantT3Policy({
+        headers: { "X-OpenGent-Tenant": tenant },
+        body,
+      });
+    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
+  const runPreview = (nextInstanceId = instanceId, nextIncludeDraft = includeDraft) => {
+    setRequest((prev) => ({
+      instanceId: nextInstanceId.trim(),
+      includeDraft: nextIncludeDraft && draftValid,
+      nonce: prev.nonce + 1,
+    }));
+  };
+
+  const result = previewQuery.data;
+  const formattedJson = result ? JSON.stringify(result.policy_json, null, 2) : "";
+
+  const copyJson = async () => {
+    if (!formattedJson) return;
+    try {
+      await navigator.clipboard.writeText(formattedJson);
+      toast.add({ type: "success", title: t("agents:t3Policy.preview.copied") });
+    } catch {
+      toast.add({ type: "error", title: t("agents:t3Policy.preview.copyFailed") });
+    }
+  };
+
+  return (
+    <>
+      <form
+        className="flex flex-col gap-3 rounded-lg border bg-card p-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          runPreview(instanceId, includeDraft);
+        }}
+      >
+        <Field>
+          <FieldLabel htmlFor="t3-policy-preview-instance">
+            {t("agents:t3Policy.preview.instanceLabel")}
+          </FieldLabel>
+          <div className="flex flex-wrap items-center gap-2">
+            {instanceIds.length > 0 ? (
+              <Autocomplete.Root
+                items={instanceIds}
+                value={instanceId}
+                openOnInputClick
+                onValueChange={(next) => setInstanceId(next)}
+              >
+                <Autocomplete.Input
+                  id="t3-policy-preview-instance"
+                  placeholder={t("agents:t3Policy.preview.instancePlaceholder")}
+                  render={<Input className="min-w-0 flex-1 font-mono" />}
+                />
+                <Autocomplete.Portal>
+                  <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+                    <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-56 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                      <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                        {t("agents:t3Policy.preview.instanceNoMatch")}
+                      </Autocomplete.Empty>
+                      <Autocomplete.List>
+                        {(id: string) => {
+                          const match = instanceSuggestions.find((x) => x.id === id);
+                          return (
+                            <Autocomplete.Item
+                              key={id}
+                              value={id}
+                              className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-xs outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                            >
+                              {match?.label ?? id}
+                            </Autocomplete.Item>
+                          );
+                        }}
+                      </Autocomplete.List>
+                    </Autocomplete.Popup>
+                  </Autocomplete.Positioner>
+                </Autocomplete.Portal>
+              </Autocomplete.Root>
+            ) : (
+              <Input
+                id="t3-policy-preview-instance"
+                className="min-w-0 flex-1 font-mono"
+                placeholder={t("agents:t3Policy.preview.instancePlaceholder")}
+                value={instanceId}
+                onChange={(e) => setInstanceId(e.target.value)}
+              />
+            )}
+            <Button
+              type="submit"
+              size="sm"
+              disabled={previewQuery.isFetching || (includeDraft && !draftValid)}
+            >
+              {previewQuery.isFetching ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCwIcon data-icon="inline-start" />
+              )}
+              {t("agents:t3Policy.preview.run")}
+            </Button>
+            {instanceId.trim() !== "" ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={previewQuery.isFetching}
+                onClick={() => {
+                  setInstanceId("");
+                  runPreview("", includeDraft);
+                }}
+              >
+                {t("agents:t3Policy.preview.clearInstance")}
+              </Button>
+            ) : null}
+          </div>
+          <FieldDescription>{t("agents:t3Policy.preview.instanceHelp")}</FieldDescription>
+        </Field>
+
+        {hasUnsavedChanges ? (
+          <Field orientation="horizontal" className="w-auto gap-2">
+            <Switch
+              id="t3-policy-preview-draft"
+              checked={includeDraft}
+              disabled={!draftValid || previewQuery.isFetching}
+              onCheckedChange={(checked) => {
+                setIncludeDraft(checked);
+                runPreview(instanceId, checked);
+              }}
+            />
+            <FieldLabel htmlFor="t3-policy-preview-draft" className="font-normal">
+              {t("agents:t3Policy.preview.includeDraft")}
+            </FieldLabel>
+          </Field>
+        ) : null}
+      </form>
+
+      {previewQuery.isError ? (
+        <ErrorAlert error={previewQuery.error} onRetry={() => void previewQuery.refetch()} />
+      ) : null}
+
+      {previewQuery.isPending ? (
+        <Skeleton className="h-64" />
+      ) : result ? (
+        <div className="flex flex-col gap-4" data-testid="t3-policy-preview-result">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">
+              {result.scope === "instance"
+                ? t("agents:t3Policy.preview.scopeInstance", {
+                    id: result.instance_id || request.instanceId,
+                  })
+                : t("agents:t3Policy.preview.scopeTemplate")}
+            </Badge>
+            {result.restart_required ? (
+              <Badge
+                data-testid="t3-policy-restart-badge"
+                variant="ghost"
+                className="bg-warning/10 text-warning-foreground"
+              >
+                <TriangleAlertIcon data-icon="inline-start" />
+                {t("agents:t3Policy.preview.restartRequired")}
+              </Badge>
+            ) : (
+              <Badge
+                data-testid="t3-policy-restart-badge"
+                variant="ghost"
+                className="bg-success/10 text-success-foreground"
+              >
+                <CircleCheckIcon data-icon="inline-start" />
+                {t("agents:t3Policy.preview.noRestartRequired")}
+              </Badge>
+            )}
+          </div>
+
+          <div className="grid gap-2 rounded-lg border bg-card p-3.5 text-xs">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-muted-foreground">
+                {t("agents:t3Policy.preview.effectiveDigest")}
+              </span>
+              <span
+                data-testid="t3-policy-effective-digest"
+                className="break-all font-mono text-foreground"
+              >
+                {result.effective_digest}
+              </span>
+            </div>
+            {result.scope === "instance" ? (
+              <>
+                <div className="flex flex-col gap-0.5 border-t pt-2">
+                  <span className="text-muted-foreground">
+                    {t("agents:t3Policy.preview.desiredDigest")}
+                  </span>
+                  <span
+                    data-testid="t3-policy-desired-digest"
+                    className="break-all font-mono text-foreground"
+                  >
+                    {result.desired_digest || "—"}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-0.5 border-t pt-2">
+                  <span className="text-muted-foreground">
+                    {t("agents:t3Policy.preview.appliedDigest")}
+                  </span>
+                  <span
+                    data-testid="t3-policy-applied-digest"
+                    className="break-all font-mono text-foreground"
+                  >
+                    {result.applied_digest || "—"}
+                  </span>
+                </div>
+              </>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("agents:t3Policy.preview.lockedSettings")}
+            </span>
+            {result.locked_settings.length > 0 ? (
+              <div data-testid="t3-policy-locked-settings" className="flex flex-wrap gap-1.5">
+                {result.locked_settings.map((key) => (
+                  <Badge key={key} variant="outline" className="font-mono text-xs">
+                    <LockIcon data-icon="inline-start" />
+                    {key}
+                  </Badge>
+                ))}
+              </div>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {t("agents:t3Policy.preview.noLockedSettings")}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t("agents:t3Policy.preview.policyJsonLabel")}
+              </span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void copyJson()}>
+                <CopyIcon data-icon="inline-start" />
+                {t("agents:t3Policy.preview.copy")}
+              </Button>
+            </div>
+            <pre
+              data-testid="t3-policy-preview-json"
+              className="max-h-96 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs text-foreground"
+            >
+              {formattedJson}
+            </pre>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

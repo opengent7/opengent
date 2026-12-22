@@ -10,7 +10,7 @@
   "fields": {
     "name": "名称",
     "description": "说明",
-    "agents": "适用的 Agent",
+    "agents": "适用的 Agent CLI",
     "version": "当前版本",
     "mode": "下发方式",
     "status": "状态",
@@ -31,14 +31,14 @@
     "subagentPendingBadge": "暂不支持子代理",
     "showDisabled": "显示未启用的 Agent（{count}）",
     "hideDisabled": "收起未启用的 Agent",
-    "syncedWithPolicy": "默认展示「Agent 与接入策略」中已启用的 Agent。",
-    "noneEnabled": "当前租户尚未在「Agent 与接入策略」中启用任何支持的 Agent，可展开选择或留空以适用于全部 Agent。",
-    "mcpSyncNote": "MCP 自动同步已覆盖全部 7 个托管 Agent（Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code 与 Cursor）。",
-    "subagentSyncNote": "托管子代理文件自动同步支持 Claude Code、Codex（.toml）、Cursor、OpenCode、Antigravity 与 Qwen Code；标有「暂不支持子代理」的 Agent 在实例内会跳过同步。",
-    "unsupportedEnabled": "已启用但暂不支持能力自动下发的 Agent：{agents}。"
+    "syncedWithPolicy": "默认展示「Agent 与接入策略」中已启用 T3 Provider 对应的 Agent CLI。",
+    "noneEnabled": "当前租户尚未在「Agent 与接入策略」中启用支持能力同步的 T3 Provider，可展开选择 Agent CLI 或留空以适用于全部 Agent CLI。",
+    "mcpSyncNote": "MCP 自动同步已覆盖全部 7 个受管 Agent CLI（Claude Code、Codex、OpenCode、Pi、Antigravity、Qwen Code 与 Cursor）。",
+    "subagentSyncNote": "托管子代理文件自动同步支持 Claude Code、Codex（.toml）、Cursor、OpenCode、Antigravity 与 Qwen Code；标有「暂不支持子代理」的 Agent CLI 在实例内会跳过同步。",
+    "unsupportedEnabled": "已启用但暂不支持能力自动下发的 T3 Provider：{agents}。"
   },
-  "agentsHelp": "不选表示适用于全部 Agent。",
-  "allAgents": "全部 Agent",
+  "agentsHelp": "不选表示适用于全部受管 Agent CLI。",
+  "allAgents": "全部 Agent CLI",
   "types": {
     "skill": "Skill",
     "mcp": "MCP",
@@ -300,6 +300,13 @@
     "jsonSingleOnly": "检测到 {count} 个 MCP Server；单条编辑仅支持 1 个配置。",
     "jsonValidationFailed": "JSON 配置未通过字段校验（请检查名称、HTTPS 地址或命令与键值格式）。",
     "switchedForSecrets": "已切换回表单视图，请先将凭据请求头或占位符绑定为平台密钥。",
+    "preservedJsonFields": "已保留高级 JSON 字段（{keys}），切换回 JSON 视图时将无损还原。",
+    "managedPolicy": {
+      "managedOnlyTitle": "T3 ManagedPolicy 仅受管模式已锁定 MCP",
+      "managedOnlyDescription": "当前租户已关闭“允许成员自行添加 Skill / MCP”。T3 受管策略（ManagedPolicy）会在实例启动时锁定 mcpServers 配置，成员无法新增个人 MCP 或通过线程覆盖重新启用已禁用条目；策略锁变更在实例下次重启后生效。",
+      "lockedTitle": "受 T3 ManagedPolicy 启动期锁保护",
+      "lockedDescription": "托管 MCP Server 的传输方式与禁用锁会经 T3 ManagedPolicy.settings（mcpServers）下发并在实例启动期锁定，防止成员或线程覆盖篡改连接方式或重新启用已禁用条目。可在「Agent 与接入策略 / T3 受管策略」预览生效 policy.json。"
+    },
     "pasteMany": {
       "title": "批量导入 {count} 个 MCP Server",
       "description": "已解析粘贴的 MCP 配置，勾选需要导入的条目；包含明文凭据请求头的条目请单独配置。",
@@ -405,6 +412,7 @@
     "description": "托管子代理会按各 Agent 原生格式自动同步至实例内子代理目录（Codex 为 .codex/agents/<name>.toml，Claude Code / Cursor / OpenCode / Antigravity / Qwen Code 为 <name>.md）。",
     "model": "指定模型（可选）",
     "modelPlaceholder": "例如 claude-sonnet-4-6",
+    "modelNoMatch": "没有匹配的已发布路由组，可直接输入自定义模型 slug",
     "effort": "推理强度（可选）",
     "effortHelp": "同步写入 Claude Code 的 effort 与 Codex 的 model_reasoning_effort。",
     "efforts": {

@@ -191,7 +191,7 @@ function mockApi(qwen: Partial<TenantAgent>, providers: TenantProvider[] = DEFAU
   });
 }
 
-function setup(tab?: "policy" | "requests") {
+function setup(tab?: "policy" | "t3-policy" | "requests") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -215,18 +215,50 @@ async function openVersions(name: string) {
 }
 
 describe("AgentsPage (tenant)", () => {
-  it("keeps only the policy and requests tabs and maps the legacy ?tab=versions to policy", async () => {
+  it("shows policy, t3-policy, and requests tabs and maps legacy ?tab=versions to policy", async () => {
     mockApi({});
+    vi.spyOn(api.agents, "getTenantT3Policy").mockResolvedValue({
+      organization: "",
+      support_url: "",
+      max_runtime_mode: "inherit",
+      allowed_clients: [],
+      allow_webhook_tasks: "inherit",
+      allow_preview_tunnel: "inherit",
+      allow_worktree_layout_commands: "inherit",
+      allow_linked_environments: "inherit",
+      managed_settings: {},
+      allowed_setting_keys: ["defaultRuntimeMode", "pullRequestMergeMethod"],
+      effective_organization: "OpenGent",
+      effective_support_url: "",
+      effective_max_runtime_mode: "auto",
+      effective_clients: ["desktop", "local-browser", "remote"],
+      effective_webhook_tasks: false,
+      effective_preview_tunnel: true,
+      effective_worktree_layout_commands: true,
+      effective_linked_environments: false,
+      platform_max_runtime_mode_ceiling: "auto",
+      platform_allowed_clients: ["desktop", "local-browser", "remote"],
+      platform_allow_webhook_tasks: false,
+      platform_allow_preview_tunnel: true,
+      platform_allow_worktree_layout_commands: true,
+      platform_allow_linked_environments: false,
+    });
+    const user = userEvent.setup();
     setup();
     expect(await screen.findByRole("tab", { name: i18n.t("agents:tabs.policy") })).toBeVisible();
+    expect(screen.getByRole("tab", { name: i18n.t("agents:tabs.t3-policy") })).toBeVisible();
     expect(screen.getByRole("tab", { name: i18n.t("agents:tabs.requests") })).toBeVisible();
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
     expect(AgentsRoute.options.validateSearch).toBeDefined();
     const parse = AgentsRoute.options.validateSearch as unknown as {
       parse: (v: unknown) => { tab: string };
     };
     expect(parse.parse({ tab: "versions" }).tab).toBe("policy");
+    expect(parse.parse({ tab: "t3-policy" }).tab).toBe("t3-policy");
     expect(parse.parse({ tab: "requests" }).tab).toBe("requests");
+
+    await user.click(screen.getByRole("tab", { name: i18n.t("agents:tabs.t3-policy") }));
+    expect(await screen.findByTestId("tenant-t3-policy-section")).toBeVisible();
   });
 
   it("opens a provider's versions drawer without a duplicate ACP enable switch", async () => {

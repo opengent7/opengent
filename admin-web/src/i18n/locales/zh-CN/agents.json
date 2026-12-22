@@ -1,9 +1,10 @@
 {
   "tabs": {
-    "policy": "Agent 策略",
+    "policy": "T3 Provider 与个人登录",
+    "t3-policy": "T3 受管策略",
     "requests": "成员申请"
   },
-  "description": "平台目录中的 Agent 版本、状态与通道。经审核的 ACP Agent 默认未启用，可在这里启用并固定版本，变更在实例下次启动时生效。",
+  "description": "管理本租户实例的 T3 Provider 驱动、Agent CLI 版本通道与 T3 受管策略（ManagedPolicy）。经审核的 ACP 驱动默认未启用，可在此启用并固定 Agent CLI 版本，变更在实例下次启动时生效。",
   "empty": "平台目录中还没有 Agent。",
   "noVersions": "还没有版本",
   "recommended": "stable：{stable}，beta：{beta}",
@@ -62,8 +63,8 @@
     }
   },
   "providers": {
-    "title": "AI Provider 与模型策略",
-    "description": "控制本租户实例中启用的网关与 ACP Provider、模型网关协议与默认模型。内置 Provider（如 Claude Code、Codex）也可按需关闭；变更在实例下次启动或同步时生效。",
+    "title": "T3 Provider 驱动与模型路由策略",
+    "description": "控制本租户实例中启用的 T3 Server Provider 驱动（内置网关驱动与 ACP 驱动）、模型网关协议与默认模型；各驱动对应的 Agent CLI 版本可在右侧「版本」抽屉单独配置。",
     "empty": "还没有可用的 Provider 策略。",
     "saved": "Provider 策略已保存，实例下次启动或同步时生效",
     "preinstalled": "镜像预装",
@@ -112,9 +113,122 @@
   "versions": {
     "open": "版本",
     "openAria": "{name} 版本",
-    "title": "{name} / 版本",
-    "description": "选择发布通道或固定版本，并查看该 Agent 的全部发行版本。",
-    "notFound": "平台目录中没有这个 Agent 的版本信息。"
+    "title": "{name} / Agent CLI 版本",
+    "description": "选择该 Agent CLI 的发布通道、SemVer 范围或固定版本，并查看全部发行版本。",
+    "notFound": "平台目录中没有这个 Agent CLI 的版本信息。"
+  },
+  "t3Policy": {
+    "title": "T3 受管策略（ManagedPolicy）",
+    "description": "配置实例内原生 T3 Server 启动基线（/etc/t3code/policy.json），统一治理最高运行权限、允许客户端形态、功能开关与白名单 ServerSettings 锁定。所有租户项均受平台级上限收敛。",
+    "startupBaselineNotice": "T3 ManagedPolicy 在实例启动期加载并作为不可变安全基线生效；保存更改后，在线实例需重启以应用新摘要，可点击右上角预览 policy.json 查看影响。",
+    "saved": "T3 受管策略已保存",
+    "reset": "还原更改",
+    "none": "未设置",
+    "platformCeiling": "平台上限：{value}",
+    "platformAllowedClients": "平台允许：{clients}",
+    "platformBlockedBadge": "平台已禁用",
+    "effectiveValue": "当前生效：{value}",
+    "states": {
+      "enabled": "允许",
+      "disabled": "禁用"
+    },
+    "toggles": {
+      "inherit": "继承平台",
+      "enabled": "允许",
+      "disabled": "禁用"
+    },
+    "clientModes": {
+      "inherit": "继承平台允许列表",
+      "custom": "自定义客户端子集"
+    },
+    "clients": {
+      "desktop": "桌面端（desktop）",
+      "local-browser": "本地浏览器（local-browser）",
+      "remote": "远程访问（remote）"
+    },
+    "runtimeModes": {
+      "inherit": "继承平台上限（inherit）",
+      "approval-required": "需审批（approval-required）",
+      "auto-accept-edits": "自动接受编辑（auto-accept-edits）",
+      "auto": "自动执行（auto）",
+      "full-access": "完全访问（full-access）"
+    },
+    "fields": {
+      "organization": "组织展示名（organization）",
+      "organizationHelp": "留空则继承平台配置；当前生效值：{effective}。",
+      "supportUrl": "支持链接（support_url）",
+      "supportUrlHelp": "留空则继承平台配置；当前生效值：{effective}。",
+      "supportUrlInvalid": "请输入合法的 http:// 或 https:// 链接，或留空继承平台值。",
+      "maxRuntimeMode": "最高运行权限（max_runtime_mode）",
+      "maxRuntimeModeHelp": "限制实例内 T3 会话可选择的最高执行权限级别；最终生效值不会高于平台上限。",
+      "maxRuntimeModeClamped": "所选权限高于平台上限，实际下发给实例时将被平台收敛为：{ceiling}。",
+      "allowedClients": "允许接入的客户端（allowed_clients）",
+      "allowedClientsMode": "客户端策略模式",
+      "allowedClientsHelp": "控制哪些 T3 客户端形态可以连接实例；自定义子集仍会与平台允许列表取交集。",
+      "allowedClientsRequired": "自定义模式下请至少勾选一种客户端形态。"
+    },
+    "limits": {
+      "title": "T3 功能边界开关（limits）",
+      "description": "按三态规则覆盖平台默认行为；当平台上限为禁用时，租户选择「允许」仍保持禁用。",
+      "clampedByPlatform": "受平台上限收敛，当前实际生效仍为禁用。",
+      "items": {
+        "allow_webhook_tasks": {
+          "label": "Webhook 任务（webhookTasks）",
+          "help": "是否允许通过 Webhook 触发实例内的 T3 自动化任务。"
+        },
+        "allow_preview_tunnel": {
+          "label": "预览隧道（previewTunnel）",
+          "help": "是否允许实例开启本地服务端口预览隧道。"
+        },
+        "allow_worktree_layout_commands": {
+          "label": "Worktree 布局命令（worktreeLayoutCommands）",
+          "help": "是否允许 T3 在创建 Worktree 时执行仓库自定义布局命令。"
+        },
+        "allow_linked_environments": {
+          "label": "关联环境（linkedEnvironments）",
+          "help": "是否允许实例关联并桥接外部 T3 环境。"
+        }
+      }
+    },
+    "managedSettings": {
+      "title": "白名单受管设置（managed_settings）",
+      "description": "仅支持平台白名单允许的 T3 ServerSettings 键。勾选「锁定」后成员与 Agent 无法在实例内修改；取消锁定则仅作为默认初值。",
+      "selectKey": "选择 ServerSettings 键",
+      "add": "添加设置项",
+      "empty": "暂未配置租户级受管 ServerSettings（仅应用平台基线锁）。",
+      "valueAria": "{key} 的 JSON 值",
+      "valuePlaceholder": "JSON 值，如 true、\"auto\"、\"squash\"",
+      "invalidJson": "请输入合法的 JSON 值（字符串需加双引号）。",
+      "lockedAria": "锁定 {key}",
+      "locked": "已锁定",
+      "defaultOnly": "仅默认值",
+      "removeAria": "移除 {key}"
+    },
+    "preview": {
+      "open": "预览 policy.json",
+      "title": "T3 ManagedPolicy JSON 预览",
+      "description": "合成原生 T3 /etc/t3code/policy.json，并查看摘要、锁定设置与实例重启状态。",
+      "instanceLabel": "预览范围 / 实例 ID（可选）",
+      "instancePlaceholder": "留空进行租户模板级预览，或选择 / 输入实例 ID",
+      "instanceNoMatch": "未匹配到列表中的实例，可直接点击预览查询该实例 ID",
+      "instanceHelp": "填写实例 ID 后将从控制面元数据合成含该实例 Provider 与 MCP 约束的完整 policy.json，并对比 desired / applied 摘要（写入敏感读审计）。",
+      "run": "运行预览",
+      "clearInstance": "切回模板预览",
+      "includeDraft": "包含当前未保存草稿",
+      "scopeTemplate": "模板级预览（template）",
+      "scopeInstance": "实例级预览：{id}",
+      "restartRequired": "需要重启实例生效",
+      "noRestartRequired": "无需重启",
+      "effectiveDigest": "合成生效摘要（effective_digest）",
+      "desiredDigest": "实例期望摘要（desired_digest）",
+      "appliedDigest": "实例已加载摘要（applied_digest）",
+      "lockedSettings": "已锁定的 ServerSettings（locked_settings）",
+      "noLockedSettings": "无锁定项",
+      "policyJsonLabel": "渲染后的 policy.json",
+      "copy": "复制 JSON",
+      "copied": "已复制 policy.json",
+      "copyFailed": "复制失败，请手动选中复制"
+    }
   },
   "personalLogin": {
     "title": "个人订阅登录与成员申请策略",

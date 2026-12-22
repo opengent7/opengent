@@ -9,6 +9,7 @@ import { providerRequestsPendingCountQuery } from "~/features/agents/api";
 import { ProviderRequestsSection } from "~/features/agents/components/ProviderRequestsSection";
 import { TenantPersonalLoginCard } from "~/features/agents/components/TenantPersonalLoginCard";
 import { TenantProvidersSection } from "~/features/agents/components/TenantProvidersSection";
+import { TenantT3PolicySection } from "~/features/agents/components/TenantT3PolicySection";
 import { AGENT_TABS, type AgentTab } from "~/features/agents/search";
 
 type AgentsPageProps = {
@@ -47,6 +48,9 @@ export function AgentsPage({ tenant, tab, onTabChange }: AgentsPageProps) {
         <TabsContent value="policy" className="flex flex-col gap-6 pt-4">
           <TenantProvidersSection tenant={tenant} />
           <TenantPersonalLoginCard tenant={tenant} />
+        </TabsContent>
+        <TabsContent value="t3-policy" className="flex flex-col gap-6 pt-4">
+          <TenantT3PolicySection tenant={tenant} />
         </TabsContent>
         <TabsContent value="requests" className="flex flex-col gap-6 pt-4">
           <ProviderRequestsSection tenant={tenant} />

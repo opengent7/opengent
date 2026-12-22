@@ -34,14 +34,23 @@ const SUBAGENT_SYNCED_AGENTS: ReadonlySet<AgentKind> = new Set([
 ]);
 const AGENT_KIND_SET: ReadonlySet<string> = new Set(AGENT_KINDS);
 
+const DRIVER_TO_AGENT_KIND: Partial<Record<TenantProvider["driver"], AgentKind>> = {
+  claudeAgent: "claude-code",
+  codex: "codex",
+  opencode: "opencode",
+  pi: "pi",
+  antigravity: "antigravity",
+  cursor: "cursor",
+};
+
 function providerToAgentKind(p: TenantProvider): AgentKind | null {
   if (p.agent_key && AGENT_KIND_SET.has(p.agent_key)) {
     return p.agent_key as AgentKind;
   }
-  if (p.driver === "cursor") {
-    return "cursor";
+  if (p.acp_key && AGENT_KIND_SET.has(p.acp_key)) {
+    return p.acp_key as AgentKind;
   }
-  return null;
+  return DRIVER_TO_AGENT_KIND[p.driver] ?? null;
 }
 
 type AgentOption = {
@@ -112,6 +121,17 @@ export function AgentPicker({
         });
       } else if (item.enabled) {
         unsupportedEnabledNames.push(item.display_name || item.driver);
+      }
+    }
+    for (const kind of AGENT_KINDS) {
+      if (!seen.has(kind)) {
+        seen.add(kind);
+        allOptions.push({
+          kind,
+          label: t(`agents.${kind}`),
+          enabled: false,
+          synced: isSynced(kind),
+        });
       }
     }
     for (const kind of value) {

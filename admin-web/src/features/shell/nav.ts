@@ -333,6 +333,14 @@ export const TENANT_COMMAND_ALIASES: CommandAlias<TenantRoute>[] = [
     gatewayOnly: true,
   },
   {
+    key: "agentT3Policy",
+    to: "/t/$tenantSlug/agents",
+    search: { tab: "t3-policy" },
+    keywordsKey: "agentT3Policy",
+    icon: ShieldCheckIcon,
+    action: "agents.view",
+  },
+  {
     key: "agentProviderRequests",
     to: "/t/$tenantSlug/agents",
     search: { tab: "requests" },

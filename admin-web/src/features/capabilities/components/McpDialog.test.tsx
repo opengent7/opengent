@@ -3,14 +3,19 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api, ApiError } from "~/api/client";
+import * as access from "~/features/access/useCan";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
+import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
 vi.mock("~/features/access/useCan", () => ({
-  useCan: () => false,
+  useCan: vi.fn(() => false),
 }));
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(access.useCan).mockReset().mockReturnValue(false);
+});
 
 describe("McpDialog unsaved draft guard", () => {
   it("closes an untouched dialog right away", async () => {
@@ -438,5 +443,111 @@ describe("McpDialog Magpie parity features", () => {
     await user.type(descInput, "updated description");
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("preserves unknown advanced JSON fields losslessly across JSON, Form, and back to JSON", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole("button", { name: "JSON" }));
+    const editor = await screen.findByLabelText("MCP 配置 JSON");
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            linear: {
+              type: "http",
+              url: "https://mcp.linear.app/mcp",
+              timeout: 45000,
+              alwaysAllow: ["list_issues"],
+              customMeta: { team: "infra" },
+            },
+          },
+        }),
+      },
+    });
+
+    await user.click(screen.getByRole("button", { name: "表单" }));
+    const urlInput = await screen.findByLabelText("地址");
+    expect(urlInput).toHaveValue("https://mcp.linear.app/mcp");
+    expect(screen.getByTestId("mcp-preserved-json-fields")).toHaveTextContent(
+      "timeout, alwaysAllow, customMeta",
+    );
+
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://mcp.linear.app/v2/mcp");
+
+    await user.click(screen.getByRole("button", { name: "JSON" }));
+    const editorAgain = (await screen.findByLabelText("MCP 配置 JSON")) as HTMLTextAreaElement;
+    expect(JSON.parse(editorAgain.value)).toEqual({
+      mcpServers: {
+        linear: {
+          type: "http",
+          url: "https://mcp.linear.app/v2/mcp",
+          timeout: 45000,
+          alwaysAllow: ["list_issues"],
+          customMeta: { team: "infra" },
+        },
+      },
+    });
+  });
+
+  it("displays T3 ManagedPolicy lock guidance when editing a managed MCP or when managed-only mode is active", async () => {
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+
+    const { unmount } = renderWithQueryClient(
+      <McpDialog
+        tenant="acme"
+        initial={{
+          id: "mcp_locked",
+          scope: "tenant",
+          name: "github",
+          description: "",
+          kind: "remote",
+          delivery_mode: "gateway",
+          remote: { url: "https://mcp.github.com/mcp", transport: "streamable_http", headers: [] },
+          applicable_agents: [],
+          status: "active",
+          mode: "default",
+          config_version: 1,
+          created_by: "usr_1",
+          created_at: "",
+          updated_at: "",
+        }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const lockedAlert = await screen.findByTestId("mcp-managed-policy-guidance");
+    expect(lockedAlert).toHaveTextContent(i18n.t("capabilities:mcp.managedPolicy.lockedTitle"));
+    unmount();
+
+    vi.mocked(access.useCan).mockImplementation((action) => action === "settings.view");
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "ten_1",
+      name: "Acme",
+      slug: "acme",
+      plan_id: "pln_default",
+      status: "active",
+      default_locale: "zh-CN",
+      default_timezone: "UTC",
+      security_policy: {
+        min_sandbox_level: "standard",
+        allow_member_capabilities: false,
+      },
+      quota_overrides: {},
+      quotas: {},
+      branding: {},
+      created_at: "2026-10-01T00:00:00Z",
+    } as never);
+
+    renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
+
+    const managedOnlyAlert = await screen.findByTestId("mcp-managed-policy-guidance");
+    expect(managedOnlyAlert).toHaveTextContent(
+      i18n.t("capabilities:mcp.managedPolicy.managedOnlyTitle"),
+    );
   });
 });

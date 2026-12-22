@@ -10,7 +10,7 @@
   "fields": {
     "name": "Name",
     "description": "Description",
-    "agents": "Agents",
+    "agents": "Target Agent CLIs",
     "version": "Current version",
     "mode": "Delivery",
     "status": "Status",
@@ -31,14 +31,14 @@
     "subagentPendingBadge": "No subagent sync",
     "showDisabled": "Show disabled agents ({count})",
     "hideDisabled": "Hide disabled agents",
-    "syncedWithPolicy": "Synced with enabled agents from Agent & Access Policy.",
-    "noneEnabled": "No supported agents are currently enabled in Agent & Access Policy. Pick from disabled agents below or leave empty to apply to all.",
-    "mcpSyncNote": "Automatic MCP sync covers all 7 managed agents (Claude Code, Codex, OpenCode, Pi, Antigravity, Qwen Code, and Cursor).",
-    "subagentSyncNote": "Automatic managed subagent sync supports Claude Code, Codex (.toml), Cursor, OpenCode, Antigravity, and Qwen Code; agents marked \"No subagent sync\" skip subagent files inside instances.",
-    "unsupportedEnabled": "Enabled agents without automatic capability sync yet: {agents}."
+    "syncedWithPolicy": "Synced with Agent CLIs backed by enabled T3 Providers in Agents & Access Policy.",
+    "noneEnabled": "No capability-synced T3 Providers are currently enabled in Agents & Access Policy. Expand below to pick Agent CLIs or leave empty to apply to all.",
+    "mcpSyncNote": "Automatic MCP sync covers all 7 managed Agent CLIs (Claude Code, Codex, OpenCode, Pi, Antigravity, Qwen Code, and Cursor).",
+    "subagentSyncNote": "Automatic managed subagent sync supports Claude Code, Codex (.toml), Cursor, OpenCode, Antigravity, and Qwen Code; Agent CLIs marked \"No subagent sync\" skip subagent files inside instances.",
+    "unsupportedEnabled": "Enabled T3 Providers without automatic capability sync yet: {agents}."
   },
-  "agentsHelp": "Leave empty to apply to all agents.",
-  "allAgents": "All agents",
+  "agentsHelp": "Leave empty to apply to all managed Agent CLIs.",
+  "allAgents": "All Agent CLIs",
   "types": {
     "skill": "Skill",
     "mcp": "MCP",
@@ -300,6 +300,13 @@
     "jsonSingleOnly": "Found {count} MCP servers; single-server editor supports 1 entry.",
     "jsonValidationFailed": "JSON configuration failed validation (check name, HTTPS URL or command, and key/value formats).",
     "switchedForSecrets": "Switched to Form view so you can bind credential headers or placeholders to platform secrets.",
+    "preservedJsonFields": "Preserved advanced JSON fields ({keys}); they remain intact when switching back to JSON view.",
+    "managedPolicy": {
+      "managedOnlyTitle": "Locked by T3 ManagedPolicy (managed-only mode)",
+      "managedOnlyDescription": "Member-added skills and MCP servers are disabled for this tenant. T3 ManagedPolicy locks mcpServers at instance startup so members cannot add personal MCP servers or re-enable locked-off entries in threads; lock changes apply on next instance restart.",
+      "lockedTitle": "Protected by T3 ManagedPolicy startup locks",
+      "lockedDescription": "Managed MCP server transport and disabled locks are enforced through T3 ManagedPolicy.settings (mcpServers) at instance startup, preventing members or thread overrides from tampering with transport or re-enabling disabled entries. Preview effective policy.json under Agents & Access Policy / T3 Policy."
+    },
     "pasteMany": {
       "title": "Batch import {count} MCP servers",
       "description": "Review the parsed MCP servers and choose which ones to import. Servers with plaintext credential headers must be configured individually.",
@@ -405,6 +412,7 @@
     "description": "Managed subagents are synced into each agent's subagents directory in its native format (.codex/agents/<name>.toml for Codex; <name>.md with YAML frontmatter for Claude Code, Cursor, OpenCode, Antigravity, and Qwen Code).",
     "model": "Model override (optional)",
     "modelPlaceholder": "e.g. claude-sonnet-4-6",
+    "modelNoMatch": "No published route group matches; type a custom model slug directly",
     "effort": "Reasoning effort (optional)",
     "effortHelp": "Written as effort in Claude Code and model_reasoning_effort in Codex.",
     "efforts": {
