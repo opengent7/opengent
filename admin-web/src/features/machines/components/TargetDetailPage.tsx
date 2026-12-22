@@ -1,8 +1,8 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { PlusIcon, ShareIcon } from "~/components/icons";
+import { LayersIcon, PlusIcon, ShareIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -28,8 +28,15 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { Textarea } from "~/components/ui/textarea";
+import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { machineKeys, nodesQuery, targetQuery, tenantHeaders } from "~/features/machines/api";
+import {
+  machineKeys,
+  nodesQuery,
+  sandboxDriversQuery,
+  targetQuery,
+  tenantHeaders,
+} from "~/features/machines/api";
 import { BuilderCard } from "~/features/machines/components/BuilderCard";
 import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
@@ -47,6 +54,7 @@ import {
   POOL_SANDBOX_LEVELS,
   poolSandboxLevel,
 } from "~/features/machines/pool";
+import { sandboxDriverDisplayName } from "~/features/machines/sandboxCapabilities";
 import { type AnyTargetTab, POOL_TARGET_TABS, TARGET_TABS } from "~/features/machines/search";
 import { platformKeys, poolGrantsQuery } from "~/features/platform/api";
 import { PoolGrantDialog } from "~/features/platform/components/PoolGrantDialog";
@@ -75,11 +83,17 @@ type SettingsCardProps = {
 };
 
 export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetDetailPageProps) {
-  const { t } = useTranslation(["machines", "nav"]);
+  const { t, i18n } = useTranslation(["machines", "nav"]);
   const navigate = useNavigate();
+  const canViewInstances = useCan("instances.view");
   const managePool = isPoolTenant(tenant);
   const query = useQuery(targetQuery(tenant, targetId));
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
+  const driversQuery = useQuery({
+    ...sandboxDriversQuery(tenant),
+    enabled: !managePool && query.data?.type === "sandbox",
+    retry: false,
+  });
   const nodes = useQuery({
     ...nodesQuery(tenant, targetId),
     enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox",
@@ -91,6 +105,19 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
     managePool
       ? navigate({ to: "/platform/pool" })
       : navigate({ to: "/t/$tenantSlug/targets", params: { tenantSlug: tenant } });
+  const sandboxDriverName = query.data?.sandbox
+    ? sandboxDriverDisplayName(query.data.sandbox.driver, driversQuery.data?.items, (key) =>
+        i18n.exists(`machines:sandbox.drivers.${key}`)
+          ? t(`machines:sandbox.drivers.${key}` as never)
+          : undefined,
+      )
+    : null;
+  const showEgressReapply =
+    query.data?.type === "sandbox" &&
+    query.data.sandbox !== undefined &&
+    query.data.sandbox.egress_mode !== "platform" &&
+    (query.data.sandbox.capabilities.egress_profiles === true ||
+      query.data.sandbox.egress_modes.includes("platform"));
 
   return (
     <div className="flex flex-col gap-6">
@@ -107,17 +134,37 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
         ) : query.isError ? (
           <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />
         ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-medium tracking-tight">{query.data.name}</h1>
-            <StatusBadge kind="target" status={query.data.status} />
-            <span className="text-xs text-muted-foreground">
-              {t(`machines:types.${query.data.type}`)}
-            </span>
-            {query.data.type === "ssh" ? <TrustedHostBadge /> : null}
-            {query.data.role === "builder" ? (
-              <Badge variant="outline">{t("machines:builder.roles.builder")}</Badge>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-xl font-medium tracking-tight">{query.data.name}</h1>
+              <StatusBadge kind="target" status={query.data.status} />
+              <span className="text-xs text-muted-foreground">
+                {t(`machines:types.${query.data.type}`)}
+              </span>
+              {sandboxDriverName ? <Badge variant="secondary">{sandboxDriverName}</Badge> : null}
+              {query.data.type === "ssh" ? <TrustedHostBadge /> : null}
+              {query.data.role === "builder" ? (
+                <Badge variant="outline">{t("machines:builder.roles.builder")}</Badge>
+              ) : null}
+              {readOnly ? <PoolBadge /> : null}
+            </div>
+            {!managePool && canViewInstances ? (
+              <Button
+                variant="outline"
+                size="sm"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/t/$tenantSlug/instances"
+                    params={{ tenantSlug: tenant }}
+                    search={{ target: targetId }}
+                  />
+                }
+              >
+                <LayersIcon data-icon="inline-start" />
+                {t("machines:actions.viewInstances")}
+              </Button>
             ) : null}
-            {readOnly ? <PoolBadge /> : null}
           </div>
         )}
       </div>
@@ -140,12 +187,7 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {query.data.type === "sandbox" ? (
               <SandboxTargetCard tenant={tenant} target={query.data} />
             ) : null}
-            {query.data.type === "sandbox" &&
-            query.data.sandbox?.driver === "e2b" &&
-            query.data.sandbox?.hosting === "saas" &&
-            query.data.sandbox?.egress_mode !== "platform" ? (
-              <EgressReapplyCard tenant={tenant} targetId={targetId} />
-            ) : null}
+            {showEgressReapply ? <EgressReapplyCard tenant={tenant} targetId={targetId} /> : null}
             {query.data.type === "sandbox" ? null : (
               <NodesTable
                 tenant={tenant}

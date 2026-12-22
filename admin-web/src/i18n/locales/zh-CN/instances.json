@@ -1,6 +1,82 @@
 {
   "capabilityRestartRequiredTitle": "需要重启实例以应用 MCP / 能力环境变更",
   "capabilityRestartRequiredDescription": "组织变更了 MCP 或能力环境变量配置。请手动重启以应用新的进程环境并清理可能残留的旧凭据（仅当实例未固定、所运行 Runtime 支持条件排空且未触发 24 小时频率上限时，平台才会在空闲后自动重启）。",
+  "modelRestartRequiredTitle": "需要重启实例以应用模型配置变更",
+  "modelRestartRequiredDescription": "实例运行期间模型网关模式或上游模型供应商配置已变更（标记于 {when}）。请重启实例使新的模型配置生效。",
+  "policyRestartRequiredTitle": "需要重启实例以应用 T3 托管策略变更",
+  "policyRestartRequiredDescription": "实例运行期间组织的 T3 ManagedPolicy 策略已变更（标记于 {when}）。请重启实例，由新运行代次加载并确认期望策略。",
+  "hibernateColdStartNotice": "该沙箱目标的休眠方式为停止沙箱：唤醒为冷启动（工作区文件保留，运行中的进程会重启）。",
+  "capabilityDisabled": {
+    "hibernate_unsupported": "当前执行目标不支持休眠操作。",
+    "snapshot_unsupported": "当前执行目标不支持创建工作区快照。",
+    "fork_unsupported": "当前执行目标不支持分叉实例。",
+    "port_preview_unsupported": "当前执行目标不支持端口预览代理。"
+  },
+  "rebuildWarning": {
+    "title": "重建已拦截以保护工作区数据",
+    "confirmationRequired": "重建前未能备份当前数据（发生于 {when}）。可确认从快照 {snapshot}（完成于 {completedAt}）恢复到新卷，该快照之后的改动仍保留在原卷中。",
+    "confirmationRequiredNoTime": "重建前未能备份当前数据（发生于 {when}）。可确认从快照 {snapshot} 恢复到新卷。",
+    "noSnapshot": "该实例尚无可用于恢复的快照，平台已拒绝重建（发生于 {when}）。请先人工导出或修复数据后再重试。",
+    "volumesNotRetained": "目标删除沙箱时无法保留原卷，平台已拒绝重建（发生于 {when}）。请先人工导出工作区数据后再重试。",
+    "generic": "为保护数据已拦截重建（{reason}，发生于 {when}）。",
+    "confirmFallback": "从快照确认重建"
+  },
+  "t3": {
+    "title": "T3 环境与策略同步状态",
+    "adminMetadataNote": "仅展示控制面聚合元数据（只读），不包含成员私有工作区内容或实例内能力明细。",
+    "environmentId": "T3 环境 ID",
+    "environmentUrl": "环境访问地址",
+    "environmentStatus": "环境 ID 状态",
+    "environmentPendingHint": "在实例运行时确认采用该环境 ID 前，客户端不会自动连接。",
+    "statuses": {
+      "applied": "已采用",
+      "confirming": "确认中",
+      "outdated": "待更新"
+    },
+    "policySync": "托管策略同步",
+    "policyInSync": "已同步",
+    "policyOutOfSync": "待重启生效",
+    "policyUnreported": "尚未上报",
+    "desiredPolicyDigest": "期望策略摘要",
+    "appliedPolicyDigest": "已加载策略摘要",
+    "restartMarkers": "待重启标记",
+    "noRestartPending": "无待重启项",
+    "restartBadge": {
+      "capability": "能力待重启",
+      "model": "模型待重启",
+      "policy": "策略待重启"
+    },
+    "warningBadge": {
+      "image": "镜像告警",
+      "egress": "出站告警",
+      "rebuild": "重建受阻"
+    },
+    "restartRequiredSince": "标记于 {when}",
+    "mcpUnsupportedCount": "已跳过 {count} 个代理型远程 MCP 服务",
+    "wakeEstimateValue": "约 {seconds} 秒"
+  },
+  "create": {
+    "button": "新建实例",
+    "title": "新建实例",
+    "description": "在项目中启动一台新的 T3 开发实例。",
+    "submit": "创建实例",
+    "created": "正在创建实例 {name}",
+    "namePlaceholder": "my-workspace",
+    "nameHelp": "1 至 100 个字符，同一项目内同一所有者的实例名称须唯一。",
+    "projectPlaceholder": "选择活跃项目",
+    "noProjects": "暂无可用活跃项目，请先创建项目或加入项目。",
+    "classLabel": "实例规格",
+    "classDefault": "租户默认规格",
+    "targetLabel": "执行目标",
+    "targetAuto": "自动调度（推荐）",
+    "targetOption": "{name}（{type}）",
+    "targetSandboxOption": "{name}（{driver}）",
+    "runtimeLabel": "Runtime 与镜像",
+    "defaultRuntimeHint": "默认 T3 Runtime：{version}",
+    "imageDefault": "使用项目 / 租户默认镜像",
+    "imageStandard": "平台标准镜像",
+    "coldStartTargetNotice": "所选目标的休眠方式为停止沙箱，唤醒将执行冷启动并重启运行中的进程。"
+  },
   "mcpGatewayUnsupportedTitle": "当前 Runtime 版本不支持 MCP Gateway 代理",
   "mcpGatewayUnsupportedDescription": "该实例运行的旧版 Runtime 尚不支持 Gateway 代理型远程 MCP，已自动跳过以下服务：{servers}。请升级实例 Runtime 后启用。",
   "actions": {
@@ -237,12 +313,16 @@
     "created": "创建时间",
     "keepAwakeUntil": "保持唤醒至",
     "desired": "期望状态",
+    "hibernateAt": "预计休眠时间",
     "reclaimAt": "预计回收时间",
     "sessionDeadline": "会话上限",
     "plannedRestart": "计划内重启",
+    "forcedRestart": "最迟强制重启",
+    "wakeEstimate": "预计唤醒耗时",
     "archiveExpiresAt": "归档保留至",
     "image": "镜像",
-    "capabilitySyncRevision": "能力同步版本"
+    "capabilitySyncRevision": "能力同步版本",
+    "t3Sync": "T3 与同步"
   },
   "capabilities": {
     "title": "实例能力开关",

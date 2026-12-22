@@ -110,4 +110,44 @@ describe("InstancesTable bulk actions", () => {
     await user.click(within(dialog).getByRole("button", { name: "删除（2 台）" }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(2));
   });
+
+  it("renders T3 environment status, restart markers, and warning badges in the list", async () => {
+    vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [
+        {
+          id: "ins_t3",
+          name: "t3-sync-box",
+          project_id: "prj_1",
+          owner_id: "usr_1",
+          state: "running",
+          instance_class: "standard-2c4g",
+          resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
+          runtime_version_id: "rt_1",
+          pinned: false,
+          environment_id: "550e8400-e29b-41d4-a716-446655440000",
+          environment_id_status: "outdated",
+          environment_id_pending: true,
+          capability_restart_required_at: "2026-12-20T09:00:00Z",
+          model_restart_required_at: "2026-12-20T09:05:00Z",
+          policy_restart_required_at: "2026-12-20T09:10:00Z",
+          rebuild_warning: {
+            code: "rebuild_data_not_protected",
+            reason: "no_snapshot",
+            occurred_at: "2026-12-20T09:15:00Z",
+          },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+
+    renderTable();
+    const row = await screen.findByRole("row", { name: /t3-sync-box/ });
+    expect(within(row).getByText(i18n.t("instances:t3.statuses.outdated"))).toBeVisible();
+    expect(within(row).getByText(i18n.t("instances:t3.restartBadge.capability"))).toBeVisible();
+    expect(within(row).getByText(i18n.t("instances:t3.restartBadge.model"))).toBeVisible();
+    expect(within(row).getByText(i18n.t("instances:t3.restartBadge.policy"))).toBeVisible();
+    expect(within(row).getByText(i18n.t("instances:t3.warningBadge.rebuild"))).toBeVisible();
+  });
 });

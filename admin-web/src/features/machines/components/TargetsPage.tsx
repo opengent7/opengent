@@ -31,11 +31,17 @@ import {
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { machineKeys, targetsQuery, tenantHeaders } from "~/features/machines/api";
+import {
+  machineKeys,
+  sandboxDriversQuery,
+  targetsQuery,
+  tenantHeaders,
+} from "~/features/machines/api";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import { isPoolTenant, isReadOnlyPool } from "~/features/machines/pool";
+import { sandboxDriverDisplayName } from "~/features/machines/sandboxCapabilities";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -48,14 +54,38 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
   const canConfig = useCan("config.view");
   const query = useQuery(targetsQuery(tenant));
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: canConfig });
+  const managePool = isPoolTenant(tenant);
+  const hasSandboxTargets = (query.data?.items ?? []).some((item) => item.type === "sandbox");
+  const driversQuery = useQuery({
+    ...sandboxDriversQuery(tenant),
+    enabled: !managePool && hasSandboxTargets,
+    retry: false,
+  });
+  const sandboxDrivers = driversQuery.data?.items ?? [];
+  const driverLabel = (driver: string) =>
+    sandboxDriverDisplayName(driver, sandboxDrivers, (key) =>
+      i18n.exists(`machines:sandbox.drivers.${key}`)
+        ? t(`machines:sandbox.drivers.${key}` as never)
+        : undefined,
+    );
   const [wizard, setWizard] = useState(false);
   const [deleting, setDeleting] = useState<Target | null>(null);
   const [searchText, setSearchText] = useState("");
   const [typeFilter, setTypeFilter] = useState<string>("all");
+  const [driverFilter, setDriverFilter] = useState<string>("all");
+  const availableDriverKeys = Array.from(
+    new Set([
+      ...sandboxDrivers.map((d) => d.driver),
+      ...(query.data?.items ?? [])
+        .map((item) => item.sandbox?.driver)
+        .filter((d): d is NonNullable<Target["sandbox"]>["driver"] => Boolean(d)),
+    ]),
+  );
   const needle = searchText.trim().toLowerCase();
-  const hasFilters = Boolean(needle) || typeFilter !== "all";
+  const hasFilters = Boolean(needle) || typeFilter !== "all" || driverFilter !== "all";
   const filteredTargets = query.data?.items.filter((item) => {
     if (typeFilter !== "all" && item.type !== typeFilter) return false;
+    if (driverFilter !== "all" && item.sandbox?.driver !== driverFilter) return false;
     if (!needle) return true;
     const labelStr = Object.entries(item.labels)
       .map(([k, v]) => `${k}=${String(v)}`)
@@ -65,6 +95,8 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
       item.id,
       item.type,
       t(`machines:types.${item.type}`),
+      item.sandbox?.driver,
+      item.sandbox ? driverLabel(item.sandbox.driver) : undefined,
       item.status,
       labelStr,
     ]
@@ -80,8 +112,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
     success: t("machines:deleted"),
     onSuccess: () => setDeleting(null),
   });
-  const baseColumns = useTargetColumns(tenant);
-  const managePool = isPoolTenant(tenant);
+  const baseColumns = useTargetColumns(tenant, { sandboxDrivers });
   const columns: ColumnDef<Target>[] = [
     ...baseColumns,
     {
@@ -219,8 +250,27 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
                   label: t(`machines:types.${kind}`),
                 })),
               ]}
-              onChange={setTypeFilter}
+              onChange={(nextType) => {
+                setTypeFilter(nextType);
+                if (nextType !== "sandbox" && nextType !== "all") setDriverFilter("all");
+              }}
             />
+            {availableDriverKeys.length > 0 &&
+            (typeFilter === "all" || typeFilter === "sandbox") ? (
+              <OptionSelect
+                label={t("machines:sandbox.driver")}
+                value={driverFilter}
+                className="w-44"
+                options={[
+                  { value: "all", label: t("machines:allDrivers") },
+                  ...availableDriverKeys.map((driver) => ({
+                    value: driver,
+                    label: driverLabel(driver),
+                  })),
+                ]}
+                onChange={setDriverFilter}
+              />
+            ) : null}
           </div>
         }
         empty={
@@ -236,6 +286,7 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
                     onClick={() => {
                       setSearchText("");
                       setTypeFilter("all");
+                      setDriverFilter("all");
                     }}
                   >
                     {t("common:actions.resetFilters")}
@@ -269,13 +320,23 @@ export function TargetsPage({ tenant }: TargetsPageProps) {
 
 export function useTargetColumns(
   tenant: string,
-  options?: { linkToDetail?: boolean },
+  options?: {
+    linkToDetail?: boolean;
+    sandboxDrivers?: readonly components["schemas"]["SandboxDriver"][];
+  },
 ): ColumnDef<Target>[] {
   const linkToDetail = options?.linkToDetail ?? true;
+  const sandboxDrivers = options?.sandboxDrivers;
   const { formatDate } = useTimeZoneFormats();
-  const { t } = useTranslation("machines");
+  const { t, i18n } = useTranslation("machines");
   const projects = useQuery(tenantProjectsQuery(tenant));
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const driverName = (driver: string) =>
+    sandboxDriverDisplayName(driver, sandboxDrivers, (key) =>
+      i18n.exists(`machines:sandbox.drivers.${key}`)
+        ? t(`sandbox.drivers.${key}` as never)
+        : undefined,
+    );
   return [
     {
       id: "name",
@@ -302,7 +363,10 @@ export function useTargetColumns(
       header: t("fields.type"),
       cell: ({ row }) => (
         <div className="flex flex-wrap items-center gap-2">
-          {t(`types.${row.original.type}`)}
+          <span>{t(`types.${row.original.type}`)}</span>
+          {row.original.type === "sandbox" && row.original.sandbox ? (
+            <Badge variant="secondary">{driverName(row.original.sandbox.driver)}</Badge>
+          ) : null}
           {row.original.type === "ssh" ? <TrustedHostBadge /> : null}
         </div>
       ),

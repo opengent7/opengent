@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { HelpTip } from "~/components/HelpTip";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
@@ -17,7 +18,11 @@ import {
   vercelOptions,
   vercelOptionsValid,
 } from "~/features/machines/components/VercelTargetOptions";
-import { formatLimits, hasLimits } from "~/features/machines/sandboxCapabilities";
+import {
+  enabledSandboxCapabilities,
+  formatLimits,
+  hasLimits,
+} from "~/features/machines/sandboxCapabilities";
 
 type Driver = components["schemas"]["SandboxDriver"];
 export type SandboxInput = {
@@ -99,47 +104,21 @@ const defaultRegions = new Set(
     .filter((x): x is string => Boolean(x)),
 );
 
-export type SandboxPlatformChoiceKey =
-  | "e2b_saas"
-  | "e2b_self_hosted"
-  | "cubesandbox_self_hosted"
-  | "space_self_hosted"
-  | "opensandbox_self_hosted"
-  | "vercel_saas"
-  | "daytona_saas";
-
 export type SandboxPlatformOption = {
   key: string;
   driver: Driver["driver"];
   hosting: "self-hosted" | "saas";
-  choiceKey: SandboxPlatformChoiceKey;
+  choiceKey: string;
   meta: Driver;
 };
 
-const DRIVER_ORDER: readonly Driver["driver"][] = [
-  "e2b",
-  "cubesandbox",
-  "space",
-  "opensandbox",
-  "vercel",
-  "daytona",
-];
-
-function choiceKeyFor(
-  driver: Driver["driver"],
-  hosting: "self-hosted" | "saas",
-): SandboxPlatformChoiceKey {
-  return `${driver}_${hosting === "self-hosted" ? "self_hosted" : "saas"}` as SandboxPlatformChoiceKey;
+function choiceKeyFor(driver: Driver["driver"], hosting: "self-hosted" | "saas"): string {
+  return `${driver}_${hosting === "self-hosted" ? "self_hosted" : "saas"}`;
 }
 
 export function flattenSandboxOptions(drivers: Driver[]): SandboxPlatformOption[] {
-  const sorted = [...drivers].sort((a, b) => {
-    const ia = DRIVER_ORDER.indexOf(a.driver);
-    const ib = DRIVER_ORDER.indexOf(b.driver);
-    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
-  });
   const out: SandboxPlatformOption[] = [];
-  for (const d of sorted) {
+  for (const d of drivers) {
     const hostings = [...d.hosting].sort((a, b) => (a === b ? 0 : a === "saas" ? -1 : 1));
     for (const hosting of hostings) {
       out.push({
@@ -476,10 +455,26 @@ export function SandboxTargetFields({
   onApiKeyChange,
   onPlatformSelect,
 }: SandboxTargetFieldsProps) {
-  const { t } = useTranslation("machines");
+  const { t, i18n } = useTranslation("machines");
   const options = flattenSandboxOptions(drivers);
   const selectedKey = value.driver ? `${value.driver}:${value.hosting}` : "";
   const selectedOption = options.find((o) => o.key === selectedKey);
+  const optionLabel = (opt: SandboxPlatformOption) => {
+    const apiDisplayName = opt.meta.display_name?.trim();
+    if (apiDisplayName) {
+      return opt.meta.hosting.length > 1
+        ? `${apiDisplayName} (${t(`sandbox.hostings.${opt.hosting}`)})`
+        : apiDisplayName;
+    }
+    if (i18n.exists(`machines:sandbox.platformChoices.${opt.choiceKey}`)) {
+      return t(`sandbox.platformChoices.${opt.choiceKey}` as never);
+    }
+    const base = i18n.exists(`machines:sandbox.drivers.${opt.driver}`)
+      ? t(`sandbox.drivers.${opt.driver}` as never)
+      : opt.driver;
+    return opt.meta.hosting.length > 1 ? `${base} (${t(`sandbox.hostings.${opt.hosting}`)})` : base;
+  };
+  const selectedCapabilities = enabledSandboxCapabilities(selectedOption?.meta.capabilities);
   const [editingSaasMeta, setEditingSaasMeta] = useState(
     () =>
       value.hosting === "saas" && (value.region.trim() === "" || value.dataProcessor.trim() === ""),
@@ -565,10 +560,19 @@ export function SandboxTargetFields({
         >
           {options.map((opt) => (
             <ToggleGroupItem key={opt.key} value={opt.key}>
-              {t(`sandbox.platformChoices.${opt.choiceKey}`)}
+              {optionLabel(opt)}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
+        {selectedOption && selectedCapabilities.length > 0 ? (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {selectedCapabilities.map((flag) => (
+              <Badge key={flag} variant="secondary">
+                {t(`sandbox.capabilities.${flag}`)}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
         {selectedOption?.meta.capabilities.hibernate === "stop" ? (
           <FieldDescription>{t("sandbox.hibernateStopHelp")}</FieldDescription>
         ) : null}

@@ -20,13 +20,23 @@ type ResourceShape = NonNullable<Settings["resource_shape"]>;
 
 export const RESOURCE_SHAPES = ["round_up", "reject"] as const satisfies readonly ResourceShape[];
 
-const STRICT_DRIVERS = new Set(["daytona", "vercel"]);
-
 export const STRICT_CHECK_REASONS = [
   "daytona_network_tier_unknown",
   "daytona_registry_permission",
   "vercel_plan_unknown",
 ] as const;
+
+function supportsStrictChecks(driver: string): boolean {
+  return STRICT_CHECK_REASONS.some((reason) => reason.startsWith(`${driver}_`));
+}
+
+function hasSnapshotSettings(settings: Settings): boolean {
+  return (
+    settings.snapshot_retention !== undefined ||
+    settings.snapshot_expiration_days !== undefined ||
+    settings.resource_shape !== undefined
+  );
+}
 
 export function strictCheckReason(
   error: string | undefined,
@@ -57,18 +67,19 @@ export function SandboxTargetSettingsEditor({
   driverCustomImage,
 }: SandboxTargetSettingsEditorProps) {
   const { t } = useTranslation(["machines", "common"]);
-  const vercel = driver === "vercel";
+  const strictSupported = supportsStrictChecks(driver);
+  const snapshotSettings = hasSnapshotSettings(settings);
   const [strict, setStrict] = useState(settings.strict_account_checks ?? false);
   const [customImages, setCustomImages] = useState(settings.custom_images ?? true);
   const [retention, setRetention] = useState(String(settings.snapshot_retention ?? 1));
   const [expiration, setExpiration] = useState(String(settings.snapshot_expiration_days ?? 0));
   const [shape, setShape] = useState<ResourceShape>(settings.resource_shape ?? "round_up");
-  const retentionValid = !vercel || intInRange(retention, 1, 10);
-  const expirationValid = !vercel || intInRange(expiration, 0, 365);
+  const retentionValid = !snapshotSettings || intInRange(retention, 1, 10);
+  const expirationValid = !snapshotSettings || intInRange(expiration, 0, 365);
   const patch: Settings = {};
   if (strict !== (settings.strict_account_checks ?? false)) patch.strict_account_checks = strict;
   if (customImages !== (settings.custom_images ?? true)) patch.custom_images = customImages;
-  if (vercel) {
+  if (snapshotSettings) {
     if (retentionValid && Number(retention) !== settings.snapshot_retention)
       patch.snapshot_retention = Number(retention);
     if (expirationValid && Number(expiration) !== settings.snapshot_expiration_days)
@@ -86,14 +97,14 @@ export function SandboxTargetSettingsEditor({
     invalidate: [machineKeys.targets(tenant)],
     success: t("machines:targetSettings.saved"),
   });
-  if (!STRICT_DRIVERS.has(driver) && !driverCustomImage && !vercel) {
+  if (!strictSupported && !driverCustomImage && !snapshotSettings) {
     return null;
   }
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs font-medium">{t("machines:targetSettings.title")}</p>
       <FieldGroup>
-        {STRICT_DRIVERS.has(driver) ? (
+        {strictSupported ? (
           <Field orientation="horizontal">
             <Switch
               id="sandbox-strict-checks"
@@ -133,7 +144,7 @@ export function SandboxTargetSettingsEditor({
             </div>
           </Field>
         ) : null}
-        {vercel ? (
+        {snapshotSettings ? (
           <>
             <Field data-invalid={!retentionValid || undefined}>
               <div className="flex items-center gap-1.5">

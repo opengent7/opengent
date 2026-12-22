@@ -20,6 +20,7 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { Skeleton } from "~/components/ui/skeleton";
@@ -46,6 +47,7 @@ import {
 import { canRun } from "~/features/instances/actions";
 import { type InstanceFilters, instanceKeys, instancesQuery } from "~/features/instances/api";
 import { InstanceActionsMenu } from "~/features/instances/components/InstanceActionsMenu";
+import { resolveEnvironmentStatus } from "~/features/instances/components/InstanceT3SyncCard";
 import { formatResources } from "~/features/instances/format";
 import { useBulkInstanceAction } from "~/features/instances/useInstanceAction";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
@@ -69,6 +71,7 @@ type InstancesTableProps = {
   filters: InstanceFilters;
   onFiltersChange: (f: InstanceFilters) => void;
   fixedProject?: string;
+  onCreateInstance?: () => void;
 };
 
 export function InstancesTable({
@@ -76,6 +79,7 @@ export function InstancesTable({
   filters,
   onFiltersChange,
   fixedProject,
+  onCreateInstance,
 }: InstancesTableProps) {
   const { t } = useTranslation(["instances", "common", "status"]);
   const canViewProjects = useCan("projects.view");
@@ -113,8 +117,9 @@ export function InstancesTable({
 
   const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
   const member = (id: string) => members.member(id);
-  const targetName = (id?: string) =>
-    id ? (targets.data?.items.find((x) => x.id === id)?.name ?? id) : "—";
+  const targetById = (id?: string) =>
+    id ? targets.data?.items.find((x) => x.id === id) : undefined;
+  const targetName = (id?: string) => (id ? (targetById(id)?.name ?? id) : "—");
 
   const columns: ColumnDef<Instance>[] = [
     {
@@ -195,6 +200,57 @@ export function InstancesTable({
       cell: ({ row }) => <StatusBadge kind="instance" status={row.original.state} />,
     },
     {
+      id: "t3Sync",
+      header: t("instances:fields.t3Sync"),
+      meta: { label: t("instances:fields.t3Sync") },
+      cell: ({ row }) => {
+        const inst = row.original;
+        const envStatus = resolveEnvironmentStatus(inst);
+        const policyDrift =
+          Boolean(inst.policy_restart_required_at) ||
+          Boolean(
+            inst.desired_managed_policy_digest &&
+            inst.applied_managed_policy_digest &&
+            inst.desired_managed_policy_digest !== inst.applied_managed_policy_digest,
+          );
+        const restartBadges = [
+          inst.capability_restart_required_at ? "capability" : null,
+          inst.model_restart_required_at ? "model" : null,
+          policyDrift ? "policy" : null,
+        ].filter((x): x is "capability" | "model" | "policy" => x !== null);
+        const warningBadges = [
+          inst.image_warning ? "image" : null,
+          inst.egress_warning ? "egress" : null,
+          inst.rebuild_warning ? "rebuild" : null,
+        ].filter((x): x is "image" | "egress" | "rebuild" => x !== null);
+        if (!envStatus && restartBadges.length === 0 && warningBadges.length === 0) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        return (
+          <div className="flex flex-wrap items-center gap-1">
+            {envStatus ? (
+              <Badge
+                variant={envStatus === "applied" ? "secondary" : "outline"}
+                title={inst.environment_id}
+              >
+                {t(`instances:t3.statuses.${envStatus}`)}
+              </Badge>
+            ) : null}
+            {restartBadges.map((kind) => (
+              <Badge key={kind} variant="outline">
+                {t(`instances:t3.restartBadge.${kind}`)}
+              </Badge>
+            ))}
+            {warningBadges.map((kind) => (
+              <Badge key={kind} variant="destructive">
+                {t(`instances:t3.warningBadge.${kind}`)}
+              </Badge>
+            ))}
+          </div>
+        );
+      },
+    },
+    {
       id: "target",
       header: t("instances:fields.target"),
       meta: { label: t("instances:fields.target") },
@@ -261,6 +317,15 @@ export function InstancesTable({
       ),
     },
     {
+      id: "hibernateAt",
+      header: t("instances:fields.hibernateAt"),
+      meta: { label: t("instances:fields.hibernateAt") },
+      cell: ({ row }) =>
+        row.original.hibernate_at ? (
+          <span className="text-muted-foreground">{formatRelative(row.original.hibernate_at)}</span>
+        ) : null,
+    },
+    {
       id: "reclaimAt",
       header: t("instances:fields.reclaimAt"),
       meta: { label: t("instances:fields.reclaimAt") },
@@ -284,7 +349,13 @@ export function InstancesTable({
       id: "actions",
       header: () => <span className="sr-only">{t("common:table.actions")}</span>,
       meta: { className: "w-10" },
-      cell: ({ row }) => <InstanceActionsMenu instance={row.original} onAction={ui.request} />,
+      cell: ({ row }) => (
+        <InstanceActionsMenu
+          instance={row.original}
+          capabilities={targetById(row.original.target_id)?.sandbox?.capabilities}
+          onAction={ui.request}
+        />
+      ),
     },
   ];
 
@@ -317,7 +388,9 @@ export function InstancesTable({
     bulkPending?.action === "delete" &&
     (deletePreviewPending || deletePreview.isError || !deletePreview.data);
   const requestBulk = (action: BulkAction) => {
-    const eligible = selected.filter((i) => canRun(i.state, action));
+    const eligible = selected.filter((i) =>
+      canRun(i.state, action, true, false, targetById(i.target_id)?.sandbox?.capabilities),
+    );
     if (eligible.length === 0) return;
     setBulkPending({
       action,
@@ -358,7 +431,9 @@ export function InstancesTable({
           {t("instances:selected", { count: selected.length })}
         </span>
         {BULK.map((a) => {
-          const n = selected.filter((i) => canRun(i.state, a)).length;
+          const n = selected.filter((i) =>
+            canRun(i.state, a, true, false, targetById(i.target_id)?.sandbox?.capabilities),
+          ).length;
           return (
             <Button
               key={a}
@@ -490,7 +565,14 @@ export function InstancesTable({
         onRetry={() => void query.refetch()}
         getRowId={(i) => i.id}
         pagination={pagination}
-        defaultHidden={["runtime", "deleteAfter", "image", "reclaimAt", "archiveExpiresAt"]}
+        defaultHidden={[
+          "runtime",
+          "deleteAfter",
+          "image",
+          "hibernateAt",
+          "reclaimAt",
+          "archiveExpiresAt",
+        ]}
         toolbar={toolbar}
         empty={
           filtered
@@ -499,6 +581,15 @@ export function InstancesTable({
                 icon: LayersIcon,
                 title: t("instances:empty.title"),
                 description: t("instances:empty.description"),
+                ...(onCreateInstance
+                  ? {
+                      action: (
+                        <Button size="sm" onClick={onCreateInstance}>
+                          {t("instances:create.button")}
+                        </Button>
+                      ),
+                    }
+                  : {}),
               }
         }
       />

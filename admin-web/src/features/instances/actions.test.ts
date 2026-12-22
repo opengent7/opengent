@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { canRun, type InstanceAction, type InstanceState } from "~/features/instances/actions";
+import {
+  canRun,
+  capabilityUnavailableReason,
+  isHibernateColdStart,
+  type InstanceAction,
+  type InstanceState,
+} from "~/features/instances/actions";
 
 const ACTIONS: InstanceAction[] = [
   "start",
@@ -102,5 +108,41 @@ describe("canRun", () => {
     expect(canRun("failed", "transfer", true, false)).toBe(false);
     expect(canRun("archived", "transfer", true, false)).toBe(false);
     expect(canRun("stopped", "transfer", true, true)).toBe(true);
+  });
+
+  it("respects target capabilities for hibernate, snapshot, fork, and portPreview", () => {
+    expect(canRun("running", "hibernate", true, true, { hibernate: "none" })).toBe(false);
+    expect(capabilityUnavailableReason("hibernate", { hibernate: "none" })).toBe(
+      "hibernate_unsupported",
+    );
+    expect(canRun("running", "hibernate", true, true, { hibernate: "stop" })).toBe(true);
+    expect(isHibernateColdStart({ hibernate: "stop" })).toBe(true);
+    expect(isHibernateColdStart({ hibernate: "pause" })).toBe(false);
+    expect(isHibernateColdStart(undefined, { wake: "cold", upgrade_apply: "on_rebuild" })).toBe(
+      true,
+    );
+
+    expect(canRun("running", "snapshot", true, true, { snapshot: false })).toBe(false);
+    expect(canRun("running", "snapshot", true, true, { persistence: "pause", exec: false })).toBe(
+      false,
+    );
+    expect(capabilityUnavailableReason("snapshot", { snapshot: false })).toBe(
+      "snapshot_unsupported",
+    );
+    expect(canRun("running", "snapshot", true, true, { persistence: "disk", exec: true })).toBe(
+      true,
+    );
+
+    expect(canRun("running", "fork", true, true, { fork: false })).toBe(false);
+    expect(capabilityUnavailableReason("fork", { fork: false })).toBe("fork_unsupported");
+    expect(canRun("stopped", "fork", true, true, { fork: true })).toBe(true);
+    expect(canRun("failed", "fork", true, true, { fork: true })).toBe(false);
+
+    expect(canRun("running", "portPreview", true, true, { port_preview: false })).toBe(false);
+    expect(capabilityUnavailableReason("portPreview", { port_preview: false })).toBe(
+      "port_preview_unsupported",
+    );
+    expect(canRun("running", "portPreview", true, true, { port_preview: true })).toBe(true);
+    expect(canRun("stopped", "portPreview", true, true, { port_preview: true })).toBe(false);
   });
 });

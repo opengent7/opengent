@@ -1,8 +1,9 @@
 import type { components } from "@opengent/sdk";
-import { RefreshCwIcon, ShieldAlertIcon } from "~/components/icons";
+import { RefreshCwIcon, ShieldAlertIcon, TriangleAlertIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Button } from "~/components/ui/button";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Instance = components["schemas"]["Instance"];
@@ -25,6 +26,54 @@ export function InstanceEgressWarningAlert({ instance }: InstanceEgressWarningAl
       <AlertTitle>{t(`egressWarning.${w.code}.title`)}</AlertTitle>
       <AlertDescription>
         {t(`egressWarning.${w.code}.description`, { reason, when: formatDateTime(w.occurred_at) })}
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+type InstanceRebuildWarningAlertProps = {
+  instance: Instance;
+  onConfirmFallback?: (snapshotId?: string) => void;
+};
+
+export function InstanceRebuildWarningAlert({
+  instance,
+  onConfirmFallback,
+}: InstanceRebuildWarningAlertProps) {
+  const { t } = useTranslation("instances");
+  const { formatDateTime } = useTimeZoneFormats();
+  const w = instance.rebuild_warning;
+  if (!w) return null;
+  const when = formatDateTime(w.occurred_at);
+  const message =
+    w.reason === "confirmation_required"
+      ? w.snapshot_completed_at
+        ? t("rebuildWarning.confirmationRequired", {
+            when,
+            snapshot: w.snapshot_id ?? "—",
+            completedAt: formatDateTime(w.snapshot_completed_at),
+          })
+        : t("rebuildWarning.confirmationRequiredNoTime", {
+            when,
+            snapshot: w.snapshot_id ?? "—",
+          })
+      : w.reason === "no_snapshot"
+        ? t("rebuildWarning.noSnapshot", { when })
+        : w.reason === "volumes_not_retained"
+          ? t("rebuildWarning.volumesNotRetained", { when })
+          : t("rebuildWarning.generic", { reason: w.reason || "—", when });
+
+  return (
+    <Alert variant={w.reason === "confirmation_required" ? "default" : "destructive"}>
+      <TriangleAlertIcon />
+      <AlertTitle>{t("rebuildWarning.title")}</AlertTitle>
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+        <span>{message}</span>
+        {w.reason === "confirmation_required" && onConfirmFallback ? (
+          <Button size="sm" variant="outline" onClick={() => onConfirmFallback(w.snapshot_id)}>
+            {t("rebuildWarning.confirmFallback")}
+          </Button>
+        ) : null}
       </AlertDescription>
     </Alert>
   );

@@ -1,15 +1,17 @@
 import type { components } from "@opengent/sdk";
+import { useQuery } from "@tanstack/react-query";
 import { PencilIcon } from "~/components/icons";
 import { maskSecretLast4 } from "~/lib/format";
 import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
+import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Spinner } from "~/components/ui/spinner";
-import { machineKeys, tenantHeaders } from "~/features/machines/api";
+import { machineKeys, sandboxDriversQuery, tenantHeaders } from "~/features/machines/api";
 import { EgressModeEditor } from "~/features/machines/components/EgressModeEditor";
 import { PlatformEntryMigrationEditor } from "~/features/machines/components/PlatformEntryMigrationEditor";
 import { SandboxConfigEditor } from "~/features/machines/components/SandboxConfigEditor";
@@ -26,7 +28,12 @@ import {
   SandboxCheckResult,
   SandboxCredentialForm,
 } from "~/features/machines/components/SandboxCredentialForm";
-import { formatLimits, hasLimits } from "~/features/machines/sandboxCapabilities";
+import {
+  enabledSandboxCapabilities,
+  formatLimits,
+  hasLimits,
+  sandboxDriverDisplayName,
+} from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -35,10 +42,15 @@ type Target = components["schemas"]["Target"];
 type SandboxTargetCardProps = { tenant: string; target: Target };
 
 export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
-  const { t } = useTranslation(["machines", "common"]);
+  const { t, i18n } = useTranslation(["machines", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [editing, setEditing] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  const driversQuery = useQuery({
+    ...sandboxDriversQuery(tenant),
+    enabled: Boolean(target.sandbox),
+    retry: false,
+  });
   const sb = target.sandbox;
   const verify = useApiMutation({
     mutationFn: () =>
@@ -51,6 +63,22 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
   });
   if (!sb) return null;
   const missing = sb.key_last4 === "";
+  const driverName = sandboxDriverDisplayName(sb.driver, driversQuery.data?.items, (key) =>
+    i18n.exists(`machines:sandbox.drivers.${key}`)
+      ? t(`machines:sandbox.drivers.${key}` as never)
+      : undefined,
+  );
+  const capabilityFlags = enabledSandboxCapabilities(sb.capabilities);
+  const customImageHelp =
+    sb.settings.custom_images === false
+      ? t("machines:targetSettings.customImagesDisabled")
+      : sb.capabilities.custom_image
+        ? i18n.exists(`machines:sandbox.customImageHelp.${sb.driver}`)
+          ? t(`machines:sandbox.customImageHelp.${sb.driver}` as never)
+          : t("machines:sandbox.customImageHelp.supported")
+        : i18n.exists(`machines:sandbox.customImageUnsupportedHelp.${sb.driver}`)
+          ? t(`machines:sandbox.customImageUnsupportedHelp.${sb.driver}` as never)
+          : t("machines:sandbox.customImageHelp.unsupported");
   return (
     <Card>
       <CardHeader>
@@ -70,7 +98,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
         ) : (
           <dl className="grid grid-cols-[8rem_1fr] gap-x-4 gap-y-2 text-xs">
             <dt className="text-muted-foreground">{t("machines:sandbox.driver")}</dt>
-            <dd>{t(`machines:sandbox.drivers.${sb.driver}`)}</dd>
+            <dd>{driverName}</dd>
             <dt className="text-muted-foreground">{t("machines:sandbox.hosting")}</dt>
             <dd>{t(`machines:sandbox.hostings.${sb.hosting}`)}</dd>
             <dt className="text-muted-foreground">{t("machines:sandbox.endpoint")}</dt>
@@ -83,7 +111,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             ) : null}
             <dt className="text-muted-foreground">{t("machines:sandbox.platformEntry")}</dt>
             <dd>{t(`machines:sandbox.platformEntries.${sb.platform_entry}`)}</dd>
-            {sb.driver === "opensandbox" ? (
+            {sb.egress_policy === "cluster" || sb.driver === "opensandbox" ? (
               <>
                 <dt className="text-muted-foreground">{t("machines:sandbox.egressPolicy")}</dt>
                 <dd>{t(`machines:sandbox.egressPolicies.${sb.egress_policy}`)}</dd>
@@ -129,6 +157,20 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             <dd className="tabular-nums">
               {hasLimits(sb.limits) ? formatLimits(sb.limits) : t("machines:sandbox.noLimits")}
             </dd>
+            <dt className="text-muted-foreground">{t("machines:sandbox.capabilities.label")}</dt>
+            <dd className="flex flex-wrap gap-1">
+              {capabilityFlags.length > 0 ? (
+                capabilityFlags.map((flag) => (
+                  <Badge key={flag} variant="secondary">
+                    {t(`machines:sandbox.capabilities.${flag}`)}
+                  </Badge>
+                ))
+              ) : (
+                <span className="text-muted-foreground">
+                  {t("machines:sandbox.capabilities.none")}
+                </span>
+              )}
+            </dd>
             <dt className="text-muted-foreground">{t("machines:sandbox.customImage")}</dt>
             <dd className="flex flex-col gap-1">
               <span>
@@ -136,11 +178,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
                   `machines:sandbox.customImages.${sb.capabilities.custom_image ? "supported" : "unsupported"}`,
                 )}
               </span>
-              <span className="text-muted-foreground">
-                {sb.settings.custom_images === false
-                  ? t("machines:targetSettings.customImagesDisabled")
-                  : t(customImageHelpKey(sb.driver, sb.capabilities.custom_image))}
-              </span>
+              <span className="text-muted-foreground">{customImageHelp}</span>
             </dd>
             {sb.hosting === "saas" ? (
               <>
@@ -171,9 +209,7 @@ export function SandboxTargetCard({ tenant, target }: SandboxTargetCardProps) {
             ) : null}
           </dl>
         )}
-        {sb.driver_offered ? null : (
-          <DriverNotOfferedAlert driver={t(`machines:sandbox.drivers.${sb.driver}`)} />
-        )}
+        {sb.driver_offered ? null : <DriverNotOfferedAlert driver={driverName} />}
         <SandboxTargetSettingsEditor
           key={`settings:${JSON.stringify(sb.settings)}`}
           tenant={tenant}
@@ -340,16 +376,4 @@ function SandboxTemplates({ templates }: SandboxTemplatesProps) {
       </ul>
     </div>
   );
-}
-
-const CUSTOM_IMAGE_DRIVERS = ["vercel", "daytona", "e2b", "cubesandbox", "opensandbox"] as const;
-
-function customImageHelpKey(driver: string, supported: boolean) {
-  if (!supported && driver === "space") {
-    return "machines:sandbox.customImageHelp.space" as const;
-  }
-  const known = CUSTOM_IMAGE_DRIVERS.find((d) => d === driver);
-  return supported && known
-    ? (`machines:sandbox.customImageHelp.${known}` as const)
-    : ("machines:sandbox.customImageHelp.unsupported" as const);
 }

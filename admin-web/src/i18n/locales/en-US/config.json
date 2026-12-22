@@ -52,6 +52,11 @@
     "tenantMinSandboxHelp": "The tenant minimum sandbox level is {level}.",
     "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances.",
     "sandboxOnlyStandardHelp": "Managed sandbox platform targets only accept the standard level and will not schedule gvisor or kata classes.",
+    "sandboxDriversTitle": "Available sandbox drivers",
+    "sandboxDriversCompatible": "Fits resource limits on {drivers}.",
+    "sandboxDriversIncompatible": "Exceeds per-instance limits on {drivers}.",
+    "sandboxDriverLimitItem": "{name} (max {limits})",
+    "sandboxDriversNone": "No sandbox drivers are currently offered for this tenant.",
     "targetsLoadFailed": "Couldn't load machines, so the number that can run this sandbox level is unknown.",
     "defaultLockedHelp": "This is currently the default class. To change the default, set another class as default from the list."
   },

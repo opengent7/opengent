@@ -14,6 +14,7 @@
   "searchTargetsPlaceholder": "按名称、类型、状态或标签搜索…",
   "searchNodesPlaceholder": "按主机名、机器、状态或架构搜索…",
   "allTypes": "全部类型",
+  "allDrivers": "全部沙箱驱动",
   "allStatuses": "全部状态",
   "allTargets": "全部机器",
   "allRoles": "全部角色",
@@ -57,7 +58,8 @@
   "minSandboxHelp": "调度到这台机器的实例必须满足的最低沙箱隔离等级。",
   "settingsDescription": "最低沙箱等级：{level}。",
   "actions": {
-    "view": "查看"
+    "view": "查看",
+    "viewInstances": "查看关联实例"
   },
   "validation": {
     "name": "请输入名称",
@@ -233,6 +235,10 @@
       }
     }
   },
+  "managedSandboxes": {
+    "title": "托管沙箱平台目标",
+    "description": "沙箱平台目标由控制面直接通过平台 API 管理，不注册宿主机节点。"
+  },
   "sandbox": {
     "title": "沙箱平台",
     "description": "实例运行在第三方沙箱平台上，经实例主动隧道访问；平台账号的 API Key 只写不读。",
@@ -404,7 +410,20 @@
       "supported": "支持",
       "unsupported": "不支持"
     },
+    "capabilities": {
+      "label": "平台能力",
+      "ephemeral": "非持久临时实例",
+      "fork": "实例分叉",
+      "warm_pool": "热池预热",
+      "egress_profiles": "原生出站策略",
+      "exec": "受控执行",
+      "port_preview": "端口预览",
+      "user_isolation": "用户隔离",
+      "custom_image": "自定义镜像",
+      "none": "基础沙箱"
+    },
     "customImageHelp": {
+      "supported": "该沙箱目标支持运行租户自定义镜像。",
       "vercel": "控制面从平台镜像仓库拉取构建，用这台机器的 Access Token 推送到租户的 Vercel Container Registry（opengent-images）；平台仓库的凭据不发给 Vercel。",
       "daytona": "平台镜像仓库以只能拉取本租户镜像的凭据登记到 Daytona 组织（需要 write:registries），凭据每 60 天轮换并随之更新；Daytona 须能访问平台镜像仓库。",
       "e2b": "模板构建请求带只能拉取本租户镜像的仓库凭据（fromImageRegistry）；沙箱平台须能访问平台镜像仓库。",
@@ -412,6 +431,9 @@
       "space": "Perplexity SPACE 不支持私有仓库认证（仅支持公开 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库）；使用自定义镜像的实例不会调度到这里。",
       "opensandbox": "创建请求的 image.auth 带只能拉取本租户镜像的仓库凭据；OpenSandbox 所在的主机或集群须能访问平台镜像仓库。",
       "unsupported": "这台机器不能运行自定义镜像：使用自定义镜像的实例不会调度到这里。"
+    },
+    "customImageUnsupportedHelp": {
+      "space": "Perplexity SPACE 不支持私有仓库认证（仅支持公开 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库）；使用自定义镜像的实例不会调度到这里。"
     },
     "egressMode": {
       "label": "出站方式",

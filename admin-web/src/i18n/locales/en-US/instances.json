@@ -1,6 +1,82 @@
 {
   "capabilityRestartRequiredTitle": "Restart required to apply MCP / capability environment changes",
   "capabilityRestartRequiredDescription": "Your organization updated MCP or capability environment configuration while this instance was running. Restart manually to apply the updated process environment and clear any stale credentials (automatic idle restart only runs for unpinned instances on Runtimes supporting conditional drain, at most once every 24 hours).",
+  "modelRestartRequiredTitle": "Restart required to apply model configuration changes",
+  "modelRestartRequiredDescription": "Model gateway mode or provider configuration changed while this instance was running (since {when}). Restart the instance to apply the updated model configuration.",
+  "policyRestartRequiredTitle": "Restart required to apply T3 ManagedPolicy changes",
+  "policyRestartRequiredDescription": "The organization's T3 ManagedPolicy changed while this instance was running (since {when}). Restart the instance so the new run generation loads and confirms the desired policy.",
+  "hibernateColdStartNotice": "This sandbox target hibernates by stopping the sandbox. Waking performs a cold start (files are preserved, running processes restart).",
+  "capabilityDisabled": {
+    "hibernate_unsupported": "This target does not support hibernation.",
+    "snapshot_unsupported": "This target does not support workspace snapshots.",
+    "fork_unsupported": "This target does not support instance forking.",
+    "port_preview_unsupported": "This target does not support port preview."
+  },
+  "rebuildWarning": {
+    "title": "Rebuild blocked to protect workspace data",
+    "confirmationRequired": "Current data could not be backed up before rebuild (occurred {when}). You can restore from snapshot {snapshot} (completed {completedAt}) into fresh volumes; changes after that snapshot remain on the previous volumes.",
+    "confirmationRequiredNoTime": "Current data could not be backed up before rebuild (occurred {when}). You can restore from snapshot {snapshot} into fresh volumes.",
+    "noSnapshot": "Rebuild was rejected because no restorable snapshot exists for this instance (occurred {when}). Export or repair workspace data before retrying.",
+    "volumesNotRetained": "Rebuild was rejected because this target cannot retain previous volumes on sandbox deletion (occurred {when}). Export workspace data before retrying.",
+    "generic": "Rebuild was blocked to protect data ({reason}, occurred {when}).",
+    "confirmFallback": "Rebuild from snapshot"
+  },
+  "t3": {
+    "title": "T3 environment and policy sync",
+    "adminMetadataNote": "Read-only control-plane metadata. Member workspace files and per-instance capability toggles remain private.",
+    "environmentId": "T3 environment ID",
+    "environmentUrl": "Environment URL",
+    "environmentStatus": "Environment status",
+    "environmentPendingHint": "Clients must wait until the runtime confirms the environment ID before auto-connecting.",
+    "statuses": {
+      "applied": "Applied",
+      "confirming": "Confirming",
+      "outdated": "Outdated"
+    },
+    "policySync": "ManagedPolicy sync",
+    "policyInSync": "In sync",
+    "policyOutOfSync": "Pending restart",
+    "policyUnreported": "Not reported",
+    "desiredPolicyDigest": "Desired policy digest",
+    "appliedPolicyDigest": "Applied policy digest",
+    "restartMarkers": "Pending restarts",
+    "noRestartPending": "No pending restarts",
+    "restartBadge": {
+      "capability": "Capability restart",
+      "model": "Model restart",
+      "policy": "Policy restart"
+    },
+    "warningBadge": {
+      "image": "Image warning",
+      "egress": "Egress warning",
+      "rebuild": "Rebuild blocked"
+    },
+    "restartRequiredSince": "Required since {when}",
+    "mcpUnsupportedCount": "{count, plural, one {# remote MCP server skipped} other {# remote MCP servers skipped}}",
+    "wakeEstimateValue": "Approx. {seconds}s"
+  },
+  "create": {
+    "button": "New instance",
+    "title": "Create instance",
+    "description": "Launch a new T3 workspace instance in a project.",
+    "submit": "Create instance",
+    "created": "Creating instance {name}",
+    "namePlaceholder": "my-workspace",
+    "nameHelp": "1 to 100 characters; unique per owner within the project.",
+    "projectPlaceholder": "Select an active project",
+    "noProjects": "No active projects are available. Create or join a project first.",
+    "classLabel": "Instance class",
+    "classDefault": "Tenant default",
+    "targetLabel": "Execution target",
+    "targetAuto": "Auto-schedule (recommended)",
+    "targetOption": "{name} ({type})",
+    "targetSandboxOption": "{name} ({driver})",
+    "runtimeLabel": "Runtime and image",
+    "defaultRuntimeHint": "Default T3 Runtime: {version}",
+    "imageDefault": "Project / tenant default image",
+    "imageStandard": "Platform standard image",
+    "coldStartTargetNotice": "Selected target hibernates by stopping; waking will cold-start running processes."
+  },
   "mcpGatewayUnsupportedTitle": "Runtime upgrade required for gateway-proxied MCP servers",
   "mcpGatewayUnsupportedDescription": "This instance is running an older Runtime that does not support MCP Gateway proxying; the following remote MCP servers were skipped: {servers}. Upgrade the instance Runtime to enable them.",
   "actions": {
@@ -237,12 +313,16 @@
     "created": "Created",
     "keepAwakeUntil": "Kept awake until",
     "desired": "Desired state",
+    "hibernateAt": "Hibernate at",
     "reclaimAt": "Reclaim at",
     "sessionDeadline": "Session limit",
     "plannedRestart": "Planned restart",
+    "forcedRestart": "Forced restart",
+    "wakeEstimate": "Estimated wake",
     "archiveExpiresAt": "Archived until",
     "image": "Image",
-    "capabilitySyncRevision": "Capability sync"
+    "capabilitySyncRevision": "Capability sync",
+    "t3Sync": "T3 & sync"
   },
   "capabilities": {
     "title": "Instance capabilities",
