@@ -1175,7 +1175,8 @@ describe("admin-web conventions", () => {
   });
 
   it("renders sandbox drivers dynamically from API descriptors without hardcoded driver lists in target/platform/instance views", () => {
-    const forbiddenStaticLists = /\b(?:DRIVER_ORDER|CUSTOM_IMAGE_DRIVERS|SANDBOX_DRIVERS|SandboxPlatformChoiceKey)\b/;
+    const forbiddenStaticLists =
+      /\b(?:DRIVER_ORDER|CUSTOM_IMAGE_DRIVERS|SANDBOX_DRIVERS|SandboxPlatformChoiceKey)\b/;
     const forbiddenDriverLiteral = /["'](?:opensandbox|e2b|cubesandbox|space|daytona|vercel)["']/;
     const dynamicOnlyFiles = [
       "./features/platform/components/SandboxDriverSettingsCard.tsx",

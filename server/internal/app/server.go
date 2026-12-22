@@ -491,11 +491,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if err != nil {
 			return cfg, err
 		}
-		if policyJSON, err := t3Policies.EffectivePolicyJSON(ctx, inst.TenantID); err != nil {
+		policyJSON, err := t3Policies.EffectivePolicyJSON(ctx, inst.TenantID)
+		if err != nil {
 			return cfg, err
-		} else {
-			cfg.TenantT3Policy = policyJSON
 		}
+		cfg.TenantT3Policy = policyJSON
 		trusted, err := trustedEnv.Env(ctx, inst)
 		if err != nil {
 			return cfg, err

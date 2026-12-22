@@ -97,7 +97,6 @@ func TestManagedPolicyDocumentMatchesT3CodeSchemaAndSecretRedLines(t *testing.T)
 		}
 	}
 
-	// Cross-check every whitelisted setting key against t3code's unmanageable list when the submodule is present.
 	managedSettingsTS := filepath.Join("..", "..", "..", "t3code", "apps", "server", "src", "policy", "managedSettings.ts")
 	if src, err := os.ReadFile(managedSettingsTS); err == nil {
 		text := string(src)
@@ -115,7 +114,6 @@ func TestManagedPolicyDocumentMatchesT3CodeSchemaAndSecretRedLines(t *testing.T)
 		}
 	}
 
-	// Ensure mcpServers locks never leak raw secret strings into policy.json.
 	if strings.Contains(string(raw), "sk-") || strings.Contains(string(raw), "Bearer ") {
 		t.Fatalf("ManagedPolicy JSON must never embed plaintext credentials: %s", string(raw))
 	}

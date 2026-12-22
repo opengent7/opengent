@@ -219,14 +219,7 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 		}
 	}
 	if pending == nil && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" {
-		cur, err := q.ApplyRolloutInstanceRuntimeImage(ctx, sqlc.ApplyRolloutInstanceRuntimeImageParams{
-			TenantID:           set.TenantID,
-			ID:                 set.ID,
-			RuntimeVersionID:   set.RuntimeVersionID,
-			Image:              set.Image,
-			CustomImageID:      set.CustomImageID,
-			CustomImageBuildID: set.CustomImageBuildID,
-		})
+		cur, err := q.ApplyRolloutInstanceRuntimeImage(ctx, sqlc.ApplyRolloutInstanceRuntimeImageParams(set))
 		if err != nil {
 			return inst, PendingResult{}, err
 		}
