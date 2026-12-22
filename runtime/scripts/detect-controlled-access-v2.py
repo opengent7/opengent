@@ -2,9 +2,10 @@
 """Fail-closed detector for T3 controlled-access v2 support.
 
 Inspects either an unpacked runtime directory (--dir /opt/t3) or one or more
-verified T3 release archives (--archive <tar.gz> ...). Emits "true" to stdout
-only when EVERY inspected target contains ALL required controlled-access v2
-markers; otherwise emits "false".
+verified T3 release archives (--archive <tar.gz> ...). Scans both the bundled
+T3 SEA executable ("t3") and JS bundle files (.js/.mjs/.cjs) using streaming
+chunk reads, emitting "true" only when EVERY inspected target contains ALL
+required controlled-access v2 markers; otherwise emits "false".
 """
 
 import argparse
@@ -18,7 +19,33 @@ MARKERS = (
     b"x-opengent-expected-grant",
 )
 VALID_SUFFIXES = (".js", ".mjs", ".cjs")
-MAX_FILE_BYTES = 32 * 1024 * 1024
+MAX_JS_BYTES = 32 * 1024 * 1024
+MAX_BIN_BYTES = 512 * 1024 * 1024
+CHUNK_BYTES = 4 * 1024 * 1024
+OVERLAP_BYTES = max(len(m) for m in MARKERS) - 1
+
+
+def _size_limit_for_name(name: str) -> int | None:
+    base = os.path.basename(name)
+    if base == "t3":
+        return MAX_BIN_BYTES
+    if base.endswith(VALID_SUFFIXES):
+        return MAX_JS_BYTES
+    return None
+
+
+def _scan_stream(fh, found: set[bytes]) -> None:
+    tail = b""
+    while len(found) < len(MARKERS):
+        chunk = fh.read(CHUNK_BYTES)
+        if not chunk:
+            break
+        buf = tail + chunk.lower()
+        for marker in MARKERS:
+            if marker not in found and marker in buf:
+                found.add(marker)
+        if OVERLAP_BYTES > 0:
+            tail = buf[-OVERLAP_BYTES:]
 
 
 def detect_in_dir(root: pathlib.Path) -> bool:
@@ -35,20 +62,19 @@ def detect_in_dir(root: pathlib.Path) -> bool:
             for name in filenames:
                 if len(found) == len(MARKERS):
                     break
-                if not name.endswith(VALID_SUFFIXES):
+                limit = _size_limit_for_name(name)
+                if limit is None:
                     continue
                 p = pathlib.Path(dirpath) / name
                 if p.is_symlink() or not p.is_file():
                     continue
                 try:
-                    if p.stat().st_size > MAX_FILE_BYTES:
+                    if p.stat().st_size > limit:
                         continue
-                    data = p.read_bytes().lower()
+                    with p.open("rb") as fh:
+                        _scan_stream(fh, found)
                 except OSError:
                     continue
-                for marker in MARKERS:
-                    if marker in data:
-                        found.add(marker)
     except OSError:
         return False
     return len(found) == len(MARKERS)
@@ -63,17 +89,16 @@ def detect_in_archive(archive_path: pathlib.Path) -> bool:
             for member in tf.getmembers():
                 if len(found) == len(MARKERS):
                     break
-                if not member.isfile() or member.size > MAX_FILE_BYTES:
+                if not member.isfile():
                     continue
-                if not member.name.endswith(VALID_SUFFIXES):
+                limit = _size_limit_for_name(member.name)
+                if limit is None or member.size > limit:
                     continue
                 fh = tf.extractfile(member)
                 if fh is None:
                     continue
-                data = fh.read().lower()
-                for marker in MARKERS:
-                    if marker in data:
-                        found.add(marker)
+                with fh:
+                    _scan_stream(fh, found)
     except Exception:
         return False
     return len(found) == len(MARKERS)

@@ -117,13 +117,20 @@ test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed m
     assert.equal(runDetector(["--archive", headerOnlyArchive]), "false", "header-only marker => false");
     assert.equal(runDetector(["--archive", missingArchive]), "false", "missing archive => false");
 
+    const seaV2Archive = path.join(tmp, "t3-0.0.5-linux-x64.tar.gz");
+    makeTarGz(seaV2Archive, {
+      "t3-0.0.5-linux-x64/t3":
+        '\x7fELF...router.post("/api/opengent/pairing/abort")...headers["X-OpenGent-Expected-Grant"]',
+    });
+    assert.equal(runDetector(["--archive", seaV2Archive]), "true", "SEA t3 binary v2 => true");
+
     const v2Dir = path.join(tmp, "opt-t3-v2");
     fs.mkdirSync(path.join(v2Dir, "dist"), { recursive: true });
     fs.writeFileSync(
-      path.join(v2Dir, "dist", "server.mjs"),
-      'const r = "/api/opengent/pairing/abort"; const h = "x-opengent-expected-grant";',
+      path.join(v2Dir, "t3"),
+      '\x7fELF...const r = "/api/opengent/pairing/abort"; const h = "x-opengent-expected-grant";',
     );
-    assert.equal(runDetector(["--dir", v2Dir]), "true", "unpacked v2 dir => true");
+    assert.equal(runDetector(["--dir", v2Dir]), "true", "unpacked v2 SEA binary dir => true");
 
     const legacyDir = path.join(tmp, "opt-t3-legacy");
     fs.mkdirSync(path.join(legacyDir, "dist"), { recursive: true });
@@ -134,12 +141,9 @@ test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed m
     assert.equal(runDetector(["--dir", legacyDir]), "false", "unpacked legacy dir => false");
 
     const symlinkDir = path.join(tmp, "opt-t3-symlink");
-    fs.mkdirSync(path.join(symlinkDir, "dist"), { recursive: true });
-    fs.symlinkSync(
-      path.join(v2Dir, "dist", "server.mjs"),
-      path.join(symlinkDir, "dist", "server.mjs"),
-    );
-    assert.equal(runDetector(["--dir", symlinkDir]), "false", "symlinked bundle is ignored => false");
+    fs.mkdirSync(symlinkDir, { recursive: true });
+    fs.symlinkSync(path.join(v2Dir, "t3"), path.join(symlinkDir, "t3"));
+    assert.equal(runDetector(["--dir", symlinkDir]), "false", "symlinked t3 binary is ignored => false");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
