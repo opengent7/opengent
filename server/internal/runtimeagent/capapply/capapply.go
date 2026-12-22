@@ -53,6 +53,11 @@ func Apply(ctx context.Context, home string, plan capsync.Plan, runner capsync.R
 			break
 		}
 	}
+	if ctx.Err() == nil {
+		if err := syncManagedSkillLedger(home, plan.ManagedSkillStates); err != nil {
+			rep.Fail("managed skills ledger: %v", err)
+		}
+	}
 	slices.Sort(rep.Removed)
 	rep.Removed = slices.Compact(rep.Removed)
 	return rep

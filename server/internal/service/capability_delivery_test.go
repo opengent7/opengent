@@ -106,3 +106,28 @@ func TestCapabilityDeliveryDirectMCPSecretsFailClosedOnReadiness(t *testing.T) {
 		})
 	}
 }
+
+func TestSelectWinningSkillsPriorityAndDeterminism(t *testing.T) {
+	items := []InstanceCapability{
+		{Type: domain.CapabilitySkill, ID: "skl_tenant_a", Name: "Code-Review", Source: "tenant", Mode: domain.ModeDefault, Enabled: true},
+		{Type: domain.CapabilitySkill, ID: "skl_proj_b", Name: "code-review", Source: "project", Mode: domain.ModeOptional, Enabled: false},
+		{Type: domain.CapabilitySkill, ID: "skl_tie_z", Name: "Deploy", Source: "tenant", Mode: domain.ModeDefault, Enabled: true},
+		{Type: domain.CapabilitySkill, ID: "skl_tie_a", Name: "deploy", Source: "tenant", Mode: domain.ModeOptional, MemberSet: true, Enabled: true},
+		{Type: domain.CapabilitySkill, ID: "skl_disabled", Name: "DisabledSkill", Source: "tenant", Mode: domain.ModeDisabled, Enabled: false},
+		{Type: domain.CapabilityMCP, ID: "mcp_1", Name: "code-review", Source: "project", Mode: domain.ModeDefault, Enabled: true},
+	}
+
+	got := selectWinningSkills(items)
+	require.Len(t, got, 2)
+
+	require.Equal(t, "skl_proj_b", got[0].ID)
+	require.Equal(t, "code-review", got[0].Name)
+	require.Equal(t, domain.ModeOptional, got[0].Mode)
+	require.False(t, got[0].Enabled)
+
+	require.Equal(t, "skl_tie_a", got[1].ID)
+	require.Equal(t, "deploy", got[1].Name)
+	require.Equal(t, domain.ModeOptional, got[1].Mode)
+	require.True(t, got[1].MemberSet)
+	require.True(t, got[1].Enabled)
+}

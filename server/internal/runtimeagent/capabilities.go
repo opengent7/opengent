@@ -1,9 +1,9 @@
 package runtimeagent
 
 import (
-	"regexp"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
@@ -26,9 +26,10 @@ type MCPValue struct {
 	SecretRef string `json:"-"`
 }
 
-const MCPGatewayAuthEnv = "OG_GATEWAY_MCP_AUTH"
-
-const mcpHeaderEnvPrefix = "OG_MCP_"
+const (
+	MCPGatewayAuthEnv  = domain.MCPGatewayAuthEnv
+	mcpHeaderEnvPrefix = domain.MCPHeaderEnvPrefix
+)
 
 type MCPPayload struct {
 	ID            string     `json:"id"`
@@ -65,15 +66,12 @@ type PluginPayload struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
-var nonEnvChar = regexp.MustCompile(`[^A-Z0-9]+`)
-
 func MCPHeaderEnvKey(server, header string) string {
-	return headerVar(server, header)
+	return domain.MCPHeaderEnvKey(server, header)
 }
 
 func headerVar(server, header string) string {
-	return mcpHeaderEnvPrefix + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
-		strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(header), "_"), "_")
+	return domain.MCPHeaderEnvKey(server, header)
 }
 
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {

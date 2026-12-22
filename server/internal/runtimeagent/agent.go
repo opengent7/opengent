@@ -946,6 +946,14 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeSyncError(w, err, res)
 		return
 	}
+	if resp == nil || !resp.OK {
+		msg := "apply config failed"
+		if resp != nil && resp.Error != "" {
+			msg = resp.Error
+		}
+		writeSyncError(w, errors.New(msg), res)
+		return
+	}
 	if resp.Stale {
 		a.cfg.Logger.Info("skipped stale runtime config", "revision", ex.Plan.Revision)
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})

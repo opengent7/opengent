@@ -1,6 +1,7 @@
 package runtimeagent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -80,10 +81,7 @@ func resolveModelSources(providers []adapter.ModelProvider, gatewayOnly bool) (m
 }
 
 func acpProtocol(providerType string) string {
-	if providerType == "anthropic" {
-		return adapter.GatewayAnthropic
-	}
-	return adapter.GatewayChat
+	return domain.ACPGatewayProtocol(providerType)
 }
 
 func resolveMultiProtocolSource(sources modelSources, preferred string, fallbacks ...string) (string, adapter.ModelProvider, bool) {
@@ -144,11 +142,68 @@ func protectAllGatewayModelEnv(protected map[string]bool) {
 		codex.EnvNames,
 		opencode.EnvNames,
 		pi.EnvNames,
-		{qwencode.EnvBaseURL, qwencode.EnvAPIKey, qwencode.EnvModel},
 	} {
 		for _, k := range names {
 			protected[k] = true
 		}
+	}
+	for _, def := range domain.ACPCatalog() {
+		for _, k := range def.EnvNames() {
+			protected[k] = true
+		}
+	}
+}
+
+func configureACPFromDefinition(def domain.ACPDefinition, a adapter.ACPAgent, p adapter.ModelProvider) adapter.ACPOutput {
+	if def.Key == qwencode.Key {
+		return qwencode.Configure(a, p)
+	}
+	env := map[string]string{}
+	if def.EnvBaseURL != "" && p.BaseURL != "" {
+		env[def.EnvBaseURL] = p.BaseURL
+	}
+	if def.EnvAPIKey != "" && p.APIKey != "" {
+		env[def.EnvAPIKey] = p.APIKey
+	}
+	models := []string{}
+	if len(p.Models) > 0 && p.Models[0].Slug != "" {
+		if def.EnvModel != "" {
+			env[def.EnvModel] = p.Models[0].Slug
+		}
+		models = append(models, def.ModelID(p.Models[0].Slug))
+	}
+	name := a.DisplayName
+	if name == "" {
+		name = def.DisplayName
+	}
+	authMethod := a.AuthMethodID
+	if authMethod == "" {
+		authMethod = def.AuthMethodID
+	}
+	args := slices.Clone(a.Args)
+	if len(args) == 0 {
+		args = slices.Clone(def.Args)
+	}
+	cmdPath := def.Wrapper
+	if cmdPath == "" {
+		cmdPath = a.Wrapper
+	}
+	return adapter.ACPOutput{
+		Env:        env,
+		InstanceID: def.Key,
+		Models:     models,
+		Instance: map[string]any{
+			"driver":      domain.ProviderDriverACPRegistry,
+			"enabled":     true,
+			"displayName": name,
+			"config": map[string]any{
+				"source":       "local",
+				"commandPath":  cmdPath,
+				"commandArgs":  args,
+				"authMethodId": authMethod,
+				"customModels": models,
+			},
+		},
 	}
 }
 
@@ -159,14 +214,12 @@ func expandACPAgents(req ConfigRequest, sources modelSources, instances map[stri
 			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: no %s model provider", a.Key, a.ModelProviderType))
 			continue
 		}
-		var o adapter.ACPOutput
-		switch a.Key {
-		case qwencode.Key:
-			o = qwencode.Configure(a, p)
-		default:
+		def, ok := domain.LookupACPDefinition(a.Key)
+		if !ok {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: this runtime has no adapter for it", a.Key))
 			continue
 		}
+		o := configureACPFromDefinition(def, a, p)
 		if _, dup := instances[o.InstanceID]; dup {
 			out.Warnings = append(out.Warnings, fmt.Sprintf("acp agent %s skipped: duplicate provider instance %s", a.Key, o.InstanceID))
 			continue
@@ -387,6 +440,18 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.Plan = plan
 		out.CapEnvKeys = capKeys
 	}
+	var (
+		effectiveT3Policy domain.EffectiveT3Policy
+		hasEffectiveT3Pol bool
+	)
+	if len(bytes.TrimSpace(req.TenantT3Policy)) > 0 {
+		parsed, perr := domain.ParseEffectiveT3Policy(req.TenantT3Policy)
+		if perr != nil {
+			return Expanded{}, fmt.Errorf("tenant t3 policy: %w", perr)
+		}
+		effectiveT3Policy = parsed
+		hasEffectiveT3Pol = true
+	}
 	if req.ManagedPolicy {
 		policyDrivers := enabledDrivers
 		if req.EntryModelEnv {
@@ -398,14 +463,25 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		}
 		if len(policyDrivers) == 0 && len(out.ACPAgents) == 0 && len(policyFallbackDrivers) > 0 {
 			// external: Upstream T3 treats an omitted allowedDrivers field as allowing all built-in drivers, so emit an explicit empty list.
-			// 回退到租户策略启用的驱动列表保持 fail-closed，缺失的二进制由包装脚本 127 与 R8 拦截兜底（D-143）。
 			policyDrivers = policyFallbackDrivers
 		}
+		org := ""
+		if hasEffectiveT3Pol {
+			org = effectiveT3Policy.Organization
+		}
 		doc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
+			Organization:   org,
 			EnabledDrivers: policyDrivers,
 			HasACPAgents:   len(out.ACPAgents) > 0 || req.EntryModelEnv,
 			DriverEnv:      managedDriverEnv,
 		})
+		managedMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities)
+		managedOnly := req.Capabilities != nil && req.Capabilities.ManagedOnly
+		if hasEffectiveT3Pol {
+			doc = domain.ApplyEffectiveT3PolicyToDocument(doc, effectiveT3Policy, managedMCPs, managedOnly)
+		} else if managedOnly || len(managedMCPs) > 0 {
+			doc = domain.ApplyManagedPolicyMCPLocks(doc, managedMCPs, managedOnly)
+		}
 		raw, err := domain.MarshalManagedPolicy(doc)
 		if err != nil {
 			return Expanded{}, fmt.Errorf("build managed policy: %w", err)
@@ -413,4 +489,46 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.ManagedPolicy = raw
 	}
 	return out, nil
+}
+
+func managedPolicyMCPsFromCapabilities(caps *Capabilities) []domain.ManagedPolicyMCP {
+	if caps == nil || len(caps.MCP) == 0 {
+		return nil
+	}
+	out := make([]domain.ManagedPolicyMCP, 0, len(caps.MCP))
+	for _, m := range caps.MCP {
+		entry := domain.ManagedPolicyMCP{
+			Name:      m.Name,
+			Kind:      m.Kind,
+			Command:   m.Command,
+			Args:      slices.Clone(m.Args),
+			URL:       m.URL,
+			Transport: m.Transport,
+			Enabled:   true,
+		}
+		switch m.Kind {
+		case "stdio":
+			for _, v := range m.Env {
+				val := v.Value
+				if v.Secret {
+					val = "${" + v.Name + "}"
+				}
+				entry.Env = append(entry.Env, domain.ManagedPolicyMCPVar{Name: v.Name, Value: val})
+			}
+		case "remote":
+			if m.GatewayProxy {
+				entry.Headers = []domain.ManagedPolicyMCPVar{{Name: "Authorization", Value: "Bearer ${" + domain.MCPGatewayAuthEnv + "}"}}
+			} else {
+				for _, h := range m.Headers {
+					val := h.Value
+					if h.Secret {
+						val = "${" + domain.MCPHeaderEnvKey(m.Name, h.Name) + "}"
+					}
+					entry.Headers = append(entry.Headers, domain.ManagedPolicyMCPVar{Name: h.Name, Value: val})
+				}
+			}
+		}
+		out = append(out, entry)
+	}
+	return out
 }

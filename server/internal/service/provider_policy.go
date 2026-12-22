@@ -367,7 +367,7 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			if specErr != nil {
 				return specErr
 			}
-			if spec != nil && protocolOverride != acpGatewayProtocol(spec.ModelProviderType) {
+			if spec != nil && !slices.Contains(spec.SupportedProtocols(), protocolOverride) {
 				return invalidArgument("route_protocol_override", fmt.Errorf("%w: %q", domain.ErrUnsupportedProviderProtocol, protocolOverride))
 			}
 		}
@@ -385,31 +385,8 @@ func (s *ProviderPolicyService) UpdateTenantProvider(ctx context.Context, driver
 			return err
 		}
 
-		if acpAgent != nil {
-			curTA, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: acpAgent.ID})
-			channel := "stable"
-			pinned := curTA.PinnedVersionID
-			versionRange := ""
-			upgradePolicy := domain.TenantAgentUpgradeKeep
-			if taErr == nil {
-				if curTA.Channel != "" {
-					channel = curTA.Channel
-				}
-				versionRange = curTA.VersionRange
-				upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(curTA.UpgradePolicy)
-			} else if !errors.Is(taErr, pgx.ErrNoRows) {
-				return taErr
-			}
-			if _, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{
-				TenantID:        tenantID,
-				AgentID:         acpAgent.ID,
-				Enabled:         enabled,
-				PinnedVersionID: pinned,
-				UpdatedBy:       text(userID),
-				Channel:         channel,
-				VersionRange:    versionRange,
-				UpgradePolicy:   upgradePolicy,
-			}); err != nil {
+		if acpAgent != nil && in.Enabled != nil {
+			if err := mirrorACPEnablementToTenantAgent(ctx, q, tenantID, acpAgent.ID, enabled, userID); err != nil {
 				return err
 			}
 		}
@@ -548,7 +525,7 @@ func (s *ProviderPolicyService) GetMyProviderConfigs(ctx context.Context, projec
 			}
 			anyEnabled = true
 			anyACPEnabled = true
-			proto := acpGatewayProtocol(a.spec.ModelProviderType)
+			proto := a.spec.DefaultProtocol()
 			if a.protocolOverride != "" {
 				proto = a.protocolOverride
 			}
@@ -647,16 +624,12 @@ func loadTenantProviderState(ctx context.Context, q *sqlc.Queries, tenantID stri
 			continue
 		}
 		st := tenantACPState{agent: a, spec: *spec}
-		if tp, ok := byKey[providerKey(domain.ProviderDriverACPRegistry, a.Key)]; ok {
-			st.enabled = tp.Enabled
-			st.configured = true
+		tp, hasTP := byKey[providerKey(domain.ProviderDriverACPRegistry, a.Key)]
+		ta, hasTA := taByAgent[a.ID]
+		st.enabled, st.configured, st.updatedAt = resolveTenantACPEnablement(tp, hasTP, ta, hasTA)
+		if hasTP {
 			st.protocolOverride = tp.RouteProtocolOverride
 			st.defaultModel = tp.DefaultModel
-			st.updatedAt = utcTimePtr(tp.UpdatedAt)
-		} else if ta, ok := taByAgent[a.ID]; ok {
-			st.enabled = ta.Enabled
-			st.configured = true
-			st.updatedAt = utcTimePtr(ta.UpdatedAt)
 		}
 		acpList = append(acpList, st)
 	}
@@ -684,8 +657,8 @@ func buildTenantProviderViews(ctx context.Context, q *sqlc.Queries, tenantID str
 	for _, def := range domain.ProviderCatalog() {
 		if def.Driver == domain.ProviderDriverACPRegistry {
 			for _, a := range state.acpAgents {
-				proto := acpGatewayProtocol(a.spec.ModelProviderType)
-				supported := []string{proto}
+				proto := a.spec.DefaultProtocol()
+				supported := a.spec.SupportedProtocols()
 				eff := proto
 				if a.protocolOverride != "" {
 					eff = a.protocolOverride
@@ -844,7 +817,7 @@ func buildInstanceProviderPolicy(state tenantProviderState, effPersonal, availab
 		if !a.enabled {
 			continue
 		}
-		proto := acpGatewayProtocol(a.spec.ModelProviderType)
+		proto := a.spec.DefaultProtocol()
 		if a.protocolOverride != "" {
 			proto = a.protocolOverride
 		}
@@ -853,6 +826,44 @@ func buildInstanceProviderPolicy(state tenantProviderState, effPersonal, availab
 		}
 	}
 	return pol
+}
+
+func resolveTenantACPEnablement(tp sqlc.TenantProvider, hasTP bool, ta sqlc.TenantAgent, hasTA bool) (enabled, configured bool, updatedAt *time.Time) {
+	if hasTP {
+		return tp.Enabled, true, utcTimePtr(tp.UpdatedAt)
+	}
+	if hasTA {
+		return ta.Enabled, true, utcTimePtr(ta.UpdatedAt)
+	}
+	return false, false, nil
+}
+
+func mirrorACPEnablementToTenantAgent(ctx context.Context, q *sqlc.Queries, tenantID, agentID string, enabled bool, userID string) error {
+	curTA, taErr := q.GetTenantAgent(ctx, sqlc.GetTenantAgentParams{TenantID: tenantID, AgentID: agentID})
+	channel := "stable"
+	pinned := curTA.PinnedVersionID
+	versionRange := ""
+	upgradePolicy := domain.TenantAgentUpgradeKeep
+	if taErr == nil {
+		if curTA.Channel != "" {
+			channel = curTA.Channel
+		}
+		versionRange = curTA.VersionRange
+		upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(curTA.UpgradePolicy)
+	} else if !errors.Is(taErr, pgx.ErrNoRows) {
+		return taErr
+	}
+	_, err := q.UpsertTenantAgent(ctx, sqlc.UpsertTenantAgentParams{
+		TenantID:        tenantID,
+		AgentID:         agentID,
+		Enabled:         enabled,
+		PinnedVersionID: pinned,
+		UpdatedBy:       text(userID),
+		Channel:         channel,
+		VersionRange:    versionRange,
+		UpgradePolicy:   upgradePolicy,
+	})
+	return err
 }
 
 func poolGVisorIncompatibleWarning(drivers []string) map[string]any {

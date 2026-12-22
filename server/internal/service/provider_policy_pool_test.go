@@ -60,3 +60,37 @@ func TestBuildInstanceProviderPolicyPlatformPoolFiltersGVisorIncompatibleDrivers
 		t.Fatalf("warning message should name disabled drivers, got %q", msg)
 	}
 }
+
+func TestDataDrivenACPCatalogAndTenantProviderPrecedence(t *testing.T) {
+	catalog := domain.ACPCatalog()
+	if len(catalog) == 0 {
+		t.Fatal("expected non-empty data-driven ACP catalog")
+	}
+	def, ok := domain.LookupACPDefinition(domain.QwenCodeKey)
+	if !ok || def.Wrapper != "/opt/opengent/bin/qwen" || len(def.EnvNames()) != 3 {
+		t.Fatalf("unexpected qwen-code ACP definition: %+v ok=%v", def, ok)
+	}
+	if _, ok := domain.LookupACPDefinition("unknown-acp"); ok {
+		t.Fatal("unknown ACP key must not match")
+	}
+	if !slices.Contains(domain.ACPRuntimeFeatures, domain.ACPRuntimeFeature(domain.QwenCodeKey)) {
+		t.Fatalf("ACPRuntimeFeatures missing qwen-code: %v", domain.ACPRuntimeFeatures)
+	}
+	spec := domain.ACPSpec{ModelProviderType: "anthropic"}
+	if spec.DefaultProtocol() != domain.GatewayProtocolAnthropic || !slices.Equal(spec.SupportedProtocols(), []string{domain.GatewayProtocolAnthropic}) {
+		t.Fatalf("unexpected anthropic ACP protocol: %q %v", spec.DefaultProtocol(), spec.SupportedProtocols())
+	}
+
+	en, cfg, _ := resolveTenantACPEnablement(sqlc.TenantProvider{Enabled: false}, true, sqlc.TenantAgent{Enabled: true}, true)
+	if en || !cfg {
+		t.Fatalf("tenant_providers must take precedence over tenant_agents: enabled=%v configured=%v", en, cfg)
+	}
+	en, cfg, _ = resolveTenantACPEnablement(sqlc.TenantProvider{}, false, sqlc.TenantAgent{Enabled: true}, true)
+	if !en || !cfg {
+		t.Fatalf("legacy tenant_agents fallback failed when tenant_providers row absent: enabled=%v configured=%v", en, cfg)
+	}
+	en, cfg, _ = resolveTenantACPEnablement(sqlc.TenantProvider{}, false, sqlc.TenantAgent{}, false)
+	if en || cfg {
+		t.Fatalf("unconfigured ACP must default disabled: enabled=%v configured=%v", en, cfg)
+	}
+}

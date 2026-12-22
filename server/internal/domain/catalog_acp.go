@@ -26,6 +26,99 @@ type ACPSpec struct {
 	Wrapper           string   `json:"wrapper"`
 }
 
+func (s ACPSpec) DefaultProtocol() string {
+	return ACPGatewayProtocol(s.ModelProviderType)
+}
+
+func (s ACPSpec) SupportedProtocols() []string {
+	if proto := s.DefaultProtocol(); proto != "" {
+		return []string{proto}
+	}
+	return nil
+}
+
+type ACPDefinition struct {
+	Key               string
+	DisplayName       string
+	RegistryID        string
+	NPMPackage        string
+	Args              []string
+	AuthMethodID      string
+	ModelProviderType string
+	Wrapper           string
+	EnvBaseURL        string
+	EnvAPIKey         string
+	EnvModel          string
+}
+
+func (d ACPDefinition) EnvNames() []string {
+	out := make([]string, 0, 3)
+	for _, k := range []string{d.EnvBaseURL, d.EnvAPIKey, d.EnvModel} {
+		if k != "" {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func (d ACPDefinition) ModelID(model string) string {
+	authMethod := d.AuthMethodID
+	if authMethod == "" {
+		authMethod = "openai"
+	}
+	return "$runtime|" + authMethod + "|" + model + "(" + authMethod + ")"
+}
+
+//nolint:gosec // EnvAPIKey stores environment variable name, not a credential.
+var acpCatalog = []ACPDefinition{
+	{
+		Key:               QwenCodeKey,
+		DisplayName:       "Qwen Code",
+		RegistryID:        QwenCodeKey,
+		NPMPackage:        "@qwen-code/qwen-code",
+		Args:              []string{"--acp"},
+		AuthMethodID:      "openai",
+		ModelProviderType: "openai",
+		Wrapper:           "/opt/opengent/bin/qwen",
+		EnvBaseURL:        "OPENGENT_QWEN_BASE_URL",
+		EnvAPIKey:         "OPENGENT_QWEN_API_KEY",
+		EnvModel:          "OPENGENT_QWEN_MODEL",
+	},
+}
+
+func cloneACPDefinition(d ACPDefinition) ACPDefinition {
+	d.Args = slices.Clone(d.Args)
+	return d
+}
+
+func ACPCatalog() []ACPDefinition {
+	out := make([]ACPDefinition, len(acpCatalog))
+	for i, d := range acpCatalog {
+		out[i] = cloneACPDefinition(d)
+	}
+	return out
+}
+
+func LookupACPDefinition(key string) (ACPDefinition, bool) {
+	k := strings.TrimSpace(key)
+	if k == "" {
+		return ACPDefinition{}, false
+	}
+	for _, d := range acpCatalog {
+		if d.Key == k || d.RegistryID == k {
+			return cloneACPDefinition(d), true
+		}
+	}
+	return ACPDefinition{}, false
+}
+
+func ACPGatewayProtocol(providerType string) string {
+	if strings.TrimSpace(providerType) == "anthropic" {
+		return GatewayProtocolAnthropic
+	}
+	return GatewayProtocolChat
+}
+
 type BinaryPackage struct {
 	URL     string `json:"url"`
 	SHA256  string `json:"sha256,omitempty"`
@@ -225,7 +318,15 @@ func TenantAgentEnabled(kind string, configured, enabled bool) bool {
 
 const RuntimeFeatureACPPrefix = "acp:"
 
-var ACPRuntimeFeatures = []string{RuntimeFeatureACPPrefix + "qwen-code"}
+var ACPRuntimeFeatures = buildACPRuntimeFeatures()
+
+func buildACPRuntimeFeatures() []string {
+	out := make([]string, 0, len(acpCatalog))
+	for _, d := range acpCatalog {
+		out = append(out, ACPRuntimeFeature(d.Key))
+	}
+	return out
+}
 
 func ACPRuntimeFeature(key string) string { return RuntimeFeatureACPPrefix + key }
 

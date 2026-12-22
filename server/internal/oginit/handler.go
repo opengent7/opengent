@@ -675,6 +675,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				}
 				s.drain.ResetForRun(runOpID)
 				s.setLastMigrationRunOpID(runOpID)
+				if len(req.ManagedPolicy) > 0 {
+					s.setAppliedPolicyRunOpID(runOpID)
+				} else {
+					s.setAppliedPolicyRunOpID("")
+				}
 				if req.RunOpID != "" && req.RunOpID == prevRunOpID {
 					removed = slices.Clone(prevRemoved)
 					scrubbed = slices.Clone(prevScrubbed)
