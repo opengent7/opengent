@@ -41,14 +41,9 @@ const checkTmpfsMountShellFn = `check_tmpfs_mount() {
   mounts_file="${OPENGENT_PROC_MOUNTS:-/proc/mounts}"
   awk -v dir="$dir" '
     $2 == dir { fs=$3; opts=$4; found=1 }
-    index($2, dir "/") == 1 {
-      sub_fs[$2] = $3
-    }
+    index($2, dir "/") == 1 { has_sub=1 }
     END {
-      if (!found || fs != "tmpfs") exit 1
-      for (mp in sub_fs) {
-        if (sub_fs[mp] != "tmpfs") exit 1
-      }
+      if (!found || fs != "tmpfs" || has_sub) exit 1
       n = split(opts, a, ",")
       nosuid=0; nodev=0; noexec=0; size_ok=0
       for (i = 1; i <= n; i++) {

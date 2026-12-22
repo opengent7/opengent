@@ -879,6 +879,20 @@ func TestOpenSandboxCheckTmpfsMountShellMatrix(t *testing.T) {
 				"/dev/sda1 /var/lib/opengent-runtime/identity ext4 rw,relatime 0 0\n",
 			wantOK: false,
 		},
+		{
+			name: "rejects nested oversized 256m tmpfs submount without security flags",
+			dir:  "/var/lib/opengent-runtime",
+			mounts: "tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"tmpfs /var/lib/opengent-runtime/identity tmpfs rw,size=256m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects nested oversized 256m tmpfs submount even with all security flags",
+			dir:  "/var/lib/opengent-runtime",
+			mounts: "tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"tmpfs /var/lib/opengent-runtime/identity tmpfs rw,nosuid,nodev,noexec,size=256m 0 0\n",
+			wantOK: false,
+		},
 	}
 
 	tmp := t.TempDir()

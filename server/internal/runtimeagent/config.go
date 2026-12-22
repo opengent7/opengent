@@ -33,15 +33,23 @@ func EnvironmentIDFile(environmentID string) oginit.File {
 }
 
 type Expanded struct {
-	Env                  map[string]string
-	Files                []oginit.File
-	Plan                 capsync.Plan
-	ManagedPolicy        json.RawMessage
-	PersonalLoginDrivers []string
-	Warnings             []string
-	ACPAgents            []string
-	BaseEnv              map[string]string
-	CapEnvKeys           map[string]struct{}
+	Env                          map[string]string
+	Files                        []oginit.File
+	Plan                         capsync.Plan
+	ManagedPolicy                json.RawMessage
+	CanonicalManagedPolicyDigest string
+	PersonalLoginDrivers         []string
+	Warnings                     []string
+	ACPAgents                    []string
+	BaseEnv                      map[string]string
+	CapEnvKeys                   map[string]struct{}
+}
+
+func (e Expanded) ManagedPolicyDigest() string {
+	if e.CanonicalManagedPolicyDigest != "" {
+		return e.CanonicalManagedPolicyDigest
+	}
+	return domain.ManagedPolicyDigest(e.ManagedPolicy)
 }
 
 type modelSources map[string]adapter.ModelProvider
@@ -469,24 +477,38 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		if hasEffectiveT3Pol {
 			org = effectiveT3Policy.Organization
 		}
-		doc := domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
+		policyInput := domain.ManagedPolicyInput{
 			Organization:   org,
 			EnabledDrivers: policyDrivers,
 			HasACPAgents:   len(out.ACPAgents) > 0 || req.EntryModelEnv,
 			DriverEnv:      managedDriverEnv,
-		})
-		managedMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities, req.ModelBaseURL)
-		managedOnly := req.Capabilities != nil && req.Capabilities.ManagedOnly
-		if hasEffectiveT3Pol {
-			doc = domain.ApplyEffectiveT3PolicyToDocument(doc, effectiveT3Policy, managedMCPs, managedOnly)
-		} else if managedOnly || len(managedMCPs) > 0 {
-			doc = domain.ApplyManagedPolicyMCPLocks(doc, managedMCPs, managedOnly)
 		}
-		raw, err := domain.MarshalManagedPolicy(doc)
+		managedOnly := req.Capabilities != nil && req.Capabilities.ManagedOnly
+		applyPolicyDoc := func(mcps []domain.ManagedPolicyMCP) (json.RawMessage, error) {
+			doc := domain.BuildManagedPolicyDocument(policyInput)
+			if hasEffectiveT3Pol {
+				doc = domain.ApplyEffectiveT3PolicyToDocument(doc, effectiveT3Policy, mcps, managedOnly)
+			} else if managedOnly || len(mcps) > 0 {
+				doc = domain.ApplyManagedPolicyMCPLocks(doc, mcps, managedOnly)
+			}
+			return domain.MarshalManagedPolicy(doc)
+		}
+		managedMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities, req.ModelBaseURL, false)
+		raw, err := applyPolicyDoc(managedMCPs)
 		if err != nil {
 			return Expanded{}, fmt.Errorf("build managed policy: %w", err)
 		}
 		out.ManagedPolicy = raw
+		if base := strings.TrimRight(strings.TrimSpace(req.ModelBaseURL), "/"); base != "" && base != domain.DefaultModelProxyBaseURL {
+			canonicalMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities, domain.DefaultModelProxyBaseURL, true)
+			canonicalRaw, cerr := applyPolicyDoc(canonicalMCPs)
+			if cerr != nil {
+				return Expanded{}, fmt.Errorf("build canonical managed policy: %w", cerr)
+			}
+			out.CanonicalManagedPolicyDigest = domain.ManagedPolicyDigest(canonicalRaw)
+		} else {
+			out.CanonicalManagedPolicyDigest = domain.ManagedPolicyDigest(raw)
+		}
 	}
 	return out, nil
 }
@@ -503,19 +525,7 @@ func rewriteGatewayMCPURL(rawURL, modelBaseURL string) string {
 	return rawURL
 }
 
-func canonicalManagedPolicyDigest(raw []byte, modelBaseURL string) string {
-	if len(raw) == 0 {
-		return ""
-	}
-	base := strings.TrimRight(strings.TrimSpace(modelBaseURL), "/")
-	if base != "" && base != domain.DefaultModelProxyBaseURL {
-		normalized := strings.ReplaceAll(string(raw), base+"/mcp/", domain.DefaultModelProxyBaseURL+"/mcp/")
-		return domain.ManagedPolicyDigest([]byte(normalized))
-	}
-	return domain.ManagedPolicyDigest(raw)
-}
-
-func managedPolicyMCPsFromCapabilities(caps *Capabilities, modelBaseURL string) []domain.ManagedPolicyMCP {
+func managedPolicyMCPsFromCapabilities(caps *Capabilities, modelBaseURL string, canonical bool) []domain.ManagedPolicyMCP {
 	if caps == nil {
 		return nil
 	}
@@ -525,7 +535,7 @@ func managedPolicyMCPsFromCapabilities(caps *Capabilities, modelBaseURL string) 
 			m.Args = slices.Clone(m.Args)
 			m.Env = slices.Clone(m.Env)
 			m.Headers = slices.Clone(m.Headers)
-			if m.Kind == "remote" {
+			if m.Kind == "remote" && !canonical {
 				m.URL = rewriteGatewayMCPURL(m.URL, modelBaseURL)
 			}
 			out[i] = m
@@ -537,12 +547,20 @@ func managedPolicyMCPsFromCapabilities(caps *Capabilities, modelBaseURL string) 
 	}
 	out := make([]domain.ManagedPolicyMCP, 0, len(caps.MCP))
 	for _, m := range caps.MCP {
+		mcpURL := m.URL
+		if m.Kind == "remote" && m.GatewayProxy {
+			if canonical {
+				mcpURL = domain.DefaultModelProxyBaseURL + "/mcp/" + m.ID
+			} else {
+				mcpURL = rewriteGatewayMCPURL(mcpURL, modelBaseURL)
+			}
+		}
 		entry := domain.ManagedPolicyMCP{
 			Name:      m.Name,
 			Kind:      m.Kind,
 			Command:   m.Command,
 			Args:      slices.Clone(m.Args),
-			URL:       rewriteGatewayMCPURL(m.URL, modelBaseURL),
+			URL:       mcpURL,
 			Transport: m.Transport,
 			Enabled:   true,
 		}

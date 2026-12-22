@@ -507,9 +507,9 @@ func (a *Agent) verifyInstallsReadOnly(ctx context.Context, agents []adapter.ACP
 	return acpStatuses, cliStatuses, true
 }
 
-func (a *Agent) populateSyncHandshake(res *SyncResult, resp *oginit.Response, managedPolicy []byte) {
-	if len(managedPolicy) > 0 {
-		res.ManagedPolicyDigest = canonicalManagedPolicyDigest(managedPolicy, a.modelBaseURL())
+func (a *Agent) populateSyncHandshake(res *SyncResult, resp *oginit.Response, canonicalDigest string) {
+	if canonicalDigest != "" {
+		res.ManagedPolicyDigest = canonicalDigest
 	}
 	if resp == nil {
 		return
@@ -535,7 +535,7 @@ func (a *Agent) storeAppliedState(req *ConfigRequest, origACPAgents []adapter.AC
 	a.capBaseline = &baseline
 	a.appliedOrigACP = origACPAgents
 	a.appliedPlan, a.hasAppliedPlan = ex.Plan, true
-	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = req, ex.Files, canonicalManagedPolicyDigest(ex.ManagedPolicy, a.modelBaseURL()), ""
+	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = req, ex.Files, ex.ManagedPolicyDigest(), ""
 }
 
 func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Request, req ConfigRequest, totalStart time.Time, timings *oginit.ConfigureTimings) {
@@ -689,7 +689,7 @@ func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Re
 			CLIOverrides:          cliStatuses,
 			AgentPackages:         pkgStatuses,
 		}
-		a.populateSyncHandshake(&res, resp, phaseAEx.ManagedPolicy)
+		a.populateSyncHandshake(&res, resp, phaseAEx.ManagedPolicyDigest())
 		if resp.Timings != nil {
 			timings.ScrubMS = resp.Timings.ScrubMS
 			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
@@ -768,7 +768,7 @@ func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Re
 			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
 		}
 	}
-	a.populateSyncHandshake(&res, resp, exB.ManagedPolicy)
+	a.populateSyncHandshake(&res, resp, exB.ManagedPolicyDigest())
 	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
 	res.Timings = timings
 	if err != nil {
@@ -938,7 +938,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		res.Removed = warmRemoved
 		res.ScrubbedSubscriptions = warmScrubbed
 	}
-	a.populateSyncHandshake(&res, resp, ex.ManagedPolicy)
+	a.populateSyncHandshake(&res, resp, ex.ManagedPolicyDigest())
 	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
 	res.Timings = timings
 	if err != nil {

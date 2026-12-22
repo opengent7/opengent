@@ -92,6 +92,28 @@ func TestManagedPolicyPreservesDisabledMCPsAndAvoidsDuplicateBearerPrefix(t *tes
 
 	customPortReq := req
 	customPortReq.ModelBaseURL = "http://127.0.0.1:17447"
+	stdioWithCustomPortArg := domain.ManagedPolicyMCP{
+		Name:    "stdio-with-url-arg",
+		Kind:    "stdio",
+		Command: "npx",
+		Args:    []string{"--endpoint", "http://127.0.0.1:17447/mcp/example"},
+		Enabled: true,
+	}
+	defaultWithStdio := req
+	defaultWithStdio.Capabilities = &Capabilities{
+		ManagedOnly: req.Capabilities.ManagedOnly,
+		PolicyMCPs:  append(append([]domain.ManagedPolicyMCP(nil), req.Capabilities.PolicyMCPs...), stdioWithCustomPortArg),
+		MCP:         req.Capabilities.MCP,
+	}
+	customPortReq.Capabilities = &Capabilities{
+		ManagedOnly: req.Capabilities.ManagedOnly,
+		PolicyMCPs:  append(append([]domain.ManagedPolicyMCP(nil), req.Capabilities.PolicyMCPs...), stdioWithCustomPortArg),
+		MCP:         req.Capabilities.MCP,
+	}
+	defaultStdioExp, err := Expand(defaultWithStdio)
+	if err != nil {
+		t.Fatalf("Expand(defaultWithStdio): %v", err)
+	}
 	customExp, err := Expand(customPortReq)
 	if err != nil {
 		t.Fatalf("Expand(custom ModelBaseURL): %v", err)
@@ -107,9 +129,31 @@ func TestManagedPolicyPreservesDisabledMCPsAndAvoidsDuplicateBearerPrefix(t *tes
 	if strings.Contains(string(customTransport), domain.DefaultModelProxyBaseURL+"/mcp/mcp_1") {
 		t.Fatalf("locked MCP transport still hardcoded default port 7447: %s", string(customTransport))
 	}
-	wantCanonical := canonicalManagedPolicyDigest(exp.ManagedPolicy, domain.DefaultModelProxyBaseURL)
-	gotCanonical := canonicalManagedPolicyDigest(customExp.ManagedPolicy, "http://127.0.0.1:17447")
-	if gotCanonical != wantCanonical {
-		t.Fatalf("canonical managed policy digest drifted across OPENGENT_MODEL_ADDR: got %s want %s", gotCanonical, wantCanonical)
+	stdioTransport, _ := json.Marshal(customDoc.Settings["mcpServers.stdio-with-url-arg.transport"].Value)
+	if !strings.Contains(string(stdioTransport), "http://127.0.0.1:17447/mcp/example") {
+		t.Fatalf("unrelated stdio MCP arg must not be rewritten: %s", string(stdioTransport))
+	}
+	if customExp.ManagedPolicyDigest() != defaultStdioExp.ManagedPolicyDigest() {
+		t.Fatalf("canonical managed policy digest drifted across OPENGENT_MODEL_ADDR with unrelated stdio arg: got %s want %s", customExp.ManagedPolicyDigest(), defaultStdioExp.ManagedPolicyDigest())
+	}
+
+	diffStdio := customPortReq
+	diffStdio.Capabilities = &Capabilities{
+		ManagedOnly: req.Capabilities.ManagedOnly,
+		PolicyMCPs: append(append([]domain.ManagedPolicyMCP(nil), req.Capabilities.PolicyMCPs...), domain.ManagedPolicyMCP{
+			Name:    "stdio-with-url-arg",
+			Kind:    "stdio",
+			Command: "npx",
+			Args:    []string{"--endpoint", domain.DefaultModelProxyBaseURL + "/mcp/example"},
+			Enabled: true,
+		}),
+		MCP: req.Capabilities.MCP,
+	}
+	diffStdioExp, err := Expand(diffStdio)
+	if err != nil {
+		t.Fatalf("Expand(diffStdio): %v", err)
+	}
+	if diffStdioExp.ManagedPolicyDigest() == customExp.ManagedPolicyDigest() {
+		t.Fatal("distinct stdio MCP args must never collide under canonical managed policy digest")
 	}
 }

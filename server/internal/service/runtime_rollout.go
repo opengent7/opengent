@@ -1756,7 +1756,7 @@ func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 						})
 					}
 				}
-				if inst.SandboxImage.Valid {
+				if sandboxImageOf(inst).Stale() {
 					return nil
 				}
 				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
@@ -1803,7 +1803,7 @@ func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 	case lifecycle.OpStatusPending, lifecycle.OpStatusRunning:
 		return nil
 	case lifecycle.OpStatusSucceeded:
-		if instFound && rollbackSnapshotRestored(tr, inst) {
+		if instFound && rollbackSnapshotRestored(tr, inst) && !sandboxImageOf(inst).Stale() {
 			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
 				TenantID:            tr.TenantID,
 				RolloutID:           tr.RolloutID,

@@ -238,9 +238,11 @@ func TestDeferredRollbackBindsInFlightWakeAndFailsWhenEnsureFails(t *testing.T) 
 		}
 	})
 
-	t.Run("wake succeeded and paused sandbox image cleared transitions rollback to rolled_back", func(t *testing.T) {
+	t.Run("unbound wake succeeded with matching claimed SandboxImage transitions rollback to rolled_back", func(t *testing.T) {
 		runningInst := appliedInst
 		runningInst.State = string(domain.StateRunning)
+		runningInst.SandboxImage = pgtype.Text{String: "reg.test/runtime:v1", Valid: true}
+		runningInst.SandboxRuntimeVersionID = pgtype.Text{String: "rtv_old", Valid: true}
 		db := &fakeRollbackReconcileDB{
 			latestOp: &sqlc.Operation{
 				ID:         "op_wake_3",
@@ -255,6 +257,80 @@ func TestDeferredRollbackBindsInFlightWakeAndFailsWhenEnsureFails(t *testing.T) 
 		}
 		if db.updatedState != domain.RuntimeRolloutRollbackStateRolledBack {
 			t.Fatalf("got state=%q, want rolled_back", db.updatedState)
+		}
+	})
+
+	t.Run("unbound deferred rollback stays rolling_back when SandboxImage is still stale", func(t *testing.T) {
+		staleInst := appliedInst
+		staleInst.State = string(domain.StateRunning)
+		staleInst.SandboxImage = pgtype.Text{String: "reg.test/runtime:v2_old_paused", Valid: true}
+		staleInst.SandboxRuntimeVersionID = pgtype.Text{String: "rtv_new", Valid: true}
+		db := &fakeRollbackReconcileDB{
+			latestOp: &sqlc.Operation{
+				ID:         "op_wake_4",
+				TenantID:   "tnt_1",
+				InstanceID: "ins_1",
+				Type:       lifecycle.OpWake,
+				Status:     lifecycle.OpStatusSucceeded,
+			},
+		}
+		if err := svc.reconcileRollingBackInstance(context.Background(), sqlc.New(db), baseTR, true, staleInst); err != nil {
+			t.Fatalf("reconcileRollingBackInstance: %v", err)
+		}
+		if db.updateRollbackCt != 0 {
+			t.Fatalf("stale SandboxImage must remain rolling_back without updating row, got state=%q", db.updatedState)
+		}
+	})
+
+	t.Run("bound wake succeeded with matching SandboxImage transitions rollback to rolled_back", func(t *testing.T) {
+		boundTR := baseTR
+		boundTR.RollbackOperationID = pgtype.Text{String: "op_wake_5", Valid: true}
+		runningInst := appliedInst
+		runningInst.State = string(domain.StateRunning)
+		runningInst.SandboxImage = pgtype.Text{String: "reg.test/runtime:v1", Valid: true}
+		runningInst.SandboxRuntimeVersionID = pgtype.Text{String: "rtv_old", Valid: true}
+		db := &fakeRollbackReconcileDB{
+			byID: map[string]sqlc.Operation{
+				"op_wake_5": {
+					ID:         "op_wake_5",
+					TenantID:   "tnt_1",
+					InstanceID: "ins_1",
+					Type:       lifecycle.OpWake,
+					Status:     lifecycle.OpStatusSucceeded,
+				},
+			},
+		}
+		if err := svc.reconcileRollingBackInstance(context.Background(), sqlc.New(db), boundTR, true, runningInst); err != nil {
+			t.Fatalf("reconcileRollingBackInstance: %v", err)
+		}
+		if db.updatedState != domain.RuntimeRolloutRollbackStateRolledBack {
+			t.Fatalf("got state=%q, want rolled_back", db.updatedState)
+		}
+	})
+
+	t.Run("bound wake succeeded with stale SandboxImage transitions rollback to failed", func(t *testing.T) {
+		boundTR := baseTR
+		boundTR.RollbackOperationID = pgtype.Text{String: "op_wake_6", Valid: true}
+		staleInst := appliedInst
+		staleInst.State = string(domain.StateRunning)
+		staleInst.SandboxImage = pgtype.Text{String: "reg.test/runtime:v2_old_paused", Valid: true}
+		staleInst.SandboxRuntimeVersionID = pgtype.Text{String: "rtv_new", Valid: true}
+		db := &fakeRollbackReconcileDB{
+			byID: map[string]sqlc.Operation{
+				"op_wake_6": {
+					ID:         "op_wake_6",
+					TenantID:   "tnt_1",
+					InstanceID: "ins_1",
+					Type:       lifecycle.OpWake,
+					Status:     lifecycle.OpStatusSucceeded,
+				},
+			},
+		}
+		if err := svc.reconcileRollingBackInstance(context.Background(), sqlc.New(db), boundTR, true, staleInst); err != nil {
+			t.Fatalf("reconcileRollingBackInstance: %v", err)
+		}
+		if db.updatedState != domain.RuntimeRolloutRollbackStateFailed || db.updatedReason != "rollback_image_not_restored" {
+			t.Fatalf("got state=%q reason=%q, want failed/rollback_image_not_restored", db.updatedState, db.updatedReason)
 		}
 	})
 }
