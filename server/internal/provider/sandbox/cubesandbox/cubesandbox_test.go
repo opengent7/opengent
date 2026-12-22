@@ -152,6 +152,13 @@ func (f *fakeCube) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			notFound()
 		}
+	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodGet:
+		s, ok := f.sandboxes[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		delete(f.sandboxes, parts[1])
 		w.WriteHeader(http.StatusNoContent)
@@ -391,4 +398,27 @@ func TestCubeSandboxCapabilitiesAndSessionCap(t *testing.T) {
 func TestCubeImageRef(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:5000/a/b:1", cubeImageRef("127.0.0.1:5000/a/b:1"))
 	assert.Equal(t, "registry.example.com/a/b@sha256:1", cubeImageRef("registry.example.com/a/b@sha256:1"))
+}
+
+func TestCubeSandboxEphemeralDescriptorAndUnfencedStop(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	assert.Equal(t, "cubesandbox", d.Descriptor().Driver)
+	assert.True(t, d.Descriptor().SupportsEphemeral)
+	assert.False(t, d.StopGenerationFenced())
+
+	req := ensureReq("ins_eph")
+	req.Instance.DataClass = "ephemeral"
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	require.Len(t, f.created, 1)
+	assert.Equal(t, false, f.created[0]["autoPause"])
+
+	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
+	require.NoError(t, err)
+	assert.False(t, absent)
+
+	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
+	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
+	require.NoError(t, err)
+	assert.True(t, absent)
 }

@@ -89,9 +89,10 @@ func TestPlatformAddrs(t *testing.T) {
 
 type stopDriver struct {
 	plainDriver
-	ensureErr error
-	delivered []string
-	limits    provider.ResourceLimits
+	ensureErr  error
+	ensureEnvs []map[string]string
+	delivered  []string
+	limits     provider.ResourceLimits
 }
 
 func (d *stopDriver) Capabilities() provider.Capabilities {
@@ -101,7 +102,12 @@ func (d *stopDriver) Capabilities() provider.Capabilities {
 	}
 }
 
-func (d *stopDriver) Ensure(context.Context, Target, provider.EnsureRequest) error {
+func (d *stopDriver) Ensure(_ context.Context, _ Target, req provider.EnsureRequest) error {
+	envCopy := map[string]string{}
+	for k, v := range req.Env {
+		envCopy[k] = v
+	}
+	d.ensureEnvs = append(d.ensureEnvs, envCopy)
 	return d.ensureErr
 }
 
@@ -257,6 +263,11 @@ func TestRouterRedeliversTokenOnStopHibernate(t *testing.T) {
 	}
 	if want := []string{"ins_1:ogi_first", "ins_1:ogi_second"}; !slices.Equal(stop.delivered, want) {
 		t.Fatalf("delivered %v, want %v", stop.delivered, want)
+	}
+	for i, env := range stop.ensureEnvs {
+		if _, leaked := env[TokenEnv]; leaked {
+			t.Fatalf("Ensure call %d received stripped %s: %v", i, TokenEnv, env)
+		}
 	}
 	stop.ensureErr = errors.New("platform down")
 	if err := ensure("stop", "ogi_third"); err == nil || len(stop.delivered) != 2 {
@@ -898,5 +909,134 @@ func TestRouterDeleteDeduplicatesAttemptIDAndCapsTimeout(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for short Delete timeout")
+	}
+}
+
+type ephemeralVerifyDriver struct {
+	plainDriver
+	absent bool
+	err    error
+	block  bool
+	calls  int
+}
+
+func (d *ephemeralVerifyDriver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Ephemeral: true}
+}
+
+func (d *ephemeralVerifyDriver) VerifyEphemeralAbsent(ctx context.Context, _ Target, _ provider.Instance, _ string) (bool, error) {
+	d.calls++
+	if d.block {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return d.absent, d.err
+}
+
+func TestRouterDeleteVerifiesEphemeralAbsenceBounded(t *testing.T) {
+	ctx := context.Background()
+	wait := func(ch <-chan error) error {
+		t.Helper()
+		select {
+		case err := <-ch:
+			return err
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for delete report")
+			return nil
+		}
+	}
+	ephemeralInst := provider.Instance{ID: "ins_eph", TenantID: "tnt_1", TargetID: "tgt_1", DataClass: "ephemeral"}
+
+	t.Run("passes when verified absent", func(t *testing.T) {
+		drv := &ephemeralVerifyDriver{absent: true}
+		results := make(chan error, 1)
+		r := &Router{
+			Drivers: map[string]Driver{"eph": drv},
+			Lookup:  func(context.Context, string, string) (Target, error) { return Target{ID: "tgt_1", Driver: "eph"}, nil },
+			Report:  func(_ context.Context, _ string, err error) error { results <- err; return nil },
+			Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		if err := r.Delete(ctx, provider.DeleteRequest{AttemptID: "op_1.1", Instance: ephemeralInst}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(results); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if drv.calls != 1 {
+			t.Fatalf("VerifyEphemeralAbsent calls = %d, want 1", drv.calls)
+		}
+	})
+
+	t.Run("fails closed when still present", func(t *testing.T) {
+		drv := &ephemeralVerifyDriver{absent: false}
+		results := make(chan error, 1)
+		r := &Router{
+			Drivers: map[string]Driver{"eph": drv},
+			Lookup:  func(context.Context, string, string) (Target, error) { return Target{ID: "tgt_1", Driver: "eph"}, nil },
+			Report:  func(_ context.Context, _ string, err error) error { results <- err; return nil },
+			Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		if err := r.Delete(ctx, provider.DeleteRequest{AttemptID: "op_2.1", Instance: ephemeralInst}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(results); err == nil || !strings.Contains(err.Error(), "still present") {
+			t.Fatalf("expected still-present error, got %v", err)
+		}
+	})
+
+	t.Run("fails closed when driver lacks verifier", func(t *testing.T) {
+		drv := &plainDriver{}
+		results := make(chan error, 1)
+		r := &Router{
+			Drivers: map[string]Driver{"plain": drv},
+			Lookup: func(context.Context, string, string) (Target, error) {
+				return Target{ID: "tgt_1", Driver: "plain"}, nil
+			},
+			Report: func(_ context.Context, _ string, err error) error { results <- err; return nil },
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		if err := r.Delete(ctx, provider.DeleteRequest{AttemptID: "op_3.1", Instance: ephemeralInst}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(results); err == nil || !strings.Contains(err.Error(), "positive ephemeral absence verification") {
+			t.Fatalf("expected missing verifier error, got %v", err)
+		}
+	})
+
+	t.Run("bounds verification timeout", func(t *testing.T) {
+		drv := &ephemeralVerifyDriver{block: true}
+		results := make(chan error, 1)
+		r := &Router{
+			Drivers:                map[string]Driver{"eph": drv},
+			Lookup:                 func(context.Context, string, string) (Target, error) { return Target{ID: "tgt_1", Driver: "eph"}, nil },
+			Report:                 func(_ context.Context, _ string, err error) error { results <- err; return nil },
+			EphemeralVerifyTimeout: 40 * time.Millisecond,
+			Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+		if err := r.Delete(ctx, provider.DeleteRequest{AttemptID: "op_4.1", Instance: ephemeralInst}); err != nil {
+			t.Fatal(err)
+		}
+		if err := wait(results); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected DeadlineExceeded, got %v", err)
+		}
+	})
+}
+
+func TestRouterRegisterValidatesDriverInvariants(t *testing.T) {
+	r := &Router{}
+	if err := r.Register("bad_stop", &stopNoDeliver{}); err == nil {
+		t.Fatal("expected Hibernate=stop without TokenDeliverer to be rejected")
+	}
+	if err := r.Register("bad_ephemeral", &syncDeleteTestDriver{}); err == nil {
+		t.Fatal("expected Ephemeral=true without EphemeralAbsenceVerifier to be rejected")
+	}
+	if err := r.Register("ok_stop", &stopDriver{}); err != nil {
+		t.Fatalf("valid stop driver rejected: %v", err)
+	}
+	if err := r.Register("ok_ephemeral", &ephemeralVerifyDriver{}); err != nil {
+		t.Fatalf("valid ephemeral driver rejected: %v", err)
+	}
+	if err := r.ValidateDrivers(); err != nil {
+		t.Fatalf("ValidateDrivers: %v", err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -133,6 +134,36 @@ type DescriptorProvider interface {
 	Descriptor() domain.SandboxDriverDescriptor
 }
 
+func ValidateDriver(name string, d Driver) error {
+	if d == nil {
+		return fmt.Errorf("sandbox driver %q is nil", name)
+	}
+	caps := d.Capabilities()
+	if caps.Ephemeral {
+		if _, ok := d.(EphemeralAbsenceVerifier); !ok {
+			return fmt.Errorf("sandbox driver %q declares Ephemeral capability but does not implement EphemeralAbsenceVerifier", name)
+		}
+	}
+	if caps.Hibernate == provider.HibernateStop {
+		if _, ok := d.(TokenDeliverer); !ok {
+			return fmt.Errorf("sandbox driver %q declares Hibernate=stop but does not implement TokenDeliverer", name)
+		}
+	}
+	if dp, ok := d.(DescriptorProvider); ok {
+		desc := dp.Descriptor()
+		if desc.Driver == "" {
+			return fmt.Errorf("sandbox driver %q returned an empty descriptor", name)
+		}
+		if name != "" && desc.Driver != name {
+			return fmt.Errorf("sandbox driver %q descriptor mismatch: got %q", name, desc.Driver)
+		}
+		if desc.SupportsEphemeral != caps.Ephemeral {
+			return fmt.Errorf("sandbox driver %q descriptor supports_ephemeral=%t disagrees with capabilities ephemeral=%t", name, desc.SupportsEphemeral, caps.Ephemeral)
+		}
+	}
+	return nil
+}
+
 type Limits interface {
 	Limits(t Target) provider.ResourceLimits
 }
@@ -257,13 +288,34 @@ type Router struct {
 	Dialer  interface {
 		Dial(ctx context.Context, inst provider.Instance, port uint32) (net.Conn, error)
 	}
-	Timeout           time.Duration
-	Logger            *slog.Logger
-	Egress            func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
-	EgressApplied     func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
-	VerifyStopAttempt func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error)
+	Timeout                time.Duration
+	EphemeralVerifyTimeout time.Duration
+	Logger                 *slog.Logger
+	Egress                 func(ctx context.Context, inst provider.Instance, t Target, spec provider.EgressSpec, platformAddrs []string) (*provider.NativeEgress, error)
+	EgressApplied          func(ctx context.Context, inst provider.Instance, t Target, policy provider.NativeEgress) error
+	VerifyStopAttempt      func(ctx context.Context, inst provider.Instance, attemptID string) (bool, error)
 
 	stopGate AttemptGate
+}
+
+func (r *Router) Register(name string, d Driver) error {
+	if err := ValidateDriver(name, d); err != nil {
+		return err
+	}
+	if r.Drivers == nil {
+		r.Drivers = map[string]Driver{}
+	}
+	r.Drivers[name] = d
+	return nil
+}
+
+func (r *Router) ValidateDrivers() error {
+	for name, d := range r.Drivers {
+		if err := ValidateDriver(name, d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Router) Capabilities() provider.Capabilities {
@@ -428,17 +480,22 @@ func (r *Router) ApplyEgress(ctx context.Context, inst provider.Instance, policy
 }
 
 func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.EnsureRequest) error {
-	if CapabilitiesFor(d, t).Hibernate != provider.HibernateStop {
-		return d.Ensure(ctx, t, req)
-	}
-	td, ok := d.(TokenDeliverer)
-	if !ok {
+	td, isDeliverer := d.(TokenDeliverer)
+	if CapabilitiesFor(d, t).Hibernate == provider.HibernateStop && !isDeliverer {
 		return fmt.Errorf("sandbox driver %s hibernates by stopping but cannot deliver bootstrap tokens", t.Driver)
 	}
-	if err := d.Ensure(ctx, t, req); err != nil {
-		return err
+	if !isDeliverer {
+		return d.Ensure(ctx, t, req)
 	}
 	token := req.Env[TokenEnv]
+	stripped := req
+	if len(req.Env) > 0 {
+		stripped.Env = maps.Clone(req.Env)
+		delete(stripped.Env, TokenEnv)
+	}
+	if err := d.Ensure(ctx, t, stripped); err != nil {
+		return err
+	}
 	if token == "" {
 		return nil
 	}
@@ -478,7 +535,29 @@ func (r *Router) Delete(ctx context.Context, req provider.DeleteRequest) error {
 		if k, ok := d.(DataKeeper); req.KeepData && (!ok || !k.KeepsData()) {
 			return provider.ErrDataNotProtected
 		}
-		return d.Delete(ctx, t, req)
+		if err := d.Delete(ctx, t, req); err != nil {
+			return err
+		}
+		if req.Instance.IsEphemeral() && !req.Rebuild && !req.KeepData {
+			v, ok := d.(EphemeralAbsenceVerifier)
+			if !ok {
+				return fmt.Errorf("sandbox driver %s does not implement positive ephemeral absence verification", t.Driver)
+			}
+			verifyTimeout := defaultEphemeralVerifyTimeout
+			if r.EphemeralVerifyTimeout > 0 {
+				verifyTimeout = r.EphemeralVerifyTimeout
+			}
+			vctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+			defer cancel()
+			absent, err := v.VerifyEphemeralAbsent(vctx, t, req.Instance, "")
+			if err != nil {
+				return fmt.Errorf("verify ephemeral absence for %s: %w", req.Instance.ID, err)
+			}
+			if !absent {
+				return fmt.Errorf("ephemeral sandbox or storage still present for %s after delete", req.Instance.ID)
+			}
+		}
+		return nil
 	})
 }
 
@@ -625,8 +704,9 @@ func requestSecrets(req provider.EnsureRequest) []string {
 }
 
 const (
-	defaultStopDispatchTimeout   = 50 * time.Second
-	defaultDeleteDispatchTimeout = 2 * time.Minute
+	defaultStopDispatchTimeout    = 50 * time.Second
+	defaultDeleteDispatchTimeout  = 2 * time.Minute
+	defaultEphemeralVerifyTimeout = 30 * time.Second
 )
 
 func (r *Router) dispatch(ctx context.Context, inst provider.Instance, attemptID, action string, call func(context.Context, Driver, Target) error, secrets ...string) error {

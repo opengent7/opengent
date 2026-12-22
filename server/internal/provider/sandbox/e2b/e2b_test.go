@@ -178,6 +178,13 @@ func (f *fakeE2B) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.networks = append(f.networks, fakeNetwork{sandbox: parts[1], body: body})
 		f.events = append(f.events, "network:"+parts[1])
 		w.WriteHeader(http.StatusNoContent)
+	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodGet:
+		s, ok := f.sandboxes[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		if _, ok := f.sandboxes[parts[1]]; !ok {
 			notFound()
@@ -924,4 +931,31 @@ func TestIsStoppedTransientEmptyListingIsUnknown(t *testing.T) {
 		assert.Equal(t, "running", s.state, "missing startedAt must not pause sandbox")
 	}
 	f.mu.Unlock()
+}
+
+func TestE2BEphemeralDescriptorAndUnfencedStop(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	assert.Equal(t, "e2b", d.Descriptor().Driver)
+	assert.True(t, d.Descriptor().SupportsEphemeral)
+	assert.False(t, d.StopGenerationFenced())
+
+	req := ensureReq("ins_eph")
+	req.Instance.DataClass = "ephemeral"
+	req.Env[sandbox.TokenEnv] = "ogi_e2b_tok"
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	require.Len(t, f.created, 1)
+	assert.Equal(t, false, f.created[0]["autoPause"])
+	rawCreate, _ := json.Marshal(f.created[0])
+	assert.NotContains(t, string(rawCreate), "ogi_e2b_tok")
+	assert.Equal(t, "ogi_e2b_tok", f.starts[0].env[sandbox.TokenEnv])
+
+	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
+	require.NoError(t, err)
+	assert.False(t, absent)
+
+	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
+	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, f.starts[0].sandbox)
+	require.NoError(t, err)
+	assert.True(t, absent)
 }

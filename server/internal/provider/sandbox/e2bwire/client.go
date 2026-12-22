@@ -245,10 +245,47 @@ func (c *Client) CreateBody(tpl string, r provider.EnsureRequest, allow []string
 	return map[string]any{
 		"templateID": tpl,
 		"timeout":    c.TTLSeconds(),
-		"autoPause":  true,
+		"autoPause":  !r.Instance.IsEphemeral(),
 		"metadata":   map[string]string{MetaInstance: r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
 		"network":    Network(allow, policy),
 	}
+}
+
+func (c *Client) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	if providerHandle != "" {
+		err := c.Do(ctx, t, http.MethodGet, "/sandboxes/"+url.PathEscape(providerHandle), nil, nil)
+		if err == nil {
+			return false, nil
+		}
+		if !NotFound(err) {
+			return false, err
+		}
+	}
+	token := ""
+	for range 1000 {
+		q := url.Values{
+			"metadata": {url.QueryEscape(MetaInstance) + "=" + url.QueryEscape(inst.ID)},
+			"state":    {"running,paused"},
+			"limit":    {"100"},
+		}
+		if token != "" {
+			q.Set("nextToken", token)
+		}
+		var items []Listed
+		h, err := c.DoHeader(ctx, t, http.MethodGet, "/v2/sandboxes?"+q.Encode(), nil, &items)
+		if err != nil {
+			return false, err
+		}
+		if len(items) > 0 {
+			return false, nil
+		}
+		next := h.Get("X-Next-Token")
+		if next == "" || next == token {
+			return true, nil
+		}
+		token = next
+	}
+	return false, fmt.Errorf("%s: ephemeral absence verification exceeded safe pagination limit", c.prefix())
 }
 
 func (c *Client) Create(ctx context.Context, t sandbox.Target, body map[string]any) (Session, error) {

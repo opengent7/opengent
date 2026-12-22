@@ -40,17 +40,26 @@ import (
 )
 
 type e2bHarness struct {
-	p         lifecycle.Provider
-	target    sandbox.Target
-	cert      tls.Certificate
-	image     string
-	tenantID  string
-	newEnv    func(t *testing.T, instanceID string) map[string]string
-	allowed   string
-	hostRoute bool
+	p          lifecycle.Provider
+	driverName string
+	driver     sandbox.Driver
+	target     sandbox.Target
+	cert       tls.Certificate
+	image      string
+	tenantID   string
+	newEnv     func(t *testing.T, instanceID string) map[string]string
+	allowed    string
+	hostRoute  bool
 }
 
-var _ providertest.EgressHarness = (*e2bHarness)(nil)
+var (
+	_ providertest.EgressHarness        = (*e2bHarness)(nil)
+	_ providertest.SandboxDriverHarness = (*e2bHarness)(nil)
+)
+
+func (h *e2bHarness) SandboxDriver() (string, sandbox.Driver, sandbox.Target) {
+	return h.driverName, h.driver, h.target
+}
 
 func (h *e2bHarness) Provider() lifecycle.Provider { return h.p }
 func (h *e2bHarness) AllowedAddr() string          { return h.allowed }
@@ -338,7 +347,7 @@ func runE2BFamilyConformance(t *testing.T, driverName, envPrefix string, hostRou
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &e2bHarness{p: router, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, allowed: hubPublic, hostRoute: hostRoute}
+	h := &e2bHarness{p: router, driverName: driverName, driver: driver, target: target, cert: cert, image: image, tenantID: w.tenantA, newEnv: newEnv, allowed: hubPublic, hostRoute: hostRoute}
 	if domain := os.Getenv("OPENGENT_TEST_EGRESS_ALLOWED_DOMAIN"); domain != "" && e2bDrv != nil {
 		providertest.Run(t, &e2bPlatformHarness{e2bHarness: h, driver: e2bDrv, targets: providertest.PlatformEgressTargets{
 			Platform: []string{enrollPublic, hubPublic}, Allowed: domain,

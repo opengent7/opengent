@@ -83,7 +83,14 @@ type openSandboxHarness struct {
 	allowed         string
 }
 
-var _ providertest.EgressHarness = (*openSandboxHarness)(nil)
+var (
+	_ providertest.EgressHarness        = (*openSandboxHarness)(nil)
+	_ providertest.SandboxDriverHarness = (*openSandboxHarness)(nil)
+)
+
+func (h *openSandboxHarness) SandboxDriver() (string, sandbox.Driver, sandbox.Target) {
+	return "opensandbox", h.driver, h.target
+}
 
 func (h *openSandboxHarness) AllowedAddr() string { return h.allowed }
 

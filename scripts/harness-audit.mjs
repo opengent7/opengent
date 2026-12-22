@@ -37,11 +37,12 @@ export const INT_PROFILES = Object.freeze({
     ],
   },
   provider: {
-    description: "Provider 一致性契约（Docker Node 为真实本机容器；Daytona / Vercel 为 Fake 替身，不等同真实云验收）",
+    description: "Provider 一致性契约（Docker Node 为真实本机容器；Daytona / Vercel / E2BWire 为 Fake 替身，不等同真实云验收）",
     tests: [
       { name: "TestProviderConformanceDockerNode", kind: "real-docker" },
       { name: "TestDaytonaConformanceFake", kind: "fake" },
       { name: "TestVercelConformanceFake", kind: "fake" },
+      { name: "TestProviderConformanceE2BWire", kind: "fake" },
     ],
   },
   recovery: {

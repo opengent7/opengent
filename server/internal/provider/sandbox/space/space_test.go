@@ -35,6 +35,7 @@ type fakeSpace struct {
 	buildStarts       []map[string]any
 	starts            []fakeStart
 	renewed           []string
+	deleted           []string
 	seq               int
 	buildPolls        int
 	pauseBusy         bool
@@ -48,8 +49,8 @@ type fakeTemplate struct {
 }
 
 type fakeSandbox struct {
-	id, instance, state string
-	started             time.Time
+	id, instance, state, template string
+	started                       time.Time
 }
 
 type fakeStart struct {
@@ -111,7 +112,7 @@ func (f *fakeSpace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if (want == "" || s.instance == want) && (len(states) == 0 || slices.Contains(states, s.state)) {
-				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano)})
+				items = append(items, map[string]any{"sandboxID": s.id, "state": s.state, "startedAt": s.started.Format(time.RFC3339Nano), "templateID": s.template})
 			}
 		}
 		writeJSON(http.StatusOK, items)
@@ -123,7 +124,7 @@ func (f *fakeSpace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.created = append(f.created, body)
 		f.seq++
-		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: time.Now().UTC()}
+		s := &fakeSandbox{id: fmt.Sprintf("sb%d", f.seq), instance: body["metadata"].(map[string]any)[e2bwire.MetaInstance].(string), state: "running", started: time.Now().UTC(), template: f.templates[tpl].id}
 		f.sandboxes[s.id] = s
 		writeJSON(http.StatusCreated, session(s))
 	case len(parts) == 3 && parts[0] == "sandboxes" && r.Method == http.MethodPost:
@@ -152,9 +153,26 @@ func (f *fakeSpace) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			notFound()
 		}
+	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodGet:
+		s, ok := f.sandboxes[parts[1]]
+		if !ok {
+			notFound()
+			return
+		}
+		writeJSON(http.StatusOK, map[string]any{"sandboxID": s.id, "state": s.state})
 	case len(parts) == 2 && parts[0] == "sandboxes" && r.Method == http.MethodDelete:
 		delete(f.sandboxes, parts[1])
 		w.WriteHeader(http.StatusNoContent)
+	case len(parts) == 2 && parts[0] == "templates" && r.Method == http.MethodDelete:
+		for name, t := range f.templates {
+			if t.id == parts[1] {
+				delete(f.templates, name)
+				f.deleted = append(f.deleted, t.id)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		notFound()
 	case len(parts) == 2 && parts[0] == "templates":
 		f.templateDetailHit = true
 		writeJSON(http.StatusNotImplemented, map[string]any{"code": 501, "message": "not supported by SPACE ECW"})
@@ -324,7 +342,13 @@ func TestSpaceRejectsPrivateRegistryAuthAndCapabilities(t *testing.T) {
 	_, isReapplier := any(d).(sandbox.TunnelEgressReapplier)
 	assert.False(t, isReapplier)
 	_, isRemover := any(d).(sandbox.TemplateRemover)
-	assert.False(t, isRemover)
+	assert.True(t, isRemover)
+	assert.False(t, d.StopGenerationFenced())
+	assert.Equal(t, "space", d.Descriptor().Driver)
+	assert.Contains(t, startScript, "kill -HUP")
+	for _, dir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
+		assert.Contains(t, startScript, dir)
+	}
 
 	req := ensureReq("ins_priv")
 	req.RegistryAuth = &provider.RegistryAuth{Username: "tnt_1.rrc_a", Password: "ogr_secret_password"}
@@ -367,4 +391,29 @@ func TestAccountScript(t *testing.T) {
 	p, _ = run("root:x:0:0:root:/root:/bin/bash\nother:x:10001:10001::/home/other:/bin/sh\n", "root:x:0:\nother:x:10001:\n")
 	assert.NotContains(t, p, "agent:")
 	assert.Contains(t, p, "og-runtime:x:10002:")
+}
+
+func TestSpaceTemplateRemoverAndEphemeral(t *testing.T) {
+	f, d, tgt, rec := setup(t)
+	ctx := context.Background()
+	req := ensureReq("ins_eph")
+	req.Instance.DataClass = "ephemeral"
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	require.Len(t, f.created, 1)
+	assert.Equal(t, false, f.created[0]["autoPause"])
+
+	tpl := rec.recs[len(rec.recs)-1]
+	require.ErrorIs(t, d.RemoveTemplate(ctx, tgt, tpl), sandbox.ErrTemplateInUse)
+
+	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, "sb2")
+	require.NoError(t, err)
+	assert.False(t, absent)
+
+	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
+	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, "sb2")
+	require.NoError(t, err)
+	assert.True(t, absent)
+
+	require.NoError(t, d.RemoveTemplate(ctx, tgt, tpl))
+	assert.Len(t, f.deleted, 1)
 }

@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -78,13 +79,21 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver           = (*Driver)(nil)
-	_ sandbox.Limits           = (*Driver)(nil)
-	_ sandbox.TokenDeliverer   = (*Driver)(nil)
-	_ sandbox.TemplatePreparer = (*Driver)(nil)
-	_ sandbox.TemplateRemover  = (*Driver)(nil)
-	_ sandbox.AccountChecker   = (*Driver)(nil)
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DescriptorProvider       = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.StopStateInspector       = (*Driver)(nil)
+	_ sandbox.Limits                   = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
+	_ sandbox.TemplatePreparer         = (*Driver)(nil)
+	_ sandbox.TemplateRemover          = (*Driver)(nil)
+	_ sandbox.AccountChecker           = (*Driver)(nil)
 )
+
+func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
+	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverDaytona)
+	return desc
+}
 
 func (d *Driver) AccountWarnings() map[string]string {
 	return map[string]string{
@@ -468,6 +477,10 @@ func (d *Driver) discard(ctx context.Context, t sandbox.Target, s *sandboxInfo, 
 // external: Daytona treats an empty network allow list as unrestricted and persists creation-time env vars in its API.
 // 不在创建体传 env：Daytona 会持久化并在接口返回创建期环境变量。
 func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest, snapshot string, eg platformEgress) map[string]any {
+	autoDelete := -1
+	if r.Instance.IsEphemeral() {
+		autoDelete = 0
+	}
 	body := map[string]any{
 		"name":     SandboxName(r.Instance.ID),
 		"snapshot": snapshot,
@@ -477,7 +490,7 @@ func (d *Driver) createRequest(t sandbox.Target, r provider.EnsureRequest, snaps
 		// external: Daytona auto-stop only counts Toolbox, preview, and SSH activity, ignoring background processes and tunnel traffic.
 		"autoStopInterval":    0,
 		"autoArchiveInterval": autoArchiveMinutes,
-		"autoDeleteInterval":  -1,
+		"autoDeleteInterval":  autoDelete,
 	}
 	if len(eg.allow) == 0 {
 		body["networkBlockAll"] = true
@@ -702,6 +715,24 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 }
 
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	if providerHandle != "" && providerHandle != SandboxName(inst.ID) {
+		var s sandboxInfo
+		err := d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(providerHandle), nil, &s)
+		if err == nil && s.State != stateDestroyed {
+			return false, nil
+		}
+		if err != nil && !statusIs(err, http.StatusNotFound) {
+			return false, err
+		}
+	}
+	s, err := d.get(ctx, t, inst.ID)
+	if err != nil {
+		return false, err
+	}
+	return s == nil, nil
+}
+
 type platformEgress struct {
 	// external: Daytona networkAllowList only accepts IPv4 CIDRs and allows at most 10 entries.
 	allow []string
@@ -780,23 +811,40 @@ func (d *Driver) resolve(ctx context.Context, host string) ([]netip.Addr, error)
 
 // external: Daytona /run is not tmpfs and persists files into 7-day archive storage, so mount tmpfs for keys and verify PID cmdline.
 // 私钥目录挂 tmpfs 防停止/7天归档时落盘至 Daytona 对象存储（冷启动用新令牌重注册），setsid 脱离 Toolbox 会话。
-const startScript = `if [ "$#" -gt 0 ]; then
-  { grep -v ' # opengent-platform$' /etc/hosts 2>/dev/null; for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done; } >/etc/hosts.opengent || exit 1
-  cat /etc/hosts.opengent >/etc/hosts || exit 1
-  rm -f /etc/hosts.opengent
-fi
+const startScript = `{
+  if [ -f /etc/hosts ]; then
+    grep -v ' # opengent-platform$' /etc/hosts 2>/dev/null
+    rc=$?
+    if [ "$rc" -gt 1 ]; then exit 1; fi
+  fi
+  for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done
+} >/etc/hosts.opengent || exit 1
+cat /etc/hosts.opengent >/etc/hosts || exit 1
+rm -f /etc/hosts.opengent
+og_mount_tmpfs() {
+  d="$1"; opts="$2"; label="$3"
+  case "$d" in
+    /var/lib/opengent-runtime)
+      for p in /var /var/lib "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    /run/opengent/*)
+      for p in /run /run/opengent "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    *)
+      [ ! -L "$d" ] || exit 1 ;;
+  esac
+  if ! grep -qs " $d tmpfs " /proc/mounts; then
+    mkdir -p "$d" || exit 1
+    [ ! -L "$d" ] || exit 1
+    mount -t tmpfs -o "$opts" "$label" "$d" || exit 1
+  fi
+  grep -qs " $d tmpfs " /proc/mounts || exit 1
+}
+og_mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime
+og_mount_tmpfs /run/opengent/secrets mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-secrets
+og_mount_tmpfs /run/opengent/t3-ephemeral mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral
 p=/run/opengent-init.pid
 if [ -f "$p" ]; then
   pid=$(cat "$p")
   if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q og-init "/proc/$pid/cmdline" 2>/dev/null; then exit 0; fi
-fi
-s=/var/lib/opengent-runtime
-if ! grep -qs " $s " /proc/mounts; then
-  mkdir -p "$s" && mount -t tmpfs -o mode=0700,size=16m,nosuid,nodev,noexec og-runtime "$s" 2>/dev/null || echo "opengent: $s is not a tmpfs" >&2
-fi
-e=/run/opengent/t3-ephemeral
-if ! grep -qs " $e " /proc/mounts; then
-  mkdir -p "$e" && mount -t tmpfs -o mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral "$e" 2>/dev/null || echo "opengent: $e is not a tmpfs" >&2
 fi
 init=/opt/opengent/runtime/og-init
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
@@ -805,11 +853,23 @@ echo $! >"$p"`
 
 const tokenEnv = "OG_BOOTSTRAP_TOKEN" //nolint:gosec // 环境变量名，不是凭据
 
-var tokenScript = fmt.Sprintf(`d=%s
+var tokenScript = fmt.Sprintf(`r=%s
+d=%s
+f=%s
+t="$d/.bootstrap-token.tmp"
+for p in /var /var/lib "$r" "$d" "$f" "$t"; do
+  [ ! -L "$p" ] || exit 2
+done
+grep -qs " $r tmpfs " /proc/mounts || exit 3
+if grep -qs " $d " /proc/mounts && ! grep -qs " $d tmpfs " /proc/mounts; then exit 3; fi
 umask 077
-[ -d "$d" ] || install -d -m 0700 -o og-runtime -g og-runtime %s "$d" || exit 1
-printf %%s "$%s" >"$d/.bootstrap-token.tmp" && chown og-runtime:og-runtime "$d/.bootstrap-token.tmp" && mv -f "$d/.bootstrap-token.tmp" %s`,
-	path.Dir(sandbox.TokenFile), path.Dir(path.Dir(sandbox.TokenFile)), tokenEnv, sandbox.TokenFile)
+[ -d "$d" ] || install -d -m 0700 -o og-runtime -g og-runtime "$d" || exit 1
+for p in /var /var/lib "$r" "$d" "$f" "$t"; do
+  [ ! -L "$p" ] || exit 2
+done
+rm -f "$t" || exit 1
+printf %%s "$%s" >"$t" && chown og-runtime:og-runtime "$t" && mv -f "$t" "$f"`,
+	path.Dir(path.Dir(sandbox.TokenFile)), path.Dir(sandbox.TokenFile), sandbox.TokenFile, tokenEnv)
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 

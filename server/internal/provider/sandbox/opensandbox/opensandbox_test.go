@@ -28,6 +28,8 @@ type fakeServer struct {
 	loseDeleteResponse bool
 	failPause          bool
 	uploads            []string
+	commands           []string
+	commandExitCode    int
 }
 
 type fakeSandbox struct {
@@ -106,6 +108,15 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
+		case action == "proxy/44772/command" && r.Method == http.MethodPost:
+			var cmdReq struct {
+				Command string `json:"command"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&cmdReq)
+			f.commands = append(f.commands, cmdReq.Command)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "data: {\"type\":\"execution_complete\",\"exit_code\":%d}\n\n", f.commandExitCode)
 		case action == "proxy/44772/files/upload" && r.Method == http.MethodPost:
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			if err := r.ParseMultipartForm(1 << 20); err != nil { //nolint:gosec // 测试替身，请求体已由 MaxBytesReader 限制
@@ -696,4 +707,96 @@ func TestCheckRejectsNonOpenSandbox200Responses(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTokenDeliveryAcrossAllFourEnsurePathsAndNoContainerEnvLeak(t *testing.T) {
+	ctx := context.Background()
+	t.Run("all four ensure paths deliver token via file after tmpfs check and never leak in create env", func(t *testing.T) {
+		f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+		srv := httptest.NewServer(f)
+		defer srv.Close()
+		d := &Driver{HTTP: srv.Client(), PollInterval: 5 * time.Millisecond}
+		tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+		inst := provider.Instance{ID: "ins_tok", TenantID: "tnt_1"}
+
+		if d.Capabilities().Ephemeral {
+			t.Fatal("opensandbox Capabilities().Ephemeral must be false per D-144")
+		}
+		if desc := d.Descriptor(); desc.Driver != "opensandbox" || desc.SupportsEphemeral {
+			t.Fatalf("unexpected descriptor: %+v", desc)
+		}
+
+		req := provider.EnsureRequest{
+			Instance: inst, Image: "runtime:test", AllowCreateData: true,
+			Env: map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_create"},
+		}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("create path: %v", err)
+		}
+		rawCreate, _ := json.Marshal(f.created[0])
+		if strings.Contains(string(rawCreate), "ogi_create") || strings.Contains(string(rawCreate), sandbox.TokenEnv) {
+			t.Fatalf("token leaked into create body: %s", rawCreate)
+		}
+
+		req.Env = map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_running"}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("running path: %v", err)
+		}
+
+		for _, s := range f.sandboxes {
+			s.state = "Paused"
+		}
+		req.Env = map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_resumed"}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("paused path: %v", err)
+		}
+
+		for _, s := range f.sandboxes {
+			s.state = "Pending"
+			go func(sb *fakeSandbox) {
+				time.Sleep(10 * time.Millisecond)
+				f.mu.Lock()
+				sb.state = "Running"
+				f.mu.Unlock()
+			}(s)
+		}
+		req.Env = map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_pending"}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("pending path: %v", err)
+		}
+
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.commands) != 4 {
+			t.Fatalf("expected 4 tmpfs/no-symlink verify commands, got %d", len(f.commands))
+		}
+		if len(f.uploads) != 4 {
+			t.Fatalf("expected 4 token file uploads, got %d", len(f.uploads))
+		}
+		for i, want := range []string{"|ogi_create", "|ogi_running", "|ogi_resumed", "|ogi_pending"} {
+			if !strings.HasSuffix(f.uploads[i], want) {
+				t.Fatalf("upload %d = %q, want suffix %q", i, f.uploads[i], want)
+			}
+		}
+	})
+
+	t.Run("symlink or non-tmpfs verification failure blocks upload", func(t *testing.T) {
+		for _, code := range []int{2, 3} {
+			f := &fakeServer{
+				sandboxes:       map[string]*fakeSandbox{"sb1": {id: "sb1", instance: "ins_bad", state: "Running"}},
+				commandExitCode: code,
+			}
+			srv := httptest.NewServer(f)
+			d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond}
+			tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+			err := d.DeliverToken(ctx, tgt, provider.Instance{ID: "ins_bad"}, "ogi_secret")
+			srv.Close()
+			if err == nil {
+				t.Fatalf("exit code %d must abort token delivery", code)
+			}
+			if len(f.uploads) != 0 {
+				t.Fatalf("exit code %d must never upload token, got %d uploads", code, len(f.uploads))
+			}
+		}
+	})
 }

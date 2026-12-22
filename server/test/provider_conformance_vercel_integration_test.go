@@ -42,6 +42,7 @@ import (
 
 type vercelHarness struct {
 	p          lifecycle.Provider
+	driver     *vercel.Driver
 	target     sandbox.Target
 	cert       tls.Certificate
 	image      string
@@ -51,7 +52,14 @@ type vercelHarness struct {
 	refreshEnv func(t *testing.T, instanceID string) map[string]string
 }
 
-var _ providertest.EnvRefresher = (*vercelHarness)(nil)
+var (
+	_ providertest.EnvRefresher         = (*vercelHarness)(nil)
+	_ providertest.SandboxDriverHarness = (*vercelHarness)(nil)
+)
+
+func (h *vercelHarness) SandboxDriver() (string, sandbox.Driver, sandbox.Target) {
+	return "vercel", h.driver, h.target
+}
 
 func (h *vercelHarness) Provider() lifecycle.Provider  { return h.p }
 func (h *vercelHarness) PlatformCert() tls.Certificate { return h.cert }
@@ -389,7 +397,7 @@ func TestVercelConformanceFake(t *testing.T) {
 	create, refresh := daytonaEnv(lp, install, image)
 	var inst provider.Instance
 	h := &vercelHarness{
-		p: vercelRouter(t, lp, driver, target), target: target, cert: cert, image: image, tenantID: lp.w.tenantA,
+		p: vercelRouter(t, lp, driver, target), driver: driver, target: target, cert: cert, image: image, tenantID: lp.w.tenantA,
 		timeout: time.Minute, refreshEnv: refresh,
 		newEnv: func(t *testing.T, id string) map[string]string {
 			inst = provider.Instance{ID: id}
@@ -468,7 +476,7 @@ func TestVercelConformance(t *testing.T) {
 	}
 	create, refresh := daytonaEnv(lp, install, image)
 	h := &vercelHarness{
-		p: vercelRouter(t, lp, driver, target), target: target, cert: cert, image: image, tenantID: lp.w.tenantA,
+		p: vercelRouter(t, lp, driver, target), driver: driver, target: target, cert: cert, image: image, tenantID: lp.w.tenantA,
 		timeout: 15 * time.Minute, newEnv: create, refreshEnv: refresh,
 	}
 	eh := &vercelEgressHarness{vercelHarness: h, allowed: hubPublic}

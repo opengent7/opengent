@@ -35,9 +35,15 @@ func TestReapplyTunnelEgress(t *testing.T) {
 	assert.Equal(t, []string{"-c", e2bwire.PinScript, "og-start", "203.0.113.7 relay.example.com"}, last.args)
 	assert.Equal(t, map[string]any{"denyOut": []any{"0.0.0.0/0"}, "allowOut": []any{"203.0.113.7", "203.0.113.8", "198.51.100.4"}}, f.networks[0].body)
 
+	f.events = nil
+	require.NoError(t, d.ReapplyTunnelEgress(ctx, tgt, inst, []string{"198.51.100.4:8446"}))
+	assert.Equal(t, []string{"start:" + sid, "network:" + sid}, f.events)
+	last = f.starts[len(f.starts)-1]
+	assert.Equal(t, []string{"-c", e2bwire.PinScript, "og-start"}, last.args)
+
 	starts := len(f.starts)
 	require.ErrorContains(t, d.ReapplyTunnelEgress(ctx, tgt, inst, []string{"missing.example.com:8443"}), "has no IPv4 address")
-	assert.Len(t, f.networks, 1)
+	assert.Len(t, f.networks, 2)
 	assert.Len(t, f.starts, starts)
 
 	f.networkFails = true
