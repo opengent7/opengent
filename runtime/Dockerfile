@@ -188,9 +188,12 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
                 XDG_CACHE_HOME=/tmp/t3-cache-seed \
                 T3CODE_HOME=/tmp/t3-ephemeral-home/.t3 \
                 TMPDIR=/tmp/t3-ephemeral-home/tmp \
-                T3CODE_OPENGENT_PLATFORM=1 \
                 T3CODE_SERVER_BROWSER_SANDBOX=0 \
                 T3CODE_TELEMETRY_ENABLED=false; \
+         # Build-time warmup runs on overlayfs without a tmpfs secret-store key file,
+         # so keep T3CODE_OPENGENT_PLATFORM unset here: local mode runs the identical
+         # effect_sql_migrations and warms the V8 compile cache, and /tmp/t3-ephemeral-home
+         # is deleted before this layer finishes.
          cd /tmp/t3-ephemeral-home; \
          t3 --version; \
          pid=""; \
@@ -214,10 +217,10 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
          trap stop_seed EXIT; \
          trap "stop_seed; exit 130" INT; \
          trap "stop_seed; exit 143" TERM; \
-         t3 serve --host 127.0.0.1 --port 3773 --no-browser >/dev/null 2>&1 & \
+         t3 serve --host 127.0.0.1 --port 3773 --no-browser >/tmp/t3-ephemeral-home/seed.log 2>&1 & \
          pid=$!; \
          ready=0; died=0; code=000; i=0; \
-         while [ "$i" -lt 90 ]; do \
+         while [ "$i" -lt 120 ]; do \
            if ! kill -0 "$pid" 2>/dev/null; then \
              died=1; break; \
            fi; \
@@ -233,16 +236,21 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
          if [ "$ready" -eq 1 ] && [ "$died" -eq 0 ]; then \
            : > /tmp/t3-ephemeral-home/.seed-ready; \
          elif [ "$died" -eq 1 ]; then \
-           echo "WARN: t3 compile-cache seed exited before readiness (last HTTP ${code:-000}); keeping partial compile cache if present" >&2; \
+           echo "ERROR: t3 compile-cache/migration seed exited before readiness (last HTTP ${code:-000})" >&2; \
+           tail -n 40 /tmp/t3-ephemeral-home/seed.log >&2 || true; \
+           exit 1; \
          else \
-           echo "WARN: t3 compile-cache seed timed out after 45s (last HTTP ${code:-000}); keeping partial compile cache if present" >&2; \
+           echo "ERROR: t3 compile-cache/migration seed timed out after 60s (last HTTP ${code:-000})" >&2; \
+           tail -n 40 /tmp/t3-ephemeral-home/seed.log >&2 || true; \
+           exit 1; \
          fi \
        ' \
-    && if [ -f /tmp/t3-ephemeral-home/.seed-ready ] && [ -f /tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite ]; then \
-         python3 -c 'import json, sqlite3; con = sqlite3.connect("file:/tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite?mode=ro", uri=True); rows = sorted({int(r[0]) for r in con.execute("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id").fetchall()}); con.close(); assert rows and all(x > 0 for x in rows), "empty effect_sql_migrations"; open("/opt/t3/MIGRATIONS.json", "w", encoding="utf-8").write(json.dumps(rows) + "\n")' \
-         && chown root:root /opt/t3/MIGRATIONS.json \
-         && chmod 0644 /opt/t3/MIGRATIONS.json; \
-       fi \
+    && test -f /tmp/t3-ephemeral-home/.seed-ready \
+    && test -f /tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite \
+    && python3 -c 'import json, sqlite3; con = sqlite3.connect("file:/tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite?mode=ro", uri=True); rows = sorted({int(r[0]) for r in con.execute("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id").fetchall()}); con.close(); assert rows and all(x > 0 for x in rows), "empty effect_sql_migrations"; open("/opt/t3/MIGRATIONS.json", "w", encoding="utf-8").write(json.dumps(rows) + "\n")' \
+    && chown root:root /opt/t3/MIGRATIONS.json \
+    && chmod 0644 /opt/t3/MIGRATIONS.json \
+    && test -s /opt/t3/MIGRATIONS.json \
     && if [ -d /tmp/t3-cache-seed/t3code/compile-cache ]; then \
          mkdir -p /opt/t3/compile-cache-seed \
          && cp -a /tmp/t3-cache-seed/t3code/compile-cache/. /opt/t3/compile-cache-seed/ \

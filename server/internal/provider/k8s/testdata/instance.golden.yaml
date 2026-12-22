@@ -252,10 +252,10 @@ spec:
       - command:
         - /bin/sh
         - -c
-        - chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime
-          && chown 0:0 /run && chmod 0755 /run && chown 10001:10001 /run/opengent/secrets
-          && chmod 0700 /run/opengent/secrets && chown 10001:10001 /run/opengent/t3-ephemeral
-          && chmod 0700 /run/opengent/t3-ephemeral
+        - chown 10002:10002 /var/lib/opengent-runtime && chmod a-s,u=rwx,go= /var/lib/opengent-runtime
+          && chown 0:0 /run && chmod a-s,u=rwx,go=rx /run && chown 10001:10001 /run/opengent/secrets
+          && chmod a-s,u=rwx,go= /run/opengent/secrets && chown 10001:10001 /run/opengent/t3-ephemeral
+          && chmod a-s,u=rwx,go= /run/opengent/t3-ephemeral
         image: registry.example/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         imagePullPolicy: IfNotPresent
         name: prepare-runtime-dirs
