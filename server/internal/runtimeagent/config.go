@@ -475,7 +475,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 			HasACPAgents:   len(out.ACPAgents) > 0 || req.EntryModelEnv,
 			DriverEnv:      managedDriverEnv,
 		})
-		managedMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities)
+		managedMCPs := managedPolicyMCPsFromCapabilities(req.Capabilities, req.ModelBaseURL)
 		managedOnly := req.Capabilities != nil && req.Capabilities.ManagedOnly
 		if hasEffectiveT3Pol {
 			doc = domain.ApplyEffectiveT3PolicyToDocument(doc, effectiveT3Policy, managedMCPs, managedOnly)
@@ -491,12 +491,46 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	return out, nil
 }
 
-func managedPolicyMCPsFromCapabilities(caps *Capabilities) []domain.ManagedPolicyMCP {
+func rewriteGatewayMCPURL(rawURL, modelBaseURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(modelBaseURL), "/")
+	if base == "" || base == domain.DefaultModelProxyBaseURL {
+		return rawURL
+	}
+	prefix := domain.DefaultModelProxyBaseURL + "/mcp/"
+	if strings.HasPrefix(rawURL, prefix) {
+		return base + "/mcp/" + strings.TrimPrefix(rawURL, prefix)
+	}
+	return rawURL
+}
+
+func canonicalManagedPolicyDigest(raw []byte, modelBaseURL string) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	base := strings.TrimRight(strings.TrimSpace(modelBaseURL), "/")
+	if base != "" && base != domain.DefaultModelProxyBaseURL {
+		normalized := strings.ReplaceAll(string(raw), base+"/mcp/", domain.DefaultModelProxyBaseURL+"/mcp/")
+		return domain.ManagedPolicyDigest([]byte(normalized))
+	}
+	return domain.ManagedPolicyDigest(raw)
+}
+
+func managedPolicyMCPsFromCapabilities(caps *Capabilities, modelBaseURL string) []domain.ManagedPolicyMCP {
 	if caps == nil {
 		return nil
 	}
 	if len(caps.PolicyMCPs) > 0 {
-		return slices.Clone(caps.PolicyMCPs)
+		out := make([]domain.ManagedPolicyMCP, len(caps.PolicyMCPs))
+		for i, m := range caps.PolicyMCPs {
+			m.Args = slices.Clone(m.Args)
+			m.Env = slices.Clone(m.Env)
+			m.Headers = slices.Clone(m.Headers)
+			if m.Kind == "remote" {
+				m.URL = rewriteGatewayMCPURL(m.URL, modelBaseURL)
+			}
+			out[i] = m
+		}
+		return out
 	}
 	if len(caps.MCP) == 0 {
 		return nil
@@ -508,7 +542,7 @@ func managedPolicyMCPsFromCapabilities(caps *Capabilities) []domain.ManagedPolic
 			Kind:      m.Kind,
 			Command:   m.Command,
 			Args:      slices.Clone(m.Args),
-			URL:       m.URL,
+			URL:       rewriteGatewayMCPURL(m.URL, modelBaseURL),
 			Transport: m.Transport,
 			Enabled:   true,
 		}

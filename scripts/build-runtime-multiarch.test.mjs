@@ -4,76 +4,142 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const scriptPath = path.resolve("scripts/build-runtime-multiarch.sh");
-const dockerfilePath = path.resolve("runtime/Dockerfile");
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DETECTOR_SCRIPT = path.join(REPO_ROOT, "runtime", "scripts", "detect-controlled-access-v2.py");
+const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts", "build-runtime-multiarch.sh");
+const DOCKERFILE = path.join(REPO_ROOT, "runtime", "Dockerfile");
 
-test("build-runtime-multiarch derives controlled_access_v2 strictly from verified T3 archives, never t3code checkout", () => {
-  const script = fs.readFileSync(scriptPath, "utf8");
-  assert.doesNotMatch(
-    script,
-    /t3code\/apps\/server\/src\/opengent\/RuntimeAccessHttp\.ts/,
-    "build-runtime-multiarch.sh must never grep the outer t3code checkout for controlled_access_v2",
+function runDetector(args) {
+  return execFileSync("python3", [DETECTOR_SCRIPT, ...args], {
+    encoding: "utf8",
+  }).trim();
+}
+
+function makeTarGz(archivePath, files) {
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      `import io, json, sys, tarfile
+out, spec = sys.argv[1], json.loads(sys.argv[2])
+with tarfile.open(out, "w:gz") as tf:
+    for name, body in spec.items():
+        data = body.encode("utf-8")
+        info = tarfile.TarInfo(name=name)
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+`,
+      archivePath,
+      JSON.stringify(files),
+    ],
+    { encoding: "utf8" },
   );
-  assert.match(script, /archive_supports_controlled_access_v2/);
-  assert.match(script, /\/api\/opengent\/pairing\/abort/);
-  assert.match(script, /x-opengent-expected-grant/);
+}
 
-  const dockerfile = fs.readFileSync(dockerfilePath, "utf8");
-  assert.match(dockerfile, /detected_ca_v2/);
-  assert.match(dockerfile, /\/api\/opengent\/pairing\/abort/);
-  assert.match(dockerfile, /x-opengent-expected-grant/);
+test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed matrix across archives and unpacked dirs", () => {
+  execFileSync(
+    "python3",
+    [
+      "-B",
+      "-c",
+      'import pathlib, sys; src = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"); compile(src, sys.argv[1], "exec")',
+      DETECTOR_SCRIPT,
+    ],
+    { encoding: "utf8" },
+  );
+
+  const buildScript = fs.readFileSync(BUILD_SCRIPT, "utf8");
+  assert.doesNotMatch(
+    buildScript,
+    /grep.*t3code\/apps\/server/,
+    "build-runtime-multiarch.sh must never derive controlled_access_v2 from outer t3code/ checkout",
+  );
+  assert.match(
+    buildScript,
+    /runtime\/scripts\/detect-controlled-access-v2\.py/,
+    "build-runtime-multiarch.sh must invoke shared runtime/scripts/detect-controlled-access-v2.py",
+  );
+
+  const dockerfile = fs.readFileSync(DOCKERFILE, "utf8");
+  assert.match(
+    dockerfile,
+    /source=scripts\/detect-controlled-access-v2\.py,target=\/tmp\/detect-controlled-access-v2\.py,ro/,
+    "runtime/Dockerfile must bind-mount scripts/detect-controlled-access-v2.py",
+  );
+  assert.match(
+    dockerfile,
+    /python3 \/tmp\/detect-controlled-access-v2\.py --dir \/opt\/t3/,
+    "runtime/Dockerfile must execute /tmp/detect-controlled-access-v2.py --dir /opt/t3 (no brittle inline multiline python)",
+  );
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "og-ca-v2-test-"));
   try {
-    const pyCheck = `
-import io, os, sys, tarfile
+    const legacyArchive = path.join(tmp, "t3-0.0.1-linux-x64.tar.gz");
+    const v2ArchiveX64 = path.join(tmp, "t3-0.0.2-linux-x64.tar.gz");
+    const v2ArchiveArm64 = path.join(tmp, "t3-0.0.2-linux-arm64.tar.gz");
+    const abortOnlyArchive = path.join(tmp, "t3-0.0.3-linux-x64.tar.gz");
+    const headerOnlyArchive = path.join(tmp, "t3-0.0.4-linux-x64.tar.gz");
+    const missingArchive = path.join(tmp, "does-not-exist.tar.gz");
 
-def make_archive(path, files):
-    with tarfile.open(path, "w:gz") as tf:
-        for name, data in files.items():
-            info = tarfile.TarInfo(name=name)
-            info.size = len(data)
-            tf.addfile(info, io.BytesIO(data))
+    makeTarGz(legacyArchive, {
+      "dist/server.mjs": 'router.post("/api/opengent/sessions/revoke", handleRevoke);',
+    });
+    makeTarGz(v2ArchiveX64, {
+      "dist/server.mjs":
+        'router.post("/api/opengent/pairing/abort", h); const g = req.headers["x-opengent-expected-grant"];',
+    });
+    makeTarGz(v2ArchiveArm64, {
+      "dist/a.cjs": 'const route = "/api/opengent/pairing/abort";',
+      "dist/b.js": 'const hdr = "X-OpenGent-Expected-Grant";',
+    });
+    makeTarGz(abortOnlyArchive, {
+      "dist/server.mjs": 'router.post("/api/opengent/pairing/abort", h);',
+    });
+    makeTarGz(headerOnlyArchive, {
+      "dist/server.mjs": 'const hdr = "X-OpenGent-Expected-Grant";',
+    });
 
-def archive_supports_controlled_access_v2(archive_path):
-    markers = (b"/api/opengent/pairing/abort", b"x-opengent-expected-grant")
-    found = set()
-    try:
-        with tarfile.open(archive_path, "r:gz") as tf:
-            for member in tf.getmembers():
-                if len(found) == len(markers):
-                    break
-                if not member.isfile() or member.size > 32 * 1024 * 1024:
-                    continue
-                if not member.name.endswith((".js", ".mjs", ".cjs")):
-                    continue
-                fh = tf.extractfile(member)
-                if fh is None:
-                    continue
-                data = fh.read().lower()
-                for m in markers:
-                    if m in data:
-                        found.add(m)
-    except Exception:
-        return False
-    return len(found) == len(markers)
+    assert.equal(runDetector(["--archive", legacyArchive]), "false", "legacy archive => false");
+    assert.equal(runDetector(["--archive", v2ArchiveX64]), "true", "single v2 archive => true");
+    assert.equal(
+      runDetector(["--archive", v2ArchiveX64, "--archive", v2ArchiveArm64]),
+      "true",
+      "dual-arch both v2 => true",
+    );
+    assert.equal(
+      runDetector(["--archive", v2ArchiveX64, "--archive", legacyArchive]),
+      "false",
+      "mixed dual-arch (v2 + legacy) => false",
+    );
+    assert.equal(runDetector(["--archive", abortOnlyArchive]), "false", "abort-only marker => false");
+    assert.equal(runDetector(["--archive", headerOnlyArchive]), "false", "header-only marker => false");
+    assert.equal(runDetector(["--archive", missingArchive]), "false", "missing archive => false");
 
-base_dir = sys.argv[1]
-old_tar = os.path.join(base_dir, "old.tar.gz")
-new_tar = os.path.join(base_dir, "new.tar.gz")
-partial_tar = os.path.join(base_dir, "partial.tar.gz")
-make_archive(old_tar, {"opt/t3/dist/server.mjs": b"const r = '/api/opengent/sessions/revoke';"})
-make_archive(new_tar, {"opt/t3/dist/server.mjs": b"const a = '/api/opengent/pairing/abort'; const h = 'X-OpenGent-Expected-Grant';"})
-make_archive(partial_tar, {"opt/t3/dist/server.mjs": b"const a = '/api/opengent/pairing/abort';"})
-assert archive_supports_controlled_access_v2(old_tar) is False
-assert archive_supports_controlled_access_v2(new_tar) is True
-assert archive_supports_controlled_access_v2(partial_tar) is False
-assert archive_supports_controlled_access_v2(os.path.join(base_dir, "missing.tar.gz")) is False
-print("OK")
-`;
-    const out = execFileSync("python3", ["-c", pyCheck, tmp], { encoding: "utf8" }).trim();
-    assert.equal(out, "OK");
+    const v2Dir = path.join(tmp, "opt-t3-v2");
+    fs.mkdirSync(path.join(v2Dir, "dist"), { recursive: true });
+    fs.writeFileSync(
+      path.join(v2Dir, "dist", "server.mjs"),
+      'const r = "/api/opengent/pairing/abort"; const h = "x-opengent-expected-grant";',
+    );
+    assert.equal(runDetector(["--dir", v2Dir]), "true", "unpacked v2 dir => true");
+
+    const legacyDir = path.join(tmp, "opt-t3-legacy");
+    fs.mkdirSync(path.join(legacyDir, "dist"), { recursive: true });
+    fs.writeFileSync(
+      path.join(legacyDir, "dist", "server.mjs"),
+      'const r = "/api/opengent/sessions/revoke";',
+    );
+    assert.equal(runDetector(["--dir", legacyDir]), "false", "unpacked legacy dir => false");
+
+    const symlinkDir = path.join(tmp, "opt-t3-symlink");
+    fs.mkdirSync(path.join(symlinkDir, "dist"), { recursive: true });
+    fs.symlinkSync(
+      path.join(v2Dir, "dist", "server.mjs"),
+      path.join(symlinkDir, "dist", "server.mjs"),
+    );
+    assert.equal(runDetector(["--dir", symlinkDir]), "false", "symlinked bundle is ignored => false");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

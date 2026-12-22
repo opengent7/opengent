@@ -261,15 +261,9 @@ ARG T3_V2_MIGRATIONS=""
 ARG CONTROLLED_ACCESS_V2="false"
 ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy"
 RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write-runtime-manifest.py,ro \
+    --mount=type=bind,source=scripts/detect-controlled-access-v2.py,target=/tmp/detect-controlled-access-v2.py,ro \
     mkdir -p /opt/opengent/runtime.d/cli && chmod 0755 /opt/opengent /opt/opengent/runtime.d /opt/opengent/runtime.d/cli \
- && detected_ca_v2="$(python3 -c 'import pathlib; root = pathlib.Path("/opt/t3"); markers = (b"/api/opengent/pairing/abort", b"x-opengent-expected-grant"); found = set(); \
-for p in root.rglob("*"): \
-    if len(found) == len(markers): break \
-    if p.is_file() and not p.is_symlink() and p.suffix in (".js", ".mjs", ".cjs", ".ts") and p.stat().st_size <= 32 * 1024 * 1024: \
-        data = p.read_bytes().lower() \
-        for m in markers: \
-            if m in data: found.add(m) \
-print("true" if len(found) == len(markers) else "false")')" \
+ && detected_ca_v2="$(python3 /tmp/detect-controlled-access-v2.py --dir /opt/t3)" \
  && set -- \
       "${RUNTIME_VERSION:-${T3_VERSION}}" \
       "${T3_VERSION}" \

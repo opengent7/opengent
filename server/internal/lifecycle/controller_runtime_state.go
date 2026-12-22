@@ -1044,6 +1044,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 		var (
 			needBindAndVerify bool
 			needRecordVerify  bool
+			verifiedHandle    string
 		)
 		if !placed {
 			needBindAndVerify = true
@@ -1077,7 +1078,6 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 				if !c.purgeVerifiesEphemeralAbsence(ctx, inst) {
 					return c.retryOrFail(ctx, op, inst, phaseDelete, ReasonNodeFailed, "provider does not support ephemeral absence verification")
 				}
-				var handle string
 				if serr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 					lease, lerr := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{
 						TenantID: inst.TenantID, InstanceID: inst.ID,
@@ -1088,14 +1088,14 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 					if lerr != nil {
 						return lerr
 					}
-					handle = lease.ProviderHandle
+					verifiedHandle = lease.ProviderHandle
 					return nil
 				}); serr != nil {
 					return next{}, fmt.Errorf("load ephemeral lease handle for %s: %w", inst.ID, serr)
 				}
 				if verifier, ok := c.providerFor(ctx, inst).(provider.EphemeralAbsenceVerifier); ok {
 					vctx, vcancel := context.WithTimeout(ctx, 30*time.Second)
-					absent, verr := verifier.VerifyEphemeralAbsent(vctx, instanceRef(inst), handle)
+					absent, verr := verifier.VerifyEphemeralAbsent(vctx, instanceRef(inst), verifiedHandle)
 					vcancel()
 					if verr != nil || !absent {
 						msg := "sandbox provider did not confirm ephemeral absence"
@@ -1120,7 +1120,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 					TenantID:       inst.TenantID,
 					InstanceID:     inst.ID,
 					TargetID:       inst.TargetID.String,
-					ProviderHandle: "",
+					ProviderHandle: verifiedHandle,
 					DataGeneration: inst.DataGeneration,
 					AttemptID:      attemptID,
 				}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
@@ -1142,6 +1142,7 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 				TenantID:       inst.TenantID,
 				InstanceID:     inst.ID,
 				TargetID:       inst.TargetID.String,
+				ProviderHandle: verifiedHandle,
 				DataGeneration: inst.DataGeneration,
 				AttemptID:      attemptID,
 			})

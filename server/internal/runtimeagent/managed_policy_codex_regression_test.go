@@ -89,4 +89,27 @@ func TestManagedPolicyPreservesDisabledMCPsAndAvoidsDuplicateBearerPrefix(t *tes
 	if strings.HasPrefix(strings.TrimPrefix(expandedAuth, "Bearer "), "Bearer ") {
 		t.Fatalf("expanded Authorization still has duplicate Bearer prefix: %q", expandedAuth)
 	}
+
+	customPortReq := req
+	customPortReq.ModelBaseURL = "http://127.0.0.1:17447"
+	customExp, err := Expand(customPortReq)
+	if err != nil {
+		t.Fatalf("Expand(custom ModelBaseURL): %v", err)
+	}
+	var customDoc domain.ManagedPolicyDocument
+	if err := json.Unmarshal(customExp.ManagedPolicy, &customDoc); err != nil {
+		t.Fatalf("unmarshal custom managed policy: %v", err)
+	}
+	customTransport, _ := json.Marshal(customDoc.Settings["mcpServers.gw-proxied.transport"].Value)
+	if !strings.Contains(string(customTransport), "http://127.0.0.1:17447/mcp/mcp_1") {
+		t.Fatalf("expected custom OPENGENT_MODEL_ADDR port in locked MCP transport, got %s", string(customTransport))
+	}
+	if strings.Contains(string(customTransport), domain.DefaultModelProxyBaseURL+"/mcp/mcp_1") {
+		t.Fatalf("locked MCP transport still hardcoded default port 7447: %s", string(customTransport))
+	}
+	wantCanonical := canonicalManagedPolicyDigest(exp.ManagedPolicy, domain.DefaultModelProxyBaseURL)
+	gotCanonical := canonicalManagedPolicyDigest(customExp.ManagedPolicy, "http://127.0.0.1:17447")
+	if gotCanonical != wantCanonical {
+		t.Fatalf("canonical managed policy digest drifted across OPENGENT_MODEL_ADDR: got %s want %s", gotCanonical, wantCanonical)
+	}
 }

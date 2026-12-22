@@ -789,25 +789,31 @@ func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlas
 			s.logger.WarnContext(ctx, "advance break-glass revoke backoff", "grant_id", g.ID, "error", berr)
 		}
 	}
-	if s.runtime != nil {
-		switch inst.State {
-		case string(domain.StatePurged):
-		case string(domain.StateRunning):
-			if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
-				if s.logger != nil {
-					s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
-				}
-				scheduleBackoff()
-				return
-			}
-		default:
+	switch inst.State {
+	case string(domain.StatePurged):
+	case string(domain.StateRunning):
+		if s.runtime == nil {
 			if s.logger != nil {
-				s.logger.DebugContext(ctx, "deferring break-glass session revocation while instance is offline",
-					"grant_id", g.ID, "instance_id", inst.ID, "state", inst.State)
+				s.logger.WarnContext(ctx, "break-glass runtime revoker unavailable; deferring revocation",
+					"grant_id", g.ID, "instance_id", inst.ID)
 			}
 			scheduleBackoff()
 			return
 		}
+		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
+			}
+			scheduleBackoff()
+			return
+		}
+	default:
+		if s.logger != nil {
+			s.logger.DebugContext(ctx, "deferring break-glass session revocation while instance is offline",
+				"grant_id", g.ID, "instance_id", inst.ID, "state", inst.State)
+		}
+		scheduleBackoff()
+		return
 	}
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
 		var legacyResweepAfter pgtype.Timestamptz

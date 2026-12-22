@@ -160,7 +160,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	canHotSyncCodex := next.EntryModelEnv && a.hasAppliedPlan
 	needsRestart := func(expanded Expanded, sFile *oginit.File, otherFiles []oginit.File, codexDiff bool) bool {
 		return sFile == nil || !sameEnvExceptDefaults(expanded.Env, a.runEnv) || !slices.EqualFunc(otherFiles, appliedFiles, sameFile) ||
-			(codexDiff && !canHotSyncCodex) || domain.ManagedPolicyDigest(expanded.ManagedPolicy) != a.appliedManagedPolicy || personalShrank
+			(codexDiff && !canHotSyncCodex) || canonicalManagedPolicyDigest(expanded.ManagedPolicy, a.modelBaseURL()) != a.appliedManagedPolicy || personalShrank
 	}
 	if needsRestart(ex, settings, files, codexChanged) {
 		a.cfg.Logger.Info("model list change needs a runtime restart", "model_providers", len(providers), "security_restart_required", personalShrank)
@@ -317,7 +317,7 @@ func (a *Agent) trimRemovedProtocols(r *http.Request, providers []adapter.ModelP
 	settings, _, files := splitHotSyncModelFiles(full.Files)
 	_, _, appliedFiles := splitHotSyncModelFiles(a.appliedFiles)
 	if settings == nil || !sameEnvExceptDefaults(full.Env, a.runEnv) || !slices.EqualFunc(files, appliedFiles, sameFile) ||
-		!sameCodexEndpoint(full.Plan.CodexProvider, a.provider) || domain.ManagedPolicyDigest(full.ManagedPolicy) != a.appliedManagedPolicy {
+		!sameCodexEndpoint(full.Plan.CodexProvider, a.provider) || canonicalManagedPolicyDigest(full.ManagedPolicy, a.modelBaseURL()) != a.appliedManagedPolicy {
 		return false, nil
 	}
 	rest := *a.applied

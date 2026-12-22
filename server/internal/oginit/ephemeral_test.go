@@ -193,6 +193,16 @@ func TestStartRuntimeEphemeralTmpfsReadyAndDegraded(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("expected strict tmpfs with noexec,nosuid,nodev to pass, got %v", err)
 		}
+		for _, badSize := range []uint64{0, 256 << 20} {
+			if err := validateTmpfsMount(dir, tmpfsMountState{
+				fsType:     tmpfsMagic,
+				flags:      stValid | stNoExec | stNoSuid | stNoDev,
+				flagsValid: true,
+				sizeBytes:  badSize,
+			}); err == nil {
+				t.Fatalf("expected strict tmpfs with sizeBytes=%d to fail closed", badSize)
+			}
+		}
 		for _, tc := range []struct {
 			name    string
 			flags   uint64

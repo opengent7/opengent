@@ -376,7 +376,7 @@ func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.Agent
 
 func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
-		return nil
+		return errors.New("the instance is not placed on a node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -386,7 +386,7 @@ func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.Age
 
 func (c *Controller) AbortBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, pairingID string) error {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
-		return nil
+		return errors.New("the instance is not placed on a node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

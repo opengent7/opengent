@@ -157,8 +157,10 @@ func ImageBuildFor(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance
 }
 
 type PendingResult struct {
-	Applied bool
-	Waiting bool
+	Applied            bool
+	Waiting            bool
+	Incompatible       bool
+	IncompatibleReason string
 }
 
 func checkPendingRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetRV sqlc.RuntimeVersion) (domain.T3MigrationCompatResult, error) {
@@ -226,7 +228,13 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 			if err != nil {
 				return inst, PendingResult{}, err
 			}
-			return cur, PendingResult{}, nil
+			if pending != nil {
+				cur, err = q.SetPendingImage(ctx, sqlc.SetPendingImageParams{TenantID: inst.TenantID, ID: inst.ID})
+				if err != nil {
+					return inst, PendingResult{}, err
+				}
+			}
+			return cur, PendingResult{Incompatible: true, IncompatibleReason: compat.Reason}, nil
 		}
 	}
 	set := sqlc.SetInstanceImageParams{TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: rv.ImageRef}

@@ -1697,7 +1697,68 @@ func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 					RollbackReason: "instance_absent",
 				})
 			}
+			activeOp, aerr := q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{
+				TenantID:   inst.TenantID,
+				InstanceID: inst.ID,
+			})
+			if aerr == nil {
+				if activeOp.Type == lifecycle.OpStart || activeOp.Type == lifecycle.OpWake ||
+					activeOp.Type == lifecycle.OpRestart || activeOp.Type == lifecycle.OpRebuild {
+					return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+						TenantID:            tr.TenantID,
+						RolloutID:           tr.RolloutID,
+						InstanceID:          tr.InstanceID,
+						RollbackState:       domain.RuntimeRolloutRollbackStateRollingBack,
+						RollbackOperationID: text(activeOp.ID),
+						RollbackReason:      tr.RollbackReason,
+					})
+				}
+				return nil
+			}
+			if !errors.Is(aerr, pgx.ErrNoRows) {
+				return aerr
+			}
+			if inst.State == string(domain.StateStarting) || inst.State == string(domain.StateRebuilding) {
+				return nil
+			}
 			if rollbackSnapshotRestored(tr, inst) {
+				latestOp, lerr := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{
+					TenantID:   inst.TenantID,
+					InstanceID: inst.ID,
+				})
+				if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+					return lerr
+				}
+				if lerr == nil && (latestOp.Type == lifecycle.OpStart || latestOp.Type == lifecycle.OpWake ||
+					latestOp.Type == lifecycle.OpRestart || latestOp.Type == lifecycle.OpRebuild) {
+					switch latestOp.Status {
+					case lifecycle.OpStatusPending, lifecycle.OpStatusRunning:
+						return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+							TenantID:            tr.TenantID,
+							RolloutID:           tr.RolloutID,
+							InstanceID:          tr.InstanceID,
+							RollbackState:       domain.RuntimeRolloutRollbackStateRollingBack,
+							RollbackOperationID: text(latestOp.ID),
+							RollbackReason:      tr.RollbackReason,
+						})
+					case lifecycle.OpStatusFailed:
+						reason := latestOp.ErrorMessage
+						if reason == "" {
+							reason = "rollback_operation_failed"
+						}
+						return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+							TenantID:            tr.TenantID,
+							RolloutID:           tr.RolloutID,
+							InstanceID:          tr.InstanceID,
+							RollbackState:       domain.RuntimeRolloutRollbackStateFailed,
+							RollbackOperationID: text(latestOp.ID),
+							RollbackReason:      reason,
+						})
+					}
+				}
+				if inst.SandboxImage.Valid {
+					return nil
+				}
 				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
 					TenantID:       tr.TenantID,
 					RolloutID:      tr.RolloutID,

@@ -105,7 +105,7 @@ context_dir="$work/context"
 
 # 在共享锁内原子完成校验并复制到私有 $work/context，隔绝构建期间的并发归档交换。
 python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" "$work/t3-controlled-access-v2" <<'PY'
-import fcntl, glob, os, re, shutil, sys, tarfile
+import fcntl, glob, os, re, shutil, subprocess, sys
 
 rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out, ca_v2_out = (
     sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
@@ -248,33 +248,11 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
         sys.stderr.write("runtime/.build/t3-archive changed concurrently while staging the build context; retry after T3 archive update finishes\n")
         sys.exit(1)
 
-    def archive_supports_controlled_access_v2(archive_path):
-        markers = (b"/api/opengent/pairing/abort", b"x-opengent-expected-grant")
-        found = set()
-        try:
-            with tarfile.open(archive_path, "r:gz") as tf:
-                for member in tf.getmembers():
-                    if len(found) == len(markers):
-                        break
-                    if not member.isfile() or member.size > 32 * 1024 * 1024:
-                        continue
-                    if not member.name.endswith((".js", ".mjs", ".cjs")):
-                        continue
-                    fh = tf.extractfile(member)
-                    if fh is None:
-                        continue
-                    data = fh.read().lower()
-                    for m in markers:
-                        if m in data:
-                            found.add(m)
-        except Exception:
-            return False
-        return len(found) == len(markers)
-
-    ca_v2_supported = bool(selected_archives) and all(
-        archive_supports_controlled_access_v2(os.path.join(dst_archive_dir, os.path.basename(t)))
-        for t in selected_archives
-    )
+    ca_v2_cmd = [sys.executable, "runtime/scripts/detect-controlled-access-v2.py"]
+    for t in selected_archives:
+        ca_v2_cmd.extend(["--archive", os.path.join(dst_archive_dir, os.path.basename(t))])
+    ca_v2_out_text = subprocess.check_output(ca_v2_cmd, text=True).strip() if selected_archives else "false"
+    ca_v2_supported = ca_v2_out_text == "true"
 
     with open(t3_ver_out, "w", encoding="utf-8") as fh:
         fh.write(next(iter(selected_versions)))

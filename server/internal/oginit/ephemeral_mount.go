@@ -49,6 +49,9 @@ func validateTmpfsMount(dir string, m tmpfsMountState) error {
 	if m.mountInfoFound && m.mountInfoFSType != "tmpfs" && m.mountInfoFSType != "ramfs" {
 		return fmt.Errorf("ephemeral directory %s deepest mountpoint %s has non-tmpfs filesystem %q", dir, m.mountInfoMountPoint, m.mountInfoFSType)
 	}
+	if m.sizeBytes == 0 || m.sizeBytes > maxK8sEphemeralBytes {
+		return fmt.Errorf("ephemeral tmpfs %s size %d exceeds bounded limit %d", dir, m.sizeBytes, maxK8sEphemeralBytes)
+	}
 	var missing []string
 	if !m.flagsValid || m.flags&stNoExec == 0 {
 		missing = append(missing, "noexec")
@@ -76,9 +79,6 @@ func validateTmpfsMount(dir string, m tmpfsMountState) error {
 	}
 	if m.capBnd&(1<<capSysAdminBit) != 0 {
 		return fmt.Errorf("ephemeral k8s emptyDir tmpfs %s missing noexec while CAP_SYS_ADMIN is still in CapBnd", dir)
-	}
-	if m.sizeBytes == 0 || m.sizeBytes > maxK8sEphemeralBytes {
-		return fmt.Errorf("ephemeral k8s emptyDir tmpfs %s size %d exceeds bounded limit %d", dir, m.sizeBytes, maxK8sEphemeralBytes)
 	}
 	return nil
 }

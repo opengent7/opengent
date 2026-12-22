@@ -36,8 +36,47 @@ const (
 // external: OpenSandbox 1.1.1 has no public volume-delete API.
 var ErrDataCleanupRequired = errors.New("opensandbox: DATA_CLEANUP_REQUIRED: persistent volumes are retained; verified backend volume cleanup is required")
 
+const checkTmpfsMountShellFn = `check_tmpfs_mount() {
+  dir="$1"
+  mounts_file="${OPENGENT_PROC_MOUNTS:-/proc/mounts}"
+  awk -v dir="$dir" '
+    $2 == dir { fs=$3; opts=$4; found=1 }
+    index($2, dir "/") == 1 {
+      sub_fs[$2] = $3
+    }
+    END {
+      if (!found || fs != "tmpfs") exit 1
+      for (mp in sub_fs) {
+        if (sub_fs[mp] != "tmpfs") exit 1
+      }
+      n = split(opts, a, ",")
+      nosuid=0; nodev=0; noexec=0; size_ok=0
+      for (i = 1; i <= n; i++) {
+        if (a[i] == "nosuid") nosuid=1
+        else if (a[i] == "nodev") nodev=1
+        else if (a[i] == "noexec") noexec=1
+        else if (a[i] ~ /^size=[0-9]+[kKmMgG]?$/) {
+          val = substr(a[i], 6)
+          unit = substr(val, length(val), 1)
+          if (unit ~ /[kKmMgG]/) {
+            num = substr(val, 1, length(val) - 1) + 0
+            if (unit == "k" || unit == "K") bytes = num * 1024
+            else if (unit == "m" || unit == "M") bytes = num * 1024 * 1024
+            else if (unit == "g" || unit == "G") bytes = num * 1024 * 1024 * 1024
+          } else {
+            bytes = val + 0
+          }
+          if (bytes > 0 && bytes <= 16777216) size_ok=1
+        }
+      }
+      if (!nosuid || !nodev || !noexec || !size_ok) exit 1
+    }
+  ' "$mounts_file"
+}`
+
 // external: OpenSandbox requires an explicit entrypoint on create so it can prepend execd.
 const openSandboxBootstrapScript = `set -eu
+` + checkTmpfsMountShellFn + `
 mount_tmpfs() {
   dir="$1"
   opts="$2"
@@ -49,10 +88,10 @@ mount_tmpfs() {
   done
   mkdir -p "$dir"
   [ ! -L "$dir" ] || { echo "symlink forbidden: $dir" >&2; exit 2; }
-  if ! grep -qs " $dir tmpfs " /proc/mounts; then
+  if ! awk -v dir="$dir" '$2 == dir { found=1 } END { exit(found ? 0 : 1) }' /proc/mounts; then
     mount -t tmpfs -o "$opts" og-tmpfs "$dir"
   fi
-  grep -qs " $dir tmpfs " /proc/mounts || { echo "not tmpfs: $dir" >&2; exit 3; }
+  check_tmpfs_mount "$dir" || { echo "invalid tmpfs mount: $dir" >&2; exit 3; }
   chown "$uid:$gid" "$dir"
   chmod "$mode" "$dir"
 }
@@ -327,6 +366,7 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 }
 
 const verifyTokenMountScript = `set -eu
+` + checkTmpfsMountShellFn + `
 ensure_tmpfs() {
   dir="$1"
   opts="$2"
@@ -336,10 +376,10 @@ ensure_tmpfs() {
   for p in /var /var/lib /run /run/opengent "$dir"; do
     [ ! -L "$p" ] || { echo "symlink forbidden: $p" >&2; exit 2; }
   done
-  if ! grep -qs " $dir tmpfs " /proc/mounts; then
+  if ! awk -v dir="$dir" '$2 == dir { found=1 } END { exit(found ? 0 : 1) }' /proc/mounts; then
     mkdir -p "$dir" && [ ! -L "$dir" ] && mount -t tmpfs -o "$opts" og-tmpfs "$dir" || { echo "failed to mount tmpfs: $dir" >&2; exit 3; }
   fi
-  grep -qs " $dir tmpfs " /proc/mounts || { echo "not tmpfs: $dir" >&2; exit 3; }
+  check_tmpfs_mount "$dir" || { echo "invalid tmpfs mount: $dir" >&2; exit 3; }
   chown "$uid:$gid" "$dir" || exit 4
   chmod "$mode" "$dir" || exit 4
 }
@@ -352,10 +392,6 @@ done
 ensure_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec 10002 10002 0700
 ensure_tmpfs /run/opengent/secrets mode=0750,uid=10002,gid=10001,size=16m,nosuid,nodev,noexec 10002 10001 0750
 ensure_tmpfs /run/opengent/t3-ephemeral mode=0750,uid=10002,gid=10001,size=16m,nosuid,nodev,noexec 10002 10001 0750
-if grep -qs " $id " /proc/mounts && ! grep -qs " $id tmpfs " /proc/mounts; then
-  echo "non-tmpfs submount: $id" >&2
-  exit 3
-fi
 install -d -m 0700 -o og-runtime -g og-runtime "$id" || exit 4
 for p in /var /var/lib "$d" "$id" "$f" /run /run/opengent /run/opengent/secrets /run/opengent/t3-ephemeral; do
   [ ! -L "$p" ] || { echo "symlink forbidden: $p" >&2; exit 2; }

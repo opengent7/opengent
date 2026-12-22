@@ -143,4 +143,33 @@ func TestBreakGlassRevokeSessionsRetainsPendingWorkWhileOffline(t *testing.T) {
 			}
 		})
 	}
+
+	for _, tc := range []struct {
+		name              string
+		state             domain.InstanceState
+		expectBackoff     int
+		expectMarkRevoked int
+	}{
+		{name: "nil runtime on running instance defers with backoff", state: domain.StateRunning, expectBackoff: 1},
+		{name: "nil runtime on stopped instance defers with backoff", state: domain.StateStopped, expectBackoff: 1},
+		{name: "nil runtime on purged instance still completes", state: domain.StatePurged, expectMarkRevoked: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := &fakeBreakGlassDB{}
+			svc := &BreakGlassService{
+				store:   &mockScopeStore{q: sqlc.New(db)},
+				clock:   fixedClock(now),
+				runtime: nil,
+			}
+			grant := sqlc.BreakGlassGrant{ID: "bkg_1", TenantID: "tnt_1", InstanceID: "ins_1"}
+			inst := sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", State: string(tc.state)}
+			svc.revokeSessions(context.Background(), grant, inst)
+			if db.backoffCalls != tc.expectBackoff {
+				t.Fatalf("backoff calls = %d, want %d", db.backoffCalls, tc.expectBackoff)
+			}
+			if db.markRevokedCalls != tc.expectMarkRevoked {
+				t.Fatalf("mark revoked calls = %d, want %d", db.markRevokedCalls, tc.expectMarkRevoked)
+			}
+		})
+	}
 }

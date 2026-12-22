@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -805,4 +808,95 @@ func TestTokenDeliveryAcrossAllFourEnsurePathsAndNoContainerEnvLeak(t *testing.T
 			}
 		}
 	})
+}
+
+func TestOpenSandboxCheckTmpfsMountShellMatrix(t *testing.T) {
+	cases := []struct {
+		name   string
+		dir    string
+		mounts string
+		wantOK bool
+	}{
+		{
+			name:   "valid 16m mount with all three flags",
+			dir:    "/run/opengent/secrets",
+			mounts: "og-tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,relatime,size=16384k,mode=750 0 0\n",
+			wantOK: true,
+		},
+		{
+			name:   "valid 16m suffix mount",
+			dir:    "/var/lib/opengent-runtime",
+			mounts: "og-tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n",
+			wantOK: true,
+		},
+		{
+			name:   "rejects oversized 256m pre-existing tmpfs",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,size=256m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects oversized 1g pre-existing tmpfs",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,size=1g 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects unbounded tmpfs without size option",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects missing noexec flag",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects missing nosuid flag",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nodev,noexec,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects missing nodev flag",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,noexec,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects non-tmpfs overmount on same dir",
+			dir:  "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"/dev/sda1 /run/opengent/secrets ext4 rw,relatime 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects non-tmpfs submount beneath dir",
+			dir:  "/var/lib/opengent-runtime",
+			mounts: "tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"/dev/sda1 /var/lib/opengent-runtime/identity ext4 rw,relatime 0 0\n",
+			wantOK: false,
+		},
+	}
+
+	tmp := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mountsPath := filepath.Join(tmp, strings.ReplaceAll(tc.name, " ", "_")+".mounts")
+			if err := os.WriteFile(mountsPath, []byte(tc.mounts), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", checkTmpfsMountShellFn+"\ncheck_tmpfs_mount \"$1\"", "--", tc.dir)
+			cmd.Env = append(os.Environ(), "OPENGENT_PROC_MOUNTS="+mountsPath)
+			err := cmd.Run()
+			if tc.wantOK && err != nil {
+				t.Fatalf("expected check_tmpfs_mount to pass, got %v", err)
+			}
+			if !tc.wantOK && err == nil {
+				t.Fatalf("expected check_tmpfs_mount to reject %q", tc.mounts)
+			}
+		})
+	}
 }
