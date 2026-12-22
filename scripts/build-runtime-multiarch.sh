@@ -104,11 +104,11 @@ trap 'rm -rf "$work"' EXIT
 context_dir="$work/context"
 
 # 在共享锁内原子完成校验并复制到私有 $work/context，隔绝构建期间的并发归档交换。
-python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" <<'PY'
-import fcntl, glob, os, re, shutil, sys
+python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" "$work/t3-controlled-access-v2" <<'PY'
+import fcntl, glob, os, re, shutil, subprocess, sys
 
-rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out = (
-    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out, ca_v2_out = (
+    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
 )
 if not re.fullmatch(r"[0-9a-f]{10}", rev):
     sys.stderr.write(f"invalid t3code short revision {rev!r}: expected 10 lowercase hex chars\n")
@@ -248,8 +248,16 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
         sys.stderr.write("runtime/.build/t3-archive changed concurrently while staging the build context; retry after T3 archive update finishes\n")
         sys.exit(1)
 
+    ca_v2_cmd = [sys.executable, "runtime/scripts/detect-controlled-access-v2.py"]
+    for t in selected_archives:
+        ca_v2_cmd.extend(["--archive", os.path.join(dst_archive_dir, os.path.basename(t))])
+    ca_v2_out_text = subprocess.check_output(ca_v2_cmd, text=True).strip() if selected_archives else "false"
+    ca_v2_supported = ca_v2_out_text == "true"
+
     with open(t3_ver_out, "w", encoding="utf-8") as fh:
         fh.write(next(iter(selected_versions)))
+    with open(ca_v2_out, "w", encoding="utf-8") as fh:
+        fh.write("true" if ca_v2_supported else "false")
 PY
 
 shopt -s nullglob
@@ -303,13 +311,25 @@ if [ "$PUSH" = 1 ] && [[ "$RUNTIME_VERSION" == *-dirty ]]; then
   exit 2
 fi
 
+runtime_agent_version=${RUNTIME_AGENT_VERSION:-$RUNTIME_VERSION}
+archive_ca_v2=$(cat "$work/t3-controlled-access-v2" 2>/dev/null || echo "false")
+controlled_access_v2="false"
+if [ "$archive_ca_v2" = "true" ]; then
+  controlled_access_v2="true"
+fi
+
 # 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PLATFORMS" --provenance=false --sbom=false
   --target "$TARGET"
   --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE"
   --build-arg "T3_VERSION=$t3_manifest_version"
   --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
+  --build-arg "RUNTIME_AGENT_VERSION=$runtime_agent_version"
+  --build-arg "CONTROLLED_ACCESS_V2=$controlled_access_v2"
   --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy")
+[ -z "${MIN_CLIENT_VERSION:-}" ] || cmd+=(--build-arg "MIN_CLIENT_VERSION=$MIN_CLIENT_VERSION")
+[ -z "${SETTINGS_DEFAULTS_DIGEST:-}" ] || cmd+=(--build-arg "SETTINGS_DEFAULTS_DIGEST=$SETTINGS_DEFAULTS_DIGEST")
+[ -z "${T3_V2_MIGRATIONS:-}" ] || cmd+=(--build-arg "T3_V2_MIGRATIONS=$T3_V2_MIGRATIONS")
 if [ -n "${RUNTIME_BUILD_ARGS:-}" ]; then
   if ! python3 -c 'import shlex, sys; shlex.split(sys.argv[1])' "$RUNTIME_BUILD_ARGS" >/dev/null 2>&1; then
     echo "invalid RUNTIME_BUILD_ARGS: malformed shell quoting" >&2

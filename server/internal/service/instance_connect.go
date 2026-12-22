@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -19,6 +22,57 @@ import (
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+const ClientVersionHeader = "X-OpenGent-Client-Version"
+
+type clientVersionCtxKey struct{}
+
+func WithClientVersion(ctx context.Context, version string) context.Context {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, clientVersionCtxKey{}, version)
+}
+
+func ClientVersionFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(clientVersionCtxKey{}).(string)
+	return strings.TrimSpace(v)
+}
+
+func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
+	clientVersion := ClientVersionFromContext(ctx)
+	if clientVersion == "" {
+		return nil
+	}
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if rtID == "" {
+		return nil
+	}
+	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load runtime %s for client version check: %w", rtID, err)
+	}
+	return checkClientVersionMeetsRuntime(clientVersion, rv.MinClientVersion)
+}
+
+func checkClientVersionMeetsRuntime(clientVersion, minClientVersion string) error {
+	ok, err := domain.ClientVersionMeetsMinimum(clientVersion, minClientVersion)
+	if err != nil {
+		return invalidArgument("client_version", err)
+	}
+	if !ok {
+		return errs.New(errs.CodeClientUpgradeRequired, "client version is below the minimum required by this instance's runtime").
+			WithDetails(map[string]any{
+				"client_version":     strings.TrimSpace(clientVersion),
+				"min_client_version": strings.TrimSpace(minClientVersion),
+			})
+	}
+	return nil
+}
 
 const GatewayTicketTTL = 60 * time.Second
 
@@ -84,6 +138,9 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 		if inst, err = ownedInstance(ctx, q, sc.TenantID, instanceID, p); err != nil {
 			return err
 		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
+		}
 		if inst.State == string(domain.StateHibernated) {
 			if !wake {
 				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
@@ -105,7 +162,13 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid &&
 		!skipFreshSandboxRenew(inst, s.clock.Now()) {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		perr := s.conn.SandboxRenew(pctx, provider.Instance{ID: inst.ID, TenantID: inst.TenantID, TargetID: inst.TargetID.String})
+		perr := s.conn.SandboxRenew(pctx, provider.Instance{
+			ID:        inst.ID,
+			TenantID:  inst.TenantID,
+			ProjectID: inst.ProjectID,
+			TargetID:  inst.TargetID.String,
+			DataClass: inst.DataClass,
+		})
 		cancel()
 		if errors.Is(perr, sandbox.ErrSandboxPaused) {
 			if changed, curState, herr := markSandboxHibernated(ctx, s.store, sc.TenantID, instanceID); herr == nil && (changed || curState == string(domain.StateHibernated)) {
@@ -115,6 +178,15 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 				}
 				return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 			}
+		}
+	}
+	if inst.State == string(domain.StateRunning) && s.conn.TunnelProbe != nil && inst.TargetID.Valid && !inst.NodeID.Valid {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		perr := s.conn.TunnelProbe(pctx, inst)
+		cancel()
+		if perr != nil {
+			return nil, errs.Wrap(errs.CodeUnavailable, "the instance tunnel is not reachable", perr).
+				WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
 		}
 	}
 	if s.conn.Pairing == nil {

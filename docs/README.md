@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-12-17（同步 D-150/D-151、PRD v1.63 与客户端融合方案 §9 全部 19 项定案收口）
+> 最后核对：2026-12-22（基线提交 444e5f49；同步 PRD v1.64 并登记 T3-First 任意云沙箱平台重塑方案）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -107,7 +107,8 @@ flowchart LR
 
 | 文档 | 状态 | 内容 |
 | --- | --- | --- |
-| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.63）；含 D-147/D-151 客户端本机第一环境与云端环境共存规范、D-148/D-149 个人跨网连接与 Compute Fleet 治理基线，§18.1 风险缓解与 §18.2 待决项已全面核对收口 |
+| [prd-opengent.md](design/prd-opengent.md) | 有效 | OpenGent 远程 Coding Agent 控制平台需求基线（v1.64）；含 D-147/D-151 客户端本机第一环境与云端环境共存规范、D-148/D-149 个人跨网连接与 Compute Fleet 治理基线、D-152 实例代理 `Range` 预检契约，§18.1 风险缓解与 §18.2 待决项已全面核对收口 |
+| [plan-t3-first-sandbox-platform.md](design/plan-t3-first-sandbox-platform.md) | 进行中 | 以 T3 Code 为核心底座的企业多用户任意云沙箱平台架构重塑与优化总规划：T3 `ManagedPolicy`/`ServerSettings`/MCP 热生效对齐、6 大云沙箱 + Docker/K8s/SSH 统一描述子与 tmpfs/`ephemeral` 闭环、安全灰度回滚与 Admin Web 重塑 |
 | [plan-client-instance-environment.md](design/plan-client-instance-environment.md) | 进行中 | 客户端与平台融合方案（D-147 / D-151）：本机第一环境 + 云端环境共存、去双模式与成员端“实例”概念、首卡薄插槽、按需自动创建、W1–W5、Provider 热生效与 §9 全部 19 项定案收口 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |

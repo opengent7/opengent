@@ -571,6 +571,12 @@ func (s *RuntimeVerificationService) maybeAutoPromoteRuntime(ctx context.Context
 	if rv.Status != domain.RuntimeTesting {
 		return nil, nil
 	}
+	if _, _, perr := lockAndCheckRuntimePromotion(ctx, q, promotionOpAutoPromote, "", rv.ID, nil); perr != nil {
+		if errs.From(perr).Code == errs.CodeConflict {
+			return nil, nil
+		}
+		return nil, perr
+	}
 	var prevDefaultID string
 	if curDef, err := q.GetDefaultRuntimeVersion(ctx); err == nil {
 		prevDefaultID = curDef.ID

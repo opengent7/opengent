@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
 )
@@ -28,19 +29,41 @@ const placeholderFile = "placeholder"
 
 const PlaceholderPrefix = "og-ph-"
 
+var errPlaceholderUnavailable = errors.New("placeholder credential is unavailable")
+
+func (i *Identity) PlaceholderReadOnly() (string, error) {
+	if i == nil {
+		return "", errPlaceholderUnavailable
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	p := filepath.Join(i.dir, placeholderFile)
+	b, err := os.ReadFile(p) //nolint:gosec // 固定的本机目录
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errPlaceholderUnavailable, err)
+	}
+	v := strings.TrimSpace(string(b))
+	if !strings.HasPrefix(v, PlaceholderPrefix) || len(v) <= len(PlaceholderPrefix) {
+		return "", errPlaceholderUnavailable
+	}
+	return v, nil
+}
+
 func (i *Identity) Placeholder() (string, error) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	path := filepath.Join(i.dir, placeholderFile)
-	if b, err := os.ReadFile(path); err == nil && strings.HasPrefix(string(b), PlaceholderPrefix) { //nolint:gosec // 固定的本机目录
-		return string(b), nil
+	p := filepath.Join(i.dir, placeholderFile)
+	if b, err := os.ReadFile(p); err == nil { //nolint:gosec // 固定的本机目录
+		if v := strings.TrimSpace(string(b)); strings.HasPrefix(v, PlaceholderPrefix) && len(v) > len(PlaceholderPrefix) {
+			return v, nil
+		}
 	}
 	buf := make([]byte, 24)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
 	v := PlaceholderPrefix + hex.EncodeToString(buf)
-	if err := writeFileAtomic(path, []byte(v), 0o600); err != nil {
+	if err := writeFileAtomic(p, []byte(v), 0o600); err != nil {
 		return "", err
 	}
 	return v, nil
@@ -57,7 +80,7 @@ func (a *Agent) credentialProxyState() string {
 	if a.cfg.CredentialEndpoint == "" || a.mdl == nil {
 		return ""
 	}
-	if a.identity.Load() == nil {
+	if a.activeIdentity(time.Now()) == nil {
 		return CredentialProxyPending
 	}
 	return CredentialProxyReady
@@ -86,23 +109,42 @@ func gatewayPath(protocol string) (string, bool) {
 }
 
 func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapter.ModelProvider, bool, error) {
+	return a.substituteProvidersWithMode(providers, false)
+}
+
+func (a *Agent) substituteProvidersWithMode(providers []adapter.ModelProvider, readOnly bool) ([]adapter.ModelProvider, bool, error) {
 	out := make([]adapter.ModelProvider, len(providers))
 	used := false
+	var (
+		id *Identity
+		ph string
+	)
 	for i, p := range providers {
 		if p.Managed() {
-			if a.credentialProxyState() != CredentialProxyReady {
+			if a.cfg.CredentialEndpoint == "" || a.mdl == nil {
 				return nil, false, errors.New("model credential substitution is not ready")
 			}
-			ph, err := a.identity.Load().Placeholder()
-			if err != nil {
-				return nil, false, fmt.Errorf("placeholder credential: %w", err)
+			if id == nil {
+				id = a.activeIdentity(time.Now())
+				if id == nil {
+					return nil, false, errors.New("model credential substitution is not ready")
+				}
+				var err error
+				if readOnly {
+					ph, err = id.PlaceholderReadOnly()
+				} else {
+					ph, err = id.Placeholder()
+				}
+				if err != nil {
+					return nil, false, fmt.Errorf("placeholder credential: %w", err)
+				}
 			}
 			if p.Gateway != "" {
-				path, ok := gatewayPath(p.Gateway)
+				pPath, ok := gatewayPath(p.Gateway)
 				if !ok || p.Substitute || p.Type != adapter.GatewayType(p.Gateway) {
 					return nil, false, fmt.Errorf("invalid model gateway entry %q", p.Gateway)
 				}
-				p.BaseURL, p.APIKey, used = a.modelBaseURL()+path, ph, true
+				p.BaseURL, p.APIKey, used = a.modelBaseURL()+pPath, ph, true
 				out[i] = p
 				continue
 			}
@@ -117,16 +159,32 @@ func (a *Agent) substituteProviders(providers []adapter.ModelProvider) ([]adapte
 }
 
 func (a *Agent) substituteMCPCapabilities(caps *Capabilities) (*Capabilities, bool, error) {
+	return a.substituteMCPCapabilitiesWithMode(caps, false)
+}
+
+func (a *Agent) substituteMCPCapabilitiesWithMode(caps *Capabilities, readOnly bool) (*Capabilities, bool, error) {
 	if caps == nil {
 		return nil, false, nil
 	}
 	if !hasGatewayProxyMCP(caps) {
 		return caps, false, nil
 	}
-	if a.credentialProxyState() != CredentialProxyReady {
+	if a.cfg.CredentialEndpoint == "" || a.mdl == nil {
 		return nil, false, errors.New("mcp gateway proxy is not ready")
 	}
-	ph, err := a.identity.Load().Placeholder()
+	id := a.activeIdentity(time.Now())
+	if id == nil {
+		return nil, false, errors.New("mcp gateway proxy is not ready")
+	}
+	var (
+		ph  string
+		err error
+	)
+	if readOnly {
+		ph, err = id.PlaceholderReadOnly()
+	} else {
+		ph, err = id.Placeholder()
+	}
 	if err != nil {
 		return nil, false, fmt.Errorf("placeholder credential: %w", err)
 	}
@@ -181,7 +239,7 @@ func (m *modelProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	id := m.a.identity.Load()
+	id := m.a.activeIdentity(time.Now())
 	if id == nil {
 		http.Error(w, "model credential substitution is not ready", http.StatusServiceUnavailable)
 		return

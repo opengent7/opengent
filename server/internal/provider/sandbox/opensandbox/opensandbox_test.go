@@ -8,6 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -28,6 +31,8 @@ type fakeServer struct {
 	loseDeleteResponse bool
 	failPause          bool
 	uploads            []string
+	commands           []string
+	commandExitCode    int
 }
 
 type fakeSandbox struct {
@@ -106,6 +111,15 @@ func (f *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch {
+		case action == "proxy/44772/command" && r.Method == http.MethodPost:
+			var cmdReq struct {
+				Command string `json:"command"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&cmdReq)
+			f.commands = append(f.commands, cmdReq.Command)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = fmt.Fprintf(w, "data: {\"type\":\"execution_complete\",\"exit_code\":%d}\n\n", f.commandExitCode)
 		case action == "proxy/44772/files/upload" && r.Method == http.MethodPost:
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 			if err := r.ParseMultipartForm(1 << 20); err != nil { //nolint:gosec // 测试替身，请求体已由 MaxBytesReader 限制
@@ -184,12 +198,18 @@ func TestDriverLifecycle(t *testing.T) {
 	}
 	body, _ := json.Marshal(f.created[0])
 	for _, want := range []string{
-		`"entrypoint":["tini","--","/opt/opengent/runtime/og-init"]`, `"cpu":"2000m"`, `"memory":"4096Mi"`,
+		`"entrypoint":["sh","-c",`, `/var/lib/opengent-runtime`, `/run/opengent/secrets`, `/run/opengent/t3-ephemeral`,
+		`exec tini -- /opt/opengent/runtime/og-init`, `"cpu":"2000m"`, `"memory":"4096Mi"`,
 		`"claimName":"og-01abc-home"`, `"claimName":"og-01abc-workspace"`, `"defaultAction":"deny"`,
 		`{"action":"allow","ports":[8443],"target":"gw.example.com"}`, `"opengent.instance":"ins_01ABC"`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("create request lacks %s: %s", want, body)
+		}
+	}
+	for _, wantDir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
+		if !strings.Contains(verifyTokenMountScript, wantDir) {
+			t.Errorf("verifyTokenMountScript must verify tmpfs dir %s", wantDir)
 		}
 	}
 	if strings.Contains(string(body), `"timeout"`) {
@@ -693,6 +713,203 @@ func TestCheckRejectsNonOpenSandbox200Responses(t *testing.T) {
 			res := d.Check(context.Background(), sandbox.Target{Endpoint: srv.URL, APIKey: "probe"})
 			if res.OK() || res.Authorized || res.Reachable {
 				t.Fatalf("non-opensandbox 200 (%s) must not report reachable/authorized: %+v", tc.name, res)
+			}
+		})
+	}
+}
+
+func TestTokenDeliveryAcrossAllFourEnsurePathsAndNoContainerEnvLeak(t *testing.T) {
+	ctx := context.Background()
+	t.Run("all four ensure paths deliver token via file after tmpfs check and never leak in create env", func(t *testing.T) {
+		f := &fakeServer{sandboxes: map[string]*fakeSandbox{}}
+		srv := httptest.NewServer(f)
+		defer srv.Close()
+		d := &Driver{HTTP: srv.Client(), PollInterval: 5 * time.Millisecond}
+		tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+		inst := provider.Instance{ID: "ins_tok", TenantID: "tnt_1"}
+
+		if d.Capabilities().Ephemeral {
+			t.Fatal("opensandbox Capabilities().Ephemeral must be false per D-144")
+		}
+		if desc := d.Descriptor(); desc.Driver != "opensandbox" || desc.SupportsEphemeral {
+			t.Fatalf("unexpected descriptor: %+v", desc)
+		}
+
+		req := provider.EnsureRequest{
+			Instance: inst, Image: "runtime:test", AllowCreateData: true,
+			Env: map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_create"},
+		}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("create path: %v", err)
+		}
+		rawCreate, _ := json.Marshal(f.created[0])
+		if strings.Contains(string(rawCreate), "ogi_create") || strings.Contains(string(rawCreate), sandbox.TokenEnv) {
+			t.Fatalf("token leaked into create body: %s", rawCreate)
+		}
+
+		req.Env = map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_running"}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("running path: %v", err)
+		}
+
+		for _, s := range f.sandboxes {
+			s.state = "Paused"
+		}
+		req.Env = map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_resumed"}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("paused path: %v", err)
+		}
+
+		for _, s := range f.sandboxes {
+			s.state = "Pending"
+			go func(sb *fakeSandbox) {
+				time.Sleep(10 * time.Millisecond)
+				f.mu.Lock()
+				sb.state = "Running"
+				f.mu.Unlock()
+			}(s)
+		}
+		req.Env = map[string]string{"OPENGENT_INSTANCE_ID": inst.ID, sandbox.TokenEnv: "ogi_pending"}
+		if err := d.Ensure(ctx, tgt, req); err != nil {
+			t.Fatalf("pending path: %v", err)
+		}
+
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.commands) != 4 {
+			t.Fatalf("expected 4 tmpfs/no-symlink verify commands, got %d", len(f.commands))
+		}
+		if len(f.uploads) != 4 {
+			t.Fatalf("expected 4 token file uploads, got %d", len(f.uploads))
+		}
+		for i, want := range []string{"|ogi_create", "|ogi_running", "|ogi_resumed", "|ogi_pending"} {
+			if !strings.HasSuffix(f.uploads[i], want) {
+				t.Fatalf("upload %d = %q, want suffix %q", i, f.uploads[i], want)
+			}
+		}
+	})
+
+	t.Run("symlink or non-tmpfs verification failure blocks upload", func(t *testing.T) {
+		for _, code := range []int{2, 3} {
+			f := &fakeServer{
+				sandboxes:       map[string]*fakeSandbox{"sb1": {id: "sb1", instance: "ins_bad", state: "Running"}},
+				commandExitCode: code,
+			}
+			srv := httptest.NewServer(f)
+			d := &Driver{HTTP: srv.Client(), PollInterval: time.Millisecond}
+			tgt := sandbox.Target{ID: "tgt_os", Driver: "opensandbox", Endpoint: srv.URL, APIKey: "key"}
+			err := d.DeliverToken(ctx, tgt, provider.Instance{ID: "ins_bad"}, "ogi_secret")
+			srv.Close()
+			if err == nil {
+				t.Fatalf("exit code %d must abort token delivery", code)
+			}
+			if len(f.uploads) != 0 {
+				t.Fatalf("exit code %d must never upload token, got %d uploads", code, len(f.uploads))
+			}
+		}
+	})
+}
+
+func TestOpenSandboxCheckTmpfsMountShellMatrix(t *testing.T) {
+	cases := []struct {
+		name   string
+		dir    string
+		mounts string
+		wantOK bool
+	}{
+		{
+			name:   "valid 16m mount with all three flags",
+			dir:    "/run/opengent/secrets",
+			mounts: "og-tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,relatime,size=16384k,mode=750 0 0\n",
+			wantOK: true,
+		},
+		{
+			name:   "valid 16m suffix mount",
+			dir:    "/var/lib/opengent-runtime",
+			mounts: "og-tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n",
+			wantOK: true,
+		},
+		{
+			name:   "rejects oversized 256m pre-existing tmpfs",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,size=256m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects oversized 1g pre-existing tmpfs",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,size=1g 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects unbounded tmpfs without size option",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects missing noexec flag",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects missing nosuid flag",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nodev,noexec,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name:   "rejects missing nodev flag",
+			dir:    "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,noexec,size=16m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects non-tmpfs overmount on same dir",
+			dir:  "/run/opengent/secrets",
+			mounts: "tmpfs /run/opengent/secrets tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"/dev/sda1 /run/opengent/secrets ext4 rw,relatime 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects non-tmpfs submount beneath dir",
+			dir:  "/var/lib/opengent-runtime",
+			mounts: "tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"/dev/sda1 /var/lib/opengent-runtime/identity ext4 rw,relatime 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects nested oversized 256m tmpfs submount without security flags",
+			dir:  "/var/lib/opengent-runtime",
+			mounts: "tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"tmpfs /var/lib/opengent-runtime/identity tmpfs rw,size=256m 0 0\n",
+			wantOK: false,
+		},
+		{
+			name: "rejects nested oversized 256m tmpfs submount even with all security flags",
+			dir:  "/var/lib/opengent-runtime",
+			mounts: "tmpfs /var/lib/opengent-runtime tmpfs rw,nosuid,nodev,noexec,size=16m 0 0\n" +
+				"tmpfs /var/lib/opengent-runtime/identity tmpfs rw,nosuid,nodev,noexec,size=256m 0 0\n",
+			wantOK: false,
+		},
+	}
+
+	tmp := t.TempDir()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mountsPath := filepath.Join(tmp, strings.ReplaceAll(tc.name, " ", "_")+".mounts")
+			if err := os.WriteFile(mountsPath, []byte(tc.mounts), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", checkTmpfsMountShellFn+"\ncheck_tmpfs_mount \"$1\"", "--", tc.dir)
+			cmd.Env = append(os.Environ(), "OPENGENT_PROC_MOUNTS="+mountsPath)
+			err := cmd.Run()
+			if tc.wantOK && err != nil {
+				t.Fatalf("expected check_tmpfs_mount to pass, got %v", err)
+			}
+			if !tc.wantOK && err == nil {
+				t.Fatalf("expected check_tmpfs_mount to reject %q", tc.mounts)
 			}
 		})
 	}

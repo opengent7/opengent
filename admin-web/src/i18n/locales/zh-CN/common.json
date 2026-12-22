@@ -83,7 +83,10 @@
       "DEVICE_SIGNIN_UNAVAILABLE": "上游暂不支持或未启用设备码登录，请改用浏览器回调 URL 登录。",
       "UPSTREAM_ACCOUNT_REVOKED": "上游订阅账户授权已失效或被吊销，请重新登录恢复。",
       "SESSION_CHANGED": "当前浏览器的登录会话已切换为其他登录，请刷新页面以同步当前账号。",
-      "CREDENTIAL_REBIND_REQUIRED": "已保存的只写凭据不能跨目标复用。改指向新后端地址时请重新提供凭据，或先确认清空旧凭据。"
+      "CREDENTIAL_REBIND_REQUIRED": "已保存的只写凭据不能跨目标复用。改指向新后端地址时请重新提供凭据，或先确认清空旧凭据。",
+      "CLIENT_POLICY_BEHIND": "当前实例加载的 T3 受管策略已落后于最新策略基线，请重启实例或刷新策略后重试。",
+      "CLIENT_UPGRADE_REQUIRED": "当前客户端版本低于目标实例 Runtime 要求的最低版本，请升级客户端后再连接。",
+      "RUNTIME_UPGRADE_REQUIRED": "实例当前运行的 Runtime 版本不满足操作前提（如缺少受控访问能力或目标回滚版本不兼容已执行的 T3 迁移），请先升级或选择兼容 Runtime。"
     },
     "details": {
       "skillScanBlocked": "Skill 安全扫描检出 {count} 项风险（风险分 {score}/100），已触发租户「阻断发布与下发」策略。请移除高危片段或在 Skill 页签调整处置策略。",

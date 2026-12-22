@@ -139,6 +139,7 @@ const DYNAMIC_SYSTEM_ACTIONS = [
   "signRelayCertificate",
   "renewRelayCertificate",
   "waitRuntimeRolloutImage",
+  "skipIncompatibleRuntimeRolloutInstance",
   "scheduleRuntimeRolloutInstance",
   "rolloutRestartInstance",
   "refreshTokenReuse",

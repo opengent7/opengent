@@ -2,9 +2,11 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -396,12 +399,20 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 	return waitFor(min(time.Duration(1<<min(attempt, 6))*time.Second, time.Minute)), nil
 }
 
+func effectiveRuntimeVersionID(inst sqlc.AgentInstance) string {
+	if inst.SandboxRuntimeVersionID.Valid && inst.SandboxRuntimeVersionID.String != "" {
+		return inst.SandboxRuntimeVersionID.String
+	}
+	return inst.RuntimeVersionID
+}
+
 func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
 	if inst.SessionRevokeVersion > 0 {
 		return c.setPhaseFor(ctx, op, inst, phaseRevokeBeforeConfigure, 0)
 	}
-	opts, ready, err := c.configOptions(ctx, inst)
+	opts, st, ready, err := c.configOptionsWithStatus(ctx, inst)
 	if err != nil || !ready {
+		c.clearConfig(op.ID)
 		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 			msg := "the runtime agent did not answer in time"
 			if err == nil {
@@ -411,6 +422,26 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		c.o.Logger.DebugContext(ctx, "runtime agent not ready for configuration", "instance_id", inst.ID, "error", err)
 		return waitFor(c.startupPollInterval(op)), nil
+	}
+	inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
+	if inPlaceRepair {
+		curRunID := runtimeRunOpID(inst)
+		if curRunID != "" &&
+			st.DrainRunID == curRunID &&
+			!strings.HasPrefix(st.DrainRunID, oginit.BootRunPrefix) &&
+			st.ConfigApplied &&
+			st.Ready &&
+			inst.T3MigrationConfigSeq > 0 &&
+			inst.T3MigrationBootEpoch != "" &&
+			st.ObservedConfigSeq == inst.T3MigrationConfigSeq &&
+			st.OgInitBootEpoch == inst.T3MigrationBootEpoch {
+			n, serr := c.setPhaseFor(ctx, op, inst, phaseAwaitReady, 0)
+			if serr == nil {
+				c.clearConfig(op.ID)
+				c.clearCommittedOpAudits(op.ID)
+			}
+			return n, serr
+		}
 	}
 	if !inst.NodeID.Valid && inst.TunnelCertSerial != "" {
 		if ts, ok := c.egress.(TunnelInstanceEgressSyncer); ok {
@@ -431,10 +462,37 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	if err != nil {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "could not build the instance configuration")
 	}
+	var allocatedSeq int64
+	if st.OgInitBootEpoch != "" || inst.T3MigrationConfigSeq > 0 || inPlaceRepair {
+		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			updated, err := q.AllocateInstanceT3MigrationConfigSeq(ctx, sqlc.AllocateInstanceT3MigrationConfigSeqParams{
+				TenantID:            cur.TenantID,
+				ID:                  cur.ID,
+				UnverifiedRuntimeID: effectiveRuntimeVersionID(cur),
+			})
+			if err != nil {
+				return err
+			}
+			allocatedSeq = updated.T3MigrationConfigSeq
+			return nil
+		}); err != nil {
+			return next{}, fmt.Errorf("allocate config seq for %s: %w", inst.ID, err)
+		}
+	}
+	cfg.ConfigSeq = allocatedSeq
+	cfg.InPlaceIdentityRepair = inPlaceRepair
 	sameRunAdopt := opts.DrainRunID != "" && opts.DrainRunID == op.ID
-	cfg.AllowWarm = !inst.ModelRestartRequiredAt.Valid &&
+	cfg.AllowWarm = inPlaceRepair || (!inst.ModelRestartRequiredAt.Valid &&
 		!inst.CapabilityRestartRequiredAt.Valid &&
-		(sameRunAdopt || (op.Type == OpWake && c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm)))
+		!inst.PolicyRestartRequiredAt.Valid &&
+		(sameRunAdopt || (op.Type == OpWake && c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm))))
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
 	putStart := timeNow()
@@ -466,6 +524,19 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		}
 		c.o.Logger.DebugContext(ctx, "runtime agent not reachable yet", "instance_id", inst.ID, "error", err)
 		return waitFor(c.startupPollInterval(op)), nil
+	}
+	effectiveRunOpID := res.EffectiveRunOpID
+	invalidRunOpID := strings.HasPrefix(effectiveRunOpID, oginit.BootRunPrefix) || (inPlaceRepair && effectiveRunOpID == "")
+	if invalidRunOpID {
+		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime agent returned an invalid effective run operation id")
+		}
+		c.o.Logger.WarnContext(ctx, "invalid effective run_op_id from putConfig; retrying",
+			"instance_id", inst.ID, "operation_id", op.ID, "effective_run_op_id", effectiveRunOpID, "in_place_repair", inPlaceRepair)
+		return waitFor(c.startupPollInterval(op)), nil
+	}
+	if effectiveRunOpID == "" {
+		effectiveRunOpID = op.ID
 	}
 	c.o.Metrics.ObserveConfigureStep("put_config", timeNow().Sub(putStart))
 	if res.Timings != nil {
@@ -503,54 +574,122 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		skippedGateway = sortedUniqueStrings(cfg.Capabilities.SkippedGatewayMCPs)
 		capsRev = cfg.Capabilities.Revision
 	}
+	opGone := false
 	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		opGone = false
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
+			if _, serr := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+				TenantID: op.TenantID, ID: op.ID, Phase: phaseAwaitReady,
+			}); errors.Is(serr, pgx.ErrNoRows) {
+				opGone = true
+				return nil
+			} else if serr != nil {
+				return serr
+			}
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		if allocatedSeq > 0 && cur.T3MigrationConfigSeq == allocatedSeq && res.ObservedConfigSeq == allocatedSeq && res.OgInitBootEpoch != "" {
+			if _, err := q.BindInstanceT3MigrationConfigHandshake(ctx, sqlc.BindInstanceT3MigrationConfigHandshakeParams{
+				TenantID:          cur.TenantID,
+				ID:                cur.ID,
+				BootEpoch:         res.OgInitBootEpoch,
+				CurrentBootID:     res.CurrentProcessBootID,
+				ObservedRunOpID:   effectiveRunOpID,
+				ExpectedConfigSeq: allocatedSeq,
+			}); err != nil {
+				return err
+			}
+		}
 		if err := q.SetInstanceDeliveredDirectMCPEnvKeys(ctx, sqlc.SetInstanceDeliveredDirectMCPEnvKeysParams{
 			TenantID:                     cur.TenantID,
 			ID:                           cur.ID,
-			RunOpID:                      pgtype.Text{String: op.ID, Valid: op.ID != ""},
+			RunOpID:                      pgtype.Text{String: effectiveRunOpID, Valid: effectiveRunOpID != ""},
 			DeliveredDirectMcpEnvKeys:    deliveredDirect,
 			McpGatewayUnsupportedServers: skippedGateway,
 			Revision:                     capsRev,
 		}); err != nil {
 			return err
 		}
+		if res.ManagedPolicyDigest != "" && res.AppliedPolicyRunOpID != "" && res.AppliedPolicyRunOpID == effectiveRunOpID {
+			desiredDigest := cur.DesiredManagedPolicyDigest
+			if desiredDigest == "" {
+				desiredDigest = res.ManagedPolicyDigest
+			}
+			clearPolicyRestart := desiredDigest == res.ManagedPolicyDigest
+			if _, err := q.SetInstanceManagedPolicyState(ctx, sqlc.SetInstanceManagedPolicyStateParams{
+				TenantID:             cur.TenantID,
+				ID:                   cur.ID,
+				DesiredDigest:        desiredDigest,
+				AppliedDigest:        res.ManagedPolicyDigest,
+				ClearRestartRequired: clearPolicyRestart,
+			}); err != nil {
+				return err
+			}
+		}
 		if capsRev > cur.CapabilitySyncRevision && len(skippedGateway) > 0 && !slices.Equal(skippedGateway, cur.McpGatewayUnsupportedServers) {
-			return c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway)
+			if err := c.emitMCPGatewayUnsupportedTx(ctx, q, cur, skippedGateway); err != nil {
+				return err
+			}
+		}
+		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+			TenantID: op.TenantID, ID: op.ID, Phase: phaseAwaitReady,
+		}); errors.Is(err, pgx.ErrNoRows) {
+			opGone = true
+			return nil
+		} else if err != nil {
+			return err
 		}
 		return nil
 	}); err != nil {
-		return next{}, fmt.Errorf("record delivered direct MCP state for %s: %w", inst.ID, err)
+		return next{}, fmt.Errorf("commit runtime configure state for %s: %w", inst.ID, err)
 	}
-	next, err := c.setPhaseFor(ctx, op, inst, phaseAwaitReady, 0)
-	if err == nil {
-		c.clearConfig(op.ID)
-		c.clearCommittedOpAudits(op.ID)
+	c.clearConfig(op.ID)
+	c.clearCommittedOpAudits(op.ID)
+	if opGone {
+		return finished, nil
 	}
-	return next, err
+	c.observePhaseCompleted(ctx, op, inst, phaseAwaitReady)
+	return proceed, nil
 }
 
 func (c *Controller) configOptions(ctx context.Context, inst sqlc.AgentInstance) (ConfigOptions, bool, error) {
+	opts, _, ready, err := c.configOptionsWithStatus(ctx, inst)
+	return opts, ready, err
+}
+
+func (c *Controller) configOptionsWithStatus(ctx context.Context, inst sqlc.AgentInstance) (ConfigOptions, runtimeagent.StatusResponse, bool, error) {
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	st, err := c.agent(inst).Status(sctx)
 	if err != nil {
-		return ConfigOptions{}, false, err
+		return ConfigOptions{}, runtimeagent.StatusResponse{}, false, err
 	}
 	isolation := c.capabilitiesFor(ctx, inst).UserIsolation
+	opts := ConfigOptions{
+		UserIsolation:        isolation,
+		RuntimeIdentityReady: st.RuntimeIdentityReady,
+		SecretInjectionReady: st.SecretInjectionReady,
+		T3EphemeralReady:     st.T3EphemeralReady,
+		ConfigApplied:        st.ConfigApplied,
+		ManagedPolicy:        st.ManagedPolicy,
+		Undrain:              st.Undrain,
+		DrainRunID:           st.DrainRunID,
+	}
 	switch st.CredentialProxy {
 	case runtimeagent.CredentialProxyReady:
-		return ConfigOptions{Substitute: true, UserIsolation: isolation, ModelGateway: st.ModelGateway, MCPGateway: st.MCPGateway, ManagedPolicy: st.ManagedPolicy, ProviderHotReload: st.ProviderHotReload, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+		opts.Substitute = true
+		opts.ModelGateway = st.ModelGateway
+		opts.MCPGateway = st.MCPGateway
+		opts.ProviderHotReload = st.ProviderHotReload
+		return opts, st, true, nil
 	case runtimeagent.CredentialProxyPending:
-		return ConfigOptions{}, false, nil
+		return ConfigOptions{}, st, false, nil
 	}
-	return ConfigOptions{UserIsolation: isolation, ManagedPolicy: st.ManagedPolicy, Undrain: st.Undrain, DrainRunID: st.DrainRunID}, true, nil
+	return opts, st, true, nil
 }
 
 const (
@@ -581,26 +720,121 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 	defer cancel()
 	st, err := c.agent(inst).Status(sctx)
 	if err == nil {
-		if st.DrainRunID != "" && st.DrainRunID != op.ID {
+		inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
+		expectedRunID := op.ID
+		staleRun := st.DrainRunID != "" && st.DrainRunID != op.ID
+		if inPlaceRepair {
+			expectedRunID = runtimeRunOpID(inst)
+			staleRun = expectedRunID == "" || st.DrainRunID != expectedRunID
+		}
+		if staleRun {
 			if c.o.Logger != nil {
 				c.o.Logger.DebugContext(ctx, "ignoring stale-generation runtime readiness",
-					"operation_id", op.ID, "instance_id", inst.ID, "drain_run_id", st.DrainRunID)
+					"operation_id", op.ID, "instance_id", inst.ID, "drain_run_id", st.DrainRunID, "expected_run_id", expectedRunID)
 			}
 		} else if st.Ready {
-			return c.running(ctx, op, inst)
-		} else if fatal, msg := detectStartupCrash(op.ID, st.DrainRunID, st.RunRestarts, st.LastExitCode); fatal {
-			if c.o.Logger != nil {
-				c.o.Logger.WarnContext(ctx, "failing startup operation early after runtime crash",
-					"operation_id", op.ID, "instance_id", inst.ID,
-					"run_restarts", st.RunRestarts, "last_exit_code", st.LastExitCode)
+			if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil {
+				return next{}, fmt.Errorf("record T3 migration observation for %s: %w", inst.ID, merr)
 			}
-			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
+			return c.running(ctx, op, inst)
+		} else {
+			if st.OgInitBootEpoch != "" && st.ObservedConfigSeq > 0 {
+				if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil && c.o.Logger != nil {
+					c.o.Logger.DebugContext(ctx, "record pending T3 migration observation failed",
+						"operation_id", op.ID, "instance_id", inst.ID, "error", merr)
+				}
+			}
+			if fatal, msg := detectStartupCrash(expectedRunID, st.DrainRunID, st.RunRestarts, st.LastExitCode); fatal {
+				if c.o.Logger != nil {
+					c.o.Logger.WarnContext(ctx, "failing startup operation early after runtime crash",
+						"operation_id", op.ID, "instance_id", inst.ID,
+						"run_restarts", st.RunRestarts, "last_exit_code", st.LastExitCode)
+				}
+				return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
+			}
 		}
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime did not become ready in time")
 	}
 	return waitFor(c.startupPollInterval(op)), nil
+}
+
+func (c *Controller) recordT3MigrationObservation(ctx context.Context, inst sqlc.AgentInstance, activeRunOpID string, st runtimeagent.StatusResponse) error {
+	if c.o.Store == nil || st.OgInitBootEpoch == "" || st.ObservedConfigSeq <= 0 {
+		return nil
+	}
+	expectedRuntimeID := effectiveRuntimeVersionID(inst)
+	expectedDataGen := inst.DataGeneration
+	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.T3MigrationConfigSeq <= 0 || cur.T3MigrationBootEpoch == "" {
+			return nil
+		}
+		if st.ObservedConfigSeq != cur.T3MigrationConfigSeq || st.OgInitBootEpoch != cur.T3MigrationBootEpoch {
+			return nil
+		}
+		if st.CurrentProcessBootID < cur.T3MigrationMaxSeenBootID {
+			return nil
+		}
+		if st.CurrentProcessBootID > cur.T3MigrationMaxSeenBootID {
+			unverifiedID := ""
+			if st.VerifiedMigrationState == domain.T3MigrationStatePending {
+				unverifiedID = effectiveRuntimeVersionID(cur)
+			}
+			if _, err := q.AdvanceInstanceT3MigrationMaxSeenBootID(ctx, sqlc.AdvanceInstanceT3MigrationMaxSeenBootIDParams{
+				TenantID:            cur.TenantID,
+				ID:                  cur.ID,
+				MaxSeenBootID:       st.CurrentProcessBootID,
+				UnverifiedRuntimeID: unverifiedID,
+				ExpectedConfigSeq:   cur.T3MigrationConfigSeq,
+				ExpectedBootEpoch:   cur.T3MigrationBootEpoch,
+			}); err != nil {
+				return err
+			}
+			cur.T3MigrationMaxSeenBootID = st.CurrentProcessBootID
+		}
+		if activeRunOpID == "" || st.ObservedRunOpID != activeRunOpID {
+			return nil
+		}
+		if cur.DataGeneration != expectedDataGen {
+			return nil
+		}
+		if effectiveRuntimeVersionID(cur) != expectedRuntimeID {
+			return nil
+		}
+		if st.VerifiedMigrationState != domain.T3MigrationStatePostReady && st.VerifiedMigrationState != domain.T3MigrationStateAtRest {
+			return nil
+		}
+		if st.ObservedProcessBootID != st.CurrentProcessBootID || st.ObservedProcessBootID < cur.T3MigrationMaxSeenBootID {
+			return nil
+		}
+		entries := make([]domain.T3RecordedMigration, 0, len(st.RecordedMigrations))
+		for _, m := range st.RecordedMigrations {
+			entries = append(entries, domain.T3RecordedMigration{ID: m.ID, Name: m.Name})
+		}
+		encoded, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		_, err = q.CommitInstanceT3RecordedMigrations(ctx, sqlc.CommitInstanceT3RecordedMigrationsParams{
+			TenantID:               cur.TenantID,
+			ID:                     cur.ID,
+			RecordedMigrations:     encoded,
+			ObservedBootID:         st.ObservedProcessBootID,
+			ObservedRunOpID:        activeRunOpID,
+			ExpectedDataGeneration: expectedDataGen,
+			ExpectedConfigSeq:      cur.T3MigrationConfigSeq,
+			ExpectedBootEpoch:      cur.T3MigrationBootEpoch,
+		})
+		return err
+	})
 }
 
 func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
@@ -610,12 +844,17 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	}
 	status := OpStatusSucceeded
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
-			return err
-		}
-		cur, err := c.startEnvironmentRun(ctx, q, tx, inst.TenantID, inst.ID, op.ID)
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		if err != nil {
 			return err
+		}
+		inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
+		coldRunStarted := !inPlaceRepair || runtimeRunOpID(cur) == op.ID
+		if coldRunStarted {
+			cur, err = c.startEnvironmentRun(ctx, q, tx, inst.TenantID, inst.ID, op.ID)
+			if err != nil {
+				return err
+			}
 		}
 		var code, msg string
 		status, code, msg, err = snapshotOutcome(ctx, q, op)
@@ -637,11 +876,18 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 				return err
 			}
 		}
-		if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
-			return err
-		}
-		if err := q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
-			return err
+		if coldRunStarted {
+			if err := q.ClearInstanceModelRestartRequired(ctx, sqlc.ClearInstanceModelRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+				return err
+			}
+			if err := q.ClearInstanceCapabilityRestartRequired(ctx, sqlc.ClearInstanceCapabilityRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+				return err
+			}
+			if cur.DesiredManagedPolicyDigest == "" || cur.DesiredManagedPolicyDigest == cur.AppliedManagedPolicyDigest {
+				if err := q.ClearInstancePolicyRestartRequired(ctx, sqlc.ClearInstancePolicyRestartRequiredParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
+					return err
+				}
+			}
 		}
 		if isSystemDrainTrackedOp(op) {
 			if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
@@ -792,34 +1038,140 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 }
 
 func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	markLeasePurged := inst.DataClass == domain.DataClassEphemeral && c.purgeVerifiesEphemeralAbsence(ctx, inst)
+	attemptID := nodeOpID(op, op.Attempts)
+	if inst.DataClass == domain.DataClassEphemeral {
+		placed := c.placed(ctx, inst)
+		var (
+			needBindAndVerify bool
+			needRecordVerify  bool
+			verifiedHandle    string
+		)
+		if !placed {
+			needBindAndVerify = true
+		} else {
+			isModeB := false
+			if inst.NodeID.Valid && c.o.K8sModeBVerifier != nil {
+				vctx, vcancel := context.WithTimeout(ctx, 30*time.Second)
+				modeB, absent, verr := c.o.K8sModeBVerifier(vctx, inst)
+				vcancel()
+				isModeB = modeB
+				if modeB {
+					if verr != nil || !absent {
+						msg := "kubernetes API control-plane verification did not confirm ephemeral resource absence"
+						if verr != nil {
+							msg = msg + ": " + verr.Error()
+						}
+						c.o.Logger.WarnContext(ctx, "mode B ephemeral absence verification failed; retrying delete",
+							"instance_id", inst.ID, "operation_id", op.ID, "absent", absent, "error", verr)
+						return c.retryOrFail(ctx, op, inst, phaseDelete, ReasonNodeFailed, msg)
+					}
+					needRecordVerify = true
+				}
+			}
+			if !isModeB && inst.NodeID.Valid {
+				if !op.NodeStorageAbsentVerified {
+					c.o.Logger.WarnContext(ctx, "node delete succeeded without storage_absent_verified proof; retrying delete",
+						"instance_id", inst.ID, "operation_id", op.ID)
+					return c.retryOrFail(ctx, op, inst, phaseDelete, ReasonNodeFailed, "node did not confirm ephemeral storage absence")
+				}
+			} else if !isModeB && !inst.NodeID.Valid {
+				if !c.purgeVerifiesEphemeralAbsence(ctx, inst) {
+					return c.retryOrFail(ctx, op, inst, phaseDelete, ReasonNodeFailed, "provider does not support ephemeral absence verification")
+				}
+				if serr := c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+					lease, lerr := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{
+						TenantID: inst.TenantID, InstanceID: inst.ID,
+					})
+					if errors.Is(lerr, pgx.ErrNoRows) {
+						return nil
+					}
+					if lerr != nil {
+						return lerr
+					}
+					verifiedHandle = lease.ProviderHandle
+					return nil
+				}); serr != nil {
+					return next{}, fmt.Errorf("load ephemeral lease handle for %s: %w", inst.ID, serr)
+				}
+				if verifier, ok := c.providerFor(ctx, inst).(provider.EphemeralAbsenceVerifier); ok {
+					vctx, vcancel := context.WithTimeout(ctx, 30*time.Second)
+					absent, verr := verifier.VerifyEphemeralAbsent(vctx, instanceRef(inst), verifiedHandle)
+					vcancel()
+					if verr != nil || !absent {
+						msg := "sandbox provider did not confirm ephemeral absence"
+						if verr != nil {
+							msg = msg + ": " + verr.Error()
+						}
+						return c.retryOrFail(ctx, op, inst, phaseDelete, ReasonNodeFailed, msg)
+					}
+					needRecordVerify = true
+				}
+			}
+		}
+
+		err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if err := q.DeleteCapabilityDrainHoldersByInstance(ctx, sqlc.DeleteCapabilityDrainHoldersByInstanceParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID,
+			}); err != nil {
+				return err
+			}
+			if needBindAndVerify {
+				if _, lerr := q.BindEphemeralLeaseDeleteAttempt(ctx, sqlc.BindEphemeralLeaseDeleteAttemptParams{
+					TenantID:       inst.TenantID,
+					InstanceID:     inst.ID,
+					TargetID:       inst.TargetID.String,
+					ProviderHandle: verifiedHandle,
+					DataGeneration: inst.DataGeneration,
+					AttemptID:      attemptID,
+				}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+					return lerr
+				}
+				needRecordVerify = true
+			}
+			if needRecordVerify {
+				if _, rerr := q.RecordEphemeralLeaseVerifiedAttempt(ctx, sqlc.RecordEphemeralLeaseVerifiedAttemptParams{
+					TenantID:       inst.TenantID,
+					InstanceID:     inst.ID,
+					AttemptID:      attemptID,
+					DataGeneration: inst.DataGeneration,
+				}); rerr != nil {
+					return rerr
+				}
+			}
+			purgedLease, committed, perr := CommitVerifiedEphemeralPurgeInTx(ctx, q, EphemeralPurgeCommitParams{
+				TenantID:       inst.TenantID,
+				InstanceID:     inst.ID,
+				TargetID:       inst.TargetID.String,
+				ProviderHandle: verifiedHandle,
+				DataGeneration: inst.DataGeneration,
+				AttemptID:      attemptID,
+			})
+			if perr != nil {
+				return perr
+			}
+			if committed && c.ephemeralPurgeFinalizer != nil {
+				if ferr := c.ephemeralPurgeFinalizer(ctx, q, purgedLease); ferr != nil {
+					return ferr
+				}
+			}
+			_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
+			return err
+		})
+		if err != nil {
+			return next{}, fmt.Errorf("instance %s purged: %w", inst.ID, err)
+		}
+		c.observePhaseCompleted(ctx, op, inst, OpStatusSucceeded)
+		if c.o.Logger != nil {
+			c.o.Logger.InfoContext(ctx, "instance purged", "instance_id", inst.ID, "operation_id", op.ID)
+		}
+		return finished, nil
+	}
+
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if err := q.DeleteCapabilityDrainHoldersByInstance(ctx, sqlc.DeleteCapabilityDrainHoldersByInstanceParams{
 			TenantID: inst.TenantID, InstanceID: inst.ID,
 		}); err != nil {
 			return err
-		}
-		if markLeasePurged {
-			lease, lerr := q.LockEphemeralLeaseByInstance(ctx, sqlc.LockEphemeralLeaseByInstanceParams{
-				TenantID: inst.TenantID, InstanceID: inst.ID,
-			})
-			if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
-				return lerr
-			}
-			if lerr == nil && lease.State != domain.EphemeralLeasePurged && lease.State != domain.EphemeralLeaseCleanupRequired {
-				if lease.State == domain.EphemeralLeaseActive {
-					if _, merr := q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
-						TenantID: inst.TenantID, InstanceID: inst.ID,
-					}); merr != nil {
-						return merr
-					}
-				}
-				if _, perr := q.MarkEphemeralLeasePurged(ctx, sqlc.MarkEphemeralLeasePurgedParams{
-					TenantID: inst.TenantID, InstanceID: inst.ID,
-				}); perr != nil {
-					return perr
-				}
-			}
 		}
 		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 			TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StatePurged),

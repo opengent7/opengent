@@ -30,11 +30,12 @@ const (
 )
 
 type storedResult struct {
-	OperationID string `json:"operation_id"`
-	Ok          bool   `json:"ok"`
-	ErrorCode   string `json:"error_code,omitempty"`
-	Message     string `json:"message,omitempty"`
-	FenceSeq    uint64 `json:"fence_seq,omitempty"`
+	OperationID           string `json:"operation_id"`
+	Ok                    bool   `json:"ok"`
+	ErrorCode             string `json:"error_code,omitempty"`
+	Message               string `json:"message,omitempty"`
+	FenceSeq              uint64 `json:"fence_seq,omitempty"`
+	StorageAbsentVerified bool   `json:"storage_absent_verified,omitempty"`
 }
 
 func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
@@ -42,20 +43,22 @@ func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
 		return storedResult{}
 	}
 	return storedResult{
-		OperationID: r.GetOperationId(),
-		Ok:          r.GetOk(),
-		ErrorCode:   r.GetErrorCode(),
-		Message:     r.GetMessage(),
-		FenceSeq:    fenceSeq,
+		OperationID:           r.GetOperationId(),
+		Ok:                    r.GetOk(),
+		ErrorCode:             r.GetErrorCode(),
+		Message:               r.GetMessage(),
+		FenceSeq:              fenceSeq,
+		StorageAbsentVerified: r.GetStorageAbsentVerified(),
 	}
 }
 
 func (r storedResult) toProto() *tunnelv1.OperationResult {
 	return &tunnelv1.OperationResult{
-		OperationId: r.OperationID,
-		Ok:          r.Ok,
-		ErrorCode:   r.ErrorCode,
-		Message:     r.Message,
+		OperationId:           r.OperationID,
+		Ok:                    r.Ok,
+		ErrorCode:             r.ErrorCode,
+		Message:               r.Message,
+		StorageAbsentVerified: r.StorageAbsentVerified,
 	}
 }
 

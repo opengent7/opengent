@@ -19,15 +19,24 @@ import (
 	"github.com/opengent7/opengent/server/internal/capability/archive"
 )
 
+type ManagedSkillState struct {
+	WinningCapabilityID string `json:"winning_capability_id"`
+	SkillName           string `json:"skill_name"`
+	EffectiveMode       string `json:"effective_mode"`
+	MemberSet           bool   `json:"member_set,omitempty"`
+	Enabled             bool   `json:"enabled"`
+}
+
 type Plan struct {
-	ManagedOnly   bool           `json:"managed_only,omitempty"`
-	Revision      int64          `json:"revision,omitempty"`
-	Skills        []Skill        `json:"skills"`
-	MCP           []MCP          `json:"mcp"`
-	Plugins       []Plugin       `json:"plugins"`
-	Instructions  []Instruction  `json:"instructions,omitempty"`
-	Subagents     []Subagent     `json:"subagents,omitempty"`
-	CodexProvider *CodexProvider `json:"codex_provider,omitempty"`
+	ManagedOnly        bool                `json:"managed_only,omitempty"`
+	Revision           int64               `json:"revision,omitempty"`
+	Skills             []Skill             `json:"skills"`
+	ManagedSkillStates []ManagedSkillState `json:"managed_skill_states,omitempty"`
+	MCP                []MCP               `json:"mcp"`
+	Plugins            []Plugin            `json:"plugins"`
+	Instructions       []Instruction       `json:"instructions,omitempty"`
+	Subagents          []Subagent          `json:"subagents,omitempty"`
+	CodexProvider      *CodexProvider      `json:"codex_provider,omitempty"`
 }
 
 type Instruction struct {

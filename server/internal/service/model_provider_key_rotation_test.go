@@ -193,7 +193,8 @@ func TestInstanceConfigSecretStoreKeyAudit(t *testing.T) {
 	}
 
 	db.failAuditErr = errors.New("audit_logs write failed")
-	if _, err := svc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{}); err == nil {
+	t3ReadyOpts := lifecycle.ConfigOptions{UserIsolation: true, T3EphemeralReady: true}
+	if _, err := svc.InstanceConfig(ctx, inst, t3ReadyOpts); err == nil {
 		t.Fatal("expected error when audit fails")
 	}
 	if len(db.persistedSnapshotKey) != 0 {
@@ -204,7 +205,7 @@ func TestInstanceConfigSecretStoreKeyAudit(t *testing.T) {
 	}
 
 	db.failAuditErr = nil
-	cfg1, err := svc.InstanceConfig(ctx, inst, lifecycle.ConfigOptions{})
+	cfg1, err := svc.InstanceConfig(ctx, inst, t3ReadyOpts)
 	if err != nil {
 		t.Fatalf("initial InstanceConfig: %v", err)
 	}
@@ -239,7 +240,7 @@ func TestInstanceConfigSecretStoreKeyAudit(t *testing.T) {
 	}
 	instWithSnapKey := inst
 	instWithSnapKey.SnapshotKey = sealedSnapKeyA
-	cfg2, err := svc.InstanceConfig(ctx, instWithSnapKey, lifecycle.ConfigOptions{})
+	cfg2, err := svc.InstanceConfig(ctx, instWithSnapKey, t3ReadyOpts)
 	if err != nil {
 		t.Fatalf("with-snapshot-key InstanceConfig: %v", err)
 	}
@@ -259,7 +260,7 @@ func TestInstanceConfigSecretStoreKeyAudit(t *testing.T) {
 		TenantID:    inst.TenantID,
 		SnapshotKey: sealedSnapKeyA,
 	}
-	cfgB, err := svc.InstanceConfig(ctx, instB, lifecycle.ConfigOptions{})
+	cfgB, err := svc.InstanceConfig(ctx, instB, t3ReadyOpts)
 	if err != nil {
 		t.Fatalf("instance B InstanceConfig: %v", err)
 	}

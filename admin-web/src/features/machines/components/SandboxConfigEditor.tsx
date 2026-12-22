@@ -30,6 +30,7 @@ import {
   VercelTargetOptions,
   vercelOptions,
 } from "~/features/machines/components/VercelTargetOptions";
+import { sandboxDriverDisplayName } from "~/features/machines/sandboxCapabilities";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Target = components["schemas"]["Target"];
@@ -107,7 +108,7 @@ function buildUpdateBody(value: SandboxInput, current: SandboxConfig): UpdateSan
 }
 
 export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEditorProps) {
-  const { t } = useTranslation(["machines", "common"]);
+  const { t, i18n } = useTranslation(["machines", "common"]);
   const sb = target.sandbox!;
   const [value, setValue] = useState<SandboxInput>(() => initialSandboxInput(sb));
   const [error, setError] = useState<unknown>(null);
@@ -188,7 +189,11 @@ export function SandboxConfigEditor({ tenant, target, onDone }: SandboxConfigEdi
           >
             {drivers.map((d) => (
               <ToggleGroupItem key={d.driver} value={d.driver}>
-                {t(`machines:sandbox.drivers.${d.driver}`)}
+                {sandboxDriverDisplayName(d.driver, drivers, (key) =>
+                  i18n.exists(`machines:sandbox.drivers.${key}`)
+                    ? t(`machines:sandbox.drivers.${key}` as never)
+                    : undefined,
+                )}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>

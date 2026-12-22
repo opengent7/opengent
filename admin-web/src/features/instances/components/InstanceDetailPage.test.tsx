@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import { InstanceDetailPage } from "~/features/instances/components/InstanceDetailPage";
+import { i18n } from "~/i18n";
 
 vi.mock("~/features/shell/context", () => ({
   useCurrentAccess: (): TenantAccess => ({
@@ -254,5 +255,103 @@ describe("InstanceDetailPage revokeSessions", () => {
     await user.click(screen.getByRole("button", { name: "更多操作" }));
     expect(await screen.findByRole("menuitem", { name: "删除" })).toBeVisible();
     expect(await screen.findByRole("menuitem", { name: "立即删除" })).toBeVisible();
+  });
+
+  it("displays full T3 identity, all three restart alerts, policy digests, lifecycle timestamps, rebuild warning, and capability gating", async () => {
+    const listCapsSpy = vi.spyOn(api.capabilities, "listInstance");
+    vi.spyOn(api.instances, "get").mockResolvedValue({
+      id: "ins_1",
+      name: "t3-prod-box",
+      project_id: "prj_1",
+      owner_id: "usr_member",
+      target_id: "tgt_sb",
+      state: "running",
+      desired_state: "running",
+      instance_class: "standard-2c4g",
+      resources: { cpu_millis: 2000, memory_bytes: 4 * 1024 ** 3, disk_bytes: 20 * 1024 ** 3 },
+      runtime_version_id: "rt_1",
+      pinned: false,
+      environment_id: "550e8400-e29b-41d4-a716-446655440000",
+      environment_url: "https://ins_1.env.acme.test",
+      environment_id_status: "confirming",
+      environment_id_pending: true,
+      capability_sync_revision: 12,
+      capability_restart_required_at: "2026-12-20T09:00:00Z",
+      model_restart_required_at: "2026-12-20T09:05:00Z",
+      policy_restart_required_at: "2026-12-20T09:10:00Z",
+      desired_managed_policy_digest: "abcdef1234567890desired",
+      applied_managed_policy_digest: "1111112222223333applied",
+      hibernate_at: "2026-12-20T12:00:00Z",
+      reclaim_at: "2026-12-28T12:00:00Z",
+      session_deadline: "2026-12-21T08:00:00Z",
+      planned_restart_at: "2026-12-21T07:30:00Z",
+      forced_restart_at: "2026-12-21T07:55:00Z",
+      wake_estimate_seconds: 14,
+      rebuild_warning: {
+        code: "rebuild_data_not_protected",
+        reason: "confirmation_required",
+        snapshot_id: "snp_01abc",
+        snapshot_completed_at: "2026-12-20T07:00:00Z",
+        occurred_at: "2026-12-20T08:30:00Z",
+      },
+      sandbox: { wake: "cold", upgrade_apply: "on_rebuild" },
+      created_at: "2026-10-10T08:00:00Z",
+      updated_at: "2026-12-20T09:10:00Z",
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        {
+          id: "tgt_sb",
+          name: "sandbox-1",
+          type: "sandbox",
+          status: "ready",
+          sandbox: {
+            driver: "vercel",
+            hosting: "saas",
+            capabilities: {
+              persistence: "pause",
+              hibernate: "stop",
+              egress: "tunnel",
+              hosting: "saas",
+              user_isolation: true,
+              custom_image: true,
+              max_run_seconds: 86400,
+              exec: false,
+            },
+          },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.lifecyclePolicies, "getEffective").mockResolvedValue({
+      values: { deletion_grace_hours: 0 },
+    } as never);
+
+    renderPage();
+    expect(await screen.findByText("t3-prod-box")).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:hibernateColdStartNotice"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:capabilityRestartRequiredTitle"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:modelRestartRequiredTitle"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:policyRestartRequiredTitle"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:rebuildWarning.title"))).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: i18n.t("instances:rebuildWarning.confirmFallback") }),
+    ).toBeVisible();
+    expect(screen.getByText("550e8400-e29b-41d4-a716-446655440000")).toBeVisible();
+    expect(screen.getByText("https://ins_1.env.acme.test")).toBeVisible();
+    expect(screen.getByText("abcdef1234567890…")).toBeVisible();
+    expect(screen.getByText("1111112222223333…")).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:t3.adminMetadataNote"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:fields.hibernateAt"))).toBeVisible();
+    expect(screen.getByText(i18n.t("instances:fields.forcedRestart"))).toBeVisible();
+    expect(
+      screen.getByText(i18n.t("instances:t3.wakeEstimateValue", { seconds: 14 })),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: i18n.t("instances:actions.snapshot.label") }),
+    ).toBeDisabled();
+    expect(listCapsSpy).not.toHaveBeenCalled();
   });
 });

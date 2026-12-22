@@ -8492,6 +8492,24 @@ func (e RuntimeRegistrationSettingsPromotionRequires) Valid() bool {
 	}
 }
 
+// Defines values for RuntimeRolloutRollbackStatus.
+const (
+	RolledBack  RuntimeRolloutRollbackStatus = "rolled_back"
+	RollingBack RuntimeRolloutRollbackStatus = "rolling_back"
+)
+
+// Valid indicates whether the value is a known member of the RuntimeRolloutRollbackStatus enum.
+func (e RuntimeRolloutRollbackStatus) Valid() bool {
+	switch e {
+	case RolledBack:
+		return true
+	case RollingBack:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RuntimeRolloutStatus.
 const (
 	RuntimeRolloutStatusActive    RuntimeRolloutStatus = "active"
@@ -9932,6 +9950,99 @@ func (e SystemStatusItemKey) Valid() bool {
 	}
 }
 
+// Defines values for T3PolicyClient.
+const (
+	T3PolicyClientDesktop      T3PolicyClient = "desktop"
+	T3PolicyClientLocalBrowser T3PolicyClient = "local-browser"
+	T3PolicyClientRemote       T3PolicyClient = "remote"
+)
+
+// Valid indicates whether the value is a known member of the T3PolicyClient enum.
+func (e T3PolicyClient) Valid() bool {
+	switch e {
+	case T3PolicyClientDesktop:
+		return true
+	case T3PolicyClientLocalBrowser:
+		return true
+	case T3PolicyClientRemote:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for T3PolicyToggle.
+const (
+	T3PolicyToggleDisabled T3PolicyToggle = "disabled"
+	T3PolicyToggleEnabled  T3PolicyToggle = "enabled"
+	T3PolicyToggleInherit  T3PolicyToggle = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the T3PolicyToggle enum.
+func (e T3PolicyToggle) Valid() bool {
+	switch e {
+	case T3PolicyToggleDisabled:
+		return true
+	case T3PolicyToggleEnabled:
+		return true
+	case T3PolicyToggleInherit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for T3RuntimeMode.
+const (
+	T3RuntimeModeApprovalRequired T3RuntimeMode = "approval-required"
+	T3RuntimeModeAuto             T3RuntimeMode = "auto"
+	T3RuntimeModeAutoAcceptEdits  T3RuntimeMode = "auto-accept-edits"
+	T3RuntimeModeFullAccess       T3RuntimeMode = "full-access"
+)
+
+// Valid indicates whether the value is a known member of the T3RuntimeMode enum.
+func (e T3RuntimeMode) Valid() bool {
+	switch e {
+	case T3RuntimeModeApprovalRequired:
+		return true
+	case T3RuntimeModeAuto:
+		return true
+	case T3RuntimeModeAutoAcceptEdits:
+		return true
+	case T3RuntimeModeFullAccess:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for T3TenantRuntimeMode.
+const (
+	T3TenantRuntimeModeApprovalRequired T3TenantRuntimeMode = "approval-required"
+	T3TenantRuntimeModeAuto             T3TenantRuntimeMode = "auto"
+	T3TenantRuntimeModeAutoAcceptEdits  T3TenantRuntimeMode = "auto-accept-edits"
+	T3TenantRuntimeModeFullAccess       T3TenantRuntimeMode = "full-access"
+	T3TenantRuntimeModeInherit          T3TenantRuntimeMode = "inherit"
+)
+
+// Valid indicates whether the value is a known member of the T3TenantRuntimeMode enum.
+func (e T3TenantRuntimeMode) Valid() bool {
+	switch e {
+	case T3TenantRuntimeModeApprovalRequired:
+		return true
+	case T3TenantRuntimeModeAuto:
+		return true
+	case T3TenantRuntimeModeAutoAcceptEdits:
+		return true
+	case T3TenantRuntimeModeFullAccess:
+		return true
+	case T3TenantRuntimeModeInherit:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TargetAccessMode.
 const (
 	TargetAccessModeAgent TargetAccessMode = "agent"
@@ -10832,6 +10943,24 @@ func (e TenantSecurityPolicySkillScanHighAction) Valid() bool {
 	case TenantSecurityPolicySkillScanHighActionBlock:
 		return true
 	case TenantSecurityPolicySkillScanHighActionWarn:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TenantT3PolicyPreviewScope.
+const (
+	TenantT3PolicyPreviewScopeInstance TenantT3PolicyPreviewScope = "instance"
+	TenantT3PolicyPreviewScopeTemplate TenantT3PolicyPreviewScope = "template"
+)
+
+// Valid indicates whether the value is a known member of the TenantT3PolicyPreviewScope enum.
+func (e TenantT3PolicyPreviewScope) Valid() bool {
+	switch e {
+	case TenantT3PolicyPreviewScopeInstance:
+		return true
+	case TenantT3PolicyPreviewScopeTemplate:
 		return true
 	default:
 		return false
@@ -14492,13 +14621,16 @@ type CreateRuntimeCliOverrideRequestDriver string
 
 // CreateRuntimeRequest defines model for CreateRuntimeRequest.
 type CreateRuntimeRequest struct {
-	AgentConstraints    *map[string]string `json:"agent_constraints,omitempty"`
-	Features            *[]RuntimeFeature  `json:"features,omitempty"`
-	Image               string             `json:"image"`
-	MinClientVersion    *string            `json:"min_client_version,omitempty"`
-	RuntimeAgentVersion *string            `json:"runtime_agent_version,omitempty"`
-	T3Version           string             `json:"t3_version"`
-	Version             string             `json:"version"`
+	AgentConstraints       *map[string]string `json:"agent_constraints,omitempty"`
+	ControlledAccessV2     *bool              `json:"controlled_access_v2,omitempty"`
+	Features               *[]RuntimeFeature  `json:"features,omitempty"`
+	Image                  string             `json:"image"`
+	MinClientVersion       *string            `json:"min_client_version,omitempty"`
+	RuntimeAgentVersion    *string            `json:"runtime_agent_version,omitempty"`
+	SettingsDefaultsDigest *string            `json:"settings_defaults_digest,omitempty"`
+	T3V2Migrations         *[]int             `json:"t3_v2_migrations,omitempty"`
+	T3Version              string             `json:"t3_version"`
+	Version                string             `json:"version"`
 }
 
 // CreateRuntimeRolloutRequest defines model for CreateRuntimeRolloutRequest.
@@ -16102,6 +16234,9 @@ type Instance struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
 
+	// AppliedManagedPolicyDigest 实例当前运行代次已确认加载的 T3 ManagedPolicy SHA-256 摘要
+	AppliedManagedPolicyDigest *string `json:"applied_managed_policy_digest,omitempty"`
+
 	// ArchiveExpiresAt 处于 `archived` 时，保留期截止的时间；之后实例与回收快照被清除
 	ArchiveExpiresAt *time.Time `json:"archive_expires_at,omitempty"`
 
@@ -16119,8 +16254,11 @@ type Instance struct {
 	CustomImageId *string `json:"custom_image_id,omitempty"`
 
 	// DeleteAfter 处于 `delete_pending` 时，宽限期到期的时间
-	DeleteAfter  *time.Time           `json:"delete_after,omitempty"`
-	DesiredState InstanceDesiredState `json:"desired_state"`
+	DeleteAfter *time.Time `json:"delete_after,omitempty"`
+
+	// DesiredManagedPolicyDigest 控制面期望实例加载的规范化 T3 ManagedPolicy SHA-256 摘要
+	DesiredManagedPolicyDigest *string              `json:"desired_managed_policy_digest,omitempty"`
+	DesiredState               InstanceDesiredState `json:"desired_state"`
 
 	// EgressWarning 最近一次出站策略警告（D-084，确认事项 117；与 `image_warning` 相同，除了经事件流 `instance.warning` 推送也保存在实例上，离线的
 	// 客户端与不能读审计的角色也能看到原因）。只出现在 `egress=platform` 的沙箱目标上：`egress_policy_fallback`（收紧后的策略
@@ -16188,7 +16326,10 @@ type Instance struct {
 	// `platform_session_limit`。重启期间实例为 `restarting`，数据保留（E2B 为暂停 + 恢复，Vercel 为停止快照 + 冷启动，
 	// 运行中的进程会重启）。与 `session_deadline` 同时给出；最迟的强制重启时间见 `forced_restart_at`。
 	PlannedRestartAt *time.Time `json:"planned_restart_at,omitempty"`
-	ProjectId        string     `json:"project_id"`
+
+	// PolicyRestartRequiredAt 运行中实例存在需要重启才能生效的 T3 ManagedPolicy 变更时的标记时间（重启并由新运行代次确认加载后清除）
+	PolicyRestartRequiredAt *time.Time `json:"policy_restart_required_at,omitempty"`
+	ProjectId               string     `json:"project_id"`
 
 	// RebuildWarning 最近一次重建数据保护的结果（D-079，t3code#57；与 `image_warning`、`egress_warning` 相同，除了经事件流 `instance.warning`
 	// 推送也保存在实例上，离线的客户端也能看到）。重建被拒绝、没有删除任何数据时写入（操作与实例原因为 `DATA_NOT_PROTECTED` 或
@@ -20703,6 +20844,28 @@ type PlatformProviderPolicy struct {
 	AllowedPersonalLoginDrivers []ProviderDriverKind `json:"allowed_personal_login_drivers"`
 }
 
+// PlatformT3Policy defines model for PlatformT3Policy.
+type PlatformT3Policy struct {
+	AllowLinkedEnvironments     bool             `json:"allow_linked_environments"`
+	AllowPreviewTunnel          bool             `json:"allow_preview_tunnel"`
+	AllowWebhookTasks           bool             `json:"allow_webhook_tasks"`
+	AllowWorktreeLayoutCommands bool             `json:"allow_worktree_layout_commands"`
+	AllowedClients              []T3PolicyClient `json:"allowed_clients"`
+
+	// AllowedSettingKeys 允许管理员在 `managed_settings` 中配置的 T3 `ServerSettings` 安全白名单键列表
+	AllowedSettingKeys *[]string                       `json:"allowed_setting_keys,omitempty"`
+	ManagedSettings    map[string]T3ManagedSettingRule `json:"managed_settings"`
+
+	// MaxRuntimeModeCeiling T3 Code 线程运行权限等级（从最严格到最宽松）
+	MaxRuntimeModeCeiling T3RuntimeMode `json:"max_runtime_mode_ceiling"`
+
+	// Organization T3 `ManagedPolicy.organization` 平台默认组织展示名
+	Organization string `json:"organization"`
+
+	// SupportUrl T3 `ManagedPolicy.supportUrl` 平台默认支持链接（空字符串表示未配置）
+	SupportUrl string `json:"support_url"`
+}
+
 // PlatformTenantUsageSummary defines model for PlatformTenantUsageSummary.
 type PlatformTenantUsageSummary struct {
 	CreatedAt          time.Time                        `json:"created_at"`
@@ -20834,6 +20997,15 @@ type PoolGrantList struct {
 type PreviewDeleteInstancesRequest struct {
 	Force       *bool    `json:"force,omitempty"`
 	InstanceIds []string `json:"instance_ids"`
+}
+
+// PreviewTenantT3PolicyRequest defines model for PreviewTenantT3PolicyRequest.
+type PreviewTenantT3PolicyRequest struct {
+	// DraftPolicy 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换租户层受管设置映射（平台已 `locked` 的键不可放宽）。
+	DraftPolicy *UpdateTenantT3PolicyRequest `json:"draft_policy,omitempty"`
+
+	// InstanceId 可选：指定本租户实例 ID 以合成含实例 Provider/MCP 约束的完整 `policy.json` 并对比已应用摘要
+	InstanceId *string `json:"instance_id,omitempty"`
 }
 
 // ProbeSkillCandidate defines model for ProbeSkillCandidate.
@@ -21512,6 +21684,12 @@ type RoleMapping struct {
 // RoleMappingRole defines model for RoleMapping.Role.
 type RoleMappingRole string
 
+// RollbackRuntimeRolloutRequest defines model for RollbackRuntimeRolloutRequest.
+type RollbackRuntimeRolloutRequest struct {
+	// Reason 回滚原因，记入审计与发布计划 `pause_reason`
+	Reason *string `json:"reason,omitempty"`
+}
+
 // RotateModelVirtualKeyRequest defines model for RotateModelVirtualKeyRequest.
 type RotateModelVirtualKeyRequest struct {
 	TtlDays *int `json:"ttl_days,omitempty"`
@@ -21559,12 +21737,16 @@ type RuntimeFeature string
 // RuntimeManifest Runtime 镜像自描述清单（`/opt/opengent/runtime.json`，schema=1，D-131）
 type RuntimeManifest struct {
 	// CliOrder 可选：模块化 full 镜像尾部 COPY --link CLI 层顺序，用于 D-143 离线登记后支持变体合成
-	CliOrder         *[]string             `json:"cli_order,omitempty"`
-	Clis             *map[string]string    `json:"clis,omitempty"`
-	Features         []RuntimeFeature      `json:"features"`
-	MinClientVersion *string               `json:"min_client_version,omitempty"`
-	Schema           RuntimeManifestSchema `json:"schema"`
-	T3Version        string                `json:"t3_version"`
+	CliOrder               *[]string             `json:"cli_order,omitempty"`
+	Clis                   *map[string]string    `json:"clis,omitempty"`
+	ControlledAccessV2     *bool                 `json:"controlled_access_v2,omitempty"`
+	Features               []RuntimeFeature      `json:"features"`
+	MinClientVersion       *string               `json:"min_client_version,omitempty"`
+	RuntimeAgentVersion    *string               `json:"runtime_agent_version,omitempty"`
+	Schema                 RuntimeManifestSchema `json:"schema"`
+	SettingsDefaultsDigest *string               `json:"settings_defaults_digest,omitempty"`
+	T3V2Migrations         *[]int                `json:"t3_v2_migrations,omitempty"`
+	T3Version              string                `json:"t3_version"`
 
 	// Variant 可选：Runtime 变体标识（如 full / base / codex）
 	Variant *string `json:"variant,omitempty"`
@@ -21601,11 +21783,20 @@ type RuntimeRollout struct {
 	Id                      string                 `json:"id"`
 	PauseReason             string                 `json:"pause_reason"`
 	Progress                RuntimeRolloutProgress `json:"progress"`
-	RuntimeVersionId        string                 `json:"runtime_version_id"`
-	Status                  RuntimeRolloutStatus   `json:"status"`
-	Strategy                RuntimeRolloutStrategy `json:"strategy"`
-	UpdatedAt               time.Time              `json:"updated_at"`
+
+	// RollbackStatus 回滚进度状态（为保持既有 SDK 枚举前向兼容，主 `status` 维持四值不变，回滚态独立表示）；未发起回滚时省略
+	RollbackStatus   *RuntimeRolloutRollbackStatus  `json:"rollback_status,omitempty"`
+	RollbackSummary  *RuntimeRolloutRollbackSummary `json:"rollback_summary,omitempty"`
+	RolledBackAt     *time.Time                     `json:"rolled_back_at,omitempty"`
+	RolledBackBy     *string                        `json:"rolled_back_by,omitempty"`
+	RuntimeVersionId string                         `json:"runtime_version_id"`
+	Status           RuntimeRolloutStatus           `json:"status"`
+	Strategy         RuntimeRolloutStrategy         `json:"strategy"`
+	UpdatedAt        time.Time                      `json:"updated_at"`
 }
+
+// RuntimeRolloutRollbackStatus 回滚进度状态（为保持既有 SDK 枚举前向兼容，主 `status` 维持四值不变，回滚态独立表示）；未发起回滚时省略
+type RuntimeRolloutRollbackStatus string
 
 // RuntimeRolloutStatus defines model for RuntimeRollout.Status.
 type RuntimeRolloutStatus string
@@ -21631,6 +21822,26 @@ type RuntimeRolloutProgress struct {
 
 	// WaitingImage 使用自定义镜像、等待镜像在目标版本上构建完成的实例数（不计入失败率，构建成功后继续）
 	WaitingImage *int64 `json:"waiting_image,omitempty"`
+}
+
+// RuntimeRolloutRollbackSummary defines model for RuntimeRolloutRollbackSummary.
+type RuntimeRolloutRollbackSummary struct {
+	Failed      int64 `json:"failed"`
+	Pending     int64 `json:"pending"`
+	RolledBack  int64 `json:"rolled_back"`
+	RollingBack int64 `json:"rolling_back"`
+
+	// SkippedIncompatible 因实例已执行原回退版本未知的 T3 V2 SQLite 迁移而被安全跳过的实例数
+	SkippedIncompatible int64 `json:"skipped_incompatible"`
+
+	// SkippedNotApplied 尚未切到本灰度目标版本（无需回滚版本、仅清理本灰度待升级标记）的实例数
+	SkippedNotApplied int64 `json:"skipped_not_applied"`
+
+	// SkippedOverridden 因实例已被外部手动选版或自定义镜像新构建覆盖而跳过的实例数
+	SkippedOverridden int64 `json:"skipped_overridden"`
+
+	// WaitingActiveOp 正在等待当前在途生命周期操作结束后再裁决回滚的实例数
+	WaitingActiveOp int64 `json:"waiting_active_op"`
 }
 
 // RuntimeVerification defines model for RuntimeVerification.
@@ -21713,9 +21924,12 @@ type RuntimeVersion struct {
 	// AgentConstraints 各 Agent 的兼容版本范围，键为 Agent key
 	AgentConstraints map[string]string `json:"agent_constraints"`
 	BlockedReason    string            `json:"blocked_reason"`
-	CreatedAt        time.Time         `json:"created_at"`
-	Features         []RuntimeFeature  `json:"features"`
-	Id               string            `json:"id"`
+
+	// ControlledAccessV2 镜像内置 T3 Server 是否支持受控访问可信授权头与原子 `revoke_grant`/`abort_pairing` 薄插槽
+	ControlledAccessV2 *bool            `json:"controlled_access_v2,omitempty"`
+	CreatedAt          time.Time        `json:"created_at"`
+	Features           []RuntimeFeature `json:"features"`
+	Id                 string           `json:"id"`
 
 	// Image 固定 digest 的镜像引用
 	Image string `json:"image"`
@@ -21729,9 +21943,15 @@ type RuntimeVersion struct {
 	ManifestSource      *RuntimeVersionManifestSource `json:"manifest_source,omitempty"`
 	MinClientVersion    string                        `json:"min_client_version"`
 	RuntimeAgentVersion string                        `json:"runtime_agent_version"`
-	Status              RuntimeVersionStatus          `json:"status"`
-	T3Version           string                        `json:"t3_version"`
-	Version             string                        `json:"version"`
+
+	// SettingsDefaultsDigest 镜像内置 T3 `ServerSettings` 默认结构摘要
+	SettingsDefaultsDigest *string              `json:"settings_defaults_digest,omitempty"`
+	Status                 RuntimeVersionStatus `json:"status"`
+
+	// T3V2Migrations 镜像内置 T3 Server 已包含的 V2 SQLite 迁移序号集合（用于回滚/降级前 1:1 校验 `checkMigrationHistory`）
+	T3V2Migrations *[]int `json:"t3_v2_migrations,omitempty"`
+	T3Version      string `json:"t3_version"`
+	Version        string `json:"version"`
 }
 
 // RuntimeVersionManifestSource Runtime 元数据来源（D-131）
@@ -21875,6 +22095,18 @@ type SandboxCapabilities struct {
 	// Egress 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
 	Egress SandboxCapabilitiesEgress `json:"egress"`
 
+	// EgressProfiles 是否支持按配置档下发沙箱平台原生出站策略
+	EgressProfiles *bool `json:"egress_profiles,omitempty"`
+
+	// Ephemeral 是否支持存储缺席实证的非持久（ephemeral）实例
+	Ephemeral *bool `json:"ephemeral,omitempty"`
+
+	// Exec 是否支持经平台受控通道执行实例内诊断与维护动作
+	Exec *bool `json:"exec,omitempty"`
+
+	// Fork 是否支持实例卷或快照分叉（fork）
+	Fork *bool `json:"fork,omitempty"`
+
 	// Hibernate 休眠是平台暂停（保留进程与内存）还是停止（唤醒为冷启动）
 	Hibernate SandboxCapabilitiesHibernate `json:"hibernate"`
 
@@ -21887,8 +22119,14 @@ type SandboxCapabilities struct {
 	// Persistence 停止后数据保存在哪里：持久卷、平台暂停、平台快照
 	Persistence SandboxCapabilitiesPersistence `json:"persistence"`
 
+	// PortPreview 是否支持经 Gateway 端口预览代理实例回环端口
+	PortPreview *bool `json:"port_preview,omitempty"`
+
 	// UserIsolation 能否以 root 启动 og-init 并切换到 og-runtime / agent；为 false 时不能注入租户 / 项目级密钥
 	UserIsolation bool `json:"user_isolation"`
+
+	// WarmPool 是否支持预热沙箱模板或热池
+	WarmPool *bool `json:"warm_pool,omitempty"`
 }
 
 // SandboxCapabilitiesEgress 出站方式（沙箱目标为目标的 `egress_mode`：`tunnel` 经实例主动隧道交给 Gateway，`platform` 由沙箱平台的原生策略执行；驱动的默认能力为 `tunnel`）
@@ -21937,7 +22175,10 @@ type SandboxDriver struct {
 	// Capabilities 沙箱目标（或驱动）的能力声明（M7-1，`arch-provider.md`"能力声明"）：驱动默认值按目标配置覆盖托管方式。
 	// `hibernate=stop` 的目标休眠即停止：唤醒为冷启动，正在运行的进程会重启（界面须标注）。
 	Capabilities SandboxCapabilities `json:"capabilities"`
-	Driver       SandboxDriverDriver `json:"driver"`
+
+	// DisplayName 驱动展示名称（如 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Daytona、Vercel）
+	DisplayName *string             `json:"display_name,omitempty"`
+	Driver      SandboxDriverDriver `json:"driver"`
 
 	// EgressModes 驱动支持的出站方式（M7-6）
 	EgressModes []SandboxEgressMode `json:"egress_modes"`
@@ -22893,6 +23134,27 @@ type SystemStatusItem struct {
 // 平台区 `GET /platform/overview` 返回底层组件明细 `database`、`queue`、`tunnel`、`model_gateway`、`object_store`、`registry`、`image_build` 与 `pool_targets`。
 type SystemStatusItemKey string
 
+// T3ManagedSettingRule defines model for T3ManagedSettingRule.
+type T3ManagedSettingRule struct {
+	// Locked 为 `true` 时锁定该设置，禁止成员与 Agent 修改；为 `false` 时仅提供默认初值
+	Locked bool `json:"locked"`
+
+	// Value T3 `ServerSettings` 对应白名单点路径的 JSON 值
+	Value interface{} `json:"value,omitempty"`
+}
+
+// T3PolicyClient T3 Server 允许接入的客户端形态
+type T3PolicyClient string
+
+// T3PolicyToggle 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+type T3PolicyToggle string
+
+// T3RuntimeMode T3 Code 线程运行权限等级（从最严格到最宽松）
+type T3RuntimeMode string
+
+// T3TenantRuntimeMode 租户级 T3 最高运行权限配置；`inherit` 表示跟随平台级 `max_runtime_mode_ceiling`
+type T3TenantRuntimeMode string
+
 // Target defines model for Target.
 type Target struct {
 	// AccessMode `agent`：在机器 / 集群上运行的 Node Agent 或 Operator 经出站隧道接入（注册令牌）；`api`：K8s API 直连（模式 B），平台以受限 ServiceAccount 管理集群
@@ -23650,6 +23912,77 @@ type TenantStatusChange struct {
 	Reason *string `json:"reason,omitempty"`
 }
 
+// TenantT3Policy defines model for TenantT3Policy.
+type TenantT3Policy struct {
+	// AllowLinkedEnvironments 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowLinkedEnvironments T3PolicyToggle `json:"allow_linked_environments"`
+
+	// AllowPreviewTunnel 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowPreviewTunnel T3PolicyToggle `json:"allow_preview_tunnel"`
+
+	// AllowWebhookTasks 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowWebhookTasks T3PolicyToggle `json:"allow_webhook_tasks"`
+
+	// AllowWorktreeLayoutCommands 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowWorktreeLayoutCommands T3PolicyToggle `json:"allow_worktree_layout_commands"`
+
+	// AllowedClients 租户允许的客户端类型；为空数组时继承平台 `allowed_clients`
+	AllowedClients              []T3PolicyClient  `json:"allowed_clients"`
+	AllowedSettingKeys          *[]string         `json:"allowed_setting_keys,omitempty"`
+	EffectiveClients            *[]T3PolicyClient `json:"effective_clients,omitempty"`
+	EffectiveLinkedEnvironments *bool             `json:"effective_linked_environments,omitempty"`
+
+	// EffectiveMaxRuntimeMode T3 Code 线程运行权限等级（从最严格到最宽松）
+	EffectiveMaxRuntimeMode         T3RuntimeMode                   `json:"effective_max_runtime_mode"`
+	EffectiveOrganization           *string                         `json:"effective_organization,omitempty"`
+	EffectivePreviewTunnel          *bool                           `json:"effective_preview_tunnel,omitempty"`
+	EffectiveSupportUrl             *string                         `json:"effective_support_url,omitempty"`
+	EffectiveWebhookTasks           *bool                           `json:"effective_webhook_tasks,omitempty"`
+	EffectiveWorktreeLayoutCommands *bool                           `json:"effective_worktree_layout_commands,omitempty"`
+	ManagedSettings                 map[string]T3ManagedSettingRule `json:"managed_settings"`
+
+	// MaxRuntimeMode 租户级 T3 最高运行权限配置；`inherit` 表示跟随平台级 `max_runtime_mode_ceiling`
+	MaxRuntimeMode T3TenantRuntimeMode `json:"max_runtime_mode"`
+
+	// Organization 租户自定义组织名；为空字符串时继承平台 `organization`
+	Organization                        string            `json:"organization"`
+	PlatformAllowLinkedEnvironments     *bool             `json:"platform_allow_linked_environments,omitempty"`
+	PlatformAllowPreviewTunnel          *bool             `json:"platform_allow_preview_tunnel,omitempty"`
+	PlatformAllowWebhookTasks           *bool             `json:"platform_allow_webhook_tasks,omitempty"`
+	PlatformAllowWorktreeLayoutCommands *bool             `json:"platform_allow_worktree_layout_commands,omitempty"`
+	PlatformAllowedClients              *[]T3PolicyClient `json:"platform_allowed_clients,omitempty"`
+
+	// PlatformMaxRuntimeModeCeiling T3 Code 线程运行权限等级（从最严格到最宽松）
+	PlatformMaxRuntimeModeCeiling T3RuntimeMode `json:"platform_max_runtime_mode_ceiling"`
+
+	// SupportUrl 租户自定义支持链接；为空字符串时继承平台 `support_url`
+	SupportUrl string `json:"support_url"`
+}
+
+// TenantT3PolicyPreview defines model for TenantT3PolicyPreview.
+type TenantT3PolicyPreview struct {
+	// AppliedDigest 实例当前运行代次已确认加载的策略摘要（仅 `scope=instance` 返回）
+	AppliedDigest *string `json:"applied_digest,omitempty"`
+
+	// DesiredDigest 实例当前持久化的期望策略摘要（仅 `scope=instance` 返回）
+	DesiredDigest *string `json:"desired_digest,omitempty"`
+
+	// EffectiveDigest 合成策略规范化 JSON 的 SHA-256 十六进制摘要
+	EffectiveDigest string   `json:"effective_digest"`
+	InstanceId      *string  `json:"instance_id,omitempty"`
+	LockedSettings  []string `json:"locked_settings"`
+
+	// PolicyJson 合成后的原生 T3 `/etc/t3code/policy.json` 文档
+	PolicyJson map[string]interface{} `json:"policy_json"`
+
+	// RestartRequired 实例是否需要重启以应用新策略（模板级预览恒为 `false`）
+	RestartRequired bool                       `json:"restart_required"`
+	Scope           TenantT3PolicyPreviewScope `json:"scope"`
+}
+
+// TenantT3PolicyPreviewScope defines model for TenantT3PolicyPreview.Scope.
+type TenantT3PolicyPreviewScope string
+
 // TenantUpdate defines model for TenantUpdate.
 type TenantUpdate struct {
 	// DefaultCustomImageId 租户默认镜像：已发布、未弃用的租户公用镜像（租户管理员）。省略时不修改，null 清除。项目自用镜像、未发布或已弃用的
@@ -24161,6 +24494,21 @@ type UpdatePlatformProviderPolicyRequest struct {
 	AllowedPersonalLoginDrivers *[]ProviderDriverKind `json:"allowed_personal_login_drivers,omitempty"`
 }
 
+// UpdatePlatformT3PolicyRequest 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换平台层受管设置映射。
+type UpdatePlatformT3PolicyRequest struct {
+	AllowLinkedEnvironments     *bool                            `json:"allow_linked_environments,omitempty"`
+	AllowPreviewTunnel          *bool                            `json:"allow_preview_tunnel,omitempty"`
+	AllowWebhookTasks           *bool                            `json:"allow_webhook_tasks,omitempty"`
+	AllowWorktreeLayoutCommands *bool                            `json:"allow_worktree_layout_commands,omitempty"`
+	AllowedClients              *[]T3PolicyClient                `json:"allowed_clients,omitempty"`
+	ManagedSettings             *map[string]T3ManagedSettingRule `json:"managed_settings,omitempty"`
+
+	// MaxRuntimeModeCeiling T3 Code 线程运行权限等级（从最严格到最宽松）
+	MaxRuntimeModeCeiling *T3RuntimeMode `json:"max_runtime_mode_ceiling,omitempty"`
+	Organization          *string        `json:"organization,omitempty"`
+	SupportUrl            *string        `json:"support_url,omitempty"`
+}
+
 // UpdateProjectLlmBudgetRequest 更新项目级 LLM 预算。网关按约 15 秒副本缓存从用量账本刷新并叠加本地增量，多副本并发下为软实时护栏；有效非零金额须 ≥ 0.0001 USD。
 type UpdateProjectLlmBudgetRequest struct {
 	// BudgetTokensDaily 设为 0 或省略清除每日 Token 预算限制
@@ -24416,6 +24764,28 @@ type UpdateTenantProviderRequest struct {
 
 // UpdateTenantProviderRequestRouteProtocolOverride 覆盖此 Provider 使用的模型网关协议；空字符串恢复默认策略
 type UpdateTenantProviderRequestRouteProtocolOverride string
+
+// UpdateTenantT3PolicyRequest 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换租户层受管设置映射（平台已 `locked` 的键不可放宽）。
+type UpdateTenantT3PolicyRequest struct {
+	// AllowLinkedEnvironments 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowLinkedEnvironments *T3PolicyToggle `json:"allow_linked_environments,omitempty"`
+
+	// AllowPreviewTunnel 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowPreviewTunnel *T3PolicyToggle `json:"allow_preview_tunnel,omitempty"`
+
+	// AllowWebhookTasks 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowWebhookTasks *T3PolicyToggle `json:"allow_webhook_tasks,omitempty"`
+
+	// AllowWorktreeLayoutCommands 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+	AllowWorktreeLayoutCommands *T3PolicyToggle                  `json:"allow_worktree_layout_commands,omitempty"`
+	AllowedClients              *[]T3PolicyClient                `json:"allowed_clients,omitempty"`
+	ManagedSettings             *map[string]T3ManagedSettingRule `json:"managed_settings,omitempty"`
+
+	// MaxRuntimeMode 租户级 T3 最高运行权限配置；`inherit` 表示跟随平台级 `max_runtime_mode_ceiling`
+	MaxRuntimeMode *T3TenantRuntimeMode `json:"max_runtime_mode,omitempty"`
+	Organization   *string              `json:"organization,omitempty"`
+	SupportUrl     *string              `json:"support_url,omitempty"`
+}
 
 // UpgradeInstanceAgentVersionsRequest defines model for UpgradeInstanceAgentVersionsRequest.
 type UpgradeInstanceAgentVersionsRequest struct {
@@ -27395,6 +27765,12 @@ type UpdateSecretEnvSettingsParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdatePlatformT3PolicyParams defines parameters for UpdatePlatformT3Policy.
+type UpdatePlatformT3PolicyParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // ListPlatformUsersParams defines parameters for ListPlatformUsers.
 type ListPlatformUsersParams struct {
 	// Q 搜索词（不区分大小写的包含匹配）
@@ -27681,6 +28057,12 @@ type PromoteRuntimeRolloutParams struct {
 
 // ResumeRuntimeRolloutParams defines parameters for ResumeRuntimeRollout.
 type ResumeRuntimeRolloutParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// RollbackRuntimeRolloutParams defines parameters for RollbackRuntimeRollout.
+type RollbackRuntimeRolloutParams struct {
 	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
@@ -28016,6 +28398,30 @@ type UpdateSubagentParams struct {
 
 // GetSystemStatusParams defines parameters for GetSystemStatus.
 type GetSystemStatusParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// GetTenantT3PolicyParams defines parameters for GetTenantT3Policy.
+type GetTenantT3PolicyParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// UpdateTenantT3PolicyParams defines parameters for UpdateTenantT3Policy.
+type UpdateTenantT3PolicyParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// PreviewTenantT3PolicyParams defines parameters for PreviewTenantT3Policy.
+type PreviewTenantT3PolicyParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
@@ -29119,7 +29525,12 @@ type UpdateSandboxDriverSettingsJSONRequestBody = SandboxDriverSettings
 type UpdateSandboxInstanceSettingsJSONRequestBody = SandboxInstanceSettingsUpdate
 
 // UpdateSecretEnvSettingsJSONRequestBody defines body for UpdateSecretEnvSettings for application/json ContentType.
+//
+// Deprecated: this type has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 type UpdateSecretEnvSettingsJSONRequestBody = SecretEnvSettingsUpdate
+
+// UpdatePlatformT3PolicyJSONRequestBody defines body for UpdatePlatformT3Policy for application/json ContentType.
+type UpdatePlatformT3PolicyJSONRequestBody = UpdatePlatformT3PolicyRequest
 
 // CreatePoolGrantJSONRequestBody defines body for CreatePoolGrant for application/json ContentType.
 type CreatePoolGrantJSONRequestBody = CreatePoolGrantRequest
@@ -29159,6 +29570,9 @@ type CreateRuntimeRolloutJSONRequestBody = CreateRuntimeRolloutRequest
 
 // PromoteRuntimeRolloutJSONRequestBody defines body for PromoteRuntimeRollout for application/json ContentType.
 type PromoteRuntimeRolloutJSONRequestBody = PromoteRuntimeRolloutRequest
+
+// RollbackRuntimeRolloutJSONRequestBody defines body for RollbackRuntimeRollout for application/json ContentType.
+type RollbackRuntimeRolloutJSONRequestBody = RollbackRuntimeRolloutRequest
 
 // CreateRuntimeJSONRequestBody defines body for CreateRuntime for application/json ContentType.
 type CreateRuntimeJSONRequestBody = CreateRuntimeRequest
@@ -29219,6 +29633,12 @@ type CreateSubagentJSONRequestBody = CreateSubagentRequest
 
 // UpdateSubagentJSONRequestBody defines body for UpdateSubagent for application/json ContentType.
 type UpdateSubagentJSONRequestBody = UpdateSubagentRequest
+
+// UpdateTenantT3PolicyJSONRequestBody defines body for UpdateTenantT3Policy for application/json ContentType.
+type UpdateTenantT3PolicyJSONRequestBody = UpdateTenantT3PolicyRequest
+
+// PreviewTenantT3PolicyJSONRequestBody defines body for PreviewTenantT3Policy for application/json ContentType.
+type PreviewTenantT3PolicyJSONRequestBody = PreviewTenantT3PolicyRequest
 
 // CreateTargetJSONRequestBody defines body for CreateTarget for application/json ContentType.
 type CreateTargetJSONRequestBody = CreateTargetRequest
@@ -30343,10 +30763,20 @@ type ServerInterface interface {
 	UpdateSandboxInstanceSettings(c *gin.Context, params UpdateSandboxInstanceSettingsParams)
 	// GetSecretEnvSettings 密钥环境变量设置
 	// (GET /platform/secret-env-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetSecretEnvSettings(c *gin.Context)
 	// UpdateSecretEnvSettings 修改密钥环境变量设置
 	// (PUT /platform/secret-env-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateSecretEnvSettings(c *gin.Context, params UpdateSecretEnvSettingsParams)
+	// GetPlatformT3Policy 平台级 T3 Code 受管策略基线
+	// (GET /platform/t3-policy)
+	GetPlatformT3Policy(c *gin.Context)
+	// UpdatePlatformT3Policy 修改平台级 T3 Code 受管策略基线
+	// (PUT /platform/t3-policy)
+	UpdatePlatformT3Policy(c *gin.Context, params UpdatePlatformT3PolicyParams)
 	// ListPlatformUsers 全部用户
 	// (GET /platform/users)
 	ListPlatformUsers(c *gin.Context, params ListPlatformUsersParams)
@@ -30452,6 +30882,9 @@ type ServerInterface interface {
 	// ResumeRuntimeRollout 恢复 Runtime 发布计划
 	// (POST /runtime-rollouts/{rollout}/_actions/resume)
 	ResumeRuntimeRollout(c *gin.Context, rollout string, params ResumeRuntimeRolloutParams)
+	// RollbackRuntimeRollout 回滚 Runtime 发布计划
+	// (POST /runtime-rollouts/{rollout}/_actions/rollback)
+	RollbackRuntimeRollout(c *gin.Context, rollout string, params RollbackRuntimeRolloutParams)
 	// ListRuntimes Runtime 版本列表
 	// (GET /runtimes)
 	ListRuntimes(c *gin.Context)
@@ -30581,6 +31014,15 @@ type ServerInterface interface {
 	// GetSystemStatus 租户概览的系统状态
 	// (GET /system-status)
 	GetSystemStatus(c *gin.Context, params GetSystemStatusParams)
+	// GetTenantT3Policy 租户 T3 Code 受管策略
+	// (GET /t3-policy)
+	GetTenantT3Policy(c *gin.Context, params GetTenantT3PolicyParams)
+	// UpdateTenantT3Policy 修改租户 T3 Code 受管策略
+	// (PATCH /t3-policy)
+	UpdateTenantT3Policy(c *gin.Context, params UpdateTenantT3PolicyParams)
+	// PreviewTenantT3Policy 预览合成的 T3 Code policy.json
+	// (POST /t3-policy/_actions/preview)
+	PreviewTenantT3Policy(c *gin.Context, params PreviewTenantT3PolicyParams)
 	// ListTargets 机器列表
 	// (GET /targets)
 	ListTargets(c *gin.Context, params ListTargetsParams)
@@ -50513,6 +50955,59 @@ func (siw *ServerInterfaceWrapper) UpdateSecretEnvSettings(c *gin.Context) {
 	siw.Handler.UpdateSecretEnvSettings(c, params)
 }
 
+// GetPlatformT3Policy operation middleware
+func (siw *ServerInterfaceWrapper) GetPlatformT3Policy(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetPlatformT3Policy(c)
+}
+
+// UpdatePlatformT3Policy operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePlatformT3Policy(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdatePlatformT3PolicyParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdatePlatformT3Policy(c, params)
+}
+
 // ListPlatformUsers operation middleware
 func (siw *ServerInterfaceWrapper) ListPlatformUsers(c *gin.Context) {
 
@@ -52529,6 +53024,55 @@ func (siw *ServerInterfaceWrapper) ResumeRuntimeRollout(c *gin.Context) {
 	}
 
 	siw.Handler.ResumeRuntimeRollout(c, rollout, params)
+}
+
+// RollbackRuntimeRollout operation middleware
+func (siw *ServerInterfaceWrapper) RollbackRuntimeRollout(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "rollout" -------------
+	var rollout string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "rollout", c.Param("rollout"), &rollout, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter rollout: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RollbackRuntimeRolloutParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.RollbackRuntimeRollout(c, rollout, params)
 }
 
 // ListRuntimes operation middleware
@@ -54857,6 +55401,173 @@ func (siw *ServerInterfaceWrapper) GetSystemStatus(c *gin.Context) {
 	}
 
 	siw.Handler.GetSystemStatus(c, params)
+}
+
+// GetTenantT3Policy operation middleware
+func (siw *ServerInterfaceWrapper) GetTenantT3Policy(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetTenantT3PolicyParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetTenantT3Policy(c, params)
+}
+
+// UpdateTenantT3Policy operation middleware
+func (siw *ServerInterfaceWrapper) UpdateTenantT3Policy(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateTenantT3PolicyParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateTenantT3Policy(c, params)
+}
+
+// PreviewTenantT3Policy operation middleware
+func (siw *ServerInterfaceWrapper) PreviewTenantT3Policy(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PreviewTenantT3PolicyParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.PreviewTenantT3Policy(c, params)
 }
 
 // ListTargets operation middleware
@@ -59689,6 +60400,9 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/tenant-agents/:agent/_actions/upgrade-instances", wrapper.UpgradeTenantAgentInstances)
 	router.GET(options.BaseURL+"/agent-package-policy", wrapper.GetTenantAgentPackagePolicy)
 	router.PATCH(options.BaseURL+"/agent-package-policy", wrapper.UpdateTenantAgentPackagePolicy)
+	router.GET(options.BaseURL+"/t3-policy", wrapper.GetTenantT3Policy)
+	router.PATCH(options.BaseURL+"/t3-policy", wrapper.UpdateTenantT3Policy)
+	router.POST(options.BaseURL+"/t3-policy/_actions/preview", wrapper.PreviewTenantT3Policy)
 	router.GET(options.BaseURL+"/pool-grants", wrapper.ListPoolGrants)
 	router.POST(options.BaseURL+"/pool-grants", wrapper.CreatePoolGrant)
 	router.DELETE(options.BaseURL+"/pool-grants/:pool_grant", wrapper.DeletePoolGrant)
@@ -59699,6 +60413,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/runtime-rollouts/:rollout/_actions/resume", wrapper.ResumeRuntimeRollout)
 	router.POST(options.BaseURL+"/runtime-rollouts/:rollout/_actions/cancel", wrapper.CancelRuntimeRollout)
 	router.POST(options.BaseURL+"/runtime-rollouts/:rollout/_actions/promote", wrapper.PromoteRuntimeRollout)
+	router.POST(options.BaseURL+"/runtime-rollouts/:rollout/_actions/rollback", wrapper.RollbackRuntimeRollout)
 	router.GET(options.BaseURL+"/runtimes", wrapper.ListRuntimes)
 	router.POST(options.BaseURL+"/runtimes", wrapper.CreateRuntime)
 	router.POST(options.BaseURL+"/runtimes/_actions/register-from-image", wrapper.RegisterRuntimeFromImage)
@@ -59990,6 +60705,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/settings", wrapper.UpdateSystemSettings)
 	router.GET(options.BaseURL+"/platform/provider-policy", wrapper.GetPlatformProviderPolicy)
 	router.PUT(options.BaseURL+"/platform/provider-policy", wrapper.UpdatePlatformProviderPolicy)
+	router.GET(options.BaseURL+"/platform/t3-policy", wrapper.GetPlatformT3Policy)
+	router.PUT(options.BaseURL+"/platform/t3-policy", wrapper.UpdatePlatformT3Policy)
 	router.GET(options.BaseURL+"/platform/runtime-registration-settings", wrapper.GetRuntimeRegistrationSettings)
 	router.PUT(options.BaseURL+"/platform/runtime-registration-settings", wrapper.UpdateRuntimeRegistrationSettings)
 	router.GET(options.BaseURL+"/platform/cli-overrides", wrapper.ListRuntimeCliOverrides)
@@ -68112,6 +68829,50 @@ func (response UpdateSecretEnvSettings200JSONResponse) VisitUpdateSecretEnvSetti
 	return err
 }
 
+type GetPlatformT3PolicyRequestObject struct {
+}
+
+type GetPlatformT3PolicyResponseObject interface {
+	VisitGetPlatformT3PolicyResponse(w http.ResponseWriter) error
+}
+
+type GetPlatformT3Policy200JSONResponse PlatformT3Policy
+
+func (response GetPlatformT3Policy200JSONResponse) VisitGetPlatformT3PolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePlatformT3PolicyRequestObject struct {
+	Params UpdatePlatformT3PolicyParams
+	Body   *UpdatePlatformT3PolicyJSONRequestBody
+}
+
+type UpdatePlatformT3PolicyResponseObject interface {
+	VisitUpdatePlatformT3PolicyResponse(w http.ResponseWriter) error
+}
+
+type UpdatePlatformT3Policy200JSONResponse PlatformT3Policy
+
+func (response UpdatePlatformT3Policy200JSONResponse) VisitUpdatePlatformT3PolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPlatformUsersRequestObject struct {
 	Params ListPlatformUsersParams
 }
@@ -68889,6 +69650,30 @@ type ResumeRuntimeRolloutResponseObject interface {
 type ResumeRuntimeRollout200JSONResponse RuntimeRollout
 
 func (response ResumeRuntimeRollout200JSONResponse) VisitResumeRuntimeRolloutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackRuntimeRolloutRequestObject struct {
+	Rollout string `json:"rollout"`
+	Params  RollbackRuntimeRolloutParams
+	Body    *RollbackRuntimeRolloutJSONRequestBody
+}
+
+type RollbackRuntimeRolloutResponseObject interface {
+	VisitRollbackRuntimeRolloutResponse(w http.ResponseWriter) error
+}
+
+type RollbackRuntimeRollout200JSONResponse RuntimeRollout
+
+func (response RollbackRuntimeRollout200JSONResponse) VisitRollbackRuntimeRolloutResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -69868,6 +70653,74 @@ type GetSystemStatusResponseObject interface {
 type GetSystemStatus200JSONResponse SystemStatus
 
 func (response GetSystemStatus200JSONResponse) VisitGetSystemStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTenantT3PolicyRequestObject struct {
+	Params GetTenantT3PolicyParams
+}
+
+type GetTenantT3PolicyResponseObject interface {
+	VisitGetTenantT3PolicyResponse(w http.ResponseWriter) error
+}
+
+type GetTenantT3Policy200JSONResponse TenantT3Policy
+
+func (response GetTenantT3Policy200JSONResponse) VisitGetTenantT3PolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateTenantT3PolicyRequestObject struct {
+	Params UpdateTenantT3PolicyParams
+	Body   *UpdateTenantT3PolicyJSONRequestBody
+}
+
+type UpdateTenantT3PolicyResponseObject interface {
+	VisitUpdateTenantT3PolicyResponse(w http.ResponseWriter) error
+}
+
+type UpdateTenantT3Policy200JSONResponse TenantT3Policy
+
+func (response UpdateTenantT3Policy200JSONResponse) VisitUpdateTenantT3PolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewTenantT3PolicyRequestObject struct {
+	Params PreviewTenantT3PolicyParams
+	Body   *PreviewTenantT3PolicyJSONRequestBody
+}
+
+type PreviewTenantT3PolicyResponseObject interface {
+	VisitPreviewTenantT3PolicyResponse(w http.ResponseWriter) error
+}
+
+type PreviewTenantT3Policy200JSONResponse TenantT3PolicyPreview
+
+func (response PreviewTenantT3Policy200JSONResponse) VisitPreviewTenantT3PolicyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -72750,10 +73603,20 @@ type StrictServerInterface interface {
 	UpdateSandboxInstanceSettings(ctx context.Context, request UpdateSandboxInstanceSettingsRequestObject) (UpdateSandboxInstanceSettingsResponseObject, error)
 	// GetSecretEnvSettings 密钥环境变量设置
 	// (GET /platform/secret-env-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	GetSecretEnvSettings(ctx context.Context, request GetSecretEnvSettingsRequestObject) (GetSecretEnvSettingsResponseObject, error)
 	// UpdateSecretEnvSettings 修改密钥环境变量设置
 	// (PUT /platform/secret-env-settings)
+	//
+	// Deprecated: this operation has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	UpdateSecretEnvSettings(ctx context.Context, request UpdateSecretEnvSettingsRequestObject) (UpdateSecretEnvSettingsResponseObject, error)
+	// GetPlatformT3Policy 平台级 T3 Code 受管策略基线
+	// (GET /platform/t3-policy)
+	GetPlatformT3Policy(ctx context.Context, request GetPlatformT3PolicyRequestObject) (GetPlatformT3PolicyResponseObject, error)
+	// UpdatePlatformT3Policy 修改平台级 T3 Code 受管策略基线
+	// (PUT /platform/t3-policy)
+	UpdatePlatformT3Policy(ctx context.Context, request UpdatePlatformT3PolicyRequestObject) (UpdatePlatformT3PolicyResponseObject, error)
 	// ListPlatformUsers 全部用户
 	// (GET /platform/users)
 	ListPlatformUsers(ctx context.Context, request ListPlatformUsersRequestObject) (ListPlatformUsersResponseObject, error)
@@ -72859,6 +73722,9 @@ type StrictServerInterface interface {
 	// ResumeRuntimeRollout 恢复 Runtime 发布计划
 	// (POST /runtime-rollouts/{rollout}/_actions/resume)
 	ResumeRuntimeRollout(ctx context.Context, request ResumeRuntimeRolloutRequestObject) (ResumeRuntimeRolloutResponseObject, error)
+	// RollbackRuntimeRollout 回滚 Runtime 发布计划
+	// (POST /runtime-rollouts/{rollout}/_actions/rollback)
+	RollbackRuntimeRollout(ctx context.Context, request RollbackRuntimeRolloutRequestObject) (RollbackRuntimeRolloutResponseObject, error)
 	// ListRuntimes Runtime 版本列表
 	// (GET /runtimes)
 	ListRuntimes(ctx context.Context, request ListRuntimesRequestObject) (ListRuntimesResponseObject, error)
@@ -72988,6 +73854,15 @@ type StrictServerInterface interface {
 	// GetSystemStatus 租户概览的系统状态
 	// (GET /system-status)
 	GetSystemStatus(ctx context.Context, request GetSystemStatusRequestObject) (GetSystemStatusResponseObject, error)
+	// GetTenantT3Policy 租户 T3 Code 受管策略
+	// (GET /t3-policy)
+	GetTenantT3Policy(ctx context.Context, request GetTenantT3PolicyRequestObject) (GetTenantT3PolicyResponseObject, error)
+	// UpdateTenantT3Policy 修改租户 T3 Code 受管策略
+	// (PATCH /t3-policy)
+	UpdateTenantT3Policy(ctx context.Context, request UpdateTenantT3PolicyRequestObject) (UpdateTenantT3PolicyResponseObject, error)
+	// PreviewTenantT3Policy 预览合成的 T3 Code policy.json
+	// (POST /t3-policy/_actions/preview)
+	PreviewTenantT3Policy(ctx context.Context, request PreviewTenantT3PolicyRequestObject) (PreviewTenantT3PolicyResponseObject, error)
 	// ListTargets 机器列表
 	// (GET /targets)
 	ListTargets(ctx context.Context, request ListTargetsRequestObject) (ListTargetsResponseObject, error)
@@ -83382,6 +84257,63 @@ func (sh *strictHandler) UpdateSecretEnvSettings(ctx *gin.Context, params Update
 	}
 }
 
+// GetPlatformT3Policy operation middleware
+func (sh *strictHandler) GetPlatformT3Policy(ctx *gin.Context) {
+	var request GetPlatformT3PolicyRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPlatformT3Policy(ctx, request.(GetPlatformT3PolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPlatformT3Policy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetPlatformT3PolicyResponseObject); ok {
+		if err := validResponse.VisitGetPlatformT3PolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePlatformT3Policy operation middleware
+func (sh *strictHandler) UpdatePlatformT3Policy(ctx *gin.Context, params UpdatePlatformT3PolicyParams) {
+	var request UpdatePlatformT3PolicyRequestObject
+
+	request.Params = params
+
+	var body UpdatePlatformT3PolicyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdatePlatformT3Policy(ctx, request.(UpdatePlatformT3PolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePlatformT3Policy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdatePlatformT3PolicyResponseObject); ok {
+		if err := validResponse.VisitUpdatePlatformT3PolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListPlatformUsers operation middleware
 func (sh *strictHandler) ListPlatformUsers(ctx *gin.Context, params ListPlatformUsersParams) {
 	var request ListPlatformUsersRequestObject
@@ -84400,6 +85332,43 @@ func (sh *strictHandler) ResumeRuntimeRollout(ctx *gin.Context, rollout string, 
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(ResumeRuntimeRolloutResponseObject); ok {
 		if err := validResponse.VisitResumeRuntimeRolloutResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RollbackRuntimeRollout operation middleware
+func (sh *strictHandler) RollbackRuntimeRollout(ctx *gin.Context, rollout string, params RollbackRuntimeRolloutParams) {
+	var request RollbackRuntimeRolloutRequestObject
+
+	request.Rollout = rollout
+	request.Params = params
+
+	var body RollbackRuntimeRolloutJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(ctx, err)
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.RollbackRuntimeRollout(ctx, request.(RollbackRuntimeRolloutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RollbackRuntimeRollout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(RollbackRuntimeRolloutResponseObject); ok {
+		if err := validResponse.VisitRollbackRuntimeRolloutResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -85701,6 +86670,98 @@ func (sh *strictHandler) GetSystemStatus(ctx *gin.Context, params GetSystemStatu
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(GetSystemStatusResponseObject); ok {
 		if err := validResponse.VisitGetSystemStatusResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTenantT3Policy operation middleware
+func (sh *strictHandler) GetTenantT3Policy(ctx *gin.Context, params GetTenantT3PolicyParams) {
+	var request GetTenantT3PolicyRequestObject
+
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTenantT3Policy(ctx, request.(GetTenantT3PolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTenantT3Policy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetTenantT3PolicyResponseObject); ok {
+		if err := validResponse.VisitGetTenantT3PolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateTenantT3Policy operation middleware
+func (sh *strictHandler) UpdateTenantT3Policy(ctx *gin.Context, params UpdateTenantT3PolicyParams) {
+	var request UpdateTenantT3PolicyRequestObject
+
+	request.Params = params
+
+	var body UpdateTenantT3PolicyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateTenantT3Policy(ctx, request.(UpdateTenantT3PolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateTenantT3Policy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateTenantT3PolicyResponseObject); ok {
+		if err := validResponse.VisitUpdateTenantT3PolicyResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewTenantT3Policy operation middleware
+func (sh *strictHandler) PreviewTenantT3Policy(ctx *gin.Context, params PreviewTenantT3PolicyParams) {
+	var request PreviewTenantT3PolicyRequestObject
+
+	request.Params = params
+
+	var body PreviewTenantT3PolicyJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.PreviewTenantT3Policy(ctx, request.(PreviewTenantT3PolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewTenantT3Policy")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(PreviewTenantT3PolicyResponseObject); ok {
+		if err := validResponse.VisitPreviewTenantT3PolicyResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
 
@@ -37,6 +38,10 @@ type RetainedDeleteHarness interface {
 
 type EnvRefresher interface {
 	RefreshEnv(t *testing.T, inst provider.Instance) map[string]string
+}
+
+type SandboxDriverHarness interface {
+	SandboxDriver() (name string, d sandbox.Driver, target sandbox.Target)
 }
 
 var markers = []string{"/home/agent/.og-conformance", "/workspace/.og-conformance"}
@@ -73,12 +78,24 @@ func Run(t *testing.T, h Harness) {
 			t.Fatalf("capabilities must declare at least one egress profile: %+v", caps)
 		}
 	})
+	if sh, ok := h.(SandboxDriverHarness); ok {
+		step("sandbox driver contract", func(t *testing.T) {
+			name, drv, tgt := sh.SandboxDriver()
+			CheckSandboxDriverContract(t, name, drv, tgt)
+		})
+	}
 	step("ensure brings the instance up", func(t *testing.T) {
 		req.AttemptID = nextAttempt()
 		if err := p.Ensure(ctx, req); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, h, inst, "running", func(o Observation) bool { return o.Running })
+		if insp, ok := p.(lifecycle.StopStateInspector); ok {
+			stopped, known, err := insp.IsStopped(ctx, inst)
+			if err != nil || !known || stopped {
+				t.Fatalf("IsStopped while running = (stopped=%v, known=%v, err=%v), want (false, true, nil)", stopped, known, err)
+			}
+		}
 		req.AllowCreateData = false
 	})
 	step("ensure is idempotent", func(t *testing.T) {
@@ -139,6 +156,12 @@ func Run(t *testing.T, h Harness) {
 			t.Fatal(err)
 		}
 		waitFor(t, h, inst, "stopped with data kept", func(o Observation) bool { return o.Exists && !o.Running })
+		if insp, ok := p.(lifecycle.StopStateInspector); ok {
+			stopped, known, err := insp.IsStopped(ctx, inst)
+			if err != nil || !known || !stopped {
+				t.Fatalf("IsStopped after stop = (stopped=%v, known=%v, err=%v), want (true, true, nil)", stopped, known, err)
+			}
+		}
 	})
 	step("start restores home and workspace", func(t *testing.T) {
 		req.AttemptID = nextAttempt()

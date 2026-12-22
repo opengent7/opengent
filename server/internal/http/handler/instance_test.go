@@ -89,9 +89,15 @@ func TestInstanceDTORebuildWarning(t *testing.T) {
 
 type fakeWriteInstanceService struct {
 	InstanceService
-	inst     service.InstanceView
-	times    map[string]service.InstanceTimes
-	timesErr error
+	inst             service.InstanceView
+	times            map[string]service.InstanceTimes
+	timesErr         error
+	gotClientVersion string
+}
+
+func (f *fakeWriteInstanceService) Connect(ctx context.Context, _ string, _ bool) (*service.ConnectResult, error) {
+	f.gotClientVersion = service.ClientVersionFromContext(ctx)
+	return &service.ConnectResult{EnvironmentURL: "https://ins_1.env.example", PairingURL: "https://ins_1.env.example/pair", Credential: "tok"}, nil
 }
 
 func (f *fakeWriteInstanceService) EnvironmentGate(context.Context) (service.EnvironmentGate, error) {
@@ -204,5 +210,47 @@ func TestOperationDTOInstancePurged(t *testing.T) {
 	}
 	if strings.Contains(string(raw), `"instance_purged"`) {
 		t.Fatalf("active operation must omit instance_purged: %s", raw)
+	}
+}
+
+func TestInstanceDTOManagedPolicyFields(t *testing.T) {
+	restartAt := time.Date(2026, 12, 22, 12, 30, 0, 0, time.UTC)
+	inst := service.InstanceView{ID: "ins_1"}.WithManagedPolicyState("sha256:desired1", "sha256:applied0", &restartAt)
+	dto := instanceDTO(inst, service.EnvironmentGate{})
+	if dto.DesiredManagedPolicyDigest == nil || *dto.DesiredManagedPolicyDigest != "sha256:desired1" {
+		t.Fatalf("DesiredManagedPolicyDigest = %v, want sha256:desired1", dto.DesiredManagedPolicyDigest)
+	}
+	if dto.AppliedManagedPolicyDigest == nil || *dto.AppliedManagedPolicyDigest != "sha256:applied0" {
+		t.Fatalf("AppliedManagedPolicyDigest = %v, want sha256:applied0", dto.AppliedManagedPolicyDigest)
+	}
+	if dto.PolicyRestartRequiredAt == nil || !dto.PolicyRestartRequiredAt.Equal(restartAt) {
+		t.Fatalf("PolicyRestartRequiredAt = %v, want %v", dto.PolicyRestartRequiredAt, restartAt)
+	}
+
+	plain := instanceDTO(service.InstanceView{ID: "ins_2"}, service.EnvironmentGate{})
+	if plain.DesiredManagedPolicyDigest != nil || plain.AppliedManagedPolicyDigest != nil || plain.PolicyRestartRequiredAt != nil {
+		t.Fatalf("empty managed policy fields should be omitted: %+v", plain)
+	}
+}
+
+type headerContext struct {
+	context.Context
+	headers map[string]string
+}
+
+func (h headerContext) GetHeader(key string) string { return h.headers[key] }
+
+func TestConnectInstanceForwardsClientVersionHeader(t *testing.T) {
+	svc := &fakeWriteInstanceService{inst: service.InstanceView{ID: "ins_1"}}
+	api := &API{Instances: svc}
+	ctx := headerContext{
+		Context: context.Background(),
+		headers: map[string]string{service.ClientVersionHeader: " 1.4.2 "},
+	}
+	if _, err := api.ConnectInstance(ctx, gen.ConnectInstanceRequestObject{Instance: "ins_1"}); err != nil {
+		t.Fatalf("ConnectInstance: %v", err)
+	}
+	if svc.gotClientVersion != "1.4.2" {
+		t.Fatalf("client version forwarded = %q, want 1.4.2", svc.gotClientVersion)
 	}
 }

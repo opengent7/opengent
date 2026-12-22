@@ -38,10 +38,11 @@ func NewTrustedIssuer(s Store, signer *auth.AssertionSigner, inner RuntimePairin
 }
 
 func (t *TrustedIssuer) supports(ctx context.Context, inst sqlc.AgentInstance) (bool, error) {
-	if t.signer == nil || inst.RuntimeVersionID == "" {
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if t.signer == nil || rtID == "" {
 		return false, nil
 	}
-	features, err := t.store.Queries().GetRuntimeVersionFeatures(ctx, inst.RuntimeVersionID)
+	features, err := t.store.Queries().GetRuntimeVersionFeatures(ctx, rtID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -91,4 +92,11 @@ func (t *TrustedIssuer) IssueBreakGlassPairing(ctx context.Context, inst sqlc.Ag
 
 func (t *TrustedIssuer) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error {
 	return t.inner.RevokeBreakGlassSessions(ctx, inst, label)
+}
+
+func (t *TrustedIssuer) AbortBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, pairingID string) error {
+	if t.inner == nil {
+		return nil
+	}
+	return t.inner.AbortBreakGlassPairing(ctx, inst, pairingID)
 }

@@ -378,7 +378,17 @@ func toRoute(r service.InstanceRoute, err error) (gateway.Route, error) {
 	if err != nil {
 		return gateway.Route{}, err
 	}
-	return gateway.Route{InstanceID: r.InstanceID, TenantID: r.TenantID, NodeID: r.NodeID, UserID: r.UserID, SessionID: r.SessionID, Grant: r.Grant}, nil
+	return gateway.Route{
+		InstanceID:    r.InstanceID,
+		TenantID:      r.TenantID,
+		NodeID:        r.NodeID,
+		UserID:        r.UserID,
+		SessionID:     r.SessionID,
+		Grant:         r.Grant,
+		GrantID:       r.GrantID,
+		SessionLabel:  r.SessionLabel,
+		AllowedScopes: r.AllowedScopes,
+	}, nil
 }
 
 func (a accessAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (gateway.Route, error) {

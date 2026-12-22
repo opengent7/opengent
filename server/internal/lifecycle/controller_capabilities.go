@@ -769,6 +769,57 @@ func hasStaleDirectMCP(tracked bool, delivered, current []string, legacyRuntime 
 	return false
 }
 
+func shouldClearPolicyRestartRequired(expectedRunOpID, appliedPolicyRunOpID, desiredDigest, appliedDigest string) bool {
+	if expectedRunOpID == "" || appliedPolicyRunOpID == "" {
+		return false
+	}
+	if strings.HasPrefix(expectedRunOpID, oginit.BootRunPrefix) || strings.HasPrefix(appliedPolicyRunOpID, oginit.BootRunPrefix) {
+		return false
+	}
+	if appliedPolicyRunOpID != expectedRunOpID {
+		return false
+	}
+	if appliedDigest == "" {
+		return false
+	}
+	if desiredDigest == "" {
+		return true
+	}
+	return appliedDigest == desiredDigest
+}
+
+func confirmAppliedPolicyStateTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	cur sqlc.AgentInstance,
+	expectedRunOpID, appliedPolicyRunOpID, appliedDigest string,
+) (cleared bool, err error) {
+	if expectedRunOpID == "" || appliedPolicyRunOpID == "" || appliedDigest == "" {
+		return false, nil
+	}
+	if strings.HasPrefix(expectedRunOpID, oginit.BootRunPrefix) || strings.HasPrefix(appliedPolicyRunOpID, oginit.BootRunPrefix) {
+		return false, nil
+	}
+	if appliedPolicyRunOpID != expectedRunOpID {
+		return false, nil
+	}
+	desiredDigest := cur.DesiredManagedPolicyDigest
+	if desiredDigest == "" {
+		desiredDigest = appliedDigest
+	}
+	clearRestart := shouldClearPolicyRestartRequired(expectedRunOpID, appliedPolicyRunOpID, desiredDigest, appliedDigest)
+	if _, err := q.SetInstanceManagedPolicyState(ctx, sqlc.SetInstanceManagedPolicyStateParams{
+		TenantID:             cur.TenantID,
+		ID:                   cur.ID,
+		DesiredDigest:        desiredDigest,
+		AppliedDigest:        appliedDigest,
+		ClearRestartRequired: clearRestart,
+	}); err != nil {
+		return false, err
+	}
+	return clearRestart, nil
+}
+
 func (c *Controller) emitMCPGatewayUnsupportedTx(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, skipped []string) error {
 	c.o.Logger.WarnContext(ctx, "runtime does not advertise mcp_gateway capability; gateway-proxied MCP servers skipped",
 		"instance_id", inst.ID, "tenant_id", inst.TenantID, "mcp_servers", skipped)

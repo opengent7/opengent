@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -25,13 +26,17 @@ import (
 )
 
 type AgentExec struct {
-	UID, GID  uint32
-	Home      string
-	Workspace string
-	T3Home    string
-	T3Bin     string
-	Self      string
-	Port      int
+	UID, GID        uint32
+	Home            string
+	Workspace       string
+	T3Home          string
+	T3Bin           string
+	Self            string
+	Port            int
+	Signal          Signaler
+	HTTPClient      *http.Client
+	LoopbackBaseURL string
+	skipCredentials bool
 }
 
 type CapabilityApplyError struct {
@@ -112,7 +117,30 @@ func (a *AgentExec) runEnv(ctx context.Context, timeout time.Duration, extraEnv 
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // 固定命令与参数，不来自外部输入
 	cmd.Env = append(a.baseEnv(), extraEnv...)
 	cmd.Dir = a.Home
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}}
+	sysAttr := &syscall.SysProcAttr{Setpgid: true}
+	if !a.skipCredentials {
+		sysAttr.Credential = &syscall.Credential{Uid: a.UID, Gid: a.GID, Groups: []uint32{}}
+	}
+	cmd.SysProcAttr = sysAttr
+	signaler := a.Signal
+	if signaler == nil {
+		if a.Self != "" && !a.skipCredentials {
+			signaler = SignalAs(a.Self)
+		} else {
+			signaler = DirectSignal
+		}
+	}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil || cmd.Process.Pid <= 0 {
+			return nil
+		}
+		err := signaler(cmd.Process.Pid, syscall.SIGKILL, a.UID, a.GID)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Stdin = bytes.NewReader(stdin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -155,7 +183,11 @@ func (a *AgentExec) WriteSecrets(ctx context.Context, files []SecretFile) error 
 	if err != nil {
 		return err
 	}
-	_, err = a.run(ctx, b, a.Self, "write-secrets")
+	var extraEnv []string
+	if mode := os.Getenv(EnvEphemeralTmpfsMode); mode != "" { //nolint:forbidigo // pod-injected tmpfs mode set by K8s provider spec, not server config
+		extraEnv = append(extraEnv, EnvEphemeralTmpfsMode+"="+mode)
+	}
+	_, err = a.runEnv(ctx, 60*time.Second, extraEnv, b, a.Self, "write-secrets")
 	return err
 }
 
@@ -168,9 +200,17 @@ func (a *AgentExec) WriteT3EphemeralKey(ctx context.Context, key string) error {
 	return err
 }
 
-func WriteSecretsFromStdin(dir string) error { return writeSecrets(os.Stdin, dir) }
+func WriteSecretsFromStdin(dir string) error {
+	return writeSecretsVerified(os.Stdin, dir, func(d string) error {
+		return VerifyEphemeralTmpfs(d, uint32(os.Geteuid()), uint32(os.Getegid())) //nolint:gosec // effective uid/gid are non-negative on Unix
+	})
+}
 
 func writeSecrets(r io.Reader, dir string) error {
+	return writeSecretsVerified(r, dir, nil)
+}
+
+func writeSecretsVerified(r io.Reader, dir string, verifyMount func(string) error) error {
 	var files []SecretFile
 	if err := json.NewDecoder(r).Decode(&files); err != nil {
 		return fmt.Errorf("decode secrets: %w", err)
@@ -178,13 +218,31 @@ func writeSecrets(r io.Reader, dir string) error {
 	if err := ValidateSecrets(files); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
+	info, lerr := os.Lstat(dir)
+	if errors.Is(lerr, os.ErrNotExist) {
 		if len(files) == 0 {
 			return nil
 		}
 		return fmt.Errorf("the secrets directory %s is not mounted", dir)
 	}
+	if lerr != nil {
+		return lerr
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("the secrets directory %s must not be a symlink", dir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("the secrets path %s is not a directory", dir)
+	}
+	if verifyMount != nil {
+		if err := verifyMount(dir); err != nil {
+			if len(files) == 0 {
+				return nil
+			}
+			return err
+		}
+	}
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
@@ -316,6 +374,60 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 		n++
 	}
 	return n, nil
+}
+
+const loopbackAbortPairingPath = "/api/opengent/pairing/abort"
+
+var ErrAbortPairingUnsupported = errors.New("abort_pairing endpoint is not supported by this runtime")
+
+func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
+	pairingID = strings.TrimSpace(pairingID)
+	if pairingID == "" {
+		return errors.New("abort_pairing_id is required")
+	}
+	token, err := a.IssueSession(ctx, AdminScopes, "10m", "opengent-admin")
+	if err != nil {
+		return fmt.Errorf("issue admin session for abort_pairing: %w", err)
+	}
+	payload, err := json.Marshal(map[string]string{
+		"id": pairingID,
+	})
+	if err != nil {
+		return err
+	}
+	baseURL := strings.TrimRight(a.LoopbackBaseURL, "/")
+	if baseURL == "" {
+		baseURL = fmt.Sprintf("http://127.0.0.1:%d", cmp.Or(a.Port, 3773))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+loopbackAbortPairingPath, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	client := a.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("loopback abort_pairing: %w", err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return ErrAbortPairingUnsupported
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("loopback abort_pairing: HTTP %d", resp.StatusCode)
+	}
+	var ack struct {
+		Aborted bool `json:"aborted"`
+	}
+	if err := json.Unmarshal(body, &ack); err != nil || !ack.Aborted {
+		return errors.New("loopback abort_pairing: runtime did not acknowledge aborted=true")
+	}
+	return nil
 }
 
 func lastJSON(out []byte) []byte {

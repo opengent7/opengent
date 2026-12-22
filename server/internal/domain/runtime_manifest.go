@@ -21,21 +21,27 @@ const (
 	RuntimeVariantBase = "base"
 	RuntimeVariantFull = "full"
 
-	RuntimeLabelPrefix           = "io.opengent.runtime."
-	RuntimeLabelSchema           = RuntimeLabelPrefix + "schema"
-	RuntimeLabelVersion          = RuntimeLabelPrefix + "version"
-	RuntimeLabelT3Version        = RuntimeLabelPrefix + "t3_version"
-	RuntimeLabelMinClientVersion = RuntimeLabelPrefix + "min_client_version"
-	RuntimeLabelFeatures         = RuntimeLabelPrefix + "features"
-	RuntimeLabelCLIPrefix        = RuntimeLabelPrefix + "cli."
-	RuntimeLabelVariant          = RuntimeLabelPrefix + "variant"
-	RuntimeLabelCLIOrder         = RuntimeLabelPrefix + "cli_order"
+	RuntimeLabelPrefix                 = "io.opengent.runtime."
+	RuntimeLabelSchema                 = RuntimeLabelPrefix + "schema"
+	RuntimeLabelVersion                = RuntimeLabelPrefix + "version"
+	RuntimeLabelT3Version              = RuntimeLabelPrefix + "t3_version"
+	RuntimeLabelRuntimeAgentVersion    = RuntimeLabelPrefix + "runtime_agent_version"
+	RuntimeLabelMinClientVersion       = RuntimeLabelPrefix + "min_client_version"
+	RuntimeLabelFeatures               = RuntimeLabelPrefix + "features"
+	RuntimeLabelCLIPrefix              = RuntimeLabelPrefix + "cli."
+	RuntimeLabelVariant                = RuntimeLabelPrefix + "variant"
+	RuntimeLabelCLIOrder               = RuntimeLabelPrefix + "cli_order"
+	RuntimeLabelSettingsDefaultsDigest = RuntimeLabelPrefix + "settings_defaults_digest"
+	RuntimeLabelT3V2Migrations         = RuntimeLabelPrefix + "t3_v2_migrations"
+	RuntimeLabelControlledAccessV2     = RuntimeLabelPrefix + "controlled_access_v2"
 
-	MaxRuntimeManifestBytes    = 64 << 10
-	MaxRuntimeCLIFragmentBytes = 4 << 10
-	MaxRuntimeManifestFeatures = 32
-	MaxRuntimeManifestCLIs     = 64
-	MaxRuntimeLabelValueBytes  = 4096
+	MaxRuntimeManifestBytes          = 64 << 10
+	MaxRuntimeCLIFragmentBytes       = 4 << 10
+	MaxRuntimeManifestFeatures       = 32
+	MaxRuntimeManifestCLIs           = 64
+	MaxRuntimeManifestMigrations     = 512
+	MaxRuntimeSettingsDefaultsDigest = 128
+	MaxRuntimeLabelValueBytes        = 4096
 )
 
 var (
@@ -48,7 +54,42 @@ var (
 var (
 	runtimeCLIKeyPattern     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	runtimeVariantKeyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9+-]{0,127}$`)
+	runtimeDigestPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._+-]{0,127}$`)
 )
+
+func ValidateRuntimeSettingsDefaultsDigest(digest string) (string, error) {
+	d := strings.TrimSpace(digest)
+	if d == "" {
+		return "", nil
+	}
+	if len(d) > MaxRuntimeSettingsDefaultsDigest || !runtimeDigestPattern.MatchString(d) {
+		return "", fmt.Errorf("%w: invalid settings_defaults_digest %q", ErrInvalidRuntimeManifest, digest)
+	}
+	return d, nil
+}
+
+func NormalizeT3V2Migrations(in []int) ([]int, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > MaxRuntimeManifestMigrations {
+		return nil, fmt.Errorf("%w: too many t3_v2_migrations (%d)", ErrInvalidRuntimeManifest, len(in))
+	}
+	seen := make(map[int]struct{}, len(in))
+	out := make([]int, 0, len(in))
+	for _, id := range in {
+		if id <= 0 {
+			return nil, fmt.Errorf("%w: invalid t3_v2_migrations entry %d", ErrInvalidRuntimeManifest, id)
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out, nil
+}
 
 type RuntimeCLIFragment struct {
 	Key     string `json:"key"`
@@ -119,14 +160,18 @@ func MergeRuntimeCLIFragments(base RuntimeManifest, frags []RuntimeCLIFragment) 
 }
 
 type RuntimeManifest struct {
-	Schema           int               `json:"schema"`
-	Version          string            `json:"version"`
-	T3Version        string            `json:"t3_version"`
-	MinClientVersion string            `json:"min_client_version,omitempty"`
-	Variant          string            `json:"variant,omitempty"`
-	CLIOrder         []string          `json:"cli_order,omitempty"`
-	Features         []string          `json:"features"`
-	CLIs             map[string]string `json:"clis,omitempty"`
+	Schema                 int               `json:"schema"`
+	Version                string            `json:"version"`
+	T3Version              string            `json:"t3_version"`
+	RuntimeAgentVersion    string            `json:"runtime_agent_version,omitempty"`
+	MinClientVersion       string            `json:"min_client_version,omitempty"`
+	SettingsDefaultsDigest string            `json:"settings_defaults_digest,omitempty"`
+	T3V2Migrations         []int             `json:"t3_v2_migrations,omitempty"`
+	ControlledAccessV2     bool              `json:"controlled_access_v2,omitempty"`
+	Variant                string            `json:"variant,omitempty"`
+	CLIOrder               []string          `json:"cli_order,omitempty"`
+	Features               []string          `json:"features"`
+	CLIs                   map[string]string `json:"clis,omitempty"`
 }
 
 func (m RuntimeManifest) Normalize() (RuntimeManifest, error) {
@@ -144,11 +189,25 @@ func (m RuntimeManifest) Normalize() (RuntimeManifest, error) {
 	if err := ValidateVersion(t3Version); err != nil {
 		return RuntimeManifest{}, fmt.Errorf("%w: t3_version: %w", ErrInvalidRuntimeManifest, err)
 	}
+	runtimeAgentVersion := strings.TrimSpace(m.RuntimeAgentVersion)
+	if runtimeAgentVersion != "" {
+		if err := ValidateVersion(runtimeAgentVersion); err != nil {
+			return RuntimeManifest{}, fmt.Errorf("%w: runtime_agent_version: %w", ErrInvalidRuntimeManifest, err)
+		}
+	}
 	minClient := strings.TrimSpace(m.MinClientVersion)
 	if minClient != "" {
 		if err := ValidateVersion(minClient); err != nil {
 			return RuntimeManifest{}, fmt.Errorf("%w: min_client_version: %w", ErrInvalidRuntimeManifest, err)
 		}
+	}
+	settingsDigest, err := ValidateRuntimeSettingsDefaultsDigest(m.SettingsDefaultsDigest)
+	if err != nil {
+		return RuntimeManifest{}, err
+	}
+	migrations, err := NormalizeT3V2Migrations(m.T3V2Migrations)
+	if err != nil {
+		return RuntimeManifest{}, err
 	}
 	if len(m.Features) > MaxRuntimeManifestFeatures {
 		return RuntimeManifest{}, fmt.Errorf("%w: too many features (%d)", ErrInvalidRuntimeManifest, len(m.Features))
@@ -206,19 +265,26 @@ func (m RuntimeManifest) Normalize() (RuntimeManifest, error) {
 		}
 	}
 	return RuntimeManifest{
-		Schema:           RuntimeManifestSchema,
-		Version:          version,
-		T3Version:        t3Version,
-		MinClientVersion: minClient,
-		Variant:          variant,
-		CLIOrder:         cliOrder,
-		Features:         features,
-		CLIs:             clis,
+		Schema:                 RuntimeManifestSchema,
+		Version:                version,
+		T3Version:              t3Version,
+		RuntimeAgentVersion:    runtimeAgentVersion,
+		MinClientVersion:       minClient,
+		SettingsDefaultsDigest: settingsDigest,
+		T3V2Migrations:         migrations,
+		ControlledAccessV2:     m.ControlledAccessV2,
+		Variant:                variant,
+		CLIOrder:               cliOrder,
+		Features:               features,
+		CLIs:                   clis,
 	}, nil
 }
 
 func (m RuntimeManifest) Clone() RuntimeManifest {
 	out := m
+	if m.T3V2Migrations != nil {
+		out.T3V2Migrations = slices.Clone(m.T3V2Migrations)
+	}
 	if m.CLIOrder != nil {
 		out.CLIOrder = slices.Clone(m.CLIOrder)
 	}
@@ -287,15 +353,47 @@ func ParseRuntimeManifestLabels(labels map[string]string) (RuntimeManifest, erro
 			}
 		}
 	}
+	var migrations []int
+	if rawMigs := strings.TrimSpace(labels[RuntimeLabelT3V2Migrations]); rawMigs != "" {
+		if strings.HasPrefix(rawMigs, "[") {
+			if err := json.Unmarshal([]byte(rawMigs), &migrations); err != nil {
+				return RuntimeManifest{}, fmt.Errorf("%w: t3_v2_migrations: %w", ErrInvalidRuntimeManifest, err)
+			}
+		} else {
+			for part := range strings.SplitSeq(rawMigs, ",") {
+				p := strings.TrimSpace(part)
+				if p == "" {
+					continue
+				}
+				id, convErr := strconv.Atoi(p)
+				if convErr != nil {
+					return RuntimeManifest{}, fmt.Errorf("%w: t3_v2_migrations %q: %w", ErrInvalidRuntimeManifest, p, convErr)
+				}
+				migrations = append(migrations, id)
+			}
+		}
+	}
+	var controlledAccessV2 bool
+	if rawCA2 := strings.TrimSpace(labels[RuntimeLabelControlledAccessV2]); rawCA2 != "" {
+		b, parseErr := strconv.ParseBool(rawCA2)
+		if parseErr != nil {
+			return RuntimeManifest{}, fmt.Errorf("%w: controlled_access_v2 %q: %w", ErrInvalidRuntimeManifest, rawCA2, parseErr)
+		}
+		controlledAccessV2 = b
+	}
 	return (RuntimeManifest{
-		Schema:           schema,
-		Version:          labels[RuntimeLabelVersion],
-		T3Version:        labels[RuntimeLabelT3Version],
-		MinClientVersion: labels[RuntimeLabelMinClientVersion],
-		Variant:          labels[RuntimeLabelVariant],
-		CLIOrder:         cliOrder,
-		Features:         features,
-		CLIs:             clis,
+		Schema:                 schema,
+		Version:                labels[RuntimeLabelVersion],
+		T3Version:              labels[RuntimeLabelT3Version],
+		RuntimeAgentVersion:    labels[RuntimeLabelRuntimeAgentVersion],
+		MinClientVersion:       labels[RuntimeLabelMinClientVersion],
+		SettingsDefaultsDigest: labels[RuntimeLabelSettingsDefaultsDigest],
+		T3V2Migrations:         migrations,
+		ControlledAccessV2:     controlledAccessV2,
+		Variant:                labels[RuntimeLabelVariant],
+		CLIOrder:               cliOrder,
+		Features:               features,
+		CLIs:                   clis,
 	}).Normalize()
 }
 
@@ -310,8 +408,24 @@ func (m RuntimeManifest) Labels() (map[string]string, error) {
 		RuntimeLabelT3Version: norm.T3Version,
 		RuntimeLabelFeatures:  strings.Join(norm.Features, ","),
 	}
+	if norm.RuntimeAgentVersion != "" {
+		out[RuntimeLabelRuntimeAgentVersion] = norm.RuntimeAgentVersion
+	}
 	if norm.MinClientVersion != "" {
 		out[RuntimeLabelMinClientVersion] = norm.MinClientVersion
+	}
+	if norm.SettingsDefaultsDigest != "" {
+		out[RuntimeLabelSettingsDefaultsDigest] = norm.SettingsDefaultsDigest
+	}
+	if len(norm.T3V2Migrations) > 0 {
+		parts := make([]string, len(norm.T3V2Migrations))
+		for i, id := range norm.T3V2Migrations {
+			parts[i] = strconv.Itoa(id)
+		}
+		out[RuntimeLabelT3V2Migrations] = strings.Join(parts, ",")
+	}
+	if norm.ControlledAccessV2 {
+		out[RuntimeLabelControlledAccessV2] = "true"
 	}
 	if norm.Variant != "" {
 		out[RuntimeLabelVariant] = norm.Variant

@@ -107,6 +107,10 @@ func TestT3ArchiveWriterCancellationAndAtomicSwap(t *testing.T) {
 		}
 		scriptContents[name] = raw
 	}
+	caV2DetectorBytes, err := os.ReadFile(filepath.Join(repoRoot, "runtime", "scripts", "detect-controlled-access-v2.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const siteCustomize = `import os, select, signal, sys, time
 
@@ -179,12 +183,15 @@ if os.environ.get("_T3_ARCHIVE_LOCKED") != "ex":
 		scriptsDir := filepath.Join(tmp, "scripts")
 		binDir := filepath.Join(tmp, "bin")
 		pyHookDir := filepath.Join(tmp, "pyhook")
-		for _, d := range []string{scriptsDir, binDir, pyHookDir, filepath.Join(tmp, "runtime", ".build"), filepath.Join(tmp, "runtime", "t3")} {
+		for _, d := range []string{scriptsDir, binDir, pyHookDir, filepath.Join(tmp, "runtime", ".build"), filepath.Join(tmp, "runtime", "t3"), filepath.Join(tmp, "runtime", "scripts")} {
 			if err := os.MkdirAll(d, 0o750); err != nil {
 				t.Fatal(err)
 			}
 		}
 		if err := os.WriteFile(filepath.Join(tmp, "runtime", "t3", "build.Dockerfile"), []byte("FROM scratch\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tmp, "runtime", "scripts", "detect-controlled-access-v2.py"), caV2DetectorBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		for name, raw := range scriptContents {

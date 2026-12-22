@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +44,7 @@ import (
 
 type daytonaHarness struct {
 	p          lifecycle.Provider
+	driver     *daytona.Driver
 	target     sandbox.Target
 	http       *http.Client
 	cert       tls.Certificate
@@ -53,7 +55,14 @@ type daytonaHarness struct {
 	refreshEnv func(t *testing.T, instanceID string) map[string]string
 }
 
-var _ providertest.EnvRefresher = (*daytonaHarness)(nil)
+var (
+	_ providertest.EnvRefresher         = (*daytonaHarness)(nil)
+	_ providertest.SandboxDriverHarness = (*daytonaHarness)(nil)
+)
+
+func (h *daytonaHarness) SandboxDriver() (string, sandbox.Driver, sandbox.Target) {
+	return "daytona", h.driver, h.target
+}
 
 func (h *daytonaHarness) RefreshEnv(t *testing.T, inst provider.Instance) map[string]string {
 	return h.refreshEnv(t, inst.ID)
@@ -297,6 +306,13 @@ func (rt *fakeDaytonaRuntime) run(instanceID, dir string, env map[string]string)
 	}
 	rt.cancels[instanceID] = cancel
 	rt.mu.Unlock()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(dir, runtimeagent.BootstrapTokenFile)); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	identity, err := runtimeagent.LoadOrEnrollIdentity(ctx, runtimeagent.IdentityConfig{
 		InstanceID: instanceID, EnrollAddr: rt.enroll, ServerName: env[service.EnvTunnelServerName],
 		CAFingerprint: env[service.EnvTunnelCAFingerprint], Token: env[service.EnvTunnelToken], Dir: dir, Version: "daytona-fake", Logger: discard,
@@ -351,7 +367,7 @@ func TestDaytonaConformanceFake(t *testing.T) {
 	}
 	create, refresh := daytonaEnv(lp, install, image)
 	h := &daytonaHarness{
-		p: daytonaRouter(t, lp, driver, target), target: target, http: f.Client(), cert: cert, image: image, tenantID: lp.w.tenantA,
+		p: daytonaRouter(t, lp, driver, target), driver: driver, target: target, http: f.Client(), cert: cert, image: image, tenantID: lp.w.tenantA,
 		timeout: time.Minute, newEnv: create, refreshEnv: refresh,
 	}
 	var inst provider.Instance
@@ -368,6 +384,11 @@ func TestDaytonaConformanceFake(t *testing.T) {
 	defer f.Mu.Unlock()
 	if len(f.Creates) != 1 || f.Creates[0]["networkAllowList"] != "203.0.113.50/32" || f.Creates[0]["autoStopInterval"] != float64(0) {
 		t.Fatalf("create requests: %v", f.Creates)
+	}
+	for _, ex := range f.Execs {
+		if strings.Contains(ex.Command, "og-init") && ex.Env[sandbox.TokenEnv] != "" {
+			t.Fatalf("og-init start env leaked %s", sandbox.TokenEnv)
+		}
 	}
 }
 
@@ -419,7 +440,7 @@ func TestDaytonaConformance(t *testing.T) {
 	}
 	create, refresh := daytonaEnv(lp, install, image)
 	h := &daytonaHarness{
-		p: daytonaRouter(t, lp, driver, target), target: target, http: http.DefaultClient, cert: cert, image: image, tenantID: lp.w.tenantA,
+		p: daytonaRouter(t, lp, driver, target), driver: driver, target: target, http: http.DefaultClient, cert: cert, image: image, tenantID: lp.w.tenantA,
 		timeout: 15 * time.Minute, newEnv: create, refreshEnv: refresh,
 	}
 	eh := &daytonaEgressHarness{daytonaHarness: h, allowed: hubPublic}

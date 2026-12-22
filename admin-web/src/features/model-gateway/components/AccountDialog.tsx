@@ -51,6 +51,20 @@ const limitField = (max: number, message: string) =>
 const limitText = (v: number | undefined) => (v === undefined ? "" : String(v));
 const limitValue = (v: string) => (v.trim() === "" ? undefined : Number(v.trim()));
 
+export function isValidServiceTokenJson(raw: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.keys(parsed as Record<string, unknown>).length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function AccountDialog({ tenant, providerId, mode, account, onClose }: AccountDialogProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
   const queryClient = useQueryClient();
@@ -73,15 +87,8 @@ export function AccountDialog({ tenant, providerId, mode, account, onClose }: Ac
             .string()
             .trim()
             .min(2, t("modelGateway:validation.apiKey"))
-            .max(16384, t("modelGateway:validation.apiKeyFormat"))
-            .refine((v) => {
-              try {
-                const parsed = JSON.parse(v);
-                return typeof parsed === "object" && parsed !== null;
-              } catch {
-                return false;
-              }
-            }, t("modelGateway:validation.apiKeyFormat"))
+            .max(16384, t("modelGateway:validation.serviceTokenJson"))
+            .refine(isValidServiceTokenJson, t("modelGateway:validation.serviceTokenJson"))
         : mode === "create"
           ? z
               .string()

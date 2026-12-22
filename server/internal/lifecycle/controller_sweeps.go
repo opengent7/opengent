@@ -376,12 +376,21 @@ func (c *Controller) IssueBreakGlassPairing(ctx context.Context, inst sqlc.Agent
 
 func (c *Controller) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error {
 	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
-		return nil
+		return errors.New("the instance is not placed on a node")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	_, err := c.agent(inst).RevokeLabeledSessions(ctx, label)
 	return err
+}
+
+func (c *Controller) AbortBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, pairingID string) error {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return c.agent(inst).AbortPairing(ctx, pairingID)
 }
 
 func (c *Controller) RevokeRuntimeSessions(ctx context.Context, inst sqlc.AgentInstance) (int, error) {
@@ -442,6 +451,20 @@ func (c *Controller) RuntimeStatus(ctx context.Context, inst sqlc.AgentInstance)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return c.agent(inst).Status(ctx)
+}
+
+func (c *Controller) ProbeControlPort(ctx context.Context, inst sqlc.AgentInstance) error {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := c.providerFor(ctx, inst).Dial(ctx, instanceRef(inst), runtimeagent.ControlPort)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
 }
 
 type RuntimeVerificationSweeper interface {

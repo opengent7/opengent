@@ -765,3 +765,255 @@ func TestOpAuditDeduplicationPreventsDuplicateAuditOnRetry(t *testing.T) {
 		t.Fatalf("after clearCommittedOpAudits, receipts must not be suppressed: rem=%v scr=%v", rem3, scr3)
 	}
 }
+
+func TestConfigOptionsPropagateReadinessAndClearsConfigCacheOnFailure(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	ts := pgtype.Timestamptz{Time: now, Valid: true}
+
+	statusReady := true
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/status" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !statusReady {
+			_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
+				CredentialProxy: runtimeagent.CredentialProxyPending,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
+			CredentialProxy:      runtimeagent.CredentialProxyReady,
+			RuntimeIdentityReady: true,
+			SecretInjectionReady: true,
+			T3EphemeralReady:     true,
+			ConfigApplied:        true,
+			ModelGateway:         true,
+			MCPGateway:           true,
+			ManagedPolicy:        true,
+			ProviderHotReload:    true,
+			DrainRunID:           "op_prev",
+		})
+	}))
+	defer srv.Close()
+
+	c, _, _ := drainController(t, nil)
+	c.o.PlatformCert = srv.TLS.Certificates[0]
+	c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider {
+		return &warmSandboxStubProvider{
+			caps: provider.Capabilities{UserIsolation: true, Nodes: true},
+			dial: func(ctx context.Context) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+			},
+		}
+	}
+	inst := sqlc.AgentInstance{ID: "ins_readiness", TenantID: "tnt_1", NodeID: pgtype.Text{String: "nod_1", Valid: true}}
+
+	opts, ready, err := c.configOptions(context.Background(), inst)
+	if err != nil || !ready {
+		t.Fatalf("configOptions = (%+v, %v, %v), want ready", opts, ready, err)
+	}
+	if !opts.UserIsolation || !opts.RuntimeIdentityReady || !opts.SecretInjectionReady || !opts.T3EphemeralReady || !opts.ConfigApplied || !opts.Substitute {
+		t.Fatalf("readiness bits not propagated: %+v", opts)
+	}
+
+	if _, err := c.configFor(context.Background(), "op_cache_clear", inst, opts); err != nil {
+		t.Fatalf("seed configFor: %v", err)
+	}
+	c.configMu.Lock()
+	_, existsBefore := c.configByOp["op_cache_clear"]
+	c.configMu.Unlock()
+	if !existsBefore {
+		t.Fatal("expected config entry cached before pending status")
+	}
+
+	statusReady = false
+	op := sqlc.Operation{
+		ID:             "op_cache_clear",
+		TenantID:       "tnt_1",
+		InstanceID:     inst.ID,
+		Type:           OpStart,
+		Phase:          phaseConfigure,
+		PhaseStartedAt: ts,
+	}
+	n, err := c.configure(context.Background(), op, inst)
+	if err != nil || n.done || n.wait == 0 {
+		t.Fatalf("configure while pending = (%+v, %v), want wait", n, err)
+	}
+	c.configMu.Lock()
+	_, existsAfter := c.configByOp["op_cache_clear"]
+	c.configMu.Unlock()
+	if existsAfter {
+		t.Fatal("configure must immediately call clearConfig(op.ID) when configOptions is not ready")
+	}
+}
+
+func TestInPlaceIdentityRepairPureReissueFastPathAndWarmColdRules(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	ts := pgtype.Timestamptz{Time: now, Valid: true}
+
+	t.Run("pure reissue skips PutConfig only when curRunID and B10 handshake match", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			instRunID   string
+			instSeq     int64
+			instEpoch   string
+			status      runtimeagent.StatusResponse
+			wantFast    bool
+			wantPutCall bool
+		}{
+			{
+				name:      "exact_match_takes_fast_path",
+				instRunID: "op_r1",
+				instSeq:   5,
+				instEpoch: "ogb_e1",
+				status: runtimeagent.StatusResponse{
+					Ready: true, ConfigApplied: true, DrainRunID: "op_r1",
+					ObservedConfigSeq: 5, OgInitBootEpoch: "ogb_e1",
+				},
+				wantFast: true,
+			},
+			{
+				name:      "empty_curRunID_cannot_take_fast_path",
+				instRunID: "",
+				instSeq:   5,
+				instEpoch: "ogb_e1",
+				status: runtimeagent.StatusResponse{
+					Ready: true, ConfigApplied: true, DrainRunID: "",
+					ObservedConfigSeq: 5, OgInitBootEpoch: "ogb_e1",
+				},
+				wantPutCall: true,
+			},
+			{
+				name:      "mismatched_epoch_cannot_take_fast_path",
+				instRunID: "op_r1",
+				instSeq:   5,
+				instEpoch: "ogb_e1",
+				status: runtimeagent.StatusResponse{
+					Ready: true, ConfigApplied: true, DrainRunID: "op_r1",
+					ObservedConfigSeq: 5, OgInitBootEpoch: "ogb_e2",
+				},
+				wantPutCall: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var putReq *runtimeagent.ConfigRequest
+				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					switch r.URL.Path {
+					case "/v1/status":
+						_ = json.NewEncoder(w).Encode(tc.status)
+					case "/v1/config":
+						var req runtimeagent.ConfigRequest
+						_ = json.NewDecoder(r.Body).Decode(&req)
+						putReq = &req
+						_ = json.NewEncoder(w).Encode(runtimeagent.SyncResult{
+							Warm:                 true,
+							EffectiveRunOpID:     "op_r1",
+							OgInitBootEpoch:      "ogb_e2",
+							ObservedConfigSeq:    req.ConfigSeq,
+							CurrentProcessBootID: 2,
+						})
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer srv.Close()
+
+				c, st, _ := drainController(t, nil)
+				c.o.PlatformCert = srv.TLS.Certificates[0]
+				c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider {
+					return &warmSandboxStubProvider{
+						caps: provider.Capabilities{UserIsolation: true, Nodes: true},
+						dial: func(ctx context.Context) (net.Conn, error) {
+							var d net.Dialer
+							return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+						},
+					}
+				}
+				inst := sqlc.AgentInstance{
+					ID:                          "ins_repair",
+					TenantID:                    "tnt_1",
+					NodeID:                      pgtype.Text{String: "nod_1", Valid: true},
+					RuntimeRunOpID:              pgtype.Text{String: tc.instRunID, Valid: tc.instRunID != ""},
+					T3MigrationConfigSeq:        tc.instSeq,
+					T3MigrationBootEpoch:        tc.instEpoch,
+					ModelRestartRequiredAt:      ts,
+					CapabilityRestartRequiredAt: ts,
+					PolicyRestartRequiredAt:     ts,
+				}
+				op := sqlc.Operation{
+					ID:             "op_r2",
+					TenantID:       "tnt_1",
+					InstanceID:     inst.ID,
+					Type:           OpStart,
+					ActorType:      "system",
+					IdempotencyKey: pgtype.Text{String: IdentityRepairIdempotencyPrefix + "01test", Valid: true},
+					Phase:          phaseConfigure,
+					PhaseStartedAt: ts,
+				}
+				n, err := c.configure(context.Background(), op, inst)
+				if err != nil || n.done || n.wait != 0 {
+					t.Fatalf("configure = (%+v, %v), want proceed", n, err)
+				}
+				if tc.wantFast && putReq != nil {
+					t.Fatal("fast path should have skipped PUT /v1/config")
+				}
+				if tc.wantPutCall {
+					if putReq == nil {
+						t.Fatal("expected PUT /v1/config on non-fast path")
+					}
+					if !putReq.InPlaceIdentityRepair || !putReq.AllowWarm {
+						t.Fatalf("in-place repair must set InPlaceIdentityRepair=true and AllowWarm=true even with restart markers: %+v", putReq)
+					}
+				}
+				if len(st.phases) != 1 || st.phases[0] != phaseAwaitReady {
+					t.Fatalf("phases = %v, want [%s]", st.phases, phaseAwaitReady)
+				}
+			})
+		}
+	})
+
+	t.Run("in-place repair rejects empty or boot EffectiveRunOpID", func(t *testing.T) {
+		for _, badRunID := range []string{"", oginit.BootRunPrefix + "123"} {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1/status":
+					_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{Ready: false})
+				case "/v1/config":
+					_ = json.NewEncoder(w).Encode(runtimeagent.SyncResult{EffectiveRunOpID: badRunID})
+				}
+			}))
+			c, st, _ := drainController(t, nil)
+			c.o.PlatformCert = srv.TLS.Certificates[0]
+			c.o.ProviderFor = func(context.Context, sqlc.AgentInstance) Provider {
+				return &warmSandboxStubProvider{
+					caps: provider.Capabilities{UserIsolation: true, Nodes: true},
+					dial: func(ctx context.Context) (net.Conn, error) {
+						var d net.Dialer
+						return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
+					},
+				}
+			}
+			inst := sqlc.AgentInstance{ID: "ins_bad_run", TenantID: "tnt_1", NodeID: pgtype.Text{String: "nod_1", Valid: true}}
+			op := sqlc.Operation{
+				ID:             "op_r2",
+				TenantID:       "tnt_1",
+				InstanceID:     inst.ID,
+				Type:           OpStart,
+				ActorType:      "system",
+				IdempotencyKey: pgtype.Text{String: IdentityRepairIdempotencyPrefix + "01bad", Valid: true},
+				Phase:          phaseConfigure,
+				PhaseStartedAt: ts,
+			}
+			n, err := c.configure(context.Background(), op, inst)
+			srv.Close()
+			if err != nil || n.done || n.wait == 0 || len(st.phases) != 0 {
+				t.Fatalf("bad EffectiveRunOpID %q must retry without committing phase: next=%+v err=%v phases=%v", badRunID, n, err, st.phases)
+			}
+		}
+	})
+}

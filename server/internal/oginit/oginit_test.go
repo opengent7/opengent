@@ -984,3 +984,63 @@ func TestOpStatusPropagatesRunRestartsAndLastExitCode(t *testing.T) {
 		t.Fatalf("unexpected status: %+v", resp.Status)
 	}
 }
+
+func TestWarmResumeUpdatesAppliedPolicyRunOpID(t *testing.T) {
+	dir := t.TempDir()
+	policyPath := filepath.Join(dir, "t3code-policy.json")
+	linkPath := filepath.Join(dir, "policy.json")
+	if err := os.Symlink(policyPath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	rawPolicy, err := domain.MarshalManagedPolicy(domain.BuildManagedPolicyDocument(domain.ManagedPolicyInput{
+		Organization:   "Acme",
+		EnabledDrivers: []string{domain.ProviderDriverClaudeAgent},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &fakeRuntime{}
+	srv := &Server{
+		Runtime:               rt,
+		Agent:                 &fakeAgent{},
+		Logger:                quiet,
+		ManagedPolicyPath:     policyPath,
+		ManagedPolicyLinkPath: linkPath,
+	}
+	ctx := context.Background()
+
+	cold := srv.Handle(ctx, Request{
+		Op:            OpStartRuntime,
+		RunOpID:       "op_run_cold_1",
+		ManagedPolicy: rawPolicy,
+	})
+	if !cold.OK || cold.Warm || cold.EffectiveRunOpID != "op_run_cold_1" || cold.AppliedPolicyRunOpID != "op_run_cold_1" {
+		t.Fatalf("cold start: %+v", cold)
+	}
+
+	warm := srv.Handle(ctx, Request{
+		Op:            OpStartRuntime,
+		RunOpID:       "op_run_warm_2",
+		AllowWarm:     true,
+		ManagedPolicy: rawPolicy,
+	})
+	if !warm.OK || !warm.Warm || warm.EffectiveRunOpID != "op_run_warm_2" || warm.AppliedPolicyRunOpID != "op_run_warm_2" {
+		t.Fatalf("warm resume must advance AppliedPolicyRunOpID to op_run_warm_2: %+v", warm)
+	}
+
+	st := srv.Handle(ctx, Request{Op: OpStatus})
+	if !st.OK || st.Status == nil || st.Status.AppliedPolicyRunOpID != "op_run_warm_2" {
+		t.Fatalf("status AppliedPolicyRunOpID = %+v, want op_run_warm_2", st.Status)
+	}
+
+	repair := srv.Handle(ctx, Request{
+		Op:                    OpStartRuntime,
+		RunOpID:               "op_run_repair_3",
+		AllowWarm:             true,
+		InPlaceIdentityRepair: true,
+		ManagedPolicy:         rawPolicy,
+	})
+	if !repair.OK || !repair.Warm || repair.EffectiveRunOpID != "op_run_warm_2" || repair.AppliedPolicyRunOpID != "op_run_warm_2" {
+		t.Fatalf("in-place repair warm-adopt must preserve prior AppliedPolicyRunOpID: %+v", repair)
+	}
+}

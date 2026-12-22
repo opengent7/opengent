@@ -30,6 +30,7 @@ import (
 type BreakGlassRuntime interface {
 	IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error)
 	RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error
+	AbortBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, pairingID string) error
 }
 
 type BreakGlassService struct {
@@ -611,6 +612,9 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		if err != nil {
 			return err
 		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
+		}
 		if inst.State == string(domain.StateHibernated) {
 			if !wake {
 				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
@@ -632,6 +636,15 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 	if s.runtime == nil {
 		return nil, errs.New(errs.CodeUnavailable, "instance access is not configured")
 	}
+	if inst.State == string(domain.StateRunning) && s.instances != nil && s.instances.conn.TunnelProbe != nil && inst.TargetID.Valid && !inst.NodeID.Valid {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		perr := s.instances.conn.TunnelProbe(pctx, inst)
+		cancel()
+		if perr != nil {
+			return nil, errs.Wrap(errs.CodeUnavailable, "the instance tunnel is not reachable", perr).
+				WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
+		}
+	}
 	pairing, err := s.runtime.IssueBreakGlassPairing(ctx, inst, domain.BreakGlassScopes(g.IncludeFilesystem), grantLabel(g))
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInstanceUnavailable, "the instance could not issue a read-only pairing credential", err).
@@ -648,11 +661,11 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		})
 	})
 	if recheckErr != nil {
-		if s.runtime != nil && inst.State == string(domain.StateRunning) {
+		if s.runtime != nil && inst.State == string(domain.StateRunning) && pairing.ID != "" {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			if rerr := s.runtime.RevokeBreakGlassSessions(rctx, inst, grantLabel(g)); rerr != nil {
-				s.logger.WarnContext(rctx, "compensate revoke break-glass sessions after connect failure",
-					"grant_id", g.ID, "instance_id", inst.ID, "error", rerr)
+			if rerr := s.runtime.AbortBreakGlassPairing(rctx, inst, pairing.ID); rerr != nil && !errors.Is(rerr, runtimeagent.ErrAbortPairingUnsupported) && s.logger != nil {
+				s.logger.WarnContext(rctx, "compensate abort break-glass pairing after connect failure",
+					"grant_id", g.ID, "instance_id", inst.ID, "pairing_id", pairing.ID, "error", rerr)
 			}
 			rcancel()
 		}
@@ -734,16 +747,86 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+const (
+	breakGlassLegacyResweepDelay = 5*time.Minute + 30*time.Second
+	breakGlassRevokeBaseBackoff  = 30 * time.Second
+	breakGlassRevokeMaxBackoff   = 30 * time.Minute
+)
+
+func breakGlassRevokeBackoff(attempts int32) time.Duration {
+	if attempts <= 1 {
+		return breakGlassRevokeBaseBackoff
+	}
+	shift := min(attempts-1, 6)
+	return min(breakGlassRevokeBaseBackoff<<shift, breakGlassRevokeMaxBackoff)
+}
+
+func (s *BreakGlassService) runtimeSupportsControlledAccessV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) bool {
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if rtID == "" {
+		return false
+	}
+	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
+	if err != nil {
+		return false
+	}
+	return rv.ControlledAccessV2
+}
+
 func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
-	if s.runtime != nil && inst.State == string(domain.StateRunning) {
-		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
-			s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
-			return
+	now := s.clock.Now()
+	scheduleBackoff := func() {
+		attempts := g.RevokeAttempts + 1
+		nextAt := now.Add(breakGlassRevokeBackoff(attempts))
+		if berr := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
+			return q.AdvanceBreakGlassRevokeBackoff(ctx, sqlc.AdvanceBreakGlassRevokeBackoffParams{
+				TenantID:      g.TenantID,
+				ID:            g.ID,
+				Attempts:      attempts,
+				NextAttemptAt: ts(nextAt),
+			})
+		}); berr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "advance break-glass revoke backoff", "grant_id", g.ID, "error", berr)
 		}
 	}
+	switch inst.State {
+	case string(domain.StatePurged):
+	case string(domain.StateRunning):
+		if s.runtime == nil {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "break-glass runtime revoker unavailable; deferring revocation",
+					"grant_id", g.ID, "instance_id", inst.ID)
+			}
+			scheduleBackoff()
+			return
+		}
+		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
+			if s.logger != nil {
+				s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
+			}
+			scheduleBackoff()
+			return
+		}
+	default:
+		if s.logger != nil {
+			s.logger.DebugContext(ctx, "deferring break-glass session revocation while instance is offline",
+				"grant_id", g.ID, "instance_id", inst.ID, "state", inst.State)
+		}
+		scheduleBackoff()
+		return
+	}
 	if err := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
-		return q.MarkBreakGlassSessionsRevoked(ctx, sqlc.MarkBreakGlassSessionsRevokedParams{TenantID: g.TenantID, ID: g.ID})
-	}); err != nil {
+		var legacyResweepAfter pgtype.Timestamptz
+		if s.runtime != nil && inst.State == string(domain.StateRunning) && !g.SessionsRevoked &&
+			!s.runtimeSupportsControlledAccessV2(ctx, q, inst) {
+			legacyResweepAfter = ts(now.Add(breakGlassLegacyResweepDelay))
+		}
+		return q.MarkBreakGlassSessionsRevokedWithLegacyResweep(ctx, sqlc.MarkBreakGlassSessionsRevokedWithLegacyResweepParams{
+			TenantID:           g.TenantID,
+			ID:                 g.ID,
+			LegacyResweepAfter: legacyResweepAfter,
+		})
+	}); err != nil && s.logger != nil {
 		s.logger.WarnContext(ctx, "mark break-glass sessions revoked", "grant_id", g.ID, "error", err)
 	}
 }

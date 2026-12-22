@@ -135,31 +135,124 @@ func (n nodeEphemeralProvider) Delete(ctx context.Context, r provider.DeleteRequ
 	return n.prov.Delete(dctx, r)
 }
 
+type EphemeralPurgeCommitParams struct {
+	TenantID       string
+	InstanceID     string
+	TargetID       string
+	ProviderHandle string
+	DataGeneration int32
+	AttemptID      string
+}
+
+func CommitVerifiedEphemeralPurgeInTx(
+	ctx context.Context,
+	q *sqlc.Queries,
+	p EphemeralPurgeCommitParams,
+) (sqlc.EphemeralInstanceLease, bool, error) {
+	curInst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: p.TenantID, ID: p.InstanceID})
+	if err != nil {
+		return sqlc.EphemeralInstanceLease{}, false, err
+	}
+	if curInst.TargetID.String != p.TargetID {
+		return sqlc.EphemeralInstanceLease{}, false, fmt.Errorf("ephemeral purge target mismatch: proof target %q != locked instance target %q", p.TargetID, curInst.TargetID.String)
+	}
+	if p.DataGeneration != curInst.DataGeneration {
+		return sqlc.EphemeralInstanceLease{}, false, fmt.Errorf("ephemeral purge generation mismatch: proof generation %d != locked instance generation %d", p.DataGeneration, curInst.DataGeneration)
+	}
+	lease, err := q.LockEphemeralLeaseByInstance(ctx, sqlc.LockEphemeralLeaseByInstanceParams{
+		TenantID: p.TenantID, InstanceID: p.InstanceID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		if curInst.State == string(domain.StatePurged) {
+			return sqlc.EphemeralInstanceLease{}, false, nil
+		}
+		if curInst.TargetID.Valid && curInst.TargetID.String != "" {
+			return sqlc.EphemeralInstanceLease{}, false, fmt.Errorf("ephemeral lease missing for placed instance %s on target %q generation %d", curInst.ID, curInst.TargetID.String, curInst.DataGeneration)
+		}
+		if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: p.TenantID, ID: p.InstanceID, State: string(domain.StatePurged),
+		}); err != nil {
+			return sqlc.EphemeralInstanceLease{}, false, err
+		}
+		return sqlc.EphemeralInstanceLease{}, false, nil
+	}
+	if err != nil {
+		return sqlc.EphemeralInstanceLease{}, false, err
+	}
+	if lease.TargetID != "" && lease.TargetID != curInst.TargetID.String {
+		return lease, false, fmt.Errorf("ephemeral lease %s stale target %q != locked instance target %q", lease.ID, lease.TargetID, curInst.TargetID.String)
+	}
+	if lease.DataGeneration != curInst.DataGeneration {
+		return lease, false, fmt.Errorf("ephemeral lease %s stale generation %d != locked instance generation %d", lease.ID, lease.DataGeneration, curInst.DataGeneration)
+	}
+	if p.ProviderHandle != "" && lease.ProviderHandle != "" && lease.ProviderHandle != p.ProviderHandle {
+		return lease, false, fmt.Errorf("ephemeral lease %s provider handle mismatch", lease.ID)
+	}
+	if lease.State == domain.EphemeralLeaseCleanupRequired {
+		return lease, false, fmt.Errorf("ephemeral lease %s requires manual cleanup before purge completion", lease.ID)
+	}
+	if lease.State == domain.EphemeralLeasePurged {
+		if curInst.State != string(domain.StatePurged) {
+			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: p.TenantID, ID: p.InstanceID, State: string(domain.StatePurged),
+			}); err != nil {
+				return lease, false, err
+			}
+		}
+		return lease, false, nil
+	}
+	targetID := curInst.TargetID.String
+	handle := p.ProviderHandle
+	if handle == "" {
+		handle = lease.ProviderHandle
+	}
+	dataGen := curInst.DataGeneration
+	purgedLease, err := q.MarkEphemeralLeasePurgedVerified(ctx, sqlc.MarkEphemeralLeasePurgedVerifiedParams{
+		TenantID:       p.TenantID,
+		InstanceID:     p.InstanceID,
+		TargetID:       targetID,
+		ProviderHandle: handle,
+		DataGeneration: dataGen,
+		AttemptID:      p.AttemptID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return lease, false, fmt.Errorf("ephemeral lease %s CAS verification mismatch", lease.ID)
+	}
+	if err != nil {
+		return sqlc.EphemeralInstanceLease{}, false, err
+	}
+	if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+		TenantID: p.TenantID, ID: p.InstanceID, State: string(domain.StatePurged),
+	}); err != nil {
+		return sqlc.EphemeralInstanceLease{}, false, err
+	}
+	return purgedLease, true, nil
+}
+
 func (n nodeEphemeralProvider) VerifyEphemeralAbsent(ctx context.Context, inst provider.Instance, _ string) (bool, error) {
 	if n.c.o.Store == nil {
 		return false, errors.New("lifecycle store is not configured for node ephemeral absence verification")
 	}
-	var cur sqlc.AgentInstance
+	var verified bool
 	err := n.c.o.Store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		var qerr error
-		cur, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{
-			TenantID: inst.TenantID, ID: inst.ID,
+		lease, qerr := q.GetEphemeralLeaseByInstance(ctx, sqlc.GetEphemeralLeaseByInstanceParams{
+			TenantID: inst.TenantID, InstanceID: inst.ID,
 		})
-		return qerr
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			verified = true
+			return nil
+		}
+		if qerr != nil {
+			return qerr
+		}
+		verified = lease.State == domain.EphemeralLeasePurged ||
+			(lease.CurrentDeleteAttemptID != "" && lease.VerifiedDeleteAttemptID == lease.CurrentDeleteAttemptID)
+		return nil
 	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
-	}
 	if err != nil {
 		return false, err
 	}
-	if cur.ActualState == "missing" {
-		return true, nil
-	}
-	if cur.State == string(domain.StatePurged) && cur.ActualState != "running" && cur.ActualState != "starting" && cur.ActualState != "deleting" {
-		return true, nil
-	}
-	return false, nil
+	return verified, nil
 }
 
 func (c *Controller) EphemeralCleanupProvider(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider {

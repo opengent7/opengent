@@ -58,4 +58,7 @@ const (
 	CodeUpstreamAccountRevoked            = "UPSTREAM_ACCOUNT_REVOKED"
 	CodeSessionChanged                    = "SESSION_CHANGED"
 	CodeCredentialRebindRequired          = "CREDENTIAL_REBIND_REQUIRED"
+	CodeClientPolicyBehind                = "CLIENT_POLICY_BEHIND"
+	CodeClientUpgradeRequired             = "CLIENT_UPGRADE_REQUIRED"
+	CodeRuntimeUpgradeRequired            = "RUNTIME_UPGRADE_REQUIRED"
 )

@@ -28,6 +28,16 @@ export const tenantProvidersQuery = (tenant: string) =>
     queryFn: () => api.providers.listTenant({ headers: { "X-OpenGent-Tenant": tenant } }),
   });
 
+export const tenantT3PolicyKeys = {
+  all: (tenant: string) => [...tenantKeys.all(tenant), "t3-policy"] as const,
+};
+
+export const tenantT3PolicyQuery = (tenant: string) =>
+  queryOptions({
+    queryKey: tenantT3PolicyKeys.all(tenant),
+    queryFn: () => api.agents.getTenantT3Policy({ headers: { "X-OpenGent-Tenant": tenant } }),
+  });
+
 export const providerRequestKeys = {
   all: (tenant: string) => [...tenantKeys.all(tenant), "provider-requests"] as const,
   list: (

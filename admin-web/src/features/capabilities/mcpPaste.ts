@@ -10,6 +10,7 @@ export type ParsedMcpServer = {
   url?: string;
   transport?: "streamable_http" | "sse";
   headers?: Record<string, string>;
+  extraFields?: Record<string, unknown>;
 };
 
 export function slugifyCapabilityName(raw: string): string {
@@ -61,6 +62,33 @@ function toStringRecord(v: unknown): Record<string, string> {
   return out;
 }
 
+const REMOTE_KNOWN_KEYS = new Set([
+  "name",
+  "type",
+  "transport",
+  "url",
+  "serverUrl",
+  "httpUrl",
+  "uri",
+  "headers",
+  "http_headers",
+]);
+
+const STDIO_KNOWN_KEYS = new Set(["name", "type", "command", "args", "env", "environment"]);
+
+function collectExtraFields(
+  entry: Record<string, unknown>,
+  knownKeys: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  const extra: Record<string, unknown> = {};
+  for (const [k, val] of Object.entries(entry)) {
+    if (!knownKeys.has(k) && val !== undefined) {
+      extra[k] = val;
+    }
+  }
+  return Object.keys(extra).length > 0 ? extra : undefined;
+}
+
 function parseOneServer(rawName: string, rawEntry: unknown): ParsedMcpServer | null {
   if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) return null;
   const e = rawEntry as Record<string, unknown>;
@@ -71,12 +99,14 @@ function parseOneServer(rawName: string, rawEntry: unknown): ParsedMcpServer | n
     const t = String(e.type ?? e.transport ?? "").toLowerCase();
     const transport: "streamable_http" | "sse" =
       t === "sse" || /\/sse\/?$/i.test(url) ? "sse" : "streamable_http";
+    const extraFields = collectExtraFields(e, REMOTE_KNOWN_KEYS);
     return {
       name,
       kind: "remote",
       url,
       transport,
       headers: toStringRecord(e.headers ?? e.http_headers),
+      ...(extraFields ? { extraFields } : {}),
     };
   }
   if (e.command !== undefined && e.command !== null) {
@@ -84,12 +114,14 @@ function parseOneServer(rawName: string, rawEntry: unknown): ParsedMcpServer | n
     const command = (cmdArr[0] ?? "").trim();
     if (!command) return null;
     const extraArgs = Array.isArray(e.args) ? e.args.map(String) : [];
+    const extraFields = collectExtraFields(e, STDIO_KNOWN_KEYS);
     return {
       name,
       kind: "stdio",
       command,
       args: [...cmdArr.slice(1), ...extraArgs],
       env: toStringRecord(e.env ?? e.environment),
+      ...(extraFields ? { extraFields } : {}),
     };
   }
   return null;
@@ -259,6 +291,7 @@ export function formatMcpJson(params: {
   headers: readonly ValueRef[];
   secretNamesById: ReadonlyMap<string, string>;
   secretNameCounts?: ReadonlyMap<string, number>;
+  extraFields?: Readonly<Record<string, unknown>>;
 }): string {
   const renderRows = (rows: readonly ValueRef[]): Record<string, string> => {
     const out: Record<string, string> = {};
@@ -277,7 +310,7 @@ export function formatMcpJson(params: {
     return out;
   };
   const key = params.name.trim() || "my-mcp";
-  const entry =
+  const baseEntry =
     params.kind === "stdio"
       ? {
           type: "stdio",
@@ -290,6 +323,10 @@ export function formatMcpJson(params: {
           url: params.url.trim(),
           ...(params.headers.length > 0 ? { headers: renderRows(params.headers) } : {}),
         };
+  const entry =
+    params.extraFields && Object.keys(params.extraFields).length > 0
+      ? { ...params.extraFields, ...baseEntry }
+      : baseEntry;
   return JSON.stringify({ mcpServers: { [key]: entry } }, null, 2);
 }
 

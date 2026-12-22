@@ -1,6 +1,7 @@
 import type { components } from "@opengent/sdk";
+import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useQuery } from "@tanstack/react-query";
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -51,7 +52,6 @@ function parseToolsText(raw: string): string[] {
 export function SubagentDialog({ tenant, projectId, initial, onClose }: SubagentDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const canManageGateway = useCan("model_gateway.manage");
-  const modelListId = useId();
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
     enabled: canManageGateway,
@@ -176,21 +176,48 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
             <div className="grid gap-3 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="subagent-model">{t("capabilities:subagent.model")}</FieldLabel>
-                <Input
-                  id="subagent-model"
-                  className="font-mono"
-                  list={modelSuggestions.length > 0 ? modelListId : undefined}
-                  placeholder={t("capabilities:subagent.modelPlaceholder")}
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                />
                 {modelSuggestions.length > 0 ? (
-                  <datalist id={modelListId}>
-                    {modelSuggestions.map((slug) => (
-                      <option key={slug} value={slug} />
-                    ))}
-                  </datalist>
-                ) : null}
+                  <Autocomplete.Root
+                    items={modelSuggestions}
+                    value={model}
+                    openOnInputClick
+                    onValueChange={(next) => setModel(next)}
+                  >
+                    <Autocomplete.Input
+                      id="subagent-model"
+                      placeholder={t("capabilities:subagent.modelPlaceholder")}
+                      render={<Input className="font-mono" />}
+                    />
+                    <Autocomplete.Portal>
+                      <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+                        <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                          <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                            {t("capabilities:subagent.modelNoMatch")}
+                          </Autocomplete.Empty>
+                          <Autocomplete.List>
+                            {(slug: string) => (
+                              <Autocomplete.Item
+                                key={slug}
+                                value={slug}
+                                className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                              >
+                                {slug}
+                              </Autocomplete.Item>
+                            )}
+                          </Autocomplete.List>
+                        </Autocomplete.Popup>
+                      </Autocomplete.Positioner>
+                    </Autocomplete.Portal>
+                  </Autocomplete.Root>
+                ) : (
+                  <Input
+                    id="subagent-model"
+                    className="font-mono"
+                    placeholder={t("capabilities:subagent.modelPlaceholder")}
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                  />
+                )}
               </Field>
               <Field>
                 <FieldLabel>{t("capabilities:subagent.effort")}</FieldLabel>

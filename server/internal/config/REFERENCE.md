@@ -377,6 +377,7 @@ YAML 键得到：键全部大写，层级用双下划线分隔（`http.addr` →
 | `OPENGENT_TUNNEL_SERVER_NAME` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
 | `OPENGENT_TUNNEL_CA_FINGERPRINT` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
 | `OPENGENT_TUNNEL_TOKEN` | — | TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。 |
+| `OPENGENT_TUNNEL_TOKEN_DELIVERY` | — | TunnelTokenDelivery 为 file 时表示一次性引导令牌经由身份目录中的 bootstrap-token 文件投递，不在容器环境变量中注入 OPENGENT_TUNNEL_TOKEN。 |
 
 ## og-init（实例内）
 

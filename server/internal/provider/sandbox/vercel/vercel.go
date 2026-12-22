@@ -82,17 +82,25 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver           = (*Driver)(nil)
-	_ sandbox.TokenDeliverer   = (*Driver)(nil)
-	_ sandbox.TemplatePreparer = (*Driver)(nil)
-	_ sandbox.Renewer          = (*Driver)(nil)
-	_ sandbox.Limits           = (*Driver)(nil)
-	_ sandbox.EgressApplier    = (*Driver)(nil)
-	_ sandbox.SessionLimiter   = (*Driver)(nil)
-	_ sandbox.TemplateRemover  = (*Driver)(nil)
-	_ sandbox.AccountChecker   = (*Driver)(nil)
-	_ sandbox.ShapeFitter      = (*Driver)(nil)
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DescriptorProvider       = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.StopStateInspector       = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
+	_ sandbox.TemplatePreparer         = (*Driver)(nil)
+	_ sandbox.Renewer                  = (*Driver)(nil)
+	_ sandbox.Limits                   = (*Driver)(nil)
+	_ sandbox.EgressApplier            = (*Driver)(nil)
+	_ sandbox.SessionLimiter           = (*Driver)(nil)
+	_ sandbox.TemplateRemover          = (*Driver)(nil)
+	_ sandbox.AccountChecker           = (*Driver)(nil)
+	_ sandbox.ShapeFitter              = (*Driver)(nil)
 )
+
+func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
+	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverVercel)
+	return desc
+}
 
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
@@ -252,8 +260,10 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	} else if s, err = d.resume(ctx, t, name, s, pol); err != nil {
 		return err
 	}
-	if err := d.keepRetention(ctx, t, name, s); err != nil {
-		return err
+	if !r.Instance.IsEphemeral() {
+		if err := d.keepRetention(ctx, t, name, s); err != nil {
+			return err
+		}
 	}
 	if s.Session == nil || s.Session.ID == "" {
 		return fmt.Errorf("vercel: sandbox %s has no current session", name)
@@ -282,10 +292,13 @@ func (d *Driver) create(ctx context.Context, t sandbox.Target, name string, r pr
 	body := map[string]any{
 		"name": name, "projectId": t.Options[OptionProjectID], "image": image,
 		"resources": map[string]any{"vcpus": cpus, "memory": mem},
-		"timeout":   d.ttl().Milliseconds(), "persistent": true, "snapshotExpiration": t.Settings.SnapshotExpiration.Milliseconds(),
-		"keepLastSnapshots": keepLastBody(t.Settings),
-		"networkPolicy":     pol,
-		"tags":              map[string]string{tagInstance: r.Instance.ID, tagTenant: r.Instance.TenantID},
+		"timeout":   d.ttl().Milliseconds(), "persistent": !r.Instance.IsEphemeral(),
+		"networkPolicy": pol,
+		"tags":          map[string]string{tagInstance: r.Instance.ID, tagTenant: r.Instance.TenantID},
+	}
+	if !r.Instance.IsEphemeral() {
+		body["snapshotExpiration"] = t.Settings.SnapshotExpiration.Milliseconds()
+		body["keepLastSnapshots"] = keepLastBody(t.Settings)
 	}
 	if region := t.Options[OptionRegion]; region != "" {
 		body["region"] = region
@@ -591,7 +604,36 @@ func (d *Driver) snapshots(ctx context.Context, t sandbox.Target, name string) (
 	return ids, nil
 }
 
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	names := []string{SandboxName(inst.ID)}
+	if providerHandle != "" && providerHandle != names[0] && !strings.HasPrefix(providerHandle, "sbx_") {
+		names = append(names, providerHandle)
+	}
+	for _, name := range names {
+		s, err := d.get(ctx, t, name)
+		if err != nil {
+			return false, err
+		}
+		if s != nil {
+			if s.Sandbox.Status != "stopped" || (s.Session != nil && s.Session.Status != "stopped") || s.Sandbox.CurrentSnapshotID != "" {
+				return false, nil
+			}
+		}
+		snaps, err := d.snapshots(ctx, t, name)
+		if err != nil {
+			return false, err
+		}
+		if len(snaps) > 0 {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (d *Driver) Renew(ctx context.Context, t sandbox.Target, inst provider.Instance) error {
+	if inst.IsEphemeral() {
+		return nil
+	}
 	s, err := d.get(ctx, t, SandboxName(inst.ID))
 	if err != nil || s == nil {
 		return err
@@ -634,12 +676,28 @@ func (d *Driver) SessionDeadline(ctx context.Context, t sandbox.Target, inst pro
 
 const prepareScript = `# opengent:vercel-prepare
 [ "$(id -u)" = 0 ] || { echo "commands run as uid $(id -u); the image must not set USER" >&2; exit 4; }
-d=` + runtimeStateDir + `
-u=$(id -u og-runtime) && g=$(id -g og-runtime) || exit 2
-mkdir -p "$d" || exit 2
-if ! grep -qs " $d tmpfs " /proc/mounts; then
-  mount -t tmpfs -o "mode=0700,uid=$u,gid=$g,size=16m,nosuid,nodev,noexec" tmpfs "$d" || exit 3
-fi
+u=$(id -u og-runtime) && g=$(id -g og-runtime) || exit 1
+au=$(id -u agent) && ag=$(id -g agent) || exit 1
+og_mount_tmpfs() {
+  d="$1"; opts="$2"; label="$3"
+  case "$d" in
+    /var/lib/opengent-runtime)
+      for p in /var /var/lib "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    /run/opengent/*)
+      for p in /run /run/opengent "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    *)
+      [ ! -L "$d" ] || exit 1 ;;
+  esac
+  if ! grep -qs " $d tmpfs " /proc/mounts; then
+    mkdir -p "$d" || exit 1
+    [ ! -L "$d" ] || exit 1
+    mount -t tmpfs -o "$opts" "$label" "$d" || exit 1
+  fi
+  grep -qs " $d tmpfs " /proc/mounts || exit 1
+}
+og_mount_tmpfs ` + runtimeStateDir + ` "mode=0700,uid=$u,gid=$g,size=16m,nosuid,nodev,noexec" og-runtime
+og_mount_tmpfs /run/opengent/secrets "mode=0700,uid=$au,gid=$ag,size=16m,nosuid,nodev,noexec" og-secrets
+og_mount_tmpfs /run/opengent/t3-ephemeral "mode=0700,uid=$au,gid=$ag,size=16m,nosuid,nodev,noexec" og-t3-ephemeral
 if pgrep -x og-init >/dev/null 2>&1; then echo og-init-running; fi
 exit 0`
 
@@ -649,11 +707,21 @@ exec /opt/opengent/runtime/og-init`
 
 const tokenScript = `# opengent:vercel-token
 d=` + runtimeStateDir + `
+id="$d/identity"
+f="$id/bootstrap-token"
+t="$f.tmp"
+for p in /var /var/lib "$d" "$id" "$f" "$t"; do
+  [ ! -L "$p" ] || exit 2
+done
 grep -qs " $d tmpfs " /proc/mounts || exit 3
-f="$d/identity/bootstrap-token"
-mkdir -p "$d/identity" && chown og-runtime:og-runtime "$d/identity" && chmod 0700 "$d/identity" || exit 2
+if grep -qs " $id " /proc/mounts && ! grep -qs " $id tmpfs " /proc/mounts; then exit 3; fi
+mkdir -p "$id" && chown og-runtime:og-runtime "$id" && chmod 0700 "$id" || exit 2
+for p in /var /var/lib "$d" "$id" "$f" "$t"; do
+  [ ! -L "$p" ] || exit 2
+done
 umask 077
-printf %s "$OG_TOKEN" >"$f.tmp" && chown og-runtime:og-runtime "$f.tmp" && mv -f "$f.tmp" "$f"`
+rm -f "$t" || exit 2
+printf %s "$OG_TOKEN" >"$t" && chown og-runtime:og-runtime "$t" && mv -f "$t" "$f"`
 
 func (d *Driver) startInit(ctx context.Context, t sandbox.Target, sessionID string, env map[string]string) error {
 	res, err := d.runWait(ctx, t, sessionID, map[string]any{"command": "/bin/sh", "args": []string{"-c", prepareScript}})

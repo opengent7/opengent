@@ -104,3 +104,99 @@ WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3 AND status = 'wait
 
 -- name: GetBlockedRuntimeNoticeTime :one
 SELECT created_at FROM runtime_blocked_notices WHERE tenant_id = $1 AND instance_id = $2 AND runtime_version_id = $3;
+
+-- name: SetRolloutPendingRuntime :one
+UPDATE agent_instances
+SET pending_runtime_version_id = sqlc.narg('runtime_version_id'),
+    last_runtime_rollout_id = sqlc.arg('rollout_id'),
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: SetRolloutWaitingAttribution :one
+UPDATE agent_instances
+SET last_runtime_rollout_id = sqlc.arg('rollout_id'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ClearRolloutPendingForWaitingImage :one
+UPDATE agent_instances
+SET pending_runtime_version_id = NULL,
+    last_runtime_rollout_id = sqlc.arg('rollout_id'),
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: TrackRuntimeRolloutInstanceWithSnapshot :exec
+INSERT INTO runtime_rollout_instances (
+    tenant_id, rollout_id, instance_id, status,
+    previous_runtime_version_id, previous_image, previous_custom_image_id, previous_custom_image_build_id,
+    applied_mutation_seq
+) VALUES (
+    sqlc.arg('tenant_id'), sqlc.arg('rollout_id'), sqlc.arg('instance_id'), sqlc.arg('status'),
+    sqlc.narg('previous_runtime_version_id'), sqlc.arg('previous_image'),
+    sqlc.narg('previous_custom_image_id'), sqlc.narg('previous_custom_image_build_id'),
+    sqlc.arg('applied_mutation_seq')
+)
+ON CONFLICT (rollout_id, instance_id) DO NOTHING;
+
+-- name: UpdateRuntimeRolloutInstanceStateAndSeq :exec
+UPDATE runtime_rollout_instances
+SET status = sqlc.arg('status'),
+    operation_id = sqlc.narg('operation_id'),
+    applied_mutation_seq = sqlc.arg('applied_mutation_seq'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND rollout_id = sqlc.arg('rollout_id') AND instance_id = sqlc.arg('instance_id');
+
+-- name: MarkRuntimeRolloutInstanceSuperseded :exec
+UPDATE runtime_rollout_instances
+SET status = 'superseded',
+    operation_id = NULL,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND rollout_id = sqlc.arg('rollout_id')
+  AND instance_id = sqlc.arg('instance_id')
+  AND status IN ('pending', 'waiting_image', 'upgrading');
+
+-- name: ListRuntimeRolloutInstancesForRollout :many
+-- scope: platform 按灰度计划扫描追踪行以推进升级或回滚。
+SELECT * FROM runtime_rollout_instances
+WHERE (tenant_id = sqlc.arg('tenant_id') OR app_platform_scope())
+  AND rollout_id = sqlc.arg('rollout_id')
+ORDER BY instance_id;
+
+-- name: StartRuntimeRolloutRollback :one
+UPDATE runtime_rollouts
+SET status = CASE WHEN status IN ('active', 'paused') THEN 'cancelled' ELSE status END,
+    pause_reason = CASE WHEN sqlc.arg('pause_reason')::text <> '' THEN sqlc.arg('pause_reason')::text ELSE pause_reason END,
+    rollback_status = 'rolling_back',
+    rolled_back_at = coalesce(rolled_back_at, now()),
+    rolled_back_by = sqlc.arg('rolled_back_by'),
+    rollback_summary = sqlc.arg('rollback_summary'),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: UpdateRuntimeRolloutRollbackProgress :one
+UPDATE runtime_rollouts
+SET rollback_status = sqlc.arg('rollback_status'),
+    rollback_summary = sqlc.arg('rollback_summary'),
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ListRollingBackRuntimeRollouts :many
+SELECT * FROM runtime_rollouts WHERE rollback_status = 'rolling_back' ORDER BY updated_at ASC, id ASC;
+
+-- name: UpdateRuntimeRolloutInstanceRollback :exec
+UPDATE runtime_rollout_instances
+SET rollback_state = sqlc.arg('rollback_state'),
+    rollback_operation_id = sqlc.narg('rollback_operation_id'),
+    rollback_reason = sqlc.arg('rollback_reason'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND rollout_id = sqlc.arg('rollout_id')
+  AND instance_id = sqlc.arg('instance_id');

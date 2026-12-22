@@ -52,11 +52,14 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			existing = lr
 		}
 		if existing != nil && !existing.ambiguousStopErr {
-			sameOutcome := existing.res.GetOk() == res.GetOk() && existing.res.GetErrorCode() == res.GetErrorCode()
+			sameOutcome := existing.res.GetOk() == res.GetOk() &&
+				existing.res.GetErrorCode() == res.GetErrorCode() &&
+				existing.res.GetStorageAbsentVerified() == res.GetStorageAbsentVerified()
 			lastAlsoPersisted := lr != nil && lr.res != nil && !lr.ambiguousStopErr &&
 				lr.res.GetOperationId() == existing.res.GetOperationId() &&
 				lr.res.GetOk() == existing.res.GetOk() &&
 				lr.res.GetErrorCode() == existing.res.GetErrorCode() &&
+				lr.res.GetStorageAbsentVerified() == existing.res.GetStorageAbsentVerified() &&
 				lr.durableRequired && lr.persisted
 			existingPersistedDurable := (existing.durableRequired && existing.persisted) || lastAlsoPersisted
 			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
@@ -104,7 +107,7 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			}
 		}
 	}
-	needPreSendPersist := requireDurableStopAck && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
+	needPreSendPersist := (requireDurableStopAck || res.GetStorageAbsentVerified()) && !crBackedStopped && !wasPreempted && !ambiguousStopErr && !alreadyPersistedDurable && a.hasResultStore()
 	recorded, persisted, perr := a.recordResultForReplayWithRun(a.leaderContext(), instanceID, expectedRunOpID, fenceSeq, res, needPreSendPersist, wasPreempted, ambiguousStopErr, requireDurableStopAck)
 	if ctx.Err() != nil || errors.Is(perr, ErrResultStoreFenced) {
 		a.logger.Warn("suppressing operation report after leader loss or result store fence",
@@ -258,10 +261,11 @@ func cloneOperationResult(res *tunnelv1.OperationResult) *tunnelv1.OperationResu
 		return nil
 	}
 	return &tunnelv1.OperationResult{
-		OperationId: res.GetOperationId(),
-		Ok:          res.GetOk(),
-		ErrorCode:   res.GetErrorCode(),
-		Message:     res.GetMessage(),
+		OperationId:           res.GetOperationId(),
+		Ok:                    res.GetOk(),
+		ErrorCode:             res.GetErrorCode(),
+		Message:               res.GetMessage(),
+		StorageAbsentVerified: res.GetStorageAbsentVerified(),
 	}
 }
 
@@ -470,14 +474,18 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 	if cur := a.pendingResults[instanceID]; cur != nil {
 		preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
 		if !ambiguousStopErr && cur.res != nil &&
-			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() && cur.res.GetErrorCode() == cp.GetErrorCode() {
+			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() &&
+			cur.res.GetErrorCode() == cp.GetErrorCode() &&
+			cur.res.GetStorageAbsentVerified() == cp.GetStorageAbsentVerified() {
 			preserveDurable = preserveDurable || cur.durableRequired
 			preservePendPersisted = cur.persisted
 		}
 	}
 	if !ambiguousStopErr {
 		if cur := a.lastResults[instanceID]; cur != nil && cur.res != nil &&
-			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() && cur.res.GetErrorCode() == cp.GetErrorCode() {
+			cur.res.GetOperationId() == opID && cur.res.GetOk() == cp.GetOk() &&
+			cur.res.GetErrorCode() == cp.GetErrorCode() &&
+			cur.res.GetStorageAbsentVerified() == cp.GetStorageAbsentVerified() {
 			preserveDurable = preserveDurable || cur.durableRequired
 			preserveLastPersisted = cur.persisted
 		}
@@ -648,7 +656,8 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 		if !ok || cur == nil || cur.res == nil ||
 			cur.res.GetOperationId() != saved.OperationID ||
 			cur.res.GetOk() != saved.Ok ||
-			cur.res.GetErrorCode() != saved.ErrorCode {
+			cur.res.GetErrorCode() != saved.ErrorCode ||
+			cur.res.GetStorageAbsentVerified() != saved.StorageAbsentVerified {
 			drifted = true
 		}
 	}
@@ -658,16 +667,16 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 		}
 		st, ok := snap.Pending[id]
 		pr.storeHasPending = ok
-		pr.persisted = ok && st.OperationID == pr.res.GetOperationId() && st.Ok == pr.res.GetOk() && st.ErrorCode == pr.res.GetErrorCode()
+		pr.persisted = ok && st.OperationID == pr.res.GetOperationId() && st.Ok == pr.res.GetOk() && st.ErrorCode == pr.res.GetErrorCode() && st.StorageAbsentVerified == pr.res.GetStorageAbsentVerified()
 	}
 	for id, lr := range a.lastResults {
 		if lr == nil || lr.res == nil {
 			continue
 		}
 		stLast, okLast := snap.Last[id]
-		inLast := okLast && stLast.OperationID == lr.res.GetOperationId() && stLast.Ok == lr.res.GetOk() && stLast.ErrorCode == lr.res.GetErrorCode()
+		inLast := okLast && stLast.OperationID == lr.res.GetOperationId() && stLast.Ok == lr.res.GetOk() && stLast.ErrorCode == lr.res.GetErrorCode() && stLast.StorageAbsentVerified == lr.res.GetStorageAbsentVerified()
 		stPend, okPend := snap.Pending[id]
-		inPend := okPend && stPend.OperationID == lr.res.GetOperationId() && stPend.Ok == lr.res.GetOk() && stPend.ErrorCode == lr.res.GetErrorCode()
+		inPend := okPend && stPend.OperationID == lr.res.GetOperationId() && stPend.Ok == lr.res.GetOk() && stPend.ErrorCode == lr.res.GetErrorCode() && stPend.StorageAbsentVerified == lr.res.GetStorageAbsentVerified()
 		lr.persisted = inLast || inPend
 	}
 	return drifted
@@ -716,7 +725,8 @@ func (a *Agent) markResultDeliveredInMemory(instanceID string, res *tunnelv1.Ope
 	}
 	if cur.res.GetOperationId() != res.GetOperationId() ||
 		cur.res.GetOk() != res.GetOk() ||
-		cur.res.GetErrorCode() != res.GetErrorCode() {
+		cur.res.GetErrorCode() != res.GetErrorCode() ||
+		cur.res.GetStorageAbsentVerified() != res.GetStorageAbsentVerified() {
 		return false
 	}
 	needFlush := cur.persisted || cur.storeHasPending

@@ -21,6 +21,21 @@ export type InstanceAction =
   | "pin"
   | "unpin";
 
+export type InstanceCapabilityAction = InstanceAction | "fork" | "portPreview";
+
+export type TargetCapabilityGates = Partial<
+  Omit<components["schemas"]["SandboxCapabilities"], "hibernate">
+> & {
+  hibernate?: components["schemas"]["SandboxCapabilities"]["hibernate"] | "none";
+  snapshot?: boolean;
+};
+
+export type ActionUnavailableReason =
+  | "hibernate_unsupported"
+  | "snapshot_unsupported"
+  | "fork_unsupported"
+  | "port_preview_unsupported";
+
 const ALL_STABLE: InstanceState[] = [
   "running",
   "hibernated",
@@ -84,13 +99,55 @@ export function canRenameInstanceState(state: InstanceState): boolean {
   );
 }
 
+export function capabilityUnavailableReason(
+  action: InstanceCapabilityAction,
+  capabilities?: TargetCapabilityGates | null,
+): ActionUnavailableReason | null {
+  if (!capabilities) return null;
+  if (action === "hibernate" && capabilities.hibernate === "none") {
+    return "hibernate_unsupported";
+  }
+  if (action === "snapshot") {
+    if (capabilities.snapshot === false) return "snapshot_unsupported";
+    if (capabilities.persistence === "pause" && capabilities.exec === false) {
+      return "snapshot_unsupported";
+    }
+  }
+  if (action === "fork" && capabilities.fork === false) {
+    return "fork_unsupported";
+  }
+  if (action === "portPreview" && capabilities.port_preview === false) {
+    return "port_preview_unsupported";
+  }
+  return null;
+}
+
+export function isHibernateColdStart(
+  capabilities?: TargetCapabilityGates | null,
+  instanceSandbox?: components["schemas"]["InstanceSandbox"] | null,
+): boolean {
+  if (capabilities?.hibernate === "stop") return true;
+  return instanceSandbox?.wake === "cold";
+}
+
 export function canRun(
   state: InstanceState,
-  action: InstanceAction,
+  action: InstanceCapabilityAction,
   admin = true,
   tenantAdmin = false,
+  capabilities?: TargetCapabilityGates | null,
 ): boolean {
   if (state === "purged") return false;
+  if (capabilityUnavailableReason(action, capabilities) !== null) return false;
+  if (action === "fork") {
+    return (
+      !TRANSITIONAL.has(state) &&
+      (state === "running" || state === "hibernated" || state === "stopped")
+    );
+  }
+  if (action === "portPreview") {
+    return state === "running";
+  }
   if (TRANSITIONAL.has(state)) {
     return (action === "pin" || action === "unpin") && state !== "deleting";
   }

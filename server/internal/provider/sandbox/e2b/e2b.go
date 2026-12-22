@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -40,16 +41,26 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver             = (*Driver)(nil)
-	_ sandbox.RunLimiter         = (*Driver)(nil)
-	_ sandbox.Renewer            = (*Driver)(nil)
-	_ sandbox.TemplatePreparer   = (*Driver)(nil)
-	_ sandbox.EgressApplier      = (*Driver)(nil)
-	_ sandbox.SessionLimiter     = (*Driver)(nil)
-	_ sandbox.TemplateRemover    = (*Driver)(nil)
-	_ sandbox.StopStateInspector = (*Driver)(nil)
-	_ sandbox.RunInspector       = (*Driver)(nil)
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DescriptorProvider       = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.StopGenerationFencer     = (*Driver)(nil)
+	_ sandbox.RunLimiter               = (*Driver)(nil)
+	_ sandbox.Renewer                  = (*Driver)(nil)
+	_ sandbox.TemplatePreparer         = (*Driver)(nil)
+	_ sandbox.EgressApplier            = (*Driver)(nil)
+	_ sandbox.SessionLimiter           = (*Driver)(nil)
+	_ sandbox.TemplateRemover          = (*Driver)(nil)
+	_ sandbox.StopStateInspector       = (*Driver)(nil)
+	_ sandbox.RunInspector             = (*Driver)(nil)
 )
+
+func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
+	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverE2B)
+	return desc
+}
+
+func (*Driver) StopGenerationFenced() bool { return false }
 
 func (d *Driver) wire() *e2bwire.Client {
 	return &e2bwire.Client{
@@ -148,6 +159,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	}
 	var sess e2bwire.Session
 	var eg e2bwire.PlatformEgress
+	env := r.Env
 	if s != nil {
 		sess, err = w.Connect(ctx, t, s.SandboxID)
 		if err != nil {
@@ -164,7 +176,15 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 				return err
 			}
 		} else {
-			eg = egRes.eg
+			if egRes.err != nil {
+				env = maps.Clone(r.Env)
+				if env == nil {
+					env = map[string]string{}
+				}
+				env[e2bwire.KeepPinsEnv] = "1"
+			} else {
+				eg = egRes.eg
+			}
 		}
 	} else {
 		if !r.AllowCreateData {
@@ -187,7 +207,11 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	if sess.SandboxID == "" && s != nil {
 		sess.SandboxID = s.SandboxID
 	}
-	return w.RunScript(ctx, t, sess, e2bwire.BaseStartScript, r.Env, eg.Pins, e2bwire.RouteHeader)
+	return w.RunScript(ctx, t, sess, e2bwire.BaseStartScript, env, eg.Pins, e2bwire.RouteHeader)
+}
+
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	return d.wire().VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
 }
 
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {

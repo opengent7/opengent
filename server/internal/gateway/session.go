@@ -16,6 +16,7 @@ type sessionClaims struct {
 	InstanceID string `json:"i"`
 	UserID     string `json:"u"`
 	SessionID  string `json:"s"`
+	GrantID    string `json:"g,omitempty"`
 	Port       int    `json:"p,omitempty"`
 	Expires    int64  `json:"e"`
 }

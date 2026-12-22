@@ -8,7 +8,9 @@ import sys
 
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 CLI_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+DIGEST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:._+-]{0,127}$")
 ARCHIVE_RE = re.compile(r"^t3-(.+)-linux-(?:x64|arm64)\.tar\.gz$")
+MAX_MIGRATIONS = 512
 KNOWN_FEATURES = frozenset({
     "trusted_issuer",
     "mcp_assertion",
@@ -16,6 +18,10 @@ KNOWN_FEATURES = frozenset({
     "acp:qwen-code",
     "agent-packages",
     "managed_policy",
+    "run_verify",
+    "hermetic_egress",
+    "pre_pr_gate",
+    "provider_hot_reload",
 })
 TRUSTED_FEATURES = frozenset({"trusted_issuer", "mcp_assertion"})
 MANIFEST_PATH = "/opt/opengent/runtime.json"
@@ -27,15 +33,81 @@ def fail(msg: str) -> None:
     sys.exit(1)
 
 
-def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str], str, list[str]]:
+def parse_bool_flag(raw: str) -> bool:
+    v = raw.strip().lower()
+    if v in ("1", "true", "yes"):
+        return True
+    if v in ("0", "false", "no", ""):
+        return False
+    fail(f"invalid boolean value: {raw!r}")
+    return False
+
+
+def normalize_migrations(values: list[object]) -> list[int]:
+    if len(values) > MAX_MIGRATIONS:
+        fail(f"too many t3_v2_migrations ({len(values)} > {MAX_MIGRATIONS})")
+    seen: set[int] = set()
+    for item in values:
+        if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+            fail(f"invalid t3_v2_migrations entry: {item!r}")
+        seen.add(item)
+    return sorted(seen)
+
+
+def load_migrations_file(path: str) -> list[int]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        fail(f"read migrations file {path!r}: {exc}")
+    if not isinstance(data, list) or not data:
+        fail(f"migrations file {path!r} must contain a non-empty JSON integer array")
+    return normalize_migrations(data)
+
+
+def parse_migrations_csv(raw: str) -> list[int]:
+    raw = raw.strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            fail(f"invalid --t3-v2-migrations JSON: {exc}")
+        if not isinstance(data, list):
+            fail("--t3-v2-migrations JSON must be an array")
+        return normalize_migrations(data)
+    items: list[object] = []
+    for part in raw.split(","):
+        p = part.strip()
+        if not p:
+            continue
+        try:
+            items.append(int(p))
+        except ValueError:
+            fail(f"invalid --t3-v2-migrations entry: {p!r}")
+    return normalize_migrations(items)
+
+
+def parse_args(
+    argv: list[str],
+) -> tuple[str, str, str, str, dict[str, str], str, list[str], str, str, list[int], bool]:
     if len(argv) < 5:
         fail(
-            "usage: write-runtime-manifest.py <runtime_ver> <t3_ver> <min_client> <features_csv> [--cli key=ver ...] [--variant NAME] [--cli-order k1,k2,...]"
+            "usage: write-runtime-manifest.py <runtime_ver> <t3_ver> <min_client> <features_csv> "
+            "[--cli key=ver ...] [--variant NAME] [--cli-order k1,k2,...] "
+            "[--runtime-agent-version VER] [--settings-defaults-digest DIGEST] "
+            "[--migrations-file PATH | --t3-v2-migrations CSV] [--controlled-access-v2[=true|false]]"
         )
     rv, t3, min_client, features_csv = [a.strip() for a in argv[1:5]]
     clis: dict[str, str] = {}
     variant = ""
     cli_order: list[str] = []
+    runtime_agent_version = ""
+    settings_defaults_digest = ""
+    migrations_file = ""
+    t3_v2_migrations_csv = ""
+    controlled_access_v2 = False
     rest = argv[5:]
     i = 0
     while i < len(rest):
@@ -69,6 +141,54 @@ def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str], str
             cli_order = [k.strip() for k in raw_order.split(",") if k.strip()]
             i += 1
             continue
+        elif rest[i] == "--runtime-agent-version":
+            if i + 1 >= len(rest):
+                fail("--runtime-agent-version requires a value")
+            runtime_agent_version = rest[i + 1].strip()
+            i += 2
+            continue
+        elif rest[i].startswith("--runtime-agent-version="):
+            runtime_agent_version = rest[i][len("--runtime-agent-version="):].strip()
+            i += 1
+            continue
+        elif rest[i] == "--settings-defaults-digest":
+            if i + 1 >= len(rest):
+                fail("--settings-defaults-digest requires a value")
+            settings_defaults_digest = rest[i + 1].strip()
+            i += 2
+            continue
+        elif rest[i].startswith("--settings-defaults-digest="):
+            settings_defaults_digest = rest[i][len("--settings-defaults-digest="):].strip()
+            i += 1
+            continue
+        elif rest[i] == "--migrations-file":
+            if i + 1 >= len(rest):
+                fail("--migrations-file requires a path")
+            migrations_file = rest[i + 1].strip()
+            i += 2
+            continue
+        elif rest[i].startswith("--migrations-file="):
+            migrations_file = rest[i][len("--migrations-file="):].strip()
+            i += 1
+            continue
+        elif rest[i] == "--t3-v2-migrations":
+            if i + 1 >= len(rest):
+                fail("--t3-v2-migrations requires a value")
+            t3_v2_migrations_csv = rest[i + 1].strip()
+            i += 2
+            continue
+        elif rest[i].startswith("--t3-v2-migrations="):
+            t3_v2_migrations_csv = rest[i][len("--t3-v2-migrations="):].strip()
+            i += 1
+            continue
+        elif rest[i] == "--controlled-access-v2":
+            controlled_access_v2 = True
+            i += 1
+            continue
+        elif rest[i].startswith("--controlled-access-v2="):
+            controlled_access_v2 = parse_bool_flag(rest[i][len("--controlled-access-v2="):])
+            i += 1
+            continue
         else:
             fail(f"unexpected argument: {rest[i]!r}")
         if "=" not in pair:
@@ -87,11 +207,40 @@ def parse_args(argv: list[str]) -> tuple[str, str, str, str, dict[str, str], str
             fail(f"invalid cli_order key: {k!r}")
     if len(set(cli_order)) != len(cli_order):
         fail(f"duplicate keys in cli_order: {cli_order!r}")
-    return rv, t3, min_client, features_csv, clis, variant, cli_order
+    t3_v2_migrations: list[int] = []
+    if migrations_file:
+        t3_v2_migrations = load_migrations_file(migrations_file)
+    elif t3_v2_migrations_csv:
+        t3_v2_migrations = parse_migrations_csv(t3_v2_migrations_csv)
+    return (
+        rv,
+        t3,
+        min_client,
+        features_csv,
+        clis,
+        variant,
+        cli_order,
+        runtime_agent_version,
+        settings_defaults_digest,
+        t3_v2_migrations,
+        controlled_access_v2,
+    )
 
 
 def main(argv: list[str]) -> None:
-    rv, t3, min_client, features_csv, clis, variant, cli_order = parse_args(argv)
+    (
+        rv,
+        t3,
+        min_client,
+        features_csv,
+        clis,
+        variant,
+        cli_order,
+        runtime_agent_version,
+        settings_defaults_digest,
+        t3_v2_migrations,
+        controlled_access_v2,
+    ) = parse_args(argv)
 
     if not VERSION_RE.fullmatch(rv) or rv.lower() == "latest":
         fail(f"invalid RUNTIME_VERSION: {rv!r}")
@@ -99,6 +248,10 @@ def main(argv: list[str]) -> None:
         fail(f"invalid T3_VERSION: {t3!r}")
     if min_client and not VERSION_RE.fullmatch(min_client):
         fail(f"invalid MIN_CLIENT_VERSION: {min_client!r}")
+    if runtime_agent_version and not VERSION_RE.fullmatch(runtime_agent_version):
+        fail(f"invalid RUNTIME_AGENT_VERSION: {runtime_agent_version!r}")
+    if settings_defaults_digest and not DIGEST_RE.fullmatch(settings_defaults_digest):
+        fail(f"invalid SETTINGS_DEFAULTS_DIGEST: {settings_defaults_digest!r}")
 
     features = sorted({f.strip() for f in features_csv.split(",") if f.strip()})
     unknown = [f for f in features if f not in KNOWN_FEATURES]
@@ -128,8 +281,16 @@ def main(argv: list[str]) -> None:
         "features": features,
         "clis": dict(sorted(clis.items())),
     }
+    if runtime_agent_version:
+        doc["runtime_agent_version"] = runtime_agent_version
     if min_client:
         doc["min_client_version"] = min_client
+    if settings_defaults_digest:
+        doc["settings_defaults_digest"] = settings_defaults_digest
+    if t3_v2_migrations:
+        doc["t3_v2_migrations"] = t3_v2_migrations
+    if controlled_access_v2:
+        doc["controlled_access_v2"] = True
     if variant:
         doc["variant"] = variant
     if cli_order:
@@ -146,6 +307,10 @@ def main(argv: list[str]) -> None:
         or check.get("version") != rv
         or check.get("t3_version") != t3
         or check.get("clis") != dict(sorted(clis.items()))
+        or (runtime_agent_version and check.get("runtime_agent_version") != runtime_agent_version)
+        or (settings_defaults_digest and check.get("settings_defaults_digest") != settings_defaults_digest)
+        or (t3_v2_migrations and check.get("t3_v2_migrations") != t3_v2_migrations)
+        or (controlled_access_v2 and check.get("controlled_access_v2") is not True)
     ):
         fail("round-trip manifest verification failed")
 

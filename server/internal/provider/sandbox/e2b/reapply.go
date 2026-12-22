@@ -40,10 +40,8 @@ func (d *Driver) ReapplyTunnelEgress(ctx context.Context, t sandbox.Target, inst
 	if err != nil {
 		return err
 	}
-	if len(eg.Pins) > 0 {
-		if err := w.RunScript(ctx, t, sess, e2bwire.PinScript, map[string]string{}, eg.Pins, e2bwire.RouteHeader); err != nil {
-			return err
-		}
+	if err := w.RunScript(ctx, t, sess, e2bwire.PinScript, map[string]string{}, eg.Pins, e2bwire.RouteHeader); err != nil {
+		return err
 	}
 	return d.updateNetwork(ctx, t, sess.SandboxID, eg.Allow, nil)
 }

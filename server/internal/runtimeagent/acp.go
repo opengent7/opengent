@@ -49,6 +49,10 @@ func (a *Agent) acpInstallEnv(env map[string]string) map[string]string {
 }
 
 func (a *Agent) installACPAgents(ctx context.Context, agents []adapter.ACPAgent, env map[string]string) ([]adapter.ACPAgent, []ACPAgentStatus) {
+	return a.installACPAgentsWithReservation(ctx, agents, env, "")
+}
+
+func (a *Agent) installACPAgentsWithReservation(ctx context.Context, agents []adapter.ACPAgent, env map[string]string, reservationID string) ([]adapter.ACPAgent, []ACPAgentStatus) {
 	if len(agents) == 0 {
 		return nil, nil
 	}
@@ -68,7 +72,12 @@ func (a *Agent) installACPAgents(ctx context.Context, agents []adapter.ACPAgent,
 		return nil, statuses
 	}
 	results := map[string]oginit.ACPInstallResult{}
-	resp, err := a.cfg.Init.Do(ctx, oginit.Request{Op: oginit.OpInstallACP, ACP: installs, Env: a.acpInstallEnv(env)})
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{
+		Op:                     oginit.OpInstallACP,
+		ACP:                    installs,
+		Env:                    a.acpInstallEnv(env),
+		ColdStartReservationID: reservationID,
+	})
 	switch {
 	case err != nil:
 		a.cfg.Logger.Warn("install acp agents", "error", err)

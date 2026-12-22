@@ -230,12 +230,19 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
            i=$((i + 1)); \
          done; \
          stop_seed; \
-         if [ "$died" -eq 1 ]; then \
+         if [ "$ready" -eq 1 ] && [ "$died" -eq 0 ]; then \
+           : > /tmp/t3-ephemeral-home/.seed-ready; \
+         elif [ "$died" -eq 1 ]; then \
            echo "WARN: t3 compile-cache seed exited before readiness (last HTTP ${code:-000}); keeping partial compile cache if present" >&2; \
-         elif [ "$ready" -ne 1 ]; then \
+         else \
            echo "WARN: t3 compile-cache seed timed out after 45s (last HTTP ${code:-000}); keeping partial compile cache if present" >&2; \
          fi \
        ' \
+    && if [ -f /tmp/t3-ephemeral-home/.seed-ready ] && [ -f /tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite ]; then \
+         python3 -c 'import json, sqlite3; con = sqlite3.connect("file:/tmp/t3-ephemeral-home/.t3/userdata/statev2.sqlite?mode=ro", uri=True); rows = sorted({int(r[0]) for r in con.execute("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id").fetchall()}); con.close(); assert rows and all(x > 0 for x in rows), "empty effect_sql_migrations"; open("/opt/t3/MIGRATIONS.json", "w", encoding="utf-8").write(json.dumps(rows) + "\n")' \
+         && chown root:root /opt/t3/MIGRATIONS.json \
+         && chmod 0644 /opt/t3/MIGRATIONS.json; \
+       fi \
     && if [ -d /tmp/t3-cache-seed/t3code/compile-cache ]; then \
          mkdir -p /opt/t3/compile-cache-seed \
          && cp -a /tmp/t3-cache-seed/t3code/compile-cache/. /opt/t3/compile-cache-seed/ \
@@ -247,19 +254,34 @@ RUN --mount=type=bind,source=.build/t3-archive,target=/tmp/t3-archive,ro \
 COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
 # 镜像自描述元数据（D-131、D-143）：base 的 runtime.json 仅声明空 clis，各 Provider CLI 层通过 /opt/opengent/runtime.d/cli/<key>.json 独立补充。
 ARG RUNTIME_VERSION=""
+ARG RUNTIME_AGENT_VERSION=""
 ARG MIN_CLIENT_VERSION=""
+ARG SETTINGS_DEFAULTS_DIGEST=""
+ARG T3_V2_MIGRATIONS=""
+ARG CONTROLLED_ACCESS_V2="false"
 ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy"
 RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write-runtime-manifest.py,ro \
+    --mount=type=bind,source=scripts/detect-controlled-access-v2.py,target=/tmp/detect-controlled-access-v2.py,ro \
     mkdir -p /opt/opengent/runtime.d/cli && chmod 0755 /opt/opengent /opt/opengent/runtime.d /opt/opengent/runtime.d/cli \
- && python3 /tmp/write-runtime-manifest.py \
+ && detected_ca_v2="$(python3 /tmp/detect-controlled-access-v2.py --dir /opt/t3)" \
+ && set -- \
       "${RUNTIME_VERSION:-${T3_VERSION}}" \
       "${T3_VERSION}" \
       "${MIN_CLIENT_VERSION}" \
-      "${RUNTIME_FEATURES}"
+      "${RUNTIME_FEATURES}"; \
+    if [ -n "${RUNTIME_AGENT_VERSION}" ]; then set -- "$@" --runtime-agent-version "${RUNTIME_AGENT_VERSION}"; fi; \
+    if [ -n "${SETTINGS_DEFAULTS_DIGEST}" ]; then set -- "$@" --settings-defaults-digest "${SETTINGS_DEFAULTS_DIGEST}"; fi; \
+    if [ -f /opt/t3/MIGRATIONS.json ]; then set -- "$@" --migrations-file /opt/t3/MIGRATIONS.json; elif [ -n "${T3_V2_MIGRATIONS}" ]; then set -- "$@" --t3-v2-migrations "${T3_V2_MIGRATIONS}"; fi; \
+    if [ "${detected_ca_v2}" = "true" ]; then set -- "$@" --controlled-access-v2; fi; \
+    python3 /tmp/write-runtime-manifest.py "$@"
 LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.version="${RUNTIME_VERSION:-${T3_VERSION}}" \
       io.opengent.runtime.t3_version="${T3_VERSION}" \
+      io.opengent.runtime.runtime_agent_version="${RUNTIME_AGENT_VERSION}" \
       io.opengent.runtime.min_client_version="${MIN_CLIENT_VERSION}" \
+      io.opengent.runtime.settings_defaults_digest="${SETTINGS_DEFAULTS_DIGEST}" \
+      io.opengent.runtime.t3_v2_migrations="${T3_V2_MIGRATIONS}" \
+      io.opengent.runtime.controlled_access_v2="${CONTROLLED_ACCESS_V2}" \
       io.opengent.runtime.features="${RUNTIME_FEATURES}" \
       io.opengent.runtime.variant="base"
 ENV OPENGENT_T3_BIN=/usr/local/bin/t3

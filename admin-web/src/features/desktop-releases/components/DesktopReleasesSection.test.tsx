@@ -11,7 +11,8 @@ type Policy = components["schemas"]["DesktopChannelPolicy"];
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup() {
+function setup(runtimes: components["schemas"]["RuntimeVersion"][] = []) {
+  vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: runtimes });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -189,4 +190,39 @@ it("rejects malformed SHA-512 and duplicate filenames in CreateDesktopReleaseDia
 
   expect(createSpy).not.toHaveBeenCalled();
   expect((await within(dialog).findAllByText(/文件名不能重复/)).length).toBeGreaterThanOrEqual(1);
+});
+
+it("shows alignment warning when a published runtime min_client_version exceeds desktop policy", async () => {
+  vi.spyOn(api.desktopReleases, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.desktopReleases, "getPolicy").mockResolvedValue({
+    items: [
+      {
+        channel: "stable",
+        recommended_version: "1.2.0",
+        minimum_version: "1.0.0",
+        update_url: "/downloads/desktop/stable/",
+      },
+    ],
+  });
+  setup([
+    {
+      id: "rtv_1",
+      version: "0.6.0",
+      image: `registry.example.com/opengent/runtime@sha256:${"a".repeat(64)}`,
+      t3_version: "0.2.0",
+      runtime_agent_version: "0.6.0",
+      min_client_version: "1.3.0",
+      agent_constraints: {},
+      features: ["trusted_issuer"],
+      status: "published",
+      is_default: true,
+      blocked_reason: "",
+      created_at: "2026-10-20T08:00:00Z",
+    },
+  ]);
+
+  const warning = await screen.findByTestId("desktop-runtime-policy-warning");
+  expect(warning).toBeVisible();
+  expect(warning).toHaveTextContent("0.6.0");
+  expect(warning).toHaveTextContent("1.3.0");
 });

@@ -40,6 +40,9 @@ const (
 	OpSyncPersonalLogin            = "sync_personal_login"
 	OpLogs                         = "logs"
 	OpRunVerify                    = "run_verify"
+	OpVerifyInstalls               = "verify_installs"
+	OpReleaseColdStart             = "release_cold_start"
+	OpAbortPairing                 = "abort_pairing"
 	MaxRequestBytes                = 256 << 20
 )
 
@@ -53,7 +56,7 @@ var AdminScopes = []string{"access:write"}
 
 var BreakGlassAllowedScopes = []string{"orchestration:read", "filesystem:read"}
 
-var breakGlassLabel = regexp.MustCompile(`^opengent-break-glass-bkg_[a-z0-9]{26}$`)
+var breakGlassLabel = regexp.MustCompile(`^opengent-(?:break-glass|share)-bkg_[a-z0-9]{26}$`)
 
 func ValidBreakGlassPairing(scopes []string, label string) error {
 	if !breakGlassLabel.MatchString(label) {
@@ -80,7 +83,10 @@ var MemberScopes = []string{
 	"terminal:operate", "source-control:write", "filesystem:read", "filesystem:write",
 }
 
-const SecretsDir = "/run/opengent/secrets" //nolint:gosec // 目录路径，不是凭据
+const (
+	RuntimeStateDir = "/var/lib/opengent-runtime"
+	SecretsDir      = "/run/opengent/secrets" //nolint:gosec // 目录路径，不是凭据
+)
 
 const (
 	T3EphemeralDir                = "/run/opengent/t3-ephemeral"
@@ -94,27 +100,33 @@ const (
 )
 
 type Request struct {
-	Op                   string            `json:"op"`
-	Env                  map[string]string `json:"env,omitempty"`
-	Files                []File            `json:"files,omitempty"`
-	Secrets              []SecretFile      `json:"secrets,omitempty"`
-	T3SecretStoreKey     string            `json:"t3_secret_store_key,omitempty"`
-	Capabilities         json.RawMessage   `json:"capabilities,omitempty"`
-	Format               int               `json:"format,omitempty"`
-	Scopes               []string          `json:"scopes,omitempty"`
-	Label                string            `json:"label,omitempty"`
-	ACP                  []ACPInstall      `json:"acp,omitempty"`
-	CLI                  []ACPInstall      `json:"cli,omitempty"`
-	SyncCLI              bool              `json:"sync_cli,omitempty"`
-	IDE                  *IDEOptions       `json:"ide,omitempty"`
-	Tail                 int               `json:"tail,omitempty"`
-	RunOpID              string            `json:"run_op_id,omitempty"`
-	Drain                *DrainCommand     `json:"drain,omitempty"`
-	CapabilityBaseline   json.RawMessage   `json:"capability_baseline,omitempty"`
-	ManagedPolicy        json.RawMessage   `json:"managed_policy,omitempty"`
-	PersonalLoginDrivers []string          `json:"personal_login_drivers,omitempty"`
-	AllowWarm            bool              `json:"allow_warm,omitempty"`
-	Verify               *VerifyRequest    `json:"verify,omitempty"`
+	Op                     string            `json:"op"`
+	Env                    map[string]string `json:"env,omitempty"`
+	Files                  []File            `json:"files,omitempty"`
+	Secrets                []SecretFile      `json:"secrets,omitempty"`
+	T3SecretStoreKey       string            `json:"t3_secret_store_key,omitempty"`
+	Capabilities           json.RawMessage   `json:"capabilities,omitempty"`
+	Format                 int               `json:"format,omitempty"`
+	Scopes                 []string          `json:"scopes,omitempty"`
+	Label                  string            `json:"label,omitempty"`
+	ACP                    []ACPInstall      `json:"acp,omitempty"`
+	CLI                    []ACPInstall      `json:"cli,omitempty"`
+	SyncCLI                bool              `json:"sync_cli,omitempty"`
+	IDE                    *IDEOptions       `json:"ide,omitempty"`
+	Tail                   int               `json:"tail,omitempty"`
+	RunOpID                string            `json:"run_op_id,omitempty"`
+	Drain                  *DrainCommand     `json:"drain,omitempty"`
+	CapabilityBaseline     json.RawMessage   `json:"capability_baseline,omitempty"`
+	ManagedPolicy          json.RawMessage   `json:"managed_policy,omitempty"`
+	PersonalLoginDrivers   []string          `json:"personal_login_drivers,omitempty"`
+	AllowWarm              bool              `json:"allow_warm,omitempty"`
+	Verify                 *VerifyRequest    `json:"verify,omitempty"`
+	ConfigSeq              int64             `json:"config_seq,omitempty"`
+	InPlaceIdentityRepair  bool              `json:"in_place_identity_repair,omitempty"`
+	WarmOrReserveOnly      bool              `json:"warm_or_reserve_only,omitempty"`
+	ReserveOnly            bool              `json:"reserve_only,omitempty"`
+	ColdStartReservationID string            `json:"cold_start_reservation_id,omitempty"`
+	AbortPairingID         string            `json:"abort_pairing_id,omitempty"`
 }
 
 type DrainCommand struct {
@@ -183,28 +195,35 @@ func MSPtr(d time.Duration) *int64 {
 }
 
 type Response struct {
-	OK                    bool               `json:"ok"`
-	Error                 string             `json:"error,omitempty"`
-	Stale                 bool               `json:"stale,omitempty"`
-	Pairing               *Pairing           `json:"pairing,omitempty"`
-	Revoked               int                `json:"revoked,omitempty"`
-	Warnings              []string           `json:"warnings,omitempty"`
-	Removed               []string           `json:"removed,omitempty"`
-	ScrubbedSubscriptions []string           `json:"scrubbed_subscriptions,omitempty"`
-	Status                *Status            `json:"status,omitempty"`
-	Checks                []Check            `json:"checks,omitempty"`
-	Token                 string             `json:"token,omitempty"`
-	NextScheduledRun      *time.Time         `json:"next_scheduled_run,omitempty"`
-	ACP                   []ACPInstallResult `json:"acp,omitempty"`
-	CLI                   []ACPInstallResult `json:"cli,omitempty"`
-	InstalledCLIOverrides []string           `json:"installed_cli_overrides,omitempty"`
-	IDE                   *IDEStatus         `json:"ide,omitempty"`
-	Logs                  *LogTail           `json:"logs,omitempty"`
-	Drain                 *DrainState        `json:"drain,omitempty"`
-	CapabilityBaseline    json.RawMessage    `json:"capability_baseline,omitempty"`
-	Warm                  bool               `json:"warm,omitempty"`
-	Verify                *VerifyResult      `json:"verify,omitempty"`
-	Timings               *ConfigureTimings  `json:"timings,omitempty"`
+	OK                     bool               `json:"ok"`
+	Error                  string             `json:"error,omitempty"`
+	Stale                  bool               `json:"stale,omitempty"`
+	Pairing                *Pairing           `json:"pairing,omitempty"`
+	Revoked                int                `json:"revoked,omitempty"`
+	Warnings               []string           `json:"warnings,omitempty"`
+	Removed                []string           `json:"removed,omitempty"`
+	ScrubbedSubscriptions  []string           `json:"scrubbed_subscriptions,omitempty"`
+	Status                 *Status            `json:"status,omitempty"`
+	Checks                 []Check            `json:"checks,omitempty"`
+	Token                  string             `json:"token,omitempty"`
+	NextScheduledRun       *time.Time         `json:"next_scheduled_run,omitempty"`
+	ACP                    []ACPInstallResult `json:"acp,omitempty"`
+	CLI                    []ACPInstallResult `json:"cli,omitempty"`
+	InstalledCLIOverrides  []string           `json:"installed_cli_overrides,omitempty"`
+	IDE                    *IDEStatus         `json:"ide,omitempty"`
+	Logs                   *LogTail           `json:"logs,omitempty"`
+	Drain                  *DrainState        `json:"drain,omitempty"`
+	CapabilityBaseline     json.RawMessage    `json:"capability_baseline,omitempty"`
+	Warm                   bool               `json:"warm,omitempty"`
+	Verify                 *VerifyResult      `json:"verify,omitempty"`
+	Timings                *ConfigureTimings  `json:"timings,omitempty"`
+	InstallsMatched        bool               `json:"installs_matched,omitempty"`
+	EffectiveRunOpID       string             `json:"effective_run_op_id,omitempty"`
+	ColdStartReservationID string             `json:"cold_start_reservation_id,omitempty"`
+	AppliedPolicyRunOpID   string             `json:"applied_policy_run_op_id,omitempty"`
+	OgInitBootEpoch        string             `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq      int64              `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID   int64              `json:"current_process_boot_id,omitempty"`
 }
 
 type LogTail struct {
@@ -226,15 +245,33 @@ type Pairing struct {
 
 const RestoreProtocolStagedV1 = "staged-v1"
 
+type T3MigrationEntry struct {
+	ID   int    `json:"id"`
+	Name string `json:"name,omitempty"`
+}
+
 type Status struct {
-	RestoreProtocol       string `json:"restore_protocol,omitempty"`
-	CrossInstanceSanitize bool   `json:"cross_instance_sanitize,omitempty"`
-	RuntimeRunning        bool   `json:"runtime_running"`
-	Restarts              int    `json:"restarts"`
-	RunRestarts           int    `json:"run_restarts,omitempty"`
-	LastExitCode          *int   `json:"last_exit_code,omitempty"`
-	RunOpID               string `json:"run_op_id,omitempty"`
-	ManagedPolicy         bool   `json:"managed_policy,omitempty"`
+	RestoreProtocol        string             `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitize  bool               `json:"cross_instance_sanitize,omitempty"`
+	RuntimeRunning         bool               `json:"runtime_running"`
+	Restarts               int                `json:"restarts"`
+	RunRestarts            int                `json:"run_restarts,omitempty"`
+	LastExitCode           *int               `json:"last_exit_code,omitempty"`
+	RunOpID                string             `json:"run_op_id,omitempty"`
+	ManagedPolicy          bool               `json:"managed_policy,omitempty"`
+	RuntimeIdentityReady   bool               `json:"runtime_identity_ready,omitempty"`
+	SecretInjectionReady   bool               `json:"secret_injection_ready,omitempty"`
+	T3EphemeralReady       bool               `json:"t3_ephemeral_ready,omitempty"`
+	AppliedPolicyRunOpID   string             `json:"applied_policy_run_op_id,omitempty"`
+	OgInitBootEpoch        string             `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq      int64              `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID   int64              `json:"current_process_boot_id,omitempty"`
+	ObservedProcessBootID  int64              `json:"observed_process_boot_id,omitempty"`
+	ObservedRunOpID        string             `json:"observed_run_op_id,omitempty"`
+	VerifiedMigrationState string             `json:"verified_migration_state,omitempty"`
+	RecordedMigrations     []T3MigrationEntry `json:"recorded_migrations,omitempty"`
+	WorkspaceDiskBytes     int64              `json:"workspace_disk_bytes,omitempty"`
+	AgentHomeDiskBytes     int64              `json:"agent_home_disk_bytes,omitempty"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)

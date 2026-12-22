@@ -1,6 +1,8 @@
 package docker
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -51,6 +53,23 @@ const (
 	StateRunning = "running"
 	StateStopped = "stopped"
 	StateMissing = "missing"
+
+	DetailIdentityMissing = "identity_missing"
+
+	envTunnelToken          = "OPENGENT_TUNNEL_TOKEN"          //nolint:gosec // env var name
+	envTunnelTokenDelivery  = "OPENGENT_TUNNEL_TOKEN_DELIVERY" //nolint:gosec // env var name
+	tunnelTokenDeliveryFile = "file"
+
+	runtimeIdentityDir   = "/var/lib/opengent-runtime/identity"
+	runtimeIdentityNeeds = "/var/lib/opengent-runtime/identity/.needs-token"
+	runtimeIdentityCert  = "/var/lib/opengent-runtime/identity/instance.pem"
+	bootstrapTokenFile   = "bootstrap-token"
+	runtimeIdentityUID   = 10002
+	runtimeIdentityGID   = 10002
+
+	defaultIdentityWaitTimeout = 5 * time.Second
+	defaultIdentityWaitInitial = 50 * time.Millisecond
+	defaultIdentityWaitMax     = 500 * time.Millisecond
 )
 
 var ErrNotFound = errors.New("instance not found")
@@ -63,18 +82,20 @@ const bridgeMasqueradeOption = "com.docker.network.bridge.enable_ip_masquerade"
 const gatewayPriorityAPIVersion = "1.48"
 
 type Spec struct {
-	InstanceID          string
-	TenantID            string
-	Image               string
-	CPUMillis           int64
-	MemoryBytes         int64
-	SandboxRuntime      string
-	Env                 map[string]string
-	Cmd                 []string
-	DNS                 []netip.Addr
-	RegistryToken       string
-	AgentPackages       []AgentPackageMount `json:",omitempty"`
-	AgentPackagesStrict bool                `json:"-"`
+	InstanceID            string
+	TenantID              string
+	Image                 string
+	CPUMillis             int64
+	MemoryBytes           int64
+	SandboxRuntime        string
+	Env                   map[string]string
+	Cmd                   []string
+	DNS                   []netip.Addr
+	RegistryToken         string
+	BootstrapToken        string              `json:"-"`
+	InPlaceIdentityRepair bool                `json:"-"`
+	AgentPackages         []AgentPackageMount `json:",omitempty"`
+	AgentPackagesStrict   bool                `json:"-"`
 }
 
 func withEgress(spec Spec, proxy netip.Addr) Spec {
@@ -166,11 +187,14 @@ type Provider struct {
 	egressReconciled bool
 	startBarrier     func(context.Context, func() error) error
 	// external: Skip net.ipv6.* sysctls when the host kernel disables IPv6 (ipv6.disable=1), otherwise container creation fails.
-	kernelWithoutIPv6 bool
-	imageUse          imageUse
-	imagePulls        singleflight.Group
-	imagePolicy       atomic.Pointer[ImageCachePolicy]
-	imageFilter       func(refs []string) bool
+	kernelWithoutIPv6   bool
+	imageUse            imageUse
+	imagePulls          singleflight.Group
+	imagePolicy         atomic.Pointer[ImageCachePolicy]
+	imageFilter         func(refs []string) bool
+	identityWaitTimeout time.Duration
+	identityWaitInitial time.Duration
+	identityWaitMax     time.Duration
 }
 
 func New(opts Options) (*Provider, error) {
@@ -253,10 +277,65 @@ func (p *Provider) Ensure(ctx context.Context, spec Spec) error {
 	return err
 }
 
+func extractBootstrapToken(spec Spec) string {
+	if t := strings.TrimSpace(spec.BootstrapToken); t != "" {
+		return t
+	}
+	if spec.Env != nil {
+		return strings.TrimSpace(spec.Env[envTunnelToken])
+	}
+	return ""
+}
+
+func sanitizeContainerEnv(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env)+1)
+	for k, v := range env {
+		if k == envTunnelToken {
+			continue
+		}
+		out[k] = v
+	}
+	out[envTunnelTokenDelivery] = tunnelTokenDeliveryFile
+	return out
+}
+
 func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) {
+	token := extractBootstrapToken(spec)
+	if spec.InPlaceIdentityRepair {
+		if spec.InstanceID == "" || spec.TenantID == "" {
+			return "", errors.New("instance id and tenant id are required")
+		}
+		name := containerName(spec.InstanceID)
+		insp, err := p.cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(err) {
+			return "", fmt.Errorf("in-place identity repair %s: %w", name, ErrNotFound)
+		}
+		if err != nil {
+			return "", fmt.Errorf("inspect %s for in-place identity repair: %w", name, err)
+		}
+		if insp.Container.Config == nil ||
+			insp.Container.Config.Labels[LabelManaged] != "true" ||
+			insp.Container.Config.Labels[LabelInstance] != spec.InstanceID ||
+			insp.Container.Config.Labels[LabelTenant] != spec.TenantID ||
+			!p.inScope(insp.Container.Config.Labels) {
+			return "", fmt.Errorf("container %s does not match managed instance %s", name, spec.InstanceID)
+		}
+		if insp.Container.State == nil || !insp.Container.State.Running {
+			return "", fmt.Errorf("container %s is not running for in-place identity repair", name)
+		}
+		if token == "" {
+			return "", errors.New("bootstrap token is required for in-place identity repair")
+		}
+		if err := p.deliverBootstrapTokenIfNeeded(ctx, insp.Container.ID, token); err != nil {
+			return "", err
+		}
+		return insp.Container.ID, nil
+	}
 	if spec.InstanceID == "" || spec.TenantID == "" || spec.Image == "" {
 		return "", errors.New("instance id, tenant id and image are required")
 	}
+	spec.BootstrapToken = ""
+	spec.Env = sanitizeContainerEnv(spec.Env)
 	egressIP, err := p.ensureNetwork(ctx, spec.InstanceID, spec.TenantID)
 	if err != nil {
 		return "", err
@@ -299,6 +378,9 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 		}
 		containerID = cid
 	case insp.Container.State != nil && insp.Container.State.Running:
+		if err := p.deliverBootstrapTokenIfNeeded(ctx, insp.Container.ID, token); err != nil {
+			return "", err
+		}
 		return insp.Container.ID, nil
 	default:
 		containerID = insp.Container.ID
@@ -310,12 +392,121 @@ func (p *Provider) EnsureWithID(ctx context.Context, spec Spec) (string, error) 
 	if err := p.startContainer(ctx, target); err != nil {
 		return "", fmt.Errorf("start %s: %w", name, err)
 	}
+	if err := p.deliverBootstrapTokenIfNeeded(ctx, target, token); err != nil {
+		return "", err
+	}
 	return containerID, nil
 }
 
+func (p *Provider) deliverBootstrapTokenIfNeeded(ctx context.Context, cid, token string) error {
+	if token == "" {
+		return nil
+	}
+	waitTimeout := p.identityWaitTimeout
+	if waitTimeout <= 0 {
+		waitTimeout = defaultIdentityWaitTimeout
+	}
+	backoff := p.identityWaitInitial
+	if backoff <= 0 {
+		backoff = defaultIdentityWaitInitial
+	}
+	waitMax := p.identityWaitMax
+	if waitMax <= 0 {
+		waitMax = defaultIdentityWaitMax
+	}
+	deadline := time.Now().Add(waitTimeout)
+	for {
+		statRes, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: runtimeIdentityDir})
+		if err == nil {
+			if statRes.Stat.LinkTarget != "" || statRes.Stat.Mode&os.ModeSymlink != 0 || !statRes.Stat.Mode.IsDir() {
+				return fmt.Errorf("identity path %s in container %s is not a regular directory", runtimeIdentityDir, cid)
+			}
+			break
+		}
+		if !errdefs.IsNotFound(err) {
+			return fmt.Errorf("stat %s in container %s: %w", runtimeIdentityDir, cid, err)
+		}
+		insp, ierr := p.cli.ContainerInspect(ctx, cid, client.ContainerInspectOptions{})
+		if ierr != nil {
+			return fmt.Errorf("inspect container %s while waiting for %s: %w", cid, runtimeIdentityDir, ierr)
+		}
+		if insp.Container.State == nil || !insp.Container.State.Running {
+			return fmt.Errorf("container %s stopped before %s became ready", cid, runtimeIdentityDir)
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			return fmt.Errorf("timed out waiting for %s in container %s", runtimeIdentityDir, cid)
+		}
+		timer := time.NewTimer(min(backoff, rem))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, waitMax)
+	}
+
+	needsDelivery := false
+	if _, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: runtimeIdentityNeeds}); err == nil {
+		needsDelivery = true
+	} else if !errdefs.IsNotFound(err) {
+		return fmt.Errorf("stat %s in container %s: %w", runtimeIdentityNeeds, cid, err)
+	}
+	if !needsDelivery {
+		if _, err := p.cli.ContainerStatPath(ctx, cid, client.ContainerStatPathOptions{Path: runtimeIdentityCert}); err == nil {
+			return nil
+		} else if !errdefs.IsNotFound(err) {
+			return fmt.Errorf("stat %s in container %s: %w", runtimeIdentityCert, cid, err)
+		}
+	}
+
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	payload := []byte(token)
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     bootstrapTokenFile,
+		Mode:     0o600,
+		Size:     int64(len(payload)),
+		Uid:      runtimeIdentityUID,
+		Gid:      runtimeIdentityGID,
+		Typeflag: tar.TypeReg,
+		ModTime:  time.Now(),
+	}); err != nil {
+		return fmt.Errorf("encode bootstrap token tar header: %w", err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		return fmt.Errorf("encode bootstrap token payload: %w", err)
+	}
+	if err := tw.Close(); err != nil {
+		return fmt.Errorf("finalize bootstrap token tar: %w", err)
+	}
+	if _, err := p.cli.CopyToContainer(ctx, cid, client.CopyToContainerOptions{
+		DestinationPath: runtimeIdentityDir,
+		Content:         &tarBuf,
+		CopyUIDGID:      true,
+	}); err != nil {
+		return fmt.Errorf("copy bootstrap token to container %s: %w", cid, err)
+	}
+	return nil
+}
+
+func (p *Provider) resolveRunningIdentityDetail(ctx context.Context, containerID, defaultDetail string) string {
+	if containerID == "" {
+		return defaultDetail
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if _, err := p.cli.ContainerStatPath(probeCtx, containerID, client.ContainerStatPathOptions{Path: runtimeIdentityNeeds}); err == nil {
+		return DetailIdentityMissing
+	}
+	return defaultDetail
+}
+
 func (p *Provider) create(ctx context.Context, spec Spec, hash string) (string, error) {
-	env := make([]string, 0, len(spec.Env))
-	for k, v := range spec.Env {
+	sanitizedEnv := sanitizeContainerEnv(spec.Env)
+	env := make([]string, 0, len(sanitizedEnv))
+	for k, v := range sanitizedEnv {
 		env = append(env, k+"="+v)
 	}
 	sort.Strings(env)
@@ -1126,7 +1317,30 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 			return fmt.Errorf("remove volume %s: %w", v, err)
 		}
 	}
+	absent, err := p.VerifyStorageAbsent(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	if !absent {
+		return fmt.Errorf("container or volumes for %s still exist after deletion", instanceID)
+	}
 	return nil
+}
+
+func (p *Provider) VerifyStorageAbsent(ctx context.Context, instanceID string) (bool, error) {
+	if _, err := p.cli.ContainerInspect(ctx, containerName(instanceID), client.ContainerInspectOptions{}); err == nil {
+		return false, nil
+	} else if !errdefs.IsNotFound(err) {
+		return false, fmt.Errorf("verify container %s absent: %w", instanceID, err)
+	}
+	for _, v := range []string{homeVolume(instanceID), workVolume(instanceID)} {
+		if _, err := p.cli.VolumeInspect(ctx, v, client.VolumeInspectOptions{}); err == nil {
+			return false, nil
+		} else if !errdefs.IsNotFound(err) {
+			return false, fmt.Errorf("verify volume %s absent: %w", v, err)
+		}
+	}
+	return true, nil
 }
 
 func (p *Provider) removeInstanceNetwork(ctx context.Context, instanceID string) error {
@@ -1189,6 +1403,9 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (Status, error
 	if insp.Container.ID != "" {
 		st.RuntimeToken = insp.Container.ID
 	}
+	if st.State == StateRunning {
+		st.Detail = p.resolveRunningIdentityDetail(ctx, insp.Container.ID, st.Detail)
+	}
 	return st, nil
 }
 
@@ -1213,6 +1430,9 @@ func (p *Provider) List(ctx context.Context) ([]Status, error) {
 		detail := string(c.State)
 		if detail == "" {
 			detail = "unknown"
+		}
+		if st == StateRunning {
+			detail = p.resolveRunningIdentityDetail(ctx, c.ID, detail)
 		}
 		out = append(out, Status{InstanceID: id, State: st, Detail: detail, RuntimeToken: c.ID})
 	}
@@ -1360,6 +1580,10 @@ func statusOf(instanceID string, st *container.State) Status {
 }
 
 func specHash(s Spec) string {
+	s.RegistryToken = ""
+	s.BootstrapToken = ""
+	s.InPlaceIdentityRepair = false
+	s.Env = sanitizeContainerEnv(s.Env)
 	b, _ := json.Marshal(s)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])

@@ -2177,13 +2177,15 @@ func (x *InstanceStatus) GetDetail() string {
 }
 
 type OperationResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	Ok            bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
-	ErrorCode     string                 `protobuf:"bytes,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
-	Message       string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	Ok          bool                   `protobuf:"varint,2,opt,name=ok,proto3" json:"ok,omitempty"`
+	ErrorCode   string                 `protobuf:"bytes,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	Message     string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// 节点或集群内 Operator 已完成存储与凭据缺席实证（Docker 容器+双卷、SSH unit+目录、K8s 模式 A CR+Pod+PVC+Bootstrap Secret，D-144）。
+	StorageAbsentVerified bool `protobuf:"varint,5,opt,name=storage_absent_verified,json=storageAbsentVerified,proto3" json:"storage_absent_verified,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *OperationResult) Reset() {
@@ -2242,6 +2244,13 @@ func (x *OperationResult) GetMessage() string {
 		return x.Message
 	}
 	return ""
+}
+
+func (x *OperationResult) GetStorageAbsentVerified() bool {
+	if x != nil {
+		return x.StorageAbsentVerified
+	}
+	return false
 }
 
 // ReconcileReport 是节点启动、重连及每个心跳周期上报的全量实例状态（以容器标签为准）。
@@ -3320,9 +3329,11 @@ type EnsureInstance struct {
 	FenceSeq uint64 `protobuf:"varint,15,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
 	// 为 true 时表示临时实例（data_class=ephemeral，D-144）：K8s 侧跳过 StatefulSet / PVC / 单实例 Service，
 	// 改为由 AgentInstance 直接管理的带 sizeLimit emptyDir 裸 Pod 与命名空间级共享 NetworkPolicy；旧节点忽略该字段。
-	Ephemeral     bool `protobuf:"varint,16,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Ephemeral bool `protobuf:"varint,16,opt,name=ephemeral,proto3" json:"ephemeral,omitempty"`
+	// 为 true 时表示运行中实例的原位身份修复（仅对已运行受管容器补投递 bootstrap-token，严禁镜像拉取、网络/卷变更或强制删除重建容器）。
+	InPlaceIdentityRepair bool `protobuf:"varint,17,opt,name=in_place_identity_repair,json=inPlaceIdentityRepair,proto3" json:"in_place_identity_repair,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *EnsureInstance) Reset() {
@@ -3463,6 +3474,13 @@ func (x *EnsureInstance) GetFenceSeq() uint64 {
 func (x *EnsureInstance) GetEphemeral() bool {
 	if x != nil {
 		return x.Ephemeral
+	}
+	return false
+}
+
+func (x *EnsureInstance) GetInPlaceIdentityRepair() bool {
+	if x != nil {
+		return x.InPlaceIdentityRepair
 	}
 	return false
 }
@@ -3765,7 +3783,10 @@ type DeleteInstance struct {
 	InstanceId  string                 `protobuf:"bytes,2,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	KeepVolume  bool                   `protobuf:"varint,3,opt,name=keep_volume,json=keepVolume,proto3" json:"keep_volume,omitempty"`
 	// 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
-	FenceSeq      uint64 `protobuf:"varint,4,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	FenceSeq uint64 `protobuf:"varint,4,opt,name=fence_seq,json=fenceSeq,proto3" json:"fence_seq,omitempty"`
+	// 实例所属租户与项目（用于 K8s 在 CR 未创建或 Operator 冷启动时确定性推导规范命名空间以完成缺席实证）。
+	TenantId      string `protobuf:"bytes,5,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	ProjectId     string `protobuf:"bytes,6,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3826,6 +3847,20 @@ func (x *DeleteInstance) GetFenceSeq() uint64 {
 		return x.FenceSeq
 	}
 	return 0
+}
+
+func (x *DeleteInstance) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *DeleteInstance) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
 }
 
 // OpenStream 让节点打开到实例端口的数据流，并以 OpenData 回连。
@@ -4234,13 +4269,14 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"}\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xb5\x01\n" +
 	"\x0fOperationResult\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x0e\n" +
 	"\x02ok\x18\x02 \x01(\bR\x02ok\x12\x1d\n" +
 	"\n" +
 	"error_code\x18\x03 \x01(\tR\terrorCode\x12\x18\n" +
-	"\amessage\x18\x04 \x01(\tR\amessage\"J\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x126\n" +
+	"\x17storage_absent_verified\x18\x05 \x01(\bR\x15storageAbsentVerified\"J\n" +
 	"\x0fReconcileReport\x127\n" +
 	"\tinstances\x18\x01 \x03(\v2\x19.tunnel.v1.InstanceStatusR\tinstances\"\xb3\x04\n" +
 	"\x0eControlMessage\x122\n" +
@@ -4324,7 +4360,7 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\bHelloAck\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x02 \x01(\x05R\x18heartbeatIntervalSeconds\x126\n" +
-	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\xe0\x05\n" +
+	"\x17supports_control_reject\x18\x03 \x01(\bR\x15supportsControlReject\"\x99\x06\n" +
 	"\x0eEnsureInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
@@ -4344,7 +4380,8 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\x1aagent_package_wait_seconds\x18\r \x01(\x05R\x17agentPackageWaitSeconds\x12;\n" +
 	"\x1aagent_package_strict_image\x18\x0e \x01(\bR\x17agentPackageStrictImage\x12\x1b\n" +
 	"\tfence_seq\x18\x0f \x01(\x04R\bfenceSeq\x12\x1c\n" +
-	"\tephemeral\x18\x10 \x01(\bR\tephemeral\x1a6\n" +
+	"\tephemeral\x18\x10 \x01(\bR\tephemeral\x127\n" +
+	"\x18in_place_identity_repair\x18\x11 \x01(\bR\x15inPlaceIdentityRepair\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"q\n" +
@@ -4370,14 +4407,17 @@ const file_tunnel_v1_tunnel_proto_rawDesc = "" +
 	"\rgrace_seconds\x18\x03 \x01(\x05R\fgraceSeconds\x12+\n" +
 	"\x12expected_run_op_id\x18\x04 \x01(\tR\x0fexpectedRunOpId\x127\n" +
 	"\x18require_durable_stop_ack\x18\x05 \x01(\bR\x15requireDurableStopAck\x12\x1b\n" +
-	"\tfence_seq\x18\x06 \x01(\x04R\bfenceSeq\"\x92\x01\n" +
+	"\tfence_seq\x18\x06 \x01(\x04R\bfenceSeq\"\xce\x01\n" +
 	"\x0eDeleteInstance\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x1f\n" +
 	"\vinstance_id\x18\x02 \x01(\tR\n" +
 	"instanceId\x12\x1f\n" +
 	"\vkeep_volume\x18\x03 \x01(\bR\n" +
 	"keepVolume\x12\x1b\n" +
-	"\tfence_seq\x18\x04 \x01(\x04R\bfenceSeq\"^\n" +
+	"\tfence_seq\x18\x04 \x01(\x04R\bfenceSeq\x12\x1b\n" +
+	"\ttenant_id\x18\x05 \x01(\tR\btenantId\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x06 \x01(\tR\tprojectId\"^\n" +
 	"\n" +
 	"OpenStream\x12\x1b\n" +
 	"\tstream_id\x18\x01 \x01(\tR\bstreamId\x12\x1f\n" +

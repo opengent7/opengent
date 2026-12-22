@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -31,13 +32,7 @@ og_account() {
 og_account agent 10001 /home/agent /bin/bash
 og_account og-runtime 10002 /nonexistent /usr/sbin/nologin`
 
-const startScript = e2bwire.PinScript + accountScript + `
-p=/run/opengent-init.pid
-if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then exit 0; fi
-init=/opt/opengent/runtime/og-init
-if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
-setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
-echo $! >"$p"`
+const startScript = e2bwire.PinScript + "\n" + accountScript + "\n" + e2bwire.LaunchInitScript
 
 type Driver struct {
 	Allow        []string
@@ -51,14 +46,25 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver             = (*Driver)(nil)
-	_ sandbox.RunLimiter         = (*Driver)(nil)
-	_ sandbox.Renewer            = (*Driver)(nil)
-	_ sandbox.TemplatePreparer   = (*Driver)(nil)
-	_ sandbox.SessionLimiter     = (*Driver)(nil)
-	_ sandbox.StopStateInspector = (*Driver)(nil)
-	_ sandbox.RunInspector       = (*Driver)(nil)
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DescriptorProvider       = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.StopGenerationFencer     = (*Driver)(nil)
+	_ sandbox.RunLimiter               = (*Driver)(nil)
+	_ sandbox.Renewer                  = (*Driver)(nil)
+	_ sandbox.TemplatePreparer         = (*Driver)(nil)
+	_ sandbox.TemplateRemover          = (*Driver)(nil)
+	_ sandbox.SessionLimiter           = (*Driver)(nil)
+	_ sandbox.StopStateInspector       = (*Driver)(nil)
+	_ sandbox.RunInspector             = (*Driver)(nil)
 )
+
+func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
+	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverSpace)
+	return desc
+}
+
+func (*Driver) StopGenerationFenced() bool { return false }
 
 func (d *Driver) wire() *e2bwire.Client {
 	return &e2bwire.Client{
@@ -104,12 +110,21 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	addrs := sandbox.PlatformAddrs(r.Env, d.Allow)
 	var sess e2bwire.Session
 	var eg e2bwire.PlatformEgress
+	env := r.Env
 	if s != nil {
 		sess, err = w.Connect(ctx, t, s.SandboxID)
 		if err != nil {
 			return err
 		}
-		eg, _ = w.PlatformEgress(ctx, addrs)
+		var egErr error
+		eg, egErr = w.PlatformEgress(ctx, addrs)
+		if egErr != nil {
+			env = maps.Clone(r.Env)
+			if env == nil {
+				env = map[string]string{}
+			}
+			env[e2bwire.KeepPinsEnv] = "1"
+		}
 	} else {
 		if !r.AllowCreateData {
 			return fmt.Errorf("space: %w (%s)", ErrSandboxMissing, r.Instance.ID)
@@ -132,7 +147,15 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	if sess.SandboxID == "" && s != nil {
 		sess.SandboxID = s.SandboxID
 	}
-	return w.RunScript(ctx, t, sess, startScript, r.Env, eg.Pins, e2bwire.RouteHost)
+	return w.RunScript(ctx, t, sess, startScript, env, eg.Pins, e2bwire.RouteHost)
+}
+
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	return d.wire().VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
+}
+
+func (d *Driver) RemoveTemplate(ctx context.Context, t sandbox.Target, tpl sandbox.Template) error {
+	return d.wire().RemoveTemplate(ctx, t, tpl)
 }
 
 // external: Perplexity SPACE can return 503 and briefly hide a sandbox from listings while recycling the old pod during pause.

@@ -9,6 +9,10 @@ import (
 )
 
 func (a *Agent) syncCLIOverrides(ctx context.Context, overrides []adapter.CLIOverride, sync bool, env map[string]string) []ACPAgentStatus {
+	return a.syncCLIOverridesWithReservation(ctx, overrides, sync, env, "")
+}
+
+func (a *Agent) syncCLIOverridesWithReservation(ctx context.Context, overrides []adapter.CLIOverride, sync bool, env map[string]string, reservationID string) []ACPAgentStatus {
 	if len(overrides) == 0 && !sync {
 		return nil
 	}
@@ -29,10 +33,11 @@ func (a *Agent) syncCLIOverrides(ctx context.Context, overrides []adapter.CLIOve
 	}
 	results := map[string]oginit.ACPInstallResult{}
 	resp, err := a.cfg.Init.Do(ctx, oginit.Request{
-		Op:      oginit.OpInstallCLI,
-		CLI:     installs,
-		SyncCLI: sync,
-		Env:     a.acpInstallEnv(env),
+		Op:                     oginit.OpInstallCLI,
+		CLI:                    installs,
+		SyncCLI:                sync,
+		Env:                    a.acpInstallEnv(env),
+		ColdStartReservationID: reservationID,
 	})
 	switch {
 	case err != nil:

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/opengent7/opengent/server/internal/config"
+	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -173,6 +174,84 @@ func TestNodeRecoveryBackoffPersistsUntilStableRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRecoveryBackoff(t, w.tenantA, instanceID, 0, 10*time.Second, 20*time.Second)
+}
+
+func TestNodeReconcileRepairsRunningIdentityMissingInPlace(t *testing.T) {
+	lp := startNodeRecoveryPlatform(t)
+	c, w := lp.c, lp.w
+	useDefaultRuntime(t, c, w.super, fakeDigestImage())
+	_, targetID, nodeID := lp.setupFakeNode(t)
+	instanceID := insertRecoverableInstance(t, w, targetID, nodeID, mustUserID(t, c, w.memberA))
+	ctx := context.Background()
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state='running', actual_detail='' WHERE tenant_id=$1 AND id=$2`, w.tenantA, instanceID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	identityMissing := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{Reconcile: &tunnelv1.ReconcileReport{
+		Instances: []*tunnelv1.InstanceStatus{{InstanceId: instanceID, State: "running", Detail: "identity_missing"}},
+	}}}
+	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, identityMissing); err != nil {
+		t.Fatal(err)
+	}
+	assertRecoveryBackoff(t, w.tenantA, instanceID, 0, 10*time.Second, 20*time.Second)
+	makeNodeRecoveryDue(t, w.tenantA, instanceID)
+	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, identityMissing); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		var state, opType, idempKey string
+		if err := tx.QueryRow(ctx, `
+			SELECT i.state, o.type, coalesce(o.idempotency_key, '')
+			FROM agent_instances i
+			JOIN operations o ON o.tenant_id = i.tenant_id AND o.instance_id = i.id AND o.status IN ('pending', 'running')
+			WHERE i.tenant_id=$1 AND i.id=$2`, w.tenantA, instanceID).Scan(&state, &opType, &idempKey); err != nil {
+			return err
+		}
+		if state != "running" {
+			t.Fatalf("in-place identity repair must keep instance state running, got %q", state)
+		}
+		if opType != lifecycle.OpStart || len(idempKey) <= len(lifecycle.IdentityRepairIdempotencyPrefix) ||
+			idempKey[:len(lifecycle.IdentityRepairIdempotencyPrefix)] != lifecycle.IdentityRepairIdempotencyPrefix {
+			t.Fatalf("unexpected operation for identity_missing: type=%q idempotency_key=%q", opType, idempKey)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state_changed_at=now()-interval '6 minutes' WHERE tenant_id=$1 AND id=$2`, w.tenantA, instanceID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: &tunnelv1.InstanceStatus{
+		InstanceId: instanceID, State: "running", Detail: "identity_missing",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	assertRecoveryBackoff(t, w.tenantA, instanceID, 1, 20*time.Second, 35*time.Second)
+
+	healthy := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{Status: &tunnelv1.InstanceStatus{
+		InstanceId: instanceID, State: "running", Detail: "",
+	}}}
+	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, healthy); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state_changed_at=now()-interval '6 minutes' WHERE tenant_id=$1 AND id=$2`, w.tenantA, instanceID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lp.built.Nodes.NodeMessage(ctx, nodeID, healthy); err != nil {
+		t.Fatal(err)
+	}
+	assertRecoveryBackoff(t, w.tenantA, instanceID, 0, 0, 0)
 }
 
 func finishRecoveryOperation(t *testing.T, tenantID, instanceID string) {

@@ -32,18 +32,24 @@ import (
 )
 
 type IdentityConfig struct {
-	InstanceID    string
-	EnrollAddr    string
-	ServerName    string
-	CAFingerprint string
-	Token         string
-	Dir           string
-	EgressProxy   string
-	Version       string
-	Logger        *slog.Logger
+	InstanceID       string
+	EnrollAddr       string
+	ServerName       string
+	CAFingerprint    string
+	Token            string
+	Dir              string
+	EgressProxy      string
+	Version          string
+	WaitForTokenFile bool
+	Logger           *slog.Logger
 }
 
-const BootstrapTokenFile = "bootstrap-token"
+const (
+	BootstrapTokenFile     = "bootstrap-token"
+	NeedsTokenFile         = ".needs-token"
+	EnvTunnelTokenDelivery = "OPENGENT_TUNNEL_TOKEN_DELIVERY" //nolint:gosec // env var name, not a credential
+	TokenDeliveryFile      = "file"
+)
 
 const (
 	identityCert = "instance.pem"
@@ -56,6 +62,43 @@ type Identity struct {
 	CA  *x509.Certificate
 	mu  sync.Mutex
 	crt tls.Certificate
+
+	enrollCfg  IdentityConfig
+	hasEnroll  bool
+	agent      *Agent
+	onClear    func()
+	onReenroll func(context.Context, IdentityConfig) (*Identity, error)
+	nowFunc    func() time.Time
+	retryDelay time.Duration
+}
+
+func (i *Identity) bindAgent(a *Agent) {
+	if i == nil {
+		return
+	}
+	i.mu.Lock()
+	i.agent = a
+	i.mu.Unlock()
+}
+
+func (i *Identity) now() time.Time {
+	i.mu.Lock()
+	fn := i.nowFunc
+	i.mu.Unlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
+}
+
+func (i *Identity) renewRetryInterval() time.Duration {
+	i.mu.Lock()
+	d := i.retryDelay
+	i.mu.Unlock()
+	if d > 0 {
+		return d
+	}
+	return time.Minute
 }
 
 func (i *Identity) Certificate() (*tls.Certificate, error) {
@@ -82,47 +125,90 @@ const (
 	enrollRetryMax     = 5 * time.Second
 )
 
+func shouldWaitForTokenFile(cfg IdentityConfig) bool {
+	return cfg.WaitForTokenFile || cfg.Token == ""
+}
+
+func clearStaleIdentityFiles(dir string) {
+	for _, name := range []string{identityCert, identityKey, identityCA} {
+		_ = os.Remove(filepath.Join(dir, name))
+	}
+}
+
+func writeNeedsTokenMarker(dir string) error {
+	return writeFileAtomic(filepath.Join(dir, NeedsTokenFile), []byte("1\n"), 0o600)
+}
+
+func removeNeedsTokenMarker(dir string) {
+	_ = os.Remove(filepath.Join(dir, NeedsTokenFile))
+}
+
+func claimBootstrapToken(dir, fallbackToken string) (token string, usingFile bool, pendingPath string, err error) {
+	tokenFile := filepath.Join(dir, BootstrapTokenFile)
+	pendingToken := tokenFile + ".pending"
+	claimedToken := tokenFile + ".claimed"
+	if _, err := os.Stat(claimedToken); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(tokenFile, claimedToken); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", false, pendingToken, fmt.Errorf("claim bootstrap token: %w", err)
+		}
+	} else if err != nil {
+		return "", false, pendingToken, fmt.Errorf("inspect claimed bootstrap token: %w", err)
+	}
+	if b, err := os.ReadFile(claimedToken); err == nil { //nolint:gosec // 固定的本机目录
+		if strings.TrimSpace(string(b)) != "" {
+			if err := os.Rename(claimedToken, pendingToken); err != nil {
+				return "", false, pendingToken, fmt.Errorf("save pending bootstrap token: %w", err)
+			}
+		} else if err := os.Remove(claimedToken); err != nil {
+			return "", false, pendingToken, fmt.Errorf("remove empty bootstrap token: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, pendingToken, fmt.Errorf("read claimed bootstrap token: %w", err)
+	}
+	if b, err := os.ReadFile(pendingToken); err == nil { //nolint:gosec // 固定的本机目录
+		if t := strings.TrimSpace(string(b)); t != "" {
+			return t, true, pendingToken, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, pendingToken, fmt.Errorf("read bootstrap token: %w", err)
+	}
+	return strings.TrimSpace(fallbackToken), false, pendingToken, nil
+}
+
+func newEnrolledIdentity(cfg IdentityConfig, ca *x509.Certificate, crt tls.Certificate) *Identity {
+	reEnroll := cfg
+	reEnroll.Token = ""
+	reEnroll.WaitForTokenFile = true
+	return &Identity{
+		dir:       cfg.Dir,
+		CA:        ca,
+		crt:       crt,
+		enrollCfg: reEnroll,
+		hasEnroll: cfg.EnrollAddr != "",
+	}
+}
+
 func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, error) {
-	tokenFile := filepath.Join(cfg.Dir, BootstrapTokenFile)
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+		return nil, fmt.Errorf("prepare identity directory: %w", err)
+	}
 	if id, err := loadIdentity(cfg.Dir, cfg.InstanceID, cfg.CAFingerprint); err == nil {
+		removeNeedsTokenMarker(cfg.Dir)
+		id.enrollCfg = cfg
+		id.enrollCfg.Token = ""
+		id.enrollCfg.WaitForTokenFile = true
+		id.hasEnroll = cfg.EnrollAddr != ""
 		cfg.Logger.InfoContext(ctx, "instance certificate loaded", "expires_at", id.crt.Leaf.NotAfter)
 		return id, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		cfg.Logger.WarnContext(ctx, "saved instance certificate is unusable; enrolling again", "error", err)
 	}
-	pendingToken := tokenFile + ".pending"
-	claimedToken := tokenFile + ".claimed"
-	if _, err := os.Stat(claimedToken); errors.Is(err, os.ErrNotExist) {
-		if err := os.Rename(tokenFile, claimedToken); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("claim bootstrap token: %w", err)
-		}
-	} else if err != nil {
-		return nil, fmt.Errorf("inspect claimed bootstrap token: %w", err)
-	}
-	if b, err := os.ReadFile(claimedToken); err == nil { //nolint:gosec // 固定的本机目录
-		if strings.TrimSpace(string(b)) != "" {
-			if err := os.Rename(claimedToken, pendingToken); err != nil {
-				return nil, fmt.Errorf("save pending bootstrap token: %w", err)
-			}
-		} else if err := os.Remove(claimedToken); err != nil {
-			return nil, fmt.Errorf("remove empty bootstrap token: %w", err)
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read claimed bootstrap token: %w", err)
-	}
-	usingFile := false
-	if b, err := os.ReadFile(pendingToken); err == nil { //nolint:gosec // 固定的本机目录
-		if token := strings.TrimSpace(string(b)); token != "" {
-			cfg.Token, usingFile = token, true
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read bootstrap token: %w", err)
-	}
-	if cfg.Token == "" {
-		return nil, errors.New("no instance certificate and no bootstrap token")
-	}
-	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
-		return nil, fmt.Errorf("prepare identity directory: %w", err)
+	clearStaleIdentityFiles(cfg.Dir)
+	if err := writeNeedsTokenMarker(cfg.Dir); err != nil {
+		return nil, fmt.Errorf("mark identity needs token: %w", err)
 	}
 	probe, err := os.CreateTemp(cfg.Dir, ".probe-")
 	if err != nil {
@@ -130,6 +216,7 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	}
 	_ = probe.Close()
 	_ = os.Remove(probe.Name())
+
 	var opts []grpc.DialOption
 	if cfg.EgressProxy != "" {
 		proxy, err := url.Parse(cfg.EgressProxy)
@@ -140,11 +227,36 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 			return dialViaProxy(ctx, proxy.Host, addr)
 		}))
 	}
+	waitForFile := shouldWaitForTokenFile(cfg)
+	fallbackToken := cfg.Token
 	node := &tunnelv1.NodeInfo{Hostname: cfg.InstanceID, AgentVersion: cfg.Version}
 	retryDelay := enrollRetryInitial
 	for {
+		token, usingFile, pendingToken, err := claimBootstrapToken(cfg.Dir, fallbackToken)
+		if err != nil {
+			return nil, err
+		}
+		if token == "" {
+			if !waitForFile {
+				return nil, errors.New("no instance certificate and no bootstrap token")
+			}
+			_ = writeNeedsTokenMarker(cfg.Dir)
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+			retryDelay = min(retryDelay*2, enrollRetryMax)
+			if id, lerr := loadIdentity(cfg.Dir, cfg.InstanceID, cfg.CAFingerprint); lerr == nil {
+				removeNeedsTokenMarker(cfg.Dir)
+				return newEnrolledIdentity(cfg, id.CA, id.crt), nil
+			}
+			continue
+		}
 		ectx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		e, err := tunnel.Enroll(ectx, cfg.EnrollAddr, cfg.ServerName, cfg.CAFingerprint, cfg.Token, node, opts...)
+		e, err := tunnel.Enroll(ectx, cfg.EnrollAddr, cfg.ServerName, cfg.CAFingerprint, token, node, opts...)
 		cancel()
 		if err == nil {
 			if e.NodeID != cfg.InstanceID {
@@ -161,17 +273,38 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 					cfg.Logger.WarnContext(ctx, "remove used bootstrap token", "error", err)
 				}
 			}
+			removeNeedsTokenMarker(cfg.Dir)
 			cfg.Logger.InfoContext(ctx, "instance certificate issued", "expires_at", e.Cert.Leaf.NotAfter)
-			return &Identity{dir: cfg.Dir, CA: e.CA, crt: e.Cert}, nil
+			return newEnrolledIdentity(cfg, e.CA, e.Cert), nil
 		}
 		if status.Code(errors.Unwrap(err)) == codes.PermissionDenied || status.Code(err) == codes.PermissionDenied {
-			return nil, fmt.Errorf("instance bootstrap token rejected: %w", err)
+			if !waitForFile {
+				return nil, fmt.Errorf("instance bootstrap token rejected: %w", err)
+			}
+			cfg.Logger.WarnContext(ctx, "bootstrap token rejected; waiting for replacement", "error", err)
+			if usingFile {
+				_ = os.Remove(pendingToken)
+			} else {
+				fallbackToken = ""
+			}
+			_ = writeNeedsTokenMarker(cfg.Dir)
+			timer := time.NewTimer(retryDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+			retryDelay = min(retryDelay*2, enrollRetryMax)
+			continue
 		}
 		cfg.Logger.WarnContext(ctx, "instance enrollment failed; retrying", "error", err, "retry_in", retryDelay)
+		timer := time.NewTimer(retryDelay)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return nil, ctx.Err()
-		case <-time.After(retryDelay):
+		case <-timer.C:
 		}
 		retryDelay = min(retryDelay*2, enrollRetryMax)
 	}
@@ -349,22 +482,34 @@ type rotatingTransport struct {
 }
 
 func (r *rotatingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return r.current().RoundTrip(req)
+	tr, err := r.current()
+	if err != nil {
+		return nil, err
+	}
+	return tr.RoundTrip(req)
 }
 
-func (r *rotatingTransport) current() *http.Transport {
-	crt, _ := r.id.Certificate()
+func (r *rotatingTransport) current() (*http.Transport, error) {
+	crt, err := r.id.Certificate()
+	if err != nil || crt == nil || crt.Leaf == nil {
+		return nil, errors.New("instance certificate is unavailable")
+	}
 	serial := crt.Leaf.SerialNumber.Text(16)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.tr != nil && r.serial == serial {
-		return r.tr
+		return r.tr, nil
 	}
 	if r.tr != nil {
 		r.tr.CloseIdleConnections()
 	}
+	r.id.mu.Lock()
+	ca := r.id.CA
+	r.id.mu.Unlock()
 	pool := x509.NewCertPool()
-	pool.AddCert(r.id.CA)
+	if ca != nil {
+		pool.AddCert(ca)
+	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	if r.proxy != nil {
@@ -374,32 +519,114 @@ func (r *rotatingTransport) current() *http.Transport {
 		MinVersion: tls.VersionTLS13, RootCAs: pool, ServerName: r.serverName, Certificates: []tls.Certificate{*crt},
 	}
 	r.serial, r.tr = serial, tr
-	return tr
+	return tr, nil
+}
+
+func (i *Identity) handleExpiredIdentity(ctx context.Context, logger *slog.Logger) bool {
+	i.mu.Lock()
+	agent := i.agent
+	onClear := i.onClear
+	dir := i.dir
+	hasEnroll := i.hasEnroll
+	enrollCfg := i.enrollCfg
+	enrollFn := i.onReenroll
+	i.crt = tls.Certificate{}
+	i.mu.Unlock()
+
+	if agent != nil {
+		agent.ClearIdentity()
+	}
+	if onClear != nil {
+		onClear()
+	}
+	if dir != "" {
+		clearStaleIdentityFiles(dir)
+		if err := writeNeedsTokenMarker(dir); err != nil {
+			logger.WarnContext(ctx, "mark expired identity needs token", "error", err)
+		}
+	}
+	if !hasEnroll && enrollFn == nil {
+		logger.WarnContext(ctx, "instance certificate expired without enrollment configuration")
+		return false
+	}
+	if enrollFn == nil {
+		enrollFn = LoadOrEnrollIdentity
+	}
+	enrollCfg.Token = ""
+	enrollCfg.WaitForTokenFile = true
+	enrollCfg.Logger = logger
+	logger.WarnContext(ctx, "instance certificate expired; waiting for replacement bootstrap token")
+	next, err := enrollFn(ctx, enrollCfg)
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.ErrorContext(ctx, "re-enroll expired instance identity", "error", err)
+		}
+		return false
+	}
+	nextCert, err := next.Certificate()
+	if err != nil || nextCert == nil || nextCert.Leaf == nil {
+		return false
+	}
+	i.mu.Lock()
+	i.CA = next.CA
+	i.crt = *nextCert
+	agent = i.agent
+	i.mu.Unlock()
+	if agent != nil {
+		agent.SetIdentity(i)
+	}
+	return true
 }
 
 func (i *Identity) RenewLoop(ctx context.Context, endpoint, serverName, proxy string, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
 	client, err := i.CredentialClient(serverName, proxy)
 	if err != nil {
 		logger.ErrorContext(ctx, "instance certificate renewal disabled", "error", err)
 		return
 	}
 	for {
-		crt, _ := i.Certificate()
+		crt, err := i.Certificate()
+		if err != nil || crt == nil || crt.Leaf == nil || !i.now().Before(crt.Leaf.NotAfter) {
+			if !i.handleExpiredIdentity(ctx, logger) {
+				return
+			}
+			client, err = i.CredentialClient(serverName, proxy)
+			if err != nil {
+				logger.ErrorContext(ctx, "instance certificate renewal disabled", "error", err)
+				return
+			}
+			continue
+		}
 		life := crt.Leaf.NotAfter.Sub(crt.Leaf.NotBefore)
-		wait := time.Until(crt.Leaf.NotAfter.Add(-life / 3))
+		wait := crt.Leaf.NotAfter.Add(-life / 3).Sub(i.now())
 		if wait > 0 {
+			timer := time.NewTimer(wait)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case <-time.After(wait):
+			case <-timer.C:
 			}
+		}
+		if !i.now().Before(crt.Leaf.NotAfter) {
+			continue
 		}
 		if err := i.renew(ctx, client, endpoint); err != nil {
 			logger.WarnContext(ctx, "renew instance certificate", "error", err)
+			remaining := crt.Leaf.NotAfter.Sub(i.now())
+			if remaining <= 0 {
+				continue
+			}
+			retryWait := min(i.renewRetryInterval(), remaining)
+			timer := time.NewTimer(retryWait)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case <-time.After(time.Minute):
+			case <-timer.C:
 			}
 			continue
 		}
@@ -409,7 +636,10 @@ func (i *Identity) RenewLoop(ctx context.Context, endpoint, serverName, proxy st
 }
 
 func (i *Identity) renew(ctx context.Context, client *http.Client, endpoint string) error {
-	crt, _ := i.Certificate()
+	crt, err := i.Certificate()
+	if err != nil || crt == nil || crt.Leaf == nil {
+		return errors.New("instance certificate is unavailable")
+	}
 	key, csr, err := pki.NewKeyAndCSR(crt.Leaf.Subject.CommonName)
 	if err != nil {
 		return err

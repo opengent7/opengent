@@ -464,6 +464,8 @@ export type MockState = {
   relayRenewals: S["RelayCertRenewal"][];
   sandboxDriverSettings: S["SandboxDriverSettings"];
   runtimeRegistrationSettings: S["RuntimeRegistrationSettings"];
+  platformT3Policy: S["PlatformT3Policy"];
+  tenantT3Policy: S["TenantT3Policy"];
   agentPackageSettings: S["AgentPackageSettings"];
   agents: S["AgentDefinition"][];
 };
@@ -625,6 +627,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         image: rtImg("a"),
         status: "published" as const,
         is_default: true,
+        controlled_access_v2: true,
+        t3_v2_migrations: [1, 2, 3],
+        settings_defaults_digest: "sha256:1122334455667788",
         created_at: NOW,
       }),
       makeRuntime({
@@ -633,6 +638,9 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         image: rtImg("b"),
         t3_version: "0.0.47",
         runtime_agent_version: "0.4.0",
+        controlled_access_v2: true,
+        t3_v2_migrations: [1, 2, 3, 4],
+        settings_defaults_digest: "sha256:99aabbccddeeff00",
         created_at: NOW,
       }),
     ],
@@ -669,6 +677,52 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
     runtimeRegistrationSettings: {
       auto_verify_on_register: true,
       auto_promote: "manual",
+    },
+    platformT3Policy: {
+      organization: "OpenGent",
+      support_url: "",
+      max_runtime_mode_ceiling: "full-access",
+      allowed_clients: ["desktop", "local-browser", "remote"],
+      allow_webhook_tasks: false,
+      allow_preview_tunnel: true,
+      allow_worktree_layout_commands: true,
+      allow_linked_environments: false,
+      managed_settings: {},
+      allowed_setting_keys: [
+        "defaultRuntimeMode",
+        "defaultThreadEnvMode",
+        "pullRequestMergeMethod",
+      ],
+    },
+    tenantT3Policy: {
+      organization: "",
+      support_url: "",
+      max_runtime_mode: "inherit",
+      allowed_clients: [],
+      allow_webhook_tasks: "inherit",
+      allow_preview_tunnel: "inherit",
+      allow_worktree_layout_commands: "inherit",
+      allow_linked_environments: "inherit",
+      managed_settings: {},
+      allowed_setting_keys: [
+        "defaultRuntimeMode",
+        "defaultThreadEnvMode",
+        "pullRequestMergeMethod",
+      ],
+      effective_organization: "OpenGent",
+      effective_support_url: "",
+      effective_max_runtime_mode: "full-access",
+      effective_clients: ["desktop", "local-browser", "remote"],
+      effective_webhook_tasks: false,
+      effective_preview_tunnel: true,
+      effective_worktree_layout_commands: true,
+      effective_linked_environments: false,
+      platform_max_runtime_mode_ceiling: "full-access",
+      platform_allowed_clients: ["desktop", "local-browser", "remote"],
+      platform_allow_webhook_tasks: false,
+      platform_allow_preview_tunnel: true,
+      platform_allow_worktree_layout_commands: true,
+      platform_allow_linked_environments: false,
     },
     agentPackageSettings: {
       cli_source: "image",
@@ -1035,7 +1089,50 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       ["/platform/relay-settings", "PUT", "relaySettings"],
       ["/platform/sandbox-driver-settings", "PUT", "sandboxDriverSettings"],
       ["/platform/runtime-registration-settings", "PUT", "runtimeRegistrationSettings"],
+      ["/platform/t3-policy", "PUT", "platformT3Policy"],
     ]),
+    "GET /t3-policy": (c) => c.ok(state.tenantT3Policy),
+    "PATCH /t3-policy": (c) => {
+      const b = c.body<S["UpdateTenantT3PolicyRequest"]>();
+      state.tenantT3Policy = {
+        ...state.tenantT3Policy,
+        ...b,
+        effective_organization:
+          b.organization !== undefined
+            ? b.organization || state.platformT3Policy.organization
+            : state.tenantT3Policy.effective_organization,
+        effective_max_runtime_mode:
+          b.max_runtime_mode && b.max_runtime_mode !== "inherit"
+            ? b.max_runtime_mode
+            : state.tenantT3Policy.effective_max_runtime_mode,
+      };
+      return c.ok(state.tenantT3Policy);
+    },
+    "POST /t3-policy:preview": (c) => {
+      const b = c.body<S["PreviewTenantT3PolicyRequest"]>();
+      const effectiveOrg =
+        b.draft_policy?.organization || state.tenantT3Policy.effective_organization;
+      const effectiveMode =
+        b.draft_policy?.max_runtime_mode && b.draft_policy.max_runtime_mode !== "inherit"
+          ? b.draft_policy.max_runtime_mode
+          : state.tenantT3Policy.effective_max_runtime_mode;
+      return c.ok({
+        scope: b.instance_id ? "instance" : "template",
+        instance_id: b.instance_id,
+        policy_json: {
+          schemaVersion: 1,
+          organization: effectiveOrg,
+          settings: state.tenantT3Policy.managed_settings,
+          limits: {
+            maxRuntimeMode: effectiveMode,
+            linkedEnvironments: state.tenantT3Policy.effective_linked_environments,
+          },
+        },
+        desired_digest: "sha256:abcdef0123456789",
+        applied_digest: b.instance_id ? "sha256:abcdef0123456789" : undefined,
+        restart_required: false,
+      });
+    },
 
     "GET /me": (c) => c.ok(me()),
     "POST /auth/native/authorizations": (c) => {
@@ -2545,6 +2642,26 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           c.params[1] === "pause" ? "paused" : c.params[1] === "resume" ? "active" : "cancelled";
         rollout.pause_reason = rollout.status === "paused" ? "manual" : "";
       }
+      return c.ok(rollout);
+    },
+    "POST /runtime-rollouts/{id}:rollback": (c) => {
+      const rollout = state.rollouts.find((r) => r.id === c.params[0])!;
+      const b = c.body<S["RollbackRuntimeRolloutRequest"]>();
+      rollout.status = "paused";
+      rollout.pause_reason = b.reason ? `rollback: ${b.reason}` : "rollback";
+      rollout.rollback_status = "rolling_back";
+      rollout.rolled_back_at = NOW;
+      rollout.rolled_back_by = "usr_super";
+      rollout.rollback_summary = {
+        pending: 2,
+        rolling_back: 1,
+        rolled_back: 0,
+        failed: 0,
+        skipped_incompatible: 1,
+        skipped_overridden: 0,
+        skipped_not_applied: 2,
+        waiting_active_op: 1,
+      };
       return c.ok(rollout);
     },
     "PATCH /plans/{id}": itemOf(() => state.plans)(patchItem),

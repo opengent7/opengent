@@ -71,10 +71,36 @@ func (a *API) PromoteRuntimeRollout(ctx context.Context, req gen.PromoteRuntimeR
 	return gen.PromoteRuntimeRollout200JSONResponse(runtimeRolloutDTO(v)), nil
 }
 
+func (a *API) RollbackRuntimeRollout(ctx context.Context, req gen.RollbackRuntimeRolloutRequestObject) (gen.RollbackRuntimeRolloutResponseObject, error) {
+	var reason string
+	if req.Body != nil {
+		reason = deref(req.Body.Reason)
+	}
+	v, err := a.RuntimeRollouts.Rollback(ctx, req.Rollout, reason)
+	if err != nil {
+		return nil, err
+	}
+	return gen.RollbackRuntimeRollout200JSONResponse(runtimeRolloutDTO(v)), nil
+}
+
 func runtimeRolloutDTO(v service.RuntimeRolloutView) gen.RuntimeRollout {
 	p := v.Progress
-	return gen.RuntimeRollout{
+	out := gen.RuntimeRollout{
 		Id: v.ID, RuntimeVersionId: v.RuntimeVersionID, Strategy: gen.RuntimeRolloutStrategy(v.Strategy), CanaryPercent: v.CanaryPercent, FailureThresholdPercent: v.FailureThresholdPercent, Status: gen.RuntimeRolloutStatus(v.Status), PauseReason: v.PauseReason, CreatedBy: v.CreatedBy, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		RolledBackAt: v.RolledBackAt, RolledBackBy: optStr(v.RolledBackBy),
 		Progress: gen.RuntimeRolloutProgress{Pending: p.Pending, WaitingImage: &p.WaitingImage, Upgrading: p.Upgrading, Applied: p.Applied, Failed: p.Failed, RemainingEligible: v.RemainingEligible},
 	}
+	if v.RollbackStatus != "" {
+		st := gen.RuntimeRolloutRollbackStatus(v.RollbackStatus)
+		out.RollbackStatus = &st
+	}
+	if v.RollbackSummary != nil {
+		s := v.RollbackSummary
+		out.RollbackSummary = &gen.RuntimeRolloutRollbackSummary{
+			Pending: s.Pending, RollingBack: s.RollingBack, RolledBack: s.RolledBack, Failed: s.Failed,
+			SkippedIncompatible: s.SkippedIncompatible, SkippedOverridden: s.SkippedOverridden,
+			SkippedNotApplied: s.SkippedNotApplied, WaitingActiveOp: s.WaitingActiveOp,
+		}
+	}
+	return out
 }

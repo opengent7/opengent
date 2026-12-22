@@ -6,11 +6,14 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
+import { Spinner } from "~/components/ui/spinner";
 import { runtimeVerificationsQuery } from "~/features/platform/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
 type GateCoverageStatus = "passed" | "failed" | "not_run" | "blocked";
+
+export const VERIFICATION_POLL_INTERVAL_MS = 3_000;
 
 function coverageBadgeVariant(status: GateCoverageStatus): "secondary" | "destructive" | "outline" {
   if (status === "passed") return "secondary";
@@ -23,12 +26,30 @@ type RuntimeVerificationsDialogProps = { version: string; onClose: () => void };
 export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerificationsDialogProps) {
   const { t, i18n } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const query = useQuery(runtimeVerificationsQuery(version));
+  const query = useQuery({
+    ...runtimeVerificationsQuery(version),
+    refetchInterval: (q) =>
+      q.state.data?.some((v) => v.status === "pending" || v.status === "running")
+        ? VERIFICATION_POLL_INTERVAL_MS
+        : false,
+  });
+  const hasActive = Boolean(
+    query.data?.some((v) => v.status === "pending" || v.status === "running"),
+  );
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t("platform:verification.reportsTitle", { version })}</DialogTitle>
+          {hasActive ? (
+            <p
+              className="flex items-center gap-1.5 text-xs text-muted-foreground"
+              data-testid="verification-auto-refresh"
+            >
+              <Spinner className="size-3" />
+              {t("platform:verification.autoRefreshing")}
+            </p>
+          ) : null}
         </DialogHeader>
         <DataTable
           columns={[

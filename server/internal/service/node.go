@@ -340,9 +340,45 @@ func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.Ope
 	if !r.GetOk() {
 		result, detail = "error", truncate(strings.TrimSpace(r.GetErrorCode()+": "+r.GetMessage()), 500)
 	}
-	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		_, err := q.RecordOperationNodeResult(ctx, sqlc.RecordOperationNodeResultParams{
-			ID: opID, Attempts: int32(attempt), NodeID: text(nodeID), NodeResult: result, NodeError: detail, //nolint:gosec // ParseInt 限定 32 位
+	err = s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		row, err := q.RecordOperationNodeResultWithProof(ctx, sqlc.RecordOperationNodeResultWithProofParams{
+			ID:                    opID,
+			Attempts:              int32(attempt), //nolint:gosec // ParseInt 限定 32 位
+			NodeID:                text(nodeID),
+			NodeResult:            result,
+			NodeError:             detail,
+			StorageAbsentVerified: r.GetOk() && r.GetStorageAbsentVerified(),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !r.GetOk() || !row.NodeStorageAbsentVerified || row.DataClass != domain.DataClassEphemeral || row.Type != lifecycle.OpPurge {
+			return nil
+		}
+		if !row.TargetID.Valid || row.TargetID.String == "" {
+			return nil
+		}
+		target, terr := q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: row.TenantID, ID: row.TargetID.String})
+		if errors.Is(terr, pgx.ErrNoRows) {
+			target, terr = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: ids.PoolTenant, ID: row.TargetID.String})
+		}
+		if terr != nil {
+			if errors.Is(terr, pgx.ErrNoRows) {
+				return nil
+			}
+			return terr
+		}
+		if target.Type == "kubernetes" && target.AccessMode == AccessModeAPI {
+			return nil
+		}
+		_, err = q.RecordEphemeralLeaseVerifiedAttempt(ctx, sqlc.RecordEphemeralLeaseVerifiedAttemptParams{
+			TenantID:       row.TenantID,
+			InstanceID:     row.InstanceID,
+			AttemptID:      r.GetOperationId(),
+			DataGeneration: row.DataGeneration,
 		})
 		return err
 	})
@@ -442,8 +478,26 @@ func (s *NodeService) recoverStoppedInstances(ctx context.Context, tenantID, nod
 			return err
 		}
 		for _, inst := range instances {
-			op, _, err := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
-				lifecycle.Actor{System: true}, "")
+			var (
+				op     sqlc.Operation
+				action string
+				reason string
+				params map[string]any
+			)
+			if inst.ActualState == "running" && inst.ActualDetail == "identity_missing" {
+				op, _, err = lifecycle.BeginIdentityRepair(ctx, q, tx, s.queue, inst, lifecycle.Actor{System: true}, "")
+				action, reason = "startInstance", "identity_missing"
+				params = map[string]any{
+					"reason": reason, "in_place_identity_repair": true, "node_id": nodeID, "operation_id": op.ID,
+				}
+			} else {
+				op, _, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpRestart, domain.StateRestarting,
+					lifecycle.Actor{System: true}, "")
+				action, reason = "restartInstance", "node_reconcile"
+				params = map[string]any{
+					"reason": reason, "node_id": nodeID, "operation_id": op.ID,
+				}
+			}
 			if errors.Is(err, domain.ErrOperationInProgress) {
 				continue
 			}
@@ -458,18 +512,17 @@ func (s *NodeService) recoverStoppedInstances(ctx context.Context, tenantID, nod
 			}); err != nil {
 				return err
 			}
+			params["recovery_attempt"] = attempts
+			params["retry_not_before"] = next
 			if err := s.audit.Record(ctx, q, audit.Entry{
 				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "node-recovery",
-				Action: "restartInstance", ResourceType: "instance", ResourceID: inst.ID,
-				Params: map[string]any{
-					"reason": "node_reconcile", "node_id": nodeID, "operation_id": op.ID,
-					"recovery_attempt": attempts, "retry_not_before": next,
-				},
+				Action: action, ResourceType: "instance", ResourceID: inst.ID,
+				Params: params,
 			}); err != nil {
 				return err
 			}
-			s.logger.InfoContext(ctx, "recovering instance after node restart",
-				"tenant_id", tenantID, "node_id", nodeID, "instance_id", inst.ID, "operation_id", op.ID)
+			s.logger.InfoContext(ctx, "recovering instance after node reconcile",
+				"tenant_id", tenantID, "node_id", nodeID, "instance_id", inst.ID, "operation_id", op.ID, "reason", reason)
 		}
 		return nil
 	})

@@ -222,7 +222,18 @@ var (
 	packagePattern     = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]{0,213}$`)
 	exactVersion       = regexp.MustCompile(`^v?[0-9]+(\.[0-9]+){0,3}([.+-][0-9A-Za-z.-]+)?$`)
 	controlCharPattern = regexp.MustCompile(`[\x00-\x1f\x7f]`)
+	nonMCPEnvChar      = regexp.MustCompile(`[^A-Z0-9]+`)
 )
+
+const (
+	MCPGatewayAuthEnv  = "OG_GATEWAY_MCP_AUTH"
+	MCPHeaderEnvPrefix = "OG_MCP_"
+)
+
+func MCPHeaderEnvKey(server, header string) string {
+	return MCPHeaderEnvPrefix + strings.Trim(nonMCPEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
+		strings.Trim(nonMCPEnvChar.ReplaceAllString(strings.ToUpper(header), "_"), "_")
+}
 
 func (c MCPConfig) Kind() string {
 	if c.Remote != nil {

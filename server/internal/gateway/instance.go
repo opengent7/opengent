@@ -26,20 +26,25 @@ import (
 )
 
 const (
-	AuthorizationHeader = "X-OpenGent-Authorization"
-	TicketParam         = "og_ticket"
-	SessionCookie       = "og_gw"
+	AuthorizationHeader  = "X-OpenGent-Authorization"
+	ExpectedGrantHeader  = "X-OpenGent-Expected-Grant"
+	ExpectedScopesHeader = "X-OpenGent-Expected-Scopes"
+	TicketParam          = "og_ticket"
+	SessionCookie        = "og_gw"
 )
 
 const ForwardPort = 7443
 
 type Route struct {
-	InstanceID string
-	TenantID   string
-	NodeID     string
-	UserID     string
-	SessionID  string
-	Grant      bool
+	InstanceID    string
+	TenantID      string
+	NodeID        string
+	UserID        string
+	SessionID     string
+	Grant         bool
+	GrantID       string
+	SessionLabel  string
+	AllowedScopes []string
 }
 
 type Credentials struct {
@@ -266,7 +271,7 @@ func (p *instanceProxy) monitorWebSocket(ctx context.Context, cancel context.Can
 			return
 		case <-ticker.C:
 			checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-			_, err := p.o.Authorizer.ReauthorizeSession(checkCtx, route.UserID, route.SessionID, route.InstanceID)
+			nextRoute, err := p.o.Authorizer.ReauthorizeSession(checkCtx, route.UserID, route.SessionID, route.InstanceID)
 			stop()
 			if err != nil {
 				if ctx.Err() != nil {
@@ -278,6 +283,13 @@ func (p *instanceProxy) monitorWebSocket(ctx context.Context, cancel context.Can
 				if revokesRuntimeSessions(code) {
 					p.revokeRuntimeSessions(route)
 				}
+				return
+			}
+			if !routeGrantEqual(route, nextRoute) {
+				p.o.Logger.WarnContext(ctx, "closing instance websocket after grant change",
+					"instance_id", route.InstanceID, "user_id", route.UserID,
+					"grant_id", route.GrantID, "next_grant_id", nextRoute.GrantID)
+				cancel()
 				return
 			}
 			p.touch(route, true)
@@ -374,6 +386,9 @@ func (p *instanceProxy) authorize(w http.ResponseWriter, r *http.Request, id str
 		if err != nil {
 			return Route{}, err
 		}
+		if claims.GrantID != route.GrantID {
+			return Route{}, errs.New(errs.CodeUnauthenticated, "invalid or expired gateway session")
+		}
 		if time.Unix(claims.Expires, 0).Sub(p.o.Now()) < SessionTTL/2 {
 			p.setSessionCookie(w, route)
 		}
@@ -423,7 +438,7 @@ func (p *instanceProxy) setSessionCookie(w http.ResponseWriter, route Route) {
 		Name: SessionCookie, Path: "/", HttpOnly: true, Secure: secure,
 		SameSite: sameSite, MaxAge: int(SessionTTL / time.Second), Expires: exp,
 		Value: p.cookies.encode(sessionClaims{
-			InstanceID: route.InstanceID, UserID: route.UserID, SessionID: route.SessionID, Expires: exp.Unix(),
+			InstanceID: route.InstanceID, UserID: route.UserID, SessionID: route.SessionID, GrantID: route.GrantID, Expires: exp.Unix(),
 		}),
 	})
 }
@@ -531,8 +546,7 @@ func (p *instanceProxy) acquireWebSocket(id string) (func(), bool) {
 }
 
 func scrubInstanceForwardRequest(in, out *http.Request) {
-	out.Header.Del(AuthorizationHeader)
-	stripPrefixedHeaders(out.Header, "X-OpenGent-Trial")
+	stripPrefixedHeaders(out.Header, "X-OpenGent-")
 	q := out.URL.Query()
 	if q.Has(TicketParam) {
 		q.Del(TicketParam)
@@ -543,6 +557,27 @@ func scrubInstanceForwardRequest(in, out *http.Request) {
 	}
 	stripCookie(out.Header, SessionCookie)
 	stripCookie(out.Header, PreviewCookie)
+}
+
+func routeGrantEqual(a, b Route) bool {
+	return a.Grant == b.Grant && a.GrantID == b.GrantID && slices.Equal(a.AllowedScopes, b.AllowedScopes)
+}
+
+func injectExpectedGrantHeaders(h http.Header, route Route) {
+	if route.Grant {
+		label := route.SessionLabel
+		if label == "" && route.GrantID != "" {
+			label = "opengent-break-glass-" + route.GrantID
+		}
+		if label != "" {
+			h.Set(ExpectedGrantHeader, label)
+		}
+		if len(route.AllowedScopes) > 0 {
+			h.Set(ExpectedScopesHeader, strings.Join(route.AllowedScopes, " "))
+		}
+		return
+	}
+	h.Set(ExpectedGrantHeader, "owner")
 }
 
 func stripPrefixedHeaders(h http.Header, prefix string) {
@@ -562,6 +597,7 @@ func (p *instanceProxy) rewrite(pr *httputil.ProxyRequest) {
 	pr.SetXForwarded()
 	pr.Out.Header.Set("X-Forwarded-Proto", p.o.PublicScheme)
 	scrubInstanceForwardRequest(pr.In, pr.Out)
+	injectExpectedGrantHeaders(pr.Out.Header, route)
 }
 
 func stripCookie(h http.Header, name string) {

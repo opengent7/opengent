@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	unitHome      = "/home/agent"
-	unitWorkspace = "/workspace"
-	unitEntry     = "/usr/bin/tini"
-	unitOGInit    = "/opt/opengent/runtime/og-init"
+	unitHome       = "/home/agent"
+	unitWorkspace  = "/workspace"
+	unitEntry      = "/usr/bin/tini"
+	unitOGInit     = "/opt/opengent/runtime/og-init"
+	envTunnelToken = "OPENGENT_TUNNEL_TOKEN" //nolint:gosec // env var name
 )
 
 type Identity struct {
@@ -20,22 +21,23 @@ type Identity struct {
 }
 
 type UnitSpec struct {
-	InstanceID    string
-	Rootfs        string
-	Home          string
-	Workspace     string
-	Passwd        string
-	Group         string
-	Resolv        string
-	Hosts         string
-	NetNS         string
-	EnvFile       string
-	CPUMillis     int64
-	MemoryBytes   int64
-	TasksMax      int64
-	StopGraceSec  int
-	Identity      Identity
-	AgentPackages []ReadOnlyBind
+	InstanceID       string
+	Rootfs           string
+	Home             string
+	Workspace        string
+	Passwd           string
+	Group            string
+	Resolv           string
+	Hosts            string
+	NetNS            string
+	EnvFile          string
+	BootstrapEnvFile string
+	CPUMillis        int64
+	MemoryBytes      int64
+	TasksMax         int64
+	StopGraceSec     int
+	Identity         Identity
+	AgentPackages    []ReadOnlyBind
 }
 
 type ReadOnlyBind struct {
@@ -46,7 +48,11 @@ type ReadOnlyBind struct {
 // external: Under SELinux bin_t, systemd fails with 226/NAMESPACE if mount points are not pre-created in rootfs.
 var (
 	mountPointFiles = []string{"etc/passwd", "etc/group", "etc/resolv.conf", "etc/hosts"}
-	mountPointDirs  = []string{"home/agent", "workspace", "run/opengent", "var/lib/opengent-runtime", "tmp", "var/tmp"}
+	mountPointDirs  = []string{
+		"home/agent", "workspace",
+		"run/opengent", "run/opengent/secrets", "run/opengent/t3-ephemeral",
+		"var/lib/opengent-runtime", "tmp", "var/tmp",
+	}
 )
 
 func UnitName(instanceID string) string {
@@ -72,9 +78,16 @@ func RenderUnit(s UnitSpec) string {
 		w("BindReadOnlyPaths", m.Source+":"+m.Target)
 	}
 	w("NetworkNamespacePath", s.NetNS)
+	ag := strconv.Itoa(s.Identity.AgentUID)
 	rt := strconv.Itoa(s.Identity.RuntimeUID)
-	w("TemporaryFileSystem", "/run/opengent:mode=0755 /var/lib/opengent-runtime:mode=0700,uid="+rt+",gid="+rt+" /tmp:mode=1777 /var/tmp:mode=1777")
+	w("TemporaryFileSystem", "/run/opengent:mode=0755 /tmp:mode=1777 /var/tmp:mode=1777")
+	w("TemporaryFileSystem", "/var/lib/opengent-runtime:mode=0700,uid="+rt+",gid="+rt+",nosuid,nodev,noexec,size=16m")
+	w("TemporaryFileSystem", "/run/opengent/secrets:mode=0700,uid="+ag+",gid="+ag+",nosuid,nodev,noexec,size=16m")
+	w("TemporaryFileSystem", "/run/opengent/t3-ephemeral:mode=0700,uid="+ag+",gid="+ag+",nosuid,nodev,noexec,size=16m")
 	w("EnvironmentFile", s.EnvFile)
+	if s.BootstrapEnvFile != "" {
+		w("EnvironmentFile", "-"+s.BootstrapEnvFile)
+	}
 	w("ExecStart", unitEntry+" -- "+unitOGInit)
 	w("KillMode", "mixed")
 	w("TimeoutStopSec", max(s.StopGraceSec, 1)+5)
@@ -105,6 +118,9 @@ func RenderUnit(s UnitSpec) string {
 func RenderEnv(env map[string]string, id Identity) (string, error) {
 	all := make(map[string]string, len(env)+10)
 	for k, v := range env {
+		if k == envTunnelToken {
+			continue
+		}
 		all[k] = v
 	}
 	for k, v := range map[string]string{
@@ -116,6 +132,17 @@ func RenderEnv(env map[string]string, id Identity) (string, error) {
 	} {
 		all[k] = v
 	}
+	return formatEnvLines(all)
+}
+
+func RenderBootstrapEnv(token string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	return formatEnvLines(map[string]string{envTunnelToken: token})
+}
+
+func formatEnvLines(all map[string]string) (string, error) {
 	keys := make([]string, 0, len(all))
 	for k := range all {
 		keys = append(keys, k)

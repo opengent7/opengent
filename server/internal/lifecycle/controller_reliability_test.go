@@ -362,21 +362,12 @@ func (r *reliabilityRows) Scan(dest ...any) error {
 }
 
 func reliabilityInstanceValues(i sqlc.AgentInstance) []any {
-	return []any{
-		i.ID, i.TenantID, i.ProjectID, i.OwnerID, i.Name, i.State, i.DesiredState, i.TargetID, i.NodeID,
-		i.InstanceClass, i.CpuMillis, i.MemoryBytes, i.DiskBytes, i.RuntimeVersionID, i.Image, i.SandboxRuntime,
-		i.ActualState, i.ActualDetail, i.StatusReason, i.StatusMessage, i.DeleteAfter, i.Pinned, i.LastActiveAt,
-		i.StateChangedAt, i.CreatedAt, i.UpdatedAt, i.SandboxLevel, i.KeepAwakeUntil, i.SessionRevokeVersion,
-		i.ActualStateChangedAt, i.NodeRecoveryAttempts, i.NodeRecoveryNotBefore, i.TunnelCertSerial, i.SnapshotKey,
-		i.ReclaimNoticeRef, i.ReclaimNoticeDay, i.ReclaimNoticeAt, i.ArchiveSnapshotID, i.ArchiveExpiresAt,
-		i.PendingRuntimeVersionID, i.NextScheduledRunAt, i.DataGeneration, i.CustomImageID, i.CustomImageBuildID, i.PendingImage, i.PlatformEntry, i.ImageWarning,
-		i.SessionDeadline, i.SessionCheckedAt, i.SandboxImage, i.SandboxRuntimeVersionID, i.EgressWarning, i.SessionWarnedAt, i.RebuildWarning,
-		i.ModelRestartRequiredAt,
-		i.AgentVersions, i.ModelPlatformRestartedAt, i.EnvironmentIDStatus, i.EnvironmentIDRunOpID, i.Revision,
-		i.CapabilityRestartRequiredAt, i.CapabilityPlatformRestartedAt,
-		i.DeliveredDirectMcpRunOpID, i.DeliveredDirectMcpEnvKeys, i.McpGatewayUnsupportedServers, i.CapabilitySyncRevision,
-		i.RuntimeRunOpID, i.LastEnsureOpID, i.DataClass, i.ResolvedAgentVersions,
+	v := reflect.ValueOf(i)
+	out := make([]any, v.NumField())
+	for idx := range out {
+		out[idx] = v.Field(idx).Interface()
 	}
+	return out
 }
 
 type reliabilityNodeControl struct {

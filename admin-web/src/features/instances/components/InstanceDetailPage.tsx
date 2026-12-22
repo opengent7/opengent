@@ -38,7 +38,13 @@ import {
   involvesCustomImage,
   useImageNames,
 } from "~/features/custom-images/components/InstanceImage";
-import { canRenameInstanceState, canRun, type InstanceAction } from "~/features/instances/actions";
+import {
+  canRenameInstanceState,
+  canRun,
+  capabilityUnavailableReason,
+  isHibernateColdStart,
+  type InstanceAction,
+} from "~/features/instances/actions";
 import { instanceKeys, instanceQuery, instanceRuntimesQuery } from "~/features/instances/api";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
@@ -46,9 +52,11 @@ import { InstanceCapabilitiesCard } from "~/features/instances/components/Instan
 import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCard";
 import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
+import { InstanceT3SyncCard } from "~/features/instances/components/InstanceT3SyncCard";
 import { RenameInstanceDialog } from "~/features/instances/components/RenameInstanceDialog";
 import {
   InstanceEgressWarningAlert,
+  InstanceRebuildWarningAlert,
   SandboxUpgradePendingAlert,
 } from "~/features/instances/components/SandboxInstanceNotices";
 import { formatResources } from "~/features/instances/format";
@@ -193,6 +201,8 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const tenantAdmin = access !== null && isTenantAdmin(access);
   const owner = members.member(inst.owner_id);
   const target = targets.data?.items.find((x) => x.id === inst.target_id);
+  const targetCapabilities = target?.sandbox?.capabilities;
+  const coldStartHibernate = isHibernateColdStart(targetCapabilities, inst.sandbox);
   const project = projects.data?.find((p) => p.id === inst.project_id);
   const publishedRuntimes = runtimes.data?.items.filter((rt) => rt.status === "published") ?? [];
   const hasOtherRuntime = publishedRuntimes.some(
@@ -218,22 +228,28 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
             currentCustomImage.scope === "project" ? currentCustomImage.project_id : undefined,
         })));
   const inlineActions = INLINE_LIFECYCLE_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin));
-  const primaryAction = inlineActions.find((a) => PRIMARY_CTA_ACTIONS.has(a));
+  const primaryAction = inlineActions.find(
+    (a) =>
+      PRIMARY_CTA_ACTIONS.has(a) && capabilityUnavailableReason(a, targetCapabilities) === null,
+  );
   const canUpgrade =
-    canRun(s, "upgrade", admin, tenantAdmin) && (hasOtherRuntime || hasImageSwitch);
+    canRun(s, "upgrade", admin, tenantAdmin, targetCapabilities) &&
+    (hasOtherRuntime || hasImageSwitch);
   const adminOverflowActions: InstanceAction[] = [
-    ...OVERFLOW_ADMIN_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin)),
+    ...OVERFLOW_ADMIN_ACTIONS.filter((a) => canRun(s, a, admin, tenantAdmin, targetCapabilities)),
     ...(inst.pinned ? (["unpin"] as const) : (["pin"] as const)).filter((a) =>
-      canRun(s, a, admin, tenantAdmin),
+      canRun(s, a, admin, tenantAdmin, targetCapabilities),
     ),
   ];
   const canRevokeSessions = s !== "purged" && (admin || me.user.id === inst.owner_id);
   const hideRedundantForceDelete =
     s !== "delete_pending" &&
-    canRun(s, "delete", admin, tenantAdmin) &&
+    canRun(s, "delete", admin, tenantAdmin, targetCapabilities) &&
     effectivePolicy.data?.values.deletion_grace_hours === 0;
   const destructiveOverflowActions: InstanceAction[] = (["delete", "forceDelete"] as const).filter(
-    (a) => canRun(s, a, admin, tenantAdmin) && !(a === "forceDelete" && hideRedundantForceDelete),
+    (a) =>
+      canRun(s, a, admin, tenantAdmin, targetCapabilities) &&
+      !(a === "forceDelete" && hideRedundantForceDelete),
   );
   const hasOverflowActions =
     canRename ||
@@ -265,16 +281,26 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
         role="toolbar"
         aria-label={t("instances:lifecycle")}
       >
-        {inlineActions.map((a) => (
-          <Button
-            key={a}
-            variant={a === primaryAction ? "default" : "outline"}
-            size="sm"
-            onClick={() => ui.request(a, inst)}
-          >
-            {t(`instances:actions.${a}.label`)}
-          </Button>
-        ))}
+        {inlineActions.map((a) => {
+          const disabledReason = capabilityUnavailableReason(a, targetCapabilities);
+          const title = disabledReason
+            ? t(`instances:capabilityDisabled.${disabledReason}`)
+            : a === "hibernate" && coldStartHibernate
+              ? t("instances:hibernateColdStartNotice")
+              : undefined;
+          return (
+            <Button
+              key={a}
+              variant={a === primaryAction ? "default" : "outline"}
+              size="sm"
+              disabled={disabledReason !== null}
+              title={title}
+              onClick={() => ui.request(a, inst)}
+            >
+              {t(`instances:actions.${a}.label`)}
+            </Button>
+          );
+        })}
         {canUpgrade ? (
           <Button variant="outline" size="sm" onClick={() => ui.request("upgrade", inst)}>
             {t("instances:actions.upgrade.label")}
@@ -331,13 +357,55 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </DropdownMenu>
         ) : null}
       </div>
+      {coldStartHibernate && (s === "running" || s === "hibernated") ? (
+        <Alert>
+          <InfoIcon />
+          <AlertDescription>{t("instances:hibernateColdStartNotice")}</AlertDescription>
+        </Alert>
+      ) : null}
       {inst.capability_restart_required_at && s === "running" ? (
         <Alert>
           <InfoIcon />
           <AlertTitle>{t("instances:capabilityRestartRequiredTitle")}</AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{t("instances:capabilityRestartRequiredDescription")}</span>
-            {canRun(s, "restart", admin, tenantAdmin) ? (
+            {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
+              <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
+                {t("instances:actions.restart.label")}
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {inst.model_restart_required_at && s === "running" ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("instances:modelRestartRequiredTitle")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {t("instances:modelRestartRequiredDescription", {
+                when: formatDateTime(inst.model_restart_required_at),
+              })}
+            </span>
+            {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
+              <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
+                {t("instances:actions.restart.label")}
+              </Button>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      {inst.policy_restart_required_at && s === "running" ? (
+        <Alert>
+          <InfoIcon />
+          <AlertTitle>{t("instances:policyRestartRequiredTitle")}</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {t("instances:policyRestartRequiredDescription", {
+                when: formatDateTime(inst.policy_restart_required_at),
+              })}
+            </span>
+            {canRun(s, "restart", admin, tenantAdmin, targetCapabilities) ? (
               <Button size="sm" variant="outline" onClick={() => ui.request("restart", inst)}>
                 {t("instances:actions.restart.label")}
               </Button>
@@ -386,6 +454,18 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       ) : null}
       <InstanceImageAlert instance={inst} imageName={imageName} />
       <InstanceEgressWarningAlert instance={inst} />
+      <InstanceRebuildWarningAlert
+        instance={inst}
+        onConfirmFallback={
+          canRun(s, "rebuild", admin, tenantAdmin, targetCapabilities)
+            ? (snapshotId) =>
+                ui.request("rebuild", inst, {
+                  snapshotId,
+                  confirmSnapshotFallback: true,
+                })
+            : undefined
+        }
+      />
       <SandboxUpgradePendingAlert
         instance={inst}
         runtimeVersion={(id) => runtimes.data?.items.find((rt) => rt.id === id)?.version ?? id}
@@ -439,8 +519,20 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               <Row label={t("instances:fields.keepAwakeUntil")}>
                 {inst.keep_awake_until ? formatDateTime(inst.keep_awake_until) : "—"}
               </Row>
+              {inst.hibernate_at ? (
+                <Row label={t("instances:fields.hibernateAt")}>
+                  {formatDateTime(inst.hibernate_at)}
+                </Row>
+              ) : null}
               {inst.reclaim_at ? (
                 <Row label={t("instances:fields.reclaimAt")}>{formatDateTime(inst.reclaim_at)}</Row>
+              ) : null}
+              {inst.wake_estimate_seconds !== undefined ? (
+                <Row label={t("instances:fields.wakeEstimate")}>
+                  <span className="tabular-nums">
+                    {t("instances:t3.wakeEstimateValue", { seconds: inst.wake_estimate_seconds })}
+                  </span>
+                </Row>
               ) : null}
               {inst.archive_expires_at ? (
                 <Row label={t("instances:fields.archiveExpiresAt")}>
@@ -528,6 +620,11 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                   {formatDateTime(inst.planned_restart_at)}
                 </Row>
               ) : null}
+              {inst.forced_restart_at ? (
+                <Row label={t("instances:fields.forcedRestart")}>
+                  {formatDateTime(inst.forced_restart_at)}
+                </Row>
+              ) : null}
             </dl>
             {inst.planned_restart_at ? (
               <p className="mt-3 text-xs text-muted-foreground">
@@ -537,6 +634,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           </CardContent>
         </Card>
       </div>
+      <InstanceT3SyncCard instance={inst} />
       <InstanceAgentVersionsCard
         key={`agent-versions:${inst.id}`}
         tenant={tenant}

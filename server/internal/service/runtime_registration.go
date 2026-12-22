@@ -120,12 +120,11 @@ func (s *CatalogService) RegisterRuntimeFromImage(ctx context.Context, in Regist
 	}
 
 	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
-		missingMeta := isEmptyJSONObject(existing.InstalledClis) || len(existing.CliOrder) == 0
+		missingMeta := runtimeMissingBackfillMetadata(existing)
 		canBackfill := false
 		if missingMeta {
 			if in.Manifest != nil {
-				canBackfill = (isEmptyJSONObject(existing.InstalledClis) && len(in.Manifest.CLIs) > 0) ||
-					(len(existing.CliOrder) == 0 && len(in.Manifest.CLIOrder) > 0)
+				canBackfill = runtimeCanBackfillFromManifest(existing, *in.Manifest)
 			} else if s.runtimeInspector != nil {
 				canBackfill = true
 			}
@@ -194,7 +193,7 @@ func (s *CatalogService) BootstrapRuntime(ctx context.Context, in BootstrapRunti
 	}
 
 	if existing, err := s.store.Queries().GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
-		missingMeta := isEmptyJSONObject(existing.InstalledClis) || len(existing.CliOrder) == 0
+		missingMeta := runtimeMissingBackfillMetadata(existing)
 		if !missingMeta || strings.TrimSpace(in.ManifestFile) == "" {
 			view, verr := s.runtimeView(ctx, existing, nil)
 			if verr != nil {
@@ -266,18 +265,40 @@ func (s *CatalogService) persistRegisteredRuntime(
 		if existing, err := q.GetRuntimeVersionByImageRef(ctx, imageRef); err == nil {
 			needCLIs := isEmptyJSONObject(existing.InstalledClis) && len(clis) > 0
 			needOrder := len(existing.CliOrder) == 0 && len(manifest.CLIOrder) > 0
-			if needCLIs || needOrder {
-				cliOrder := manifest.CLIOrder
-				if cliOrder == nil {
-					cliOrder = []string{}
+			needDigest := existing.SettingsDefaultsDigest == "" && manifest.SettingsDefaultsDigest != ""
+			needMigs := isEmptyJSONArrayOrNull(existing.T3V2Migrations) && len(manifest.T3V2Migrations) > 0
+			needCA2 := !existing.ControlledAccessV2 && manifest.ControlledAccessV2
+			if needCLIs || needOrder || needDigest || needMigs || needCA2 {
+				updated := existing
+				if needCLIs || needOrder {
+					cliOrder := manifest.CLIOrder
+					if cliOrder == nil {
+						cliOrder = []string{}
+					}
+					var berr error
+					updated, berr = q.BackfillRuntimeVersionManifestMetadata(ctx, sqlc.BackfillRuntimeVersionManifestMetadataParams{
+						ID:            existing.ID,
+						InstalledClis: clisRaw,
+						CliOrder:      cliOrder,
+					})
+					if berr != nil {
+						return berr
+					}
 				}
-				updated, berr := q.BackfillRuntimeVersionManifestMetadata(ctx, sqlc.BackfillRuntimeVersionManifestMetadataParams{
-					ID:            existing.ID,
-					InstalledClis: clisRaw,
-					CliOrder:      cliOrder,
-				})
-				if berr != nil {
-					return berr
+				if needDigest || needMigs || needCA2 {
+					digestArg := ""
+					if needDigest {
+						digestArg = manifest.SettingsDefaultsDigest
+					}
+					var migsArg []int
+					if needMigs {
+						migsArg = manifest.T3V2Migrations
+					}
+					var merr error
+					updated, merr = persistRuntimeT3Metadata(ctx, q, updated, digestArg, migsArg, needCA2)
+					if merr != nil {
+						return merr
+					}
 				}
 				row, created = updated, false
 				entry := audit.Entry{
@@ -285,11 +306,14 @@ func (s *CatalogService) persistRegisteredRuntime(
 					ResourceType: "runtime_version",
 					ResourceID:   row.ID,
 					Params: map[string]any{
-						"version":              row.Version,
-						"image":                row.ImageRef,
-						"manifest_source":      source,
-						"backfilled_clis":      needCLIs,
-						"backfilled_cli_order": needOrder,
+						"version":                             row.Version,
+						"image":                               row.ImageRef,
+						"manifest_source":                     source,
+						"backfilled_clis":                     needCLIs,
+						"backfilled_cli_order":                needOrder,
+						"backfilled_settings_defaults_digest": needDigest,
+						"backfilled_t3_v2_migrations":         needMigs,
+						"backfilled_controlled_access_v2":     needCA2,
 					},
 				}
 				if system {
@@ -334,7 +358,7 @@ func (s *CatalogService) persistRegisteredRuntime(
 			Version:             manifest.Version,
 			ImageRef:            imageRef,
 			T3Version:           manifest.T3Version,
-			RuntimeAgentVersion: "",
+			RuntimeAgentVersion: manifest.RuntimeAgentVersion,
 			MinClientVersion:    manifest.MinClientVersion,
 			AgentConstraints:    constraintsRaw,
 			Features:            manifest.Features,
@@ -344,6 +368,9 @@ func (s *CatalogService) persistRegisteredRuntime(
 		})
 		if err != nil {
 			return conflictOr(err, "runtime version already exists with a different image digest")
+		}
+		if row, err = persistRuntimeT3Metadata(ctx, q, row, manifest.SettingsDefaultsDigest, manifest.T3V2Migrations, manifest.ControlledAccessV2); err != nil {
+			return err
 		}
 		created = true
 
@@ -486,4 +513,25 @@ func readManifestFile(path string) (domain.RuntimeManifest, error) {
 func isEmptyJSONObject(raw []byte) bool {
 	s := strings.TrimSpace(string(raw))
 	return s == "" || s == "{}" || s == "null"
+}
+
+func isEmptyJSONArrayOrNull(raw []byte) bool {
+	s := strings.TrimSpace(string(raw))
+	return s == "" || s == "[]" || s == "null"
+}
+
+func runtimeMissingBackfillMetadata(rv sqlc.RuntimeVersion) bool {
+	return isEmptyJSONObject(rv.InstalledClis) ||
+		len(rv.CliOrder) == 0 ||
+		rv.SettingsDefaultsDigest == "" ||
+		isEmptyJSONArrayOrNull(rv.T3V2Migrations) ||
+		!rv.ControlledAccessV2
+}
+
+func runtimeCanBackfillFromManifest(rv sqlc.RuntimeVersion, m domain.RuntimeManifest) bool {
+	return (isEmptyJSONObject(rv.InstalledClis) && len(m.CLIs) > 0) ||
+		(len(rv.CliOrder) == 0 && len(m.CLIOrder) > 0) ||
+		(rv.SettingsDefaultsDigest == "" && strings.TrimSpace(m.SettingsDefaultsDigest) != "") ||
+		(isEmptyJSONArrayOrNull(rv.T3V2Migrations) && len(m.T3V2Migrations) > 0) ||
+		(!rv.ControlledAccessV2 && m.ControlledAccessV2)
 }

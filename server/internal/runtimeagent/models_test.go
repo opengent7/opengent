@@ -30,7 +30,7 @@ func newModelAgent(t *testing.T, init *fakeInit) *Agent {
 	}
 	t.Cleanup(func() { _ = lis.Close() })
 	a.mdl = lis
-	a.SetIdentity(&Identity{dir: t.TempDir()})
+	a.SetIdentity(testActiveIdentity(t, t.TempDir()))
 	return a
 }
 

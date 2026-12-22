@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -16,6 +17,87 @@ import (
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+func effectiveInstanceRuntimeVersionID(inst sqlc.AgentInstance) string {
+	if inst.SandboxRuntimeVersionID.Valid && inst.SandboxRuntimeVersionID.String != "" {
+		return inst.SandboxRuntimeVersionID.String
+	}
+	return inst.RuntimeVersionID
+}
+
+func (v InstanceView) PolicyRestartRequiredAt() *time.Time {
+	return utcTimePtr(v.row.PolicyRestartRequiredAt)
+}
+
+func (v InstanceView) DesiredManagedPolicyDigest() string {
+	return v.row.DesiredManagedPolicyDigest
+}
+
+func (v InstanceView) AppliedManagedPolicyDigest() string {
+	return v.row.AppliedManagedPolicyDigest
+}
+
+func (v InstanceView) WithManagedPolicyState(desired, applied string, restartAt *time.Time) InstanceView {
+	v.row.DesiredManagedPolicyDigest = desired
+	v.row.AppliedManagedPolicyDigest = applied
+	if restartAt != nil {
+		v.row.PolicyRestartRequiredAt = ts(*restartAt)
+	} else {
+		v.row.PolicyRestartRequiredAt = pgtype.Timestamptz{}
+	}
+	return v
+}
+
+func parseT3RecordedMigrations(raw []byte) ([]domain.T3RecordedMigration, error) {
+	return domain.ParseT3RecordedMigrations(raw)
+}
+
+func parseRuntimeT3V2Migrations(raw []byte) ([]int, error) {
+	return domain.ParseRuntimeT3V2Migrations(raw)
+}
+
+type runtimeMigrationCompatResult = domain.T3MigrationCompatResult
+
+func evaluateRuntimeMigrationCompatibility(
+	recorded []domain.T3RecordedMigration,
+	targetKnownIDs []int,
+	unverifiedRuntimeID string,
+	unverifiedKnownIDs []int,
+	unverifiedNewerThanTarget bool,
+	targetRuntimeID string,
+) runtimeMigrationCompatResult {
+	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnownIDs, unverifiedRuntimeID, unverifiedKnownIDs, unverifiedNewerThanTarget, targetRuntimeID)
+}
+
+func checkInstanceRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetRV sqlc.RuntimeVersion) (runtimeMigrationCompatResult, error) {
+	if effectiveInstanceRuntimeVersionID(inst) == targetRV.ID {
+		return runtimeMigrationCompatResult{Compatible: true}, nil
+	}
+	recorded, err := parseT3RecordedMigrations(inst.T3RecordedMigrations)
+	if err != nil {
+		return runtimeMigrationCompatResult{}, err
+	}
+	targetKnown, err := parseRuntimeT3V2Migrations(targetRV.T3V2Migrations)
+	if err != nil {
+		return runtimeMigrationCompatResult{}, err
+	}
+	var (
+		unverifiedKnown []int
+		unverifiedNewer bool
+	)
+	if inst.T3MigrationUnverifiedRuntimeID != "" && inst.T3MigrationUnverifiedRuntimeID != targetRV.ID {
+		if unverifiedRV, uerr := q.GetRuntimeVersionByID(ctx, inst.T3MigrationUnverifiedRuntimeID); uerr == nil {
+			unverifiedKnown, err = parseRuntimeT3V2Migrations(unverifiedRV.T3V2Migrations)
+			if err != nil {
+				return runtimeMigrationCompatResult{}, err
+			}
+			unverifiedNewer = targetRV.CreatedAt.Valid && unverifiedRV.CreatedAt.Valid && targetRV.CreatedAt.Time.Before(unverifiedRV.CreatedAt.Time)
+		} else if !errors.Is(uerr, pgx.ErrNoRows) {
+			return runtimeMigrationCompatResult{}, fmt.Errorf("load unverified runtime %s: %w", inst.T3MigrationUnverifiedRuntimeID, uerr)
+		}
+	}
+	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnown, inst.T3MigrationUnverifiedRuntimeID, unverifiedKnown, unverifiedNewer, targetRV.ID), nil
+}
 
 type UpgradeResult struct {
 	Instance     InstanceView
@@ -78,6 +160,22 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			return errs.New(errs.CodeInvalidState, "the instance already runs this runtime version").
 				WithDetails(map[string]any{"runtime_version_id": rv.ID})
 		}
+		compat, err := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, rv)
+		if err != nil {
+			return err
+		}
+		if !compat.Compatible {
+			unknown := compat.Unknown
+			if unknown == nil {
+				unknown = []int{}
+			}
+			return errs.New(errs.CodeRuntimeUpgradeRequired, "target runtime version is missing T3 SQLite migrations already applied to this instance").
+				WithDetails(map[string]any{
+					"runtime_version_id": rv.ID,
+					"reason":             compat.Reason,
+					"unknown_migrations": unknown,
+				})
+		}
 		t, err := upgradeImage(ctx, q, p, inst, in, rv)
 		if err != nil {
 			return err
@@ -121,6 +219,9 @@ func (s *InstanceService) Upgrade(ctx context.Context, instanceID string, in Upg
 			return err
 		}
 		params := map[string]any{"from": inst.RuntimeVersionID, "to": rv.ID, "version": rv.Version}
+		if effFrom := effectiveInstanceRuntimeVersionID(inst); effFrom != "" && effFrom != inst.RuntimeVersionID {
+			params["effective_from"] = effFrom
+		}
 		if waiting {
 			params["waiting_image"] = true
 		}

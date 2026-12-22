@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +12,12 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/oklog/ulid/v2"
 )
 
 type ProcSpec struct {
@@ -49,6 +53,31 @@ func SignalAs(self string) Signaler {
 	}
 }
 
+const DefaultColdStartReservationTimeout = 6 * time.Minute
+
+var errColdStartReservationActive = errors.New("cold-start reservation is active")
+
+type coldStartReservation struct {
+	id        string
+	expired   bool
+	inFlight  int
+	canceled  chan struct{}
+	cancelFn  func()
+	idleTimer *time.Timer
+}
+
+var (
+	reservationULIDMu      sync.Mutex
+	reservationULIDEntropy = ulid.Monotonic(rand.Reader, 0)
+)
+
+func newPrefixedULID(prefix string) string {
+	reservationULIDMu.Lock()
+	id := ulid.MustNew(ulid.Timestamp(time.Now()), reservationULIDEntropy)
+	reservationULIDMu.Unlock()
+	return prefix + "_" + strings.ToLower(id.String())
+}
+
 type Proc struct {
 	name   string
 	out    io.Writer
@@ -63,17 +92,23 @@ type Proc struct {
 	initialBackoff    time.Duration
 	skipCredentials   bool
 
-	mu           sync.Mutex
-	gen          int
-	stopCh       chan struct{}
-	cmd          *exec.Cmd
-	pgid         int
-	spec         ProcSpec
-	running      bool
-	restarts     int
-	runRestarts  int
-	lastExitCode *int
-	exited       chan struct{}
+	mu                sync.Mutex
+	gen               int
+	stopCh            chan struct{}
+	loopDone          chan struct{}
+	activeLoops       int
+	loopActive        bool
+	unreservedWriters int
+	res               *coldStartReservation
+	currentBootID     int64
+	cmd               *exec.Cmd
+	pgid              int
+	spec              ProcSpec
+	running           bool
+	restarts          int
+	runRestarts       int
+	lastExitCode      *int
+	exited            chan struct{}
 
 	outMu   sync.Mutex
 	outBusy chan struct{}
@@ -93,14 +128,28 @@ func (p *Proc) Run(spec ProcSpec, grace time.Duration) {
 	p.gen++
 	gen := p.gen
 	stopCh := make(chan struct{})
+	loopDone := make(chan struct{})
 	p.stopCh = stopCh
+	p.loopDone = loopDone
+	p.activeLoops++
+	p.loopActive = true
 	p.runRestarts = 0
 	p.lastExitCode = nil
 	p.mu.Unlock()
-	go p.loop(gen, stopCh, spec)
+	go p.loop(gen, stopCh, loopDone, spec)
 }
 
-func (p *Proc) loop(gen int, stopCh <-chan struct{}, spec ProcSpec) {
+func (p *Proc) loop(gen int, stopCh <-chan struct{}, loopDone chan struct{}, spec ProcSpec) {
+	defer func() {
+		p.mu.Lock()
+		p.activeLoops--
+		p.loopActive = p.activeLoops > 0
+		if p.loopDone == loopDone {
+			p.loopDone = nil
+		}
+		p.mu.Unlock()
+		close(loopDone)
+	}()
 	baseBackoff := p.initialBackoff
 	if baseBackoff <= 0 {
 		baseBackoff = time.Second
@@ -245,6 +294,7 @@ func (p *Proc) runOnceExit(gen int, spec ProcSpec) (*int, error) {
 	}
 	_ = stdoutW.Close()
 	pgid := cmd.Process.Pid
+	p.currentBootID++
 	p.cmd, p.pgid, p.spec, p.running, p.exited = cmd, pgid, spec, true, exited
 	p.mu.Unlock()
 	uid := spec.UID
@@ -383,36 +433,47 @@ func (p *Proc) Stop(grace time.Duration) {
 		p.cancelLaunch()
 		p.cancelLaunch = nil
 	}
-	pgid, exited, spec := p.pgid, p.exited, p.spec
-	p.cmd, p.pgid, p.running = nil, 0, false
+	pgid, exited, loopDone, launchDone, spec := p.pgid, p.exited, p.loopDone, p.launchDone, p.spec
+	p.cmd, p.pgid, p.running, p.loopDone = nil, 0, false, nil
 	hook := p.stopHook
 	p.stopHook = nil
 	p.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
-	if pgid <= 0 {
-		return
-	}
-	if err := p.signaler()(pgid, syscall.SIGTERM, spec.UID, spec.GID); err != nil && !errors.Is(err, syscall.ESRCH) {
-		p.asyncLog(func() {
-			p.logger.Warn("send SIGTERM", "process", p.name, "error", err)
-		})
-	}
-	select {
-	case <-exited:
-	case <-time.After(grace):
-		if err := p.signaler()(pgid, syscall.SIGKILL, spec.UID, spec.GID); err != nil && !errors.Is(err, syscall.ESRCH) {
+	exitedCleanly := true
+	if pgid > 0 {
+		if err := p.signaler()(pgid, syscall.SIGTERM, spec.UID, spec.GID); err != nil && !errors.Is(err, syscall.ESRCH) {
 			p.asyncLog(func() {
-				p.logger.Warn("send SIGKILL", "process", p.name, "error", err)
+				p.logger.Warn("send SIGTERM", "process", p.name, "error", err)
 			})
 		}
 		select {
 		case <-exited:
-		case <-time.After(5 * time.Second):
-			p.asyncLog(func() {
-				p.logger.Error("process did not exit after SIGKILL", "process", p.name)
-			})
+		case <-time.After(grace):
+			if err := p.signaler()(pgid, syscall.SIGKILL, spec.UID, spec.GID); err != nil && !errors.Is(err, syscall.ESRCH) {
+				p.asyncLog(func() {
+					p.logger.Warn("send SIGKILL", "process", p.name, "error", err)
+				})
+			}
+			select {
+			case <-exited:
+			case <-time.After(5 * time.Second):
+				exitedCleanly = false
+				p.asyncLog(func() {
+					p.logger.Error("process did not exit after SIGKILL", "process", p.name)
+				})
+			}
+		}
+	}
+	if loopDone != nil && launchDone == nil {
+		if exitedCleanly {
+			<-loopDone
+		} else {
+			select {
+			case <-loopDone:
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 	}
 }
@@ -519,6 +580,168 @@ func (p *Proc) RunState() (running bool, restarts int, runRestarts int, lastExit
 		code = &v
 	}
 	return p.running, p.restarts, p.runRestarts, code
+}
+
+func (p *Proc) CurrentBootID() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.currentBootID
+}
+
+func (p *Proc) QuiescentStoppedBootID() (int64, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.running || p.loopActive || p.stopCh != nil || p.cmd != nil {
+		return 0, false
+	}
+	return p.currentBootID, true
+}
+
+func (p *Proc) AcquireQuiescentColdStart(idleTimeout time.Duration) (string, bool) {
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultColdStartReservationTimeout
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.running || p.loopActive || p.stopCh != nil || p.res != nil || p.unreservedWriters != 0 {
+		return "", false
+	}
+	id := newPrefixedULID("csr")
+	canceled := make(chan struct{})
+	var cancelOnce sync.Once
+	res := &coldStartReservation{
+		id:       id,
+		canceled: canceled,
+		cancelFn: func() { cancelOnce.Do(func() { close(canceled) }) },
+	}
+	res.idleTimer = time.AfterFunc(idleTimeout, func() {
+		p.ReleaseColdStart(id)
+	})
+	p.res = res
+	return id, true
+}
+
+func (p *Proc) BeginUnreservedMutation() (func(), error) {
+	p.mu.Lock()
+	if p.res != nil {
+		p.mu.Unlock()
+		return nil, errColdStartReservationActive
+	}
+	p.unreservedWriters++
+	p.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			p.mu.Lock()
+			if p.unreservedWriters > 0 {
+				p.unreservedWriters--
+			}
+			p.mu.Unlock()
+		})
+	}, nil
+}
+
+func (p *Proc) EnterColdStartReservation(parentCtx context.Context, id string, idleTimeout time.Duration) (context.Context, func(), error) {
+	if id == "" {
+		return nil, nil, errors.New("cold-start reservation id is required")
+	}
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultColdStartReservationTimeout
+	}
+	p.mu.Lock()
+	if p.res == nil || p.res.id != id || p.res.expired {
+		p.mu.Unlock()
+		return nil, nil, errors.New("invalid or expired cold-start reservation")
+	}
+	p.res.inFlight++
+	canceled := p.res.canceled
+	p.mu.Unlock()
+
+	opCtx, opCancel := context.WithCancel(parentCtx)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-canceled:
+			opCancel()
+		case <-done:
+		}
+	}()
+
+	var once sync.Once
+	exit := func() {
+		once.Do(func() {
+			close(done)
+			opCancel()
+			p.mu.Lock()
+			if p.res != nil && p.res.id == id {
+				if p.res.inFlight > 0 {
+					p.res.inFlight--
+				}
+				if p.res.expired && p.res.inFlight == 0 {
+					if p.res.idleTimer != nil {
+						p.res.idleTimer.Stop()
+					}
+					p.res = nil
+				} else if !p.res.expired && p.res.inFlight == 0 && p.res.idleTimer != nil {
+					p.res.idleTimer.Reset(idleTimeout)
+				}
+			}
+			p.mu.Unlock()
+		})
+	}
+	return opCtx, exit, nil
+}
+
+func (p *Proc) ReleaseColdStart(id string) bool {
+	var cancelFn func()
+	p.mu.Lock()
+	if p.res == nil || (id != "" && p.res.id != id) {
+		p.mu.Unlock()
+		return false
+	}
+	if p.res.idleTimer != nil {
+		p.res.idleTimer.Stop()
+	}
+	p.res.expired = true
+	cancelFn = p.res.cancelFn
+	if p.res.inFlight == 0 {
+		p.res = nil
+	}
+	p.mu.Unlock()
+	if cancelFn != nil {
+		cancelFn()
+	}
+	return true
+}
+
+func (p *Proc) StartFromQuiescentReservation(id string, spec ProcSpec) error {
+	if id == "" {
+		return errors.New("cold-start reservation id is required")
+	}
+	p.mu.Lock()
+	if p.res == nil || p.res.id != id || p.res.expired || p.res.inFlight != 1 ||
+		p.running || p.loopActive || p.stopCh != nil || p.unreservedWriters != 0 {
+		p.mu.Unlock()
+		return errors.New("cold-start reservation is invalid or runtime is not quiescent")
+	}
+	if p.res.idleTimer != nil {
+		p.res.idleTimer.Stop()
+	}
+	p.res.expired = true
+	p.res = nil
+	p.gen++
+	gen := p.gen
+	stopCh := make(chan struct{})
+	loopDone := make(chan struct{})
+	p.stopCh = stopCh
+	p.loopDone = loopDone
+	p.activeLoops++
+	p.loopActive = true
+	p.runRestarts = 0
+	p.lastExitCode = nil
+	p.mu.Unlock()
+	go p.loop(gen, stopCh, loopDone, spec)
+	return nil
 }
 
 var Stdout io.Writer = os.Stdout

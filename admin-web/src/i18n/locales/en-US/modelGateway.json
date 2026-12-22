@@ -772,6 +772,7 @@
     "limitRange": "Enter an integer between 0 and {max} (0 means unlimited).",
     "apiKey": "Enter an API key.",
     "apiKeyFormat": "API keys are up to 4096 characters without spaces or control characters.",
+    "serviceTokenJson": "Enter a non-empty JSON object (arrays and primitives are not allowed), up to 16384 characters.",
     "backendModel": "Enter a backend model name (no whitespace, quotes or backslashes; up to 256 characters).",
     "modelSlug": "Public model names start with a letter or digit and contain only letters, digits and . _ : / @ + - (up to 128 characters).",
     "protocols": "Select at least one protocol.",

@@ -8,6 +8,8 @@ export const instanceSearch = z.object({
     .catch(undefined),
   owner: z.string().optional(),
   target: z.string().optional(),
+  target_id: z.string().optional(),
   q: z.string().optional(),
   cursor: z.string().optional(),
+  create: z.boolean().optional().catch(undefined),
 });

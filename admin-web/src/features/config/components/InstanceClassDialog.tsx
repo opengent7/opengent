@@ -33,7 +33,13 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { configKeys } from "~/features/config/api";
-import { targetsQuery } from "~/features/machines/api";
+import { sandboxDriversQuery, targetsQuery } from "~/features/machines/api";
+import {
+  driverFitsResources,
+  formatLimits,
+  hasLimits,
+  sandboxDriverDisplayName,
+} from "~/features/machines/sandboxCapabilities";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { SLUG_PATTERN } from "~/features/projects/slug";
 import { useApiMutation } from "~/hooks/useApiMutation";
@@ -59,7 +65,7 @@ export function InstanceClassDialog({
   minSandboxLevel = "standard",
   onClose,
 }: InstanceClassDialogProps) {
-  const { t } = useTranslation(["config", "common"]);
+  const { t, i18n } = useTranslation(["config", "machines", "common"]);
   const [scopeValid, setScopeValid] = useState(true);
   const targets = useQuery(targetsQuery(tenant));
   const minRank = SANDBOX_RANK[minSandboxLevel];
@@ -161,6 +167,36 @@ export function InstanceClassDialog({
 
   const level = useWatch({ control: form.control, name: "sandbox_level" });
   const allowedTargetTypes = useWatch({ control: form.control, name: "allowed_target_types" });
+  const watchedCpu = useWatch({ control: form.control, name: "cpu" });
+  const watchedMemory = useWatch({ control: form.control, name: "memory" });
+  const watchedDisk = useWatch({ control: form.control, name: "disk" });
+  const sandboxAllowed = allowedTargetTypes.includes("sandbox");
+  const sandboxDrivers = useQuery({
+    ...sandboxDriversQuery(tenant),
+    enabled: sandboxAllowed,
+    retry: false,
+  });
+  const offeredSandboxDrivers = (sandboxDrivers.data?.items ?? []).filter(
+    (d) => d.hosting.length > 0,
+  );
+  const classResources = {
+    cpu_millis: Number.isFinite(watchedCpu) ? Math.round(watchedCpu * 1000) : 0,
+    memory_bytes: Number.isFinite(watchedMemory) ? Math.round(watchedMemory * GiB) : 0,
+    disk_bytes: Number.isFinite(watchedDisk) ? Math.round(watchedDisk * GiB) : 0,
+  };
+  const driverName = (d: components["schemas"]["SandboxDriver"]) =>
+    sandboxDriverDisplayName(d.driver, offeredSandboxDrivers, (key) =>
+      i18n.exists(`machines:sandbox.drivers.${key}`)
+        ? t(`machines:sandbox.drivers.${key}` as never)
+        : undefined,
+    );
+  const compatibleSandboxDrivers = offeredSandboxDrivers.filter((d) =>
+    driverFitsResources(d.limits, classResources),
+  );
+  const incompatibleSandboxDrivers = offeredSandboxDrivers.filter(
+    (d) => !driverFitsResources(d.limits, classResources),
+  );
+  const listSep = i18n.language.startsWith("zh") ? "、" : ", ";
   const sshAllowed = allowedTargetTypes.includes("ssh");
   const capable = (targets.data?.items ?? []).filter((x) => {
     if (
@@ -285,6 +321,41 @@ export function InstanceClassDialog({
                 )}
               />
               <FieldError errors={[errors.allowed_target_types]} />
+              {sandboxAllowed && sandboxDrivers.data ? (
+                <Alert>
+                  <AlertDescription className="flex flex-col gap-1">
+                    {offeredSandboxDrivers.length === 0 ? (
+                      <span>{t("config:classes.sandboxDriversNone")}</span>
+                    ) : (
+                      <>
+                        {compatibleSandboxDrivers.length > 0 ? (
+                          <span>
+                            {t("config:classes.sandboxDriversCompatible", {
+                              drivers: compatibleSandboxDrivers.map(driverName).join(listSep),
+                            })}
+                          </span>
+                        ) : null}
+                        {incompatibleSandboxDrivers.length > 0 ? (
+                          <span className="text-muted-foreground">
+                            {t("config:classes.sandboxDriversIncompatible", {
+                              drivers: incompatibleSandboxDrivers
+                                .map((d) =>
+                                  hasLimits(d.limits)
+                                    ? t("config:classes.sandboxDriverLimitItem", {
+                                        name: driverName(d),
+                                        limits: formatLimits(d.limits),
+                                      })
+                                    : driverName(d),
+                                )
+                                .join(listSep),
+                            })}
+                          </span>
+                        ) : null}
+                      </>
+                    )}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
             </FieldSet>
             <Field data-invalid={Boolean(errors.sandbox_level)}>
               <FieldLabel>{t("config:classes.fields.sandbox")}</FieldLabel>

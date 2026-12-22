@@ -12,7 +12,13 @@ import {
   DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { can, isTenantAdmin } from "~/features/access/permissions";
-import { canRun, type InstanceAction } from "~/features/instances/actions";
+import {
+  canRun,
+  capabilityUnavailableReason,
+  isHibernateColdStart,
+  type InstanceAction,
+  type TargetCapabilityGates,
+} from "~/features/instances/actions";
 import { useCurrentAccess } from "~/features/shell/context";
 
 type Instance = components["schemas"]["Instance"];
@@ -34,26 +40,32 @@ export const LIFECYCLE: InstanceAction[] = [
 
 type InstanceActionsMenuProps = {
   instance: Instance;
+  capabilities?: TargetCapabilityGates | null;
   onAction: (action: InstanceAction, inst: Instance) => void;
 };
 
-export function InstanceActionsMenu({ instance, onAction }: InstanceActionsMenuProps) {
+export function InstanceActionsMenu({
+  instance,
+  capabilities,
+  onAction,
+}: InstanceActionsMenuProps) {
   const { t } = useTranslation("instances");
   const access = useCurrentAccess();
   const admin =
     access !== null && can(access, "project.manage", { projectId: instance.project_id });
   const tenantAdmin = access !== null && isTenantAdmin(access);
   const s = instance.state;
+  const coldStartHibernate = isHibernateColdStart(capabilities, instance.sandbox);
   const lifecycle = LIFECYCLE.filter((a) => canRun(s, a, admin, tenantAdmin));
   const pin: InstanceAction | null = instance.pinned
-    ? canRun(s, "unpin", admin, tenantAdmin)
+    ? canRun(s, "unpin", admin, tenantAdmin, capabilities)
       ? "unpin"
       : null
-    : canRun(s, "pin", admin, tenantAdmin)
+    : canRun(s, "pin", admin, tenantAdmin, capabilities)
       ? "pin"
       : null;
   const removal = (["undelete", "delete", "forceDelete"] as const).filter((a) =>
-    canRun(s, a, admin, tenantAdmin),
+    canRun(s, a, admin, tenantAdmin, capabilities),
   );
   return (
     <DropdownMenu>
@@ -68,14 +80,27 @@ export function InstanceActionsMenu({ instance, onAction }: InstanceActionsMenuP
       >
         <MoreHorizontalIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
+      <DropdownMenuContent align="end" className="w-48">
         {lifecycle.length > 0 ? (
           <DropdownMenuGroup>
-            {lifecycle.map((a) => (
-              <DropdownMenuItem key={a} onClick={() => onAction(a, instance)}>
-                {t(`actions.${a}.label`)}
-              </DropdownMenuItem>
-            ))}
+            {lifecycle.map((a) => {
+              const disabledReason = capabilityUnavailableReason(a, capabilities);
+              const title = disabledReason
+                ? t(`capabilityDisabled.${disabledReason}`)
+                : a === "hibernate" && coldStartHibernate
+                  ? t("hibernateColdStartNotice")
+                  : undefined;
+              return (
+                <DropdownMenuItem
+                  key={a}
+                  disabled={disabledReason !== null}
+                  title={title}
+                  onClick={() => onAction(a, instance)}
+                >
+                  {t(`actions.${a}.label`)}
+                </DropdownMenuItem>
+              );
+            })}
           </DropdownMenuGroup>
         ) : null}
         {pin ? (

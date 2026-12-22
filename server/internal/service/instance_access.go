@@ -201,12 +201,15 @@ func NewInstanceAccessService(s Store, tokens TokenVerifier, c clock.Clock, wake
 }
 
 type InstanceRoute struct {
-	InstanceID string
-	TenantID   string
-	NodeID     string
-	UserID     string
-	SessionID  string
-	Grant      bool
+	InstanceID    string
+	TenantID      string
+	NodeID        string
+	UserID        string
+	SessionID     string
+	Grant         bool
+	GrantID       string
+	SessionLabel  string
+	AllowedScopes []string
 }
 
 func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken, instanceID string, wake bool) (InstanceRoute, error) {
@@ -440,7 +443,19 @@ func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInsta
 	if err := InstanceReachable(r.ID, domain.InstanceState(r.State)); err != nil {
 		return InstanceRoute{}, err
 	}
-	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: grant}, nil
+	route := InstanceRoute{
+		InstanceID: r.ID,
+		TenantID:   r.TenantID,
+		NodeID:     r.NodeID.String,
+		UserID:     userID,
+		Grant:      grant,
+	}
+	if grant && dec.Grant != nil {
+		route.GrantID = dec.Grant.ID
+		route.SessionLabel = grantLabel(*dec.Grant)
+		route.AllowedScopes = domain.BreakGlassScopes(dec.Grant.IncludeFilesystem)
+	}
+	return route, nil
 }
 
 func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, string, error) {

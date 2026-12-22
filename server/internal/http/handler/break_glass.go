@@ -78,7 +78,7 @@ func (a *API) RevokeBreakGlassGrant(ctx context.Context, req gen.RevokeBreakGlas
 
 func (a *API) ConnectBreakGlassGrant(ctx context.Context, req gen.ConnectBreakGlassGrantRequestObject) (gen.ConnectBreakGlassGrantResponseObject, error) {
 	wake := req.Params.Wake == nil || *req.Params.Wake
-	out, err := a.BreakGlass.Connect(ctx, req.Grant, wake)
+	out, err := a.BreakGlass.Connect(attachClientVersion(ctx), req.Grant, wake)
 	if err != nil {
 		return nil, err
 	}

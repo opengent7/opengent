@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { TENANT_NAV } from "~/features/shell/nav";
+import { navLeaves, TENANT_NAV } from "~/features/shell/nav";
 
 const OPEN: Record<string, string> = {
   "_app/t/$tenantSlug/instances.tsx":
@@ -40,12 +40,22 @@ describe("route guards", () => {
     expect(Object.keys(OPEN).filter((f) => guarded(f) || !files[f])).toEqual([]);
   });
 
-  it("uses the same permission for a menu item and its page", () => {
+  it("uses the same permission for every nested leaf menu item and its page", () => {
+    const leaves = navLeaves(TENANT_NAV);
+    expect(leaves).toHaveLength(24);
+    expect(leaves.filter((item) => !item.action)).toEqual([]);
+
     const mismatched: string[] = [];
-    for (const item of TENANT_NAV.flatMap((g) => g.items)) {
+    for (const item of leaves) {
       if (!item.action) continue;
       const rel = item.to.replace(/^\/t\/\$tenantSlug\/?/, "");
-      const parts = rel ? rel.split("/") : [];
+      if (!rel) {
+        if (!GUARD.test(files["_app/t/$tenantSlug/index.tsx"] ?? "")) {
+          mismatched.push(`${item.to}: missing index guard`);
+        }
+        continue;
+      }
+      const parts = rel.split("/");
       const chain = [
         `_app/t/$tenantSlug/${rel}.tsx`,
         `_app/t/$tenantSlug/${rel}/index.tsx`,
@@ -56,8 +66,9 @@ describe("route guards", () => {
           [...(files[f] ?? "").matchAll(/requireCan\("([^"]+)"\)/g)].map((m) => m[1]!),
         ),
       );
-      if (actions.size > 0 && !actions.has(item.action))
+      if (actions.size === 0 || !actions.has(item.action)) {
         mismatched.push(`${item.to}: ${item.action}`);
+      }
     }
     expect(mismatched).toEqual([]);
   });

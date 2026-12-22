@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -64,6 +65,22 @@ func BeginCapabilityAutoRestart(ctx context.Context, q *sqlc.Queries, tx pgx.Tx,
 	return beginWithEnqueue(ctx, q, tx, inst, OpRestart, domain.StateRestarting, actor, "", func(tenantID, opID string) error {
 		return queue.EnqueueCapabilityAutoRestartOperation(ctx, tx, tenantID, opID)
 	})
+}
+
+const IdentityRepairIdempotencyPrefix = "identity-repair:"
+
+func BeginIdentityRepair(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue *Queue, inst sqlc.AgentInstance,
+	actor Actor, idempotencyKey string,
+) (sqlc.Operation, sqlc.AgentInstance, error) {
+	if idempotencyKey == "" || !strings.HasPrefix(idempotencyKey, IdentityRepairIdempotencyPrefix) {
+		idempotencyKey = IdentityRepairIdempotencyPrefix + ids.New(ids.Operation)
+	}
+	return Begin(ctx, q, tx, queue, inst, OpStart, domain.StateRunning, actor, idempotencyKey)
+}
+
+func IsSystemInPlaceIdentityRepair(op sqlc.Operation) bool {
+	return op.Type == OpStart && op.ActorType == "system" &&
+		op.IdempotencyKey.Valid && strings.HasPrefix(op.IdempotencyKey.String, IdentityRepairIdempotencyPrefix)
 }
 
 func beginWithEnqueue(ctx context.Context, q *sqlc.Queries, _ pgx.Tx, inst sqlc.AgentInstance, opType string,

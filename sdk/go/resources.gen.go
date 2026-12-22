@@ -276,6 +276,11 @@ func (r *AgentsResource) GetTenantPackagePolicy(ctx context.Context, reqEditors 
 	return doJSON[gen.TenantAgentPackagePolicy](r.c.raw.GetTenantAgentPackagePolicy(ctx, nil, reqEditors...))
 }
 
+// GetTenantT3Policy 调用 getTenantT3Policy（GET /t3-policy）。
+func (r *AgentsResource) GetTenantT3Policy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.TenantT3Policy, error) {
+	return doJSON[gen.TenantT3Policy](r.c.raw.GetTenantT3Policy(ctx, nil, reqEditors...))
+}
+
 // List 调用 listAgents（GET /agents）。
 func (r *AgentsResource) List(ctx context.Context, reqEditors ...gen.RequestEditorFn) (out *struct {
 	Items []gen.AgentDefinition `json:"items"`
@@ -298,6 +303,11 @@ func (r *AgentsResource) ListVersions(ctx context.Context, agent string, reqEdit
 }, err error) {
 	resp, err := r.c.raw.ListAgentVersions(ctx, agent, reqEditors...)
 	return doJSONFor(out, resp, err)
+}
+
+// PreviewTenantT3Policy 调用 previewTenantT3Policy（POST /t3-policy:preview）。
+func (r *AgentsResource) PreviewTenantT3Policy(ctx context.Context, body gen.PreviewTenantT3PolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantT3PolicyPreview, error) {
+	return doJSON[gen.TenantT3PolicyPreview](r.c.raw.PreviewTenantT3Policy(ctx, nil, body, reqEditors...))
 }
 
 // PreviewVersionResolution 调用 previewAgentVersionResolution（GET /agents/{agent}/resolution-preview）。
@@ -328,6 +338,11 @@ func (r *AgentsResource) UpdateTenant(ctx context.Context, agent string, body ge
 // UpdateTenantPackagePolicy 调用 updateTenantAgentPackagePolicy（PATCH /agent-package-policy）。
 func (r *AgentsResource) UpdateTenantPackagePolicy(ctx context.Context, body gen.UpdateTenantAgentPackagePolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantAgentPackagePolicy, error) {
 	return doJSON[gen.TenantAgentPackagePolicy](r.c.raw.UpdateTenantAgentPackagePolicy(ctx, nil, body, reqEditors...))
+}
+
+// UpdateTenantT3Policy 调用 updateTenantT3Policy（PATCH /t3-policy）。
+func (r *AgentsResource) UpdateTenantT3Policy(ctx context.Context, body gen.UpdateTenantT3PolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.TenantT3Policy, error) {
+	return doJSON[gen.TenantT3Policy](r.c.raw.UpdateTenantT3Policy(ctx, nil, body, reqEditors...))
 }
 
 // UpgradeTenantInstances 调用 upgradeTenantAgentInstances（POST /tenant-agents/{agent}:upgrade-instances）。
@@ -1903,6 +1918,11 @@ func (r *PlatformResource) GetSystemSettings(ctx context.Context, reqEditors ...
 	return doJSON[gen.SystemSettings](r.c.raw.GetSystemSettings(ctx, reqEditors...))
 }
 
+// GetT3Policy 调用 getPlatformT3Policy（GET /platform/t3-policy）。
+func (r *PlatformResource) GetT3Policy(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.PlatformT3Policy, error) {
+	return doJSON[gen.PlatformT3Policy](r.c.raw.GetPlatformT3Policy(ctx, reqEditors...))
+}
+
 // ListImageBuilds 调用 listPlatformImageBuilds（GET /platform/image-builds）。
 func (r *PlatformResource) ListImageBuilds(ctx context.Context, params *gen.ListPlatformImageBuildsParams, reqEditors ...gen.RequestEditorFn) (*gen.PlatformImageBuildList, error) {
 	return doJSON[gen.PlatformImageBuildList](r.c.raw.ListPlatformImageBuilds(ctx, params, reqEditors...))
@@ -2003,6 +2023,11 @@ func (r *PlatformResource) UpdateSecretEnvSettings(ctx context.Context, body gen
 // UpdateSystemSettings 调用 updateSystemSettings（PUT /settings）。
 func (r *PlatformResource) UpdateSystemSettings(ctx context.Context, body gen.UpdateSystemSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.SystemSettings, error) {
 	return doJSON[gen.SystemSettings](r.c.raw.UpdateSystemSettings(ctx, nil, body, reqEditors...))
+}
+
+// UpdateT3Policy 调用 updatePlatformT3Policy（PUT /platform/t3-policy）。
+func (r *PlatformResource) UpdateT3Policy(ctx context.Context, body gen.UpdatePlatformT3PolicyJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.PlatformT3Policy, error) {
+	return doJSON[gen.PlatformT3Policy](r.c.raw.UpdatePlatformT3Policy(ctx, nil, body, reqEditors...))
 }
 
 // PoolGrantsResource 是 PoolGrants 命名空间的接口。
@@ -2265,6 +2290,11 @@ func (r *RuntimesResource) RegisterFromImage(ctx context.Context, body gen.Regis
 // ResumeRollout 调用 resumeRuntimeRollout（POST /runtime-rollouts/{rollout}:resume）。
 func (r *RuntimesResource) ResumeRollout(ctx context.Context, rollout string, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
 	return doJSON[gen.RuntimeRollout](r.c.raw.ResumeRuntimeRollout(ctx, rollout, nil, reqEditors...))
+}
+
+// RollbackRollout 调用 rollbackRuntimeRollout（POST /runtime-rollouts/{rollout}:rollback）。
+func (r *RuntimesResource) RollbackRollout(ctx context.Context, rollout string, body gen.RollbackRuntimeRolloutJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.RuntimeRollout, error) {
+	return doJSON[gen.RuntimeRollout](r.c.raw.RollbackRuntimeRollout(ctx, rollout, nil, body, reqEditors...))
 }
 
 // SetDefault 调用 setDefaultRuntime（POST /runtimes/{runtime_version}:set-default）。
@@ -3004,6 +3034,7 @@ var operationTable = map[string]struct {
 	"getOperation":                             {"GET", "/operations/{operation}", false},
 	"getPlatformOverview":                      {"GET", "/platform/overview", false},
 	"getPlatformProviderPolicy":                {"GET", "/platform/provider-policy", false},
+	"getPlatformT3Policy":                      {"GET", "/platform/t3-policy", false},
 	"getProject":                               {"GET", "/projects/{project}", false},
 	"getProjectLlmBudget":                      {"GET", "/projects/{project}/llm-budget", false},
 	"getProjectQuota":                          {"GET", "/projects/{project}/quota", false},
@@ -3034,6 +3065,7 @@ var operationTable = map[string]struct {
 	"getTenantOtlpExporter":                    {"GET", "/telemetry/otlp-exporters/{exporter}", false},
 	"getTenantQuota":                           {"GET", "/quotas", false},
 	"getTenantSSO":                             {"GET", "/tenants/{tenant}/sso", false},
+	"getTenantT3Policy":                        {"GET", "/t3-policy", false},
 	"getUsageReport":                           {"GET", "/usage/report", false},
 	"hibernateInstance":                        {"POST", "/instances/{instance}:hibernate", true},
 	"installCapabilityMarketplaceItem":         {"POST", "/capabilities/marketplace:install", true},
@@ -3151,6 +3183,7 @@ var operationTable = map[string]struct {
 	"previewDeleteModelGatewayProvider":        {"GET", "/model-gateway/providers/{provider}/delete-preview", false},
 	"previewDeleteModelRouteGroup":             {"GET", "/model-route-groups/{route_group}/delete-preview", false},
 	"previewInvitation":                        {"POST", "/invitations:preview", false},
+	"previewTenantT3Policy":                    {"POST", "/t3-policy:preview", true},
 	"probeSkillSource":                         {"POST", "/skills:probe", true},
 	"promoteRuntimeRollout":                    {"POST", "/runtime-rollouts/{rollout}:promote", true},
 	"publishAgentVersion":                      {"POST", "/agents/{agent}/versions/{version}:publish", true},
@@ -3189,6 +3222,7 @@ var operationTable = map[string]struct {
 	"revokeMyModelKey":                         {"POST", "/me/model-keys/{key}:revoke", true},
 	"revokeMySession":                          {"DELETE", "/me/sessions/{session}", true},
 	"revokeServiceAccountKey":                  {"DELETE", "/service-accounts/{service_account}/keys/{key}", true},
+	"rollbackRuntimeRollout":                   {"POST", "/runtime-rollouts/{rollout}:rollback", true},
 	"rotateModelGatewayProviderInferenceKey":   {"POST", "/model-gateway/providers/{provider}:rotate-inference-key", true},
 	"rotateMyModelKey":                         {"POST", "/me/model-keys/{key}:rotate", false},
 	"setCapabilityAssignment":                  {"PUT", "/capability-assignments", true},
@@ -3265,6 +3299,7 @@ var operationTable = map[string]struct {
 	"updateMyModelKey":                         {"PATCH", "/me/model-keys/{key}", true},
 	"updatePlan":                               {"PATCH", "/plans/{plan}", true},
 	"updatePlatformProviderPolicy":             {"PUT", "/platform/provider-policy", true},
+	"updatePlatformT3Policy":                   {"PUT", "/platform/t3-policy", true},
 	"updateProject":                            {"PATCH", "/projects/{project}", true},
 	"updateProjectLlmBudget":                   {"PUT", "/projects/{project}/llm-budget", true},
 	"updateProjectMember":                      {"PATCH", "/projects/{project}/members/{user}", true},
@@ -3286,6 +3321,7 @@ var operationTable = map[string]struct {
 	"updateTenantMember":                       {"PATCH", "/tenants/{tenant}/members/{user}", true},
 	"updateTenantOtlpExporter":                 {"PATCH", "/telemetry/otlp-exporters/{exporter}", true},
 	"updateTenantProvider":                     {"PATCH", "/tenant-providers/{driver}", true},
+	"updateTenantT3Policy":                     {"PATCH", "/t3-policy", true},
 	"upgradeInstance":                          {"POST", "/instances/{instance}:upgrade", true},
 	"upgradeInstanceAgentVersions":             {"POST", "/instances/{instance}/agent-versions:upgrade", true},
 	"upgradeTenantAgentInstances":              {"POST", "/tenant-agents/{agent}:upgrade-instances", true},

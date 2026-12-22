@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -102,21 +103,24 @@ func newAgentArtifactView(a sqlc.AgentArtifact) AgentArtifactView {
 }
 
 type RuntimeVersionView struct {
-	ID                  string
-	Version             string
-	ImageRef            string
-	T3Version           string
-	RuntimeAgentVersion string
-	MinClientVersion    string
-	AgentConstraints    map[string]string
-	Status              string
-	IsDefault           bool
-	BlockedReason       string
-	Features            []string
-	InstalledCLIs       map[string]string
-	ManifestSource      string
-	CreatedAt           time.Time
-	LatestVerification  *RuntimeVerificationSummary
+	ID                     string
+	Version                string
+	ImageRef               string
+	T3Version              string
+	RuntimeAgentVersion    string
+	MinClientVersion       string
+	SettingsDefaultsDigest string
+	T3V2Migrations         []int
+	ControlledAccessV2     bool
+	AgentConstraints       map[string]string
+	Status                 string
+	IsDefault              bool
+	BlockedReason          string
+	Features               []string
+	InstalledCLIs          map[string]string
+	ManifestSource         string
+	CreatedAt              time.Time
+	LatestVerification     *RuntimeVerificationSummary
 }
 
 type RuntimeVerificationSummary struct {
@@ -136,13 +140,21 @@ func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerificat
 			return RuntimeVersionView{}, fmt.Errorf("decode installed clis of %s: %w", rv.ID, err)
 		}
 	}
+	var migrations []int
+	if trimmed := bytes.TrimSpace(rv.T3V2Migrations); len(trimmed) > 0 && string(trimmed) != "null" {
+		if err := json.Unmarshal(trimmed, &migrations); err != nil {
+			return RuntimeVersionView{}, fmt.Errorf("decode t3_v2_migrations of %s: %w", rv.ID, err)
+		}
+	}
 	manifestSource := rv.ManifestSource
 	if manifestSource == "" {
 		manifestSource = domain.RuntimeManifestSourceManual
 	}
 	out := RuntimeVersionView{
 		ID: rv.ID, Version: rv.Version, ImageRef: rv.ImageRef, T3Version: rv.T3Version,
-		RuntimeAgentVersion: rv.RuntimeAgentVersion, MinClientVersion: rv.MinClientVersion, AgentConstraints: constraints,
+		RuntimeAgentVersion: rv.RuntimeAgentVersion, MinClientVersion: rv.MinClientVersion,
+		SettingsDefaultsDigest: rv.SettingsDefaultsDigest, T3V2Migrations: migrations,
+		ControlledAccessV2: rv.ControlledAccessV2, AgentConstraints: constraints,
 		Status: rv.Status, IsDefault: rv.IsDefault, BlockedReason: rv.BlockedReason, Features: rv.Features,
 		InstalledCLIs: installedCLIs, ManifestSource: manifestSource,
 		CreatedAt: rv.CreatedAt.Time.UTC(),
@@ -197,6 +209,17 @@ func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerification
 	}, nil
 }
 
+type RuntimeRolloutRollbackSummary struct {
+	Pending             int64 `json:"pending"`
+	RollingBack         int64 `json:"rolling_back"`
+	RolledBack          int64 `json:"rolled_back"`
+	Failed              int64 `json:"failed"`
+	SkippedIncompatible int64 `json:"skipped_incompatible"`
+	SkippedOverridden   int64 `json:"skipped_overridden"`
+	SkippedNotApplied   int64 `json:"skipped_not_applied"`
+	WaitingActiveOp     int64 `json:"waiting_active_op"`
+}
+
 type RuntimeRolloutView struct {
 	ID                      string
 	RuntimeVersionID        string
@@ -205,6 +228,10 @@ type RuntimeRolloutView struct {
 	FailureThresholdPercent int
 	Status                  string
 	PauseReason             string
+	RollbackStatus          string
+	RolledBackAt            *time.Time
+	RolledBackBy            string
+	RollbackSummary         *RuntimeRolloutRollbackSummary
 	CreatedBy               string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
@@ -221,14 +248,23 @@ type RuntimeRolloutProgress struct {
 }
 
 func newRuntimeRolloutView(r sqlc.RuntimeRollout, p sqlc.GetRuntimeRolloutProgressRow, remaining int64) RuntimeRolloutView {
-	return RuntimeRolloutView{
+	v := RuntimeRolloutView{
 		ID: r.ID, RuntimeVersionID: r.RuntimeVersionID, Strategy: r.Strategy,
 		CanaryPercent: int(r.CanaryPercent), FailureThresholdPercent: int(r.FailureThresholdPercent),
-		Status: r.Status, PauseReason: r.PauseReason, CreatedBy: r.CreatedBy,
+		Status: r.Status, PauseReason: r.PauseReason,
+		RollbackStatus: r.RollbackStatus, RolledBackAt: utcTimePtr(r.RolledBackAt), RolledBackBy: r.RolledBackBy.String,
+		CreatedBy: r.CreatedBy,
 		CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
 		Progress: RuntimeRolloutProgress{
 			Pending: p.Pending, WaitingImage: p.WaitingImage, Upgrading: p.Upgrading, Applied: p.Applied, Failed: p.Failed,
 		},
 		RemainingEligible: remaining,
 	}
+	if r.RollbackStatus != "" && len(r.RollbackSummary) > 0 {
+		var summary RuntimeRolloutRollbackSummary
+		if err := json.Unmarshal(r.RollbackSummary, &summary); err == nil {
+			v.RollbackSummary = &summary
+		}
+	}
+	return v
 }

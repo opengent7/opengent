@@ -17,7 +17,7 @@ func (a *API) GetSecretEnvSettings(ctx context.Context, _ gen.GetSecretEnvSettin
 }
 
 func (a *API) UpdateSecretEnvSettings(ctx context.Context, req gen.UpdateSecretEnvSettingsRequestObject) (gen.UpdateSecretEnvSettingsResponseObject, error) {
-	s, err := requireBody(req.Body, func(b *gen.UpdateSecretEnvSettingsJSONRequestBody) (domain.SecretEnvSettings, error) {
+	s, err := requireBody(req.Body, func(b *gen.UpdateSecretEnvSettingsJSONRequestBody) (domain.SecretEnvSettings, error) { //nolint:staticcheck // deprecated OpenAPI endpoint kept for backward compatibility
 		return a.Platform.UpdateSecretEnvSettings(ctx, domain.SecretEnvSettings{BindableT3CodeEnvNames: b.BindableT3codeEnvNames})
 	})
 	if err != nil {

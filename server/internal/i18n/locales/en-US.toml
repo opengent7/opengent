@@ -40,6 +40,12 @@ other = "The password does not meet the requirements (at least 12 characters)"
 other = "This tenant is suspended"
 [error.INVITATION_INVALID]
 other = "The invitation link is invalid, expired or already used"
+[error.CLIENT_POLICY_BEHIND]
+other = "Client policy is out of date; reconnect or refresh before retrying"
+[error.CLIENT_UPGRADE_REQUIRED]
+other = "Client version is too old for this runtime; please upgrade T3 Code"
+[error.RUNTIME_UPGRADE_REQUIRED]
+other = "Target runtime version is incompatible with this instance's T3 database migrations"
 
 [mail.invitation.subject]
 other = "{{.TenantName}} invited you to OpenGent"

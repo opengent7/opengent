@@ -181,3 +181,48 @@ func TestSafeManagedPolicyURL(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedPolicyLinkedEnvironmentsAndDocumentDigest(t *testing.T) {
+	linked := false
+	doc := BuildManagedPolicyDocument(ManagedPolicyInput{
+		Organization:   "Acme Corp",
+		EnabledDrivers: []string{ProviderDriverClaudeAgent},
+	})
+	doc.SupportURL = "https://help.acme.example/t3"
+	doc.Limits.LinkedEnvironments = &linked
+
+	d1, err := ManagedPolicyDocumentDigest(doc)
+	if err != nil || len(d1) != 64 {
+		t.Fatalf("ManagedPolicyDocumentDigest = (%q, %v), want 64-char sha256", d1, err)
+	}
+	raw, err := MarshalManagedPolicy(doc)
+	if err != nil {
+		t.Fatalf("MarshalManagedPolicy: %v", err)
+	}
+	if err := ValidateManagedPolicyJSON(raw); err != nil {
+		t.Fatalf("ValidateManagedPolicyJSON: %v", err)
+	}
+	if !strings.Contains(string(raw), `"linkedEnvironments":false`) {
+		t.Fatalf("expected linkedEnvironments in serialized policy: %s", raw)
+	}
+	if d2 := ManagedPolicyDigest(raw); d2 != d1 {
+		t.Fatalf("digest mismatch: doc=%s raw=%s", d1, d2)
+	}
+
+	locked := ManagedPolicyLockedSettings(doc)
+	if len(locked) != 1 || locked[0] != "enableProviderUpdateChecks" {
+		t.Fatalf("locked settings = %v", locked)
+	}
+
+	badSupport := doc
+	badSupport.SupportURL = "http://insecure.example/support"
+	if _, err := ManagedPolicyDocumentDigest(badSupport); err == nil {
+		t.Fatal("expected http supportUrl to be rejected")
+	}
+
+	dupClients := doc
+	dupClients.Limits.Clients = []string{"remote", "remote"}
+	if _, err := ManagedPolicyDocumentDigest(dupClients); err == nil {
+		t.Fatal("expected duplicate clients to be rejected")
+	}
+}

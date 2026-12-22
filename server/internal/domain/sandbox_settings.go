@@ -45,14 +45,19 @@ func (p SandboxTargetSettingsPatch) Empty() bool {
 
 var ErrInvalidSandboxSettings = errors.New("invalid sandbox target settings")
 
-func sandboxVercelOnly(driver string) bool { return driver == SandboxDriverVercel }
-
 func (s SandboxTargetSettings) Apply(driver string, p SandboxTargetSettingsPatch) (SandboxTargetSettings, error) {
-	if SandboxHostings(driver) == nil {
+	desc, ok := LookupSandboxDriverDescriptor(driver)
+	if !ok {
 		return s, ErrInvalidSandboxDriver
 	}
-	vercelOnly := func(name string) error {
-		if !sandboxVercelOnly(driver) {
+	requireSnapshotSettings := func(name string) error {
+		if !desc.SupportsSnapshotSettings {
+			return fmt.Errorf("%w: %s is only for vercel targets", ErrInvalidSandboxSettings, name)
+		}
+		return nil
+	}
+	requireResourceShape := func(name string) error {
+		if !desc.SupportsResourceShape {
 			return fmt.Errorf("%w: %s is only for vercel targets", ErrInvalidSandboxSettings, name)
 		}
 		return nil
@@ -64,7 +69,7 @@ func (s SandboxTargetSettings) Apply(driver string, p SandboxTargetSettingsPatch
 		s.CustomImages = *p.CustomImages
 	}
 	if p.SnapshotRetention != nil {
-		if err := vercelOnly("snapshot_retention"); err != nil {
+		if err := requireSnapshotSettings("snapshot_retention"); err != nil {
 			return s, err
 		}
 		if v := *p.SnapshotRetention; v < MinSandboxSnapshotRetention || v > MaxSandboxSnapshotRetention {
@@ -74,7 +79,7 @@ func (s SandboxTargetSettings) Apply(driver string, p SandboxTargetSettingsPatch
 		s.SnapshotRetention = *p.SnapshotRetention
 	}
 	if p.SnapshotExpirationDays != nil {
-		if err := vercelOnly("snapshot_expiration_days"); err != nil {
+		if err := requireSnapshotSettings("snapshot_expiration_days"); err != nil {
 			return s, err
 		}
 		if v := *p.SnapshotExpirationDays; v < 0 || v > MaxSandboxSnapshotExpirationDays {
@@ -84,7 +89,7 @@ func (s SandboxTargetSettings) Apply(driver string, p SandboxTargetSettingsPatch
 		s.SnapshotExpirationDays = *p.SnapshotExpirationDays
 	}
 	if p.ResourceShape != nil {
-		if err := vercelOnly("resource_shape"); err != nil {
+		if err := requireResourceShape("resource_shape"); err != nil {
 			return s, err
 		}
 		if !validResourceShape(*p.ResourceShape) {

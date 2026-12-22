@@ -52,6 +52,11 @@
     "tenantMinSandboxHelp": "当前租户最低沙箱等级为 {level}。",
     "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。",
     "sandboxOnlyStandardHelp": "托管沙箱平台目标仅接收 standard 等级，不会调度到 gvisor / kata 规格。",
+    "sandboxDriversTitle": "可用沙箱平台驱动",
+    "sandboxDriversCompatible": "满足以下驱动的单实例资源上限：{drivers}。",
+    "sandboxDriversIncompatible": "超出以下驱动的单实例资源上限（不会调度到这些驱动）：{drivers}。",
+    "sandboxDriverLimitItem": "{name}（上限 {limits}）",
+    "sandboxDriversNone": "当前租户暂无可用的沙箱平台驱动。",
     "targetsLoadFailed": "机器列表加载失败，无法统计能运行该沙箱级别的机器。",
     "defaultLockedHelp": "当前为租户默认规格；如需变更，请在列表中将其他规格设为默认。"
   },

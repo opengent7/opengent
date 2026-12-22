@@ -104,76 +104,88 @@ type AgentDefinition struct {
 }
 
 type AgentInstance struct {
-	ID                            string
-	TenantID                      string
-	ProjectID                     string
-	OwnerID                       string
-	Name                          string
-	State                         string
-	DesiredState                  string
-	TargetID                      pgtype.Text
-	NodeID                        pgtype.Text
-	InstanceClass                 string
-	CpuMillis                     int64
-	MemoryBytes                   int64
-	DiskBytes                     int64
-	RuntimeVersionID              string
-	Image                         string
-	SandboxRuntime                string
-	ActualState                   string
-	ActualDetail                  string
-	StatusReason                  string
-	StatusMessage                 string
-	DeleteAfter                   pgtype.Timestamptz
-	Pinned                        bool
-	LastActiveAt                  pgtype.Timestamptz
-	StateChangedAt                pgtype.Timestamptz
-	CreatedAt                     pgtype.Timestamptz
-	UpdatedAt                     pgtype.Timestamptz
-	SandboxLevel                  string
-	KeepAwakeUntil                pgtype.Timestamptz
-	SessionRevokeVersion          int64
-	ActualStateChangedAt          pgtype.Timestamptz
-	NodeRecoveryAttempts          int32
-	NodeRecoveryNotBefore         pgtype.Timestamptz
-	TunnelCertSerial              string
-	SnapshotKey                   []byte
-	ReclaimNoticeRef              pgtype.Timestamptz
-	ReclaimNoticeDay              pgtype.Int4
-	ReclaimNoticeAt               pgtype.Timestamptz
-	ArchiveSnapshotID             pgtype.Text
-	ArchiveExpiresAt              pgtype.Timestamptz
-	PendingRuntimeVersionID       pgtype.Text
-	NextScheduledRunAt            pgtype.Timestamptz
-	DataGeneration                int32
-	CustomImageID                 pgtype.Text
-	CustomImageBuildID            pgtype.Text
-	PendingImage                  []byte
-	PlatformEntry                 pgtype.Text
-	ImageWarning                  []byte
-	SessionDeadline               pgtype.Timestamptz
-	SessionCheckedAt              pgtype.Timestamptz
-	SandboxImage                  pgtype.Text
-	SandboxRuntimeVersionID       pgtype.Text
-	EgressWarning                 []byte
-	SessionWarnedAt               pgtype.Timestamptz
-	RebuildWarning                []byte
-	ModelRestartRequiredAt        pgtype.Timestamptz
-	AgentVersions                 []byte
-	ModelPlatformRestartedAt      pgtype.Timestamptz
-	EnvironmentIDStatus           string
-	EnvironmentIDRunOpID          pgtype.Text
-	Revision                      int64
-	CapabilityRestartRequiredAt   pgtype.Timestamptz
-	CapabilityPlatformRestartedAt pgtype.Timestamptz
-	DeliveredDirectMcpRunOpID     pgtype.Text
-	DeliveredDirectMcpEnvKeys     []string
-	McpGatewayUnsupportedServers  []string
-	CapabilitySyncRevision        int64
-	RuntimeRunOpID                pgtype.Text
-	LastEnsureOpID                pgtype.Text
-	DataClass                     string
-	ResolvedAgentVersions         []byte
+	ID                             string
+	TenantID                       string
+	ProjectID                      string
+	OwnerID                        string
+	Name                           string
+	State                          string
+	DesiredState                   string
+	TargetID                       pgtype.Text
+	NodeID                         pgtype.Text
+	InstanceClass                  string
+	CpuMillis                      int64
+	MemoryBytes                    int64
+	DiskBytes                      int64
+	RuntimeVersionID               string
+	Image                          string
+	SandboxRuntime                 string
+	ActualState                    string
+	ActualDetail                   string
+	StatusReason                   string
+	StatusMessage                  string
+	DeleteAfter                    pgtype.Timestamptz
+	Pinned                         bool
+	LastActiveAt                   pgtype.Timestamptz
+	StateChangedAt                 pgtype.Timestamptz
+	CreatedAt                      pgtype.Timestamptz
+	UpdatedAt                      pgtype.Timestamptz
+	SandboxLevel                   string
+	KeepAwakeUntil                 pgtype.Timestamptz
+	SessionRevokeVersion           int64
+	ActualStateChangedAt           pgtype.Timestamptz
+	NodeRecoveryAttempts           int32
+	NodeRecoveryNotBefore          pgtype.Timestamptz
+	TunnelCertSerial               string
+	SnapshotKey                    []byte
+	ReclaimNoticeRef               pgtype.Timestamptz
+	ReclaimNoticeDay               pgtype.Int4
+	ReclaimNoticeAt                pgtype.Timestamptz
+	ArchiveSnapshotID              pgtype.Text
+	ArchiveExpiresAt               pgtype.Timestamptz
+	PendingRuntimeVersionID        pgtype.Text
+	NextScheduledRunAt             pgtype.Timestamptz
+	DataGeneration                 int32
+	CustomImageID                  pgtype.Text
+	CustomImageBuildID             pgtype.Text
+	PendingImage                   []byte
+	PlatformEntry                  pgtype.Text
+	ImageWarning                   []byte
+	SessionDeadline                pgtype.Timestamptz
+	SessionCheckedAt               pgtype.Timestamptz
+	SandboxImage                   pgtype.Text
+	SandboxRuntimeVersionID        pgtype.Text
+	EgressWarning                  []byte
+	SessionWarnedAt                pgtype.Timestamptz
+	RebuildWarning                 []byte
+	ModelRestartRequiredAt         pgtype.Timestamptz
+	AgentVersions                  []byte
+	ModelPlatformRestartedAt       pgtype.Timestamptz
+	EnvironmentIDStatus            string
+	EnvironmentIDRunOpID           pgtype.Text
+	Revision                       int64
+	CapabilityRestartRequiredAt    pgtype.Timestamptz
+	CapabilityPlatformRestartedAt  pgtype.Timestamptz
+	DeliveredDirectMcpRunOpID      pgtype.Text
+	DeliveredDirectMcpEnvKeys      []string
+	McpGatewayUnsupportedServers   []string
+	CapabilitySyncRevision         int64
+	RuntimeRunOpID                 pgtype.Text
+	LastEnsureOpID                 pgtype.Text
+	DataClass                      string
+	ResolvedAgentVersions          []byte
+	DesiredManagedPolicyDigest     string
+	AppliedManagedPolicyDigest     string
+	PolicyRestartRequiredAt        pgtype.Timestamptz
+	PolicyPlatformRestartedAt      pgtype.Timestamptz
+	LastRuntimeRolloutID           string
+	RuntimeVersionMutationSeq      int64
+	T3MigrationConfigSeq           int64
+	T3MigrationObservedRunOpID     string
+	T3MigrationBootEpoch           string
+	T3MigrationMaxSeenBootID       int64
+	T3RecordedMigrations           []byte
+	T3MigrationUnverifiedRuntimeID string
 }
 
 type AgentPlugin struct {
@@ -311,28 +323,31 @@ type BrandAsset struct {
 }
 
 type BreakGlassGrant struct {
-	ID                string
-	TenantID          string
-	ProjectID         string
-	InstanceID        string
-	OwnerID           string
-	RequesterID       string
-	Reason            string
-	DurationMinutes   int32
-	IncludeFilesystem bool
-	ApprovalMode      string
-	Status            string
-	ApprovalDeadline  pgtype.Timestamptz
-	ActivatedAt       pgtype.Timestamptz
-	ExpiresAt         pgtype.Timestamptz
-	DecidedAt         pgtype.Timestamptz
-	DecidedBy         pgtype.Text
-	RevokedAt         pgtype.Timestamptz
-	RevokedBy         pgtype.Text
-	SessionsRevoked   bool
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
-	Kind              string
+	ID                  string
+	TenantID            string
+	ProjectID           string
+	InstanceID          string
+	OwnerID             string
+	RequesterID         string
+	Reason              string
+	DurationMinutes     int32
+	IncludeFilesystem   bool
+	ApprovalMode        string
+	Status              string
+	ApprovalDeadline    pgtype.Timestamptz
+	ActivatedAt         pgtype.Timestamptz
+	ExpiresAt           pgtype.Timestamptz
+	DecidedAt           pgtype.Timestamptz
+	DecidedBy           pgtype.Text
+	RevokedAt           pgtype.Timestamptz
+	RevokedBy           pgtype.Text
+	SessionsRevoked     bool
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	Kind                string
+	LegacyResweepAfter  pgtype.Timestamptz
+	RevokeNextAttemptAt pgtype.Timestamptz
+	RevokeAttempts      int32
 }
 
 type CapabilityAssignment struct {
@@ -539,20 +554,24 @@ type EgressRuleRequest struct {
 }
 
 type EphemeralInstanceLease struct {
-	ID                string
-	TenantID          string
-	InstanceID        string
-	OwnerKind         string
-	OwnerRefID        string
-	ProviderHandle    string
-	State             string
-	DeleteAttempts    int32
-	LastError         string
-	ExpiresAt         pgtype.Timestamptz
-	DeleteRequestedAt pgtype.Timestamptz
-	PurgeVerifiedAt   pgtype.Timestamptz
-	CreatedAt         pgtype.Timestamptz
-	UpdatedAt         pgtype.Timestamptz
+	ID                      string
+	TenantID                string
+	InstanceID              string
+	OwnerKind               string
+	OwnerRefID              string
+	ProviderHandle          string
+	State                   string
+	DeleteAttempts          int32
+	LastError               string
+	ExpiresAt               pgtype.Timestamptz
+	DeleteRequestedAt       pgtype.Timestamptz
+	PurgeVerifiedAt         pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	TargetID                string
+	DataGeneration          int32
+	CurrentDeleteAttemptID  string
+	VerifiedDeleteAttemptID string
 }
 
 type EvalRecordedFixture struct {
@@ -1541,46 +1560,47 @@ type OidcLoginState struct {
 }
 
 type Operation struct {
-	ID                     string
-	TenantID               string
-	ProjectID              string
-	InstanceID             string
-	Type                   string
-	Status                 string
-	Phase                  string
-	PhaseStartedAt         pgtype.Timestamptz
-	ActorType              string
-	RequestedBy            pgtype.Text
-	IdempotencyKey         pgtype.Text
-	Attempts               int32
-	NodeResult             string
-	NodeError              string
-	ErrorCode              string
-	ErrorMessage           string
-	CreatedAt              pgtype.Timestamptz
-	StartedAt              pgtype.Timestamptz
-	FinishedAt             pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	StopGraceSeconds       pgtype.Int4
-	IdempotencyFingerprint string
-	SnapshotID             pgtype.Text
-	RestoreSnapshotID      pgtype.Text
-	ResumeState            string
-	RebuildTargetID        pgtype.Text
-	RebuildFallbackAllowed bool
-	WaitingReason          string
-	WaitingMessage         string
-	WaitingSince           pgtype.Timestamptz
-	CancelRequestedAt      pgtype.Timestamptz
-	TargetID               pgtype.Text
-	WakeKind               pgtype.Text
-	CapacityWaited         bool
-	PhaseAttempts          int32
-	MaxDispatchedAttempt   int32
-	EnsureDispatched       bool
-	WorkerVersion          int16
-	WithdrawReason         string
-	WithdrawMessage        string
+	ID                        string
+	TenantID                  string
+	ProjectID                 string
+	InstanceID                string
+	Type                      string
+	Status                    string
+	Phase                     string
+	PhaseStartedAt            pgtype.Timestamptz
+	ActorType                 string
+	RequestedBy               pgtype.Text
+	IdempotencyKey            pgtype.Text
+	Attempts                  int32
+	NodeResult                string
+	NodeError                 string
+	ErrorCode                 string
+	ErrorMessage              string
+	CreatedAt                 pgtype.Timestamptz
+	StartedAt                 pgtype.Timestamptz
+	FinishedAt                pgtype.Timestamptz
+	UpdatedAt                 pgtype.Timestamptz
+	StopGraceSeconds          pgtype.Int4
+	IdempotencyFingerprint    string
+	SnapshotID                pgtype.Text
+	RestoreSnapshotID         pgtype.Text
+	ResumeState               string
+	RebuildTargetID           pgtype.Text
+	RebuildFallbackAllowed    bool
+	WaitingReason             string
+	WaitingMessage            string
+	WaitingSince              pgtype.Timestamptz
+	CancelRequestedAt         pgtype.Timestamptz
+	TargetID                  pgtype.Text
+	WakeKind                  pgtype.Text
+	CapacityWaited            bool
+	PhaseAttempts             int32
+	MaxDispatchedAttempt      int32
+	EnsureDispatched          bool
+	WorkerVersion             int16
+	WithdrawReason            string
+	WithdrawMessage           string
+	NodeStorageAbsentVerified bool
 }
 
 type Plan struct {
@@ -1621,6 +1641,8 @@ type PlatformSetting struct {
 	McpGatewayWritesFrozen bool
 	RuntimeRegistration    []byte
 	ProviderPolicy         []byte
+	T3Policy               []byte
+	DefaultRuntimeRevision int64
 }
 
 type PluginEvalApproval struct {
@@ -1828,16 +1850,28 @@ type RuntimeRollout struct {
 	CreatedBy               string
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
+	RollbackStatus          string
+	RolledBackAt            pgtype.Timestamptz
+	RolledBackBy            pgtype.Text
+	RollbackSummary         []byte
 }
 
 type RuntimeRolloutInstance struct {
-	TenantID    string
-	RolloutID   string
-	InstanceID  string
-	OperationID pgtype.Text
-	Status      string
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
+	TenantID                   string
+	RolloutID                  string
+	InstanceID                 string
+	OperationID                pgtype.Text
+	Status                     string
+	CreatedAt                  pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
+	PreviousRuntimeVersionID   pgtype.Text
+	PreviousImage              string
+	PreviousCustomImageID      pgtype.Text
+	PreviousCustomImageBuildID pgtype.Text
+	AppliedMutationSeq         int64
+	RollbackState              string
+	RollbackOperationID        pgtype.Text
+	RollbackReason             string
 }
 
 type RuntimeVerification struct {
@@ -1856,22 +1890,25 @@ type RuntimeVerification struct {
 }
 
 type RuntimeVersion struct {
-	ID                  string
-	Version             string
-	ImageRef            string
-	T3Version           string
-	RuntimeAgentVersion string
-	MinClientVersion    string
-	AgentConstraints    []byte
-	Status              string
-	IsDefault           bool
-	BlockedReason       string
-	CreatedAt           pgtype.Timestamptz
-	UpdatedAt           pgtype.Timestamptz
-	Features            []string
-	InstalledClis       []byte
-	ManifestSource      string
-	CliOrder            []string
+	ID                     string
+	Version                string
+	ImageRef               string
+	T3Version              string
+	RuntimeAgentVersion    string
+	MinClientVersion       string
+	AgentConstraints       []byte
+	Status                 string
+	IsDefault              bool
+	BlockedReason          string
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+	Features               []string
+	InstalledClis          []byte
+	ManifestSource         string
+	CliOrder               []string
+	SettingsDefaultsDigest string
+	T3V2Migrations         []byte
+	ControlledAccessV2     bool
 }
 
 type RuntimeVersionVariant struct {
@@ -2228,6 +2265,7 @@ type Tenant struct {
 	ImagePolicy           []byte
 	ModelProviderAutoTest bool
 	AgentPackagePolicy    []byte
+	T3Policy              []byte
 }
 
 type TenantAgent struct {

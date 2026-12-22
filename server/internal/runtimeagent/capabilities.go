@@ -1,21 +1,23 @@
 package runtimeagent
 
 import (
-	"regexp"
 	"strings"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
 )
 
 type Capabilities struct {
-	ManagedOnly        bool                  `json:"managed_only,omitempty"`
-	Revision           int64                 `json:"revision,omitempty"`
-	Skills             []capsync.Skill       `json:"skills"`
-	MCP                []MCPPayload          `json:"mcp"`
-	Plugins            []PluginPayload       `json:"plugins"`
-	Instructions       []capsync.Instruction `json:"instructions,omitempty"`
-	Subagents          []capsync.Subagent    `json:"subagents,omitempty"`
-	SkippedGatewayMCPs []string              `json:"-"`
+	ManagedOnly        bool                        `json:"managed_only,omitempty"`
+	Revision           int64                       `json:"revision,omitempty"`
+	Skills             []capsync.Skill             `json:"skills"`
+	ManagedSkillStates []capsync.ManagedSkillState `json:"managed_skill_states,omitempty"`
+	MCP                []MCPPayload                `json:"mcp"`
+	PolicyMCPs         []domain.ManagedPolicyMCP   `json:"policy_mcps,omitempty"`
+	Plugins            []PluginPayload             `json:"plugins"`
+	Instructions       []capsync.Instruction       `json:"instructions,omitempty"`
+	Subagents          []capsync.Subagent          `json:"subagents,omitempty"`
+	SkippedGatewayMCPs []string                    `json:"-"`
 }
 
 type MCPValue struct {
@@ -25,9 +27,10 @@ type MCPValue struct {
 	SecretRef string `json:"-"`
 }
 
-const MCPGatewayAuthEnv = "OG_GATEWAY_MCP_AUTH"
-
-const mcpHeaderEnvPrefix = "OG_MCP_"
+const (
+	MCPGatewayAuthEnv  = domain.MCPGatewayAuthEnv
+	mcpHeaderEnvPrefix = domain.MCPHeaderEnvPrefix
+)
 
 type MCPPayload struct {
 	ID            string     `json:"id"`
@@ -64,21 +67,19 @@ type PluginPayload struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
-var nonEnvChar = regexp.MustCompile(`[^A-Z0-9]+`)
-
 func MCPHeaderEnvKey(server, header string) string {
-	return headerVar(server, header)
+	return domain.MCPHeaderEnvKey(server, header)
 }
 
 func headerVar(server, header string) string {
-	return mcpHeaderEnvPrefix + strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(server), "_"), "_") + "_" +
-		strings.Trim(nonEnvChar.ReplaceAllString(strings.ToUpper(header), "_"), "_")
+	return domain.MCPHeaderEnvKey(server, header)
 }
 
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
 	plan := capsync.Plan{
 		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
-		Instructions: c.Instructions, Subagents: c.Subagents,
+		ManagedSkillStates: c.ManagedSkillStates,
+		Instructions:       c.Instructions, Subagents: c.Subagents,
 	}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {

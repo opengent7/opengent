@@ -72,6 +72,9 @@ const (
 	CodeDataCleanupRequired            Code = "DATA_CLEANUP_REQUIRED"
 	CodeSessionChanged                 Code = "SESSION_CHANGED"
 	CodeCredentialRebindRequired       Code = "CREDENTIAL_REBIND_REQUIRED" //nolint:gosec // error code identifier, not a credential
+	CodeClientPolicyBehind             Code = "CLIENT_POLICY_BEHIND"
+	CodeClientUpgradeRequired          Code = "CLIENT_UPGRADE_REQUIRED"
+	CodeRuntimeUpgradeRequired         Code = "RUNTIME_UPGRADE_REQUIRED"
 )
 
 var statusByCode = map[Code]int{
@@ -131,6 +134,9 @@ var statusByCode = map[Code]int{
 	CodeDataCleanupRequired:            http.StatusConflict,
 	CodeSessionChanged:                 http.StatusConflict,
 	CodeCredentialRebindRequired:       http.StatusConflict,
+	CodeClientPolicyBehind:             http.StatusConflict,
+	CodeClientUpgradeRequired:          http.StatusConflict,
+	CodeRuntimeUpgradeRequired:         http.StatusConflict,
 }
 
 type Error struct {

@@ -52,6 +52,7 @@ type ManagedPolicyLimits struct {
 	BrowserCookieImport    *bool                  `json:"browserCookieImport,omitempty"`
 	PreviewTunnel          *bool                  `json:"previewTunnel,omitempty"`
 	WorktreeLayoutCommands *bool                  `json:"worktreeLayoutCommands,omitempty"`
+	LinkedEnvironments     *bool                  `json:"linkedEnvironments,omitempty"`
 	Providers              *ManagedProviderLimits `json:"providers,omitempty"`
 	Updates                *ManagedUpdatesPolicy  `json:"updates,omitempty"`
 }
@@ -213,6 +214,11 @@ func ValidateManagedPolicyDocument(doc ManagedPolicyDocument) error {
 	if strings.TrimSpace(doc.Organization) == "" {
 		return fmt.Errorf("%w: organization must be non-empty", ErrInvalidManagedPolicy)
 	}
+	if doc.SupportURL != "" {
+		if err := validateHTTPSPolicyURL(doc.SupportURL); err != nil {
+			return fmt.Errorf("%w: supportUrl %v", ErrInvalidManagedPolicy, err)
+		}
+	}
 	for key := range doc.Settings {
 		if strings.TrimSpace(key) == "" {
 			return fmt.Errorf("%w: settings key must be non-empty", ErrInvalidManagedPolicy)
@@ -232,12 +238,17 @@ func ValidateManagedPolicyDocument(doc ManagedPolicyDocument) error {
 		if len(doc.Limits.Clients) == 0 {
 			return fmt.Errorf("%w: clients must be omitted or non-empty", ErrInvalidManagedPolicy)
 		}
+		seenClients := make(map[string]bool, len(doc.Limits.Clients))
 		for _, c := range doc.Limits.Clients {
 			switch c {
 			case "desktop", "local-browser", "remote":
 			default:
 				return fmt.Errorf("%w: unsupported client %q", ErrInvalidManagedPolicy, c)
 			}
+			if seenClients[c] {
+				return fmt.Errorf("%w: duplicate client %q", ErrInvalidManagedPolicy, c)
+			}
+			seenClients[c] = true
 		}
 	}
 	if doc.Limits.Updates != nil {
@@ -333,4 +344,35 @@ func ManagedPolicyDigest(raw []byte) string {
 	}
 	sum := sha256.Sum256(trimmed)
 	return hex.EncodeToString(sum[:])
+}
+
+func ManagedPolicyDocumentDigest(doc ManagedPolicyDocument) (string, error) {
+	raw, err := MarshalManagedPolicy(doc)
+	if err != nil {
+		return "", err
+	}
+	return ManagedPolicyDigest(raw), nil
+}
+
+func ManagedPolicyLockedSettings(doc ManagedPolicyDocument) []string {
+	out := make([]string, 0, len(doc.Settings))
+	for k, v := range doc.Settings {
+		if v.Locked {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func validateHTTPSPolicyURL(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || len(trimmed) > 512 || controlCharPattern.MatchString(raw) {
+		return errors.New("must be an https URL up to 512 printable characters")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" || u.User != nil {
+		return errors.New("must be a valid https URL without credentials")
+	}
+	return nil
 }

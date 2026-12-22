@@ -20,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -160,11 +161,14 @@ type EphemeralCleanupProvider interface {
 type EphemeralLeaseSweeper struct {
 	store                     Store
 	audit                     *audit.Recorder
+	queue                     *lifecycle.Queue
 	providerFor               func(ctx context.Context, inst sqlc.AgentInstance) EphemeralCleanupProvider
 	logger                    *slog.Logger
 	maxAttempts               int32
 	testHookBeforePurgeCommit func(lease sqlc.EphemeralInstanceLease) error
 }
+
+func (s *EphemeralLeaseSweeper) SetQueue(q *lifecycle.Queue) { s.queue = q }
 
 func NewEphemeralLeaseSweeper(
 	st Store,
@@ -219,12 +223,17 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 ) (sqlc.EphemeralInstanceLease, error) {
 	scope := store.Scope{TenantID: tenantID}
 	var (
-		lease sqlc.EphemeralInstanceLease
-		inst  sqlc.AgentInstance
+		lease     sqlc.EphemeralInstanceLease
+		inst      sqlc.AgentInstance
+		attemptID string
+		done      bool
 	)
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var qerr error
-		inst, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+		inst, qerr = q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			inst, qerr = q.GetInstanceAnyState(ctx, sqlc.GetInstanceAnyStateParams{TenantID: tenantID, ID: instanceID})
+		}
 		if qerr != nil {
 			return qerr
 		}
@@ -236,20 +245,90 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		}
 		if cur.State == domain.EphemeralLeasePurged || cur.State == domain.EphemeralLeaseCleanupRequired {
 			lease = cur
+			done = true
 			return nil
 		}
-		lease, qerr = q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
+		if inst.NodeID.Valid {
+			_, actErr := q.GetActivePurgeOperation(ctx, sqlc.GetActivePurgeOperationParams{
+				TenantID: tenantID, InstanceID: instanceID,
+			})
+			if actErr == nil {
+				lease = cur
+				if cur.State == domain.EphemeralLeaseActive {
+					lease, qerr = q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
+						TenantID:       tenantID,
+						InstanceID:     instanceID,
+						ProviderHandle: providerHandle,
+						LastError:      cur.LastError,
+					})
+					if qerr != nil {
+						return qerr
+					}
+				}
+				done = true
+				return nil
+			}
+			if !errors.Is(actErr, pgx.ErrNoRows) {
+				return actErr
+			}
+			if cur.CurrentDeleteAttemptID != "" && cur.VerifiedDeleteAttemptID == cur.CurrentDeleteAttemptID {
+				purgedLease, committed, perr := lifecycle.CommitVerifiedEphemeralPurgeInTx(ctx, q, lifecycle.EphemeralPurgeCommitParams{
+					TenantID:       tenantID,
+					InstanceID:     instanceID,
+					TargetID:       inst.TargetID.String,
+					ProviderHandle: cur.ProviderHandle,
+					DataGeneration: inst.DataGeneration,
+					AttemptID:      cur.CurrentDeleteAttemptID,
+				})
+				if perr != nil {
+					return perr
+				}
+				lease = purgedLease
+				done = true
+				if committed {
+					return s.FinalizePurgedLeaseInTx(ctx, q, lease)
+				}
+				return nil
+			}
+			if s.queue == nil {
+				return errors.New("lifecycle queue is required to purge node-placed ephemeral instance")
+			}
+			if _, _, berr := lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpPurge, domain.StateDeleting, lifecycle.Actor{System: true}, ""); berr != nil {
+				if !errors.Is(berr, domain.ErrOperationInProgress) {
+					return berr
+				}
+			}
+			lease = cur
+			if cur.State == domain.EphemeralLeaseActive {
+				lease, qerr = q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
+					TenantID:       tenantID,
+					InstanceID:     instanceID,
+					ProviderHandle: providerHandle,
+					LastError:      cur.LastError,
+				})
+				if qerr != nil {
+					return qerr
+				}
+			}
+			done = true
+			return nil
+		}
+
+		attemptID = fmt.Sprintf("%s.%d", ids.New(ids.Operation), cur.DeleteAttempts+1)
+		lease, qerr = q.BindEphemeralLeaseDeleteAttempt(ctx, sqlc.BindEphemeralLeaseDeleteAttemptParams{
 			TenantID:       tenantID,
 			InstanceID:     instanceID,
+			TargetID:       inst.TargetID.String,
 			ProviderHandle: providerHandle,
-			LastError:      cur.LastError,
+			DataGeneration: inst.DataGeneration,
+			AttemptID:      attemptID,
 		})
 		return qerr
 	})
 	if err != nil {
 		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("write ephemeral deleting intent for %s: %w", instanceID, err)
 	}
-	if lease.State == domain.EphemeralLeasePurged || lease.State == domain.EphemeralLeaseCleanupRequired {
+	if done || lease.State == domain.EphemeralLeasePurged || lease.State == domain.EphemeralLeaseCleanupRequired {
 		return lease, nil
 	}
 
@@ -266,7 +345,6 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		DataClass: inst.DataClass,
 	}
 
-	attemptID := fmt.Sprintf("op_epl_%s.%d", lease.ID, lease.DeleteAttempts)
 	delErr := p.Delete(ctx, provider.DeleteRequest{
 		AttemptID: attemptID,
 		Instance:  ref,
@@ -290,45 +368,63 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 	}
 
 	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
-		var qerr error
-		lease, qerr = q.MarkEphemeralLeasePurged(ctx, sqlc.MarkEphemeralLeasePurgedParams{
-			TenantID: tenantID, InstanceID: instanceID,
+		if _, qerr := q.RecordEphemeralLeaseVerifiedAttempt(ctx, sqlc.RecordEphemeralLeaseVerifiedAttemptParams{
+			TenantID:       tenantID,
+			InstanceID:     instanceID,
+			AttemptID:      attemptID,
+			DataGeneration: inst.DataGeneration,
+		}); qerr != nil {
+			return qerr
+		}
+		purgedLease, committed, qerr := lifecycle.CommitVerifiedEphemeralPurgeInTx(ctx, q, lifecycle.EphemeralPurgeCommitParams{
+			TenantID:       tenantID,
+			InstanceID:     instanceID,
+			TargetID:       inst.TargetID.String,
+			ProviderHandle: lease.ProviderHandle,
+			DataGeneration: inst.DataGeneration,
+			AttemptID:      attemptID,
 		})
 		if qerr != nil {
 			return qerr
 		}
-		if _, qerr = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
-			TenantID:      tenantID,
-			ID:            instanceID,
-			State:         string(domain.StatePurged),
-			StatusReason:  "",
-			StatusMessage: "",
-		}); qerr != nil {
-			return qerr
+		lease = purgedLease
+		if !committed {
+			return nil
 		}
-		if qerr = s.reconcileAbandonedEvalTrialInTx(ctx, q, lease, "lease_expired_reclaimed"); qerr != nil {
-			return qerr
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			TenantID:     tenantID,
-			ActorType:    audit.ActorSystem,
-			ActorID:      "ephemeral-sweeper",
-			Action:       "purgeEphemeralInstance",
-			ResourceType: "instance",
-			ResourceID:   instanceID,
-			Params: map[string]any{
-				"lease_id":        lease.ID,
-				"owner_kind":      lease.OwnerKind,
-				"owner_ref_id":    lease.OwnerRefID,
-				"provider_handle": lease.ProviderHandle,
-				"attempts":        lease.DeleteAttempts,
-			},
-		})
+		return s.FinalizePurgedLeaseInTx(ctx, q, lease)
 	})
 	if err != nil {
 		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("commit purged ephemeral lease %s: %w", lease.ID, err)
 	}
 	return lease, nil
+}
+
+func (s *EphemeralLeaseSweeper) FinalizePurgedLeaseInTx(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error {
+	if err := s.reconcileAbandonedEvalTrialInTx(ctx, q, lease, "lease_expired_reclaimed"); err != nil {
+		return err
+	}
+	return s.auditEphemeralPurge(ctx, q, lease)
+}
+
+func (s *EphemeralLeaseSweeper) auditEphemeralPurge(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error {
+	if s.audit == nil {
+		return nil
+	}
+	return s.audit.Record(ctx, q, audit.Entry{
+		TenantID:     lease.TenantID,
+		ActorType:    audit.ActorSystem,
+		ActorID:      "ephemeral-sweeper",
+		Action:       "purgeEphemeralInstance",
+		ResourceType: "instance",
+		ResourceID:   lease.InstanceID,
+		Params: map[string]any{
+			"lease_id":        lease.ID,
+			"owner_kind":      lease.OwnerKind,
+			"owner_ref_id":    lease.OwnerRefID,
+			"provider_handle": lease.ProviderHandle,
+			"attempts":        lease.DeleteAttempts,
+		},
+	})
 }
 
 func sanitizeEphemeralErrorDetail(cause error, maxBytes int) (string, bool) {
@@ -366,11 +462,17 @@ func (s *EphemeralLeaseSweeper) handleFailure(
 	var updated sqlc.EphemeralInstanceLease
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
 		var qerr error
-		updated, qerr = q.MarkEphemeralLeaseCleanupRequired(ctx, sqlc.MarkEphemeralLeaseCleanupRequiredParams{
-			TenantID:   lease.TenantID,
-			InstanceID: lease.InstanceID,
-			LastError:  msg,
+		updated, qerr = q.MarkEphemeralLeaseCleanupRequiredForAttempt(ctx, sqlc.MarkEphemeralLeaseCleanupRequiredForAttemptParams{
+			TenantID:          lease.TenantID,
+			InstanceID:        lease.InstanceID,
+			LastError:         msg,
+			ExpectedAttemptID: lease.CurrentDeleteAttemptID,
+			DataGeneration:    lease.DataGeneration,
 		})
+		if errors.Is(qerr, pgx.ErrNoRows) {
+			updated = lease
+			return nil
+		}
 		if qerr != nil {
 			return qerr
 		}

@@ -155,6 +155,7 @@ func TestOpenAPIAuditClassificationInvariants(t *testing.T) {
 		"EvaluateModelGatewayPolicies": "stateless policy simulation preview (no DB mutation)",
 		"PreviewDeleteInstances":       "stateless batch delete impact dry-run preview (no DB mutation)",
 		"SimulateModelGatewayRouting":  "stateless model gateway routing dry-run simulation (no DB mutation)",
+		"PreviewTenantT3Policy":        "stateless template policy preview or service-audited sensitive instance policy preview",
 	}
 
 	for opName := range selfAudited {

@@ -86,6 +86,7 @@ type ConnectOptions struct {
 	Sessions      SessionRevoker
 	Logs          RuntimeLogReader
 	SandboxRenew  func(ctx context.Context, inst provider.Instance) error
+	TunnelProbe   func(ctx context.Context, inst sqlc.AgentInstance) error
 }
 
 func NewInstanceService(s Store, rec *audit.Recorder, c clock.Clock, q *lifecycle.Queue, conn ConnectOptions) *InstanceService {

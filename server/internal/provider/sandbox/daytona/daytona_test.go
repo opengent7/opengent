@@ -199,7 +199,7 @@ func TestHibernateStopRedeliversTokenThroughRouter(t *testing.T) {
 			initEnvs = append(initEnvs, e.Env[sandbox.TokenEnv])
 		}
 	}
-	assert.Equal(t, []string{"ogi_first", "ogi_second"}, initEnvs)
+	assert.Equal(t, []string{"", ""}, initEnvs, "Router strips OPENGENT_TUNNEL_TOKEN before Ensure and delivers via TokenDeliverer")
 }
 
 func TestEnsureRefusesToRecreateMissingSandbox(t *testing.T) {
@@ -621,4 +621,34 @@ func TestStopPostAcceptedThenGet404RespectsAllowAbsent(t *testing.T) {
 	postSeen = false
 	mu.Unlock()
 	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_post404_ok.1", Instance: inst, AllowAbsent: true}))
+}
+
+func TestDaytonaEphemeralDescriptorAndFailClosedTmpfs(t *testing.T) {
+	f, d, tgt, _ := setup(t)
+	ctx := context.Background()
+	assert.Equal(t, "daytona", d.Descriptor().Driver)
+	assert.True(t, d.Descriptor().SupportsEphemeral)
+
+	req := ensureReq("ins_eph1")
+	req.Instance.DataClass = "ephemeral"
+	require.NoError(t, d.Ensure(ctx, tgt, req))
+	require.Len(t, f.Creates, 1)
+	assert.EqualValues(t, 0, f.Creates[0]["autoDeleteInterval"])
+
+	initCmd := f.Execs[0].Command
+	for _, dir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
+		assert.Contains(t, initCmd, dir)
+	}
+	assert.NotContains(t, initCmd, "is not a tmpfs", "mount failure must exit 1 rather than warning-only")
+
+	sb := f.ByName("og-eph1")
+	require.NotNil(t, sb)
+	absent, err := d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, sb.ID)
+	require.NoError(t, err)
+	assert.False(t, absent)
+
+	require.NoError(t, d.Delete(ctx, tgt, provider.DeleteRequest{Instance: req.Instance}))
+	absent, err = d.VerifyEphemeralAbsent(ctx, tgt, req.Instance, sb.ID)
+	require.NoError(t, err)
+	assert.True(t, absent)
 }

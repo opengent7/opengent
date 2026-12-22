@@ -1,9 +1,10 @@
 {
   "tabs": {
-    "policy": "Agent policy",
+    "policy": "T3 Providers & Login",
+    "t3-policy": "T3 Policy",
     "requests": "Member requests"
   },
-  "description": "Agent versions, states and channels from the platform catalog. Vetted ACP agents are disabled by default; enable them and pin a version here. Changes apply when instances next start.",
+  "description": "Manage T3 Server provider drivers, Agent CLI version channels, and T3 ManagedPolicy baselines for this tenant. Vetted ACP drivers are disabled by default; enable them and pin Agent CLI versions here. Changes apply when instances next start.",
   "empty": "The platform catalog has no agents yet.",
   "noVersions": "No versions yet",
   "recommended": "stable: {stable}, beta: {beta}",
@@ -62,8 +63,8 @@
     }
   },
   "providers": {
-    "title": "AI Providers & Model Policy",
-    "description": "Control enabled gateway and ACP providers, model gateway protocols, and default models for this tenant's instances. Built-in providers (such as Claude Code and Codex) can also be disabled; changes apply when instances next start or sync.",
+    "title": "T3 Provider Drivers & Model Routing Policy",
+    "description": "Control enabled T3 Server provider drivers (built-in gateway and ACP drivers), model gateway protocols, and default models for this tenant's instances. Manage each driver's Agent CLI version from the Versions drawer.",
     "empty": "No provider policies available yet.",
     "saved": "Provider policy saved. Takes effect when instances next start or sync.",
     "preinstalled": "Preinstalled",
@@ -112,9 +113,122 @@
   "versions": {
     "open": "Versions",
     "openAria": "{name} versions",
-    "title": "{name} / Versions",
-    "description": "Pick a release channel or pin a version, and browse every release of this agent.",
-    "notFound": "The platform catalog has no version information for this agent."
+    "title": "{name} / Agent CLI Versions",
+    "description": "Pick a release channel, SemVer range, or pinned version for this Agent CLI and browse every release.",
+    "notFound": "The platform catalog has no version information for this Agent CLI."
+  },
+  "t3Policy": {
+    "title": "T3 ManagedPolicy Governance",
+    "description": "Configure the native T3 Server startup baseline (/etc/t3code/policy.json) for this tenant, including max runtime mode, allowed client surfaces, feature limits, and whitelisted ServerSettings locks. All tenant settings are bounded by the platform ceiling.",
+    "startupBaselineNotice": "T3 ManagedPolicy is loaded at instance startup as an immutable security baseline. After saving changes, running instances must restart to apply the new digest. Use Preview policy.json to inspect the effective output.",
+    "saved": "T3 ManagedPolicy saved",
+    "reset": "Reset changes",
+    "none": "Not set",
+    "platformCeiling": "Platform ceiling: {value}",
+    "platformAllowedClients": "Platform allowed: {clients}",
+    "platformBlockedBadge": "Blocked by platform",
+    "effectiveValue": "Effective: {value}",
+    "states": {
+      "enabled": "Enabled",
+      "disabled": "Disabled"
+    },
+    "toggles": {
+      "inherit": "Inherit",
+      "enabled": "Enabled",
+      "disabled": "Disabled"
+    },
+    "clientModes": {
+      "inherit": "Inherit platform clients",
+      "custom": "Custom client subset"
+    },
+    "clients": {
+      "desktop": "Desktop (desktop)",
+      "local-browser": "Local browser (local-browser)",
+      "remote": "Remote (remote)"
+    },
+    "runtimeModes": {
+      "inherit": "Inherit platform ceiling (inherit)",
+      "approval-required": "Approval required (approval-required)",
+      "auto-accept-edits": "Auto-accept edits (auto-accept-edits)",
+      "auto": "Auto (auto)",
+      "full-access": "Full access (full-access)"
+    },
+    "fields": {
+      "organization": "Organization display name (organization)",
+      "organizationHelp": "Leave blank to inherit the platform value. Effective: {effective}.",
+      "supportUrl": "Support URL (support_url)",
+      "supportUrlHelp": "Leave blank to inherit the platform value. Effective: {effective}.",
+      "supportUrlInvalid": "Enter a valid http:// or https:// URL, or leave blank to inherit the platform value.",
+      "maxRuntimeMode": "Max runtime mode (max_runtime_mode)",
+      "maxRuntimeModeHelp": "Caps the highest runtime permission mode selectable inside T3 sessions; effective value never exceeds the platform ceiling.",
+      "maxRuntimeModeClamped": "Selected mode exceeds the platform ceiling and will be clamped to: {ceiling}.",
+      "allowedClients": "Allowed clients (allowed_clients)",
+      "allowedClientsMode": "Client policy mode",
+      "allowedClientsHelp": "Controls which T3 client surfaces may connect to instances; custom subsets are intersected with the platform allowlist.",
+      "allowedClientsRequired": "Select at least one client surface in custom mode."
+    },
+    "limits": {
+      "title": "T3 Feature Limits (limits)",
+      "description": "Tri-state overrides over the platform baseline. When the platform ceiling is disabled, selecting Enabled remains disabled effectively.",
+      "clampedByPlatform": "Clamped to disabled by the platform ceiling.",
+      "items": {
+        "allow_webhook_tasks": {
+          "label": "Webhook tasks (webhookTasks)",
+          "help": "Allow triggering automated T3 tasks inside instances via webhooks."
+        },
+        "allow_preview_tunnel": {
+          "label": "Preview tunnel (previewTunnel)",
+          "help": "Allow instances to open local service port preview tunnels."
+        },
+        "allow_worktree_layout_commands": {
+          "label": "Worktree layout commands (worktreeLayoutCommands)",
+          "help": "Allow T3 to execute repository-defined layout commands when creating worktrees."
+        },
+        "allow_linked_environments": {
+          "label": "Linked environments (linkedEnvironments)",
+          "help": "Allow instances to link and bridge external T3 environments."
+        }
+      }
+    },
+    "managedSettings": {
+      "title": "Whitelisted Managed Settings (managed_settings)",
+      "description": "Driven by the platform-approved T3 ServerSettings allowlist. Locked entries cannot be changed by members or agents; unlocked entries act as defaults.",
+      "selectKey": "Select ServerSettings key",
+      "add": "Add setting",
+      "empty": "No tenant-level managed ServerSettings configured (platform baseline locks still apply).",
+      "valueAria": "JSON value for {key}",
+      "valuePlaceholder": "JSON value, e.g. true, \"auto\", \"squash\"",
+      "invalidJson": "Enter valid JSON (wrap strings in double quotes).",
+      "lockedAria": "Lock {key}",
+      "locked": "Locked",
+      "defaultOnly": "Default only",
+      "removeAria": "Remove {key}"
+    },
+    "preview": {
+      "open": "Preview policy.json",
+      "title": "T3 ManagedPolicy JSON Preview",
+      "description": "Inspect the synthesized native T3 /etc/t3code/policy.json, digests, locked settings, and restart status.",
+      "instanceLabel": "Preview scope / Instance ID (optional)",
+      "instancePlaceholder": "Leave blank for template preview, or pick / enter an instance ID",
+      "instanceNoMatch": "No matching instance in list; run preview to query this instance ID directly",
+      "instanceHelp": "Specify an instance ID to synthesize full policy.json with that instance's provider and MCP locks and compare desired/applied digests (writes a sensitive read audit log).",
+      "run": "Run preview",
+      "clearInstance": "Switch to template",
+      "includeDraft": "Include unsaved draft changes",
+      "scopeTemplate": "Template preview",
+      "scopeInstance": "Instance preview: {id}",
+      "restartRequired": "Restart required",
+      "noRestartRequired": "Up to date",
+      "effectiveDigest": "Effective digest (effective_digest)",
+      "desiredDigest": "Instance desired digest (desired_digest)",
+      "appliedDigest": "Instance applied digest (applied_digest)",
+      "lockedSettings": "Locked ServerSettings (locked_settings)",
+      "noLockedSettings": "None",
+      "policyJsonLabel": "Rendered policy.json",
+      "copy": "Copy JSON",
+      "copied": "Copied policy.json",
+      "copyFailed": "Failed to copy JSON"
+    }
   },
   "personalLogin": {
     "title": "Personal subscription login & member requests",

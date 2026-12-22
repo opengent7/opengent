@@ -43,6 +43,10 @@ type fencedDeleter interface {
 	DeleteWithFence(ctx context.Context, instanceID, attemptID string, fenceSeq uint64) error
 }
 
+type scopedGoneWaiter interface {
+	WaitGoneFor(ctx context.Context, tenantID, projectID, instanceID string) (storageAbsentVerified bool, err error)
+}
+
 type residualInstanceLister interface {
 	ListResidualInstanceIDs(ctx context.Context) ([]string, error)
 }
@@ -352,6 +356,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		isStop, isDelete                  bool
 		requireDurableStopAck             bool
 		crBackedStopped                   bool
+		storageAbsentVerified             bool
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -447,6 +452,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_Delete:
 		isDelete = true
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
+		tenantID, projectID := m.Delete.GetTenantId(), m.Delete.GetProjectId()
 		preempt = true
 		run = func(ctx context.Context) error {
 			var err error
@@ -459,6 +465,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return err
 			}
 			a.clearPendingWithdrawal(instanceID, "")
+			if sw, ok := a.inst.(scopedGoneWaiter); ok {
+				verified, werr := sw.WaitGoneFor(ctx, tenantID, projectID, instanceID)
+				if werr != nil {
+					return werr
+				}
+				storageAbsentVerified = verified
+				return nil
+			}
 			return a.inst.WaitGone(ctx, instanceID)
 		}
 	case *tunnelv1.ControlMessage_RunImageBuild:
@@ -551,7 +565,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			wasPreempted = ensureEntry.preempted
 			a.mu.Unlock()
 		}
-		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
+		res := &tunnelv1.OperationResult{
+			OperationId:           opID,
+			Ok:                    err == nil,
+			StorageAbsentVerified: err == nil && isDelete && storageAbsentVerified,
+		}
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)

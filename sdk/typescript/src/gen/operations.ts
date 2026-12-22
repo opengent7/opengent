@@ -118,12 +118,18 @@ export const operations = {
       path: "/agent-package-policy",
       operationId: "getTenantAgentPackagePolicy",
     },
+    getTenantT3Policy: { method: "get", path: "/t3-policy", operationId: "getTenantT3Policy" },
     list: { method: "get", path: "/agents", operationId: "listAgents" },
     listTenant: { method: "get", path: "/tenant-agents", operationId: "listTenantAgents" },
     listVersions: {
       method: "get",
       path: "/agents/{agent}/versions",
       operationId: "listAgentVersions",
+    },
+    previewTenantT3Policy: {
+      method: "post",
+      path: "/t3-policy:preview",
+      operationId: "previewTenantT3Policy",
     },
     previewVersionResolution: {
       method: "get",
@@ -150,6 +156,11 @@ export const operations = {
       method: "patch",
       path: "/agent-package-policy",
       operationId: "updateTenantAgentPackagePolicy",
+    },
+    updateTenantT3Policy: {
+      method: "patch",
+      path: "/t3-policy",
+      operationId: "updateTenantT3Policy",
     },
     upgradeTenantInstances: {
       method: "post",
@@ -1377,6 +1388,7 @@ export const operations = {
       operationId: "getSecretEnvSettings",
     },
     getSystemSettings: { method: "get", path: "/settings", operationId: "getSystemSettings" },
+    getT3Policy: { method: "get", path: "/platform/t3-policy", operationId: "getPlatformT3Policy" },
     listImageBuilds: {
       method: "get",
       path: "/platform/image-builds",
@@ -1464,6 +1476,11 @@ export const operations = {
       operationId: "updateSecretEnvSettings",
     },
     updateSystemSettings: { method: "put", path: "/settings", operationId: "updateSystemSettings" },
+    updateT3Policy: {
+      method: "put",
+      path: "/platform/t3-policy",
+      operationId: "updatePlatformT3Policy",
+    },
   },
   poolGrants: {
     create: { method: "post", path: "/pool-grants", operationId: "createPoolGrant" },
@@ -1636,6 +1653,11 @@ export const operations = {
       method: "post",
       path: "/runtime-rollouts/{rollout}:resume",
       operationId: "resumeRuntimeRollout",
+    },
+    rollbackRollout: {
+      method: "post",
+      path: "/runtime-rollouts/{rollout}:rollback",
+      operationId: "rollbackRuntimeRollout",
     },
     setDefault: {
       method: "post",

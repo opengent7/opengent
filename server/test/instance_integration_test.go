@@ -171,7 +171,11 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 		f.closeForward()
 	}
 	go func() {
-		res := &tunnelv1.OperationResult{OperationId: opID, Ok: ok}
+		res := &tunnelv1.OperationResult{
+			OperationId:           opID,
+			Ok:                    ok,
+			StorageAbsentVerified: ok && state == "missing",
+		}
 		if !ok {
 			f.mu.Lock()
 			res.ErrorCode = f.ensureErrorCode
@@ -475,6 +479,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: ready, RuntimeRunning: ready, CredentialProxy: cp, RestoreProtocol: protocol,
+			RuntimeIdentityReady: true, SecretInjectionReady: true, T3EphemeralReady: true,
 			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
 			Undrain: !rt.noUndrain.Load(), DrainRunID: curRunOpID,
 		})

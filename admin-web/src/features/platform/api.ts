@@ -26,6 +26,7 @@ export const platformKeys = {
   runtimes: () => [...platformKeys.all, "runtimes"] as const,
   runtimeRegistrationSettings: () =>
     [...platformKeys.all, "runtime-registration-settings"] as const,
+  t3Policy: () => [...platformKeys.all, "t3-policy"] as const,
   providerPolicy: () => [...platformKeys.all, "provider-policy"] as const,
   agentPackageSettings: () => [...platformKeys.all, "agent-package-settings"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
@@ -171,6 +172,12 @@ export const runtimeRegistrationSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.runtimeRegistrationSettings(),
     queryFn: ({ signal }) => api.platform.getRuntimeRegistrationSettings({ signal }),
+  });
+
+export const platformT3PolicyQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.t3Policy(),
+    queryFn: ({ signal }) => api.platform.getT3Policy({ signal }),
   });
 
 export const platformProviderPolicyQuery = () =>
@@ -338,7 +345,10 @@ export const rolloutsQuery = () =>
       collect((page_token) =>
         api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
       ),
-    refetchInterval: (q) => (q.state.data?.some((r) => r.status === "active") ? 15_000 : false),
+    refetchInterval: (q) =>
+      q.state.data?.some((r) => r.status === "active" || r.rollback_status === "rolling_back")
+        ? 15_000
+        : false,
   });
 
 export function useRolloutMutations() {
@@ -367,7 +377,16 @@ export function useRolloutMutations() {
     invalidate,
     toastError: false,
   });
-  return { create, action, promote };
+  const rollback = useApiMutation({
+    mutationFn: (v: { id: string; reason?: string }) =>
+      api.runtimes.rollbackRollout({
+        path: { rollout: v.id },
+        body: v.reason ? { reason: v.reason } : {},
+      }),
+    invalidate: [...invalidate, platformKeys.runtimes()],
+    toastError: false,
+  });
+  return { create, action, promote, rollback };
 }
 
 export function useRestoreTenant() {

@@ -106,6 +106,18 @@ UPDATE runtime_versions SET is_default = true, updated_at = now() WHERE id = $1 
 -- name: GetRuntimeVersionFeatures :one
 SELECT features FROM runtime_versions WHERE id = $1;
 
+-- name: SetRuntimeVersionT3Metadata :one
+UPDATE runtime_versions
+SET settings_defaults_digest = CASE
+        WHEN sqlc.arg('settings_defaults_digest')::text <> '' THEN sqlc.arg('settings_defaults_digest')::text
+        ELSE settings_defaults_digest
+    END,
+    t3_v2_migrations = coalesce(sqlc.narg('t3_v2_migrations')::jsonb, t3_v2_migrations),
+    controlled_access_v2 = controlled_access_v2 OR sqlc.arg('controlled_access_v2')::boolean,
+    updated_at = now()
+WHERE id = sqlc.arg('id')
+RETURNING *;
+
 -- name: ListAllAgentVersions :many
 SELECT * FROM agent_versions ORDER BY created_at DESC, id DESC;
 

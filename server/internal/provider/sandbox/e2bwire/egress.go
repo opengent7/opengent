@@ -12,11 +12,43 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 )
 
-const PinScript = `if [ "$#" -gt 0 ] && ! grep -q ' # opengent-platform$' /etc/hosts 2>/dev/null; then
-  for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done >>/etc/hosts || exit 1
+const KeepPinsEnv = "OG_KEEP_PINS"
+
+const PinScript = `if [ "${OG_KEEP_PINS:-0}" != "1" ]; then
+  {
+    if [ -f /etc/hosts ]; then
+      grep -v ' # opengent-platform$' /etc/hosts 2>/dev/null
+      rc=$?
+      if [ "$rc" -gt 1 ]; then exit 1; fi
+    fi
+    for l in "$@"; do printf '%s # opengent-platform\n' "$l"; done
+  } >/etc/hosts.opengent || exit 1
+  cat /etc/hosts.opengent >/etc/hosts || exit 1
+  rm -f /etc/hosts.opengent
 fi`
 
-const BaseStartScript = PinScript + `
+const MountTmpfsScript = `og_mount_tmpfs() {
+  d="$1"; opts="$2"; label="$3"
+  case "$d" in
+    /var/lib/opengent-runtime)
+      for p in /var /var/lib "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    /run/opengent/*)
+      for p in /run /run/opengent "$d"; do [ ! -L "$p" ] || exit 1; done ;;
+    *)
+      [ ! -L "$d" ] || exit 1 ;;
+  esac
+  if ! grep -qs " $d tmpfs " /proc/mounts; then
+    mkdir -p "$d" || exit 1
+    [ ! -L "$d" ] || exit 1
+    mount -t tmpfs -o "$opts" "$label" "$d" || exit 1
+  fi
+  grep -qs " $d tmpfs " /proc/mounts || exit 1
+}
+og_mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime
+og_mount_tmpfs /run/opengent/secrets mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-secrets
+og_mount_tmpfs /run/opengent/t3-ephemeral mode=0700,uid=10001,gid=10001,size=16m,nosuid,nodev,noexec og-t3-ephemeral`
+
+const LaunchInitScript = MountTmpfsScript + `
 p=/run/opengent-init.pid
 if [ -f "$p" ] && kill -0 "$(cat "$p")" 2>/dev/null; then
   k="${OPENGENT_IDENTITY_DIR:-/var/lib/opengent-runtime/identity}/tunnel.kick"
@@ -37,6 +69,8 @@ init=/opt/opengent/runtime/og-init
 if command -v tini >/dev/null 2>&1; then set -- tini -s -- "$init"; else set -- "$init"; fi
 setsid "$@" </dev/null >>/var/log/opengent-init.log 2>&1 &
 echo $! >"$p"`
+
+const BaseStartScript = PinScript + "\n" + LaunchInitScript
 
 type PlatformEgress struct {
 	// external: E2B allowOut automatically allows 8.8.8.8 whenever domains are present and denyOut cannot block it.

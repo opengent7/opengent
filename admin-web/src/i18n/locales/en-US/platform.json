@@ -537,6 +537,33 @@
     "manifestJson": "Offline runtime.json manifest (optional)",
     "manifestJsonHelp": "When the control plane cannot reach the registry, paste the image's /opt/opengent/runtime.json (schema=1).",
     "manifestJsonInvalid": "Enter a valid runtime.json object with schema: 1, version, t3_version, and a features array",
+    "manifestErrors": {
+      "syntax": "Invalid JSON syntax: {detail}",
+      "notObject": "Root value must be a JSON object.",
+      "schema": "Field \"schema\" must be integer 1.",
+      "version": "Field \"version\" must be a valid version string (not \"latest\").",
+      "t3_version": "Field \"t3_version\" must be a valid version string.",
+      "features": "Field \"features\" must be an array of feature strings.",
+      "runtime_agent_version": "Optional field \"runtime_agent_version\" must be a valid version string.",
+      "min_client_version": "Optional field \"min_client_version\" must be empty or a valid version string.",
+      "variant": "Optional field \"variant\" must be a string.",
+      "cli_order": "Optional field \"cli_order\" must be an array of non-empty strings.",
+      "clis": "Optional field \"clis\" must be an object mapping CLI names to version strings.",
+      "settings_defaults_digest": "Optional field \"settings_defaults_digest\" must be a string.",
+      "t3_v2_migrations": "Optional field \"t3_v2_migrations\" must be an array of positive integers.",
+      "controlled_access_v2": "Optional field \"controlled_access_v2\" must be a boolean."
+    },
+    "controlledAccessV2": "Controlled Access v2",
+    "controlledAccessLegacy": "Legacy access",
+    "v2MigrationsCount": "{count, plural, one {# V2 migration} other {# V2 migrations}}",
+    "settingsDigest": "Defaults digest {digest}",
+    "desktopPolicyWarning": {
+      "title": "Runtime min client version exceeds desktop update policy",
+      "description": "Published or default Runtime versions require a newer desktop client than the current desktop update policy allows. Update the desktop channel policy so older clients prompt to upgrade.",
+      "minimumBelow": "Runtime {runtime} requires client >= {required}, but {channel} minimum version is {actual}.",
+      "recommendedBelow": "Runtime {runtime} requires client >= {required}, but {channel} recommended version is {actual}.",
+      "minimumUnset": "Runtime {runtime} requires client >= {required}, but {channel} minimum version is not set."
+    },
     "skipAutoVerify": "Skip automatic verification for this registration",
     "skipAutoVerifyHelp": "By default follows the platform's auto-registration policy; check to register without starting verification.",
     "switchToManual": "Legacy image without OCI labels? Register manually",
@@ -686,6 +713,14 @@
     "cancelHelp": "Stop further scheduling. The platform default, registered pending versions and operations already started are retained.",
     "promote": "Promote canary",
     "promoteHelp": "Increase the canary percentage, up to 100%.",
+    "rollback": "Rollback rollout",
+    "rollbackTitle": "Roll back rollout for {version}",
+    "rollbackDescription": "Pauses this rollout and reverts tracked instances to their pre-rollout Runtime version or custom image build. Instances with incompatible T3 V2 SQLite migrations or external overrides are safely skipped.",
+    "rollbackReason": "Rollback reason (optional)",
+    "rollbackStarted": "Rollback initiated for {version}",
+    "rolledBackAt": "Rolled back at {date}",
+    "rollbackSummary": "Rollback breakdown",
+    "rollbackSummaryItem": "{label}: {count}",
     "empty": "No rollouts yet"
   },
   "signupRequests": {
@@ -720,6 +755,7 @@
     "verify": "Verify",
     "reports": "Verification reports",
     "reportsTitle": "Verification reports for {version}",
+    "autoRefreshing": "Auto-refreshing while verification is in progress",
     "reportsHelp": "Newest reports first. Verification covers runtime self-checks; a finished report does not imply temporary instance data has been cleaned up.",
     "report": "Report",
     "finished": ", Finished {date}",
@@ -757,13 +793,13 @@
   },
   "pool": {
     "connect": "Connect pool machine",
-    "gvisorCompatTitle": "Platform pool enforces gVisor (L2+) sandboxing",
-    "gvisorCompatDescription": "Only gVisor-compatible gateway/ACP agents (Claude Code, Codex, OpenCode, Pi, ACP) run on pool instances; incompatible account-only or desktop-daemon agents (Antigravity, Cursor, Kiro, FX, Muse) are automatically disabled on pool instances. Tenants that need them should use tenant-owned targets. SSH and L1-only nodes cannot join the pool.",
+    "gvisorCompatTitle": "Platform pool supports Docker (Agent) and K8s Mode A (gVisor L2+ minimum) only",
+    "gvisorCompatDescription": "Cross-tenant platform-pool only accepts Docker (Agent) and Kubernetes / K3s Mode A (Agent/Operator) targets enforcing gVisor (L2+) or stronger sandboxing. Kubernetes Mode B (API), SSH, L1-only nodes, and cloud sandbox platforms cannot join platform-pool; tenants needing them or non-gVisor agents (Antigravity, Cursor, Kiro, FX, Muse) should connect tenant-owned targets.",
     "machines": {
       "title": "Pool machines",
-      "description": "Machines connected in the reserved system tenant platform-pool. Only Docker and Kubernetes / K3s are supported.",
+      "description": "Machines connected in the reserved system tenant platform-pool. Only Docker (Agent) and Kubernetes / K3s Mode A with gVisor minimum are supported (no K8s Mode B, SSH, or cloud sandboxes).",
       "empty": "No resource pool machines yet",
-      "emptyDescription": "Connect a Docker host or K8s cluster, then grant it to tenants or plans.",
+      "emptyDescription": "Connect a Docker (Agent) host or K8s Mode A cluster with gVisor, then grant it to tenants or plans.",
       "emptyAction": "Connect first pool machine",
       "deleteDescription": "Deleting pool machine {name} cannot be undone and revokes all tenant and plan grants linked to it. Type the machine name to confirm."
     },
@@ -958,5 +994,57 @@
     "egressDomains": "Preset egress domains (HTTPS 443): {domains}",
     "noEgressDomains": "No preset egress domains",
     "saved": "Platform personal login policy saved"
+  },
+  "t3Policy": {
+    "title": "Platform T3 Policy baseline",
+    "description": "Configure the platform-wide T3 ManagedPolicy baseline and safety ceilings. Tightening ceilings immediately converges effective tenant policies and marks affected running instances as requiring restart.",
+    "organization": "Organization name",
+    "organizationHelp": "Default ManagedPolicy.organization label shown in T3 Code across tenants.",
+    "supportUrl": "Support URL",
+    "supportUrlPlaceholder": "https://support.example.com",
+    "supportUrlHelp": "Optional ManagedPolicy.supportUrl link (leave blank to omit).",
+    "supportUrlInvalid": "Enter a valid http:// or https:// URL, or leave blank.",
+    "maxRuntimeModeCeiling": "Max runtime mode ceiling",
+    "maxRuntimeModeCeilingHelp": "Highest T3 runtime permission level tenants may allow.",
+    "runtimeModes": {
+      "approval-required": "Approval required",
+      "auto-accept-edits": "Auto-accept edits",
+      "auto": "Auto",
+      "full-access": "Full access"
+    },
+    "allowedClients": "Allowed client surfaces",
+    "allowedClientsHelp": "Client types permitted to connect to T3 instances across the platform.",
+    "allowedClientsInvalid": "Select at least one allowed client surface.",
+    "clients": {
+      "desktop": "Desktop app",
+      "local-browser": "Local browser",
+      "remote": "Remote web"
+    },
+    "features": {
+      "title": "Feature ceilings",
+      "allowWebhookTasks": "Allow webhook tasks",
+      "allowWebhookTasksHelp": "Permit tenants to enable webhook-triggered T3 tasks.",
+      "allowPreviewTunnel": "Allow port preview tunnels",
+      "allowPreviewTunnelHelp": "Permit tenants to expose instance port previews.",
+      "allowWorktreeLayoutCommands": "Allow worktree layout commands",
+      "allowWorktreeLayoutCommandsHelp": "Permit T3 worktree setup and layout shell commands.",
+      "allowLinkedEnvironments": "Allow linked environments",
+      "allowLinkedEnvironmentsHelp": "Permit T3 ManagedPolicy limits.linkedEnvironments across instances."
+    },
+    "managedSettings": {
+      "title": "Managed ServerSettings",
+      "description": "Configure whitelisted T3 ServerSettings keys as defaults or locked overrides.",
+      "addKey": "Add setting key",
+      "selectKey": "Select allowed key",
+      "empty": "No managed ServerSettings configured.",
+      "noAllowedKeys": "No whitelisted ServerSettings keys are available.",
+      "valueLabel": "JSON value",
+      "valuePlaceholder": "e.g. \"auto\", false, 120",
+      "valueInvalid": "Enter valid JSON (for example \"auto\", true, or 120).",
+      "locked": "Locked",
+      "defaultOnly": "Default only",
+      "remove": "Remove"
+    },
+    "saved": "Platform T3 Policy baseline saved"
   }
 }

@@ -101,7 +101,26 @@ type Agent struct {
 	objHTTP *http.Client
 }
 
-func (a *Agent) SetIdentity(id *Identity) { a.identity.Store(id) }
+func (a *Agent) SetIdentity(id *Identity) {
+	a.identity.Store(id)
+	if id != nil {
+		id.bindAgent(a)
+	}
+}
+
+func (a *Agent) ClearIdentity() { a.identity.Store(nil) }
+
+func (a *Agent) activeIdentity(now time.Time) *Identity {
+	id := a.identity.Load()
+	if id == nil {
+		return nil
+	}
+	crt, err := id.Certificate()
+	if err != nil || crt == nil || crt.Leaf == nil || !now.Before(crt.Leaf.NotAfter) {
+		return nil
+	}
+	return id
+}
 
 func New(cfg Config) (*Agent, error) {
 	if cfg.CA == nil {
@@ -170,6 +189,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/run-verify", a.platformOnly(a.runVerify))
 	mux.HandleFunc("GET /v1/logs", a.platformOnly(a.logs))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
+	mux.HandleFunc("POST /v1/pairing:abort", a.platformOnly(a.abortPairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
@@ -328,6 +348,8 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 
 type ConfigRequest struct {
 	RunOpID                 string                  `json:"run_op_id,omitempty"`
+	ConfigSeq               int64                   `json:"config_seq,omitempty"`
+	InPlaceIdentityRepair   bool                    `json:"in_place_identity_repair,omitempty"`
 	Env                     map[string]string       `json:"env"`
 	Files                   []oginit.File           `json:"files"`
 	ModelGatewayOnly        bool                    `json:"model_gateway_only,omitempty"`
@@ -336,6 +358,7 @@ type ConfigRequest struct {
 	DriverPolicyEnforced    bool                    `json:"driver_policy_enforced,omitempty"`
 	DriverPolicies          []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
 	ManagedPolicy           bool                    `json:"managed_policy,omitempty"`
+	TenantT3Policy          json.RawMessage         `json:"tenant_t3_policy,omitempty"`
 	EntryModelEnv           bool                    `json:"entry_model_env,omitempty"`
 	ModelBaseURL            string                  `json:"-"`
 	PersonalLoginDrivers    []string                `json:"personal_login_drivers,omitempty"`
@@ -357,6 +380,14 @@ type SyncResult struct {
 	RestartRequired         bool                     `json:"restart_required"`
 	SecurityRestartRequired bool                     `json:"security_restart_required,omitempty"`
 	ModelsTrimmed           bool                     `json:"models_trimmed,omitempty"`
+	Warm                    bool                     `json:"warm,omitempty"`
+	EffectiveRunOpID        string                   `json:"effective_run_op_id,omitempty"`
+	AppliedPolicyRunOpID    string                   `json:"applied_policy_run_op_id,omitempty"`
+	ManagedPolicyDigest     string                   `json:"managed_policy_digest,omitempty"`
+	DrainHeld               bool                     `json:"drain_held,omitempty"`
+	OgInitBootEpoch         string                   `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq       int64                    `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID    int64                    `json:"current_process_boot_id,omitempty"`
 	Warnings                []string                 `json:"warnings,omitempty"`
 	Removed                 []string                 `json:"removed,omitempty"`
 	ScrubbedSubscriptions   []string                 `json:"scrubbed_subscriptions,omitempty"`
@@ -381,12 +412,403 @@ type Secret struct {
 	Value    string `json:"value"`
 }
 
+func (a *Agent) buildStartRuntimeRequest(req ConfigRequest, pkgEnv map[string]string, substituted, mcpProxied bool, baselineNonce string) (oginit.Request, Expanded, capabilityBaseline, int, error) {
+	ex, err := Expand(req)
+	if err != nil {
+		return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusBadRequest, err
+	}
+	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied || req.EntryModelEnv)
+	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
+	for _, s := range req.Secrets {
+		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
+	}
+	plan, err := json.Marshal(ex.Plan)
+	if err != nil {
+		return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusInternalServerError, errors.New("encode plan")
+	}
+	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	rawBaseline, err := json.Marshal(baseline)
+	if err != nil {
+		return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusInternalServerError, errors.New("encode capability baseline")
+	}
+	startReq := oginit.Request{
+		Op:                    oginit.OpStartRuntime,
+		RunOpID:               req.RunOpID,
+		ConfigSeq:             req.ConfigSeq,
+		InPlaceIdentityRepair: req.InPlaceIdentityRepair,
+		Env:                   ex.Env,
+		Files:                 ex.Files,
+		Secrets:               secrets,
+		T3SecretStoreKey:      req.T3SecretStoreKey,
+		Capabilities:          plan,
+		CapabilityBaseline:    rawBaseline,
+		ManagedPolicy:         ex.ManagedPolicy,
+		PersonalLoginDrivers:  ex.PersonalLoginDrivers,
+	}
+	return startReq, ex, baseline, http.StatusOK, nil
+}
+
+func (a *Agent) verifyInstallsReadOnly(ctx context.Context, agents []adapter.ACPAgent, overrides []adapter.CLIOverride, preserveCLIs bool) ([]ACPAgentStatus, []ACPAgentStatus, bool) {
+	acpInstalls := make([]oginit.ACPInstall, 0, len(agents))
+	for _, ag := range agents {
+		in, err := acpInstallOf(ag)
+		if err != nil {
+			return nil, nil, false
+		}
+		acpInstalls = append(acpInstalls, in)
+	}
+	cliInstalls := make([]oginit.ACPInstall, 0, len(overrides))
+	for _, ov := range overrides {
+		in, err := cliOverrideInstallOf(ov)
+		if err != nil {
+			return nil, nil, false
+		}
+		cliInstalls = append(cliInstalls, in)
+	}
+	resp, err := a.cfg.Init.Do(ctx, oginit.Request{
+		Op:      oginit.OpVerifyInstalls,
+		ACP:     acpInstalls,
+		CLI:     cliInstalls,
+		SyncCLI: !preserveCLIs,
+	})
+	if err != nil || resp == nil || !resp.OK || !resp.InstallsMatched {
+		return nil, nil, false
+	}
+	acpByKey := make(map[string]oginit.ACPInstallResult, len(resp.ACP))
+	for _, r := range resp.ACP {
+		acpByKey[r.Key] = r
+	}
+	acpStatuses := make([]ACPAgentStatus, 0, len(agents))
+	for _, ag := range agents {
+		if r, ok := acpByKey[ag.Key]; ok {
+			if !r.OK || r.Version != ag.Version {
+				return nil, nil, false
+			}
+			acpStatuses = append(acpStatuses, ACPAgentStatus{Key: ag.Key, Version: ag.Version, State: ACPReady, Cached: true})
+		} else {
+			acpStatuses = append(acpStatuses, ACPAgentStatus{Key: ag.Key, Version: ag.Version, State: ACPReady, Cached: true})
+		}
+	}
+	cliByKey := make(map[string]oginit.ACPInstallResult, len(resp.CLI))
+	for _, r := range resp.CLI {
+		cliByKey[r.Key] = r
+	}
+	cliStatuses := make([]ACPAgentStatus, 0, len(overrides))
+	for _, ov := range overrides {
+		if r, ok := cliByKey[ov.Key]; ok {
+			if !r.OK || r.Version != ov.Version {
+				return nil, nil, false
+			}
+			cliStatuses = append(cliStatuses, ACPAgentStatus{Key: ov.Key, Version: ov.Version, State: ACPReady, Cached: true})
+		} else {
+			cliStatuses = append(cliStatuses, ACPAgentStatus{Key: ov.Key, Version: ov.Version, State: ACPReady, Cached: true})
+		}
+	}
+	return acpStatuses, cliStatuses, true
+}
+
+func (a *Agent) populateSyncHandshake(res *SyncResult, resp *oginit.Response, canonicalDigest string) {
+	if canonicalDigest != "" {
+		res.ManagedPolicyDigest = canonicalDigest
+	}
+	if resp == nil {
+		return
+	}
+	res.Warm = resp.Warm
+	res.EffectiveRunOpID = resp.EffectiveRunOpID
+	res.AppliedPolicyRunOpID = resp.AppliedPolicyRunOpID
+	res.DrainHeld = resp.Drain != nil && resp.Drain.StillHeld
+	res.OgInitBootEpoch = resp.OgInitBootEpoch
+	res.ObservedConfigSeq = resp.ObservedConfigSeq
+	res.CurrentProcessBootID = resp.CurrentProcessBootID
+}
+
+func (a *Agent) storeAppliedState(req *ConfigRequest, origACPAgents []adapter.ACPAgent, ex Expanded, baseline capabilityBaseline, pkgEnv map[string]string, substituted bool, acpStatuses, cliStatuses []ACPAgentStatus, pkgStatuses []AgentPackageStatus) {
+	a.acp.Store(&acpStatuses)
+	storedCLIStatuses := cliStatuses
+	if req.PreserveCLIOverrides {
+		storedCLIStatuses = mergePreservedCLIOverrides(a.cliOverrides.Load(), cliStatuses)
+	}
+	a.cliOverrides.Store(&storedCLIStatuses)
+	a.agentPackages.Store(&pkgStatuses)
+	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider
+	a.capBaseline = &baseline
+	a.appliedOrigACP = origACPAgents
+	a.appliedPlan, a.hasAppliedPlan = ex.Plan, true
+	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = req, ex.Files, ex.ManagedPolicyDigest(), ""
+}
+
+func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Request, req ConfigRequest, totalStart time.Time, timings *oginit.ConfigureTimings) {
+	a.applyMu.Lock()
+	defer a.applyMu.Unlock()
+	baselineNonce, err := newBaselineNonce()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "build capability baseline"})
+		return
+	}
+	managedPolicy, _, err := a.resolveInitStatus(r.Context())
+	if err != nil {
+		a.cfg.Logger.Warn("check managed policy capability", "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+		return
+	}
+	req.ManagedPolicy = managedPolicy
+	req.ModelBaseURL = a.modelBaseURL()
+	if a.drain != nil {
+		unlockDrain, derr := a.drain.acquireOp(r.Context())
+		if derr != nil {
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": "cancelled waiting for drain lock"})
+			return
+		}
+		defer unlockDrain()
+	}
+	root := a.cfg.AgentPackagesRoot
+	if root == "" {
+		root = DefaultAgentPackagesRoot
+	}
+	pkgEnv, pkgStatuses := checkAgentPackages(root, binaryPlatform(), req.AgentPackages)
+	for _, st := range pkgStatuses {
+		if st.State != AgentPackageReady {
+			a.cfg.Logger.Warn("agent package not available; using the CLI in the image", "agent", st.Key, "version", st.Version, "error", st.Error)
+		}
+	}
+
+	origProviders := req.ModelProviders
+	origCaps := req.Capabilities
+	origACPAgents := slices.Clone(req.ACPAgents)
+
+	canTryWarm := true
+	var (
+		phaseAProviders []adapter.ModelProvider
+		phaseACaps      *Capabilities
+		substituted     bool
+		mcpProxied      bool
+		acpStatuses     []ACPAgentStatus
+		cliStatuses     []ACPAgentStatus
+	)
+	phaseAProviders, substituted, err = a.substituteProvidersWithMode(origProviders, true)
+	if err != nil {
+		if errors.Is(err, errPlaceholderUnavailable) {
+			canTryWarm = false
+		} else {
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	if canTryWarm {
+		phaseACaps, mcpProxied, err = a.substituteMCPCapabilitiesWithMode(origCaps, true)
+		if err != nil {
+			if errors.Is(err, errPlaceholderUnavailable) {
+				canTryWarm = false
+			} else {
+				writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+	}
+	if canTryWarm {
+		var matched bool
+		acpStatuses, cliStatuses, matched = a.verifyInstallsReadOnly(r.Context(), origACPAgents, req.CLIOverrides, req.PreserveCLIOverrides)
+		if !matched {
+			canTryWarm = false
+		}
+	}
+
+	var (
+		phaseAReq ConfigRequest
+		phaseAEx  Expanded
+		phaseABas capabilityBaseline
+		startReq  oginit.Request
+	)
+	if canTryWarm {
+		phaseAReq = req
+		phaseAReq.ModelProviders = phaseAProviders
+		phaseAReq.Capabilities = phaseACaps
+		phaseAReq.ACPAgents = slices.Clone(origACPAgents)
+		phaseAReq.InstalledCLIs = a.resolveInstalledCLIs(r.Context(), cliStatuses, pkgStatuses, req.PreserveCLIOverrides)
+		var statusCode int
+		startReq, phaseAEx, phaseABas, statusCode, err = a.buildStartRuntimeRequest(phaseAReq, pkgEnv, substituted, mcpProxied, baselineNonce)
+		if err != nil {
+			writeJSON(w, statusCode, map[string]string{"error": err.Error()})
+			return
+		}
+		startReq.InPlaceIdentityRepair = true
+		startReq.AllowWarm = true
+		startReq.WarmOrReserveOnly = true
+		acpStatuses = markACPConfigured(acpStatuses, phaseAEx.ACPAgents)
+	} else {
+		startReq = oginit.Request{
+			Op:                    oginit.OpStartRuntime,
+			RunOpID:               req.RunOpID,
+			ConfigSeq:             req.ConfigSeq,
+			InPlaceIdentityRepair: true,
+			ReserveOnly:           true,
+		}
+	}
+
+	resp, err := a.cfg.Init.Do(r.Context(), startReq)
+	if err != nil {
+		res := SyncResult{Warnings: phaseAEx.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
+		timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+		res.Timings = timings
+		a.cfg.Logger.Warn("in-place identity repair phase A failed", "error", err)
+		writeSyncError(w, err, res)
+		return
+	}
+	if resp == nil || !resp.OK {
+		msg := "in-place identity repair failed"
+		if resp != nil && resp.Error != "" {
+			msg = resp.Error
+		}
+		res := SyncResult{Warnings: phaseAEx.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
+		timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+		res.Timings = timings
+		writeSyncError(w, errors.New(msg), res)
+		return
+	}
+	if resp.Stale {
+		a.cfg.Logger.Info("skipped stale in-place identity repair config", "config_seq", req.ConfigSeq)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
+		return
+	}
+
+	if canTryWarm && resp.Warm {
+		drainHeld := resp.Drain != nil && resp.Drain.StillHeld
+		if a.drain != nil {
+			if drainHeld {
+				a.drain.setDraining(true)
+			} else {
+				a.drain.setDraining(false)
+			}
+		}
+		res := SyncResult{
+			Warnings:              append(slices.Clone(phaseAEx.Warnings), resp.Warnings...),
+			Removed:               slices.Clone(resp.Removed),
+			ScrubbedSubscriptions: slices.Clone(resp.ScrubbedSubscriptions),
+			ACPAgents:             acpStatuses,
+			CLIOverrides:          cliStatuses,
+			AgentPackages:         pkgStatuses,
+		}
+		a.populateSyncHandshake(&res, resp, phaseAEx.ManagedPolicyDigest())
+		if resp.Timings != nil {
+			timings.ScrubMS = resp.Timings.ScrubMS
+			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
+			timings.CapSyncMS = resp.Timings.CapSyncMS
+			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
+		}
+		timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+		res.Timings = timings
+		a.storeAppliedState(&phaseAReq, origACPAgents, phaseAEx, phaseABas, pkgEnv, substituted, acpStatuses, cliStatuses, pkgStatuses)
+		a.logWarnings(res.Warnings)
+		a.cfg.Logger.Info("in-place identity repair warm-adopted", "effective_run_op_id", res.EffectiveRunOpID, "drain_held", res.DrainHeld)
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
+	resID := resp.ColdStartReservationID
+	if resID == "" {
+		res := SyncResult{AgentPackages: pkgStatuses}
+		timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+		res.Timings = timings
+		writeSyncError(w, errors.New("in-place identity repair did not warm-adopt or grant cold-start reservation"), res)
+		return
+	}
+	consumed := false
+	defer func() {
+		if !consumed {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			defer cancel()
+			_, _ = a.cfg.Init.Do(rctx, oginit.Request{
+				Op:                     oginit.OpReleaseColdStart,
+				ColdStartReservationID: resID,
+			})
+		}
+	}()
+
+	phaseBProviders, subB, err := a.substituteProvidersWithMode(origProviders, false)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	phaseBCaps, mcpB, err := a.substituteMCPCapabilitiesWithMode(origCaps, false)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": err.Error()})
+		return
+	}
+	req.ModelProviders = phaseBProviders
+	req.Capabilities = phaseBCaps
+	acpStart := time.Now()
+	req.ACPAgents, acpStatuses = a.installACPAgentsWithReservation(r.Context(), origACPAgents, req.Env, resID)
+	timings.ACPInstallMS = oginit.MSPtr(time.Since(acpStart))
+	cliStart := time.Now()
+	cliStatuses = a.syncCLIOverridesWithReservation(r.Context(), req.CLIOverrides, !req.PreserveCLIOverrides, req.Env, resID)
+	timings.CLIOverrideMS = oginit.MSPtr(time.Since(cliStart))
+	req.InstalledCLIs = a.resolveInstalledCLIs(r.Context(), cliStatuses, pkgStatuses, req.PreserveCLIOverrides)
+
+	phaseBReq, exB, baseB, statusCode, err := a.buildStartRuntimeRequest(req, pkgEnv, subB, mcpB, baselineNonce)
+	if err != nil {
+		writeJSON(w, statusCode, map[string]string{"error": err.Error()})
+		return
+	}
+	phaseBReq.InPlaceIdentityRepair = true
+	phaseBReq.AllowWarm = false
+	phaseBReq.ColdStartReservationID = resID
+	acpStatuses = markACPConfigured(acpStatuses, exB.ACPAgents)
+
+	resp, err = a.cfg.Init.Do(r.Context(), phaseBReq)
+	res := SyncResult{Warnings: exB.Warnings, ACPAgents: acpStatuses, CLIOverrides: cliStatuses, AgentPackages: pkgStatuses}
+	if resp != nil {
+		res.Warnings = append(res.Warnings, resp.Warnings...)
+		res.Removed = slices.Clone(resp.Removed)
+		res.ScrubbedSubscriptions = slices.Clone(resp.ScrubbedSubscriptions)
+		if resp.Timings != nil {
+			timings.ScrubMS = resp.Timings.ScrubMS
+			timings.FilesSecretsMS = resp.Timings.FilesSecretsMS
+			timings.CapSyncMS = resp.Timings.CapSyncMS
+			timings.StartRuntimeMS = resp.Timings.StartRuntimeMS
+		}
+	}
+	a.populateSyncHandshake(&res, resp, exB.ManagedPolicyDigest())
+	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
+	res.Timings = timings
+	if err != nil {
+		a.cfg.Logger.Warn("in-place identity repair phase B failed", "error", err)
+		writeSyncError(w, err, res)
+		return
+	}
+	if resp == nil || !resp.OK {
+		msg := "in-place identity repair failed"
+		if resp != nil && resp.Error != "" {
+			msg = resp.Error
+		}
+		writeSyncError(w, errors.New(msg), res)
+		return
+	}
+	if resp.Stale {
+		a.cfg.Logger.Info("skipped stale in-place identity repair cold start", "config_seq", req.ConfigSeq)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "stale runtime configuration"})
+		return
+	}
+	consumed = true
+	if a.drain != nil {
+		a.drain.setDraining(false)
+	}
+	a.storeAppliedState(&req, origACPAgents, exB, baseB, pkgEnv, subB, acpStatuses, cliStatuses, pkgStatuses)
+	a.logWarnings(res.Warnings)
+	a.cfg.Logger.Info("in-place identity repair cold-started", "effective_run_op_id", res.EffectiveRunOpID)
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	totalStart := time.Now()
 	timings := &oginit.ConfigureTimings{}
 	var req ConfigRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxConfigBytes)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid config"})
+		return
+	}
+	if req.InPlaceIdentityRepair {
+		a.putConfigInPlaceIdentityRepair(w, r, req, totalStart, timings)
 		return
 	}
 	providers, substituted, err := a.substituteProviders(req.ModelProviders)
@@ -432,8 +854,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		req.ACPAgents, acpStatuses = a.installACPAgents(r.Context(), origACPAgents, req.Env)
 		timings.ACPInstallMS = oginit.MSPtr(time.Since(acpStart))
 	}
-	ex, err := Expand(req)
-	if err != nil {
+	if _, err := Expand(req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -468,42 +889,14 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if installedCLIs := a.resolveInstalledCLIs(r.Context(), cliStatuses, pkgStatuses, req.PreserveCLIOverrides); installedCLIs != nil {
 		req.InstalledCLIs = installedCLIs
-		ex, err = Expand(req)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
 	}
+	startReq, ex, baseline, statusCode, err := a.buildStartRuntimeRequest(req, pkgEnv, substituted, mcpProxied, baselineNonce)
+	if err != nil {
+		writeJSON(w, statusCode, map[string]string{"error": err.Error()})
+		return
+	}
+	startReq.AllowWarm = allowWarm
 	acpStatuses = markACPConfigured(acpStatuses, ex.ACPAgents)
-	a.finalizeProcessEnv(ex.Env, pkgEnv, substituted || mcpProxied || req.EntryModelEnv)
-	secrets := make([]oginit.SecretFile, 0, len(req.Secrets))
-	for _, s := range req.Secrets {
-		secrets = append(secrets, oginit.SecretFile{Name: s.FileName, Content: s.Value})
-	}
-	plan, err := json.Marshal(ex.Plan)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode plan"})
-		return
-	}
-	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
-	rawBaseline, err := json.Marshal(baseline)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "encode capability baseline"})
-		return
-	}
-	startReq := oginit.Request{
-		Op:                   oginit.OpStartRuntime,
-		RunOpID:              req.RunOpID,
-		Env:                  ex.Env,
-		Files:                ex.Files,
-		Secrets:              secrets,
-		T3SecretStoreKey:     req.T3SecretStoreKey,
-		Capabilities:         plan,
-		CapabilityBaseline:   rawBaseline,
-		ManagedPolicy:        ex.ManagedPolicy,
-		PersonalLoginDrivers: ex.PersonalLoginDrivers,
-		AllowWarm:            allowWarm,
-	}
 	resp, err := a.cfg.Init.Do(r.Context(), startReq)
 	if err == nil && resp != nil && resp.OK && !resp.Stale && !resp.Warm && skipInstallCalls {
 		cliStart := time.Now()
@@ -545,11 +938,20 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		res.Removed = warmRemoved
 		res.ScrubbedSubscriptions = warmScrubbed
 	}
+	a.populateSyncHandshake(&res, resp, ex.ManagedPolicyDigest())
 	timings.TotalMS = oginit.MSPtr(time.Since(totalStart))
 	res.Timings = timings
 	if err != nil {
 		a.cfg.Logger.Warn("apply config", "error", err)
 		writeSyncError(w, err, res)
+		return
+	}
+	if resp == nil || !resp.OK {
+		msg := "apply config failed"
+		if resp != nil && resp.Error != "" {
+			msg = resp.Error
+		}
+		writeSyncError(w, errors.New(msg), res)
 		return
 	}
 	if resp.Stale {
@@ -558,20 +960,13 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.drain != nil {
-		a.drain.setDraining(false)
+		if res.DrainHeld {
+			a.drain.setDraining(true)
+		} else {
+			a.drain.setDraining(false)
+		}
 	}
-	a.acp.Store(&acpStatuses)
-	storedCLIStatuses := cliStatuses
-	if req.PreserveCLIOverrides {
-		storedCLIStatuses = mergePreservedCLIOverrides(a.cliOverrides.Load(), cliStatuses)
-	}
-	a.cliOverrides.Store(&storedCLIStatuses)
-	a.agentPackages.Store(&pkgStatuses)
-	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider
-	a.capBaseline = &baseline
-	a.appliedOrigACP = origACPAgents
-	a.appliedPlan, a.hasAppliedPlan = ex.Plan, true
-	a.applied, a.appliedFiles, a.appliedManagedPolicy, a.trimmedSettings = &req, ex.Files, domain.ManagedPolicyDigest(ex.ManagedPolicy), ""
+	a.storeAppliedState(&req, origACPAgents, ex, baseline, pkgEnv, substituted, acpStatuses, cliStatuses, pkgStatuses)
 	a.logWarnings(res.Warnings)
 	a.cfg.Logger.Info("config applied", "env_keys", len(ex.Env), "files", len(ex.Files), "model_providers", len(req.ModelProviders),
 		"secrets", len(req.Secrets), "skills", len(ex.Plan.Skills), "mcp", len(ex.Plan.MCP), "plugins", len(ex.Plan.Plugins),
@@ -808,6 +1203,25 @@ func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": revoked})
 }
 
+func (a *Agent) abortPairing(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := a.accessClient().abortPairing(r.Context(), strings.TrimSpace(body.ID)); err != nil {
+		if errors.Is(err, ErrAbortPairingUnsupported) {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "abort pairing unsupported"})
+			return
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "abort pairing failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "aborted": true})
+}
+
 func (a *Agent) syncIDEPort(ctx context.Context) {
 	if a.idePort.Load() != 0 || a.cfg.Init == nil {
 		return
@@ -859,39 +1273,64 @@ func (a *Agent) previewConnections(port int) int {
 }
 
 type StatusResponse struct {
-	Ready                 bool                    `json:"ready"`
-	RuntimeRunning        bool                    `json:"runtime_running"`
-	Restarts              int                     `json:"restarts"`
-	RunRestarts           int                     `json:"run_restarts,omitempty"`
-	LastExitCode          *int                    `json:"last_exit_code,omitempty"`
-	Version               string                  `json:"version"`
-	Identity              bool                    `json:"identity"`
-	CredentialProxy       string                  `json:"credential_proxy,omitempty"`
-	ModelGateway          bool                    `json:"model_gateway,omitempty"`
-	MCPGateway            bool                    `json:"mcp_gateway,omitempty"`
-	Undrain               bool                    `json:"undrain,omitempty"`
-	DrainRunID            string                  `json:"drain_run_id,omitempty"`
-	IDEOptions            bool                    `json:"ide_options,omitempty"`
-	ManagedPolicy         bool                    `json:"managed_policy,omitempty"`
-	ProviderHotReload     bool                    `json:"provider_hot_reload,omitempty"`
-	SnapshotFormats       []int                   `json:"snapshot_formats,omitempty"`
-	RestoreProtocol       string                  `json:"restore_protocol,omitempty"`
-	CrossInstanceSanitize bool                    `json:"cross_instance_sanitize,omitempty"`
-	ACPAgents             []ACPAgentStatus        `json:"acp_agents,omitempty"`
-	CLIOverrides          []ACPAgentStatus        `json:"cli_overrides,omitempty"`
-	AgentPackages         []AgentPackageStatus    `json:"agent_packages,omitempty"`
-	Manifest              *domain.RuntimeManifest `json:"manifest,omitempty"`
-	ManifestError         string                  `json:"manifest_error,omitempty"`
+	Ready                  bool                      `json:"ready"`
+	ConfigApplied          bool                      `json:"config_applied,omitempty"`
+	RuntimeRunning         bool                      `json:"runtime_running"`
+	Restarts               int                       `json:"restarts"`
+	RunRestarts            int                       `json:"run_restarts,omitempty"`
+	LastExitCode           *int                      `json:"last_exit_code,omitempty"`
+	Version                string                    `json:"version"`
+	Identity               bool                      `json:"identity"`
+	RuntimeIdentityReady   bool                      `json:"runtime_identity_ready,omitempty"`
+	SecretInjectionReady   bool                      `json:"secret_injection_ready,omitempty"`
+	T3EphemeralReady       bool                      `json:"t3_ephemeral_ready,omitempty"`
+	CredentialProxy        string                    `json:"credential_proxy,omitempty"`
+	ModelGateway           bool                      `json:"model_gateway,omitempty"`
+	MCPGateway             bool                      `json:"mcp_gateway,omitempty"`
+	Undrain                bool                      `json:"undrain,omitempty"`
+	DrainRunID             string                    `json:"drain_run_id,omitempty"`
+	AppliedPolicyRunOpID   string                    `json:"applied_policy_run_op_id,omitempty"`
+	ManagedPolicyDigest    string                    `json:"managed_policy_digest,omitempty"`
+	IDEOptions             bool                      `json:"ide_options,omitempty"`
+	ManagedPolicy          bool                      `json:"managed_policy,omitempty"`
+	ProviderHotReload      bool                      `json:"provider_hot_reload,omitempty"`
+	SnapshotFormats        []int                     `json:"snapshot_formats,omitempty"`
+	RestoreProtocol        string                    `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitize  bool                      `json:"cross_instance_sanitize,omitempty"`
+	OgInitBootEpoch        string                    `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq      int64                     `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID   int64                     `json:"current_process_boot_id,omitempty"`
+	ObservedProcessBootID  int64                     `json:"observed_process_boot_id,omitempty"`
+	ObservedRunOpID        string                    `json:"observed_run_op_id,omitempty"`
+	VerifiedMigrationState string                    `json:"verified_migration_state,omitempty"`
+	RecordedMigrations     []oginit.T3MigrationEntry `json:"recorded_migrations,omitempty"`
+	WorkspaceDiskBytes     int64                     `json:"workspace_disk_bytes,omitempty"`
+	AgentHomeDiskBytes     int64                     `json:"agent_home_disk_bytes,omitempty"`
+	ACPAgents              []ACPAgentStatus          `json:"acp_agents,omitempty"`
+	CLIOverrides           []ACPAgentStatus          `json:"cli_overrides,omitempty"`
+	AgentPackages          []AgentPackageStatus      `json:"agent_packages,omitempty"`
+	Manifest               *domain.RuntimeManifest   `json:"manifest,omitempty"`
+	ManifestError          string                    `json:"manifest_error,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
+	a.applyMu.Lock()
+	configApplied := a.applied != nil
+	appliedManagedPolicy := a.appliedManagedPolicy
+	a.applyMu.Unlock()
+
 	out := StatusResponse{
-		Version: a.cfg.Version, Identity: a.identity.Load() != nil, CredentialProxy: a.credentialProxyState(),
-		ModelGateway:      a.cfg.CredentialEndpoint != "" && a.mdl != nil,
-		MCPGateway:        a.cfg.CredentialEndpoint != "" && a.mdl != nil,
-		ProviderHotReload: a.cfg.CredentialEndpoint != "" && a.mdl != nil,
-		Undrain:           true, IDEOptions: true,
-		SnapshotFormats: []int{snapshot.FormatV1, snapshot.FormatV2},
+		Version:             a.cfg.Version,
+		ConfigApplied:       configApplied,
+		ManagedPolicyDigest: appliedManagedPolicy,
+		Identity:            a.activeIdentity(time.Now()) != nil,
+		CredentialProxy:     a.credentialProxyState(),
+		ModelGateway:        a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		MCPGateway:          a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		ProviderHotReload:   a.cfg.CredentialEndpoint != "" && a.mdl != nil,
+		Undrain:             true,
+		IDEOptions:          true,
+		SnapshotFormats:     []int{snapshot.FormatV1, snapshot.FormatV2},
 	}
 	if acp := a.acp.Load(); acp != nil {
 		out.ACPAgents = *acp
@@ -909,19 +1348,33 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.ManifestError = a.manifestError
 	}
 	if resp, err := a.cfg.Init.Do(r.Context(), oginit.Request{Op: oginit.OpStatus}); err == nil && resp != nil && resp.OK && resp.Status != nil {
-		out.RuntimeRunning, out.Restarts, out.DrainRunID = resp.Status.RuntimeRunning, resp.Status.Restarts, resp.Status.RunOpID
-		out.RunRestarts = resp.Status.RunRestarts
-		if resp.Status.LastExitCode != nil {
-			code := *resp.Status.LastExitCode
+		st := resp.Status
+		out.RuntimeRunning, out.Restarts, out.DrainRunID = st.RuntimeRunning, st.Restarts, st.RunOpID
+		out.RunRestarts = st.RunRestarts
+		out.RuntimeIdentityReady = st.RuntimeIdentityReady
+		out.SecretInjectionReady = st.SecretInjectionReady
+		out.T3EphemeralReady = st.T3EphemeralReady
+		out.AppliedPolicyRunOpID = st.AppliedPolicyRunOpID
+		out.OgInitBootEpoch = st.OgInitBootEpoch
+		out.ObservedConfigSeq = st.ObservedConfigSeq
+		out.CurrentProcessBootID = st.CurrentProcessBootID
+		out.ObservedProcessBootID = st.ObservedProcessBootID
+		out.ObservedRunOpID = st.ObservedRunOpID
+		out.VerifiedMigrationState = st.VerifiedMigrationState
+		out.RecordedMigrations = slices.Clone(st.RecordedMigrations)
+		out.WorkspaceDiskBytes = st.WorkspaceDiskBytes
+		out.AgentHomeDiskBytes = st.AgentHomeDiskBytes
+		if st.LastExitCode != nil {
+			code := *st.LastExitCode
 			out.LastExitCode = &code
 		}
 		if resp.IDE != nil && resp.IDE.Running && resp.IDE.Port > 0 && resp.IDE.Port <= 65535 {
 			a.idePort.Store(int32(resp.IDE.Port)) //nolint:gosec // 端口在 1–65535
 		}
-		out.ManagedPolicy = resp.Status.ManagedPolicy
-		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
+		out.ManagedPolicy = st.ManagedPolicy
+		if _, ok := a.cfg.Init.(VolumeStreamer); ok && st.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
-			if resp.Status.CrossInstanceSanitize {
+			if st.CrossInstanceSanitize {
 				out.CrossInstanceSanitize = true
 			}
 		}

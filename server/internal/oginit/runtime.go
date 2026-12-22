@@ -36,7 +36,7 @@ func (r *T3Runtime) clearEphemeralKeyFile(dir string) {
 	_ = os.Remove(filepath.Join(dir, T3SecretStoreKeyFile))
 }
 
-func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
+func (r *T3Runtime) buildSpec(env map[string]string, prelaunch []File) ProcSpec {
 	spec := r.Agent.RuntimeSpec(env)
 	r.keyMu.Lock()
 	ephemeralDir := r.ephemeralDir
@@ -67,17 +67,50 @@ func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
 			}
 		}
 	}
-	r.Proc.Run(spec, r.Grace)
+	return spec
+}
+
+func (r *T3Runtime) Start(env map[string]string, prelaunch []File) error {
+	r.Proc.Run(r.buildSpec(env, prelaunch), r.Grace)
 	return nil
+}
+
+func (r *T3Runtime) AcquireQuiescentColdStart(idleTimeout time.Duration) (string, bool) {
+	return r.Proc.AcquireQuiescentColdStart(idleTimeout)
+}
+
+func (r *T3Runtime) EnterColdStartReservation(ctx context.Context, id string, idleTimeout time.Duration) (context.Context, func(), error) {
+	return r.Proc.EnterColdStartReservation(ctx, id, idleTimeout)
+}
+
+func (r *T3Runtime) ReleaseColdStart(id string) bool {
+	return r.Proc.ReleaseColdStart(id)
+}
+
+func (r *T3Runtime) BeginUnreservedMutation() (func(), error) {
+	return r.Proc.BeginUnreservedMutation()
+}
+
+func (r *T3Runtime) StartFromQuiescentReservation(id string, env map[string]string, prelaunch []File) error {
+	return r.Proc.StartFromQuiescentReservation(id, r.buildSpec(env, prelaunch))
+}
+
+func (r *T3Runtime) CurrentBootID() int64 {
+	return r.Proc.CurrentBootID()
+}
+
+func (r *T3Runtime) QuiescentStoppedBootID() (int64, bool) {
+	return r.Proc.QuiescentStoppedBootID()
 }
 
 func (r *T3Runtime) Status() Status {
 	running, restarts, runRestarts, lastExitCode := r.Proc.RunState()
 	return Status{
-		RuntimeRunning: running,
-		Restarts:       restarts,
-		RunRestarts:    runRestarts,
-		LastExitCode:   lastExitCode,
+		RuntimeRunning:       running,
+		Restarts:             restarts,
+		RunRestarts:          runRestarts,
+		LastExitCode:         lastExitCode,
+		CurrentProcessBootID: r.Proc.CurrentBootID(),
 	}
 }
 

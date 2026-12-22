@@ -2,7 +2,13 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MonitorDownIcon, PlusIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
+import {
+  MonitorDownIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -13,6 +19,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { HelpTip } from "~/components/HelpTip";
+import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "~/components/ui/card";
@@ -27,6 +34,8 @@ import {
 } from "~/features/desktop-releases/api";
 import { CreateDesktopReleaseDialog } from "~/features/desktop-releases/components/CreateDesktopReleaseDialog";
 import { desktopPolicySchema } from "~/features/desktop-releases/schema";
+import { runtimesQuery } from "~/features/platform/api";
+import { findDesktopPolicyMismatches } from "~/features/platform/desktopPolicyAlignment";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -42,6 +51,8 @@ export function DesktopReleasesSection() {
   const { formatDate } = useTimeZoneFormats();
   const releases = useQuery(desktopReleasesQuery());
   const policies = useQuery(desktopReleasePolicyQuery());
+  const runtimes = useQuery(runtimesQuery());
+  const runtimeMismatches = findDesktopPolicyMismatches(runtimes.data?.items, policies.data?.items);
   const [creating, setCreating] = useState(false);
   const [channelFilter, setChannelFilter] = useState<Release["channel"] | undefined>();
   const [platformFilter, setPlatformFilter] = useState<Release["platform"] | undefined>();
@@ -92,6 +103,27 @@ export function DesktopReleasesSection() {
   ];
   return (
     <section className="flex flex-col gap-4" aria-labelledby="desktop-releases-title">
+      {runtimeMismatches.length > 0 ? (
+        <Alert data-testid="desktop-runtime-policy-warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{t("platform:runtimes.desktopPolicyWarning.title")}</AlertTitle>
+          <AlertDescription className="flex flex-col gap-1.5">
+            <p>{t("platform:runtimes.desktopPolicyWarning.description")}</p>
+            <ul className="list-disc pl-4 text-xs">
+              {runtimeMismatches.map((m) => (
+                <li key={`${m.runtimeVersion}:${m.channel}:${m.reason}`}>
+                  {t(`platform:runtimes.desktopPolicyWarning.${m.reason}`, {
+                    runtime: m.runtimeVersion,
+                    required: m.requiredClient,
+                    channel: t(`platform:desktop.channels.${m.channel}`),
+                    actual: m.actual ?? "",
+                  })}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle id="desktop-releases-title">{t("platform:desktop.title")}</CardTitle>

@@ -53,6 +53,12 @@ func (t *DrainTracker) RunOpID() string {
 	return t.runOpID
 }
 
+func (t *DrainTracker) IsHeld() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.unconditional || len(t.holders) > 0
+}
+
 func (t *DrainTracker) Handle(cmd DrainCommand, runtimeRunning bool) Response {
 	if len(cmd.Holder) > 128 || len(cmd.RunOpID) > 128 {
 		return Response{Error: "invalid drain parameter"}

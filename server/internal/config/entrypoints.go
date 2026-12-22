@@ -201,6 +201,7 @@ type RuntimeAgentEntrypoint struct {
 	TunnelServerName    string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
 	TunnelCAFingerprint string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
 	TunnelToken         string `desc:"TunnelEnroll / TunnelHub 是兑换实例证书的注册服务与实例主动隧道的 Tunnel Hub（host:port）；TunnelServerName 与 TunnelCAFingerprint 用于校验它们；TunnelToken 是执行目标注入的一次性引导令牌。"`
+	TunnelTokenDelivery string `desc:"TunnelTokenDelivery 为 file 时表示一次性引导令牌经由身份目录中的 bootstrap-token 文件投递，不在容器环境变量中注入 OPENGENT_TUNNEL_TOKEN。"`
 }
 
 func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
@@ -225,6 +226,7 @@ func LoadRuntimeAgentEnv() (RuntimeAgentEntrypoint, error) {
 		TunnelServerName:    envValue("OPENGENT_TUNNEL_SERVER_NAME", ""),
 		TunnelCAFingerprint: envValue("OPENGENT_TUNNEL_CA_FINGERPRINT", ""),
 		TunnelToken:         envValue("OPENGENT_TUNNEL_TOKEN", ""),
+		TunnelTokenDelivery: envValue("OPENGENT_TUNNEL_TOKEN_DELIVERY", ""),
 	}, err
 }
 

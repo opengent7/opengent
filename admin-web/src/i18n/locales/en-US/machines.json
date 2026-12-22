@@ -14,6 +14,7 @@
   "searchTargetsPlaceholder": "Search by name, type, status, or label…",
   "searchNodesPlaceholder": "Search by hostname, machine, status, or arch…",
   "allTypes": "All types",
+  "allDrivers": "All sandbox drivers",
   "allStatuses": "All statuses",
   "allTargets": "All machines",
   "allRoles": "All roles",
@@ -57,7 +58,8 @@
   "minSandboxHelp": "Minimum sandbox isolation level required for instances scheduled on this machine.",
   "settingsDescription": "Minimum sandbox level: {level}.",
   "actions": {
-    "view": "View"
+    "view": "View",
+    "viewInstances": "View instances"
   },
   "validation": {
     "name": "Enter a name",
@@ -233,6 +235,10 @@
       }
     }
   },
+  "managedSandboxes": {
+    "title": "Managed sandbox platforms",
+    "description": "Sandbox targets are managed directly via provider APIs and do not register host nodes."
+  },
   "sandbox": {
     "title": "Sandbox platform",
     "description": "Instances run on a third-party sandbox platform and are reached through instance tunnels; the platform API key is write-only.",
@@ -404,7 +410,20 @@
       "supported": "Supported",
       "unsupported": "Not supported"
     },
+    "capabilities": {
+      "label": "Capabilities",
+      "ephemeral": "Ephemeral",
+      "fork": "Fork",
+      "warm_pool": "Warm pool",
+      "egress_profiles": "Native egress",
+      "exec": "Managed exec",
+      "port_preview": "Port preview",
+      "user_isolation": "User isolation",
+      "custom_image": "Custom images",
+      "none": "Standard sandbox"
+    },
     "customImageHelp": {
+      "supported": "This sandbox target supports running tenant custom images.",
       "vercel": "The control plane pulls the build from the platform registry and pushes it to the tenant's Vercel Container Registry (opengent-images) with this machine's access token; platform registry credentials never go to Vercel.",
       "daytona": "The platform registry is registered in the Daytona organization with a credential that can only pull this tenant's images (requires write:registries); the credential rotates every 60 days and the entry is updated. Daytona must be able to reach the platform registry.",
       "e2b": "Template builds carry a registry credential that can only pull this tenant's images (fromImageRegistry); the sandbox platform must be able to reach the platform registry.",
@@ -412,6 +431,9 @@
       "space": "Perplexity SPACE does not support private registry authentication (only public Docker Hub images or pre-registered AWS ECR repositories); instances using custom images are not scheduled here.",
       "opensandbox": "The create request carries a registry credential in image.auth that can only pull this tenant's images; the OpenSandbox hosts or cluster must be able to reach the platform registry.",
       "unsupported": "This machine cannot run custom images; instances using custom images are not scheduled here."
+    },
+    "customImageUnsupportedHelp": {
+      "space": "Perplexity SPACE does not support private registry authentication (only public Docker Hub images or pre-registered AWS ECR repositories); instances using custom images are not scheduled here."
     },
     "egressMode": {
       "label": "Egress mode",

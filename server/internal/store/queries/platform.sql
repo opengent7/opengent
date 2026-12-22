@@ -95,6 +95,26 @@ SELECT provider_policy FROM platform_settings WHERE id = 'default' FOR UPDATE;
 -- scope: platform 更新平台级 D-129 个人订阅登录总闸门设置。
 UPDATE platform_settings SET provider_policy = $1, updated_at = now() WHERE id = 'default' RETURNING provider_policy;
 
+-- name: GetPlatformT3Policy :one
+-- scope: platform 读取平台级 T3 ManagedPolicy 与 ServerSettings 基线治理配置。
+SELECT t3_policy FROM platform_settings WHERE id = 'default';
+
+-- name: LockPlatformT3Policy :one
+-- scope: platform 串行化平台级 T3 策略基线修改。
+SELECT t3_policy FROM platform_settings WHERE id = 'default' FOR UPDATE;
+
+-- name: UpdatePlatformT3Policy :one
+-- scope: platform 更新平台级 T3 策略基线配置。
+UPDATE platform_settings SET t3_policy = $1, updated_at = now() WHERE id = 'default' RETURNING t3_policy;
+
+-- name: GetDefaultRuntimeRevision :one
+-- scope: platform 读取默认 Runtime 版本切换代次（由 runtime_versions 双触发器单调递增）。
+SELECT default_runtime_revision FROM platform_settings WHERE id = 'default';
+
+-- name: LockPlatformDefaultRuntimeRevision :one
+-- scope: platform 串行化默认 Runtime 晋升与灰度回滚互斥检查。
+SELECT default_runtime_revision FROM platform_settings WHERE id = 'default' FOR UPDATE;
+
 -- name: ListActiveTenantIDs :many
 -- scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
 SELECT id FROM tenants WHERE NOT system AND status = 'active' ORDER BY id;

@@ -81,7 +81,7 @@ var selfAudited = map[string]bool{
 	"PreviewInvitation": true, "GetOIDCVerificationInfo": true, "CompleteOIDCLogin": true,
 	"AcceptInvitation": true, "VerifyOIDCEmail": true, "Signup": true, "VerifySignup": true,
 	"RenderCustomImageSpec": true, "EvaluateModelGatewayPolicies": true,
-	"PreviewDeleteInstances": true, "SimulateModelGatewayRouting": true,
+	"PreviewDeleteInstances": true, "SimulateModelGatewayRouting": true, "PreviewTenantT3Policy": true,
 }
 
 func auditWrites(rec FailureRecorder, logger *slog.Logger, ops map[string]operation) gen.StrictMiddlewareFunc {

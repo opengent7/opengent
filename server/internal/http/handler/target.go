@@ -372,10 +372,26 @@ func sandboxOptionsDTO(opts map[string]string) gen.SandboxTargetOptions {
 }
 
 func sandboxCapabilitiesDTO(c provider.Capabilities) gen.SandboxCapabilities {
+	ephemeral := c.Ephemeral
+	fork := c.Fork
+	warmPool := c.WarmPool
+	egressProfiles := len(c.EgressProfiles) > 0 || c.Egress == provider.EgressPlatform
+	execCap := c.Exec
+	portPreview := c.PortPreview
 	return gen.SandboxCapabilities{
-		Persistence: gen.SandboxCapabilitiesPersistence(c.Persistence), Hibernate: gen.SandboxCapabilitiesHibernate(c.Hibernate),
-		Egress: gen.SandboxCapabilitiesEgress(c.Egress), Hosting: c.Hosting, UserIsolation: c.UserIsolation, CustomImage: c.CustomImage,
-		MaxRunSeconds: int64(c.MaxRun / time.Second),
+		Persistence:    gen.SandboxCapabilitiesPersistence(c.Persistence),
+		Hibernate:      gen.SandboxCapabilitiesHibernate(c.Hibernate),
+		Egress:         gen.SandboxCapabilitiesEgress(c.Egress),
+		Hosting:        c.Hosting,
+		UserIsolation:  c.UserIsolation,
+		CustomImage:    c.CustomImage,
+		MaxRunSeconds:  int64(c.MaxRun / time.Second),
+		Ephemeral:      &ephemeral,
+		Fork:           &fork,
+		WarmPool:       &warmPool,
+		EgressProfiles: &egressProfiles,
+		Exec:           &execCap,
+		PortPreview:    &portPreview,
 	}
 }
 
@@ -437,9 +453,12 @@ func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRe
 		RelayAvailable: a.Targets.RelayAvailable(), RelaySelectable: selectable,
 		Items: mapSlice(drivers, func(d service.SandboxDriverView) gen.SandboxDriver {
 			return gen.SandboxDriver{
-				Driver: gen.SandboxDriverDriver(d.Driver), Hosting: typed[gen.SandboxDriverHosting](d.Hosting),
-				Capabilities: sandboxCapabilitiesDTO(d.Capabilities), Limits: sandboxLimitsDTO(d.Limits),
-				EgressModes: typed[gen.SandboxEgressMode](d.EgressModes),
+				Driver:       gen.SandboxDriverDriver(d.Driver),
+				DisplayName:  optStr(d.DisplayName),
+				Hosting:      typed[gen.SandboxDriverHosting](d.Hosting),
+				Capabilities: sandboxCapabilitiesDTO(d.Capabilities),
+				Limits:       sandboxLimitsDTO(d.Limits),
+				EgressModes:  typed[gen.SandboxEgressMode](d.EgressModes),
 			}
 		}),
 	}, nil

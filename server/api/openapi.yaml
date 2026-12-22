@@ -4938,6 +4938,173 @@ paths:
         "409":
           $ref: "#/components/responses/Error"
 
+  /t3-policy:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    get:
+      operationId: getTenantT3Policy
+      tags: [agents]
+      summary: 租户 T3 Code 受管策略
+      description: |
+        租户管理员或具有租户读权限的成员。读取租户级 T3 `ManagedPolicy` 治理配置、平台下限覆盖值与实际合成值。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+      responses:
+        "200":
+          description: 租户 T3 Code 受管策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantT3Policy"
+              example:
+                organization: ""
+                support_url: ""
+                max_runtime_mode: inherit
+                allowed_clients: []
+                allow_webhook_tasks: inherit
+                allow_preview_tunnel: inherit
+                allow_worktree_layout_commands: inherit
+                allow_linked_environments: inherit
+                managed_settings: {}
+                allowed_setting_keys: [defaultRuntimeMode, defaultThreadEnvMode, pullRequestMergeMethod]
+                effective_organization: OpenGent
+                effective_support_url: ""
+                effective_max_runtime_mode: full-access
+                effective_clients: [desktop, local-browser, remote]
+                effective_webhook_tasks: false
+                effective_preview_tunnel: true
+                effective_worktree_layout_commands: true
+                effective_linked_environments: false
+                platform_max_runtime_mode_ceiling: full-access
+                platform_allowed_clients: [desktop, local-browser, remote]
+                platform_allow_webhook_tasks: false
+                platform_allow_preview_tunnel: true
+                platform_allow_worktree_layout_commands: true
+                platform_allow_linked_environments: false
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      operationId: updateTenantT3Policy
+      tags: [agents]
+      summary: 修改租户 T3 Code 受管策略
+      description: |
+        租户管理员，写审计 `updateTenantT3Policy`。支持局部更新：省略的字段保持当前值；所有租户设置始终受平台级上限收敛，
+        已运行实例在策略摘要变化时置位 `policy_restart_required_at`，下次启动、唤醒或空闲重启后生效。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTenantT3PolicyRequest"
+            example:
+              max_runtime_mode: auto-accept-edits
+              allow_preview_tunnel: disabled
+      responses:
+        "200":
+          description: 修改后的租户 T3 Code 受管策略
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantT3Policy"
+              example:
+                organization: ""
+                support_url: ""
+                max_runtime_mode: auto-accept-edits
+                allowed_clients: []
+                allow_webhook_tasks: inherit
+                allow_preview_tunnel: disabled
+                allow_worktree_layout_commands: inherit
+                allow_linked_environments: inherit
+                managed_settings: {}
+                allowed_setting_keys: [defaultRuntimeMode, defaultThreadEnvMode, pullRequestMergeMethod]
+                effective_organization: OpenGent
+                effective_support_url: ""
+                effective_max_runtime_mode: auto-accept-edits
+                effective_clients: [desktop, local-browser, remote]
+                effective_webhook_tasks: false
+                effective_preview_tunnel: false
+                effective_worktree_layout_commands: true
+                effective_linked_environments: false
+                platform_max_runtime_mode_ceiling: full-access
+                platform_allowed_clients: [desktop, local-browser, remote]
+                platform_allow_webhook_tasks: false
+                platform_allow_preview_tunnel: true
+                platform_allow_worktree_layout_commands: true
+                platform_allow_linked_environments: false
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /t3-policy:preview:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+    post:
+      operationId: previewTenantT3Policy
+      tags: [agents]
+      summary: 预览合成的 T3 Code policy.json
+      description: |
+        按当前平台基线、租户已保存策略（或 `draft_policy` 草稿覆盖）合成原生 T3 `/etc/t3code/policy.json` 文档与规范化 SHA-256 摘要。
+        省略 `instance_id` 时执行无状态模板级预览（要求租户读权限）；指定 `instance_id` 时仅限该实例所有者或本租户真实 `tenant_admin` 成员
+        从控制面元数据合成实例级生效策略并对比 `applied_digest`，同时写入敏感读审计 `previewTenantT3Policy`（绝不读取实例磁盘或会话明文）。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PreviewTenantT3PolicyRequest"
+            example:
+              draft_policy:
+                max_runtime_mode: auto-accept-edits
+      responses:
+        "200":
+          description: 合成的 T3 policy.json 预览与摘要状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantT3PolicyPreview"
+              example:
+                scope: template
+                policy_json:
+                  schemaVersion: 1
+                  organization: OpenGent
+                  settings:
+                    addProjectBaseDirectory: {value: "/workspace", locked: false}
+                    enableProviderUpdateChecks: {value: false, locked: true}
+                  limits:
+                    maxRuntimeMode: auto-accept-edits
+                    connect: false
+                    telemetry: false
+                    browserCookieImport: false
+                    linkedEnvironments: false
+                    updates: {mode: "off"}
+                effective_digest: "4e9b6f0f2e1f4d7b8c3a5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b"
+                restart_required: false
+                locked_settings: [enableProviderUpdateChecks]
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /pool-grants:
     get:
       operationId: listPoolGrants
@@ -5315,6 +5482,72 @@ paths:
                 created_at: "2026-10-19T08:00:00Z"
                 updated_at: "2026-10-19T08:00:00Z"
                 progress: {pending: 2, upgrading: 1, applied: 4, failed: 0, remaining_eligible: 3}
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /runtime-rollouts/{rollout}:rollback:
+    parameters:
+      - name: rollout
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: rollbackRuntimeRollout
+      tags: [runtimes]
+      summary: 回滚 Runtime 发布计划
+      description: |
+        超级管理员。将发布计划暂停并按各实例进入本灰度前记录的版本/镜像快照逐实例发起回滚；
+        不兼容 T3 V2 SQLite 迁移或已被外部覆盖的实例自动标记为对应跳过原因，不阻断其余兼容实例回滚。
+        错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`RUNTIME_UPGRADE_REQUIRED`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RollbackRuntimeRolloutRequest"
+            example: {reason: "target runtime regression"}
+      responses:
+        "200":
+          description: 已发起回滚的 Runtime 发布计划
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeRollout"
+              example:
+                id: rlo_01j9z3k6x8q2w5e7r9t1y3u5i7
+                runtime_version_id: rtv_01j9z3k6x8q2w5e7r9t1y3u5i7
+                strategy: canary
+                canary_percent: 50
+                failure_threshold_percent: 20
+                status: paused
+                pause_reason: "rollback: target runtime regression"
+                rollback_status: rolling_back
+                rolled_back_at: "2026-10-19T08:30:00Z"
+                rolled_back_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                rollback_summary:
+                  pending: 3
+                  rolling_back: 1
+                  rolled_back: 0
+                  failed: 0
+                  skipped_incompatible: 0
+                  skipped_overridden: 0
+                  skipped_not_applied: 2
+                  waiting_active_op: 0
+                created_by: usr_01j9z3k6x8q2w5e7r9t1y3u5i7
+                created_at: "2026-10-19T08:00:00Z"
+                updated_at: "2026-10-19T08:30:00Z"
+                progress: {pending: 0, upgrading: 0, applied: 4, failed: 0, remaining_eligible: 0}
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -17963,6 +18196,7 @@ paths:
   /platform/secret-env-settings:
     get:
       operationId: getSecretEnvSettings
+      deprecated: true
       tags: [platform]
       summary: 密钥环境变量设置
       description: |
@@ -17986,6 +18220,7 @@ paths:
           $ref: "#/components/responses/Error"
     put:
       operationId: updateSecretEnvSettings
+      deprecated: true
       tags: [platform]
       summary: 修改密钥环境变量设置
       description: |
@@ -18427,6 +18662,82 @@ paths:
               example:
                 allow_personal_provider_login: true
                 allowed_personal_login_drivers: [claudeAgent, antigravity]
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /platform/t3-policy:
+    get:
+      operationId: getPlatformT3Policy
+      tags: [platform]
+      summary: 平台级 T3 Code 受管策略基线
+      description: |
+        超级管理员。查看全平台 T3 `ManagedPolicy` 基线与安全上限（如最高运行权限 `max_runtime_mode_ceiling`、允许连接的客户端类型、
+        Webhook 任务/预览隧道/Worktree 布局命令/关联环境开关及受管 `ServerSettings` 默认值与强制锁）。
+        错误码：`PERMISSION_DENIED`。
+      responses:
+        "200":
+          description: 平台级 T3 Code 受管策略基线
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformT3Policy"
+              example:
+                organization: OpenGent
+                support_url: ""
+                max_runtime_mode_ceiling: full-access
+                allowed_clients: [desktop, local-browser, remote]
+                allow_webhook_tasks: false
+                allow_preview_tunnel: true
+                allow_worktree_layout_commands: true
+                allow_linked_environments: false
+                managed_settings: {}
+                allowed_setting_keys: [defaultRuntimeMode, defaultThreadEnvMode, pullRequestMergeMethod]
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updatePlatformT3Policy
+      tags: [platform]
+      summary: 修改平台级 T3 Code 受管策略基线
+      description: |
+        超级管理员，写跨租户审计 `updatePlatformT3Policy`。支持局部更新：省略的字段保持当前值；
+        收紧上限后所有租户合成策略即时收敛，已运行且生效摘要变化的实例标记 `policy_restart_required_at`。
+        错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlatformT3PolicyRequest"
+            example:
+              organization: OpenGent Enterprise
+              max_runtime_mode_ceiling: auto
+              allow_linked_environments: false
+      responses:
+        "200":
+          description: 修改后的平台级 T3 Code 受管策略基线
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformT3Policy"
+              example:
+                organization: OpenGent Enterprise
+                support_url: ""
+                max_runtime_mode_ceiling: auto
+                allowed_clients: [desktop, local-browser, remote]
+                allow_webhook_tasks: false
+                allow_preview_tunnel: true
+                allow_worktree_layout_commands: true
+                allow_linked_environments: false
+                managed_settings: {}
+                allowed_setting_keys: [defaultRuntimeMode, defaultThreadEnvMode, pullRequestMergeMethod]
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -23007,6 +23318,9 @@ components:
         - UPSTREAM_ACCOUNT_REVOKED
         - SESSION_CHANGED
         - CREDENTIAL_REBIND_REQUIRED
+        - CLIENT_POLICY_BEHIND
+        - CLIENT_UPGRADE_REQUIRED
+        - RUNTIME_UPGRADE_REQUIRED
     ErrorBody:
       type: object
       required: [error]
@@ -25760,6 +26074,45 @@ components:
           type: integer
           minimum: 1
           maximum: 100
+    RollbackRuntimeRolloutRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+          description: 回滚原因，记入审计与发布计划 `pause_reason`
+    RuntimeRolloutRollbackSummary:
+      type: object
+      required: [pending, rolling_back, rolled_back, failed, skipped_incompatible, skipped_overridden, skipped_not_applied, waiting_active_op]
+      properties:
+        pending:
+          type: integer
+          format: int64
+        rolling_back:
+          type: integer
+          format: int64
+        rolled_back:
+          type: integer
+          format: int64
+        failed:
+          type: integer
+          format: int64
+        skipped_incompatible:
+          type: integer
+          format: int64
+          description: 因实例已执行原回退版本未知的 T3 V2 SQLite 迁移而被安全跳过的实例数
+        skipped_overridden:
+          type: integer
+          format: int64
+          description: 因实例已被外部手动选版或自定义镜像新构建覆盖而跳过的实例数
+        skipped_not_applied:
+          type: integer
+          format: int64
+          description: 尚未切到本灰度目标版本（无需回滚版本、仅清理本灰度待升级标记）的实例数
+        waiting_active_op:
+          type: integer
+          format: int64
+          description: 正在等待当前在途生命周期操作结束后再裁决回滚的实例数
     RuntimeRollout:
       type: object
       required: [id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, progress]
@@ -25780,6 +26133,17 @@ components:
           enum: [active, paused, completed, cancelled]
         pause_reason:
           type: string
+        rollback_status:
+          type: string
+          enum: [rolling_back, rolled_back]
+          description: 回滚进度状态（为保持既有 SDK 枚举前向兼容，主 `status` 维持四值不变，回滚态独立表示）；未发起回滚时省略
+        rolled_back_at:
+          type: string
+          format: date-time
+        rolled_back_by:
+          type: string
+        rollback_summary:
+          $ref: "#/components/schemas/RuntimeRolloutRollbackSummary"
         created_by:
           type: string
         created_at:
@@ -25926,6 +26290,18 @@ components:
           type: string
           enum: [manual, image_labels, manifest, bootstrap]
           description: Runtime 元数据来源（D-131）
+        settings_defaults_digest:
+          type: string
+          maxLength: 128
+          description: 镜像内置 T3 `ServerSettings` 默认结构摘要
+        t3_v2_migrations:
+          type: array
+          items:
+            type: integer
+          description: 镜像内置 T3 Server 已包含的 V2 SQLite 迁移序号集合（用于回滚/降级前 1:1 校验 `checkMigrationHistory`）
+        controlled_access_v2:
+          type: boolean
+          description: 镜像内置 T3 Server 是否支持受控访问可信授权头与原子 `revoke_grant`/`abort_pairing` 薄插槽
         status:
           type: string
           enum: [testing, published, deprecated, blocked]
@@ -25951,6 +26327,9 @@ components:
         t3_version:
           type: string
           maxLength: 64
+        runtime_agent_version:
+          type: string
+          maxLength: 64
         min_client_version:
           type: string
           maxLength: 64
@@ -25974,6 +26353,16 @@ components:
           type: object
           additionalProperties:
             type: string
+        settings_defaults_digest:
+          type: string
+          maxLength: 128
+        t3_v2_migrations:
+          type: array
+          maxItems: 512
+          items:
+            type: integer
+        controlled_access_v2:
+          type: boolean
 
     RegisterRuntimeFromImageRequest:
       type: object
@@ -26124,6 +26513,16 @@ components:
           uniqueItems: true
           items:
             $ref: "#/components/schemas/RuntimeFeature"
+        settings_defaults_digest:
+          type: string
+          maxLength: 128
+        t3_v2_migrations:
+          type: array
+          maxItems: 512
+          items:
+            type: integer
+        controlled_access_v2:
+          type: boolean
 
     RuntimeFeature:
       type: string
@@ -26640,6 +27039,24 @@ components:
           type: integer
           format: int64
           description: 平台的单次运行上限（秒），0 表示不限。`e2b`、`cubesandbox`、`space` 按目标计算：`options.session_cap`，省略时 `e2b` 的 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、自托管目标为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
+        ephemeral:
+          type: boolean
+          description: 是否支持存储缺席实证的非持久（ephemeral）实例
+        fork:
+          type: boolean
+          description: 是否支持实例卷或快照分叉（fork）
+        warm_pool:
+          type: boolean
+          description: 是否支持预热沙箱模板或热池
+        egress_profiles:
+          type: boolean
+          description: 是否支持按配置档下发沙箱平台原生出站策略
+        exec:
+          type: boolean
+          description: 是否支持经平台受控通道执行实例内诊断与维护动作
+        port_preview:
+          type: boolean
+          description: 是否支持经 Gateway 端口预览代理实例回环端口
 
     SandboxResourceLimits:
       type: object
@@ -26825,6 +27242,9 @@ components:
       type: object
       required: [driver, hosting, capabilities, limits, egress_modes]
       properties:
+        display_name:
+          type: string
+          description: 驱动展示名称（如 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Daytona、Vercel）
         egress_modes:
           type: array
           items:
@@ -27637,6 +28057,19 @@ components:
           format: date-time
           readOnly: true
           description: 运行中实例存在需要重启才能生效的模型配置变更（如非热更新的网关进程配置变更、旧非网关模型供应商变更或切换模型网关模式）时的标记时间（重启完成后清除，D-151）
+        policy_restart_required_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: 运行中实例存在需要重启才能生效的 T3 ManagedPolicy 变更时的标记时间（重启并由新运行代次确认加载后清除）
+        desired_managed_policy_digest:
+          type: string
+          readOnly: true
+          description: 控制面期望实例加载的规范化 T3 ManagedPolicy SHA-256 摘要
+        applied_managed_policy_digest:
+          type: string
+          readOnly: true
+          description: 实例当前运行代次已确认加载的 T3 ManagedPolicy SHA-256 摘要
         capability_sync_revision:
           type: integer
           format: int64
@@ -38067,6 +38500,282 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ProviderDriverKind"
+    T3RuntimeMode:
+      type: string
+      enum: [approval-required, auto-accept-edits, auto, full-access]
+      description: T3 Code 线程运行权限等级（从最严格到最宽松）
+    T3TenantRuntimeMode:
+      type: string
+      enum: [inherit, approval-required, auto-accept-edits, auto, full-access]
+      description: 租户级 T3 最高运行权限配置；`inherit` 表示跟随平台级 `max_runtime_mode_ceiling`
+    T3PolicyClient:
+      type: string
+      enum: [desktop, local-browser, remote]
+      description: T3 Server 允许接入的客户端形态
+    T3PolicyToggle:
+      type: string
+      enum: [inherit, enabled, disabled]
+      description: 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+    T3ManagedSettingRule:
+      type: object
+      required: [locked]
+      properties:
+        value:
+          nullable: true
+          description: T3 `ServerSettings` 对应白名单点路径的 JSON 值
+        locked:
+          type: boolean
+          description: 为 `true` 时锁定该设置，禁止成员与 Agent 修改；为 `false` 时仅提供默认初值
+    PlatformT3Policy:
+      type: object
+      required:
+        - organization
+        - support_url
+        - max_runtime_mode_ceiling
+        - allowed_clients
+        - allow_webhook_tasks
+        - allow_preview_tunnel
+        - allow_worktree_layout_commands
+        - allow_linked_environments
+        - managed_settings
+        - allowed_setting_keys
+      properties:
+        organization:
+          type: string
+          maxLength: 128
+          description: T3 `ManagedPolicy.organization` 平台默认组织展示名
+        support_url:
+          type: string
+          maxLength: 512
+          description: T3 `ManagedPolicy.supportUrl` 平台默认支持链接（空字符串表示未配置）
+        max_runtime_mode_ceiling:
+          $ref: "#/components/schemas/T3RuntimeMode"
+        allowed_clients:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/T3PolicyClient"
+        allow_webhook_tasks:
+          type: boolean
+        allow_preview_tunnel:
+          type: boolean
+        allow_worktree_layout_commands:
+          type: boolean
+        allow_linked_environments:
+          type: boolean
+        managed_settings:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/T3ManagedSettingRule"
+        allowed_setting_keys:
+          type: array
+          readOnly: true
+          items:
+            type: string
+          description: 允许管理员在 `managed_settings` 中配置的 T3 `ServerSettings` 安全白名单键列表
+    UpdatePlatformT3PolicyRequest:
+      type: object
+      description: 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换平台层受管设置映射。
+      properties:
+        organization:
+          type: string
+          maxLength: 128
+        support_url:
+          type: string
+          maxLength: 512
+        max_runtime_mode_ceiling:
+          $ref: "#/components/schemas/T3RuntimeMode"
+        allowed_clients:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/T3PolicyClient"
+        allow_webhook_tasks:
+          type: boolean
+        allow_preview_tunnel:
+          type: boolean
+        allow_worktree_layout_commands:
+          type: boolean
+        allow_linked_environments:
+          type: boolean
+        managed_settings:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/T3ManagedSettingRule"
+    TenantT3Policy:
+      type: object
+      required:
+        - organization
+        - support_url
+        - max_runtime_mode
+        - allowed_clients
+        - allow_webhook_tasks
+        - allow_preview_tunnel
+        - allow_worktree_layout_commands
+        - allow_linked_environments
+        - managed_settings
+        - allowed_setting_keys
+        - effective_organization
+        - effective_support_url
+        - effective_max_runtime_mode
+        - effective_clients
+        - effective_webhook_tasks
+        - effective_preview_tunnel
+        - effective_worktree_layout_commands
+        - effective_linked_environments
+        - platform_max_runtime_mode_ceiling
+        - platform_allowed_clients
+        - platform_allow_webhook_tasks
+        - platform_allow_preview_tunnel
+        - platform_allow_worktree_layout_commands
+        - platform_allow_linked_environments
+      properties:
+        organization:
+          type: string
+          maxLength: 128
+          description: 租户自定义组织名；为空字符串时继承平台 `organization`
+        support_url:
+          type: string
+          maxLength: 512
+          description: 租户自定义支持链接；为空字符串时继承平台 `support_url`
+        max_runtime_mode:
+          $ref: "#/components/schemas/T3TenantRuntimeMode"
+        allowed_clients:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/T3PolicyClient"
+          description: 租户允许的客户端类型；为空数组时继承平台 `allowed_clients`
+        allow_webhook_tasks:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        allow_preview_tunnel:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        allow_worktree_layout_commands:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        allow_linked_environments:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        managed_settings:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/T3ManagedSettingRule"
+        allowed_setting_keys:
+          type: array
+          readOnly: true
+          items:
+            type: string
+        effective_organization:
+          type: string
+          readOnly: true
+        effective_support_url:
+          type: string
+          readOnly: true
+        effective_max_runtime_mode:
+          $ref: "#/components/schemas/T3RuntimeMode"
+        effective_clients:
+          type: array
+          readOnly: true
+          items:
+            $ref: "#/components/schemas/T3PolicyClient"
+        effective_webhook_tasks:
+          type: boolean
+          readOnly: true
+        effective_preview_tunnel:
+          type: boolean
+          readOnly: true
+        effective_worktree_layout_commands:
+          type: boolean
+          readOnly: true
+        effective_linked_environments:
+          type: boolean
+          readOnly: true
+        platform_max_runtime_mode_ceiling:
+          $ref: "#/components/schemas/T3RuntimeMode"
+        platform_allowed_clients:
+          type: array
+          readOnly: true
+          items:
+            $ref: "#/components/schemas/T3PolicyClient"
+        platform_allow_webhook_tasks:
+          type: boolean
+          readOnly: true
+        platform_allow_preview_tunnel:
+          type: boolean
+          readOnly: true
+        platform_allow_worktree_layout_commands:
+          type: boolean
+          readOnly: true
+        platform_allow_linked_environments:
+          type: boolean
+          readOnly: true
+    UpdateTenantT3PolicyRequest:
+      type: object
+      description: 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换租户层受管设置映射（平台已 `locked` 的键不可放宽）。
+      properties:
+        organization:
+          type: string
+          maxLength: 128
+        support_url:
+          type: string
+          maxLength: 512
+        max_runtime_mode:
+          $ref: "#/components/schemas/T3TenantRuntimeMode"
+        allowed_clients:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/T3PolicyClient"
+        allow_webhook_tasks:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        allow_preview_tunnel:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        allow_worktree_layout_commands:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        allow_linked_environments:
+          $ref: "#/components/schemas/T3PolicyToggle"
+        managed_settings:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/T3ManagedSettingRule"
+    PreviewTenantT3PolicyRequest:
+      type: object
+      properties:
+        instance_id:
+          type: string
+          maxLength: 64
+          description: 可选：指定本租户实例 ID 以合成含实例 Provider/MCP 约束的完整 `policy.json` 并对比已应用摘要
+        draft_policy:
+          $ref: "#/components/schemas/UpdateTenantT3PolicyRequest"
+    TenantT3PolicyPreview:
+      type: object
+      required: [scope, policy_json, effective_digest, restart_required, locked_settings]
+      properties:
+        scope:
+          type: string
+          enum: [template, instance]
+        instance_id:
+          type: string
+        policy_json:
+          type: object
+          additionalProperties: true
+          description: 合成后的原生 T3 `/etc/t3code/policy.json` 文档
+        effective_digest:
+          type: string
+          description: 合成策略规范化 JSON 的 SHA-256 十六进制摘要
+        desired_digest:
+          type: string
+          description: 实例当前持久化的期望策略摘要（仅 `scope=instance` 返回）
+        applied_digest:
+          type: string
+          description: 实例当前运行代次已确认加载的策略摘要（仅 `scope=instance` 返回）
+        restart_required:
+          type: boolean
+          description: 实例是否需要重启以应用新策略（模板级预览恒为 `false`）
+        locked_settings:
+          type: array
+          items:
+            type: string
     ProviderRequestMode:
       type: string
       enum: [gateway, personal_login]

@@ -7,6 +7,20 @@ import (
 	"time"
 )
 
+const (
+	RuntimeRolloutRollbackRollingBack = "rolling_back"
+	RuntimeRolloutRollbackRolledBack  = "rolled_back"
+
+	RuntimeRolloutRollbackStatePending             = "pending"
+	RuntimeRolloutRollbackStateRollingBack         = "rolling_back"
+	RuntimeRolloutRollbackStateRolledBack          = "rolled_back"
+	RuntimeRolloutRollbackStateFailed              = "failed"
+	RuntimeRolloutRollbackStateSkippedIncompatible = "skipped_incompatible"
+	RuntimeRolloutRollbackStateSkippedOverridden   = "skipped_overridden"
+	RuntimeRolloutRollbackStateSkippedNotApplied   = "skipped_not_applied"
+	RuntimeRolloutRollbackStateWaitingActiveOp     = "waiting_active_op"
+)
+
 func RuntimeRolloutBucket(instanceID string) uint32 {
 	h := fnv.New32()
 	_, _ = h.Write([]byte(instanceID))

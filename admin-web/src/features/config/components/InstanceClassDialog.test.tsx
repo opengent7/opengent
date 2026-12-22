@@ -196,3 +196,65 @@ it("enforces tenant minSandboxLevel by disabling weaker sandbox levels and SSH",
   expect(dialog.getByRole("button", { name: "gvisor" })).toHaveAttribute("aria-pressed", "true");
   expect(dialog.getByRole("checkbox", { name: "SSH" })).toHaveAttribute("aria-disabled", "true");
 });
+
+it("evaluates dynamic sandbox driver limits from listSandboxDrivers when sandbox type is enabled", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+  vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+    items: [
+      {
+        driver: "e2b",
+        display_name: "E2B Unlimited",
+        hosting: ["saas"],
+        egress_modes: ["tunnel"],
+        capabilities: {
+          persistence: "pause",
+          hibernate: "pause",
+          egress: "tunnel",
+          hosting: "saas",
+          user_isolation: true,
+          custom_image: true,
+          max_run_seconds: 86400,
+        },
+        limits: { max_cpu_millis: 0, max_memory_bytes: 0, max_disk_bytes: 0 },
+      },
+      {
+        driver: "daytona",
+        display_name: "Small Quota Sandbox",
+        hosting: ["saas"],
+        egress_modes: ["tunnel"],
+        capabilities: {
+          persistence: "disk",
+          hibernate: "stop",
+          egress: "tunnel",
+          hosting: "saas",
+          user_isolation: true,
+          custom_image: true,
+          max_run_seconds: 0,
+        },
+        limits: {
+          max_cpu_millis: 4000,
+          max_memory_bytes: 8 * 1024 ** 3,
+          max_disk_bytes: 10 * 1024 ** 3,
+        },
+      },
+    ],
+    relay_available: false,
+    relay_selectable: false,
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <InstanceClassDialog tenant="acme" initial={null} onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+
+  const dialog = within(await screen.findByRole("dialog"));
+  await user.click(dialog.getByRole("checkbox", { name: "沙箱平台" }));
+
+  expect(await dialog.findByText(/满足以下驱动的单实例资源上限：E2B Unlimited/)).toBeVisible();
+  expect(dialog.getByText(/超出以下驱动的单实例资源上限.*Small Quota Sandbox/)).toBeVisible();
+});

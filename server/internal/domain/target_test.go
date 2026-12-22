@@ -271,3 +271,45 @@ func TestSandboxHostingsAndOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxDriverDescriptorConsistencyAndPoolRedLine(t *testing.T) {
+	all := AllSandboxDriverDescriptors()
+	if len(all) < 6 {
+		t.Fatalf("expected all 6 built-in sandbox descriptors, got %d", len(all))
+	}
+	for _, desc := range all {
+		if desc.DisplayName == "" {
+			t.Errorf("descriptor %q missing DisplayName", desc.Driver)
+		}
+		gotHostings := SandboxHostings(desc.Driver)
+		if len(gotHostings) != len(desc.Hostings) {
+			t.Errorf("SandboxHostings(%q) = %v, want %v", desc.Driver, gotHostings, desc.Hostings)
+		}
+		if SandboxUsesTrafficURL(desc.Driver) != desc.UsesTrafficURL {
+			t.Errorf("SandboxUsesTrafficURL(%q) = %v, want %v", desc.Driver, SandboxUsesTrafficURL(desc.Driver), desc.UsesTrafficURL)
+		}
+		if desc.SupportsSessionCap {
+			if err := ValidateSandboxOptions(desc.Driver, map[string]string{SandboxOptionSessionCap: "2h"}); err != nil {
+				t.Errorf("driver %q SupportsSessionCap=true rejected session_cap: %v", desc.Driver, err)
+			}
+		}
+	}
+	if err := ValidatePoolTarget("sandbox", ""); err == nil {
+		t.Fatal("platform-pool must reject sandbox targets")
+	}
+	if err := ValidatePoolTarget("kubernetes", "api"); err == nil {
+		t.Fatal("platform-pool must reject kubernetes Mode B (api) targets")
+	}
+	if err := ValidatePoolTarget("ssh", "agent"); err == nil {
+		t.Fatal("platform-pool must reject ssh targets")
+	}
+	if err := ValidatePoolTarget("docker", "agent"); err != nil {
+		t.Fatalf("platform-pool must allow docker agent targets: %v", err)
+	}
+	if err := ValidatePoolTarget("kubernetes", "agent"); err != nil {
+		t.Fatalf("platform-pool must allow kubernetes Mode A (agent) targets: %v", err)
+	}
+	if got := PoolSandboxLevel("standard"); got != "gvisor" {
+		t.Fatalf("PoolSandboxLevel(standard) = %q, want gvisor", got)
+	}
+}

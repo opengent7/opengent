@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -38,16 +40,21 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 }
 
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
-	return s.InstancePayloadWithOptions(ctx, inst, true)
+	return s.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
 }
 
 func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool) (*runtimeagent.Capabilities, error) {
+	return s.InstancePayloadWithReadiness(ctx, inst, mcpGatewaySupported, domain.SecretDeliveryReadiness{})
+}
+
+func (s *CapabilityService) InstancePayloadWithReadiness(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool, readiness domain.SecretDeliveryReadiness) (*runtimeagent.Capabilities, error) {
 	out := &runtimeagent.Capabilities{
-		Skills:       []capsync.Skill{},
-		MCP:          []runtimeagent.MCPPayload{},
-		Plugins:      []runtimeagent.PluginPayload{},
-		Instructions: []capsync.Instruction{},
-		Subagents:    []capsync.Subagent{},
+		Skills:             []capsync.Skill{},
+		ManagedSkillStates: []capsync.ManagedSkillState{},
+		MCP:                []runtimeagent.MCPPayload{},
+		Plugins:            []runtimeagent.PluginPayload{},
+		Instructions:       []capsync.Instruction{},
+		Subagents:          []capsync.Subagent{},
 	}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		revision, err := q.NextCapabilitySyncRevision(ctx)
@@ -64,13 +71,19 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 		if err != nil {
 			return err
 		}
+		skillWinners := selectWinningSkills(items)
+		policyMCPs, err := synthesizeInstanceManagedMCPs(ctx, q, inst, secPol.BlocksHighRiskStdioMCP())
+		if err != nil {
+			return err
+		}
+		out.PolicyMCPs = policyMCPs
 		enabled := map[string]bool{}
 		for _, it := range items {
 			if it.Enabled {
 				enabled[capKey(it.Type, it.ID)] = true
 			}
 		}
-		if len(enabled) == 0 {
+		if len(enabled) == 0 && len(skillWinners) == 0 {
 			return nil
 		}
 		gwSecrets, err := gatewayMcpSecretSet(ctx, q, inst.TenantID)
@@ -82,11 +95,12 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 			q:                     q,
 			inst:                  inst,
 			mcpGateway:            mcpGatewaySupported,
+			readiness:             readiness,
 			blockHighRiskSkills:   secPol.BlocksHighRiskSkills(),
 			blockHighRiskStdioMCP: secPol.BlocksHighRiskStdioMCP(),
 			gwSecrets:             gwSecrets,
 		}
-		if err := d.skills(ctx, enabled, out); err != nil {
+		if err := d.skills(ctx, skillWinners, out); err != nil {
 			return err
 		}
 		if err := d.mcpServers(ctx, enabled, out); err != nil {
@@ -150,6 +164,7 @@ type delivery struct {
 	q                     *sqlc.Queries
 	inst                  sqlc.AgentInstance
 	mcpGateway            bool
+	readiness             domain.SecretDeliveryReadiness
 	blockHighRiskSkills   bool
 	blockHighRiskStdioMCP bool
 	gwSecrets             map[string]bool
@@ -161,20 +176,74 @@ type delivery struct {
 	skippedHighRiskMCPs   []string
 }
 
-func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *runtimeagent.Capabilities) error {
+func selectWinningSkills(items []InstanceCapability) []InstanceCapability {
+	winners := map[string]InstanceCapability{}
+	for _, it := range items {
+		if it.Type != domain.CapabilitySkill {
+			continue
+		}
+		if it.Mode != domain.ModeDefault && it.Mode != domain.ModeOptional {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(it.Name))
+		if key == "" {
+			continue
+		}
+		cur, exists := winners[key]
+		if !exists || skillWinnerBeats(it, cur) {
+			winners[key] = it
+		}
+	}
+	if len(winners) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(winners))
+	for k := range winners {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]InstanceCapability, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, winners[k])
+	}
+	return out
+}
+
+func skillWinnerBeats(candidate, current InstanceCapability) bool {
+	candProj := candidate.Source == "project"
+	curProj := current.Source == "project"
+	if candProj != curProj {
+		return candProj
+	}
+	return candidate.ID < current.ID
+}
+
+func (d *delivery) skills(ctx context.Context, winners []InstanceCapability, out *runtimeagent.Capabilities) error {
+	if len(winners) == 0 {
+		return nil
+	}
 	rows, err := d.q.ListSkills(ctx, d.inst.TenantID)
 	if err != nil {
 		return err
 	}
-	rows = slices.DeleteFunc(rows, func(r sqlc.Skill) bool {
-		return !enabled[capKey(domain.CapabilitySkill, r.ID)] || !r.CurrentVersionID.Valid
-	})
-	if len(rows) == 0 {
+	winnerIDs := make(map[string]bool, len(winners))
+	for _, w := range winners {
+		winnerIDs[w.ID] = true
+	}
+	rowByID := make(map[string]sqlc.Skill, len(winners))
+	for _, r := range rows {
+		if winnerIDs[r.ID] && r.CurrentVersionID.Valid {
+			rowByID[r.ID] = r
+		}
+	}
+	if len(rowByID) == 0 {
 		return nil
 	}
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = r.CurrentVersionID.String
+	ids := make([]string, 0, len(rowByID))
+	for _, w := range winners {
+		if r, ok := rowByID[w.ID]; ok {
+			ids = append(ids, r.CurrentVersionID.String)
+		}
 	}
 	pkgRows, err := d.q.ListSkillPackages(ctx, sqlc.ListSkillPackagesParams{TenantID: d.inst.TenantID, Ids: ids})
 	if err != nil {
@@ -184,7 +253,11 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 	for _, p := range pkgRows {
 		pkgs[p.ID] = p
 	}
-	for _, r := range rows {
+	for _, w := range winners {
+		r, ok := rowByID[w.ID]
+		if !ok {
+			continue
+		}
 		pkg, ok := pkgs[r.CurrentVersionID.String]
 		if !ok {
 			return fmt.Errorf("load skill %s package: %w", r.ID, pgx.ErrNoRows)
@@ -203,11 +276,22 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 			}
 		}
 		out.Skills = append(out.Skills, capsync.Skill{ID: r.ID, Name: r.Name, Agents: r.ApplicableAgents, Tag: pkg.Sha256, Zip: pkg.Content})
+		out.ManagedSkillStates = append(out.ManagedSkillStates, capsync.ManagedSkillState{
+			WinningCapabilityID: w.ID,
+			SkillName:           r.Name,
+			EffectiveMode:       w.Mode,
+			MemberSet:           w.MemberSet,
+			Enabled:             w.Enabled,
+		})
 	}
 	return nil
 }
 
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
+	if !d.readiness.CanDeliverDirectMCPSecrets() {
+		d.skipped = append(d.skipped, secretID)
+		return "", "", false, nil
+	}
 	if d.gwSecrets[secretID] {
 		d.skipped = append(d.skipped, secretID)
 		return "", "", false, nil

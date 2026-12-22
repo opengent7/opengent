@@ -934,7 +934,17 @@ func (s *ModelProviderService) MigrateLegacyKeys(ctx context.Context) (int, erro
 	return n, nil
 }
 
+func secretDeliveryReadiness(opts lifecycle.ConfigOptions) domain.SecretDeliveryReadiness {
+	return domain.SecretDeliveryReadiness{
+		UserIsolation:        opts.UserIsolation,
+		RuntimeIdentityReady: opts.RuntimeIdentityReady,
+		SecretInjectionReady: opts.SecretInjectionReady,
+		T3EphemeralReady:     opts.T3EphemeralReady,
+	}
+}
+
 func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
+	readiness := secretDeliveryReadiness(opts)
 	cfg := runtimeagent.ConfigRequest{Env: map[string]string{}, ManagedPolicy: opts.ManagedPolicy}
 	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		rawPolicy, err := q.GetTenantSecurityPolicy(ctx, inst.TenantID)
@@ -997,7 +1007,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 			if err != nil {
 				return err
 			}
-			directAllowed := policy.AllowDirectModelKeys && opts.UserIsolation && !onPool
+			directAllowed := policy.AllowDirectModelKeys && readiness.CanDeliverDirectProviderSecrets() && !onPool
 			type deliverableRow struct {
 				row      sqlc.ListModelProvidersWithKeysRow
 				delivery string
@@ -1055,6 +1065,9 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 					cfg.ModelProviders = append(cfg.ModelProviders, adapter.ModelProvider{ID: r.ID, Substitute: true, Type: r.Type, Models: d.models})
 					continue
 				}
+				if !readiness.CanDeliverDirectProviderSecrets() {
+					continue
+				}
 				var key []byte
 				var err error
 				if r.SecretID.Valid {
@@ -1082,13 +1095,13 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				}
 			}
 		}
-		secrets, secretIDs, skipped, err := instanceSecrets(ctx, q, s.box, inst)
+		secrets, secretIDs, skipped, err := instanceSecrets(ctx, q, s.box, inst, readiness)
 		if err != nil {
 			return err
 		}
 		withheld := withholdModelEnv(policy, secrets)
 		cfg.Secrets = secrets
-		if s.box != nil && s.box.Configured() {
+		if readiness.CanDeliverT3SecretStoreKey() && s.box != nil && s.box.Configured() {
 			t3Key, err := deriveInstanceT3SecretStoreKey(s.box, inst)
 			if err != nil {
 				return err

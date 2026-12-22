@@ -52,7 +52,8 @@ const (
 )
 
 func SandboxUsesTrafficURL(driver string) bool {
-	return driver == SandboxDriverE2B || driver == SandboxDriverCubeSandbox || driver == SandboxDriverSpace
+	d, ok := LookupSandboxDriverDescriptor(driver)
+	return ok && d.UsesTrafficURL
 }
 
 type SandboxTarget struct {
@@ -120,26 +121,33 @@ const (
 )
 
 func SandboxHostings(driver string) []string {
-	switch driver {
-	case SandboxDriverOpenSandbox, SandboxDriverCubeSandbox, SandboxDriverSpace:
-		return []string{SandboxSelfHosted}
-	case SandboxDriverE2B:
-		return []string{SandboxSelfHosted, SandboxSaaS}
-	case SandboxDriverVercel, SandboxDriverDaytona:
-		return []string{SandboxSaaS}
+	d, ok := LookupSandboxDriverDescriptor(driver)
+	if !ok {
+		return nil
 	}
-	return nil
+	return d.Hostings
 }
 
 var sandboxOptionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 
-var sandboxOptionSpecs = map[string]map[string]bool{
-	SandboxDriverOpenSandbox: {},
-	SandboxDriverE2B:         {SandboxOptionSessionCap: false},
-	SandboxDriverCubeSandbox: {SandboxOptionSessionCap: false},
-	SandboxDriverSpace:       {SandboxOptionSessionCap: false},
-	SandboxDriverVercel:      {"team_id": true, "project_id": true, "region": false},
-	SandboxDriverDaytona:     {"region": false},
+var sandboxAddressingOptionSpecs = map[string]map[string]bool{
+	SandboxDriverVercel:  {"team_id": true, "project_id": true, "region": false},
+	SandboxDriverDaytona: {"region": false},
+}
+
+func sandboxOptionSpecFor(driver string) (map[string]bool, bool) {
+	desc, ok := LookupSandboxDriverDescriptor(driver)
+	if !ok {
+		return nil, false
+	}
+	spec := map[string]bool{}
+	if desc.SupportsSessionCap {
+		spec[SandboxOptionSessionCap] = false
+	}
+	for k, required := range sandboxAddressingOptionSpecs[driver] {
+		spec[k] = required
+	}
+	return spec, true
 }
 
 var ErrInvalidSandboxOptions = errors.New("invalid sandbox options")
@@ -158,7 +166,7 @@ func ParseSandboxSessionCap(v string) (time.Duration, error) {
 }
 
 func ValidateSandboxOptions(driver string, opts map[string]string) error {
-	spec, ok := sandboxOptionSpecs[driver]
+	spec, ok := sandboxOptionSpecFor(driver)
 	if !ok {
 		return ErrInvalidSandboxDriver
 	}
@@ -184,11 +192,11 @@ func ValidateSandboxOptions(driver string, opts map[string]string) error {
 }
 
 func (t SandboxTarget) Validate() error {
-	hostings := SandboxHostings(t.Driver)
-	if hostings == nil {
+	desc, ok := LookupSandboxDriverDescriptor(t.Driver)
+	if !ok {
 		return ErrInvalidSandboxDriver
 	}
-	if !slices.Contains(hostings, t.Hosting) {
+	if !slices.Contains(desc.Hostings, t.Hosting) {
 		return ErrInvalidSandboxHosting
 	}
 	u, err := url.Parse(t.Endpoint)
@@ -197,7 +205,7 @@ func (t SandboxTarget) Validate() error {
 	}
 	if t.SandboxURL != "" {
 		su, err := url.Parse(t.SandboxURL)
-		if !SandboxUsesTrafficURL(t.Driver) || err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" || su.User != nil || su.RawQuery != "" || su.ForceQuery || su.Fragment != "" || len(t.SandboxURL) > 500 {
+		if !desc.UsesTrafficURL || err != nil || (su.Scheme != "http" && su.Scheme != "https") || su.Host == "" || su.User != nil || su.RawQuery != "" || su.ForceQuery || su.Fragment != "" || len(t.SandboxURL) > 500 {
 			return ErrInvalidSandboxURL
 		}
 		if egress.CheckURL(su) != nil {
@@ -208,10 +216,10 @@ func (t SandboxTarget) Validate() error {
 		return ErrSandboxEndpointForbidden
 	}
 	// external: Self-hosted E2B Embed, CubeSandbox, and SPACE expose HTTP-only endpoints.
-	if SandboxUsesTrafficURL(t.Driver) && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
+	if desc.PrivateHTTPAllowed && (!secureOrPrivate(t.Endpoint) || !secureOrPrivate(t.SandboxURL)) {
 		return ErrSandboxPlainHTTP
 	}
-	if (t.Driver == SandboxDriverVercel || t.Driver == SandboxDriverDaytona) && u.Scheme != "https" {
+	if desc.SaaSRequiresHTTPS && u.Scheme != "https" {
 		return ErrSandboxSaaSPlainHTTP
 	}
 	if err := ValidateSandboxOptions(t.Driver, t.Options); err != nil {
@@ -235,7 +243,7 @@ func (t SandboxTarget) Validate() error {
 	switch t.EgressPolicy {
 	case "", SandboxEgressSandbox:
 	case SandboxEgressCluster:
-		if t.Driver != SandboxDriverOpenSandbox {
+		if !desc.AllowsClusterEgress {
 			return ErrInvalidEgressPolicy
 		}
 	default:

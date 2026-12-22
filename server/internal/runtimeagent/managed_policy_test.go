@@ -120,7 +120,7 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lis.Close() })
 	a.mdl = lis
-	a.SetIdentity(&Identity{dir: t.TempDir()})
+	a.SetIdentity(testActiveIdentity(t, t.TempDir()))
 
 	rec := httptest.NewRecorder()
 	a.status(rec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
@@ -314,7 +314,7 @@ func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lis.Close() })
 	a.mdl = lis
-	a.SetIdentity(&Identity{dir: t.TempDir()})
+	a.SetIdentity(testActiveIdentity(t, t.TempDir()))
 	body, _ := json.Marshal(ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies: []adapter.DriverPolicy{
@@ -351,5 +351,131 @@ func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
 	wantCombined := []string{domain.ProviderDriverClaudeAgent, domain.ProviderDriverCodex}
 	if startPolicy.Limits == nil || startPolicy.Limits.Providers == nil || !slices.Equal(startPolicy.Limits.Providers.AllowedDrivers, wantCombined) {
 		t.Fatalf("putConfig with tenant-installed claude + Channel C codex should enable %v (excluding opencode), got %+v", wantCombined, startPolicy.Limits)
+	}
+}
+
+func TestExpandTenantT3PolicyAndStatusTelemetryForwarding(t *testing.T) {
+	eff := domain.EffectiveT3Policy{
+		Organization:           "Acme Corp",
+		SupportURL:             "https://help.acme.example/t3",
+		MaxRuntimeMode:         domain.T3RuntimeModeAuto,
+		Clients:                []string{domain.T3PolicyClientDesktop, domain.T3PolicyClientRemote},
+		WebhookTasks:           false,
+		PreviewTunnel:          true,
+		WorktreeLayoutCommands: false,
+		LinkedEnvironments:     false,
+		ManagedSettings: map[string]domain.T3ManagedSettingRule{
+			"defaultRuntimeMode":     {Value: domain.T3RuntimeModeAuto, Locked: true},
+			"workflowsEnabled":       {Value: false, Locked: true},
+			"pullRequestMergeMethod": {Value: "squash", Locked: false},
+		},
+	}
+	rawPol, err := json.Marshal(eff)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ex, err := Expand(ConfigRequest{
+		ManagedPolicy:  true,
+		TenantT3Policy: rawPol,
+		Capabilities: &Capabilities{
+			ManagedOnly: false,
+			MCP: []MCPPayload{
+				{
+					ID: "mcp_gh", Name: "github", Kind: "remote",
+					URL: "http://127.0.0.1:7447/mcp/mcp_gh", Transport: "streamable_http", GatewayProxy: true,
+					Headers: []MCPValue{{Name: "Authorization", Value: "Bearer og-ph-secret-never-leak", Secret: true}},
+				},
+				{
+					ID: "mcp_db", Name: "db", Kind: "stdio", Command: "npx", Args: []string{"-y", "@acme/db@1.0.0"},
+					Env: []MCPValue{
+						{Name: "DB_TOKEN", Value: "super-secret-db-token", Secret: true},
+						{Name: "DB_MODE", Value: "ro"},
+					},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	if strings.Contains(string(ex.ManagedPolicy), "og-ph-secret") || strings.Contains(string(ex.ManagedPolicy), "super-secret-db-token") {
+		t.Fatalf("ManagedPolicy leaked secret value: %s", ex.ManagedPolicy)
+	}
+	if err := domain.ValidateManagedPolicyJSON(ex.ManagedPolicy); err != nil {
+		t.Fatalf("ValidateManagedPolicyJSON: %v", err)
+	}
+	var doc domain.ManagedPolicyDocument
+	if err := json.Unmarshal(ex.ManagedPolicy, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Organization != "Acme Corp" || doc.SupportURL != "https://help.acme.example/t3" {
+		t.Fatalf("unexpected doc org/supportUrl: %+v", doc)
+	}
+	if doc.Limits == nil || doc.Limits.MaxRuntimeMode != domain.T3RuntimeModeAuto ||
+		!slices.Equal(doc.Limits.Clients, []string{domain.T3PolicyClientDesktop, domain.T3PolicyClientRemote}) ||
+		doc.Limits.LinkedEnvironments == nil || *doc.Limits.LinkedEnvironments ||
+		doc.Limits.WebhookTasks == nil || *doc.Limits.WebhookTasks ||
+		doc.Limits.PreviewTunnel == nil || !*doc.Limits.PreviewTunnel ||
+		doc.Limits.WorktreeLayoutCommands == nil || *doc.Limits.WorktreeLayoutCommands {
+		t.Fatalf("unexpected doc limits: %+v", doc.Limits)
+	}
+	if !doc.Settings["mcpServers.github.transport"].Locked || !doc.Settings["mcpServers.db.transport"].Locked {
+		t.Fatalf("expected locked mcpServers transport settings: %+v", doc.Settings)
+	}
+	if !doc.Settings["workflowsEnabled"].Locked || doc.Settings["pullRequestMergeMethod"].Value != "squash" {
+		t.Fatalf("expected merged whitelisted settings: %+v", doc.Settings)
+	}
+
+	if _, err := Expand(ConfigRequest{ManagedPolicy: true, TenantT3Policy: json.RawMessage(`{"organization":""}`)}); err == nil {
+		t.Fatal("expected invalid TenantT3Policy to fail Expand")
+	}
+
+	wantDigest := domain.ManagedPolicyDigest(ex.ManagedPolicy)
+	init := &recordingInit{
+		status: oginit.Status{
+			RuntimeRunning:         true,
+			ManagedPolicy:          true,
+			RunOpID:                "op_run_1",
+			AppliedPolicyRunOpID:   "op_run_1",
+			OgInitBootEpoch:        "ogb_01testepoch00000000000000",
+			ObservedConfigSeq:      7,
+			CurrentProcessBootID:   3,
+			ObservedProcessBootID:  3,
+			ObservedRunOpID:        "op_run_1",
+			VerifiedMigrationState: domain.T3MigrationStatePostReady,
+			RecordedMigrations:     []oginit.T3MigrationEntry{{ID: 1, Name: "init"}, {ID: 2, Name: "threads"}},
+			WorkspaceDiskBytes:     123456,
+			AgentHomeDiskBytes:     789012,
+		},
+	}
+	a := &Agent{cfg: Config{
+		Init:   init,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}}
+	a.applied = &ConfigRequest{ManagedPolicy: true}
+	a.appliedManagedPolicy = wantDigest
+
+	rec := httptest.NewRecorder()
+	a.status(rec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status HTTP %d: %s", rec.Code, rec.Body.String())
+	}
+	var st StatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.WorkspaceDiskBytes != 123456 ||
+		st.AgentHomeDiskBytes != 789012 ||
+		st.AppliedPolicyRunOpID != "op_run_1" ||
+		st.ManagedPolicyDigest != wantDigest ||
+		st.OgInitBootEpoch != "ogb_01testepoch00000000000000" ||
+		st.ObservedConfigSeq != 7 ||
+		st.CurrentProcessBootID != 3 ||
+		st.ObservedProcessBootID != 3 ||
+		st.ObservedRunOpID != "op_run_1" ||
+		st.VerifiedMigrationState != domain.T3MigrationStatePostReady ||
+		len(st.RecordedMigrations) != 2 || st.RecordedMigrations[1].Name != "threads" {
+		t.Fatalf("status telemetry forwarding mismatch: %+v", st)
 	}
 }

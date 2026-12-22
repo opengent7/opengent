@@ -43,7 +43,7 @@ func (q *Queries) CountTenants(ctx context.Context, arg CountTenantsParams) (int
 const createTenant = `-- name: CreateTenant :one
 INSERT INTO tenants (id, name, slug, plan_id, default_locale, default_timezone)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy
 `
 
 type CreateTenantParams struct {
@@ -88,6 +88,7 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
@@ -155,7 +156,7 @@ func (q *Queries) GetPlan(ctx context.Context, id string) (Plan, error) {
 }
 
 const getTenant = `-- name: GetTenant :one
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy FROM tenants WHERE id = $1
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy FROM tenants WHERE id = $1
 `
 
 func (q *Queries) GetTenant(ctx context.Context, id string) (Tenant, error) {
@@ -184,6 +185,7 @@ func (q *Queries) GetTenant(ctx context.Context, id string) (Tenant, error) {
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
@@ -200,7 +202,7 @@ func (q *Queries) GetTenantAgentPackagePolicy(ctx context.Context, id string) ([
 }
 
 const getTenantBySlug = `-- name: GetTenantBySlug :one
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy FROM tenants WHERE slug = $1
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy FROM tenants WHERE slug = $1
 `
 
 func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, error) {
@@ -229,6 +231,7 @@ func (q *Queries) GetTenantBySlug(ctx context.Context, slug string) (Tenant, err
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
@@ -242,6 +245,17 @@ func (q *Queries) GetTenantSecurityPolicy(ctx context.Context, id string) ([]byt
 	var security_policy []byte
 	err := row.Scan(&security_policy)
 	return security_policy, err
+}
+
+const getTenantT3Policy = `-- name: GetTenantT3Policy :one
+SELECT t3_policy FROM tenants WHERE id = $1
+`
+
+func (q *Queries) GetTenantT3Policy(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getTenantT3Policy, id)
+	var t3_policy []byte
+	err := row.Scan(&t3_policy)
+	return t3_policy, err
 }
 
 const listPlans = `-- name: ListPlans :many
@@ -314,7 +328,7 @@ func (q *Queries) ListTenantAdminContacts(ctx context.Context, tenantID string) 
 }
 
 const listTenants = `-- name: ListTenants :many
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy FROM tenants
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy FROM tenants
 WHERE NOT system
   AND ($1::text IS NULL OR name ILIKE '%' || $1 || '%' ESCAPE '\'
        OR slug ILIKE '%' || $1 || '%' ESCAPE '\')
@@ -377,6 +391,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 			&i.ImagePolicy,
 			&i.ModelProviderAutoTest,
 			&i.AgentPackagePolicy,
+			&i.T3Policy,
 		); err != nil {
 			return nil, err
 		}
@@ -389,7 +404,7 @@ func (q *Queries) ListTenants(ctx context.Context, arg ListTenantsParams) ([]Ten
 }
 
 const listTenantsToPurge = `-- name: ListTenantsToPurge :many
-SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy FROM tenants WHERE status = 'deleting' AND delete_after <= $1 ORDER BY delete_after LIMIT 20
+SELECT id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy FROM tenants WHERE status = 'deleting' AND delete_after <= $1 ORDER BY delete_after LIMIT 20
 `
 
 func (q *Queries) ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz) ([]Tenant, error) {
@@ -424,6 +439,7 @@ func (q *Queries) ListTenantsToPurge(ctx context.Context, now pgtype.Timestamptz
 			&i.ImagePolicy,
 			&i.ModelProviderAutoTest,
 			&i.AgentPackagePolicy,
+			&i.T3Policy,
 		); err != nil {
 			return nil, err
 		}
@@ -457,10 +473,21 @@ func (q *Queries) LockTenantSettings(ctx context.Context, id string) error {
 	return err
 }
 
+const lockTenantT3Policy = `-- name: LockTenantT3Policy :one
+SELECT t3_policy FROM tenants WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockTenantT3Policy(ctx context.Context, id string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, lockTenantT3Policy, id)
+	var t3_policy []byte
+	err := row.Scan(&t3_policy)
+	return t3_policy, err
+}
+
 const markTenantDeleting = `-- name: MarkTenantDeleting :one
 UPDATE tenants SET status = 'deleting', status_before_delete = status, delete_after = $1, updated_at = now()
 WHERE id = $2 AND status IN ('active', 'suspended')
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy
 `
 
 type MarkTenantDeletingParams struct {
@@ -494,6 +521,7 @@ func (q *Queries) MarkTenantDeleting(ctx context.Context, arg MarkTenantDeleting
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
@@ -501,7 +529,7 @@ func (q *Queries) MarkTenantDeleting(ctx context.Context, arg MarkTenantDeleting
 const restoreDeletingTenant = `-- name: RestoreDeletingTenant :one
 UPDATE tenants SET status = coalesce(status_before_delete, 'suspended'), status_before_delete = NULL, delete_after = NULL, updated_at = now()
 WHERE id = $1 AND status = 'deleting' AND delete_after > $2
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy
 `
 
 type RestoreDeletingTenantParams struct {
@@ -535,6 +563,7 @@ func (q *Queries) RestoreDeletingTenant(ctx context.Context, arg RestoreDeleting
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
@@ -609,6 +638,22 @@ func (q *Queries) SetTenantSecurityPolicy(ctx context.Context, arg SetTenantSecu
 	return err
 }
 
+const setTenantT3Policy = `-- name: SetTenantT3Policy :one
+UPDATE tenants SET t3_policy = $2, updated_at = now() WHERE id = $1 RETURNING t3_policy
+`
+
+type SetTenantT3PolicyParams struct {
+	ID       string
+	T3Policy []byte
+}
+
+func (q *Queries) SetTenantT3Policy(ctx context.Context, arg SetTenantT3PolicyParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, setTenantT3Policy, arg.ID, arg.T3Policy)
+	var t3_policy []byte
+	err := row.Scan(&t3_policy)
+	return t3_policy, err
+}
+
 const updateTenant = `-- name: UpdateTenant :one
 UPDATE tenants
 SET name = coalesce($1, name),
@@ -616,7 +661,7 @@ SET name = coalesce($1, name),
     default_timezone = coalesce($3, default_timezone),
     updated_at = now()
 WHERE id = $4
-RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy
+RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy
 `
 
 type UpdateTenantParams struct {
@@ -657,12 +702,13 @@ func (q *Queries) UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Ten
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
 
 const updateTenantPlan = `-- name: UpdateTenantPlan :one
-UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy
+UPDATE tenants SET plan_id = $2, quota_overrides = $3, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy
 `
 
 type UpdateTenantPlanParams struct {
@@ -697,12 +743,13 @@ func (q *Queries) UpdateTenantPlan(ctx context.Context, arg UpdateTenantPlanPara
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }
 
 const updateTenantStatus = `-- name: UpdateTenantStatus :one
-UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy
+UPDATE tenants SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, name, slug, status, plan_id, quota_overrides, branding, default_locale, default_timezone, security_policy, settings, delete_after, created_at, updated_at, member_quota_defaults, status_before_delete, maintenance_window, system, default_custom_image_id, image_policy, model_provider_auto_test, agent_package_policy, t3_policy
 `
 
 type UpdateTenantStatusParams struct {
@@ -736,6 +783,7 @@ func (q *Queries) UpdateTenantStatus(ctx context.Context, arg UpdateTenantStatus
 		&i.ImagePolicy,
 		&i.ModelProviderAutoTest,
 		&i.AgentPackagePolicy,
+		&i.T3Policy,
 	)
 	return i, err
 }

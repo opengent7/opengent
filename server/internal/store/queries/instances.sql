@@ -245,35 +245,45 @@ WHERE me.tenant_id = sqlc.arg('tenant_id') AND me.id = sqlc.arg('instance_id');
 
 -- name: RecordInstanceActualState :execrows
 -- 节点只能更新放置在自身上的实例，防止跨节点改写。
+-- 统一异常恢复谓词 needs_recovery(s, d) := (s = 'stopped' OR (s = 'running' AND d = 'identity_missing'))。
 UPDATE agent_instances
 SET actual_state = sqlc.arg('actual_state'),
     actual_detail = sqlc.arg('actual_detail'),
     actual_state_changed_at = CASE
-        WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state') THEN sqlc.arg('observed_at')
+        WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state')
+          OR ((actual_detail = 'identity_missing') IS DISTINCT FROM (sqlc.arg('actual_detail') = 'identity_missing'))
+        THEN sqlc.arg('observed_at')
         ELSE actual_state_changed_at
     END,
     node_recovery_attempts = CASE
         WHEN actual_state = 'running'
+         AND actual_detail <> 'identity_missing'
          AND sqlc.arg('actual_state') = 'running'
+         AND sqlc.arg('actual_detail') <> 'identity_missing'
          AND node_recovery_attempts > 0
          AND actual_state_changed_at <= sqlc.arg('stable_before')
         THEN 0
         ELSE node_recovery_attempts
     END,
     node_recovery_not_before = CASE
-        WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state')
-         AND sqlc.arg('actual_state') = 'stopped'
+        WHEN NOT (actual_state = 'stopped' OR (actual_state = 'running' AND actual_detail = 'identity_missing'))
+         AND (sqlc.arg('actual_state') = 'stopped' OR (sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') = 'identity_missing'))
         THEN sqlc.arg('observed_at') + make_interval(secs => LEAST(
             sqlc.arg('recovery_max_seconds')::double precision,
             sqlc.arg('recovery_base_seconds')::double precision *
                 power(2::double precision, LEAST(node_recovery_attempts, 30))
         ))
+        WHEN (sqlc.arg('actual_state') = 'stopped' OR (sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') = 'identity_missing'))
+        THEN COALESCE(
+            node_recovery_not_before,
+            sqlc.arg('observed_at') + make_interval(secs => LEAST(
+                sqlc.arg('recovery_max_seconds')::double precision,
+                sqlc.arg('recovery_base_seconds')::double precision *
+                    power(2::double precision, LEAST(node_recovery_attempts, 30))
+            ))
+        )
+        WHEN sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') <> 'identity_missing' THEN NULL
         WHEN actual_state IS DISTINCT FROM sqlc.arg('actual_state') THEN NULL
-        WHEN actual_state = 'running'
-         AND sqlc.arg('actual_state') = 'running'
-         AND node_recovery_attempts > 0
-         AND actual_state_changed_at <= sqlc.arg('stable_before')
-        THEN NULL
         ELSE node_recovery_not_before
     END,
     updated_at = sqlc.arg('observed_at')
@@ -283,8 +293,13 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND (
       actual_state IS DISTINCT FROM sqlc.arg('actual_state')
       OR actual_detail IS DISTINCT FROM sqlc.arg('actual_detail')
+      OR ((sqlc.arg('actual_state') = 'stopped'
+           OR (sqlc.arg('actual_state') = 'running' AND sqlc.arg('actual_detail') = 'identity_missing'))
+          AND node_recovery_not_before IS NULL)
       OR (actual_state = 'running'
+          AND actual_detail <> 'identity_missing'
           AND sqlc.arg('actual_state') = 'running'
+          AND sqlc.arg('actual_detail') <> 'identity_missing'
           AND node_recovery_attempts > 0
           AND actual_state_changed_at <= sqlc.arg('stable_before'))
   );
@@ -387,7 +402,8 @@ SET phase = sqlc.arg('phase'), status = 'running', worker_version = 2,
     max_dispatched_attempt = GREATEST(attempts, max_dispatched_attempt) + 1,
     ensure_dispatched = ensure_dispatched OR sqlc.arg('phase')::text IN ('await_ensure', 'await_snapshot_ensure'),
     phase_attempts = phase_attempts + 1,
-    node_result = '', node_error = '', waiting_reason = '', waiting_message = '', waiting_since = NULL,
+    node_result = '', node_error = '', node_storage_absent_verified = false,
+    waiting_reason = '', waiting_message = '', waiting_since = NULL,
     phase_started_at = now(), started_at = coalesce(started_at, now()), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
   AND status IN ('pending', 'running')
@@ -483,6 +499,22 @@ WHERE o.id = sqlc.arg('id')
   AND o.status = 'running' AND starts_with(o.phase, 'await_')
   AND o.node_result = ''
   AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id');
+
+-- name: RecordOperationNodeResultWithProof :one
+-- scope: identity 节点或 Operator 凭隧道身份写回操作结果及存储缺席证明，并返回实例与目标关联信息以供单事务租约核验。
+UPDATE operations o
+SET node_result = sqlc.arg('node_result'),
+    node_error = sqlc.arg('node_error'),
+    node_storage_absent_verified = sqlc.arg('storage_absent_verified'),
+    updated_at = now()
+FROM agent_instances i
+WHERE o.id = sqlc.arg('id')
+  AND o.attempts = sqlc.arg('attempts')
+  AND o.status = 'running' AND starts_with(o.phase, 'await_')
+  AND o.node_result = ''
+  AND i.id = o.instance_id AND i.tenant_id = o.tenant_id AND i.node_id = sqlc.arg('node_id')
+RETURNING o.id, o.tenant_id, o.instance_id, o.type, o.attempts, o.node_storage_absent_verified,
+          i.data_class, i.data_generation, i.target_id;
 
 -- name: RecordOperationProviderResult :execrows
 -- scope: platform 控制面在沙箱平台调用返回后按操作 ID 与命令序号写回结果。
@@ -626,7 +658,10 @@ RETURNING *;
 -- name: SetInstanceRecoveryRuntime :one
 -- 显式选定的恢复版本优先于此前排队的升级，避免 Ensure 把恢复镜像换回旧版本。
 UPDATE agent_instances SET runtime_version_id = sqlc.arg('runtime_version_id'),
-    image = sqlc.arg('image'), pending_runtime_version_id = NULL, updated_at = now()
+    image = sqlc.arg('image'), pending_runtime_version_id = NULL,
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    last_runtime_rollout_id = '',
+    updated_at = now()
 WHERE agent_instances.tenant_id = sqlc.arg('tenant_id') AND agent_instances.id = sqlc.arg('id')
   AND EXISTS (SELECT 1 FROM instance_recoveries r
               WHERE r.tenant_id = agent_instances.tenant_id AND r.instance_id = agent_instances.id
@@ -634,7 +669,10 @@ WHERE agent_instances.tenant_id = sqlc.arg('tenant_id') AND agent_instances.id =
 RETURNING agent_instances.*;
 
 -- name: SetPendingRuntime :one
-UPDATE agent_instances SET pending_runtime_version_id = sqlc.narg('runtime_version_id'), updated_at = now()
+UPDATE agent_instances SET pending_runtime_version_id = sqlc.narg('runtime_version_id'),
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    last_runtime_rollout_id = '',
+    updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
 
@@ -667,6 +705,19 @@ SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image
     custom_image_id = sqlc.narg('custom_image_id'), custom_image_build_id = sqlc.narg('custom_image_build_id'),
     pending_runtime_version_id = NULL, pending_image = NULL,
     image_warning = CASE WHEN sqlc.narg('custom_image_id')::text IS NULL THEN image_warning END,
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    last_runtime_rollout_id = '',
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ApplyRolloutInstanceRuntimeImage :one
+-- 灰度待生效版本在启动前兑现时保留 last_runtime_rollout_id 与 runtime_version_mutation_seq，供 RefreshRuntimeRolloutProgress 归因。
+UPDATE agent_instances
+SET runtime_version_id = sqlc.arg('runtime_version_id'), image = sqlc.arg('image'),
+    custom_image_id = sqlc.narg('custom_image_id'), custom_image_build_id = sqlc.narg('custom_image_build_id'),
+    pending_runtime_version_id = NULL, pending_image = NULL,
+    image_warning = CASE WHEN sqlc.narg('custom_image_id')::text IS NULL THEN image_warning END,
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -681,6 +732,8 @@ RETURNING *;
 -- name: SetPendingImage :one
 UPDATE agent_instances SET pending_image = sqlc.narg('pending_image'),
     image_warning = CASE WHEN sqlc.narg('pending_image')::jsonb ->> 'custom_image_id' IS NULL THEN image_warning END,
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    last_runtime_rollout_id = '',
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
 RETURNING *;
@@ -802,3 +855,90 @@ WHERE tenant_id = sqlc.arg('tenant_id')
   AND instance_id = sqlc.arg('instance_id')
   AND type = 'purge'
   AND status = 'failed';
+
+-- name: GetActivePurgeOperation :one
+SELECT * FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = sqlc.arg('instance_id')
+  AND type = 'purge'
+  AND status IN ('pending', 'running')
+ORDER BY created_at DESC, id DESC
+LIMIT 1;
+
+-- name: SetInstanceManagedPolicyState :one
+UPDATE agent_instances
+SET desired_managed_policy_digest = sqlc.arg('desired_digest'),
+    applied_managed_policy_digest = sqlc.arg('applied_digest'),
+    policy_restart_required_at = CASE
+        WHEN sqlc.arg('clear_restart_required')::boolean THEN NULL
+        WHEN sqlc.arg('mark_restart_required')::boolean THEN coalesce(policy_restart_required_at, now())
+        ELSE policy_restart_required_at
+    END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: MarkInstancePolicyRestartRequired :one
+UPDATE agent_instances
+SET desired_managed_policy_digest = CASE
+        WHEN sqlc.arg('desired_digest')::text <> '' THEN sqlc.arg('desired_digest')::text
+        ELSE desired_managed_policy_digest
+    END,
+    policy_restart_required_at = coalesce(policy_restart_required_at, now()),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: ClearInstancePolicyRestartRequired :exec
+UPDATE agent_instances
+SET policy_restart_required_at = NULL,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: AllocateInstanceT3MigrationConfigSeq :one
+UPDATE agent_instances
+SET t3_migration_config_seq = t3_migration_config_seq + 1,
+    t3_migration_boot_epoch = '',
+    t3_migration_max_seen_boot_id = 0,
+    t3_migration_unverified_runtime_id = sqlc.arg('unverified_runtime_id'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: BindInstanceT3MigrationConfigHandshake :execrows
+UPDATE agent_instances
+SET t3_migration_boot_epoch = sqlc.arg('boot_epoch'),
+    t3_migration_max_seen_boot_id = sqlc.arg('current_boot_id'),
+    t3_migration_observed_run_op_id = sqlc.arg('observed_run_op_id'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND t3_migration_config_seq = sqlc.arg('expected_config_seq');
+
+-- name: AdvanceInstanceT3MigrationMaxSeenBootID :execrows
+UPDATE agent_instances
+SET t3_migration_max_seen_boot_id = sqlc.arg('max_seen_boot_id'),
+    t3_migration_unverified_runtime_id = CASE
+        WHEN sqlc.arg('unverified_runtime_id')::text <> '' THEN sqlc.arg('unverified_runtime_id')::text
+        ELSE t3_migration_unverified_runtime_id
+    END,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND t3_migration_config_seq = sqlc.arg('expected_config_seq')
+  AND t3_migration_boot_epoch = sqlc.arg('expected_boot_epoch')
+  AND t3_migration_max_seen_boot_id < sqlc.arg('max_seen_boot_id');
+
+-- name: CommitInstanceT3RecordedMigrations :execrows
+UPDATE agent_instances
+SET t3_recorded_migrations = sqlc.arg('recorded_migrations'),
+    t3_migration_unverified_runtime_id = '',
+    t3_migration_max_seen_boot_id = GREATEST(t3_migration_max_seen_boot_id, sqlc.arg('observed_boot_id')),
+    t3_migration_observed_run_op_id = sqlc.arg('observed_run_op_id'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND data_generation = sqlc.arg('expected_data_generation')
+  AND t3_migration_config_seq = sqlc.arg('expected_config_seq')
+  AND t3_migration_boot_epoch = sqlc.arg('expected_boot_epoch')
+  AND sqlc.arg('observed_boot_id') >= t3_migration_max_seen_boot_id;

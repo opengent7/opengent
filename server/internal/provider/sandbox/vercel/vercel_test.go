@@ -219,7 +219,7 @@ func TestStopAndStartIsAColdStartWithTokenRedelivery(t *testing.T) {
 	assert.NotEqual(t, first.ID, second.ID, "resuming starts a new session")
 	assert.True(t, second.Mounted)
 	assert.True(t, second.InitRunning, "og-init is started again after the cold start")
-	assert.Equal(t, "ogi_2", second.InitEnv[sandbox.TokenEnv])
+	assert.Empty(t, second.InitEnv[sandbox.TokenEnv], "Router strips OPENGENT_TUNNEL_TOKEN before Ensure and delivers via TokenDeliverer")
 	assert.Equal(t, []string{"ogi_2"}, second.Tokens)
 	assert.Equal(t, 1, x.f.Resumes())
 	assert.Equal(t, "kept", x.f.Get("og-01ABC").Files["/home/agent/notes"])
@@ -859,4 +859,42 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 	require.ErrorIs(t, err, ErrSandboxMissing)
 	require.ErrorIs(t, err, provider.ErrStopNotDispatched)
 	require.NoError(t, d.Stop(context.Background(), tgt, provider.StopRequest{AttemptID: "op_missing_ok.1", Instance: inst, AllowAbsent: true}))
+}
+
+func TestVercelEphemeralDescriptorAndFailClosedTmpfs(t *testing.T) {
+	x := setup(t)
+	ctx := context.Background()
+	assert.Equal(t, "vercel", x.d.Descriptor().Driver)
+	assert.True(t, x.d.Descriptor().SupportsEphemeral)
+	for _, dir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
+		assert.Contains(t, prepareScript, dir)
+	}
+	assert.Contains(t, prepareScript, "size=16m")
+	assert.Contains(t, tokenScript, "[ ! -L")
+	assert.Contains(t, tokenScript, "/proc/mounts")
+
+	req := x.req("ins_eph1", "ogi_e1")
+	req.Instance.DataClass = "ephemeral"
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	sb := x.f.Get("og-eph1")
+	require.NotNil(t, sb)
+	assert.Equal(t, false, sb.CreateBody["persistent"])
+	assert.NotContains(t, sb.CreateBody, "snapshotExpiration")
+	assert.NotContains(t, sb.CreateBody, "keepLastSnapshots")
+	for _, call := range x.f.Calls() {
+		assert.NotContains(t, call, "PATCH /v2/sandboxes/og-eph1", "ephemeral Ensure must skip keepRetention")
+	}
+
+	beforeCalls := len(x.f.Calls())
+	require.NoError(t, x.d.Renew(ctx, x.target, req.Instance))
+	assert.Equal(t, beforeCalls, len(x.f.Calls()))
+
+	absent, err := x.d.VerifyEphemeralAbsent(ctx, x.target, req.Instance, "og-eph1")
+	require.NoError(t, err)
+	assert.False(t, absent)
+
+	require.NoError(t, x.d.Delete(ctx, x.target, provider.DeleteRequest{Instance: req.Instance}))
+	absent, err = x.d.VerifyEphemeralAbsent(ctx, x.target, req.Instance, "og-eph1")
+	require.NoError(t, err)
+	assert.True(t, absent)
 }

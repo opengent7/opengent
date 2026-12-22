@@ -32,6 +32,7 @@ import (
 
 type Options struct {
 	DataDir            string
+	RunDir             string
 	UnitDir            string
 	UIDBase            int
 	MaxInstances       int
@@ -110,6 +111,9 @@ type Provider struct {
 func New(o Options) (*Provider, error) {
 	if o.DataDir == "" {
 		o.DataDir = "/var/lib/opengent"
+	}
+	if o.RunDir == "" {
+		o.RunDir = "/run/opengent-node"
 	}
 	if o.UnitDir == "" {
 		o.UnitDir = "/etc/systemd/system"
@@ -201,6 +205,72 @@ func (p *Provider) identity(r record) Identity {
 }
 
 func (p *Provider) instanceDir(id string) string { return filepath.Join(p.o.DataDir, "instances", id) }
+
+func (p *Provider) bootstrapEnvDir(id string) string {
+	return filepath.Join(p.o.RunDir, "instances", id)
+}
+
+func (p *Provider) bootstrapEnvPath(id string) string {
+	return filepath.Join(p.bootstrapEnvDir(id), "bootstrap.env")
+}
+
+func (p *Provider) writeBootstrapEnv(id, token string) error {
+	if token == "" {
+		return p.WipeBootstrapEnv(id)
+	}
+	content, err := RenderBootstrapEnv(token)
+	if err != nil {
+		return err
+	}
+	dir := p.bootstrapEnvDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create bootstrap env dir %s: %w", dir, err)
+	}
+	dst := p.bootstrapEnvPath(id)
+	tmp, err := os.CreateTemp(dir, ".bootstrap-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp bootstrap env: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, dst); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func (p *Provider) WipeBootstrapEnv(id string) error {
+	dst := p.bootstrapEnvPath(id)
+	if info, err := os.Lstat(dst); err == nil && info.Mode().IsRegular() {
+		if f, oerr := os.OpenFile(dst, os.O_WRONLY, 0o600); oerr == nil { //nolint:gosec // controlled runtime bootstrap path
+			if info.Size() > 0 {
+				_, _ = f.WriteAt(make([]byte, min(info.Size(), 64<<10)), 0)
+			}
+			_ = f.Close()
+		}
+	}
+	if err := os.Remove(dst); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(p.bootstrapEnvDir(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return nil
+}
 
 func (p *Provider) saveLocked() error {
 	b, err := json.MarshalIndent(p.recs, "", "  ")
@@ -329,12 +399,19 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 			return fmt.Errorf("start egress entries: %w", err)
 		}
 	}
+	token := strings.TrimSpace(spec.BootstrapToken)
+	if token == "" && spec.Env != nil {
+		token = strings.TrimSpace(spec.Env[envTunnelToken])
+	}
 	envText, err := RenderEnv(spec.Env, id)
 	if err != nil {
 		return err
 	}
 	envFile := filepath.Join(dir, "env")
 	if err := os.WriteFile(envFile, []byte(envText), 0o600); err != nil {
+		return err
+	}
+	if err := p.writeBootstrapEnv(spec.InstanceID, token); err != nil {
 		return err
 	}
 	packages, err := p.agentPackageBinds(rootfs, spec.AgentPackages, spec.AgentPackagesStrict)
@@ -349,7 +426,8 @@ func (p *Provider) Ensure(ctx context.Context, spec docker.Spec) error {
 		AgentPackages: packages,
 		InstanceID:    spec.InstanceID, Rootfs: rootfs, Home: home, Workspace: ws,
 		Passwd: filepath.Join(dir, "passwd"), Group: filepath.Join(dir, "group"), EnvFile: envFile,
-		Resolv: filepath.Join(dir, "resolv.conf"), Hosts: filepath.Join(dir, "hosts"), NetNS: p.o.NetNS.Path(ns),
+		BootstrapEnvFile: p.bootstrapEnvPath(spec.InstanceID),
+		Resolv:           filepath.Join(dir, "resolv.conf"), Hosts: filepath.Join(dir, "hosts"), NetNS: p.o.NetNS.Path(ns),
 		CPUMillis: spec.CPUMillis, MemoryBytes: spec.MemoryBytes, TasksMax: p.o.TasksMax,
 		StopGraceSec: int(p.o.StopGrace / time.Second), Identity: id,
 	})
@@ -396,32 +474,45 @@ func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
 }
 
 func (p *Provider) Stop(ctx context.Context, instanceID string, _ time.Duration) error {
-	if _, ok := p.lookup(instanceID); !ok {
-		return nil
-	}
 	name := UnitName(instanceID)
-	if _, err := os.Stat(filepath.Join(p.o.UnitDir, name)); errors.Is(err, fs.ErrNotExist) {
-		return nil
+	unitPath := filepath.Join(p.o.UnitDir, name)
+	if _, err := os.Stat(unitPath); err == nil {
+		if _, err := p.o.Run(ctx, "systemctl", "stop", name); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	_, err := p.o.Run(ctx, "systemctl", "stop", name)
-	return err
+	return p.WipeBootstrapEnv(instanceID)
 }
 
 func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume bool) error {
-	if _, ok := p.lookup(instanceID); !ok {
-		return nil
-	}
+	_, tracked := p.lookup(instanceID)
 	name := UnitName(instanceID)
-	if err := p.Stop(ctx, instanceID, 0); err != nil {
-		return fmt.Errorf("stop instance %s before deletion: %w", instanceID, err)
+	unitPath := filepath.Join(p.o.UnitDir, name)
+	_, unitErr := os.Lstat(unitPath)
+	unitExists := unitErr == nil
+	if unitErr != nil && !errors.Is(unitErr, fs.ErrNotExist) {
+		return unitErr
 	}
-	if err := os.Remove(filepath.Join(p.o.UnitDir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if unitExists || tracked {
+		if err := p.Stop(ctx, instanceID, 0); err != nil {
+			return fmt.Errorf("stop instance %s before deletion: %w", instanceID, err)
+		}
+	} else {
+		if err := p.WipeBootstrapEnv(instanceID); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(unitPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if _, err := p.o.Run(ctx, "systemctl", "daemon-reload"); err != nil {
-		return err
+	if unitExists || tracked {
+		if _, err := p.o.Run(ctx, "systemctl", "daemon-reload"); err != nil {
+			return err
+		}
+		_, _ = p.o.Run(ctx, "systemctl", "reset-failed", name)
 	}
-	_, _ = p.o.Run(ctx, "systemctl", "reset-failed", name)
 	if p.o.Egress != nil {
 		p.o.Egress.Stop(instanceID)
 	}
@@ -434,15 +525,69 @@ func (p *Provider) Delete(ctx context.Context, instanceID string, keepVolume boo
 	if err := os.RemoveAll(p.instanceDir(instanceID)); err != nil {
 		return err
 	}
-	if p.o.CreateUsers {
+	if err := p.WipeBootstrapEnv(instanceID); err != nil {
+		return err
+	}
+	if p.o.CreateUsers && tracked {
 		n := shortName(instanceID)
 		_, _ = p.o.Run(ctx, "userdel", n)
 		_, _ = p.o.Run(ctx, "userdel", n+"-rt")
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.recs, instanceID)
-	return p.saveLocked()
+	if tracked {
+		p.mu.Lock()
+		delete(p.recs, instanceID)
+		saveErr := p.saveLocked()
+		p.mu.Unlock()
+		if saveErr != nil {
+			return saveErr
+		}
+	}
+	absent, err := p.VerifyStorageAbsent(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	if !absent {
+		return fmt.Errorf("instance %s unit or directory still present after deletion", instanceID)
+	}
+	return nil
+}
+
+func isInactiveUnitState(active string) bool {
+	switch strings.TrimSpace(active) {
+	case "", "inactive", "dead", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *Provider) VerifyStorageAbsent(ctx context.Context, instanceID string) (bool, error) {
+	unitPath := filepath.Join(p.o.UnitDir, UnitName(instanceID))
+	if _, err := os.Lstat(unitPath); err == nil {
+		return false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("stat unit %s: %w", unitPath, err)
+	}
+	dir := p.instanceDir(instanceID)
+	if _, err := os.Lstat(dir); err == nil {
+		return false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("stat instance dir %s: %w", dir, err)
+	}
+	bs := p.bootstrapEnvPath(instanceID)
+	if _, err := os.Lstat(bs); err == nil {
+		return false, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("stat bootstrap env %s: %w", bs, err)
+	}
+	active, err := p.unitState(ctx, UnitName(instanceID))
+	if err != nil {
+		return false, fmt.Errorf("verify unit %s inactive: %w", UnitName(instanceID), err)
+	}
+	if !isInactiveUnitState(active) {
+		return false, nil
+	}
+	return true, nil
 }
 
 func statusOf(id, active string) docker.Status {
@@ -499,6 +644,9 @@ func (p *Provider) Dial(ctx context.Context, instanceID string, port uint32) (ne
 		conn, err = d.DialContext(ctx, "tcp", "127.0.0.1:"+strconv.FormatUint(uint64(port), 10))
 		return err
 	})
+	if err == nil {
+		_ = p.WipeBootstrapEnv(instanceID)
+	}
 	return conn, err
 }
 
