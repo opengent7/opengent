@@ -975,3 +975,102 @@ func (a *AgentExec) ListCLIOverrides(ctx context.Context) ([]string, error) {
 	}
 	return keys, nil
 }
+
+type verifyInstallsPayload struct {
+	ACP     []ACPInstall `json:"acp,omitempty"`
+	CLI     []ACPInstall `json:"cli,omitempty"`
+	SyncCLI bool         `json:"sync_cli,omitempty"`
+}
+
+type verifyInstallsOutput struct {
+	Matched bool `json:"matched"`
+}
+
+func verifyInstallEntry(root string, in ACPInstall) bool {
+	dir := filepath.Join(root, in.Key)
+	cur, err := os.Readlink(filepath.Join(dir, "current"))
+	if err != nil || cur != in.Version {
+		return false
+	}
+	verDir := filepath.Join(dir, in.Version)
+	verInfo, err := os.Lstat(verDir)
+	if err != nil || !verInfo.IsDir() || verInfo.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	if !installedMatches(verDir, receiptFor(in)) {
+		return false
+	}
+	entryPath := filepath.Join(verDir, acpEntry)
+	st, err := os.Stat(entryPath)
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o111 == 0 {
+		return false
+	}
+	curEntry, err := os.Stat(filepath.Join(dir, "current", acpEntry))
+	return err == nil && curEntry.Mode().IsRegular() && curEntry.Mode().Perm()&0o111 != 0
+}
+
+func VerifyInstalls(home string, acp, cli []ACPInstall, syncCLI bool) bool {
+	acpRoot := filepath.Join(home, filepath.FromSlash(ACPRoot))
+	for _, a := range acp {
+		if !verifyInstallEntry(acpRoot, a) {
+			return false
+		}
+	}
+	cliRoot := filepath.Join(home, filepath.FromSlash(CLIRoot))
+	for _, c := range cli {
+		if !verifyInstallEntry(cliRoot, c) {
+			return false
+		}
+	}
+	if syncCLI {
+		desired := make(map[string]struct{}, len(cli))
+		for _, c := range cli {
+			desired[c.Key] = struct{}{}
+		}
+		entries, err := os.ReadDir(cliRoot)
+		if errors.Is(err, os.ErrNotExist) {
+			return len(desired) == 0
+		}
+		if err != nil {
+			return false
+		}
+		for _, e := range entries {
+			if _, ok := desired[e.Name()]; !ok {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func VerifyInstallsFromStdin(home string) error {
+	var payload verifyInstallsPayload
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&payload); err != nil {
+		return fmt.Errorf("decode verify installs: %w", err)
+	}
+	if err := ValidateACPInstalls(payload.ACP); err != nil {
+		return err
+	}
+	if err := ValidateACPInstalls(payload.CLI); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(verifyInstallsOutput{
+		Matched: VerifyInstalls(home, payload.ACP, payload.CLI, payload.SyncCLI),
+	})
+}
+
+func (a *AgentExec) VerifyInstalls(ctx context.Context, acp, cli []ACPInstall, syncCLI bool) (bool, error) {
+	b, err := json.Marshal(verifyInstallsPayload{ACP: acp, CLI: cli, SyncCLI: syncCLI})
+	if err != nil {
+		return false, err
+	}
+	out, err := a.run(ctx, b, a.Self, "verify-installs")
+	if err != nil {
+		return false, err
+	}
+	var res verifyInstallsOutput
+	if err := json.Unmarshal(lastJSON(out), &res); err != nil {
+		return false, fmt.Errorf("verify-installs output: %w", err)
+	}
+	return res.Matched, nil
+}

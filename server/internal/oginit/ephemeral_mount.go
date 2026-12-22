@@ -22,19 +22,32 @@ const (
 )
 
 type tmpfsMountState struct {
-	fsType           int64
-	flags            uint64
-	flagsValid       bool
-	sizeBytes        uint64
-	noNewPrivs       bool
-	capBnd           uint64
-	capBndKnown      bool
-	allowK8sEmptyDir bool
+	fsType              int64
+	flags               uint64
+	flagsValid          bool
+	sizeBytes           uint64
+	noNewPrivs          bool
+	capBnd              uint64
+	capBndKnown         bool
+	allowK8sEmptyDir    bool
+	mountInfoFound      bool
+	mountInfoFSType     string
+	mountInfoMountPoint string
+}
+
+type mountInfoEntry struct {
+	mountPoint string
+	fsType     string
+	flags      uint64
+	found      bool
 }
 
 func validateTmpfsMount(dir string, m tmpfsMountState) error {
 	if m.fsType != tmpfsMagic && m.fsType != ramfsMagic {
 		return fmt.Errorf("ephemeral directory %s is not mounted on tmpfs/ramfs (fs magic 0x%x)", dir, m.fsType)
+	}
+	if m.mountInfoFound && m.mountInfoFSType != "tmpfs" && m.mountInfoFSType != "ramfs" {
+		return fmt.Errorf("ephemeral directory %s deepest mountpoint %s has non-tmpfs filesystem %q", dir, m.mountInfoMountPoint, m.mountInfoFSType)
 	}
 	var missing []string
 	if !m.flagsValid || m.flags&stNoExec == 0 {
@@ -90,13 +103,25 @@ func parseProcStatusSecurity(raw string) (noNewPrivs bool, capBnd uint64, capBnd
 	return noNewPrivs, capBnd, capBndKnown
 }
 
-func parseMountInfoFlags(raw, targetDir string) (flags uint64, found bool) {
+func parseMountInfo(raw, targetDir string) mountInfoEntry {
 	cleanTarget := filepath.Clean(targetDir)
 	bestLen := -1
+	var best mountInfoEntry
 	for line := range strings.SplitSeq(raw, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 6 {
 			continue
+		}
+		sep := -1
+		for i := 6; i < len(fields); i++ {
+			if fields[i] == "-" {
+				sep = i
+				break
+			}
+		}
+		fsType := ""
+		if sep >= 6 && sep+1 < len(fields) {
+			fsType = fields[sep+1]
 		}
 		mountPoint := unescapeMountInfoField(fields[4])
 		cleanMP := filepath.Clean(mountPoint)
@@ -107,8 +132,7 @@ func parseMountInfoFlags(raw, targetDir string) (flags uint64, found bool) {
 			continue
 		}
 		bestLen = len(cleanMP)
-		found = true
-		flags = 0
+		var flags uint64
 		for opt := range strings.SplitSeq(fields[5], ",") {
 			switch opt {
 			case "noexec":
@@ -119,8 +143,19 @@ func parseMountInfoFlags(raw, targetDir string) (flags uint64, found bool) {
 				flags |= stNoDev
 			}
 		}
+		best = mountInfoEntry{
+			mountPoint: cleanMP,
+			fsType:     fsType,
+			flags:      flags,
+			found:      true,
+		}
 	}
-	return flags, found
+	return best
+}
+
+func parseMountInfoFlags(raw, targetDir string) (flags uint64, found bool) {
+	entry := parseMountInfo(raw, targetDir)
+	return entry.flags, entry.found
 }
 
 func unescapeMountInfoField(s string) string {

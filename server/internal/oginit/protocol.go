@@ -56,7 +56,7 @@ var AdminScopes = []string{"access:write"}
 
 var BreakGlassAllowedScopes = []string{"orchestration:read", "filesystem:read"}
 
-var breakGlassLabel = regexp.MustCompile(`^opengent-break-glass-bkg_[a-z0-9]{26}$`)
+var breakGlassLabel = regexp.MustCompile(`^opengent-(?:break-glass|share)-bkg_[a-z0-9]{26}$`)
 
 func ValidBreakGlassPairing(scopes []string, label string) error {
 	if !breakGlassLabel.MatchString(label) {
@@ -83,7 +83,10 @@ var MemberScopes = []string{
 	"terminal:operate", "source-control:write", "filesystem:read", "filesystem:write",
 }
 
-const SecretsDir = "/run/opengent/secrets" //nolint:gosec // 目录路径，不是凭据
+const (
+	RuntimeStateDir = "/var/lib/opengent-runtime"
+	SecretsDir      = "/run/opengent/secrets" //nolint:gosec // 目录路径，不是凭据
+)
 
 const (
 	T3EphemeralDir                = "/run/opengent/t3-ephemeral"

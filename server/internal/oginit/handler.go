@@ -15,7 +15,9 @@ import (
 	"path"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -53,23 +55,67 @@ type CrossInstanceSecretSanitizer interface {
 	SanitizeCrossInstanceSecrets(ctx context.Context) error
 }
 
+type ColdStartReservationRuntime interface {
+	AcquireQuiescentColdStart(idleTimeout time.Duration) (string, bool)
+	EnterColdStartReservation(ctx context.Context, id string, idleTimeout time.Duration) (context.Context, func(), error)
+	ReleaseColdStart(id string) bool
+	BeginUnreservedMutation() (func(), error)
+	StartFromQuiescentReservation(id string, env map[string]string, prelaunch []File) error
+}
+
+type ProcessBootRuntime interface {
+	CurrentBootID() int64
+	QuiescentStoppedBootID() (int64, bool)
+}
+
+type InstallVerifier interface {
+	VerifyInstalls(ctx context.Context, acp, cli []ACPInstall, syncCLI bool) (bool, error)
+}
+
+type PairingAborter interface {
+	AbortPairing(ctx context.Context, pairingID string) error
+}
+
+type DiskUsageReader interface {
+	DiskUsage(ctx context.Context) (workspaceBytes, agentHomeBytes int64, err error)
+}
+
+type T3MigrationReader interface {
+	ReadT3Migrations(ctx context.Context) ([]T3MigrationEntry, error)
+}
+
 type PeerUID func(conn net.Conn) (uint32, error)
 
-type Server struct {
-	Runtime               Runtime
-	Agent                 Agent
-	IDE                   IDE
-	Logs                  *LogRing
-	PeerUID               PeerUID
-	AllowedUID            uint32
-	Logger                *slog.Logger
-	ManagedPolicyPath     string
-	ManagedPolicyLinkPath string
-	EphemeralDir          string
-	EphemeralUID          uint32
-	EphemeralGID          uint32
-	VerifyEphemeral       func(dir string, uid, gid uint32) error
+const defaultDiskUsageTTL = 30 * time.Second
 
+type Server struct {
+	Runtime                     Runtime
+	Agent                       Agent
+	IDE                         IDE
+	Logs                        *LogRing
+	PeerUID                     PeerUID
+	AllowedUID                  uint32
+	Logger                      *slog.Logger
+	ManagedPolicyPath           string
+	ManagedPolicyLinkPath       string
+	RuntimeStateDir             string
+	RuntimeUID                  uint32
+	RuntimeGID                  uint32
+	SecretsDir                  string
+	SecretsUID                  uint32
+	SecretsGID                  uint32
+	EphemeralDir                string
+	EphemeralUID                uint32
+	EphemeralGID                uint32
+	VerifyDir                   func(dir string, uid, gid uint32) error
+	VerifyEphemeral             func(dir string, uid, gid uint32) error
+	ColdStartReservationTimeout time.Duration
+	RuntimeReady                func(ctx context.Context) bool
+	DiskUsageTTL                time.Duration
+
+	bootEpochOnce        sync.Once
+	bootEpochVal         string
+	lastConfigSeq        atomic.Int64
 	applyMu              sync.Mutex
 	latestRevision       int64
 	appliedPlan          string
@@ -79,6 +125,8 @@ type Server struct {
 	policyMu             sync.Mutex
 	policyApplied        bool
 	personalLoginDrivers []string
+	appliedPolicyRunOpID string
+	lastMigrationRunOpID string
 	warmMu               sync.Mutex
 	lastWarmDigest       string
 	lastWarmRestarts     int
@@ -86,6 +134,127 @@ type Server struct {
 	lastWarmRemoved      []string
 	lastWarmScrubbed     []string
 	revokeMu             sync.Mutex
+	diskMu               sync.Mutex
+	diskCached           bool
+	diskCachedAt         time.Time
+	diskWorkspaceBytes   int64
+	diskAgentHomeBytes   int64
+}
+
+func (s *Server) bootEpoch() string {
+	s.bootEpochOnce.Do(func() {
+		s.bootEpochVal = newPrefixedULID("ogb")
+	})
+	return s.bootEpochVal
+}
+
+func (s *Server) setAppliedPolicyRunOpID(runOpID string) {
+	s.policyMu.Lock()
+	s.appliedPolicyRunOpID = runOpID
+	s.policyMu.Unlock()
+}
+
+func (s *Server) getAppliedPolicyRunOpID() string {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	return s.appliedPolicyRunOpID
+}
+
+func (s *Server) setLastMigrationRunOpID(runOpID string) {
+	s.policyMu.Lock()
+	s.lastMigrationRunOpID = runOpID
+	s.policyMu.Unlock()
+}
+
+func (s *Server) getLastMigrationRunOpID() string {
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	return s.lastMigrationRunOpID
+}
+
+func (s *Server) currentBootID() int64 {
+	if br, ok := s.Runtime.(ProcessBootRuntime); ok {
+		return br.CurrentBootID()
+	}
+	return s.Runtime.Status().CurrentProcessBootID
+}
+
+func (s *Server) quiescentStoppedBootID() (int64, bool) {
+	if br, ok := s.Runtime.(ProcessBootRuntime); ok {
+		return br.QuiescentStoppedBootID()
+	}
+	return 0, false
+}
+
+func (s *Server) reservationTimeout() time.Duration {
+	if s.ColdStartReservationTimeout > 0 {
+		return s.ColdStartReservationTimeout
+	}
+	return DefaultColdStartReservationTimeout
+}
+
+func (s *Server) acquireQuiescentColdStart() (string, bool) {
+	cr, ok := s.Runtime.(ColdStartReservationRuntime)
+	if !ok {
+		return "", false
+	}
+	return cr.AcquireQuiescentColdStart(s.reservationTimeout())
+}
+
+func (s *Server) enterColdStartReservation(ctx context.Context, id string) (context.Context, func(), error) {
+	cr, ok := s.Runtime.(ColdStartReservationRuntime)
+	if !ok {
+		return nil, nil, errors.New("cold-start reservation is not supported by this runtime")
+	}
+	return cr.EnterColdStartReservation(ctx, id, s.reservationTimeout())
+}
+
+func (s *Server) releaseColdStart(id string) bool {
+	cr, ok := s.Runtime.(ColdStartReservationRuntime)
+	if !ok {
+		return false
+	}
+	return cr.ReleaseColdStart(id)
+}
+
+func (s *Server) beginUnreservedMutation() (func(), error) {
+	cr, ok := s.Runtime.(ColdStartReservationRuntime)
+	if !ok {
+		return func() {}, nil
+	}
+	return cr.BeginUnreservedMutation()
+}
+
+func (s *Server) verifyDir(dir string, uid, gid uint32, override func(string, uint32, uint32) error) error {
+	if dir == "" {
+		return errors.New("directory path is not configured")
+	}
+	fn := override
+	if fn == nil {
+		fn = s.VerifyDir
+	}
+	if fn == nil {
+		fn = VerifyEphemeralTmpfs
+	}
+	return fn(dir, uid, gid)
+}
+
+func (s *Server) dirReady(dir string, uid, gid uint32, override func(string, uint32, uint32) error) bool {
+	if dir == "" {
+		return false
+	}
+	return s.verifyDir(dir, uid, gid, override) == nil
+}
+
+func (s *Server) staleStartResponse(observedSeq int64) Response {
+	return Response{
+		OK:                   true,
+		Stale:                true,
+		AppliedPolicyRunOpID: s.getAppliedPolicyRunOpID(),
+		OgInitBootEpoch:      s.bootEpoch(),
+		ObservedConfigSeq:    observedSeq,
+		CurrentProcessBootID: s.currentBootID(),
+	}
 }
 
 func (s *Server) setWarmState(digest string, restarts int, runOpID string, removed, scrubbed []string) {
@@ -240,7 +409,7 @@ func (s *Server) handle(parentCtx context.Context, conn net.Conn) {
 		return
 	}
 	timeout := 8 * time.Minute
-	if req.Op == OpIssuePairing || req.Op == OpRevokeSessions || req.Op == OpIssueAdminSession || req.Op == OpIssueDrainSession {
+	if req.Op == OpIssuePairing || req.Op == OpRevokeSessions || req.Op == OpIssueAdminSession || req.Op == OpIssueDrainSession || req.Op == OpAbortPairing {
 		timeout = 30 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(parentCtx, timeout)
@@ -271,6 +440,15 @@ func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Read
 		}
 		_ = json.NewEncoder(conn).Encode(Response{OK: true})
 	}
+	finishUnreserved, err := s.beginUnreservedMutation()
+	if err != nil {
+		if op == OpPackVolumes {
+			_ = (FrameWriter{W: conn}).Close()
+		}
+		respond(err)
+		return
+	}
+	defer finishUnreserved()
 	if s.Runtime.Status().RuntimeRunning {
 		if op == OpPackVolumes {
 			_ = (FrameWriter{W: conn}).Close()
@@ -288,7 +466,7 @@ func (s *Server) handleStream(ctx context.Context, conn net.Conn, br *bufio.Read
 		return
 	}
 	fr := &FrameReader{R: br}
-	err := s.Agent.UnpackVolumes(ctx, fr, format)
+	err = s.Agent.UnpackVolumes(ctx, fr, format)
 	if err == nil {
 		if _, rerr := io.Copy(io.Discard, fr); rerr != nil {
 			err = rerr
@@ -304,12 +482,55 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	}
 	switch req.Op {
 	case OpStopRuntime:
+		s.releaseColdStart("")
 		s.clearWarmState()
 		s.Runtime.Stop()
 		s.drain.ResetForRun("")
+		s.setAppliedPolicyRunOpID("")
 		s.setCapabilityBaseline(nil)
 		return Response{OK: true}
+	case OpReleaseColdStart:
+		if strings.TrimSpace(req.ColdStartReservationID) == "" {
+			return fail(errors.New("cold_start_reservation_id is required"))
+		}
+		s.releaseColdStart(req.ColdStartReservationID)
+		return Response{OK: true}
+	case OpVerifyInstalls:
+		if err := ValidateACPInstalls(req.ACP); err != nil {
+			return fail(err)
+		}
+		if err := ValidateACPInstalls(req.CLI); err != nil {
+			return fail(err)
+		}
+		verifier, ok := s.Agent.(InstallVerifier)
+		if !ok {
+			return Response{OK: true, InstallsMatched: false}
+		}
+		matched, err := verifier.VerifyInstalls(ctx, req.ACP, req.CLI, req.SyncCLI)
+		if err != nil {
+			return fail(err)
+		}
+		return Response{OK: true, InstallsMatched: matched}
+	case OpAbortPairing:
+		id := strings.TrimSpace(req.AbortPairingID)
+		if id == "" || len(id) > 256 {
+			return fail(errors.New("abort_pairing_id is required"))
+		}
+		aborter, ok := s.Agent.(PairingAborter)
+		if !ok {
+			return fail(errors.New("abort_pairing is not supported by this runtime"))
+		}
+		if err := aborter.AbortPairing(ctx, id); err != nil {
+			return fail(err)
+		}
+		s.Logger.Info("pairing aborted", "pairing_id", id)
+		return Response{OK: true}
 	case OpSanitizeCrossInstanceSecrets:
+		finishUnreserved, err := s.beginUnreservedMutation()
+		if err != nil {
+			return fail(err)
+		}
+		defer finishUnreserved()
 		sanitizer, ok := s.Agent.(CrossInstanceSecretSanitizer)
 		if !ok {
 			return fail(errors.New("cross-instance secret sanitization is not supported by this runtime"))
@@ -330,6 +551,44 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, CapabilityBaseline: s.getCapabilityBaseline()}
 	case OpStartRuntime:
 		opStart := time.Now()
+		if req.InPlaceIdentityRepair && req.ReserveOnly {
+			if req.WarmOrReserveOnly || req.ColdStartReservationID != "" {
+				return fail(errors.New("reserve_only cannot be combined with warm_or_reserve_only or cold_start_reservation_id"))
+			}
+			s.applyMu.Lock()
+			defer s.applyMu.Unlock()
+			if curSeq := s.lastConfigSeq.Load(); curSeq > 0 && req.ConfigSeq < curSeq {
+				return s.staleStartResponse(curSeq)
+			}
+			resID, ok := s.acquireQuiescentColdStart()
+			if !ok {
+				return fail(errors.New("runtime is not quiescently stopped; cannot reserve cold start"))
+			}
+			if req.ConfigSeq > 0 {
+				s.lastConfigSeq.Store(req.ConfigSeq)
+			}
+			return Response{
+				OK:                     true,
+				ColdStartReservationID: resID,
+				AppliedPolicyRunOpID:   s.getAppliedPolicyRunOpID(),
+				OgInitBootEpoch:        s.bootEpoch(),
+				ObservedConfigSeq:      s.lastConfigSeq.Load(),
+				CurrentProcessBootID:   s.currentBootID(),
+				Timings:                &ConfigureTimings{TotalMS: MSPtr(time.Since(opStart))},
+			}
+		}
+		if req.ReserveOnly {
+			return fail(errors.New("reserve_only requires in_place_identity_repair"))
+		}
+		if req.WarmOrReserveOnly && !req.InPlaceIdentityRepair {
+			return fail(errors.New("warm_or_reserve_only requires in_place_identity_repair"))
+		}
+		if req.WarmOrReserveOnly && req.ColdStartReservationID != "" {
+			return fail(errors.New("warm_or_reserve_only cannot be combined with cold_start_reservation_id"))
+		}
+		if req.ColdStartReservationID != "" && req.AllowWarm {
+			return fail(errors.New("allow_warm cannot be combined with cold_start_reservation_id"))
+		}
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
 		}
@@ -354,20 +613,68 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err != nil {
 			return fail(err)
 		}
+		if req.ColdStartReservationID != "" {
+			resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
+			if rerr != nil {
+				return fail(rerr)
+			}
+			defer exitRes()
+			ctx = resCtx
+		} else if !req.WarmOrReserveOnly {
+			finishUnreserved, uerr := s.beginUnreservedMutation()
+			if uerr != nil {
+				return fail(uerr)
+			}
+			defer finishUnreserved()
+		}
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
-		if s.acceptCapabilityRevision(req.Capabilities) {
-			return Response{OK: true, Stale: true}
+		if curSeq := s.lastConfigSeq.Load(); curSeq > 0 && req.ConfigSeq < curSeq {
+			return s.staleStartResponse(curSeq)
+		}
+		if s.isStaleCapabilityRevision(req.Capabilities) {
+			return s.staleStartResponse(s.lastConfigSeq.Load())
 		}
 		digest := warmStartDigest(req, personalLoginDrivers)
 		prevDigest, prevRestarts, prevRunOpID, prevRemoved, prevScrubbed := s.getWarmState()
 		if req.AllowWarm {
 			rtStatus := s.Runtime.Status()
-			if prevDigest != "" && prevDigest == digest && rtStatus.RuntimeRunning && rtStatus.Restarts == prevRestarts {
+			prevActiveRunID := s.drain.RunOpID()
+			canWarm := prevDigest != "" && prevDigest == digest && rtStatus.RuntimeRunning && rtStatus.Restarts == prevRestarts
+			if req.InPlaceIdentityRepair && prevActiveRunID == "" {
+				canWarm = false
+			}
+			if canWarm {
+				s.commitCapabilityRevision(req.Capabilities)
+				if req.ConfigSeq > 0 {
+					s.lastConfigSeq.Store(req.ConfigSeq)
+				}
 				s.setPersonalLoginDrivers(personalLoginDrivers)
-				s.drain.ResetForRun(runOpID)
 				s.setCapabilityBaseline(req.CapabilityBaseline)
 				var removed, scrubbed []string
+				if req.InPlaceIdentityRepair {
+					if req.RunOpID != "" && req.RunOpID == prevRunOpID {
+						removed = slices.Clone(prevRemoved)
+						scrubbed = slices.Clone(prevScrubbed)
+					}
+					s.setLastMigrationRunOpID(prevActiveRunID)
+					s.Logger.Info("runtime warm-adopted for in-place identity repair", "effective_run_op_id", prevActiveRunID, "drain_held", s.drain.IsHeld())
+					return Response{
+						OK:                    true,
+						Warm:                  true,
+						EffectiveRunOpID:      prevActiveRunID,
+						AppliedPolicyRunOpID:  s.getAppliedPolicyRunOpID(),
+						OgInitBootEpoch:       s.bootEpoch(),
+						ObservedConfigSeq:     s.lastConfigSeq.Load(),
+						CurrentProcessBootID:  s.currentBootID(),
+						Drain:                 &DrainState{RuntimeRunning: true, StillHeld: s.drain.IsHeld(), RunOpID: prevActiveRunID},
+						Removed:               removed,
+						ScrubbedSubscriptions: scrubbed,
+						Timings:               &ConfigureTimings{TotalMS: MSPtr(time.Since(opStart))},
+					}
+				}
+				s.drain.ResetForRun(runOpID)
+				s.setLastMigrationRunOpID(runOpID)
 				if req.RunOpID != "" && req.RunOpID == prevRunOpID {
 					removed = slices.Clone(prevRemoved)
 					scrubbed = slices.Clone(prevScrubbed)
@@ -378,11 +685,39 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				return Response{
 					OK:                    true,
 					Warm:                  true,
+					EffectiveRunOpID:      runOpID,
+					AppliedPolicyRunOpID:  s.getAppliedPolicyRunOpID(),
+					OgInitBootEpoch:       s.bootEpoch(),
+					ObservedConfigSeq:     s.lastConfigSeq.Load(),
+					CurrentProcessBootID:  s.currentBootID(),
 					Removed:               removed,
 					ScrubbedSubscriptions: scrubbed,
 					Timings:               &ConfigureTimings{TotalMS: MSPtr(time.Since(opStart))},
 				}
 			}
+		}
+		if req.WarmOrReserveOnly {
+			resID, ok := s.acquireQuiescentColdStart()
+			if !ok {
+				return fail(errors.New("runtime is not quiescently stopped; cannot reserve cold start"))
+			}
+			if req.ConfigSeq > 0 {
+				s.lastConfigSeq.Store(req.ConfigSeq)
+			}
+			return Response{
+				OK:                     true,
+				Warm:                   false,
+				ColdStartReservationID: resID,
+				AppliedPolicyRunOpID:   s.getAppliedPolicyRunOpID(),
+				OgInitBootEpoch:        s.bootEpoch(),
+				ObservedConfigSeq:      s.lastConfigSeq.Load(),
+				CurrentProcessBootID:   s.currentBootID(),
+				Timings:                &ConfigureTimings{TotalMS: MSPtr(time.Since(opStart))},
+			}
+		}
+		s.commitCapabilityRevision(req.Capabilities)
+		if req.ConfigSeq > 0 {
+			s.lastConfigSeq.Store(req.ConfigSeq)
 		}
 		var carryRemoved, carryScrubbed []string
 		if req.RunOpID != "" && req.RunOpID == prevRunOpID {
@@ -418,6 +753,17 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			response.ScrubbedSubscriptions = scrubbed
 			response.Timings = timings
 			return response
+		}
+		if len(req.Secrets) > 0 && s.SecretsDir != "" {
+			if verr := s.verifyDir(s.SecretsDir, s.SecretsUID, s.SecretsGID, nil); verr != nil {
+				timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
+				timings.TotalMS = MSPtr(time.Since(opStart))
+				response := fail(verr)
+				response.Removed = carryRemoved
+				response.ScrubbedSubscriptions = scrubbed
+				response.Timings = timings
+				return response
+			}
 		}
 		if err := s.Agent.WriteSecrets(ctx, req.Secrets); err != nil {
 			timings.FilesSecretsMS = MSPtr(time.Since(filesSecretsStart))
@@ -466,11 +812,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			ekr.SetEphemeralKey(s.EphemeralDir, "")
 		}
 		if s.EphemeralDir != "" {
-			verifyFn := s.VerifyEphemeral
-			if verifyFn == nil {
-				verifyFn = VerifyEphemeralTmpfs
-			}
-			if verr := verifyFn(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID); verr == nil {
+			if verr := s.verifyDir(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID, s.VerifyEphemeral); verr == nil {
 				startEnv[EnvT3EphemeralSecretsDir] = s.EphemeralDir
 				startEnv[EnvT3EphemeralSecretsReady] = "1"
 				if req.T3SecretStoreKey != "" {
@@ -493,17 +835,34 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		startRuntimeStart := time.Now()
-		if err := s.Runtime.Start(startEnv, prelaunchFiles(req.Files)); err != nil {
+		var startErr error
+		if req.ColdStartReservationID != "" {
+			cr, ok := s.Runtime.(ColdStartReservationRuntime)
+			if !ok {
+				startErr = errors.New("cold-start reservation is not supported by this runtime")
+			} else {
+				startErr = cr.StartFromQuiescentReservation(req.ColdStartReservationID, startEnv, prelaunchFiles(req.Files))
+			}
+		} else {
+			startErr = s.Runtime.Start(startEnv, prelaunchFiles(req.Files))
+		}
+		if startErr != nil {
 			timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 			timings.TotalMS = MSPtr(time.Since(opStart))
 			s.appliedPlan = ""
-			response := fail(err)
+			response := fail(startErr)
 			response.Warnings, response.Removed, response.ScrubbedSubscriptions = report.Warnings, removed, scrubbed
 			response.Timings = timings
 			return response
 		}
 		timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 		s.drain.ResetForRun(runOpID)
+		s.setLastMigrationRunOpID(runOpID)
+		if len(req.ManagedPolicy) > 0 {
+			s.setAppliedPolicyRunOpID(runOpID)
+		} else {
+			s.setAppliedPolicyRunOpID("")
+		}
 		s.setCapabilityBaseline(req.CapabilityBaseline)
 		s.appliedPlan = ""
 		if applyErr == nil {
@@ -518,6 +877,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.Logger.Info("runtime (re)started", "env_keys", len(req.Env), "files", len(req.Files), "secrets", len(req.Secrets))
 		return Response{
 			OK:                    true,
+			EffectiveRunOpID:      runOpID,
+			AppliedPolicyRunOpID:  s.getAppliedPolicyRunOpID(),
+			OgInitBootEpoch:       s.bootEpoch(),
+			ObservedConfigSeq:     s.lastConfigSeq.Load(),
+			CurrentProcessBootID:  s.currentBootID(),
 			Warnings:              report.Warnings,
 			Removed:               removed,
 			ScrubbedSubscriptions: scrubbed,
@@ -527,6 +891,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if len(req.Capabilities) == 0 {
 			return fail(errors.New("capabilities are required"))
 		}
+		finishUnreserved, err := s.beginUnreservedMutation()
+		if err != nil {
+			return fail(err)
+		}
+		defer finishUnreserved()
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
 		if s.acceptCapabilityRevision(req.Capabilities) {
@@ -550,6 +919,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidModelSettingsFiles(req.Files); err != nil {
 			return fail(err)
 		}
+		finishUnreserved, err := s.beginUnreservedMutation()
+		if err != nil {
+			return fail(err)
+		}
+		defer finishUnreserved()
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
 		s.clearWarmDigest()
@@ -563,6 +937,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true}
 	case OpSyncPersonalLogin:
 		allowed := domain.CanonicalPersonalLoginDriversLenient(req.PersonalLoginDrivers)
+		finishUnreserved, err := s.beginUnreservedMutation()
+		if err != nil {
+			return fail(err)
+		}
+		defer finishUnreserved()
 		s.applyMu.Lock()
 		defer s.applyMu.Unlock()
 		s.clearWarmDigest()
@@ -675,6 +1054,20 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
 		}
+		if req.ColdStartReservationID != "" {
+			resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
+			if rerr != nil {
+				return fail(rerr)
+			}
+			defer exitRes()
+			ctx = resCtx
+		} else {
+			finishUnreserved, uerr := s.beginUnreservedMutation()
+			if uerr != nil {
+				return fail(uerr)
+			}
+			defer finishUnreserved()
+		}
 		res := s.Agent.InstallACP(ctx, req.ACP, req.Env)
 		for _, r := range res {
 			if !r.OK || !r.Cached {
@@ -693,6 +1086,20 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		if err := ValidateEnv(req.Env); err != nil {
 			return fail(err)
+		}
+		if req.ColdStartReservationID != "" {
+			resCtx, exitRes, rerr := s.enterColdStartReservation(ctx, req.ColdStartReservationID)
+			if rerr != nil {
+				return fail(rerr)
+			}
+			defer exitRes()
+			ctx = resCtx
+		} else {
+			finishUnreserved, uerr := s.beginUnreservedMutation()
+			if uerr != nil {
+				return fail(uerr)
+			}
+			defer finishUnreserved()
 		}
 		res := s.Agent.InstallCLI(ctx, req.CLI, req.SyncCLI, req.Env)
 		for _, r := range res {
@@ -743,6 +1150,15 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		_, st.CrossInstanceSanitize = s.Agent.(CrossInstanceSecretSanitizer)
 		st.RunOpID = s.drain.RunOpID()
 		st.ManagedPolicy = s.managedPolicyAvailable()
+		st.RuntimeIdentityReady = s.dirReady(s.RuntimeStateDir, s.RuntimeUID, s.RuntimeGID, nil)
+		st.SecretInjectionReady = s.dirReady(s.SecretsDir, s.SecretsUID, s.SecretsGID, nil)
+		st.T3EphemeralReady = s.dirReady(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID, s.VerifyEphemeral)
+		st.AppliedPolicyRunOpID = s.getAppliedPolicyRunOpID()
+		st.OgInitBootEpoch = s.bootEpoch()
+		st.ObservedConfigSeq = s.lastConfigSeq.Load()
+		st.CurrentProcessBootID = s.currentBootID()
+		s.populateDiskUsage(ctx, &st)
+		s.observeT3Migrations(ctx, &st)
 		var ide *IDEStatus
 		if sr, ok := s.IDE.(IDEStatusReader); ok {
 			cur := sr.Status()
@@ -753,6 +1169,94 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{OK: true, Status: &st, IDE: ide}
 	}
 	return fail(errors.New("unknown operation"))
+}
+
+func (s *Server) populateDiskUsage(ctx context.Context, st *Status) {
+	reader, ok := s.Agent.(DiskUsageReader)
+	if !ok {
+		return
+	}
+	ttl := s.DiskUsageTTL
+	if ttl <= 0 {
+		ttl = defaultDiskUsageTTL
+	}
+	s.diskMu.Lock()
+	if s.diskCached && time.Since(s.diskCachedAt) < ttl {
+		st.WorkspaceDiskBytes = s.diskWorkspaceBytes
+		st.AgentHomeDiskBytes = s.diskAgentHomeBytes
+		s.diskMu.Unlock()
+		return
+	}
+	s.diskMu.Unlock()
+	ws, home, err := reader.DiskUsage(ctx)
+	if err != nil {
+		return
+	}
+	s.diskMu.Lock()
+	s.diskWorkspaceBytes = ws
+	s.diskAgentHomeBytes = home
+	s.diskCachedAt = time.Now()
+	s.diskCached = true
+	s.diskMu.Unlock()
+	st.WorkspaceDiskBytes = ws
+	st.AgentHomeDiskBytes = home
+}
+
+func (s *Server) isRuntimeReady(ctx context.Context) bool {
+	if s.RuntimeReady != nil {
+		return s.RuntimeReady(ctx)
+	}
+	if ae, ok := s.Agent.(*AgentExec); ok {
+		return ProbeT3LoopbackReady(ctx, ae.Port)
+	}
+	return false
+}
+
+func (s *Server) observeT3Migrations(ctx context.Context, st *Status) {
+	reader, ok := s.Agent.(T3MigrationReader)
+	if !ok {
+		return
+	}
+	if bootBefore, quiescent := s.quiescentStoppedBootID(); quiescent {
+		entries, err := reader.ReadT3Migrations(ctx)
+		if err != nil {
+			st.VerifiedMigrationState = domain.T3MigrationStatePending
+			return
+		}
+		if bootAfter, quiescentAfter := s.quiescentStoppedBootID(); quiescentAfter && bootAfter == bootBefore {
+			st.VerifiedMigrationState = domain.T3MigrationStateAtRest
+			st.RecordedMigrations = entries
+			st.ObservedProcessBootID = bootBefore
+			st.CurrentProcessBootID = bootAfter
+			if runID := s.drain.RunOpID(); runID != "" {
+				st.ObservedRunOpID = runID
+			} else {
+				st.ObservedRunOpID = s.getLastMigrationRunOpID()
+			}
+			return
+		}
+		st.VerifiedMigrationState = domain.T3MigrationStatePending
+		return
+	}
+	bootBefore := s.currentBootID()
+	runOpBefore := s.drain.RunOpID()
+	if st.RuntimeRunning && bootBefore > 0 && s.isRuntimeReady(ctx) {
+		if midStatus := s.Runtime.Status(); midStatus.RuntimeRunning && s.currentBootID() == bootBefore {
+			entries, err := reader.ReadT3Migrations(ctx)
+			afterStatus := s.Runtime.Status()
+			bootAfter := s.currentBootID()
+			runOpAfter := s.drain.RunOpID()
+			if err == nil && afterStatus.RuntimeRunning && bootAfter == bootBefore && runOpAfter == runOpBefore {
+				st.VerifiedMigrationState = domain.T3MigrationStatePostReady
+				st.RecordedMigrations = entries
+				st.ObservedProcessBootID = bootBefore
+				st.ObservedRunOpID = runOpBefore
+				st.CurrentProcessBootID = bootAfter
+				return
+			}
+		}
+	}
+	st.VerifiedMigrationState = domain.T3MigrationStatePending
 }
 
 func (s *Server) managedPolicyAvailable() bool {
@@ -769,6 +1273,7 @@ func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []st
 	}
 	s.Runtime.Stop()
 	s.drain.ResetForRun("")
+	s.setAppliedPolicyRunOpID("")
 	s.setCapabilityBaseline(nil)
 	removed, err := s.Agent.ScrubSubscriptions(ctx, false, allowDrivers)
 	removed = SanitizeScrubbedSubscriptionPaths(removed)
@@ -781,21 +1286,37 @@ func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []st
 	return removed, nil
 }
 
-func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
+func (s *Server) isStaleCapabilityRevision(plan json.RawMessage) bool {
 	var meta struct {
 		Revision int64 `json:"revision"`
 	}
-	valid := len(plan) == 0
-	if len(plan) > 0 {
-		valid = json.Unmarshal(plan, &meta) == nil
+	if len(plan) > 0 && json.Unmarshal(plan, &meta) != nil {
+		return false
 	}
-	if valid && meta.Revision < s.latestRevision {
+	if meta.Revision < s.latestRevision {
 		s.Logger.Info("skipped stale capability plan", "revision", meta.Revision, "latest_revision", s.latestRevision)
 		return true
 	}
-	if valid && meta.Revision > s.latestRevision {
+	return false
+}
+
+func (s *Server) commitCapabilityRevision(plan json.RawMessage) {
+	var meta struct {
+		Revision int64 `json:"revision"`
+	}
+	if len(plan) > 0 && json.Unmarshal(plan, &meta) != nil {
+		return
+	}
+	if meta.Revision > s.latestRevision {
 		s.latestRevision = meta.Revision
 	}
+}
+
+func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
+	if s.isStaleCapabilityRevision(plan) {
+		return true
+	}
+	s.commitCapabilityRevision(plan)
 	return false
 }
 

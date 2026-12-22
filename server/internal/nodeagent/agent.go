@@ -41,6 +41,10 @@ type containerStopper interface {
 	StopContainer(ctx context.Context, instanceID, expectedContainerID string, grace time.Duration) error
 }
 
+type storageAbsenceVerifier interface {
+	VerifyStorageAbsent(ctx context.Context, instanceID string) (bool, error)
+}
+
 type Sender interface {
 	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
 }
@@ -252,6 +256,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		requireDurableStopAck                   bool
 		stopGrace                               time.Duration
 		ensuredContainerID                      string
+		storageAbsentVerified                   bool
 		run                                     func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
@@ -263,12 +268,13 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			InstanceID: instanceID, TenantID: e.GetTenantId(), Image: e.GetImage(),
 			CPUMillis: e.GetLimits().GetCpuMillis(), MemoryBytes: e.GetLimits().GetMemoryBytes(),
 			SandboxRuntime: e.GetSandboxRuntime(), Env: e.GetEnv(), RegistryToken: e.GetRegistryAuth().GetToken(),
+			InPlaceIdentityRepair: e.GetInPlaceIdentityRepair(),
 		}
 		packages := e.GetAgentPackages()
 		packageWait := PrepareOptions{Wait: e.GetAgentPackageWait(), WaitSeconds: e.GetAgentPackageWaitSeconds()}
 		spec.AgentPackagesStrict = e.GetAgentPackageStrictImage()
 		run = func(ctx context.Context) error {
-			if a.packages != nil && len(packages) > 0 {
+			if !spec.InPlaceIdentityRepair && a.packages != nil && len(packages) > 0 {
 				spec.AgentPackages = a.packages.Prepare(ctx, packages, packageWait)
 			}
 			if ep, ok := a.prov.(ensureWithIDProvider); ok {
@@ -292,7 +298,24 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		kind = "delete"
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
 		keep := m.Delete.GetKeepVolume()
-		run = func(ctx context.Context) error { return a.prov.Delete(ctx, instanceID, keep) }
+		run = func(ctx context.Context) error {
+			if err := a.prov.Delete(ctx, instanceID, keep); err != nil {
+				return err
+			}
+			if !keep {
+				if v, ok := a.prov.(storageAbsenceVerifier); ok {
+					absent, verr := v.VerifyStorageAbsent(ctx, instanceID)
+					if verr != nil {
+						return fmt.Errorf("verify storage absent for %s: %w", instanceID, verr)
+					}
+					if !absent {
+						return fmt.Errorf("storage for %s still exists after deletion", instanceID)
+					}
+					storageAbsentVerified = true
+				}
+			}
+			return nil
+		}
 	case *tunnelv1.ControlMessage_RunImageBuild:
 		a.startBuild(sessionCtx, m.RunImageBuild)
 		return
@@ -580,7 +603,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 			checkCancel()
 		}
-		res := &tunnelv1.OperationResult{OperationId: opID, Ok: err == nil}
+		res := &tunnelv1.OperationResult{
+			OperationId:           opID,
+			Ok:                    err == nil,
+			StorageAbsentVerified: err == nil && storageAbsentVerified,
+		}
 		if err != nil {
 			res.ErrorCode, res.Message = errorCode(err), err.Error()
 			a.logger.Warn("instance operation failed", "operation_id", opID, "instance_id", instanceID, "error", err)
@@ -591,6 +618,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", perr)
 				if res.GetOk() {
 					res.Ok = false
+					res.StorageAbsentVerified = false
 					res.ErrorCode = "STATE_PERSIST_ERROR"
 					res.Message = fmt.Sprintf("failed to persist %s result (%s): %v", kind, opID, perr)
 				} else if kind == "stop" && isDefinitiveStopRejection(res.GetErrorCode()) {

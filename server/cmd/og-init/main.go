@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -168,6 +169,46 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "verify-installs" {
+		if err := oginit.VerifyInstallsFromStdin(agentHome); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "prepare-runtime-identity" {
+		dir := runtimeStateDir
+		if len(os.Args) > 2 && os.Args[2] != "" {
+			dir = os.Args[2]
+		}
+		if err := oginit.PrepareRuntimeIdentityDir(dir); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "disk-usage" {
+		ws, home := workspaceDir, agentHome
+		if len(os.Args) > 3 {
+			ws, home = os.Args[2], os.Args[3]
+		}
+		if err := oginit.DiskUsageCommand(ws, home); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "read-t3-migrations" {
+		home := t3Home
+		if len(os.Args) > 2 && os.Args[2] != "" {
+			home = os.Args[2]
+		}
+		if err := oginit.ReadT3MigrationsCommand(context.Background(), home); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	cfg, cfgErr := config.LoadOGInitEnv()
 	logs := oginit.NewLogRing(oginit.LogRingLines, oginit.LogLineMax)
 	out := oginit.Tee(oginit.Stdout, logs)
@@ -197,6 +238,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	runtime := &oginit.T3Runtime{Proc: t3, Agent: agent, Grace: 10 * time.Second}
 
 	prepareRuntimeState(logger, cfg.RuntimeUID, cfg.RuntimeGID)
+	prepareRuntimeIdentityAsUser(logger, self, runtimeStateDir, cfg.RuntimeUID, cfg.RuntimeGID)
 	// external: /run is root-owned tmpfs without CAP_CHOWN; peer auth relies on kernel SO_PEERCRED uid.
 	if err := os.MkdirAll(runDir, 0o755); err != nil { //nolint:gosec // 目录本身不含敏感内容
 		return err
@@ -219,7 +261,10 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	srv := &oginit.Server{
 		Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger, //nolint:gosec // 已校验范围
 		ManagedPolicyPath: oginit.DefaultManagedPolicyPath, ManagedPolicyLinkPath: oginit.DefaultManagedPolicyLinkPath,
+		RuntimeStateDir: oginit.RuntimeStateDir, RuntimeUID: uint32(cfg.RuntimeUID), RuntimeGID: uint32(cfg.RuntimeGID), //nolint:gosec // 已校验范围
+		SecretsDir: oginit.SecretsDir, SecretsUID: uint32(cfg.AgentUID), SecretsGID: uint32(cfg.AgentGID), //nolint:gosec // 已校验范围
 		EphemeralDir: oginit.T3EphemeralDir, EphemeralUID: uint32(cfg.AgentUID), EphemeralGID: uint32(cfg.AgentGID), //nolint:gosec // 已校验范围
+		RuntimeReady: func(ctx context.Context) bool { return oginit.ProbeT3LoopbackReady(ctx, cfg.T3Port) },
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -277,7 +322,24 @@ func scrubSubscriptions(ctx context.Context, srv *oginit.Server, agent *oginit.A
 }
 
 // external: Sandbox platforms omit the pre-mounted og-runtime tmpfs that Docker and K8s provide.
-const runtimeStateDir = "/var/lib/opengent-runtime"
+const runtimeStateDir = oginit.RuntimeStateDir
+
+func prepareRuntimeIdentityAsUser(logger *slog.Logger, self, stateDir string, runtimeUID, runtimeGID int) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, self, "prepare-runtime-identity", stateDir) //nolint:gosec // fixed helper subcommand
+	cmd.Env = runtimeAgentEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{
+			Uid:    uint32(runtimeUID), //nolint:gosec // validated non-negative runtime uid
+			Gid:    uint32(runtimeGID), //nolint:gosec // validated non-negative runtime gid
+			Groups: []uint32{},
+		},
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		logger.Warn("prepare runtime identity directory as og-runtime", "dir", stateDir, "error", err, "detail", strings.TrimSpace(string(out)))
+	}
+}
 
 func prepareRuntimeState(logger *slog.Logger, runtimeUID, runtimeGID int) {
 	if err := os.MkdirAll(filepath.Dir(runtimeStateDir), 0o755); err != nil { //nolint:gosec // 公共父目录

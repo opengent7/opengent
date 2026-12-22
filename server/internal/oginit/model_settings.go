@@ -3,6 +3,10 @@ package oginit
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/opengent7/opengent/server/internal/domain"
 )
 
 var modelSelectionFields = [...]string{
@@ -10,6 +14,8 @@ var modelSelectionFields = [...]string{
 	"textGenerationModelSelection",
 	"sourceControlWriterModelSelection",
 	"reviewGuideModelSelection",
+	"fallbackModelSelection",
+	"speechPostProcessingModelSelection",
 }
 
 // external: Upstream T3 defaults omitted textGenerationModelSelection to this value, so materialize before validation.
@@ -24,6 +30,118 @@ const (
 	t3UsageAccessAllowed              = "allowed"
 	t3UsageAccessDenied               = "denied"
 )
+
+var defaultLockedProviderConfigKeys = map[string]bool{
+	"binaryPath":         true,
+	"serverUrl":          true,
+	"launchArgs":         true,
+	"homePath":           true,
+	"shadowHomePath":     true,
+	"setupMode":          true,
+	"source":             true,
+	"commandPath":        true,
+	"commandArgs":        true,
+	"allowInstall":       true,
+	"allowRegistryFetch": true,
+}
+
+func providerLockedFields(driver string) (configKeys map[string]bool, envNames map[string]bool) {
+	configKeys = make(map[string]bool, len(defaultLockedProviderConfigKeys)+4)
+	for k := range defaultLockedProviderConfigKeys {
+		configKeys[k] = true
+	}
+	envNames = map[string]bool{}
+	if def, ok := domain.LookupProviderDefinition(driver); ok {
+		for _, field := range def.LockFields {
+			if k, isCfg := strings.CutPrefix(field, "config."); isCfg && k != "" {
+				configKeys[k] = true
+			} else if name, isEnv := strings.CutPrefix(field, "environment."); isEnv && name != "" {
+				envNames[name] = true
+			}
+		}
+	}
+	return configKeys, envNames
+}
+
+func cloneJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(x))
+		for k, val := range x {
+			cp[k] = cloneJSONValue(val)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(x))
+		for i, val := range x {
+			cp[i] = cloneJSONValue(val)
+		}
+		return cp
+	default:
+		return v
+	}
+}
+
+func deepPreserveUnlockedConfig(prev, next map[string]any, lockedKeys map[string]bool) bool {
+	changed := false
+	for k, prevVal := range prev {
+		if lockedKeys[k] {
+			continue
+		}
+		nextVal, exists := next[k]
+		if !exists {
+			next[k] = cloneJSONValue(prevVal)
+			changed = true
+			continue
+		}
+		prevMap, prevIsMap := prevVal.(map[string]any)
+		nextMap, nextIsMap := nextVal.(map[string]any)
+		if prevIsMap && nextIsMap {
+			if deepPreserveUnlockedConfig(prevMap, nextMap, lockedKeys) {
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+func preserveUnlockedEnvironment(prevRaw, nextRaw any, lockedEnv map[string]bool) (any, bool) {
+	prevList, ok := prevRaw.([]any)
+	if !ok || len(prevList) == 0 {
+		return nextRaw, false
+	}
+	var merged []any
+	seen := map[string]bool{}
+	if nextList, ok := nextRaw.([]any); ok {
+		merged = make([]any, 0, len(nextList)+len(prevList))
+		for _, item := range nextList {
+			merged = append(merged, cloneJSONValue(item))
+			if m, ok := item.(map[string]any); ok {
+				if name, ok := m["name"].(string); ok && name != "" {
+					seen[name] = true
+				}
+			}
+		}
+	}
+	changed := false
+	for _, item := range prevList {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if name == "" || lockedEnv[name] || seen[name] {
+			continue
+		}
+		seen[name] = true
+		merged = append(merged, cloneJSONValue(item))
+		changed = true
+	}
+	if !changed {
+		return nextRaw, false
+	}
+	return merged, true
+}
 
 func isValidUsageAccess(value any) (string, bool) {
 	s, ok := value.(string)
@@ -73,6 +191,11 @@ func preserveProviderUserSettings(existing, content []byte) ([]byte, error) {
 		if !ok {
 			continue
 		}
+		driver, _ := nextEntry["driver"].(string)
+		if driver == "" {
+			driver, _ = prevEntry["driver"].(string)
+		}
+		lockedCfg, lockedEnv := providerLockedFields(driver)
 		if access, valid := isValidUsageAccess(prevEntry[t3UsageAccessField]); valid && nextEntry[t3UsageAccessField] != access {
 			nextEntry[t3UsageAccessField] = access
 			changed = true
@@ -89,17 +212,44 @@ func preserveProviderUserSettings(existing, content []byte) ([]byte, error) {
 				changed = true
 			}
 		}
-		if prevCfg, ok := prevEntry["config"].(map[string]any); ok && len(prevCfg) > 0 {
-			if customModels, hasCustom := prevCfg["customModels"]; hasCustom {
-				nextCfg, ok := nextEntry["config"].(map[string]any)
-				if !ok || nextCfg == nil {
-					nextCfg = map[string]any{}
-					nextEntry["config"] = nextCfg
+		if accentColor, ok := prevEntry["accentColor"].(string); ok && accentColor != "" {
+			if curColor, has := nextEntry["accentColor"].(string); !has || curColor != accentColor {
+				nextEntry["accentColor"] = accentColor
+				changed = true
+			}
+		}
+		if mergedEnv, envChanged := preserveUnlockedEnvironment(prevEntry["environment"], nextEntry["environment"], lockedEnv); envChanged {
+			nextEntry["environment"] = mergedEnv
+			changed = true
+		}
+		for k, prevVal := range prevEntry {
+			switch k {
+			case "driver", "config", "environment", t3UsageAccessField, "enabled", "displayName", "accentColor":
+				continue
+			}
+			if _, exists := nextEntry[k]; !exists {
+				nextEntry[k] = cloneJSONValue(prevVal)
+				changed = true
+			} else if !reflect.DeepEqual(nextEntry[k], prevVal) {
+				if prevMap, ok1 := prevVal.(map[string]any); ok1 {
+					if nextMap, ok2 := nextEntry[k].(map[string]any); ok2 {
+						if deepPreserveUnlockedConfig(prevMap, nextMap, nil) {
+							changed = true
+						}
+					}
 				}
-				if _, platformPinned := nextCfg["customModels"]; !platformPinned {
-					nextCfg["customModels"] = customModels
+			}
+		}
+		if prevCfg, ok := prevEntry["config"].(map[string]any); ok && len(prevCfg) > 0 {
+			nextCfg, ok := nextEntry["config"].(map[string]any)
+			if !ok || nextCfg == nil {
+				nextCfg = map[string]any{}
+				if deepPreserveUnlockedConfig(prevCfg, nextCfg, lockedCfg) {
+					nextEntry["config"] = nextCfg
 					changed = true
 				}
+			} else if deepPreserveUnlockedConfig(prevCfg, nextCfg, lockedCfg) {
+				changed = true
 			}
 		}
 	}

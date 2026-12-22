@@ -914,7 +914,8 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 	}
 	if rec.PendingResult.OperationID != res.GetOperationId() ||
 		rec.PendingResult.Ok != res.GetOk() ||
-		rec.PendingResult.ErrorCode != res.GetErrorCode() {
+		rec.PendingResult.ErrorCode != res.GetErrorCode() ||
+		rec.PendingResult.StorageAbsentVerified != res.GetStorageAbsentVerified() {
 		return
 	}
 	prevPending := rec.PendingResult

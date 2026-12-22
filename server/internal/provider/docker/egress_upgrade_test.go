@@ -801,6 +801,9 @@ func TestScopedListAndUsageSkipOtherScopes(t *testing.T) {
 				{"Id":"mine","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_mine","opengent.scope":"opengent-e2e"}},
 				{"Id":"dev","State":"running","Labels":{"opengent.managed":"true","opengent.instance_id":"ins_dev"}}
 			]`))
+		case r.Method == http.MethodHead && path == "/containers/mine/archive":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"not found"}`))
 		case r.Method == http.MethodGet && path == "/containers/mine/json":
 			inspected = append(inspected, "mine")
 			w.Header().Set("Content-Type", "application/json")
