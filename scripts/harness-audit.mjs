@@ -1957,6 +1957,38 @@ function resolveOuterT3Gitlink(repoRoot, ref, { env = process.env } = {}) {
   return { ok: true, sha: null };
 }
 
+function resolveOuterIndexT3Gitlink(repoRoot, { env = process.env } = {}) {
+  const gitEnv = sanitizedGitEnv(env);
+  const res = runCmd("git", ["ls-files", "--stage", "-z", "--", "t3code"], { cwd: repoRoot, env: gitEnv });
+  if (!res.ok) {
+    return {
+      ok: false,
+      sha: null,
+      reason: `git ls-files --stage t3code failed: ${summarizeStderr(res)}`,
+    };
+  }
+  let stageZeroSha = null;
+  let sawUnmergedStage = false;
+  for (const entry of res.stdout.split("\0")) {
+    if (!entry) continue;
+    const match = entry.match(/^160000\s+([0-9a-f]{40})\s+(\d+)\t(.+)$/);
+    if (!match || match[3] !== "t3code") continue;
+    if (match[2] === "0") {
+      stageZeroSha = match[1];
+    } else {
+      sawUnmergedStage = true;
+    }
+  }
+  if (!stageZeroSha && sawUnmergedStage) {
+    return {
+      ok: false,
+      sha: null,
+      reason: "t3code gitlink has unmerged index stages in outer repository",
+    };
+  }
+  return { ok: true, sha: stageZeroSha };
+}
+
 function buildT3codePreflightCheck(repoRoot, changedFiles, { baseRef = null, env = process.env } = {}) {
   const explicitT3Files = changedFiles
     .filter((filePath) => filePath.startsWith("t3code/"))
@@ -2199,29 +2231,29 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
       files: [],
     };
   }
-  if (!outer.sha) {
-    if (effectiveOuterRef !== "HEAD") {
-      const headOuter = resolveOuterT3Gitlink(repoRoot, "HEAD", { env: gitEnv });
-      if (headOuter.ok && !headOuter.sha) {
-        return {
-          status: "not_applicable",
-          baselineRef: null,
-          reason: null,
-          files: [],
-        };
-      }
-    } else {
-      return {
-        status: "not_applicable",
-        baselineRef: null,
-        reason: null,
-        files: [],
-      };
-    }
+  const outerHead = effectiveOuterRef === "HEAD" ? outer : resolveOuterT3Gitlink(repoRoot, "HEAD", { env: gitEnv });
+  if (!outerHead.ok) {
     return {
       status: "unavailable",
+      baselineRef: outer.sha,
+      reason: outerHead.reason,
+      files: [],
+    };
+  }
+  const outerIndex = resolveOuterIndexT3Gitlink(repoRoot, { env: gitEnv });
+  if (!outerIndex.ok) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: outerIndex.reason,
+      files: [],
+    };
+  }
+  if (!outer.sha && !outerHead.sha && !outerIndex.sha) {
+    return {
+      status: "not_applicable",
       baselineRef: null,
-      reason: `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
+      reason: null,
       files: [],
     };
   }
@@ -2231,7 +2263,7 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
     return {
       status: "unavailable",
       baselineRef: outer.sha,
-      reason: "t3code directory missing",
+      reason: outer.sha ? "t3code directory missing" : `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
       files: [],
     };
   }
@@ -2313,6 +2345,15 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
     addInnerList(r.stdout);
   }
 
+  if (!outer.sha) {
+    return {
+      status: "unavailable",
+      baselineRef: null,
+      reason: `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
+      files: [...innerFiles].sort(),
+    };
+  }
+
   const verifyCommit = runCmd(
     "git",
     ["-C", canonT3Dir, "rev-parse", "--verify", "--quiet", `${outer.sha}^{commit}`],
@@ -2326,7 +2367,31 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
       files: [...innerFiles].sort(),
     };
   }
-  if (!headState.hasHead) {
+
+  const targetBySha = new Map();
+  const addTarget = (sha, label, allowRollbackDiff) => {
+    if (!sha || targetBySha.has(sha)) return;
+    targetBySha.set(sha, { sha, label, allowRollbackDiff });
+  };
+  addTarget(outerHead.sha, "outer HEAD gitlink", true);
+  addTarget(outerIndex.sha, "outer index gitlink", true);
+
+  if (headState.hasHead) {
+    const innerHeadRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
+      cwd: canonT3Dir,
+      env: gitEnv,
+    });
+    const innerHeadSha = innerHeadRes.ok ? innerHeadRes.stdout.trim() : "";
+    if (!innerHeadSha) {
+      return {
+        status: "unavailable",
+        baselineRef: outer.sha,
+        reason: "failed to resolve inner t3code HEAD commit",
+        files: [...innerFiles].sort(),
+      };
+    }
+    addTarget(innerHeadSha, "inner t3code HEAD", false);
+  } else if (!outerHead.sha && !outerIndex.sha) {
     return {
       status: "unavailable",
       baselineRef: outer.sha,
@@ -2334,32 +2399,58 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
       files: [...innerFiles].sort(),
     };
   }
-  const mb = runCmd("git", ["-C", canonT3Dir, "merge-base", outer.sha, "HEAD"], {
-    cwd: canonT3Dir,
-    env: gitEnv,
-  });
-  if (!mb.ok || !mb.stdout.trim()) {
+
+  let unavailableReason = null;
+  const recordUnavailable = (msg) => {
+    if (!unavailableReason) unavailableReason = msg;
+  };
+
+  for (const target of targetBySha.values()) {
+    if (target.sha === outer.sha) continue;
+    const verifyTarget = runCmd(
+      "git",
+      ["-C", canonT3Dir, "rev-parse", "--verify", "--quiet", `${target.sha}^{commit}`],
+      { cwd: canonT3Dir, env: gitEnv },
+    );
+    if (!verifyTarget.ok) {
+      recordUnavailable(
+        `target commit ${target.sha.slice(0, 10)} (${target.label}) is not present in t3code submodule (shallow clone, stale submodule checkout, or unfetched history)`,
+      );
+      continue;
+    }
+    const mb = runCmd("git", ["-C", canonT3Dir, "merge-base", outer.sha, target.sha], {
+      cwd: canonT3Dir,
+      env: gitEnv,
+    });
+    const mbSha = mb.ok ? mb.stdout.trim() : "";
+    if (!mbSha) {
+      recordUnavailable(`cannot compute merge-base between ${outer.sha.slice(0, 10)} and ${target.sha.slice(0, 10)} (${target.label})`);
+      continue;
+    }
+    if (mbSha === target.sha && !target.allowRollbackDiff) {
+      continue;
+    }
+    const diffRangeArgs = mbSha === target.sha ? [outer.sha, target.sha] : [`${outer.sha}...${target.sha}`];
+    const committedDiff = runCmd(
+      "git",
+      ["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", ...diffRangeArgs, "--"],
+      { cwd: canonT3Dir, env: gitEnv },
+    );
+    if (!committedDiff.ok) {
+      recordUnavailable(`t3code git diff for ${target.label} (${target.sha.slice(0, 10)}) failed: ${summarizeStderr(committedDiff)}`);
+      continue;
+    }
+    addInnerList(committedDiff.stdout);
+  }
+
+  if (unavailableReason) {
     return {
       status: "unavailable",
       baselineRef: outer.sha,
-      reason: `cannot compute merge-base between ${outer.sha.slice(0, 10)} and t3code HEAD`,
+      reason: unavailableReason,
       files: [...innerFiles].sort(),
     };
   }
-  const committedDiff = runCmd(
-    "git",
-    ["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", `${outer.sha}...HEAD`, "--"],
-    { cwd: canonT3Dir, env: gitEnv },
-  );
-  if (!committedDiff.ok) {
-    return {
-      status: "unavailable",
-      baselineRef: outer.sha,
-      reason: `t3code git diff against ${outer.sha.slice(0, 10)} failed: ${summarizeStderr(committedDiff)}`,
-      files: [...innerFiles].sort(),
-    };
-  }
-  addInnerList(committedDiff.stdout);
 
   return {
     status: "resolved",
