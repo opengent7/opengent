@@ -353,7 +353,7 @@ func TestDrainStateSurvivesRuntimeAgentRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.SetIdentity(&Identity{dir: idDir})
+		a.SetIdentity(testActiveIdentity(t, idDir))
 		if err := a.Listen(); err != nil {
 			t.Fatal(err)
 		}

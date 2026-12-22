@@ -32,6 +32,7 @@ func (p *Provider) Ensure(ctx context.Context, r provider.EnsureRequest) error {
 		AgentPackageStrictImage: r.AgentPackageOptions.StrictImage,
 		FenceSeq:                r.FenceSeq,
 		Ephemeral:               r.Instance.IsEphemeral(),
+		InPlaceIdentityRepair:   r.InPlaceIdentityRepair,
 	}}})
 }
 
@@ -77,7 +78,11 @@ func (p *Provider) Delete(ctx context.Context, r provider.DeleteRequest) error {
 		return provider.ErrDataNotProtected
 	}
 	return p.send(ctx, r.Instance, &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_Delete{Delete: &tunnelv1.DeleteInstance{
-		OperationId: r.AttemptID, InstanceId: r.Instance.ID, FenceSeq: r.FenceSeq,
+		OperationId: r.AttemptID,
+		InstanceId:  r.Instance.ID,
+		FenceSeq:    r.FenceSeq,
+		TenantId:    r.Instance.TenantID,
+		ProjectId:   r.Instance.ProjectID,
 	}}})
 }
 

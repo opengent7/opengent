@@ -35,20 +35,22 @@ var ErrResultStoreFenced = errors.New("operator result store fenced by newer lea
 var ErrResultStoreQuotaExceeded = errors.New("operator durable result store payload exceeds byte budget")
 
 type StoredOperatorResult struct {
-	OperationID string `json:"operation_id"`
-	Ok          bool   `json:"ok"`
-	ErrorCode   string `json:"error_code,omitempty"`
-	Message     string `json:"message,omitempty"`
-	FenceSeq    uint64 `json:"fence_seq,omitempty"`
-	Durable     bool   `json:"durable,omitempty"`
+	OperationID           string `json:"operation_id"`
+	Ok                    bool   `json:"ok"`
+	ErrorCode             string `json:"error_code,omitempty"`
+	Message               string `json:"message,omitempty"`
+	StorageAbsentVerified bool   `json:"storage_absent_verified,omitempty"`
+	FenceSeq              uint64 `json:"fence_seq,omitempty"`
+	Durable               bool   `json:"durable,omitempty"`
 }
 
 func (s StoredOperatorResult) toProto() *tunnelv1.OperationResult {
 	return &tunnelv1.OperationResult{
-		OperationId: s.OperationID,
-		Ok:          s.Ok,
-		ErrorCode:   s.ErrorCode,
-		Message:     s.Message,
+		OperationId:           s.OperationID,
+		Ok:                    s.Ok,
+		ErrorCode:             s.ErrorCode,
+		Message:               s.Message,
+		StorageAbsentVerified: s.StorageAbsentVerified,
 	}
 }
 
@@ -65,12 +67,13 @@ func truncateUTF8(s string, maxBytes int) string {
 
 func toStoredOperatorResult(res *tunnelv1.OperationResult, fenceSeq uint64, durable bool) StoredOperatorResult {
 	return StoredOperatorResult{
-		OperationID: res.GetOperationId(),
-		Ok:          res.GetOk(),
-		ErrorCode:   res.GetErrorCode(),
-		Message:     truncateUTF8(res.GetMessage(), maxStoredMessageBytes),
-		FenceSeq:    fenceSeq,
-		Durable:     durable,
+		OperationID:           res.GetOperationId(),
+		Ok:                    res.GetOk(),
+		ErrorCode:             res.GetErrorCode(),
+		Message:               truncateUTF8(res.GetMessage(), maxStoredMessageBytes),
+		StorageAbsentVerified: res.GetStorageAbsentVerified(),
+		FenceSeq:              fenceSeq,
+		Durable:               durable,
 	}
 }
 

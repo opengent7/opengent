@@ -778,10 +778,16 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	return nil
 }
 
-func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst sqlc.AgentInstance) (out []runtimeagent.Secret, used, skipped []string, err error) {
+func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst sqlc.AgentInstance, readiness domain.SecretDeliveryReadiness) (out []runtimeagent.Secret, used, skipped []string, err error) {
 	rows, err := q.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if !readiness.CanDeliverInstanceSecrets() {
+		for _, r := range rows {
+			skipped = append(skipped, r.ID)
+		}
+		return nil, nil, skipped, nil
 	}
 	var allowedT3 []string
 	var gwSecrets map[string]bool

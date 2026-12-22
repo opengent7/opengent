@@ -120,7 +120,7 @@ func TestPutConfigAndPutModelsManagedPolicyRestartDetection(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lis.Close() })
 	a.mdl = lis
-	a.SetIdentity(&Identity{dir: t.TempDir()})
+	a.SetIdentity(testActiveIdentity(t, t.TempDir()))
 
 	rec := httptest.NewRecorder()
 	a.status(rec, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
@@ -314,7 +314,7 @@ func TestExpandAndPutConfigIntersectWithInstalledCLIs(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = lis.Close() })
 	a.mdl = lis
-	a.SetIdentity(&Identity{dir: t.TempDir()})
+	a.SetIdentity(testActiveIdentity(t, t.TempDir()))
 	body, _ := json.Marshal(ConfigRequest{
 		DriverPolicyEnforced: true,
 		DriverPolicies: []adapter.DriverPolicy{

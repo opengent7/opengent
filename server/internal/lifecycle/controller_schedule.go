@@ -48,6 +48,9 @@ func pickOwnThenPool(candsByArch [][]domain.NodeCandidate, pool map[string]bool,
 }
 
 func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	if IsSystemInPlaceIdentityRepair(op) {
+		return c.setPhaseFor(ctx, op, inst, phaseEnsure, 0)
+	}
 	if op.Type != OpStart && op.Type != OpWake && !inst.NodeID.Valid &&
 		(inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0 || (inst.CustomImageID.Valid && inst.TargetID.Valid)) {
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {

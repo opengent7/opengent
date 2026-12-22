@@ -105,7 +105,13 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	if inst.State == string(domain.StateRunning) && s.conn.SandboxRenew != nil && inst.TargetID.Valid && !inst.NodeID.Valid &&
 		!skipFreshSandboxRenew(inst, s.clock.Now()) {
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		perr := s.conn.SandboxRenew(pctx, provider.Instance{ID: inst.ID, TenantID: inst.TenantID, TargetID: inst.TargetID.String})
+		perr := s.conn.SandboxRenew(pctx, provider.Instance{
+			ID:        inst.ID,
+			TenantID:  inst.TenantID,
+			ProjectID: inst.ProjectID,
+			TargetID:  inst.TargetID.String,
+			DataClass: inst.DataClass,
+		})
 		cancel()
 		if errors.Is(perr, sandbox.ErrSandboxPaused) {
 			if changed, curState, herr := markSandboxHibernated(ctx, s.store, sc.TenantID, instanceID); herr == nil && (changed || curState == string(domain.StateHibernated)) {
@@ -115,6 +121,15 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 				}
 				return nil, s.WakeForAccess(ctx, sc.TenantID, instanceID, p.UserID)
 			}
+		}
+	}
+	if inst.State == string(domain.StateRunning) && s.conn.TunnelProbe != nil && inst.TargetID.Valid && !inst.NodeID.Valid {
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		perr := s.conn.TunnelProbe(pctx, inst)
+		cancel()
+		if perr != nil {
+			return nil, errs.Wrap(errs.CodeUnavailable, "the instance tunnel is not reachable", perr).
+				WithDetails(map[string]any{"instance_id": inst.ID, "state": inst.State})
 		}
 	}
 	if s.conn.Pairing == nil {

@@ -88,9 +88,13 @@ func (c *Controller) sendWithHolderGuard(ctx context.Context, op sqlc.Operation,
 			})
 		}
 		if sendPhase == phaseDelete && inst.DataClass == domain.DataClassEphemeral {
-			if _, lerr := q.MarkEphemeralLeaseDeleting(ctx, sqlc.MarkEphemeralLeaseDeletingParams{
-				TenantID:   op.TenantID,
-				InstanceID: inst.ID,
+			if _, lerr := q.BindEphemeralLeaseDeleteAttempt(ctx, sqlc.BindEphemeralLeaseDeleteAttemptParams{
+				TenantID:       op.TenantID,
+				InstanceID:     inst.ID,
+				TargetID:       inst.TargetID.String,
+				ProviderHandle: "",
+				DataGeneration: inst.DataGeneration,
+				AttemptID:      nodeOpID(updated, updated.Attempts),
 			}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 				return lerr
 			}
@@ -171,8 +175,9 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 }
 
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
-	allowCreateData := op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
-	if !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
+	inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
+	allowCreateData := !inPlaceRepair && op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
+	if !inPlaceRepair && !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
 		var ensured bool
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error
@@ -195,7 +200,7 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		}
 		allowCreateData = true
 	}
-	if sendPhase == phaseEnsure && (inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0) {
+	if !inPlaceRepair && sendPhase == phaseEnsure && (inst.PendingRuntimeVersionID.Valid || len(inst.PendingImage) > 0) {
 		var res PendingResult
 		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 			cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
@@ -246,12 +251,13 @@ func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst s
 		return p.Ensure(ctx, provider.EnsureRequest{
 			AttemptID: attemptID, Instance: instanceRef(inst), Image: inst.Image, RegistryAuth: registryAuth, Arch: arch,
 			AgentPackages: agentPackages, AgentPackageOptions: packageOpts,
-			Resources:       provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
-			SandboxRuntime:  inst.SandboxRuntime,
-			Env:             env,
-			AllowCreateData: allowCreateData,
-			DataGeneration:  inst.DataGeneration,
-			FenceSeq:        fenceSeq,
+			Resources:             provider.Resources{CPUMillis: inst.CpuMillis, MemoryBytes: inst.MemoryBytes, DiskBytes: inst.DiskBytes},
+			SandboxRuntime:        inst.SandboxRuntime,
+			Env:                   env,
+			AllowCreateData:       allowCreateData,
+			DataGeneration:        inst.DataGeneration,
+			FenceSeq:              fenceSeq,
+			InPlaceIdentityRepair: inPlaceRepair,
 		})
 	})
 }

@@ -38,10 +38,14 @@ func (s *CapabilityService) withChange(ctx context.Context, instanceID string, f
 }
 
 func (s *CapabilityService) InstancePayload(ctx context.Context, inst sqlc.AgentInstance) (*runtimeagent.Capabilities, error) {
-	return s.InstancePayloadWithOptions(ctx, inst, true)
+	return s.InstancePayloadWithReadiness(ctx, inst, true, domain.SecretDeliveryReadiness{})
 }
 
 func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool) (*runtimeagent.Capabilities, error) {
+	return s.InstancePayloadWithReadiness(ctx, inst, mcpGatewaySupported, domain.SecretDeliveryReadiness{})
+}
+
+func (s *CapabilityService) InstancePayloadWithReadiness(ctx context.Context, inst sqlc.AgentInstance, mcpGatewaySupported bool, readiness domain.SecretDeliveryReadiness) (*runtimeagent.Capabilities, error) {
 	out := &runtimeagent.Capabilities{
 		Skills:       []capsync.Skill{},
 		MCP:          []runtimeagent.MCPPayload{},
@@ -82,6 +86,7 @@ func (s *CapabilityService) InstancePayloadWithOptions(ctx context.Context, inst
 			q:                     q,
 			inst:                  inst,
 			mcpGateway:            mcpGatewaySupported,
+			readiness:             readiness,
 			blockHighRiskSkills:   secPol.BlocksHighRiskSkills(),
 			blockHighRiskStdioMCP: secPol.BlocksHighRiskStdioMCP(),
 			gwSecrets:             gwSecrets,
@@ -150,6 +155,7 @@ type delivery struct {
 	q                     *sqlc.Queries
 	inst                  sqlc.AgentInstance
 	mcpGateway            bool
+	readiness             domain.SecretDeliveryReadiness
 	blockHighRiskSkills   bool
 	blockHighRiskStdioMCP bool
 	gwSecrets             map[string]bool
@@ -208,6 +214,10 @@ func (d *delivery) skills(ctx context.Context, enabled map[string]bool, out *run
 }
 
 func (d *delivery) secretValue(ctx context.Context, secretID string) (string, string, bool, error) {
+	if !d.readiness.CanDeliverDirectMCPSecrets() {
+		d.skipped = append(d.skipped, secretID)
+		return "", "", false, nil
+	}
 	if d.gwSecrets[secretID] {
 		d.skipped = append(d.skipped, secretID)
 		return "", "", false, nil

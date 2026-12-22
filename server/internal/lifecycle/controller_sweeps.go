@@ -453,6 +453,20 @@ func (c *Controller) RuntimeStatus(ctx context.Context, inst sqlc.AgentInstance)
 	return c.agent(inst).Status(ctx)
 }
 
+func (c *Controller) ProbeControlPort(ctx context.Context, inst sqlc.AgentInstance) error {
+	if !inst.NodeID.Valid && c.providerFor(ctx, inst).Capabilities().Nodes {
+		return errors.New("the instance is not placed on a node")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := c.providerFor(ctx, inst).Dial(ctx, instanceRef(inst), runtimeagent.ControlPort)
+	if err != nil {
+		return err
+	}
+	_ = conn.Close()
+	return nil
+}
+
 type RuntimeVerificationSweeper interface {
 	SweepVerifications(context.Context, time.Time) error
 }

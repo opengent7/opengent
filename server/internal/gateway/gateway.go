@@ -293,8 +293,8 @@ func (o Options) install(w http.ResponseWriter, r *http.Request) {
 }
 
 const placeholder = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>OpenGent</title></head>
-<body><h1>OpenGent</h1><p>平台 API 位于 <code>/api/v1</code>。用户 Web 与 Admin Web 将在后续版本提供。</p></body></html>
+<html lang="en"><head><meta charset="utf-8"><title>OpenGent</title></head>
+<body><h1>OpenGent</h1><p>Platform API is served at <code>/api/v1</code>. Configure <code>http.web_root</code> and <code>http.admin_root</code> to serve the User Web and Admin Web bundles.</p></body></html>
 `
 
 func readOnly(h http.Handler) http.Handler {

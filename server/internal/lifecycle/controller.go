@@ -113,6 +113,7 @@ type Options struct {
 	Nodes                 tunnel.NodeControl
 	ProviderFor           func(context.Context, sqlc.AgentInstance) Provider
 	TargetTypeFor         func(context.Context, sqlc.AgentInstance) string
+	K8sModeBVerifier      func(context.Context, sqlc.AgentInstance) (isModeB bool, absent bool, err error)
 	SandboxLimits         func(t sandbox.Target, checked *provider.ResourceLimits) provider.ResourceLimits
 	SandboxCapabilities   func(t sandbox.Target) provider.Capabilities
 	SandboxShape          func(t sandbox.Target, res provider.Resources) (string, bool)
@@ -226,6 +227,10 @@ type committedOpAudit struct {
 
 func (c *Controller) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)) {
 	c.sandboxWakeKind = fn
+}
+
+func (c *Controller) SetK8sModeBVerifier(fn func(ctx context.Context, inst sqlc.AgentInstance) (isModeB bool, absent bool, err error)) {
+	c.o.K8sModeBVerifier = fn
 }
 
 type pendingScrubAuditEvent struct {
@@ -830,6 +835,9 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 	case OpStart, OpWake:
 		if !hasNode {
 			return c.fail(ctx, op, inst, ReasonNodeRemoved, "the node holding this instance has been removed")
+		}
+		if IsSystemInPlaceIdentityRepair(op) {
+			return c.setPhaseFor(ctx, op, inst, phaseEnsure, 0)
 		}
 		return c.setPhaseFor(ctx, op, inst, phaseSchedule, 0)
 	case OpRestart:

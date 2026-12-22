@@ -149,7 +149,13 @@ func (r *SandboxRenewer) renewRow(ctx context.Context, row sqlc.ListRenewableSan
 		return
 	}
 	fence := sandboxRunFenceFrom(snap)
-	err := r.renew(rctx, provider.Instance{ID: row.ID, TenantID: row.TenantID, TargetID: row.TargetID})
+	err := r.renew(rctx, provider.Instance{
+		ID:        row.ID,
+		TenantID:  row.TenantID,
+		ProjectID: snap.ProjectID,
+		TargetID:  row.TargetID,
+		DataClass: snap.DataClass,
+	})
 	if errors.Is(err, sandbox.ErrSandboxPaused) {
 		changed, _, herr := markSandboxHibernatedFenced(rctx, r.store, row.TenantID, row.ID, &fence)
 		if herr != nil {

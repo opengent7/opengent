@@ -72,10 +72,36 @@ type SandboxTargetView struct {
 
 type SandboxDriverView struct {
 	Driver       string
+	DisplayName  string
 	Hosting      []string
 	Capabilities provider.Capabilities
 	Limits       provider.ResourceLimits
 	EgressModes  []string
+}
+
+func (s *TargetService) driverDescriptor(driver string) (domain.SandboxDriverDescriptor, bool) {
+	if dp, ok := s.sandboxDrivers[driver].(sandbox.DescriptorProvider); ok {
+		return dp.Descriptor(), true
+	}
+	return domain.LookupSandboxDriverDescriptor(driver)
+}
+
+func (s *TargetService) driverCapabilities(driver string, t sandbox.Target) provider.Capabilities {
+	caps := sandbox.CapabilitiesFor(s.sandboxDriverFor(driver), t)
+	if desc, ok := s.driverDescriptor(driver); ok {
+		caps.Ephemeral = caps.Ephemeral || desc.SupportsEphemeral
+		caps.Fork = caps.Fork || desc.SupportsFork
+		caps.WarmPool = caps.WarmPool || desc.SupportsWarmPool
+		caps.Exec = caps.Exec || desc.SupportsExec
+		caps.PortPreview = caps.PortPreview || desc.SupportsPortPreview
+	}
+	if len(caps.EgressProfiles) == 0 {
+		modes := s.egressModes(driver)
+		if slices.Contains(modes, provider.EgressPlatform) {
+			caps.EgressProfiles = modes
+		}
+	}
+	return caps
 }
 
 type unregisteredDriver struct{ sandbox.Driver }
@@ -121,7 +147,7 @@ func (s *TargetService) SandboxCapabilities(ctx context.Context, q *sqlc.Queries
 	if err != nil {
 		return provider.Capabilities{}, false, err
 	}
-	return sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")), true, nil
+	return s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, "")), true, nil
 }
 
 func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error) {
@@ -135,7 +161,7 @@ func (s *TargetService) SandboxWakeKind(ctx context.Context, q *sqlc.Queries, te
 	if _, ok := s.sandboxDrivers[cfg.Driver]; !ok {
 		return "", nil
 	}
-	return domain.WakeKind(sandbox.CapabilitiesFor(s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, ""))), nil
+	return domain.WakeKind(s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, ""))), nil
 }
 
 func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Target {
@@ -189,16 +215,25 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 		}
 		sort.Strings(names)
 		for _, name := range names {
+			desc, _ := s.driverDescriptor(name)
+			hostingsSrc := desc.Hostings
+			if len(hostingsSrc) == 0 {
+				hostingsSrc = domain.SandboxHostings(name)
+			}
 			var hostings []string
-			for _, h := range domain.SandboxHostings(name) {
+			for _, h := range hostingsSrc {
 				if h != domain.SandboxSaaS || saas {
 					hostings = append(hostings, h)
 				}
 			}
 			d, t := s.sandboxDriverFor(name), sandbox.Target{Driver: name}
 			out = append(out, SandboxDriverView{
-				Driver: name, Hosting: hostings, Capabilities: sandbox.CapabilitiesFor(d, t), Limits: sandbox.LimitsFor(d, t, nil),
-				EgressModes: s.egressModes(name),
+				Driver:       name,
+				DisplayName:  desc.DisplayName,
+				Hosting:      hostings,
+				Capabilities: s.driverCapabilities(name, t),
+				Limits:       sandbox.LimitsFor(d, t, nil),
+				EgressModes:  s.egressModes(name),
 			})
 		}
 		return nil
@@ -568,8 +603,10 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	nextEgressPolicy := cfg.EgressPolicy
 	if in.EgressPolicy != nil {
 		nextEgressPolicy = *in.EgressPolicy
-	} else if driverChanged && nextDriver != domain.SandboxDriverOpenSandbox {
-		nextEgressPolicy = domain.SandboxEgressSandbox
+	} else if driverChanged {
+		if desc, ok := s.driverDescriptor(nextDriver); !ok || !desc.AllowsClusterEgress {
+			nextEgressPolicy = domain.SandboxEgressSandbox
+		}
 	}
 
 	nextRegion := cfg.Region
@@ -644,14 +681,24 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 	}
 
 	nextSettingsBytes := cfg.Settings
-	if driverChanged && cfg.Driver == domain.SandboxDriverVercel && nextDriver != domain.SandboxDriverVercel {
-		st := domain.ParseSandboxTargetSettings(cfg.Settings)
-		st.SnapshotRetention = 0
-		st.SnapshotExpirationDays = 0
-		st.ResourceShape = ""
-		nextSettingsBytes, err = json.Marshal(st)
-		if err != nil {
-			return false, err
+	if driverChanged {
+		prevDesc, _ := s.driverDescriptor(cfg.Driver)
+		nextDesc, _ := s.driverDescriptor(nextDriver)
+		clearSnap := prevDesc.SupportsSnapshotSettings && !nextDesc.SupportsSnapshotSettings
+		clearShape := prevDesc.SupportsResourceShape && !nextDesc.SupportsResourceShape
+		if clearSnap || clearShape {
+			st := domain.ParseSandboxTargetSettings(cfg.Settings)
+			if clearSnap {
+				st.SnapshotRetention = 0
+				st.SnapshotExpirationDays = 0
+			}
+			if clearShape {
+				st.ResourceShape = ""
+			}
+			nextSettingsBytes, err = json.Marshal(st)
+			if err != nil {
+				return false, err
+			}
 		}
 	}
 	nextEgressMode := cfg.EgressMode
@@ -797,7 +844,7 @@ func (s *TargetService) applySandboxView(
 		MaxConcurrency: cfg.MaxConcurrency, KeyLast4: cfg.KeyLast4, SandboxURL: cfg.SandboxUrl, EgressPolicy: cfg.EgressPolicy,
 		EgressMode: cfg.EgressMode, PlatformEntry: cfg.PlatformEntry, PlatformEntryMigration: cfg.PlatformEntryMigration,
 		RunningInstances: running, Templates: newSandboxTemplateViews(templates), RelayAvailable: s.install.RelayAvailable(),
-		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: sandbox.CapabilitiesFor(d, st),
+		InstancesOnOtherEntry: other, Options: st.Options, Capabilities: s.driverCapabilities(cfg.Driver, st),
 		Limits: sandbox.LimitsFor(d, st, checkedLimits(cfg.CheckResult)), EgressModes: s.egressModes(cfg.Driver), EgressPending: pending,
 		Settings: domain.ParseSandboxTargetSettings(cfg.Settings), DriverOffered: offering.Offered(cfg.Driver),
 	}

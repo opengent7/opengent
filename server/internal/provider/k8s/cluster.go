@@ -3,6 +3,7 @@ package k8s
 import (
 	"container/list"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -373,8 +374,25 @@ func (k *Cluster) Ensure(ctx context.Context, s EnsureSpec) (*v1alpha1.AgentInst
 			return nil, fmt.Errorf("apply agent instance %s: %w", name, err)
 		}
 		k.rememberObject(ai, true)
+		var ownerRef *metav1.OwnerReference
+		if !k.tunnelOnly && len(spec.BootstrapEnv) == 0 && ai.UID != "" {
+			ctrl := true
+			blockDel := true
+			ownerRef = &metav1.OwnerReference{
+				APIVersion:         v1alpha1.GroupVersion.String(),
+				Kind:               "AgentInstance",
+				Name:               ai.Name,
+				UID:                ai.UID,
+				Controller:         &ctrl,
+				BlockOwnerDeletion: &blockDel,
+			}
+		}
 		if (patchedExisting || retriedConflict) && len(s.Env) > 0 && len(spec.BootstrapEnv) == 0 {
-			if err := applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env, nil, nil, &s.Ephemeral); err != nil {
+			if err := applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, k.c, k.reader(), s.TenantID, s.ProjectID, s.InstanceID, s.AttemptID, s.FenceSeq, s.Env, ownerRef, nil, &s.Ephemeral); err != nil {
+				return nil, err
+			}
+		} else if ownerRef != nil {
+			if err := attachBootstrapSecretOwner(ctx, k.c, ai.Namespace, s.InstanceID, *ownerRef, len(s.Env) > 0); err != nil {
 				return nil, err
 			}
 		}
@@ -977,13 +995,47 @@ func (k *Cluster) WaitStopped(ctx context.Context, instanceID, attemptID string)
 	}
 }
 
+func attachBootstrapSecretOwner(ctx context.Context, c client.Client, namespace, instanceID string, owner metav1.OwnerReference, mustExist bool) error {
+	secName, err := BootstrapSecretName(instanceID)
+	if err != nil {
+		return err
+	}
+	patchBody, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"ownerReferences": []metav1.OwnerReference{owner},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	sec := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: secName}}
+	if err := c.Patch(ctx, sec, client.RawPatch(types.MergePatchType, patchBody), client.FieldOwner(BootstrapFieldOwner)); err != nil {
+		if apierrors.IsNotFound(err) && !mustExist {
+			return nil
+		}
+		return fmt.Errorf("attach owner reference to bootstrap secret %s/%s: %w", namespace, secName, err)
+	}
+	return nil
+}
+
 func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
-	var (
-		lastKey           types.NamespacedName
-		observedEphemeral *bool
-	)
-	if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
-		lastKey = entry.key
+	_, err := k.WaitGoneFor(ctx, "", "", instanceID)
+	return err
+}
+
+func (k *Cluster) WaitGoneFor(ctx context.Context, tenantID, projectID, instanceID string) (bool, error) {
+	var lastKey types.NamespacedName
+	if tenantID != "" && projectID != "" {
+		if ns, err := NamespaceName(tenantID, projectID); err == nil {
+			if name, err := InstanceName(instanceID); err == nil {
+				lastKey = types.NamespacedName{Namespace: ns, Name: name}
+			}
+		}
+	}
+	if lastKey.Namespace == "" {
+		if entry, ok := k.cachedKey(instanceID); ok && entry.authoritative {
+			lastKey = entry.key
+		}
 	}
 	t := time.NewTicker(pollInterval)
 	defer t.Stop()
@@ -991,30 +1043,54 @@ func (k *Cluster) WaitGone(ctx context.Context, instanceID string) error {
 		ai, err := k.findDirect(ctx, instanceID)
 		switch {
 		case err == nil && ai != nil:
-			if isCanonicalObjectKey(ai) {
+			if lastKey.Namespace == "" && isCanonicalObjectKey(ai) {
 				lastKey = client.ObjectKeyFromObject(ai)
-			} else {
-				lastKey = types.NamespacedName{}
 			}
-			eph := ai.Spec.Ephemeral
-			observedEphemeral = &eph
 		case errors.Is(err, ErrNotFound):
-			gone, depErr := k.instanceDependentsGone(ctx, instanceID, lastKey, observedEphemeral)
+			gone, verified, depErr := k.verifyDependentsGone(ctx, instanceID, lastKey)
 			if depErr != nil {
-				return depErr
+				return false, depErr
 			}
 			if gone {
-				return nil
+				if k.tunnelOnly {
+					return false, nil
+				}
+				return verified, nil
 			}
 		case err != nil:
-			return err
+			return false, err
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return false, ctx.Err()
 		case <-t.C:
 		}
 	}
+}
+
+func VerifyInstanceAbsent(ctx context.Context, c client.Client, tenantID, projectID, instanceID string) (bool, error) {
+	if c == nil || tenantID == "" || projectID == "" || instanceID == "" {
+		return false, nil
+	}
+	ns, err := NamespaceName(tenantID, projectID)
+	if err != nil {
+		return false, err
+	}
+	name, err := InstanceName(instanceID)
+	if err != nil {
+		return false, err
+	}
+	cluster := NewCluster(c)
+	if _, err := cluster.findDirect(ctx, instanceID); err == nil {
+		return false, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return false, err
+	}
+	gone, verified, err := cluster.verifyDependentsGone(ctx, instanceID, types.NamespacedName{Namespace: ns, Name: name})
+	if err != nil {
+		return false, err
+	}
+	return gone && verified, nil
 }
 
 func (k *Cluster) HasInstanceResources(ctx context.Context, instanceID string) (bool, error) {
@@ -1059,42 +1135,77 @@ func (k *Cluster) ListResidualInstanceIDs(ctx context.Context) ([]string, error)
 	return out, nil
 }
 
-func (k *Cluster) instanceDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, observedEphemeral *bool) (bool, error) {
-	checkPVC := !k.tunnelOnly && (observedEphemeral == nil || !*observedEphemeral)
+func (k *Cluster) instanceDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName, _ *bool) (bool, error) {
+	gone, _, err := k.verifyDependentsGone(ctx, instanceID, key)
+	return gone, err
+}
+
+func (k *Cluster) verifyDependentsGone(ctx context.Context, instanceID string, key types.NamespacedName) (gone bool, verified bool, err error) {
 	if key.Namespace != "" && key.Name != "" {
+		ai := &v1alpha1.AgentInstance{}
+		if gerr := k.reader().Get(ctx, key, ai); gerr == nil {
+			return false, false, nil
+		} else if !apierrors.IsNotFound(gerr) {
+			return false, false, fmt.Errorf("check agent instance %s/%s gone: %w", key.Namespace, key.Name, gerr)
+		}
 		pod := &corev1.Pod{}
-		if err := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-0"}, pod); err == nil {
-			return false, nil
-		} else if !apierrors.IsNotFound(err) {
-			return false, fmt.Errorf("check pod %s-0 gone: %w", key.Name, err)
+		if gerr := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-0"}, pod); gerr == nil {
+			return false, false, nil
+		} else if !apierrors.IsNotFound(gerr) {
+			return false, false, fmt.Errorf("check pod %s-0 gone: %w", key.Name, gerr)
 		}
-		if checkPVC {
-			pvc := &corev1.PersistentVolumeClaim{}
-			if err := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-home"}, pvc); err == nil {
-				return false, nil
-			} else if !apierrors.IsNotFound(err) {
-				return false, fmt.Errorf("check pvc %s-home gone: %w", key.Name, err)
-			}
-		}
-		return true, nil
 	}
 	pods := &corev1.PodList{}
-	if err := k.reader().List(ctx, pods, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
-		return false, fmt.Errorf("check pods gone for %s: %w", instanceID, err)
+	if lerr := k.reader().List(ctx, pods, client.MatchingLabels{LabelInstance: instanceID}); lerr != nil {
+		return false, false, fmt.Errorf("check pods gone for %s: %w", instanceID, lerr)
 	}
 	if len(pods.Items) > 0 {
-		return false, nil
+		return false, false, nil
 	}
-	if checkPVC {
-		pvcs := &corev1.PersistentVolumeClaimList{}
-		if err := k.reader().List(ctx, pvcs, client.MatchingLabels{LabelInstance: instanceID}); err != nil {
-			return false, fmt.Errorf("check pvcs gone for %s: %w", instanceID, err)
-		}
-		if len(pvcs.Items) > 0 {
-			return false, nil
+	if k.tunnelOnly {
+		return true, false, nil
+	}
+	if key.Namespace != "" && key.Name != "" {
+		pvc := &corev1.PersistentVolumeClaim{}
+		if gerr := k.reader().Get(ctx, client.ObjectKey{Namespace: key.Namespace, Name: key.Name + "-home"}, pvc); gerr == nil {
+			return false, false, nil
+		} else if !apierrors.IsNotFound(gerr) {
+			return false, false, fmt.Errorf("check pvc %s-home gone: %w", key.Name, gerr)
 		}
 	}
-	return true, nil
+	pvcs := &corev1.PersistentVolumeClaimList{}
+	if lerr := k.reader().List(ctx, pvcs, client.MatchingLabels{LabelInstance: instanceID}); lerr != nil {
+		return false, false, fmt.Errorf("check pvcs gone for %s: %w", instanceID, lerr)
+	}
+	if len(pvcs.Items) > 0 {
+		return false, false, nil
+	}
+	if key.Namespace == "" {
+		return true, false, nil
+	}
+	secName, err := BootstrapSecretName(instanceID)
+	if err != nil {
+		return true, false, nil
+	}
+	probe := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: secName}}
+	perr := k.c.Patch(ctx, probe, client.RawPatch(types.MergePatchType, []byte("{}")), client.DryRunAll)
+	if apierrors.IsNotFound(perr) {
+		return true, true, nil
+	}
+	if perr != nil {
+		return false, false, fmt.Errorf("verify bootstrap secret %s/%s absent: %w", key.Namespace, secName, perr)
+	}
+	wiped := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: key.Namespace, Name: secName}}
+	if werr := k.c.Patch(ctx, wiped, client.RawPatch(types.MergePatchType, []byte(`{"data":null,"stringData":null}`)), client.FieldOwner(BootstrapFieldOwner)); werr != nil {
+		if apierrors.IsNotFound(werr) {
+			return true, true, nil
+		}
+		return false, false, fmt.Errorf("wipe orphan bootstrap secret %s/%s: %w", key.Namespace, secName, werr)
+	}
+	if len(wiped.Data) != 0 {
+		return false, false, nil
+	}
+	return true, true, nil
 }
 
 func (k *Cluster) Find(ctx context.Context, instanceID string) (*v1alpha1.AgentInstance, error) {

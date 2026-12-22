@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -223,5 +224,168 @@ func TestInstanceAndPreviewHostAcceptsHyphenID(t *testing.T) {
 		if port != tt.wantPort || id != tt.wantID {
 			t.Errorf("target(%q) = (%d, %q), want (%d, %q)", tt.host, port, id, tt.wantPort, tt.wantID)
 		}
+	}
+}
+
+func TestRewriteStripsAllOpenGentHeadersAndInjectsExpectedGrant(t *testing.T) {
+	p := &instanceProxy{o: InstanceOptions{PublicScheme: "https"}}
+	cases := []struct {
+		name       string
+		route      Route
+		wantGrant  string
+		wantScopes string
+	}{
+		{
+			name:       "owner",
+			route:      Route{InstanceID: "ins_1", UserID: "usr_1"},
+			wantGrant:  "owner",
+			wantScopes: "",
+		},
+		{
+			name: "break_glass",
+			route: Route{
+				InstanceID: "ins_1", UserID: "usr_2", Grant: true, GrantID: "bkg_1",
+				SessionLabel:  "opengent-break-glass-bkg_1",
+				AllowedScopes: []string{"env:read", "threads:read"},
+			},
+			wantGrant:  "opengent-break-glass-bkg_1",
+			wantScopes: "env:read threads:read",
+		},
+		{
+			name: "share",
+			route: Route{
+				InstanceID: "ins_1", UserID: "usr_3", Grant: true, GrantID: "bkg_2",
+				SessionLabel:  "opengent-share-bkg_2",
+				AllowedScopes: []string{"env:read", "files:read"},
+			},
+			wantGrant:  "opengent-share-bkg_2",
+			wantScopes: "env:read files:read",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := httptest.NewRequest(http.MethodGet, "https://ins_1.env.example/api/state?og_ticket=secret", nil)
+			in.Header.Set("X-OpenGent-Authorization", "Bearer spoof")
+			in.Header.Set("X-OpenGent-Expected-Grant", "owner")
+			in.Header.Set("X-OpenGent-Expected-Scopes", "admin:all")
+			in.Header.Set("X-OpenGent-Custom", "spoof")
+			in = in.WithContext(context.WithValue(in.Context(), routeKey{}, tc.route))
+			out := in.Clone(in.Context())
+			pr := &httputil.ProxyRequest{In: in, Out: out}
+			p.rewrite(pr)
+			if got := pr.Out.Header.Get(ExpectedGrantHeader); got != tc.wantGrant {
+				t.Fatalf("ExpectedGrant = %q, want %q", got, tc.wantGrant)
+			}
+			if got := pr.Out.Header.Get(ExpectedScopesHeader); got != tc.wantScopes {
+				t.Fatalf("ExpectedScopes = %q, want %q", got, tc.wantScopes)
+			}
+			if got := pr.Out.Header.Get("X-OpenGent-Custom"); got != "" {
+				t.Fatalf("X-OpenGent-Custom leaked: %q", got)
+			}
+			if got := pr.Out.Header.Get(AuthorizationHeader); got != "" {
+				t.Fatalf("AuthorizationHeader leaked: %q", got)
+			}
+		})
+	}
+}
+
+type routeReturningAuthorizer struct {
+	route Route
+}
+
+func (a *routeReturningAuthorizer) AuthorizeToken(context.Context, string, string, bool) (Route, error) {
+	return a.route, nil
+}
+
+func (a *routeReturningAuthorizer) AuthorizeTicket(context.Context, string, string, bool) (Route, error) {
+	return a.route, nil
+}
+
+func (a *routeReturningAuthorizer) AuthorizePreviewTicket(context.Context, string, string, int, bool) (Route, error) {
+	return a.route, nil
+}
+
+func (a *routeReturningAuthorizer) AuthorizeSession(context.Context, string, string, string, bool) (Route, error) {
+	return a.route, nil
+}
+
+func (a *routeReturningAuthorizer) ReauthorizeSession(context.Context, string, string, string) (Route, error) {
+	return a.route, nil
+}
+
+func TestCookieGrantIDBindingRejectsMismatch(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	key := DeriveCookieKey([]byte("seed-0123456789abcdef0123456789ab"))
+	cases := []struct {
+		name         string
+		cookieGrant  string
+		routeGrantID string
+		wantErr      bool
+	}{
+		{name: "matching_owner", cookieGrant: "", routeGrantID: "", wantErr: false},
+		{name: "matching_grant", cookieGrant: "bkg_1", routeGrantID: "bkg_1", wantErr: false},
+		{name: "owner_cookie_on_grant_route", cookieGrant: "", routeGrantID: "bkg_1", wantErr: true},
+		{name: "grant_cookie_on_owner_route", cookieGrant: "bkg_1", routeGrantID: "", wantErr: true},
+		{name: "old_grant_cookie_on_new_grant", cookieGrant: "bkg_1", routeGrantID: "bkg_2", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			authz := &routeReturningAuthorizer{route: Route{
+				InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a",
+				Grant: tc.routeGrantID != "", GrantID: tc.routeGrantID,
+			}}
+			p := &instanceProxy{
+				o:       InstanceOptions{Authorizer: authz, CookieKey: key, PublicScheme: "https", Now: func() time.Time { return now }},
+				cookies: cookieCodec{key: key},
+			}
+			tok := p.cookies.encode(sessionClaims{
+				InstanceID: "ins_a", UserID: "usr_a", SessionID: "ses_a",
+				GrantID: tc.cookieGrant, Expires: now.Add(SessionTTL).Unix(),
+			})
+			req := httptest.NewRequest(http.MethodGet, "https://ins_a.env.example/api/state", nil)
+			_, err := p.authorize(httptest.NewRecorder(), req, "ins_a", Credentials{Session: tok})
+			if tc.wantErr {
+				if err == nil || errs.From(err).Code != errs.CodeUnauthenticated {
+					t.Fatalf("err = %v, want CodeUnauthenticated", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+		})
+	}
+}
+
+func TestMonitorWebSocketCancelsOnGrantOrScopeChange(t *testing.T) {
+	initial := Route{
+		InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1",
+		Grant: true, GrantID: "bkg_1", SessionLabel: "opengent-share-bkg_1",
+		AllowedScopes: []string{"env:read", "threads:read"},
+	}
+	cases := []struct {
+		name string
+		next Route
+	}{
+		{name: "grant_flag_flipped", next: Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1"}},
+		{name: "grant_id_changed", next: Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1", Grant: true, GrantID: "bkg_2", AllowedScopes: []string{"env:read", "threads:read"}}},
+		{name: "scopes_changed", next: Route{InstanceID: "ins_1", UserID: "usr_1", SessionID: "ses_1", Grant: true, GrantID: "bkg_1", AllowedScopes: []string{"env:read"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &instanceProxy{o: InstanceOptions{
+				Authorizer:                   &routeReturningAuthorizer{route: tc.next},
+				Logger:                       slog.New(slog.NewTextHandler(io.Discard, nil)),
+				WebSocketReauthorizeInterval: time.Millisecond,
+			}}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go p.monitorWebSocket(ctx, cancel, initial)
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+				t.Fatal("websocket context was not canceled after grant/scope change")
+			}
+		})
 	}
 }

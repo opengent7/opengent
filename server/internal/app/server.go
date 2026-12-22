@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -127,6 +128,9 @@ func RunServer(ctx context.Context, cfg *config.Server, logger *slog.Logger) err
 	go pruneEvents(ctx, built.DB, logger)
 	go built.K8sAPI.Run(ctx)
 	go built.SandboxRenewer.Run(ctx)
+	if built.SandboxHealth != nil {
+		go built.SandboxHealth.Run(ctx)
+	}
 	go reapplyEgressOnStartup(ctx, built.DB, built.Targets, logger)
 	if built.retryRuntimeBootstrap != nil {
 		go built.retryRuntimeBootstrap(ctx)
@@ -202,6 +206,7 @@ type Server struct {
 	Targets               *service.TargetService
 	K8sAPI                *service.K8sAPIRunner
 	SandboxRenewer        *service.SandboxRenewer
+	SandboxHealth         *service.SandboxTargetHealthSweeper
 	SandboxSessions       *service.SandboxSessionService
 	Bus                   *pubsub.Postgres
 	DB                    *store.Store
@@ -513,7 +518,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		if agentPackages != nil {
 			cfg.AgentPackages, cfg.AgentPackageSkips = agentPackages.ConfigPackages(ctx, inst)
 		}
-		cfg.Capabilities, err = caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
+		cfg.Capabilities, err = caps.InstancePayloadWithReadiness(ctx, inst, opts.MCPGateway, domain.SecretDeliveryReadiness{
+			UserIsolation:        opts.UserIsolation,
+			RuntimeIdentityReady: opts.RuntimeIdentityReady,
+			SecretInjectionReady: opts.SecretInjectionReady,
+			T3EphemeralReady:     opts.T3EphemeralReady,
+		})
 		return cfg, err
 	}
 	instanceTunnels := service.NewInstanceTunnelService(db, clk, install, logger.With("component", "instance-tunnel"))
@@ -581,6 +591,34 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		return targets.K8sAPIClient(ctx, tenantID, targetID)
 	}
+	lc.Controller.SetK8sModeBVerifier(func(ctx context.Context, inst sqlc.AgentInstance) (bool, bool, error) {
+		if !inst.TargetID.Valid || inst.TargetID.String == "" {
+			return false, false, nil
+		}
+		var target sqlc.ExecutionTarget
+		if err := db.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var qerr error
+			target, qerr = q.GetTarget(ctx, sqlc.GetTargetParams{TenantID: inst.TenantID, ID: inst.TargetID.String})
+			return qerr
+		}); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, false, nil
+			}
+			return false, false, err
+		}
+		if target.Type != "kubernetes" || target.AccessMode != service.AccessModeAPI {
+			return false, false, nil
+		}
+		k8sClient, err := targets.K8sAPIClient(ctx, inst.TenantID, inst.TargetID.String)
+		if err != nil {
+			return true, false, err
+		}
+		if k8sClient == nil {
+			return true, false, errors.New("kubernetes API client is unavailable for Mode B deletion verification")
+		}
+		absent, err := k8s.VerifyInstanceAbsent(ctx, k8sClient, inst.TenantID, inst.ProjectID, inst.ID)
+		return true, absent, err
+	})
 	var allow []string
 	for _, a := range []string{install.EnrollAddr, install.HubAddr, cfg.Tunnel.CredentialPublicAddr} {
 		if a != "" {
@@ -616,9 +654,15 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		targetDrivers[name] = d
 	}
 	targets.SetSandboxDrivers(targetDrivers)
-	renewer := service.NewSandboxRenewer(db, []string{
-		domain.SandboxDriverE2B, domain.SandboxDriverCubeSandbox, domain.SandboxDriverSpace, domain.SandboxDriverVercel,
-	}, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
+	var renewableDrivers []string
+	for name, d := range drivers {
+		if _, ok := d.(sandbox.Renewer); ok {
+			renewableDrivers = append(renewableDrivers, name)
+		}
+	}
+	slices.Sort(renewableDrivers)
+	renewer := service.NewSandboxRenewer(db, renewableDrivers, lc.Sandboxes.Renew, logger.With("component", "sandbox-renew"))
+	sandboxHealth := service.NewSandboxTargetHealthSweeper(db, targets, logger.With("component", "sandbox-health"))
 	images := service.K8sComponentImages{Operator: cfg.Tunnel.K8sOperatorImage, Egress: cfg.Tunnel.K8sEgressImage}
 	if images.Operator == "" {
 		images.Operator = "registry.cn-hangzhou.aliyuncs.com/opengent/operator:" + version.Version
@@ -637,6 +681,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			}
 			return lc.Sandboxes.Renew(ctx, inst)
 		},
+		TunnelProbe: lc.Controller.ProbeControlPort,
 	})
 	instances.SetSandboxCapabilities(targets.SandboxCapabilities)
 	instances.SetSandboxWakeKind(targets.SandboxWakeKind)
@@ -894,7 +939,12 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	lc.Controller.SetNotifier(notifier)
 	lc.Controller.SetCapabilitySource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (*runtimeagent.Capabilities, error) {
-		return caps.InstancePayloadWithOptions(ctx, inst, opts.MCPGateway)
+		return caps.InstancePayloadWithReadiness(ctx, inst, opts.MCPGateway, domain.SecretDeliveryReadiness{
+			UserIsolation:        opts.UserIsolation,
+			RuntimeIdentityReady: opts.RuntimeIdentityReady,
+			SecretInjectionReady: opts.SecretInjectionReady,
+			T3EphemeralReady:     opts.T3EphemeralReady,
+		})
 	})
 	lc.Controller.SetModelSource(func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ModelsRequest, bool, error) {
 		models, ok, err := providers.InstanceGatewayModels(ctx, inst, opts)
@@ -953,6 +1003,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		},
 		logger.With("component", "ephemeral-sweeper"),
 	)
+	ephemeralSweeper.SetQueue(lc.Queue)
 	lc.Controller.SetEphemeralLeaseSweeper(ephemeralSweeper)
 	tenantDeletion := service.NewTenantDeletionService(db, rec, clk, lc.Queue, instances, snapshots, snapshotObjects, notifier, 0,
 		logger.With("component", "tenant-deletion"))
@@ -968,7 +1019,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	snapshotSchedule.SetIdleDrainer(lc.Controller)
 	lc.Controller.SetSnapshotScheduler(snapshotSchedule)
 	builtOK = true
-	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap, closeLimiters: limiters.Close}, nil
+	return &Server{Registry: registrySvc, TenantDomains: tenantDomains, RuntimeRollouts: runtimeRollouts, RuntimeVerifications: runtimeVerifications, Evals: evals, Reclaim: reclaim, BreakGlass: breakGlass, EphemeralSweeper: ephemeralSweeper, TenantDeletion: tenantDeletion, SnapshotSchedule: snapshotSchedule, ModelSync: modelGateway, ModelProviders: providers, Handler: h, Nodes: nodes, InstanceTunnels: instanceTunnels, Targets: targets, Egress: egressSvc, CA: ca, Lifecycle: lc, Bus: bus, DB: db, K8sAPI: k8sAPI, SandboxRenewer: renewer, SandboxHealth: sandboxHealth, SandboxSessions: sandboxSessions, retryRuntimeBootstrap: retryBootstrap, closeLimiters: limiters.Close}, nil
 }
 
 func buildModelGateway(cfg *config.Server, db *store.Store, credClient *gateway.ConnectionTestClient, rec *audit.Recorder, box *secret.Box, logger *slog.Logger) (*service.ModelGatewayService, *gateway.ConnectionTestClient, error) {

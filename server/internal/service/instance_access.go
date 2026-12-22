@@ -443,7 +443,19 @@ func (s *InstanceAccessService) finishRoute(ctx context.Context, r sqlc.GetInsta
 	if err := InstanceReachable(r.ID, domain.InstanceState(r.State)); err != nil {
 		return InstanceRoute{}, err
 	}
-	return InstanceRoute{InstanceID: r.ID, TenantID: r.TenantID, NodeID: r.NodeID.String, UserID: userID, Grant: grant}, nil
+	route := InstanceRoute{
+		InstanceID: r.ID,
+		TenantID:   r.TenantID,
+		NodeID:     r.NodeID.String,
+		UserID:     userID,
+		Grant:      grant,
+	}
+	if grant && dec.Grant != nil {
+		route.GrantID = dec.Grant.ID
+		route.SessionLabel = grantLabel(*dec.Grant)
+		route.AllowedScopes = domain.BreakGlassScopes(dec.Grant.IncludeFilesystem)
+	}
+	return route, nil
 }
 
 func (s *InstanceAccessService) activeBreakGlass(ctx context.Context, tenantID, instanceID, ownerID, userID string) (bool, string, error) {
