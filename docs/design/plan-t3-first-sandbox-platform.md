@@ -304,8 +304,9 @@
 | **阶段二 · 第 12 轮 `Codex / GPT-6.3 Astra` 评审** | **已完成** | B3-1b-1（8/8）、B3-1b-2（12/12）、B3-1d 及 B10 握手原子事务全部通过；完成最后 4 项精细收口：① `OpInstallACP`/`OpInstallCLI`/`OpReleaseColdStart`/`OpStartRuntime` 全绑定 `ColdStartReservationID` + 在途 `inFlight` 取消等待退出（Cancel-and-Wait）屏障；② 阶段 A `PlaceholderReadOnly()` 零隐式写盘；③ `og-init` `AgentExec`（UID `10001`）只读 `OpVerifyInstalls` 校验 `/home/agent/.opengent/{acp,cli}` `current` 软链与 `installedMatches` 收据防 CLI `v1->v2` 误接管；④ 快速路径强制 `curRunID != ""` 且 `EffectiveRunOpID` 非空（1,728/1,728 零冲突） | 全部穷举与并发状态机 100% 通过 |
 | **阶段二 · 第 14 轮 `Codex / GPT-6.3 Astra` 评审** | **已完成** | 已达 **`0 blocker`**（仅 3 项 `should_fix`）；逐一闭环：① `OpSyncCapabilities`/`OpSyncModels`/`OpSyncPersonalLogin` 等全部配置/卷写入口纳入 `beginUnreservedMutation` 跨 RPC 预约互斥；② 释放预约时明确 `inFlight == 0` 立即 `p.res = nil` 与 `inFlight > 0` 退出回调核对预约 ID 后清理（6/6 释放边界通过）；③ 阶段 A/B 共用完整 `buildStartRuntimeRequest` 补齐 `T3SecretStoreKey` 全 7 项暖摘要输入并对齐 `handler.go:331` | 零阻塞项，进入最终 `APPROVED` 签核 |
 | **阶段二 · 第 15 轮 `Codex / GPT-6.3 Astra` 最终签核** | **已完成（APPROVED）** | **`Verdict: APPROVED`（`blocker: 0, should_fix: 0, nit: 1`）**；9 个写入口跨 RPC 互斥（32/32 组）、6/6 释放边界与 7/7 暖摘要输入全数核验通过，顺手校准 `handler.go` 精确行号引用 | 架构主计划正式获批，立即进入阶段三 W0 契约冻结 |
-| **阶段三 · W0 契约冻结 & Wave 1** | **进行中（W0 冻结中）** | — | 主工作树冻结迁移、Proto、OpenAPI、`make gen` 与跨波次编译接口 |
-| **阶段三 · Wave 2** | 待开始 | — | — |
-| **阶段三 · Wave 3** | 待开始 | — | — |
-| **阶段四 · Wave 4（二次复盘、机械守卫、全量集成与文档同步）** | 待开始 | — | — |
+| **阶段三 · W0 契约冻结** | **已完成** | — | 主工作树冻结迁移 `20261222120000`、Proto、OpenAPI、`make gen` 与跨波次编译接口（`4402828c`），`make api-compat` 500 既有操作零破坏 |
+| **阶段三 · Wave 1（W1-A/B/C）** | **已完成** | — | `W1-B`（`4db5d0d9`）、`W1-A`（`37497931`）、`W1-C`（`84c1e189`）及 `runtime-agent` 修复（`0cda8b40`）全部合入；`PROFILE=provider` 4/4 PASS |
+| **阶段三 · Wave 2（W2-A/B/C + 胶水）** | **已完成** | — | `W2-A`（`02dd79a3`）、`W2-B`（`1c4191ca`）、`W2-C`（`t3code` `00d49ff5`）与主线程胶水（`473b2165`）零冲突合入；修复既有 `snapshot.go` `GetSnapshot` 缺 `InstanceID` 缺陷，`PROFILE=security` 6/6 PASS、`PROFILE=recovery` 4/4 PASS |
+| **阶段三 · Wave 3（W3-A/B/C + i18n）** | **已完成** | — | `W3-A`（`76a4b72a`）、`W3-B`（`f432e062`）、`W3-C`（`d39f7165`）与 `common.json` 补齐（`8903ea71`）合入；243 Vitest 文件全绿、Playwright E2E 236 passed / 0 failed |
+| **阶段四 · Wave 4（机械守卫、集成验收与全范围盲审）** | **进行中** | 待全范围 `Codex / GPT-6.3 Astra` 盲审 | 4 项机械契约守卫（`managed_policy_contract_test.go`、`descriptor_contract_test.go`、`public_only_contract_test.go`、`admin-web/src/conventions.test.ts`）与 `D-153` ADR 已落地，正在收口集成验证并进入整批盲审 |
 | **阶段五：单次审定收口门禁、清理 worktree 与双仓 PR 交付** | 待开始 | — | — |

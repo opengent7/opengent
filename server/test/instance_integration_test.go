@@ -171,7 +171,11 @@ func (f *fakeNode) HandleControl(ctx context.Context, msg *tunnelv1.ControlMessa
 		f.closeForward()
 	}
 	go func() {
-		res := &tunnelv1.OperationResult{OperationId: opID, Ok: ok}
+		res := &tunnelv1.OperationResult{
+			OperationId:           opID,
+			Ok:                    ok,
+			StorageAbsentVerified: ok && state == "missing",
+		}
 		if !ok {
 			f.mu.Lock()
 			res.ErrorCode = f.ensureErrorCode

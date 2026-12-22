@@ -775,12 +775,8 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 	case st.RestoreProtocol != runtimeagent.RestoreProtocolStagedV1:
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the restore job did not confirm safe staged completion; upgrade the runtime image before retrying")
 	}
-	var snap sqlc.Snapshot
-	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		var err error
-		snap, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: op.TenantID, ID: st.SnapshotID})
-		return err
-	}); err != nil {
+	snap, err := c.loadSnapshot(ctx, op.TenantID, st.SnapshotID)
+	if err != nil {
 		return next{}, fmt.Errorf("load restored snapshot %s: %w", st.SnapshotID, err)
 	}
 	if snap.InstanceID != inst.ID && !st.CrossInstanceSanitized {

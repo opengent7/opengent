@@ -384,21 +384,12 @@ func TestEphemeralLeaseSweeperProductionWiring(t *testing.T) {
 	require.Equal(t, 1, auditCount(t, "purgeEphemeralInstance", unplacedID, "success"))
 
 	placedID := seedExpiredLease("eph-node-"+uniqueSlug("n"), targetID, nodeID, "running")
-	_ = lp.built.EphemeralSweeper.Sweep(ctx, time.Now().UTC())
-	lB1, _ := loadLease(placedID)
-	require.Equal(t, domain.EphemeralLeaseDeleting, lB1.State)
-	require.False(t, lB1.PurgeVerifiedAt.Valid)
-	_ = node
-	require.NoError(t, db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE agent_instances SET actual_state = 'missing' WHERE tenant_id = $1 AND id = $2`,
-			lp.w.tenantA, placedID)
-		return err
-	}))
 	require.NoError(t, lp.built.EphemeralSweeper.Sweep(ctx, time.Now().UTC()))
-	lB2, iB2 := loadLease(placedID)
-	require.Equal(t, domain.EphemeralLeasePurged, lB2.State)
-	require.True(t, lB2.PurgeVerifiedAt.Valid)
-	require.Equal(t, string(domain.StatePurged), iB2.State)
+	eventually(t, "node ephemeral lease purged with storage-absent proof", func() bool {
+		l, i := loadLease(placedID)
+		return l.State == domain.EphemeralLeasePurged && l.PurgeVerifiedAt.Valid && i.State == string(domain.StatePurged)
+	})
+	require.GreaterOrEqual(t, node.count(node.deletes, placedID), 1)
 
 	plainDrv := &unverifiableSandboxDriver{}
 	origE2B := lp.built.Lifecycle.Sandboxes.Drivers["e2b"]
