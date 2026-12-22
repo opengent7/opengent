@@ -195,14 +195,42 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 		if err != nil {
 			return inst, PendingResult{}, err
 		}
-		build, _, ok, err := ImageBuildFor(ctx, q, inst, img, rv.ID)
+		if pending != nil && pending.CustomImageBuildID != "" {
+			b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: inst.TenantID, ID: pending.CustomImageBuildID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return inst, PendingResult{Waiting: true}, nil
+			}
+			if err != nil {
+				return inst, PendingResult{}, err
+			}
+			if b.Status != domain.BuildSucceeded || b.CustomImageID != img.ID || b.RuntimeVersionID != rv.ID || b.ImageRef == "" {
+				return inst, PendingResult{Waiting: true}, nil
+			}
+			set.Image, set.CustomImageID, set.CustomImageBuildID = b.ImageRef, text(img.ID), text(b.ID)
+		} else {
+			build, _, ok, err := ImageBuildFor(ctx, q, inst, img, rv.ID)
+			if err != nil {
+				return inst, PendingResult{}, err
+			}
+			if !ok {
+				return inst, PendingResult{Waiting: true}, nil
+			}
+			set.Image, set.CustomImageID, set.CustomImageBuildID = build.ImageRef, text(img.ID), text(build.BuildID)
+		}
+	}
+	if pending == nil && inst.PendingRuntimeVersionID.Valid && inst.LastRuntimeRolloutID != "" {
+		cur, err := q.ApplyRolloutInstanceRuntimeImage(ctx, sqlc.ApplyRolloutInstanceRuntimeImageParams{
+			TenantID:           set.TenantID,
+			ID:                 set.ID,
+			RuntimeVersionID:   set.RuntimeVersionID,
+			Image:              set.Image,
+			CustomImageID:      set.CustomImageID,
+			CustomImageBuildID: set.CustomImageBuildID,
+		})
 		if err != nil {
 			return inst, PendingResult{}, err
 		}
-		if !ok {
-			return inst, PendingResult{Waiting: true}, nil
-		}
-		set.Image, set.CustomImageID, set.CustomImageBuildID = build.ImageRef, text(img.ID), text(build.BuildID)
+		return cur, PendingResult{Applied: true}, nil
 	}
 	cur, err := q.SetInstanceImage(ctx, set)
 	if err != nil {
@@ -243,16 +271,30 @@ func EffectiveEnsureInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.Age
 					return inst, "", err
 				}
 				if err == nil {
-					build, _, ok, err := ImageBuildFor(ctx, q, inst, img, rv.ID)
-					if err != nil {
-						return inst, "", err
-					}
-					if ok {
-						eff.RuntimeVersionID = rv.ID
-						eff.Image = build.ImageRef
-						eff.CustomImageID = text(img.ID)
-						eff.CustomImageBuildID = text(build.BuildID)
-						return eff, domain.PlatformArch(build.Platform), nil
+					if pending != nil && pending.CustomImageBuildID != "" {
+						b, berr := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: inst.TenantID, ID: pending.CustomImageBuildID})
+						if berr != nil && !errors.Is(berr, pgx.ErrNoRows) {
+							return inst, "", berr
+						}
+						if berr == nil && b.Status == domain.BuildSucceeded && b.CustomImageID == img.ID && b.RuntimeVersionID == rv.ID && b.ImageRef != "" {
+							eff.RuntimeVersionID = rv.ID
+							eff.Image = b.ImageRef
+							eff.CustomImageID = text(img.ID)
+							eff.CustomImageBuildID = text(b.ID)
+							return eff, domain.PlatformArch(b.Platform), nil
+						}
+					} else {
+						build, _, ok, err := ImageBuildFor(ctx, q, inst, img, rv.ID)
+						if err != nil {
+							return inst, "", err
+						}
+						if ok {
+							eff.RuntimeVersionID = rv.ID
+							eff.Image = build.ImageRef
+							eff.CustomImageID = text(img.ID)
+							eff.CustomImageBuildID = text(build.BuildID)
+							return eff, domain.PlatformArch(build.Platform), nil
+						}
 					}
 				}
 			}

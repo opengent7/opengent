@@ -484,11 +484,17 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	acpAgents.SetAudit(rec)
 	cliOverrides := service.NewCLIOverrideDelivery(db, cfg.Agents.NPMRegistry, logger.With("component", "cli-overrides"))
 	cliOverrides.SetAudit(rec)
+	t3Policies := service.NewT3PolicyService(db, rec)
 	var agentPackages *service.AgentPackageDelivery
 	instanceConfig := func(ctx context.Context, inst sqlc.AgentInstance, opts lifecycle.ConfigOptions) (runtimeagent.ConfigRequest, error) {
 		cfg, err := providers.InstanceConfig(ctx, inst, opts)
 		if err != nil {
 			return cfg, err
+		}
+		if policyJSON, err := t3Policies.EffectivePolicyJSON(ctx, inst.TenantID); err != nil {
+			return cfg, err
+		} else {
+			cfg.TenantT3Policy = policyJSON
 		}
 		trusted, err := trustedEnv.Env(ctx, inst)
 		if err != nil {
@@ -839,7 +845,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		TenantDomains:    tenantDomains,
 		Catalog:          catalog,
 		ProviderPolicies: providerPolicies,
-		T3Policies:       service.NewT3PolicyService(db, rec),
+		T3Policies:       t3Policies,
 		RuntimeRollouts:  runtimeRollouts, RuntimeVerifications: runtimeVerifications,
 		Notifications: service.NewNotificationService(db, rec, clk),
 		SSO:           sso,

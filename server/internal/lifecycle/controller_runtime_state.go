@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -732,20 +733,108 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 					"operation_id", op.ID, "instance_id", inst.ID, "drain_run_id", st.DrainRunID, "expected_run_id", expectedRunID)
 			}
 		} else if st.Ready {
-			return c.running(ctx, op, inst)
-		} else if fatal, msg := detectStartupCrash(expectedRunID, st.DrainRunID, st.RunRestarts, st.LastExitCode); fatal {
-			if c.o.Logger != nil {
-				c.o.Logger.WarnContext(ctx, "failing startup operation early after runtime crash",
-					"operation_id", op.ID, "instance_id", inst.ID,
-					"run_restarts", st.RunRestarts, "last_exit_code", st.LastExitCode)
+			if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil {
+				return next{}, fmt.Errorf("record T3 migration observation for %s: %w", inst.ID, merr)
 			}
-			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
+			return c.running(ctx, op, inst)
+		} else {
+			if st.OgInitBootEpoch != "" && st.ObservedConfigSeq > 0 {
+				if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil && c.o.Logger != nil {
+					c.o.Logger.DebugContext(ctx, "record pending T3 migration observation failed",
+						"operation_id", op.ID, "instance_id", inst.ID, "error", merr)
+				}
+			}
+			if fatal, msg := detectStartupCrash(expectedRunID, st.DrainRunID, st.RunRestarts, st.LastExitCode); fatal {
+				if c.o.Logger != nil {
+					c.o.Logger.WarnContext(ctx, "failing startup operation early after runtime crash",
+						"operation_id", op.ID, "instance_id", inst.ID,
+						"run_restarts", st.RunRestarts, "last_exit_code", st.LastExitCode)
+				}
+				return c.fail(ctx, op, inst, ReasonRuntimeNotReady, msg)
+			}
 		}
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
 		return c.fail(ctx, op, inst, ReasonRuntimeNotReady, "the runtime did not become ready in time")
 	}
 	return waitFor(c.startupPollInterval(op)), nil
+}
+
+func (c *Controller) recordT3MigrationObservation(ctx context.Context, inst sqlc.AgentInstance, activeRunOpID string, st runtimeagent.StatusResponse) error {
+	if c.o.Store == nil || st.OgInitBootEpoch == "" || st.ObservedConfigSeq <= 0 {
+		return nil
+	}
+	expectedRuntimeID := effectiveRuntimeVersionID(inst)
+	expectedDataGen := inst.DataGeneration
+	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cur.T3MigrationConfigSeq <= 0 || cur.T3MigrationBootEpoch == "" {
+			return nil
+		}
+		if st.ObservedConfigSeq != cur.T3MigrationConfigSeq || st.OgInitBootEpoch != cur.T3MigrationBootEpoch {
+			return nil
+		}
+		if st.CurrentProcessBootID < cur.T3MigrationMaxSeenBootID {
+			return nil
+		}
+		if st.CurrentProcessBootID > cur.T3MigrationMaxSeenBootID {
+			unverifiedID := ""
+			if st.VerifiedMigrationState == domain.T3MigrationStatePending {
+				unverifiedID = effectiveRuntimeVersionID(cur)
+			}
+			if _, err := q.AdvanceInstanceT3MigrationMaxSeenBootID(ctx, sqlc.AdvanceInstanceT3MigrationMaxSeenBootIDParams{
+				TenantID:            cur.TenantID,
+				ID:                  cur.ID,
+				MaxSeenBootID:       st.CurrentProcessBootID,
+				UnverifiedRuntimeID: unverifiedID,
+				ExpectedConfigSeq:   cur.T3MigrationConfigSeq,
+				ExpectedBootEpoch:   cur.T3MigrationBootEpoch,
+			}); err != nil {
+				return err
+			}
+			cur.T3MigrationMaxSeenBootID = st.CurrentProcessBootID
+		}
+		if activeRunOpID == "" || st.ObservedRunOpID != activeRunOpID {
+			return nil
+		}
+		if cur.DataGeneration != expectedDataGen {
+			return nil
+		}
+		if effectiveRuntimeVersionID(cur) != expectedRuntimeID {
+			return nil
+		}
+		if st.VerifiedMigrationState != domain.T3MigrationStatePostReady && st.VerifiedMigrationState != domain.T3MigrationStateAtRest {
+			return nil
+		}
+		if st.ObservedProcessBootID != st.CurrentProcessBootID || st.ObservedProcessBootID < cur.T3MigrationMaxSeenBootID {
+			return nil
+		}
+		entries := make([]domain.T3RecordedMigration, 0, len(st.RecordedMigrations))
+		for _, m := range st.RecordedMigrations {
+			entries = append(entries, domain.T3RecordedMigration{ID: m.ID, Name: m.Name})
+		}
+		encoded, err := json.Marshal(entries)
+		if err != nil {
+			return err
+		}
+		_, err = q.CommitInstanceT3RecordedMigrations(ctx, sqlc.CommitInstanceT3RecordedMigrationsParams{
+			TenantID:               cur.TenantID,
+			ID:                     cur.ID,
+			RecordedMigrations:     encoded,
+			ObservedBootID:         st.ObservedProcessBootID,
+			ObservedRunOpID:        activeRunOpID,
+			ExpectedDataGeneration: expectedDataGen,
+			ExpectedConfigSeq:      cur.T3MigrationConfigSeq,
+			ExpectedBootEpoch:      cur.T3MigrationBootEpoch,
+		})
+		return err
+	})
 }
 
 func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {

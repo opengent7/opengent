@@ -40,6 +40,12 @@ other = "密码不符合要求（至少 12 个字符）"
 other = "该租户已停用"
 [error.INVITATION_INVALID]
 other = "邀请链接无效、已过期或已被使用"
+[error.CLIENT_POLICY_BEHIND]
+other = "客户端受管策略已过期，请刷新或重连后再试"
+[error.CLIENT_UPGRADE_REQUIRED]
+other = "当前客户端版本低于该运行环境要求的最低版本，请升级 T3 Code 客户端"
+[error.RUNTIME_UPGRADE_REQUIRED]
+other = "目标运行环境版本不兼容当前实例已执行的 T3 数据库迁移"
 
 [mail.invitation.subject]
 other = "{{.TenantName}} 邀请你加入 OpenGent"
