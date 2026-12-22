@@ -238,3 +238,107 @@ func TestRuntimeManifestVariantCLIOrderAndFragment(t *testing.T) {
 		t.Fatalf("unknown provider err = %v, want %v", err, ErrInvalidRuntimeCLIKey)
 	}
 }
+
+func TestRuntimeManifestT3MetadataRoundTripAndValidation(t *testing.T) {
+	in := RuntimeManifest{
+		Schema:                 RuntimeManifestSchema,
+		Version:                "v0.3.0",
+		T3Version:              "0.3.0-og-11aa99c1fb",
+		RuntimeAgentVersion:    "v0.3.0",
+		MinClientVersion:       "0.2.0",
+		SettingsDefaultsDigest: "sha256:0123456789abcdef0123456789abcdef",
+		T3V2Migrations:         []int{5, 1, 3, 3, 2},
+		ControlledAccessV2:     true,
+		Features:               []string{RuntimeFeatureTrustedIssuer, RuntimeFeatureManagedPolicy},
+	}
+
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	fromJSON, err := ParseRuntimeManifestJSON(raw)
+	if err != nil {
+		t.Fatalf("ParseRuntimeManifestJSON: %v", err)
+	}
+	if fromJSON.RuntimeAgentVersion != "v0.3.0" ||
+		fromJSON.SettingsDefaultsDigest != "sha256:0123456789abcdef0123456789abcdef" ||
+		!slices.Equal(fromJSON.T3V2Migrations, []int{1, 2, 3, 5}) ||
+		!fromJSON.ControlledAccessV2 {
+		t.Fatalf("unexpected normalized manifest: %+v", fromJSON)
+	}
+
+	cloned := fromJSON.Clone()
+	cloned.T3V2Migrations[0] = 99
+	if fromJSON.T3V2Migrations[0] != 1 {
+		t.Fatalf("Clone aliased T3V2Migrations: %v", fromJSON.T3V2Migrations)
+	}
+
+	labels, err := fromJSON.Labels()
+	if err != nil {
+		t.Fatalf("Labels: %v", err)
+	}
+	if labels[RuntimeLabelRuntimeAgentVersion] != "v0.3.0" ||
+		labels[RuntimeLabelSettingsDefaultsDigest] != "sha256:0123456789abcdef0123456789abcdef" ||
+		labels[RuntimeLabelT3V2Migrations] != "1,2,3,5" ||
+		labels[RuntimeLabelControlledAccessV2] != "true" {
+		t.Fatalf("unexpected labels: %+v", labels)
+	}
+
+	fromLabels, err := ParseRuntimeManifestLabels(labels)
+	if err != nil {
+		t.Fatalf("ParseRuntimeManifestLabels: %v", err)
+	}
+	if fromLabels.RuntimeAgentVersion != fromJSON.RuntimeAgentVersion ||
+		fromLabels.SettingsDefaultsDigest != fromJSON.SettingsDefaultsDigest ||
+		!slices.Equal(fromLabels.T3V2Migrations, fromJSON.T3V2Migrations) ||
+		fromLabels.ControlledAccessV2 != fromJSON.ControlledAccessV2 {
+		t.Fatalf("label round-trip mismatch: got %+v want %+v", fromLabels, fromJSON)
+	}
+
+	labelsJSONArray := maps.Clone(labels)
+	labelsJSONArray[RuntimeLabelT3V2Migrations] = "[10, 2, 10]"
+	fromArray, err := ParseRuntimeManifestLabels(labelsJSONArray)
+	if err != nil {
+		t.Fatalf("ParseRuntimeManifestLabels JSON array: %v", err)
+	}
+	if !slices.Equal(fromArray.T3V2Migrations, []int{2, 10}) {
+		t.Fatalf("JSON array migrations = %v, want [2 10]", fromArray.T3V2Migrations)
+	}
+
+	tooManyMigs := make([]int, MaxRuntimeManifestMigrations+1)
+	for i := range tooManyMigs {
+		tooManyMigs[i] = i + 1
+	}
+	for _, tc := range []struct {
+		name string
+		m    RuntimeManifest
+	}{
+		{"invalid runtime_agent_version", RuntimeManifest{Schema: 1, Version: "0.3.0", T3Version: "0.3.0", RuntimeAgentVersion: "bad version!"}},
+		{"invalid settings_defaults_digest chars", RuntimeManifest{Schema: 1, Version: "0.3.0", T3Version: "0.3.0", SettingsDefaultsDigest: "bad digest with spaces"}},
+		{"settings_defaults_digest too long", RuntimeManifest{Schema: 1, Version: "0.3.0", T3Version: "0.3.0", SettingsDefaultsDigest: strings.Repeat("a", MaxRuntimeSettingsDefaultsDigest+1)}},
+		{"non-positive migration id zero", RuntimeManifest{Schema: 1, Version: "0.3.0", T3Version: "0.3.0", T3V2Migrations: []int{0, 1}}},
+		{"negative migration id", RuntimeManifest{Schema: 1, Version: "0.3.0", T3Version: "0.3.0", T3V2Migrations: []int{-2}}},
+		{"too many migrations", RuntimeManifest{Schema: 1, Version: "0.3.0", T3Version: "0.3.0", T3V2Migrations: tooManyMigs}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := tc.m.Normalize(); !errors.Is(err, ErrInvalidRuntimeManifest) {
+				t.Fatalf("Normalize() = %v, want %v", err, ErrInvalidRuntimeManifest)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+	}{
+		{"bad bool label", map[string]string{RuntimeLabelSchema: "1", RuntimeLabelVersion: "0.3.0", RuntimeLabelT3Version: "0.3.0", RuntimeLabelControlledAccessV2: "maybe"}},
+		{"bad csv migration label", map[string]string{RuntimeLabelSchema: "1", RuntimeLabelVersion: "0.3.0", RuntimeLabelT3Version: "0.3.0", RuntimeLabelT3V2Migrations: "1,abc"}},
+		{"bad json migration label", map[string]string{RuntimeLabelSchema: "1", RuntimeLabelVersion: "0.3.0", RuntimeLabelT3Version: "0.3.0", RuntimeLabelT3V2Migrations: "[1,"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseRuntimeManifestLabels(tc.labels); !errors.Is(err, ErrInvalidRuntimeManifest) {
+				t.Fatalf("ParseRuntimeManifestLabels() = %v, want %v", err, ErrInvalidRuntimeManifest)
+			}
+		})
+	}
+}

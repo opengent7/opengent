@@ -201,7 +201,10 @@ func (a *API) CreateRuntime(ctx context.Context, req gen.CreateRuntimeRequestObj
 		return a.Catalog.CreateRuntime(ctx, service.CreateRuntimeInput{
 			Version: b.Version, Image: b.Image, T3Version: b.T3Version,
 			RuntimeAgentVersion: deref(b.RuntimeAgentVersion), MinClientVersion: deref(b.MinClientVersion),
-			AgentConstraints: deref(b.AgentConstraints), Features: strs(deref(b.Features)),
+			SettingsDefaultsDigest: deref(b.SettingsDefaultsDigest),
+			T3V2Migrations:         deref(b.T3V2Migrations),
+			ControlledAccessV2:     deref(b.ControlledAccessV2),
+			AgentConstraints:       deref(b.AgentConstraints), Features: strs(deref(b.Features)),
 		})
 	})
 	if err != nil {
@@ -215,14 +218,18 @@ func (a *API) RegisterRuntimeFromImage(ctx context.Context, req gen.RegisterRunt
 		var manifest *domain.RuntimeManifest
 		if b.Manifest != nil {
 			m := domain.RuntimeManifest{
-				Schema:           int(b.Manifest.Schema),
-				Version:          b.Manifest.Version,
-				T3Version:        b.Manifest.T3Version,
-				MinClientVersion: deref(b.Manifest.MinClientVersion),
-				Variant:          deref(b.Manifest.Variant),
-				CLIOrder:         deref(b.Manifest.CliOrder),
-				Features:         strs(b.Manifest.Features),
-				CLIs:             deref(b.Manifest.Clis),
+				Schema:                 int(b.Manifest.Schema),
+				Version:                b.Manifest.Version,
+				T3Version:              b.Manifest.T3Version,
+				RuntimeAgentVersion:    deref(b.Manifest.RuntimeAgentVersion),
+				MinClientVersion:       deref(b.Manifest.MinClientVersion),
+				SettingsDefaultsDigest: deref(b.Manifest.SettingsDefaultsDigest),
+				T3V2Migrations:         deref(b.Manifest.T3V2Migrations),
+				ControlledAccessV2:     deref(b.Manifest.ControlledAccessV2),
+				Variant:                deref(b.Manifest.Variant),
+				CLIOrder:               deref(b.Manifest.CliOrder),
+				Features:               strs(b.Manifest.Features),
+				CLIs:                   deref(b.Manifest.Clis),
 			}
 			manifest = &m
 		}
@@ -498,8 +505,12 @@ func (a *API) UploadAgentArtifact(ctx context.Context, req gen.UploadAgentArtifa
 func runtimeDTO(r service.RuntimeVersionView) gen.RuntimeVersion {
 	out := gen.RuntimeVersion{
 		Id: r.ID, Version: r.Version, Image: r.ImageRef, T3Version: r.T3Version,
-		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion, AgentConstraints: r.AgentConstraints,
-		Status: gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
+		RuntimeAgentVersion: r.RuntimeAgentVersion, MinClientVersion: r.MinClientVersion,
+		SettingsDefaultsDigest: optStr(r.SettingsDefaultsDigest),
+		T3V2Migrations:         optSliceClone(r.T3V2Migrations),
+		ControlledAccessV2:     ptr(r.ControlledAccessV2),
+		AgentConstraints:       r.AgentConstraints,
+		Status:                 gen.RuntimeVersionStatus(r.Status), IsDefault: r.IsDefault, BlockedReason: r.BlockedReason, CreatedAt: r.CreatedAt,
 		Features:       typed[gen.RuntimeFeature](r.Features),
 		ManifestSource: optEnum[gen.RuntimeVersionManifestSource](r.ManifestSource),
 	}

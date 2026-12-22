@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -19,6 +22,57 @@ import (
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+const ClientVersionHeader = "X-OpenGent-Client-Version"
+
+type clientVersionCtxKey struct{}
+
+func WithClientVersion(ctx context.Context, version string) context.Context {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, clientVersionCtxKey{}, version)
+}
+
+func ClientVersionFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(clientVersionCtxKey{}).(string)
+	return strings.TrimSpace(v)
+}
+
+func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
+	clientVersion := ClientVersionFromContext(ctx)
+	if clientVersion == "" {
+		return nil
+	}
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if rtID == "" {
+		return nil
+	}
+	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load runtime %s for client version check: %w", rtID, err)
+	}
+	return checkClientVersionMeetsRuntime(clientVersion, rv.MinClientVersion)
+}
+
+func checkClientVersionMeetsRuntime(clientVersion, minClientVersion string) error {
+	ok, err := domain.ClientVersionMeetsMinimum(clientVersion, minClientVersion)
+	if err != nil {
+		return invalidArgument("client_version", err)
+	}
+	if !ok {
+		return errs.New(errs.CodeClientUpgradeRequired, "client version is below the minimum required by this instance's runtime").
+			WithDetails(map[string]any{
+				"client_version":     strings.TrimSpace(clientVersion),
+				"min_client_version": strings.TrimSpace(minClientVersion),
+			})
+	}
+	return nil
+}
 
 const GatewayTicketTTL = 60 * time.Second
 
@@ -82,6 +136,9 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	var inst sqlc.AgentInstance
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		if inst, err = ownedInstance(ctx, q, sc.TenantID, instanceID, p); err != nil {
+			return err
+		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
 			return err
 		}
 		if inst.State == string(domain.StateHibernated) {

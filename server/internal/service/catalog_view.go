@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -102,21 +103,24 @@ func newAgentArtifactView(a sqlc.AgentArtifact) AgentArtifactView {
 }
 
 type RuntimeVersionView struct {
-	ID                  string
-	Version             string
-	ImageRef            string
-	T3Version           string
-	RuntimeAgentVersion string
-	MinClientVersion    string
-	AgentConstraints    map[string]string
-	Status              string
-	IsDefault           bool
-	BlockedReason       string
-	Features            []string
-	InstalledCLIs       map[string]string
-	ManifestSource      string
-	CreatedAt           time.Time
-	LatestVerification  *RuntimeVerificationSummary
+	ID                     string
+	Version                string
+	ImageRef               string
+	T3Version              string
+	RuntimeAgentVersion    string
+	MinClientVersion       string
+	SettingsDefaultsDigest string
+	T3V2Migrations         []int
+	ControlledAccessV2     bool
+	AgentConstraints       map[string]string
+	Status                 string
+	IsDefault              bool
+	BlockedReason          string
+	Features               []string
+	InstalledCLIs          map[string]string
+	ManifestSource         string
+	CreatedAt              time.Time
+	LatestVerification     *RuntimeVerificationSummary
 }
 
 type RuntimeVerificationSummary struct {
@@ -136,13 +140,21 @@ func newRuntimeVersionView(rv sqlc.RuntimeVersion, latest *sqlc.RuntimeVerificat
 			return RuntimeVersionView{}, fmt.Errorf("decode installed clis of %s: %w", rv.ID, err)
 		}
 	}
+	var migrations []int
+	if trimmed := bytes.TrimSpace(rv.T3V2Migrations); len(trimmed) > 0 && string(trimmed) != "null" {
+		if err := json.Unmarshal(trimmed, &migrations); err != nil {
+			return RuntimeVersionView{}, fmt.Errorf("decode t3_v2_migrations of %s: %w", rv.ID, err)
+		}
+	}
 	manifestSource := rv.ManifestSource
 	if manifestSource == "" {
 		manifestSource = domain.RuntimeManifestSourceManual
 	}
 	out := RuntimeVersionView{
 		ID: rv.ID, Version: rv.Version, ImageRef: rv.ImageRef, T3Version: rv.T3Version,
-		RuntimeAgentVersion: rv.RuntimeAgentVersion, MinClientVersion: rv.MinClientVersion, AgentConstraints: constraints,
+		RuntimeAgentVersion: rv.RuntimeAgentVersion, MinClientVersion: rv.MinClientVersion,
+		SettingsDefaultsDigest: rv.SettingsDefaultsDigest, T3V2Migrations: migrations,
+		ControlledAccessV2: rv.ControlledAccessV2, AgentConstraints: constraints,
 		Status: rv.Status, IsDefault: rv.IsDefault, BlockedReason: rv.BlockedReason, Features: rv.Features,
 		InstalledCLIs: installedCLIs, ManifestSource: manifestSource,
 		CreatedAt: rv.CreatedAt.Time.UTC(),

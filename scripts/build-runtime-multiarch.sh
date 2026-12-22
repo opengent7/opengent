@@ -303,13 +303,28 @@ if [ "$PUSH" = 1 ] && [[ "$RUNTIME_VERSION" == *-dirty ]]; then
   exit 2
 fi
 
+runtime_agent_version=${RUNTIME_AGENT_VERSION:-$RUNTIME_VERSION}
+controlled_access_v2=${CONTROLLED_ACCESS_V2:-}
+if [ -z "$controlled_access_v2" ]; then
+  if [ -f t3code/apps/server/src/opengent/RuntimeAccessHttp.ts ] && grep -q 'abort_pairing' t3code/apps/server/src/opengent/RuntimeAccessHttp.ts; then
+    controlled_access_v2=true
+  else
+    controlled_access_v2=false
+  fi
+fi
+
 # 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。
 cmd=(docker buildx build ${builder_args[@]+"${builder_args[@]}"} --platform "$PLATFORMS" --provenance=false --sbom=false
   --target "$TARGET"
   --metadata-file "$work/metadata.json" -f "$context_dir/Dockerfile" -t "$IMAGE"
   --build-arg "T3_VERSION=$t3_manifest_version"
   --build-arg "RUNTIME_VERSION=$RUNTIME_VERSION"
+  --build-arg "RUNTIME_AGENT_VERSION=$runtime_agent_version"
+  --build-arg "CONTROLLED_ACCESS_V2=$controlled_access_v2"
   --build-arg "RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy")
+[ -z "${MIN_CLIENT_VERSION:-}" ] || cmd+=(--build-arg "MIN_CLIENT_VERSION=$MIN_CLIENT_VERSION")
+[ -z "${SETTINGS_DEFAULTS_DIGEST:-}" ] || cmd+=(--build-arg "SETTINGS_DEFAULTS_DIGEST=$SETTINGS_DEFAULTS_DIGEST")
+[ -z "${T3_V2_MIGRATIONS:-}" ] || cmd+=(--build-arg "T3_V2_MIGRATIONS=$T3_V2_MIGRATIONS")
 if [ -n "${RUNTIME_BUILD_ARGS:-}" ]; then
   if ! python3 -c 'import shlex, sys; shlex.split(sys.argv[1])' "$RUNTIME_BUILD_ARGS" >/dev/null 2>&1; then
     echo "invalid RUNTIME_BUILD_ARGS: malformed shell quoting" >&2

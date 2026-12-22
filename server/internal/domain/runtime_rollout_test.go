@@ -75,3 +75,26 @@ func TestMaintenanceWindowValidation(t *testing.T) {
 		t.Run(raw, func(t *testing.T) { _, err := ParseMaintenanceWindow([]byte(raw)); require.Error(t, err) })
 	}
 }
+
+func TestCheckT3MigrationHistoryCompatible(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		recorded    []T3RecordedMigration
+		target      []int
+		wantOK      bool
+		wantUnknown []int
+	}{
+		{"empty recorded always compatible", nil, nil, true, nil},
+		{"exact match", []T3RecordedMigration{{ID: 1, Name: "a"}, {ID: 2, Name: "b"}}, []int{1, 2}, true, nil},
+		{"target superset", []T3RecordedMigration{{ID: 1}, {ID: 2}}, []int{1, 2, 3, 4}, true, nil},
+		{"target missing newer migration", []T3RecordedMigration{{ID: 1}, {ID: 4}, {ID: 3}}, []int{1, 2}, false, []int{3, 4}},
+		{"duplicate unknown ids deduplicated and sorted", []T3RecordedMigration{{ID: 9}, {ID: 5}, {ID: 9}}, []int{1, 2}, false, []int{5, 9}},
+		{"legacy target with empty known ids fails closed", []T3RecordedMigration{{ID: 1}, {ID: 2}}, nil, false, []int{1, 2}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ok, unknown := CheckT3MigrationHistoryCompatible(tt.recorded, tt.target)
+			require.Equal(t, tt.wantOK, ok)
+			require.Equal(t, tt.wantUnknown, unknown)
+		})
+	}
+}

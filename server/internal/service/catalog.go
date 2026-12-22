@@ -358,13 +358,16 @@ func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView
 }
 
 type CreateRuntimeInput struct {
-	Version             string
-	Image               string
-	T3Version           string
-	RuntimeAgentVersion string
-	MinClientVersion    string
-	AgentConstraints    map[string]string
-	Features            []string
+	Version                string
+	Image                  string
+	T3Version              string
+	RuntimeAgentVersion    string
+	MinClientVersion       string
+	SettingsDefaultsDigest string
+	T3V2Migrations         []int
+	ControlledAccessV2     bool
+	AgentConstraints       map[string]string
+	Features               []string
 }
 
 func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInput) (RuntimeVersionView, error) {
@@ -388,6 +391,14 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 				return RuntimeVersionView{}, invalidArgument(field, err)
 			}
 		}
+	}
+	settingsDigest, err := domain.ValidateRuntimeSettingsDefaultsDigest(in.SettingsDefaultsDigest)
+	if err != nil {
+		return RuntimeVersionView{}, invalidArgument("settings_defaults_digest", err)
+	}
+	migrations, err := domain.NormalizeT3V2Migrations(in.T3V2Migrations)
+	if err != nil {
+		return RuntimeVersionView{}, invalidArgument("t3_v2_migrations", err)
 	}
 	if in.AgentConstraints == nil {
 		in.AgentConstraints = map[string]string{}
@@ -414,6 +425,9 @@ func (s *CatalogService) CreateRuntime(ctx context.Context, in CreateRuntimeInpu
 		if err != nil {
 			return conflictOr(err, "runtime version already exists")
 		}
+		if out, err = persistRuntimeT3Metadata(ctx, q, out, settingsDigest, migrations, in.ControlledAccessV2); err != nil {
+			return err
+		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			Action: "createRuntime", ResourceType: "runtime_version", ResourceID: out.ID,
 			Params: map[string]any{"version": in.Version, "image": in.Image},
@@ -438,7 +452,7 @@ func (s *CatalogService) ChangeRuntime(ctx context.Context, ref, op, reason stri
 			return errs.Wrap(errs.CodeInvalidState, err.Error(), err).WithDetails(map[string]any{"status": rv.Status})
 		}
 		if op == "set-default" {
-			if out, err = setDefaultRuntime(ctx, q, rv, RuntimeVerificationOverride{Force: len(force) > 0 && force[0], Reason: reason}); err != nil {
+			if out, err = setDefaultRuntimeCoordinated(ctx, q, rv, RuntimeVerificationOverride{Force: len(force) > 0 && force[0], Reason: reason}, promotionOpSetDefault, nil); err != nil {
 				return err
 			}
 		} else {

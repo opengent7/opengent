@@ -200,6 +200,37 @@ func TestRuntimeAutoRegistrationIntegration(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, bootRes.Created)
 		assert.Equal(t, res.Runtime.ID, bootRes.Runtime.ID)
+
+		const digestHex = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		mBBackfill := mB.Clone()
+		mBBackfill.SettingsDefaultsDigest = digestHex
+		mBBackfill.T3V2Migrations = []int{1, 2, 3}
+		mBBackfill.ControlledAccessV2 = true
+		backfilled, err := catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+			Image:      digestB,
+			Manifest:   &mBBackfill,
+			AutoVerify: &noVerify,
+		})
+		require.NoError(t, err)
+		assert.False(t, backfilled.Created)
+		assert.Equal(t, digestHex, backfilled.Runtime.SettingsDefaultsDigest)
+		assert.Equal(t, []int{1, 2, 3}, backfilled.Runtime.T3V2Migrations)
+		assert.True(t, backfilled.Runtime.ControlledAccessV2)
+
+		mBSecond := mB.Clone()
+		mBSecond.SettingsDefaultsDigest = "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+		mBSecond.T3V2Migrations = []int{99}
+		mBSecond.ControlledAccessV2 = false
+		second, err := catalog.RegisterRuntimeFromImage(adminCtx, RegisterRuntimeFromImageInput{
+			Image:      digestB,
+			Manifest:   &mBSecond,
+			AutoVerify: &noVerify,
+		})
+		require.NoError(t, err)
+		assert.False(t, second.Created)
+		assert.Equal(t, digestHex, second.Runtime.SettingsDefaultsDigest)
+		assert.Equal(t, []int{1, 2, 3}, second.Runtime.T3V2Migrations)
+		assert.True(t, second.Runtime.ControlledAccessV2)
 	})
 
 	t.Run("auto_promote=on_verified promotes newer testing runtime but never reverts default to older published or older testing runtime", func(t *testing.T) {

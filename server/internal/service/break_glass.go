@@ -612,6 +612,9 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 		if err != nil {
 			return err
 		}
+		if err := checkClientVersionForInstance(ctx, q, inst); err != nil {
+			return err
+		}
 		if inst.State == string(domain.StateHibernated) {
 			if !wake {
 				return errs.New(errs.CodeInstanceUnavailable, "the instance is hibernated").
@@ -759,10 +762,11 @@ func breakGlassRevokeBackoff(attempts int32) time.Duration {
 }
 
 func (s *BreakGlassService) runtimeSupportsControlledAccessV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) bool {
-	if inst.RuntimeVersionID == "" {
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	if rtID == "" {
 		return false
 	}
-	rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
+	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
 	if err != nil {
 		return false
 	}

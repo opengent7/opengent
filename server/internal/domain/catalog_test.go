@@ -104,3 +104,36 @@ func TestRuntimeFeatureIDECodeServer(t *testing.T) {
 		}
 	}
 }
+
+func TestClientVersionMeetsMinimum(t *testing.T) {
+	cases := []struct {
+		name    string
+		client  string
+		minimum string
+		wantOK  bool
+		wantErr bool
+	}{
+		{"empty client allowed", "", "0.2.0", true, false},
+		{"empty minimum allowed", "0.1.0", "", true, false},
+		{"equal allowed", "0.2.0", "0.2.0", true, false},
+		{"v prefix equal allowed", "v0.2.0", "0.2.0", true, false},
+		{"above allowed", "0.2.1", "0.2.0", true, false},
+		{"build metadata allowed", "0.2.0+build.1", "0.2.0", true, false},
+		{"below rejected", "0.1.9", "0.2.0", false, false},
+		{"prerelease below release rejected", "0.2.0-rc.1", "0.2.0", false, false},
+		{"higher prerelease allowed", "0.2.1-og-11aa99c1fb", "0.2.0", true, false},
+		{"malformed client version returns error", "not-a-semver", "0.2.0", false, true},
+		{"unparseable legacy minimum ignored", "0.1.0", "non-semver", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ok, err := ClientVersionMeetsMinimum(tc.client, tc.minimum)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+		})
+	}
+}

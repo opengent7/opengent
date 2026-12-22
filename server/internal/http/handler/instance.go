@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -11,6 +12,15 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/service"
 )
+
+func attachClientVersion(ctx context.Context) context.Context {
+	if hg, ok := ctx.(interface{ GetHeader(string) string }); ok {
+		if v := strings.TrimSpace(hg.GetHeader(service.ClientVersionHeader)); v != "" {
+			return service.WithClientVersion(ctx, v)
+		}
+	}
+	return ctx
+}
 
 type InstanceService interface {
 	Upgrade(ctx context.Context, instanceID string, in service.UpgradeInput, idempotencyKey string) (*service.UpgradeResult, error)
@@ -97,7 +107,7 @@ func (a *API) gatedInstance(ctx context.Context, fn func() (service.InstanceView
 
 func (a *API) ConnectInstance(ctx context.Context, req gen.ConnectInstanceRequestObject) (gen.ConnectInstanceResponseObject, error) {
 	wake := req.Params.Wake == nil || *req.Params.Wake
-	out, err := a.Instances.Connect(ctx, req.Instance, wake)
+	out, err := a.Instances.Connect(attachClientVersion(ctx), req.Instance, wake)
 	if err != nil {
 		return nil, err
 	}
@@ -382,6 +392,9 @@ func instanceDTO(i service.InstanceView, gate service.EnvironmentGate) gen.Insta
 		ArchiveExpiresAt: i.ArchiveExpiresAt, DeleteAfter: i.DeleteAfter, KeepAwakeUntil: i.KeepAwakeUntil, LastActiveAt: i.LastActiveAt,
 		CapabilityRestartRequiredAt:  i.CapabilityRestartRequiredAt,
 		ModelRestartRequiredAt:       i.ModelRestartRequiredAt,
+		PolicyRestartRequiredAt:      i.PolicyRestartRequiredAt(),
+		DesiredManagedPolicyDigest:   optStr(i.DesiredManagedPolicyDigest()),
+		AppliedManagedPolicyDigest:   optStr(i.AppliedManagedPolicyDigest()),
 		CapabilitySyncRevision:       optPos(i.CapabilitySyncRevision),
 		McpGatewayUnsupportedServers: optSliceClone(i.McpGatewayUnsupportedServers),
 		CreatedAt:                    i.CreatedAt, UpdatedAt: i.UpdatedAt,

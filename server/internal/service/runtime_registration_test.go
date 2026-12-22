@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
 func TestMapInspectError(t *testing.T) {
@@ -49,6 +50,10 @@ func TestReadManifestFile(t *testing.T) {
 		"schema": 1,
 		"version": "v0.1.15",
 		"t3_version": "0.1.15",
+		"runtime_agent_version": "0.4.0",
+		"settings_defaults_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"t3_v2_migrations": [3, 1, 2],
+		"controlled_access_v2": true,
 		"features": ["trusted_issuer", "agent-packages"],
 		"clis": {"claude-code": "2.1.300"}
 	}`), 0o600))
@@ -56,6 +61,10 @@ func TestReadManifestFile(t *testing.T) {
 	got, err := readManifestFile(validPath)
 	require.NoError(t, err)
 	assert.Equal(t, "v0.1.15", got.Version)
+	assert.Equal(t, "0.4.0", got.RuntimeAgentVersion)
+	assert.Equal(t, "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", got.SettingsDefaultsDigest)
+	assert.Equal(t, []int{1, 2, 3}, got.T3V2Migrations)
+	assert.True(t, got.ControlledAccessV2)
 	assert.Equal(t, []string{"agent-packages", "trusted_issuer"}, got.Features)
 	assert.Equal(t, map[string]string{"claude-code": "2.1.300"}, got.CLIs)
 
@@ -99,4 +108,38 @@ func TestRegisterRuntimeFromImagePreconditions(t *testing.T) {
 	_, err = svc.BootstrapRuntime(t.Context(), BootstrapRuntimeInput{Image: "not-a-digest"})
 	require.ErrorAs(t, err, &e)
 	assert.Equal(t, errs.CodeInvalidArgument, e.Code)
+}
+
+func TestRuntimeBackfillMetadataPredicates(t *testing.T) {
+	full := sqlc.RuntimeVersion{
+		InstalledClis:          []byte(`{"codex":"0.162.1"}`),
+		CliOrder:               []string{"codex"},
+		SettingsDefaultsDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		T3V2Migrations:         []byte(`[1,2]`),
+		ControlledAccessV2:     true,
+	}
+	assert.False(t, runtimeMissingBackfillMetadata(full))
+	assert.False(t, runtimeCanBackfillFromManifest(full, domain.RuntimeManifest{
+		SettingsDefaultsDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+		T3V2Migrations:         []int{1, 2, 3},
+		ControlledAccessV2:     true,
+	}))
+
+	missingDigest := full
+	missingDigest.SettingsDefaultsDigest = ""
+	assert.True(t, runtimeMissingBackfillMetadata(missingDigest))
+	assert.False(t, runtimeCanBackfillFromManifest(missingDigest, domain.RuntimeManifest{}))
+	assert.True(t, runtimeCanBackfillFromManifest(missingDigest, domain.RuntimeManifest{
+		SettingsDefaultsDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	}))
+
+	missingMigs := full
+	missingMigs.T3V2Migrations = []byte(`[]`)
+	assert.True(t, runtimeMissingBackfillMetadata(missingMigs))
+	assert.True(t, runtimeCanBackfillFromManifest(missingMigs, domain.RuntimeManifest{T3V2Migrations: []int{1}}))
+
+	missingCA2 := full
+	missingCA2.ControlledAccessV2 = false
+	assert.True(t, runtimeMissingBackfillMetadata(missingCA2))
+	assert.True(t, runtimeCanBackfillFromManifest(missingCA2, domain.RuntimeManifest{ControlledAccessV2: true}))
 }

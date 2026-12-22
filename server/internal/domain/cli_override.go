@@ -89,3 +89,18 @@ func NormalizeCLIOverride(driver, version string, in AgentPackages) (CLIOverride
 	}
 	return spec, pkgs, nil
 }
+
+func CLIOverrideSatisfiesRuntimeConstraint(version, runtimeConstraint string) bool {
+	c, ok := compileRuntimeAgentConstraint(runtimeConstraint)
+	if !ok {
+		return false
+	}
+	if c == nil {
+		return true
+	}
+	sv, err := ParseAgentSemver(version)
+	if err != nil {
+		return false
+	}
+	return c.Check(sv)
+}

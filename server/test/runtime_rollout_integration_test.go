@@ -75,6 +75,19 @@ func (f *rolloutFixture) active(id string, at *time.Time, pinned bool) {
 	require.NoError(f.t, err)
 }
 
+func createPublishedRuntime(t *testing.T, c *client, super, image string, extra map[string]any) string {
+	t.Helper()
+	body := map[string]any{"version": "test-" + ids.New(ids.RuntimeVersion)[4:16], "image": image, "t3_version": "test"}
+	for k, v := range extra {
+		body[k] = v
+	}
+	r := c.do(http.MethodPost, "/runtimes", body, bearer(super))
+	expect(t, r, http.StatusCreated, "")
+	id := r.str("id")
+	expect(t, c.do(http.MethodPost, "/runtimes/"+id+":publish", nil, bearer(super)), http.StatusOK, "")
+	return id
+}
+
 func (f *rolloutFixture) begin(strategy string, percent int) string {
 	f.t.Helper()
 	target := useDefaultRuntime(f.t, f.lp.c, f.lp.w.super, fakeDigestImage())
@@ -160,8 +173,8 @@ func TestRuntimeRollouts(t *testing.T) {
 		expect(t, draft, http.StatusCreated, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": draft.str("id"), "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 
-		another := useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
-		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+target+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
+		another := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), nil)
+		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+another+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
 		require.NoError(t, db.WithTx(context.Background(), func(q *sqlc.Queries) error {
 			r, err := q.GetDefaultRuntimeVersion(context.Background())
@@ -170,6 +183,9 @@ func TestRuntimeRollouts(t *testing.T) {
 		}))
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":pause", nil, bearer(lp.w.super)), http.StatusOK, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
+		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+another+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
+		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":resume", nil, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
+		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+target+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":resume", nil, bearer(lp.w.super)), http.StatusOK, "")
 		list := lp.c.do(http.MethodGet, "/runtime-rollouts?page_size=1", nil, bearer(lp.w.super))
 		expect(t, list, http.StatusOK, "")
@@ -359,5 +375,71 @@ func TestRuntimeRollouts(t *testing.T) {
 			return err
 		})
 		require.Error(t, err)
+	})
+	t.Run("rollback and migration compatibility", func(t *testing.T) {
+		f := newRolloutFixture(t)
+		lp := f.lp
+		require.NoError(t, db.WithTx(context.Background(), func(q *sqlc.Queries) error {
+			_, err := q.SetRuntimeVersionT3Metadata(context.Background(), sqlc.SetRuntimeVersionT3MetadataParams{
+				ID:             f.old,
+				T3V2Migrations: []byte(`[1,2]`),
+			})
+			return err
+		}))
+		pendingInst := f.create()
+		incompatInst := f.create()
+		target := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), map[string]any{
+			"t3_v2_migrations":     []int{1, 2, 3},
+			"controlled_access_v2": true,
+		})
+		r := lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{
+			"force": true, "reason": "Rollback integration test", "runtime_version_id": target, "strategy": "on_next_start",
+		}, bearer(lp.w.super))
+		expect(t, r, http.StatusCreated, "")
+		f.rollout = r.str("id")
+		f.sweep(f.now)
+
+		require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{TenantID: lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(context.Background(), `UPDATE agent_instances
+				SET runtime_version_id = $3, pending_runtime_version_id = NULL,
+				    t3_recorded_migrations = '[{"id":1,"name":"m1"},{"id":2,"name":"m2"},{"id":3,"name":"m3"}]'::jsonb
+				WHERE tenant_id = $1 AND id = $2`, lp.w.tenantA, incompatInst, target)
+			return err
+		}))
+
+		rb := lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":rollback", map[string]any{"reason": "regression"}, bearer(lp.w.super))
+		expect(t, rb, http.StatusOK, "")
+		require.Equal(t, "cancelled", rb.str("status"))
+		require.Equal(t, "rolling_back", rb.str("rollback_status"))
+
+		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+f.old+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
+		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts/"+f.rollout+":rollback", map[string]any{"reason": "duplicate"}, bearer(lp.w.super)), http.StatusConflict, "INVALID_STATE")
+
+		f.sweep(f.now)
+		done := lp.c.do(http.MethodGet, "/runtime-rollouts/"+f.rollout, nil, bearer(lp.w.super))
+		expect(t, done, http.StatusOK, "")
+		require.Equal(t, "rolled_back", done.str("rollback_status"))
+		summary, ok := done.body["rollback_summary"].(map[string]any)
+		require.True(t, ok)
+		require.Equal(t, float64(1), summary["skipped_not_applied"])
+		require.Equal(t, float64(1), summary["skipped_incompatible"])
+		require.Nil(t, lp.instance(lp.w.memberA, pendingInst).body["pending_runtime_version_id"])
+		require.Equal(t, 1, auditCount(t, "rollbackRuntimeRollout", f.rollout, "success"))
+		require.Equal(t, 1, auditCount(t, "completeRuntimeRolloutRollback", f.rollout, "success"))
+
+		expect(t, lp.c.do(http.MethodPost, "/instances/"+incompatInst+":upgrade", map[string]any{"runtime_version_id": f.old}, bearer(lp.w.memberA), tenantHeader(lp.w.slugA)), http.StatusConflict, "RUNTIME_UPGRADE_REQUIRED")
+	})
+	t.Run("client version header enforcement", func(t *testing.T) {
+		f := newRolloutFixture(t)
+		lp := f.lp
+		gatedRT := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), map[string]any{"min_client_version": "0.2.0"})
+		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+gatedRT+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
+		instID := f.create()
+		expect(t, lp.c.do(http.MethodPost, "/instances/"+instID+":connect", nil, bearer(lp.w.memberA), tenantHeader(lp.w.slugA), func(req *http.Request) {
+			req.Header.Set("X-OpenGent-Client-Version", "0.1.9")
+		}), http.StatusConflict, "CLIENT_UPGRADE_REQUIRED")
+		expect(t, lp.c.do(http.MethodPost, "/instances/"+instID+":connect", nil, bearer(lp.w.memberA), tenantHeader(lp.w.slugA), func(req *http.Request) {
+			req.Header.Set("X-OpenGent-Client-Version", "0.2.0")
+		}), http.StatusOK, "")
 	})
 }

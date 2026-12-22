@@ -283,6 +283,16 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 	if err != nil {
 		return nil, fmt.Errorf("list cli overrides for %s: %w", inst.ID, err)
 	}
+	var rtCtx runtimeVersionContext
+	if rtID := effectiveInstanceRuntimeVersionID(inst); rtID != "" {
+		rv, rvErr := d.store.Queries().GetRuntimeVersionByID(ctx, rtID)
+		if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("load runtime %s for cli overrides of %s: %w", rtID, inst.ID, rvErr)
+		}
+		if rvErr == nil {
+			rtCtx = runtimeVersionContextFromRow(rv)
+		}
+	}
 	sortCLIOverridesBySemverDesc(rows)
 	var allowedDrivers map[string]bool
 	if cfg.DriverPolicyEnforced {
@@ -301,15 +311,18 @@ func (d *CLIOverrideDelivery) InstanceOverridesForConfig(ctx context.Context, in
 		if seenDriver[r.Driver] {
 			continue
 		}
+		spec, ok := domain.LookupCLIOverrideSpec(r.Driver)
+		if !ok {
+			continue
+		}
+		if constraint := rtCtx.constraints[spec.Key]; constraint != "" && !domain.CLIOverrideSatisfiesRuntimeConstraint(r.Version, constraint) {
+			continue
+		}
 		seenDriver[r.Driver] = true
 		if r.Status != domain.CLIOverrideStatusPublished {
 			continue
 		}
 		if allowedDrivers != nil && !allowedDrivers[r.Driver] {
-			continue
-		}
-		spec, ok := domain.LookupCLIOverrideSpec(r.Driver)
-		if !ok {
 			continue
 		}
 		var pkgs domain.AgentPackages
@@ -354,8 +367,8 @@ func (d *CLIOverrideDelivery) managedOverridesForConfig(
 			return nil
 		}
 		var rtCtx runtimeVersionContext
-		if inst.RuntimeVersionID != "" {
-			rv, err := q.GetRuntimeVersionByID(ctx, inst.RuntimeVersionID)
+		if rtID := effectiveInstanceRuntimeVersionID(inst); rtID != "" {
+			rv, err := q.GetRuntimeVersionByID(ctx, rtID)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
