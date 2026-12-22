@@ -387,10 +387,11 @@ func renderPodSpec(hostname string, s v1alpha1.AgentInstanceSpec, secretName, pv
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		Command: []string{
 			"/bin/sh", "-c",
-			"chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime && " +
-				"chown 0:0 /run && chmod 0755 /run && " +
-				"chown 10001:10001 /run/opengent/secrets && chmod 0700 /run/opengent/secrets && " +
-				"chown 10001:10001 /run/opengent/t3-ephemeral && chmod 0700 /run/opengent/t3-ephemeral",
+			// external: kubelet sets the setgid bit (02000) on emptyDir volumes when fsGroup is set, and GNU coreutils `chmod 0700` preserves setgid on directories (02700), so use symbolic `a-s` modes to guarantee exact 0700/0755.
+			"chown 10002:10002 /var/lib/opengent-runtime && chmod a-s,u=rwx,go= /var/lib/opengent-runtime && " +
+				"chown 0:0 /run && chmod a-s,u=rwx,go=rx /run && " +
+				"chown 10001:10001 /run/opengent/secrets && chmod a-s,u=rwx,go= /run/opengent/secrets && " +
+				"chown 10001:10001 /run/opengent/t3-ephemeral && chmod a-s,u=rwx,go= /run/opengent/t3-ephemeral",
 		},
 		Resources: corev1.ResourceRequirements{
 			Limits:   corev1.ResourceList{corev1.ResourceCPU: initCPU, corev1.ResourceMemory: initMem},

@@ -439,3 +439,39 @@ func TestRenderPodImagePullPolicyIfNotPresent(t *testing.T) {
 		})
 	}
 }
+
+func TestRenderPrepareRuntimeDirsClearsSpecialBits(t *testing.T) {
+	for _, ephemeral := range []bool{false, true} {
+		ai := sample()
+		ai.Spec.Ephemeral = ephemeral
+		out, err := RenderInstance(ai)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var spec corev1.PodSpec
+		if ephemeral {
+			spec = out.Pod.Spec
+		} else {
+			spec = out.StatefulSet.Spec.Template.Spec
+		}
+		if len(spec.InitContainers) == 0 || spec.InitContainers[0].Name != "prepare-runtime-dirs" {
+			t.Fatalf("ephemeral=%v missing prepare-runtime-dirs initContainer", ephemeral)
+		}
+		cmd := strings.Join(spec.InitContainers[0].Command, " ")
+		for _, want := range []string{
+			"chmod a-s,u=rwx,go= /var/lib/opengent-runtime",
+			"chmod a-s,u=rwx,go=rx /run",
+			"chmod a-s,u=rwx,go= /run/opengent/secrets",
+			"chmod a-s,u=rwx,go= /run/opengent/t3-ephemeral",
+		} {
+			if !strings.Contains(cmd, want) {
+				t.Fatalf("ephemeral=%v prepare-runtime-dirs command %q missing %q", ephemeral, cmd, want)
+			}
+		}
+		for _, bad := range []string{"chmod 0700", "chmod 0755"} {
+			if strings.Contains(cmd, bad) {
+				t.Fatalf("ephemeral=%v prepare-runtime-dirs command %q must not use %q (preserves fsGroup setgid bit on GNU coreutils)", ephemeral, cmd, bad)
+			}
+		}
+	}
+}
