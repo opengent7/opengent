@@ -97,7 +97,7 @@ func main() {
 }
 
 func shouldRunIdentity(cfg config.RuntimeAgentEntrypoint) bool {
-	return cfg.TunnelToken != "" || cfg.InstanceTunnel || isFileTokenDelivery(cfg) || cfg.TunnelEnroll != ""
+	return cfg.TunnelToken != "" || cfg.InstanceTunnel || cfg.TunnelEnroll != ""
 }
 
 func isFileTokenDelivery(cfg config.RuntimeAgentEntrypoint) bool {

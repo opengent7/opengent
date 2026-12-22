@@ -50,6 +50,7 @@ func TestShouldRunIdentityAndFileDeliveryPolling(t *testing.T) {
 		wantFile bool
 	}{
 		{"empty", config.RuntimeAgentEntrypoint{}, false, false},
+		{"file delivery without enroll", config.RuntimeAgentEntrypoint{TunnelTokenDelivery: "file"}, false, true},
 		{"env token", config.RuntimeAgentEntrypoint{TunnelToken: "tok", TunnelEnroll: "hub:7443"}, true, false},
 		{"file delivery explicit", config.RuntimeAgentEntrypoint{TunnelTokenDelivery: "file", TunnelEnroll: "hub:7443"}, true, true},
 		{"enroll without token", config.RuntimeAgentEntrypoint{TunnelEnroll: "hub:7443"}, true, true},
