@@ -722,6 +722,9 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 	if status.RestoreProtocol != runtimeagent.RestoreProtocolStagedV1 {
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the runtime image does not support safe staged restore; upgrade it before retrying")
 	}
+	if crossInstance && !status.CrossInstanceSanitize {
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the runtime image does not support safe cross-instance secret sanitization; upgrade it before retrying")
+	}
 	if snap.FormatVersion == snapshot.FormatV2 {
 		return c.startRestoreV2(ctx, op, inst, snap)
 	}
@@ -736,7 +739,12 @@ func (c *Controller) startRestore(ctx context.Context, op sqlc.Operation, inst s
 	}
 	c.syncInstanceEgressNow(ctx, inst)
 	actx, cancel := context.WithTimeout(ctx, snapshotAgentCallTimeout)
-	err = c.agent(inst).StartRestore(actx, runtimeagent.RestoreRequest{SnapshotID: snap.ID, Key: key, URLs: urls})
+	err = c.agent(inst).StartRestore(actx, runtimeagent.RestoreRequest{
+		SnapshotID:    snap.ID,
+		Key:           key,
+		URLs:          urls,
+		CrossInstance: crossInstance,
+	})
 	cancel()
 	if err != nil {
 		if permanentAgentError(err) {
@@ -766,6 +774,17 @@ func (c *Controller) awaitRestore(ctx context.Context, op sqlc.Operation, inst s
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the runtime agent returned an invalid restore status")
 	case st.RestoreProtocol != runtimeagent.RestoreProtocolStagedV1:
 		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the restore job did not confirm safe staged completion; upgrade the runtime image before retrying")
+	}
+	var snap sqlc.Snapshot
+	if err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		var err error
+		snap, err = q.GetSnapshot(ctx, sqlc.GetSnapshotParams{TenantID: op.TenantID, ID: st.SnapshotID})
+		return err
+	}); err != nil {
+		return next{}, fmt.Errorf("load restored snapshot %s: %w", st.SnapshotID, err)
+	}
+	if snap.InstanceID != inst.ID && !st.CrossInstanceSanitized {
+		return c.fail(ctx, op, inst, ReasonRestoreFailed, "the restore job did not confirm cross-instance secret sanitization; upgrade the runtime image before retrying")
 	}
 	c.o.Logger.InfoContext(ctx, "snapshot restored", "instance_id", inst.ID, "operation_id", op.ID, "snapshot_id", st.SnapshotID)
 	return c.restored(ctx, op, inst)
@@ -1121,7 +1140,14 @@ func (c *Controller) startRestoreV2(ctx context.Context, op sqlc.Operation, inst
 		c.o.Logger.WarnContext(ctx, "presign snapshot download", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
 		return c.retryAgentCall(ctx, op, inst, "object storage could not sign the download")
 	}
-	req := runtimeagent.RestoreRequest{SnapshotID: snap.ID, Key: key, Format: snapshot.FormatV2, IndexURL: urls[0], PackURLs: map[string]string{}}
+	req := runtimeagent.RestoreRequest{
+		SnapshotID:    snap.ID,
+		Key:           key,
+		Format:        snapshot.FormatV2,
+		IndexURL:      urls[0],
+		PackURLs:      map[string]string{},
+		CrossInstance: snap.InstanceID != inst.ID,
+	}
 	for i, p := range packs {
 		req.PackURLs[p.ID] = urls[i+1]
 	}

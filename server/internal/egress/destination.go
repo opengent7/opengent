@@ -19,6 +19,8 @@ var ErrForbiddenDestination = policy.ErrForbiddenDestination
 
 func ForbiddenAddr(a netip.Addr) bool { return policy.ForbiddenAddr(a) }
 
+func IsLoopbackAddr(a netip.Addr) bool { return policy.IsLoopbackAddr(a) }
+
 func ForbiddenHost(host string) bool { return policy.ForbiddenHost(host) }
 
 func IsPrivateHost(host string) bool { return policy.IsPrivateHost(host) }

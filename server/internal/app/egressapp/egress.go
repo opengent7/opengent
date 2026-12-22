@@ -100,14 +100,7 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 		}}
 	}
 	dialer := &net.Dialer{KeepAlive: 30 * time.Second, Control: egress.DialControlNoLoopback}
-	proxy := &egress.Proxy{
-		Tables: tables,
-		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
-			return resolver.LookupNetIP(ctx, "ip4", host)
-		},
-		Dial: dialer.DialContext, Report: report, Now: now, Logger: logger,
-		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second,
-	}
+	proxy := newEgressProxy(tables, resolver, dialer, report, now, logger)
 	dns := &egress.DNSServer{Tables: tables, ProxyIP: cfg.ProxyIP, TTL: 30, Report: report, Now: now, Logger: logger}
 	if cfg.AutoProxyIP {
 		cache := newInterfacePrefixCache(3 * time.Second)
@@ -171,6 +164,27 @@ func RunEgress(ctx context.Context, cfg EgressConfig, logger *slog.Logger) error
 	logger.InfoContext(ctx, "egress proxy listening", "listen_ip", cfg.ListenIP, "proxy_ip", cfg.ProxyIP,
 		"ports", cfg.Ports, "connect_port", cfg.ConnectPort, "dns_port", cfg.DNSPort)
 	return g.Wait()
+}
+
+func newEgressProxy(
+	tables *egress.Tables,
+	resolver *net.Resolver,
+	dialer *net.Dialer,
+	report egress.Reporter,
+	now func() time.Time,
+	logger *slog.Logger,
+) *egress.Proxy {
+	return &egress.Proxy{
+		Tables: tables,
+		Resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return resolver.LookupNetIP(ctx, "ip4", host)
+		},
+		ResolveAll: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return resolver.LookupNetIP(ctx, "ip", host)
+		},
+		Dial: dialer.DialContext, Report: report, Now: now, Logger: logger,
+		SniffTimeout: 10 * time.Second, DialTimeout: 10 * time.Second,
+	}
 }
 
 type interfacePrefixCache struct {

@@ -305,6 +305,7 @@
     "upgradeBlockedRuntime": "升级受阻的 Runtime",
     "uploadAgentArtifact": "上传 Agent 制品",
     "useCapabilitySecrets": "实例读取能力密钥",
+    "useInstanceSecretStoreKey": "实例签发或派生秘密存储密钥",
     "useInstanceSecrets": "实例读取绑定密钥",
     "useModelGatewayRoutes": "实例获取模型网关路由",
     "useModelProviderKeys": "实例获取模型供应商凭据",

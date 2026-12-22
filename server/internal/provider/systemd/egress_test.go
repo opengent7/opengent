@@ -1,13 +1,19 @@
 package systemd
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 
 	"github.com/opengent7/opengent/server/internal/egress"
 )
@@ -33,5 +39,100 @@ func TestHostEgressBlockLog(t *testing.T) {
 	rc, _ = h.EgressLogs(context.Background(), time.Now().Add(time.Hour))
 	if b, _ := io.ReadAll(rc); len(b) != 0 {
 		t.Fatalf("lines before since must be skipped: %s", b)
+	}
+}
+
+func TestHostEgressPublicOnlyRejectsMixedPublicAAndPrivateAAAA(t *testing.T) {
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 1500)
+		for {
+			n, addr, rerr := pc.ReadFrom(buf)
+			if rerr != nil {
+				return
+			}
+			var q dnsmessage.Message
+			if err := q.Unpack(buf[:n]); err != nil || len(q.Questions) == 0 {
+				continue
+			}
+			quest := q.Questions[0]
+			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{
+				ID: q.ID, Response: true, RecursionDesired: q.RecursionDesired, RecursionAvailable: true,
+			})
+			_ = b.StartQuestions()
+			_ = b.Question(quest)
+			_ = b.StartAnswers()
+			hdr := dnsmessage.ResourceHeader{Name: quest.Name, Type: quest.Type, Class: dnsmessage.ClassINET, TTL: 30}
+			switch quest.Name.String() {
+			case "mixed-systemd.example.":
+				switch quest.Type {
+				case dnsmessage.TypeA:
+					_ = b.AResource(hdr, dnsmessage.AResource{A: [4]byte{140, 82, 121, 4}})
+				case dnsmessage.TypeAAAA:
+					_ = b.AAAAResource(hdr, dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("fd12::1").As16()})
+				}
+			case "public-systemd.example.":
+				switch quest.Type {
+				case dnsmessage.TypeA:
+					_ = b.AResource(hdr, dnsmessage.AResource{A: [4]byte{140, 82, 121, 4}})
+				case dnsmessage.TypeAAAA:
+					_ = b.AAAAResource(hdr, dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2606:4700::1111").As16()})
+				}
+			}
+			if raw, err := b.Finish(); err == nil {
+				_, _ = pc.WriteTo(raw, addr)
+			}
+		}
+	}()
+
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, network, pc.LocalAddr().String())
+		},
+	}
+	h := newHostEgressWithResolver(slog.New(slog.DiscardHandler), resolver)
+	var dialed string
+	h.Proxy.Dial = func(_ context.Context, _, address string) (net.Conn, error) {
+		dialed = address
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
+	pol := egress.Policy{Rules: []egress.Rule{
+		{Domain: "mixed-systemd.example", Ports: []uint16{443}, Action: egress.ActionAllow},
+		{Domain: "public-systemd.example", Ports: []uint16{443}, Action: egress.ActionAllow},
+	}}
+	client := egress.Client{InstanceID: "ins_sys", TenantID: "tnt_1"}
+
+	doConnect := func(target string) *http.Response {
+		t.Helper()
+		c1, c2 := net.Pipe()
+		t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+		go h.Proxy.ConnectAs(context.Background(), c2, client, pol)
+		if _, err := io.WriteString(c1, fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s: 1\r\n\r\n", target, target, egress.HeaderPublicOnly)); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(c1), &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	if resp := doConnect("mixed-systemd.example:443"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("systemd public-only CONNECT must reject public A + private AAAA, got %d", resp.StatusCode)
+	}
+	resp := doConnect("public-systemd.example:443")
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(egress.HeaderPublicOnly) != egress.HeaderPublicOnlyEnforced {
+		t.Fatalf("systemd public-only CONNECT should accept public A + public AAAA, got %d %q", resp.StatusCode, resp.Header.Get(egress.HeaderPublicOnly))
+	}
+	if dialed != "140.82.121.4:443" {
+		t.Fatalf("expected IPv4 dial 140.82.121.4:443, got %q", dialed)
 	}
 }

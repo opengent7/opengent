@@ -643,3 +643,114 @@ func TestProxyBlockPrivateRejectsTenantPrivateCIDRButAllowsPlatform(t *testing.T
 		t.Fatal("DialControlNoLoopback must reject EKS Pod Identity metadata")
 	}
 }
+
+func TestProxyConnectPublicOnlyEnforcesStrictPrivateAndPlatformRejection(t *testing.T) {
+	var dialedMu sync.Mutex
+	var dialed []string
+	rep := &recordingReporter{}
+	p := &Proxy{
+		Tables: testTables(t, loopback),
+		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case "github.com":
+				return []netip.Addr{netip.MustParseAddr("140.82.121.4")}, nil
+			case "enroll.corp.test":
+				return []netip.Addr{netip.MustParseAddr("10.43.0.10")}, nil
+			case "mixed.github.com":
+				return []netip.Addr{netip.MustParseAddr("10.0.0.5"), netip.MustParseAddr("140.82.121.4")}, nil
+			default:
+				return nil, errors.New("nxdomain")
+			}
+		},
+		Dial: func(_ context.Context, _, address string) (net.Conn, error) {
+			dialedMu.Lock()
+			dialed = append(dialed, address)
+			dialedMu.Unlock()
+			c1, c2 := net.Pipe()
+			go func() {
+				defer func() { _ = c2.Close() }()
+				_, _ = io.Copy(c2, c2)
+			}()
+			return c1, nil
+		},
+		Report: rep, Now: func() time.Time { return now }, Logger: slog.Default(),
+		SniffTimeout: 2 * time.Second, DialTimeout: 2 * time.Second,
+	}
+	pol := testPolicy()
+	pol.Rules = append(pol.Rules, Rule{Domain: "mixed.github.com", Ports: []uint16{443}, Action: ActionAllow})
+	tbl, err := NewTable(PolicyFile{
+		Instances: []Client{{IP: loopback, InstanceID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", Policy: "p"}},
+		Policies:  map[string]Policy{"p": pol},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Tables.Set(tbl)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	lc, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = p.ServeConnect(ctx, lc) }()
+
+	doConnect := func(target string, publicOnly bool) (*http.Response, net.Conn) {
+		t.Helper()
+		conn, err := net.DialTimeout("tcp", lc.Addr().String(), 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reqLine := fmt.Sprintf("CONNECT %s HTTP/1.1\r\nHost: %s\r\n", target, target)
+		if publicOnly {
+			reqLine += HeaderPublicOnly + ": 1\r\n"
+		}
+		reqLine += "\r\n"
+		if _, err := io.WriteString(conn, reqLine); err != nil {
+			_ = conn.Close()
+			t.Fatal(err)
+		}
+		br := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			_ = conn.Close()
+			t.Fatal(err)
+		}
+		return resp, conn
+	}
+
+	resp, conn := doConnect("github.com:443", true)
+	_ = conn.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get(HeaderPublicOnly) != HeaderPublicOnlyEnforced {
+		t.Fatalf("allowed public host: status=%d header=%q", resp.StatusCode, resp.Header.Get(HeaderPublicOnly))
+	}
+
+	respPlatNormal, connPlatNormal := doConnect("enroll.corp.test:8443", false)
+	_ = connPlatNormal.Close()
+	if respPlatNormal.StatusCode != http.StatusOK {
+		t.Fatalf("normal CONNECT to platform rule should succeed, got %d", respPlatNormal.StatusCode)
+	}
+	respPlatStrict, connPlatStrict := doConnect("enroll.corp.test:8443", true)
+	_ = connPlatStrict.Close()
+	if respPlatStrict.StatusCode != http.StatusForbidden {
+		t.Fatalf("public-only CONNECT must reject Platform private target, got %d", respPlatStrict.StatusCode)
+	}
+
+	respPriv, connPriv := doConnect("10.20.1.5:22", true)
+	_ = connPriv.Close()
+	if respPriv.StatusCode != http.StatusForbidden {
+		t.Fatalf("public-only CONNECT must reject private CIDR target, got %d", respPriv.StatusCode)
+	}
+
+	respMeta, connMeta := doConnect("169.254.169.254:443", true)
+	_ = connMeta.Close()
+	if respMeta.StatusCode != http.StatusForbidden {
+		t.Fatalf("public-only CONNECT must reject metadata IP, got %d", respMeta.StatusCode)
+	}
+
+	respMixed, connMixed := doConnect("mixed.github.com:443", true)
+	_ = connMixed.Close()
+	if respMixed.StatusCode != http.StatusForbidden {
+		t.Fatalf("public-only CONNECT must reject mixed private+public DNS answer, got %d", respMixed.StatusCode)
+	}
+}

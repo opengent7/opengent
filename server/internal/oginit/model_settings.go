@@ -37,28 +37,19 @@ func isValidUsageAccess(value any) (string, bool) {
 }
 
 func preserveProviderUsageAccess(existing, content []byte) ([]byte, error) {
+	return preserveProviderUserSettings(existing, content)
+}
+
+func preserveProviderUserSettings(existing, content []byte) ([]byte, error) {
 	if len(existing) == 0 {
 		return content, nil
 	}
 	var prev map[string]any
-	if err := json.Unmarshal(existing, &prev); err != nil || prev == nil {
+	if err := unmarshalLenientJSON(existing, &prev); err != nil || prev == nil {
 		return content, nil
 	}
 	prevInstances, ok := prev[t3ProviderInstancesField].(map[string]any)
 	if !ok || len(prevInstances) == 0 {
-		return content, nil
-	}
-	savedAccess := map[string]string{}
-	for id, raw := range prevInstances {
-		entry, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		if access, valid := isValidUsageAccess(entry[t3UsageAccessField]); valid {
-			savedAccess[id] = access
-		}
-	}
-	if len(savedAccess) == 0 {
 		return content, nil
 	}
 	var settings map[string]any
@@ -73,18 +64,43 @@ func preserveProviderUsageAccess(existing, content []byte) ([]byte, error) {
 		return content, nil
 	}
 	changed := false
-	for id, raw := range nextInstances {
-		access, found := savedAccess[id]
-		if !found {
-			continue
-		}
-		entry, ok := raw.(map[string]any)
+	for id, rawNext := range nextInstances {
+		prevEntry, ok := prevInstances[id].(map[string]any)
 		if !ok {
 			continue
 		}
-		if entry[t3UsageAccessField] != access {
-			entry[t3UsageAccessField] = access
+		nextEntry, ok := rawNext.(map[string]any)
+		if !ok {
+			continue
+		}
+		if access, valid := isValidUsageAccess(prevEntry[t3UsageAccessField]); valid && nextEntry[t3UsageAccessField] != access {
+			nextEntry[t3UsageAccessField] = access
 			changed = true
+		}
+		if enabled, ok := prevEntry["enabled"].(bool); ok {
+			if curEnabled, has := nextEntry["enabled"].(bool); !has || curEnabled != enabled {
+				nextEntry["enabled"] = enabled
+				changed = true
+			}
+		}
+		if displayName, ok := prevEntry["displayName"].(string); ok && displayName != "" {
+			if curName, has := nextEntry["displayName"].(string); !has || curName != displayName {
+				nextEntry["displayName"] = displayName
+				changed = true
+			}
+		}
+		if prevCfg, ok := prevEntry["config"].(map[string]any); ok && len(prevCfg) > 0 {
+			if customModels, hasCustom := prevCfg["customModels"]; hasCustom {
+				nextCfg, ok := nextEntry["config"].(map[string]any)
+				if !ok || nextCfg == nil {
+					nextCfg = map[string]any{}
+					nextEntry["config"] = nextCfg
+				}
+				if _, platformPinned := nextCfg["customModels"]; !platformPinned {
+					nextCfg["customModels"] = customModels
+					changed = true
+				}
+			}
 		}
 	}
 	if !changed {

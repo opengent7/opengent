@@ -45,6 +45,14 @@ type Agent interface {
 	ScrubSubscriptions(ctx context.Context, dryRun bool, allowDrivers []string) ([]string, error)
 }
 
+type EphemeralKeyWriter interface {
+	WriteT3EphemeralKey(ctx context.Context, key string) error
+}
+
+type CrossInstanceSecretSanitizer interface {
+	SanitizeCrossInstanceSecrets(ctx context.Context) error
+}
+
 type PeerUID func(conn net.Conn) (uint32, error)
 
 type Server struct {
@@ -57,6 +65,10 @@ type Server struct {
 	Logger                *slog.Logger
 	ManagedPolicyPath     string
 	ManagedPolicyLinkPath string
+	EphemeralDir          string
+	EphemeralUID          uint32
+	EphemeralGID          uint32
+	VerifyEphemeral       func(dir string, uid, gid uint32) error
 
 	applyMu              sync.Mutex
 	latestRevision       int64
@@ -297,6 +309,15 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
 		return Response{OK: true}
+	case OpSanitizeCrossInstanceSecrets:
+		sanitizer, ok := s.Agent.(CrossInstanceSecretSanitizer)
+		if !ok {
+			return fail(errors.New("cross-instance secret sanitization is not supported by this runtime"))
+		}
+		if err := sanitizer.SanitizeCrossInstanceSecrets(ctx); err != nil {
+			return fail(err)
+		}
+		return Response{OK: true}
 	case OpDrainState:
 		if req.Drain == nil {
 			return fail(errors.New("drain command is required"))
@@ -434,8 +455,45 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.drain.ResetForRun("")
 		s.setCapabilityBaseline(nil)
+		startEnv := maps.Clone(req.Env)
+		if startEnv == nil {
+			startEnv = map[string]string{}
+		}
+		delete(startEnv, EnvT3EphemeralSecretsDir)
+		delete(startEnv, EnvT3EphemeralSecretsReady)
+		delete(startEnv, EnvT3SecretStoreKeyFile)
+		if ekr, ok := s.Runtime.(EphemeralKeyRuntime); ok {
+			ekr.SetEphemeralKey(s.EphemeralDir, "")
+		}
+		if s.EphemeralDir != "" {
+			verifyFn := s.VerifyEphemeral
+			if verifyFn == nil {
+				verifyFn = VerifyEphemeralTmpfs
+			}
+			if verr := verifyFn(s.EphemeralDir, s.EphemeralUID, s.EphemeralGID); verr == nil {
+				startEnv[EnvT3EphemeralSecretsDir] = s.EphemeralDir
+				startEnv[EnvT3EphemeralSecretsReady] = "1"
+				if req.T3SecretStoreKey != "" {
+					if ekr, ok := s.Runtime.(EphemeralKeyRuntime); ok {
+						ekr.SetEphemeralKey(s.EphemeralDir, req.T3SecretStoreKey)
+						startEnv[EnvT3SecretStoreKeyFile] = path.Join(s.EphemeralDir, T3SecretStoreKeyFile)
+					} else if kw, ok := s.Agent.(EphemeralKeyWriter); ok {
+						if kerr := kw.WriteT3EphemeralKey(ctx, req.T3SecretStoreKey); kerr != nil {
+							s.Logger.Warn("failed to write t3 secret store key; disabling encrypted secret store", "error", kerr)
+							report.Warnings = append(report.Warnings, "t3 secret store key could not be prepared; encrypted secret storage disabled")
+						} else {
+							startEnv[EnvT3SecretStoreKeyFile] = path.Join(s.EphemeralDir, T3SecretStoreKeyFile)
+						}
+					}
+				}
+			} else {
+				startEnv[EnvT3EphemeralSecretsReady] = "0"
+				s.Logger.Warn("t3 ephemeral tmpfs unavailable; disabling ephemeral secrets and encrypted secret store", "dir", s.EphemeralDir, "error", verr)
+				report.Warnings = append(report.Warnings, "t3 ephemeral tmpfs is unavailable; request_secret and encrypted secret storage disabled")
+			}
+		}
 		startRuntimeStart := time.Now()
-		if err := s.Runtime.Start(req.Env, prelaunchFiles(req.Files)); err != nil {
+		if err := s.Runtime.Start(startEnv, prelaunchFiles(req.Files)); err != nil {
 			timings.StartRuntimeMS = MSPtr(time.Since(startRuntimeStart))
 			timings.TotalMS = MSPtr(time.Since(opStart))
 			s.appliedPlan = ""
@@ -682,6 +740,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	case OpStatus:
 		st := s.Runtime.Status()
 		st.RestoreProtocol = RestoreProtocolStagedV1
+		_, st.CrossInstanceSanitize = s.Agent.(CrossInstanceSecretSanitizer)
 		st.RunOpID = s.drain.RunOpID()
 		st.ManagedPolicy = s.managedPolicyAvailable()
 		var ide *IDEStatus
@@ -860,6 +919,12 @@ func warmStartDigest(req Request, personalLoginDrivers []string) string {
 	}
 	writeStr("plan:" + planDigest(req.Capabilities))
 	writeStr("policy:" + string(req.ManagedPolicy))
+	if req.T3SecretStoreKey != "" {
+		keySum := sha256.Sum256([]byte(req.T3SecretStoreKey))
+		writeStr("t3key:" + hex.EncodeToString(keySum[:]))
+	} else {
+		writeStr("t3key:")
+	}
 	writeStr("personal:" + strconv.Itoa(len(personalLoginDrivers)))
 	for _, drv := range personalLoginDrivers {
 		writeStr(drv)

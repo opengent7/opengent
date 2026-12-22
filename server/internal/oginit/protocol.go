@@ -24,22 +24,23 @@ const (
 	OpDrainState         = "drain_state"
 	OpCapabilityBaseline = "capability_baseline"
 
-	DrainAcquire        = "acquire"
-	DrainRollback       = "rollback"
-	DrainPrepareRelease = "prepare_release"
-	DrainCommitRelease  = "commit_release"
-	OpStopRuntime       = "stop_runtime"
-	OpPackVolumes       = "pack_volumes"
-	OpUnpackVolumes     = "unpack_volumes"
-	OpInstallACP        = "install_acp"
-	OpInstallCLI        = "install_cli"
-	OpListCLIOverrides  = "list_cli_overrides"
-	OpStartIDE          = "start_ide"
-	OpSyncModels        = "sync_models"
-	OpSyncPersonalLogin = "sync_personal_login"
-	OpLogs              = "logs"
-	OpRunVerify         = "run_verify"
-	MaxRequestBytes     = 256 << 20
+	DrainAcquire                   = "acquire"
+	DrainRollback                  = "rollback"
+	DrainPrepareRelease            = "prepare_release"
+	DrainCommitRelease             = "commit_release"
+	OpStopRuntime                  = "stop_runtime"
+	OpPackVolumes                  = "pack_volumes"
+	OpUnpackVolumes                = "unpack_volumes"
+	OpSanitizeCrossInstanceSecrets = "sanitize_cross_instance_secrets"
+	OpInstallACP                   = "install_acp"
+	OpInstallCLI                   = "install_cli"
+	OpListCLIOverrides             = "list_cli_overrides"
+	OpStartIDE                     = "start_ide"
+	OpSyncModels                   = "sync_models"
+	OpSyncPersonalLogin            = "sync_personal_login"
+	OpLogs                         = "logs"
+	OpRunVerify                    = "run_verify"
+	MaxRequestBytes                = 256 << 20
 )
 
 const ProviderReloadFile = "opengent/provider-config-reload"
@@ -81,11 +82,23 @@ var MemberScopes = []string{
 
 const SecretsDir = "/run/opengent/secrets" //nolint:gosec // 目录路径，不是凭据
 
+const (
+	T3EphemeralDir                = "/run/opengent/t3-ephemeral"
+	T3SecretStoreKeyFile          = "secret-store.key"                        //nolint:gosec // 文件名，不是凭据
+	EnvT3EphemeralSecretsDir      = "T3CODE_OPENGENT_EPHEMERAL_SECRETS_DIR"   //nolint:gosec // 环境变量名，不是凭据
+	EnvT3EphemeralSecretsReady    = "T3CODE_OPENGENT_EPHEMERAL_SECRETS_READY" //nolint:gosec // 环境变量名，不是凭据
+	EnvT3SecretStoreKeyFile       = "T3CODE_OPENGENT_SECRET_STORE_KEY_FILE"   //nolint:gosec // 环境变量名，不是凭据
+	EnvT3EgressProxy              = "T3CODE_OPENGENT_EGRESS_PROXY"            //nolint:gosec // 环境变量名，不是凭据
+	EnvEphemeralTmpfsMode         = "OPENGENT_EPHEMERAL_TMPFS_MODE"           //nolint:gosec // 挂载校验模式环境变量名，不是凭据
+	EphemeralTmpfsModeK8sEmptyDir = "k8s-emptydir"
+)
+
 type Request struct {
 	Op                   string            `json:"op"`
 	Env                  map[string]string `json:"env,omitempty"`
 	Files                []File            `json:"files,omitempty"`
 	Secrets              []SecretFile      `json:"secrets,omitempty"`
+	T3SecretStoreKey     string            `json:"t3_secret_store_key,omitempty"`
 	Capabilities         json.RawMessage   `json:"capabilities,omitempty"`
 	Format               int               `json:"format,omitempty"`
 	Scopes               []string          `json:"scopes,omitempty"`
@@ -214,13 +227,14 @@ type Pairing struct {
 const RestoreProtocolStagedV1 = "staged-v1"
 
 type Status struct {
-	RestoreProtocol string `json:"restore_protocol,omitempty"`
-	RuntimeRunning  bool   `json:"runtime_running"`
-	Restarts        int    `json:"restarts"`
-	RunRestarts     int    `json:"run_restarts,omitempty"`
-	LastExitCode    *int   `json:"last_exit_code,omitempty"`
-	RunOpID         string `json:"run_op_id,omitempty"`
-	ManagedPolicy   bool   `json:"managed_policy,omitempty"`
+	RestoreProtocol       string `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitize bool   `json:"cross_instance_sanitize,omitempty"`
+	RuntimeRunning        bool   `json:"runtime_running"`
+	Restarts              int    `json:"restarts"`
+	RunRestarts           int    `json:"run_restarts,omitempty"`
+	LastExitCode          *int   `json:"last_exit_code,omitempty"`
+	RunOpID               string `json:"run_op_id,omitempty"`
+	ManagedPolicy         bool   `json:"managed_policy,omitempty"`
 }
 
 var envKey = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)

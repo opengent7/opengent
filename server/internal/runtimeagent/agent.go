@@ -340,6 +340,7 @@ type ConfigRequest struct {
 	ModelBaseURL            string                  `json:"-"`
 	PersonalLoginDrivers    []string                `json:"personal_login_drivers,omitempty"`
 	Secrets                 []Secret                `json:"secrets,omitempty"`
+	T3SecretStoreKey        string                  `json:"t3_secret_store_key,omitempty"`
 	Capabilities            *Capabilities           `json:"capabilities,omitempty"`
 	ACPAgents               []adapter.ACPAgent      `json:"acp_agents,omitempty"`
 	CLIOverrides            []adapter.CLIOverride   `json:"cli_overrides,omitempty"`
@@ -496,6 +497,7 @@ func (a *Agent) putConfig(w http.ResponseWriter, r *http.Request) {
 		Env:                  ex.Env,
 		Files:                ex.Files,
 		Secrets:              secrets,
+		T3SecretStoreKey:     req.T3SecretStoreKey,
 		Capabilities:         plan,
 		CapabilityBaseline:   rawBaseline,
 		ManagedPolicy:        ex.ManagedPolicy,
@@ -857,28 +859,29 @@ func (a *Agent) previewConnections(port int) int {
 }
 
 type StatusResponse struct {
-	Ready             bool                    `json:"ready"`
-	RuntimeRunning    bool                    `json:"runtime_running"`
-	Restarts          int                     `json:"restarts"`
-	RunRestarts       int                     `json:"run_restarts,omitempty"`
-	LastExitCode      *int                    `json:"last_exit_code,omitempty"`
-	Version           string                  `json:"version"`
-	Identity          bool                    `json:"identity"`
-	CredentialProxy   string                  `json:"credential_proxy,omitempty"`
-	ModelGateway      bool                    `json:"model_gateway,omitempty"`
-	MCPGateway        bool                    `json:"mcp_gateway,omitempty"`
-	Undrain           bool                    `json:"undrain,omitempty"`
-	DrainRunID        string                  `json:"drain_run_id,omitempty"`
-	IDEOptions        bool                    `json:"ide_options,omitempty"`
-	ManagedPolicy     bool                    `json:"managed_policy,omitempty"`
-	ProviderHotReload bool                    `json:"provider_hot_reload,omitempty"`
-	SnapshotFormats   []int                   `json:"snapshot_formats,omitempty"`
-	RestoreProtocol   string                  `json:"restore_protocol,omitempty"`
-	ACPAgents         []ACPAgentStatus        `json:"acp_agents,omitempty"`
-	CLIOverrides      []ACPAgentStatus        `json:"cli_overrides,omitempty"`
-	AgentPackages     []AgentPackageStatus    `json:"agent_packages,omitempty"`
-	Manifest          *domain.RuntimeManifest `json:"manifest,omitempty"`
-	ManifestError     string                  `json:"manifest_error,omitempty"`
+	Ready                 bool                    `json:"ready"`
+	RuntimeRunning        bool                    `json:"runtime_running"`
+	Restarts              int                     `json:"restarts"`
+	RunRestarts           int                     `json:"run_restarts,omitempty"`
+	LastExitCode          *int                    `json:"last_exit_code,omitempty"`
+	Version               string                  `json:"version"`
+	Identity              bool                    `json:"identity"`
+	CredentialProxy       string                  `json:"credential_proxy,omitempty"`
+	ModelGateway          bool                    `json:"model_gateway,omitempty"`
+	MCPGateway            bool                    `json:"mcp_gateway,omitempty"`
+	Undrain               bool                    `json:"undrain,omitempty"`
+	DrainRunID            string                  `json:"drain_run_id,omitempty"`
+	IDEOptions            bool                    `json:"ide_options,omitempty"`
+	ManagedPolicy         bool                    `json:"managed_policy,omitempty"`
+	ProviderHotReload     bool                    `json:"provider_hot_reload,omitempty"`
+	SnapshotFormats       []int                   `json:"snapshot_formats,omitempty"`
+	RestoreProtocol       string                  `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitize bool                    `json:"cross_instance_sanitize,omitempty"`
+	ACPAgents             []ACPAgentStatus        `json:"acp_agents,omitempty"`
+	CLIOverrides          []ACPAgentStatus        `json:"cli_overrides,omitempty"`
+	AgentPackages         []AgentPackageStatus    `json:"agent_packages,omitempty"`
+	Manifest              *domain.RuntimeManifest `json:"manifest,omitempty"`
+	ManifestError         string                  `json:"manifest_error,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
@@ -918,6 +921,9 @@ func (a *Agent) status(w http.ResponseWriter, r *http.Request) {
 		out.ManagedPolicy = resp.Status.ManagedPolicy
 		if _, ok := a.cfg.Init.(VolumeStreamer); ok && resp.Status.RestoreProtocol == RestoreProtocolStagedV1 {
 			out.RestoreProtocol = RestoreProtocolStagedV1
+			if resp.Status.CrossInstanceSanitize {
+				out.CrossInstanceSanitize = true
+			}
 		}
 	}
 	if out.RuntimeRunning {

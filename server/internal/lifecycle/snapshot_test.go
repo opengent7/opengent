@@ -130,8 +130,10 @@ func (fakeSnapshotStorage) UnwrapKey(_, _ string, wrapped []byte) ([]byte, error
 }
 
 type snapshotEgressTestStore struct {
-	snap   sqlc.Snapshot
-	phases []string
+	snap       sqlc.Snapshot
+	grant      *sqlc.SnapshotRestoreGrant
+	phases     []string
+	failedMsgs []string
 }
 
 func (s *snapshotEgressTestStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
@@ -142,10 +144,25 @@ func (s *snapshotEgressTestStore) WithScopeTx(_ context.Context, _ store.Scope, 
 	return fn(sqlc.New(s), nil)
 }
 
-func (s *snapshotEgressTestStore) Exec(_ context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+func (s *snapshotEgressTestStore) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
 	switch {
 	case strings.Contains(query, "SetSnapshotFormat"),
-		strings.Contains(query, "PinInstanceRecovery"):
+		strings.Contains(query, "PinInstanceRecovery"),
+		strings.Contains(query, "CancelSnapshotRestoreGrants"),
+		strings.Contains(query, "UpdateInstanceState"),
+		strings.Contains(query, "FailOperation"),
+		strings.Contains(query, "FailSnapshot"),
+		strings.Contains(query, "audit_logs"),
+		strings.Contains(query, "UPDATE operations"),
+		strings.Contains(query, "UPDATE agent_instances"):
+		for _, a := range args {
+			if msg, ok := a.(string); ok && strings.Contains(msg, "cross-instance") {
+				s.failedMsgs = append(s.failedMsgs, msg)
+			}
+			if txt, ok := a.(pgtype.Text); ok && txt.Valid && strings.Contains(txt.String, "cross-instance") {
+				s.failedMsgs = append(s.failedMsgs, txt.String)
+			}
+		}
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	default:
 		return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
@@ -161,13 +178,29 @@ func (s *snapshotEgressTestStore) Query(_ context.Context, query string, _ ...an
 
 func (s *snapshotEgressTestStore) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
 	switch {
+	case strings.Contains(query, "GetSnapshotRestoreGrant"):
+		if s.grant == nil {
+			return reliabilityRow{err: pgx.ErrNoRows}
+		}
+		return restoreGrantScanRow{grant: *s.grant}
 	case strings.Contains(query, "GetSnapshotByID"),
 		strings.Contains(query, "GetSnapshot"),
 		strings.Contains(query, "StartSnapshotUpload"):
 		return snapshotScanRow{snap: s.snap}
 	case strings.Contains(query, "LatestAvailableSnapshotV2"):
 		return reliabilityRow{err: pgx.ErrNoRows}
-	case strings.Contains(query, "LockSnapshotInstance"):
+	case strings.Contains(query, "LockSnapshotInstance"),
+		strings.Contains(query, "LockInstance"),
+		strings.Contains(query, "FailOperation"),
+		strings.Contains(query, "FinishOperation"):
+		for _, a := range args {
+			if msg, ok := a.(string); ok && strings.Contains(msg, "cross-instance") {
+				s.failedMsgs = append(s.failedMsgs, msg)
+			}
+			if txt, ok := a.(pgtype.Text); ok && txt.Valid && strings.Contains(txt.String, "cross-instance") {
+				s.failedMsgs = append(s.failedMsgs, txt.String)
+			}
+		}
 		return reliabilityRow{}
 	case strings.Contains(query, "GetInstanceRecovery"):
 		return recoveryScanRow{snapshotID: s.snap.ID}
@@ -397,5 +430,127 @@ func TestSnapshotUploadAndRestoreSyncEgressBeforeAgentCall(t *testing.T) {
 				t.Fatalf("expected warning log on best-effort egress sync failure, got %q", logs.String())
 			}
 		})
+	}
+}
+
+type restoreGrantScanRow struct{ grant sqlc.SnapshotRestoreGrant }
+
+func (r restoreGrantScanRow) Scan(dest ...any) error {
+	vals := []any{
+		r.grant.ID, r.grant.TenantID, r.grant.OwnerID, r.grant.SourceSnapshotID,
+		r.grant.SourceInstanceID, r.grant.DestInstanceID, r.grant.OperationID,
+		r.grant.Scope, r.grant.ReadOnly, r.grant.ExpiresAt, r.grant.ConsumedAt,
+		r.grant.CancelledAt, r.grant.CreatedAt, r.grant.UpdatedAt,
+	}
+	if len(dest) != len(vals) {
+		return fmt.Errorf("unexpected restore grant column count: got %d want %d", len(dest), len(vals))
+	}
+	for i := range dest {
+		reflect.ValueOf(dest[i]).Elem().Set(reflect.ValueOf(vals[i]))
+	}
+	return nil
+}
+
+func TestCrossInstanceRestoreRejectsLegacyRuntimeAgent(t *testing.T) {
+	const (
+		tenantID   = "tnt_cross_1"
+		projectID  = "prj_cross_1"
+		ownerID    = "usr_cross_1"
+		srcInstID  = "ins_source_a"
+		dstInstID  = "ins_dest_b"
+		snapshotID = "snp_cross_1"
+	)
+	key := make([]byte, 32)
+	snap := sqlc.Snapshot{
+		ID:            snapshotID,
+		TenantID:      tenantID,
+		ProjectID:     projectID,
+		InstanceID:    srcInstID,
+		OwnerID:       ownerID,
+		Status:        "available",
+		ObjectKey:     "tenants/" + tenantID + "/snapshots/" + snapshotID,
+		WrappedKey:    key,
+		Segments:      1,
+		FormatVersion: snapshot.FormatV1,
+	}
+	grant := &sqlc.SnapshotRestoreGrant{
+		ID:               "grt_1",
+		TenantID:         tenantID,
+		OwnerID:          ownerID,
+		SourceSnapshotID: snapshotID,
+		SourceInstanceID: srcInstID,
+		DestInstanceID:   dstInstID,
+		OperationID:      "op_cross_1",
+		Scope:            "restore",
+		ExpiresAt:        pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true},
+	}
+	inst := sqlc.AgentInstance{
+		ID:        dstInstID,
+		TenantID:  tenantID,
+		ProjectID: projectID,
+		OwnerID:   ownerID,
+		NodeID:    pgtype.Text{String: "node_1", Valid: true},
+	}
+	op := sqlc.Operation{
+		ID:         "op_cross_1",
+		TenantID:   tenantID,
+		InstanceID: dstInstID,
+		SnapshotID: pgtype.Text{String: snapshotID, Valid: true},
+	}
+
+	var restoreCalled bool
+	legacySrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/status":
+			_, _ = w.Write([]byte(`{"restore_protocol":"` + runtimeagent.RestoreProtocolStagedV1 + `"}`))
+		case "/v1/restore":
+			if r.Method == http.MethodPost {
+				restoreCalled = true
+				w.WriteHeader(http.StatusAccepted)
+				return
+			}
+			_, _ = w.Write([]byte(`{"snapshot_id":"` + snapshotID + `","state":"succeeded","restore_protocol":"` + runtimeagent.RestoreProtocolStagedV1 + `"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer legacySrv.Close()
+
+	st1 := &snapshotEgressTestStore{snap: snap, grant: grant}
+	c := NewController(Options{
+		Logger:       slog.New(slog.DiscardHandler),
+		Store:        st1,
+		Snapshots:    fakeSnapshotStorage{},
+		PlatformCert: legacySrv.TLS.Certificates[0],
+		ProviderFor: func(context.Context, sqlc.AgentInstance) Provider {
+			return &dialingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}, addr: legacySrv.Listener.Addr().String()}
+		},
+	})
+	if _, err := c.startRestore(context.Background(), op, inst); err != nil {
+		t.Fatalf("startRestore unexpected error: %v", err)
+	}
+	if restoreCalled {
+		t.Fatal("legacy agent without cross_instance_sanitize must never receive POST /v1/restore")
+	}
+	if len(st1.failedMsgs) == 0 {
+		t.Fatalf("expected startRestore to fail closed with cross-instance message, got phases=%v failed=%v", st1.phases, st1.failedMsgs)
+	}
+
+	st2 := &snapshotEgressTestStore{snap: snap, grant: grant}
+	c2 := NewController(Options{
+		Logger:       slog.New(slog.DiscardHandler),
+		Store:        st2,
+		Snapshots:    fakeSnapshotStorage{},
+		PlatformCert: legacySrv.TLS.Certificates[0],
+		ProviderFor: func(context.Context, sqlc.AgentInstance) Provider {
+			return &dialingProvider{caps: provider.Capabilities{Access: provider.AccessNodeTunnel}, addr: legacySrv.Listener.Addr().String()}
+		},
+	})
+	if _, err := c2.awaitRestore(context.Background(), op, inst); err != nil {
+		t.Fatalf("awaitRestore unexpected error: %v", err)
+	}
+	if len(st2.failedMsgs) == 0 {
+		t.Fatalf("expected awaitRestore to fail closed without cross_instance_sanitized receipt, got phases=%v", st2.phases)
 	}
 }

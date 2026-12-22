@@ -53,6 +53,16 @@ func (r *Router) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlM
 	return peer.Send(metadata.AppendToOutgoingContext(ctx, forwardedKey, "1"), nodeID, msg)
 }
 
+func (r *Router) StreamGeneration(nodeID string) string {
+	if r.Hub == nil {
+		return ""
+	}
+	if gen := r.Hub.StreamGeneration(nodeID); gen != "" {
+		return "local:" + gen
+	}
+	return ""
+}
+
 func (r *Router) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
 	if r.Hub.Connected(nodeID) || isLocalOnly(ctx) {
 		return r.Hub.OpenStream(ctx, nodeID, instanceID, port)

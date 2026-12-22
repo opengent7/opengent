@@ -109,9 +109,10 @@ type Hub struct {
 	tunnelv1.UnimplementedTunnelServiceServer
 	cfg HubConfig
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	pending  map[string]*pendingStream
+	mu         sync.Mutex
+	sessions   map[string]*session
+	pending    map[string]*pendingStream
+	sessionSeq atomic.Uint64
 
 	renewMu   sync.Mutex
 	lastRenew map[string]time.Time
@@ -124,6 +125,7 @@ type queuedControl struct {
 
 type session struct {
 	nodeID         string
+	gen            string
 	instance       bool
 	durableStopAck atomic.Bool
 	send           chan queuedControl
@@ -169,6 +171,15 @@ func (h *Hub) Connected(nodeID string) bool {
 	defer h.mu.Unlock()
 	_, ok := h.sessions[nodeID]
 	return ok
+}
+
+func (h *Hub) StreamGeneration(nodeID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s, ok := h.sessions[nodeID]; ok {
+		return s.gen
+	}
+	return ""
 }
 
 func (h *Hub) Send(ctx context.Context, nodeID string, msg *tunnelv1.ControlMessage) error {
@@ -298,7 +309,8 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 		return status.Error(codes.PermissionDenied, "node is not allowed to connect")
 	}
 
-	s := &session{nodeID: nodeID, instance: instance, send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
+	gen := strconv.FormatUint(h.sessionSeq.Add(1), 10)
+	s := &session{nodeID: nodeID, gen: gen, instance: instance, send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel}
 	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
 	h.mu.Lock()
 	if old, ok := h.sessions[nodeID]; ok {

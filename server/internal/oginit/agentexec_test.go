@@ -432,6 +432,39 @@ func TestRuntimeSpecMirrorsProxyEnvToLowercase(t *testing.T) {
 	}
 }
 
+func TestRuntimeSpecInjectsTrustedEgressProxyAndStripsUntrustedOverride(t *testing.T) {
+	a := &AgentExec{T3Bin: "/usr/local/bin/t3", Home: "/home/agent", T3Home: "/home/agent/.t3"}
+
+	t.Run("strips caller-supplied proxy when host OPENGENT_EGRESS_PROXY unset", func(t *testing.T) {
+		t.Setenv("OPENGENT_EGRESS_PROXY", "")
+		spec := a.RuntimeSpec(map[string]string{
+			EnvT3EgressProxy: "http://10.99.99.99:3128",
+		})
+		for _, entry := range spec.Env {
+			require.False(t, strings.HasPrefix(entry, EnvT3EgressProxy+"="), "unexpected untrusted egress proxy: %s", entry)
+		}
+		require.Equal(t, "T3CODE_OPENGENT_PLATFORM=1", spec.Env[len(spec.Env)-1])
+	})
+
+	t.Run("injects provider OPENGENT_EGRESS_PROXY and ignores caller override", func(t *testing.T) {
+		t.Setenv("OPENGENT_EGRESS_PROXY", "http://172.30.0.2:3128")
+		spec := a.RuntimeSpec(map[string]string{
+			EnvT3EgressProxy: "http://10.99.99.99:3128",
+		})
+		require.True(t, slices.Contains(spec.Env, EnvT3EgressProxy+"=http://172.30.0.2:3128"))
+		require.False(t, slices.Contains(spec.Env, EnvT3EgressProxy+"=http://10.99.99.99:3128"))
+		require.Equal(t, "T3CODE_OPENGENT_PLATFORM=1", spec.Env[len(spec.Env)-1])
+	})
+
+	t.Run("ignores malformed OPENGENT_EGRESS_PROXY", func(t *testing.T) {
+		t.Setenv("OPENGENT_EGRESS_PROXY", "https://user:pass@172.30.0.2:3128/path")
+		spec := a.RuntimeSpec(map[string]string{})
+		for _, entry := range spec.Env {
+			require.False(t, strings.HasPrefix(entry, EnvT3EgressProxy+"="), "unexpected malformed proxy: %s", entry)
+		}
+	})
+}
+
 func TestProviderReloadFileStaysInT3Home(t *testing.T) {
 	at := time.Date(2026, 10, 16, 8, 0, 0, 0, time.UTC)
 	f, err := providerReloadFile("/home/agent", "/home/agent/.t3", 7, at)

@@ -185,6 +185,8 @@ spec:
       automountServiceAccountToken: false
       containers:
       - env:
+        - name: OPENGENT_EPHEMERAL_TMPFS_MODE
+          value: k8s-emptydir
         - name: OPENGENT_EGRESS_PROXY
           value: http://10.43.0.53:3128
         envFrom:
@@ -233,6 +235,8 @@ spec:
           name: runtime-state
         - mountPath: /run/opengent/secrets
           name: secrets
+        - mountPath: /run/opengent/t3-ephemeral
+          name: t3-ephemeral
       dnsConfig:
         nameservers:
         - 10.43.0.53
@@ -250,7 +254,8 @@ spec:
         - -c
         - chown 10002:10002 /var/lib/opengent-runtime && chmod 0700 /var/lib/opengent-runtime
           && chown 0:0 /run && chmod 0755 /run && chown 10001:10001 /run/opengent/secrets
-          && chmod 0700 /run/opengent/secrets
+          && chmod 0700 /run/opengent/secrets && chown 10001:10001 /run/opengent/t3-ephemeral
+          && chmod 0700 /run/opengent/t3-ephemeral
         image: registry.example/opengent/runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
         imagePullPolicy: IfNotPresent
         name: prepare-runtime-dirs
@@ -279,6 +284,8 @@ spec:
           name: runtime-state
         - mountPath: /run/opengent/secrets
           name: secrets
+        - mountPath: /run/opengent/t3-ephemeral
+          name: t3-ephemeral
       runtimeClassName: gvisor
       securityContext:
         fsGroup: 10001
@@ -306,6 +313,10 @@ spec:
           medium: Memory
           sizeLimit: 4Mi
         name: secrets
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 16Mi
+        name: t3-ephemeral
   updateStrategy: {}
 status:
   availableReplicas: 0

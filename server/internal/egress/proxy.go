@@ -11,16 +11,23 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
-const maxSniffBytes = 32 << 10
+const (
+	maxSniffBytes            = 32 << 10
+	HeaderPublicOnly         = "X-OpenGent-Egress-Public-Only"
+	HeaderPublicOnlyEnforced = "enforced"
+)
 
 type Proxy struct {
 	Tables       *Tables
 	Resolve      func(ctx context.Context, host string) ([]netip.Addr, error)
+	ResolveAll   func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dial         func(ctx context.Context, network, address string) (net.Conn, error)
 	Report       Reporter
 	Now          func() time.Time
@@ -205,7 +212,10 @@ func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client,
 		_, _ = io.WriteString(conn, "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
 		return
 	}
-	upstream, ok := p.connectTarget(ctx, c, pol, host, uint16(port))
+	publicOnly := slices.ContainsFunc(req.Header.Values(HeaderPublicOnly), func(v string) bool {
+		return strings.TrimSpace(v) == "1"
+	})
+	upstream, ok := p.connectTargetWithOptions(ctx, c, pol, host, uint16(port), publicOnly)
 	if !ok {
 		_, _ = io.WriteString(conn, "HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
 		return
@@ -213,7 +223,11 @@ func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client,
 	defer func() { _ = upstream.Close() }()
 	stopClose := context.AfterFunc(ctx, func() { _ = upstream.Close() })
 	defer stopClose()
-	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
+	connectOK := "HTTP/1.1 200 Connection Established\r\n\r\n"
+	if publicOnly {
+		connectOK = "HTTP/1.1 200 Connection Established\r\n" + HeaderPublicOnly + ": " + HeaderPublicOnlyEnforced + "\r\n\r\n"
+	}
+	if _, err := io.WriteString(conn, connectOK); err != nil {
 		return
 	}
 	if n := br.Buffered(); n > 0 {
@@ -226,25 +240,52 @@ func (p *Proxy) connectWithMatcher(ctx context.Context, conn net.Conn, c Client,
 }
 
 func (p *Proxy) connectTarget(ctx context.Context, c Client, pol policyMatcher, host string, port uint16) (net.Conn, bool) {
+	return p.connectTargetWithOptions(ctx, c, pol, host, port, false)
+}
+
+func isStrictPublicDisallowed(a netip.Addr) bool {
+	a = a.WithZone("").Unmap()
+	return !a.IsValid() || IsPrivate(a) || ForbiddenAddr(a) || IsLoopbackAddr(a) || IsMetadata(a)
+}
+
+func (p *Proxy) connectTargetWithOptions(ctx context.Context, c Client, pol policyMatcher, host string, port uint16, publicOnly bool) (net.Conn, bool) {
 	now := p.Now()
 	var addrs []netip.Addr
 	viaDomain := false
 	if ip, err := netip.ParseAddr(host); err == nil {
-		addrs = []netip.Addr{ip.Unmap()}
+		unmapped := ip.Unmap()
+		if publicOnly && isStrictPublicDisallowed(unmapped) {
+			p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: unmapped, Port: port, Reason: ReasonAddressNotAllow})
+			return nil, false
+		}
+		addrs = []netip.Addr{unmapped}
 	} else {
 		name := NormalizeHost(host)
 		if name == "" || !pol.DomainAllowed(name, port, now) {
 			p.Report.Blocked(BlockEvent{Client: c, Host: host, Port: port, Reason: ReasonDomainNotAllow})
 			return nil, false
 		}
+		resolveFn := p.Resolve
+		if publicOnly && p.ResolveAll != nil {
+			resolveFn = p.ResolveAll
+		}
 		rctx, cancel := context.WithTimeout(ctx, p.DialTimeout)
-		addrs, err = p.Resolve(rctx, name)
+		addrs, err = resolveFn(rctx, name)
 		cancel()
 		if err != nil || len(addrs) == 0 {
 			p.Report.Blocked(BlockEvent{Client: c, Host: name, Port: port, Reason: ReasonResolveFailed})
 			return nil, false
 		}
 		host, viaDomain = name, true
+	}
+	if publicOnly {
+		for _, raw := range addrs {
+			a := raw.Unmap()
+			if isStrictPublicDisallowed(a) {
+				p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
+				return nil, false
+			}
+		}
 	}
 	var lastErr error
 	for _, a := range addrs {
@@ -253,10 +294,10 @@ func (p *Proxy) connectTarget(ctx context.Context, c Client, pol policyMatcher, 
 			continue
 		}
 		addrAllowed := pol.AddressAllowed(a, port, viaDomain, now)
-		if p.BlockPrivate && IsPrivate(a) {
+		if (p.BlockPrivate || publicOnly) && IsPrivate(a) {
 			addrAllowed = false
 		}
-		if !addrAllowed && (!viaDomain || !pol.PlatformAddressAllowed(host, a, port, now)) {
+		if !addrAllowed && (publicOnly || !viaDomain || !pol.PlatformAddressAllowed(host, a, port, now)) {
 			p.Report.Blocked(BlockEvent{Client: c, Host: host, Addr: a, Port: port, Reason: ReasonAddressNotAllow})
 			continue
 		}

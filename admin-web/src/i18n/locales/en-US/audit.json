@@ -305,6 +305,7 @@
     "upgradeBlockedRuntime": "Upgrade blocked Runtime",
     "uploadAgentArtifact": "Upload Agent artifact",
     "useCapabilitySecrets": "Read capability secrets",
+    "useInstanceSecretStoreKey": "Provision or derive instance secret store key",
     "useInstanceSecrets": "Read instance secrets",
     "useModelGatewayRoutes": "Fetch model gateway routes",
     "useModelProviderKeys": "Fetch model provider credentials",

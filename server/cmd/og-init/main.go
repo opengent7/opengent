@@ -98,6 +98,24 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "write-ephemeral-key" {
+		if err := oginit.WriteT3EphemeralKeyFromStdin(oginit.T3EphemeralDir); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "sanitize-cross-instance-secrets" {
+		home := os.Getenv("HOME") //nolint:forbidigo // og-init helper subcommand inherits agent HOME (not server config)
+		if home == "" {
+			home = agentHome
+		}
+		if err := oginit.SanitizeCrossInstanceT3Secrets(home); err != nil {
+			_, _ = os.Stderr.WriteString(err.Error() + "\n")
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "scrub-subscriptions" {
 		dryRun := false
 		var allowDrivers []string
@@ -201,6 +219,7 @@ func run(logger *slog.Logger, cfg config.OGInitEntrypoint, out io.Writer, logs *
 	srv := &oginit.Server{
 		Runtime: runtime, Agent: agent, IDE: ide, Logs: logs, PeerUID: oginit.UnixPeerUID, AllowedUID: uint32(cfg.RuntimeUID), Logger: logger, //nolint:gosec // 已校验范围
 		ManagedPolicyPath: oginit.DefaultManagedPolicyPath, ManagedPolicyLinkPath: oginit.DefaultManagedPolicyLinkPath,
+		EphemeralDir: oginit.T3EphemeralDir, EphemeralUID: uint32(cfg.AgentUID), EphemeralGID: uint32(cfg.AgentGID), //nolint:gosec // 已校验范围
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
