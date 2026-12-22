@@ -862,6 +862,15 @@ function collectChangedFiles(repoRoot, baseRef, { env = process.env } = {}) {
     }
     for (const p of r.stdout.split("\0").filter(Boolean)) files.add(p);
   }
+  if (!files.has("t3code") && headState.hasHead && existsSync(join(repoRoot, "t3code"))) {
+    const outerHeadT3 = resolveOuterT3Gitlink(repoRoot, "HEAD", { env: gitEnv });
+    if (outerHeadT3.ok && outerHeadT3.sha) {
+      const innerT3 = collectT3SubmoduleChangedFiles(repoRoot, { baseRef, env: gitEnv });
+      if (innerT3.files.length > 0) {
+        files.add("t3code");
+      }
+    }
+  }
   return { ok: true, files: [...files].sort() };
 }
 
@@ -2153,6 +2162,213 @@ export function resolveT3CloseoutBaseline(repoRoot, { baseRef = null, env = proc
   };
 }
 
+function isIgnoredT3InnerPath(relPath) {
+  return (
+    hasPathUnder(relPath, "node_modules") ||
+    relPath.includes("/node_modules/") ||
+    hasPathUnder(relPath, "dist") ||
+    relPath.includes("/dist/") ||
+    hasPathUnder(relPath, "dist-electron") ||
+    relPath.includes("/dist-electron/") ||
+    hasPathUnder(relPath, ".repos") ||
+    hasPathUnder(relPath, ".vite-plus") ||
+    relPath.includes("/.vite-plus/") ||
+    hasPathUnder(relPath, "packages/opengent-sdk/lib") ||
+    relPath === "routeTree.gen.ts" ||
+    relPath.endsWith("/routeTree.gen.ts")
+  );
+}
+
+export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env = process.env } = {}) {
+  const effectiveOuterRef = baseRef || "HEAD";
+  if (!repoRoot) {
+    return {
+      status: "unavailable",
+      baselineRef: null,
+      reason: "repository root not provided",
+      files: [],
+    };
+  }
+  const gitEnv = sanitizedGitEnv(env);
+  const outer = resolveOuterT3Gitlink(repoRoot, effectiveOuterRef, { env: gitEnv });
+  if (!outer.ok) {
+    return {
+      status: "unavailable",
+      baselineRef: null,
+      reason: outer.reason,
+      files: [],
+    };
+  }
+  if (!outer.sha) {
+    if (effectiveOuterRef !== "HEAD") {
+      const headOuter = resolveOuterT3Gitlink(repoRoot, "HEAD", { env: gitEnv });
+      if (headOuter.ok && !headOuter.sha) {
+        return {
+          status: "not_applicable",
+          baselineRef: null,
+          reason: null,
+          files: [],
+        };
+      }
+    } else {
+      return {
+        status: "not_applicable",
+        baselineRef: null,
+        reason: null,
+        files: [],
+      };
+    }
+    return {
+      status: "unavailable",
+      baselineRef: null,
+      reason: `no t3code gitlink entry found at outer ref '${effectiveOuterRef}'`,
+      files: [],
+    };
+  }
+
+  const t3Dir = join(repoRoot, "t3code");
+  if (!existsSync(t3Dir)) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: "t3code directory missing",
+      files: [],
+    };
+  }
+  let canonT3Dir;
+  try {
+    canonT3Dir = realpathSync(t3Dir);
+  } catch (err) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: `failed to canonicalize t3code directory: ${String(err?.message || err)}`,
+      files: [],
+    };
+  }
+  const topRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--show-toplevel"], {
+    cwd: canonT3Dir,
+    env: gitEnv,
+  });
+  if (!topRes.ok || !topRes.stdout.trim()) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: "t3code submodule is not a valid git working tree",
+      files: [],
+    };
+  }
+  let canonTop = "";
+  try {
+    canonTop = realpathSync(topRes.stdout.trim());
+  } catch {
+    canonTop = "";
+  }
+  if (canonTop !== canonT3Dir) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: "t3code submodule is not initialized",
+      files: [],
+    };
+  }
+
+  const headState = probeGitHeadState(canonT3Dir, { env: gitEnv });
+  if (!headState.ok) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: `t3code HEAD verification failed: ${headState.reason}`,
+      files: [],
+    };
+  }
+
+  const innerFiles = new Set();
+  const addInnerList = (stdout) => {
+    for (const rawEntry of stdout.split("\0")) {
+      const rel = String(rawEntry || "").replaceAll("\\", "/").replace(/^\.\//, "").trim();
+      if (!rel || isIgnoredT3InnerPath(rel)) continue;
+      innerFiles.add(`t3code/${rel}`);
+    }
+  };
+
+  const wtCmds = [
+    ["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", "--"],
+    ["-C", canonT3Dir, "diff", "--cached", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", "--"],
+    ["-C", canonT3Dir, "ls-files", "--others", "--exclude-standard", "-z"],
+  ];
+  if (headState.hasHead) {
+    wtCmds.unshift(["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", "HEAD", "--"]);
+  }
+  for (const args of wtCmds) {
+    const r = runCmd("git", args, { cwd: canonT3Dir, env: gitEnv });
+    if (!r.ok) {
+      return {
+        status: "unavailable",
+        baselineRef: outer.sha,
+        reason: `t3code working-tree git discovery failed: ${summarizeStderr(r)}`,
+        files: [],
+      };
+    }
+    addInnerList(r.stdout);
+  }
+
+  const verifyCommit = runCmd(
+    "git",
+    ["-C", canonT3Dir, "rev-parse", "--verify", "--quiet", `${outer.sha}^{commit}`],
+    { cwd: canonT3Dir, env: gitEnv },
+  );
+  if (!verifyCommit.ok) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: `baseline commit ${outer.sha.slice(0, 10)} is not present in t3code submodule (shallow clone or unfetched history)`,
+      files: [...innerFiles].sort(),
+    };
+  }
+  if (!headState.hasHead) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: "cannot compare outer gitlink against unborn t3code HEAD",
+      files: [...innerFiles].sort(),
+    };
+  }
+  const mb = runCmd("git", ["-C", canonT3Dir, "merge-base", outer.sha, "HEAD"], {
+    cwd: canonT3Dir,
+    env: gitEnv,
+  });
+  if (!mb.ok || !mb.stdout.trim()) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: `cannot compute merge-base between ${outer.sha.slice(0, 10)} and t3code HEAD`,
+      files: [...innerFiles].sort(),
+    };
+  }
+  const committedDiff = runCmd(
+    "git",
+    ["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", `${outer.sha}...HEAD`, "--"],
+    { cwd: canonT3Dir, env: gitEnv },
+  );
+  if (!committedDiff.ok) {
+    return {
+      status: "unavailable",
+      baselineRef: outer.sha,
+      reason: `t3code git diff against ${outer.sha.slice(0, 10)} failed: ${summarizeStderr(committedDiff)}`,
+      files: [...innerFiles].sort(),
+    };
+  }
+  addInnerList(committedDiff.stdout);
+
+  return {
+    status: "resolved",
+    baselineRef: outer.sha,
+    reason: null,
+    files: [...innerFiles].sort(),
+  };
+}
+
 export function computePreCloseoutSuites(changedFiles, { repoRoot = null, baseRef = null, env = process.env } = {}) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return [];
   const suites = [];
@@ -2276,29 +2492,35 @@ const BOUNDARY_MATRIX_RULES = [
     id: "parser-config-grammar",
     requiredCases:
       "quoting/escaping, backslash line continuations across all keys, %(prefix)/~user interpolation, empty directives, ASCII control chars (0x00-0x1F/0x7F), and malformed/trailing tokens",
-    matches: (f) =>
-      f === "t3code/apps/server/src/workspace/WorkspaceFolders.ts" ||
-      f === "t3code/apps/server/src/workspace/TaskFolders.ts" ||
-      f === "t3code/packages/shared/src/cloneUrl.ts" ||
-      f === "t3code/packages/shared/src/mcpUrlSafety.ts" ||
-      f === "t3code/packages/contracts/src/agentTools.ts" ||
-      f === "server/internal/gateway/cors_contract_test.go" ||
-      f === "server/internal/oginit/lenient_json.go" ||
-      f === "server/internal/registry/inspect.go" ||
-      f === "server/internal/registry/variant.go" ||
-      /(?:^|\/)[^/]*(?:parser|lexer|grammar)[^/]*\.(?:go|ts|tsx|mjs)$/i.test(f),
+    literalPaths: [
+      "t3code/apps/server/src/workspace/WorkspaceFolders.ts",
+      "t3code/apps/server/src/opengent/WorkspaceFolders.ts",
+      "t3code/apps/server/src/workspace/TaskFolders.ts",
+      "t3code/packages/shared/src/cloneUrl.ts",
+      "t3code/packages/shared/src/mcpUrlSafety.ts",
+      "t3code/packages/contracts/src/agentTools.ts",
+      "t3code/packages/shared/src/agentTools.ts",
+      "server/internal/gateway/cors_contract_test.go",
+      "server/internal/oginit/lenient_json.go",
+      "server/internal/registry/inspect.go",
+      "server/internal/registry/variant.go",
+    ],
+    matchesPattern: (f) => /(?:^|\/)[^/]*(?:parser|lexer|grammar)[^/]*\.(?:go|ts|tsx|mjs)$/i.test(f),
   },
   {
     id: "path-symlink-cleanup-containment",
     requiredCases:
       "multi-hop/chained symlinks and Git metadata ([include]/[includeIf]/config.worktree/alternates), missing/HEAD-less/unborn targets, post-open FD/inode identity (O_CREAT|O_EXCL and hardlinks), fsGroup setgid stripping (chmod a-s), and decoupling cleanup stop-protection from repository discovery",
-    matches: (f) =>
-      f === "t3code/apps/server/src/opengent/filesystem.ts" ||
-      f === "t3code/apps/server/src/workspace/WorkspaceFileSystem.ts" ||
-      f === "t3code/apps/server/src/workspace/WorkspaceFolders.ts" ||
-      f === "t3code/apps/server/src/workspace/TaskFolders.ts" ||
-      f === "scripts/t3code-fast-check.sh" ||
-      f === "server/internal/provider/k8s/render.go" ||
+    literalPaths: [
+      "t3code/apps/server/src/opengent/filesystem.ts",
+      "t3code/apps/server/src/workspace/WorkspaceFileSystem.ts",
+      "t3code/apps/server/src/workspace/WorkspaceFolders.ts",
+      "t3code/apps/server/src/opengent/WorkspaceFolders.ts",
+      "t3code/apps/server/src/workspace/TaskFolders.ts",
+      "scripts/t3code-fast-check.sh",
+      "server/internal/provider/k8s/render.go",
+    ],
+    matchesPattern: (f) =>
       (hasPathUnder(f, "server/internal/oginit") && /(?:^|\/)ephemeral[^/]*\.go$/.test(f)) ||
       hasPathUnder(f, "server/internal/provider/docker") ||
       hasPathUnder(f, "server/internal/provider/sandbox"),
@@ -2307,20 +2529,23 @@ const BOUNDARY_MATRIX_RULES = [
     id: "secret-scrubbing-and-destination-binding",
     requiredCases:
       "environment + project overrides, non-exclusive HTTP + stdio MCP fields (url/serverUrl/headers/env/oauth/args/execution-affecting env), ${VAR} env-ref preservation vs redacted-sentinel rejection, Smart-HTTP method/query/header allowlists, and cross-restart/degraded-tmpfs fail-closed state",
-    matches: (f) =>
-      f === "server/internal/oginit/cross_instance_secrets.go" ||
-      f === "t3code/apps/server/src/mcpServerSecrets.ts" ||
-      f === "t3code/apps/server/src/serverSettings.ts" ||
-      f === "t3code/packages/shared/src/serverSettings.ts" ||
-      f === "t3code/packages/contracts/src/settings.ts" ||
-      f === "t3code/apps/server/src/auth/ServerSecretStore.ts" ||
-      f === "t3code/packages/client-runtime/src/mcpServerForm.ts" ||
-      f === "t3code/apps/mobile/src/features/settings/mcpServerEditor.logic.ts" ||
-      f === "t3code/apps/mobile/src/features/settings/mcpServerSheet.logic.ts" ||
-      f === "t3code/apps/web/src/opengent/cloudSecretPatchGuard.ts" ||
-      f === "t3code/apps/web/src/opengent/syncLocalSettingsToCloud.ts" ||
-      f === "t3code/apps/desktop/src/opengent/syncLocalSecrets.ts" ||
-      f === "t3code/apps/server/src/sourceControl/ServerGitTransportProxy.ts" ||
+    literalPaths: [
+      "server/internal/oginit/cross_instance_secrets.go",
+      "t3code/apps/server/src/mcpServerSecrets.ts",
+      "t3code/apps/server/src/mcp/AgentMcpServers.ts",
+      "t3code/apps/server/src/serverSettings.ts",
+      "t3code/packages/shared/src/serverSettings.ts",
+      "t3code/packages/contracts/src/settings.ts",
+      "t3code/apps/server/src/auth/ServerSecretStore.ts",
+      "t3code/apps/web/src/components/settings/mcpServerForm.logic.ts",
+      "t3code/apps/web/src/components/settings/McpServerDialog.tsx",
+      "t3code/apps/web/src/opengent/cloudSecretPatchGuard.ts",
+      "t3code/apps/web/src/opengent/syncLocalSettingsToCloud.ts",
+      "t3code/apps/desktop/src/opengent/syncLocalSecrets.ts",
+      "t3code/apps/server/src/sourceControl/ServerGitTransportProxy.ts",
+    ],
+    matchesPattern: (f) =>
+      /^t3code\/(?:apps|packages)\/.*\/mcpServer(?:Form|Editor|Sheet|Secrets)(?:\.logic)?\.tsx?$/.test(f) ||
       hasPathUnder(f, "server/internal/secret") ||
       hasPathUnder(f, "server/internal/egress"),
   },
@@ -2328,18 +2553,36 @@ const BOUNDARY_MATRIX_RULES = [
     id: "trust-domain-draft-and-session-epoch",
     requiredCases:
       "(partitionId, authGen, environmentId) revocation epochs, delayed pre-logout/pre-switch async writes, special/URL-encoded storage key prefixes (queued-edit:/:question-), and stale catalog/connectionId bindings",
-    matches: (f) =>
-      f === "t3code/apps/web/src/opengent/trustDomain.ts" ||
-      f === "t3code/apps/web/src/opengent/draftPartitionStorage.ts" ||
-      f === "t3code/apps/web/src/lib/voiceRecordingStore.ts" ||
-      f === "t3code/apps/web/src/opengent/cloudStorageWrapper.ts" ||
-      f === "t3code/apps/web/src/opengent/useOpengentCloudRuntime.ts" ||
-      f === "t3code/apps/mobile-nitro/src/opengent/threadOutbox.ts" ||
-      f === "t3code/apps/server/src/auth/EnvironmentAuth.ts" ||
-      f === "t3code/apps/server/src/auth/PairingGrantStore.ts" ||
-      f === "t3code/apps/server/src/opengent/RuntimeAccessHttp.ts",
+    literalPaths: [
+      "t3code/apps/web/src/opengent/trustDomain.ts",
+      "t3code/apps/web/src/opengent/draftPartitionStorage.ts",
+      "t3code/apps/web/src/lib/voiceRecordingStore.ts",
+      "t3code/apps/web/src/opengent/cloudStorageWrapper.ts",
+      "t3code/apps/web/src/opengent/useOpengentCloudRuntime.ts",
+      "t3code/apps/mobile-nitro/src/state/threadOutbox.logic.ts",
+      "t3code/apps/mobile-nitro/src/state/threadOutbox.ts",
+      "t3code/apps/mobile/src/state/threadOutboxDelivery.ts",
+      "t3code/packages/client-runtime/src/state/threadOutbox.ts",
+      "t3code/apps/server/src/auth/EnvironmentAuth.ts",
+      "t3code/apps/server/src/auth/EnvironmentAuthPolicy.ts",
+      "t3code/apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts",
+      "t3code/apps/server/src/auth/PairingGrantStore.ts",
+      "t3code/apps/server/src/opengent/RuntimeAccessHttp.ts",
+    ],
+    matchesPattern: (f) =>
+      /^t3code\/(?:apps|packages)\/.*\/threadOutbox(?:Delivery)?(?:\.logic)?\.tsx?$/.test(f),
   },
-];
+].map((rule) => ({
+  ...rule,
+  literalSet: new Set(rule.literalPaths),
+  matches(f) {
+    return this.literalSet.has(f) || this.matchesPattern(f);
+  },
+}));
+
+export function getBoundaryMatrixLiteralPaths() {
+  return [...new Set(BOUNDARY_MATRIX_RULES.flatMap((rule) => rule.literalPaths))].sort();
+}
 
 function isBoundaryTestOnlyPath(filePath) {
   if (filePath === "server/internal/gateway/cors_contract_test.go") return false;
@@ -2378,7 +2621,7 @@ export function computeBoundaryMatrixClasses(changedFiles) {
   return matchedClasses;
 }
 
-export function computeReviewSequencingHint(changedFiles) {
+export function computeReviewSequencingHint(changedFiles, { repoRoot = null, baseRef = null, env = process.env } = {}) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return null;
   const triggers = [];
   if (changedFiles.some((f) => isT3codePath(f))) {
@@ -2414,11 +2657,28 @@ export function computeReviewSequencingHint(changedFiles) {
   ) {
     triggers.push("workflow-harness");
   }
-  const boundaryMatrices = computeBoundaryMatrixClasses(changedFiles);
+  let t3SubmoduleDiscovery = null;
+  let classificationInputs = changedFiles;
+  if (changedFiles.includes("t3code") && repoRoot) {
+    t3SubmoduleDiscovery = collectT3SubmoduleChangedFiles(repoRoot, { baseRef, env });
+    if (t3SubmoduleDiscovery.files.length > 0) {
+      classificationInputs = [...changedFiles, ...t3SubmoduleDiscovery.files];
+    }
+  }
+  const boundaryMatrices = computeBoundaryMatrixClasses(classificationInputs);
   if (triggers.length === 0 && boundaryMatrices.length > 0) {
     triggers.push("boundary-matrix");
   }
   if (triggers.length === 0) return null;
+
+  const t3BoundaryDiscovery =
+    t3SubmoduleDiscovery && t3SubmoduleDiscovery.status !== "not_applicable"
+      ? {
+          status: t3SubmoduleDiscovery.status,
+          baselineRef: t3SubmoduleDiscovery.baselineRef,
+          ...(t3SubmoduleDiscovery.reason ? { reason: t3SubmoduleDiscovery.reason } : {}),
+        }
+      : undefined;
 
   return {
     triggered: true,
@@ -2431,6 +2691,7 @@ export function computeReviewSequencingHint(changedFiles) {
       "Gate 10m+ heavy closeout suites ('make test-race', full 'make lint && make test', monorepo 'pnpm run check', dual Web builds) strictly AFTER blind review returns approved—never launch them in parallel with an unapproved review turn.",
     ],
     boundaryMatrices,
+    ...(t3BoundaryDiscovery ? { t3BoundaryDiscovery } : {}),
   };
 }
 
@@ -2713,7 +2974,7 @@ export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = p
       });
   const publishImpact = computePublishImpact(repoRoot, changed.files, { env });
   const preCloseoutSuites = computePreCloseoutSuites(changed.files, { repoRoot, baseRef, env });
-  const reviewSequencing = computeReviewSequencingHint(changed.files);
+  const reviewSequencing = computeReviewSequencingHint(changed.files, { repoRoot, baseRef, env });
   const exitCode = computeExitCode(checks);
   return {
     mode: "preflight",
@@ -3015,6 +3276,11 @@ function printSuitesAndReviewSequencing(report) {
     for (const item of report.reviewSequencing.guidance) {
       console.log(`- ${item}`);
     }
+    if (report.reviewSequencing.t3BoundaryDiscovery && report.reviewSequencing.t3BoundaryDiscovery.status === "unavailable") {
+      console.log(
+        `- Submodule boundary-matrix discovery unavailable (${report.reviewSequencing.t3BoundaryDiscovery.reason}); inspect inner t3code diff manually before blind review.`,
+      );
+    }
     if (Array.isArray(report.reviewSequencing.boundaryMatrices) && report.reviewSequencing.boundaryMatrices.length > 0) {
       const maxRounds = report.reviewSequencing.maxAutonomousReviewRounds || 2;
       console.log(
@@ -3196,7 +3462,10 @@ function main() {
         repoRoot: opts.root,
         baseRef: opts.base,
       });
-      const reviewSequencing = computeReviewSequencingHint(changed.files);
+      const reviewSequencing = computeReviewSequencingHint(changed.files, {
+        repoRoot: opts.root,
+        baseRef: opts.base,
+      });
       const migrationCheck = opts.base ? checkGitMigrationImmutability(opts.root, opts.base) : null;
       exitCode = migrationCheck && migrationCheck.status === "FAIL" ? EXIT_FAIL : migrationCheck && migrationCheck.status === "BLOCKED" ? EXIT_BLOCKED : EXIT_PASS;
       const status = exitCode === EXIT_PASS ? "PASS" : exitCode === EXIT_BLOCKED ? "BLOCKED" : "FAIL";

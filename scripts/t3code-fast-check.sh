@@ -406,17 +406,19 @@ collect_git_z_into() {
 verify_git_repo_toplevel "$T3_DIR" "repository"
 
 VERIFIED_BASE=""
+VERIFIED_BASE_SHA=""
 VERIFIED_MERGE_BASE=""
 LATEST_MERGE=""
 CLOSEOUT_T3_CMD=""
 has_head=0
 
 resolve_closeout_t3_cmd() {
-  local mb_check=""
+  local base_sha="" mb_check=""
   if [ -z "$VERIFIED_BASE" ] && [ -n "$BASE_REF" ]; then
-    if git -C "$T3_DIR" rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null 2>&1 &&
-      mb_check=$(git -C "$T3_DIR" merge-base "$BASE_REF" HEAD 2>/dev/null) && [ -n "$mb_check" ]; then
+    if base_sha=$(git -C "$T3_DIR" rev-parse --verify --quiet "${BASE_REF}^{commit}" 2>/dev/null) && [ -n "$base_sha" ] &&
+      mb_check=$(git -C "$T3_DIR" merge-base "$base_sha" HEAD 2>/dev/null) && [ -n "$mb_check" ]; then
       VERIFIED_BASE="$BASE_REF"
+      VERIFIED_BASE_SHA="$base_sha"
       VERIFIED_MERGE_BASE="$mb_check"
     fi
   fi
@@ -427,10 +429,40 @@ resolve_closeout_t3_cmd() {
   fi
 }
 
+anchor_crosses_parents() {
+  local anchor=$1 cand=$2 parents_out="" parent="" p_rc=0 IFS=' '
+  if ! parents_out=$(git -C "$T3_DIR" rev-list --parents -n 1 "$cand" 2>/dev/null); then
+    echo "t3code-fast-check: failed to inspect parents of '$cand' in '$T3_DIR'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  parents_out=$(printf '%s' "$parents_out" | tr '\r\n\t' '   ')
+  set -- $parents_out
+  shift
+  for parent in "$@"; do
+    if [ "$parent" = "$anchor" ]; then
+      return 0
+    fi
+    if git -C "$T3_DIR" merge-base --is-ancestor "$anchor" "$parent" >/dev/null 2>&1; then
+      p_rc=0
+    else
+      p_rc=$?
+    fi
+    if [ "$p_rc" -gt 1 ]; then
+      echo "t3code-fast-check: failed to verify parent ancestry between '$anchor' and '$parent' in '$T3_DIR'" >&2
+      exit "$EXIT_BLOCKED"
+    fi
+    if [ "$p_rc" -ne 0 ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 merge_incorporates_base() {
-  local cand=$1 anc_rc=0 parents_out="" parent="" p_rc=0
-  if git -C "$T3_DIR" merge-base --is-ancestor "$VERIFIED_BASE" "$cand" >/dev/null 2>&1; then
-    return 0
+  local cand=$1 anc_rc=0
+  [ -n "$VERIFIED_BASE_SHA" ] || return 1
+  if git -C "$T3_DIR" merge-base --is-ancestor "$VERIFIED_BASE_SHA" "$cand" >/dev/null 2>&1; then
+    anc_rc=0
   else
     anc_rc=$?
   fi
@@ -438,7 +470,13 @@ merge_incorporates_base() {
     echo "t3code-fast-check: failed to verify merge ancestry between '$VERIFIED_BASE' and '$cand' in '$T3_DIR'" >&2
     exit "$EXIT_BLOCKED"
   fi
-  if [ -z "$VERIFIED_MERGE_BASE" ] || [ "$VERIFIED_MERGE_BASE" = "$VERIFIED_BASE" ]; then
+  if [ "$anc_rc" -eq 0 ]; then
+    if anchor_crosses_parents "$VERIFIED_BASE_SHA" "$cand"; then
+      return 0
+    fi
+    return 1
+  fi
+  if [ -z "$VERIFIED_MERGE_BASE" ] || [ "$VERIFIED_MERGE_BASE" = "$VERIFIED_BASE_SHA" ]; then
     return 1
   fi
   if git -C "$T3_DIR" merge-base --is-ancestor "$VERIFIED_MERGE_BASE" "$cand" >/dev/null 2>&1; then
@@ -453,51 +491,33 @@ merge_incorporates_base() {
   if [ "$anc_rc" -ne 0 ]; then
     return 1
   fi
-  if ! parents_out=$(git -C "$T3_DIR" rev-list --parents -n 1 "$cand" 2>/dev/null); then
-    echo "t3code-fast-check: failed to inspect parents of '$cand' in '$T3_DIR'" >&2
-    exit "$EXIT_BLOCKED"
-  fi
-  set -- $parents_out
-  shift
-  for parent in "$@"; do
-    if [ "$parent" = "$VERIFIED_MERGE_BASE" ]; then
-      return 0
-    fi
-    if git -C "$T3_DIR" merge-base --is-ancestor "$VERIFIED_MERGE_BASE" "$parent" >/dev/null 2>&1; then
-      p_rc=0
-    else
-      p_rc=$?
-    fi
-    if [ "$p_rc" -gt 1 ]; then
-      echo "t3code-fast-check: failed to verify parent ancestry between '$VERIFIED_MERGE_BASE' and '$parent' in '$T3_DIR'" >&2
-      exit "$EXIT_BLOCKED"
-    fi
-    if [ "$p_rc" -ne 0 ]; then
-      return 0
-    fi
-  done
-  return 1
+  anchor_crosses_parents "$VERIFIED_MERGE_BASE" "$cand"
 }
 
 resolve_latest_branch_merge() {
-  local merge_cand="" wt_item
+  local merges_file="$RUN_TMPDIR/merges.out" merge_cand="" wt_item
   LATEST_MERGE=""
   POST_MERGE_RAW=()
-  if [ -z "$VERIFIED_BASE" ] || [ "$has_head" -ne 1 ]; then
+  if [ -z "$VERIFIED_BASE" ] || [ -z "$VERIFIED_BASE_SHA" ] || [ "$has_head" -ne 1 ]; then
     return 0
   fi
-  if ! merge_cand=$(git -C "$T3_DIR" rev-list --first-parent --merges -n 1 "${VERIFIED_BASE}..HEAD" 2>/dev/null); then
+  if ! git -C "$T3_DIR" rev-list --first-parent --merges "${VERIFIED_BASE_SHA}..HEAD" >"$merges_file" 2>/dev/null; then
+    rm -f "$merges_file"
     echo "t3code-fast-check: failed to inspect merge history '${VERIFIED_BASE}..HEAD' in '$T3_DIR'" >&2
     exit "$EXIT_BLOCKED"
   fi
-  merge_cand=$(printf '%s' "$merge_cand" | tr -d '\r\n[:space:]')
-  if [ -z "$merge_cand" ]; then
+  while IFS= read -r merge_cand; do
+    merge_cand=$(printf '%s' "$merge_cand" | tr -d '\r\n[:space:]')
+    [ -n "$merge_cand" ] || continue
+    if merge_incorporates_base "$merge_cand"; then
+      LATEST_MERGE="$merge_cand"
+      break
+    fi
+  done <"$merges_file"
+  rm -f "$merges_file"
+  if [ -z "$LATEST_MERGE" ]; then
     return 0
   fi
-  if ! merge_incorporates_base "$merge_cand"; then
-    return 0
-  fi
-  LATEST_MERGE="$merge_cand"
   collect_git_z_into post_merge diff -z --no-renames --name-only --diff-filter=ACMRTD "${LATEST_MERGE}...HEAD" --
   for wt_item in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
     add_post_merge_unique "$wt_item"
@@ -551,7 +571,7 @@ else
   fi
 
   if [ -n "$effective_base" ]; then
-    if ! git -C "$T3_DIR" rev-parse --verify --quiet "${effective_base}^{commit}" >/dev/null 2>&1; then
+    if ! verified_base_sha=$(git -C "$T3_DIR" rev-parse --verify --quiet "${effective_base}^{commit}" 2>/dev/null) || [ -z "$verified_base_sha" ]; then
       echo "t3code-fast-check: base commit '$effective_base' is unavailable in '$T3_DIR'" >&2
       exit "$EXIT_BLOCKED"
     fi
@@ -559,11 +579,12 @@ else
       echo "t3code-fast-check: cannot compare base '$effective_base' against unborn HEAD in '$T3_DIR'" >&2
       exit "$EXIT_BLOCKED"
     fi
-    if ! merge_base_sha=$(git -C "$T3_DIR" merge-base "$effective_base" HEAD 2>/dev/null) || [ -z "$merge_base_sha" ]; then
+    if ! merge_base_sha=$(git -C "$T3_DIR" merge-base "$verified_base_sha" HEAD 2>/dev/null) || [ -z "$merge_base_sha" ]; then
       echo "t3code-fast-check: cannot resolve merge-base between '$effective_base' and HEAD in '$T3_DIR' (shallow clone or unrelated history)" >&2
       exit "$EXIT_BLOCKED"
     fi
     VERIFIED_BASE="$effective_base"
+    VERIFIED_BASE_SHA="$verified_base_sha"
     VERIFIED_MERGE_BASE="$merge_base_sha"
   fi
 
@@ -940,12 +961,12 @@ fi
 
 I18N_CHECK_ACTIVE=0
 if [ "$RUN_I18N_CHECK" -eq 1 ] && [ "$NEEDS_I18N_CHECK" -eq 1 ]; then
-  if [ -e "$T3_DIR/scripts/i18n-check.ts" ] || [ -L "$T3_DIR/scripts/i18n-check.ts" ]; then
-    verify_physical_containment_in_t3 "scripts/i18n-check.ts"
-    if [ -f "$T3_DIR/scripts/i18n-check.ts" ]; then
-      I18N_CHECK_ACTIVE=1
-    fi
+  verify_physical_containment_in_t3 "scripts/i18n-check.ts"
+  if [ ! -f "$T3_DIR/scripts/i18n-check.ts" ]; then
+    echo "t3code-fast-check: required i18n checker '$T3_DIR/scripts/i18n-check.ts' is missing or not a regular file (pass --no-i18n-check to opt out)" >&2
+    exit "$EXIT_BLOCKED"
   fi
+  I18N_CHECK_ACTIVE=1
 fi
 
 if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ] && [ "${#COMPILER_SUITES[@]}" -eq 0 ] && [ "$I18N_CHECK_ACTIVE" -eq 0 ]; then
