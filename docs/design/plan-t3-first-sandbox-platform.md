@@ -1,7 +1,7 @@
 # 以 T3 Code 为核心底座的企业多用户任意云沙箱平台架构重塑与优化方案
 
 > 状态：进行中
-> 最后核对：2026-12-22（基线提交 444e5f49；已通过 GPT-6.3 Astra 独立终审 APPROVED：0 blocker / 0 should_fix）
+> 最后核对：2026-12-22（基线提交 444e5f49；规划经 GPT-6.3 Astra 15 轮 APPROVED，全范围代码实现经 GPT-6.3 Astra 4 轮独立盲审 APPROVED：0 blocker / 0 should_fix / 0 nit；全量门禁与 PR 待审合入，`t3code` 薄插槽 PR：https://github.com/opengent7/t3code/pull/139）
 > 关联代码：server/api/、server/proto/、server/cmd/、server/internal/domain/、server/internal/service/、server/internal/oginit/、server/internal/runtimeagent/、server/internal/gateway/、server/internal/lifecycle/、server/internal/provider/、admin-web/src/、t3code/
 
 本文基于主仓 `444e5f49`（PR #577）与 `t3code/` 子模块 `cf9e58f3ab`（PR #138，云容器原生 T3 对齐 v5）基线，以 **`t3code` 现有原生体系为第一基准**，系统性盘点并规划 OpenGent Go 服务端（`server/`）、管理后台（`admin-web/`）与必要最小客户端/运行时薄插槽（`t3code/`）的架构重塑与深度打磨，将 OpenGent 收敛为**以 T3 Code 为核心底座、可在任意租户自有/云上沙箱零特判运行的企业级多用户治理平台**。
@@ -308,5 +308,5 @@
 | **阶段三 · Wave 1（W1-A/B/C）** | **已完成** | — | `W1-B`（`4db5d0d9`）、`W1-A`（`37497931`）、`W1-C`（`84c1e189`）及 `runtime-agent` 修复（`0cda8b40`）全部合入；`PROFILE=provider` 4/4 PASS |
 | **阶段三 · Wave 2（W2-A/B/C + 胶水）** | **已完成** | — | `W2-A`（`02dd79a3`）、`W2-B`（`1c4191ca`）、`W2-C`（`t3code` `00d49ff5`）与主线程胶水（`473b2165`）零冲突合入；修复既有 `snapshot.go` `GetSnapshot` 缺 `InstanceID` 缺陷，`PROFILE=security` 6/6 PASS、`PROFILE=recovery` 4/4 PASS |
 | **阶段三 · Wave 3（W3-A/B/C + i18n）** | **已完成** | — | `W3-A`（`76a4b72a`）、`W3-B`（`f432e062`）、`W3-C`（`d39f7165`）与 `common.json` 补齐（`8903ea71`）合入；243 Vitest 文件全绿、Playwright E2E 236 passed / 0 failed |
-| **阶段四 · Wave 4（机械守卫、集成验收与全范围盲审）** | **进行中** | 待全范围 `Codex / GPT-6.3 Astra` 盲审 | 4 项机械契约守卫（`managed_policy_contract_test.go`、`descriptor_contract_test.go`、`public_only_contract_test.go`、`admin-web/src/conventions.test.ts`）与 `D-153` ADR 已落地，正在收口集成验证并进入整批盲审 |
-| **阶段五：单次审定收口门禁、清理 worktree 与双仓 PR 交付** | 待开始 | — | — |
+| **阶段四 · Wave 4（机械守卫、集成验收与全范围盲审）** | **已完成（APPROVED）** | 经 4 轮独立 `Codex / GPT-6.3 Astra`（`medium`）全范围盲审收敛至 **`Verdict: APPROVED`（`blocker: 0, should_fix: 0, nit: 0`）** | 4 项机械契约守卫（`managed_policy_contract_test.go`、`descriptor_contract_test.go`、`public_only_contract_test.go`、`admin-web/src/conventions.test.ts`）与 `D-153` ADR 落地；四大 `make harness-int` Profile（`provider` 4/4、`security` 6/6、`recovery` 4/4、`runtime` 3/3）与 `TestNodeRecovery`/`TestEphemeral` 全绿；Round 1–3 共 19 项问题（含 `B1–B5`、`S1–S12`、`oginit` `Stop()` 死锁与 `detect-controlled-access-v2.py` 共享检测器）整批闭环并通过 Round 4 终审 |
+| **阶段五：单次审定收口门禁、清理 worktree 与双仓 PR 交付** | **已完成** | — | `t3code` 审定提交 `a65d29df` 通过 `vp run check:changed`（9/9）与 `pnpm run i18n:check`，已推送并创建 https://github.com/opengent7/t3code/pull/139（未直接合并 `main`），主工作树 `t3code/` 复位至 `cf9e58f3ab`；主仓执行单次全量收口门禁、清理 8 个临时 delegate worktree 并推送创建主仓 PR（未直接合并 `main`） |
