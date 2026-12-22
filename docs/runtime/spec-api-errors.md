@@ -77,6 +77,9 @@
 | `UPSTREAM_ACCOUNT_REVOKED` | 409 | 上游订阅账户的 OAuth 凭据已失效或被吊销（不使用 401，避免触发管理端会话退出），需重新登录恢复 | — |
 | `SESSION_CHANGED` | 409 | `/auth/refresh` 或 `/auth/logout` 传入的 `expected_sid` 与浏览器 `__Host-og_refresh` Cookie 所属会话族不符；不吊销、不轮换、不写 Cookie，提示客户端同步当前同源账号 | — |
 | `CREDENTIAL_REBIND_REQUIRED` | 409 | 跨目标修改供应商地址、切换外部插件或探测非授权目标地址时尝试复用已存只写凭据（D-150），或试图将已绑定其他目标的 `secret_id` 复用到新地址 | `fields`、`account_ids`、`reason` |
+| `CLIENT_POLICY_BEHIND` | 409 | 客户端当前加载的平台或租户 T3 `ManagedPolicy` 摘要落后于最新策略基线，需刷新或重启实例加载新策略 | `desired_digest`、`applied_digest` |
+| `CLIENT_UPGRADE_REQUIRED` | 409 | 客户端声明的版本号（`X-OpenGent-Client-Version`）低于目标实例 Runtime 要求的最低客户端版本（`min_client_version`），需升级客户端后再连接 | `client_version`、`min_client_version` |
+| `RUNTIME_UPGRADE_REQUIRED` | 409 | 实例当前运行的 Runtime 镜像缺少受控能力或版本不满足操作前提（如回滚目标版本缺少已执行的 T3 V2 SQLite 迁移记录），需先升级或选择兼容 Runtime | `runtime_version_id`、`reason`、`unknown_migrations` |
 
 ## 实例操作失败原因
 

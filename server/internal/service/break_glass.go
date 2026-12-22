@@ -30,6 +30,7 @@ import (
 type BreakGlassRuntime interface {
 	IssueBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, scopes []string, label string) (runtimeagent.Pairing, error)
 	RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error
+	AbortBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, pairingID string) error
 }
 
 type BreakGlassService struct {

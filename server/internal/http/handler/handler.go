@@ -128,6 +128,7 @@ type API struct {
 	Members              MemberService
 	Catalog              *service.CatalogService
 	ProviderPolicies     *service.ProviderPolicyService
+	T3Policies           *service.T3PolicyService
 	RuntimeRollouts      *service.RuntimeRolloutService
 	RuntimeVerifications *service.RuntimeVerificationService
 	Notifications        *service.NotificationService

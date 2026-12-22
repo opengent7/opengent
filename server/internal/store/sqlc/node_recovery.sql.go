@@ -19,7 +19,7 @@ SET node_recovery_attempts = $1,
 WHERE tenant_id = $4
   AND id = $5
   AND node_id = $6
-  AND actual_state = 'stopped'
+  AND (actual_state = 'stopped' OR (actual_state = 'running' AND actual_detail = 'identity_missing'))
 `
 
 type AdvanceNodeRecoveryBackoffParams struct {
@@ -70,13 +70,13 @@ func (q *Queries) ListNodeInstanceTenants(ctx context.Context, nodeID pgtype.Tex
 }
 
 const listNodeRecoveryInstances = `-- name: ListNodeRecoveryInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id
 FROM agent_instances i
 WHERE i.tenant_id = $1
   AND i.node_id = $2
   AND i.state = 'running'
   AND i.desired_state = 'running'
-  AND i.actual_state = 'stopped'
+  AND (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
   AND i.node_recovery_not_before IS NOT NULL
   AND i.node_recovery_not_before <= $3
   AND EXISTS (
@@ -181,6 +181,18 @@ func (q *Queries) ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRec
 			&i.LastEnsureOpID,
 			&i.DataClass,
 			&i.ResolvedAgentVersions,
+			&i.DesiredManagedPolicyDigest,
+			&i.AppliedManagedPolicyDigest,
+			&i.PolicyRestartRequiredAt,
+			&i.PolicyPlatformRestartedAt,
+			&i.LastRuntimeRolloutID,
+			&i.RuntimeVersionMutationSeq,
+			&i.T3MigrationConfigSeq,
+			&i.T3MigrationObservedRunOpID,
+			&i.T3MigrationBootEpoch,
+			&i.T3MigrationMaxSeenBootID,
+			&i.T3RecordedMigrations,
+			&i.T3MigrationUnverifiedRuntimeID,
 		); err != nil {
 			return nil, err
 		}

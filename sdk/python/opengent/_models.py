@@ -740,6 +740,9 @@ class ErrorCode(_StrEnum):
     UPSTREAM_ACCOUNT_REVOKED = "UPSTREAM_ACCOUNT_REVOKED"
     SESSION_CHANGED = "SESSION_CHANGED"
     CREDENTIAL_REBIND_REQUIRED = "CREDENTIAL_REBIND_REQUIRED"
+    CLIENT_POLICY_BEHIND = "CLIENT_POLICY_BEHIND"
+    CLIENT_UPGRADE_REQUIRED = "CLIENT_UPGRADE_REQUIRED"
+    RUNTIME_UPGRADE_REQUIRED = "RUNTIME_UPGRADE_REQUIRED"
 
 
 class EvalAgentDriver(_StrEnum):
@@ -2700,6 +2703,11 @@ class RuntimeRegistrationSettingsPromotionRequiresItem(_StrEnum):
     GATE_B = "gate_b"
 
 
+class RuntimeRolloutRollbackStatus(_StrEnum):
+    ROLLING_BACK = "rolling_back"
+    ROLLED_BACK = "rolled_back"
+
+
 class RuntimeRolloutStatus(_StrEnum):
     ACTIVE = "active"
     PAUSED = "paused"
@@ -3129,6 +3137,33 @@ class SystemStatusItemKey(_StrEnum):
     POOL_TARGETS = "pool_targets"
 
 
+class T3PolicyClient(_StrEnum):
+    DESKTOP = "desktop"
+    LOCAL_BROWSER = "local-browser"
+    REMOTE = "remote"
+
+
+class T3PolicyToggle(_StrEnum):
+    INHERIT = "inherit"
+    ENABLED = "enabled"
+    DISABLED = "disabled"
+
+
+class T3RuntimeMode(_StrEnum):
+    APPROVAL_REQUIRED = "approval-required"
+    AUTO_ACCEPT_EDITS = "auto-accept-edits"
+    AUTO = "auto"
+    FULL_ACCESS = "full-access"
+
+
+class T3TenantRuntimeMode(_StrEnum):
+    INHERIT = "inherit"
+    APPROVAL_REQUIRED = "approval-required"
+    AUTO_ACCEPT_EDITS = "auto-accept-edits"
+    AUTO = "auto"
+    FULL_ACCESS = "full-access"
+
+
 class TargetAccessMode(_StrEnum):
     AGENT = "agent"
     API = "api"
@@ -3383,6 +3418,11 @@ class TenantStatus(_StrEnum):
     ACTIVE = "active"
     SUSPENDED = "suspended"
     DELETING = "deleting"
+
+
+class TenantT3PolicyPreviewScope(_StrEnum):
+    TEMPLATE = "template"
+    INSTANCE = "instance"
 
 
 class TenantUpdateDefaultLocale(_StrEnum):
@@ -4663,6 +4703,9 @@ class CreateRuntimeRequest(_ExtraModel[Any]):
     min_client_version: Unset | str = UNSET
     agent_constraints: Unset | CreateRuntimeRequestAgentConstraints = UNSET
     features: Unset | list[RuntimeFeature] = UNSET
+    settings_defaults_digest: Unset | str = UNSET
+    t3_v2_migrations: Unset | list[int] = UNSET
+    controlled_access_v2: Unset | bool = UNSET
 
 
 @define
@@ -5857,6 +5900,9 @@ class Instance(_ExtraModel[Any]):
     archive_expires_at: Unset | datetime.datetime = UNSET
     capability_restart_required_at: Unset | datetime.datetime = UNSET
     model_restart_required_at: Unset | datetime.datetime = UNSET
+    policy_restart_required_at: Unset | datetime.datetime = UNSET
+    desired_managed_policy_digest: Unset | str = UNSET
+    applied_managed_policy_digest: Unset | str = UNSET
     capability_sync_revision: Unset | int = UNSET
     mcp_gateway_unsupported_servers: Unset | list[str] = UNSET
 
@@ -8590,6 +8636,31 @@ class PlatformProviderPolicy(_ExtraModel[Any]):
 
 
 @define
+class PlatformT3Policy(_ExtraModel[Any]):
+    organization: str
+    support_url: str
+    max_runtime_mode_ceiling: T3RuntimeMode
+    allowed_clients: list[T3PolicyClient]
+    allow_webhook_tasks: bool
+    allow_preview_tunnel: bool
+    allow_worktree_layout_commands: bool
+    allow_linked_environments: bool
+    managed_settings: PlatformT3PolicyManagedSettings
+    allowed_setting_keys: list[str]
+
+
+@define
+class T3ManagedSettingRule(_ExtraModel[Any]):
+    locked: bool
+    value: Unset | Any | None = UNSET
+
+
+@define
+class PlatformT3PolicyManagedSettings(_ExtraModel[T3ManagedSettingRule]):
+    pass
+
+
+@define
 class PlatformTenantUsageSummary(_ExtraModel[Any]):
     id: str
     slug: str
@@ -8702,6 +8773,12 @@ class PoolGrantList(_ExtraModel[Any]):
 class PreviewDeleteInstancesRequest(_ExtraModel[Any]):
     instance_ids: list[str]
     force: Unset | bool = False
+
+
+@define
+class PreviewTenantT3PolicyRequest(_ExtraModel[Any]):
+    instance_id: Unset | str = UNSET
+    draft_policy: Unset | UpdateTenantT3PolicyRequest = UNSET
 
 
 @define
@@ -9176,6 +9253,11 @@ class RoleMapping(_ExtraModel[Any]):
 
 
 @define
+class RollbackRuntimeRolloutRequest(_ExtraModel[Any]):
+    reason: Unset | str = UNSET
+
+
+@define
 class RotateModelVirtualKeyRequest(_ExtraModel[Any]):
     ttl_days: Unset | int = UNSET
 
@@ -9202,10 +9284,14 @@ class RuntimeManifest(_ExtraModel[Any]):
     version: str
     t3_version: str
     features: list[RuntimeFeature]
+    runtime_agent_version: Unset | str = UNSET
     min_client_version: Unset | str = UNSET
     variant: Unset | str = UNSET
     cli_order: Unset | list[str] = UNSET
     clis: Unset | RuntimeManifestClis = UNSET
+    settings_defaults_digest: Unset | str = UNSET
+    t3_v2_migrations: Unset | list[int] = UNSET
+    controlled_access_v2: Unset | bool = UNSET
 
 
 @define
@@ -9233,6 +9319,10 @@ class RuntimeRollout(_ExtraModel[Any]):
     created_at: datetime.datetime
     updated_at: datetime.datetime
     progress: RuntimeRolloutProgress
+    rollback_status: Unset | RuntimeRolloutRollbackStatus = UNSET
+    rolled_back_at: Unset | datetime.datetime = UNSET
+    rolled_back_by: Unset | str = UNSET
+    rollback_summary: Unset | RuntimeRolloutRollbackSummary = UNSET
 
 
 @define
@@ -9249,6 +9339,18 @@ class RuntimeRolloutProgress(_ExtraModel[Any]):
     failed: int
     remaining_eligible: int
     waiting_image: Unset | int = UNSET
+
+
+@define
+class RuntimeRolloutRollbackSummary(_ExtraModel[Any]):
+    pending: int
+    rolling_back: int
+    rolled_back: int
+    failed: int
+    skipped_incompatible: int
+    skipped_overridden: int
+    skipped_not_applied: int
+    waiting_active_op: int
 
 
 @define
@@ -9325,6 +9427,9 @@ class RuntimeVersion(_ExtraModel[Any]):
     latest_verification: Unset | RuntimeVerificationSummary = UNSET
     installed_clis: Unset | RuntimeVersionInstalledClis = UNSET
     manifest_source: Unset | RuntimeVersionManifestSource = UNSET
+    settings_defaults_digest: Unset | str = UNSET
+    t3_v2_migrations: Unset | list[int] = UNSET
+    controlled_access_v2: Unset | bool = UNSET
 
 
 @define
@@ -9410,6 +9515,7 @@ class SSOTestResult(_ExtraModel[Any]):
 
 @define
 class SandboxCapabilities(_ExtraModel[Any]):
+    _wire_names: ClassVar[dict[str, str]] = {"exec_": "exec"}
     persistence: SandboxCapabilitiesPersistence
     hibernate: SandboxCapabilitiesHibernate
     egress: SandboxCapabilitiesEgress
@@ -9417,6 +9523,12 @@ class SandboxCapabilities(_ExtraModel[Any]):
     user_isolation: bool
     custom_image: bool
     max_run_seconds: int
+    ephemeral: Unset | bool = UNSET
+    fork: Unset | bool = UNSET
+    warm_pool: Unset | bool = UNSET
+    egress_profiles: Unset | bool = UNSET
+    exec_: Unset | bool = UNSET
+    port_preview: Unset | bool = UNSET
 
 
 @define
@@ -9449,6 +9561,7 @@ class SandboxDriver(_ExtraModel[Any]):
     capabilities: SandboxCapabilities
     limits: SandboxResourceLimits
     hosting: list[SandboxDriverHostingItem]
+    display_name: Unset | str = UNSET
 
 
 @define
@@ -10321,6 +10434,56 @@ class TenantStatusChange(_ExtraModel[Any]):
 
 
 @define
+class TenantT3Policy(_ExtraModel[Any]):
+    organization: str
+    support_url: str
+    max_runtime_mode: T3TenantRuntimeMode
+    allowed_clients: list[T3PolicyClient]
+    allow_webhook_tasks: T3PolicyToggle
+    allow_preview_tunnel: T3PolicyToggle
+    allow_worktree_layout_commands: T3PolicyToggle
+    allow_linked_environments: T3PolicyToggle
+    managed_settings: TenantT3PolicyManagedSettings
+    allowed_setting_keys: list[str]
+    effective_organization: str
+    effective_support_url: str
+    effective_max_runtime_mode: T3RuntimeMode
+    effective_clients: list[T3PolicyClient]
+    effective_webhook_tasks: bool
+    effective_preview_tunnel: bool
+    effective_worktree_layout_commands: bool
+    effective_linked_environments: bool
+    platform_max_runtime_mode_ceiling: T3RuntimeMode
+    platform_allowed_clients: list[T3PolicyClient]
+    platform_allow_webhook_tasks: bool
+    platform_allow_preview_tunnel: bool
+    platform_allow_worktree_layout_commands: bool
+    platform_allow_linked_environments: bool
+
+
+@define
+class TenantT3PolicyManagedSettings(_ExtraModel[T3ManagedSettingRule]):
+    pass
+
+
+@define
+class TenantT3PolicyPreview(_ExtraModel[Any]):
+    scope: TenantT3PolicyPreviewScope
+    policy_json: TenantT3PolicyPreviewPolicyJson
+    effective_digest: str
+    restart_required: bool
+    locked_settings: list[str]
+    instance_id: Unset | str = UNSET
+    desired_digest: Unset | str = UNSET
+    applied_digest: Unset | str = UNSET
+
+
+@define
+class TenantT3PolicyPreviewPolicyJson(_ExtraModel[Any]):
+    pass
+
+
+@define
 class TenantUpdate(_ExtraModel[Any]):
     name: Unset | str = UNSET
     default_locale: Unset | TenantUpdateDefaultLocale = UNSET
@@ -10589,6 +10752,24 @@ class UpdatePlatformProviderPolicyRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdatePlatformT3PolicyRequest(_ExtraModel[Any]):
+    organization: Unset | str = UNSET
+    support_url: Unset | str = UNSET
+    max_runtime_mode_ceiling: Unset | T3RuntimeMode = UNSET
+    allowed_clients: Unset | list[T3PolicyClient] = UNSET
+    allow_webhook_tasks: Unset | bool = UNSET
+    allow_preview_tunnel: Unset | bool = UNSET
+    allow_worktree_layout_commands: Unset | bool = UNSET
+    allow_linked_environments: Unset | bool = UNSET
+    managed_settings: Unset | UpdatePlatformT3PolicyRequestManagedSettings = UNSET
+
+
+@define
+class UpdatePlatformT3PolicyRequestManagedSettings(_ExtraModel[T3ManagedSettingRule]):
+    pass
+
+
+@define
 class UpdateProjectLlmBudgetRequest(_ExtraModel[Any]):
     budget_usd_daily: Unset | float = UNSET
     budget_usd_monthly: Unset | float = UNSET
@@ -10724,6 +10905,24 @@ class UpdateTenantProviderRequest(_ExtraModel[Any]):
     enabled: Unset | bool = UNSET
     route_protocol_override: Unset | UpdateTenantProviderRequestRouteProtocolOverride = UNSET
     default_model: Unset | str = UNSET
+
+
+@define
+class UpdateTenantT3PolicyRequest(_ExtraModel[Any]):
+    organization: Unset | str = UNSET
+    support_url: Unset | str = UNSET
+    max_runtime_mode: Unset | T3TenantRuntimeMode = UNSET
+    allowed_clients: Unset | list[T3PolicyClient] = UNSET
+    allow_webhook_tasks: Unset | T3PolicyToggle = UNSET
+    allow_preview_tunnel: Unset | T3PolicyToggle = UNSET
+    allow_worktree_layout_commands: Unset | T3PolicyToggle = UNSET
+    allow_linked_environments: Unset | T3PolicyToggle = UNSET
+    managed_settings: Unset | UpdateTenantT3PolicyRequestManagedSettings = UNSET
+
+
+@define
+class UpdateTenantT3PolicyRequestManagedSettings(_ExtraModel[T3ManagedSettingRule]):
+    pass
 
 
 @define
@@ -11656,6 +11855,8 @@ __all__ = [
     "PlatformProjectList",
     "PlatformProjectStatus",
     "PlatformProviderPolicy",
+    "PlatformT3Policy",
+    "PlatformT3PolicyManagedSettings",
     "PlatformTenantUsageSummary",
     "PlatformTenantUsageSummaryStatus",
     "PlatformUser",
@@ -11672,6 +11873,7 @@ __all__ = [
     "PoolGrantList",
     "PreviewAgentVersionResolutionChannel",
     "PreviewDeleteInstancesRequest",
+    "PreviewTenantT3PolicyRequest",
     "ProbeSkillCandidate",
     "ProbeSkillSourceMeta",
     "ProbeSkillSourceMetaType",
@@ -11750,6 +11952,7 @@ __all__ = [
     "RevokeModelGatewayProviderPluginEvalResponse",
     "RoleMapping",
     "RoleMappingRole",
+    "RollbackRuntimeRolloutRequest",
     "RotateModelVirtualKeyRequest",
     "RuntimeCliOverride",
     "RuntimeCliOverrideStatus",
@@ -11763,6 +11966,8 @@ __all__ = [
     "RuntimeRollout",
     "RuntimeRolloutList",
     "RuntimeRolloutProgress",
+    "RuntimeRolloutRollbackStatus",
+    "RuntimeRolloutRollbackSummary",
     "RuntimeRolloutStatus",
     "RuntimeRolloutStrategy",
     "RuntimeVerification",
@@ -11912,6 +12117,11 @@ __all__ = [
     "SystemStatus",
     "SystemStatusItem",
     "SystemStatusItemKey",
+    "T3ManagedSettingRule",
+    "T3PolicyClient",
+    "T3PolicyToggle",
+    "T3RuntimeMode",
+    "T3TenantRuntimeMode",
     "Target",
     "TargetAccessMode",
     "TargetLabels",
@@ -11978,6 +12188,11 @@ __all__ = [
     "TenantSecurityPolicySkillScanHighAction",
     "TenantStatus",
     "TenantStatusChange",
+    "TenantT3Policy",
+    "TenantT3PolicyManagedSettings",
+    "TenantT3PolicyPreview",
+    "TenantT3PolicyPreviewPolicyJson",
+    "TenantT3PolicyPreviewScope",
     "TenantUpdate",
     "TenantUpdateDefaultLocale",
     "TestModelGatewayPiiRequest",
@@ -12033,6 +12248,8 @@ __all__ = [
     "UpdateModelRouteGroupRequestStatus",
     "UpdateModelVirtualKeyRequest",
     "UpdatePlatformProviderPolicyRequest",
+    "UpdatePlatformT3PolicyRequest",
+    "UpdatePlatformT3PolicyRequestManagedSettings",
     "UpdateProjectLlmBudgetRequest",
     "UpdateProjectMemberRequest",
     "UpdateProjectMemberRequestRole",
@@ -12068,6 +12285,8 @@ __all__ = [
     "UpdateTenantOtlpExporterRequestHeaders",
     "UpdateTenantProviderRequest",
     "UpdateTenantProviderRequestRouteProtocolOverride",
+    "UpdateTenantT3PolicyRequest",
+    "UpdateTenantT3PolicyRequestManagedSettings",
     "UpgradeInstanceAgentVersionsRequest",
     "UpgradeInstanceRequest",
     "UpgradeInstanceResponse",

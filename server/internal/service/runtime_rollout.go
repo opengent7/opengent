@@ -222,6 +222,46 @@ func (s *RuntimeRolloutService) Get(ctx context.Context, id string) (RuntimeRoll
 	return out, err
 }
 
+func (s *RuntimeRolloutService) Rollback(ctx context.Context, id, reason string) (RuntimeRolloutView, error) {
+	var out RuntimeRolloutView
+	err := s.platform(ctx, func(q *sqlc.Queries, userID string) error {
+		r, err := q.LockRuntimeRollout(ctx, id)
+		if err != nil {
+			return notFoundOr(err, "runtime rollout")
+		}
+		pauseReason := "rollback"
+		if reason != "" {
+			pauseReason = "rollback: " + reason
+		}
+		updated, ok, err := markRolloutRollbackStarted(ctx, q, r, userID, pauseReason)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errs.New(errs.CodeInvalidState, "runtime rollout cannot be rolled back in its current state")
+		}
+		if err := s.audit.Record(ctx, q, audit.Entry{
+			Action: "rollbackRuntimeRollout", ResourceType: "runtime_rollout", ResourceID: updated.ID,
+			Params: map[string]any{"runtime_version_id": updated.RuntimeVersionID, "reason": reason},
+		}); err != nil {
+			return err
+		}
+		out, err = s.view(ctx, q, updated)
+		return err
+	})
+	return out, err
+}
+
+func markRolloutRollbackStarted(ctx context.Context, q *sqlc.Queries, r sqlc.RuntimeRollout, userID, pauseReason string) (sqlc.RuntimeRollout, bool, error) {
+	updated, err := q.StartRuntimeRolloutRollback(ctx, sqlc.StartRuntimeRolloutRollbackParams{
+		ID: r.ID, PauseReason: pauseReason, RolledBackBy: text(userID), RollbackSummary: []byte("{}"),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, false, nil
+	}
+	return updated, err == nil, err
+}
+
 func (s *RuntimeRolloutService) List(ctx context.Context, pageSize int, token string) (RuntimeRolloutPage, error) {
 	out := RuntimeRolloutPage{Items: []RuntimeRolloutView{}}
 	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {

@@ -84,6 +84,7 @@ var transientProbeOperations = map[string]bool{
 	"CheckK8sCredential":                   true,
 	"VerifyTargetK8sCredential":            true,
 	"PreviewDeleteInstances":               true,
+	"PreviewTenantT3Policy":                true,
 	"StartModelGatewayDeviceSignin":        true,
 	"RefreshModelGatewayAccountUsage":      true,
 	"CheckModelGatewayProviderManagement":  true,

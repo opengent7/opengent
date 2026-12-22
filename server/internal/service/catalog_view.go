@@ -197,6 +197,17 @@ func newRuntimeVerificationView(v sqlc.RuntimeVerification) (RuntimeVerification
 	}, nil
 }
 
+type RuntimeRolloutRollbackSummary struct {
+	Pending             int64 `json:"pending"`
+	RollingBack         int64 `json:"rolling_back"`
+	RolledBack          int64 `json:"rolled_back"`
+	Failed              int64 `json:"failed"`
+	SkippedIncompatible int64 `json:"skipped_incompatible"`
+	SkippedOverridden   int64 `json:"skipped_overridden"`
+	SkippedNotApplied   int64 `json:"skipped_not_applied"`
+	WaitingActiveOp     int64 `json:"waiting_active_op"`
+}
+
 type RuntimeRolloutView struct {
 	ID                      string
 	RuntimeVersionID        string
@@ -205,6 +216,10 @@ type RuntimeRolloutView struct {
 	FailureThresholdPercent int
 	Status                  string
 	PauseReason             string
+	RollbackStatus          string
+	RolledBackAt            *time.Time
+	RolledBackBy            string
+	RollbackSummary         *RuntimeRolloutRollbackSummary
 	CreatedBy               string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
@@ -221,14 +236,23 @@ type RuntimeRolloutProgress struct {
 }
 
 func newRuntimeRolloutView(r sqlc.RuntimeRollout, p sqlc.GetRuntimeRolloutProgressRow, remaining int64) RuntimeRolloutView {
-	return RuntimeRolloutView{
+	v := RuntimeRolloutView{
 		ID: r.ID, RuntimeVersionID: r.RuntimeVersionID, Strategy: r.Strategy,
 		CanaryPercent: int(r.CanaryPercent), FailureThresholdPercent: int(r.FailureThresholdPercent),
-		Status: r.Status, PauseReason: r.PauseReason, CreatedBy: r.CreatedBy,
+		Status: r.Status, PauseReason: r.PauseReason,
+		RollbackStatus: r.RollbackStatus, RolledBackAt: utcTimePtr(r.RolledBackAt), RolledBackBy: r.RolledBackBy.String,
+		CreatedBy: r.CreatedBy,
 		CreatedAt: r.CreatedAt.Time.UTC(), UpdatedAt: r.UpdatedAt.Time.UTC(),
 		Progress: RuntimeRolloutProgress{
 			Pending: p.Pending, WaitingImage: p.WaitingImage, Upgrading: p.Upgrading, Applied: p.Applied, Failed: p.Failed,
 		},
 		RemainingEligible: remaining,
 	}
+	if r.RollbackStatus != "" && len(r.RollbackSummary) > 0 {
+		var summary RuntimeRolloutRollbackSummary
+		if err := json.Unmarshal(r.RollbackSummary, &summary); err == nil {
+			v.RollbackSummary = &summary
+		}
+	}
+	return v
 }

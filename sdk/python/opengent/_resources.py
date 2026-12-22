@@ -317,12 +317,14 @@ from ._models import (
     PlatformOverview,
     PlatformProjectList,
     PlatformProviderPolicy,
+    PlatformT3Policy,
     PlatformUserList,
     PluginEvalApproval,
     PoolGrant,
     PoolGrantList,
     PreviewAgentVersionResolutionChannel,
     PreviewDeleteInstancesRequest,
+    PreviewTenantT3PolicyRequest,
     ProbeSkillSourceRequest,
     ProbeSkillSourceResponse,
     ProbeSkillSourceScope,
@@ -363,6 +365,7 @@ from ._models import (
     RestoreInstanceRequest,
     RevokeModelGatewayProviderPluginEvalRequest,
     RevokeModelGatewayProviderPluginEvalResponse,
+    RollbackRuntimeRolloutRequest,
     RotateModelVirtualKeyRequest,
     RuntimeCliOverride,
     RuntimeRegistrationSettings,
@@ -438,6 +441,8 @@ from ._models import (
     TenantQuota,
     TenantSecurityPolicy,
     TenantStatusChange,
+    TenantT3Policy,
+    TenantT3PolicyPreview,
     TenantUpdate,
     TestModelGatewayPiiRequest,
     TestModelGatewayPiiResponse,
@@ -463,6 +468,7 @@ from ._models import (
     UpdateModelRouteGroupRequest,
     UpdateModelVirtualKeyRequest,
     UpdatePlatformProviderPolicyRequest,
+    UpdatePlatformT3PolicyRequest,
     UpdateProjectLlmBudgetRequest,
     UpdateProjectMemberRequest,
     UpdateRuntimeRegistrationSettingsRequest,
@@ -476,6 +482,7 @@ from ._models import (
     UpdateTenantDomainBody,
     UpdateTenantOtlpExporterRequest,
     UpdateTenantProviderRequest,
+    UpdateTenantT3PolicyRequest,
     UpgradeInstanceAgentVersionsRequest,
     UpgradeInstanceRequest,
     UpgradeInstanceResponse,
@@ -817,6 +824,10 @@ class AgentsResource:
         """getTenantAgentPackagePolicy (GET /agent-package-policy)."""
         return self._c._call("GET", "/agent-package-policy", TenantAgentPackagePolicy)
 
+    def get_tenant_t3_policy(self) -> TenantT3Policy:
+        """getTenantT3Policy (GET /t3-policy)."""
+        return self._c._call("GET", "/t3-policy", TenantT3Policy)
+
     def list(self) -> ListAgentsResponse200:
         """listAgents (GET /agents)."""
         return self._c._call("GET", "/agents", ListAgentsResponse200)
@@ -828,6 +839,14 @@ class AgentsResource:
     def list_versions(self, agent: str) -> ListAgentVersionsResponse200:
         """listAgentVersions (GET /agents/{agent}/versions)."""
         return self._c._call("GET", f"/agents/{_q(agent)}/versions", ListAgentVersionsResponse200)
+
+    def preview_tenant_t3_policy(
+        self, *, body: PreviewTenantT3PolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantT3PolicyPreview:
+        """previewTenantT3Policy (POST /t3-policy:preview)."""
+        return self._c._call(
+            "POST", "/t3-policy:preview", TenantT3PolicyPreview, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
 
     def preview_version_resolution(
         self, agent: str, *, range_: Unset | str = UNSET, channel: Unset | PreviewAgentVersionResolutionChannel = UNSET
@@ -885,6 +904,14 @@ class AgentsResource:
             TenantAgentPackagePolicy,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    def update_tenant_t3_policy(
+        self, *, body: UpdateTenantT3PolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantT3Policy:
+        """updateTenantT3Policy (PATCH /t3-policy)."""
+        return self._c._call(
+            "PATCH", "/t3-policy", TenantT3Policy, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
     def upgrade_tenant_instances(
@@ -3712,6 +3739,10 @@ class PlatformResource:
         """getSystemSettings (GET /settings)."""
         return self._c._call("GET", "/settings", SystemSettings)
 
+    def get_t3_policy(self) -> PlatformT3Policy:
+        """getPlatformT3Policy (GET /platform/t3-policy)."""
+        return self._c._call("GET", "/platform/t3-policy", PlatformT3Policy)
+
     def list_image_builds(
         self,
         *,
@@ -3946,6 +3977,14 @@ class PlatformResource:
         """updateSystemSettings (PUT /settings)."""
         return self._c._call(
             "PUT", "/settings", SystemSettings, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    def update_t3_policy(
+        self, *, body: UpdatePlatformT3PolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> PlatformT3Policy:
+        """updatePlatformT3Policy (PUT /platform/t3-policy)."""
+        return self._c._call(
+            "PUT", "/platform/t3-policy", PlatformT3Policy, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
 
@@ -4356,6 +4395,18 @@ class RuntimesResource:
             f"/runtime-rollouts/{_q(rollout)}:resume",
             RuntimeRollout,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    def rollback_rollout(
+        self, rollout: str, *, body: Unset | RollbackRuntimeRolloutRequest = UNSET, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeRollout:
+        """rollbackRuntimeRollout (POST /runtime-rollouts/{rollout}:rollback)."""
+        return self._c._call(
+            "POST",
+            f"/runtime-rollouts/{_q(rollout)}:rollback",
+            RuntimeRollout,
+            headers={"Idempotency-Key": idempotency_key},
+            body=RollbackRuntimeRolloutRequest() if isinstance(body, Unset) else body,
         )
 
     def set_default(
@@ -5426,6 +5477,10 @@ class AsyncAgentsResource:
         """getTenantAgentPackagePolicy (GET /agent-package-policy)."""
         return await self._c._call("GET", "/agent-package-policy", TenantAgentPackagePolicy)
 
+    async def get_tenant_t3_policy(self) -> TenantT3Policy:
+        """getTenantT3Policy (GET /t3-policy)."""
+        return await self._c._call("GET", "/t3-policy", TenantT3Policy)
+
     async def list(self) -> ListAgentsResponse200:
         """listAgents (GET /agents)."""
         return await self._c._call("GET", "/agents", ListAgentsResponse200)
@@ -5437,6 +5492,14 @@ class AsyncAgentsResource:
     async def list_versions(self, agent: str) -> ListAgentVersionsResponse200:
         """listAgentVersions (GET /agents/{agent}/versions)."""
         return await self._c._call("GET", f"/agents/{_q(agent)}/versions", ListAgentVersionsResponse200)
+
+    async def preview_tenant_t3_policy(
+        self, *, body: PreviewTenantT3PolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantT3PolicyPreview:
+        """previewTenantT3Policy (POST /t3-policy:preview)."""
+        return await self._c._call(
+            "POST", "/t3-policy:preview", TenantT3PolicyPreview, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
 
     async def preview_version_resolution(
         self, agent: str, *, range_: Unset | str = UNSET, channel: Unset | PreviewAgentVersionResolutionChannel = UNSET
@@ -5498,6 +5561,14 @@ class AsyncAgentsResource:
             TenantAgentPackagePolicy,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
+        )
+
+    async def update_tenant_t3_policy(
+        self, *, body: UpdateTenantT3PolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> TenantT3Policy:
+        """updateTenantT3Policy (PATCH /t3-policy)."""
+        return await self._c._call(
+            "PATCH", "/t3-policy", TenantT3Policy, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
     async def upgrade_tenant_instances(
@@ -8379,6 +8450,10 @@ class AsyncPlatformResource:
         """getSystemSettings (GET /settings)."""
         return await self._c._call("GET", "/settings", SystemSettings)
 
+    async def get_t3_policy(self) -> PlatformT3Policy:
+        """getPlatformT3Policy (GET /platform/t3-policy)."""
+        return await self._c._call("GET", "/platform/t3-policy", PlatformT3Policy)
+
     async def list_image_builds(
         self,
         *,
@@ -8617,6 +8692,14 @@ class AsyncPlatformResource:
         """updateSystemSettings (PUT /settings)."""
         return await self._c._call(
             "PUT", "/settings", SystemSettings, headers={"Idempotency-Key": idempotency_key}, body=body
+        )
+
+    async def update_t3_policy(
+        self, *, body: UpdatePlatformT3PolicyRequest, idempotency_key: Unset | str = UNSET
+    ) -> PlatformT3Policy:
+        """updatePlatformT3Policy (PUT /platform/t3-policy)."""
+        return await self._c._call(
+            "PUT", "/platform/t3-policy", PlatformT3Policy, headers={"Idempotency-Key": idempotency_key}, body=body
         )
 
 
@@ -9037,6 +9120,18 @@ class AsyncRuntimesResource:
             f"/runtime-rollouts/{_q(rollout)}:resume",
             RuntimeRollout,
             headers={"Idempotency-Key": idempotency_key},
+        )
+
+    async def rollback_rollout(
+        self, rollout: str, *, body: Unset | RollbackRuntimeRolloutRequest = UNSET, idempotency_key: Unset | str = UNSET
+    ) -> RuntimeRollout:
+        """rollbackRuntimeRollout (POST /runtime-rollouts/{rollout}:rollback)."""
+        return await self._c._call(
+            "POST",
+            f"/runtime-rollouts/{_q(rollout)}:rollback",
+            RuntimeRollout,
+            headers={"Idempotency-Key": idempotency_key},
+            body=RollbackRuntimeRolloutRequest() if isinstance(body, Unset) else body,
         )
 
     async def set_default(
@@ -9915,6 +10010,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "upgradeTenantAgentInstances": ("POST", "/tenant-agents/{agent}:upgrade-instances"),
     "getTenantAgentPackagePolicy": ("GET", "/agent-package-policy"),
     "updateTenantAgentPackagePolicy": ("PATCH", "/agent-package-policy"),
+    "getTenantT3Policy": ("GET", "/t3-policy"),
+    "updateTenantT3Policy": ("PATCH", "/t3-policy"),
+    "previewTenantT3Policy": ("POST", "/t3-policy:preview"),
     "listPoolGrants": ("GET", "/pool-grants"),
     "createPoolGrant": ("POST", "/pool-grants"),
     "deletePoolGrant": ("DELETE", "/pool-grants/{pool_grant}"),
@@ -9925,6 +10023,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "resumeRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:resume"),
     "cancelRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:cancel"),
     "promoteRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:promote"),
+    "rollbackRuntimeRollout": ("POST", "/runtime-rollouts/{rollout}:rollback"),
     "listRuntimes": ("GET", "/runtimes"),
     "createRuntime": ("POST", "/runtimes"),
     "registerRuntimeFromImage": ("POST", "/runtimes:register-from-image"),
@@ -10219,6 +10318,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateSystemSettings": ("PUT", "/settings"),
     "getPlatformProviderPolicy": ("GET", "/platform/provider-policy"),
     "updatePlatformProviderPolicy": ("PUT", "/platform/provider-policy"),
+    "getPlatformT3Policy": ("GET", "/platform/t3-policy"),
+    "updatePlatformT3Policy": ("PUT", "/platform/t3-policy"),
     "getRuntimeRegistrationSettings": ("GET", "/platform/runtime-registration-settings"),
     "updateRuntimeRegistrationSettings": ("PUT", "/platform/runtime-registration-settings"),
     "listRuntimeCliOverrides": ("GET", "/platform/cli-overrides"),

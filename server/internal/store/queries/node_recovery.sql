@@ -6,7 +6,7 @@ WHERE i.tenant_id = sqlc.arg('tenant_id')
   AND i.node_id = sqlc.arg('node_id')
   AND i.state = 'running'
   AND i.desired_state = 'running'
-  AND i.actual_state = 'stopped'
+  AND (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
   AND i.node_recovery_not_before IS NOT NULL
   AND i.node_recovery_not_before <= sqlc.arg('as_of')
   AND EXISTS (
@@ -32,7 +32,7 @@ SET node_recovery_attempts = sqlc.arg('attempts'),
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND id = sqlc.arg('id')
   AND node_id = sqlc.arg('node_id')
-  AND actual_state = 'stopped';
+  AND (actual_state = 'stopped' OR (actual_state = 'running' AND actual_detail = 'identity_missing'));
 
 -- name: ListNodeInstanceTenants :many
 -- scope: identity 节点上报实例状态时按节点 ID 定位承载的租户集合。

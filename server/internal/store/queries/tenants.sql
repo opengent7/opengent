@@ -103,3 +103,12 @@ SELECT agent_package_policy FROM tenants WHERE id = $1 FOR UPDATE;
 
 -- name: SetTenantAgentPackagePolicy :exec
 UPDATE tenants SET agent_package_policy = $2, updated_at = now() WHERE id = $1;
+
+-- name: GetTenantT3Policy :one
+SELECT t3_policy FROM tenants WHERE id = $1;
+
+-- name: LockTenantT3Policy :one
+SELECT t3_policy FROM tenants WHERE id = $1 FOR UPDATE;
+
+-- name: SetTenantT3Policy :one
+UPDATE tenants SET t3_policy = $2, updated_at = now() WHERE id = $1 RETURNING t3_policy;

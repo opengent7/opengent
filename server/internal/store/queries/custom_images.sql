@@ -469,6 +469,8 @@ SELECT * FROM custom_images WHERE auto_rebuild AND published_revision IS NOT NUL
 UPDATE agent_instances i
 SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id)
                     || CASE WHEN sqlc.arg('when_idle')::boolean THEN '{"when_idle": true}'::jsonb ELSE '{}'::jsonb END,
+    runtime_version_mutation_seq = i.runtime_version_mutation_seq + 1,
+    last_runtime_rollout_id = '',
     updated_at = now()
 WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.custom_image_id = sqlc.arg('custom_image_id') AND i.pending_image IS NULL
   AND i.state <> 'purged'

@@ -88,14 +88,18 @@ type Store interface {
 type ConfigSource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (runtimeagent.ConfigRequest, error)
 
 type ConfigOptions struct {
-	Substitute        bool
-	UserIsolation     bool
-	ModelGateway      bool
-	MCPGateway        bool
-	ManagedPolicy     bool
-	ProviderHotReload bool
-	Undrain           bool
-	DrainRunID        string
+	Substitute           bool
+	UserIsolation        bool
+	RuntimeIdentityReady bool
+	SecretInjectionReady bool
+	T3EphemeralReady     bool
+	ConfigApplied        bool
+	ModelGateway         bool
+	MCPGateway           bool
+	ManagedPolicy        bool
+	ProviderHotReload    bool
+	Undrain              bool
+	DrainRunID           string
 }
 
 type CapabilitySource func(ctx context.Context, inst sqlc.AgentInstance, opts ConfigOptions) (*runtimeagent.Capabilities, error)

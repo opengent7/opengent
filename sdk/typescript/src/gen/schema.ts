@@ -2363,6 +2363,62 @@ export interface paths {
     patch: operations["updateTenantAgentPackagePolicy"];
     trace?: never;
   };
+  "/t3-policy": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 租户 T3 Code 受管策略
+     * @description 租户管理员或具有租户读权限的成员。读取租户级 T3 `ManagedPolicy` 治理配置、平台下限覆盖值与实际合成值。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`（租户）。
+     */
+    get: operations["getTenantT3Policy"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * 修改租户 T3 Code 受管策略
+     * @description 租户管理员，写审计 `updateTenantT3Policy`。支持局部更新：省略的字段保持当前值；所有租户设置始终受平台级上限收敛，
+     *     已运行实例在策略摘要变化时置位 `policy_restart_required_at`，下次启动、唤醒或空闲重启后生效。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    patch: operations["updateTenantT3Policy"];
+    trace?: never;
+  };
+  "/t3-policy:preview": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 预览合成的 T3 Code policy.json
+     * @description 按当前平台基线、租户已保存策略（或 `draft_policy` 草稿覆盖）合成原生 T3 `/etc/t3code/policy.json` 文档与规范化 SHA-256 摘要。
+     *     省略 `instance_id` 时执行无状态模板级预览（要求租户读权限）；指定 `instance_id` 时仅限该实例所有者或本租户真实 `tenant_admin` 成员
+     *     从控制面元数据合成实例级生效策略并对比 `applied_digest`，同时写入敏感读审计 `previewTenantT3Policy`（绝不读取实例磁盘或会话明文）。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_ARGUMENT`。
+     */
+    post: operations["previewTenantT3Policy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/pool-grants": {
     parameters: {
       query?: never;
@@ -2537,6 +2593,30 @@ export interface paths {
      * @description 超级管理员。错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`INVALID_ARGUMENT`。
      */
     post: operations["promoteRuntimeRollout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/runtime-rollouts/{rollout}:rollback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 回滚 Runtime 发布计划
+     * @description 超级管理员。将发布计划暂停并按各实例进入本灰度前记录的版本/镜像快照逐实例发起回滚；
+     *     不兼容 T3 V2 SQLite 迁移或已被外部覆盖的实例自动标记为对应跳过原因，不阻断其余兼容实例回滚。
+     *     错误码：`PERMISSION_DENIED`、`NOT_FOUND`、`INVALID_STATE`、`RUNTIME_UPGRADE_REQUIRED`。
+     */
+    post: operations["rollbackRuntimeRollout"];
     delete?: never;
     options?: never;
     head?: never;
@@ -8505,6 +8585,7 @@ export interface paths {
     };
     /**
      * 密钥环境变量设置
+     * @deprecated
      * @description 超级管理员：成员、项目与租户的 env 密钥可以使用的 `T3CODE_` 变量名（待确认第 46 项）。`T3CODE_` 前缀默认保留（这些变量能改变
      *     T3 自身的行为），这里只能从 `candidates` 中放行；`candidates` 是平台评估过、不涉及 T3 鉴权、监听地址、遥测与平台托管配置的
      *     变量名（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`），平台下发的 `T3CODE_` 变量永远不能放行。默认不放行任何变量名。
@@ -8513,6 +8594,7 @@ export interface paths {
     get: operations["getSecretEnvSettings"];
     /**
      * 修改密钥环境变量设置
+     * @deprecated
      * @description 超级管理员，整体替换放行的 `T3CODE_` 变量名（只能取 `candidates` 中的值，写审计）。放行后成员可以新建该变量名的 env 密钥并
      *     绑定到实例，实例重启后注入 T3 进程环境；撤销放行后已有的密钥不能再绑定，已绑定的在实例启动时跳过（`useInstanceSecrets` 审计的
      *     `skipped_secret_ids`）。Runtime Agent 仍会丢弃启用 ChatGPT Token Sharing（个人订阅）的 Codex 启动参数。
@@ -8713,6 +8795,34 @@ export interface paths {
      *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
      */
     put: operations["updatePlatformProviderPolicy"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/t3-policy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 平台级 T3 Code 受管策略基线
+     * @description 超级管理员。查看全平台 T3 `ManagedPolicy` 基线与安全上限（如最高运行权限 `max_runtime_mode_ceiling`、允许连接的客户端类型、
+     *     Webhook 任务/预览隧道/Worktree 布局命令/关联环境开关及受管 `ServerSettings` 默认值与强制锁）。
+     *     错误码：`PERMISSION_DENIED`。
+     */
+    get: operations["getPlatformT3Policy"];
+    /**
+     * 修改平台级 T3 Code 受管策略基线
+     * @description 超级管理员，写跨租户审计 `updatePlatformT3Policy`。支持局部更新：省略的字段保持当前值；
+     *     收紧上限后所有租户合成策略即时收敛，已运行且生效摘要变化的实例标记 `policy_restart_required_at`。
+     *     错误码：`PERMISSION_DENIED`、`INVALID_ARGUMENT`。
+     */
+    put: operations["updatePlatformT3Policy"];
     post?: never;
     delete?: never;
     options?: never;
@@ -10473,7 +10583,10 @@ export interface components {
       | "DEVICE_SIGNIN_UNAVAILABLE"
       | "UPSTREAM_ACCOUNT_REVOKED"
       | "SESSION_CHANGED"
-      | "CREDENTIAL_REBIND_REQUIRED";
+      | "CREDENTIAL_REBIND_REQUIRED"
+      | "CLIENT_POLICY_BEHIND"
+      | "CLIENT_UPGRADE_REQUIRED"
+      | "RUNTIME_UPGRADE_REQUIRED";
     ErrorBody: {
       error: {
         /** @example QUOTA_EXCEEDED */
@@ -12196,6 +12309,40 @@ export interface components {
     PromoteRuntimeRolloutRequest: {
       canary_percent: number;
     };
+    RollbackRuntimeRolloutRequest: {
+      /** @description 回滚原因，记入审计与发布计划 `pause_reason` */
+      reason?: string;
+    };
+    RuntimeRolloutRollbackSummary: {
+      /** Format: int64 */
+      pending: number;
+      /** Format: int64 */
+      rolling_back: number;
+      /** Format: int64 */
+      rolled_back: number;
+      /** Format: int64 */
+      failed: number;
+      /**
+       * Format: int64
+       * @description 因实例已执行原回退版本未知的 T3 V2 SQLite 迁移而被安全跳过的实例数
+       */
+      skipped_incompatible: number;
+      /**
+       * Format: int64
+       * @description 因实例已被外部手动选版或自定义镜像新构建覆盖而跳过的实例数
+       */
+      skipped_overridden: number;
+      /**
+       * Format: int64
+       * @description 尚未切到本灰度目标版本（无需回滚版本、仅清理本灰度待升级标记）的实例数
+       */
+      skipped_not_applied: number;
+      /**
+       * Format: int64
+       * @description 正在等待当前在途生命周期操作结束后再裁决回滚的实例数
+       */
+      waiting_active_op: number;
+    };
     RuntimeRollout: {
       id: string;
       runtime_version_id: string;
@@ -12206,6 +12353,15 @@ export interface components {
       /** @enum {string} */
       status: "active" | "paused" | "completed" | "cancelled";
       pause_reason: string;
+      /**
+       * @description 回滚进度状态（为保持既有 SDK 枚举前向兼容，主 `status` 维持四值不变，回滚态独立表示）；未发起回滚时省略
+       * @enum {string}
+       */
+      rollback_status?: "rolling_back" | "rolled_back";
+      /** Format: date-time */
+      rolled_back_at?: string;
+      rolled_back_by?: string;
+      rollback_summary?: components["schemas"]["RuntimeRolloutRollbackSummary"];
       created_by: string;
       /** Format: date-time */
       created_at: string;
@@ -12317,6 +12473,12 @@ export interface components {
        * @enum {string}
        */
       manifest_source?: "manual" | "image_labels" | "manifest" | "bootstrap";
+      /** @description 镜像内置 T3 `ServerSettings` 默认结构摘要 */
+      settings_defaults_digest?: string;
+      /** @description 镜像内置 T3 Server 已包含的 V2 SQLite 迁移序号集合（用于回滚/降级前 1:1 校验 `checkMigrationHistory`） */
+      t3_v2_migrations?: number[];
+      /** @description 镜像内置 T3 Server 是否支持受控访问可信授权头与原子 `revoke_grant`/`abort_pairing` 薄插槽 */
+      controlled_access_v2?: boolean;
       /** @enum {string} */
       status: "testing" | "published" | "deprecated" | "blocked";
       is_default: boolean;
@@ -12330,6 +12492,7 @@ export interface components {
       schema: 1;
       version: string;
       t3_version: string;
+      runtime_agent_version?: string;
       min_client_version?: string;
       /** @description 可选：Runtime 变体标识（如 full / base / codex） */
       variant?: string;
@@ -12339,6 +12502,9 @@ export interface components {
       clis?: {
         [key: string]: string;
       };
+      settings_defaults_digest?: string;
+      t3_v2_migrations?: number[];
+      controlled_access_v2?: boolean;
     };
     RegisterRuntimeFromImageRequest: {
       /** @description 固定 digest 的 Runtime 镜像引用（`…@sha256:<64 位十六进制>`） */
@@ -12423,6 +12589,9 @@ export interface components {
         [key: string]: string;
       };
       features?: components["schemas"]["RuntimeFeature"][];
+      settings_defaults_digest?: string;
+      t3_v2_migrations?: number[];
+      controlled_access_v2?: boolean;
     };
     /**
      * @description Runtime 镜像声明的可选能力。`trusted_issuer`：T3 Runtime 接受平台签发的连接断言（需求文档 §7.3 受信签发方，R9），
@@ -12773,6 +12942,18 @@ export interface components {
        * @description 平台的单次运行上限（秒），0 表示不限。`e2b`、`cubesandbox`、`space` 按目标计算：`options.session_cap`，省略时 `e2b` 的 `saas` 为部署配置 `sandbox.e2b_session_cap`（默认 24 小时）、自托管目标为 0；驱动列表中的默认能力按自托管计算（0）。`vercel` 为 24 小时
        */
       max_run_seconds: number;
+      /** @description 是否支持存储缺席实证的非持久（ephemeral）实例 */
+      ephemeral?: boolean;
+      /** @description 是否支持实例卷或快照分叉（fork） */
+      fork?: boolean;
+      /** @description 是否支持预热沙箱模板或热池 */
+      warm_pool?: boolean;
+      /** @description 是否支持按配置档下发沙箱平台原生出站策略 */
+      egress_profiles?: boolean;
+      /** @description 是否支持经平台受控通道执行实例内诊断与维护动作 */
+      exec?: boolean;
+      /** @description 是否支持经 Gateway 端口预览代理实例回环端口 */
+      port_preview?: boolean;
     };
     /** @description 单个实例的资源上限（M7-1）：驱动声明与最近一次凭据校验读到的账号上限中逐项较严的一组；0 表示不限。规格超出上限的实例不调度到该目标（失败原因 `NO_CAPACITY`，消息写明超出的项） */
     SandboxResourceLimits: {
@@ -12894,6 +13075,8 @@ export interface components {
       updated_at: string;
     };
     SandboxDriver: {
+      /** @description 驱动展示名称（如 OpenSandbox、E2B、CubeSandbox、Perplexity SPACE、Daytona、Vercel） */
+      display_name?: string;
       /** @description 驱动支持的出站方式（M7-6） */
       egress_modes: components["schemas"]["SandboxEgressMode"][];
       /** @enum {string} */
@@ -13487,6 +13670,15 @@ export interface components {
        * @description 运行中实例存在需要重启才能生效的模型配置变更（如非热更新的网关进程配置变更、旧非网关模型供应商变更或切换模型网关模式）时的标记时间（重启完成后清除，D-151）
        */
       readonly model_restart_required_at?: string;
+      /**
+       * Format: date-time
+       * @description 运行中实例存在需要重启才能生效的 T3 ManagedPolicy 变更时的标记时间（重启并由新运行代次确认加载后清除）
+       */
+      readonly policy_restart_required_at?: string;
+      /** @description 控制面期望实例加载的规范化 T3 ManagedPolicy SHA-256 摘要 */
+      readonly desired_managed_policy_digest?: string;
+      /** @description 实例当前运行代次已确认加载的 T3 ManagedPolicy SHA-256 摘要 */
+      readonly applied_managed_policy_digest?: string;
       /**
        * Format: int64
        * @description 最近一次成功确认的能力同步版本号（单调递增，D-126）
@@ -20185,6 +20377,136 @@ export interface components {
       allow_personal_provider_login?: boolean;
       allowed_personal_login_drivers?: components["schemas"]["ProviderDriverKind"][];
     };
+    /**
+     * @description T3 Code 线程运行权限等级（从最严格到最宽松）
+     * @enum {string}
+     */
+    T3RuntimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
+    /**
+     * @description 租户级 T3 最高运行权限配置；`inherit` 表示跟随平台级 `max_runtime_mode_ceiling`
+     * @enum {string}
+     */
+    T3TenantRuntimeMode:
+      | "inherit"
+      | "approval-required"
+      | "auto-accept-edits"
+      | "auto"
+      | "full-access";
+    /**
+     * @description T3 Server 允许接入的客户端形态
+     * @enum {string}
+     */
+    T3PolicyClient: "desktop" | "local-browser" | "remote";
+    /**
+     * @description 租户三态策略开关；`inherit` 跟随平台基线，`enabled`/`disabled` 显式覆盖（始终受平台上限收敛）
+     * @enum {string}
+     */
+    T3PolicyToggle: "inherit" | "enabled" | "disabled";
+    T3ManagedSettingRule: {
+      /** @description T3 `ServerSettings` 对应白名单点路径的 JSON 值 */
+      value?: unknown;
+      /** @description 为 `true` 时锁定该设置，禁止成员与 Agent 修改；为 `false` 时仅提供默认初值 */
+      locked: boolean;
+    };
+    PlatformT3Policy: {
+      /** @description T3 `ManagedPolicy.organization` 平台默认组织展示名 */
+      organization: string;
+      /** @description T3 `ManagedPolicy.supportUrl` 平台默认支持链接（空字符串表示未配置） */
+      support_url: string;
+      max_runtime_mode_ceiling: components["schemas"]["T3RuntimeMode"];
+      allowed_clients: components["schemas"]["T3PolicyClient"][];
+      allow_webhook_tasks: boolean;
+      allow_preview_tunnel: boolean;
+      allow_worktree_layout_commands: boolean;
+      allow_linked_environments: boolean;
+      managed_settings: {
+        [key: string]: components["schemas"]["T3ManagedSettingRule"];
+      };
+      /** @description 允许管理员在 `managed_settings` 中配置的 T3 `ServerSettings` 安全白名单键列表 */
+      readonly allowed_setting_keys: string[];
+    };
+    /** @description 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换平台层受管设置映射。 */
+    UpdatePlatformT3PolicyRequest: {
+      organization?: string;
+      support_url?: string;
+      max_runtime_mode_ceiling?: components["schemas"]["T3RuntimeMode"];
+      allowed_clients?: components["schemas"]["T3PolicyClient"][];
+      allow_webhook_tasks?: boolean;
+      allow_preview_tunnel?: boolean;
+      allow_worktree_layout_commands?: boolean;
+      allow_linked_environments?: boolean;
+      managed_settings?: {
+        [key: string]: components["schemas"]["T3ManagedSettingRule"];
+      };
+    };
+    TenantT3Policy: {
+      /** @description 租户自定义组织名；为空字符串时继承平台 `organization` */
+      organization: string;
+      /** @description 租户自定义支持链接；为空字符串时继承平台 `support_url` */
+      support_url: string;
+      max_runtime_mode: components["schemas"]["T3TenantRuntimeMode"];
+      /** @description 租户允许的客户端类型；为空数组时继承平台 `allowed_clients` */
+      allowed_clients: components["schemas"]["T3PolicyClient"][];
+      allow_webhook_tasks: components["schemas"]["T3PolicyToggle"];
+      allow_preview_tunnel: components["schemas"]["T3PolicyToggle"];
+      allow_worktree_layout_commands: components["schemas"]["T3PolicyToggle"];
+      allow_linked_environments: components["schemas"]["T3PolicyToggle"];
+      managed_settings: {
+        [key: string]: components["schemas"]["T3ManagedSettingRule"];
+      };
+      readonly allowed_setting_keys: string[];
+      readonly effective_organization: string;
+      readonly effective_support_url: string;
+      effective_max_runtime_mode: components["schemas"]["T3RuntimeMode"];
+      readonly effective_clients: components["schemas"]["T3PolicyClient"][];
+      readonly effective_webhook_tasks: boolean;
+      readonly effective_preview_tunnel: boolean;
+      readonly effective_worktree_layout_commands: boolean;
+      readonly effective_linked_environments: boolean;
+      platform_max_runtime_mode_ceiling: components["schemas"]["T3RuntimeMode"];
+      readonly platform_allowed_clients: components["schemas"]["T3PolicyClient"][];
+      readonly platform_allow_webhook_tasks: boolean;
+      readonly platform_allow_preview_tunnel: boolean;
+      readonly platform_allow_worktree_layout_commands: boolean;
+      readonly platform_allow_linked_environments: boolean;
+    };
+    /** @description 支持局部更新；省略的字段保持当前值。提供 `managed_settings` 时整体替换租户层受管设置映射（平台已 `locked` 的键不可放宽）。 */
+    UpdateTenantT3PolicyRequest: {
+      organization?: string;
+      support_url?: string;
+      max_runtime_mode?: components["schemas"]["T3TenantRuntimeMode"];
+      allowed_clients?: components["schemas"]["T3PolicyClient"][];
+      allow_webhook_tasks?: components["schemas"]["T3PolicyToggle"];
+      allow_preview_tunnel?: components["schemas"]["T3PolicyToggle"];
+      allow_worktree_layout_commands?: components["schemas"]["T3PolicyToggle"];
+      allow_linked_environments?: components["schemas"]["T3PolicyToggle"];
+      managed_settings?: {
+        [key: string]: components["schemas"]["T3ManagedSettingRule"];
+      };
+    };
+    PreviewTenantT3PolicyRequest: {
+      /** @description 可选：指定本租户实例 ID 以合成含实例 Provider/MCP 约束的完整 `policy.json` 并对比已应用摘要 */
+      instance_id?: string;
+      draft_policy?: components["schemas"]["UpdateTenantT3PolicyRequest"];
+    };
+    TenantT3PolicyPreview: {
+      /** @enum {string} */
+      scope: "template" | "instance";
+      instance_id?: string;
+      /** @description 合成后的原生 T3 `/etc/t3code/policy.json` 文档 */
+      policy_json: {
+        [key: string]: unknown;
+      };
+      /** @description 合成策略规范化 JSON 的 SHA-256 十六进制摘要 */
+      effective_digest: string;
+      /** @description 实例当前持久化的期望策略摘要（仅 `scope=instance` 返回） */
+      desired_digest?: string;
+      /** @description 实例当前运行代次已确认加载的策略摘要（仅 `scope=instance` 返回） */
+      applied_digest?: string;
+      /** @description 实例是否需要重启以应用新策略（模板级预览恒为 `false`） */
+      restart_required: boolean;
+      locked_settings: string[];
+    };
     /** @enum {string} */
     ProviderRequestMode: "gateway" | "personal_login";
     /** @enum {string} */
@@ -26155,6 +26477,226 @@ export interface operations {
       409: components["responses"]["Error"];
     };
   };
+  getTenantT3Policy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 租户 T3 Code 受管策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "organization": "",
+           *       "support_url": "",
+           *       "max_runtime_mode": "inherit",
+           *       "allowed_clients": [],
+           *       "allow_webhook_tasks": "inherit",
+           *       "allow_preview_tunnel": "inherit",
+           *       "allow_worktree_layout_commands": "inherit",
+           *       "allow_linked_environments": "inherit",
+           *       "managed_settings": {},
+           *       "allowed_setting_keys": [
+           *         "defaultRuntimeMode",
+           *         "defaultThreadEnvMode",
+           *         "pullRequestMergeMethod"
+           *       ],
+           *       "effective_organization": "OpenGent",
+           *       "effective_support_url": "",
+           *       "effective_max_runtime_mode": "full-access",
+           *       "effective_clients": [
+           *         "desktop",
+           *         "local-browser",
+           *         "remote"
+           *       ],
+           *       "effective_webhook_tasks": false,
+           *       "effective_preview_tunnel": true,
+           *       "effective_worktree_layout_commands": true,
+           *       "effective_linked_environments": false,
+           *       "platform_max_runtime_mode_ceiling": "full-access",
+           *       "platform_allowed_clients": [
+           *         "desktop",
+           *         "local-browser",
+           *         "remote"
+           *       ],
+           *       "platform_allow_webhook_tasks": false,
+           *       "platform_allow_preview_tunnel": true,
+           *       "platform_allow_worktree_layout_commands": true,
+           *       "platform_allow_linked_environments": false
+           *     }
+           */
+          "application/json": components["schemas"]["TenantT3Policy"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  updateTenantT3Policy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "max_runtime_mode": "auto-accept-edits",
+         *       "allow_preview_tunnel": "disabled"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateTenantT3PolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的租户 T3 Code 受管策略 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "organization": "",
+           *       "support_url": "",
+           *       "max_runtime_mode": "auto-accept-edits",
+           *       "allowed_clients": [],
+           *       "allow_webhook_tasks": "inherit",
+           *       "allow_preview_tunnel": "disabled",
+           *       "allow_worktree_layout_commands": "inherit",
+           *       "allow_linked_environments": "inherit",
+           *       "managed_settings": {},
+           *       "allowed_setting_keys": [
+           *         "defaultRuntimeMode",
+           *         "defaultThreadEnvMode",
+           *         "pullRequestMergeMethod"
+           *       ],
+           *       "effective_organization": "OpenGent",
+           *       "effective_support_url": "",
+           *       "effective_max_runtime_mode": "auto-accept-edits",
+           *       "effective_clients": [
+           *         "desktop",
+           *         "local-browser",
+           *         "remote"
+           *       ],
+           *       "effective_webhook_tasks": false,
+           *       "effective_preview_tunnel": false,
+           *       "effective_worktree_layout_commands": true,
+           *       "effective_linked_environments": false,
+           *       "platform_max_runtime_mode_ceiling": "full-access",
+           *       "platform_allowed_clients": [
+           *         "desktop",
+           *         "local-browser",
+           *         "remote"
+           *       ],
+           *       "platform_allow_webhook_tasks": false,
+           *       "platform_allow_preview_tunnel": true,
+           *       "platform_allow_worktree_layout_commands": true,
+           *       "platform_allow_linked_environments": false
+           *     }
+           */
+          "application/json": components["schemas"]["TenantT3Policy"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  previewTenantT3Policy: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "draft_policy": {
+         *         "max_runtime_mode": "auto-accept-edits"
+         *       }
+         *     }
+         */
+        "application/json": components["schemas"]["PreviewTenantT3PolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 合成的 T3 policy.json 预览与摘要状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "scope": "template",
+           *       "policy_json": {
+           *         "schemaVersion": 1,
+           *         "organization": "OpenGent",
+           *         "settings": {
+           *           "addProjectBaseDirectory": {
+           *             "value": "/workspace",
+           *             "locked": false
+           *           },
+           *           "enableProviderUpdateChecks": {
+           *             "value": false,
+           *             "locked": true
+           *           }
+           *         },
+           *         "limits": {
+           *           "maxRuntimeMode": "auto-accept-edits",
+           *           "connect": false,
+           *           "telemetry": false,
+           *           "browserCookieImport": false,
+           *           "linkedEnvironments": false,
+           *           "updates": {
+           *             "mode": "off"
+           *           }
+           *         }
+           *       },
+           *       "effective_digest": "4e9b6f0f2e1f4d7b8c3a5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b",
+           *       "restart_required": false,
+           *       "locked_settings": [
+           *         "enableProviderUpdateChecks"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["TenantT3PolicyPreview"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
   listPoolGrants: {
     parameters: {
       query?: {
@@ -26609,6 +27151,79 @@ export interface operations {
            *         "applied": 4,
            *         "failed": 0,
            *         "remaining_eligible": 3
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["RuntimeRollout"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  rollbackRuntimeRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        rollout: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "target runtime regression"
+         *     }
+         */
+        "application/json": components["schemas"]["RollbackRuntimeRolloutRequest"];
+      };
+    };
+    responses: {
+      /** @description 已发起回滚的 Runtime 发布计划 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "rlo_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "runtime_version_id": "rtv_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "strategy": "canary",
+           *       "canary_percent": 50,
+           *       "failure_threshold_percent": 20,
+           *       "status": "paused",
+           *       "pause_reason": "rollback: target runtime regression",
+           *       "rollback_status": "rolling_back",
+           *       "rolled_back_at": "2026-10-19T08:30:00Z",
+           *       "rolled_back_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "rollback_summary": {
+           *         "pending": 3,
+           *         "rolling_back": 1,
+           *         "rolled_back": 0,
+           *         "failed": 0,
+           *         "skipped_incompatible": 0,
+           *         "skipped_overridden": 0,
+           *         "skipped_not_applied": 2,
+           *         "waiting_active_op": 0
+           *       },
+           *       "created_by": "usr_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "created_at": "2026-10-19T08:00:00Z",
+           *       "updated_at": "2026-10-19T08:30:00Z",
+           *       "progress": {
+           *         "pending": 0,
+           *         "upgrading": 0,
+           *         "applied": 4,
+           *         "failed": 0,
+           *         "remaining_eligible": 0
            *       }
            *     }
            */
@@ -41488,6 +42103,109 @@ export interface operations {
            *     }
            */
           "application/json": components["schemas"]["PlatformProviderPolicy"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  getPlatformT3Policy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 平台级 T3 Code 受管策略基线 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "organization": "OpenGent",
+           *       "support_url": "",
+           *       "max_runtime_mode_ceiling": "full-access",
+           *       "allowed_clients": [
+           *         "desktop",
+           *         "local-browser",
+           *         "remote"
+           *       ],
+           *       "allow_webhook_tasks": false,
+           *       "allow_preview_tunnel": true,
+           *       "allow_worktree_layout_commands": true,
+           *       "allow_linked_environments": false,
+           *       "managed_settings": {},
+           *       "allowed_setting_keys": [
+           *         "defaultRuntimeMode",
+           *         "defaultThreadEnvMode",
+           *         "pullRequestMergeMethod"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["PlatformT3Policy"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updatePlatformT3Policy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "organization": "OpenGent Enterprise",
+         *       "max_runtime_mode_ceiling": "auto",
+         *       "allow_linked_environments": false
+         *     }
+         */
+        "application/json": components["schemas"]["UpdatePlatformT3PolicyRequest"];
+      };
+    };
+    responses: {
+      /** @description 修改后的平台级 T3 Code 受管策略基线 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "organization": "OpenGent Enterprise",
+           *       "support_url": "",
+           *       "max_runtime_mode_ceiling": "auto",
+           *       "allowed_clients": [
+           *         "desktop",
+           *         "local-browser",
+           *         "remote"
+           *       ],
+           *       "allow_webhook_tasks": false,
+           *       "allow_preview_tunnel": true,
+           *       "allow_worktree_layout_commands": true,
+           *       "allow_linked_environments": false,
+           *       "managed_settings": {},
+           *       "allowed_setting_keys": [
+           *         "defaultRuntimeMode",
+           *         "defaultThreadEnvMode",
+           *         "pullRequestMergeMethod"
+           *       ]
+           *     }
+           */
+          "application/json": components["schemas"]["PlatformT3Policy"];
         };
       };
       400: components["responses"]["Error"];

@@ -135,7 +135,7 @@ func auditResourceParam(operationID, fallback string) string {
 
 func auditResourceType(tag, operationID string) string {
 	switch operationID {
-	case "CreateRuntimeRollout", "ListRuntimeRollouts", "GetRuntimeRollout", "PauseRuntimeRollout", "ResumeRuntimeRollout", "CancelRuntimeRollout", "PromoteRuntimeRollout":
+	case "CreateRuntimeRollout", "ListRuntimeRollouts", "GetRuntimeRollout", "PauseRuntimeRollout", "ResumeRuntimeRollout", "CancelRuntimeRollout", "PromoteRuntimeRollout", "RollbackRuntimeRollout":
 		return "runtime_rollout"
 	case "RefreshToken", "Logout", "ListMySessions", "RevokeMySession":
 		return "session"
@@ -157,7 +157,7 @@ func auditResourceType(tag, operationID string) string {
 		return "signup_request"
 	case "CreateRuntimeCliOverride", "DeleteRuntimeCliOverride", "BlockRuntimeCliOverride":
 		return "runtime_cli_override"
-	case "EnterTenantView", "SetMemberQuotaDefaults", "UpdateModelProviderSettings", "TestModelGatewayPiiMasking", "UpdateTenantAgentPackagePolicy":
+	case "EnterTenantView", "SetMemberQuotaDefaults", "UpdateModelProviderSettings", "TestModelGatewayPiiMasking", "UpdateTenantAgentPackagePolicy", "GetTenantT3Policy", "UpdateTenantT3Policy", "PreviewTenantT3Policy":
 		return "tenant"
 	case "SetProjectQuota":
 		return "project"
@@ -198,6 +198,7 @@ func auditResourceType(tag, operationID string) string {
 	case "UpdateSystemSettings":
 		return "system_settings"
 	case "GetPlatformProviderPolicy", "UpdatePlatformProviderPolicy",
+		"GetPlatformT3Policy", "UpdatePlatformT3Policy",
 		"UpdateAgentPackageSettings", "UpdateImageBuildSettings", "UpdateInstanceLogSettings",
 		"UpdateModelGatewaySettings", "UpdateRelaySettings", "UpdateRuntimeRegistrationSettings",
 		"UpdateSandboxDriverSettings", "UpdateSandboxInstanceSettings", "UpdateSecretEnvSettings":

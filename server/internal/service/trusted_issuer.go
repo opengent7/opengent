@@ -92,3 +92,10 @@ func (t *TrustedIssuer) IssueBreakGlassPairing(ctx context.Context, inst sqlc.Ag
 func (t *TrustedIssuer) RevokeBreakGlassSessions(ctx context.Context, inst sqlc.AgentInstance, label string) error {
 	return t.inner.RevokeBreakGlassSessions(ctx, inst, label)
 }
+
+func (t *TrustedIssuer) AbortBreakGlassPairing(ctx context.Context, inst sqlc.AgentInstance, pairingID string) error {
+	if t.inner == nil {
+		return nil
+	}
+	return t.inner.AbortBreakGlassPairing(ctx, inst, pairingID)
+}

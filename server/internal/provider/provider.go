@@ -146,20 +146,21 @@ type Resources struct {
 }
 
 type EnsureRequest struct {
-	AttemptID           string
-	Instance            Instance
-	Image               string
-	Resources           Resources
-	SandboxRuntime      string
-	AllowCreateData     bool
-	DataGeneration      int32
-	Env                 map[string]string
-	RegistryAuth        *RegistryAuth
-	Arch                string
-	Egress              *NativeEgress
-	AgentPackages       []AgentPackage
-	AgentPackageOptions AgentPackageOptions
-	FenceSeq            uint64
+	AttemptID             string
+	Instance              Instance
+	Image                 string
+	Resources             Resources
+	SandboxRuntime        string
+	AllowCreateData       bool
+	DataGeneration        int32
+	Env                   map[string]string
+	RegistryAuth          *RegistryAuth
+	Arch                  string
+	Egress                *NativeEgress
+	AgentPackages         []AgentPackage
+	AgentPackageOptions   AgentPackageOptions
+	FenceSeq              uint64
+	InPlaceIdentityRepair bool
 }
 
 type AgentPackageOptions struct {

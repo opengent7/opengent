@@ -201,12 +201,15 @@ func NewInstanceAccessService(s Store, tokens TokenVerifier, c clock.Clock, wake
 }
 
 type InstanceRoute struct {
-	InstanceID string
-	TenantID   string
-	NodeID     string
-	UserID     string
-	SessionID  string
-	Grant      bool
+	InstanceID    string
+	TenantID      string
+	NodeID        string
+	UserID        string
+	SessionID     string
+	Grant         bool
+	GrantID       string
+	SessionLabel  string
+	AllowedScopes []string
 }
 
 func (s *InstanceAccessService) AuthorizeToken(ctx context.Context, accessToken, instanceID string, wake bool) (InstanceRoute, error) {

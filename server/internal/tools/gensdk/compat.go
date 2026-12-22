@@ -134,6 +134,12 @@ var extendedOperationPrefixes = []string{
 	"UpgradeInstanceAgentVersions",
 	"CompleteOIDCLogin",
 	"GetInstanceContentAccess",
+	"GetPlatformT3Policy",
+	"UpdatePlatformT3Policy",
+	"GetTenantT3Policy",
+	"UpdateTenantT3Policy",
+	"PreviewTenantT3Policy",
+	"RollbackRuntimeRollout",
 }
 
 func isExtendedRawMethod(name string) bool {

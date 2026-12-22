@@ -129,6 +129,10 @@ type StopGenerationFencer interface {
 	StopGenerationFenced() bool
 }
 
+type DescriptorProvider interface {
+	Descriptor() domain.SandboxDriverDescriptor
+}
+
 type Limits interface {
 	Limits(t Target) provider.ResourceLimits
 }

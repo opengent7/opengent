@@ -208,6 +208,13 @@ func (c *Client) IssueBreakGlassPairing(ctx context.Context, scopes []string, la
 	return out, err
 }
 
+func (c *Client) AbortPairing(ctx context.Context, pairingID string) error {
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	return c.do(ctx, http.MethodPost, "/v1/pairing:abort", map[string]string{"id": pairingID}, &out, http.StatusOK)
+}
+
 func (c *Client) RevokeLabeledSessions(ctx context.Context, label string) (int, error) {
 	var out struct {
 		Revoked int `json:"revoked"`

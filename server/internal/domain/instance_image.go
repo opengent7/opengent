@@ -252,8 +252,9 @@ func compareStrings(a, b string) int {
 }
 
 type PendingImage struct {
-	CustomImageID *string `json:"custom_image_id"`
-	WhenIdle      bool    `json:"when_idle,omitempty"`
+	CustomImageID      *string `json:"custom_image_id"`
+	CustomImageBuildID string  `json:"custom_image_build_id,omitempty"`
+	WhenIdle           bool    `json:"when_idle,omitempty"`
 }
 
 func ParsePendingImage(raw []byte) (*PendingImage, error) {

@@ -34,12 +34,15 @@ const (
 const ForwardPort = 7443
 
 type Route struct {
-	InstanceID string
-	TenantID   string
-	NodeID     string
-	UserID     string
-	SessionID  string
-	Grant      bool
+	InstanceID    string
+	TenantID      string
+	NodeID        string
+	UserID        string
+	SessionID     string
+	Grant         bool
+	GrantID       string
+	SessionLabel  string
+	AllowedScopes []string
 }
 
 type Credentials struct {

@@ -170,6 +170,7 @@ func (a *Agent) Serve(ctx context.Context) error {
 	mux.HandleFunc("POST /v1/run-verify", a.platformOnly(a.runVerify))
 	mux.HandleFunc("GET /v1/logs", a.platformOnly(a.logs))
 	mux.HandleFunc("POST /v1/pairing", a.platformOnly(a.issuePairing))
+	mux.HandleFunc("POST /v1/pairing:abort", a.platformOnly(a.abortPairing))
 	mux.HandleFunc("POST /v1/sessions:revoke", a.platformOnly(a.revokeSessions))
 	mux.HandleFunc("GET /v1/status", a.status)
 	mux.HandleFunc("GET /v1/activity", a.platformOnly(a.getActivity))
@@ -328,6 +329,8 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 
 type ConfigRequest struct {
 	RunOpID                 string                  `json:"run_op_id,omitempty"`
+	ConfigSeq               int64                   `json:"config_seq,omitempty"`
+	InPlaceIdentityRepair   bool                    `json:"in_place_identity_repair,omitempty"`
 	Env                     map[string]string       `json:"env"`
 	Files                   []oginit.File           `json:"files"`
 	ModelGatewayOnly        bool                    `json:"model_gateway_only,omitempty"`
@@ -336,6 +339,7 @@ type ConfigRequest struct {
 	DriverPolicyEnforced    bool                    `json:"driver_policy_enforced,omitempty"`
 	DriverPolicies          []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
 	ManagedPolicy           bool                    `json:"managed_policy,omitempty"`
+	TenantT3Policy          json.RawMessage         `json:"tenant_t3_policy,omitempty"`
 	EntryModelEnv           bool                    `json:"entry_model_env,omitempty"`
 	ModelBaseURL            string                  `json:"-"`
 	PersonalLoginDrivers    []string                `json:"personal_login_drivers,omitempty"`
@@ -357,6 +361,14 @@ type SyncResult struct {
 	RestartRequired         bool                     `json:"restart_required"`
 	SecurityRestartRequired bool                     `json:"security_restart_required,omitempty"`
 	ModelsTrimmed           bool                     `json:"models_trimmed,omitempty"`
+	Warm                    bool                     `json:"warm,omitempty"`
+	EffectiveRunOpID        string                   `json:"effective_run_op_id,omitempty"`
+	AppliedPolicyRunOpID    string                   `json:"applied_policy_run_op_id,omitempty"`
+	ManagedPolicyDigest     string                   `json:"managed_policy_digest,omitempty"`
+	DrainHeld               bool                     `json:"drain_held,omitempty"`
+	OgInitBootEpoch         string                   `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq       int64                    `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID    int64                    `json:"current_process_boot_id,omitempty"`
 	Warnings                []string                 `json:"warnings,omitempty"`
 	Removed                 []string                 `json:"removed,omitempty"`
 	ScrubbedSubscriptions   []string                 `json:"scrubbed_subscriptions,omitempty"`
@@ -808,6 +820,21 @@ func (a *Agent) revokeSessions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"revoked": revoked})
 }
 
+func (a *Agent) abortPairing(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil || strings.TrimSpace(body.ID) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
+		return
+	}
+	if err := a.accessClient().abortPairing(r.Context(), strings.TrimSpace(body.ID)); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "abort pairing failed"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func (a *Agent) syncIDEPort(ctx context.Context) {
 	if a.idePort.Load() != 0 || a.cfg.Init == nil {
 		return
@@ -859,29 +886,44 @@ func (a *Agent) previewConnections(port int) int {
 }
 
 type StatusResponse struct {
-	Ready                 bool                    `json:"ready"`
-	RuntimeRunning        bool                    `json:"runtime_running"`
-	Restarts              int                     `json:"restarts"`
-	RunRestarts           int                     `json:"run_restarts,omitempty"`
-	LastExitCode          *int                    `json:"last_exit_code,omitempty"`
-	Version               string                  `json:"version"`
-	Identity              bool                    `json:"identity"`
-	CredentialProxy       string                  `json:"credential_proxy,omitempty"`
-	ModelGateway          bool                    `json:"model_gateway,omitempty"`
-	MCPGateway            bool                    `json:"mcp_gateway,omitempty"`
-	Undrain               bool                    `json:"undrain,omitempty"`
-	DrainRunID            string                  `json:"drain_run_id,omitempty"`
-	IDEOptions            bool                    `json:"ide_options,omitempty"`
-	ManagedPolicy         bool                    `json:"managed_policy,omitempty"`
-	ProviderHotReload     bool                    `json:"provider_hot_reload,omitempty"`
-	SnapshotFormats       []int                   `json:"snapshot_formats,omitempty"`
-	RestoreProtocol       string                  `json:"restore_protocol,omitempty"`
-	CrossInstanceSanitize bool                    `json:"cross_instance_sanitize,omitempty"`
-	ACPAgents             []ACPAgentStatus        `json:"acp_agents,omitempty"`
-	CLIOverrides          []ACPAgentStatus        `json:"cli_overrides,omitempty"`
-	AgentPackages         []AgentPackageStatus    `json:"agent_packages,omitempty"`
-	Manifest              *domain.RuntimeManifest `json:"manifest,omitempty"`
-	ManifestError         string                  `json:"manifest_error,omitempty"`
+	Ready                  bool                      `json:"ready"`
+	ConfigApplied          bool                      `json:"config_applied,omitempty"`
+	RuntimeRunning         bool                      `json:"runtime_running"`
+	Restarts               int                       `json:"restarts"`
+	RunRestarts            int                       `json:"run_restarts,omitempty"`
+	LastExitCode           *int                      `json:"last_exit_code,omitempty"`
+	Version                string                    `json:"version"`
+	Identity               bool                      `json:"identity"`
+	RuntimeIdentityReady   bool                      `json:"runtime_identity_ready,omitempty"`
+	SecretInjectionReady   bool                      `json:"secret_injection_ready,omitempty"`
+	T3EphemeralReady       bool                      `json:"t3_ephemeral_ready,omitempty"`
+	CredentialProxy        string                    `json:"credential_proxy,omitempty"`
+	ModelGateway           bool                      `json:"model_gateway,omitempty"`
+	MCPGateway             bool                      `json:"mcp_gateway,omitempty"`
+	Undrain                bool                      `json:"undrain,omitempty"`
+	DrainRunID             string                    `json:"drain_run_id,omitempty"`
+	AppliedPolicyRunOpID   string                    `json:"applied_policy_run_op_id,omitempty"`
+	ManagedPolicyDigest    string                    `json:"managed_policy_digest,omitempty"`
+	IDEOptions             bool                      `json:"ide_options,omitempty"`
+	ManagedPolicy          bool                      `json:"managed_policy,omitempty"`
+	ProviderHotReload      bool                      `json:"provider_hot_reload,omitempty"`
+	SnapshotFormats        []int                     `json:"snapshot_formats,omitempty"`
+	RestoreProtocol        string                    `json:"restore_protocol,omitempty"`
+	CrossInstanceSanitize  bool                      `json:"cross_instance_sanitize,omitempty"`
+	OgInitBootEpoch        string                    `json:"og_init_boot_epoch,omitempty"`
+	ObservedConfigSeq      int64                     `json:"observed_config_seq,omitempty"`
+	CurrentProcessBootID   int64                     `json:"current_process_boot_id,omitempty"`
+	ObservedProcessBootID  int64                     `json:"observed_process_boot_id,omitempty"`
+	ObservedRunOpID        string                    `json:"observed_run_op_id,omitempty"`
+	VerifiedMigrationState string                    `json:"verified_migration_state,omitempty"`
+	RecordedMigrations     []oginit.T3MigrationEntry `json:"recorded_migrations,omitempty"`
+	WorkspaceDiskBytes     int64                     `json:"workspace_disk_bytes,omitempty"`
+	AgentHomeDiskBytes     int64                     `json:"agent_home_disk_bytes,omitempty"`
+	ACPAgents              []ACPAgentStatus          `json:"acp_agents,omitempty"`
+	CLIOverrides           []ACPAgentStatus          `json:"cli_overrides,omitempty"`
+	AgentPackages          []AgentPackageStatus      `json:"agent_packages,omitempty"`
+	Manifest               *domain.RuntimeManifest   `json:"manifest,omitempty"`
+	ManifestError          string                    `json:"manifest_error,omitempty"`
 }
 
 func (a *Agent) status(w http.ResponseWriter, r *http.Request) {

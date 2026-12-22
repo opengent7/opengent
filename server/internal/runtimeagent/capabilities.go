@@ -8,14 +8,15 @@ import (
 )
 
 type Capabilities struct {
-	ManagedOnly        bool                  `json:"managed_only,omitempty"`
-	Revision           int64                 `json:"revision,omitempty"`
-	Skills             []capsync.Skill       `json:"skills"`
-	MCP                []MCPPayload          `json:"mcp"`
-	Plugins            []PluginPayload       `json:"plugins"`
-	Instructions       []capsync.Instruction `json:"instructions,omitempty"`
-	Subagents          []capsync.Subagent    `json:"subagents,omitempty"`
-	SkippedGatewayMCPs []string              `json:"-"`
+	ManagedOnly        bool                        `json:"managed_only,omitempty"`
+	Revision           int64                       `json:"revision,omitempty"`
+	Skills             []capsync.Skill             `json:"skills"`
+	ManagedSkillStates []capsync.ManagedSkillState `json:"managed_skill_states,omitempty"`
+	MCP                []MCPPayload                `json:"mcp"`
+	Plugins            []PluginPayload             `json:"plugins"`
+	Instructions       []capsync.Instruction       `json:"instructions,omitempty"`
+	Subagents          []capsync.Subagent          `json:"subagents,omitempty"`
+	SkippedGatewayMCPs []string                    `json:"-"`
 }
 
 type MCPValue struct {
@@ -78,7 +79,8 @@ func headerVar(server, header string) string {
 func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
 	plan := capsync.Plan{
 		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
-		Instructions: c.Instructions, Subagents: c.Subagents,
+		ManagedSkillStates: c.ManagedSkillStates,
+		Instructions:       c.Instructions, Subagents: c.Subagents,
 	}
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {

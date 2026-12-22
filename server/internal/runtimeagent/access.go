@@ -225,3 +225,24 @@ func (m *accessManager) revokeSessionsOnce(ctx context.Context, label string) (i
 	}
 	return resp.Revoked, nil
 }
+
+func (m *accessManager) abortPairing(ctx context.Context, pairingID string) error {
+	if pairingID == "" {
+		return errors.New("pairing id is required")
+	}
+	err := m.doLoopbackJSON(ctx, runtimeRevokeSessionsPath, map[string]string{"mode": "abort_pairing", "id": pairingID}, nil)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, errLoopbackAccessUnsupported) {
+		return err
+	}
+	resp, err := m.init.Do(ctx, oginit.Request{Op: oginit.OpAbortPairing, AbortPairingID: pairingID})
+	if err != nil {
+		return err
+	}
+	if !resp.OK {
+		return fmt.Errorf("abort pairing: %s", resp.Error)
+	}
+	return nil
+}

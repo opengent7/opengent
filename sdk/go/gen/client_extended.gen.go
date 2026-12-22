@@ -90,10 +90,12 @@ type ClientInterfaceExtended interface {
 	GetModelGatewayProviderPlugin(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetMyProviderConfigs(ctx context.Context, params *GetMyProviderConfigsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetPlatformProviderPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetPlatformT3Policy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetProjectLlmBudget(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetRuntimeRegistrationSettings(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetSubagent(ctx context.Context, subagent string, params *GetSubagentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetTenantOtlpExporter(ctx context.Context, exporter string, params *GetTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetTenantT3Policy(ctx context.Context, params *GetTenantT3PolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	InstallCapabilityMarketplaceItem(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	InstallCapabilityMarketplaceItemWithBody(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	InstallModelGatewayProviderPlugin(ctx context.Context, params *InstallModelGatewayProviderPluginParams, body InstallModelGatewayProviderPluginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -125,6 +127,8 @@ type ClientInterfaceExtended interface {
 	PreviewDeleteInstancesWithBody(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteModelGatewayProvider(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteModelRouteGroup(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewTenantT3Policy(ctx context.Context, params *PreviewTenantT3PolicyParams, body PreviewTenantT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	PreviewTenantT3PolicyWithBody(ctx context.Context, params *PreviewTenantT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ProbeSkillSourceWithBody(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ReconcileModelRouteAutoGroups(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -136,6 +140,8 @@ type ClientInterfaceExtended interface {
 	RevokeMcpServerOAuthToken(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RollbackRuntimeRollout(ctx context.Context, rollout string, params *RollbackRuntimeRolloutParams, body RollbackRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RollbackRuntimeRolloutWithBody(ctx context.Context, rollout string, params *RollbackRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SetEvalSuiteCapture(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SetEvalSuiteCaptureWithBody(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	SimulateModelGatewayRouting(ctx context.Context, params *SimulateModelGatewayRoutingParams, body SimulateModelGatewayRoutingJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -171,6 +177,8 @@ type ClientInterfaceExtended interface {
 	UpdateMyModelKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdatePlatformProviderPolicy(ctx context.Context, params *UpdatePlatformProviderPolicyParams, body UpdatePlatformProviderPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdatePlatformProviderPolicyWithBody(ctx context.Context, params *UpdatePlatformProviderPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdatePlatformT3Policy(ctx context.Context, params *UpdatePlatformT3PolicyParams, body UpdatePlatformT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdatePlatformT3PolicyWithBody(ctx context.Context, params *UpdatePlatformT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateProjectLlmBudget(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateProjectLlmBudgetWithBody(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateRuntimeRegistrationSettings(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, body UpdateRuntimeRegistrationSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -181,6 +189,8 @@ type ClientInterfaceExtended interface {
 	UpdateTenantOtlpExporterWithBody(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateTenantProvider(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, body UpdateTenantProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateTenantProviderWithBody(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateTenantT3Policy(ctx context.Context, params *UpdateTenantT3PolicyParams, body UpdateTenantT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateTenantT3PolicyWithBody(ctx context.Context, params *UpdateTenantT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpgradeInstanceAgentVersions(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, body UpgradeInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpgradeInstanceAgentVersionsWithBody(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpgradeTenantAgentInstances(ctx context.Context, agent string, params *UpgradeTenantAgentInstancesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -267,10 +277,12 @@ type ClientWithResponsesInterfaceExtended interface {
 	GetModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderPluginResp, error)
 	GetMyProviderConfigsWithResponse(ctx context.Context, params *GetMyProviderConfigsParams, reqEditors ...RequestEditorFn) (*GetMyProviderConfigsResp, error)
 	GetPlatformProviderPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPlatformProviderPolicyResp, error)
+	GetPlatformT3PolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPlatformT3PolicyResp, error)
 	GetProjectLlmBudgetWithResponse(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*GetProjectLlmBudgetResp, error)
 	GetRuntimeRegistrationSettingsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetRuntimeRegistrationSettingsResp, error)
 	GetSubagentWithResponse(ctx context.Context, subagent string, params *GetSubagentParams, reqEditors ...RequestEditorFn) (*GetSubagentResp, error)
 	GetTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *GetTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*GetTenantOtlpExporterResp, error)
+	GetTenantT3PolicyWithResponse(ctx context.Context, params *GetTenantT3PolicyParams, reqEditors ...RequestEditorFn) (*GetTenantT3PolicyResp, error)
 	InstallCapabilityMarketplaceItemWithBodyWithResponse(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InstallCapabilityMarketplaceItemResp, error)
 	InstallCapabilityMarketplaceItemWithResponse(ctx context.Context, params *InstallCapabilityMarketplaceItemParams, body InstallCapabilityMarketplaceItemJSONRequestBody, reqEditors ...RequestEditorFn) (*InstallCapabilityMarketplaceItemResp, error)
 	InstallModelGatewayProviderPluginWithBodyWithResponse(ctx context.Context, params *InstallModelGatewayProviderPluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InstallModelGatewayProviderPluginResp, error)
@@ -302,6 +314,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	PreviewDeleteInstancesWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
 	PreviewDeleteModelGatewayProviderWithResponse(ctx context.Context, provider ModelGatewayProviderPath, params *PreviewDeleteModelGatewayProviderParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelGatewayProviderResp, error)
 	PreviewDeleteModelRouteGroupWithResponse(ctx context.Context, routeGroup ModelRouteGroupPath, params *PreviewDeleteModelRouteGroupParams, reqEditors ...RequestEditorFn) (*PreviewDeleteModelRouteGroupResp, error)
+	PreviewTenantT3PolicyWithBodyWithResponse(ctx context.Context, params *PreviewTenantT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewTenantT3PolicyResp, error)
+	PreviewTenantT3PolicyWithResponse(ctx context.Context, params *PreviewTenantT3PolicyParams, body PreviewTenantT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewTenantT3PolicyResp, error)
 	ProbeSkillSourceWithBodyWithResponse(ctx context.Context, params *ProbeSkillSourceParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 	ProbeSkillSourceWithResponse(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*ProbeSkillSourceResp, error)
 	ReconcileModelRouteAutoGroupsWithResponse(ctx context.Context, params *ReconcileModelRouteAutoGroupsParams, reqEditors ...RequestEditorFn) (*ReconcileModelRouteAutoGroupsResp, error)
@@ -313,6 +327,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	RevokeMcpServerOAuthTokenWithResponse(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*RevokeMcpServerOAuthTokenResp, error)
 	RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
 	RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
+	RollbackRuntimeRolloutWithBodyWithResponse(ctx context.Context, rollout string, params *RollbackRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RollbackRuntimeRolloutResp, error)
+	RollbackRuntimeRolloutWithResponse(ctx context.Context, rollout string, params *RollbackRuntimeRolloutParams, body RollbackRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*RollbackRuntimeRolloutResp, error)
 	SetEvalSuiteCaptureWithBodyWithResponse(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetEvalSuiteCaptureResp, error)
 	SetEvalSuiteCaptureWithResponse(ctx context.Context, suite string, params *SetEvalSuiteCaptureParams, body SetEvalSuiteCaptureJSONRequestBody, reqEditors ...RequestEditorFn) (*SetEvalSuiteCaptureResp, error)
 	SimulateModelGatewayRoutingWithBodyWithResponse(ctx context.Context, params *SimulateModelGatewayRoutingParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SimulateModelGatewayRoutingResp, error)
@@ -348,6 +364,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	UpdateMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, body UpdateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMyModelKeyResp, error)
 	UpdatePlatformProviderPolicyWithBodyWithResponse(ctx context.Context, params *UpdatePlatformProviderPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdatePlatformProviderPolicyResp, error)
 	UpdatePlatformProviderPolicyWithResponse(ctx context.Context, params *UpdatePlatformProviderPolicyParams, body UpdatePlatformProviderPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdatePlatformProviderPolicyResp, error)
+	UpdatePlatformT3PolicyWithBodyWithResponse(ctx context.Context, params *UpdatePlatformT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdatePlatformT3PolicyResp, error)
+	UpdatePlatformT3PolicyWithResponse(ctx context.Context, params *UpdatePlatformT3PolicyParams, body UpdatePlatformT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdatePlatformT3PolicyResp, error)
 	UpdateProjectLlmBudgetWithBodyWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error)
 	UpdateProjectLlmBudgetWithResponse(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateProjectLlmBudgetResp, error)
 	UpdateRuntimeRegistrationSettingsWithBodyWithResponse(ctx context.Context, params *UpdateRuntimeRegistrationSettingsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateRuntimeRegistrationSettingsResp, error)
@@ -358,6 +376,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	UpdateTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *UpdateTenantOtlpExporterParams, body UpdateTenantOtlpExporterJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantOtlpExporterResp, error)
 	UpdateTenantProviderWithBodyWithResponse(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantProviderResp, error)
 	UpdateTenantProviderWithResponse(ctx context.Context, driver ProviderDriverKind, params *UpdateTenantProviderParams, body UpdateTenantProviderJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantProviderResp, error)
+	UpdateTenantT3PolicyWithBodyWithResponse(ctx context.Context, params *UpdateTenantT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateTenantT3PolicyResp, error)
+	UpdateTenantT3PolicyWithResponse(ctx context.Context, params *UpdateTenantT3PolicyParams, body UpdateTenantT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateTenantT3PolicyResp, error)
 	UpgradeInstanceAgentVersionsWithBodyWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpgradeInstanceAgentVersionsResp, error)
 	UpgradeInstanceAgentVersionsWithResponse(ctx context.Context, instance InstancePath, params *UpgradeInstanceAgentVersionsParams, body UpgradeInstanceAgentVersionsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpgradeInstanceAgentVersionsResp, error)
 	UpgradeTenantAgentInstancesWithResponse(ctx context.Context, agent string, params *UpgradeTenantAgentInstancesParams, reqEditors ...RequestEditorFn) (*UpgradeTenantAgentInstancesResp, error)
@@ -1056,6 +1076,15 @@ func (c *ClientWithResponses) GetPlatformProviderPolicy(ctx context.Context, req
 	return ext.GetPlatformProviderPolicy(ctx, reqEditors...)
 }
 
+// GetPlatformT3Policy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetPlatformT3Policy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetPlatformT3Policy(ctx, reqEditors...)
+}
+
 // GetProjectLlmBudget delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) GetProjectLlmBudget(ctx context.Context, project string, params *GetProjectLlmBudgetParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1090,6 +1119,15 @@ func (c *ClientWithResponses) GetTenantOtlpExporter(ctx context.Context, exporte
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.GetTenantOtlpExporter(ctx, exporter, params, reqEditors...)
+}
+
+// GetTenantT3Policy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetTenantT3Policy(ctx context.Context, params *GetTenantT3PolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetTenantT3Policy(ctx, params, reqEditors...)
 }
 
 // InstallCapabilityMarketplaceItem delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1371,6 +1409,24 @@ func (c *ClientWithResponses) PreviewDeleteModelRouteGroup(ctx context.Context, 
 	return ext.PreviewDeleteModelRouteGroup(ctx, routeGroup, params, reqEditors...)
 }
 
+// PreviewTenantT3Policy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewTenantT3Policy(ctx context.Context, params *PreviewTenantT3PolicyParams, body PreviewTenantT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewTenantT3Policy(ctx, params, body, reqEditors...)
+}
+
+// PreviewTenantT3PolicyWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) PreviewTenantT3PolicyWithBody(ctx context.Context, params *PreviewTenantT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.PreviewTenantT3PolicyWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
 // ProbeSkillSource delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) ProbeSkillSource(ctx context.Context, params *ProbeSkillSourceParams, body ProbeSkillSourceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1468,6 +1524,24 @@ func (c *ClientWithResponses) RevokeModelGatewayProviderPluginEvalWithBody(ctx c
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.RevokeModelGatewayProviderPluginEvalWithBody(ctx, plugin, params, contentType, body, reqEditors...)
+}
+
+// RollbackRuntimeRollout delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) RollbackRuntimeRollout(ctx context.Context, rollout string, params *RollbackRuntimeRolloutParams, body RollbackRuntimeRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.RollbackRuntimeRollout(ctx, rollout, params, body, reqEditors...)
+}
+
+// RollbackRuntimeRolloutWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) RollbackRuntimeRolloutWithBody(ctx context.Context, rollout string, params *RollbackRuntimeRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.RollbackRuntimeRolloutWithBody(ctx, rollout, params, contentType, body, reqEditors...)
 }
 
 // SetEvalSuiteCapture delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1785,6 +1859,24 @@ func (c *ClientWithResponses) UpdatePlatformProviderPolicyWithBody(ctx context.C
 	return ext.UpdatePlatformProviderPolicyWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
+// UpdatePlatformT3Policy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdatePlatformT3Policy(ctx context.Context, params *UpdatePlatformT3PolicyParams, body UpdatePlatformT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdatePlatformT3Policy(ctx, params, body, reqEditors...)
+}
+
+// UpdatePlatformT3PolicyWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdatePlatformT3PolicyWithBody(ctx context.Context, params *UpdatePlatformT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdatePlatformT3PolicyWithBody(ctx, params, contentType, body, reqEditors...)
+}
+
 // UpdateProjectLlmBudget delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) UpdateProjectLlmBudget(ctx context.Context, project string, params *UpdateProjectLlmBudgetParams, body UpdateProjectLlmBudgetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1873,6 +1965,24 @@ func (c *ClientWithResponses) UpdateTenantProviderWithBody(ctx context.Context, 
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.UpdateTenantProviderWithBody(ctx, driver, params, contentType, body, reqEditors...)
+}
+
+// UpdateTenantT3Policy delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateTenantT3Policy(ctx context.Context, params *UpdateTenantT3PolicyParams, body UpdateTenantT3PolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateTenantT3Policy(ctx, params, body, reqEditors...)
+}
+
+// UpdateTenantT3PolicyWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateTenantT3PolicyWithBody(ctx context.Context, params *UpdateTenantT3PolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateTenantT3PolicyWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // UpgradeInstanceAgentVersions delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

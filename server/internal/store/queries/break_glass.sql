@@ -62,14 +62,39 @@ WHERE (status = 'active' AND expires_at <= sqlc.arg('now')) OR (status = 'pendin
 RETURNING *;
 
 -- name: ListBreakGlassSessionsToRevoke :many
--- scope: platform 定期找出需要吊销会话的受控访问授权。
+-- scope: platform 定期找出需要吊销会话或旧版 Runtime 二次复扫的受控访问授权（按退避公平排队防坏实例饿死批次）。
 SELECT g.* FROM break_glass_grants g
-WHERE g.status IN ('expired', 'revoked') AND g.activated_at IS NOT NULL AND NOT g.sessions_revoked
-ORDER BY g.updated_at
+WHERE (
+    (g.status IN ('expired', 'revoked') AND g.activated_at IS NOT NULL AND NOT g.sessions_revoked)
+    OR (g.sessions_revoked AND g.legacy_resweep_after IS NOT NULL AND g.legacy_resweep_after <= now())
+)
+  AND (g.revoke_next_attempt_at IS NULL OR g.revoke_next_attempt_at <= now())
+ORDER BY coalesce(g.revoke_next_attempt_at, g.updated_at) ASC, g.updated_at ASC
 LIMIT 100;
 
 -- name: MarkBreakGlassSessionsRevoked :exec
-UPDATE break_glass_grants SET sessions_revoked = true WHERE tenant_id = $1 AND id = $2;
+UPDATE break_glass_grants
+SET sessions_revoked = true,
+    revoke_next_attempt_at = NULL,
+    revoke_attempts = 0,
+    updated_at = now()
+WHERE tenant_id = $1 AND id = $2;
+
+-- name: MarkBreakGlassSessionsRevokedWithLegacyResweep :exec
+UPDATE break_glass_grants
+SET sessions_revoked = true,
+    legacy_resweep_after = sqlc.narg('legacy_resweep_after'),
+    revoke_next_attempt_at = NULL,
+    revoke_attempts = 0,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
+
+-- name: AdvanceBreakGlassRevokeBackoff :exec
+UPDATE break_glass_grants
+SET revoke_attempts = sqlc.arg('attempts'),
+    revoke_next_attempt_at = sqlc.arg('next_attempt_at'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
 -- name: ListActiveTenantMemberContacts :many
 SELECT u.id, u.email, u.locale FROM memberships m JOIN users u ON u.id = m.user_id

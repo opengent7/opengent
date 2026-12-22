@@ -13,7 +13,7 @@ import (
 
 const changeRuntimeRollout = `-- name: ChangeRuntimeRollout :one
 UPDATE runtime_rollouts SET status = $2, pause_reason = $3, canary_percent = $4, updated_at = now()
-WHERE id = $1 RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at
+WHERE id = $1 RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary
 `
 
 type ChangeRuntimeRolloutParams struct {
@@ -42,13 +42,123 @@ func (q *Queries) ChangeRuntimeRollout(ctx context.Context, arg ChangeRuntimeRol
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
+	)
+	return i, err
+}
+
+const clearRolloutPendingForWaitingImage = `-- name: ClearRolloutPendingForWaitingImage :one
+UPDATE agent_instances
+SET pending_runtime_version_id = NULL,
+    last_runtime_rollout_id = $1,
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id
+`
+
+type ClearRolloutPendingForWaitingImageParams struct {
+	RolloutID string
+	TenantID  string
+	ID        string
+}
+
+func (q *Queries) ClearRolloutPendingForWaitingImage(ctx context.Context, arg ClearRolloutPendingForWaitingImageParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, clearRolloutPendingForWaitingImage, arg.RolloutID, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.SessionWarnedAt,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.ModelPlatformRestartedAt,
+		&i.EnvironmentIDStatus,
+		&i.EnvironmentIDRunOpID,
+		&i.Revision,
+		&i.CapabilityRestartRequiredAt,
+		&i.CapabilityPlatformRestartedAt,
+		&i.DeliveredDirectMcpRunOpID,
+		&i.DeliveredDirectMcpEnvKeys,
+		&i.McpGatewayUnsupportedServers,
+		&i.CapabilitySyncRevision,
+		&i.RuntimeRunOpID,
+		&i.LastEnsureOpID,
+		&i.DataClass,
+		&i.ResolvedAgentVersions,
+		&i.DesiredManagedPolicyDigest,
+		&i.AppliedManagedPolicyDigest,
+		&i.PolicyRestartRequiredAt,
+		&i.PolicyPlatformRestartedAt,
+		&i.LastRuntimeRolloutID,
+		&i.RuntimeVersionMutationSeq,
+		&i.T3MigrationConfigSeq,
+		&i.T3MigrationObservedRunOpID,
+		&i.T3MigrationBootEpoch,
+		&i.T3MigrationMaxSeenBootID,
+		&i.T3RecordedMigrations,
+		&i.T3MigrationUnverifiedRuntimeID,
 	)
 	return i, err
 }
 
 const createRuntimeRollout = `-- name: CreateRuntimeRollout :one
 INSERT INTO runtime_rollouts (id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, created_by)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at
+VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary
 `
 
 type CreateRuntimeRolloutParams struct {
@@ -81,6 +191,10 @@ func (q *Queries) CreateRuntimeRollout(ctx context.Context, arg CreateRuntimeRol
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
 	)
 	return i, err
 }
@@ -103,7 +217,7 @@ func (q *Queries) GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlocke
 }
 
 const getOpenRuntimeRollout = `-- name: GetOpenRuntimeRollout :one
-SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at FROM runtime_rollouts WHERE status IN ('active', 'paused')
+SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary FROM runtime_rollouts WHERE status IN ('active', 'paused')
 `
 
 func (q *Queries) GetOpenRuntimeRollout(ctx context.Context) (RuntimeRollout, error) {
@@ -120,12 +234,16 @@ func (q *Queries) GetOpenRuntimeRollout(ctx context.Context) (RuntimeRollout, er
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
 	)
 	return i, err
 }
 
 const getRuntimeRollout = `-- name: GetRuntimeRollout :one
-SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at FROM runtime_rollouts WHERE id = $1
+SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary FROM runtime_rollouts WHERE id = $1
 `
 
 func (q *Queries) GetRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error) {
@@ -142,12 +260,16 @@ func (q *Queries) GetRuntimeRollout(ctx context.Context, id string) (RuntimeRoll
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
 	)
 	return i, err
 }
 
 const getRuntimeRolloutInstance = `-- name: GetRuntimeRolloutInstance :one
-SELECT tenant_id, rollout_id, instance_id, operation_id, status, created_at, updated_at FROM runtime_rollout_instances WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3
+SELECT tenant_id, rollout_id, instance_id, operation_id, status, created_at, updated_at, previous_runtime_version_id, previous_image, previous_custom_image_id, previous_custom_image_build_id, applied_mutation_seq, rollback_state, rollback_operation_id, rollback_reason FROM runtime_rollout_instances WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3
 `
 
 type GetRuntimeRolloutInstanceParams struct {
@@ -167,6 +289,14 @@ func (q *Queries) GetRuntimeRolloutInstance(ctx context.Context, arg GetRuntimeR
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PreviousRuntimeVersionID,
+		&i.PreviousImage,
+		&i.PreviousCustomImageID,
+		&i.PreviousCustomImageBuildID,
+		&i.AppliedMutationSeq,
+		&i.RollbackState,
+		&i.RollbackOperationID,
+		&i.RollbackReason,
 	)
 	return i, err
 }
@@ -208,7 +338,7 @@ func (q *Queries) GetRuntimeRolloutProgress(ctx context.Context, arg GetRuntimeR
 }
 
 const listBlockedRuntimeInstances = `-- name: ListBlockedRuntimeInstances :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
 WHERE (i.tenant_id = $1 OR app_platform_scope()) AND v.status = 'blocked'
   AND i.state IN ('running', 'hibernated', 'stopped')
   AND i.id > $2 ORDER BY i.id LIMIT $3
@@ -301,6 +431,57 @@ func (q *Queries) ListBlockedRuntimeInstances(ctx context.Context, arg ListBlock
 			&i.LastEnsureOpID,
 			&i.DataClass,
 			&i.ResolvedAgentVersions,
+			&i.DesiredManagedPolicyDigest,
+			&i.AppliedManagedPolicyDigest,
+			&i.PolicyRestartRequiredAt,
+			&i.PolicyPlatformRestartedAt,
+			&i.LastRuntimeRolloutID,
+			&i.RuntimeVersionMutationSeq,
+			&i.T3MigrationConfigSeq,
+			&i.T3MigrationObservedRunOpID,
+			&i.T3MigrationBootEpoch,
+			&i.T3MigrationMaxSeenBootID,
+			&i.T3RecordedMigrations,
+			&i.T3MigrationUnverifiedRuntimeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRollingBackRuntimeRollouts = `-- name: ListRollingBackRuntimeRollouts :many
+SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary FROM runtime_rollouts WHERE rollback_status = 'rolling_back' ORDER BY updated_at ASC, id ASC
+`
+
+func (q *Queries) ListRollingBackRuntimeRollouts(ctx context.Context) ([]RuntimeRollout, error) {
+	rows, err := q.db.Query(ctx, listRollingBackRuntimeRollouts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeRollout{}
+	for rows.Next() {
+		var i RuntimeRollout
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuntimeVersionID,
+			&i.Strategy,
+			&i.CanaryPercent,
+			&i.FailureThresholdPercent,
+			&i.Status,
+			&i.PauseReason,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RollbackStatus,
+			&i.RolledBackAt,
+			&i.RolledBackBy,
+			&i.RollbackSummary,
 		); err != nil {
 			return nil, err
 		}
@@ -313,7 +494,7 @@ func (q *Queries) ListBlockedRuntimeInstances(ctx context.Context, arg ListBlock
 }
 
 const listRuntimeRolloutCandidates = `-- name: ListRuntimeRolloutCandidates :many
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions FROM agent_instances i
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.name, i.state, i.desired_state, i.target_id, i.node_id, i.instance_class, i.cpu_millis, i.memory_bytes, i.disk_bytes, i.runtime_version_id, i.image, i.sandbox_runtime, i.actual_state, i.actual_detail, i.status_reason, i.status_message, i.delete_after, i.pinned, i.last_active_at, i.state_changed_at, i.created_at, i.updated_at, i.sandbox_level, i.keep_awake_until, i.session_revoke_version, i.actual_state_changed_at, i.node_recovery_attempts, i.node_recovery_not_before, i.tunnel_cert_serial, i.snapshot_key, i.reclaim_notice_ref, i.reclaim_notice_day, i.reclaim_notice_at, i.archive_snapshot_id, i.archive_expires_at, i.pending_runtime_version_id, i.next_scheduled_run_at, i.data_generation, i.custom_image_id, i.custom_image_build_id, i.pending_image, i.platform_entry, i.image_warning, i.session_deadline, i.session_checked_at, i.sandbox_image, i.sandbox_runtime_version_id, i.egress_warning, i.session_warned_at, i.rebuild_warning, i.model_restart_required_at, i.agent_versions, i.model_platform_restarted_at, i.environment_id_status, i.environment_id_run_op_id, i.revision, i.capability_restart_required_at, i.capability_platform_restarted_at, i.delivered_direct_mcp_run_op_id, i.delivered_direct_mcp_env_keys, i.mcp_gateway_unsupported_servers, i.capability_sync_revision, i.runtime_run_op_id, i.last_ensure_op_id, i.data_class, i.resolved_agent_versions, i.desired_managed_policy_digest, i.applied_managed_policy_digest, i.policy_restart_required_at, i.policy_platform_restarted_at, i.last_runtime_rollout_id, i.runtime_version_mutation_seq, i.t3_migration_config_seq, i.t3_migration_observed_run_op_id, i.t3_migration_boot_epoch, i.t3_migration_max_seen_boot_id, i.t3_recorded_migrations, i.t3_migration_unverified_runtime_id FROM agent_instances i
 WHERE (i.tenant_id = $1 OR app_platform_scope())
   AND i.runtime_version_id <> $2 AND i.state IN ('running', 'hibernated', 'stopped')
   AND NOT EXISTS (
@@ -416,6 +597,67 @@ func (q *Queries) ListRuntimeRolloutCandidates(ctx context.Context, arg ListRunt
 			&i.LastEnsureOpID,
 			&i.DataClass,
 			&i.ResolvedAgentVersions,
+			&i.DesiredManagedPolicyDigest,
+			&i.AppliedManagedPolicyDigest,
+			&i.PolicyRestartRequiredAt,
+			&i.PolicyPlatformRestartedAt,
+			&i.LastRuntimeRolloutID,
+			&i.RuntimeVersionMutationSeq,
+			&i.T3MigrationConfigSeq,
+			&i.T3MigrationObservedRunOpID,
+			&i.T3MigrationBootEpoch,
+			&i.T3MigrationMaxSeenBootID,
+			&i.T3RecordedMigrations,
+			&i.T3MigrationUnverifiedRuntimeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRuntimeRolloutInstancesForRollout = `-- name: ListRuntimeRolloutInstancesForRollout :many
+SELECT tenant_id, rollout_id, instance_id, operation_id, status, created_at, updated_at, previous_runtime_version_id, previous_image, previous_custom_image_id, previous_custom_image_build_id, applied_mutation_seq, rollback_state, rollback_operation_id, rollback_reason FROM runtime_rollout_instances
+WHERE (tenant_id = $1 OR app_platform_scope())
+  AND rollout_id = $2
+ORDER BY instance_id
+`
+
+type ListRuntimeRolloutInstancesForRolloutParams struct {
+	TenantID  string
+	RolloutID string
+}
+
+// scope: platform 按灰度计划扫描追踪行以推进升级或回滚。
+func (q *Queries) ListRuntimeRolloutInstancesForRollout(ctx context.Context, arg ListRuntimeRolloutInstancesForRolloutParams) ([]RuntimeRolloutInstance, error) {
+	rows, err := q.db.Query(ctx, listRuntimeRolloutInstancesForRollout, arg.TenantID, arg.RolloutID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeRolloutInstance{}
+	for rows.Next() {
+		var i RuntimeRolloutInstance
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.RolloutID,
+			&i.InstanceID,
+			&i.OperationID,
+			&i.Status,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PreviousRuntimeVersionID,
+			&i.PreviousImage,
+			&i.PreviousCustomImageID,
+			&i.PreviousCustomImageBuildID,
+			&i.AppliedMutationSeq,
+			&i.RollbackState,
+			&i.RollbackOperationID,
+			&i.RollbackReason,
 		); err != nil {
 			return nil, err
 		}
@@ -489,7 +731,7 @@ func (q *Queries) ListRuntimeRolloutTenants(ctx context.Context, arg ListRuntime
 }
 
 const listRuntimeRollouts = `-- name: ListRuntimeRollouts :many
-SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at FROM runtime_rollouts WHERE id > $1 ORDER BY id LIMIT $2
+SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary FROM runtime_rollouts WHERE id > $1 ORDER BY id LIMIT $2
 `
 
 type ListRuntimeRolloutsParams struct {
@@ -517,6 +759,10 @@ func (q *Queries) ListRuntimeRollouts(ctx context.Context, arg ListRuntimeRollou
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.RollbackStatus,
+			&i.RolledBackAt,
+			&i.RolledBackBy,
+			&i.RollbackSummary,
 		); err != nil {
 			return nil, err
 		}
@@ -529,7 +775,7 @@ func (q *Queries) ListRuntimeRollouts(ctx context.Context, arg ListRuntimeRollou
 }
 
 const lockRuntimeRollout = `-- name: LockRuntimeRollout :one
-SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at FROM runtime_rollouts WHERE id = $1 FOR UPDATE
+SELECT id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary FROM runtime_rollouts WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockRuntimeRollout(ctx context.Context, id string) (RuntimeRollout, error) {
@@ -546,8 +792,34 @@ func (q *Queries) LockRuntimeRollout(ctx context.Context, id string) (RuntimeRol
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
 	)
 	return i, err
+}
+
+const markRuntimeRolloutInstanceSuperseded = `-- name: MarkRuntimeRolloutInstanceSuperseded :exec
+UPDATE runtime_rollout_instances
+SET status = 'superseded',
+    operation_id = NULL,
+    updated_at = now()
+WHERE tenant_id = $1
+  AND rollout_id = $2
+  AND instance_id = $3
+  AND status IN ('pending', 'waiting_image', 'upgrading')
+`
+
+type MarkRuntimeRolloutInstanceSupersededParams struct {
+	TenantID   string
+	RolloutID  string
+	InstanceID string
+}
+
+func (q *Queries) MarkRuntimeRolloutInstanceSuperseded(ctx context.Context, arg MarkRuntimeRolloutInstanceSupersededParams) error {
+	_, err := q.db.Exec(ctx, markRuntimeRolloutInstanceSuperseded, arg.TenantID, arg.RolloutID, arg.InstanceID)
+	return err
 }
 
 const markRuntimeRolloutUpgrading = `-- name: MarkRuntimeRolloutUpgrading :exec
@@ -657,6 +929,222 @@ func (q *Queries) ResumeWaitingRuntimeRolloutInstance(ctx context.Context, arg R
 	return result.RowsAffected(), nil
 }
 
+const setRolloutPendingRuntime = `-- name: SetRolloutPendingRuntime :one
+UPDATE agent_instances
+SET pending_runtime_version_id = $1,
+    last_runtime_rollout_id = $2,
+    runtime_version_mutation_seq = runtime_version_mutation_seq + 1,
+    updated_at = now()
+WHERE tenant_id = $3 AND id = $4
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id
+`
+
+type SetRolloutPendingRuntimeParams struct {
+	RuntimeVersionID pgtype.Text
+	RolloutID        string
+	TenantID         string
+	ID               string
+}
+
+func (q *Queries) SetRolloutPendingRuntime(ctx context.Context, arg SetRolloutPendingRuntimeParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setRolloutPendingRuntime,
+		arg.RuntimeVersionID,
+		arg.RolloutID,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.SessionWarnedAt,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.ModelPlatformRestartedAt,
+		&i.EnvironmentIDStatus,
+		&i.EnvironmentIDRunOpID,
+		&i.Revision,
+		&i.CapabilityRestartRequiredAt,
+		&i.CapabilityPlatformRestartedAt,
+		&i.DeliveredDirectMcpRunOpID,
+		&i.DeliveredDirectMcpEnvKeys,
+		&i.McpGatewayUnsupportedServers,
+		&i.CapabilitySyncRevision,
+		&i.RuntimeRunOpID,
+		&i.LastEnsureOpID,
+		&i.DataClass,
+		&i.ResolvedAgentVersions,
+		&i.DesiredManagedPolicyDigest,
+		&i.AppliedManagedPolicyDigest,
+		&i.PolicyRestartRequiredAt,
+		&i.PolicyPlatformRestartedAt,
+		&i.LastRuntimeRolloutID,
+		&i.RuntimeVersionMutationSeq,
+		&i.T3MigrationConfigSeq,
+		&i.T3MigrationObservedRunOpID,
+		&i.T3MigrationBootEpoch,
+		&i.T3MigrationMaxSeenBootID,
+		&i.T3RecordedMigrations,
+		&i.T3MigrationUnverifiedRuntimeID,
+	)
+	return i, err
+}
+
+const setRolloutWaitingAttribution = `-- name: SetRolloutWaitingAttribution :one
+UPDATE agent_instances
+SET last_runtime_rollout_id = $1,
+    updated_at = now()
+WHERE tenant_id = $2 AND id = $3
+RETURNING id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id
+`
+
+type SetRolloutWaitingAttributionParams struct {
+	RolloutID string
+	TenantID  string
+	ID        string
+}
+
+func (q *Queries) SetRolloutWaitingAttribution(ctx context.Context, arg SetRolloutWaitingAttributionParams) (AgentInstance, error) {
+	row := q.db.QueryRow(ctx, setRolloutWaitingAttribution, arg.RolloutID, arg.TenantID, arg.ID)
+	var i AgentInstance
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.ProjectID,
+		&i.OwnerID,
+		&i.Name,
+		&i.State,
+		&i.DesiredState,
+		&i.TargetID,
+		&i.NodeID,
+		&i.InstanceClass,
+		&i.CpuMillis,
+		&i.MemoryBytes,
+		&i.DiskBytes,
+		&i.RuntimeVersionID,
+		&i.Image,
+		&i.SandboxRuntime,
+		&i.ActualState,
+		&i.ActualDetail,
+		&i.StatusReason,
+		&i.StatusMessage,
+		&i.DeleteAfter,
+		&i.Pinned,
+		&i.LastActiveAt,
+		&i.StateChangedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SandboxLevel,
+		&i.KeepAwakeUntil,
+		&i.SessionRevokeVersion,
+		&i.ActualStateChangedAt,
+		&i.NodeRecoveryAttempts,
+		&i.NodeRecoveryNotBefore,
+		&i.TunnelCertSerial,
+		&i.SnapshotKey,
+		&i.ReclaimNoticeRef,
+		&i.ReclaimNoticeDay,
+		&i.ReclaimNoticeAt,
+		&i.ArchiveSnapshotID,
+		&i.ArchiveExpiresAt,
+		&i.PendingRuntimeVersionID,
+		&i.NextScheduledRunAt,
+		&i.DataGeneration,
+		&i.CustomImageID,
+		&i.CustomImageBuildID,
+		&i.PendingImage,
+		&i.PlatformEntry,
+		&i.ImageWarning,
+		&i.SessionDeadline,
+		&i.SessionCheckedAt,
+		&i.SandboxImage,
+		&i.SandboxRuntimeVersionID,
+		&i.EgressWarning,
+		&i.SessionWarnedAt,
+		&i.RebuildWarning,
+		&i.ModelRestartRequiredAt,
+		&i.AgentVersions,
+		&i.ModelPlatformRestartedAt,
+		&i.EnvironmentIDStatus,
+		&i.EnvironmentIDRunOpID,
+		&i.Revision,
+		&i.CapabilityRestartRequiredAt,
+		&i.CapabilityPlatformRestartedAt,
+		&i.DeliveredDirectMcpRunOpID,
+		&i.DeliveredDirectMcpEnvKeys,
+		&i.McpGatewayUnsupportedServers,
+		&i.CapabilitySyncRevision,
+		&i.RuntimeRunOpID,
+		&i.LastEnsureOpID,
+		&i.DataClass,
+		&i.ResolvedAgentVersions,
+		&i.DesiredManagedPolicyDigest,
+		&i.AppliedManagedPolicyDigest,
+		&i.PolicyRestartRequiredAt,
+		&i.PolicyPlatformRestartedAt,
+		&i.LastRuntimeRolloutID,
+		&i.RuntimeVersionMutationSeq,
+		&i.T3MigrationConfigSeq,
+		&i.T3MigrationObservedRunOpID,
+		&i.T3MigrationBootEpoch,
+		&i.T3MigrationMaxSeenBootID,
+		&i.T3RecordedMigrations,
+		&i.T3MigrationUnverifiedRuntimeID,
+	)
+	return i, err
+}
+
 const setTenantMaintenanceWindow = `-- name: SetTenantMaintenanceWindow :exec
 UPDATE tenants SET maintenance_window = $2, updated_at = now() WHERE id = $1
 `
@@ -669,6 +1157,53 @@ type SetTenantMaintenanceWindowParams struct {
 func (q *Queries) SetTenantMaintenanceWindow(ctx context.Context, arg SetTenantMaintenanceWindowParams) error {
 	_, err := q.db.Exec(ctx, setTenantMaintenanceWindow, arg.ID, arg.MaintenanceWindow)
 	return err
+}
+
+const startRuntimeRolloutRollback = `-- name: StartRuntimeRolloutRollback :one
+UPDATE runtime_rollouts
+SET status = CASE WHEN status IN ('active', 'paused') THEN 'cancelled' ELSE status END,
+    pause_reason = CASE WHEN $1::text <> '' THEN $1::text ELSE pause_reason END,
+    rollback_status = 'rolling_back',
+    rolled_back_at = coalesce(rolled_back_at, now()),
+    rolled_back_by = $2,
+    rollback_summary = $3,
+    updated_at = now()
+WHERE id = $4
+RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary
+`
+
+type StartRuntimeRolloutRollbackParams struct {
+	PauseReason     string
+	RolledBackBy    pgtype.Text
+	RollbackSummary []byte
+	ID              string
+}
+
+func (q *Queries) StartRuntimeRolloutRollback(ctx context.Context, arg StartRuntimeRolloutRollbackParams) (RuntimeRollout, error) {
+	row := q.db.QueryRow(ctx, startRuntimeRolloutRollback,
+		arg.PauseReason,
+		arg.RolledBackBy,
+		arg.RollbackSummary,
+		arg.ID,
+	)
+	var i RuntimeRollout
+	err := row.Scan(
+		&i.ID,
+		&i.RuntimeVersionID,
+		&i.Strategy,
+		&i.CanaryPercent,
+		&i.FailureThresholdPercent,
+		&i.Status,
+		&i.PauseReason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
+	)
+	return i, err
 }
 
 const trackRuntimeRolloutInstance = `-- name: TrackRuntimeRolloutInstance :exec
@@ -687,6 +1222,47 @@ func (q *Queries) TrackRuntimeRolloutInstance(ctx context.Context, arg TrackRunt
 	return err
 }
 
+const trackRuntimeRolloutInstanceWithSnapshot = `-- name: TrackRuntimeRolloutInstanceWithSnapshot :exec
+INSERT INTO runtime_rollout_instances (
+    tenant_id, rollout_id, instance_id, status,
+    previous_runtime_version_id, previous_image, previous_custom_image_id, previous_custom_image_build_id,
+    applied_mutation_seq
+) VALUES (
+    $1, $2, $3, $4,
+    $5, $6,
+    $7, $8,
+    $9
+)
+ON CONFLICT (rollout_id, instance_id) DO NOTHING
+`
+
+type TrackRuntimeRolloutInstanceWithSnapshotParams struct {
+	TenantID                   string
+	RolloutID                  string
+	InstanceID                 string
+	Status                     string
+	PreviousRuntimeVersionID   pgtype.Text
+	PreviousImage              string
+	PreviousCustomImageID      pgtype.Text
+	PreviousCustomImageBuildID pgtype.Text
+	AppliedMutationSeq         int64
+}
+
+func (q *Queries) TrackRuntimeRolloutInstanceWithSnapshot(ctx context.Context, arg TrackRuntimeRolloutInstanceWithSnapshotParams) error {
+	_, err := q.db.Exec(ctx, trackRuntimeRolloutInstanceWithSnapshot,
+		arg.TenantID,
+		arg.RolloutID,
+		arg.InstanceID,
+		arg.Status,
+		arg.PreviousRuntimeVersionID,
+		arg.PreviousImage,
+		arg.PreviousCustomImageID,
+		arg.PreviousCustomImageBuildID,
+		arg.AppliedMutationSeq,
+	)
+	return err
+}
+
 const trackWaitingRuntimeRolloutInstance = `-- name: TrackWaitingRuntimeRolloutInstance :exec
 INSERT INTO runtime_rollout_instances (tenant_id, rollout_id, instance_id, status) VALUES ($1, $2, $3, 'waiting_image')
 ON CONFLICT (rollout_id, instance_id) DO NOTHING
@@ -701,4 +1277,103 @@ type TrackWaitingRuntimeRolloutInstanceParams struct {
 func (q *Queries) TrackWaitingRuntimeRolloutInstance(ctx context.Context, arg TrackWaitingRuntimeRolloutInstanceParams) error {
 	_, err := q.db.Exec(ctx, trackWaitingRuntimeRolloutInstance, arg.TenantID, arg.RolloutID, arg.InstanceID)
 	return err
+}
+
+const updateRuntimeRolloutInstanceRollback = `-- name: UpdateRuntimeRolloutInstanceRollback :exec
+UPDATE runtime_rollout_instances
+SET rollback_state = $1,
+    rollback_operation_id = $2,
+    rollback_reason = $3,
+    updated_at = now()
+WHERE tenant_id = $4
+  AND rollout_id = $5
+  AND instance_id = $6
+`
+
+type UpdateRuntimeRolloutInstanceRollbackParams struct {
+	RollbackState       string
+	RollbackOperationID pgtype.Text
+	RollbackReason      string
+	TenantID            string
+	RolloutID           string
+	InstanceID          string
+}
+
+func (q *Queries) UpdateRuntimeRolloutInstanceRollback(ctx context.Context, arg UpdateRuntimeRolloutInstanceRollbackParams) error {
+	_, err := q.db.Exec(ctx, updateRuntimeRolloutInstanceRollback,
+		arg.RollbackState,
+		arg.RollbackOperationID,
+		arg.RollbackReason,
+		arg.TenantID,
+		arg.RolloutID,
+		arg.InstanceID,
+	)
+	return err
+}
+
+const updateRuntimeRolloutInstanceStateAndSeq = `-- name: UpdateRuntimeRolloutInstanceStateAndSeq :exec
+UPDATE runtime_rollout_instances
+SET status = $1,
+    operation_id = $2,
+    applied_mutation_seq = $3,
+    updated_at = now()
+WHERE tenant_id = $4 AND rollout_id = $5 AND instance_id = $6
+`
+
+type UpdateRuntimeRolloutInstanceStateAndSeqParams struct {
+	Status             string
+	OperationID        pgtype.Text
+	AppliedMutationSeq int64
+	TenantID           string
+	RolloutID          string
+	InstanceID         string
+}
+
+func (q *Queries) UpdateRuntimeRolloutInstanceStateAndSeq(ctx context.Context, arg UpdateRuntimeRolloutInstanceStateAndSeqParams) error {
+	_, err := q.db.Exec(ctx, updateRuntimeRolloutInstanceStateAndSeq,
+		arg.Status,
+		arg.OperationID,
+		arg.AppliedMutationSeq,
+		arg.TenantID,
+		arg.RolloutID,
+		arg.InstanceID,
+	)
+	return err
+}
+
+const updateRuntimeRolloutRollbackProgress = `-- name: UpdateRuntimeRolloutRollbackProgress :one
+UPDATE runtime_rollouts
+SET rollback_status = $1,
+    rollback_summary = $2,
+    updated_at = now()
+WHERE id = $3
+RETURNING id, runtime_version_id, strategy, canary_percent, failure_threshold_percent, status, pause_reason, created_by, created_at, updated_at, rollback_status, rolled_back_at, rolled_back_by, rollback_summary
+`
+
+type UpdateRuntimeRolloutRollbackProgressParams struct {
+	RollbackStatus  string
+	RollbackSummary []byte
+	ID              string
+}
+
+func (q *Queries) UpdateRuntimeRolloutRollbackProgress(ctx context.Context, arg UpdateRuntimeRolloutRollbackProgressParams) (RuntimeRollout, error) {
+	row := q.db.QueryRow(ctx, updateRuntimeRolloutRollbackProgress, arg.RollbackStatus, arg.RollbackSummary, arg.ID)
+	var i RuntimeRollout
+	err := row.Scan(
+		&i.ID,
+		&i.RuntimeVersionID,
+		&i.Strategy,
+		&i.CanaryPercent,
+		&i.FailureThresholdPercent,
+		&i.Status,
+		&i.PauseReason,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RollbackStatus,
+		&i.RolledBackAt,
+		&i.RolledBackBy,
+		&i.RollbackSummary,
+	)
+	return i, err
 }
