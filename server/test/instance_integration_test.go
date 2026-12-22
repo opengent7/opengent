@@ -475,6 +475,7 @@ func startFakeRuntimeAgent(t *testing.T, np *nodePlatform) (string, *fakeRuntime
 		rt.mu.Unlock()
 		_ = json.NewEncoder(w).Encode(runtimeagent.StatusResponse{
 			Ready: ready, RuntimeRunning: ready, CredentialProxy: cp, RestoreProtocol: protocol,
+			RuntimeIdentityReady: true, SecretInjectionReady: true, T3EphemeralReady: true,
 			IDEOptions: rt.ideOptions.Load(), ModelGateway: rt.modelGateway.Load(), MCPGateway: rt.mcpGateway.Load(),
 			Undrain: !rt.noUndrain.Load(), DrainRunID: curRunOpID,
 		})

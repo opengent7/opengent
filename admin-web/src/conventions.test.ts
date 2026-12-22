@@ -1173,4 +1173,30 @@ describe("admin-web conventions", () => {
     }
     expect(bad).toEqual([]);
   });
+
+  it("renders sandbox drivers dynamically from API descriptors without hardcoded driver lists in target/platform/instance views", () => {
+    const forbiddenStaticLists = /\b(?:DRIVER_ORDER|CUSTOM_IMAGE_DRIVERS|SANDBOX_DRIVERS|SandboxPlatformChoiceKey)\b/;
+    const forbiddenDriverLiteral = /["'](?:opensandbox|e2b|cubesandbox|space|daytona|vercel)["']/;
+    const dynamicOnlyFiles = [
+      "./features/platform/components/SandboxDriverSettingsCard.tsx",
+      "./features/machines/sandboxCapabilities.ts",
+      "./features/machines/components/TargetsPage.tsx",
+      "./features/machines/components/TargetDetailPage.tsx",
+      "./features/machines/components/NodesPage.tsx",
+      "./features/config/components/InstanceClassDialog.tsx",
+      "./features/instances/components/CreateInstanceDialog.tsx",
+      "./features/instances/components/SandboxInstanceNotices.tsx",
+    ];
+    const bad: string[] = [];
+    for (const [file, source] of Object.entries(appSources)) {
+      const code = stripComments(source);
+      if (forbiddenStaticLists.test(code)) {
+        bad.push(`${file}: hardcoded sandbox driver list/union`);
+      }
+      if (dynamicOnlyFiles.includes(file) && forbiddenDriverLiteral.test(code)) {
+        bad.push(`${file}: hardcoded sandbox driver literal in dynamic descriptor view`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
 });

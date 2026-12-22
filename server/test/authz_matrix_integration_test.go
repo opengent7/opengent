@@ -579,6 +579,7 @@ var memberReadable = map[string]bool{
 	"getMyLlmUsage": true, "listMyLlmUsageRequests": true, "streamEvents": true,
 	"getTarget": true, "listTargetNodes": true,
 	"listCapabilityMarketplace": true, "listInstructions": true, "listProviderRequests": true, "listSubagents": true, "previewDeleteInstances": true,
+	"getTenantT3Policy": true, "previewTenantT3Policy": true,
 }
 
 var projectMemberReadable = map[string]bool{
@@ -967,6 +968,10 @@ func TestAuthzMatrix(t *testing.T) {
 		},
 		{name: "listEvalSuites project_id", method: http.MethodGet, path: func(id string) string { return "/eval/suites?project_id=" + id }, key: "project", token: f.adminB, allow2xx: true},
 		{name: "listEgressBlocks project_id", method: http.MethodGet, path: func(id string) string { return "/egress-blocks?project_id=" + id }, key: "project", token: f.adminB, allow2xx: true},
+		{
+			name: "previewTenantT3Policy instance_id", method: http.MethodPost, path: same("/t3-policy:preview"), key: "instance", token: f.adminB,
+			body: func(id string) any { return map[string]any{"instance_id": id} },
+		},
 	}
 	for _, p := range probes {
 		realID := f.real[p.key]
