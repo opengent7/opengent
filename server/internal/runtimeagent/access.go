@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,11 +17,15 @@ import (
 
 const (
 	runtimePairingPath        = "/api/opengent/pairing"
+	runtimeAbortPairingPath   = "/api/opengent/pairing/abort"
 	runtimeRevokeSessionsPath = "/api/opengent/sessions/revoke"
 	revokeOverallTimeout      = 45 * time.Second
 )
 
-var errLoopbackAccessUnsupported = errors.New("loopback runtime access endpoint unsupported")
+var (
+	errLoopbackAccessUnsupported = errors.New("loopback runtime access endpoint unsupported")
+	ErrAbortPairingUnsupported   = errors.New("abort pairing is not supported by this runtime")
+)
 
 type revokeCall struct {
 	done    chan struct{}
@@ -230,8 +235,14 @@ func (m *accessManager) abortPairing(ctx context.Context, pairingID string) erro
 	if pairingID == "" {
 		return errors.New("pairing id is required")
 	}
-	err := m.doLoopbackJSON(ctx, runtimeRevokeSessionsPath, map[string]string{"mode": "abort_pairing", "id": pairingID}, nil)
+	var ack struct {
+		Aborted bool `json:"aborted"`
+	}
+	err := m.doLoopbackJSON(ctx, runtimeAbortPairingPath, map[string]string{"id": pairingID}, &ack)
 	if err == nil {
+		if !ack.Aborted {
+			return errors.New("abort pairing: runtime did not acknowledge aborted=true")
+		}
 		return nil
 	}
 	if !errors.Is(err, errLoopbackAccessUnsupported) {
@@ -242,6 +253,9 @@ func (m *accessManager) abortPairing(ctx context.Context, pairingID string) erro
 		return err
 	}
 	if !resp.OK {
+		if strings.Contains(resp.Error, oginit.ErrAbortPairingUnsupported.Error()) || strings.Contains(resp.Error, "not supported") {
+			return ErrAbortPairingUnsupported
+		}
 		return fmt.Errorf("abort pairing: %s", resp.Error)
 	}
 	return nil

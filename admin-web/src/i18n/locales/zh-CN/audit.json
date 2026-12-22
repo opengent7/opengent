@@ -319,6 +319,7 @@
     "verifyRuntime": "发起 Runtime 在线验证",
     "verifySignup": "验证注册邮箱",
     "waitRuntimeRolloutImage": "等待升级镜像就绪",
+    "skipIncompatibleRuntimeRolloutInstance": "跳过迁移不兼容的灰度实例",
     "waiveCustomImageBuildScan": "豁免镜像漏洞扫描阻断",
     "warnInstanceRestart": "发送实例重启提醒",
     "approveProviderRequest": "批准 Provider 启用申请",

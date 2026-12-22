@@ -1212,10 +1212,14 @@ func (a *Agent) abortPairing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.accessClient().abortPairing(r.Context(), strings.TrimSpace(body.ID)); err != nil {
+		if errors.Is(err, ErrAbortPairingUnsupported) {
+			writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "abort pairing unsupported"})
+			return
+		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "abort pairing failed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "aborted": true})
 }
 
 func (a *Agent) syncIDEPort(ctx context.Context) {

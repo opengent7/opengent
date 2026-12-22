@@ -72,6 +72,11 @@ func (s *CapabilityService) InstancePayloadWithReadiness(ctx context.Context, in
 			return err
 		}
 		skillWinners := selectWinningSkills(items)
+		policyMCPs, err := synthesizeInstanceManagedMCPs(ctx, q, inst, secPol.BlocksHighRiskStdioMCP())
+		if err != nil {
+			return err
+		}
+		out.PolicyMCPs = policyMCPs
 		enabled := map[string]bool{}
 		for _, it := range items {
 			if it.Enabled {

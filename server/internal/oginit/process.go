@@ -434,7 +434,7 @@ func (p *Proc) Stop(grace time.Duration) {
 		p.cancelLaunch = nil
 	}
 	pgid, exited, loopDone, launchDone, spec := p.pgid, p.exited, p.loopDone, p.launchDone, p.spec
-	p.cmd, p.pgid, p.running = nil, 0, false
+	p.cmd, p.pgid, p.running, p.loopDone = nil, 0, false, nil
 	hook := p.stopHook
 	p.stopHook = nil
 	p.mu.Unlock()

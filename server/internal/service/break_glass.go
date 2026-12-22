@@ -663,7 +663,7 @@ func (s *BreakGlassService) Connect(ctx context.Context, grantID string, wake bo
 	if recheckErr != nil {
 		if s.runtime != nil && inst.State == string(domain.StateRunning) && pairing.ID != "" {
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			if rerr := s.runtime.AbortBreakGlassPairing(rctx, inst, pairing.ID); rerr != nil && s.logger != nil {
+			if rerr := s.runtime.AbortBreakGlassPairing(rctx, inst, pairing.ID); rerr != nil && !errors.Is(rerr, runtimeagent.ErrAbortPairingUnsupported) && s.logger != nil {
 				s.logger.WarnContext(rctx, "compensate abort break-glass pairing after connect failure",
 					"grant_id", g.ID, "instance_id", inst.ID, "pairing_id", pairing.ID, "error", rerr)
 			}
@@ -775,23 +775,37 @@ func (s *BreakGlassService) runtimeSupportsControlledAccessV2(ctx context.Contex
 
 func (s *BreakGlassService) revokeSessions(ctx context.Context, g sqlc.BreakGlassGrant, inst sqlc.AgentInstance) {
 	now := s.clock.Now()
-	if s.runtime != nil && inst.State == string(domain.StateRunning) {
-		if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
+	scheduleBackoff := func() {
+		attempts := g.RevokeAttempts + 1
+		nextAt := now.Add(breakGlassRevokeBackoff(attempts))
+		if berr := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
+			return q.AdvanceBreakGlassRevokeBackoff(ctx, sqlc.AdvanceBreakGlassRevokeBackoffParams{
+				TenantID:      g.TenantID,
+				ID:            g.ID,
+				Attempts:      attempts,
+				NextAttemptAt: ts(nextAt),
+			})
+		}); berr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "advance break-glass revoke backoff", "grant_id", g.ID, "error", berr)
+		}
+	}
+	if s.runtime != nil {
+		switch inst.State {
+		case string(domain.StatePurged):
+		case string(domain.StateRunning):
+			if err := s.runtime.RevokeBreakGlassSessions(ctx, inst, grantLabel(g)); err != nil {
+				if s.logger != nil {
+					s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
+				}
+				scheduleBackoff()
+				return
+			}
+		default:
 			if s.logger != nil {
-				s.logger.WarnContext(ctx, "revoke break-glass sessions", "grant_id", g.ID, "instance_id", inst.ID, "error", err)
+				s.logger.DebugContext(ctx, "deferring break-glass session revocation while instance is offline",
+					"grant_id", g.ID, "instance_id", inst.ID, "state", inst.State)
 			}
-			attempts := g.RevokeAttempts + 1
-			nextAt := now.Add(breakGlassRevokeBackoff(attempts))
-			if berr := s.store.WithScope(ctx, store.Scope{TenantID: g.TenantID}, func(q *sqlc.Queries) error {
-				return q.AdvanceBreakGlassRevokeBackoff(ctx, sqlc.AdvanceBreakGlassRevokeBackoffParams{
-					TenantID:      g.TenantID,
-					ID:            g.ID,
-					Attempts:      attempts,
-					NextAttemptAt: ts(nextAt),
-				})
-			}); berr != nil && s.logger != nil {
-				s.logger.WarnContext(ctx, "advance break-glass revoke backoff", "grant_id", g.ID, "error", berr)
-			}
+			scheduleBackoff()
 			return
 		}
 	}

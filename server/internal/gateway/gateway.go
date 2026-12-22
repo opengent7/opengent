@@ -182,7 +182,7 @@ func isEnvHost(host, envDomain string) bool {
 }
 
 const apiCORSAllowedHeaders = "Authorization, Content-Type, Accept-Language, Idempotency-Key, X-OpenGent-Tenant, " +
-	"X-OpenGent-Client, traceparent, tracestate"
+	"X-OpenGent-Client, X-OpenGent-Client-Version, traceparent, tracestate"
 
 func apiCORS(allowed []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

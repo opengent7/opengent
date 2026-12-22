@@ -492,7 +492,13 @@ func Expand(req ConfigRequest) (Expanded, error) {
 }
 
 func managedPolicyMCPsFromCapabilities(caps *Capabilities) []domain.ManagedPolicyMCP {
-	if caps == nil || len(caps.MCP) == 0 {
+	if caps == nil {
+		return nil
+	}
+	if len(caps.PolicyMCPs) > 0 {
+		return slices.Clone(caps.PolicyMCPs)
+	}
+	if len(caps.MCP) == 0 {
 		return nil
 	}
 	out := make([]domain.ManagedPolicyMCP, 0, len(caps.MCP))
@@ -517,7 +523,7 @@ func managedPolicyMCPsFromCapabilities(caps *Capabilities) []domain.ManagedPolic
 			}
 		case "remote":
 			if m.GatewayProxy {
-				entry.Headers = []domain.ManagedPolicyMCPVar{{Name: "Authorization", Value: "Bearer ${" + domain.MCPGatewayAuthEnv + "}"}}
+				entry.Headers = []domain.ManagedPolicyMCPVar{{Name: "Authorization", Value: "${" + domain.MCPGatewayAuthEnv + "}"}}
 			} else {
 				for _, h := range m.Headers {
 					val := h.Value

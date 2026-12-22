@@ -64,7 +64,6 @@ func TestDeletePersistsAndReplaysStorageAbsentVerifiedAcrossDisconnect(t *testin
 
 	a := New(prov, "test", quiet)
 	a.SetStateDir(stateDir)
-	// Sender is nil to simulate disconnect when delete finishes.
 	a.HandleControl(context.Background(), &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Delete{
 			Delete: &tunnelv1.DeleteInstance{

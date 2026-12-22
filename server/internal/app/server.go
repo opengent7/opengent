@@ -1010,6 +1010,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		logger.With("component", "ephemeral-sweeper"),
 	)
 	ephemeralSweeper.SetQueue(lc.Queue)
+	lc.Controller.SetEphemeralPurgeFinalizer(ephemeralSweeper.FinalizePurgedLeaseInTx)
 	lc.Controller.SetEphemeralLeaseSweeper(ephemeralSweeper)
 	tenantDeletion := service.NewTenantDeletionService(db, rec, clk, lc.Queue, instances, snapshots, snapshotObjects, notifier, 0,
 		logger.With("component", "tenant-deletion"))

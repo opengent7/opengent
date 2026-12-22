@@ -1,9 +1,7 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -51,34 +49,14 @@ func (v InstanceView) WithManagedPolicyState(desired, applied string, restartAt 
 }
 
 func parseT3RecordedMigrations(raw []byte) ([]domain.T3RecordedMigration, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return nil, nil
-	}
-	var out []domain.T3RecordedMigration
-	if err := json.Unmarshal(trimmed, &out); err != nil {
-		return nil, fmt.Errorf("parse t3_recorded_migrations: %w", err)
-	}
-	return out, nil
+	return domain.ParseT3RecordedMigrations(raw)
 }
 
 func parseRuntimeT3V2Migrations(raw []byte) ([]int, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
-		return nil, nil
-	}
-	var out []int
-	if err := json.Unmarshal(trimmed, &out); err != nil {
-		return nil, fmt.Errorf("parse t3_v2_migrations: %w", err)
-	}
-	return out, nil
+	return domain.ParseRuntimeT3V2Migrations(raw)
 }
 
-type runtimeMigrationCompatResult struct {
-	Compatible bool
-	Unknown    []int
-	Reason     string
-}
+type runtimeMigrationCompatResult = domain.T3MigrationCompatResult
 
 func evaluateRuntimeMigrationCompatibility(
 	recorded []domain.T3RecordedMigration,
@@ -88,38 +66,7 @@ func evaluateRuntimeMigrationCompatibility(
 	unverifiedNewerThanTarget bool,
 	targetRuntimeID string,
 ) runtimeMigrationCompatResult {
-	if len(recorded) > 0 {
-		ok, unknown := domain.CheckT3MigrationHistoryCompatible(recorded, targetKnownIDs)
-		if !ok {
-			return runtimeMigrationCompatResult{
-				Compatible: false,
-				Unknown:    unknown,
-				Reason:     "incompatible_t3_migrations",
-			}
-		}
-	}
-	if unverifiedRuntimeID != "" && unverifiedRuntimeID != targetRuntimeID {
-		if len(unverifiedKnownIDs) > 0 {
-			asRec := make([]domain.T3RecordedMigration, len(unverifiedKnownIDs))
-			for i, id := range unverifiedKnownIDs {
-				asRec[i] = domain.T3RecordedMigration{ID: id}
-			}
-			ok, unknown := domain.CheckT3MigrationHistoryCompatible(asRec, targetKnownIDs)
-			if !ok {
-				return runtimeMigrationCompatResult{
-					Compatible: false,
-					Unknown:    unknown,
-					Reason:     "unverified_t3_migrations",
-				}
-			}
-		} else if unverifiedNewerThanTarget {
-			return runtimeMigrationCompatResult{
-				Compatible: false,
-				Reason:     "t3_migrations_unverified",
-			}
-		}
-	}
-	return runtimeMigrationCompatResult{Compatible: true}
+	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnownIDs, unverifiedRuntimeID, unverifiedKnownIDs, unverifiedNewerThanTarget, targetRuntimeID)
 }
 
 func checkInstanceRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetRV sqlc.RuntimeVersion) (runtimeMigrationCompatResult, error) {
@@ -149,7 +96,7 @@ func checkInstanceRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Que
 			return runtimeMigrationCompatResult{}, fmt.Errorf("load unverified runtime %s: %w", inst.T3MigrationUnverifiedRuntimeID, uerr)
 		}
 	}
-	return evaluateRuntimeMigrationCompatibility(recorded, targetKnown, inst.T3MigrationUnverifiedRuntimeID, unverifiedKnown, unverifiedNewer, targetRV.ID), nil
+	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnown, inst.T3MigrationUnverifiedRuntimeID, unverifiedKnown, unverifiedNewer, targetRV.ID), nil
 }
 
 type UpgradeResult struct {

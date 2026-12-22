@@ -857,7 +857,7 @@ func synthesizeInstanceManagedMCPs(ctx context.Context, q *sqlc.Queries, inst sq
 			m.Transport = cfg.Remote.Transport
 			if cfg.Remote.IsGatewayProxied() {
 				m.URL = domain.DefaultModelProxyBaseURL + "/mcp/" + r.ID
-				m.Headers = []domain.ManagedPolicyMCPVar{{Name: "Authorization", Value: "Bearer ${" + domain.MCPGatewayAuthEnv + "}"}}
+				m.Headers = []domain.ManagedPolicyMCPVar{{Name: "Authorization", Value: "${" + domain.MCPGatewayAuthEnv + "}"}}
 			} else {
 				m.URL = cfg.Remote.URL
 				for _, h := range cfg.Remote.Headers {

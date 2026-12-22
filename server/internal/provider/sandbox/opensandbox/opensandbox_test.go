@@ -195,12 +195,18 @@ func TestDriverLifecycle(t *testing.T) {
 	}
 	body, _ := json.Marshal(f.created[0])
 	for _, want := range []string{
-		`"entrypoint":["tini","--","/opt/opengent/runtime/og-init"]`, `"cpu":"2000m"`, `"memory":"4096Mi"`,
+		`"entrypoint":["sh","-c",`, `/var/lib/opengent-runtime`, `/run/opengent/secrets`, `/run/opengent/t3-ephemeral`,
+		`exec tini -- /opt/opengent/runtime/og-init`, `"cpu":"2000m"`, `"memory":"4096Mi"`,
 		`"claimName":"og-01abc-home"`, `"claimName":"og-01abc-workspace"`, `"defaultAction":"deny"`,
 		`{"action":"allow","ports":[8443],"target":"gw.example.com"}`, `"opengent.instance":"ins_01ABC"`,
 	} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("create request lacks %s: %s", want, body)
+		}
+	}
+	for _, wantDir := range []string{"/var/lib/opengent-runtime", "/run/opengent/secrets", "/run/opengent/t3-ephemeral"} {
+		if !strings.Contains(verifyTokenMountScript, wantDir) {
+			t.Errorf("verifyTokenMountScript must verify tmpfs dir %s", wantDir)
 		}
 	}
 	if strings.Contains(string(body), `"timeout"`) {

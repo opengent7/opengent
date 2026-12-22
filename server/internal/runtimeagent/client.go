@@ -210,9 +210,21 @@ func (c *Client) IssueBreakGlassPairing(ctx context.Context, scopes []string, la
 
 func (c *Client) AbortPairing(ctx context.Context, pairingID string) error {
 	var out struct {
-		OK bool `json:"ok"`
+		OK      bool `json:"ok"`
+		Aborted bool `json:"aborted"`
 	}
-	return c.do(ctx, http.MethodPost, "/v1/pairing:abort", map[string]string{"id": pairingID}, &out, http.StatusOK)
+	err := c.do(ctx, http.MethodPost, "/v1/pairing:abort", map[string]string{"id": pairingID}, &out, http.StatusOK)
+	if err != nil {
+		var se *StatusError
+		if errors.As(err, &se) && (se.Code == http.StatusNotFound || se.Code == http.StatusMethodNotAllowed || se.Code == http.StatusNotImplemented) {
+			return ErrAbortPairingUnsupported
+		}
+		return err
+	}
+	if !out.Aborted {
+		return errors.New("runtime agent did not acknowledge abort_pairing")
+	}
+	return nil
 }
 
 func (c *Client) RevokeLabeledSessions(ctx context.Context, label string) (int, error) {

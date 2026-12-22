@@ -37,7 +37,31 @@ const (
 var ErrDataCleanupRequired = errors.New("opensandbox: DATA_CLEANUP_REQUIRED: persistent volumes are retained; verified backend volume cleanup is required")
 
 // external: OpenSandbox requires an explicit entrypoint on create so it can prepend execd.
-var defaultEntrypoint = []string{"tini", "--", "/opt/opengent/runtime/og-init"}
+const openSandboxBootstrapScript = `set -eu
+mount_tmpfs() {
+  dir="$1"
+  opts="$2"
+  uid="$3"
+  gid="$4"
+  mode="$5"
+  for p in /var /var/lib /run /run/opengent "$dir"; do
+    [ ! -L "$p" ] || { echo "symlink forbidden: $p" >&2; exit 2; }
+  done
+  mkdir -p "$dir"
+  [ ! -L "$dir" ] || { echo "symlink forbidden: $dir" >&2; exit 2; }
+  if ! grep -qs " $dir tmpfs " /proc/mounts; then
+    mount -t tmpfs -o "$opts" og-tmpfs "$dir"
+  fi
+  grep -qs " $dir tmpfs " /proc/mounts || { echo "not tmpfs: $dir" >&2; exit 3; }
+  chown "$uid:$gid" "$dir"
+  chmod "$mode" "$dir"
+}
+mount_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec 10002 10002 0700
+mount_tmpfs /run/opengent/secrets mode=0750,uid=10002,gid=10001,size=16m,nosuid,nodev,noexec 10002 10001 0750
+mount_tmpfs /run/opengent/t3-ephemeral mode=0750,uid=10002,gid=10001,size=16m,nosuid,nodev,noexec 10002 10001 0750
+exec tini -- /opt/opengent/runtime/og-init`
+
+var defaultEntrypoint = []string{"sh", "-c", openSandboxBootstrapScript}
 
 type Driver struct {
 	Allow        []string
@@ -302,22 +326,38 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 	return d.deliverToken(ctx, t, s.ID, token)
 }
 
-const verifyTokenMountScript = `d=/var/lib/opengent-runtime
+const verifyTokenMountScript = `set -eu
+ensure_tmpfs() {
+  dir="$1"
+  opts="$2"
+  uid="$3"
+  gid="$4"
+  mode="$5"
+  for p in /var /var/lib /run /run/opengent "$dir"; do
+    [ ! -L "$p" ] || { echo "symlink forbidden: $p" >&2; exit 2; }
+  done
+  if ! grep -qs " $dir tmpfs " /proc/mounts; then
+    mkdir -p "$dir" && [ ! -L "$dir" ] && mount -t tmpfs -o "$opts" og-tmpfs "$dir" || { echo "failed to mount tmpfs: $dir" >&2; exit 3; }
+  fi
+  grep -qs " $dir tmpfs " /proc/mounts || { echo "not tmpfs: $dir" >&2; exit 3; }
+  chown "$uid:$gid" "$dir" || exit 4
+  chmod "$mode" "$dir" || exit 4
+}
+d=/var/lib/opengent-runtime
 id="$d/identity"
 f="` + sandbox.TokenFile + `"
 for p in /var /var/lib "$d" "$id" "$f"; do
   [ ! -L "$p" ] || { echo "symlink forbidden: $p" >&2; exit 2; }
 done
-if ! grep -qs " $d tmpfs " /proc/mounts; then
-  mkdir -p "$d" 2>/dev/null && [ ! -L "$d" ] && mount -t tmpfs -o mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec og-runtime "$d" 2>/dev/null || true
-fi
-grep -qs " $d tmpfs " /proc/mounts || { echo "not tmpfs: $d" >&2; exit 3; }
+ensure_tmpfs /var/lib/opengent-runtime mode=0700,uid=10002,gid=10002,size=16m,nosuid,nodev,noexec 10002 10002 0700
+ensure_tmpfs /run/opengent/secrets mode=0750,uid=10002,gid=10001,size=16m,nosuid,nodev,noexec 10002 10001 0750
+ensure_tmpfs /run/opengent/t3-ephemeral mode=0750,uid=10002,gid=10001,size=16m,nosuid,nodev,noexec 10002 10001 0750
 if grep -qs " $id " /proc/mounts && ! grep -qs " $id tmpfs " /proc/mounts; then
   echo "non-tmpfs submount: $id" >&2
   exit 3
 fi
 install -d -m 0700 -o og-runtime -g og-runtime "$id" || exit 4
-for p in /var /var/lib "$d" "$id" "$f"; do
+for p in /var /var/lib "$d" "$id" "$f" /run /run/opengent /run/opengent/secrets /run/opengent/t3-ephemeral; do
   [ ! -L "$p" ] || { echo "symlink forbidden: $p" >&2; exit 2; }
 done`
 

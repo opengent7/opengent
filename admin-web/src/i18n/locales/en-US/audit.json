@@ -319,6 +319,7 @@
     "verifyRuntime": "Verify Runtime version",
     "verifySignup": "Verify signup email",
     "waitRuntimeRolloutImage": "Wait for rollout image",
+    "skipIncompatibleRuntimeRolloutInstance": "Skip migration-incompatible rollout instance",
     "waiveCustomImageBuildScan": "Waive image scan block",
     "warnInstanceRestart": "Warn before instance restart",
     "approveProviderRequest": "Approve provider enablement request",

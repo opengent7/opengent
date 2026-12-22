@@ -249,28 +249,6 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 			return nil
 		}
 		if inst.NodeID.Valid {
-			if cur.CurrentDeleteAttemptID != "" && cur.VerifiedDeleteAttemptID == cur.CurrentDeleteAttemptID {
-				purgedLease, committed, perr := lifecycle.CommitVerifiedEphemeralPurgeInTx(ctx, q, lifecycle.EphemeralPurgeCommitParams{
-					TenantID:       tenantID,
-					InstanceID:     instanceID,
-					TargetID:       cur.TargetID,
-					ProviderHandle: cur.ProviderHandle,
-					DataGeneration: cur.DataGeneration,
-					AttemptID:      cur.CurrentDeleteAttemptID,
-				})
-				if perr != nil {
-					return perr
-				}
-				lease = purgedLease
-				done = true
-				if committed {
-					if qerr = s.reconcileAbandonedEvalTrialInTx(ctx, q, lease, "lease_expired_reclaimed"); qerr != nil {
-						return qerr
-					}
-					return s.auditEphemeralPurge(ctx, q, lease)
-				}
-				return nil
-			}
 			_, actErr := q.GetActivePurgeOperation(ctx, sqlc.GetActivePurgeOperationParams{
 				TenantID: tenantID, InstanceID: instanceID,
 			})
@@ -292,6 +270,25 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 			}
 			if !errors.Is(actErr, pgx.ErrNoRows) {
 				return actErr
+			}
+			if cur.CurrentDeleteAttemptID != "" && cur.VerifiedDeleteAttemptID == cur.CurrentDeleteAttemptID {
+				purgedLease, committed, perr := lifecycle.CommitVerifiedEphemeralPurgeInTx(ctx, q, lifecycle.EphemeralPurgeCommitParams{
+					TenantID:       tenantID,
+					InstanceID:     instanceID,
+					TargetID:       inst.TargetID.String,
+					ProviderHandle: cur.ProviderHandle,
+					DataGeneration: inst.DataGeneration,
+					AttemptID:      cur.CurrentDeleteAttemptID,
+				})
+				if perr != nil {
+					return perr
+				}
+				lease = purgedLease
+				done = true
+				if committed {
+					return s.FinalizePurgedLeaseInTx(ctx, q, lease)
+				}
+				return nil
 			}
 			if s.queue == nil {
 				return errors.New("lifecycle queue is required to purge node-placed ephemeral instance")
@@ -394,15 +391,19 @@ func (s *EphemeralLeaseSweeper) ReclaimLease(
 		if !committed {
 			return nil
 		}
-		if qerr = s.reconcileAbandonedEvalTrialInTx(ctx, q, lease, "lease_expired_reclaimed"); qerr != nil {
-			return qerr
-		}
-		return s.auditEphemeralPurge(ctx, q, lease)
+		return s.FinalizePurgedLeaseInTx(ctx, q, lease)
 	})
 	if err != nil {
 		return sqlc.EphemeralInstanceLease{}, fmt.Errorf("commit purged ephemeral lease %s: %w", lease.ID, err)
 	}
 	return lease, nil
+}
+
+func (s *EphemeralLeaseSweeper) FinalizePurgedLeaseInTx(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error {
+	if err := s.reconcileAbandonedEvalTrialInTx(ctx, q, lease, "lease_expired_reclaimed"); err != nil {
+		return err
+	}
+	return s.auditEphemeralPurge(ctx, q, lease)
 }
 
 func (s *EphemeralLeaseSweeper) auditEphemeralPurge(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error {

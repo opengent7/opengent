@@ -177,18 +177,27 @@ func CommitVerifiedEphemeralPurgeInTx(
 		}
 		return lease, false, nil
 	}
-	targetID := p.TargetID
-	if targetID == "" {
-		targetID = curInst.TargetID.String
+	if p.TargetID != "" && curInst.TargetID.String != p.TargetID {
+		return lease, false, fmt.Errorf("ephemeral lease %s target mismatch: proof target %q != locked instance target %q", lease.ID, p.TargetID, curInst.TargetID.String)
 	}
+	if p.DataGeneration != curInst.DataGeneration {
+		return lease, false, fmt.Errorf("ephemeral lease %s generation mismatch: proof generation %d != locked instance generation %d", lease.ID, p.DataGeneration, curInst.DataGeneration)
+	}
+	if lease.TargetID != "" && lease.TargetID != curInst.TargetID.String {
+		return lease, false, fmt.Errorf("ephemeral lease %s stale target %q != locked instance target %q", lease.ID, lease.TargetID, curInst.TargetID.String)
+	}
+	if lease.DataGeneration != curInst.DataGeneration {
+		return lease, false, fmt.Errorf("ephemeral lease %s stale generation %d != locked instance generation %d", lease.ID, lease.DataGeneration, curInst.DataGeneration)
+	}
+	if p.ProviderHandle != "" && lease.ProviderHandle != "" && lease.ProviderHandle != p.ProviderHandle {
+		return lease, false, fmt.Errorf("ephemeral lease %s provider handle mismatch", lease.ID)
+	}
+	targetID := curInst.TargetID.String
 	handle := p.ProviderHandle
 	if handle == "" {
 		handle = lease.ProviderHandle
 	}
-	dataGen := p.DataGeneration
-	if dataGen == 0 {
-		dataGen = curInst.DataGeneration
-	}
+	dataGen := curInst.DataGeneration
 	purgedLease, err := q.MarkEphemeralLeasePurgedVerified(ctx, sqlc.MarkEphemeralLeasePurgedVerifiedParams{
 		TenantID:       p.TenantID,
 		InstanceID:     p.InstanceID,

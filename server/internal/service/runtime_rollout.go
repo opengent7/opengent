@@ -1031,6 +1031,35 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 				InstanceID: inst.ID,
 			})
 		case candidateAdmit:
+			targetRV, rvErr := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+			if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
+				return rvErr
+			}
+			if rvErr == nil {
+				compat, cerr := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, targetRV)
+				if cerr != nil {
+					return cerr
+				}
+				if !compat.Compatible {
+					if err := q.TrackRuntimeRolloutInstanceWithSnapshot(ctx, sqlc.TrackRuntimeRolloutInstanceWithSnapshotParams{
+						TenantID:                   inst.TenantID,
+						RolloutID:                  r.ID,
+						InstanceID:                 inst.ID,
+						Status:                     "superseded",
+						PreviousRuntimeVersionID:   text(inst.RuntimeVersionID),
+						PreviousImage:              inst.Image,
+						PreviousCustomImageID:      inst.CustomImageID,
+						PreviousCustomImageBuildID: inst.CustomImageBuildID,
+						AppliedMutationSeq:         inst.RuntimeVersionMutationSeq,
+					}); err != nil {
+						return err
+					}
+					return s.audit.Record(ctx, q, audit.Entry{
+						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
+						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
+					})
+				}
+			}
 			prevRuntimeID := inst.RuntimeVersionID
 			prevImage := inst.Image
 			prevCustomImageID := inst.CustomImageID
@@ -1097,6 +1126,29 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 				return err
 			}
 		case candidateWaitImage:
+			targetRV, rvErr := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+			if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
+				return rvErr
+			}
+			if rvErr == nil {
+				compat, cerr := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, targetRV)
+				if cerr != nil {
+					return cerr
+				}
+				if !compat.Compatible {
+					if err := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
+						TenantID:   inst.TenantID,
+						RolloutID:  r.ID,
+						InstanceID: inst.ID,
+					}); err != nil {
+						return err
+					}
+					return s.audit.Record(ctx, q, audit.Entry{
+						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
+						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
+					})
+				}
+			}
 			if inst.CustomImageID.Valid {
 				ready, err := s.imageReady(ctx, q, inst, r.RuntimeVersionID, false, time.Time{}, now)
 				if err != nil {
@@ -1132,6 +1184,37 @@ func (s *RuntimeRolloutService) advance(ctx context.Context, rollout sqlc.Runtim
 				return err
 			}
 		case candidateContinue:
+			targetRV, rvErr := q.GetRuntimeVersionByID(ctx, r.RuntimeVersionID)
+			if rvErr != nil && !errors.Is(rvErr, pgx.ErrNoRows) {
+				return rvErr
+			}
+			if rvErr == nil {
+				compat, cerr := checkInstanceRuntimeMigrationCompatibility(ctx, q, inst, targetRV)
+				if cerr != nil {
+					return cerr
+				}
+				if !compat.Compatible {
+					if inst.PendingRuntimeVersionID.Valid && inst.PendingRuntimeVersionID.String == r.RuntimeVersionID && inst.LastRuntimeRolloutID == r.ID {
+						if _, perr := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{
+							TenantID: inst.TenantID,
+							ID:       inst.ID,
+						}); perr != nil {
+							return perr
+						}
+					}
+					if err := q.MarkRuntimeRolloutInstanceSuperseded(ctx, sqlc.MarkRuntimeRolloutInstanceSupersededParams{
+						TenantID:   inst.TenantID,
+						RolloutID:  r.ID,
+						InstanceID: inst.ID,
+					}); err != nil {
+						return err
+					}
+					return s.audit.Record(ctx, q, audit.Entry{
+						TenantID: inst.TenantID, ActorType: audit.ActorSystem, ActorID: "system", Action: "skipIncompatibleRuntimeRolloutInstance", ResourceType: "instance", ResourceID: inst.ID,
+						Params: map[string]any{"rollout_id": r.ID, "runtime_version_id": r.RuntimeVersionID, "reason": compat.Reason, "unknown_migrations": compat.Unknown},
+					})
+				}
+			}
 		}
 		restart := r.Strategy == "when_idle" || r.Strategy == "canary"
 		if r.Strategy == "scheduled" {
@@ -1545,14 +1628,55 @@ func (s *RuntimeRolloutService) advanceRollbackInstance(ctx context.Context, rol
 				RollbackOperationID: text(op.ID),
 			})
 		}
+		if inst.State == string(domain.StateStopped) || (inst.State == string(domain.StateHibernated) && !inst.SandboxImage.Valid) {
+			appliedInst, applyRes, aerr := lifecycle.ApplyPending(ctx, q, inst)
+			if aerr != nil {
+				return aerr
+			}
+			if applyRes.Applied && rollbackSnapshotRestored(tr, appliedInst) {
+				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+					TenantID:       tr.TenantID,
+					RolloutID:      tr.RolloutID,
+					InstanceID:     tr.InstanceID,
+					RollbackState:  domain.RuntimeRolloutRollbackStateRolledBack,
+					RollbackReason: "applied_while_offline",
+				})
+			}
+			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+				TenantID:       tr.TenantID,
+				RolloutID:      tr.RolloutID,
+				InstanceID:     tr.InstanceID,
+				RollbackState:  domain.RuntimeRolloutRollbackStateFailed,
+				RollbackReason: "rollback_image_not_restored",
+			})
+		}
 		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
 			TenantID:       tr.TenantID,
 			RolloutID:      tr.RolloutID,
 			InstanceID:     tr.InstanceID,
-			RollbackState:  domain.RuntimeRolloutRollbackStateRolledBack,
+			RollbackState:  domain.RuntimeRolloutRollbackStateRollingBack,
 			RollbackReason: "scheduled_on_next_start",
 		})
 	})
+}
+
+func rollbackSnapshotRestored(tr sqlc.RuntimeRolloutInstance, inst sqlc.AgentInstance) bool {
+	if !tr.PreviousRuntimeVersionID.Valid || inst.RuntimeVersionID != tr.PreviousRuntimeVersionID.String {
+		return false
+	}
+	if tr.PreviousImage != "" && inst.Image != tr.PreviousImage {
+		return false
+	}
+	if inst.CustomImageID.Valid != tr.PreviousCustomImageID.Valid || inst.CustomImageID.String != tr.PreviousCustomImageID.String {
+		return false
+	}
+	if inst.CustomImageBuildID.Valid != tr.PreviousCustomImageBuildID.Valid || inst.CustomImageBuildID.String != tr.PreviousCustomImageBuildID.String {
+		return false
+	}
+	if inst.PendingRuntimeVersionID.Valid || hasPendingImage(inst.PendingImage) {
+		return false
+	}
+	return true
 }
 
 func (s *RuntimeRolloutService) reconcileRollingBackInstance(
@@ -1563,6 +1687,36 @@ func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 	inst sqlc.AgentInstance,
 ) error {
 	if !tr.RollbackOperationID.Valid {
+		if tr.RollbackReason == "scheduled_on_next_start" {
+			if !instFound || inst.State == string(domain.StatePurged) {
+				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+					TenantID:       tr.TenantID,
+					RolloutID:      tr.RolloutID,
+					InstanceID:     tr.InstanceID,
+					RollbackState:  domain.RuntimeRolloutRollbackStateSkippedNotApplied,
+					RollbackReason: "instance_absent",
+				})
+			}
+			if rollbackSnapshotRestored(tr, inst) {
+				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+					TenantID:       tr.TenantID,
+					RolloutID:      tr.RolloutID,
+					InstanceID:     tr.InstanceID,
+					RollbackState:  domain.RuntimeRolloutRollbackStateRolledBack,
+					RollbackReason: "verified_after_restart",
+				})
+			}
+			if !inst.PendingRuntimeVersionID.Valid || inst.PendingRuntimeVersionID.String != tr.PreviousRuntimeVersionID.String {
+				return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
+					TenantID:       tr.TenantID,
+					RolloutID:      tr.RolloutID,
+					InstanceID:     tr.InstanceID,
+					RollbackState:  domain.RuntimeRolloutRollbackStateSkippedOverridden,
+					RollbackReason: "external_runtime_or_image_change",
+				})
+			}
+			return nil
+		}
 		return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
 			TenantID:       tr.TenantID,
 			RolloutID:      tr.RolloutID,
@@ -1588,7 +1742,7 @@ func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 	case lifecycle.OpStatusPending, lifecycle.OpStatusRunning:
 		return nil
 	case lifecycle.OpStatusSucceeded:
-		if instFound && tr.PreviousRuntimeVersionID.Valid && inst.RuntimeVersionID == tr.PreviousRuntimeVersionID.String {
+		if instFound && rollbackSnapshotRestored(tr, inst) {
 			return q.UpdateRuntimeRolloutInstanceRollback(ctx, sqlc.UpdateRuntimeRolloutInstanceRollbackParams{
 				TenantID:            tr.TenantID,
 				RolloutID:           tr.RolloutID,
@@ -1603,7 +1757,7 @@ func (s *RuntimeRolloutService) reconcileRollingBackInstance(
 			InstanceID:          tr.InstanceID,
 			RollbackState:       domain.RuntimeRolloutRollbackStateFailed,
 			RollbackOperationID: tr.RollbackOperationID,
-			RollbackReason:      "rollback_runtime_not_applied",
+			RollbackReason:      "rollback_image_not_restored",
 		})
 	default:
 		if op.ErrorCode == "IDLE_RESTART_DEFERRED" {

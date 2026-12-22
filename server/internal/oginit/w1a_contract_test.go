@@ -726,11 +726,11 @@ func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
 	var gotAuth string
 	var gotBody map[string]string
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, loopbackRevokeSessionsPath, r.URL.Path)
+		require.Equal(t, loopbackAbortPairingPath, r.URL.Path)
 		gotAuth = r.Header.Get("Authorization")
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_, _ = w.Write([]byte(`{"aborted":true,"revoked":true}`))
 	}))
 	defer ts.Close()
 
@@ -746,7 +746,42 @@ func TestBreakGlassShareLabelAndAbortPairing(t *testing.T) {
 	}
 	require.NoError(t, ae.AbortPairing(context.Background(), "pair_abc123"))
 	require.Equal(t, "Bearer admin-tok-123", gotAuth)
-	require.Equal(t, map[string]string{"mode": "abort_pairing", "id": "pair_abc123"}, gotBody)
+	require.Equal(t, map[string]string{"id": "pair_abc123"}, gotBody)
+
+	revokeCalls := 0
+	baselineTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/opengent/sessions/revoke" {
+			revokeCalls++
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"revoked":99}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer baselineTS.Close()
+	aeBaseline := &AgentExec{
+		Home:            t.TempDir(),
+		T3Bin:           fakeT3,
+		LoopbackBaseURL: baselineTS.URL,
+		HTTPClient:      baselineTS.Client(),
+		skipCredentials: true,
+	}
+	require.ErrorIs(t, aeBaseline.AbortPairing(context.Background(), "pair_baseline"), ErrAbortPairingUnsupported)
+	require.Equal(t, 0, revokeCalls, "abort_pairing against baseline T3 must never invoke /api/opengent/sessions/revoke")
+
+	unackedTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"revoked":0}`))
+	}))
+	defer unackedTS.Close()
+	aeUnacked := &AgentExec{
+		Home:            t.TempDir(),
+		T3Bin:           fakeT3,
+		LoopbackBaseURL: unackedTS.URL,
+		HTTPClient:      unackedTS.Client(),
+		skipCredentials: true,
+	}
+	require.Error(t, aeUnacked.AbortPairing(context.Background(), "pair_unacked"))
 
 	ag := &fakeFullAgent{}
 	srv := &Server{Runtime: newFakeReservationRuntime(), Agent: ag, Logger: quiet}

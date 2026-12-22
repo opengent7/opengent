@@ -262,6 +262,14 @@ ARG CONTROLLED_ACCESS_V2="false"
 ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy"
 RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write-runtime-manifest.py,ro \
     mkdir -p /opt/opengent/runtime.d/cli && chmod 0755 /opt/opengent /opt/opengent/runtime.d /opt/opengent/runtime.d/cli \
+ && detected_ca_v2="$(python3 -c 'import pathlib; root = pathlib.Path("/opt/t3"); markers = (b"/api/opengent/pairing/abort", b"x-opengent-expected-grant"); found = set(); \
+for p in root.rglob("*"): \
+    if len(found) == len(markers): break \
+    if p.is_file() and not p.is_symlink() and p.suffix in (".js", ".mjs", ".cjs", ".ts") and p.stat().st_size <= 32 * 1024 * 1024: \
+        data = p.read_bytes().lower() \
+        for m in markers: \
+            if m in data: found.add(m) \
+print("true" if len(found) == len(markers) else "false")')" \
  && set -- \
       "${RUNTIME_VERSION:-${T3_VERSION}}" \
       "${T3_VERSION}" \
@@ -270,7 +278,7 @@ RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write
     if [ -n "${RUNTIME_AGENT_VERSION}" ]; then set -- "$@" --runtime-agent-version "${RUNTIME_AGENT_VERSION}"; fi; \
     if [ -n "${SETTINGS_DEFAULTS_DIGEST}" ]; then set -- "$@" --settings-defaults-digest "${SETTINGS_DEFAULTS_DIGEST}"; fi; \
     if [ -f /opt/t3/MIGRATIONS.json ]; then set -- "$@" --migrations-file /opt/t3/MIGRATIONS.json; elif [ -n "${T3_V2_MIGRATIONS}" ]; then set -- "$@" --t3-v2-migrations "${T3_V2_MIGRATIONS}"; fi; \
-    if [ "${CONTROLLED_ACCESS_V2}" = "true" ]; then set -- "$@" --controlled-access-v2; fi; \
+    if [ "${detected_ca_v2}" = "true" ]; then set -- "$@" --controlled-access-v2; fi; \
     python3 /tmp/write-runtime-manifest.py "$@"
 LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.version="${RUNTIME_VERSION:-${T3_VERSION}}" \

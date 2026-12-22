@@ -13,6 +13,7 @@ type Capabilities struct {
 	Skills             []capsync.Skill             `json:"skills"`
 	ManagedSkillStates []capsync.ManagedSkillState `json:"managed_skill_states,omitempty"`
 	MCP                []MCPPayload                `json:"mcp"`
+	PolicyMCPs         []domain.ManagedPolicyMCP   `json:"policy_mcps,omitempty"`
 	Plugins            []PluginPayload             `json:"plugins"`
 	Instructions       []capsync.Instruction       `json:"instructions,omitempty"`
 	Subagents          []capsync.Subagent          `json:"subagents,omitempty"`

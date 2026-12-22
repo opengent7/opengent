@@ -376,7 +376,9 @@ func (a *AgentExec) RevokeSessions(ctx context.Context, label string) (int, erro
 	return n, nil
 }
 
-const loopbackRevokeSessionsPath = "/api/opengent/sessions/revoke"
+const loopbackAbortPairingPath = "/api/opengent/pairing/abort"
+
+var ErrAbortPairingUnsupported = errors.New("abort_pairing endpoint is not supported by this runtime")
 
 func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 	pairingID = strings.TrimSpace(pairingID)
@@ -388,8 +390,7 @@ func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 		return fmt.Errorf("issue admin session for abort_pairing: %w", err)
 	}
 	payload, err := json.Marshal(map[string]string{
-		"mode": "abort_pairing",
-		"id":   pairingID,
+		"id": pairingID,
 	})
 	if err != nil {
 		return err
@@ -398,7 +399,7 @@ func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 	if baseURL == "" {
 		baseURL = fmt.Sprintf("http://127.0.0.1:%d", cmp.Or(a.Port, 3773))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+loopbackRevokeSessionsPath, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+loopbackAbortPairingPath, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -412,10 +413,19 @@ func (a *AgentExec) AbortPairing(ctx context.Context, pairingID string) error {
 	if err != nil {
 		return fmt.Errorf("loopback abort_pairing: %w", err)
 	}
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 16<<10))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
 	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return ErrAbortPairingUnsupported
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("loopback abort_pairing: HTTP %d", resp.StatusCode)
+	}
+	var ack struct {
+		Aborted bool `json:"aborted"`
+	}
+	if err := json.Unmarshal(body, &ack); err != nil || !ack.Aborted {
+		return errors.New("loopback abort_pairing: runtime did not acknowledge aborted=true")
 	}
 	return nil
 }

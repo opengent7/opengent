@@ -104,11 +104,11 @@ trap 'rm -rf "$work"' EXIT
 context_dir="$work/context"
 
 # 在共享锁内原子完成校验并复制到私有 $work/context，隔绝构建期间的并发归档交换。
-python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" <<'PY'
-import fcntl, glob, os, re, shutil, sys
+python3 - "$rev" "$expected_version" "$base_version" "$PLATFORMS" "$context_dir" "$work/t3-version" "$work/t3-controlled-access-v2" <<'PY'
+import fcntl, glob, os, re, shutil, sys, tarfile
 
-rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out = (
-    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+rev, expected_version, base_version, platforms_csv, context_dir, t3_ver_out, ca_v2_out = (
+    sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], sys.argv[7]
 )
 if not re.fullmatch(r"[0-9a-f]{10}", rev):
     sys.stderr.write(f"invalid t3code short revision {rev!r}: expected 10 lowercase hex chars\n")
@@ -248,8 +248,38 @@ with open("runtime/.build/.t3-archive.lock", "a") as lock_file:
         sys.stderr.write("runtime/.build/t3-archive changed concurrently while staging the build context; retry after T3 archive update finishes\n")
         sys.exit(1)
 
+    def archive_supports_controlled_access_v2(archive_path):
+        markers = (b"/api/opengent/pairing/abort", b"x-opengent-expected-grant")
+        found = set()
+        try:
+            with tarfile.open(archive_path, "r:gz") as tf:
+                for member in tf.getmembers():
+                    if len(found) == len(markers):
+                        break
+                    if not member.isfile() or member.size > 32 * 1024 * 1024:
+                        continue
+                    if not member.name.endswith((".js", ".mjs", ".cjs")):
+                        continue
+                    fh = tf.extractfile(member)
+                    if fh is None:
+                        continue
+                    data = fh.read().lower()
+                    for m in markers:
+                        if m in data:
+                            found.add(m)
+        except Exception:
+            return False
+        return len(found) == len(markers)
+
+    ca_v2_supported = bool(selected_archives) and all(
+        archive_supports_controlled_access_v2(os.path.join(dst_archive_dir, os.path.basename(t)))
+        for t in selected_archives
+    )
+
     with open(t3_ver_out, "w", encoding="utf-8") as fh:
         fh.write(next(iter(selected_versions)))
+    with open(ca_v2_out, "w", encoding="utf-8") as fh:
+        fh.write("true" if ca_v2_supported else "false")
 PY
 
 shopt -s nullglob
@@ -304,13 +334,10 @@ if [ "$PUSH" = 1 ] && [[ "$RUNTIME_VERSION" == *-dirty ]]; then
 fi
 
 runtime_agent_version=${RUNTIME_AGENT_VERSION:-$RUNTIME_VERSION}
-controlled_access_v2=${CONTROLLED_ACCESS_V2:-}
-if [ -z "$controlled_access_v2" ]; then
-  if [ -f t3code/apps/server/src/opengent/RuntimeAccessHttp.ts ] && grep -q 'abort_pairing' t3code/apps/server/src/opengent/RuntimeAccessHttp.ts; then
-    controlled_access_v2=true
-  else
-    controlled_access_v2=false
-  fi
+archive_ca_v2=$(cat "$work/t3-controlled-access-v2" 2>/dev/null || echo "false")
+controlled_access_v2="false"
+if [ "$archive_ca_v2" = "true" ]; then
+  controlled_access_v2="true"
 fi
 
 # 阿里云镜像仓库不接受 OCI attestation manifest，关闭 provenance/SBOM。

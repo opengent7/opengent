@@ -1138,14 +1138,20 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 					return rerr
 				}
 			}
-			if _, _, perr := CommitVerifiedEphemeralPurgeInTx(ctx, q, EphemeralPurgeCommitParams{
+			purgedLease, committed, perr := CommitVerifiedEphemeralPurgeInTx(ctx, q, EphemeralPurgeCommitParams{
 				TenantID:       inst.TenantID,
 				InstanceID:     inst.ID,
 				TargetID:       inst.TargetID.String,
 				DataGeneration: inst.DataGeneration,
 				AttemptID:      attemptID,
-			}); perr != nil {
+			})
+			if perr != nil {
 				return perr
+			}
+			if committed && c.ephemeralPurgeFinalizer != nil {
+				if ferr := c.ephemeralPurgeFinalizer(ctx, q, purgedLease); ferr != nil {
+					return ferr
+				}
 			}
 			_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
 			return err

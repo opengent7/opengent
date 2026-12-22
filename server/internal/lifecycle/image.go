@@ -161,6 +161,36 @@ type PendingResult struct {
 	Waiting bool
 }
 
+func checkPendingRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetRV sqlc.RuntimeVersion) (domain.T3MigrationCompatResult, error) {
+	if effectiveRuntimeVersionID(inst) == targetRV.ID {
+		return domain.T3MigrationCompatResult{Compatible: true}, nil
+	}
+	recorded, err := domain.ParseT3RecordedMigrations(inst.T3RecordedMigrations)
+	if err != nil {
+		return domain.T3MigrationCompatResult{}, err
+	}
+	targetKnown, err := domain.ParseRuntimeT3V2Migrations(targetRV.T3V2Migrations)
+	if err != nil {
+		return domain.T3MigrationCompatResult{}, err
+	}
+	var (
+		unverifiedKnown []int
+		unverifiedNewer bool
+	)
+	if inst.T3MigrationUnverifiedRuntimeID != "" && inst.T3MigrationUnverifiedRuntimeID != targetRV.ID {
+		if unverifiedRV, uerr := q.GetRuntimeVersionByID(ctx, inst.T3MigrationUnverifiedRuntimeID); uerr == nil {
+			unverifiedKnown, err = domain.ParseRuntimeT3V2Migrations(unverifiedRV.T3V2Migrations)
+			if err != nil {
+				return domain.T3MigrationCompatResult{}, err
+			}
+			unverifiedNewer = targetRV.CreatedAt.Valid && unverifiedRV.CreatedAt.Valid && targetRV.CreatedAt.Time.Before(unverifiedRV.CreatedAt.Time)
+		} else if !errors.Is(uerr, pgx.ErrNoRows) {
+			return domain.T3MigrationCompatResult{}, fmt.Errorf("load unverified runtime %s: %w", inst.T3MigrationUnverifiedRuntimeID, uerr)
+		}
+	}
+	return domain.EvaluateT3MigrationCompatibility(recorded, targetKnown, inst.T3MigrationUnverifiedRuntimeID, unverifiedKnown, unverifiedNewer, targetRV.ID), nil
+}
+
 func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, PendingResult, error) {
 	pending, err := domain.ParsePendingImage(inst.PendingImage)
 	if err != nil {
@@ -185,6 +215,19 @@ func ApplyPending(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance)
 	rv, err := q.GetRuntimeVersion(ctx, plan.RuntimeID)
 	if err != nil {
 		return inst, PendingResult{}, fmt.Errorf("load runtime %s: %w", plan.RuntimeID, err)
+	}
+	if plan.RuntimeChanged && rv.ID != effectiveRuntimeVersionID(inst) {
+		compat, cerr := checkPendingRuntimeMigrationCompatibility(ctx, q, inst, rv)
+		if cerr != nil {
+			return inst, PendingResult{}, cerr
+		}
+		if !compat.Compatible {
+			cur, err := q.SetPendingRuntime(ctx, sqlc.SetPendingRuntimeParams{TenantID: inst.TenantID, ID: inst.ID})
+			if err != nil {
+				return inst, PendingResult{}, err
+			}
+			return cur, PendingResult{}, nil
+		}
 	}
 	set := sqlc.SetInstanceImageParams{TenantID: inst.TenantID, ID: inst.ID, RuntimeVersionID: rv.ID, Image: rv.ImageRef}
 	if plan.ImageID != "" {

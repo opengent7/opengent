@@ -217,6 +217,7 @@ type Controller struct {
 	scrubAuditMu             sync.Mutex
 	pendingScrubAudit        map[string]pendingScrubAuditEvent
 	committedOpAudits        map[string]committedOpAudit
+	ephemeralPurgeFinalizer  func(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error
 }
 
 type committedOpAudit struct {
@@ -231,6 +232,10 @@ func (c *Controller) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Que
 
 func (c *Controller) SetK8sModeBVerifier(fn func(ctx context.Context, inst sqlc.AgentInstance) (isModeB bool, absent bool, err error)) {
 	c.o.K8sModeBVerifier = fn
+}
+
+func (c *Controller) SetEphemeralPurgeFinalizer(fn func(ctx context.Context, q *sqlc.Queries, lease sqlc.EphemeralInstanceLease) error) {
+	c.ephemeralPurgeFinalizer = fn
 }
 
 type pendingScrubAuditEvent struct {
