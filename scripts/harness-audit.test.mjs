@@ -2456,6 +2456,96 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.match(committedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
     }
 
+    const t3ShallowFile = join(t3Dir, ".git/shallow");
+    writeFileSync(t3ShallowFile, `${t3DivergedASha}\n${t3DivergedBSha}\n`);
+    assert.notEqual(
+      spawnSync("git", ["merge-base", t3DivergedASha, t3DivergedBSha], { cwd: t3Dir, env: gitEnv }).status,
+      0,
+      "shallow boundary precondition: common ancestor between diverged endpoints must be unavailable",
+    );
+
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerDivergedBaseSha];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const shallowCommittedJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.equal(shallowCommittedJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
+      assert.deepEqual(
+        shallowCommittedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+        expectedDivergedMatrices,
+      );
+      const shallowCommittedMd = spawnSync(process.execPath, modeArgs, {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      }).stdout;
+      assert.equal(shallowCommittedMd.includes("Submodule boundary-matrix discovery unavailable"), false);
+      assert.match(shallowCommittedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(shallowCommittedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    }
+
+    assert.equal(
+      spawnSync("git", ["checkout", "-q", "-b", "chore/shallow-staged-gitlink", outerDivergedBaseSha], {
+        cwd: outerRepo,
+        env: gitEnv,
+      }).status,
+      0,
+    );
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const shallowImplicitJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.equal(shallowImplicitJson.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
+      assert.match(shallowImplicitJson.reviewSequencing.t3BoundaryDiscovery.reason, /cannot compute merge-base/);
+    }
+
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3DivergedASha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal(
+      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const shallowStagedJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.equal(shallowStagedJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
+      assert.deepEqual(
+        shallowStagedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+        expectedDivergedMatrices,
+      );
+      const shallowStagedMd = spawnSync(process.execPath, modeArgs, {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      }).stdout;
+      assert.equal(shallowStagedMd.includes("Submodule boundary-matrix discovery unavailable"), false);
+      assert.match(shallowStagedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(shallowStagedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    }
+    assert.equal(
+      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    rmSync(t3ShallowFile, { force: true });
+
     assert.equal(
       spawnSync("git", ["checkout", "-q", "-b", "chore/explicit-rollback", outerAdvancedMainSha], { cwd: outerRepo, env: gitEnv }).status,
       0,

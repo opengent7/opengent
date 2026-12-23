@@ -2419,6 +2419,7 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
     }
   }
 
+  const knownOuterShas = new Set([commitBase.sha, outerHead.sha, outerIndex.sha].filter(Boolean));
   const activeOuterSha = outerIndex.sha || outerHead.sha || commitBase.sha;
   if (headState.hasHead) {
     const innerHeadRes = runCmd("git", ["-C", canonT3Dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], {
@@ -2434,7 +2435,7 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
         files: [...innerFiles].sort(),
       };
     }
-    if (activeOuterSha && innerHeadSha !== activeOuterSha) {
+    if (activeOuterSha && !knownOuterShas.has(innerHeadSha)) {
       addTransition(activeOuterSha, innerHeadSha, "outer gitlink", "inner t3code HEAD", false);
     }
   } else if (activeOuterSha) {
@@ -2464,21 +2465,26 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
       );
       continue;
     }
-    const mb = runCmd("git", ["-C", canonT3Dir, "merge-base", tr.fromSha, tr.toSha], {
-      cwd: canonT3Dir,
-      env: gitEnv,
-    });
-    const mbSha = mb.ok ? mb.stdout.trim() : "";
-    if (!mbSha) {
-      recordUnavailable(
-        `cannot compute merge-base between ${tr.fromSha.slice(0, 10)} and ${tr.toSha.slice(0, 10)} (${tr.toLabel})`,
-      );
-      continue;
+    let diffRangeArgs;
+    if (tr.useEndpointTreeDiff) {
+      diffRangeArgs = [tr.fromSha, tr.toSha];
+    } else {
+      const mb = runCmd("git", ["-C", canonT3Dir, "merge-base", tr.fromSha, tr.toSha], {
+        cwd: canonT3Dir,
+        env: gitEnv,
+      });
+      const mbSha = mb.ok ? mb.stdout.trim() : "";
+      if (!mbSha) {
+        recordUnavailable(
+          `cannot compute merge-base between ${tr.fromSha.slice(0, 10)} and ${tr.toSha.slice(0, 10)} (${tr.toLabel})`,
+        );
+        continue;
+      }
+      if (mbSha === tr.toSha) {
+        continue;
+      }
+      diffRangeArgs = [`${tr.fromSha}...${tr.toSha}`];
     }
-    if (!tr.useEndpointTreeDiff && mbSha === tr.toSha) {
-      continue;
-    }
-    const diffRangeArgs = tr.useEndpointTreeDiff ? [tr.fromSha, tr.toSha] : [`${tr.fromSha}...${tr.toSha}`];
     const committedDiff = runCmd(
       "git",
       ["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", ...diffRangeArgs, "--"],
