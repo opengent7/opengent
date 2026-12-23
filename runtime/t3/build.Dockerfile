@@ -4,7 +4,7 @@
 #   2. JS bundle、OPENGENT_REMOTE=1 用户 Web、Rust t3-resource-monitor 双架构交叉编译全部在 BUILDPLATFORM 原生执行一次；
 #   3. arm64 主机（Apple Silicon）直接复用 node-amd64 二进制在原生 arm64 上交叉生成 linux-x64 SEA 单可执行文件，消除 x86_64 模拟下的全量打包；
 #   4. 目标架构阶段仅组装原生外部依赖（node-pty 等）并执行冒烟，挂载 pnpm store/metadata 与 ccache 持久化缓存并用 pigz 多核压缩。
-ARG NODE_IMAGE=node:26.14.0-bookworm
+ARG NODE_IMAGE=node:26.15.1-bookworm
 
 FROM --platform=linux/amd64 ${NODE_IMAGE} AS node-amd64
 FROM --platform=linux/arm64 ${NODE_IMAGE} AS node-arm64
@@ -77,9 +77,9 @@ FROM js-deps AS js-bundle
 COPY . .
 ARG T3_VERSION
 RUN node scripts/update-release-package-versions.ts "${T3_VERSION}"
-ENV VP_NODE_VERSION=26.14.0
+ENV VP_NODE_VERSION=26.15.1
 # 预置 linux-x64 目标 Node 二进制到 tsdown 缓存，免去从 nodejs.org 下载并支持在 arm64 主机原生交叉生成 linux-x64 SEA。
-COPY --from=node-amd64 /usr/local/bin/node /root/.cache/tsdown/node/v26.14.0/linux-x64/node
+COPY --from=node-amd64 /usr/local/bin/node /root/.cache/tsdown/node/v26.15.1/linux-x64/node
 ARG T3_BUILD_PROXY=
 RUN --mount=type=cache,id=t3-pnpm-store-${BUILDARCH},target=/root/.local/share/pnpm/store \
     --mount=type=cache,id=t3-pnpm-meta,target=/root/.cache/pnpm \
@@ -115,7 +115,7 @@ ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} \
     pnpm_config_registry=${NPM_CONFIG_REGISTRY} \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY} \
-    VP_NODE_VERSION=26.14.0 \
+    VP_NODE_VERSION=26.15.1 \
     PATH=/src/node_modules/.bin:/src/scripts/node_modules/.bin:/src/apps/server/node_modules/.bin:${PATH}
 RUN printf 'registry=%s\n' "${NPM_CONFIG_REGISTRY}" > /root/.npmrc \
  && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update \
@@ -138,7 +138,7 @@ ENV NPM_CONFIG_REGISTRY=${NPM_CONFIG_REGISTRY} \
     pnpm_config_registry=${NPM_CONFIG_REGISTRY} \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_NPM_REGISTRY=${NPM_CONFIG_REGISTRY} \
-    VP_NODE_VERSION=26.14.0 \
+    VP_NODE_VERSION=26.15.1 \
     PATH=/src/node_modules/.bin:/src/scripts/node_modules/.bin:${PATH}
 RUN printf 'registry=%s\n' "${NPM_CONFIG_REGISTRY}" > /root/.npmrc \
  && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update \

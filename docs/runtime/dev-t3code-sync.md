@@ -1,7 +1,7 @@
 # T3 Code 私有镜像与上游同步
 
 > 状态：有效
-> 最后核对：2026-12-22（上游基线 650fd63981 / v0.1.17 + 2026-12-22 / t3code#137，gitlink 锁定 38da340385）
+> 最后核对：2026-12-23（上游基线 88f3b6b23f / v0.1.17 + 2026-12-23 / t3code#140，gitlink 锁定 78128623bc）
 > 关联代码：scripts/sync-t3code-upstream.sh、scripts/sync-t3code-sdk.sh、scripts/t3code-preflight.sh、scripts/pr-prep.sh、scripts/build-t3-runtime.sh、scripts/publish-t3-runtime.sh、scripts/fetch-t3-runtime.sh、scripts/build-runtime-multiarch.sh、runtime/t3/build.Dockerfile、runtime/Dockerfile、t3code/、.gitmodules
 
 ## 仓库布局
@@ -22,7 +22,7 @@ GitHub 不允许把公开仓库的 Fork 设为私有，因此 `opengent7/t3code`
 | `upstream/main` | 上游 main 的镜像 | 同步脚本 |
 | 上游标签（`v*`） | 与上游同名 | 同步脚本 |
 
-当前上游基线为上游 `main` 的 `650fd63981`（2026-12-22，版本 `0.1.17`，`v0.1.18-nightly.20261221.6587` 之后 20 个提交、较上一轮基线 `9505e40a72` 新增 449 个提交），经 t3code#137（`38da340385`）以 merge commit 合并进镜像 `main`，主仓库 gitlink 锁定 `38da340385`。`runtime/Dockerfile` 的 npm 回退版本维持 `t3@0.1.17`；上游 `#61922` 在 `httpCors.ts` 的 `browserApiCorsExposedHeaders` 追加 `content-encoding`（Gateway 实例代理 `modifyResponse` 透传响应暴露头，无额外契约变更）；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:38da340385`）。
+当前上游基线为上游 `main` 的 `88f3b6b23f`（2026-12-23，版本 `0.1.17`，`v0.1.18-nightly.20261222.6640` 之后 16 个提交、较上一轮基线 `650fd63981` 新增 338 个提交），经 t3code#140（`78128623bc`）以 merge commit 合并进镜像 `main`，主仓库 gitlink 锁定 `78128623bc`。`runtime/Dockerfile` 的 npm 回退版本维持 `t3@0.1.17`；上游 `engines.node` 升至 `26.15.1`，同步更新 `runtime/t3/build.Dockerfile`；`httpCors.ts` 与 `build-desktop-artifact.ts` 无跨仓契约变更；平台 Runtime 使用 `make t3-publish` 发布的源码归档制品（`registry.cn-hangzhou.aliyuncs.com/opengent/t3code:78128623bc`）。
 
 `t3code/` 默认以 detached HEAD 锁定提交。工作区切换、主仓库提交的 gitlink、镜像 `main`、镜像 `upstream/main` 是不同状态；以 `git submodule status`、`git ls-tree HEAD t3code` 和远端引用分别核对，不能把刷新镜像当作已完成基线升级。
 
@@ -84,6 +84,7 @@ scripts/sync-t3code-upstream.sh
 
 | 日期 | 上游基线（`pingdotgg/t3code`） | 私有镜像 PR / gitlink | 跨仓边界 / 备注 |
 | --- | --- | --- | --- |
+| 2026-12-23 | `88f3b6b23f`（v0.1.17 / nightly.20261222+16） | t3code#140 / `78128623bc` | 常规同步（D-140），上游 +338 提交；保持 C12 遥测隔离（平台模式及 `OPENGENT_REMOTE=1` 默认关闭 `AnalyticsService`/`HealthTelemetry`/`relayTracing`/`telemetryFleet`/`clientErrorReporting` 并隐藏设置项），在 `@t3tools/client-runtime/mcp-server-form` 统一云端 MCP URL 与加密密钥存储前置校验（R40-B2/R25-B1/R40-B1/R43-B1）覆盖 Web/Mobile/Mobile-Nitro 三端，在 `WorkspaceFileSystem` 整合 `ifRevisions` 乐观并发与无死锁 `[inode, path]` 两级写锁、无阻塞临时 inode 锁及原子 `link(2)` 发布，保留移动/Nitro 云端发送许可与附件预传守卫；上游 `engines.node` 升至 `26.15.1` 同步更新 `runtime/t3/build.Dockerfile`，`httpCors.ts` 与 `build-desktop-artifact.ts` 零差异（`TestDesktopOriginAndHeadersCORSContract` 通过），`runtime/Dockerfile` 维持 `t3@0.1.17`，TS SDK 同步并通过 `--check`（归类 3 个新增错误码） |
 | 2026-12-22 | `650fd63981`（v0.1.17 / nightly.20261221+20） | t3code#137 / `38da340385` | 常规同步（D-140），叠加 PR #135–#139；加固平台模式 `WorkspaceFolders`/`TaskFolders` 传递 Git 元数据边界（链式 `[include]`/`[includeIf]`、`config.worktree`、`%(prefix)`/`~user` 与空路径拒绝、全键续行解析、链式 `alternates`、`refs`/`objects` 符号链接检查）、`TaskFolders` 清理/恢复 `.git` 保守保护与 `linkedGitDir` 浏览前置校验、共享固定 `--git-dir` 的 `probeFolderHeadCommit`、云端语音录音 W1 分区隔离与托管桌面通知门控；上游 `#61922` 在 `httpCors.ts` 响应暴露头新增 `content-encoding`（Gateway 已透传，`TestDesktopOriginAndHeadersCORSContract` 通过）；`runtime/Dockerfile` 维持 `t3@0.1.17`，TS SDK 副本校验通过 |
 | 2026-12-21 | `9505e40a72`（v0.1.17 / nightly.20261220+56） | t3code#134 / `333335595b` | 跨仓 CORS 契约同步（D-152）：上游 `httpCors.ts` 新增磁盘镜像后缀预览 `Range` 预检头与 `Content-Range` 响应暴露头，主仓同步更新 Gateway `preflightAllowedHeaders` 与 `cors_contract_test.go` 实时校验；子模块侧保留 `pastedSecretReferences` 平台明文密钥 fail-closed 护栏，并在 Nitro 云端草稿入队/重试、新聊天听写与活跃许可上加固同步授权捕获及就绪连续性校验；`runtime/Dockerfile` 维持 `t3@0.1.17`，TS SDK 副本无变更校验通过 |
 | 2026-12-20 | `8dfab6d964`（v0.1.17 / nightly.20261219+101） | t3code#129 / `903e81c380` | 常规同步（D-140）；`apps/server` 升至 `0.1.17` 同步更新 `runtime/Dockerfile` 回退版本；双模型审查加固平台模式明文密钥持久化（`SecretRequests`/WS/MCP 全链路 fail-closed）、跨信任域草稿自动迁移与特殊草稿键（`queued-edit:`/`:question-`/UUID 逻辑映射）分区隔离与捕获期写入范围校验、恢复 `useEnvironmentLabel` 别名/平台标签优先级、保留 `CODEX_SQLITE_HOME` 与 `saveThreadIfNewer` W1 守卫；跨仓边界 3a–3d 无变更（后续经 t3code#130/#131 同步 `0.1.17` TypeScript SDK 副本并修复单测 mock 至 `96baa0c623`） |
@@ -93,7 +94,6 @@ scripts/sync-t3code-upstream.sh
 | 2026-12-15 | `e305ce735b`（v0.1.16+794 / nightly.20261214+87） | t3code#121 / `74a76ce7a4` | 常规同步（D-140）；保留 OpenGent 桌面更新门控与 R6 排空/热重载逻辑，补齐 4 个租户管理员模型网关订阅错误码归类，跨仓边界 3a–3d 无变更（后续叠加 t3code#122 至 `909edef34d`） |
 | 2026-12-14 | `b3ecdeb7f1`（v0.1.16+410 / nightly.20261213+27） | t3code#120 / `f64ae422b9` | 常规同步（D-140）；桌面平台模式首页防 5s 等待、D-144 错误码归类，跨仓边界 3a–3d 无变更（后续叠加 Break-Glass 与 SDK 同步至 `ba9b58bba2`） |
 | 2026-12-13 | `2f9b3d97e9`（v0.1.16+100 / nightly.20261212+30） | t3code#119 / `a67ff93a60` | 常规同步（D-140）；`apps/server` 升级 `0.1.16` 同步 `runtime/Dockerfile` 回退版本，跨仓边界 3a–3c 无变更 |
-| 2026-12-12 | `726c83dd12`（0.1.15 / nightly.20261211+47） | t3code#118 / `dde1fef17e` | 重构 `runtime/t3/build.Dockerfile` 单图双架构构建 + `make pr-prep`（D-139） |
 
 ## 构建与发布 Runtime 用的 t3（M3 R-B）
 
@@ -106,7 +106,7 @@ Runtime 镜像安装从私有镜像源码构建的 `t3`（含平台模式等改�
    make t3-runtime T3_PLATFORM=native                                    # 仅本机架构联调
    DOCKER_HOST=ssh://<amd64 主机> make t3-runtime T3_PLATFORM=linux/amd64  # 可选：在远端 amd64 主机单独构建
    ```
-   构建镜像的 Node 版本跟随上游 `package.json` 的 `engines.node`（当前 26.14.0，单可执行文件构建要求完全一致）；升级上游时同步修改 `runtime/t3/build.Dockerfile` 的基础镜像与 `VP_NODE_VERSION`。`runtime/t3/build.Dockerfile` 将依赖清单（`manifests`）、纯 Rust `t3-resource-monitor` 双架构交叉编译、JS bundle、用户 Web 与双架构 SEA 生成（Apple Silicon 原生 `arm64` + 交叉 `--target linux-x64`）全部收敛到 `$BUILDPLATFORM` 原生执行一次，目标架构阶段仅挂载 BuildKit `pnpm` / `ccache` 持久化缓存组装外部原生依赖并以 `pigz` 多核压缩。
+   构建镜像的 Node 版本跟随上游 `package.json` 的 `engines.node`（当前 26.15.1，单可执行文件构建要求完全一致）；升级上游时同步修改 `runtime/t3/build.Dockerfile` 的基础镜像与 `VP_NODE_VERSION`。`runtime/t3/build.Dockerfile` 将依赖清单（`manifests`）、纯 Rust `t3-resource-monitor` 双架构交叉编译、JS bundle、用户 Web 与双架构 SEA 生成（Apple Silicon 原生 `arm64` + 交叉 `--target linux-x64`）全部收敛到 `$BUILDPLATFORM` 原生执行一次，目标架构阶段仅挂载 BuildKit `pnpm` / `ccache` 持久化缓存组装外部原生依赖并以 `pigz` 多核压缩。
    归档写到 `runtime/.build/t3-archive/t3-<版本>-linux-{x64,arm64}.tar.gz`（版本由 `scripts/t3-version.sh` 推导：精确匹配标签 `v<base>` 时为 `<base>`，普通未打标签提交为 `<base>-og-<10位提交>`，`base` 已含预发布段时为 `<base>.og-<10位提交>`）；同时生成用户 Web（`OPENGENT_REMOTE=1` 构建的 Web 客户端，带 OpenGent 图标、不含 source map）`t3-web-opengent-<版本>.tar.gz`，与架构无关。构建容器需要访问 npm、Debian、crates.io 与 raw.githubusercontent.com；本机网络需要代理时设置 `T3_BUILD_PROXY`（构建容器能访问的地址，只用于许可证数据与 crates.io 的下载）。
    CLI 归档的运行时外部依赖（node-pty 等）在归档阶段按 `apps/server/package.json` 的版本范围重新安装，不使用锁文件。node-pty 发布新的预发布版本后，`^1.2.0-beta.15` 会解析到新版本，pnpm 因 `node-pty@1.2.0-beta.15` 补丁未被使用而失败（`ERR_PNPM_UNUSED_PATCH`，2026-10-24 遇到）。t3code#55（2026-10-24 合并，提交 `cd43ca2ea`）已在 `apps/server/package.json` 中把 node-pty 固定为锁文件与补丁使用的 `1.2.0-beta.15`，此后的提交（e94b3e9e4 起）按已提交的构建 Dockerfile 直接构建即可。只有构建早于该修复的提交（例如 92e397cef）时，才需要在临时的构建 Dockerfile 副本中、归档步骤之前把版本范围改为精确版本（不修改已提交的 Dockerfile）。以后升级 node-pty 时，补丁（`patches/node-pty@*.patch` 与 `pnpm-workspace.yaml` 的 `patchedDependencies`）、锁文件与 `apps/server/package.json` 的精确版本要一起改。
 

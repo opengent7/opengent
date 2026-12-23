@@ -84,7 +84,8 @@ git -C t3code archive --format=tar "$t3_sha" -- . ':!.repos' | tar -x -C "$work"
 cp runtime/t3/build.Dockerfile "$work/.opengent-build.Dockerfile"
 echo "==> building t3 $t3_version ($req -> $target) from t3code $t3_rev"
 docker build --target "$target" -f "$work/.opengent-build.Dockerfile" \
-  --build-arg T3_VERSION="$t3_version" ${NPM_CONFIG_REGISTRY:+--build-arg NPM_CONFIG_REGISTRY="$NPM_CONFIG_REGISTRY"} \
+  --build-arg T3_VERSION="$t3_version" ${NODE_IMAGE:+--build-arg NODE_IMAGE="$NODE_IMAGE"} \
+  ${NPM_CONFIG_REGISTRY:+--build-arg NPM_CONFIG_REGISTRY="$NPM_CONFIG_REGISTRY"} \
   ${T3_BUILD_PROXY:+--build-arg T3_BUILD_PROXY="$T3_BUILD_PROXY"} \
   --output "type=local,dest=$stage" "$work"
 

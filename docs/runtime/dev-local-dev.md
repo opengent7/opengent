@@ -1,7 +1,7 @@
 # 本地开发环境
 
 > 状态：有效
-> 最后核对：2026-12-18（基线提交 211d970d；补充 `make lint` 包含 `factory-check`）
+> 最后核对：2026-12-23（同步 t3code#140 Node.js 26.15.1 工具链版本）
 > 关联代码：`Makefile`、`scripts/go-fuzz.sh`、`scripts/harness-audit.mjs`、`scripts/deadcode-report.mjs`、`.github/workflows/harness-weekly.yml`、`server/internal/provider/faulty/`、`server/internal/eval/`、`server/test/`、`server/internal/config/config.go`
 
 ## 工具链
@@ -10,8 +10,8 @@
 | --- | --- | --- |
 | 服务端与 Go SDK（`server/`、`sdk/go/`） | Go 1.27.4（以 `server/go.mod` 的 `toolchain` 为准，`GOTOOLCHAIN=auto` 自动下载） | `sqlc`、`goose`、`oapi-codegen`、`golangci-lint`、`buf`、`controller-gen` 均通过 `go tool` 固定版本，无需单独安装；目录导览见 [server/README.md](../../server/README.md) |
 | 数据库与容器运行环境 | PostgreSQL 18、Docker ≥ 28（Engine API ≥ 1.48，含 Compose v2） | 默认路由出站模式需要固定代理默认网关；集成测试（testcontainers）、Compose 部署与端到端检查均依赖 Docker |
-| 主仓前端与 TypeScript SDK（`admin-web/`、`sdk/typescript/`） | Node.js ≥ 26（与根 `package.json` `engines` 一致；建议与 `t3code/` 统一用 26.14.0）+ pnpm 11（`11.10.0`，`corepack enable`） | 仓库根目录 `pnpm install` 统一安装；详细说明见 [admin-web/README.md](../../admin-web/README.md) |
-| 客户端子模块（`t3code/`） | Node.js 26.14.0 + pnpm 12.26.0（跟随 `t3code/package.json`） | pnpm 11 会按子模块 `packageManager` 自动切换；遵循 `t3code/AGENTS.md` |
+| 主仓前端与 TypeScript SDK（`admin-web/`、`sdk/typescript/`） | Node.js ≥ 26（与根 `package.json` `engines` 一致；建议与 `t3code/` 统一用 26.15.1）+ pnpm 11（`11.10.0`，`corepack enable`） | 仓库根目录 `pnpm install` 统一安装；详细说明见 [admin-web/README.md](../../admin-web/README.md) |
+| 客户端子模块（`t3code/`） | Node.js 26.15.1 + pnpm 12.26.0（跟随 `t3code/package.json`） | pnpm 11 会按子模块 `packageManager` 自动切换；遵循 `t3code/AGENTS.md` |
 | Python SDK（`sdk/python/`） | Python 3.10+ + `uv` | `make gen` / `make test` 在装有 `uv` 时自动执行生成与测试 |
 
 - 国内网络：`go env -w GOPROXY=https://goproxy.cn,direct`；构建镜像时在 `deploy/compose/.env` 中设置同名变量。
