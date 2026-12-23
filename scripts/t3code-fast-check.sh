@@ -10,10 +10,12 @@
 #   scripts/t3code-fast-check.sh [选项] [t3code-relative-file...]
 #     --t3-dir DIR           t3code 目录路径（默认 <repo>/t3code）
 #     --base REF             t3code 内对比基线提交/引用（合并已提交 + 暂存 + 工作区 + 未跟踪改动）
-#     --max-files N          快速单次检查文件数上限（默认 50；超出返回退出码 3 NOT_RUN）
+#     --max-files N          快速单次检查文件数上限（默认 50；超出且无法收敛至合并后/工作区增量时返回退出码 3 NOT_RUN）
+#     --scope MODE           变更收敛范围：auto（默认，超上限时依次收敛至 post-merge 或 worktree 增量）| full | post-merge | worktree
 #     --fix, --format        先用已校准 Node/vp 原地格式化变更文件（vp fmt --write），再跑 lint 与单测
 #     --browser              将变更及同目录 *.browser.test.ts(x) 一并纳入单次 vp test run（默认仅跑无头单测）
 #     --no-react-compiler    跳过 apps/{web,mobile}/src 变更文件的单文件 React Compiler 快速检查
+#     --no-i18n-check        跳过 i18n / packages/opengent-i18n 变更时的单次校准 Node i18n-check.ts 校验
 #     --dry-run              当存在待检源文件时校验 Node/vp 工具链并输出待执行命令，不实际运行 vp
 set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES
@@ -52,10 +54,13 @@ ROOT="$PWD_PHYS_VAL"
 T3_DIR="$ROOT/t3code"
 BASE_REF=""
 MAX_FILES=50
+SCOPE_MODE="auto"
+SCOPE_EXPLICIT=0
 DRY_RUN=0
 FIX_MODE=0
 INCLUDE_BROWSER_TESTS=0
 RUN_REACT_COMPILER=1
+RUN_I18N_CHECK=1
 EXPLICIT_FILES=()
 
 while [ $# -gt 0 ]; do
@@ -81,6 +86,20 @@ while [ $# -gt 0 ]; do
       MAX_FILES=$2
       shift 2
       ;;
+    --scope)
+      [ $# -ge 2 ] || { echo "t3code-fast-check: --scope requires a value (auto|full|post-merge|worktree)" >&2; exit "$EXIT_BLOCKED"; }
+      case "$2" in
+        auto|full|post-merge|worktree)
+          SCOPE_MODE=$2
+          SCOPE_EXPLICIT=1
+          ;;
+        *)
+          echo "t3code-fast-check: invalid --scope '$2' (expected auto|full|post-merge|worktree)" >&2
+          exit "$EXIT_BLOCKED"
+          ;;
+      esac
+      shift 2
+      ;;
     --fix|--format)
       FIX_MODE=1
       shift
@@ -93,12 +112,16 @@ while [ $# -gt 0 ]; do
       RUN_REACT_COMPILER=0
       shift
       ;;
+    --no-i18n-check)
+      RUN_I18N_CHECK=0
+      shift
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
       ;;
     -h|--help)
-      sed -n '2,18p' "$0"
+      sed -n '2,20p' "$0"
       exit "$EXIT_PASS"
       ;;
     --)
@@ -295,9 +318,22 @@ probe_git_head_state() {
 }
 
 CHANGED_RAW=()
+WORKTREE_RAW=()
+POST_MERGE_RAW=()
+ACTIVE_SCOPE_LABEL=""
+
 is_ignored_t3_relpath() {
   case "$1" in
     node_modules/*|*/node_modules/*|dist/*|*/dist/*|dist-electron/*|*/dist-electron/*|.repos/*|.vite-plus/*|*/.vite-plus/*|packages/opengent-sdk/lib/*|*/routeTree.gen.ts|routeTree.gen.ts)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+is_i18n_relpath() {
+  case "$1" in
+    i18n/*|*/i18n/*|packages/opengent-i18n/*|scripts/i18n-check.ts)
       return 0
       ;;
   esac
@@ -318,8 +354,37 @@ add_raw_unique() {
   CHANGED_RAW+=("$p")
 }
 
-append_git_z() {
-  local tmp_z="$RUN_TMPDIR/gitz.out" entry
+add_worktree_unique() {
+  local p=$1 existing
+  p=${p#./}
+  if [ -z "$p" ] || is_ignored_t3_relpath "$p"; then
+    return 0
+  fi
+  for existing in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
+    if [ "$existing" = "$p" ]; then
+      return 0
+    fi
+  done
+  WORKTREE_RAW+=("$p")
+}
+
+add_post_merge_unique() {
+  local p=$1 existing
+  p=${p#./}
+  if [ -z "$p" ] || is_ignored_t3_relpath "$p"; then
+    return 0
+  fi
+  for existing in ${POST_MERGE_RAW[@]+"${POST_MERGE_RAW[@]}"}; do
+    if [ "$existing" = "$p" ]; then
+      return 0
+    fi
+  done
+  POST_MERGE_RAW+=("$p")
+}
+
+collect_git_z_into() {
+  local bucket=$1 tmp_z="$RUN_TMPDIR/gitz.out" entry
+  shift
   if ! git -C "$T3_DIR" "$@" >"$tmp_z"; then
     rm -f "$tmp_z"
     echo "t3code-fast-check: git discovery command failed in '$T3_DIR': git $*" >&2
@@ -327,7 +392,11 @@ append_git_z() {
   fi
   while IFS= read -r -d '' entry; do
     if [ -n "$entry" ]; then
-      add_raw_unique "$entry"
+      case "$bucket" in
+        raw) add_raw_unique "$entry" ;;
+        worktree) add_worktree_unique "$entry" ;;
+        post_merge) add_post_merge_unique "$entry" ;;
+      esac
     fi
   done <"$tmp_z"
   rm -f "$tmp_z"
@@ -337,8 +406,129 @@ append_git_z() {
 verify_git_repo_toplevel "$T3_DIR" "repository"
 
 VERIFIED_BASE=""
+VERIFIED_BASE_SHA=""
+VERIFIED_MERGE_BASE=""
+LATEST_MERGE=""
+CLOSEOUT_T3_CMD=""
+has_head=0
+
+resolve_closeout_t3_cmd() {
+  local base_sha="" mb_check=""
+  if [ -z "$VERIFIED_BASE" ] && [ -n "$BASE_REF" ]; then
+    if base_sha=$(git -C "$T3_DIR" rev-parse --verify --quiet "${BASE_REF}^{commit}" 2>/dev/null) && [ -n "$base_sha" ] &&
+      mb_check=$(git -C "$T3_DIR" merge-base "$base_sha" HEAD 2>/dev/null) && [ -n "$mb_check" ]; then
+      VERIFIED_BASE="$BASE_REF"
+      VERIFIED_BASE_SHA="$base_sha"
+      VERIFIED_MERGE_BASE="$mb_check"
+    fi
+  fi
+  if [ -n "$VERIFIED_BASE" ]; then
+    CLOSEOUT_T3_CMD="cd t3code && ./node_modules/.bin/vp run check:changed $VERIFIED_BASE --compact"
+  else
+    CLOSEOUT_T3_CMD="cd t3code && ./node_modules/.bin/vp run check:changed --compact"
+  fi
+}
+
+anchor_crosses_parents() {
+  local anchor=$1 cand=$2 parents_out="" parent="" p_rc=0 IFS=' '
+  if ! parents_out=$(git -C "$T3_DIR" rev-list --parents -n 1 "$cand" 2>/dev/null); then
+    echo "t3code-fast-check: failed to inspect parents of '$cand' in '$T3_DIR'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  parents_out=$(printf '%s' "$parents_out" | tr '\r\n\t' '   ')
+  set -- $parents_out
+  shift
+  for parent in "$@"; do
+    if [ "$parent" = "$anchor" ]; then
+      return 0
+    fi
+    if git -C "$T3_DIR" merge-base --is-ancestor "$anchor" "$parent" >/dev/null 2>&1; then
+      p_rc=0
+    else
+      p_rc=$?
+    fi
+    if [ "$p_rc" -gt 1 ]; then
+      echo "t3code-fast-check: failed to verify parent ancestry between '$anchor' and '$parent' in '$T3_DIR'" >&2
+      exit "$EXIT_BLOCKED"
+    fi
+    if [ "$p_rc" -ne 0 ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+merge_incorporates_base() {
+  local cand=$1 anc_rc=0
+  [ -n "$VERIFIED_BASE_SHA" ] || return 1
+  if git -C "$T3_DIR" merge-base --is-ancestor "$VERIFIED_BASE_SHA" "$cand" >/dev/null 2>&1; then
+    anc_rc=0
+  else
+    anc_rc=$?
+  fi
+  if [ "$anc_rc" -gt 1 ]; then
+    echo "t3code-fast-check: failed to verify merge ancestry between '$VERIFIED_BASE' and '$cand' in '$T3_DIR'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  if [ "$anc_rc" -eq 0 ]; then
+    if anchor_crosses_parents "$VERIFIED_BASE_SHA" "$cand"; then
+      return 0
+    fi
+    return 1
+  fi
+  if [ -z "$VERIFIED_MERGE_BASE" ] || [ "$VERIFIED_MERGE_BASE" = "$VERIFIED_BASE_SHA" ]; then
+    return 1
+  fi
+  if git -C "$T3_DIR" merge-base --is-ancestor "$VERIFIED_MERGE_BASE" "$cand" >/dev/null 2>&1; then
+    anc_rc=0
+  else
+    anc_rc=$?
+  fi
+  if [ "$anc_rc" -gt 1 ]; then
+    echo "t3code-fast-check: failed to verify merge ancestry between '$VERIFIED_MERGE_BASE' and '$cand' in '$T3_DIR'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  if [ "$anc_rc" -ne 0 ]; then
+    return 1
+  fi
+  anchor_crosses_parents "$VERIFIED_MERGE_BASE" "$cand"
+}
+
+resolve_latest_branch_merge() {
+  local merges_file="$RUN_TMPDIR/merges.out" merge_cand="" wt_item
+  LATEST_MERGE=""
+  POST_MERGE_RAW=()
+  if [ -z "$VERIFIED_BASE" ] || [ -z "$VERIFIED_BASE_SHA" ] || [ "$has_head" -ne 1 ]; then
+    return 0
+  fi
+  if ! git -C "$T3_DIR" rev-list --first-parent --merges "${VERIFIED_BASE_SHA}..HEAD" >"$merges_file" 2>/dev/null; then
+    rm -f "$merges_file"
+    echo "t3code-fast-check: failed to inspect merge history '${VERIFIED_BASE}..HEAD' in '$T3_DIR'" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  while IFS= read -r merge_cand; do
+    merge_cand=$(printf '%s' "$merge_cand" | tr -d '\r\n[:space:]')
+    [ -n "$merge_cand" ] || continue
+    if merge_incorporates_base "$merge_cand"; then
+      LATEST_MERGE="$merge_cand"
+      break
+    fi
+  done <"$merges_file"
+  rm -f "$merges_file"
+  if [ -z "$LATEST_MERGE" ]; then
+    return 0
+  fi
+  collect_git_z_into post_merge diff -z --no-renames --name-only --diff-filter=ACMRTD "${LATEST_MERGE}...HEAD" --
+  for wt_item in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
+    add_post_merge_unique "$wt_item"
+  done
+}
 
 if [ "${#EXPLICIT_FILES[@]}" -gt 0 ]; then
+  if [ "$SCOPE_EXPLICIT" -eq 1 ] && [ "$SCOPE_MODE" != "auto" ]; then
+    echo "t3code-fast-check: --scope $SCOPE_MODE cannot be combined with explicit file paths" >&2
+    exit "$EXIT_BLOCKED"
+  fi
   for f in "${EXPLICIT_FILES[@]}"; do
     case "$f" in
       /*|..|../*|*/../*|*/..)
@@ -381,7 +571,7 @@ else
   fi
 
   if [ -n "$effective_base" ]; then
-    if ! git -C "$T3_DIR" rev-parse --verify --quiet "${effective_base}^{commit}" >/dev/null 2>&1; then
+    if ! verified_base_sha=$(git -C "$T3_DIR" rev-parse --verify --quiet "${effective_base}^{commit}" 2>/dev/null) || [ -z "$verified_base_sha" ]; then
       echo "t3code-fast-check: base commit '$effective_base' is unavailable in '$T3_DIR'" >&2
       exit "$EXIT_BLOCKED"
     fi
@@ -389,19 +579,62 @@ else
       echo "t3code-fast-check: cannot compare base '$effective_base' against unborn HEAD in '$T3_DIR'" >&2
       exit "$EXIT_BLOCKED"
     fi
-    if ! merge_base_sha=$(git -C "$T3_DIR" merge-base "$effective_base" HEAD 2>/dev/null) || [ -z "$merge_base_sha" ]; then
+    if ! merge_base_sha=$(git -C "$T3_DIR" merge-base "$verified_base_sha" HEAD 2>/dev/null) || [ -z "$merge_base_sha" ]; then
       echo "t3code-fast-check: cannot resolve merge-base between '$effective_base' and HEAD in '$T3_DIR' (shallow clone or unrelated history)" >&2
       exit "$EXIT_BLOCKED"
     fi
     VERIFIED_BASE="$effective_base"
-    append_git_z diff -z --no-renames --name-only --diff-filter=ACMRTD "${effective_base}...HEAD" --
+    VERIFIED_BASE_SHA="$verified_base_sha"
+    VERIFIED_MERGE_BASE="$merge_base_sha"
   fi
 
   if [ "$has_head" -eq 1 ]; then
-    append_git_z diff -z --no-renames --name-only --diff-filter=ACMRTD HEAD --
+    collect_git_z_into worktree diff -z --no-renames --name-only --diff-filter=ACMRTD HEAD --
   fi
-  append_git_z diff -z --cached --no-renames --name-only --diff-filter=ACMRTD --
-  append_git_z ls-files -z --others --exclude-standard
+  collect_git_z_into worktree diff -z --cached --no-renames --name-only --diff-filter=ACMRTD --
+  collect_git_z_into worktree ls-files -z --others --exclude-standard
+
+  case "$SCOPE_MODE" in
+    worktree)
+      CHANGED_RAW=(${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"})
+      ACTIVE_SCOPE_LABEL="worktree"
+      ;;
+    post-merge)
+      if [ -z "$VERIFIED_BASE" ]; then
+        echo "t3code-fast-check: --scope post-merge requires a diverged outer gitlink or explicit --base <ref>"
+        exit "$EXIT_NOT_RUN"
+      fi
+      resolve_latest_branch_merge
+      if [ -z "$LATEST_MERGE" ]; then
+        echo "t3code-fast-check: no branch merge commit incorporating '${VERIFIED_BASE:0:10}' found in ${VERIFIED_BASE:0:10}..HEAD"
+        exit "$EXIT_NOT_RUN"
+      fi
+      CHANGED_RAW=(${POST_MERGE_RAW[@]+"${POST_MERGE_RAW[@]}"})
+      ACTIVE_SCOPE_LABEL="post-merge(${LATEST_MERGE:0:10})"
+      ;;
+    full|auto)
+      if [ -n "$VERIFIED_BASE" ]; then
+        collect_git_z_into raw diff -z --no-renames --name-only --diff-filter=ACMRTD "${VERIFIED_BASE}...HEAD" --
+      fi
+      for wt_item in ${WORKTREE_RAW[@]+"${WORKTREE_RAW[@]}"}; do
+        add_raw_unique "$wt_item"
+      done
+      if [ "$SCOPE_MODE" = "auto" ] && [ "${#CHANGED_RAW[@]}" -gt "$MAX_FILES" ]; then
+        FULL_DELTA_COUNT="${#CHANGED_RAW[@]}"
+        resolve_closeout_t3_cmd
+        resolve_latest_branch_merge
+        if [ -n "$LATEST_MERGE" ] && [ "${#POST_MERGE_RAW[@]}" -gt 0 ] && [ "${#POST_MERGE_RAW[@]}" -le "$MAX_FILES" ]; then
+          CHANGED_RAW=("${POST_MERGE_RAW[@]}")
+          ACTIVE_SCOPE_LABEL="post-merge(${LATEST_MERGE:0:10},${#CHANGED_RAW[@]}/${FULL_DELTA_COUNT})"
+          echo "t3code-fast-check: ${FULL_DELTA_COUNT} changed files exceed fast single-shot cap ($MAX_FILES); narrowing inner-loop check to ${#CHANGED_RAW[@]} post-merge file(s) since ${LATEST_MERGE:0:10} (full delta deferred to post-review closeout '$CLOSEOUT_T3_CMD')"
+        elif [ "${#WORKTREE_RAW[@]}" -gt 0 ] && [ "${#WORKTREE_RAW[@]}" -le "$MAX_FILES" ]; then
+          CHANGED_RAW=("${WORKTREE_RAW[@]}")
+          ACTIVE_SCOPE_LABEL="worktree(${#CHANGED_RAW[@]}/${FULL_DELTA_COUNT})"
+          echo "t3code-fast-check: ${FULL_DELTA_COUNT} changed files exceed fast single-shot cap ($MAX_FILES); narrowing inner-loop check to ${#CHANGED_RAW[@]} active worktree file(s) (full delta deferred to post-review closeout '$CLOSEOUT_T3_CMD')"
+        fi
+      fi
+      ;;
+  esac
 fi
 
 if [ "${#CHANGED_RAW[@]}" -eq 0 ]; then
@@ -410,17 +643,7 @@ if [ "${#CHANGED_RAW[@]}" -eq 0 ]; then
 fi
 
 if [ "${#CHANGED_RAW[@]}" -gt "$MAX_FILES" ]; then
-  if [ -z "$VERIFIED_BASE" ] && [ -n "$BASE_REF" ]; then
-    if git -C "$T3_DIR" rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null 2>&1 &&
-      mb_check=$(git -C "$T3_DIR" merge-base "$BASE_REF" HEAD 2>/dev/null) && [ -n "$mb_check" ]; then
-      VERIFIED_BASE="$BASE_REF"
-    fi
-  fi
-  if [ -n "$VERIFIED_BASE" ]; then
-    CLOSEOUT_T3_CMD="cd t3code && ./node_modules/.bin/vp run check:changed $VERIFIED_BASE --compact"
-  else
-    CLOSEOUT_T3_CMD="cd t3code && ./node_modules/.bin/vp run check:changed --compact"
-  fi
+  resolve_closeout_t3_cmd
   echo "t3code-fast-check: ${#CHANGED_RAW[@]} changed files exceed fast single-shot cap ($MAX_FILES); deferring to post-review closeout '$CLOSEOUT_T3_CMD'"
   exit "$EXIT_NOT_RUN"
 fi
@@ -634,6 +857,8 @@ discover_colocated_tests_for() {
   done
 }
 
+NEEDS_I18N_CHECK=0
+
 for rel in "${CHANGED_RAW[@]}"; do
   case "$rel" in
     node_modules/*|*/node_modules/*|dist/*|*/dist/*|dist-electron/*|*/dist-electron/*|.repos/*|.vite-plus/*|*/.vite-plus/*|packages/opengent-sdk/lib/*|*/routeTree.gen.ts|routeTree.gen.ts)
@@ -641,6 +866,9 @@ for rel in "${CHANGED_RAW[@]}"; do
       ;;
   esac
   verify_physical_containment_in_t3 "$rel"
+  if [ "$RUN_I18N_CHECK" -eq 1 ] && is_i18n_relpath "$rel"; then
+    NEEDS_I18N_CHECK=1
+  fi
   if [ ! -f "$T3_DIR/$rel" ]; then
     case "$rel" in
       *.e2e.ts|*.e2e.tsx|*.test.ts|*.test.tsx)
@@ -731,7 +959,17 @@ if [ "$RUN_REACT_COMPILER" -eq 1 ]; then
   fi
 fi
 
-if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ] && [ "${#COMPILER_SUITES[@]}" -eq 0 ]; then
+I18N_CHECK_ACTIVE=0
+if [ "$RUN_I18N_CHECK" -eq 1 ] && [ "$NEEDS_I18N_CHECK" -eq 1 ]; then
+  verify_physical_containment_in_t3 "scripts/i18n-check.ts"
+  if [ ! -f "$T3_DIR/scripts/i18n-check.ts" ]; then
+    echo "t3code-fast-check: required i18n checker '$T3_DIR/scripts/i18n-check.ts' is missing or not a regular file (pass --no-i18n-check to opt out)" >&2
+    exit "$EXIT_BLOCKED"
+  fi
+  I18N_CHECK_ACTIVE=1
+fi
+
+if [ "${#FMT_FILES[@]}" -eq 0 ] && [ "${#LINT_FILES[@]}" -eq 0 ] && [ "${#TEST_FILES[@]}" -eq 0 ] && [ "${#COMPILER_SUITES[@]}" -eq 0 ] && [ "$I18N_CHECK_ACTIVE" -eq 0 ]; then
   echo "t3code-fast-check: no fmt/lint/unit-testable source files among ${#CHANGED_RAW[@]} changed path(s)"
   exit "$EXIT_NOT_RUN"
 fi
@@ -761,6 +999,12 @@ EFFECT_TSGO_CLI="$T3_DIR/node_modules/@effect/tsgo/dist/effect-tsgo.cjs"
 
 NODE_VER=$(node -v)
 EXTRA_META=""
+if [ -n "$ACTIVE_SCOPE_LABEL" ]; then
+  EXTRA_META="${EXTRA_META} scope=${ACTIVE_SCOPE_LABEL}"
+fi
+if [ "$I18N_CHECK_ACTIVE" -eq 1 ]; then
+  EXTRA_META="${EXTRA_META} i18n=1"
+fi
 if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then
   EXTRA_META="${EXTRA_META} react_compiler=${#COMPILER_TARGETS[@]}"
 fi
@@ -786,6 +1030,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
       echo "  [dry-run] vp lint ${LINT_FILES[*]}"
     fi
   fi
+  if [ "$I18N_CHECK_ACTIVE" -eq 1 ]; then echo "  [dry-run] node ./scripts/i18n-check.ts"; fi
   if [ "${#TEST_FILES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${TEST_FILES[*]}"; fi
   if [ "${#COMPILER_SUITES[@]}" -gt 0 ]; then echo "  [dry-run] vp test run ${COMPILER_SUITES[*]} -t $COMPILER_REGEX"; fi
   exit "$EXIT_PASS"
@@ -808,6 +1053,9 @@ if [ "${#LINT_FILES[@]}" -gt 0 ]; then
   else
     "$VP_BIN" lint "${LINT_FILES[@]}" || exit "$EXIT_FAIL"
   fi
+fi
+if [ "$I18N_CHECK_ACTIVE" -eq 1 ]; then
+  env -u NODE_PATH -u OPENGENT_REMOTE node ./scripts/i18n-check.ts || exit "$EXIT_FAIL"
 fi
 if [ "${#TEST_FILES[@]}" -gt 0 ]; then
   env -u OPENGENT_REMOTE "$VP_BIN" test run "${TEST_FILES[@]}" || exit "$EXIT_FAIL"

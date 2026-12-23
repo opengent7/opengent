@@ -22,7 +22,7 @@ make harness-fast
 # 2) 按当前 git 变更执行差分内循环预检（变更 Go 包、注释守卫、后端 audit.Entry -> Admin Web 审计文案对等、OpenAPI/Go SDK 兼容、Admin Web 规范守卫与同目录单测、t3code 快速差分检查、文档契约，以及审前必跑 E2E/集成与审后单次收口门禁提示）
 make harness-preflight BASE=origin/main
 
-# 2b) t3code 子模块单文件/差分快速内循环（自动校准 Node 26 PATH，支持 --fix 原地格式化与 --browser 同目录浏览器测试，一并校验 lint/tsgo、同目录 <stem>.*.test.ts(x) 与单文件 React Compiler，避免裸调 vp/pnpm 报错或反复空跑 9500+ 文件全量 pnpm check）
+# 2b) t3code 子模块单文件/差分快速内循环（自动校准 Node 26 PATH，支持 --fix 原地格式化、--browser 同目录浏览器测试、--scope auto|full|post-merge|worktree 上游合并后/工作区增量自动收敛，以及 i18n 变更时的 scripts/i18n-check.ts 校验，一并校验 lint/tsgo、同目录 <stem>.*.test.ts(x) 与单文件 React Compiler，避免裸调 vp/pnpm 报错或反复空跑 9500+ 文件全量 pnpm check）
 ./scripts/t3code-fast-check.sh --fix          # 或 make t3-fast-fix（涉及 *.browser.test.ts(x) 时追加 --browser）
 
 # 3) 按当前 git 变更自动路由到受影响曲面、必守不变量与内循环命令（传 BASE=origin/main 一并跑迁移 git diff 不可变检查）
