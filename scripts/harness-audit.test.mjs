@@ -2334,6 +2334,126 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.deepEqual(behindDivergedJson.changedFiles, ["README.md"]);
       assert.deepEqual(behindDivergedJson.preCloseoutSuites, []);
       assert.equal(behindDivergedJson.reviewSequencing, null);
+      const behindDivergedMd = spawnSync(process.execPath, modeArgs, {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      }).stdout;
+      assert.match(behindDivergedMd, /^Changed files \(1\): README\.md$/m);
+      assert.equal(behindDivergedMd.includes("Review & closeout sequencing"), false);
+      assert.equal(behindDivergedMd.includes("Post-review closeout suites"), false);
+    }
+
+    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "diverge-a", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    mkdirSync(join(t3Dir, "apps/server/src/opengent"), { recursive: true });
+    writeFileSync(join(t3Dir, "apps/server/src/opengent/filesystem.ts"), "export const fsGuard = 1;\n");
+    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-diverge-a"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    const t3DivergedASha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+
+    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "diverge-b", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    mkdirSync(join(t3Dir, "apps/server/src/auth"), { recursive: true });
+    writeFileSync(join(t3Dir, "apps/server/src/auth/PairingGrantStore.ts"), "export const pg = 1;\n");
+    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-diverge-b"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    const t3DivergedBSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+
+    assert.equal(
+      spawnSync("git", ["checkout", "-q", "-b", "chore/diverged-gitlink", outerBaseSha], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    assert.equal(
+      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "pin-diverge-a"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    const outerDivergedBaseSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: outerRepo,
+      env: gitEnv,
+      encoding: "utf8",
+    }).stdout.trim();
+
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const unstagedDivergedJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(
+        unstagedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+        [
+          {
+            id: "trust-domain-draft-and-session-epoch",
+            matchedFiles: ["t3code/apps/server/src/auth/PairingGrantStore.ts"],
+          },
+        ],
+      );
+    }
+
+    assert.equal(
+      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    const expectedDivergedMatrices = [
+      {
+        id: "path-symlink-cleanup-containment",
+        matchedFiles: ["t3code/apps/server/src/opengent/filesystem.ts"],
+      },
+      {
+        id: "trust-domain-draft-and-session-epoch",
+        matchedFiles: ["t3code/apps/server/src/auth/PairingGrantStore.ts"],
+      },
+    ];
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const stagedDivergedJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(
+        stagedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+        expectedDivergedMatrices,
+      );
+      const stagedDivergedMd = spawnSync(process.execPath, modeArgs, {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      }).stdout;
+      assert.match(stagedDivergedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(stagedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    }
+
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "switch-to-diverge-b"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerDivergedBaseSha];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const committedDivergedJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(
+        committedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+        expectedDivergedMatrices,
+      );
+      const committedDivergedMd = spawnSync(process.execPath, modeArgs, {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      }).stdout;
+      assert.match(committedDivergedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(committedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
     }
 
     assert.equal(

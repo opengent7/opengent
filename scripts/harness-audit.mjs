@@ -2396,11 +2396,11 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
   };
 
   const transitionMap = new Map();
-  const addTransition = (fromSha, toSha, fromLabel, toLabel, allowRollbackDiff) => {
+  const addTransition = (fromSha, toSha, fromLabel, toLabel, useEndpointTreeDiff) => {
     if (!fromSha || !toSha || fromSha === toSha) return;
-    const key = `${fromSha}->${toSha}:${allowRollbackDiff ? "1" : "0"}`;
+    const key = `${fromSha}->${toSha}:${useEndpointTreeDiff ? "1" : "0"}`;
     if (transitionMap.has(key)) return;
-    transitionMap.set(key, { fromSha, toSha, fromLabel, toLabel, allowRollbackDiff });
+    transitionMap.set(key, { fromSha, toSha, fromLabel, toLabel, useEndpointTreeDiff });
   };
 
   if (baseRef && baseRef !== "HEAD" && outerHead.sha !== commitBase.sha) {
@@ -2475,10 +2475,10 @@ export function collectT3SubmoduleChangedFiles(repoRoot, { baseRef = null, env =
       );
       continue;
     }
-    if (mbSha === tr.toSha && !tr.allowRollbackDiff) {
+    if (!tr.useEndpointTreeDiff && mbSha === tr.toSha) {
       continue;
     }
-    const diffRangeArgs = mbSha === tr.toSha ? [tr.fromSha, tr.toSha] : [`${tr.fromSha}...${tr.toSha}`];
+    const diffRangeArgs = tr.useEndpointTreeDiff ? [tr.fromSha, tr.toSha] : [`${tr.fromSha}...${tr.toSha}`];
     const committedDiff = runCmd(
       "git",
       ["-C", canonT3Dir, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=ACMRTD", ...diffRangeArgs, "--"],
