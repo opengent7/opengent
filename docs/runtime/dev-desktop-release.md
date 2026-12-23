@@ -1,7 +1,7 @@
 # 桌面端打包、签名与分发
 
 > 状态：有效
-> 最后核对：2026-12-19（基线提交 e2906517；同步 D-147 最低版本仅挂起云端环境说明）
+> 最后核对：2026-12-23（同步 t3code#140 Node.js 26.15.1 工具链版本）
 > 关联代码：server/internal/gateway/downloads.go、server/internal/app/gatewayapp/gateway.go、server/internal/service/desktop_release.go、admin-web/src/features/desktop-releases/、deploy/compose/docker-compose.yml、deploy/helm/opengent/templates/_helpers.tpl、scripts/t3code-preflight.sh、scripts/desktop-dev-signing.sh、scripts/desktop-dev-signing.ps1、t3code/scripts/
 
 本文是 OpenGent 桌面端（T3 Code 私有镜像以 `OPENGENT_REMOTE=1` 构建）的打包与签名手册。需求见 PRD §11.9，当前决策见 D-087；D-037 保留为历史记录。
@@ -19,7 +19,7 @@ v0.1.7 的三平台产物、更新源登记和下载验证记录已归档到 [re
 
 ## 打包
 
-在 `t3code/` 中执行（工具链版本以 `t3code/package.json` 为准，当前 Node.js 26.14.0、pnpm 12.26.0；macOS 先按下文配置自签身份）：
+在 `t3code/` 中执行（工具链版本以 `t3code/package.json` 为准，当前 Node.js 26.15.1、pnpm 12.26.0；macOS 先按下文配置自签身份）：
 
 ```bash
 OPENGENT_REMOTE=1 pnpm dist:desktop:dmg:arm64     # macOS arm64 dmg + zip
@@ -78,7 +78,7 @@ xcrun dwarfdump --uuid /Applications/OpenGent.app/Contents/MacOS/OpenGent
 ### macOS x64：Apple Silicon 交叉打包与启动
 
 ```bash
-export PATH="$HOME/.local/share/mise/installs/node/26.14.0/bin:$PATH"
+export PATH="$HOME/.local/share/mise/installs/node/26.15.1/bin:$PATH"
 export HTTPS_PROXY=http://127.0.0.1:6152 NODE_USE_ENV_PROXY=1
 export CARGO_HTTP_PROXY="$HTTPS_PROXY"
 rustup target add x86_64-apple-darwin

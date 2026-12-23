@@ -767,7 +767,10 @@ func TestOpAuditDeduplicationPreventsDuplicateAuditOnRetry(t *testing.T) {
 }
 
 func TestConfigOptionsPropagateReadinessAndClearsConfigCacheOnFailure(t *testing.T) {
+	origNow := timeNow
+	t.Cleanup(func() { timeNow = origNow })
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	timeNow = func() time.Time { return now }
 	ts := pgtype.Timestamptz{Time: now, Valid: true}
 
 	statusReady := true
@@ -851,7 +854,10 @@ func TestConfigOptionsPropagateReadinessAndClearsConfigCacheOnFailure(t *testing
 }
 
 func TestInPlaceIdentityRepairPureReissueFastPathAndWarmColdRules(t *testing.T) {
+	origNow := timeNow
+	t.Cleanup(func() { timeNow = origNow })
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	timeNow = func() time.Time { return now }
 	ts := pgtype.Timestamptz{Time: now, Valid: true}
 
 	t.Run("pure reissue skips PutConfig only when curRunID and B10 handshake match", func(t *testing.T) {
