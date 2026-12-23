@@ -2278,6 +2278,108 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       0,
     );
 
+    const outerAdvancedMainSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      cwd: outerRepo,
+      env: gitEnv,
+      encoding: "utf8",
+    }).stdout.trim();
+
+    assert.equal(
+      spawnSync("git", ["checkout", "-q", "-b", "feat/behind-advanced-main", outerBaseSha], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.deepEqual(collectT3SubmoduleChangedFiles(outerRepo, { baseRef: outerAdvancedMainSha, env: cleanBaseEnv }), {
+      status: "resolved",
+      baselineRef: t3BaseSha,
+      reason: null,
+      files: [],
+    });
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const behindCleanJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(behindCleanJson.changedFiles, []);
+      assert.deepEqual(behindCleanJson.preCloseoutSuites, []);
+      assert.equal(behindCleanJson.reviewSequencing, null);
+      const behindCleanMd = spawnSync(process.execPath, modeArgs, {
+        cwd: outerRepo,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      }).stdout;
+      assert.match(behindCleanMd, /^Changed files \(0\): <none>$/m);
+      assert.equal(behindCleanMd.includes("Review & closeout sequencing"), false);
+      assert.equal(behindCleanMd.includes("Post-review closeout suites"), false);
+    }
+
+    writeFileSync(join(outerRepo, "README.md"), "# behind advanced main\n");
+    assert.equal(spawnSync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "docs-only-on-behind-branch"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const behindDivergedJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(behindDivergedJson.changedFiles, ["README.md"]);
+      assert.deepEqual(behindDivergedJson.preCloseoutSuites, []);
+      assert.equal(behindDivergedJson.reviewSequencing, null);
+    }
+
+    assert.equal(
+      spawnSync("git", ["checkout", "-q", "-b", "chore/explicit-rollback", outerAdvancedMainSha], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3MergedSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal(
+      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      0,
+    );
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const stagedRollbackJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(
+        stagedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
+        ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
+      );
+    }
+    assert.equal(spawnSync("git", ["commit", "-q", "-m", "explicit-t3-rollback"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    for (const mode of ["preflight", "changed"]) {
+      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
+      if (mode === "preflight") modeArgs.push("--dry-run");
+      const committedRollbackJson = JSON.parse(
+        spawnSync(process.execPath, [...modeArgs, "--json"], {
+          cwd: outerRepo,
+          env: cleanBaseEnv,
+          encoding: "utf8",
+        }).stdout,
+      );
+      assert.deepEqual(
+        committedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
+        ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
+      );
+    }
+
+    assert.equal(spawnSync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
+
     rmSync(t3Dir, { recursive: true, force: true });
     mkdirSync(join(t3Dir, "apps/server/src/workspace"), { recursive: true });
     assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
